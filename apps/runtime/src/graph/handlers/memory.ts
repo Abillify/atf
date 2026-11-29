@@ -89,11 +89,29 @@ export function createMemoryNodeHandler(
 
     if (memories.length === 0) return { currentNodeId: node.id };
 
-    const block = memories.map((m) => `- ${m.text}`).join("\n");
+    // Newest first. Recall ranks by similarity, so two memories that contradict
+    // each other ("Kürzel ALPHA-1", later corrected to "Kürzel BETA-2") arrive in
+    // whatever order the vectors happen to score — and the model then blended them
+    // into a third, invented fact combining both. Observed in production
+    // 2026-11-29. Ordering by `createdAt` and labelling each entry gives the model
+    // something to disambiguate with instead of merging.
+    const dated = [...memories].sort((a, b) =>
+      (b.createdAt ?? "").localeCompare(a.createdAt ?? ""),
+    );
+    const block = dated
+      .map((m) => {
+        const day = m.createdAt ? m.createdAt.slice(0, 10) : "";
+        return day ? `- (${day}) ${m.text}` : `- ${m.text}`;
+      })
+      .join("\n");
     const systemMsg = new SystemMessage({
       content:
         `Relevant context remembered from previous interactions with this ` +
-        `user (use it to personalise your answer; do not repeat it verbatim):\n${block}`,
+        `user, most recent first (use it to personalise your answer; do not ` +
+        `repeat it verbatim). Entries may contradict each other because they ` +
+        `were noted at different times: the newest entry wins. Never combine ` +
+        `two entries into a third one, and ask the user which one applies if ` +
+        `the newest cannot be told apart:\n${block}`,
     });
     return { currentNodeId: node.id, messages: [systemMsg as BaseMessage] };
   };

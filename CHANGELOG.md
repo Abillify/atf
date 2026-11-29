@@ -18,6 +18,14 @@ releases:
 
 ## [Unreleased]
 
+### Fixed
+
+- **Runtime** (memory): recalled memories are injected newest first, each labelled with
+  the day it was noted, and the prompt states that the newest entry wins. Recall ranks by
+  similarity, so a corrected fact and the stale original used to arrive in whatever order
+  their vectors scored; the model then merged the pair into a third, invented fact, which
+  auto-capture stored as a new memory — compounding the error on every later turn.
+
 ## [0.31.3] - 2026-11-29
 
 ### Fixed
