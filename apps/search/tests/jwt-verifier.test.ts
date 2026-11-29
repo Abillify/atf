@@ -310,4 +310,48 @@ describe("scope and tenant claim normalization", () => {
     const principal = await verifier.verify(await mint({ sub: "alice", tid: "tenant-a", permissions: "vectorsearch.read tool:search", azp: "client-a", jti: "credential-1" }));
     expect(principal).toMatchObject({ tenantId: "tenant-a", scopes: ["vectorsearch.read", "tool:search"], clientId: "client-a", jti: "credential-1" });
   });
+
+  /**
+   * `grantScopes` exists for machine clients whose IdP cannot be given the full
+   * scope set — an app client stuck on `vectorsearch.read` still has to reach
+   * write endpoints for assistant session projection. It is a per-issuer
+   * operator setting, so a second issuer must stay unaffected.
+   */
+  it("appends grantScopes to a verified principal's scopes", async () => {
+    const verifier = createJwtVerifier([
+      { issuer: idp.issuer, grantScopes: "vectorsearch.write" },
+    ]);
+    const principal = await verifier.verify(
+      await mint({ sub: "svc", scope: "vectorsearch.read" }),
+    );
+    expect(principal?.scopes).toEqual([
+      "vectorsearch.read",
+      "vectorsearch.write",
+    ]);
+  });
+
+  it("does not duplicate a scope the token already carries", async () => {
+    const verifier = createJwtVerifier([
+      { issuer: idp.issuer, grantScopes: "vectorsearch.write tool:search" },
+    ]);
+    const principal = await verifier.verify(
+      await mint({ sub: "svc", scope: "vectorsearch.read vectorsearch.write" }),
+    );
+    expect(principal?.scopes).toEqual([
+      "vectorsearch.read",
+      "vectorsearch.write",
+      "tool:search",
+    ]);
+  });
+
+  it("leaves an issuer without grantScopes untouched", async () => {
+    const verifier = createJwtVerifier([
+      { issuer: idp.issuer },
+      { issuer: "https://other.example.com" },
+    ]);
+    const principal = await verifier.verify(
+      await mint({ sub: "svc", scope: "vectorsearch.read" }),
+    );
+    expect(principal?.scopes).toEqual(["vectorsearch.read"]);
+  });
 });

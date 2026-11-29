@@ -45,12 +45,24 @@ function projectionEvidence(projected: boolean): { projected: boolean } {
   return { projected };
 }
 
+/**
+ * Default Vectorsearch collection for assistant session projections.
+ *
+ * Underscore, not hyphen: Vectorsearch collection names must match
+ * `^[a-zA-Z][a-zA-Z0-9_]*$` (`apps/search/src/collection-ddl.ts`) because each
+ * collection becomes a `vc_<name>` table. A hyphenated name is rejected with
+ * `INVALID_COLLECTION_NAME`, so every projection through the default would fail
+ * before reaching storage. `assistant_sessions` is also the name already in use
+ * by existing deployments (`vc_assistant_sessions`).
+ */
+const DEFAULT_SESSION_COLLECTION = "assistant_sessions";
+
 /** Uses the configured MCP wrapper, preserving Vectorsearch ACL and hybrid retrieval. */
 export class McpAssistantSessionIndex implements AssistantSessionIndex {
   constructor(
     private readonly mcp: McpWrapperService,
     private readonly serverName = "vectorsearch",
-    private readonly collection = "assistant-sessions",
+    private readonly collection = DEFAULT_SESSION_COLLECTION,
   ) {}
 
   async ingestEvent(input: Parameters<AssistantSessionIndex["ingestEvent"]>[0]): Promise<void> {

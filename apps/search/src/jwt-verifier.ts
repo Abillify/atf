@@ -235,12 +235,20 @@ export function createJwtVerifier(
           : (verifiedTenantId ?? configuredDefaultTenantId);
     if (!tenantId) return null;
     const scopesClaim = state.config.scopesClaim ?? "scope";
-    const scopes = [
+    const tokenScopes = [
       ...normaliseScopesClaim(payload[scopesClaim]),
       ...normaliseScopesClaim(payload["kb"]).map(
         (collection) => `kb:${collection}`,
       ),
     ];
+    // Operator-declared grant for this issuer (see `grantScopes`): machine
+    // clients whose IdP cannot issue the full scope set. Only scopes the token
+    // does not already carry are appended, so an issuer without a grant behaves
+    // exactly as before and a granted scope never appears twice.
+    const grantedScopes = normaliseScopesClaim(
+      state.config.grantScopes,
+    ).filter((scope) => !tokenScopes.includes(scope));
+    const scopes = [...tokenScopes, ...grantedScopes];
     const clientClaim = state.config.clientIdClaim ?? "client_id";
     const rawClientId = payload[clientClaim];
     const clientId =

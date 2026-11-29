@@ -18,6 +18,43 @@ releases:
 
 ## [Unreleased]
 
+## [0.31.2] - 2026-11-29
+
+### Added
+
+- **Search** (API auth): an API OIDC issuer can declare `grantScopes` in
+  `API_OIDC_ISSUERS` — a space- or comma-separated list of scopes appended to
+  every verified token from that issuer. This is for machine clients whose
+  identity provider cannot be given the full scope set: an app client that only
+  ever receives a read scope still has to reach write endpoints, for example
+  when a Runtime projects assistant sessions. The grant is a property of the
+  trusted issuer rather than a code-level issuer match, so other issuers keep
+  their own scopes untouched, and scopes the token already carries are not
+  duplicated. An issuer without `grantScopes` behaves exactly as before.
+  SECURITY: this widens access without the provider's knowledge — prefer
+  granting the scope at the provider where that is possible, and keep tenant
+  isolation enabled so a widened scope cannot cross tenants.
+
+### Fixed
+
+- **Runtime** (assistants): the default Vectorsearch collection for session
+  projections is `assistant_sessions`, not `assistant-sessions`. Vectorsearch
+  collection names must match `^[a-zA-Z][a-zA-Z0-9_]*$` because each collection
+  becomes a `vc_<name>` table, so the hyphenated default was rejected with
+  `INVALID_COLLECTION_NAME` before reaching storage — every projection through
+  the default failed, surfacing only as a warning
+  (`assistant_transcript_*_projection_failed`) while session search quietly
+  returned no content results. The underscore spelling is also the name already
+  in use by existing deployments, so no data migration is involved. A contract
+  test now asserts the default against the Vectorsearch naming rule.
+- **Runtime** (transactions): `AGENT_TRANSACTION_ENFORCEMENT=required` fails
+  closed only for servers that are part of the transaction mesh, i.e. listed in
+  `AGENT_TRANSACTION_AUDIENCES`. Demanding a signed envelope from a peer that
+  never advertised the protocol — and cannot read one — adds no integrity, it
+  only disables that server's tools. An unset, blank or unparsable audience list
+  keeps the previous behaviour, so a malformed list can never become a way to
+  opt out of enforcement.
+
 ## [0.31.1] - 2026-11-29
 
 ### Fixed
@@ -2085,7 +2122,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.31.1...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.31.2...HEAD
+[0.31.2]: https://github.com/Abillify/atf/compare/v0.31.1...v0.31.2
 [0.31.1]: https://github.com/Abillify/atf/compare/v0.31.0...v0.31.1
 [0.31.0]: https://github.com/Abillify/atf/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/Abillify/atf/compare/v0.29.0...v0.30.0

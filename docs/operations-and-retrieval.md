@@ -12,8 +12,12 @@ static credentials are used — a fixed service tenant plus the operational scop
 `vectorsearch.read`, `vectorsearch.write`, `vectorsearch.delete`, `vectorsearch.admin`,
 `vectorsearch.acl.manage`, and `vectorsearch.metrics`. In production every OIDC issuer must
 declare `audience` and `scopesClaim`; tenant isolation comes from `tenantClaim` or, when that
-claim is absent, from the server-side `API_OIDC_DEFAULT_TENANT_ID`. Secrets belong exclusively
-in the secret manager and must never appear in logs or in readiness output.
+claim is absent, from the server-side `API_OIDC_DEFAULT_TENANT_ID`. An issuer may also declare
+`grantScopes` — a space- or comma-separated list appended to every verified token from that
+issuer, for a machine client whose provider cannot be given the full scope set. That widens
+access without the provider's knowledge, so granting at the provider stays the preferred route
+and tenant isolation must remain on; see the SECURITY note on `ApiOidcIssuerConfig`. Secrets
+belong exclusively in the secret manager and must never appear in logs or in readiness output.
 
 ## Transaction and hash contract
 

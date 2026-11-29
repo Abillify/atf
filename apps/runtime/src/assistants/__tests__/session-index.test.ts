@@ -35,7 +35,7 @@ describe("McpAssistantSessionIndex", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ server: "vectorsearch", tool: "ingest", token: "caller-token" });
     expect(calls[0]?.args).toMatchObject({
-      collection: "assistant-sessions",
+      collection: "assistant_sessions",
       reference: "event-1",
       requesting_user: "user-a",
       metadata: { tenant_id: "tenant-a", user_id: "user-a", assistant_id: "assistant-a", conversation_id: "conversation-a", sequence: 7 },
@@ -47,12 +47,27 @@ describe("McpAssistantSessionIndex", () => {
     const index = new McpAssistantSessionIndex(wrapper(calls));
     await index.search({ scope, query: "project status", conversationId: "conversation-a", token: "caller-token" });
     expect(calls[0]?.args).toMatchObject({
-      collection: "assistant-sessions",
+      collection: "assistant_sessions",
       query: "project status",
       requesting_user: "user-a",
       hybrid: true,
       filter: { tenant_id: "tenant-a", user_id: "user-a", assistant_id: "assistant-a", conversation_id: "conversation-a" },
     });
+  });
+
+  // Contract with Vectorsearch: collection names become `vc_<name>` tables and
+  // are validated by COLLECTION_NAME_RE in apps/search/src/collection-ddl.ts.
+  // A hyphen there is rejected with INVALID_COLLECTION_NAME, which previously
+  // made every default projection fail. Duplicated rather than imported: the
+  // runtime must not depend on the search app.
+  test("default collection name satisfies the Vectorsearch collection rule", async () => {
+    const COLLECTION_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_]*$/;
+    const calls: Array<{ server: string; tool: string; args: Record<string, unknown>; token: string }> = [];
+    const index = new McpAssistantSessionIndex(wrapper(calls));
+    await index.search({ scope, query: "x", token: "caller-token" });
+    const collection = calls[0]?.args["collection"];
+    expect(typeof collection).toBe("string");
+    expect(COLLECTION_NAME_RE.test(String(collection))).toBe(true);
   });
 });
 
