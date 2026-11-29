@@ -143,6 +143,7 @@ export interface ManagementRouteDeps {
   mediaStore: EngineResult["mediaStore"];
   replayService: EngineResult["replayService"];
   replayStore: EngineResult["replayStore"];
+  feedbackStore: EngineResult["feedbackStore"];
   canaryManager: CanaryManager;
   flowOptimizer: EngineResult["flowOptimizer"];
   traceAnalyzer: EngineResult["traceAnalyzer"];
@@ -234,6 +235,7 @@ export async function registerManagementRoutes(
     mediaStore,
     replayService,
     replayStore,
+    feedbackStore,
     canaryManager,
     flowOptimizer,
     traceAnalyzer,
@@ -547,6 +549,16 @@ export async function registerManagementRoutes(
       }),
     );
   }
+  // Caller-scoped answer feedback (POST /v1/feedback): a chat user rates one
+  // answer by its execution id; ownership is checked against the snapshot.
+  // Mounted whenever snapshots are captured — independent of the assistants
+  // plane, any OpenAI-compatible client can send ratings.
+  if (feedbackStore !== undefined) {
+    const { createFeedbackRouter } = await import("../routes/feedback.js");
+    app.route("/", createFeedbackRouter({ feedbackStore, replayStore }));
+    logger.info("Answer feedback API enabled at /v1/feedback*");
+  }
+
   // Always mounted: routing advice (Studio "Optimize") and trace analysis don't
   // need the self-optimizing loop; its own endpoints answer 501 without it.
   {
@@ -555,6 +567,8 @@ export async function registerManagementRoutes(
       "/optimizer",
       createOptimizerRouter({
         ...(flowOptimizer !== undefined ? { optimizer: flowOptimizer } : {}),
+        // GET /optimizer/feedback* — operator view of end-user ratings.
+        ...(feedbackStore !== undefined ? { feedbackStore } : {}),
         operatorAuth,
         auditLog,
         ...(traceAnalyzer !== undefined ? { traceAnalyzer } : {}),

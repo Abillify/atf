@@ -47,6 +47,7 @@ const ALL_TABLES = [
   "assistant_rocketchat_outbox",
   "rocketchat_connect_requests",
   "analysis_artifacts",
+  "execution_feedback",
 ];
 
 describe("verifyRls", () => {

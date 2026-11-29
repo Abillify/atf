@@ -18,6 +18,30 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Runtime** (feedback): end users can rate a single assistant answer.
+  `POST /v1/feedback` takes `{ execution_id, rating: "up"|"down", reasons?, comment? }`,
+  where `execution_id` is the chat completion `id` (`chatcmpl-<uuid>`) or the bare uuid.
+  `GET` and `DELETE /v1/feedback/:executionId` read and retract the caller's own rating.
+  A rating is accepted only for an execution whose replay snapshot belongs to the caller
+  (same tenant, and the same verified email or subject when the snapshot records a user).
+  Any other execution answers 404, the same as an unknown id. Rating the same answer
+  again replaces the earlier vote, so a client can store the thumb immediately and add the
+  explanation later. The routes are mounted when `REPLAY_ENABLED=true`, because without
+  snapshots there is nothing to verify ownership against or to optimize with.
+- **Runtime** (optimizer): the self-optimizing loop uses these ratings. Rejected answers
+  become "must improve" eval cases: the old answer is passed to the judge as a
+  counter-example, never as the reference, together with the users' reasons and
+  explanations. Rated cases come before unrated ones, so a bounded `maxSamples` keeps the
+  answers users cared about. The users' explanations are appended to the generator goal.
+  `useFeedback` (default `true`) and `feedbackOnly` control this per run, and each run
+  reports `feedback: { rejectedCases, confirmedCases, comments }`. Operators read ratings
+  through `GET /optimizer/feedback` and `GET /optimizer/feedback/summary`.
+- **Runtime** (database): migration 55 adds `execution_feedback` with tenant row level
+  security, plus a retention target (age purge on `updated_at`, subject erasure on
+  `user_id`).
+
 ### Fixed
 
 - **Runtime** (memory): recalled memories are injected newest first, each labelled with

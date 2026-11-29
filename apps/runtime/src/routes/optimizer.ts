@@ -47,8 +47,15 @@ import {
   buildCanaryInstruction,
 } from "../graph/routing-advisor.js";
 import { normalizeExecutionId } from "../util/execution-id.js";
+import type { ExecutionFeedbackStore, FeedbackRating } from "../feedback/execution-feedback.js";
 
 export interface OptimizerRouterDeps {
+  /**
+   * End-user answer ratings (POST /v1/feedback). Enables
+   * `GET /optimizer/feedback` and `GET /optimizer/feedback/summary`; both
+   * answer 501 without it.
+   */
+  feedbackStore?: ExecutionFeedbackStore;
   /**
    * The self-optimizing loop (OPTIMIZER_ENABLED). Optional: routing advice and
    * trace analysis work without it; its own endpoints answer 501 then.
@@ -118,6 +125,7 @@ export function createOptimizerRouter(deps: OptimizerRouterDeps): Hono {
     defaultLlm,
     modelQuality,
     flowsDir,
+    feedbackStore,
   } = deps;
 
   const optimizerDisabled = (c: import("hono").Context) =>
@@ -161,6 +169,41 @@ export function createOptimizerRouter(deps: OptimizerRouterDeps): Hono {
     operatorAuth === undefined
       ? "anonymous"
       : (resolvedActors.get(c.req.raw) ?? "unknown");
+
+  // -------------------------------------------------------------------------
+  // GET /optimizer/feedback?flowId=&rating=up|down&since=&withComment=true&limit=
+  // GET /optimizer/feedback/summary?flowId=&since=
+  //   Operator view of end-user answer ratings: what users rejected, why, and
+  //   in their own words — the same signal the optimizer folds into its eval
+  //   dataset. Read-only; tenant-wide on the operator plane.
+  // -------------------------------------------------------------------------
+  const feedbackDisabled = (c: import("hono").Context) =>
+    c.json(
+      { error: { message: "Answer feedback is not enabled (requires REPLAY_ENABLED=true)", type: "not_configured" } },
+      501,
+    );
+  const feedbackFilter = (c: import("hono").Context) => {
+    const rating = c.req.query("rating");
+    const since = c.req.query("since");
+    const limit = Number(c.req.query("limit") ?? "100");
+    return {
+      ...(c.req.query("flowId") ? { flowId: c.req.query("flowId") as string } : {}),
+      ...(c.req.query("tenantId") ? { tenantId: c.req.query("tenantId") as string } : {}),
+      ...(rating === "up" || rating === "down" ? { rating: rating as FeedbackRating } : {}),
+      ...(since !== undefined && !Number.isNaN(Date.parse(since)) ? { since: new Date(since).toISOString() } : {}),
+      ...(c.req.query("withComment") === "true" ? { withComment: true } : {}),
+      limit: Number.isFinite(limit) ? Math.min(Math.max(Math.floor(limit), 1), 1000) : 100,
+    };
+  };
+  app.get("/feedback", async (c) => {
+    if (feedbackStore === undefined) return feedbackDisabled(c);
+    return c.json({ feedback: await feedbackStore.list(feedbackFilter(c)) });
+  });
+  app.get("/feedback/summary", async (c) => {
+    if (feedbackStore === undefined) return feedbackDisabled(c);
+    const { limit: _limit, rating: _rating, withComment: _wc, ...filter } = feedbackFilter(c);
+    return c.json({ flows: await feedbackStore.summary(filter) });
+  });
 
   // -------------------------------------------------------------------------
   // GET /optimizer/routing-advice

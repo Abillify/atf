@@ -6555,6 +6555,217 @@
         "x-enabled-when": "config.mcpServers.length > 0"
       }
     },
+    "/v1/feedback": {
+      "post": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "Inference-plane endpoint",
+        "operationId": "post__v1_feedback",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "feedbackStore !== undefined"
+      }
+    },
+    "/v1/feedback/{executionId}": {
+      "get": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "Inference-plane endpoint",
+        "operationId": "get__v1_feedback_executionId_",
+        "parameters": [
+          {
+            "name": "executionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "feedbackStore !== undefined"
+      },
+      "delete": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "Inference-plane endpoint",
+        "operationId": "delete__v1_feedback_executionId_",
+        "parameters": [
+          {
+            "name": "executionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "feedbackStore !== undefined"
+      }
+    },
+    "/optimizer/feedback": {
+      "get": {
+        "tags": [
+          "Optimizer"
+        ],
+        "summary": "Flow optimizer: routing advice and trace analysis",
+        "operationId": "get__optimizer_feedback",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/optimizer/feedback/summary": {
+      "get": {
+        "tags": [
+          "Optimizer"
+        ],
+        "summary": "Flow optimizer: routing advice and trace analysis",
+        "operationId": "get__optimizer_feedback_summary",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/optimizer/routing-advice": {
       "get": {
         "tags": [

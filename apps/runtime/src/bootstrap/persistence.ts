@@ -134,6 +134,7 @@ const RLS_TENANT_TABLES = [
   "assistant_rocketchat_outbox",
   "rocketchat_connect_requests",
   "analysis_artifacts",
+  "execution_feedback",
 ] as const;
 
 /**
