@@ -48,6 +48,51 @@ describe("transaction capability negotiation", () => {
     ).rejects.toThrow(/required.*did not advertise/u);
   });
 
+  test("required mode degrades for a server outside the audience mesh", async () => {
+    const provider = {
+      getTransactionCapabilities: async () => undefined,
+    };
+    expect(
+      await shouldIssueTransaction(provider, "erp", {
+        AGENT_TRANSACTION_SECRET: SECRET,
+        AGENT_TRANSACTION_ENFORCEMENT: "required",
+        AGENT_TRANSACTION_AUDIENCES: JSON.stringify({
+          records: "records-service",
+        }),
+      }),
+    ).toBe(false);
+  });
+
+  test("required mode still fails closed for a server inside the mesh", async () => {
+    const provider = {
+      getTransactionCapabilities: async () => undefined,
+    };
+    await expect(
+      shouldIssueTransaction(provider, "records", {
+        AGENT_TRANSACTION_SECRET: SECRET,
+        AGENT_TRANSACTION_ENFORCEMENT: "required",
+        AGENT_TRANSACTION_AUDIENCES: JSON.stringify({
+          records: "records-service",
+        }),
+      }),
+    ).rejects.toThrow(/required.*did not advertise/u);
+  });
+
+  test("a blank or unparsable audience list keeps required fail-closed", async () => {
+    const provider = {
+      getTransactionCapabilities: async () => undefined,
+    };
+    for (const audiences of ["", "   ", "{ not json", "[]", "null"]) {
+      await expect(
+        shouldIssueTransaction(provider, "records", {
+          AGENT_TRANSACTION_SECRET: SECRET,
+          AGENT_TRANSACTION_ENFORCEMENT: "required",
+          AGENT_TRANSACTION_AUDIENCES: audiences,
+        }),
+      ).rejects.toThrow(/required.*did not advertise/u);
+    }
+  });
+
   test("fails closed when the peer requires v1 but signing is unavailable", async () => {
     const provider = {
       getTransactionCapabilities: async () => ({

@@ -83,9 +83,45 @@ export async function negotiateCapabilities(
 }
 
 /**
+ * True when `serverName` participates in the transaction mesh, i.e. is listed in
+ * `AGENT_TRANSACTION_AUDIENCES`.
+ *
+ * `required` enforcement can only ever be satisfied by a peer that implements
+ * the transaction protocol. Demanding an envelope from a peer that never
+ * advertised — and cannot read — one does not add integrity, it only disables
+ * that server's tools. The audience map is the deployment's authoritative list
+ * of transaction-capable servers, so it also defines where failing closed is
+ * meaningful.
+ *
+ * Deliberately permissive in the other direction: when the map is unset, blank
+ * or unparsable, every server is treated as a peer and `required` keeps its
+ * original fail-closed behaviour. A malformed audience list must never become a
+ * way to opt out of enforcement. `audiencesFromEnv()` in `orchestrator.ts` is
+ * the strict counterpart used when actually minting a token.
+ */
+export function isTransactionMeshPeer(
+  env: Record<string, string | undefined>,
+  serverName: string,
+): boolean {
+  const raw = env.AGENT_TRANSACTION_AUDIENCES;
+  if (raw === undefined || raw.trim() === "") return true;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return true;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return true;
+  }
+  return Object.hasOwn(parsed, serverName);
+}
+
+/**
  * Decides whether a dispatch may carry a v1 transaction envelope.
  * Discovery never consumes an invocation ID. Optional mode deliberately falls
- * back to a legacy call; required mode fails closed before the tool executes.
+ * back to a legacy call; required mode fails closed before the tool executes —
+ * for mesh peers only, see `isTransactionMeshPeer`.
  */
 export async function shouldIssueTransaction(
   provider: CapabilityProvider,
@@ -121,7 +157,10 @@ export async function shouldIssueTransaction(
       env.TRANSACTION_SIGNING_KEY !== "");
 
   if (!negotiation.negotiated) {
-    if (enforcement === "required") {
+    if (
+      enforcement === "required" &&
+      isTransactionMeshPeer(env, serverName)
+    ) {
       throw new Error(
         `Transaction protocol v1 is required but server "${serverName}" did not advertise it`,
       );
