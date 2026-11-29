@@ -18,6 +18,28 @@ releases:
 
 ## [Unreleased]
 
+## [0.31.3] - 2026-11-29
+
+### Fixed
+
+- **Runtime** (assistants): a mirror outbox row whose `payload` is stored as a JSON
+  string is now unwrapped before delivery. Rows written before the enqueue cast became
+  `$7::text::jsonb` hold a double-encoded entry, so `appendProjected` received a string
+  where a transcript entry was expected and every delivery of such a row failed. The JSON
+  repair migration left `assistant_mirror_outbox` out because it is protected by row level
+  security, so the rows are still there and are now read correctly instead of retried
+  forever. A row whose payload cannot be parsed at all is retried and then parked — past
+  `MAX_DELIVERY_ATTEMPTS` its `available_at` moves out of reach rather than being marked
+  delivered, so a poisoned row stops consuming the delivery loop but stays visible as
+  undelivered backlog for a later fix.
+- **Runtime** (assistants): an assistant turn with no text no longer projects to
+  Vectorsearch. A turn that ends in a tool call has empty final content, and the
+  Vectorsearch `ingest` tool requires `content` to be non-empty, so the projection was
+  rejected with HTTP 400 on every such turn and logged as
+  `assistant_transcript_completion_projection_failed`. The transcript record itself is
+  still written unchanged — only the retrieval projection is skipped, reported once as
+  `assistant_transcript_completion_projection_skipped`.
+
 ## [0.31.2] - 2026-11-29
 
 ### Added
@@ -2122,7 +2144,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.31.2...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.31.3...HEAD
+[0.31.3]: https://github.com/Abillify/atf/compare/v0.31.2...v0.31.3
 [0.31.2]: https://github.com/Abillify/atf/compare/v0.31.1...v0.31.2
 [0.31.1]: https://github.com/Abillify/atf/compare/v0.31.0...v0.31.1
 [0.31.0]: https://github.com/Abillify/atf/compare/v0.30.0...v0.31.0
