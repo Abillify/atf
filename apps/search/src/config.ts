@@ -822,6 +822,21 @@ export interface ApiOidcIssuerConfig {
   scopesClaim?: string;
   /** Optional claim for client-id/audience binding. */
   clientIdClaim?: string;
+  /**
+   * Space- or comma-separated scopes added to every verified token from this
+   * issuer, on top of whatever `scopesClaim` carries. Default: none.
+   *
+   * For machine clients whose provider cannot be given the full scope set: an
+   * IdP that only ever issues `vectorsearch.read` for an app client still has
+   * to reach write endpoints, e.g. when a runtime projects assistant sessions.
+   * The grant is a property of this trusted issuer, so it stays scoped to it and
+   * other issuers are untouched — it is not a code-level issuer match.
+   *
+   * SECURITY: this widens access without the IdP's knowledge. Prefer granting
+   * the scope at the provider; use this only where that is impossible, and keep
+   * tenant isolation on so the widened scope cannot cross tenants.
+   */
+  grantScopes?: string;
 }
 
 /**
@@ -1108,6 +1123,7 @@ export function loadConfig(): Config {
         "tenantClaim",
         "scopesClaim",
         "clientIdClaim",
+        "grantScopes",
       ]) {
         if (e[key] !== undefined && typeof e[key] !== "string") {
           throw new Error(
@@ -1134,6 +1150,9 @@ export function loadConfig(): Config {
           : {}),
         ...(e["clientIdClaim"] !== undefined
           ? { clientIdClaim: e["clientIdClaim"] as string }
+          : {}),
+        ...(e["grantScopes"] !== undefined
+          ? { grantScopes: e["grantScopes"] as string }
           : {}),
       };
     });
