@@ -18,6 +18,36 @@ releases:
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-11-29
+
+### Fixed
+
+- **Runtime** (assistants): the Vectorsearch session projection now honours
+  `AGENT_TRANSACTION_ENFORCEMENT=required`. A blanket `catch` around capability
+  negotiation turned every negotiation or minting error into a silent legacy
+  call, so a peer that does not advertise the transaction protocol — or a
+  missing signing key — was downgraded to an unauthenticated request instead of
+  failing closed. Negotiation errors now propagate; because every caller treats
+  a failed projection as a warning, a rejected projection costs the projection
+  and never the assistant turn.
+- **Runtime** (assistants): the projection envelope binds the identity the peer
+  actually verifies. Vectorsearch is a token-exchange peer, so it authenticates
+  the exchanged subject rather than the caller's login `sub`; the envelope
+  carried the login `sub` and the peer answered every call with
+  `TRANSACTION_IDENTITY_MISMATCH`. The envelope now carries the exchanged
+  subject and skips caller-session binding for exchange peers, matching the
+  rule flow tool dispatch already follows. The silent fallback above had masked
+  this, so session search quietly lost its content results.
+- **Runtime** (assistants): each projection dispatch gets its own execution id.
+  The transaction budget accumulates usage per execution id and never releases
+  it, so the fixed ids — `session-search`, shared by every caller, and
+  `session-index-<documentId>` — exhausted `AGENT_TRANSACTION_MAX_TOOL_CALLS`
+  (default 100) permanently: after that many dispatches minting failed for good.
+- **Runtime** (assistants): projection ledger records no longer copy session
+  content. The committed evidence was the peer's result text, which duplicated
+  assistant conversation content into `invocation_ledger` (Postgres/Redis);
+  only the outcome is recorded now.
+
 ## [0.31.0] - 2026-11-28
 
 ### Added
@@ -2055,7 +2085,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.31.0...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.31.1...HEAD
+[0.31.1]: https://github.com/Abillify/atf/compare/v0.31.0...v0.31.1
 [0.31.0]: https://github.com/Abillify/atf/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/Abillify/atf/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/Abillify/atf/compare/v0.28.1...v0.29.0
