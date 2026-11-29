@@ -226,22 +226,35 @@ export function createAssistantLearnNodeHandler(
         });
       }
       if (persistedAssistantEvent !== undefined) {
-        try {
-          await assistants.indexSessionDocument({
-            scope,
-            conversationId,
-            documentId: persistedAssistantEvent.id,
-            content: persistedAssistantEvent.content,
-            kind: "event",
-            sequence: persistedAssistantEvent.sequence ?? 0,
-            token: ctx.ssoToken,
-          });
-        } catch (error) {
+        // A turn that ended in a tool call carries an empty assistant message.
+        // Vectorsearch rejects an empty document ("content: Too small: expected
+        // string to have >=1 characters"), so projecting it always fails with
+        // HTTP 400 and only produces noise. There is nothing to retrieve from a
+        // contentless turn — skip the projection, keep the transcript record.
+        if (persistedAssistantEvent.content.trim() === "") {
           runtime.onNodeDiagnostic?.(node.id, {
-            level: "warn",
-            code: "assistant_transcript_completion_projection_failed",
-            message: error instanceof Error ? error.message : String(error),
+            level: "info",
+            code: "assistant_transcript_completion_projection_skipped",
+            message: "The final assistant message has no text; its Vectorsearch projection was skipped.",
           });
+        } else {
+          try {
+            await assistants.indexSessionDocument({
+              scope,
+              conversationId,
+              documentId: persistedAssistantEvent.id,
+              content: persistedAssistantEvent.content,
+              kind: "event",
+              sequence: persistedAssistantEvent.sequence ?? 0,
+              token: ctx.ssoToken,
+            });
+          } catch (error) {
+            runtime.onNodeDiagnostic?.(node.id, {
+              level: "warn",
+              code: "assistant_transcript_completion_projection_failed",
+              message: error instanceof Error ? error.message : String(error),
+            });
+          }
         }
       }
     }
