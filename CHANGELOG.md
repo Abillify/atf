@@ -18,6 +18,8 @@ releases:
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-11-29
+
 ### Added
 
 - **Runtime** (feedback): end users can rate a single assistant answer.
@@ -2176,7 +2178,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.31.3...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.32.0...HEAD
+[0.32.0]: https://github.com/Abillify/atf/compare/v0.31.3...v0.32.0
 [0.31.3]: https://github.com/Abillify/atf/compare/v0.31.2...v0.31.3
 [0.31.2]: https://github.com/Abillify/atf/compare/v0.31.1...v0.31.2
 [0.31.1]: https://github.com/Abillify/atf/compare/v0.31.0...v0.31.1
