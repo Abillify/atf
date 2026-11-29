@@ -86,6 +86,8 @@ export interface EngineResult {
   mediaStore: InMemoryMediaStore;
   debugTraceStore: InMemoryDebugTraceStore;
   replayStore: ReplayStore | undefined;
+  /** End-user answer ratings; present exactly when snapshots are captured. */
+  feedbackStore: import("../feedback/execution-feedback.js").ExecutionFeedbackStore | undefined;
   replayService: ReplayService | undefined;
   replayExecutor: ReplayExecutor;
   /** Completes the bootstrap cycle once the central admission gate is available. */
@@ -302,6 +304,18 @@ export async function buildEngine(
         : new InMemoryReplayStore()
       : undefined;
 
+  // ── End-user answer feedback (joins the snapshots above) ──────────────────
+  let feedbackStore: EngineResult["feedbackStore"];
+  if (replayStore !== undefined) {
+    const { PostgresExecutionFeedbackStore, InMemoryExecutionFeedbackStore } = await import(
+      "../feedback/execution-feedback.js"
+    );
+    feedbackStore =
+      database !== undefined
+        ? new PostgresExecutionFeedbackStore(database, logger)
+        : new InMemoryExecutionFeedbackStore();
+  }
+
   let replayAdmission: ExecutionAdmissionService | undefined;
   const replayExecutor: ReplayExecutor = async (flowId, msgs, md) => {
     const meta = { ...(md ?? {}) };
@@ -410,6 +424,8 @@ export async function buildEngine(
         // back to the generator model inside the optimizer when absent.
         analyzerModel: judgeModel,
         debugTraceStore,
+        // Thumbs up/down + explanations from chat users (POST /v1/feedback).
+        ...(feedbackStore !== undefined ? { feedbackStore } : {}),
         // File flows (FLOWS_DIR) in source form, like the Studio edits them.
         fileFlows: (id) =>
           (flowRegistry.getSource?.(id)?.definition as FlowDefinition | undefined) ?? flowRegistry.get(id),
@@ -453,6 +469,7 @@ export async function buildEngine(
     mediaStore,
     debugTraceStore,
     replayStore,
+    feedbackStore,
     replayService,
     replayExecutor,
     setReplayAdmission(admission) {

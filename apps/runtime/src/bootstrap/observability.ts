@@ -63,6 +63,7 @@ import {
 } from "../observability/retention-targets.js";
 import {
   analysisArtifactRetentionTarget,
+  executionFeedbackRetentionTarget,
   answerCitationsRetentionTarget,
   assistantDataRetentionTarget,
   assistantWorkspaceRetentionTarget,
@@ -389,6 +390,8 @@ export function buildObservability(
         // The table always exists (migration 50); with the feature off it
         // simply stays empty, so the age purge is a cheap no-op.
         answerCitationsRetentionTarget(database),
+        // Migration 55; empty (cheap no-op) until a client sends feedback.
+        executionFeedbackRetentionTarget(database),
       );
     }
     if (semanticCache !== undefined) {

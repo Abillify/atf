@@ -1784,6 +1784,43 @@ export const MIGRATIONS: readonly Migration[] = [
          ON assistant_sessions USING GIN (tags)`,
     ],
   },
+  {
+    version: 55,
+    name: "execution_feedback — end-user answer ratings for optimization",
+    statements: [
+      // One thumbs-up/down per (tenant, execution, user), with optional reason
+      // tags and a free-text explanation (negative ratings). Keyed on the
+      // execution so it joins the replay snapshot the optimizer mines; no FK to
+      // execution_snapshots because snapshots are age-purged independently and
+      // a rating must survive (or be purged by its own retention target).
+      `CREATE TABLE IF NOT EXISTS execution_feedback (
+         tenant_id       TEXT NOT NULL,
+         execution_id    UUID NOT NULL,
+         flow_id         TEXT NOT NULL,
+         user_id         TEXT NOT NULL CHECK (length(btrim(user_id)) > 0),
+         conversation_id TEXT,
+         assistant_id    TEXT,
+         rating          TEXT NOT NULL CHECK (rating IN ('up', 'down')),
+         reasons         JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(reasons) = 'array'),
+         comment         TEXT CHECK (comment IS NULL OR length(comment) <= 2000),
+         created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+         updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+         PRIMARY KEY (tenant_id, execution_id, user_id)
+       )`,
+      `CREATE INDEX IF NOT EXISTS execution_feedback_execution_idx
+         ON execution_feedback (execution_id)`,
+      `CREATE INDEX IF NOT EXISTS execution_feedback_flow_updated_idx
+         ON execution_feedback (flow_id, updated_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS execution_feedback_tenant_user_idx
+         ON execution_feedback (tenant_id, user_id)`,
+      `ALTER TABLE execution_feedback ENABLE ROW LEVEL SECURITY`,
+      `ALTER TABLE execution_feedback FORCE ROW LEVEL SECURITY`,
+      `DROP POLICY IF EXISTS tenant_isolation ON execution_feedback`,
+      `CREATE POLICY tenant_isolation ON execution_feedback
+         USING (tenant_id = current_setting('app.current_tenant', true))
+         WITH CHECK (tenant_id = current_setting('app.current_tenant', true))`,
+    ],
+  },
 ];
 export const LATEST_SCHEMA_VERSION: number = MIGRATIONS.reduce(
   (max, m) => Math.max(m.version, max),

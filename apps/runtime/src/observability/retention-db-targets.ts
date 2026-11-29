@@ -44,6 +44,7 @@ export const DB_RETENTION_TARGET = {
   rocketchatConnectRequests: "rocketchat_connect_requests",
   autopilotRuns: "autopilot_runs",
   answerCitations: "answer_citations",
+  executionFeedback: "execution_feedback",
 } as const;
 
 /**
@@ -361,6 +362,28 @@ export function answerCitationsRetentionTarget(db: Database): RetentionTarget {
       if (clause === undefined) return 0;
       return db.withOperator((op) =>
         deleteCount(op, `DELETE FROM answer_citations WHERE ${clause.where}`, clause.params),
+      );
+    },
+  };
+}
+
+/**
+ * End-user answer feedback (`execution_feedback`, migration 55): age purge on
+ * `updated_at`, subject erase on `user_id` within the tenant. Comments are
+ * free text written by the user, so they follow the user on erasure.
+ */
+export function executionFeedbackRetentionTarget(db: Database): RetentionTarget {
+  return {
+    name: DB_RETENTION_TARGET.executionFeedback,
+    purgeOlderThan: (cutoffIso) =>
+      db.withOperator((op) =>
+        deleteCount(op, `DELETE FROM execution_feedback WHERE updated_at < $1`, [cutoffIso]),
+      ),
+    eraseSubject: async (subject) => {
+      const clause = subjectClause(subject, "tenant_id", ["user_id"]);
+      if (clause === undefined) return 0;
+      return db.withOperator((op) =>
+        deleteCount(op, `DELETE FROM execution_feedback WHERE ${clause.where}`, clause.params),
       );
     },
   };

@@ -44,7 +44,8 @@ import type { FlowStore } from "./flow-store.js";
 import type { FlowExecutor } from "../eval/eval-runner.js";
 import type { Judge, EvalCase, CaseResult } from "../eval/eval-runner.js";
 import type { Logger } from "../observability/logger.js";
-import { buildAutoEvalDataset } from "../eval/auto-eval.js";
+import { buildAutoEvalDataset, verdictOf } from "../eval/auto-eval.js";
+import type { ExecutionFeedback, ExecutionFeedbackStore } from "../feedback/execution-feedback.js";
 import { runEval } from "../eval/eval-runner.js";
 import {
   generatePromptVariants,
@@ -139,6 +140,15 @@ export interface OptimizerConfig {
    * E.g. "Improve factual accuracy for German legal debt-collection text."
    */
   optimizationGoal?: string;
+  /**
+   * Use end-user answer ratings (thumbs up/down + explanations) when a feedback
+   * store is wired: rejected answers become "must improve" eval cases, rated
+   * cases are preferred over unrated ones, and the users' explanations are
+   * appended to the generator goal. Default true.
+   */
+  useFeedback?: boolean;
+  /** Build the dataset ONLY from rated snapshots (requires feedback). Default false. */
+  feedbackOnly?: boolean;
   /** Suggest temperature changes alongside prompt rewrites. Default false. */
   suggestTemperature?: boolean;
   /** Eval concurrency. Default 2. */
@@ -246,6 +256,8 @@ export interface OptimizationRun {
   status: OptimizationRunStatus;
   /** Number of production snapshots used to build the eval dataset. */
   sampleCount: number;
+  /** End-user ratings that shaped the dataset (when a feedback store is wired). */
+  feedback?: { rejectedCases: number; confirmedCases: number; comments: number };
   /** Avg judge score of the current (baseline) flow before any changes. */
   baselineScore?: number;
   /** Per-case baseline eval detail — the reference every variant is compared against. */
@@ -382,6 +394,8 @@ class FlowOptimizerImpl implements FlowOptimizer {
     private readonly fileFlows?: (flowId: string) => FlowDefinition | undefined,
     /** Optional: makes a synthetic definition runnable, see {@link FlowOptimizerDeps.registerFlow}. */
     private readonly registerFlow?: (def: FlowDefinition) => () => void,
+    /** Optional: end-user answer ratings, see {@link FlowOptimizerDeps.feedbackStore}. */
+    private readonly feedbackStore?: ExecutionFeedbackStore,
   ) {}
 
   /**
@@ -531,6 +545,20 @@ class FlowOptimizerImpl implements FlowOptimizer {
         );
       }
 
+      // End-user ratings of the mined executions (best-effort: a failing
+      // feedback lookup degrades to the unrated dataset, never fails the run).
+      let feedback: Map<string, ExecutionFeedback[]> | undefined;
+      if (this.feedbackStore !== undefined && config.useFeedback !== false) {
+        try {
+          feedback = await this.feedbackStore.forExecutions(flowSnapshots.map((s) => s.executionId));
+        } catch (err) {
+          this.logger?.warn("Optimizer: feedback lookup failed — continuing unrated", {
+            flowId: config.flowId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+
       // Build eval dataset from production snapshots.
       const dataset = buildAutoEvalDataset(flowSnapshots, {
         maxCases: maxSamples,
@@ -539,7 +567,21 @@ class FlowOptimizerImpl implements FlowOptimizer {
           "Does the assistant's answer correctly and completely address the user's question? Is it factually grounded in the conversation context?",
         judgeThreshold: 0.7,
         dedupe: true,
+        ...(feedback !== undefined ? { feedback } : {}),
+        ...(feedback !== undefined && config.feedbackOnly === true ? { ratedOnly: true } : {}),
       });
+      const goal = composeOptimizationGoal(config.optimizationGoal, dataset.cases, feedback);
+      if (feedback !== undefined) {
+        const rated = dataset.cases.map((c) => c.metadata?.userRating);
+        run.feedback = {
+          rejectedCases: rated.filter((r) => r === "down").length,
+          confirmedCases: rated.filter((r) => r === "up").length,
+          comments: dataset.cases.reduce(
+            (n, c) => n + (Array.isArray(c.metadata?.userComments) ? (c.metadata.userComments as unknown[]).length : 0),
+            0,
+          ),
+        };
+      }
 
       if (dataset.cases.length < minSamples) {
         return this.finishRun(
@@ -620,8 +662,8 @@ class FlowOptimizerImpl implements FlowOptimizer {
                 ...(config.scopeNodeIds !== undefined
                   ? { scopeNodeIds: config.scopeNodeIds }
                   : {}),
-                ...(config.optimizationGoal !== undefined
-                  ? { goal: config.optimizationGoal }
+                ...(goal !== undefined
+                  ? { goal }
                   : {}),
               },
             );
@@ -698,8 +740,8 @@ class FlowOptimizerImpl implements FlowOptimizer {
             this.generatorModel,
             {
               count: requestedCount,
-              ...(config.optimizationGoal !== undefined
-                ? { optimizationGoal: config.optimizationGoal }
+              ...(goal !== undefined
+                ? { optimizationGoal: goal }
                 : {}),
               ...(analysisContext !== undefined ? { analysisContext } : {}),
               ...(config.modelCandidates !== undefined
@@ -725,8 +767,8 @@ class FlowOptimizerImpl implements FlowOptimizer {
           }
           const variantOptions: GenerateVariantsOptions = {
             count: requestedCount,
-            ...(config.optimizationGoal !== undefined
-              ? { optimizationGoal: config.optimizationGoal }
+            ...(goal !== undefined
+              ? { optimizationGoal: goal }
               : {}),
             ...(config.suggestTemperature !== undefined
               ? { suggestTemperature: config.suggestTemperature }
@@ -1129,7 +1171,48 @@ export interface FlowOptimizerDeps {
    * which the runtime's executor does not resolve.
    */
   registerFlow?: (def: FlowDefinition) => () => void;
+  /**
+   * End-user answer ratings (`POST /v1/feedback`). Rejected answers become
+   * "must improve" eval cases and their explanations steer variant generation.
+   */
+  feedbackStore?: ExecutionFeedbackStore;
 }
+
+/**
+ * Appends what users complained about to the generator goal, so variants target
+ * observed problems instead of generic "be better". Pure; exported for tests.
+ */
+export function composeOptimizationGoal(
+  base: string | undefined,
+  cases: readonly { metadata?: Record<string, unknown> }[],
+  feedback: ReadonlyMap<string, readonly ExecutionFeedback[]> | undefined,
+): string | undefined {
+  if (feedback === undefined) return base;
+  const rejected = cases.filter((c) => c.metadata?.userRating === "down");
+  if (rejected.length === 0) return base;
+  const reasonCount = new Map<string, number>();
+  const comments: string[] = [];
+  for (const c of rejected) {
+    for (const r of (c.metadata?.userReasons as string[] | undefined) ?? []) reasonCount.set(r, (reasonCount.get(r) ?? 0) + 1);
+    for (const t of (c.metadata?.userComments as string[] | undefined) ?? []) comments.push(t);
+  }
+  const lines = [
+    base ?? "Improve answer quality.",
+    "",
+    `End users rejected ${rejected.length} of the sampled production answers.`,
+  ];
+  if (reasonCount.size > 0) {
+    lines.push(
+      `Most reported problems: ${[...reasonCount].sort((a, b) => b[1] - a[1]).map(([r, n]) => `${r} (${n})`).join(", ")}.`,
+    );
+  }
+  for (const t of comments.slice(0, 10)) lines.push(`- User: "${t.replace(/\s+/g, " ").slice(0, 300)}"`);
+  lines.push("Fix these problems without regressing answers users confirmed as helpful.");
+  return lines.join("\n");
+}
+
+// Re-exported for callers that aggregate ratings outside the optimizer.
+export { verdictOf };
 
 /**
  * Creates a {@link FlowOptimizer}. All dependencies are injected so the
@@ -1147,5 +1230,6 @@ export function createFlowOptimizer(deps: FlowOptimizerDeps): FlowOptimizer {
     deps.debugTraceStore,
     deps.fileFlows,
     deps.registerFlow,
+    deps.feedbackStore,
   );
 }
