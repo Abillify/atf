@@ -1,6 +1,6 @@
 {
     "name": "@atf/gate",
-    "version": "0.31.2",
+    "version": "0.31.3",
     "private": true,
     "author": "Abillify Technology GmbH <info@abillify.me>",
     "license": "Elastic-2.0",
