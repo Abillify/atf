@@ -84,6 +84,13 @@ import crypto from "node:crypto";
 
 export interface ChatRouterOptions {
   costTracker?: BudgetService;
+  /**
+   * Per-process media store behind `/v1/media/:id`. When set, user images that
+   * reference it are inlined as data URLs before provider dispatch.
+   */
+  mediaStore?: import("../../graph/media-store.js").MediaStore;
+  /** Public base URL of `/v1/media` links (MEDIA_BASE_URL), for absolute links. */
+  mediaBaseUrl?: string;
   metrics?: Metrics;
   /** Semantic LLM response fallback policy; defaults to legacy. */
   llmStreamFallbackPolicy?: import("../../llm-stream-fallback-policy.js").LlmStreamFallbackPolicy;
