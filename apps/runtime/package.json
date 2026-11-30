@@ -45,7 +45,7 @@
     "@atf/transaction-contract": "workspace:1.1.0",
     "@aws-sdk/client-bedrock-agent-runtime": "3.1174.0",
     "@huggingface/transformers": "4.3.2",
-    "@langchain/core": "1.5.0",
+    "@langchain/core": "1.5.1",
     "@langchain/langgraph": "1.7.5",
     "@langchain/langgraph-checkpoint": "1.2.3",
     "@modelcontextprotocol/sdk": "1.32.2",
