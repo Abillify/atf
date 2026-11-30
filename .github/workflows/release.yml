@@ -186,7 +186,7 @@ jobs:
           cache-to: type=gha,scope=release-${{ matrix.service }},mode=max
           provenance: false
           sbom: false
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign image (keyless)
         run: cosign sign --yes "${{ env.IMAGE }}@${{ steps.push.outputs.digest }}"
       - name: Attest SLSA build provenance
@@ -344,7 +344,7 @@ jobs:
       # `cosign verify ghcr.io/abillify/charts/atf:<version> --certificate-identity-regexp \
       #  'https://github.com/Abillify/atf/.github/workflows/release.yml@refs/tags/v.*' \
       #  --certificate-oidc-issuer https://token.actions.githubusercontent.com`.
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign Helm chart (keyless)
         run: cosign sign --yes "ghcr.io/abillify/charts/atf@${{ steps.helm.outputs.digest }}"
       - name: Attest Helm chart provenance
