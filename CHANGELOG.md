@@ -18,6 +18,32 @@ releases:
 
 ## [Unreleased]
 
+## [0.32.1] - 2026-11-30
+
+### Fixed
+
+- **Runtime** (memory): recalled user memory can no longer be echoed into an answer
+  as a "remembered context" block. The injected block is now framed as background
+  notes the model must not reproduce, every recognised form of the block is
+  stripped from assistant output, and an answer that consisted of nothing but that
+  block is dropped with a `memory_context_echo_dropped` diagnostic instead of
+  reaching the user as an empty reply.
+- **Runtime** (approvals): an approval denial or approval timeout now reaches the
+  model as a fixed engine notice — the tool call was rejected by policy, was NOT
+  executed and must not be retried — instead of the policy's own JSON. Previously
+  the model read the denial payload as tool output and reported the requested
+  action as completed.
+- **Runtime** (lifecycle): a chat request whose client disconnects is now
+  cancelled instead of running to completion. The in-flight model call and graph
+  execution abort and the flow is recorded as cancelled with a `client_abort`
+  reason, which also stops a disconnected request from holding a global
+  concurrency slot.
+- **Runtime** (media): image parts that point at this service's own media store are
+  resolved to inline data URLs before the model call. A second turn that repeats an
+  earlier attachment no longer sends a URL the model cannot fetch, and a media id
+  that is gone is replaced by an explicit placeholder instead of a broken
+  reference.
+
 ## [0.32.0] - 2026-11-29
 
 ### Added
@@ -2178,7 +2204,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.32.0...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.32.1...HEAD
+[0.32.1]: https://github.com/Abillify/atf/compare/v0.32.0...v0.32.1
 [0.32.0]: https://github.com/Abillify/atf/compare/v0.31.3...v0.32.0
 [0.31.3]: https://github.com/Abillify/atf/compare/v0.31.2...v0.31.3
 [0.31.2]: https://github.com/Abillify/atf/compare/v0.31.1...v0.31.2
