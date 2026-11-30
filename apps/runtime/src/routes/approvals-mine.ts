@@ -26,9 +26,19 @@ import crypto from "node:crypto";
 import type { ApprovalRegistry } from "../graph/approval-gate.js";
 import { TOKEN_KEY } from "../middleware/auth.js";
 import type { AuthContext } from "../middleware/auth.js";
+import type { AuditLog } from "../observability/audit-log.js";
+import {
+  AUDIT_UNAVAILABLE_BODY,
+  AUDIT_UNAVAILABLE_STATUS,
+} from "../compliance/regulated-actions.js";
 
 export interface ApprovalsMineRouterDeps {
   approvalGate: ApprovalRegistry;
+  /**
+   * Durable audit trail for in-chat decisions (N-28). Same regulated action
+   * (`approvals.resolve`) as the operator/link plane, `via: "chat"`.
+   */
+  auditLog?: AuditLog;
 }
 
 function ownerKeyOf(token: string | undefined): string | undefined {
@@ -40,7 +50,7 @@ export function createApprovalsMineRouter(
   deps: ApprovalsMineRouterDeps,
 ): Hono<AuthContext> {
   const router = new Hono<AuthContext>();
-  const { approvalGate } = deps;
+  const { approvalGate, auditLog } = deps;
 
   // GET /v1/approvals/mine
   // Pending approvals opened by THIS caller (bearer-hash match). The chat UI
@@ -66,6 +76,8 @@ export function createApprovalsMineRouter(
         requestedAt: p.requestedAt,
       })),
       timeoutMs: approvalGate.timeoutMs,
+      // Server clock, so clients can correct their countdown for clock skew.
+      now: new Date().toISOString(),
     });
   });
 
@@ -105,6 +117,28 @@ export function createApprovalsMineRouter(
     if (!ok) {
       // Settled between the list and the resolve (timeout / operator decided).
       return ctx.json({ error: "already resolved" }, 409);
+    }
+    // Regulierte Aktion (Req 1.4): only report success once the decision is
+    // durably audited. The approval is already consumed at this point (as on
+    // the link plane); a 503 tells the client the trail is missing.
+    if (auditLog !== undefined) {
+      try {
+        await auditLog.recordRequired({
+          actor: pending.requestedBy ?? "chat-user",
+          action: "approvals.resolve",
+          target: id,
+          outcome: "success",
+          details: {
+            approved: decision === "approved",
+            via: "chat",
+            tool: pending.tool,
+            executionId: pending.executionId,
+            ...(pending.tenantId !== undefined ? { tenantId: pending.tenantId } : {}),
+          },
+        });
+      } catch {
+        return ctx.json(AUDIT_UNAVAILABLE_BODY, AUDIT_UNAVAILABLE_STATUS);
+      }
     }
     return ctx.json({ ok: true, id, decision });
   });

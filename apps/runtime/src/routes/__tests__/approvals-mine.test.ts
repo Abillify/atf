@@ -162,3 +162,81 @@ describe("/v1/approvals/mine", () => {
     expect(body.pending.length).toBe(0);
   });
 });
+
+describe("/v1/approvals/mine decide — audit (N-28)", () => {
+  function mountWithAudit(fail = false) {
+    const gate = createApprovalGate({ enabled: true, timeoutMs: 60_000 });
+    if (gate === undefined) throw new Error("gate disabled");
+    const entries: Array<Record<string, unknown>> = [];
+    const auditLog = {
+      record: () => undefined,
+      recordRequired: async (e: Record<string, unknown>) => {
+        if (fail) throw new Error("db down");
+        entries.push(e);
+      },
+      list: async () => [],
+    } as unknown as import("../../observability/audit-log.js").AuditLog;
+    const app = new Hono<AuthContext>();
+    app.use("*", async (ctx, next) => {
+      const t = ctx.req.header("x-test-token");
+      if (t !== undefined) ctx.set(TOKEN_KEY, t);
+      await next();
+    });
+    app.route("/", createApprovalsMineRouter({ approvalGate: gate, auditLog }));
+    return { app, gate, entries };
+  }
+
+  async function firstId(app: Hono<AuthContext>): Promise<string> {
+    const body = (await (
+      await app.request("/v1/approvals/mine", {
+        headers: { "x-test-token": "token-a" },
+      })
+    ).json()) as { pending: Array<{ id: string }> };
+    return body.pending[0]?.id ?? "";
+  }
+
+  test("writes approvals.resolve with via:chat and the requesting user", async () => {
+    const { app, gate, entries } = mountWithAudit();
+    const decided = gate.request(
+      req({ ownerKey: ownerKey("token-a"), requestedBy: "Chat User" }),
+    );
+    const id = await firstId(app);
+    const res = await app.request(`/v1/approvals/mine/${id}/decide`, {
+      method: "POST",
+      headers: {
+        "x-test-token": "token-a",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ decision: "denied" }),
+    });
+    expect(res.status).toBe(200);
+    expect((await decided).approved).toBe(false);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      actor: "Chat User",
+      action: "approvals.resolve",
+      target: id,
+      details: {
+        approved: false,
+        via: "chat",
+        tool: "abiliware/update_record",
+        executionId: "exec-1",
+      },
+    });
+  });
+
+  test("answers 503 AUDIT_UNAVAILABLE when the audit write fails", async () => {
+    const { app, gate } = mountWithAudit(true);
+    void gate.request(req({ ownerKey: ownerKey("token-a") }));
+    const id = await firstId(app);
+    const res = await app.request(`/v1/approvals/mine/${id}/decide`, {
+      method: "POST",
+      headers: {
+        "x-test-token": "token-a",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ decision: "approved" }),
+    });
+    expect(res.status).toBe(503);
+  });
+});

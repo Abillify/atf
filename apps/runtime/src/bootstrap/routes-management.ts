@@ -355,7 +355,13 @@ export async function registerManagementRoutes(
       const { createApprovalsMineRouter } = await import(
         "../routes/approvals-mine.js"
       );
-      app.route("/", createApprovalsMineRouter({ approvalGate }));
+      app.route(
+        "/",
+        createApprovalsMineRouter({
+          approvalGate,
+          ...(auditLog !== undefined ? { auditLog } : {}),
+        }),
+      );
       logger.info("Caller approvals API enabled at /v1/approvals/mine*");
     }
 

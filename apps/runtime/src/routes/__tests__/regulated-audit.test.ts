@@ -41,6 +41,7 @@ const ROUTE_FILES = [
   "control.ts",
   "tenants.ts",
   "compliance.ts",
+  "approvals-mine.ts",
 ];
 
 describe("Regulated actions use recordRequired (Req 1.5)", () => {
