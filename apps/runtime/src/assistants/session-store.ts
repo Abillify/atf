@@ -30,7 +30,8 @@ const REARMABLE_TOOL_STATUS: ReadonlySet<AssistantToolStatus> = new Set<Assistan
 ]);
 
 /** Conversational state of the last chat turn, surfaced in the session overview. */
-export type AssistantSessionStatus = "running" | "completed" | "error";
+/** "aborted": the user stopped the last turn (N-31) — not an error. */
+export type AssistantSessionStatus = "running" | "completed" | "error" | "aborted";
 
 export interface AssistantSessionSummary {
   conversationId: string;

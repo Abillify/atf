@@ -343,6 +343,26 @@ export function isToolErrorOutput(output: unknown): boolean {
 }
 
 /**
+ * Stable, operator-facing error message for a tool result: names an approval
+ * denial/timeout explicitly instead of the generic "Tool execution failed."
+ * (dashboards read `node_events.error_message`). Undefined for non-errors.
+ */
+export function toolErrorMessageFor(output: unknown): string | undefined {
+  if (!isToolErrorOutput(output)) return undefined;
+  const sanitized =
+    output === APPROVAL_DENIED_TOOL_OUTPUT || output === APPROVAL_TIMED_OUT_TOOL_OUTPUT
+      ? output
+      : sanitizeToolResultOutput(output);
+  if (sanitized === APPROVAL_DENIED_TOOL_OUTPUT) {
+    return "ApprovalDenied: the user rejected this action; it was not executed.";
+  }
+  if (sanitized === APPROVAL_TIMED_OUT_TOOL_OUTPUT) {
+    return "ApprovalTimeout: no decision before the deadline; the action was not executed.";
+  }
+  return "Tool execution failed.";
+}
+
+/**
  * Bounded, operator-only excerpt of the raw failure text inside an MCP error
  * result (first text part, or a string `error`/`message`). Never fed to the
  * model or the client stream; used only for server-side diagnostics so a gate

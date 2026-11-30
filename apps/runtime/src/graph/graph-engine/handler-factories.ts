@@ -132,6 +132,10 @@ import { computeFlowDigest, subflowVersionsOf } from "../flow-revision.js";
 import { createToolCallbacks } from "./run-tool-callbacks.js";
 import { createNodeLifecycle } from "./run-node-lifecycle.js";
 import type { ExecutionEventMeta } from "../../monitoring/execution-store.js";
+import {
+  resolveAssistantScope,
+  type TurnTrigger,
+} from "../../assistants/types.js";
 
 /**
  * How many checkpoints of a thread the duplicate-turn regenerate search scans.
@@ -485,6 +489,39 @@ class GraphEngineServiceImpl implements GraphEngineService {
     evictIfFull(this.cacheCkpt, MAX_GRAPH_CACHE_ENTRIES);
     this.cacheCkpt.set(key, { graph, checksum, flowId: flow.id });
     return graph;
+  }
+
+  /**
+   * Books a client-cancelled assistant turn (N-31): the terminal
+   * `assistant-learn` node never runs on an abort, so without this the turn
+   * had no `assistant_turns` row and the session stayed "error"/"running".
+   * Best-effort — bookkeeping must never fail the request path.
+   */
+  private async recordClientAbort(ctx: RequestContext): Promise<void> {
+    const assistants = this.assistants;
+    if (assistants === undefined) return;
+    try {
+      const rawAssistantId = ctx.requestParams?.assistant_id;
+      const resolution = resolveAssistantScope({
+        userId: ctx.userId ?? ctx.userEmail,
+        assistantId: typeof rawAssistantId === "string" ? rawAssistantId : undefined,
+        tenantId: ctx.clientId,
+      });
+      if (!resolution.ok) return;
+      const trigger =
+        typeof ctx.requestParams?.trigger === "string"
+          ? (ctx.requestParams.trigger as TurnTrigger)
+          : "user";
+      await assistants.recordAbortedTurn({
+        scope: resolution.scope,
+        executionId: ctx.executionId,
+        trigger,
+        conversationId: ctx.chatId ?? ctx.sessionId ?? ctx.executionId,
+        stopReason: "client_abort",
+      });
+    } catch {
+      /* best-effort */
+    }
   }
 
   invalidateCache(flowId: string): void {
@@ -1175,6 +1212,9 @@ class GraphEngineServiceImpl implements GraphEngineService {
     // graceful budget stop stays `false`. Node errors and aborts additionally
     // set `st.flowErrored`, which the SLO recording ORs in.
     let sloErrored = false;
+    // The client cancelled (stop button / disconnect): booked as "aborted",
+    // not as an error (N-31).
+    let flowClientAborted = false;
 
     try {
       // --- Threaded-history contract (see graph-engine/history-contract.ts) ---
@@ -1536,6 +1576,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       } else if (controller.signal.aborted) {
         st.flowErrored = true;
         const clientAborted = controller.signal.reason instanceof ClientAbortError;
+        if (clientAborted) flowClientAborted = true;
         const timeoutMessage = clientAborted
           ? `Flow "${flowId}" execution was cancelled because the client disconnected.`
           : `Flow "${flowId}" execution exceeded the ${timeoutMs}ms timeout and was aborted.`;
@@ -1677,7 +1718,10 @@ class GraphEngineServiceImpl implements GraphEngineService {
             : undefined,
         );
       }
-      emitFlowEnd(st.flowErrored ? "error" : "completed");
+      emitFlowEnd(
+        flowClientAborted ? "aborted" : st.flowErrored ? "error" : "completed",
+      );
+      if (flowClientAborted) await this.recordClientAbort(ctx);
     } catch (err) {
       // The flow itself finished but delivering the result failed (e.g. the
       // client disconnected in `onDone`). Without a terminal marker the

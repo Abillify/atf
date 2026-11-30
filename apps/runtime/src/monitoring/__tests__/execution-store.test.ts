@@ -377,3 +377,36 @@ describe("historySortClause", () => {
     expect(parseHistorySortColumn(undefined)).toBeUndefined();
   });
 });
+
+describe("client abort status (N-31) and tool error counting (R20)", () => {
+  const base = (over: Partial<NodeExecutionEvent>): NodeExecutionEvent => ({
+    execution_id: "ex-abort",
+    node_id: "llm",
+    status: "completed",
+    start_time: new Date().toISOString(),
+    end_time: new Date().toISOString(),
+    latency_ms: 1,
+    flow_id: "f",
+    ...over,
+  });
+
+  test("a client-cancelled run is 'aborted', not 'error', and a later error marker does not override it", async () => {
+    const { FLOW_END_NODE_ID, RESPONSE_NODE_ID } = await import("../../types/monitoring.js");
+    const store = new InMemoryExecutionStore();
+    store.recordEvent(base({ status: "running", end_time: null as unknown as string }));
+    store.recordEvent(base({ status: "error" }));
+    store.recordEvent(base({ node_id: FLOW_END_NODE_ID, status: "aborted" }));
+    store.recordEvent(base({ node_id: RESPONSE_NODE_ID, status: "error" }));
+    const [exec] = await store.listRecent(1);
+    expect(exec?.status).toBe("aborted");
+  });
+
+  test("failed tool calls count into error_count without counting as nodes", async () => {
+    const store = new InMemoryExecutionStore();
+    store.recordEvent(base({ execution_id: "ex-tool", node_id: "t1", kind: "tool", status: "error" }));
+    store.recordEvent(base({ execution_id: "ex-tool", node_id: "llm", status: "completed" }));
+    const [exec] = await store.listRecent(1);
+    expect(exec?.error_count).toBe(1);
+    expect(exec?.node_count).toBe(1);
+  });
+});

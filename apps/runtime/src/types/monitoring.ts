@@ -75,8 +75,11 @@ export interface NodeExecutionEvent {
   execution_id: string;
   /** ID of the flow node being executed */
   node_id: string;
-  /** Current execution state of the node */
-  status: "running" | "completed" | "error";
+  /**
+   * Current execution state of the node. "aborted" is only used by the
+   * synthetic flow-end marker when the client cancelled the run (N-31).
+   */
+  status: "running" | "completed" | "error" | "aborted";
   /** ISO-8601 timestamp when node execution started */
   start_time: string;
   /** ISO-8601 timestamp when node execution ended; null while still running */

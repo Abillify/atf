@@ -20,7 +20,7 @@ import type { MonitoringServiceInterface } from "../../monitoring/monitoring-ser
 import type { ExecutionEventMeta } from "../../monitoring/execution-store.js";
 import type { DebugTraceStore } from "../../monitoring/debug-trace-store.js";
 import {
-  isToolErrorOutput,
+  toolErrorMessageFor,
   sanitizeToolResultOutput,
   toolFailureClassFromContent,
 } from "../message-mapping.js";
@@ -544,9 +544,9 @@ export function createToolCallbacks(deps: {
         refHandles !== undefined
           ? refHandles.unmapContent(sanitizeToolResultOutput(content))
           : sanitizeToolResultOutput(content);
-      const errorMessage = isToolErrorOutput(content)
-        ? "Tool execution failed."
-        : undefined;
+      // Approval denials/timeouts are named (not the generic fallback) so
+      // monitoring can tell a human "no" from a broken tool.
+      const errorMessage = toolErrorMessageFor(content);
       // Same reasoning as in `onToolError`: the message is a fixed fallback, so
       // the structural class (JSON-RPC code / HTTP status) is the only way an
       // operator can tell an input rejection from a transport failure.
