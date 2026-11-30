@@ -1021,7 +1021,19 @@ export async function postprocessAttempt(
   // response, cache and debug trace even if a weak model still echoes it.
   // The provider response-message boundary below applies the same
   // idempotent cleanup before LangGraph persists the turn.
+  const textBeforeEchoStrip = st.fullText;
   st.fullText = stripLeakedContextEcho(st.fullText);
+  if (textBeforeEchoStrip.trim() !== "" && st.fullText === "") {
+    // The whole answer was an echo of the remembered-context block (N-13).
+    // Never persist it as the assistant turn — it would be replayed as prior
+    // dialogue into every following turn.
+    runtime.onNodeDiagnostic?.(node.id, {
+      level: "warn",
+      code: "memory_context_echo_dropped",
+      message: "The model answered with the injected long-term memory block; the echo was dropped from the response.",
+      details: { model: `${candidate.provider}/${candidate.model}`, chars: textBeforeEchoStrip.length },
+    });
+  }
 
   // Ref-handle indirection (config.refHandles): the model wrote short
   // handles where a long document reference belongs, and the SSE layer

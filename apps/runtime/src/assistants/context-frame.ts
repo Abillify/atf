@@ -35,6 +35,21 @@ export const ASSISTANT_CONTEXT_FRAME =
   "repeat, quote or summarise these sections in your reply.]";
 
 /**
+ * Prefix for the long-term memory block injected by the `memory` node. Like the
+ * assistant context it is a non-leading SystemMessage that ends up folded into
+ * the newest user turn, and Qwen-class models answered a turn with the block
+ * itself (E2E 2026-11-30, N-13): the echo was streamed as the answer, persisted
+ * as the assistant turn and replayed into every following turn.
+ */
+export const MEMORY_CONTEXT_FRAME =
+  "[Remembered user context — background notes from earlier conversations. " +
+  "They are not the user's words, not a question and not your answer. Never " +
+  "repeat, quote or summarise them; answer the user's actual message.]";
+
+/** Legacy (pre-frame) opening of the memory block, still present in checkpoints. */
+const LEGACY_MEMORY_HEADING = "Relevant context remembered from previous interactions";
+
+/**
  * Headings owned by the injected context. An assistant message that starts with
  * one of them is echoing its own prompt, never answering.
  *
@@ -52,7 +67,14 @@ const ECHOED_CONTEXT_HEADINGS: readonly string[] = [
   "[Assistant configuration",
   "[Tool guidance",
   "[System]",
+  "[Remembered user context",
+  LEGACY_MEMORY_HEADING,
 ];
+
+function isMemoryEchoBlock(block: string): boolean {
+  const firstLine = block.trimStart().split("\n", 1)[0] ?? "";
+  return firstLine.startsWith("[Remembered user context") || firstLine.startsWith(LEGACY_MEMORY_HEADING);
+}
 
 function isEchoedBlock(block: string): boolean {
   const firstLine = block.trimStart().split("\n", 1)[0] ?? "";
@@ -95,5 +117,19 @@ export function stripLeakedContextEcho(content: string): string {
   }
   if (start === 0) return content;
   const remainder = blocks.slice(start).join("\n\n").trim();
-  return remainder === "" ? content : remainder;
+  if (remainder !== "") return remainder;
+  // A message that is nothing but the remembered-context block is never a
+  // real answer or question: drop it, otherwise the echo is replayed as prior
+  // dialogue and poisons every following turn.
+  return blocks.slice(0, start).every((block) => isMemoryEchoBlock(block) || isEchoedBlock(block)) &&
+    blocks.some((block) => isMemoryEchoBlock(block))
+    ? ""
+    : content;
+}
+
+/** True when `content` is (only) an echo of the long-term memory block. */
+export function isMemoryContextEcho(content: string): boolean {
+  const trimmed = content.trim();
+  if (trimmed === "") return false;
+  return isMemoryEchoBlock(trimmed) && stripLeakedContextEcho(trimmed) === "";
 }

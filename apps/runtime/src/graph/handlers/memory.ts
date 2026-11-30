@@ -15,6 +15,7 @@ import type { NodeHandlerRegistration } from "../node-handler-registry.js";
 import type { FlowNode } from "../../types/flow.js";
 import { getRuntime, lastUserQuery } from "../exec-runtime.js";
 import { resolveMemoryScope } from "../memory-store.js";
+import { MEMORY_CONTEXT_FRAME } from "../../assistants/context-frame.js";
 import type { AgentState } from "../graph-engine.js";
 
 interface MemoryNodeConfig {
@@ -106,6 +107,7 @@ export function createMemoryNodeHandler(
       .join("\n");
     const systemMsg = new SystemMessage({
       content:
+        `${MEMORY_CONTEXT_FRAME}\n` +
         `Relevant context remembered from previous interactions with this ` +
         `user, most recent first (use it to personalise your answer; do not ` +
         `repeat it verbatim). Entries may contradict each other because they ` +
