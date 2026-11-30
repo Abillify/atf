@@ -92,3 +92,36 @@ describe("tool error helpers", () => {
     expect(toolErrorExcerpt({ isError: true })).toBeUndefined();
   });
 });
+
+describe("approval denial envelope (E2E Defekt G)", () => {
+  test("passes a human denial through as a fixed, non-retryable engine message", async () => {
+    const { sanitizeToolResultOutput, isToolErrorOutput } = await import("../message-mapping.js");
+    const out = sanitizeToolResultOutput({
+      isError: true,
+      error: "approval_denied",
+      message: "reviewer free text <script>",
+    }) as { isError: boolean; error: { code: string; retry: boolean; message: string } };
+    expect(out.isError).toBe(true);
+    expect(out.error.code).toBe("approval_denied");
+    expect(out.error.retry).toBe(false);
+    expect(out.error.message).toContain("NOT executed");
+    expect(out.error.message).not.toContain("reviewer free text");
+    expect(isToolErrorOutput(out)).toBe(true);
+  });
+
+  test("distinguishes an approval timeout", async () => {
+    const { sanitizeToolResultOutput } = await import("../message-mapping.js");
+    const out = sanitizeToolResultOutput({ isError: true, error: "approval_denied", timedOut: true }) as {
+      error: { code: string };
+    };
+    expect(out.error.code).toBe("approval_timeout");
+  });
+
+  test("still anonymises a nested tool payload that merely claims a denial", async () => {
+    const { sanitizeToolResultOutput } = await import("../message-mapping.js");
+    const out = sanitizeToolResultOutput({ content: [{ isError: true, error: "approval_denied" }] }) as {
+      error: { message: string };
+    };
+    expect(out.error.message).toBe("Tool execution failed.");
+  });
+});

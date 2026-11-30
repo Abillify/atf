@@ -225,11 +225,70 @@ const SAFE_TOOL_ERROR_OUTPUT = Object.freeze({
 });
 
 /**
+ * Engine-authored outcome for a human approval denial / timeout. Unlike a raw
+ * tool failure this is NOT anonymised to "Tool execution failed.": a model
+ * that only sees a generic failure treats it as transient and retries — which
+ * opened a fresh approval card after every "Abbrechen" (E2E 2026-11-30,
+ * Defekt G). The text is fixed engine copy; nothing from the tool, the MCP
+ * server or the reviewer is forwarded, so the anonymisation guarantee holds.
+ */
+const APPROVAL_DENIED_TOOL_OUTPUT = Object.freeze({
+  isError: true,
+  error: Object.freeze({
+    name: "ApprovalDenied",
+    code: "approval_denied",
+    status: "approval_denied",
+    retry: false,
+    message:
+      "The user rejected this action in the approval dialog. It was NOT executed. " +
+      "Do not retry it, do not call another tool to achieve the same change and do " +
+      "not request a new approval. Tell the user briefly that the action was " +
+      "cancelled as requested and ask how they want to continue.",
+  }),
+});
+
+const APPROVAL_TIMED_OUT_TOOL_OUTPUT = Object.freeze({
+  isError: true,
+  error: Object.freeze({
+    name: "ApprovalDenied",
+    code: "approval_timeout",
+    status: "approval_denied",
+    retry: false,
+    message:
+      "Nobody approved this action in time, so it was NOT executed. Do not retry " +
+      "it or request a new approval on your own; tell the user the approval expired " +
+      "and offer to try again if they want.",
+  }),
+});
+
+/** Engine-owned approval denial envelope (top level only — never nested tool payloads). */
+function approvalDeniedOutputOf(output: unknown): unknown {
+  if (typeof output !== "object" || output === null || Array.isArray(output)) {
+    return undefined;
+  }
+  const record = output as Record<string, unknown>;
+  if (record.isError !== true || record.error !== "approval_denied") {
+    return undefined;
+  }
+  return record.timedOut === true
+    ? APPROVAL_TIMED_OUT_TOOL_OUTPUT
+    : APPROVAL_DENIED_TOOL_OUTPUT;
+}
+
+/**
  * Replaces untrusted tool-error envelopes before retry prompts or durable
  * conversation history can expose provider payloads, credentials, or private
  * endpoints. Successful outputs retain their original identity and content.
  */
 export function sanitizeToolResultOutput(output: unknown): unknown {
+  if (
+    output === APPROVAL_DENIED_TOOL_OUTPUT ||
+    output === APPROVAL_TIMED_OUT_TOOL_OUTPUT
+  ) {
+    return output;
+  }
+  const denied = approvalDeniedOutputOf(output);
+  if (denied !== undefined) return denied;
   const seen = new Set<object>();
   const containsError = (value: unknown, depth: number): boolean => {
     if (depth > 6 || value === null || value === undefined) return false;
@@ -268,9 +327,18 @@ export function sanitizeToolResultOutput(output: unknown): unknown {
  * previously recorded failed calls as `is_error: false` in the debug trace.
  */
 export function isToolErrorOutput(output: unknown): boolean {
-  return (
+  if (
     output === SAFE_TOOL_ERROR_OUTPUT ||
-    sanitizeToolResultOutput(output) === SAFE_TOOL_ERROR_OUTPUT
+    output === APPROVAL_DENIED_TOOL_OUTPUT ||
+    output === APPROVAL_TIMED_OUT_TOOL_OUTPUT
+  ) {
+    return true;
+  }
+  const sanitized = sanitizeToolResultOutput(output);
+  return (
+    sanitized === SAFE_TOOL_ERROR_OUTPUT ||
+    sanitized === APPROVAL_DENIED_TOOL_OUTPUT ||
+    sanitized === APPROVAL_TIMED_OUT_TOOL_OUTPUT
   );
 }
 

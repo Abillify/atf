@@ -262,6 +262,8 @@ export async function registerInferenceRoutes(
   // routers wire into the same services, so the options are built once and
   // passed to both — keeping their admission/execution behaviour identical.
   const inferenceRouterOptions = {
+    mediaStore,
+    ...(config.mediaBaseUrl !== undefined ? { mediaBaseUrl: config.mediaBaseUrl } : {}),
     admission: executionAdmission,
     costTracker: budgetService,
     metrics,

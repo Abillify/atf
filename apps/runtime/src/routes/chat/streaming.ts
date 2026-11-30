@@ -301,6 +301,18 @@ export function executeStreaming(
     let streamErrored = false;
     let sawToolCalls = false;
 
+    // Client disconnect (e.g. "Stop" in the chat widget, or the proxy in
+    // front of us aborting its upstream request) must cancel the execution,
+    // otherwise the flow runs — and bills — to completion for nobody.
+    if (requestCtx.abortSignal === undefined) {
+      const clientAbort = new AbortController();
+      stream.onAbort(() => {
+        streamClosed = true;
+        clientAbort.abort();
+      });
+      requestCtx.abortSignal = clientAbort.signal;
+    }
+
     try {
       await graphEngine.executeFlow(
         flowToRun,

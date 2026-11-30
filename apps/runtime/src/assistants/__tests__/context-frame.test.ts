@@ -13,6 +13,8 @@
 import { describe, test, expect } from "bun:test";
 import {
   ASSISTANT_CONTEXT_FRAME,
+  MEMORY_CONTEXT_FRAME,
+  isMemoryContextEcho,
   stripLeakedContextEcho,
 } from "../context-frame.js";
 
@@ -63,5 +65,21 @@ describe("stripLeakedContextEcho", () => {
 
   test("handles an empty message", () => {
     expect(stripLeakedContextEcho("")).toBe("");
+  });
+
+  test("drops a message that is only an echo of the memory block (N-13)", () => {
+    const legacy =
+      "Relevant context remembered from previous interactions with this user, most recent first (use it to personalise your answer; do not repeat it verbatim):\n- (2026-11-30) Der Nutzer heißt Muster";
+    expect(stripLeakedContextEcho(legacy)).toBe("");
+    expect(isMemoryContextEcho(legacy)).toBe(true);
+    const framed = `${MEMORY_CONTEXT_FRAME}\nRelevant context remembered from previous interactions:\n- x`;
+    expect(stripLeakedContextEcho(framed)).toBe("");
+  });
+
+  test("strips a leading memory echo but keeps the real answer", () => {
+    const text =
+      "Relevant context remembered from previous interactions with this user:\n- (2026-11-30) x\n\nDie offene Summe beträgt 1.234,00 €.";
+    expect(stripLeakedContextEcho(text)).toBe("Die offene Summe beträgt 1.234,00 €.");
+    expect(isMemoryContextEcho(text)).toBe(false);
   });
 });

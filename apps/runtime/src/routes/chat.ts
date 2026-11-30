@@ -64,6 +64,7 @@ import {
 } from "./chat/metering.js";
 
 import type { ChatRouterOptions } from "./chat/metering.js";
+import { inlineLocalMediaUrls } from "./chat/inline-media.js";
 
 // ---------------------------------------------------------------------------
 // Public re-exports (preserve existing API surface)
@@ -180,6 +181,14 @@ export function createChatRouter(
     }
 
     const messages = request.messages;
+    // N-10: relative `/v1/media/<id>` upload links are unreachable for the
+    // provider — embed the bytes from the local media store instead.
+    // Expired ids become a short text note (see inline-media.ts).
+    inlineLocalMediaUrls(
+      messages as unknown[],
+      options?.mediaStore,
+      options?.mediaBaseUrl,
+    );
     // OpenAI-compatible default: streaming is opt-in. Only stream when the
     // client explicitly requests `stream: true`. A client that omits `stream`
     // (or sets it false) gets a single non-streamed JSON chat.completion — the
