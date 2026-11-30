@@ -158,10 +158,15 @@ export function createHttpMiddleware(
 
   // Auth + rate limiting on /v1/*
   const maxBodyBytes = config.maxRequestBodyBytes ?? 26_214_400;
+  // Media is a capability route (unguessable id) unless MEDIA_REQUIRE_AUTH
+  // puts it behind the normal API auth (N-27).
+  const mediaPublic = config.mediaRequireAuth !== true;
   const exceptMedia =
     (mw: MiddlewareHandler): MiddlewareHandler =>
     (ctx, next) =>
-      ctx.req.path.startsWith("/v1/media/") ? next() : mw(ctx, next);
+      mediaPublic && ctx.req.path.startsWith("/v1/media/")
+        ? next()
+        : mw(ctx, next);
 
   const rateLimitPerMinute = config.rateLimitPerMinute ?? 0;
   const rateLimitPerUserPerMinute = config.rateLimitPerUserPerMinute ?? 0;

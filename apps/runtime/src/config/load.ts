@@ -494,6 +494,7 @@ export function loadConfig(): AppConfig {
     approvalMessageLocale: env.APPROVAL_MESSAGE_LOCALE,
     approvalFrameAncestors: env.APPROVAL_FRAME_ANCESTORS,
     mediaBaseUrl: env.MEDIA_BASE_URL ?? env.APPROVAL_BASE_URL,
+    mediaRequireAuth: env.MEDIA_REQUIRE_AUTH,
     embedSearchFigures: env.EMBED_SEARCH_FIGURES,
     groundednessEnabled: env.GROUNDEDNESS_ENABLED,
     groundednessMode: env.GROUNDEDNESS_MODE,
