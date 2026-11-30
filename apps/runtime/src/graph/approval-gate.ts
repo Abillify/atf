@@ -303,6 +303,113 @@ export function sideEffectFreeApprovalGate(
   };
 }
 
+/** Deterministic JSON (sorted object keys) for argument fingerprints. */
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value) ?? "undefined";
+  }
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  const obj = value as Record<string, unknown>;
+  return `{${Object.keys(obj)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${stableJson(obj[k])}`)
+    .join(",")}}`;
+}
+
+/** How long a human denial blocks an identical call in the same execution. */
+const DENIAL_MEMORY_MS = 30 * 60 * 1000;
+const DENIAL_MEMORY_CAP = 2000;
+
+/**
+ * Makes approvals idempotent per logical call — (executionId, tool, args).
+ *
+ * N-33: after a denial the model emitted the same write call three times in
+ * one step; each became its own pending approval, so a user who had just said
+ * "no" got three fresh cards and could approve exactly what they rejected.
+ *
+ *  - An identical call while one is pending joins that approval (one card,
+ *    one decision for all of them; `notify` is not called again).
+ *  - An identical call after a human denial/timeout in the same execution is
+ *    denied at once, without asking again.
+ *
+ * Calls without an executionId pass through unchanged.
+ */
+export function idempotentApprovalGate(
+  gate: ApprovalRegistry,
+  logger?: Logger,
+): ApprovalRegistry {
+  const inFlight = new Map<string, Promise<ApprovalDecision>>();
+  const denied = new Map<string, { until: number; by?: string }>();
+  const keyOf = (req: ApprovalRequest): string | undefined =>
+    req.executionId === undefined || req.executionId === ""
+      ? undefined
+      : `${req.executionId}\u0000${req.tool}\u0000${stableJson(req.args ?? {})}`;
+
+  return {
+    get enabled() {
+      return gate.enabled;
+    },
+    get globalPatterns() {
+      return gate.globalPatterns;
+    },
+    get timeoutMs() {
+      return gate.timeoutMs;
+    },
+    requires: (toolRef, nodeConfig) => gate.requires(toolRef, nodeConfig),
+    request(req, notify) {
+      const key = keyOf(req);
+      if (key === undefined) return gate.request(req, notify);
+      const now = Date.now();
+      const prior = denied.get(key);
+      if (prior !== undefined) {
+        if (prior.until > now) {
+          logger?.info("Approval not re-requested: identical call already denied", {
+            tool: req.tool,
+            executionId: req.executionId,
+          });
+          return Promise.resolve({
+            approved: false,
+            reason:
+              "This exact action was already declined by the user in this run. It was NOT executed and must not be requested again.",
+            ...(prior.by !== undefined ? { by: prior.by } : {}),
+          });
+        }
+        denied.delete(key);
+      }
+      const joined = inFlight.get(key);
+      if (joined !== undefined) {
+        logger?.info("Approval joined: identical call already pending", {
+          tool: req.tool,
+          executionId: req.executionId,
+        });
+        return joined;
+      }
+      const p = gate.request(req, notify).then((decision) => {
+        inFlight.delete(key);
+        if (!decision.approved) {
+          if (denied.size >= DENIAL_MEMORY_CAP) {
+            const oldest = denied.keys().next().value;
+            if (oldest !== undefined) denied.delete(oldest);
+          }
+          denied.set(key, {
+            until: Date.now() + DENIAL_MEMORY_MS,
+            ...(decision.by !== undefined ? { by: decision.by } : {}),
+          });
+        }
+        return decision;
+      });
+      inFlight.set(key, p);
+      // Never leave a stale entry behind on rejection.
+      p.catch(() => inFlight.delete(key));
+      return p;
+    },
+    resolve: (id, decision) => gate.resolve(id, decision),
+    listPending: () => gate.listPending(),
+    listResolved: () => gate.listResolved(),
+    getResolved: (id) => gate.getResolved(id),
+  };
+}
+
 class ApprovalRegistryImpl implements ApprovalRegistry {
   readonly enabled = true;
   private readonly waiters = new Map<string, Waiter>();
@@ -333,10 +440,22 @@ class ApprovalRegistryImpl implements ApprovalRegistry {
   ): Promise<ApprovalDecision> {
     const id = crypto.randomUUID();
     const effectiveTimeoutMs = req.timeoutMs ?? this.timeoutMs;
+    const requestedMs = Date.now();
+    // The gate auto-denies at requestedAt + effectiveTimeoutMs. Expose that as
+    // expiresAt so clients count down to the REAL deadline (a per-rule
+    // timeoutMs differs from the global one clients would otherwise assume).
+    // A server-provided hint can only shorten it, never extend it.
+    const gateExpiryMs = requestedMs + effectiveTimeoutMs;
+    const hintMs =
+      req.expiresAt !== undefined ? Date.parse(req.expiresAt) : Number.NaN;
+    const expiresMs = Number.isFinite(hintMs)
+      ? Math.min(hintMs, gateExpiryMs)
+      : gateExpiryMs;
     const pending: PendingApproval = {
       ...req,
       id,
-      requestedAt: new Date().toISOString(),
+      requestedAt: new Date(requestedMs).toISOString(),
+      expiresAt: new Date(expiresMs).toISOString(),
     };
 
     return new Promise<ApprovalDecision>((resolve) => {

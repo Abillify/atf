@@ -1021,6 +1021,9 @@ export async function postprocessAttempt(
   // response, cache and debug trace even if a weak model still echoes it.
   // The provider response-message boundary below applies the same
   // idempotent cleanup before LangGraph persists the turn.
+  // Raw end-of-sequence tokens some providers leave in the text (N-35:
+  // "Das Bild ist fertig …</s>").
+  st.fullText = stripTrailingStopTokens(st.fullText);
   const textBeforeEchoStrip = st.fullText;
   st.fullText = stripLeakedContextEcho(st.fullText);
   if (textBeforeEchoStrip.trim() !== "" && st.fullText === "") {
@@ -1516,4 +1519,18 @@ export async function handleAttemptError(
     return { action: "continue" };
   }
   return { action: "break" };
+}
+
+/**
+ * Removes end-of-sequence tokens a model/provider leaked at the END of the
+ * text (`</s>`, `<|im_end|>`, `<|eot_id|>`, …). Only trailing ones: inside the
+ * text they may be legitimate content. `</s>` is kept when the text opens an
+ * `<s>` strikethrough of its own.
+ */
+export function stripTrailingStopTokens(text: string): string {
+  const re =
+    /(?:\s*(?:<\/s>|<\|im_end\|>|<\|endoftext\|>|<\|eot_id\|>|<\|end\|>|<end_of_turn>|<eos>))+\s*$/;
+  if (!re.test(text)) return text;
+  if (/<s>/.test(text) && /<\/s>\s*$/.test(text)) return text;
+  return text.replace(re, "").replace(/\s+$/, "");
 }

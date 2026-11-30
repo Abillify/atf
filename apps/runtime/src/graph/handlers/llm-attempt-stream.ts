@@ -34,6 +34,10 @@ import {
   type LlmStreamResult,
   type StreamPart,
 } from "./llm-stream-types.js";
+import {
+  clientToolJournalBinding,
+  journalClientToolDispatch,
+} from "./client-tool-journal.js";
 
 interface AttemptStreamCtx {
   attempt: number;
@@ -311,15 +315,24 @@ export async function runAttemptStream(ctx: AttemptStreamCtx): Promise<void> {
         clientToolKeys.has(toolName) &&
         runtime.onClientToolCall !== undefined
       ) {
+        const clientInput = (part as { input?: unknown }).input ?? {};
         try {
           await runtime.onClientToolCall(
             id,
             toolName,
-            JSON.stringify((part as { input?: unknown }).input ?? {}),
+            JSON.stringify(clientInput),
           );
         } catch {
           /* disconnect */
         }
+        // N-30: client tools land in the tool journal too (settled when the
+        // client sends the result in the next request). Fire-and-forget.
+        void journalClientToolDispatch(
+          clientToolJournalBinding(runtime),
+          id,
+          toolName,
+          clientInput,
+        );
       } else {
         toolStartTimes.set(id, Date.now());
         try {

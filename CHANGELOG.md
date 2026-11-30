@@ -18,6 +18,77 @@ releases:
 
 ## [Unreleased]
 
+## [0.32.2] - 2026-11-30
+
+### Added
+
+- **Runtime** (media): `MEDIA_REQUIRE_AUTH=true` puts `GET /v1/media/:id`
+  behind the normal API auth instead of treating the unguessable id as the
+  capability. Turn it on where every consumer fetches media through an
+  authenticated backend; leave it off for clients whose `<img>` tags cannot
+  send a bearer (Open WebUI). Default unchanged: capability URL.
+- **Runtime** (approvals): a pending approval now carries `expiresAt`, computed
+  as `requestedAt` plus the timeout the gate actually enforces — a per-rule
+  `timeoutMs` included, which clients previously had to assume was the global
+  one. A server-supplied `expiresAt` can shorten that deadline, never extend
+  it, and `GET /v1/approvals/mine` returns the server clock as `now` so a
+  client can correct its countdown for clock skew.
+- **Runtime** (assistants): client tools — calls the engine hands to the chat
+  client over the stream, which executes them in the browser and returns the
+  result in the next request — are journaled in `assistant_tool_journal` like
+  server tools. The dispatch is recorded as `pending` under the tool name
+  `client/<name>`, and the request carrying the result settles it as
+  `completed` or `failed` (`{ok:false}` / `{error}` payloads). Tool-usage
+  metrics and audits no longer miss every UI action, and a client that goes
+  away leaves a `pending` row rather than nothing.
+
+### Changed
+
+- **Runtime** (approvals): approvals are idempotent per logical call —
+  `(executionId, tool, args)`. Identical calls issued while one is pending join
+  that approval, so a model emitting the same write three times in one step
+  produces one card and one decision instead of three; a human who approves it
+  approves one action. An identical call after a denial or timeout in the same
+  execution is denied immediately, without asking again, with a reason stating
+  the action was declined and must not be requested again. A denial is
+  remembered for 30 minutes per execution. Calls without an execution id are
+  unchanged.
+- **Runtime** (monitoring): a failed tool call counts toward the execution's
+  `error_count` even though synthetic tool nodes stay out of `node_count` and
+  the latency rollup. Before this, a run whose only failure was a rejected tool
+  call — including an approval denial — was reported with `error_count: 0`.
+
+### Fixed
+
+- **Runtime** (approvals): a decision made through `POST /v1/approvals/mine/:id/decide`
+  is written to the durable audit trail as the regulated action
+  `approvals.resolve` with `via: "chat"`, the same action the operator and link
+  planes record. The route reports success only once that write succeeded;
+  otherwise it answers 503 `AUDIT_UNAVAILABLE`, so an in-chat decision can no
+  longer take effect with no trace behind it.
+- **Runtime** (approvals): the approval that authorised a journaled tool call is
+  recorded on the journal row (`approval_id`), for both a decision relayed from
+  the chat client and one awaited from an operator. Auditing which authorisation
+  permitted a write no longer requires correlating timestamps.
+- **Runtime** (lifecycle): a run the client cancelled — stop button or
+  disconnect — is recorded as `aborted` rather than `error`, in the execution
+  history, the session status and the assistant turn row. `aborted` wins over a
+  later error marker, so the terminal status of a cancelled run stays
+  distinguishable from a failed one, and the cancelled turn gets its
+  `assistant_turns` row with `aborted = true` and stop reason `client_abort`
+  even though the terminal learning node never ran. It is deliberately not
+  sampled for quality evaluation. Migration 56 widens the `assistant_sessions`
+  status check to allow `aborted`.
+- **Runtime** (monitoring): an approval denial or approval timeout is stored as
+  a named `node_events.error_message` (`ApprovalDenied` / `ApprovalTimeout`)
+  instead of the generic `Tool execution failed.`, so a human "no" is
+  distinguishable from a broken tool in dashboards.
+- **Runtime** (LLM output): end-of-sequence tokens a provider leaves in the
+  response text (`</s>`, `<tool_call>`, `<|eot_id|>`, …) are stripped
+  from the end of an answer. Only trailing tokens: inside the text they can be
+  legitimate content, and a trailing `</s>` is kept when the answer opens an
+  `<s>` strikethrough of its own.
+
 ## [0.32.1] - 2026-11-30
 
 ### Fixed
@@ -2204,7 +2275,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.32.1...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.32.2...HEAD
+[0.32.2]: https://github.com/Abillify/atf/compare/v0.32.1...v0.32.2
 [0.32.1]: https://github.com/Abillify/atf/compare/v0.32.0...v0.32.1
 [0.32.0]: https://github.com/Abillify/atf/compare/v0.31.3...v0.32.0
 [0.31.3]: https://github.com/Abillify/atf/compare/v0.31.2...v0.31.3

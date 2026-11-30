@@ -675,6 +675,8 @@ export interface AppConfig {
    */
   approvalMessageLocale?: ApprovalMessageLocale;
   mediaBaseUrl?: string;
+  /** `GET /v1/media/:id` behind API auth (MEDIA_REQUIRE_AUTH, N-27). */
+  mediaRequireAuth?: boolean;
   /**
    * Deployment gate for the `show_figure` tool: answers may embed document
    * figures served as short-lived media links (`/v1/media/<id>`). Requires
@@ -2420,6 +2422,16 @@ export const EnvSchema = z.object({
   AI_DISCLOSURE: z.enum(["off", "header", "field"]).default("off"),
   /** Enable human-in-the-loop approval for tool calls matching APPROVAL_REQUIRE_TOOLS or a node's own list. */
   APPROVAL_GATE_ENABLED: z
+    .string()
+    .optional()
+    .transform((raw): boolean => raw === "true" || raw === "1"),
+  /**
+   * N-27: require the normal API auth for `GET /v1/media/:id` instead of the
+   * unguessable-id capability. Turn on where all consumers fetch media through
+   * an authenticated backend (e.g. the abiliware chat proxy). Leave off for
+   * Open WebUI, whose `<img>` tags load media without a bearer.
+   */
+  MEDIA_REQUIRE_AUTH: z
     .string()
     .optional()
     .transform((raw): boolean => raw === "true" || raw === "1"),

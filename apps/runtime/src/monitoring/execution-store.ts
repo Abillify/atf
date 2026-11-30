@@ -36,7 +36,8 @@ export interface ExecutionSummary {
   execution_id: string;
   flow_id: string | null;
   tenant_id: string | null;
-  status: "running" | "completed" | "error";
+  /** "aborted": the client cancelled the run (stop button / disconnect). */
+  status: "running" | "completed" | "error" | "aborted";
   node_count: number;
   error_count: number;
   total_latency_ms: number | null;
@@ -340,7 +341,7 @@ export interface ExecutionStore {
 const DEFAULT_TENANT_ID = "default";
 
 const isTerminal = (s: NodeExecutionEvent["status"]): boolean =>
-  s === "completed" || s === "error";
+  s === "completed" || s === "error" || s === "aborted";
 
 // ---------------------------------------------------------------------------
 // In-memory ring buffer (default)
@@ -410,6 +411,9 @@ export class InMemoryExecutionStore implements ExecutionStore {
     if (event.user_id && exec.user_id === null) exec.user_id = event.user_id;
     exec.events.push(event);
 
+    // A failed tool call (incl. an approval denial) is an error of the run
+    // even though the tool node itself is not counted as a node (R20).
+    if (event.kind === "tool" && event.status === "error") exec.error_count += 1;
     // Synthetic tool nodes are excluded from the rollup: their time is already
     // contained in the issuing node's latency (see PostgresExecutionStore).
     if (isTerminal(event.status) && event.kind !== "tool") {
@@ -441,7 +445,13 @@ export class InMemoryExecutionStore implements ExecutionStore {
       // execution as completed — that made a flow indistinguishable from a
       // finished one seconds after its first node returned.
       if (isTerminalMarker) {
-        exec.status = event.status;
+        // Same precedence as the Postgres rollup: aborted > error > completed.
+        exec.status =
+          event.status === "aborted" || exec.status === "aborted"
+            ? "aborted"
+            : event.status === "error" || exec.status === "error"
+              ? "error"
+              : "completed";
         exec.finished_at = event.end_time;
       }
     }
@@ -854,6 +864,14 @@ export class PostgresExecutionStore implements ExecutionStore {
         label: event.label ?? null,
       });
 
+      // A failed tool call (incl. an approval denial) counts as an error of
+      // the run (R20) — only error_count, never node_count/latency.
+      if (event.kind === "tool" && event.status === "error") {
+        await db.query(
+          `UPDATE executions SET error_count = error_count + 1 WHERE execution_id = $1`,
+          [event.execution_id],
+        );
+      }
       // Roll the per-execution summary forward on terminal node events.
       // Synthetic tool nodes are excluded: their wall-clock time is already
       // contained in the issuing node's latency, so counting them would inflate
@@ -876,6 +894,9 @@ export class PostgresExecutionStore implements ExecutionStore {
                   total_cost = CASE WHEN $5::double precision IS NULL THEN total_cost
                                         ELSE COALESCE(total_cost, 0) + $5 END,
                   status = CASE WHEN NOT $6 THEN status
+                                -- A client cancel is not a failure (N-31); it wins
+                                -- over a later __response__ error marker.
+                                WHEN $4 = 'aborted' OR status = 'aborted' THEN 'aborted'
                                 WHEN $4 = 'error' OR status = 'error' THEN 'error'
                                 ELSE 'completed' END,
                   finished_at = CASE WHEN $6 THEN now() ELSE finished_at END

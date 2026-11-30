@@ -182,6 +182,40 @@ describe("createApprovalGate", () => {
     expect(decision.approved).toBe(true);
   });
 
+  test("pending carries expiresAt = requestedAt + effective (per-rule) timeout", async () => {
+    const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 30_000 });
+    let pending: { id: string; requestedAt: string; expiresAt?: string } | undefined;
+    const p = gate.request(
+      { executionId: "e", nodeId: "n", tool: "a/b", args: {}, timeoutMs: 300_000 },
+      (pp) => (pending = pp),
+    );
+    if (pending === undefined) throw new Error("no pending");
+    const exp = Date.parse(pending.expiresAt ?? "");
+    expect(exp - Date.parse(pending.requestedAt)).toBe(300_000);
+    gate.resolve(pending.id, { approved: false });
+    await p;
+  });
+
+  test("a server expiresAt hint can shorten but never extend the gate deadline", async () => {
+    const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 30_000 });
+    const ids: string[] = [];
+    const exps: number[] = [];
+    const far = new Date(Date.now() + 3_600_000).toISOString();
+    const near = new Date(Date.now() + 5_000).toISOString();
+    const a = gate.request({ executionId: "e", nodeId: "n", tool: "a/b", args: {}, expiresAt: far }, (pp) => {
+      ids.push(pp.id);
+      exps.push(Date.parse(pp.expiresAt ?? "") - Date.parse(pp.requestedAt));
+    });
+    const b = gate.request({ executionId: "e", nodeId: "n", tool: "a/b", args: {}, expiresAt: near }, (pp) => {
+      ids.push(pp.id);
+      exps.push(Date.parse(pp.expiresAt ?? "") - Date.parse(pp.requestedAt));
+    });
+    expect(exps[0]).toBe(30_000);
+    expect(exps[1]).toBeLessThanOrEqual(5_000);
+    for (const id of ids) gate.resolve(id, { approved: false });
+    await Promise.all([a, b]);
+  });
+
   test("resolve() returns false for an unknown id", () => {
     const gate = mustCreateApprovalGate({ enabled: true });
     expect(gate.resolve("nope", { approved: true })).toBe(false);
@@ -206,5 +240,66 @@ describe("sideEffectFreeApprovalGate", () => {
     expect(decision.reason).toMatch(/suppressed/);
     expect(notified).toBe(false);
     expect(await gate.listPending()).toHaveLength(0);
+  });
+});
+
+describe("idempotentApprovalGate (N-33)", () => {
+  const load = async () => (await import("../approval-gate.js")).idempotentApprovalGate;
+
+  test("identical parallel calls share one pending approval", async () => {
+    const idem = await load();
+    const gate = idem(mustCreateApprovalGate({ enabled: true, timeoutMs: 5000 }));
+    let notified = 0;
+    let id = "";
+    const req = { executionId: "e1", nodeId: "n", tool: "abiliware/create_note", args: { b: 1, a: "x" } };
+    const p1 = gate.request(req, (p) => {
+      notified++;
+      id = p.id;
+    });
+    const p2 = gate.request({ ...req, args: { a: "x", b: 1 } }, () => notified++);
+    const p3 = gate.request(req, () => notified++);
+    expect(notified).toBe(1);
+    expect(await gate.listPending()).toHaveLength(1);
+    gate.resolve(id, { approved: false, by: "u" });
+    const ds = await Promise.all([p1, p2, p3]);
+    expect(ds.every((d) => d.approved === false)).toBe(true);
+  });
+
+  test("after a denial the same call in the same execution is denied without a new card", async () => {
+    const idem = await load();
+    const gate = idem(mustCreateApprovalGate({ enabled: true, timeoutMs: 5000 }));
+    let id = "";
+    const req = { executionId: "e1", nodeId: "n", tool: "t/x", args: { a: 1 } };
+    const first = gate.request(req, (p) => (id = p.id));
+    gate.resolve(id, { approved: false });
+    await first;
+    let notified = 0;
+    const again = await gate.request(req, () => notified++);
+    expect(again.approved).toBe(false);
+    expect(notified).toBe(0);
+    expect(await gate.listPending()).toHaveLength(0);
+    // Other execution or other args: asked normally.
+    const other = gate.request({ ...req, executionId: "e2" }, (p) => (id = p.id));
+    expect(await gate.listPending()).toHaveLength(1);
+    gate.resolve(id, { approved: true });
+    expect((await other).approved).toBe(true);
+  });
+
+  test("an approval does not block a later identical call from asking again", async () => {
+    const idem = await load();
+    const gate = idem(mustCreateApprovalGate({ enabled: true, timeoutMs: 5000 }));
+    let id = "";
+    const req = { executionId: "e1", nodeId: "n", tool: "t/x", args: { a: 1 } };
+    const first = gate.request(req, (p) => (id = p.id));
+    gate.resolve(id, { approved: true });
+    await first;
+    let notified = 0;
+    const second = gate.request(req, (p) => {
+      notified++;
+      id = p.id;
+    });
+    expect(notified).toBe(1);
+    gate.resolve(id, { approved: true });
+    await second;
   });
 });

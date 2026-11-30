@@ -690,7 +690,7 @@ export function createNodeLifecycle(deps: {
     // trace is sealed, so the history status flips to its real terminal value
     // only when the whole flow is done — not on the first finished node.
     let flowEndEmitted = false;
-    const emitFlowEnd = (status: "completed" | "error"): void => {
+    const emitFlowEnd = (status: "completed" | "error" | "aborted"): void => {
       if (flowEndEmitted || monitoring === undefined) return;
       flowEndEmitted = true;
       const now = new Date().toISOString();

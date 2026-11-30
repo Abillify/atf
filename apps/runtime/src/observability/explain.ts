@@ -51,7 +51,7 @@ export interface ExplainStep {
   nodeId: string;
   label?: string;
   kind: "node" | "tool";
-  status: "running" | "completed" | "error";
+  status: "running" | "completed" | "error" | "aborted";
   sequence?: number;
   latencyMs: number | null;
   /** `provider/model`, when this step made a priced or unpriced LLM call. */

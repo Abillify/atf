@@ -424,6 +424,47 @@ export class AssistantRuntime {
     }
   }
 
+  /**
+   * Books a client-cancelled turn (N-31): an `assistant_turns` row with
+   * `aborted = true` and a stop reason, and the session status "aborted".
+   * Deliberately NOT a canary sample: an abort says nothing about quality.
+   */
+  async recordAbortedTurn(params: {
+    scope: AssistantScope;
+    executionId: string;
+    trigger: TurnTrigger;
+    conversationId: string;
+    stopReason: string;
+  }): Promise<void> {
+    const results = await Promise.allSettled([
+      this.persistTurnRecord({
+        scope: params.scope,
+        executionId: params.executionId,
+        trigger: params.trigger,
+        modelIterations: 0,
+        toolCalls: 0,
+        succeeded: false,
+        aborted: true,
+        errored: false,
+        stopReason: params.stopReason,
+        canarySkillIds: [],
+      }),
+      this.options.sessionStore?.setSessionStatus({
+        scope: params.scope,
+        conversationId: params.conversationId,
+        status: "aborted",
+      }) ?? Promise.resolve(),
+    ]);
+    for (const result of results) {
+      if (result.status === "rejected") {
+        this.options.logger?.debug("Aborted-turn bookkeeping failed", {
+          assistantId: params.scope.assistantId,
+          error: result.reason instanceof Error ? result.reason.message : String(result.reason),
+        });
+      }
+    }
+  }
+
   /** Writes the turn fact row. No-op without a database. */
   private async persistTurnRecord(params: {
     scope: AssistantScope;

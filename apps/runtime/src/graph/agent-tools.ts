@@ -631,9 +631,16 @@ export async function buildAiTools(
         // definition). Runs after the egress scrub, so the reviewer sees the
         // arguments that would leave the platform.
         let localApproval: ApprovalDecision | undefined;
+        // Id of the pending approval a human decided for this call — written
+        // to assistant_tool_journal.approval_id (N-29).
+        let localApprovalId: string | undefined;
         if (approval?.gate.requires(toolRef, node.config) === true) {
           const ownerKey = approvalOwnerKey(ctx);
           const requestedBy = approvalRequestedBy(ctx);
+          const notifyLocal = (p: Parameters<NonNullable<typeof approval.notify>>[0]): void => {
+            localApprovalId = p.id;
+            approval.notify?.(p);
+          };
           const decision = await approval.gate.request(
             {
               executionId: ctx.executionId,
@@ -644,7 +651,7 @@ export async function buildAiTools(
               ...(requestedBy !== undefined ? { requestedBy } : {}),
               ...(ownerKey !== undefined ? { ownerKey } : {}),
             },
-            approval.notify,
+            notifyLocal,
           );
           approval.onDecision?.(toolRef, decision.approved);
           if (!decision.approved) {
@@ -891,6 +898,10 @@ export async function buildAiTools(
                   scope: journal.scope,
                   conversationId: journal.conversationId,
                   toolCallId: journalCallId,
+                  // A relayed local decision already has its approval id.
+                  ...(relayableApproval !== undefined && localApprovalId !== undefined
+                    ? { approvalId: localApprovalId }
+                    : {}),
                 }),
               );
               const request = result.inputRequests?.find(
@@ -967,7 +978,20 @@ export async function buildAiTools(
                       }
                     : {}),
                 },
-                approval.notify,
+                (p) => {
+                  approval.notify?.(p);
+                  // Link the journal row to this approval (N-29).
+                  settleJournal(async () =>
+                    journal?.journal.markAwaitingApproval?.({
+                      scope: journal.scope,
+                      conversationId: journal.conversationId,
+                      toolCallId: journalCallId,
+                      approvalId: p.id,
+                    }),
+                  ).catch(() => {
+                    /* bookkeeping only — never fail the approval path */
+                  });
+                },
               );
               if (relayed === undefined) {
                 approval.onDecision?.(toolRef, decision.approved);
@@ -1098,6 +1122,7 @@ export async function buildAiTools(
               succeeded: result.isError !== true,
               result: result.content,
               ...(result.isError === true ? { error: result.content } : {}),
+              ...(localApprovalId !== undefined ? { approvalId: localApprovalId } : {}),
             }),
           );
 

@@ -1821,6 +1821,17 @@ export const MIGRATIONS: readonly Migration[] = [
          WITH CHECK (tenant_id = current_setting('app.current_tenant', true))`,
     ],
   },
+  {
+    version: 56,
+    name: "assistant session status 'aborted' (client-cancelled turn)",
+    statements: [
+      // N-31: a user stopping a turn is not an error. Replace the inline CHECK
+      // from v54 (auto-named) with one that also allows 'aborted'.
+      `ALTER TABLE assistant_sessions DROP CONSTRAINT IF EXISTS assistant_sessions_status_check`,
+      `ALTER TABLE assistant_sessions ADD CONSTRAINT assistant_sessions_status_check
+         CHECK (status IN ('running', 'completed', 'error', 'aborted'))`,
+    ],
+  },
 ];
 export const LATEST_SCHEMA_VERSION: number = MIGRATIONS.reduce(
   (max, m) => Math.max(m.version, max),
