@@ -31,6 +31,7 @@ import {
 import { createFlowGuardrailResolver } from "../graph/flow-guardrail-resolver.js";
 import {
   createApprovalGate,
+  idempotentApprovalGate,
   type ApprovalRegistry as ApprovalGate,
 } from "../graph/approval-gate.js";
 import { createDistributedApprovalGate } from "../graph/distributed-approval.js";
@@ -180,6 +181,10 @@ export async function buildGuardrails(
       approvalTimeoutMs,
       logger,
     );
+  }
+  // One approval per logical call; no re-ask after a denial (N-33).
+  if (approvalGate !== undefined) {
+    approvalGate = idempotentApprovalGate(approvalGate, logger);
   }
 
   // ── Groundedness gate ─────────────────────────────────────────────────────
