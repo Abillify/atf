@@ -99,4 +99,37 @@ describe("Graph engine — execution timeout", () => {
     };
     expect(withErr.error?.message).toContain("timeout");
   });
+
+  test("cancels the execution when the client aborts (Stop button)", async () => {
+    const engine = createGraphEngine(
+      { ...config, executionTimeoutMs: 60_000 },
+      {
+        flowRegistry: { get: () => flow, list: () => [flow] },
+        llmProviderFactory: hangingModelFactory as never,
+      },
+    );
+    const clientAbort = new AbortController();
+    const chunks: ChatCompletionChunk[] = [];
+    const exec = engine
+      .executeFlow(
+        "hang-flow",
+        [{ role: "user", content: "hi" }],
+        { ...makeCtx(), executionId: "exec-client-abort", abortSignal: clientAbort.signal },
+        async (c) => {
+          chunks.push(c);
+        },
+        async () => {},
+      )
+      .then(() => "resolved" as const);
+    setTimeout(() => clientAbort.abort(), 50);
+    const watchdog = new Promise<"hung">((resolve) =>
+      setTimeout(() => resolve("hung"), 3000),
+    );
+    expect(await Promise.race([exec, watchdog])).toBe("resolved");
+    const errorChunk = chunks.find(
+      (c) => c.choices[0]?.finish_reason === "error",
+    ) as (ChatCompletionChunk & { error?: { message: string; details?: Record<string, unknown> } }) | undefined;
+    expect(errorChunk?.error?.message).toContain("client disconnected");
+    expect(errorChunk?.error?.details?.reason).toBe("client_abort");
+  });
 });

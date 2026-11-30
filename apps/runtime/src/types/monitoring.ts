@@ -228,6 +228,14 @@ export interface RoutingDecision {
 export interface AgentExecutionContext {
   /** SSO bearer token extracted by Auth Middleware */
   ssoToken: string;
+  /**
+   * Fires when the calling client went away (SSE stream closed, HTTP request
+   * aborted — e.g. the user pressed "Stop"). `executeFlow` links it into the
+   * execution deadline so in-flight LLM/tool calls are cancelled instead of
+   * running (and billing) to completion for nobody. Optional: triggers, jobs
+   * and tests run without one.
+   */
+  abortSignal?: AbortSignal;
   /** UUID correlating all monitoring events for this request */
   executionId: string;
   /**

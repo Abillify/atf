@@ -526,6 +526,19 @@ class GraphEngineServiceImpl implements GraphEngineService {
     const timeoutMs = this.appConfig.executionTimeoutMs ?? 120_000;
     const deadline = new AbortController();
     const deadlineTimer = setTimeout(() => deadline.abort(), timeoutMs);
+    // Client went away (Stop button / closed SSE stream): cancel the run via
+    // the same deadline so queue waits, provider streams and tool calls stop.
+    const clientSignal = ctx.abortSignal;
+    const onClientAbort = (): void => {
+      deadline.abort(new ClientAbortError());
+    };
+    if (clientSignal !== undefined) {
+      if (clientSignal.aborted) onClientAbort();
+      else clientSignal.addEventListener("abort", onClientAbort, { once: true });
+    }
+    const detachClientAbort = (): void => {
+      clientSignal?.removeEventListener("abort", onClientAbort);
+    };
 
     // --- Concurrency limit + backpressure ---
     try {
@@ -536,6 +549,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       });
     } catch (err) {
       clearTimeout(deadlineTimer);
+      detachClientAbort();
       if (err instanceof QueueFullError || err instanceof AcquireTimeoutError) {
         this.metrics.recordRejected("queue_full");
         this.metrics.setQueueDepth(this.semaphore.waiting);
@@ -558,6 +572,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
         globalSlot = await this.globalLimiter.acquire();
       } catch (err) {
         clearTimeout(deadlineTimer);
+        detachClientAbort();
         this.semaphore.release();
         this.metrics.setActiveExecutions(this.semaphore.active);
         this.metrics.setQueueDepth(this.semaphore.waiting);
@@ -581,6 +596,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       );
     } finally {
       clearTimeout(deadlineTimer);
+      detachClientAbort();
       await globalSlot?.release();
       this.semaphore.release();
       this.metrics.setActiveExecutions(this.semaphore.active);
@@ -1519,28 +1535,34 @@ class GraphEngineServiceImpl implements GraphEngineService {
         }
       } else if (controller.signal.aborted) {
         st.flowErrored = true;
-        const timeoutMessage =
-          `Flow "${flowId}" execution exceeded the ${timeoutMs}ms timeout and was aborted.`;
+        const clientAborted = controller.signal.reason instanceof ClientAbortError;
+        const timeoutMessage = clientAborted
+          ? `Flow "${flowId}" execution was cancelled because the client disconnected.`
+          : `Flow "${flowId}" execution exceeded the ${timeoutMs}ms timeout and was aborted.`;
         // graph.stream() can abort before it yields a terminal update for the
         // active node. Explicitly close all still-started nodes so monitoring,
         // Postgres and the debug trace receive an error event with finished_at.
         for (const activeNodeId of [...activeNodeIds]) {
           nodeErrorInfo.set(activeNodeId, {
             type: "execution_error",
-            details: { flow_id: flowId, timeout_ms: timeoutMs },
+            details: { flow_id: flowId, timeout_ms: timeoutMs, ...(clientAborted ? { reason: "client_abort" } : {}) },
           });
           await emitNodeEnd(activeNodeId, timeoutMessage);
         }
         const timeoutError: StreamError = {
           message: timeoutMessage,
           type: "execution_error",
-          details: { flow_id: flowId, timeout_ms: timeoutMs },
+          details: { flow_id: flowId, timeout_ms: timeoutMs, ...(clientAborted ? { reason: "client_abort" } : {}) },
         };
-        await onChunk(makeErrorChunk(model, timeoutError));
+        try {
+          await onChunk(makeErrorChunk(model, timeoutError));
+        } catch {
+          /* client disconnected */
+        }
         debugErrors.push({
           message: timeoutError.message,
           type: timeoutError.type,
-          details: { flow_id: flowId, timeout_ms: timeoutMs },
+          details: timeoutError.details ?? { flow_id: flowId, timeout_ms: timeoutMs },
         });
       } else {
         spanManager.recordFlowException(err);
@@ -1741,3 +1763,11 @@ export function createGraphEngine(
 ): GraphEngineService {
   return new GraphEngineServiceImpl(appConfig, options);
 }
+/** Abort reason used when the calling client disconnected (see RequestContext.abortSignal). */
+export class ClientAbortError extends Error {
+  constructor() {
+    super("client_aborted");
+    this.name = "ClientAbortError";
+  }
+}
+
