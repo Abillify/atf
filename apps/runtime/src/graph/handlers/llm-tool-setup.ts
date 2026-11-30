@@ -46,6 +46,14 @@ import {
   reportingValidator,
 } from "../injection-findings.js";
 import { taintGuardForNode } from "../execution-taint.js";
+import {
+  clientToolJournalBinding,
+  settleClientToolResults,
+  trailingToolResults,
+} from "./client-tool-journal.js";
+
+/** Executions whose client tool results were already journaled (N-30). */
+const settledClientResults = new Set<string>();
 
 /**
  * Tool refs a safe assistant retry may force back into the tool pool without a
@@ -105,6 +113,18 @@ export async function setupLlmTools(params: {
         runtime.ctx.chatId ?? runtime.ctx.sessionId ?? runtime.ctx.executionId,
     };
   })();
+  // N-30: settle the journal rows of client tools whose results this request
+  // carries — once per execution (several llm nodes may run per turn).
+  if (!settledClientResults.has(runtime.ctx.executionId)) {
+    if (settledClientResults.size > 1000) settledClientResults.clear();
+    settledClientResults.add(runtime.ctx.executionId);
+    void settleClientToolResults(
+      clientToolJournalBinding(runtime),
+      trailingToolResults(
+        state.messages as unknown as Parameters<typeof trailingToolResults>[0],
+      ),
+    );
+  }
   const assistantToolJournal = (() => {
     const journal = runtime.assistants?.stores.toolJournal;
     if (journal === undefined || assistantSessionBinding === undefined)

@@ -131,6 +131,8 @@ export interface AssistantToolJournal {
     succeeded: boolean;
     result?: unknown;
     error?: unknown;
+    /** Approval that authorised this call (N-29), kept if already set. */
+    approvalId?: string;
   }): Promise<void>;
   cancelTool?(params: {
     scope: AssistantScope;
@@ -525,6 +527,7 @@ export class PostgresAssistantSessionStore implements AssistantSessionStore {
     await this.updateToolStatus(params.scope, params.conversationId, params.toolCallId, params.succeeded ? "completed" : "failed", {
       result: params.result,
       error: params.error === undefined ? undefined : String(params.error),
+      ...(params.approvalId !== undefined ? { approvalId: params.approvalId } : {}),
     });
   }
 
