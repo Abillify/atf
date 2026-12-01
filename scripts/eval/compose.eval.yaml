@@ -43,7 +43,9 @@ services:
   # Keep EMBED_EXPECTED_DIMENSION of the search service in sync with the model.
   # The committed baseline under baseline/ was measured with bge-small-en-v1.5
   # (384 dims, English-only); nothing has been measured with bge-m3 yet. The HF
-  # cache is a named volume so repeated runs do not re-download the weights.
+  # cache is a named volume so repeated runs do not re-download the weights;
+  # CI sets ATF_EVAL_HF_CACHE to a host directory instead, which actions/cache
+  # restores across runs (.github/actions/eval-stack).
   embedding:
     image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9
     # TEI's default client batch size (32) is below the ingest batch Search
@@ -56,7 +58,7 @@ services:
         "512",
       ]
     volumes:
-      - hf-cache:/data
+      - ${ATF_EVAL_HF_CACHE:-hf-cache}:/data
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:80/health"]
       interval: 5s
@@ -74,7 +76,7 @@ services:
         "512",
       ]
     volumes:
-      - hf-cache:/data
+      - ${ATF_EVAL_HF_CACHE:-hf-cache}:/data
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:80/health"]
       interval: 5s
@@ -96,6 +98,9 @@ services:
       retries: 20
 
   search: &search-base
+    # One tag for search and search-compound: the image is built once, and CI
+    # can build it while the models load, then start the stack without --build.
+    image: atf-eval-search:local
     build:
       context: ../..
       dockerfile: deploy/examples/Dockerfile
@@ -172,6 +177,7 @@ services:
   # but the binary conversion path (POST /ingest-file) stays exercised by the
   # stack being complete.
   extract:
+    image: atf-eval-extract:local
     build:
       context: ../..
       dockerfile: deploy/examples/Dockerfile

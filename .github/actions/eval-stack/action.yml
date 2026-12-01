@@ -1,0 +1,70 @@
+# Start the real-model eval stack (scripts/eval/compose.eval.yaml) and ingest
+# the deterministic golden corpus into the `golden` collection. Shared by the
+# CI retrieval eval (ci.yml) and the release-tag rerank ablation
+# (eval-ablations.yml) so every eval runner measures against an identical
+# stack. The caller checks out the repository and tears the stack down.
+#
+# Speed without changing what is measured:
+# - The TEI model weights (bge-m3, bge-reranker-base) live in a host directory
+#   that actions/cache restores, instead of a fresh download on every runner.
+# - The model servers start first; the Search/Extract images build while TEI
+#   downloads and warms up, instead of before it.
+name: Eval stack
+description: Start the eval compose stack with real TEI models and ingest the golden corpus.
+
+inputs:
+  bun-version:
+    description: Bun version for the eval harness.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      with:
+        bun-version: ${{ inputs.bun-version }}
+
+    - name: Install dependencies
+      shell: bash
+      run: bun install --frozen-lockfile
+
+    # Every later compose call (including the caller's logs and tear-down)
+    # must see the same volume source, or compose would recreate the TEI
+    # containers on the named volume.
+    - name: Point the model cache at a host directory
+      shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/eval-hf-cache"
+        echo "ATF_EVAL_HF_CACHE=$RUNNER_TEMP/eval-hf-cache" >> "$GITHUB_ENV"
+
+    # The key names the pinned TEI image and both model ids; bump the suffix
+    # when a model or the TEI version in compose.eval.yaml changes.
+    - name: Restore model weights
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/eval-hf-cache
+        key: eval-hf-tei-cpu-1.9-bge-m3-bge-reranker-base-v1
+
+    - name: Start the model servers
+      shell: bash
+      run: >-
+        docker compose -f scripts/eval/compose.eval.yaml up -d
+        postgres embedding rerank hyde-mock
+
+    - name: Build the Search and Extract images (while the models load)
+      shell: bash
+      run: docker compose -f scripts/eval/compose.eval.yaml build search extract
+
+    - name: Start the eval stack
+      shell: bash
+      run: >-
+        docker compose -f scripts/eval/compose.eval.yaml up -d --wait
+        --wait-timeout 600
+
+    - name: Build and ingest the golden corpus
+      shell: bash
+      run: |
+        set -euo pipefail
+        bun run scripts/eval/golden-set/build-corpus.ts
+        bun run scripts/eval/ingest-corpus.ts --collection golden \
+          --base-url http://127.0.0.1:3012

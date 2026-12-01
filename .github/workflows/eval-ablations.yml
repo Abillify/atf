@@ -1,0 +1,103 @@
+name: Eval ablations
+
+# The rerank ablation (hybrid + CPU cross-encoder, ~14 s per question) is
+# report-only: no threshold file gates it. Running it on every pull request and
+# main push cost ~33 minutes per CI run, so it runs per release tag instead,
+# and on demand. The release guard does not wait for this workflow; it only
+# requires a successful CI run on the tagged SHA.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-ablations-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUN_VERSION: 1.4.4
+
+jobs:
+  # Four runners with identical stacks, each scoring a round-robin quarter of
+  # the golden questions; the report job merges them into one result.
+  rerank:
+    name: Rerank ablation ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { shard: "1/4", id: "1" }
+          - { shard: "2/4", id: "2" }
+          - { shard: "3/4", id: "3" }
+          - { shard: "4/4", id: "4" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: ./.github/actions/eval-stack
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Rerank shard ${{ matrix.shard }}
+        run: >-
+          bun run scripts/eval/retrieval.ts --rerank --collection golden
+          --base-url http://127.0.0.1:3012 --shard ${{ matrix.shard }}
+          --shard-out reports/eval/shards/rerank-${{ matrix.id }}.json
+
+      - name: Upload shard
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: eval-rerank-${{ matrix.id }}-${{ github.sha }}
+          path: reports/eval/
+          retention-days: 7
+
+      - name: Logs on failure
+        if: failure()
+        run: >-
+          docker compose -f scripts/eval/compose.eval.yaml logs --no-color
+          --tail 200
+
+      - name: Tear down
+        if: always()
+        run: >-
+          docker compose -f scripts/eval/compose.eval.yaml down --volumes
+
+  report:
+    name: Rerank ablation report
+    needs: rerank
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile
+
+      - name: Download shards
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: eval-rerank-*-${{ github.sha }}
+          path: reports/eval/
+          merge-multiple: true
+
+      - name: Merge rerank shards
+        run: >-
+          bun run scripts/eval/retrieval.ts --rerank --collection golden
+          --base-url http://127.0.0.1:3012 --label ablation-rerank
+          --out reports/eval/retrieval
+          --merge reports/eval/shards/rerank-1.json,reports/eval/shards/rerank-2.json,reports/eval/shards/rerank-3.json,reports/eval/shards/rerank-4.json
+
+      - name: Eval summary
+        run: bun run scripts/eval/ci-summary.ts reports/eval >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: eval-ablations-${{ github.sha }}
+          path: reports/eval/
+          retention-days: 90

@@ -36,7 +36,13 @@
  *     [--label baseline] \
  *     [--v2] \
  *     [--retrieve] \
- *     [--extractions <captured-extractions.json>]
+ *     [--extractions <captured-extractions.json>] \
+ *     [--shard <i/n> --shard-out <path> | --merge <shard.json,...>]
+ *
+ * `--shard i/n` runs a round-robin slice of the golden set and writes raw hits
+ * and latencies instead of a report; `--merge` scores the shard files of one
+ * sharded run together, so a slow configuration can be spread across runners
+ * without changing its metrics or gates.
  *
  * Extraction-quality metrics (task T2.10) — table-cell
  * accuracy, label-coverage and BPMN node/edge recall — are scored offline
@@ -240,6 +246,22 @@ export interface Args {
    * per configuration.
    */
   abstainMinScore?: number;
+  /**
+   * Run only this round-robin slice of the golden set (`--shard i/n`) and write
+   * the raw hits and latencies to `shardOut` instead of a report. A shard sees
+   * only part of the set, so it never gates; `--merge` scores the union.
+   */
+  shard?: Shard;
+  /** Shard capture file written by a `--shard` run (`--shard-out`). */
+  shardOut?: string;
+  /** Shard capture files to score together (`--merge a.json,b.json,...`). */
+  merge?: string[];
+}
+
+/** One slice of a sharded run: `index` of `total`, 1-based. */
+export interface Shard {
+  index: number;
+  total: number;
 }
 
 /** The retrieval-quality floors a thresholds file can carry (all 0–1). */
@@ -328,6 +350,47 @@ export function parseArgs(argv: string[]): Args {
 			}
 		}
 	}
+	const shard = parseShard(get("--shard"));
+	const shardOut = get("--shard-out");
+	const mergeRaw = get("--merge");
+	const merge =
+		mergeRaw === undefined
+			? undefined
+			: mergeRaw
+					.split(",")
+					.map((value) => value.trim())
+					.filter((value) => value.length > 0);
+	if (shard !== undefined) {
+		// A shard sees only part of the golden set: a gate on it would score a
+		// partial sample, and an offline replay has nothing to split.
+		for (const flag of [
+			"--thresholds",
+			"--min-page-recall",
+			"--min-figure-recall",
+			"--responses",
+			"--capture",
+			"--merge",
+		]) {
+			if (has(flag)) {
+				throw new Error(`--shard cannot be combined with ${flag}`);
+			}
+		}
+		if (shardOut === undefined) {
+			throw new Error("--shard requires --shard-out <path>");
+		}
+	} else if (shardOut !== undefined) {
+		throw new Error("--shard-out requires --shard i/n");
+	}
+	if (merge !== undefined) {
+		if (merge.length === 0) {
+			throw new Error("--merge needs a comma-separated list of shard files");
+		}
+		for (const flag of ["--responses", "--capture"]) {
+			if (has(flag)) {
+				throw new Error(`--merge cannot be combined with ${flag}`);
+			}
+		}
+	}
 	return {
     fixture: get("--fixture") ?? DEFAULT_FIXTURE,
     collection: get("--collection") ?? "documents",
@@ -354,7 +417,31 @@ export function parseArgs(argv: string[]): Args {
     hyde: has("--hyde"),
     thresholds: get("--thresholds"),
     abstainMinScore: finiteNumber("--abstain-min-score"),
+    ...(shard !== undefined ? { shard } : {}),
+    ...(shardOut !== undefined ? { shardOut } : {}),
+    ...(merge !== undefined ? { merge } : {}),
   };
+}
+
+/** Parse `--shard i/n` (1 ≤ i ≤ n). PURE. */
+export function parseShard(raw: string | undefined): Shard | undefined {
+	if (raw === undefined) return undefined;
+	const match = /^(\d+)\/(\d+)$/.exec(raw.trim());
+	const index = match ? Number.parseInt(match[1] ?? "", 10) : Number.NaN;
+	const total = match ? Number.parseInt(match[2] ?? "", 10) : Number.NaN;
+	if (!(index >= 1 && total >= 1 && index <= total)) {
+		throw new Error("--shard must be i/n with 1 <= i <= n, e.g. 2/3");
+	}
+	return { index, total };
+}
+
+/**
+ * The round-robin slice of `items` that shard `index` of `total` runs.
+ * Round-robin rather than contiguous blocks keeps every document kind spread
+ * across all shards, so the shards take about the same time. PURE.
+ */
+export function shardSlice<T>(items: readonly T[], shard: Shard): T[] {
+	return items.filter((_, position) => position % shard.total === shard.index - 1);
 }
 
 function searchModeFlag(
@@ -572,6 +659,12 @@ interface Report {
     search_mode?: "dense" | "hybrid" | "fts";
     rerank?: boolean;
     hyde?: boolean;
+    /**
+     * Number of `--shard` slices this report was merged from (`--merge`).
+     * Absent for an unsharded run. Latency samples then come from several
+     * runners of the same type.
+     */
+    shards?: number;
   };
   /**
    * Query latency percentiles in milliseconds. Measured
@@ -718,6 +811,7 @@ function buildReport(
         : {}),
       ...(args.rerank ? { rerank: true } : {}),
       ...(args.hyde ? { hyde: true } : {}),
+      ...(args.merge !== undefined ? { shards: args.merge.length } : {}),
     },
     ...(latenciesMs.length > 0
       ? {
@@ -897,6 +991,122 @@ export function renderMarkdown(report: Report): string {
 
 // ─── Main ──────────────────────────────────────────────────────────────────────
 
+// ─── Sharded runs (`--shard` / `--merge`) ──────────────────────────────────────
+
+/**
+ * What a `--shard i/n` run writes to `--shard-out`: the raw hits and the
+ * client-side latency of each question in its slice, plus the configuration
+ * the hits were produced under so `--merge` can refuse to mix configurations.
+ */
+export interface ShardCapture {
+	format: "atf-retrieval-shard/v1";
+	fixture_version: string;
+	shard: Shard;
+	config: ShardConfig;
+	hits: Record<string, SearchHit[]>;
+	latency_ms: Record<string, number>;
+}
+
+/** The request-shaping options a shard ran with; must match on merge. */
+export interface ShardConfig {
+	collection: string;
+	endpoint: "v1" | "v2" | "retrieve";
+	cutoffs: number[];
+	search_mode: "dense" | "hybrid" | "fts" | null;
+	rerank: boolean;
+	hyde: boolean;
+	budget_tokens: number | null;
+	max_subqueries: number | null;
+}
+
+/** The {@link ShardConfig} of a run's arguments. PURE. */
+export function shardConfig(args: Args): ShardConfig {
+	return {
+		collection: args.collection,
+		endpoint: args.retrieve ? "retrieve" : args.v2 ? "v2" : "v1",
+		cutoffs: args.cutoffs,
+		search_mode: args.searchMode ?? null,
+		rerank: args.rerank,
+		hyde: args.hyde,
+		budget_tokens: args.retrieve ? args.budgetTokens : null,
+		max_subqueries: args.retrieve ? args.maxSubqueries : null,
+	};
+}
+
+/**
+ * Combine the shard captures of one sharded run into per-question hits and
+ * latencies. Refuses anything that would make the merged metrics differ from
+ * an unsharded run: a missing, duplicated or foreign shard, a question
+ * answered twice or not at all, a different fixture version or a different
+ * request configuration. PURE.
+ */
+export function mergeShardCaptures(
+	captures: readonly ShardCapture[],
+	expected: { fixtureVersion: string; questionIds: readonly string[]; config: ShardConfig },
+): { hits: Record<string, SearchHit[]>; latencyMs: Record<string, number> } {
+	if (captures.length === 0) throw new Error("--merge: no shard files");
+	const total = captures[0]?.shard.total ?? 0;
+	const seen = new Set<number>();
+	const wantConfig = JSON.stringify(expected.config);
+	const hits: Record<string, SearchHit[]> = {};
+	const latencyMs: Record<string, number> = {};
+	for (const capture of captures) {
+		const name = `shard ${capture.shard.index}/${capture.shard.total}`;
+		if (capture.format !== "atf-retrieval-shard/v1") {
+			throw new Error(`--merge: ${name} has unknown format ${String(capture.format)}`);
+		}
+		if (capture.shard.total !== total) {
+			throw new Error(`--merge: ${name} does not belong to a ${total}-way split`);
+		}
+		if (seen.has(capture.shard.index)) {
+			throw new Error(`--merge: ${name} supplied twice`);
+		}
+		seen.add(capture.shard.index);
+		if (capture.fixture_version !== expected.fixtureVersion) {
+			throw new Error(
+				`--merge: ${name} ran fixture ${capture.fixture_version}, expected ${expected.fixtureVersion}`,
+			);
+		}
+		if (JSON.stringify(capture.config) !== wantConfig) {
+			throw new Error(
+				`--merge: ${name} ran with ${JSON.stringify(capture.config)}, expected ${wantConfig}`,
+			);
+		}
+		for (const [id, questionHits] of Object.entries(capture.hits)) {
+			if (id in hits) throw new Error(`--merge: question "${id}" answered twice`);
+			const latency = capture.latency_ms[id];
+			if (typeof latency !== "number") {
+				throw new Error(`--merge: question "${id}" has no latency in ${name}`);
+			}
+			hits[id] = questionHits;
+			latencyMs[id] = latency;
+		}
+	}
+	if (seen.size !== total) {
+		const missing = Array.from({ length: total }, (_, i) => i + 1).filter(
+			(index) => !seen.has(index),
+		);
+		throw new Error(`--merge: missing shard(s) ${missing.map((i) => `${i}/${total}`).join(", ")}`);
+	}
+	const known = new Set(expected.questionIds);
+	for (const id of Object.keys(hits)) {
+		if (!known.has(id)) throw new Error(`--merge: unknown question "${id}"`);
+	}
+	const unanswered = expected.questionIds.filter((id) => !(id in hits));
+	if (unanswered.length > 0) {
+		throw new Error(
+			`--merge: ${unanswered.length} question(s) missing from the shards, e.g. "${unanswered[0]}"`,
+		);
+	}
+	return { hits, latencyMs };
+}
+
+async function readJson<T>(path: string, what: string): Promise<T> {
+	const file = Bun.file(path);
+	if (!(await file.exists())) throw new Error(`${what} not found: ${path}`);
+	return (await file.json()) as T;
+}
+
 async function main(): Promise<void> {
 	const args = parseArgs(Bun.argv.slice(2));
 	const set = await loadGoldenSet(args.fixture);
@@ -904,13 +1114,27 @@ async function main(): Promise<void> {
 	const maxCutoff = Math.max(...args.cutoffs);
 
 	let responsesByQuestion: Record<string, SearchHit[]> | undefined;
+	let mergedLatencyMs: Record<string, number> | undefined;
 	if (args.responses) {
-		const file = Bun.file(args.responses);
-		if (!(await file.exists()))
-			throw new Error(`Responses file not found: ${args.responses}`);
-		responsesByQuestion = (await file.json()) as Record<string, SearchHit[]>;
+		responsesByQuestion = await readJson<Record<string, SearchHit[]>>(
+			args.responses,
+			"Responses file",
+		);
+	} else if (args.merge) {
+		const captures: ShardCapture[] = [];
+		for (const path of args.merge) {
+			captures.push(await readJson<ShardCapture>(path, "Shard file"));
+		}
+		const merged = mergeShardCaptures(captures, {
+			fixtureVersion: set.version,
+			questionIds: set.questions.map((q) => q.id),
+			config: shardConfig(args),
+		});
+		responsesByQuestion = merged.hits;
+		mergedLatencyMs = merged.latencyMs;
 	}
-	const mode: "live" | "offline" = responsesByQuestion ? "offline" : "live";
+	// Merged shards were measured live; only a `--responses` replay is offline.
+	const mode: "live" | "offline" = args.responses ? "offline" : "live";
 
 	let producedExtractions: Record<string, ProducedExtraction> | undefined;
 	if (args.extractions) {
@@ -926,7 +1150,9 @@ async function main(): Promise<void> {
 	const cases: EvalCase[] = [];
 	const captured: Record<string, SearchHit[]> = {};
 	const latenciesMs: number[] = [];
-	for (const question of set.questions) {
+	const shardLatencyMs: Record<string, number> = {};
+	const questions = args.shard ? shardSlice(set.questions, args.shard) : set.questions;
+	for (const question of questions) {
 		const reference = docByRef.get(question.document);
 		if (reference === undefined) {
 			// Unreachable after fixture validation; guarded to avoid a non-null assertion.
@@ -935,11 +1161,15 @@ async function main(): Promise<void> {
 		let hits: SearchHit[];
 		if (responsesByQuestion) {
 			hits = responsesByQuestion[question.id] ?? [];
+			const latency = mergedLatencyMs?.[question.id];
+			if (latency !== undefined) latenciesMs.push(latency);
 		} else {
 			const startedAt = performance.now();
 			hits = await runSearch(args, question.question, maxCutoff);
-			latenciesMs.push(performance.now() - startedAt);
-			if (args.capture) captured[question.id] = hits;
+			const elapsed = performance.now() - startedAt;
+			latenciesMs.push(elapsed);
+			if (args.capture || args.shard) captured[question.id] = hits;
+			if (args.shard) shardLatencyMs[question.id] = elapsed;
 		}
 		const expected = expectedRefs(question, reference);
 		cases.push({
@@ -949,6 +1179,28 @@ async function main(): Promise<void> {
 			hits: toRankedHits(hits),
 			...(question.abstain === true ? { abstain: true } : {}),
 		});
+	}
+
+	if (args.shard && args.shardOut) {
+		// A shard writes raw material only: metrics over a partial golden set
+		// would be misleading, so scoring and gating happen in `--merge`.
+		const capture: ShardCapture = {
+			format: "atf-retrieval-shard/v1",
+			fixture_version: set.version,
+			shard: args.shard,
+			config: shardConfig(args),
+			hits: captured,
+			latency_ms: shardLatencyMs,
+		};
+		const outPath = resolve(ROOT, args.shardOut);
+		await mkdir(dirname(outPath), { recursive: true });
+		await Bun.write(outPath, `${JSON.stringify(capture)}\n`);
+		const p50 = Math.round(percentile(latenciesMs, 0.5) * 10) / 10;
+		console.log(
+			`Shard ${args.shard.index}/${args.shard.total}: ${questions.length} questions, ` +
+				`p50 ${p50} ms. Wrote ${outPath}`,
+		);
+		return;
 	}
 
 	if (args.capture && mode === "live") {

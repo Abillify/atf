@@ -849,64 +849,79 @@ jobs:
             -f deploy/examples/compose.yaml down --volumes
 
   # Retrieval eval against REAL models: the quickstart compose stack only
-  # proves plumbing (constant-vector mock), so
-  # this job runs scripts/eval/compose.eval.yaml — Search, Extract, TEI-CPU
-  # embedding (bge-m3), TEI-CPU cross-encoder rerank and a deterministic
-  # HyDE mock — ingests the deterministic golden corpus and gates the baseline
-  # against scripts/eval/baseline/thresholds.json. Reports land in artifacts,
-  # never in the tree, so the committed baseline stays stable.
+  # proves plumbing (constant-vector mock), so these jobs run
+  # scripts/eval/compose.eval.yaml — Search, Extract, TEI-CPU embedding
+  # (bge-m3), TEI-CPU cross-encoder rerank and a deterministic HyDE mock —
+  # ingest the deterministic golden corpus and gate against the threshold files
+  # under scripts/eval/baseline/. Reports land in artifacts, never in the tree,
+  # so the committed baseline stays stable.
+  #
+  # The work is split across parallel runners, each with its own identical
+  # stack (.github/actions/eval-stack), because the CPU cross-encoder dominates
+  # the wall-clock time:
+  # - `core`: baseline gate, dense/HyDE ablations, contextual-header gate and
+  #   the German compound set.
+  # - `retrieve i/3`: one round-robin third of the golden questions against
+  #   POST /v2/retrieve each. The shards only capture hits and latencies; the
+  #   `Retrieval eval (real models)` job merges them and applies
+  #   thresholds.retrieve.json to all 144 questions, so the gate sees exactly
+  #   what an unsharded run would.
+  # The rerank ablation is report-only and the slowest run (~14 s per question
+  # on CPU), so it runs on release tags instead (eval-ablations.yml).
   eval:
-    name: Retrieval eval (real models)
+    name: Retrieval eval / ${{ matrix.suite }}
     runs-on: ubuntu-latest
-    # 90, not 45: on push events to main the CPU-bound TEI ablation steps run
-    # roughly 2-3x slower than on pull_request runs (observed 35 min vs 14 min
-    # for the dense/rerank/hyde step), so 45 minutes cancelled every main CI
-    # run and blocked release tags that require a successful CI run on the
-    # exact SHA.
-    timeout-minutes: 90
+    # Push events to main run the CPU-bound TEI steps roughly 2-3x slower than
+    # pull_request runs, and release tags need a successful CI run on the
+    # exact SHA, so the limit leaves room for a slow main run.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: core
+          - suite: retrieve 1/3
+            shard: "1/3"
+            id: "1"
+          - suite: retrieve 2/3
+            shard: "2/3"
+            id: "2"
+          - suite: retrieve 3/3
+            shard: "3/3"
+            id: "3"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - uses: ./.github/actions/eval-stack
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - run: bun install --frozen-lockfile
 
       - name: Eval harness tests and types
+        if: matrix.shard == ''
         run: |
           bun run eval:test
           bun run eval:typecheck
 
-      - name: Start the eval stack
-        run: >-
-          docker compose -f scripts/eval/compose.eval.yaml up --build -d --wait
-          --wait-timeout 600
-
-      - name: Build and ingest the golden corpus
-        run: |
-          set -euo pipefail
-          bun run scripts/eval/golden-set/build-corpus.ts
-          bun run scripts/eval/ingest-corpus.ts --collection golden \
-            --base-url http://127.0.0.1:3012
-
       - name: Baseline run with thresholds gate
+        if: matrix.shard == ''
         run: >-
           bun run scripts/eval/retrieval.ts --collection golden
           --base-url http://127.0.0.1:3012 --k 5,10 --label baseline
           --out reports/eval/retrieval
           --thresholds scripts/eval/baseline/thresholds.json
 
-      - name: Ablations (dense, rerank, hyde)
+      - name: Ablations (dense, hyde)
+        if: matrix.shard == ''
         run: |
           set -euo pipefail
           base=http://127.0.0.1:3012
           bun run scripts/eval/retrieval.ts --collection golden --base-url "$base" \
             --search-mode dense --label ablation-dense --out reports/eval/retrieval
           bun run scripts/eval/retrieval.ts --collection golden --base-url "$base" \
-            --rerank --label ablation-rerank --out reports/eval/retrieval
-          bun run scripts/eval/retrieval.ts --collection golden --base-url "$base" \
             --hyde --label ablation-hyde --out reports/eval/retrieval
 
       - name: Contextual-header ablation (v2 revision ingest)
+        if: matrix.shard == ''
         run: |
           set -euo pipefail
           base=http://127.0.0.1:3012
@@ -917,17 +932,13 @@ jobs:
             --out reports/eval/retrieval \
             --thresholds scripts/eval/baseline/thresholds.ctx-header.json
 
-      # Answer-ready retrieval (POST /v2/retrieve) is gated by its own floors;
-      # the German compound set is reported only, against the plain and the
+      # The German compound set is reported only, against the plain and the
       # compound-splitting Search instance (ports 3012 / 3013, same database,
       # query-side option only).
-      - name: Answer-ready retrieval and compound ablations
+      - name: Compound ablation
+        if: matrix.shard == ''
         run: |
           set -euo pipefail
-          bun run scripts/eval/retrieval.ts --retrieve --collection golden \
-            --base-url http://127.0.0.1:3012 --label ablation-retrieve \
-            --out reports/eval/retrieval \
-            --thresholds scripts/eval/baseline/thresholds.retrieve.json
           bun run scripts/eval/retrieval.ts \
             --fixture scripts/eval/golden-set/de-morphology.v1.json \
             --search-mode fts --collection golden \
@@ -939,57 +950,21 @@ jobs:
             --base-url http://127.0.0.1:3013 --label ablation-compound \
             --out reports/eval/retrieval
 
-      - name: Eval summary
-        if: always()
-        run: |
-          bun -e '
-          const { readdirSync, readFileSync } = require("node:fs");
-          const dir = "reports/eval";
-          let files = [];
-          try {
-            files = readdirSync(dir, { withFileTypes: true })
-              .filter((e) => e.isFile() && e.name.startsWith("retrieval.") && e.name.endsWith(".json"))
-              .map((e) => e.name)
-              .sort();
-          } catch {
-            // no reports written — nothing to summarise
-          }
-          const dash = "–";
-          const fmt = (v, digits) => (typeof v === "number" ? v.toFixed(digits) : dash);
-          const rows = [];
-          for (const name of files) {
-            let report;
-            try {
-              report = JSON.parse(readFileSync(dir + "/" + name, "utf8"));
-            } catch {
-              continue;
-            }
-            const cutoffs = (report.parameters && report.parameters.cutoffs) || [];
-            const k = String(cutoffs[cutoffs.length - 1] ?? "");
-            const page = ((report.metrics || {}).page || {})[k];
-            const mrr = ((report.metrics || {}).mrr || {})[k];
-            const latency = report.latency || {};
-            rows.push(
-              "| " + (report.label || name) + " | " + fmt(page && page.recallAtK, 4) +
-                " | " + fmt(mrr, 4) + " | " + fmt(page && page.ndcgAtK, 4) +
-                " | " + fmt(latency.p50_ms, 1) + " | " + fmt(latency.p95_ms, 1) + " |",
-            );
-          }
-          if (rows.length > 0) {
-            console.log("## Eval runs\n");
-            console.log("| Label | page_recall | mrr | nDCG | p50 (ms) | p95 (ms) |");
-            console.log("| --- | --- | --- | --- | --- | --- |");
-            for (const row of rows) console.log(row);
-          }
-          ' >> "$GITHUB_STEP_SUMMARY"
+      - name: Answer-ready retrieval shard ${{ matrix.shard }}
+        if: matrix.shard != ''
+        run: >-
+          bun run scripts/eval/retrieval.ts --retrieve --collection golden
+          --base-url http://127.0.0.1:3012 --shard ${{ matrix.shard }}
+          --shard-out reports/eval/shards/retrieve-${{ matrix.id }}.json
 
-      - name: Upload eval reports
+      - name: Upload eval output
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: eval-reports-${{ github.sha }}
+          name: eval-part-${{ matrix.shard == '' && 'core' || format('retrieve-{0}', matrix.id) }}-${{ github.sha }}
           path: reports/eval/
-          retention-days: 30
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Logs on failure
         if: failure()
@@ -1001,6 +976,58 @@ jobs:
         if: always()
         run: >-
           docker compose -f scripts/eval/compose.eval.yaml down --volumes
+
+  # The required check: merges the /v2/retrieve shards, gates them on
+  # thresholds.retrieve.json, publishes one summary and one report artifact,
+  # and fails when any eval runner failed.
+  eval-report:
+    name: Retrieval eval (real models)
+    needs: eval
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile
+
+      - name: Download eval output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: eval-part-*-${{ github.sha }}
+          path: reports/eval/
+          merge-multiple: true
+
+      # --merge refuses a missing, duplicated or mismatched shard, so a failed
+      # shard can never pass the gate on a partial sample.
+      - name: Merge and gate answer-ready retrieval
+        run: |
+          set -euo pipefail
+          bun run scripts/eval/retrieval.ts --retrieve --collection golden \
+            --base-url http://127.0.0.1:3012 --label ablation-retrieve \
+            --out reports/eval/retrieval \
+            --merge reports/eval/shards/retrieve-1.json,reports/eval/shards/retrieve-2.json,reports/eval/shards/retrieve-3.json \
+            --thresholds scripts/eval/baseline/thresholds.retrieve.json
+
+      - name: Eval summary
+        if: always()
+        run: bun run scripts/eval/ci-summary.ts reports/eval >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload eval reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: eval-reports-${{ github.sha }}
+          path: reports/eval/
+          retention-days: 30
+
+      - name: Fail when an eval runner failed
+        if: needs.eval.result != 'success'
+        run: |
+          echo "::error::An eval runner finished with '${{ needs.eval.result }}'; see the 'Retrieval eval / …' jobs."
+          exit 1
 
   # Requirement 13.3: secret scanning over the full git history. The binary is
   # pinned by version and checksum instead of a third-party action, matching
