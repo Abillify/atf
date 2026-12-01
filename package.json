@@ -1,6 +1,6 @@
 {
 	"name": "aiperator-trust-fabric",
-	"version": "0.32.3",
+	"version": "0.32.4",
 	"private": true,
 	"description": "Self-hosted AI orchestration with policy, approvals, PII controls, audit evidence, retrieval, and governed MCP tools",
 	"author": "Abillify Technology GmbH <info@abillify.me>",
@@ -83,7 +83,7 @@
 		"body-parser": "2.4.0",
 		"esbuild": "0.28.2",
 		"fast-uri": "3.1.7",
-		"postcss": "8.5.32",
+		"postcss": "8.5.34",
 		"proxy-addr": "2.0.8",
 		"sharp": "0.35.5",
 		"source-map-js": "1.2.2",

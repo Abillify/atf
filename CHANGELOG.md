@@ -16,6 +16,24 @@ releases:
 - **Node and tool schemas** are validated on load, so an incompatible flow fails at load
   time rather than mid-execution.
 
+## [0.32.4] - 2026-12-01
+
+### Fixed
+
+- **Runtime** (approvals): the idempotent approval gate now ignores
+  free-text rationale arguments (`reason`, `rationale`, `justification`)
+  when keying a logical call. The model rephrases these on every retry, so
+  a denied write that came back seconds later with a reworded `reason` was
+  treated as a brand-new call and spawned another approval card (N-33
+  regression). A genuinely different value is still a different action and
+  is asked about normally.
+
+### Dependencies
+
+- **Runtime**: `ai` 7.0.184, `@ai-sdk/amazon-bedrock` 5.0.150 and
+  `@ai-sdk/anthropic` 4.0.111 (pulls `@ai-sdk/gateway` 4.0.157).
+- **Control**: `postcss` 8.5.34 (root override).
+
 ## [0.32.3] - 2026-12-01
 
 ### Security
@@ -2306,7 +2324,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.32.3...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.32.4...HEAD
+[0.32.4]: https://github.com/Abillify/atf/compare/v0.32.3...v0.32.4
 [0.32.3]: https://github.com/Abillify/atf/compare/v0.32.2...v0.32.3
 [0.32.2]: https://github.com/Abillify/atf/compare/v0.32.1...v0.32.2
 [0.32.1]: https://github.com/Abillify/atf/compare/v0.32.0...v0.32.1

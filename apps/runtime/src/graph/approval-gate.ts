@@ -316,12 +316,38 @@ function stableJson(value: unknown): string {
     .join(",")}}`;
 }
 
+/**
+ * Top-level argument keys that carry the model's free-text explanation, not
+ * the action itself (e.g. abiliware `update_record.reason`, shown on the card).
+ * The model rephrases them on every retry, so they must not make an otherwise
+ * identical write look like a new call (N-33 regression, 2026-11-30: a denied
+ * `update_record` came back 3.3 s later with a reworded `reason`).
+ */
+const RATIONALE_ARG_KEYS: ReadonlySet<string> = new Set([
+  "reason",
+  "rationale",
+  "justification",
+]);
+
+/** Arguments that identify the action: rationale keys removed (top level only). */
+function actionArgs(args: unknown): unknown {
+  if (args === null || typeof args !== "object" || Array.isArray(args)) {
+    return args;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(args as Record<string, unknown>)) {
+    if (!RATIONALE_ARG_KEYS.has(k.toLowerCase())) out[k] = v;
+  }
+  return out;
+}
+
 /** How long a human denial blocks an identical call in the same execution. */
 const DENIAL_MEMORY_MS = 30 * 60 * 1000;
 const DENIAL_MEMORY_CAP = 2000;
 
 /**
- * Makes approvals idempotent per logical call — (executionId, tool, args).
+ * Makes approvals idempotent per logical call — (executionId, tool, args),
+ * where free-text rationale args (`reason`, …) do not count.
  *
  * N-33: after a denial the model emitted the same write call three times in
  * one step; each became its own pending approval, so a user who had just said
@@ -343,7 +369,7 @@ export function idempotentApprovalGate(
   const keyOf = (req: ApprovalRequest): string | undefined =>
     req.executionId === undefined || req.executionId === ""
       ? undefined
-      : `${req.executionId}\u0000${req.tool}\u0000${stableJson(req.args ?? {})}`;
+      : `${req.executionId}\u0000${req.tool}\u0000${stableJson(actionArgs(req.args ?? {}))}`;
 
   return {
     get enabled() {

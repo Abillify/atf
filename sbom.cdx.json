@@ -16,16 +16,16 @@
     },
     "component": {
       "type": "application",
-      "bom-ref": "pkg:npm/aiperator-trust-fabric@0.32.3",
+      "bom-ref": "pkg:npm/aiperator-trust-fabric@0.32.4",
       "group": "Abillify Technology GmbH",
       "name": "aiperator-trust-fabric",
-      "version": "0.32.3",
+      "version": "0.32.4",
       "licenses": [
         {
           "expression": "Elastic-2.0"
         }
       ],
-      "purl": "pkg:npm/aiperator-trust-fabric@0.32.3"
+      "purl": "pkg:npm/aiperator-trust-fabric@0.32.4"
     },
     "properties": [
       {
@@ -46,7 +46,7 @@
       },
       {
         "name": "atf:bun-lock:sha256",
-        "value": "20f05950d7211d72bc85b9797e8d8302ac59992a60c8723980980b95af7f91e9"
+        "value": "084a4dc1521bc6510e2c814798ca81861875fd791b5af7782ec6631474b1253e"
       },
       {
         "name": "atf:cargo-lock:sha256",
@@ -76,16 +76,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40ai-sdk%2Famazon-bedrock@5.0.149",
+      "bom-ref": "pkg:npm/%40ai-sdk%2Famazon-bedrock@5.0.150",
       "group": "@ai-sdk",
       "name": "amazon-bedrock",
-      "version": "5.0.149",
+      "version": "5.0.150",
       "licenses": [
         {
           "expression": "Apache-2.0"
         }
       ],
-      "purl": "pkg:npm/%40ai-sdk%2Famazon-bedrock@5.0.149",
+      "purl": "pkg:npm/%40ai-sdk%2Famazon-bedrock@5.0.150",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -95,16 +95,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40ai-sdk%2Fanthropic@4.0.110",
+      "bom-ref": "pkg:npm/%40ai-sdk%2Fanthropic@4.0.111",
       "group": "@ai-sdk",
       "name": "anthropic",
-      "version": "4.0.110",
+      "version": "4.0.111",
       "licenses": [
         {
           "expression": "Apache-2.0"
         }
       ],
-      "purl": "pkg:npm/%40ai-sdk%2Fanthropic@4.0.110",
+      "purl": "pkg:npm/%40ai-sdk%2Fanthropic@4.0.111",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -152,16 +152,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40ai-sdk%2Fgateway@4.0.156",
+      "bom-ref": "pkg:npm/%40ai-sdk%2Fgateway@4.0.157",
       "group": "@ai-sdk",
       "name": "gateway",
-      "version": "4.0.156",
+      "version": "4.0.157",
       "licenses": [
         {
           "expression": "Apache-2.0"
         }
       ],
-      "purl": "pkg:npm/%40ai-sdk%2Fgateway@4.0.156",
+      "purl": "pkg:npm/%40ai-sdk%2Fgateway@4.0.157",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -3946,15 +3946,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/ai@7.0.183",
+      "bom-ref": "pkg:npm/ai@7.0.184",
       "name": "ai",
-      "version": "7.0.183",
+      "version": "7.0.184",
       "licenses": [
         {
           "expression": "Apache-2.0"
         }
       ],
-      "purl": "pkg:npm/ai@7.0.183",
+      "purl": "pkg:npm/ai@7.0.184",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -13972,15 +13972,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/postcss@8.5.32",
+      "bom-ref": "pkg:npm/postcss@8.5.34",
       "name": "postcss",
-      "version": "8.5.32",
+      "version": "8.5.34",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/postcss@8.5.32",
+      "purl": "pkg:npm/postcss@8.5.34",
       "properties": [
         {
           "name": "atf:compliance:classification",
