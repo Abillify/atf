@@ -28,6 +28,13 @@ releases:
   regression). A genuinely different value is still a different action and
   is asked about normally.
 
+### Security
+
+- **Runtime/Gate/Search**: `cross-spawn` 7.1.2 (root override) for
+  CVE-2026-137199, a command-injection in batch-file spawning. The package is a
+  transitive dependency of `@modelcontextprotocol/sdk`; the override pins the
+  patched release across the workspace images.
+
 ### Dependencies
 
 - **Runtime**: `ai` 7.0.184, `@ai-sdk/amazon-bedrock` 5.0.150 and
