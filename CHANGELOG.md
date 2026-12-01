@@ -18,6 +18,8 @@ releases:
 
 ## [Unreleased]
 
+## [0.32.5] - 2026-12-01
+
 ### Changed
 
 - **CI** (retrieval eval): the real-model eval now runs on parallel runners.
@@ -2344,7 +2346,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.32.4...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.32.5...HEAD
+[0.32.5]: https://github.com/Abillify/atf/compare/v0.32.4...v0.32.5
 [0.32.4]: https://github.com/Abillify/atf/compare/v0.32.3...v0.32.4
 [0.32.3]: https://github.com/Abillify/atf/compare/v0.32.2...v0.32.3
 [0.32.2]: https://github.com/Abillify/atf/compare/v0.32.1...v0.32.2
