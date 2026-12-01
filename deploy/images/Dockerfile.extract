@@ -35,6 +35,13 @@ FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d
 ENV NODE_ENV=production
 # ca-certificates: the service calls out to VISION_URL/SEARCH_URL over TLS;
 # tini: LibreOffice spawns child processes and PID 1 must reap them.
+#
+# The `apt-get upgrade` is not redundant with the digest pin below: a pin
+# freezes the base at whatever snapshot it was cut from, while Debian keeps
+# shipping point releases for the packages that are already installed. Without
+# the upgrade the image carries the pinned snapshot's libpam/zlib/zstd forever
+# (CVE-2025-6020 libpam*, CVE-2026-85091 zlib1g, CVE-2026-124851 libzstd1),
+# and the digest only moves when Dependabot happens to propose a new one.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
       ca-certificates \
@@ -46,6 +53,21 @@ RUN apt-get update \
       libreoffice-draw-nogui \
       fonts-liberation \
       fonts-dejavu-core \
+    && apt-get upgrade -y --no-install-recommends \
+    # Fail the build rather than ship a stale digest: assert the patched
+    # security versions are present. `ge` (not `eq`) so the check keeps
+    # passing once the pin moves past these point releases.
+    && assert_patched() { \
+         have=$(dpkg-query -W -f='${Version}' "$1" 2>/dev/null || echo 0); \
+         dpkg --compare-versions "$have" ge "$2" \
+           || { echo "unpatched $1: $have < $2" >&2; exit 1; }; \
+       } \
+    && assert_patched libpam0g 1.5.2-6+deb12u3 \
+    && assert_patched libpam-modules 1.5.2-6+deb12u3 \
+    && assert_patched libpam-modules-bin 1.5.2-6+deb12u3 \
+    && assert_patched libpam-runtime 1.5.2-6+deb12u3 \
+    && assert_patched zlib1g 1:1.2.13.dfsg-1+deb12u1 \
+    && assert_patched libzstd1 1.5.4+dfsg2-5+deb12u1 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* \
     # Fail the build, not the first conversion, if a converter is missing or
