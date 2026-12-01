@@ -46,7 +46,7 @@
       },
       {
         "name": "atf:bun-lock:sha256",
-        "value": "084a4dc1521bc6510e2c814798ca81861875fd791b5af7782ec6631474b1253e"
+        "value": "5fff4d9ba06e4a3b014387800d30c9256dc337d141326618e756da8e2fd0ab72"
       },
       {
         "name": "atf:cargo-lock:sha256",
@@ -6196,15 +6196,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/cross-spawn@7.0.6",
+      "bom-ref": "pkg:npm/cross-spawn@7.1.2",
       "name": "cross-spawn",
-      "version": "7.0.6",
+      "version": "7.1.2",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/cross-spawn@7.0.6",
+      "purl": "pkg:npm/cross-spawn@7.1.2",
       "properties": [
         {
           "name": "atf:compliance:classification",
