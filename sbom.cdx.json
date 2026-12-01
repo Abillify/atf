@@ -46,7 +46,7 @@
       },
       {
         "name": "atf:bun-lock:sha256",
-        "value": "4167dbcc26f3e877de8894c2c9b12a068df5518e988f0b2c84a6a36ff0235965"
+        "value": "2c96ebb6def2d215f16883330a45587c14f8ed82e8d9b0b72d21c2dbe4af294d"
       },
       {
         "name": "atf:cargo-lock:sha256",
@@ -3458,16 +3458,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40types%2Freact@19.3.0",
+      "bom-ref": "pkg:npm/%40types%2Freact@19.3.3",
       "group": "@types",
       "name": "react",
-      "version": "19.3.0",
+      "version": "19.3.3",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40types%2Freact@19.3.0",
+      "purl": "pkg:npm/%40types%2Freact@19.3.3",
       "properties": [
         {
           "name": "atf:compliance:classification",
