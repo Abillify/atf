@@ -36,7 +36,18 @@ releases:
 - **CI**: `github/codeql-action` 4.39.5, `sigstore/cosign-installer`
   4.1.4 and `anchore/sbom-action` 0.24.4 (pins updated across
   `ci.yml`, `release.yml` and `outpost-release.yml`).
-- **Dev**: `@types/react` 19.3.3 in `control` and `outpost-desktop`.
+- **Runtime**: `ai` 7.0.183, the AI SDK providers
+  (`@ai-sdk/amazon-bedrock` 5.0.149, `@ai-sdk/anthropic` 4.0.110,
+  `@ai-sdk/azure` 4.0.133, `@ai-sdk/google` 4.0.128,
+  `@ai-sdk/openai` 4.0.125), `@langchain/core` 1.5.1 and `hono` 4.13.23.
+- **AWS SDK**: `@aws-sdk/client-bedrock-runtime` 3.1179.0 (`gate`,
+  `search`) and `@aws-sdk/client-bedrock-agent-runtime` 3.1179.0
+  (`runtime`).
+- **Control**: `@dagrejs/dagre` 3.1.4, `postcss` 8.5.34.
+- **Outpost desktop**: `@tauri-apps/api` 2.12.5.
+- **Dev**: `@types/react` 19.3.3 (`control`, `outpost-desktop`),
+  `@types/node` 26.6.11, `vitest` 5.1.2, `@vitest/coverage-v8` 5.1.2
+  and `@axe-core/playwright` 4.14.1.
 
 ## [0.32.2] - 2026-11-30
 
