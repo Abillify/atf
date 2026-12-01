@@ -16,7 +16,7 @@ releases:
 - **Node and tool schemas** are validated on load, so an incompatible flow fails at load
   time rather than mid-execution.
 
-## [Unreleased]
+## [0.32.3] - 2026-12-01
 
 ### Security
 
@@ -2306,7 +2306,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.32.2...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.32.3...HEAD
+[0.32.3]: https://github.com/Abillify/atf/compare/v0.32.2...v0.32.3
 [0.32.2]: https://github.com/Abillify/atf/compare/v0.32.1...v0.32.2
 [0.32.1]: https://github.com/Abillify/atf/compare/v0.32.0...v0.32.1
 [0.32.0]: https://github.com/Abillify/atf/compare/v0.31.3...v0.32.0
