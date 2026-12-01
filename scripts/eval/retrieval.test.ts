@@ -4,10 +4,15 @@
 import { describe, expect, test } from "bun:test";
 import { pageRef } from "./golden-set.ts";
 import {
+	mergeShardCaptures,
 	normalizeRetrieveEvidence,
 	normalizeV2Hit,
 	parseArgs,
+	parseShard,
 	runRetrieveV2,
+	type ShardCapture,
+	shardConfig,
+	shardSlice,
 	toRankedHits,
 } from "./retrieval.ts";
 import { overallMrr, pageMetrics, type EvalCase } from "./metrics.ts";
@@ -237,6 +242,93 @@ describe("parseArgs --retrieve", () => {
 		);
 		expect(() => parseArgs(["--retrieve", "--search-mode", "dense"])).toThrow(
 			"--retrieve cannot be combined with --search-mode",
+		);
+	});
+});
+
+describe("sharded runs", () => {
+	const ids = ["q1", "q2", "q3", "q4", "q5", "q6", "q7"];
+	const args = parseArgs(["--retrieve", "--collection", "golden"]);
+	const config = shardConfig(args);
+	const capture = (index: number, total: number, only?: string[]): ShardCapture => {
+		const slice = only ?? shardSlice(ids, { index, total });
+		return {
+			format: "atf-retrieval-shard/v1",
+			fixture_version: "v1",
+			shard: { index, total },
+			config,
+			hits: Object.fromEntries(slice.map((id) => [id, [{ reference: `${id}#hit` }]])),
+			latency_ms: Object.fromEntries(slice.map((id, i) => [id, 10 + i])),
+		};
+	};
+	const expected = { fixtureVersion: "v1", questionIds: ids, config };
+
+	test("parseShard accepts i/n and rejects out-of-range or malformed values", () => {
+		expect(parseShard(undefined)).toBeUndefined();
+		expect(parseShard("2/3")).toEqual({ index: 2, total: 3 });
+		for (const bad of ["0/3", "4/3", "1/0", "1", "a/b", "1/2/3", "-1/2"]) {
+			expect(() => parseShard(bad)).toThrow();
+		}
+	});
+
+	test("shardSlice partitions every item into exactly one shard", () => {
+		for (const total of [1, 2, 3, 4, 7, 9]) {
+			const union = Array.from({ length: total }, (_, i) =>
+				shardSlice(ids, { index: i + 1, total }),
+			).flat();
+			expect(union.sort()).toEqual([...ids].sort());
+		}
+		expect(shardSlice(ids, { index: 2, total: 3 })).toEqual(["q2", "q5"]);
+	});
+
+	test("a shard never gates and always writes a shard file", () => {
+		for (const flag of [
+			["--thresholds", "t.json"],
+			["--min-page-recall", "0.5"],
+			["--responses", "r.json"],
+			["--capture", "c.json"],
+			["--merge", "a.json"],
+		]) {
+			expect(() =>
+				parseArgs(["--shard", "1/2", "--shard-out", "s.json", ...flag]),
+			).toThrow(/--shard cannot be combined/);
+		}
+		expect(() => parseArgs(["--shard", "1/2"])).toThrow(/--shard-out/);
+		expect(() => parseArgs(["--shard-out", "s.json"])).toThrow(/--shard i\/n/);
+		expect(parseArgs(["--merge", "a.json, b.json"]).merge).toEqual(["a.json", "b.json"]);
+		expect(() => parseArgs(["--merge", "a.json", "--responses", "r.json"])).toThrow();
+	});
+
+	test("merging all shards restores every question with its latency", () => {
+		const merged = mergeShardCaptures([capture(3, 3), capture(1, 3), capture(2, 3)], expected);
+		expect(Object.keys(merged.hits).sort()).toEqual([...ids].sort());
+		expect(Object.keys(merged.latencyMs).sort()).toEqual([...ids].sort());
+		expect(merged.hits.q4).toEqual([{ reference: "q4#hit" }]);
+	});
+
+	test("merging refuses incomplete, duplicated or mismatched shards", () => {
+		expect(() => mergeShardCaptures([capture(1, 3), capture(2, 3)], expected)).toThrow(
+			/missing shard\(s\) 3\/3/,
+		);
+		expect(() =>
+			mergeShardCaptures([capture(1, 2), capture(1, 2), capture(2, 2)], expected),
+		).toThrow(/supplied twice/);
+		expect(() => mergeShardCaptures([capture(1, 2), capture(2, 3)], expected)).toThrow(
+			/2-way split/,
+		);
+		expect(() =>
+			mergeShardCaptures([capture(1, 2), capture(2, 2, ["q2"])], expected),
+		).toThrow(/missing from the shards/);
+		expect(() =>
+			mergeShardCaptures([capture(1, 2), capture(2, 2, ["q1", "q2"])], expected),
+		).toThrow(/answered twice/);
+		const otherFixture = { ...capture(2, 2), fixture_version: "v2" };
+		expect(() => mergeShardCaptures([capture(1, 2), otherFixture], expected)).toThrow(
+			/fixture v2/,
+		);
+		const reranked = { ...capture(2, 2), config: { ...config, rerank: true } };
+		expect(() => mergeShardCaptures([capture(1, 2), reranked], expected)).toThrow(
+			/ran with/,
 		);
 	});
 });

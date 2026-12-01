@@ -16,6 +16,19 @@ releases:
 - **Node and tool schemas** are validated on load, so an incompatible flow fails at load
   time rather than mid-execution.
 
+## [Unreleased]
+
+### Changed
+
+- **CI** (retrieval eval): the real-model eval now runs on parallel runners.
+  `/v2/retrieve` is split into three shards that the required
+  `Retrieval eval (real models)` check merges and gates on all questions.
+  The model weights are cached, and the images build while the models load.
+  The report-only rerank ablation moved to release tags and manual runs
+  (`eval-ablations.yml`). Thresholds and measured configurations are unchanged.
+- **Eval harness**: `retrieval.ts` gains `--shard i/n`/`--shard-out` and
+  `--merge` for splitting one run across runners with identical results.
+
 ## [0.32.4] - 2026-12-01
 
 ### Fixed

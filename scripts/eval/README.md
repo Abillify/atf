@@ -225,6 +225,9 @@ All flags of `retrieval.ts`:
 | `--hyde` | off | HyDE query expansion (`X-Hyde: true`, v1 endpoint only) |
 | `--thresholds <path>` | — | regression gate: JSON file of floors, exit non-zero when any is missed (see below) |
 | `--abstain-min-score <n>` | — | abstention score gate: answered only when a top-_k_ hit scores at least _n_ (unset: any hit counts) |
+| `--shard <i/n>` | — | run only the round-robin slice _i_ of _n_ of the golden set; requires `--shard-out`, excludes every gate, `--responses`, `--capture` and `--merge` (see below) |
+| `--shard-out <path>` | — | where a `--shard` run writes its raw hits and per-question latencies (no report) |
+| `--merge <a,b,…>` | — | score the shard files of one sharded run together as one live report; refuses a missing, duplicated or foreign shard |
 
 `SEARCH_BASE_URL` and `SEARCH_TOKEN` are environment fallbacks: an explicit
 `--base-url` / `--token` always wins. Prefer the environment variable for the
@@ -308,6 +311,29 @@ bun run eval:retrieval -- --collection <name> \
 Optional release gates fail the process when a floor is not met:
 `--min-page-recall 0.7 --min-figure-recall 0.5`.
 
+### Sharded runs (`--shard`, `--merge`)
+
+A slow configuration (CPU cross-encoder, `/v2/retrieve`) can be split across
+several runners that each host an identical stack and corpus. Each shard runs a
+round-robin slice of the questions and writes only raw material; `--merge`
+then scores the union with the same flags, so metrics and gates are exactly
+those of an unsharded run:
+
+```bash
+bun run eval:retrieval -- --retrieve --collection golden --shard 1/3 \
+  --shard-out reports/eval/shards/retrieve-1.json      # likewise 2/3, 3/3
+bun run eval:retrieval -- --retrieve --collection golden --label ablation-retrieve \
+  --out reports/eval/retrieval \
+  --merge reports/eval/shards/retrieve-1.json,reports/eval/shards/retrieve-2.json,reports/eval/shards/retrieve-3.json \
+  --thresholds scripts/eval/baseline/thresholds.retrieve.json
+```
+
+`--merge` refuses shards from a different split, fixture version or request
+configuration (endpoint, collection, cutoffs, mode, rerank, HyDE, retrieve
+budget), a missing or duplicated shard and any question answered twice or not
+at all. The report records `parameters.shards`; its latency percentiles pool
+the per-question samples of all shards, which ran on runners of the same type.
+
 ## The eval stack
 
 `compose.eval.yaml` is the eval-only stack: Search + Extract + a **real**
@@ -352,10 +378,22 @@ the v2 revision API — the only path that runs the batch worker, which is what
 applies the contextual embedding header. Collection names may only
 contain letters, digits and underscores (`golden_ctx`, not `golden-ctx`).
 
-The CI job `eval` in `.github/workflows/ci.yml` runs exactly this stack, the
-baseline plus the four ablations below, gates on `thresholds.json`, and uploads
-the reports as artifacts (into `reports/`, never into the tree, so the
-committed baseline stays stable).
+CI runs exactly this stack and uploads the reports as artifacts (into
+`reports/`, never into the tree, so the committed baseline stays stable). The
+stack setup is shared in `.github/actions/eval-stack`; it restores the TEI
+model weights from the Actions cache (`ATF_EVAL_HF_CACHE`) and builds the
+Search/Extract images while the models load. The work is spread over parallel
+runners:
+
+| Where | Runs |
+| --- | --- |
+| `ci.yml`, job `Retrieval eval / core` | baseline (gated), dense and HyDE ablations, contextual header (gated), German compound set |
+| `ci.yml`, jobs `Retrieval eval / retrieve i/3` | one shard each of `--retrieve` |
+| `ci.yml`, job `Retrieval eval (real models)` | merges the `--retrieve` shards and gates them, writes the step summary and the `eval-reports-<sha>` artifact; the required check |
+| `eval-ablations.yml` (release tags `v*`, manual dispatch) | the rerank ablation in four shards, merged into the `eval-ablations-<sha>` artifact |
+
+The rerank ablation is report-only and the slowest run (~14 s per question on
+the CPU cross-encoder), so it no longer runs on pull requests or main pushes.
 
 ## Thresholds (`baseline/thresholds.json`)
 
