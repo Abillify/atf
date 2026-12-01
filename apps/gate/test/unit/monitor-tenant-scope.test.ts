@@ -46,16 +46,29 @@ function oidcCookie(tenantId: string): string {
 
 describe("Monitor session cookie confidentiality", () => {
   it("seals the cookie so its value never carries the claims in clear text", () => {
-    const cookie = oidcCookie("t1");
-    const value = cookie.slice("mcpgate_monitor_session=".length);
+    // Use long, distinctive claim values: a short value like "t1" can collide
+    // by chance with random base64url ciphertext bytes (~4% per seal), which
+    // would make this a flaky test rather than a real leak. The distinctive
+    // markers below cannot appear in AES-GCM output by chance, so a hit here
+    // is a genuine confidentiality failure.
+    const subject = "monitor-subject-7f3a9c2e";
+    const tenant = "monitor-tenant-4b8d1e6f";
+    const payload = {
+      sub: subject,
+      username: subject,
+      scopes: [],
+      tenantId: tenant,
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    };
+    const value = encryptCookiePayload(payload, SESSION_SECRET).slice(
+      "v1.".length,
+    );
     // Neither the raw value nor its base64url-decoded form may expose claims.
-    expect(value).not.toContain("user-1");
-    expect(value).not.toContain("t1");
-    const decoded = Buffer.from(
-      value.replace(/^v1\./, ""),
-      "base64url",
-    ).toString("latin1");
-    expect(decoded).not.toContain("user-1");
+    expect(value).not.toContain(subject);
+    expect(value).not.toContain(tenant);
+    const decoded = Buffer.from(value, "base64url").toString("latin1");
+    expect(decoded).not.toContain(subject);
+    expect(decoded).not.toContain(tenant);
     expect(decoded).not.toContain("tenantId");
   });
 
