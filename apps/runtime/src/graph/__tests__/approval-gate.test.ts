@@ -285,6 +285,39 @@ describe("idempotentApprovalGate (N-33)", () => {
     expect((await other).approved).toBe(true);
   });
 
+  test("a reworded reason does not turn a denied write into a new card", async () => {
+    const idem = await load();
+    const gate = idem(mustCreateApprovalGate({ enabled: true, timeoutMs: 5000 }));
+    let id = "";
+    const base = { executionId: "e1", nodeId: "n", tool: "abiliware/update_record" };
+    const values = { table: "voucher", id: 3518, values: { total: 999 } };
+    const first = gate.request(
+      { ...base, args: { ...values, reason: "Betrag laut Anfrage korrigieren" } },
+      (p) => (id = p.id),
+    );
+    gate.resolve(id, { approved: false, by: "u" });
+    await first;
+    let notified = 0;
+    const again = await gate.request(
+      { ...base, args: { ...values, reason: "Erneuter Versuch: Gesamtbetrag auf 999 setzen" } },
+      () => notified++,
+    );
+    expect(again.approved).toBe(false);
+    expect(notified).toBe(0);
+    expect(await gate.listPending()).toHaveLength(0);
+    // A different value is a different action and is asked normally.
+    const changed = gate.request(
+      { ...base, args: { ...values, values: { total: 998 }, reason: "x" } },
+      (p) => {
+        notified++;
+        id = p.id;
+      },
+    );
+    expect(notified).toBe(1);
+    gate.resolve(id, { approved: true });
+    expect((await changed).approved).toBe(true);
+  });
+
   test("an approval does not block a later identical call from asking again", async () => {
     const idem = await load();
     const gate = idem(mustCreateApprovalGate({ enabled: true, timeoutMs: 5000 }));
