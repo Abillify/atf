@@ -18,6 +18,26 @@ releases:
 
 ## [Unreleased]
 
+### Security
+
+- **Images**: the `atf-extract` runtime stage now upgrades the Debian
+  packages it installs before finishing, so the digest-pinned
+  `debian:bookworm-slim` snapshot no longer ships its older `libpam`,
+  `zlib1g` and `libzstd1` forever. Closes CVE-2025-6020
+  (`libpam0g`/`libpam-modules`/`libpam-modules-bin`/`libpam-runtime`,
+  directory traversal), CVE-2026-85091 (`zlib1g`, `gz_vacate` heap
+  overflow) and CVE-2026-124851 (`libzstd1`, information disclosure) —
+  all flagged by the CI image scan. Build-time assertions fail the image
+  if a patched version is missing, so a stale pin is caught in CI rather
+  than shipped.
+
+### Dependencies
+
+- **CI**: `github/codeql-action` 4.39.5, `sigstore/cosign-installer`
+  4.1.4 and `anchore/sbom-action` 0.24.4 (pins updated across
+  `ci.yml`, `release.yml` and `outpost-release.yml`).
+- **Dev**: `@types/react` 19.3.3 in `control` and `outpost-desktop`.
+
 ## [0.32.2] - 2026-11-30
 
 ### Added
