@@ -1572,6 +1572,13 @@ async function cmdFlowsRelease(args: ParsedArgs): Promise<number> {
     console.error(`${fail} flows release requires --flows-dir <dir>`);
     return 1;
   }
+  // The head digest is taken over the RESOLVED definition, which runs schema
+  // validation — and a flow whose `llm.provider` names a PROVIDERS instance
+  // only validates when that registry is populated, exactly like `validate`.
+  // Without this, `flows release` fails offline on any named-provider flow with
+  // "provider must be a configured PROVIDERS name" even though the server loads
+  // it fine.
+  registerProvidersFromEnv();
 
   const flowPath = resolveConfigFile(flowsDir, flowId);
   if (flowPath === null) {
