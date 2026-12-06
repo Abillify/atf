@@ -260,8 +260,18 @@ export function parseJsonPath(path: string): Array<string | number> | undefined 
 function jsonEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
+/**
+ * A `toolCalled` name matches a reported call by full ref or by bare tool name.
+ * Reported refs come in two flattening styles: `server/tool` (MCP adapters) and
+ * `server__tool` (agent tool clients, see agent-tools-client.ts), so both
+ * separators are accepted as the boundary before a bare name.
+ */
 function toolMatches(called: string, wanted: string): boolean {
-  return called === wanted || called.endsWith(`/${wanted}`);
+  return (
+    called === wanted ||
+    called.endsWith(`/${wanted}`) ||
+    called.endsWith(`__${wanted}`)
+  );
 }
 export function evaluateAssertion(
   assertion: Assertion,
