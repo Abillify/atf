@@ -808,6 +808,12 @@ export interface AppConfig {
   memoryEnabled?: boolean;
   memoryTopK?: number;
   memoryAutoCapture?: boolean;
+  /**
+   * Durable-memory behaviour for runs whose execution taint fired: `allow`
+   * (default, historical) stores extracted facts/preferences anyway, `skip`
+   * suppresses automatic memory writes on tainted runs. Absent means `allow`.
+   */
+  memoryCaptureOnTaint?: "allow" | "skip";
   memoryExtractionModel?: LlmConfig;
   // -------------------------------------------------------------------------
   // Per-user assistants
@@ -3031,6 +3037,16 @@ export const EnvSchema = z.object({
     .string()
     .optional()
     .transform((raw): boolean => raw === "true" || raw === "1"),
+  // What durable memory capture does when untrusted (injection-tainted)
+  // content reached the model during the run. `allow` (default) keeps the
+  // historical behaviour and stores facts regardless of the taint; `skip`
+  // suppresses every automatic write for a tainted run so a prompt injection
+  // cannot persist itself into long-term memory. Only meaningful when a taint
+  // record exists (taint tracking on); without one the behaviour is `allow`
+  // either way. See docs/THREAT-MODEL.md (memory poisoning).
+  MEMORY_CAPTURE_ON_TAINT: z
+    .enum(["allow", "skip"])
+    .default("allow"),
   // -------------------------------------------------------------------------
   // Per-user assistants
   // -------------------------------------------------------------------------

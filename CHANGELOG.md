@@ -26,6 +26,20 @@ releases:
   frozen (regeneration via `UPDATE_ENV_SNAPSHOT=1` can only ADD keys and
   refuses changed or removed ones). Unintended default changes now fail CI.
 
+### Security
+
+- **Runtime** (memory poisoning): new `MEMORY_CAPTURE_ON_TAINT`
+  (`allow` = default = historical behaviour, `skip` set by the `regulated`
+  profiles). With `skip`, an execution whose taint fired stores nothing
+  durably: the post-execution memory auto-capture is suppressed and the
+  `assistant-learn` node skips its preference writes (operational turn
+  bookkeeping is kept), each recorded as a `memory_capture_skipped_taint`
+  debug-trace diagnostic plus the
+  `atf_memory_capture_skipped_total{reason="taint"}` metric. An injection
+  that reaches the model can no longer persist itself as a long-term memory
+  or preference. The recall-only `memory` node and the explicit
+  `POST /v1/memory` API are unaffected.
+
 ## [0.32.5] - 2026-12-01
 
 ### Changed

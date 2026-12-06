@@ -59,6 +59,9 @@ import type {
 } from "../../graph/flow-guardrail-resolver.js";
 import type { MemoryStore } from "../../graph/memory-store.js";
 import { resolveMemoryScope } from "../../graph/memory-store.js";
+import type { DebugTraceStore } from "../../monitoring/debug-trace-store.js";
+import type { NodeDiagnosticInput } from "../../types/debug-trace.js";
+import { createLogger } from "../../observability/logger.js";
 import type { MemoryExtract } from "../../graph/memory-extractor.js";
 import type { AbManager } from "../../graph/flow-ab.js";
 import type { FlowDefinition } from "../../types/flow.js";
@@ -130,6 +133,19 @@ export interface ChatRouterOptions {
   memoryStore?: MemoryStore;
   memoryAutoCapture?: boolean;
   memoryExtractor?: MemoryExtract;
+  /**
+   * Durable-memory behaviour when the run's execution taint fired (untrusted
+   * content reached the model). `allow` (default) keeps the historical
+   * behaviour; `skip` suppresses automatic memory writes for tainted runs
+   * (MEMORY_CAPTURE_ON_TAINT). Without a taint record nothing changes.
+   */
+  memoryCaptureOnTaint?: "allow" | "skip";
+  /**
+   * Debug trace store — used to record a node diagnostic when memory capture
+   * is skipped for a tainted run (see MEMORY_CAPTURE_ON_TAINT). Optional; the
+   * skip still happens (with metric + log) when absent.
+   */
+  debugTraceStore?: DebugTraceStore;
   abManager?: AbManager;
   modelQuality?: ModelQualityRegistry;
   /** Declarative cost/quality SLO registry (records quality + cost per flow). */
@@ -596,6 +612,61 @@ export function resolveFlowRouting(opts: {
 // Finalize (post-execution side-effects)
 // ---------------------------------------------------------------------------
 
+/**
+ * Node id used for the memory-capture-skipped diagnostic in the debug trace.
+ * Not a flow node — a synthetic post-execution marker, following the reserved
+ * `__request__`/`__response__` boundary-node convention.
+ */
+const MEMORY_CAPTURE_NODE_ID = "__memory_capture__";
+
+const memoryCaptureLog = createLogger("info");
+
+/**
+ * Records that durable memory capture was suppressed for a tainted run
+ * (`MEMORY_CAPTURE_ON_TAINT=skip`): the metric counter, an info log, and —
+ * when a debug trace store is wired — a node diagnostic on the trace. The
+ * diagnostic goes through `upsertNode`, which is a no-op when no trace exists
+ * for the execution (e.g. tracing disabled), so this never throws.
+ */
+function recordMemoryCaptureSkipped(opts: {
+  metrics?: Metrics;
+  debugTraceStore?: DebugTraceStore;
+  executionId: string;
+  flowId: string;
+  clientId?: string;
+  sources: readonly string[];
+}): void {
+  opts.metrics?.recordCounter("atf_memory_capture_skipped_total", {
+    reason: "taint",
+  });
+  memoryCaptureLog.info("Memory capture skipped for tainted execution", {
+    executionId: opts.executionId,
+    flowId: opts.flowId,
+    ...(opts.clientId !== undefined ? { clientId: opts.clientId } : {}),
+    taintSources: [...opts.sources],
+  });
+  if (opts.debugTraceStore === undefined) return;
+  const diagnostic: NodeDiagnosticInput = {
+    level: "info",
+    code: "memory_capture_skipped_taint",
+    message:
+      "Durable memory capture was skipped because untrusted content reached " +
+      "the model during this run (MEMORY_CAPTURE_ON_TAINT=skip).",
+    details: { reason: "taint", sources: [...opts.sources] },
+  };
+  const now = new Date().toISOString();
+  opts.debugTraceStore.upsertNode(opts.executionId, {
+    node_id: MEMORY_CAPTURE_NODE_ID,
+    node_type: "memory-capture",
+    status: "completed",
+    started_at: now,
+    finished_at: now,
+    latency_ms: 0,
+    tool_calls: [],
+    diagnostics: [{ ...diagnostic, at: now }],
+  });
+}
+
 export interface FinalizeOpts {
   requestCtx: RequestContext;
   messages: ChatCompletionRequest["messages"];
@@ -614,6 +685,12 @@ export interface FinalizeOpts {
   memoryStore?: MemoryStore;
   memoryAutoCapture: boolean;
   memoryExtractor?: MemoryExtract;
+  /** See ChatRouterOptions.memoryCaptureOnTaint — defaults to `allow`. */
+  memoryCaptureOnTaint?: "allow" | "skip";
+  /** See ChatRouterOptions.debugTraceStore — optional diagnostic sink. */
+  debugTraceStore?: DebugTraceStore;
+  /** Metrics sink for the capture-skipped counter; absent = no counter. */
+  metrics?: Metrics;
   idempotencyStore?: IdempotencyStore;
   idempotencyKey?: string;
   flowToRun: string;
@@ -652,6 +729,9 @@ export function createFinalize(
     memoryStore,
     memoryAutoCapture,
     memoryExtractor,
+    memoryCaptureOnTaint = "allow",
+    debugTraceStore,
+    metrics,
     idempotencyStore,
     idempotencyKey,
     flowToRun,
@@ -794,45 +874,70 @@ export function createFinalize(
       }
     }
 
-    // Long-term memory auto-capture
+    // Long-term memory auto-capture.
+    // MEMORY_CAPTURE_ON_TAINT=skip: a run whose execution taint fired (see
+    // `graph/execution-taint.ts`) had untrusted content reach the model, so
+    // persisting facts extracted from its answer would make a prompt injection
+    // durable (memory poisoning). The taint travels back on the shared request
+    // context (`ctx.executionTaint`, attached by the engine at run start) — no
+    // new global state. Without a taint record (taint tracking off) the
+    // behaviour is unchanged, and `allow` (the default) never skips.
     if (
       memoryStore !== undefined &&
       memoryAutoCapture &&
       memoryExtractor !== undefined &&
       !hadError
     ) {
-      const scope = resolveMemoryScope(requestCtx);
-      if (scope !== undefined) {
-        const lastUser = [...messages].reverse().find((m) => m.role === "user");
-        const lastUserContent = lastUser?.content;
-        const text =
-          typeof lastUserContent === "string"
-            ? lastUserContent
-            : Array.isArray(lastUserContent)
+      if (
+        memoryCaptureOnTaint === "skip" &&
+        requestCtx.executionTaint?.tainted === true
+      ) {
+        recordMemoryCaptureSkipped({
+          metrics,
+          debugTraceStore,
+          executionId: requestCtx.executionId,
+          flowId: flowToRun,
+          ...(requestCtx.clientId !== undefined
+            ? { clientId: requestCtx.clientId }
+            : {}),
+          sources: requestCtx.executionTaint.sources,
+        });
+      } else {
+        const scope = resolveMemoryScope(requestCtx);
+        if (scope !== undefined) {
+          const lastUser = [...messages].reverse().find(
+            (m) => m.role === "user",
+          );
+          const lastUserContent = lastUser?.content;
+          const text =
+            typeof lastUserContent === "string"
               ? lastUserContent
-                  .map((b) => {
-                    const bb = b as { type?: string; text?: string };
-                    return bb.type === "text" ? (bb.text ?? "") : "";
-                  })
-                  .join(" ")
-              : "";
-        if (text.trim().length > 0) {
-          try {
-            const facts = await memoryExtractor({
-              userMessage: text,
-              ...(responseText.trim().length > 0
-                ? { assistantMessage: responseText }
-                : {}),
-            });
-            for (const fact of facts) {
-              const id = crypto
-                .createHash("sha256")
-                .update(fact.toLowerCase())
-                .digest("hex");
-              await memoryStore.remember(scope, fact, { kind: "fact", id });
+              : Array.isArray(lastUserContent)
+                ? lastUserContent
+                    .map((b) => {
+                      const bb = b as { type?: string; text?: string };
+                      return bb.type === "text" ? (bb.text ?? "") : "";
+                    })
+                    .join(" ")
+                : "";
+          if (text.trim().length > 0) {
+            try {
+              const facts = await memoryExtractor({
+                userMessage: text,
+                ...(responseText.trim().length > 0
+                  ? { assistantMessage: responseText }
+                  : {}),
+              });
+              for (const fact of facts) {
+                const id = crypto
+                  .createHash("sha256")
+                  .update(fact.toLowerCase())
+                  .digest("hex");
+                await memoryStore.remember(scope, fact, { kind: "fact", id });
+              }
+            } catch {
+              /* memory capture is best-effort */
             }
-          } catch {
-            /* memory capture is best-effort */
           }
         }
       }

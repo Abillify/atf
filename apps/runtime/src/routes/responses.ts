@@ -104,6 +104,8 @@ export function createResponsesRouter(
   const memoryStore = options?.memoryStore;
   const memoryAutoCapture = options?.memoryAutoCapture ?? false;
   const memoryExtractor = options?.memoryExtractor;
+  const memoryCaptureOnTaint = options?.memoryCaptureOnTaint ?? "allow";
+  const debugTraceStore = options?.debugTraceStore;
   const modelQuality = options?.modelQuality;
   const abManager = options?.abManager;
   const sloRegistry = options?.sloRegistry;
@@ -553,6 +555,9 @@ export function createResponsesRouter(
       memoryStore,
       memoryAutoCapture,
       memoryExtractor,
+      memoryCaptureOnTaint,
+      ...(debugTraceStore !== undefined ? { debugTraceStore } : {}),
+      ...(metrics !== undefined ? { metrics } : {}),
       flowToRun,
       getRunUsage: () => runUsage,
       shadowModeService,

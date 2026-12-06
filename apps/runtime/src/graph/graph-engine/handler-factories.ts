@@ -952,6 +952,20 @@ class GraphEngineServiceImpl implements GraphEngineService {
       // no cache concept) would be a false alarm.
     };
 
+    // The per-run injection taint record. Created once per execution and shared
+    // by identity: node handlers read it through `ExecRuntime.taint` (marked by
+    // `injection-findings.ts`), and the request path reads the SAME object after
+    // the run through `ctx.executionTaint` — the existing request-context return
+    // channel, so post-execution consumers (memory auto-capture in finalize)
+    // can act on the taint without any new global state.
+    const executionTaint =
+      (this.appConfig.taintWriteToolsRequireApproval ??
+        this.appConfig.appEnv === "production") ||
+      this.appConfig.taintMode === "on-untrusted-source"
+        ? createExecutionTaint()
+        : undefined;
+    if (executionTaint !== undefined) ctx.executionTaint = executionTaint;
+
     const runtime: ExecRuntime = {
       appConfig: this.appConfig,
       pricingOverrides,
@@ -1153,11 +1167,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       retrievalContextMode:
         this.appConfig.retrievalContextMode ??
         (this.appConfig.appEnv === "production" ? "spotlight" : "legacy"),
-      ...((this.appConfig.taintWriteToolsRequireApproval ??
-        this.appConfig.appEnv === "production") ||
-      this.appConfig.taintMode === "on-untrusted-source"
-        ? { taint: createExecutionTaint() }
-        : {}),
+      ...(executionTaint !== undefined ? { taint: executionTaint } : {}),
       ...(this.appConfig.taintMode === "on-untrusted-source"
         ? { taintMode: "on-untrusted-source" as const }
         : {}),

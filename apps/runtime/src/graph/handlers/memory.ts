@@ -32,6 +32,13 @@ interface MemoryNodeConfig {
  * as grounding sources (personalisation is not a citation requirement), so the
  * groundedness gate is unaffected. No-op when memory is disabled or the request
  * is anonymous.
+ *
+ * This node is recall-only — it never writes to the memory store. The taint
+ * gate `MEMORY_CAPTURE_ON_TAINT=skip` (see `routes/chat/metering.ts` and
+ * `assistant-learn.ts`) therefore has nothing to suppress here; durable writes
+ * happen only in the finalize auto-capture and the `assistant-learn` node,
+ * both gated. The explicit user-facing write API (`POST /v1/memory`) is a
+ * direct user action outside any run and stays ungated by design.
  */
 export function createMemoryNodeHandler(
   node: FlowNode,

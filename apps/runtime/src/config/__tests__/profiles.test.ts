@@ -39,6 +39,9 @@ describe("applyProfile", () => {
     for (const name of ["regulated", "regulated-multitenant"]) {
       const r = applyProfile({ PROFILE: name });
       expect(r.env.TAINT_MODE).toBe("on-untrusted-source");
+      // Taint tracking is always on here, so durable memory writes must be
+      // suppressed on tainted runs (memory-poisoning gate).
+      expect(r.env.MEMORY_CAPTURE_ON_TAINT).toBe("skip");
       expect(r.env.AI_DISCLOSURE).toBe("header");
       expect(r.env.COMPLIANCE_POLICY_REQUIRED).toBe("true");
       // Would abort the start without RECEIPT_SIGNING_KEY (profiles carry no secrets).

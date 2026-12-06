@@ -360,6 +360,17 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   `_meta["io.atf/content-trust"]`. With `TAINT_MODE=on-untrusted-source` (default
   `on-finding`) the result of any MCP server not marked `contentTrust: trusted` taints the
   execution, so internal curated servers must be labelled explicitly.
+- **Memory capture on tainted runs.** A tainted execution can also be made durable: the
+  post-execution memory auto-capture (`MEMORY_AUTO_CAPTURE`) and the `assistant-learn`
+  node's explicit preference writes extract text from a run whose answer may have been
+  steered by injected content. `MEMORY_CAPTURE_ON_TAINT` (default `allow` = historical
+  behaviour) governs this; `skip` (set by the `regulated` profiles) suppresses every
+  automatic durable memory write when the run's taint fired, recording a
+  `memory_capture_skipped_taint` debug-trace diagnostic, the
+  `atf_memory_capture_skipped_total{reason="taint"}` metric and an info log instead. The
+  `memory` node is recall-only, and the explicit `POST /v1/memory` API is a direct user
+  action outside any run and stays ungated. Without a taint record (taint tracking off)
+  the behaviour is unchanged.
 - **AI disclosure.** `AI_DISCLOSURE=header|field` (default `off`) marks successful
   completions as AI-generated: `X-AI-Generated: true` on `/v1/chat/completions` and
   `/v1/responses`, or `metadata.ai_generated: "true"` in a JSON body (a stream carries the

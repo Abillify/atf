@@ -343,6 +343,18 @@ export interface AgentExecutionContext {
   selectedModels?: string[];
 
   /**
+   * Execution-output accumulator (NOT an input): the per-run injection taint
+   * record created by the graph engine when taint tracking is on (see
+   * `graph/execution-taint.ts`). The engine attaches the SAME object it hands
+   * to node handlers (`ExecRuntime.taint`) here at run start, so the request
+   * path can act on the taint state after the run finished — e.g. skip memory
+   * auto-capture when untrusted content reached the model
+   * (`MEMORY_CAPTURE_ON_TAINT=skip`). Absent when taint tracking is disabled,
+   * which keeps the historical behaviour (no taint object → no gating).
+   */
+  executionTaint?: import("../graph/execution-taint.js").ExecutionTaint;
+
+  /**
    * Per-request BYOK provider keys, keyed by provider name, resolved from the
    * calling tenant's stored keys before execution. When present for a provider,
    * the LLM factory uses it instead of the shared pool / platform key, so the

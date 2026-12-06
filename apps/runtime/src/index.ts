@@ -1092,6 +1092,7 @@ if (import.meta.main) {
     flowGuardrailResolver,
     memoryStore,
     memoryExtractor,
+    debugTraceStore,
     abManager,
     shadowModeService,
     graphEngine,

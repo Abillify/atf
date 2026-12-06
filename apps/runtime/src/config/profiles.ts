@@ -64,6 +64,9 @@ const REGULATED_CONTROLS: ProfileDefaults = {
   // `DECISION_RECEIPTS_ENABLED` is deliberately NOT set here: it aborts the
   // start without a `RECEIPT_SIGNING_KEY`, and profiles never carry secrets.
   TAINT_MODE: "on-untrusted-source",
+  // A tainted run must not write durable memory: with taint tracking always on
+  // here, this closes the memory-poisoning path through prompt injection.
+  MEMORY_CAPTURE_ON_TAINT: "skip",
   AI_DISCLOSURE: "header",
   COMPLIANCE_POLICY_REQUIRED: "true",
 };

@@ -98,6 +98,8 @@ export interface InferenceRouteDeps {
   flowGuardrailResolver: GuardrailsResult["flowGuardrailResolver"];
   memoryStore: CacheResult["memoryStore"];
   memoryExtractor: CacheResult["memoryExtractor"];
+  /** Debug trace store — post-execution diagnostics (MEMORY_CAPTURE_ON_TAINT). */
+  debugTraceStore: EngineResult["debugTraceStore"];
   abManager: AbManager | undefined;
   shadowModeService: ShadowModeService;
   graphEngine: GraphEngineService;
@@ -157,6 +159,7 @@ export async function registerInferenceRoutes(
     flowGuardrailResolver,
     memoryStore,
     memoryExtractor,
+    debugTraceStore,
     abManager,
     shadowModeService,
     graphEngine,
@@ -312,6 +315,9 @@ export async function registerInferenceRoutes(
           ...(memoryExtractor !== undefined ? { memoryExtractor } : {}),
         }
       : {}),
+    // Opt-in (default `allow`): suppress durable memory writes on tainted runs.
+    memoryCaptureOnTaint: config.memoryCaptureOnTaint ?? "allow",
+    debugTraceStore,
     ...(abManager?.enabled ? { abManager } : {}),
     captureRequestTokens: config.debugCaptureRequestTokens,
     shadowModeService,

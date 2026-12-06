@@ -116,6 +116,8 @@ export function createChatRouter(
   const memoryStore = options?.memoryStore;
   const memoryAutoCapture = options?.memoryAutoCapture ?? false;
   const memoryExtractor = options?.memoryExtractor;
+  const memoryCaptureOnTaint = options?.memoryCaptureOnTaint ?? "allow";
+  const debugTraceStore = options?.debugTraceStore;
   const modelQuality = options?.modelQuality;
   const sloRegistry = options?.sloRegistry;
   const byokResolver = options?.byokResolver;
@@ -642,6 +644,9 @@ export function createChatRouter(
       memoryStore,
       memoryAutoCapture,
       memoryExtractor,
+      memoryCaptureOnTaint,
+      ...(debugTraceStore !== undefined ? { debugTraceStore } : {}),
+      ...(metrics !== undefined ? { metrics } : {}),
       idempotencyStore,
       idempotencyKey,
       flowToRun,
