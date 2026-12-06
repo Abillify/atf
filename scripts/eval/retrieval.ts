@@ -77,8 +77,10 @@ import {
 	figureRef,
 	type GoldenQuestion,
 	type GoldenSet,
+	type GoldenSetProvenance,
 	loadGoldenSet,
 	pageRef,
+	safeText,
 } from "./golden-set.ts";
 import {
 	abstentionMetrics,
@@ -514,15 +516,22 @@ function expectedRefs(
 
 // ─── Search driver ─────────────────────────────────────────────────────────────
 
+/**
+ * Run one question. `label` is the question id on personal-data goldsets and
+ * the question text otherwise (see {@link safeText}), so a failing request can
+ * be identified without the error message — which lands on stderr next to the
+ * report — leaking annotated content.
+ */
 async function runSearch(
 	args: Args,
 	question: string,
 	maxResults: number,
+	label: string,
 ): Promise<SearchHit[]> {
-	if (args.retrieve) return runRetrieveV2(args, question);
+	if (args.retrieve) return runRetrieveV2(args, question, label);
 	return args.v2
-		? runSearchV2(args, question, maxResults)
-		: runSearchV1(args, question, maxResults);
+		? runSearchV2(args, question, maxResults, label)
+		: runSearchV1(args, question, maxResults, label);
 }
 
 /** v1 `POST /search`: text/plain body, `X-Collection` / `X-Max-Results` headers. */
@@ -530,6 +539,7 @@ async function runSearchV1(
   args: Args,
   question: string,
   maxResults: number,
+  label: string,
 ): Promise<SearchHit[]> {
   const headers: Record<string, string> = {
     "Content-Type": "text/plain",
@@ -550,7 +560,7 @@ async function runSearchV1(
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
     throw new Error(
-      `Search ${response.status} for "${question}": ${detail.slice(0, 200)}`,
+      `Search ${response.status} for ${label}: ${detail.slice(0, 200)}`,
     );
   }
   const payload = (await response.json()) as { results?: SearchHit[] };
@@ -567,6 +577,7 @@ async function runSearchV2(
 	args: Args,
 	question: string,
 	maxResults: number,
+	label: string,
 ): Promise<SearchHit[]> {
 	const headers: Record<string, string> = {
 		"Content-Type": "application/json",
@@ -591,7 +602,7 @@ async function runSearchV2(
 	if (!response.ok) {
 		const detail = await response.text().catch(() => "");
 		throw new Error(
-			`Search v2 ${response.status} for "${question}": ${detail.slice(0, 200)}`,
+			`Search v2 ${response.status} for ${label}: ${detail.slice(0, 200)}`,
 		);
 	}
 	const payload = (await response.json()) as { results?: SearchHitV2[] };
@@ -610,6 +621,7 @@ async function runSearchV2(
 export async function runRetrieveV2(
 	args: Args,
 	question: string,
+	label = question,
 ): Promise<SearchHit[]> {
 	const headers: Record<string, string> = {
 		"Content-Type": "application/json",
@@ -629,7 +641,7 @@ export async function runRetrieveV2(
 	if (!response.ok) {
 		const detail = await response.text().catch(() => "");
 		throw new Error(
-			`Retrieve v2 ${response.status} for "${question}": ${detail.slice(0, 200)}`,
+			`Retrieve v2 ${response.status} for ${label}: ${detail.slice(0, 200)}`,
 		);
 	}
 	const payload = (await response.json()) as { evidence?: RetrieveEvidenceV2[] };
@@ -647,6 +659,13 @@ interface Report {
     path: string;
     documents: number;
     questions: number;
+    /**
+     * Goldset provenance (T2.1) when the fixture declares it. With
+     * `contains_personal_data` the report carries identifiers only — no
+     * question or answer text appears anywhere in this document or the
+     * Markdown rendering.
+     */
+    provenance?: GoldenSetProvenance;
   };
   parameters: {
     collection: string;
@@ -799,6 +818,7 @@ function buildReport(
       path: args.fixture,
       documents: set.documents.length,
       questions: set.questions.length,
+      ...(set.provenance !== undefined ? { provenance: set.provenance } : {}),
     },
     parameters: {
       collection: args.collection,
@@ -866,6 +886,29 @@ export function renderMarkdown(report: Report): string {
 			`collection: \`${report.parameters.collection}\`).`,
 	);
 	lines.push("");
+	if (report.fixture.provenance !== undefined) {
+		const p = report.fixture.provenance;
+		const parts = [
+			p.dataset_id !== undefined ? `dataset \`${p.dataset_id}\`` : undefined,
+			p.created_by !== undefined ? `annotated by ${p.created_by}` : undefined,
+			p.annotation_guideline_version !== undefined
+				? `guideline ${p.annotation_guideline_version}`
+				: undefined,
+			p.license !== undefined ? `license: ${p.license}` : undefined,
+		].filter((part): part is string => part !== undefined);
+		if (parts.length > 0) {
+			lines.push(`Provenance: ${parts.join("; ")}.`);
+			lines.push("");
+		}
+		if (p.contains_personal_data === true) {
+			lines.push(
+				"> **Personal-data goldset.** This fixture is marked " +
+					"`contains_personal_data: true`, so this report carries question " +
+					"identifiers only — no question or answer text was written.",
+			);
+			lines.push("");
+		}
+	}
 	if (report.pending) {
 		lines.push(
 			"> **Pending baseline.** No search hits were observed, so every metric is 0. " +
@@ -1165,7 +1208,12 @@ async function main(): Promise<void> {
 			if (latency !== undefined) latenciesMs.push(latency);
 		} else {
 			const startedAt = performance.now();
-			hits = await runSearch(args, question.question, maxCutoff);
+			hits = await runSearch(
+				args,
+				question.question,
+				maxCutoff,
+				safeText(set, question.id, question.question),
+			);
 			const elapsed = performance.now() - startedAt;
 			latenciesMs.push(elapsed);
 			if (args.capture || args.shard) captured[question.id] = hits;

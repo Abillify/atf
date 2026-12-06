@@ -6,12 +6,15 @@ import { resolve } from "node:path";
 import { buildCorpus } from "./golden-set/build-corpus.ts";
 import {
 	cellRef,
+	containsPersonalData,
+	expandVariantSet,
 	extractionCoverage,
 	figureRef,
 	hasExtractionAnnotation,
 	loadGoldenSet,
 	pageRef,
 	parseGoldenSet,
+	safeText,
 } from "./golden-set.ts";
 
 const validSet = {
@@ -269,5 +272,90 @@ describe("abstain questions", () => {
 				absentWords: true,
 			});
 		}
+	});
+});
+
+describe("goldset provenance (T2.1)", () => {
+	const provenance = {
+		dataset_id: "example-corp-2026-q1",
+		created_by: "docs-team",
+		annotation_guideline_version: "1.0",
+		license: "internal-only",
+		contains_personal_data: true,
+	};
+
+	test("accepts a well-formed provenance block", () => {
+		const set = parseGoldenSet({ ...validSet, provenance });
+		expect(set.provenance).toEqual(provenance);
+		expect(containsPersonalData(set)).toBe(true);
+	});
+
+	test("a set without provenance counts as free of personal data", () => {
+		const set = parseGoldenSet(validSet);
+		expect(set.provenance).toBeUndefined();
+		expect(containsPersonalData(set)).toBe(false);
+	});
+
+	test("rejects a non-string dataset_id", () => {
+		expect(() =>
+			parseGoldenSet({ ...validSet, provenance: { ...provenance, dataset_id: 7 } }),
+		).toThrow(/provenance\.dataset_id/);
+	});
+
+	test("rejects a non-boolean contains_personal_data", () => {
+		expect(() =>
+			parseGoldenSet({
+				...validSet,
+				provenance: { ...provenance, contains_personal_data: "yes" },
+			}),
+		).toThrow(/contains_personal_data must be a boolean/);
+	});
+
+	test("rejects a provenance block that is not an object", () => {
+		expect(() => parseGoldenSet({ ...validSet, provenance: "internal" })).toThrow(
+			/provenance must be an object/,
+		);
+	});
+
+	test("safeText redacts iff the set carries personal data", () => {
+		const marked = parseGoldenSet({ ...validSet, provenance });
+		expect(safeText(marked, "q1", "Where?")).toBe("<redacted q1>");
+		const plain = parseGoldenSet(validSet);
+		expect(safeText(plain, "q1", "Where?")).toBe("Where?");
+		expect(
+			safeText(parseGoldenSet({ ...validSet, provenance: { ...provenance, contains_personal_data: false } }), "q1", "Where?"),
+		).toBe("Where?");
+	});
+
+	test("expandVariantSet carries the base provenance over", () => {
+		const base = parseGoldenSet({ ...validSet, provenance });
+		const expanded = expandVariantSet(
+			{
+				version: "1",
+				baseFixture: "base.json",
+				variants: [
+					{
+						id: "v1",
+						base: "q1",
+						phenomena: ["inflection"],
+						question: "An welcher Stelle?",
+					},
+				],
+			},
+			base,
+		);
+		expect(expanded.provenance).toEqual(provenance);
+		expect(containsPersonalData(expanded)).toBe(true);
+	});
+
+	test("the shipped private-goldset template parses and is not marked personal", async () => {
+		const set = await loadGoldenSet(
+			resolve(import.meta.dir, "golden-set", "TEMPLATE.private.json"),
+		);
+		expect(set.provenance?.dataset_id).toBeDefined();
+		// The template itself is fictitious placeholder content, so it must not
+		// claim personal data — a copy that annotates real documents flips it.
+		expect(containsPersonalData(set)).toBe(false);
+		expect(set.questions.some((q) => q.abstain === true)).toBe(true);
 	});
 });

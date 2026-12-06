@@ -20,6 +20,15 @@ releases:
 
 ### Added
 
+- **Eval** (private goldsets): the retrieval harness scores annotated fixtures
+  kept outside this repository at any `--fixture` path, and a goldset can now
+  carry an optional `provenance` block (`dataset_id`, `created_by`,
+  `annotation_guideline_version`, `license`, `contains_personal_data`). When a
+  set is marked `contains_personal_data: true`, reports and error messages
+  carry question identifiers only — no question or answer text is ever
+  written — and the Markdown report shows a visible personal-data warning.
+  `scripts/eval/golden-set/TEMPLATE.private.json` is a fictitious starting
+  point; `scripts/eval/README.md` documents the workflow.
 - **Config** (stability): default-snapshot tests for the Runtime, Gate and
   Search effective configurations. The effective config for fixed minimal
   environments is compared against checked-in snapshots; existing defaults are

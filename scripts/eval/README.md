@@ -183,8 +183,44 @@ bun run eval:fixture       # writes golden-set/golden-set.v1.json
 
 Bump `VERSION` in `golden-set/build-fixture.ts` on every change to the fixture.
 
-To evaluate against real corpora, keep your annotated fixture **out of the public
-tree** (e.g. under `internal/`) and pass it with `--fixture`.
+## Private goldsets (T2.1)
+
+A goldset annotated on real customer documents must never enter this
+repository. Keep the file **outside the repo** — the harness accepts any path,
+so an absolute path or a path under a sibling deployment repository works
+directly:
+
+```bash
+bun run eval:retrieval -- \
+  --fixture /secure/place/goldsets/acme-2026-q1.json \
+  --collection acme --out /secure/place/reports/acme --label acme-baseline
+```
+
+(Write reports outside the repository too — `--out` resolves absolute paths as
+given.)
+
+Every goldset may carry an optional `provenance` block recording where its
+annotations came from. Start from
+`golden-set/TEMPLATE.private.json`, copy it out of the repo, and fill it in:
+
+| Field | Meaning |
+| --- | --- |
+| `dataset_id` | Stable identifier of the dataset, e.g. `acme-claims-2026-q1` |
+| `created_by` | Who annotated it (person or team) |
+| `annotation_guideline_version` | Version of the guideline the annotators worked from |
+| `license` | Usage restriction of the underlying documents |
+| `contains_personal_data` | `true` when questions or expected answers contain personal data |
+
+**Fragen und Antworten annotiert ein Mensch** — the harness never generates the
+expected pages, figures or cells; it only scores them.
+
+When `contains_personal_data` is `true`, the harness writes **identifiers
+only**: reports (JSON and Markdown) never contain question or answer text, the
+Markdown carries a visible *Personal-data goldset* warning, and failing Search
+requests name the question by id (`<redacted q-42>`) instead of echoing its
+text into logs. A set without the mark behaves exactly as before, so the
+shipped synthetic fixtures are unaffected. The provenance block itself appears
+in the report so a reviewer can see which dataset a run was scored against.
 
 ## Running the harness
 
