@@ -548,6 +548,19 @@ Groundedness checker (`checkGroundedness`, lexical, no model call):
 - **Answers mode** (`--answers <file>`, JSON map of item id → answer) scores
   answers a live model produced. Producing them requires a live model; no such
   numbers are recorded (`baseline/groundedness.live.md`: „nicht gemessen").
+- **Generate mode** (`--generate --runtime-url <url> --model <id>`) produces
+  those answers itself through the OpenAI-compatible
+  `POST /v1/chat/completions` of a running Runtime (or any compatible flow
+  endpoint; `--token` adds a bearer), then scores them like answers mode. By
+  default the item's retrieval context goes into the prompt — the measurement
+  is then "does the answer stay within the supplied context", not a retrieval
+  failure in disguise; `--no-context` sends the bare question. `--out <file>`
+  stores the answer map so scoring can be re-run offline with `--answers`.
+  The report records the endpoint and model that produced the answers. A
+  non-2xx response or an empty completion fails the run — a missing answer is
+  never silently scored as a low one. Verified end to end against the
+  deterministic `echo-mock.py` (which echoes a fixed sentence frame around the
+  prompt, so its scores exercise the plumbing, not model quality).
 
 The lexical checker measures word overlap, not meaning: paraphrases score lower
 and a wrong claim made from context words can pass. Treat it as a floor, not as

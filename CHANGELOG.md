@@ -20,6 +20,14 @@ releases:
 
 ### Added
 
+- **Eval** (groundedness generation): `scripts/eval/groundedness.ts` gained a
+  `--generate --runtime-url <url> --model <id>` mode that produces the live
+  model answers itself through the OpenAI-compatible
+  `POST /v1/chat/completions` (`--token` bearer, `--no-context` to drop the
+  retrieval context from the prompt, `--out <file>` to store the answer map for
+  offline `--answers` re-runs) and scores them like answers mode. The report
+  records the endpoint and model provenance; a non-2xx response or empty
+  completion fails the run instead of scoring a missing answer.
 - **Eval** (judge v2): the LLM judge gained two opt-in grading modes next to
   the unchanged classic default. `rubric` grades a response per weighted
   criterion (`llmJudge` assertions and judge inputs carry

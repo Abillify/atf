@@ -5,10 +5,13 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+	buildPrompt,
+	generateAnswers,
 	parseGroundednessSet,
 	renderReport,
 	scoreAnswers,
 	scoreReference,
+	type FetchLike,
 } from "./groundedness.ts";
 
 const FIXTURE = resolve(import.meta.dir, "groundedness", "answer-set.v1.json");
@@ -56,6 +59,91 @@ describe("groundedness mini set", () => {
 		expect(renderReport(set, scoreReference(set))).toContain(
 			"not a measurement of any LLM",
 		);
+	});
+
+	test("buildPrompt includes the numbered context by default", () => {
+		const item = set.items[0];
+		if (item === undefined) throw new Error("fixture");
+		const prompt = buildPrompt(item, true);
+		expect(prompt).toContain(item.question);
+		expect(prompt).toContain("[1] ");
+		for (const passage of item.context) {
+			expect(prompt).toContain(passage);
+		}
+		expect(buildPrompt(item, false)).toBe(item.question);
+	});
+
+	test("generateAnswers calls the chat endpoint per item and maps the replies", async () => {
+		const calls: { url: string; body: Record<string, unknown> }[] = [];
+		const stub: FetchLike = async (url, init) => {
+			const body = JSON.parse(init.body) as Record<string, unknown>;
+			calls.push({ url, body });
+			return {
+				ok: true,
+				status: 200,
+				text: async () => "",
+				json: async () => ({
+					choices: [
+						{
+							message: {
+								role: "assistant",
+								content: `Antwort ${String(calls.length)}`,
+							},
+						},
+					],
+				}),
+			};
+		};
+		const answers = await generateAnswers(
+			set,
+			{ runtimeUrl: "http://127.0.0.1:9/", model: "m1", token: "t0k" },
+			stub,
+		);
+		expect(Object.keys(answers)).toHaveLength(set.items.length);
+		expect(calls[0]?.url).toBe("http://127.0.0.1:9/v1/chat/completions");
+		expect(calls[0]?.body.model).toBe("m1");
+		expect(answers[set.items[0]?.id ?? ""]).toBe("Antwort 1");
+		expect(calls).toHaveLength(set.items.length);
+	});
+
+	test("generateAnswers fails fast on a non-2xx response", async () => {
+		const stub: FetchLike = async () => ({
+			ok: false,
+			status: 503,
+			text: async () => "upstream unavailable",
+			json: async () => ({}),
+		});
+		await expect(
+			generateAnswers(set, { runtimeUrl: "http://x", model: "m" }, stub),
+		).rejects.toThrow(/503.*upstream unavailable/);
+	});
+
+	test("generateAnswers rejects an empty completion instead of scoring it", async () => {
+		const stub: FetchLike = async () => ({
+			ok: true,
+			status: 200,
+			text: async () => "",
+			json: async () => ({ choices: [{ message: { content: "  " } }] }),
+		});
+		await expect(
+			generateAnswers(set, { runtimeUrl: "http://x", model: "m" }, stub),
+		).rejects.toThrow(/no answer text/);
+	});
+
+	test("a generated answers report records endpoint provenance", () => {
+		const first = set.items[0];
+		if (first === undefined) throw new Error("fixture");
+		const grounded = first.candidates.find((c) => c.label === "grounded");
+		const report = scoreAnswers(set, { [first.id]: grounded?.answer ?? "" });
+		report.generated = {
+			runtime_url: "http://127.0.0.1:8090",
+			model: "mock-gpt",
+			context_in_prompt: true,
+		};
+		const rendered = renderReport(set, report);
+		expect(rendered).toContain("mock-gpt");
+		expect(rendered).toContain("http://127.0.0.1:8090");
+		expect(rendered).toContain("context included in the prompt");
 	});
 
 	test("rejects malformed sets", () => {
