@@ -764,6 +764,17 @@ the security value of the control depends on knowing which paths it does not cov
   fields stay engine-owned. When a price carries cache rates and the provider reports the
   cache breakdown, cached prompt tokens and cache writes bill at their own rates.
   Unset keeps every lookup identical to the built-in tables.
+- **Context offload (retrievable relief).** An LLM node with `config.contextOffload`
+  parks large tool results and old messages that are least relevant to the current
+  question (local Okapi-BM25 ranking, no model call) in a run-scoped store above a
+  utilisation threshold, replacing them in the model-facing copy with a short
+  `[content offloaded … (key ctx-…)]` placeholder. The node gets a `retrieve_content`
+  tool that returns the original byte-for-byte — provenance label included — and
+  re-applies the injection marking of the original source, so offloading never launders
+  untrusted content. Keys are content hashes (stable prompt prefix), the store is LRU-
+  bounded and lives only for the run, and an evicted key reports honestly instead of
+  returning wrong bytes. Runs after history compression and before the tool-result
+  budget; without the field the prompt is byte-identical to before.
 - **Currency labelling.** Every cost display renders in one configured currency
   (`CURRENCY`, default `EUR`; the Control mirrors it via `NEXT_PUBLIC_CURRENCY`, frozen at
   build time). Values are never converted — only the label changes, and internal and wire

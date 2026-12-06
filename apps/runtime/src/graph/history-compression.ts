@@ -43,6 +43,16 @@
  * and no tool message is orphaned from the assistant turn that requested it —
  * which matters because strict providers (Bedrock Converse) reject both.
  *
+ * ## Ordering vs context offload (T14.8)
+ *
+ * `config.contextOffload` (see `context-offload.ts`) is combinable with
+ * compression and runs AFTER it in `buildLlmMessages`: compression must see
+ * every original byte to summarise it, while offload only removes content
+ * compression already passed over, and the tool-result budget stays the final
+ * hard cap behind both. Offloading first would hide content from the
+ * summariser; the budget first would elide content offload could have kept
+ * retrievable.
+ *
  * No `any` at module boundaries.
  */
 

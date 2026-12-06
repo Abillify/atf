@@ -411,6 +411,18 @@ export const LlmNodeConfigSchema = z
 				perTurnChars: z.number().int().min(1_000).max(2_000_000).optional(),
 			})
 			.optional(),
+		// Context offload (T14.8): lossless parking of large low-relevance
+		// content with a retrievable placeholder. Bounds mirror the runtime
+		// defaults in `graph/context-offload.ts`; the ratio is exclusive-ish
+		// (0..1) like historyCompression's.
+		contextOffload: z
+			.object({
+				enabled: z.boolean().optional(),
+				thresholdRatio: z.number().min(0.05).max(0.95).optional(),
+				minItemChars: z.number().int().min(200).max(1_000_000).optional(),
+			})
+			.strict()
+			.optional(),
 	})
 	.passthrough()
 	.superRefine((config, ctx) => {

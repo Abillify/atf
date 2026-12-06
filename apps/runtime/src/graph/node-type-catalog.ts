@@ -903,6 +903,43 @@ const LLM: NodeTypeDoc = {
       ],
     },
     {
+      key: "contextOffload",
+      kind: "object",
+      label: "Context offload",
+      advanced: true,
+      description:
+        "Lossless complement to history compression: when the prompt is above the threshold, large tool results and old messages least relevant to the current question (BM25) are parked in a run-scoped store and replaced by a short [content offloaded … (key ctx-…)] placeholder. The model reads an original back byte-for-byte with the retrieve_content tool, provenance label included. Runs after compression and before the tool-result budget; needs a known context window. Content lives only for this run.",
+      fields: [
+        {
+          key: "enabled",
+          kind: "boolean",
+          label: "Enabled",
+          default: false,
+          description:
+            "Turns offloading on for this node and adds the retrieve_content tool.",
+        },
+        {
+          key: "thresholdRatio",
+          kind: "number",
+          label: "Threshold ratio",
+          min: 0,
+          max: 1,
+          step: 0.05,
+          description:
+            "Share of the input budget above which offloading starts. Default 0.7.",
+        },
+        {
+          key: "minItemChars",
+          kind: "number",
+          label: "Minimum item size",
+          integer: true,
+          min: 200,
+          description:
+            "Only content items of at least this many characters are offload candidates. Default 4000.",
+        },
+      ],
+    },
+    {
       key: "allowTrailingAssistantTurn",
       kind: "boolean",
       label: "Allow trailing assistant turn",

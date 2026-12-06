@@ -31,6 +31,7 @@ import {
   uniqueMediaToolKey,
 } from "../agent-tools.js";
 import { IMAGE_INSPECTION_TOOL_NAME } from "../image-reference.js";
+import { buildContextOffloadTools } from "../context-offload-tool.js";
 import { buildShowFigureTools } from "../figure-embedding.js";
 import {
   parseToolSelection,
@@ -682,6 +683,45 @@ export async function setupLlmTools(params: {
       aiTools = { ...(aiTools ?? {}), ...inspectionTools };
       if (activeToolKeys !== undefined) {
         for (const k of Object.keys(inspectionTools)) activeToolKeys.add(k);
+      }
+    }
+  }
+
+  // Context offload retrieval (T14.8, see `context-offload.ts`): a node that
+  // enables `config.contextOffload` gets the `retrieve_content` tool so it can
+  // read back content the prompt assembly parked for this run. Built after the
+  // client tools like `inspect_image`, so a client declaration cannot shadow
+  // the internal server-executed retrieval tool. Without the config field (or
+  // without the run store) the tool never appears — flows are unaffected.
+  const contextOffloadCfg = (
+    node.config as
+      | { contextOffload?: { enabled?: boolean } }
+      | undefined
+  )?.contextOffload;
+  if (contextOffloadCfg?.enabled === true) {
+    if (runtime.contextOffloadStore === undefined) {
+      runtime.onNodeDiagnostic?.(node.id, {
+        level: "warn",
+        code: "context_offload_unavailable",
+        message:
+          `Node ${node.id} declares config.contextOffload but the flow run ` +
+          "has no offload store, so content cannot be parked or retrieved. " +
+          "This is an engine wiring bug — report it.",
+      });
+    } else {
+      const offloadTools = buildContextOffloadTools({
+        existingTools: aiTools,
+        nodeId: node.id,
+        store: runtime.contextOffloadStore,
+        runtime,
+        onEffectiveArgs: (toolCallId, toolName, argsJson) =>
+          runtime.onToolEffectiveArgs?.(toolCallId, toolName, argsJson),
+      });
+      if (Object.keys(offloadTools).length > 0) {
+        aiTools = { ...(aiTools ?? {}), ...offloadTools };
+        if (activeToolKeys !== undefined) {
+          for (const k of Object.keys(offloadTools)) activeToolKeys.add(k);
+        }
       }
     }
   }

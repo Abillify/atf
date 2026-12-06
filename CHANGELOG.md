@@ -20,6 +20,23 @@ releases:
 
 ### Added
 
+- **Runtime** (context offload): an LLM node can set `config.contextOffload`
+  (`enabled`, `thresholdRatio`, `minItemChars`) to make context relief lossless.
+  Above the threshold, large tool results and old messages least relevant to
+  the current question (local Okapi-BM25 — no model call, deterministic) are
+  parked in a run-scoped store and replaced, in the model-facing copy only, by
+  a short `[content offloaded … (key ctx-…)]` placeholder; the model reads an
+  original back byte-for-byte with the new `retrieve_content` tool, provenance
+  label included. Retrieval re-runs the injection marking with the ORIGINAL
+  source ref (validator scan + `TAINT_MODE=on-untrusted-source`), so the store
+  is a detour, not a launder. Keys are content hashes, so re-assembling the
+  same history yields the same placeholders and the prompt prefix survives;
+  the store is bounded (LRU, 64 items / 4M chars) and an evicted key reports
+  honestly instead of returning wrong bytes. The newest tool result and the
+  current question are never candidates. Stage order: history compression
+  first (it must see everything), then offload, then the tool-result budget
+  as the final hard cap. Without the config field no store is created, the
+  tool never appears and the prompt is byte-identical to before.
 - **Runtime** (model catalog): `MODEL_CATALOG_FILE` points at an operator-supplied
   JSON file describing every model — prices (input, output, cache read, cache
   write per 1M tokens), context window, max output and capabilities (vision,

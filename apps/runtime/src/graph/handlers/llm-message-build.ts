@@ -47,12 +47,18 @@ import {
 } from "../image-reference.js";
 import {
   measureContextPressure,
+  charsPerTokenFor,
 } from "../context-window.js";
 import {
   compressHistory,
   dedupeRepeatedToolResults,
   effectiveThresholdRatio,
 } from "../history-compression.js";
+import {
+  DEFAULT_OFFLOAD_MIN_ITEM_CHARS,
+  DEFAULT_OFFLOAD_THRESHOLD_RATIO,
+  offloadLargeContent,
+} from "../context-offload.js";
 import { createHistorySummarizer } from "../history-summarizer.js";
 import { applyToolResultBudget } from "../tool-result-budget.js";
 import {
@@ -330,6 +336,77 @@ export async function buildLlmMessages(params: {
     }
   }
 
+  // ── Context offload (T14.8) ──────────────────────────────────────────────
+  // Lossless stage between compression and the tool-result budget: large,
+  // low-relevance items are parked in the run store and replaced by a
+  // `[content offloaded … (key ctx-…)]` placeholder the model can read back
+  // with `retrieve_content`. ORDER IS LOAD-BEARING: compression runs first
+  // because the summariser must SEE everything it summarises; the budget runs
+  // last as the final hard cap (it also caps placeholder text like any other
+  // content, which is harmless — placeholders are ~200 chars). Offloading
+  // above the threshold usually removes the pressure before the budget has to
+  // elide anything. Model-facing copy only — persisted state keeps originals.
+  const offloadCfg = (
+    node.config as
+      | {
+          contextOffload?: {
+            enabled?: boolean;
+            thresholdRatio?: number;
+            minItemChars?: number;
+          };
+        }
+      | undefined
+  )?.contextOffload;
+  let offloadedMessages = compressedMessages;
+  if (
+    offloadCfg?.enabled === true &&
+    runtime.contextOffloadStore !== undefined
+  ) {
+    const offloadPressure = measureContextPressure(
+      compressedMessages,
+      llmConfig,
+      maxTokens,
+    );
+    const offloaded = offloadLargeContent(compressedMessages, {
+      store: runtime.contextOffloadStore,
+      minItemChars:
+        typeof offloadCfg.minItemChars === "number" &&
+        offloadCfg.minItemChars > 0
+          ? Math.floor(offloadCfg.minItemChars)
+          : DEFAULT_OFFLOAD_MIN_ITEM_CHARS,
+      thresholdRatio:
+        typeof offloadCfg.thresholdRatio === "number" &&
+        offloadCfg.thresholdRatio > 0 &&
+        offloadCfg.thresholdRatio < 1
+          ? offloadCfg.thresholdRatio
+          : DEFAULT_OFFLOAD_THRESHOLD_RATIO,
+      ...(offloadPressure.utilization !== undefined
+        ? { utilization: offloadPressure.utilization }
+        : {}),
+      estimatedTokens: offloadPressure.estimatedTokens,
+      ...(offloadPressure.inputBudget !== undefined
+        ? { inputBudget: offloadPressure.inputBudget }
+        : {}),
+      charsPerToken: charsPerTokenFor(llmConfig),
+    });
+    offloadedMessages = offloaded.messages;
+    if (offloaded.stats.offloaded > 0) {
+      runtime.metrics.recordCounter(
+        "aiperator_context_offload_total",
+        { node: node.id },
+        offloaded.stats.offloaded,
+      );
+      runtime.onNodeDiagnostic?.(node.id, {
+        level: "info",
+        code: "context_offloaded",
+        message:
+          `${offloaded.stats.offloaded} content item(s) offloaded for this run ` +
+          `(${offloaded.stats.charsSaved} characters replaced by retrievable ` +
+          `placeholders). Use retrieve_content with the shown key to read one back.`,
+      });
+    }
+  }
+
   // Bound tool output that arrived in the INCOMING history, not just output
   // this node produces. Two paths feed oversized results into a prompt:
   // (a) the agent loop, handled in `prepareStep` below, and (b) history — an
@@ -339,7 +416,7 @@ export async function buildLlmMessages(params: {
   // loop even starts. Deterministic and idempotent, so re-capping content that
   // was already capped on a previous turn is a no-op and the prefix holds.
   const historyBudgeted = applyToolResultBudget(
-    compressedMessages,
+    offloadedMessages,
     toolResultBudget,
   );
   if (historyBudgeted.stats.charsSaved > 0) {

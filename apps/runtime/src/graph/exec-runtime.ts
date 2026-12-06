@@ -504,6 +504,14 @@ export interface ExecRuntime {
    */
   refHandles?: import("./ref-handles.js").RefHandleRegistry;
   /**
+   * Run-scoped context-offload store (T14.8, see `context-offload.ts`). Created
+   * once per execution when ANY node declares `config.contextOffload.enabled`,
+   * so an item parked by one node's prompt assembly resolves through another
+   * node's `retrieve_content` call within the same run. Undefined when no node
+   * opts in — prompts are then never offloaded and the tool never appears.
+   */
+  contextOffloadStore?: import("./context-offload.js").ContextOffloadStore;
+  /**
    * Run-scoped memory of `config.stickyArgs`: the first value the model sets
    * for a listed argument, enforced on later calls of tools that declare it
    * (see `applyStickyArgs`). One map for the whole execution, so it carries

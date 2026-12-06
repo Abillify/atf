@@ -50,6 +50,7 @@ import type { MediaStore } from "../media-store.js";
 import { decodeBase64Bytes, mediaExtension } from "../media-store.js";
 import { HashedImageRefRegistry } from "../image-reference.js";
 import { HashRefHandleRegistry } from "../ref-handles.js";
+import { createContextOffloadStore } from "../context-offload.js";
 import type { OutputGuardrail } from "../output-guardrails.js";
 import type { ToolEgressGuardrail } from "../output-guardrails.js";
 import type { FlowGuardrailOverride } from "../flow-guardrail-resolver.js";
@@ -778,6 +779,17 @@ class GraphEngineServiceImpl implements GraphEngineService {
     )
       ? new HashRefHandleRegistry()
       : undefined;
+    // Context offload (T14.8, config.contextOffload): one store for the whole
+    // run when ANY node opts in, so a placeholder written by one node's prompt
+    // assembly resolves through another node's retrieve_content call. Flows
+    // without the field pay nothing (undefined everywhere, no tool, no pass).
+    const contextOffloadStore = resolvedFlow.nodes.some(
+      (node) =>
+        (node.config as { contextOffload?: { enabled?: unknown } } | undefined)
+          ?.contextOffload?.enabled === true,
+    )
+      ? createContextOffloadStore()
+      : undefined;
     const sse = new SseEmitter(onChunk, model, guardrail, refHandles);
     const { onToken, onReasoning, emitReasoningStep } = sse;    if (flowProgressEnabled) {
       await emitReasoningStep("🧭 Recherche gestartet\n");
@@ -1112,6 +1124,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       // rehydrated into refs (see `rehydrateMediaRefs`).
       ...(this.mediaStore !== undefined ? { mediaStore: this.mediaStore } : {}),
       ...(refHandles !== undefined ? { refHandles } : {}),
+      ...(contextOffloadStore !== undefined ? { contextOffloadStore } : {}),
       // Memory of config.stickyArgs for this execution.
       stickyArgs: new Map<string, unknown>(),
       metrics: this.metrics,
