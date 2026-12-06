@@ -488,6 +488,7 @@ export function loadConfig(): AppConfig {
     approvalGateEnabled: env.APPROVAL_GATE_ENABLED,
     approvalRequireTools: env.APPROVAL_REQUIRE_TOOLS,
     approvalTimeoutMs: env.APPROVAL_TIMEOUT_MS,
+    approvalRequireDifferentApprover: env.APPROVAL_REQUIRE_DIFFERENT_APPROVER,
     approvalLinkConfirm: env.APPROVAL_LINK_CONFIRM,
     approvalRelayLocalDecision: env.APPROVAL_RELAY_LOCAL_DECISION,
     approvalBaseUrl: env.APPROVAL_BASE_URL,

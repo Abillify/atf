@@ -533,11 +533,19 @@ export function checkProductionReadiness(
     (config.policies.defaultEffect === "approval" ||
       config.policies.rules.some((rule) => rule.effect === "approval"))
   ) {
-    warnings.push(
+    const separationMessage =
       "policies.approval.requireDifferentApprover is off: the principal that " +
-        "requested an approval may resolve it itself, so approvals do not " +
-        "separate duties. Enable it once approvers hold the approverScope.",
-    );
+      "requested an approval may resolve it itself, so approvals do not " +
+      "separate duties. Enable it once approvers hold the approverScope.";
+    if (config.policies.approval.enforcementLevel === "strict") {
+      fatal.push(
+        separationMessage +
+          " policies.approval.enforcementLevel is 'strict', which makes a " +
+          "missing separation of duties fatal in production.",
+      );
+    } else {
+      warnings.push(separationMessage);
+    }
   }
   // ── Rate limiting ─────────────────────────────────────────────────
   if (

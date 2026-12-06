@@ -1773,6 +1773,15 @@ export const GovernanceConfigSchema = z
         requireDifferentApprover: z.boolean().default(false),
         /** Scope a resolver needs when `requireDifferentApprover` is on. */
         approverScope: z.string().min(1).default("approvals:resolve"),
+        /**
+         * How the production readiness gate treats a missing separation of
+         * duties (`requireDifferentApprover: false` while approval rules
+         * exist). `warn` (default, today's behaviour): the gate emits a
+         * warning. `strict`: the gate reports it as fatal, so a production
+         * deployment without four-eyes separation refuses to start. An
+         * absent value behaves exactly like `warn`.
+         */
+        enforcementLevel: z.enum(["warn", "strict"]).optional(),
       })
       .default({
         ttlMs: 300_000,

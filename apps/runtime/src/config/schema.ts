@@ -653,6 +653,8 @@ export interface AppConfig {
   approvalGateEnabled?: boolean;
   approvalRequireTools?: string[];
   approvalTimeoutMs?: number;
+  /** Four-eyes separation on /v1/approvals/mine — see APPROVAL_REQUIRE_DIFFERENT_APPROVER. */
+  approvalRequireDifferentApprover?: boolean;
   /**
    * Two-step confirmation for in-chat approval links; default true when unset.
    * See `APPROVAL_LINK_CONFIRM`.
@@ -2478,6 +2480,21 @@ export const EnvSchema = z.object({
     .min(1000)
     .max(3_600_000)
     .default(30_000),
+  /**
+   * Four-eyes separation on the caller-scoped approval plane. Off (default):
+   * the caller who triggered an execution may decide its pending approval on
+   * `POST /v1/approvals/mine/:id/decide` — today's behaviour, where the human
+   * decision is taken by whoever sits in front of that caller. On: an
+   * `approved` decision from the same bearer that triggered the execution is
+   * rejected with 403 (a `denied` decision always stays allowed — refusing is
+   * fail-closed); a different principal must approve, e.g. an operator on the
+   * control plane. The Gate has the analogous
+   * `policies.approval.requireDifferentApprover` for `approvals/resolve`.
+   */
+  APPROVAL_REQUIRE_DIFFERENT_APPROVER: z
+    .string()
+    .optional()
+    .transform((raw): boolean => raw === "true" || raw === "1"),
   /**
    * Two-step confirmation for the in-chat approval links. Default true: the
    * first `GET …/decide` only renders a confirmation page and a second, signed

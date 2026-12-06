@@ -63,6 +63,9 @@ const REGULATED_CONTROLS: ProfileDefaults = {
   PII_VAULT_ENABLED: "true",
   PII_VAULT_MULTIMODAL_MODE: "block",
   APPROVAL_GATE_ENABLED: "true",
+  // A regulated flow must not let the caller who triggered an execution
+  // approve its own pending tool call; a second principal decides.
+  APPROVAL_REQUIRE_DIFFERENT_APPROVER: "true",
   RETENTION_ENABLED: "true",
   REPLAY_ENABLED: "true",
   IDEMPOTENCY_ENABLED: "true",

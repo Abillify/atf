@@ -438,7 +438,13 @@ Consequential actions can require a human decision before they execute.
   different principal of the same tenant holding `policies.approval.approverScope`. The
   Gate's 2026 endpoint adds `approvals/list` (own requests, or the tenant's for scope
   holders) and `approvals/get` (status and, once approved, the one-shot token for the
-  requester).
+  requester). `policies.approval.enforcementLevel: strict` turns a missing separation into
+  a fatal production-gate finding instead of a warning. On the Runtime, the analogous
+  `APPROVAL_REQUIRE_DIFFERENT_APPROVER` (default `off`, `true` in the regulated profile)
+  closes the caller-scoped queue: an approve via `/v1/approvals/mine` — where the
+  owner-key match proves the decider is the bearer that triggered the execution — answers
+  403, and on the control plane an approve requires a verified operator identity while the
+  open plane and the in-chat capability link keep the fail-closed path (denying).
 - **Audited.** Every decision, including timeouts, is written to the audit log and counted as
   a metric.
 

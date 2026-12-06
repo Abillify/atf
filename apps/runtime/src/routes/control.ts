@@ -92,6 +92,16 @@ export interface ControlRouterDeps {
    * Unknown or unset values fall back to English.
    */
   approvalMessageLocale?: string;
+  /**
+   * Four-eyes separation (`APPROVAL_REQUIRE_DIFFERENT_APPROVER`). With it on,
+   * an `approved` decision needs a verified operator identity: the open plane
+   * (no RBAC) and the per-approval capability link — both of which reach the
+   * browser of whoever triggered the execution and carry no verifiable
+   * reviewer — may still deny (fail-closed) but no longer approve. Off
+   * (default) keeps today's behaviour. The caller-scoped plane
+   * (`/v1/approvals/mine`) blocks self-approval outright.
+   */
+  approvalRequireDifferentApprover?: boolean;
 }
 
 interface ResolveBody {
@@ -405,6 +415,8 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
   // asks the reviewer to open the approval again — configure the shared
   // secret for multi-replica deployments.
   const approvalLinkConfirm = deps.approvalLinkConfirm ?? true;
+  const approvalRequireDifferentApprover =
+    deps.approvalRequireDifferentApprover ?? false;
   const confirmSecret =
     approvalLinkSecret ?? crypto.randomBytes(32).toString("base64url");
   const operatorAuth =
@@ -579,6 +591,26 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
       const pending = (await approvalGate.listPending()).find(
         (p) => p.id === id,
       );
+      // Four-eyes separation: approving requires a verified operator identity.
+      // An actor with `via: "open"` is either the per-approval capability link
+      // — minted for and shown in the chat of whoever triggered this execution
+      // — or the unauthenticated open plane; neither proves a second
+      // principal, so an approve is a self-approval by construction and is
+      // rejected before the confirmation step. Denying stays allowed.
+      if (
+        approvalRequireDifferentApprover &&
+        decision === "approved" &&
+        actor.via === "open"
+      ) {
+        return ctx.html(
+          approvalShell(
+            `<div class="tool">🔒 ${escapeHtml(msg.selfApprovalBlocked)}</div>` +
+              `<div class="note">${escapeHtml(msg.selfApprovalBlockedNote)}</div>`,
+            msg,
+          ),
+          403,
+        );
+      }
       // Two-step confirmation (default on whenever a secret exists). Every GET
       // caller goes through it, an authenticated operator too — the state
       // change should never hang off a URL a crawler can present. The Control
@@ -741,6 +773,28 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
             },
           },
           400,
+        );
+      }
+      // Four-eyes separation: an approve needs a verified operator identity
+      // (`via` token/jwt). On the open plane there is no verifiable reviewer,
+      // so an approve there cannot be attributed to a principal other than
+      // the one that triggered the execution and is rejected. Denying stays
+      // allowed (fail-closed). See the GET decide route for the link plane.
+      if (
+        approvalRequireDifferentApprover &&
+        body.approved &&
+        actor.via === "open"
+      ) {
+        return ctx.json(
+          {
+            error: {
+              message:
+                "self-approval is disabled (APPROVAL_REQUIRE_DIFFERENT_APPROVER): " +
+                "approving requires a verified operator identity; denying stays allowed",
+              type: "permission_error",
+            },
+          },
+          403,
         );
       }
       const ok = await approvalGate.resolve(id, {

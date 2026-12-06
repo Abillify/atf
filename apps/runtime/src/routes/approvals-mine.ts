@@ -39,6 +39,16 @@ export interface ApprovalsMineRouterDeps {
    * (`approvals.resolve`) as the operator/link plane, `via: "chat"`.
    */
   auditLog?: AuditLog;
+  /**
+   * Four-eyes separation (`APPROVAL_REQUIRE_DIFFERENT_APPROVER`). Every route
+   * here decides an approval whose `ownerKey` matches the caller's bearer —
+   * the same principal that triggered the execution — so with the flag on an
+   * `approved` decision is by definition a self-approval and answers 403.
+   * A `denied` decision stays allowed: refusing is fail-closed. Approving
+   * then requires a different principal, e.g. an operator on the control
+   * plane. Off (default) keeps today's behaviour.
+   */
+  requireDifferentApprover?: boolean;
 }
 
 function ownerKeyOf(token: string | undefined): string | undefined {
@@ -50,7 +60,7 @@ export function createApprovalsMineRouter(
   deps: ApprovalsMineRouterDeps,
 ): Hono<AuthContext> {
   const router = new Hono<AuthContext>();
-  const { approvalGate, auditLog } = deps;
+  const { approvalGate, auditLog, requireDifferentApprover } = deps;
 
   // GET /v1/approvals/mine
   // Pending approvals opened by THIS caller (bearer-hash match). The chat UI
@@ -109,6 +119,19 @@ export function createApprovalsMineRouter(
     );
     if (pending === undefined) {
       return ctx.json({ error: "not found" }, 404);
+    }
+    // The ownerKey match above proves the decider is the bearer that triggered
+    // this execution. With four-eyes separation on, approving here is a
+    // self-approval by definition — deny stays allowed (fail-closed).
+    if (requireDifferentApprover === true && decision === "approved") {
+      return ctx.json(
+        {
+          error:
+            "self-approval is disabled (APPROVAL_REQUIRE_DIFFERENT_APPROVER): " +
+            "a different principal must decide this approval",
+        },
+        403,
+      );
     }
     const ok = await approvalGate.resolve(id, {
       approved: decision === "approved",

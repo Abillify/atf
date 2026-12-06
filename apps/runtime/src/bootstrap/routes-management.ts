@@ -360,6 +360,9 @@ export async function registerManagementRoutes(
         createApprovalsMineRouter({
           approvalGate,
           ...(auditLog !== undefined ? { auditLog } : {}),
+          ...(config.approvalRequireDifferentApprover === true
+            ? { requireDifferentApprover: true }
+            : {}),
         }),
       );
       logger.info("Caller approvals API enabled at /v1/approvals/mine*");
@@ -536,6 +539,8 @@ export async function registerManagementRoutes(
           ? { approvalLinkConfirm: config.approvalLinkConfirm }
           : {}),
         approvalMessageLocale: config.approvalMessageLocale,
+        approvalRequireDifferentApprover:
+          config.approvalRequireDifferentApprover ?? false,
         operatorAuth,
         auditLog,
       }),

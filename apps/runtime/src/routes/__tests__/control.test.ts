@@ -900,3 +900,133 @@ describe("MCP server approval display", () => {
     expect(html).not.toContain("internal");
   });
 });
+
+describe("four-eyes separation (APPROVAL_REQUIRE_DIFFERENT_APPROVER)", () => {
+  const SECRET = "control-test-secret-at-least-32-chars-long";
+
+  test("POST approve on the open plane is 403; deny stays allowed", async () => {
+    const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 60_000 });
+    const a = app({
+      approvalGate: gate,
+      approvalRequireDifferentApprover: true,
+    });
+    const decision = gate.request({
+      executionId: "e1",
+      nodeId: "n1",
+      tool: "worktime/vacation_create",
+      args: {},
+      requestedBy: "user-1",
+    });
+    const id = await firstPendingId(gate);
+
+    const approve = await a.request(`/monitoring/approvals/${id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ approved: true, by: "user-1" }),
+    });
+    expect(approve.status).toBe(403);
+    const body = (await approve.json()) as {
+      error?: { message?: string };
+    };
+    expect(body.error?.message).toContain("APPROVAL_REQUIRE_DIFFERENT_APPROVER");
+    expect(await gate.listPending()).toHaveLength(1);
+
+    const deny = await a.request(`/monitoring/approvals/${id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ approved: false }),
+    });
+    expect(deny.status).toBe(200);
+    const outcome = await decision;
+    expect(outcome.approved).toBe(false);
+  });
+
+  test("POST approve with a verified operator token stays allowed", async () => {
+    const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 60_000 });
+    const a = app({
+      approvalGate: gate,
+      authRequired: true,
+      approvalRequireDifferentApprover: true,
+      // An identity-bearing (non-open) actor; the unverified-JWT opt-in is the
+      // lightest way a test gets `via: "token"` without wiring OPERATOR_TOKENS.
+      operatorAuth: createOperatorAuthorizer({
+        authRequired: true,
+        allowUnverifiedJwt: true,
+      }),
+    });
+    const decision = gate.request({
+      executionId: "e1",
+      nodeId: "n1",
+      tool: "worktime/vacation_create",
+      args: {},
+      requestedBy: "user-1",
+    });
+    const id = await firstPendingId(gate);
+    const res = await a.request(`/monitoring/approvals/${id}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer aaa.bbb.ccc",
+      },
+      body: JSON.stringify({ approved: true }),
+    });
+    expect(res.status).toBe(200);
+    const outcome = await decision;
+    expect(outcome.approved).toBe(true);
+  });
+
+  test("GET decide approve via a capability link is blocked; deny stays allowed", async () => {
+    const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 60_000 });
+    const a = app({
+      approvalGate: gate,
+      authRequired: true,
+      approvalLinkSecret: SECRET,
+      approvalLinkConfirm: false,
+      approvalRequireDifferentApprover: true,
+    });
+    void gate.request({
+      executionId: "e1",
+      nodeId: "n1",
+      tool: "worktime/vacation_create",
+      args: {},
+      requestedBy: "user-1",
+    });
+    const id = await firstPendingId(gate);
+    const token = signApprovalLinkToken(id, SECRET, Date.now() + 60_000);
+
+    const approve = await a.request(
+      `/monitoring/approvals/${id}/decide?decision=approved&token=${encodeURIComponent(token)}`,
+    );
+    expect(approve.status).toBe(403);
+    expect(await approve.text()).toContain("Self-approval is disabled");
+    expect(await gate.listPending()).toHaveLength(1);
+
+    const deny = await a.request(
+      `/monitoring/approvals/${id}/decide?decision=denied&token=${encodeURIComponent(token)}`,
+    );
+    expect(deny.status).toBe(200);
+    const resolved = await gate.getResolved(id);
+    expect(resolved?.approved).toBe(false);
+  });
+
+  test("with the flag off (default), the open plane keeps its one-click approve", async () => {
+    const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 60_000 });
+    const a = app({ approvalGate: gate });
+    const decision = gate.request({
+      executionId: "e1",
+      nodeId: "n1",
+      tool: "worktime/vacation_create",
+      args: {},
+      requestedBy: "user-1",
+    });
+    const id = await firstPendingId(gate);
+    const res = await a.request(`/monitoring/approvals/${id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ approved: true }),
+    });
+    expect(res.status).toBe(200);
+    const outcome = await decision;
+    expect(outcome.approved).toBe(true);
+  });
+});

@@ -48,6 +48,20 @@ releases:
   combined verdict stays `max(heuristic, model)`. The `regulated` profiles
   set `always`. Only effective when `INPUT_GUARDRAIL_MODEL` is configured;
   otherwise the start logs a warning and the heuristic keeps running.
+- **Runtime + Gate** (approvals, four-eyes): new Runtime
+  `APPROVAL_REQUIRE_DIFFERENT_APPROVER` (default `false`, `true` in the
+  `regulated` profiles) and Gate `policies.approval.enforcementLevel`
+  (`warn` = default = today, `strict`). With the Runtime flag on, the
+  caller who triggered an execution can no longer approve its own pending
+  tool call: an `approved` decision on `/v1/approvals/mine/:id/decide` —
+  where the owner-key match proves the decider is the triggering bearer —
+  answers 403 and the approval stays pending for a different principal; on
+  the control plane an approve requires a verified operator identity, so the
+  open plane and the in-chat capability link keep only the fail-closed path
+  (denying always stays allowed). With the Gate option at `strict`, a
+  production deployment that has approval rules but
+  `requireDifferentApprover: false` fails the readiness gate fatally instead
+  of warning. Defaults keep today's behaviour unchanged.
 
 ## [0.32.5] - 2026-12-01
 
