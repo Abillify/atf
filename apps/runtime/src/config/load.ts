@@ -524,6 +524,7 @@ export function loadConfig(): AppConfig {
     optimizerScheduleMinScoreImprovement:
       env.OPTIMIZER_SCHEDULE_MIN_SCORE_IMPROVEMENT,
     optimizerScheduleGoal: env.OPTIMIZER_SCHEDULE_GOAL,
+    optimizerJudgeMode: env.OPTIMIZER_JUDGE_MODE,
     autopilotRequireApproval: env.AUTOPILOT_REQUIRE_APPROVAL,
     autopilotMaxAutoPromotionsPerWindow:
       env.AUTOPILOT_MAX_AUTO_PROMOTIONS_PER_WINDOW,

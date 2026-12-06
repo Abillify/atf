@@ -43,6 +43,7 @@ import type { ReplayStore } from "./replay.js";
 import type { FlowStore } from "./flow-store.js";
 import type { FlowExecutor } from "../eval/eval-runner.js";
 import type { Judge, EvalCase, CaseResult } from "../eval/eval-runner.js";
+import type { PairwiseJudge } from "../eval/llm-judge.js";
 import type { Logger } from "../observability/logger.js";
 import { buildAutoEvalDataset, verdictOf } from "../eval/auto-eval.js";
 import type { ExecutionFeedback, ExecutionFeedbackStore } from "../feedback/execution-feedback.js";
@@ -193,6 +194,16 @@ export interface OptimizerConfig {
   seedEdits?: StructuralEdit[];
   /** MCP tool ids known to the platform — validates structural tool edits. */
   knownToolIds?: ReadonlySet<string>;
+  /**
+   * Judge comparison mode (T2.3). `"single"` (default, unchanged): variants
+   * are graded with absolute judge scores only. `"pairwise"`: additionally
+   * compares every variant answer head-to-head against the baseline answer
+   * for the same case with BOTH presentation orders (position-bias
+   * cancellation, contradictory orders count as tie). Auto-promotion then
+   * additionally requires a pairwise win rate strictly above 0.5. Needs a
+   * pairwise judge to be wired (engine wires it with the judge model).
+   */
+  judgeMode?: "single" | "pairwise";
 }
 
 export interface VariantEvalResult {
@@ -215,6 +226,13 @@ export interface VariantEvalResult {
   edit?: StructuralEdit;
   /** Human summary of the change (structural variants). */
   summary?: string;
+  /**
+   * Head-to-head outcome vs the baseline (T2.3, only when the run used
+   * `judgeMode: "pairwise"`): per-case wins/losses/ties of the VARIANT.
+   */
+  pairwise?: { wins: number; losses: number; ties: number };
+  /** Variant wins / compared cases in the pairwise pass (T2.3). */
+  pairwiseWinRate?: number;
 }
 
 /**
@@ -396,6 +414,8 @@ class FlowOptimizerImpl implements FlowOptimizer {
     private readonly registerFlow?: (def: FlowDefinition) => () => void,
     /** Optional: end-user answer ratings, see {@link FlowOptimizerDeps.feedbackStore}. */
     private readonly feedbackStore?: ExecutionFeedbackStore,
+    /** Optional: pairwise judge enabling `judgeMode: "pairwise"` (T2.3). */
+    private readonly pairwiseJudge?: PairwiseJudge,
   ) {}
 
   /**
@@ -883,21 +903,93 @@ class FlowOptimizerImpl implements FlowOptimizer {
         return this.finishRun(run, "error", `No variant could be evaluated: ${reason}`);
       }
 
+      // --- 6b. Pairwise head-to-head pass vs the baseline (T2.3, opt-in) ---
+      if (config.judgeMode === "pairwise") {
+        if (this.pairwiseJudge === undefined) {
+          return this.finishRun(
+            run,
+            "skipped",
+            'judgeMode "pairwise" requires a pairwise judge — none is wired. '+
+              "Configure OPTIMIZER_JUDGE_MODEL (or CANARY_JUDGE_MODEL) so the engine can build one.",
+          );
+        }
+        run.status = "evaluating";
+        const pairwiseCriteria =
+          "Does the assistant's answer correctly and completely address the user's question? " +
+          "Is it factually grounded in the conversation context?";
+        const baselineByCaseId = new Map(
+          (run.baselineCases ?? []).map((c) => [c.caseId, c] as const),
+        );
+        const messagesByCaseId = new Map<string, EvalCase["messages"]>();
+        for (const c of dataset.cases) {
+          const key = c.id.startsWith("auto-") ? c.id.slice("auto-".length) : c.id;
+          messagesByCaseId.set(key, c.messages);
+        }
+        for (const variant of variantResults) {
+          if (variant.error !== undefined) continue;
+          let wins = 0;
+          let losses = 0;
+          let ties = 0;
+          for (const vc of variant.cases) {
+            const bc = baselineByCaseId.get(vc.caseId);
+            if (bc === undefined || vc.error !== undefined || bc.error !== undefined) continue;
+            try {
+              const verdict = await this.pairwiseJudge({
+                criteria: pairwiseCriteria,
+                messages: messagesByCaseId.get(vc.caseId) ?? [],
+                responseA: bc.responseText,
+                responseB: vc.responseText,
+              });
+              if (verdict.winner === "b") wins++;
+              else if (verdict.winner === "a") losses++;
+              else ties++;
+            } catch (err) {
+              // A failed comparison is neither a win nor a loss — skip the case.
+              this.logger?.warn("Optimizer: pairwise comparison failed for a case",
+                {
+                  label: variant.label,
+                  caseId: vc.caseId,
+                  error: err instanceof Error ? err.message : String(err),
+                },
+              );
+            }
+          }
+          const compared = wins + losses + ties;
+          if (compared > 0) {
+            variant.pairwise = { wins, losses, ties };
+            variant.pairwiseWinRate = wins / compared;
+          }
+        }
+        this.logger?.info("Optimizer: pairwise pass complete", {
+          judged: variantResults.filter((v) => v.pairwise !== undefined).length,
+        });
+      }
+
       // --- 7. Auto-promote if configured ----------------------------------
       if (config.autoPromote === true) {
         run.status = "promoting";
         const minImprovement = config.minScoreImprovement ?? 0.05;
         const baseline = run.baselineScore ?? 0;
+        const pairwiseMode = config.judgeMode === "pairwise";
 
-        // Find the best scoring variant that clears the improvement bar.
+        // Find the best scoring variant that clears the improvement bar. In
+        // pairwise mode (T2.3) a variant must ALSO win the head-to-head
+        // against the baseline (win rate > 0.5) — absolute score gains alone
+        // are not enough, and the winner is ordered by the pairwise result.
         const winner = variantResults
           .filter(
             (v) =>
               v.error === undefined &&
               v.avgScore !== undefined &&
-              v.avgScore - baseline >= minImprovement,
+              v.avgScore - baseline >= minImprovement &&
+              (!pairwiseMode || (v.pairwiseWinRate !== undefined && v.pairwiseWinRate > 0.5)),
           )
-          .sort((a, b) => (b.avgScore ?? 0) - (a.avgScore ?? 0))[0];
+          .sort((a, b) =>
+            pairwiseMode
+              ? (b.pairwiseWinRate ?? 0) - (a.pairwiseWinRate ?? 0) ||
+                (b.avgScore ?? 0) - (a.avgScore ?? 0)
+              : (b.avgScore ?? 0) - (a.avgScore ?? 0),
+          )[0];
 
         if (winner !== undefined) {
           const promoted = await this.promoteVariant(
@@ -1176,6 +1268,12 @@ export interface FlowOptimizerDeps {
    * "must improve" eval cases and their explanations steer variant generation.
    */
   feedbackStore?: ExecutionFeedbackStore;
+  /**
+   * Pairwise judge used when a run sets `judgeMode: "pairwise"` (T2.3).
+   * Without it such a run is skipped with an explicit reason — the requested
+   * comparison mode is never silently downgraded.
+   */
+  pairwiseJudge?: PairwiseJudge;
 }
 
 /**
@@ -1231,5 +1329,6 @@ export function createFlowOptimizer(deps: FlowOptimizerDeps): FlowOptimizer {
     deps.fileFlows,
     deps.registerFlow,
     deps.feedbackStore,
+    deps.pairwiseJudge,
   );
 }

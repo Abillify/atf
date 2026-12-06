@@ -20,6 +20,20 @@ releases:
 
 ### Added
 
+- **Eval** (judge v2): the LLM judge gained two opt-in grading modes next to
+  the unchanged classic default. `rubric` grades a response per weighted
+  criterion (`llmJudge` assertions and judge inputs carry
+  `rubric: [{ id, description, weight }]`) via a structured reply; the score
+  is the weighted mean and a missing or duplicate grade is a judge error.
+  `pairwise` (`createPairwiseJudge`) compares two answers in both
+  presentation orders (A/B and B/A) and returns `a`/`b`/`tie` — contradictory
+  orders yield `tie`, so position bias cannot invent a winner. Every verdict
+  now carries `judge_version`, `judge_model` and a SHA-256 `prompt_hash` of
+  the exact prompt. Optimizer runs accept `judgeMode: "pairwise"` (API body,
+  `OPTIMIZER_JUDGE_MODE` for autopilot-started runs): auto-promotion then
+  additionally requires a head-to-head win rate above 0.5 against the
+  baseline. New `judge calibrate --labels <file>` CLI command reports Cohen's
+  κ and Spearman's ρ between judge verdicts and human labels.
 - **Eval** (abstention threshold sweep):
   `scripts/eval/abstention-sweep.ts` (`bun run eval:abstention-sweep`) takes
   the raw-score capture of a harness run and sweeps `abstention_min_score`

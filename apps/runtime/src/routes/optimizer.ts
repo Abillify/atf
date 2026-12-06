@@ -500,6 +500,9 @@ export function createOptimizerRouter(deps: OptimizerRouterDeps): Hono {
       ...(Array.isArray(body.seedEdits)
         ? { seedEdits: body.seedEdits.filter(isStructuralEditLike) }
         : {}),
+      // Judge comparison mode (T2.3). Default stays "single" — pairwise is
+      // opt-in per run and only effective when a pairwise judge is wired.
+      ...(body.judgeMode === "pairwise" ? { judgeMode: "pairwise" as const } : {}),
     };
 
     auditLog?.record({

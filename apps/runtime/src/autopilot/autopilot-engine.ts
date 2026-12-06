@@ -169,6 +169,14 @@ export interface AutopilotConfig {
    * optimizer without waiting out the production backoff. Default 2000.
    */
   optimizerPollInitialDelayMs?: number;
+  /**
+   * Judge comparison mode for the optimizer runs this autopilot starts (T2.3).
+   * `"single"` (default, unchanged) grades with absolute judge scores only;
+   * `"pairwise"` additionally requires every auto-promoted variant to win the
+   * head-to-head against the baseline. Only effective when the engine wired a
+   * pairwise judge (it does whenever a judge model is configured).
+   */
+  judgeMode?: "single" | "pairwise";
 }
 
 /**
@@ -314,6 +322,7 @@ class AutopilotEngineImpl implements AutopilotEngine {
       maxAutoPromotionsPerWindow: cfg.maxAutoPromotionsPerWindow ?? 3,
       driftWindowMs: cfg.driftWindowMs ?? 86_400_000,
       optimizerPollInitialDelayMs: cfg.optimizerPollInitialDelayMs ?? 2_000,
+      judgeMode: cfg.judgeMode ?? "single",
     };
     this.maxRuns = this.config.maxRunsInMemory;
     this.judgeModelId = judgeModelId;
@@ -519,6 +528,7 @@ class AutopilotEngineImpl implements AutopilotEngine {
         minScoreImprovement: this.config.minScoreImprovement,
         optimizationGoal: run.optimizationGoal,
         variantCount: 3,
+        ...(this.config.judgeMode === "pairwise" ? { judgeMode: "pairwise" as const } : {}),
         ...(this.judgeModelId !== undefined
           ? { judgeModelId: this.judgeModelId }
           : {}),

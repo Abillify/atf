@@ -62,6 +62,11 @@ import {
   type CapturedBenchCase,
 } from "../src/eval/bench-capture.js";
 import type { DebugTrace } from "../src/types/debug-trace.js";
+import {
+  calibrationReport,
+  parseCalibrationLabels,
+  type CalibrationReport,
+} from "../src/eval/judge-calibration.js";
 import { computeFlowDigest } from "../src/graph/flow-revision.js";
 import { resolveFlowFile } from "../src/graph/flow-parser/loader.js";
 import { createHttpExecutor } from "../src/eval/run.js";
@@ -143,6 +148,8 @@ interface ParsedArgs {
   append: boolean;
   /** bench capture: allow personal data in the captured input. */
   allowRaw: boolean;
+  /** judge calibrate: JSON labels file with human vs judge verdicts. */
+  labels?: string;
 }
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -188,6 +195,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (a === "--execution" && i + 1 < args.length) { result.executions.push(args[++i] ?? ""); i++; continue; }
     if (a === "--append") { result.append = true; i++; continue; }
     if (a === "--allow-raw") { result.allowRaw = true; i++; continue; }
+    if (a === "--labels" && i + 1 < args.length) { result.labels = args[++i] ?? ""; i++; continue; }
     if (!result.command && !a.startsWith("-")) { result.command = a; i++; continue; }
     if (!a.startsWith("-")) { result.positional.push(a); i++; continue; }
     i++;
@@ -1796,6 +1804,46 @@ async function cmdFlowsRelease(args: ParsedArgs): Promise<number> {
 }
 
 // ---------------------------------------------------------------------------
+// judge calibrate
+// ---------------------------------------------------------------------------
+
+async function cmdJudgeCalibrate(args: ParsedArgs): Promise<number> {
+  if (args.labels === undefined || args.labels.length === 0) {
+    console.error(`${fail} judge calibrate requires --labels <file>`);
+    return 1;
+  }
+  let raw: string;
+  try {
+    raw = fs.readFileSync(args.labels, "utf8");
+  } catch (err) {
+    console.error(
+      `${fail} Cannot read labels file ${args.labels}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  }
+  let report: CalibrationReport;
+  try {
+    report = calibrationReport(parseCalibrationLabels(raw));
+  } catch (err) {
+    console.error(`${fail} ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+  if (args.json) {
+    console.log(JSON.stringify(report, null, 2));
+    return 0;
+  }
+  console.log(`${ok} Judge calibration over ${report.count} labelled verdict(s):`);
+  console.log(`  Cohen's kappa (categorical): ${report.kappa.toFixed(4)}`);
+  if (report.rho !== undefined) {
+    console.log(`  Spearman rho (numeric, ${report.rhoCount} rows):  ${report.rho.toFixed(4)}`);
+  } else {
+    console.log("  Spearman rho: n/a (needs ≥ 2 rows with numeric human AND judge labels)");
+  }
+  console.log("  Interpretation: κ/ρ near 1 = judge tracks the humans; near 0 = no better than chance.");
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
 // Help
 // ---------------------------------------------------------------------------
 
@@ -1819,6 +1867,7 @@ ${bold("Commands:")}
   ${bold("flows release")} <flowId>          Run a flow's bench file against a server as a release gate (--flows-dir, --base, --baseline; the flow's slo supplies thresholds the bench file omits)
   ${bold("citations impact")}               List past answers whose cited passages changed or disappeared (--since, --base-ref)
   ${bold("bench capture")}                 Turn executions into bench cases for flows release (--execution, --out, --append, --allow-raw)
+  ${bold("judge calibrate")}              Score judge verdicts against human labels: Cohen's κ + Spearman ρ (--labels <file>)
 
 ${bold("Options:")}
   --server <url>                    Backend base URL (default: AIPERATOR_SERVER env or http://localhost:3000)
@@ -1936,6 +1985,17 @@ async function main(): Promise<void> {
         exitCode = await cmdBenchCapture(args);
       } else {
         console.error(`${fail} Unknown bench subcommand: ${sub ?? "(none)"} — expected "capture"`);
+        showHelp();
+        exitCode = 1;
+      }
+      break;
+    }
+    case "judge": {
+      const sub = args.positional.shift();
+      if (sub === "calibrate") {
+        exitCode = await cmdJudgeCalibrate(args);
+      } else {
+        console.error(`${fail} Unknown judge subcommand: ${sub ?? "(none)"} — expected "calibrate"`);
         showHelp();
         exitCode = 1;
       }

@@ -56,7 +56,17 @@ export type Assertion =
    * rather than passes by default.
    */
   | { type: "noDiagnostic"; code: string }
-  | { type: "llmJudge"; criteria: string; threshold?: number };
+  /**
+   * LLM judge grade. Without `rubric` the judge returns one holistic score.
+   * With `rubric` (T2.3) the judge grades each weighted criterion separately
+   * via structured output and the score is the weighted mean of the criteria.
+   */
+  | {
+      type: "llmJudge";
+      criteria: string;
+      threshold?: number;
+      rubric?: RubricCriterion[];
+    };
 
 /** Caller-supplied evaluation case. Legacy `expected` cases remain supported. */
 export interface EvalCase {
@@ -122,11 +132,33 @@ export interface JudgeInput {
   response: string;
   messages: EvalMessage[];
   expected?: string;
+  /**
+   * When present, the judge runs in rubric mode: one structured grade per
+   * criterion, total score = weighted mean (T2.3). Absent = the classic
+   * holistic single-score mode (unchanged default).
+   */
+  rubric?: RubricCriterion[];
+}
+
+/** One weighted rubric criterion (T2.3 rubric judge mode). */
+export interface RubricCriterion {
+  /** Stable identifier, e.g. "grounding". */
+  id: string;
+  /** What the judge must check for this criterion. */
+  description: string;
+  /** Relative weight in the weighted mean; must be > 0. */
+  weight: number;
 }
 
 export interface JudgeVerdict {
   score: number;
   reasoning?: string;
+  /** Judge prompt/protocol version that produced this verdict (T2.3). */
+  judge_version?: string;
+  /** Identifier of the judge model that produced this verdict (T2.3). */
+  judge_model?: string;
+  /** SHA-256 (hex) over the exact system+user prompt sent to the judge (T2.3). */
+  prompt_hash?: string;
 }
 
 export type Judge = (input: JudgeInput) => Promise<JudgeVerdict>;
@@ -452,6 +484,7 @@ async function runCase(
           response: responseText,
           messages: evalCase.messages,
           ...(evalCase.expected === undefined ? {} : { expected: evalCase.expected }),
+          ...(assertion.rubric === undefined ? {} : { rubric: assertion.rubric }),
         });
         const score = clampScore(verdict.score);
         const threshold = assertion.threshold ?? options.judgeThreshold ?? 0.7;

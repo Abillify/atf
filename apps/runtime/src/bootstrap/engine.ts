@@ -411,12 +411,17 @@ export async function buildEngine(
       const { createFlowOptimizer } = await import(
         "../graph/flow-optimizer.js"
       );
-      const { createLlmJudge } = await import("../eval/llm-judge.js");
+      const { createLlmJudge, createPairwiseJudge } = await import(
+        "../eval/llm-judge.js"
+      );
       flowOptimizer = createFlowOptimizer({
         replayStore,
         flowStore,
         executor: replayExecutor,
         judge: createLlmJudge(judgeModel),
+        // Enables `judgeMode: "pairwise"` runs (T2.3) — only invoked when a
+        // run explicitly requests that mode, never on the default path.
+        pairwiseJudge: createPairwiseJudge(judgeModel),
         generatorModel: generatorLlm,
         logger,
         // The analyzer reasons over failure/latency evidence — use the judge

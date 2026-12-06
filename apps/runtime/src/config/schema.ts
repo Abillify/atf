@@ -727,6 +727,13 @@ export interface AppConfig {
   optimizerScheduleMinScoreImprovement?: number;
   optimizerScheduleGoal?: string;
   /**
+   * Judge comparison mode for autopilot-started optimizer runs (T2.3).
+   * Absent/"single" keeps today's absolute-score grading; "pairwise" makes
+   * every auto-promotion additionally clear a head-to-head win against the
+   * baseline. Opt-in — the default behaviour is unchanged.
+   */
+  optimizerJudgeMode?: "single" | "pairwise";
+  /**
    * When true (the safe default), the Continuous Safety & Quality Autopilot
    * never auto-promotes an optimized variant — it runs the full cycle and
    * surfaces the recommendation, but a human must call the optimizer's
@@ -2759,6 +2766,7 @@ export const EnvSchema = z.object({
     .max(1)
     .default(0.05),
   OPTIMIZER_SCHEDULE_GOAL: z.string().optional(),
+  OPTIMIZER_JUDGE_MODE: z.enum(["single", "pairwise"]).optional(),
   AUTOPILOT_REQUIRE_APPROVAL: z
     .string()
     .optional()
