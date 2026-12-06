@@ -87,6 +87,18 @@ releases:
 - **Eval harness**: `retrieval.ts` gains `--shard i/n`/`--shard-out` and
   `--merge` for splitting one run across runners with identical results.
 
+### Docs
+
+- **Runtime** (groundedness): the module header of
+  `apps/runtime/src/graph/groundedness.ts` described only the lexical
+  heuristic ("no embeddings, a judge-based scorer can be layered on later"),
+  which has been stale since `GROUNDEDNESS_TYPE` gained `semantic` and `llm`.
+  It now documents the two modes (`annotate`/`block`) and the three scoring
+  types (`lexical` default, `semantic` via an injected embedder, `llm` via a
+  judge model, both falling back to lexical). `docs/CAPABILITIES.md` made the
+  same incomplete claim ("semantically or by judge model") and now names the
+  lexical default and `GROUNDEDNESS_TYPE`. No behaviour change.
+
 ## [0.32.4] - 2026-12-01
 
 ### Fixed

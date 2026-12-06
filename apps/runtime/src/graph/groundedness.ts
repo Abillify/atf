@@ -6,26 +6,31 @@
  *
  * Anti-hallucination stage. After an LLM node has produced an answer *and* the
  * flow gathered retrieval context (tool/RAG results or citations), this gate
- * checks how much of the answer is actually supported by that context. Every
- * declarative sentence is scored against the retrieved sources; sentences whose
- * support falls below a threshold are flagged as ungrounded.
+ * checks how much of the answer is actually supported by that context. In the
+ * default lexical mode every declarative sentence is scored against the
+ * retrieved sources; sentences whose support falls below a threshold are
+ * flagged as ungrounded (see the scoring types below for the other modes).
  *
  * Why this matters for the platform's domain: in legal / debt-collection /
  * client-document answering, a fluent but unsupported claim is the existential
  * risk. The gate turns "the model said so" into "the model said so AND it is
  * traceable to a source" — and surfaces the gap when it is not.
  *
- * Three modes:
- *   - "off"      — never used (the gate is simply not constructed).
+ * Two modes (`GROUNDEDNESS_MODE`; "off" is not a mode value — the gate is
+ * simply not constructed when `GROUNDEDNESS_ENABLED=false`):
  *   - "annotate" — compute the score, emit it, never alter the answer.
  *   - "block"    — additionally append a visible warning footer listing the
  *                  unsupported claims so the reader is told not to trust them.
  *
- * The detection logic ({@link checkGroundedness}) is pure and exported, so the
- * scoring/thresholding is fully unit-testable without any model calls. The gate
- * is deliberately heuristic (lexical containment, no embeddings) so it adds
- * negligible latency and never makes its own provider call; an embedding- or
- * judge-based scorer can be layered on later behind the same interface.
+ * Three scoring types (`GROUNDEDNESS_TYPE`, default "lexical"), each behind the
+ * same {@link GroundednessGate} interface:
+ *   - "lexical"  — pure heuristic containment ({@link checkGroundedness}):
+ *                  negligible latency, no provider call, fully unit-testable.
+ *   - "semantic" — embedding cosine similarity ({@link
+ *                  checkGroundednessSemantic}) via an injected
+ *                  {@link Embedder}; falls back to lexical when none is set.
+ *   - "llm"      — LLM-as-judge ({@link checkGroundednessLlm}) via an injected
+ *                  judge model; falls back to lexical when none is set.
  *
  * No `any` at module boundaries.
  */
