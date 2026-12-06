@@ -94,6 +94,8 @@ export interface InferenceRouteDeps {
   idempotencyStore: PersistenceResult["idempotencyStore"];
   inputGuardrail: GuardrailsResult["inputGuardrail"];
   inputGuardrailClassify: GuardrailsResult["inputGuardrailClassify"];
+  /** T14.9: external guardrail providers (GUARDRAIL_PROVIDERS). */
+  externalGuardrails?: GuardrailsResult["externalGuardrails"];
   guardrailPolicy: GuardrailPolicyService;
   flowGuardrailResolver: GuardrailsResult["flowGuardrailResolver"];
   memoryStore: CacheResult["memoryStore"];
@@ -155,6 +157,7 @@ export async function registerInferenceRoutes(
     idempotencyStore,
     inputGuardrail,
     inputGuardrailClassify,
+    externalGuardrails,
     guardrailPolicy,
     flowGuardrailResolver,
     memoryStore,
@@ -307,6 +310,9 @@ export async function registerInferenceRoutes(
             : {}),
         }
       : {}),
+    // T14.9: independent of the heuristic layer — GUARDRAIL_PROVIDERS works
+    // even with INPUT_GUARDRAILS_ENABLED=false.
+    ...(externalGuardrails !== undefined ? { externalGuardrails } : {}),
     guardrailPolicy,
     flowGuardrailResolver,
     clientToolsEnabled: config.clientToolsEnabled ?? true,

@@ -102,6 +102,7 @@ export function createChatRouter(
   const canaryJudge = options?.canaryJudge;
   const inputGuardrail = options?.inputGuardrail;
   const inputGuardrailMode = options?.inputGuardrailMode ?? "flag";
+  const externalGuardrails = options?.externalGuardrails;
   const inputGuardrailClassify = options?.inputGuardrailClassify;
   const inputGuardrailModelMinScore =
     options?.inputGuardrailModelMinScore ?? 0.3;
@@ -186,7 +187,9 @@ export function createChatRouter(
       );
     }
 
-    const messages = request.messages;
+    // Reassigned when an external guardrail provider redacts the input
+    // (T14.9) — all downstream consumers must see the redacted copy.
+    let messages = request.messages;
     // N-10: relative `/v1/media/<id>` upload links are unreachable for the
     // provider — embed the bytes from the local media store instead.
     // Expired ids become a short text note (see inline-media.ts).
@@ -284,6 +287,7 @@ export function createChatRouter(
       ctx,
       inputGuardrail,
       inputGuardrailMode,
+      ...(externalGuardrails !== undefined ? { externalGuardrails } : {}),
       inputGuardrailClassify,
       inputGuardrailModelMinScore,
       inputGuardrailModelInvocation,
@@ -293,6 +297,11 @@ export function createChatRouter(
     });
     if (guardrailResult.blocked) {
       return guardrailResult.response;
+    }
+    // T14.9: an external provider redacted the input — every downstream
+    // consumer (dispatch, cache key, engine, preview) uses the redacted copy.
+    if (guardrailResult.messages !== undefined) {
+      messages = guardrailResult.messages;
     }
     if (guardrailResult.requestCtxPatch?.requestParams) {
       requestCtx.requestParams = {
@@ -742,6 +751,7 @@ export function createChatRouter(
           monitoring,
           runtimeGuardrailOverride,
           metrics,
+          ...(externalGuardrails !== undefined ? { externalGuardrails } : {}),
           llmStreamFallbackPolicy: options?.llmStreamFallbackPolicy,
         },
         {

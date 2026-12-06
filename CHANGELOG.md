@@ -20,6 +20,27 @@ releases:
 
 ### Added
 
+- **Runtime** (external guardrails): `GUARDRAIL_PROVIDERS` (JSON list of
+  `name`, `url`, `directions`, `failMode`, `timeoutMs`) connects third-party
+  guardrail services over one fixed HTTP protocol
+  (`docs/openapi/guardrail-api.json`). For each subscribed direction — `input`,
+  `output`, `tool_input`, `tool_output` — the runtime POSTs the text plus flow,
+  tenant and metadata to the provider and acts on the verdict `allow`, `block`
+  or `redact`. Redaction applies provider-reported character spans
+  (out-of-bounds dropped, overlaps first-wins, default `[REDACTED]`) before the
+  text continues through the pipeline; structured tool values are checked as
+  JSON and re-parsed, a redaction that breaks the JSON is treated as a block.
+  Multiple providers combine by worst decision (`block` > `redact` > `allow`)
+  and maximum score, and their categories surface in the existing risk signals
+  (`external:<category>`) and block messages. Calls run through the protected
+  egress HTTP client with a per-provider timeout; on timeout, transport error
+  or invalid response the per-provider `failMode` decides — `open` (default)
+  allows, `closed` blocks — always counted in
+  `aiperator_external_guardrail_error_total`. Without the variable no client is
+  created and every path is byte-identical to before. The streaming path keeps
+  the synchronous output guardrails (the external output check covers the
+  non-streaming path); `deploy/examples/guardrail-mock/` ships a neutral
+  example adapter.
 - **Runtime** (context offload): an LLM node can set `config.contextOffload`
   (`enabled`, `thresholdRatio`, `minItemChars`) to make context relief lossless.
   Above the threshold, large tool results and old messages least relevant to

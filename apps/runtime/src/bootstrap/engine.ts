@@ -129,6 +129,7 @@ export async function buildEngine(
     flowStore,
     storeFactory,
     toolOutputValidator,
+    externalGuardrails,
     isProviderWithinBudget,
   }: {
     semanticCache: SemanticCache | undefined;
@@ -151,6 +152,8 @@ export async function buildEngine(
     flowStore: import("../graph/flow-store.js").FlowStore | undefined;
     storeFactory?: StoreFactory;
     toolOutputValidator?: import("../mcp/tool-output-validator.js").ToolOutputValidator;
+    /** T14.9: external guardrail providers (GUARDRAIL_PROVIDERS). */
+    externalGuardrails?: import("../graph/external-guardrails.js").ExternalGuardrailClient;
     /**
      * Operator provider-budget predicate (T14.6): model pools skip providers
      * whose token/cost/TPM budget is exhausted while other members remain
@@ -292,6 +295,7 @@ export async function buildEngine(
     toolGroupSummarizer,
     reranker,
     toolOutputValidator,
+    ...(externalGuardrails !== undefined ? { externalGuardrails } : {}),
     providerCircuitBreaker,
     ...(isProviderWithinBudget !== undefined
       ? { isProviderWithinBudget }

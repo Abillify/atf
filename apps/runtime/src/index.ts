@@ -527,6 +527,7 @@ if (import.meta.main) {
     outputGuardrail,
     toolEgressGuardrail,
     toolOutputValidator,
+    externalGuardrails,
     flowGuardrailResolver,
     approvalGate,
     groundednessGate,
@@ -603,6 +604,7 @@ if (import.meta.main) {
       flowStore,
       storeFactory,
       toolOutputValidator,
+      ...(externalGuardrails !== undefined ? { externalGuardrails } : {}),
       // T14.6: over-budget providers are skipped in model pools while other
       // members stay available (sync predicate over an async-refreshed cache).
       isProviderWithinBudget: (provider: string) =>
@@ -1103,6 +1105,7 @@ if (import.meta.main) {
     idempotencyStore,
     inputGuardrail,
     inputGuardrailClassify,
+    ...(externalGuardrails !== undefined ? { externalGuardrails } : {}),
     guardrailPolicy,
     flowGuardrailResolver,
     memoryStore,

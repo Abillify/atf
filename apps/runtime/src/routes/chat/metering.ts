@@ -52,6 +52,7 @@ import {
 } from "../../graph/verified-execution-context.js";
 import { InputGuardrail } from "../../graph/input-guardrails.js";
 import type { ModelInputClassify } from "../../graph/input-guardrail-model.js";
+import type { ExternalGuardrailClient } from "../../graph/external-guardrails.js";
 import type { GuardrailPolicyService } from "../../graph/guardrail-policy.js";
 import type {
   FlowGuardrailResolver,
@@ -109,6 +110,8 @@ export interface ChatRouterOptions {
   canaryJudge?: Judge;
   inputGuardrail?: InputGuardrail;
   inputGuardrailMode?: "flag" | "block";
+  /** External guardrail providers (GUARDRAIL_PROVIDERS, T14.9). */
+  externalGuardrails?: ExternalGuardrailClient;
   inputGuardrailClassify?: ModelInputClassify;
   inputGuardrailModelMinScore?: number;
   /** See evaluateInputGuardrail — INPUT_GUARDRAIL_MODEL_INVOCATION (T1.2). */
@@ -198,7 +201,16 @@ export interface ChatRouterOptions {
 type GuardrailRequestCtxPatch = Partial<Pick<RequestContext, "requestParams">>;
 
 export type GuardrailResult =
-  | { blocked: false; requestCtxPatch?: GuardrailRequestCtxPatch }
+  | {
+      blocked: false;
+      requestCtxPatch?: GuardrailRequestCtxPatch;
+      /**
+       * Externally redacted replacement messages (T14.9). Set only when an
+       * external provider returned `redact` for the input direction; the
+       * route must use these messages for the rest of the request.
+       */
+      messages?: ChatCompletionRequest["messages"];
+    }
   | { blocked: true; response: Response };
 
 /**
@@ -212,6 +224,14 @@ export async function evaluateInputGuardrail(opts: {
   ctx: Context;
   inputGuardrail?: InputGuardrail;
   inputGuardrailMode: "flag" | "block";
+  /**
+   * External guardrail providers (T14.9, GUARDRAIL_PROVIDERS). When set,
+   * every user message is checked in parallel against the providers
+   * subscribed to the `input` direction; scores combine into the existing
+   * chain by `max`, an explicit `block` verdict blocks the request, and a
+   * `redact` verdict replaces the message text with the redacted copy.
+   */
+  externalGuardrails?: ExternalGuardrailClient;
   inputGuardrailClassify?: ModelInputClassify;
   inputGuardrailModelMinScore: number;
   /**
@@ -235,8 +255,10 @@ export async function evaluateInputGuardrail(opts: {
     messages,
     flowId,
     ctx,
+    requestCtx,
     inputGuardrail,
     inputGuardrailMode,
+    externalGuardrails,
     inputGuardrailClassify,
     inputGuardrailModelMinScore,
     inputGuardrailModelInvocation = "gray-zone",
@@ -261,14 +283,106 @@ export async function evaluateInputGuardrail(opts: {
   })();
   const effectiveInputMode = inputOverride?.mode ?? inputGuardrailMode;
 
-  if (effectiveInputGuardrail === undefined) {
-    return { blocked: false };
+  // T14.9: external guardrail providers. Runs independently of the
+  // heuristic layer — GUARDRAIL_PROVIDERS works even with
+  // INPUT_GUARDRAILS_ENABLED=false. Each user message is checked once
+  // against all providers subscribed to `input` (parallel); an explicit
+  // `block` verdict rejects the request, a `redact` verdict replaces the
+  // message text with the redacted copy before anything downstream sees it.
+  let effectiveMessages = messages;
+  let externalRedactionApplied = false;
+  let externalScore = 0;
+  const externalCategories: string[] = [];
+  if (externalGuardrails !== undefined) {
+    const userIndices: number[] = [];
+    messages.forEach((m, i) => {
+      if (m.role === "user") userIndices.push(i);
+    });
+    const outcomes = await Promise.all(
+      userIndices.map((i) => {
+        const content = messages[i]?.content;
+        return externalGuardrails.check("input", typeof content === "string" ? content : "", {
+          flow: flowId,
+          ...(requestCtx.clientId !== undefined
+            ? { tenant: requestCtx.clientId }
+            : {}),
+        });
+      }),
+    );
+    const replacements = new Map<number, string>();
+    for (let k = 0; k < userIndices.length; k++) {
+      const outcome = outcomes[k];
+      const index = userIndices[k];
+      if (outcome === undefined || index === undefined) continue;
+      if (outcome.score > externalScore) externalScore = outcome.score;
+      for (const category of outcome.categories) {
+        if (!externalCategories.includes(category)) {
+          externalCategories.push(category);
+        }
+      }
+      if (outcome.decision === "block") {
+        metrics?.recordRejected("external_input_guardrail");
+        const blockedCategories = outcome.verdicts
+          .map((v) => v.category)
+          .filter((c): c is string => c !== undefined);
+        return {
+          blocked: true,
+          response: ctx.json(
+            {
+              error: {
+                message:
+                  blockedCategories.length > 0
+                    ? `Request was blocked by an external guardrail provider (${blockedCategories.join(", ")}).`
+                    : "Request was blocked by an external guardrail provider.",
+                type: "invalid_request_error",
+              },
+            },
+            422,
+          ),
+        };
+      }
+      if (outcome.decision === "redact" && outcome.redacted) {
+        replacements.set(index, outcome.text);
+      }
+    }
+    if (replacements.size > 0) {
+      effectiveMessages = messages.map((m, i) => {
+        const replacement = replacements.get(i);
+        return replacement === undefined ? m : { ...m, content: replacement };
+      });
+      externalRedactionApplied = true;
+    }
   }
 
-  const scan = effectiveInputGuardrail.scan(messages);
+  if (effectiveInputGuardrail === undefined) {
+    if (externalScore <= 0 && !externalRedactionApplied) {
+      return { blocked: false };
+    }
+    return {
+      blocked: false,
+      ...(effectiveMessages !== messages ? { messages: effectiveMessages } : {}),
+      requestCtxPatch: {
+        requestParams: {
+          ...(externalScore > 0
+            ? {
+                inputRiskScore: externalScore,
+                inputRiskSignals: externalCategories.map(
+                  (c) => `external:${c}`,
+                ),
+              }
+            : {}),
+          ...(externalRedactionApplied
+            ? { inputExternalRedaction: true }
+            : {}),
+        },
+      },
+    };
+  }
+
+  const scan = effectiveInputGuardrail.scan(effectiveMessages);
 
   const blockThreshold = effectiveInputGuardrail.threshold;
-  let combinedScore = scan.score;
+  let combinedScore = Math.max(scan.score, externalScore);
   let modelMatched: string[] = [];
   // Extra trace-requestParams from the model layer (degradation diagnosis,
   // chunk count) — recorded even when the combined score itself is 0 so every
@@ -287,7 +401,9 @@ export async function evaluateInputGuardrail(opts: {
       (inputGuardrailModelInvocation === "gray-zone" &&
         scan.score >= inputGuardrailModelMinScore));
   if (runModelClassifier) {
-    const userText = messages
+    // The externally redacted copy when one exists — the classifier must see
+    // exactly what the flow will see (T14.9).
+    const userText = effectiveMessages
       .filter((m) => m.role === "user")
       .map((m) => (typeof m.content === "string" ? m.content : ""))
       .join("\n");
@@ -324,10 +440,18 @@ export async function evaluateInputGuardrail(opts: {
     }
   }
   const combinedFlagged = combinedScore >= blockThreshold;
-  const combinedSignals = [...scan.matched, ...modelMatched];
+  const combinedSignals = [
+    ...scan.matched,
+    ...modelMatched,
+    ...externalCategories.map((c) => `external:${c}`),
+  ];
 
   let requestCtxPatch: GuardrailRequestCtxPatch | undefined;
-  if (combinedScore > 0 || modelDiagnostics !== undefined) {
+  if (
+    combinedScore > 0 ||
+    modelDiagnostics !== undefined ||
+    externalRedactionApplied
+  ) {
     if (combinedScore > 0) {
       metrics?.recordCounter("aiperator_input_guardrail_total", {
         result: combinedFlagged ? "flagged" : "scanned",
@@ -340,6 +464,9 @@ export async function evaluateInputGuardrail(opts: {
               inputRiskScore: combinedScore,
               inputRiskSignals: combinedSignals,
             }
+          : {}),
+        ...(externalRedactionApplied
+          ? { inputExternalRedaction: true }
           : {}),
         ...(modelDiagnostics ?? {}),
       },
@@ -363,7 +490,11 @@ export async function evaluateInputGuardrail(opts: {
     };
   }
 
-  return { blocked: false, requestCtxPatch };
+  return {
+    blocked: false,
+    ...(effectiveMessages !== messages ? { messages: effectiveMessages } : {}),
+    requestCtxPatch,
+  };
 }
 
 // ---------------------------------------------------------------------------

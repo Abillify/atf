@@ -1,0 +1,117 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "ATF External Guardrail API",
+    "version": "0.32.5",
+    "description": "Protocol contract that an external guardrail provider must implement to be reachable from the ATF runtime via GUARDRAIL_PROVIDERS. The runtime is the client: for every configured direction (input, output, tool_input, tool_output) it POSTs one JSON check request to the provider URL and expects one JSON verdict. Calls go through the protected egress HTTP client with a per-provider timeout; on timeout, transport error or invalid response the provider's failMode decides (open = allow, closed = block). This fragment documents the contract only — it is not served by any ATF service and is not part of the openapi:check compatibility gates."
+  },
+  "servers": [
+    {
+      "url": "https://guardrail.example.com"
+    }
+  ],
+  "paths": {
+    "/check": {
+      "post": {
+        "summary": "Check one text fragment in one direction",
+        "operationId": "post_check",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CheckRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Verdict for the submitted text.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CheckResponse" }
+              }
+            }
+          },
+          "default": {
+            "description": "Any non-2xx status is treated as a provider error; the per-provider failMode decides the outcome."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CheckRequest": {
+        "type": "object",
+        "required": ["direction", "text"],
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": ["input", "output", "tool_input", "tool_output"],
+            "description": "Which stage of the request pipeline produced this text."
+          },
+          "text": {
+            "type": "string",
+            "description": "The text to inspect. Structured tool arguments and results are serialised as JSON; very long texts are truncated and flagged in metadata."
+          },
+          "flow": {
+            "type": ["string", "null"],
+            "description": "Identifier of the flow being executed, when available."
+          },
+          "tenant": {
+            "type": ["string", "null"],
+            "description": "Tenant (client) identifier of the request, when available."
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Contextual metadata, e.g. the tool name and node id for tool directions, or text_truncated/text_full_length when the text was cut."
+          }
+        }
+      },
+      "CheckResponse": {
+        "type": "object",
+        "required": ["decision"],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": ["allow", "block", "redact"],
+            "description": "allow = pass through; block = reject; redact = replace the reported spans before the text continues through the pipeline."
+          },
+          "score": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Risk score. Combined across providers by max. Defaults: allow = 0, any other decision = 1."
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Short finding category, e.g. prompt_injection or pii. Surfaces in risk signals and block messages."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Human-readable explanation, logged but never executed."
+          },
+          "spans": {
+            "type": "array",
+            "maxItems": 10000,
+            "description": "Character offsets into the request text for decision=redact. Out-of-bounds spans are dropped; overlapping spans keep the first one; replacement defaults to [REDACTED].",
+            "items": {
+              "type": "object",
+              "required": ["start", "end"],
+              "properties": {
+                "start": { "type": "integer", "minimum": 0 },
+                "end": { "type": "integer", "minimum": 0 },
+                "replacement": { "type": "string", "maxLength": 10000 },
+                "category": { "type": "string", "maxLength": 200 },
+                "score": { "type": "number", "minimum": 0, "maximum": 1 }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

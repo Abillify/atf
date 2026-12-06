@@ -475,6 +475,7 @@ export function loadConfig(): AppConfig {
     guardrailMode: env.GUARDRAIL_MODE,
     toolEgressGuardrailEnabled: env.TOOL_EGRESS_GUARDRAIL,
     toolEgressMode: env.TOOL_EGRESS_MODE,
+    guardrailProviders: env.GUARDRAIL_PROVIDERS,
     egressAllowPrivateHosts: env.EGRESS_ALLOW_PRIVATE_HOSTS,
     egressAllowedHosts: env.EGRESS_ALLOWED_HOSTS,
     compliancePolicyRequired: env.COMPLIANCE_POLICY_REQUIRED,

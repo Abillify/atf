@@ -358,6 +358,18 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   needs human approval for the rest of the run (`TAINT_WRITE_TOOLS_REQUIRE_APPROVAL`, unset = on
   in production; recorded as `tainted_write_tool_approval`). Search results carry
   `content_trust: untrusted` and an `injection_risk` hint.
+- **External guardrail providers.** Third-party guardrail services plug into the existing
+  chain over one fixed HTTP protocol (`GUARDRAIL_PROVIDERS`, a JSON list of `name`, `url`,
+  `directions`, `failMode`, `timeoutMs`; contract in `docs/openapi/guardrail-api.json`,
+  example adapter in `deploy/examples/guardrail-mock/`). The runtime POSTs the text plus
+  flow, tenant and metadata for each subscribed direction — `input`, `output`, `tool_input`,
+  `tool_output` — and acts on `allow`, `block` or `redact`; redaction applies the provider's
+  character spans (default `[REDACTED]`) before the text continues. Providers combine by
+  worst decision and maximum score, categories appear as `external:<category>` risk signals,
+  and unreachable providers follow the per-provider `failMode` (`open` default, `closed`
+  blocks) counted in `aiperator_external_guardrail_error_total`. Calls use the protected
+  egress client; the external output check covers the non-streaming path. Unset = no client,
+  behaviour unchanged.
 - **Content trust across services.** The taint signal survives the hop between services:
   Search labels every document-read response (per item and envelope, worst hit wins), the
   Runtime parses the labels into retrieved chunks and taints the execution on a `suspected`

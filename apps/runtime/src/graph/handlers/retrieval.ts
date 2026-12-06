@@ -20,6 +20,7 @@ import { getRuntime, lastUserQuery } from "../exec-runtime.js";
 import type { AgentState } from "../graph-engine.js";
 import type { RetrievedChunk } from "../vector-store.js";
 import { markTaintFromRetrieval, reportingValidator } from "../injection-findings.js";
+import { checkExternalStructured } from "../external-guardrails.js";
 import { getPiiContextScope } from "../pii-tool-boundary.js";
 
 interface RetrievalNodeConfig {
@@ -250,14 +251,34 @@ export function createRetrievalNodeHandler(
               typeof t === "string" ? t : (chunks[i]?.text ?? ""),
             )
           : chunks.map((c) => c.text);
+      // T14.9: external `tool_output` guardrail over the retrieved chunks —
+      // a `block` verdict drops the retrieval context for this node (the run
+      // continues without it, like an empty retrieval); `redact` edits text.
+      const externalChecked = await checkExternalStructured(
+        runtime.externalGuardrails,
+        "tool_output",
+        scannedTexts,
+        {
+          ...(runtime.flowId !== undefined
+            ? { flow: runtime.flowId }
+            : {}),
+          ...(runtime.ctx.clientId !== undefined
+            ? { tenant: runtime.ctx.clientId }
+            : {}),
+          metadata: { tool: `retrieval/${collection}`, node: node.id },
+        },
+      );
+      const checkedTexts = externalChecked.blocked
+        ? scannedTexts.map(() => "")
+        : (externalChecked.value as string[]);
       // PII_VAULT_SCOPE=messages+context (ADR 0036, step 4): the chunks the
       // model reads — and the copy the groundedness gate scores — carry
       // placeholders; the citations streamed to the caller keep the real text.
       const piiScope = getPiiContextScope();
       const chunkTexts =
         piiScope !== undefined
-          ? await piiScope.tokenizeValue(runtime.ctx, scannedTexts)
-          : scannedTexts;
+          ? await piiScope.tokenizeValue(runtime.ctx, checkedTexts)
+          : checkedTexts;
 
       // Build a grounding context system message the next LLM node will see.
       const systemMsg = new SystemMessage({

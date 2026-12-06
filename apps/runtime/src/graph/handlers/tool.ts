@@ -39,6 +39,7 @@ import { buildGroundingSections } from "../rag-grounding.js";
 import { toolFailureClassFromContent } from "../message-mapping.js";
 import { approvalOwnerKey, approvalRequestedBy } from "../approval-gate.js";
 import { getPiiContextScope, getPiiToolBoundary } from "../pii-tool-boundary.js";
+import { checkExternalStructured } from "../external-guardrails.js";
 import { policyRequiresToolApproval } from "../../compliance/policy-evaluator.js";
 import type { AgentState } from "../graph-engine.js";
 import {
@@ -548,14 +549,37 @@ export function createToolNodeHandler(
             validator !== undefined
               ? validator.validate(groundedContent, toolRef).content
               : groundedContent;
+          // T14.9: external `tool_output` guardrail — after the local
+          // injection validator, before the result is stored or shown. A
+          // `block` verdict withholds the payload; `redact` edits it.
+          const externalChecked = await checkExternalStructured(
+            runtime.externalGuardrails,
+            "tool_output",
+            scannedContent,
+            {
+              ...(runtime.flowId !== undefined
+                ? { flow: runtime.flowId }
+                : {}),
+              ...(runtime.ctx.clientId !== undefined
+                ? { tenant: runtime.ctx.clientId }
+                : {}),
+              metadata: { tool: toolRef, node: node.id },
+            },
+          );
+          if (externalChecked.blocked) {
+            throw new Error(
+              `Tool result from '${toolRef}' was withheld by an external guardrail provider.`,
+            );
+          }
+          const safeToolContent = externalChecked.value;
           // PII_VAULT_SCOPE=messages+context (ADR 0036, step 4): the result is
           // tokenized after the injection scan and the taint labels, before it
           // is stored, streamed as tool detail, or handed to the next model.
           const piiScope = getPiiContextScope();
           const safeContent =
             piiScope !== undefined
-              ? await piiScope.tokenizeValue(runtime.ctx, scannedContent)
-              : scannedContent;
+              ? await piiScope.tokenizeValue(runtime.ctx, safeToolContent)
+              : safeToolContent;
           accumulated.push({
             tool_call_id: toolCallId,
             tool_name: toolRef,

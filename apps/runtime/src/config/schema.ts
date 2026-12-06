@@ -35,6 +35,10 @@ import {
   parseOriginPattern,
 } from "../mcp/wrapper/url-template.js";
 import type { ErasureTargetConfig } from "../compliance/erasure-targets.js";
+import {
+  ExternalGuardrailProviderSchema,
+  type ExternalGuardrailProviderConfig,
+} from "../graph/external-guardrails.js";
 import { SECURE_DEFAULTS } from "./defaults.js";
 
 import type { ProviderInstance } from "./providers.js";
@@ -628,6 +632,11 @@ export interface AppConfig {
   guardrailMode?: "redact" | "block";
   toolEgressGuardrailEnabled?: boolean;
   toolEgressMode?: "redact" | "block";
+  /**
+   * External guardrail providers (GUARDRAIL_PROVIDERS, T14.9). Empty = the
+   * external guardrail layer is off and never issues a request.
+   */
+  guardrailProviders?: ExternalGuardrailProviderConfig[];
   /** Egress_Guard: split-DNS host exceptions allowed to reach private ranges. */
   egressAllowPrivateHosts?: string[];
   /** Egress_Guard: optional destination allow-list (empty = any public host). */
@@ -2956,6 +2965,41 @@ export const EnvSchema = z.object({
     .transform((raw): boolean => raw === "true" || raw === "1"),
   INPUT_GUARDRAIL_MODE: z.enum(["flag", "block"]).default("flag"),
   INPUT_GUARDRAIL_THRESHOLD: z.coerce.number().min(0).max(1).default(0.8),
+  /**
+   * External guardrail services (T14.9), e.g.
+   * `[{"name":"pii-check","url":"http://guardrail.local:8090/check",
+   * "directions":["input","output"],"failMode":"open","timeoutMs":2000}]`.
+   * Each entry speaks the fixed HTTP contract documented in
+   * `docs/openapi/guardrail-api.json`; results combine into the guardrail
+   * chain by max score. Unset = no external call ever happens. Outbound
+   * requests go through the Egress_Guard like every runtime HTTP call.
+   */
+  GUARDRAIL_PROVIDERS: z
+    .string()
+    .optional()
+    .transform((raw, ctx): ExternalGuardrailProviderConfig[] => {
+      if (raw === undefined || raw.trim() === "") return [];
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "GUARDRAIL_PROVIDERS must be a valid JSON array",
+        });
+        return z.NEVER;
+      }
+      const result = z
+        .array(ExternalGuardrailProviderSchema)
+        .safeParse(parsed);
+      if (!result.success) {
+        result.error.issues.forEach((issue) => {
+          ctx.addIssue({ ...issue, path: ["GUARDRAIL_PROVIDERS", ...issue.path] });
+        });
+        return z.NEVER;
+      }
+      return result.data;
+    }),
   INPUT_GUARDRAIL_MODEL: z
     .string()
     .optional()

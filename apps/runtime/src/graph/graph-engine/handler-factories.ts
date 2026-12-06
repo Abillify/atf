@@ -203,6 +203,8 @@ export interface GraphEngineOptions {
   toolGroupSummarizer?: ToolGroupSummarizer;
   reranker?: Reranker;
   toolOutputValidator?: import("../../mcp/tool-output-validator.js").ToolOutputValidator;
+  /** T14.9: external guardrail providers — see ExecRuntime.externalGuardrails. */
+  externalGuardrails?: import("../external-guardrails.js").ExternalGuardrailClient;
   /**
    * Opt-in answer citation index (`CITATION_INDEX_ENABLED` + `DATABASE_URL`).
    * When set, every successful execution with a final answer records which of
@@ -294,6 +296,10 @@ class GraphEngineServiceImpl implements GraphEngineService {
   private readonly toolOutputValidator:
     | import("../../mcp/tool-output-validator.js").ToolOutputValidator
     | undefined;
+  /** T14.9: external guardrail providers (GUARDRAIL_PROVIDERS). */
+  private readonly externalGuardrails:
+    | import("../external-guardrails.js").ExternalGuardrailClient
+    | undefined;
 
   /** Optional transient store for generated media served over `/media/:id`. */
   private readonly mediaStore: MediaStore | undefined;
@@ -353,6 +359,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       toolGroupSummarizer,
       reranker,
       toolOutputValidator,
+      externalGuardrails,
       providerCircuitBreaker,
       isProviderWithinBudget,
       citationIndex,
@@ -390,6 +397,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
     this.toolGroupSummarizer = toolGroupSummarizer;
     this.reranker = reranker;
     this.toolOutputValidator = toolOutputValidator;
+    this.externalGuardrails = externalGuardrails;
     this.citationIndex = citationIndex;
     this.flowSlo = flowSlo;
     this.semaphore = new Semaphore(
@@ -1187,6 +1195,9 @@ class GraphEngineServiceImpl implements GraphEngineService {
         : {}),
       ...(this.toolOutputValidator?.enabled
         ? { toolOutputValidator: this.toolOutputValidator }
+        : {}),
+      ...(this.externalGuardrails !== undefined
+        ? { externalGuardrails: this.externalGuardrails }
         : {}),
       // Injection hardening, safe by default in production: spotlighting of
       // retrieved context and approval for write tools after an injection

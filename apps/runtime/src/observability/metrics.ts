@@ -121,7 +121,9 @@ export interface Metrics {
       | "rate_limited"
       | "forbidden"
       | "input_guardrail"
-      | "compliance_policy",
+      | "compliance_policy"
+      | "external_input_guardrail"
+      | "external_output_guardrail",
   ): void;
   /** Records a response-cache lookup outcome (hit avoids a provider call). */
   recordCache(result: "hit" | "miss" | "semantic-hit" | "exact-hit"): void;
@@ -274,7 +276,9 @@ class MetricsRegistry implements Metrics {
       | "rate_limited"
       | "forbidden"
       | "input_guardrail"
-      | "compliance_policy",
+      | "compliance_policy"
+      | "external_input_guardrail"
+      | "external_output_guardrail",
   ): void {
     this.incr("aiperator_requests_rejected_total", { reason });
   }

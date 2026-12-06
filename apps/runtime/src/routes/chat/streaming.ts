@@ -33,6 +33,7 @@ import { QueueOverflowError } from "../../graph/graph-engine/error-strategy.js";
 import { inferenceStreamBuffer } from "../../streaming/stream-replay-buffer.js";
 import type { IdempotencyRecord } from "../../graph/idempotency-store.js";
 import type { FlowGuardrailOverride } from "../../graph/flow-guardrail-resolver.js";
+import type { ExternalGuardrailClient } from "../../graph/external-guardrails.js";
 import type { Metrics } from "../../observability/metrics.js";
 import type { LlmStreamFallbackPolicy } from "../../llm-stream-fallback-policy.js";
 import {
@@ -172,6 +173,13 @@ export interface StreamingDeps {
    * 0 (or undefined) disables the heartbeat. Default when omitted: 15000.
    */
   sseHeartbeatMs?: number;
+  /**
+   * T14.9: external guardrail providers. Applied to the FULL answer of the
+   * non-streaming path only — streamed chunks cannot be recalled once sent,
+   * so the streaming path keeps the synchronous output guardrails
+   * (documented deviation in the T14.9 report).
+   */
+  externalGuardrails?: ExternalGuardrailClient;
 }
 
 /** Default SSE keepalive interval (ms) when not configured. */
@@ -557,7 +565,34 @@ export async function executeNonStreaming(
     collectedContent.push(`[Error: ${message}]`);
   }
 
-  await finalize(collectedContent.join(""), hasError);
+  // T14.9: external output guardrails. The complete answer is checked once
+  // after collection; `block` replaces it with a notice, `redact` with the
+  // redacted text. The audit (finalize) always records what is delivered.
+  let deliveredContent = collectedContent.join("");
+  if (
+    deps.externalGuardrails !== undefined &&
+    !hasError &&
+    deliveredContent !== ""
+  ) {
+    const outcome = await deps.externalGuardrails.check(
+      "output",
+      deliveredContent,
+      {
+        flow: flowToRun,
+        ...(requestCtx.clientId !== undefined
+          ? { tenant: requestCtx.clientId }
+          : {}),
+      },
+    );
+    if (outcome.decision === "block") {
+      metrics?.recordRejected("external_output_guardrail");
+      deliveredContent = "[Response blocked by external guardrail]";
+    } else if (outcome.decision === "redact" && outcome.redacted) {
+      deliveredContent = outcome.text;
+    }
+  }
+
+  await finalize(deliveredContent, hasError);
 
   // Convert accumulated tool calls to the final format
   const collectedToolCalls: MessageToolCall[] = Array.from(
@@ -589,7 +624,7 @@ export async function executeNonStreaming(
         index: 0,
         message: {
           role: "assistant",
-          content: collectedContent.join(""),
+          content: deliveredContent,
           ...(hasToolCalls ? { tool_calls: collectedToolCalls } : {}),
           ...(reasoningText !== "" ? { reasoning_content: reasoningText } : {}),
         },

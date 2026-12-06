@@ -49,6 +49,10 @@ import {
   createToolOutputValidator,
   type ToolOutputValidator,
 } from "../mcp/tool-output-validator.js";
+import {
+  createExternalGuardrailClient,
+  type ExternalGuardrailClient,
+} from "../graph/external-guardrails.js";
 
 export interface GuardrailsResult {
   inputGuardrail: InputGuardrail | undefined;
@@ -58,6 +62,11 @@ export interface GuardrailsResult {
   outputGuardrail: OutputGuardrail | undefined;
   toolEgressGuardrail: ToolEgressGuardrail | undefined;
   toolOutputValidator: ToolOutputValidator | undefined;
+  /**
+   * External guardrail providers (GUARDRAIL_PROVIDERS, T14.9). Undefined
+   * when no provider is configured — every hook then stays a no-op.
+   */
+  externalGuardrails: ExternalGuardrailClient | undefined;
   flowGuardrailResolver: ReturnType<typeof createFlowGuardrailResolver>;
   approvalGate: ApprovalGate | undefined;
   groundednessGate: GroundednessGate | undefined;
@@ -283,12 +292,22 @@ export async function buildGuardrails(
     logger,
   });
 
+  // ── External guardrail providers (T14.9) ───────────────────────────────
+  // Undefined unless GUARDRAIL_PROVIDERS lists at least one provider; the
+  // provider list itself is validated by the EnvSchema (startup fails on a
+  // malformed entry rather than silently dropping it).
+  const externalGuardrails = createExternalGuardrailClient({
+    providers: config.guardrailProviders ?? [],
+    logger,
+  });
+
   return {
     inputGuardrail,
     inputGuardrailClassify,
     outputGuardrail,
     toolEgressGuardrail,
     toolOutputValidator,
+    externalGuardrails,
     flowGuardrailResolver,
     approvalGate,
     groundednessGate,

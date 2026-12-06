@@ -43,6 +43,10 @@ import { applyStickyArgs, resolveForcedToolArgs } from "./tool-args-merge.js";
 import { getPiiContextScope, getPiiToolBoundary } from "./pii-tool-boundary.js";
 import { hasFindings } from "./output-guardrails.js";
 import type { ToolOutputValidator } from "../mcp/tool-output-validator.js";
+import {
+  checkExternalStructured,
+  type ExternalGuardrailClient,
+} from "./external-guardrails.js";
 import { enforceTaintApproval, type TaintGuard } from "./execution-taint.js";
 import { createLogger } from "../observability/logger.js";
 import {
@@ -336,6 +340,15 @@ export async function buildAiTools(
       content: unknown,
       resultMeta?: unknown,
     ) => void;
+    /**
+     * T14.9: external guardrail providers (`GUARDRAIL_PROVIDERS`). When set,
+     * every outbound tool call passes the `tool_input` direction and every
+     * tool result the `tool_output` direction of the external protocol
+     * (see `graph/external-guardrails.ts`). Absent → no external calls.
+     */
+    externalGuardrails?: ExternalGuardrailClient;
+    /** T14.9: id of the running flow — attached to external checks. */
+    flowId?: string;
   },
 ): Promise<{
   tools: ToolSet;
@@ -606,6 +619,31 @@ export async function buildAiTools(
             }
             outboundArgs = scrubbed.args;
           }
+        }
+        // T14.9: external `tool_input` guardrail — runs after the local Egress
+        // DLP scrub, so the provider sees exactly what would leave the
+        // platform. A `block` verdict denies the call; `redact` edits the
+        // serialised arguments (a broken JSON after redaction denies it).
+        if (opts?.externalGuardrails !== undefined) {
+          const external = await checkExternalStructured(
+            opts.externalGuardrails,
+            "tool_input",
+            outboundArgs,
+            {
+              ...(opts.flowId !== undefined ? { flow: opts.flowId } : {}),
+              ...(ctx.clientId !== undefined ? { tenant: ctx.clientId } : {}),
+              metadata: { tool: toolRef, node: node.id },
+            },
+          );
+          if (external.blocked) {
+            return {
+              isError: true,
+              error: "external_guardrail_blocked",
+              message:
+                "The tool call was blocked by an external guardrail provider.",
+            };
+          }
+          outboundArgs = external.value as Record<string, unknown>;
         }
         // Injection taint: earlier content in this run was flagged by the
         // injection scan, so a write tool must be confirmed by a human. Read-
@@ -1157,6 +1195,31 @@ export async function buildAiTools(
           opts?.onSearchInjectionLabel?.(toolRef, content, result._meta);
           if (toolOutputValidator?.enabled) {
             content = toolOutputValidator.validate(content, toolRef).content;
+          }
+          // T14.9: external `tool_output` guardrail — runs after the local
+          // injection validator. A `block` verdict replaces the payload with a
+          // notice so the model can adapt; `redact` edits the serialised JSON.
+          if (opts?.externalGuardrails !== undefined) {
+            const external = await checkExternalStructured(
+              opts.externalGuardrails,
+              "tool_output",
+              content,
+              {
+                ...(opts.flowId !== undefined ? { flow: opts.flowId } : {}),
+                ...(ctx.clientId !== undefined
+                  ? { tenant: ctx.clientId }
+                  : {}),
+                metadata: { tool: toolRef, node: node.id },
+              },
+            );
+            content = external.blocked
+              ? {
+                  isError: true,
+                  error: "external_guardrail_blocked",
+                  content:
+                    "The tool result was withheld by an external guardrail provider.",
+                }
+              : external.value;
           }
 
           // Self-search citations: if this is a vectorsearch payload and a

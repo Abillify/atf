@@ -243,6 +243,12 @@ export async function setupLlmTools(params: {
           ...(loopGuardedExecuteToolCall !== undefined
             ? { executeToolCall: loopGuardedExecuteToolCall }
             : {}),
+          // T14.9: external guardrail providers for the tool_input/tool_output
+          // directions of the agent tool loop (no-op when unset).
+          ...(runtime.externalGuardrails !== undefined
+            ? { externalGuardrails: runtime.externalGuardrails }
+            : {}),
+          ...(runtime.flowId !== undefined ? { flowId: runtime.flowId } : {}),
           // Write tools need approval once the injection scan has flagged
           // content in this run (no-op for a clean run or read-only tools).
           ...(taintGuard !== undefined ? { taint: taintGuard } : {}),

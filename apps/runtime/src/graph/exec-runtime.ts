@@ -632,6 +632,13 @@ export interface ExecRuntime {
    */
   toolOutputValidator?: import("../mcp/tool-output-validator.js").ToolOutputValidator;
   /**
+   * T14.9: external guardrail providers (`GUARDRAIL_PROVIDERS`). When
+   * present, tool outputs and retrieved chunks additionally pass the
+   * `tool_output` direction of the external protocol; tool-call arguments
+   * pass `tool_input` (see `graph/external-guardrails.ts`). Absent → off.
+   */
+  externalGuardrails?: import("./external-guardrails.js").ExternalGuardrailClient;
+  /**
    * Per-execution injection taint. Present when `TAINT_WRITE_TOOLS_REQUIRE_APPROVAL`
    * is on: a validator finding marks it, and a tool that is not read-only then
    * needs approval (see `execution-taint.ts`). Absent → no taint enforcement.

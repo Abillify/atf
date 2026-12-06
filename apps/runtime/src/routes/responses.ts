@@ -92,6 +92,7 @@ export function createResponsesRouter(
   const canaryJudge = options?.canaryJudge;
   const inputGuardrail = options?.inputGuardrail;
   const inputGuardrailMode = options?.inputGuardrailMode ?? "flag";
+  const externalGuardrails = options?.externalGuardrails;
   const inputGuardrailClassify = options?.inputGuardrailClassify;
   const inputGuardrailModelMinScore =
     options?.inputGuardrailModelMinScore ?? 0.3;
@@ -177,7 +178,9 @@ export function createResponsesRouter(
     const streamMode = request.stream === true;
 
     // Translate the Responses input into internal chat messages.
-    const messages = translateInputToMessages(request);
+    // Reassigned when an external guardrail provider redacts the input
+    // (T14.9) — all downstream consumers must see the redacted copy.
+    let messages = translateInputToMessages(request);
     if (messages.length === 0) {
       return ctx.json(
         {
@@ -278,6 +281,7 @@ export function createResponsesRouter(
       ctx,
       inputGuardrail,
       inputGuardrailMode,
+      ...(externalGuardrails !== undefined ? { externalGuardrails } : {}),
       inputGuardrailClassify,
       inputGuardrailModelMinScore,
       inputGuardrailModelInvocation,
@@ -287,6 +291,10 @@ export function createResponsesRouter(
     });
     if (guardrailResult.blocked) {
       return guardrailResult.response;
+    }
+    // T14.9: externally redacted input replaces the messages downstream.
+    if (guardrailResult.messages !== undefined) {
+      messages = guardrailResult.messages;
     }
     if (guardrailResult.requestCtxPatch?.requestParams) {
       requestCtx.requestParams = {
@@ -638,6 +646,7 @@ export function createResponsesRouter(
         monitoring,
         runtimeGuardrailOverride,
         metrics,
+        ...(externalGuardrails !== undefined ? { externalGuardrails } : {}),
         llmStreamFallbackPolicy: options?.llmStreamFallbackPolicy,
       },
       {
