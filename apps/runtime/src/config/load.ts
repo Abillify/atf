@@ -357,6 +357,7 @@ export function loadConfig(): AppConfig {
     oidcAutoLogin: env.OIDC_AUTO_LOGIN,
     redisUrl: env.REDIS_URL,
     replicas: env.REPLICAS,
+    limitsTimezone: env.LIMITS_TIMEZONE,
     databaseUrl: env.DATABASE_URL,
     databasePoolMax: env.DATABASE_POOL_MAX,
     // Requirement 12.4: dev keeps the convenient migrate-on-boot, production

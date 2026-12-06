@@ -262,6 +262,13 @@ export interface AgentExecutionContext {
   userName?: string;
   /** Tenant/client identifier for multi-tenant deployments (optional) */
   clientId?: string;
+  /**
+   * Id of the API key (`aip-…`) that authenticated this request, when it
+   * authenticated that way and the tenant store reports key attribution
+   * (T14.6). Used to attribute cost-ledger rows to the key and enforce
+   * per-key budgets / rate limits. Absent for JWT and key-less requests.
+   */
+  apiKeyId?: string;
 
   // -------------------------------------------------------------------------
   // Conversation identifiers forwarded by the client (Open WebUI) in the

@@ -120,6 +120,18 @@ describe("InMemoryTenantStore", () => {
     ).toBeUndefined();
   });
 
+  it("lookupApiKeyAttribution reports the key id alongside the tenant (T14.6)", async () => {
+    const { store, tenant } = await seeded();
+    const created = await store.createApiKey(tenant.id, "attributed");
+    const hit = await store.lookupApiKeyAttribution(created.rawKey);
+    expect(hit?.keyId).toBe(created.id);
+    expect(hit?.tenant.id).toBe(tenant.id);
+
+    // Revocation removes attribution too.
+    await store.revokeApiKey(created.id);
+    expect(await store.lookupApiKeyAttribution(created.rawKey)).toBeUndefined();
+  });
+
   it("revokes a key so it no longer resolves", async () => {
     const { store, tenant } = await seeded();
     const { rawKey, id } = await store.createApiKey(tenant.id, "k");

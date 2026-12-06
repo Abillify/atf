@@ -225,6 +225,14 @@ export interface GraphEngineOptions {
    * cannot skip the provider in another.
    */
   providerCircuitBreaker?: ProviderCircuitBreaker;
+  /**
+   * Operator-level provider budget predicate (T14.6): false for a provider
+   * whose configured token/cost/TPM budget is currently exhausted. Model pools
+   * then SKIP that candidate while other members stay available — a budget is a
+   * filter, never a hard failure by itself. Absent (the default) means every
+   * provider is within budget, so behaviour is unchanged.
+   */
+  isProviderWithinBudget?: (provider: string) => boolean;
 }
 
 class GraphEngineServiceImpl implements GraphEngineService {
@@ -235,6 +243,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
   private readonly semaphore: Semaphore;
   private readonly metrics: Metrics;
   private readonly providerCircuitBreaker: ProviderCircuitBreaker;
+  private readonly isProviderWithinBudget: (provider: string) => boolean;
   private readonly costTracker: SpendRecorder | undefined;
   private readonly checkpointer:
     | import("@langchain/langgraph").BaseCheckpointSaver
@@ -344,6 +353,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       reranker,
       toolOutputValidator,
       providerCircuitBreaker,
+      isProviderWithinBudget,
       citationIndex,
       flowSlo,
       logger,
@@ -387,6 +397,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
     );
     this.metrics = metrics ?? createMetrics(false);
     this.providerCircuitBreaker = providerCircuitBreaker ?? createProviderCircuitBreaker();
+    this.isProviderWithinBudget = isProviderWithinBudget ?? (() => true);
     this.costTracker = costTracker;
   }
 
@@ -1083,6 +1094,9 @@ class GraphEngineServiceImpl implements GraphEngineService {
       providerCircuitBreaker: createObservedProviderCircuitBreaker(
         this.providerCircuitBreaker,
       ),
+      // Operator provider-budget predicate (T14.6): model pools skip providers
+      // whose budget is exhausted while other members stay available.
+      isProviderWithinBudget: this.isProviderWithinBudget,
       ...(this.mediaStore !== undefined &&
       this.appConfig.mediaBaseUrl !== undefined
         ? {

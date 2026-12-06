@@ -445,6 +445,11 @@ export interface AppConfig {
    * fills it (default 1) and the prod gate treats it as `?? 1`.
    */
   replicas?: number;
+  /**
+   * IANA time zone used to anchor CALENDAR-period token/cost limits
+   * (`LIMITS_TIMEZONE`, default UTC). Rolling-period limits ignore it.
+   */
+  limitsTimezone?: string;
   databaseUrl?: string;
   databasePoolMax?: number;
   /**
@@ -1749,6 +1754,13 @@ export const EnvSchema = z.object({
    * red-team schedules). Default 1 keeps single-container installs quiet.
    */
   REPLICAS: z.coerce.number().int().min(1).default(1),
+  /**
+   * IANA time zone anchoring CALENDAR-period limits (T14.6): the day/week/
+   * month a `periodKind: "calendar"` rule counts against. Default UTC keeps
+   * existing behaviour identical — rolling limits never consult it and no
+   * calendar rules exist until an operator creates one.
+   */
+  LIMITS_TIMEZONE: z.string().default("UTC"),
   DATABASE_URL: z.string().optional(),
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(1000).default(10),
   /**

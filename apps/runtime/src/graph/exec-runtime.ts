@@ -462,6 +462,14 @@ export interface ExecRuntime {
   /** Flow-local provider availability state shared by all nodes in this run. */
   providerCircuitBreaker?: import("./provider-circuit-breaker.js").ProviderCircuitBreaker;
   /**
+   * Operator provider-budget predicate (T14.6): false while a provider's
+   * configured token/cost/TPM budget is exhausted. Model pools skip such
+   * candidates as long as other members are available. Always defined in
+   * engine runs (defaults to "within budget"); optional so hand-built test
+   * runtimes stay valid.
+   */
+  isProviderWithinBudget?: (provider: string) => boolean;
+  /**
    * Persists a generated media payload and returns a short public URL to it,
    * or undefined when media serving is not configured (no store / no
    * mediaBaseUrl) — in which case callers fall back to an inline data-URI.

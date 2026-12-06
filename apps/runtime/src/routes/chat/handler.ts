@@ -582,6 +582,8 @@ export function buildRequestContext(opts: {
     tenantId: string;
     tenantName: string;
     plan: string;
+    /** Id of the authenticating API key (T14.6), when the store reports it. */
+    keyId?: string;
   };
 }): RequestContext {
   const { ssoToken, claims, metadata, owui } = opts;
@@ -827,6 +829,9 @@ export function buildRequestContext(opts: {
     userId,
     userName,
     clientId,
+    // T14.6: the authenticating API key id (only present for `aip-…` requests
+    // whose store reports attribution) — cost attribution + per-key limits.
+    apiKeyId: apiKeyIdentity?.keyId,
     chatId,
     sessionId,
     authenticatedSessionId,

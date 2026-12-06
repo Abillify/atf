@@ -76,6 +76,26 @@ describe("parseLimitInput", () => {
     expect(r.ok).toBe(false);
   });
 
+  test("requires a scopeId for the new apiKey/tenant/provider scopes", () => {
+    for (const scopeType of ["apiKey", "tenant", "provider"] as const) {
+      expect(
+        parseLimitInput({
+          scopeType,
+          period: "day",
+          limitTokens: 5,
+        }).ok,
+      ).toBe(false);
+      expect(
+        parseLimitInput({
+          scopeType,
+          scopeId: "x",
+          period: "day",
+          limitTokens: 5,
+        }).ok,
+      ).toBe(true);
+    }
+  });
+
   test("rejects bad period / non-positive limit", () => {
     expect(
       parseLimitInput({ scopeType: "global", period: "year", limitTokens: 1 })
@@ -98,6 +118,104 @@ describe("parseLimitInput", () => {
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.value.model).toBeNull();
   });
+
+  test("defaults periodKind to rolling, accepts calendar", () => {
+    const rolling = parseLimitInput({
+      scopeType: "global",
+      period: "day",
+      limitTokens: 10,
+    });
+    expect(rolling.ok && rolling.value.periodKind).toBe("rolling");
+    const calendar = parseLimitInput({
+      scopeType: "global",
+      period: "month",
+      periodKind: "calendar",
+      limitTokens: 10,
+    });
+    expect(calendar.ok && calendar.value.periodKind).toBe("calendar");
+    expect(
+      parseLimitInput({
+        scopeType: "global",
+        period: "day",
+        periodKind: "fiscal",
+        limitTokens: 10,
+      }).ok,
+    ).toBe(false);
+  });
+
+  test("a cost-only rule is valid; zero token AND zero cost is not", () => {
+    const costOnly = parseLimitInput({
+      scopeType: "flow",
+      scopeId: "f",
+      period: "month",
+      limitTokens: 0,
+      limitCost: 25,
+    });
+    expect(costOnly.ok).toBe(true);
+    if (costOnly.ok) {
+      expect(costOnly.value.limitTokens).toBe(0);
+      expect(costOnly.value.limitCost).toBe(25);
+    }
+    expect(
+      parseLimitInput({
+        scopeType: "global",
+        period: "day",
+        limitTokens: 0,
+        limitCost: 0,
+      }).ok,
+    ).toBe(false);
+    expect(
+      parseLimitInput({
+        scopeType: "global",
+        period: "day",
+        limitTokens: 10,
+        limitCost: -1,
+      }).ok,
+    ).toBe(false);
+  });
+
+  test("rate caps are apiKey/provider only", () => {
+    const ok = parseLimitInput({
+      scopeType: "apiKey",
+      scopeId: "key-1",
+      period: "day",
+      limitTokens: 10,
+      limitRpm: 60,
+      limitTpm: 100_000,
+    });
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.value.limitRpm).toBe(60);
+      expect(ok.value.limitTpm).toBe(100_000);
+    }
+    expect(
+      parseLimitInput({
+        scopeType: "user",
+        scopeId: "u",
+        period: "day",
+        limitTokens: 10,
+        limitRpm: 5,
+      }).ok,
+    ).toBe(false);
+    expect(
+      parseLimitInput({
+        scopeType: "flow",
+        scopeId: "f",
+        period: "day",
+        limitTokens: 10,
+        limitTpm: 5,
+      }).ok,
+    ).toBe(false);
+    expect(
+      parseLimitInput({
+        scopeType: "provider",
+        scopeId: "p",
+        period: "day",
+        limitTokens: 10,
+        limitRpm: -1,
+      }).ok,
+    ).toBe(false);
+  });
 });
 
 describe("periodWindowStart", () => {
@@ -106,6 +224,39 @@ describe("periodWindowStart", () => {
     expect(periodWindowStart("day", now).getTime()).toBe(now - 864e5);
     expect(periodWindowStart("week", now).getTime()).toBe(now - 7 * 864e5);
     expect(periodWindowStart("month", now).getTime()).toBe(now - 30 * 864e5);
+  });
+
+  test("calendar day is local midnight in the configured zone", () => {
+    // 2026-03-15 10:30 UTC.
+    const now = Date.UTC(2026, 2, 15, 10, 30);
+    expect(periodWindowStart("day", now, "calendar", "UTC").getTime()).toBe(
+      Date.UTC(2026, 2, 15),
+    );
+    // Same instant in Europe/Berlin: on 2026-03-15 CET applies (UTC+1), so
+    // local midnight is 23:00 UTC of the previous day.
+    const berlin = periodWindowStart("day", now, "calendar", "Europe/Berlin");
+    expect(berlin.getTime()).toBe(Date.UTC(2026, 2, 14, 23, 0));
+  });
+
+  test("calendar week starts at local Monday", () => {
+    // 2026-03-18 is a Wednesday.
+    const now = Date.UTC(2026, 2, 18, 12);
+    const start = periodWindowStart("week", now, "calendar", "UTC");
+    expect(start.getTime()).toBe(Date.UTC(2026, 2, 16)); // Monday
+  });
+
+  test("calendar month starts on the 1st", () => {
+    const now = Date.UTC(2026, 6, 31, 23, 59);
+    expect(periodWindowStart("month", now, "calendar", "UTC").getTime()).toBe(
+      Date.UTC(2026, 6, 1),
+    );
+  });
+
+  test("calendar windows differ from rolling for the same instant", () => {
+    const now = Date.UTC(2026, 2, 15, 10, 30);
+    const rolling = periodWindowStart("day", now, "rolling", "UTC").getTime();
+    const calendar = periodWindowStart("day", now, "calendar", "UTC").getTime();
+    expect(calendar).toBeGreaterThan(rolling);
   });
 });
 
@@ -166,6 +317,47 @@ describe("InMemoryTokenLimitStore", () => {
     expect(updated?.limitTokens).toBe(999);
     expect(await store.remove(created.id)).toBe(true);
     expect(await store.remove(created.id)).toBe(false);
+  });
+
+  test("round-trips the new periodKind/cost/rate fields", async () => {
+    const store = new InMemoryTokenLimitStore();
+    const created = await store.upsert({
+      scopeType: "apiKey",
+      scopeId: "key-1",
+      period: "month",
+      periodKind: "calendar",
+      limitTokens: 1000,
+      limitCost: 50,
+      limitRpm: 30,
+      limitTpm: 200_000,
+    });
+    expect(created.periodKind).toBe("calendar");
+    expect(created.limitCost).toBe(50);
+    expect(created.limitRpm).toBe(30);
+    expect(created.limitTpm).toBe(200_000);
+    const [listed] = await store.list();
+    expect(listed?.periodKind).toBe("calendar");
+    expect(listed?.limitCost).toBe(50);
+  });
+
+  test("rolling and calendar rules for the same combo coexist", async () => {
+    const store = new InMemoryTokenLimitStore();
+    const rolling = await store.upsert({
+      scopeType: "flow",
+      scopeId: "f1",
+      period: "day",
+      periodKind: "rolling",
+      limitTokens: 100,
+    });
+    const calendar = await store.upsert({
+      scopeType: "flow",
+      scopeId: "f1",
+      period: "day",
+      periodKind: "calendar",
+      limitTokens: 200,
+    });
+    expect(calendar.id).not.toBe(rolling.id);
+    expect((await store.list()).length).toBe(2);
   });
 });
 
@@ -288,6 +480,131 @@ describe("TokenLimitEnforcer", () => {
       }),
     ).not.toBeNull();
     // No model info → model-specific limit skipped.
+    expect(await enforcer.check({ flowId: "f1" })).toBeNull();
+  });
+
+  test("a tenant limit only applies to the matching tenant", async () => {
+    const store = new InMemoryTokenLimitStore();
+    await store.upsert({
+      scopeType: "tenant",
+      scopeId: "acme",
+      period: "day",
+      limitTokens: 100,
+    });
+    const enforcer = new TokenLimitEnforcer(
+      new TokenLimitService(store, analyticsWithTokens(150)),
+    );
+    expect(
+      await enforcer.check({ tenantId: "other", flowId: "f1" }),
+    ).toBeNull();
+    const v = await enforcer.check({ tenantId: "acme", flowId: "f1" });
+    expect(v).not.toBeNull();
+    expect(v?.limit.scopeType).toBe("tenant");
+  });
+
+  test("an apiKey limit only applies to the matching key", async () => {
+    const store = new InMemoryTokenLimitStore();
+    await store.upsert({
+      scopeType: "apiKey",
+      scopeId: "key-1",
+      period: "day",
+      limitTokens: 100,
+    });
+    const enforcer = new TokenLimitEnforcer(
+      new TokenLimitService(store, analyticsWithTokens(150)),
+    );
+    expect(
+      await enforcer.check({ apiKeyId: "key-2", flowId: "f1" }),
+    ).toBeNull();
+    // A key-less request never matches a key-scoped limit.
+    expect(await enforcer.check({ flowId: "f1" })).toBeNull();
+    const v = await enforcer.check({ apiKeyId: "key-1", flowId: "f1" });
+    expect(v).not.toBeNull();
+    expect(v?.limit.scopeType).toBe("apiKey");
+  });
+
+  test("a cost cap fires with dimension 'cost'", async () => {
+    const store = new InMemoryTokenLimitStore();
+    await store.upsert({
+      scopeType: "flow",
+      scopeId: "f1",
+      period: "month",
+      limitTokens: 0,
+      limitCost: 10,
+    });
+    const analytics = new StubAnalytics({
+      promptTokens: 1,
+      completionTokens: 1,
+      totalTokens: 2,
+      cost: 12,
+    });
+    const enforcer = new TokenLimitEnforcer(
+      new TokenLimitService(store, analytics),
+    );
+    const v = await enforcer.check({ flowId: "f1" });
+    expect(v).not.toBeNull();
+    expect(v?.dimension).toBe("cost");
+    expect(v?.usedCost).toBe(12);
+    expect(v?.limitCost).toBe(10);
+  });
+
+  test("the token cap wins the dimension when both are exhausted", async () => {
+    const store = new InMemoryTokenLimitStore();
+    await store.upsert({
+      scopeType: "global",
+      period: "day",
+      limitTokens: 100,
+      limitCost: 5,
+    });
+    const analytics = new StubAnalytics({
+      promptTokens: 200,
+      completionTokens: 0,
+      totalTokens: 200,
+      cost: 9,
+    });
+    const enforcer = new TokenLimitEnforcer(
+      new TokenLimitService(store, analytics),
+    );
+    const v = await enforcer.check({ flowId: "f1" });
+    expect(v?.dimension).toBe("tokens");
+  });
+
+  test("a provider budget is a filter: one healthy provider still admits", async () => {
+    const store = new InMemoryTokenLimitStore();
+    await store.upsert({
+      scopeType: "provider",
+      scopeId: "openai",
+      period: "day",
+      limitTokens: 100,
+    });
+    const enforcer = new TokenLimitEnforcer(
+      new TokenLimitService(store, analyticsWithTokens(150)),
+    );
+    // openai is over budget but anthropic is a candidate → admitted (filter).
+    expect(
+      await enforcer.check({ flowId: "f1", providers: ["openai", "anthropic"] }),
+    ).toBeNull();
+    // Only openai available → every candidate over budget → deny.
+    const v = await enforcer.check({
+      flowId: "f1",
+      providers: ["openai"],
+    });
+    expect(v).not.toBeNull();
+    expect(v?.limit.scopeType).toBe("provider");
+  });
+
+  test("a provider budget with no candidate providers never blocks", async () => {
+    const store = new InMemoryTokenLimitStore();
+    await store.upsert({
+      scopeType: "provider",
+      scopeId: "openai",
+      period: "day",
+      limitTokens: 100,
+    });
+    const enforcer = new TokenLimitEnforcer(
+      new TokenLimitService(store, analyticsWithTokens(150)),
+    );
+    // No provider info in the request → provider limits are skipped entirely.
     expect(await enforcer.check({ flowId: "f1" })).toBeNull();
   });
 });

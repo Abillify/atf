@@ -1832,6 +1832,34 @@ export const MIGRATIONS: readonly Migration[] = [
          CHECK (status IN ('running', 'completed', 'error', 'aborted'))`,
     ],
   },
+  {
+    version: 57,
+    name: "hierarchical budgets: api-key attribution + cost/rate limits",
+    statements: [
+      // T14.6: per-API-key cost budgets need spend rows attributed to the key
+      // that issued the call. `api_keys.id` is resolved during authentication
+      // and recorded on each ledger row. Additive columns; existing rows keep
+      // NULL (unattributed) and are excluded from apiKey-scope aggregation.
+      `ALTER TABLE cost_ledger ADD COLUMN IF NOT EXISTS api_key_id TEXT`,
+      `CREATE INDEX IF NOT EXISTS cost_ledger_api_key_window_idx
+         ON cost_ledger (api_key_id, created_at DESC)`,
+      // Cost budgets alongside token budgets on limit rules. 0 = no cost cap,
+      // which is the value every pre-existing rule gets.
+      `ALTER TABLE token_limits ADD COLUMN IF NOT EXISTS limit_cost NUMERIC(14,6) NOT NULL DEFAULT 0`,
+      // Per-minute rate limits (requests / tokens) for apiKey & provider scopes.
+      // 0 = unset, so pre-existing rules are unaffected.
+      `ALTER TABLE token_limits ADD COLUMN IF NOT EXISTS limit_rpm BIGINT NOT NULL DEFAULT 0`,
+      `ALTER TABLE token_limits ADD COLUMN IF NOT EXISTS limit_tpm BIGINT NOT NULL DEFAULT 0`,
+      // Calendar (timezone-aligned) windows alongside the existing rolling
+      // ones. Existing rows default to 'rolling' and keep their semantics.
+      `ALTER TABLE token_limits ADD COLUMN IF NOT EXISTS period_kind TEXT NOT NULL DEFAULT 'rolling'`,
+      // The combo uniqueness must include period_kind: a rolling-day and a
+      // calendar-day limit for the same scope/model are distinct rules.
+      `DROP INDEX IF EXISTS token_limits_combo_idx`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS token_limits_combo_idx
+         ON token_limits (scope_type, COALESCE(scope_id, ''), COALESCE(model, ''), period, period_kind)`,
+    ],
+  },
 ];
 export const LATEST_SCHEMA_VERSION: number = MIGRATIONS.reduce(
   (max, m) => Math.max(m.version, max),

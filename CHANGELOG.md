@@ -20,6 +20,21 @@ releases:
 
 ### Added
 
+- **Runtime** (hierarchical budgets): token limits gained the scopes `apiKey`,
+  `tenant` and `provider` next to the existing `global`/`user`/`flow`, cost caps
+  (`limitCost`, USD) next to the token cap, and calendar periods
+  (`periodKind: "calendar"`) that count against the local day/week/month in the
+  IANA zone `LIMITS_TIMEZONE` (default `UTC`) instead of a rolling window.
+  Per-key and per-provider rate limits (`limitRpm`, `limitTpm`) reject with
+  `429`/`rate_limit_error` and a `Retry-After`; TPM meters actual usage after
+  each call. A `provider`-scope budget acts as a pool filter: an over-budget
+  provider is skipped while another pool member is available, and a request is
+  denied only when every candidate provider is exhausted. Rate-limit counters
+  share Redis when `REDIS_URL` is set and warn once at `REPLICAS > 1` without
+  it. Spend rows carry the authenticating key (`cost_ledger.api_key_id`), so
+  per-key budgets aggregate; `/monitoring/limits` reports the new fields.
+  Every default is unchanged — no new limit exists until an operator creates
+  one, and rolling limits never consult the time zone.
 - **Eval** (groundedness generation): `scripts/eval/groundedness.ts` gained a
   `--generate --runtime-url <url> --model <id>` mode that produces the live
   model answers itself through the OpenAI-compatible

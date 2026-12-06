@@ -371,12 +371,18 @@ export interface CostDetail {
   userLabel?: string;
   /** Id of the flow whose execution issued the LLM call. */
   flowId?: string;
+  /**
+   * Id of the API key that authenticated the request (T14.6). Only present for
+   * `aip-…` requests whose tenant store reports key attribution; per-key
+   * budgets and rate limits aggregate on this column.
+   */
+  apiKeyId?: string;
 }
 
 /** The subset of {@link CostDetail} that attributes spend to a user + flow. */
 export type CostAttribution = Pick<
   CostDetail,
-  "userId" | "userLabel" | "flowId"
+  "userId" | "userLabel" | "flowId" | "apiKeyId"
 >;
 
 /**
@@ -387,7 +393,12 @@ export type CostAttribution = Pick<
  * strings. Shape is spread into the {@link CostDetail} at each `record(...)`.
  */
 export function buildCostAttribution(
-  ctx: { userId?: string; userName?: string; userEmail?: string },
+  ctx: {
+    userId?: string;
+    userName?: string;
+    userEmail?: string;
+    apiKeyId?: string;
+  },
   flowId: string | undefined,
 ): CostAttribution {
   const label = ctx.userName ?? ctx.userEmail ?? ctx.userId;
@@ -395,6 +406,7 @@ export function buildCostAttribution(
     ...(ctx.userId !== undefined ? { userId: ctx.userId } : {}),
     ...(label !== undefined ? { userLabel: label } : {}),
     ...(flowId !== undefined ? { flowId } : {}),
+    ...(ctx.apiKeyId !== undefined ? { apiKeyId: ctx.apiKeyId } : {}),
   };
 }
 
@@ -498,8 +510,8 @@ export class PostgresCostStore implements CostStore {
       db.query(
         `INSERT INTO cost_ledger
            (tenant_id, provider, model, prompt_tokens, completion_tokens, cost,
-            user_id, user_label, flow_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+            user_id, user_label, flow_id, api_key_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
         [
           tenant,
           detail?.provider ?? null,
@@ -510,6 +522,7 @@ export class PostgresCostStore implements CostStore {
           detail?.userId ?? null,
           detail?.userLabel ?? null,
           detail?.flowId ?? null,
+          detail?.apiKeyId ?? null,
         ],
       ),
     );

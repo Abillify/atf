@@ -6,7 +6,23 @@
  */
 
 import { describe, test, expect } from "bun:test";
-import { estimateCost, resolveModelPrice, CostTracker } from "../cost.js";
+import {
+  buildCostAttribution,
+  estimateCost,
+  resolveModelPrice,
+  CostTracker,
+} from "../cost.js";
+
+describe("buildCostAttribution", () => {
+  test("includes apiKeyId only when the request carried one (T14.6)", () => {
+    expect(
+      buildCostAttribution({ userId: "u1", apiKeyId: "key-1" }, "f1"),
+    ).toEqual({ userId: "u1", userLabel: "u1", flowId: "f1", apiKeyId: "key-1" });
+    const anonymous = buildCostAttribution({ userId: "u1" }, "f1");
+    expect(anonymous).toEqual({ userId: "u1", userLabel: "u1", flowId: "f1" });
+    expect("apiKeyId" in anonymous).toBe(false);
+  });
+});
 
 describe("estimateCost", () => {
   test("computes cost from the built-in pricing table", () => {

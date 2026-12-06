@@ -245,8 +245,9 @@ export function createClassifierNodeHandler(
       `${runtime.flowId ?? ""}/${node.id}/${poolSignature(llmConfig.pool?.candidates ?? [])}`,
       {
         isAvailable: (candidate) =>
-          runtime.providerCircuitBreaker?.getState(candidate.provider).state !==
-          "open",
+          runtime.providerCircuitBreaker?.getState(candidate.provider)
+            .state !== "open" &&
+          (runtime.isProviderWithinBudget?.(candidate.provider) ?? true),
         ...(stickyKey !== undefined ? { stickyKey } : {}),
         ...(load !== undefined ? load : {}),
       },

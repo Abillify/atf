@@ -228,6 +228,8 @@ if (import.meta.main) {
     spendRecorder,
     tokenLimitService,
     tokenLimitEnforcer,
+    rateLimitEnforcer,
+    providerBudgetFilter,
     tokenLimitStore,
     usageAnalytics,
     auditLog,
@@ -593,6 +595,10 @@ if (import.meta.main) {
       flowStore,
       storeFactory,
       toolOutputValidator,
+      // T14.6: over-budget providers are skipped in model pools while other
+      // members stay available (sync predicate over an async-refreshed cache).
+      isProviderWithinBudget: (provider: string) =>
+        providerBudgetFilter.isWithinBudget(provider),
     },
   );
   const {
@@ -942,6 +948,7 @@ if (import.meta.main) {
     costTracker: budgetService,
     budgetDailyPerTenant: config.budgetDailyPerTenant,
     limitEnforcer: tokenLimitEnforcer,
+    rateEnforcer: rateLimitEnforcer,
     byokResolver,
     byokMode: config.byokMode,
     defaultLlm: config.defaultLlm,
@@ -1177,6 +1184,7 @@ if (import.meta.main) {
       usageAnalytics,
       tokenLimitService,
       tokenLimitStore,
+      rateLimitEnforcer,
       sloRegistry,
       shadowModeService,
       abManager,

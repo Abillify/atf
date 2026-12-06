@@ -110,6 +110,15 @@ export interface TenantStore {
    * {@link ApiKey.expiresAt}.
    */
   lookupByApiKey(rawKey: string): Promise<Tenant | undefined>;
+  /**
+   * Same resolution as {@link lookupByApiKey}, additionally returning the id of
+   * the matching key (T14.6: per-key budgets / rate limits attribute usage to
+   * the key, not just the tenant). Optional so third-party stores keep working
+   * — callers must treat a missing key id as "attribution unavailable".
+   */
+  lookupApiKeyAttribution?(
+    rawKey: string,
+  ): Promise<{ keyId: string; tenant: Tenant } | undefined>;
 }
 
 // ---------------------------------------------------------------------------
@@ -307,6 +316,13 @@ export class InMemoryTenantStore implements TenantStore {
   }
 
   async lookupByApiKey(rawKey: string): Promise<Tenant | undefined> {
+    const hit = await this.lookupApiKeyAttribution(rawKey);
+    return hit?.tenant;
+  }
+
+  async lookupApiKeyAttribution(
+    rawKey: string,
+  ): Promise<{ keyId: string; tenant: Tenant } | undefined> {
     // Req 7.9: with a pepper configured, check the HMAC form first; only on a
     // miss fall back to the legacy SHA-256 form and migrate the row in place
     // on a successful (active, non-expired) hit.
@@ -336,7 +352,8 @@ export class InMemoryTenantStore implements TenantStore {
         key.hashAlg = "hmac-sha256";
       }
       key.lastUsedAt = new Date().toISOString();
-      return this.tenants.get(key.tenantId);
+      const tenant = this.tenants.get(key.tenantId);
+      return tenant === undefined ? undefined : { keyId: key.id, tenant };
     }
     return undefined;
   }
@@ -596,6 +613,13 @@ export class PostgresTenantStore implements TenantStore {
   // enforced RLS, api_keys is excluded from the forced-RLS table set (or this
   // path runs as a BYPASSRLS role); see the RLS onboarding CLI and ADR-0005.
   async lookupByApiKey(rawKey: string): Promise<Tenant | undefined> {
+    const hit = await this.lookupApiKeyAttribution(rawKey);
+    return hit?.tenant;
+  }
+
+  async lookupApiKeyAttribution(
+    rawKey: string,
+  ): Promise<{ keyId: string; tenant: Tenant } | undefined> {
     // Req 7.9: with a pepper configured, probe the HMAC form first. Only on a
     // miss probe the legacy SHA-256 form; a SHA-256 hit is migrated to the
     // peppered HMAC form in place (lazy migration) so the next lookup — and
@@ -654,7 +678,8 @@ export class PostgresTenantStore implements TenantStore {
             error: err instanceof Error ? err.message : String(err),
           }),
         );
-      return this.getTenant(tenantId);
+      const tenant = await this.getTenant(tenantId);
+      return tenant === undefined ? undefined : { keyId, tenant };
     }
     return undefined;
   }

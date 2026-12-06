@@ -28,6 +28,12 @@ export interface ResolvedApiKeyIdentity {
   tenantId: string;
   tenantName: string;
   plan: string;
+  /**
+   * Id of the API key that authenticated the request (T14.6). Present when the
+   * store supports {@link TenantStore.lookupApiKeyAttribution}; used to
+   * attribute cost and enforce per-key budgets / rate limits.
+   */
+  keyId?: string | undefined;
 }
 
 /**
@@ -41,6 +47,18 @@ export async function resolveApiKey(
 ): Promise<ResolvedApiKeyIdentity | undefined> {
   if (!rawKey.startsWith(API_KEY_PREFIX)) return undefined;
   try {
+    // Prefer the attribution-aware lookup so downstream budgets can attribute
+    // to the key; fall back to the plain tenant lookup for stores without it.
+    if (store.lookupApiKeyAttribution !== undefined) {
+      const hit = await store.lookupApiKeyAttribution(rawKey);
+      if (hit === undefined) return undefined;
+      return {
+        tenantId: hit.tenant.id,
+        tenantName: hit.tenant.name,
+        plan: hit.tenant.plan,
+        keyId: hit.keyId,
+      };
+    }
     const tenant = await store.lookupByApiKey(rawKey);
     if (tenant === undefined) return undefined;
     return { tenantId: tenant.id, tenantName: tenant.name, plan: tenant.plan };

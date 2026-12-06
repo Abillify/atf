@@ -35,6 +35,10 @@ import {
   type UsageAnalytics,
 } from "../observability/token-limits.js";
 import {
+  ProviderBudgetFilter,
+  RequestRateLimitEnforcer,
+} from "../observability/rate-limits.js";
+import {
   BudgetAlerter,
   createWebhookSink,
 } from "../observability/budget-alerts.js";
@@ -88,6 +92,10 @@ export interface ObservabilityResult {
   spendRecorder: SpendRecorder;
   tokenLimitService: TokenLimitService;
   tokenLimitEnforcer: TokenLimitEnforcer;
+  /** Per-key/per-provider RPM+TPM caps (T14.6); always present, no-op by default. */
+  rateLimitEnforcer: RequestRateLimitEnforcer;
+  /** Pool-side provider budget predicate (T14.6); fail-open by default. */
+  providerBudgetFilter: ProviderBudgetFilter;
   tokenLimitStore: TokenLimitStore;
   usageAnalytics: UsageAnalytics;
   auditLog: AuditLog;
@@ -236,25 +244,6 @@ export function buildObservability(
     logger,
   );
 
-  // ── Spend recorder (decorator over budget service) ────────────────────────
-  const spendRecorder: SpendRecorder =
-    budgetAlerter !== undefined || costAnomalyDetector !== undefined
-      ? {
-          record: (tenant, amount, detail) => {
-            budgetService.record(tenant, amount, detail);
-            if (budgetAlerter !== undefined) {
-              void budgetService
-                .check(tenant)
-                .then((d) => budgetAlerter.observe(tenant, d.spent))
-                .catch(() => {});
-            }
-            if (costAnomalyDetector !== undefined && amount > 0) {
-              void costAnomalyDetector.observe(tenant, amount).catch(() => {});
-            }
-          },
-        }
-      : budgetService;
-
   // ── Token limits ──────────────────────────────────────────────────────────
   const tokenLimitStore: TokenLimitStore =
     database !== undefined
@@ -267,8 +256,59 @@ export function buildObservability(
   const tokenLimitService = new TokenLimitService(
     tokenLimitStore,
     usageAnalytics,
+    { timeZone: config.limitsTimezone ?? "UTC" },
   );
   const tokenLimitEnforcer = new TokenLimitEnforcer(tokenLimitService);
+  // Per-key / per-provider RPM+TPM caps (T14.6). Shared Redis buckets when
+  // REDIS_URL is set; per-replica otherwise (the enforcer warns at REPLICAS>1).
+  const rateLimitEnforcer = new RequestRateLimitEnforcer(
+    () => tokenLimitStore.list(),
+    {
+      ...(config.redisUrl !== undefined ? { redisUrl: config.redisUrl } : {}),
+      replicas: config.replicas ?? 1,
+      logger,
+    },
+  );
+  // Pool-side provider filter: an over-budget provider is SKIPPED while other
+  // pool members remain available (never a hard failure by itself).
+  const providerBudgetFilter = new ProviderBudgetFilter(
+    tokenLimitService,
+    rateLimitEnforcer,
+  );
+
+  // ── Spend recorder (decorator over budget service) ────────────────────────
+  // Post-call TPM metering (T14.6): every recorded LLM spend also feeds the
+  // ACTUAL token usage into the rate buckets. `consume` is a cached no-op
+  // while no TPM rule exists, so the default path stays unchanged.
+  const spendRecorder: SpendRecorder = {
+    record: (tenant, amount, detail) => {
+      budgetService.record(tenant, amount, detail);
+      if (budgetAlerter !== undefined) {
+        void budgetService
+          .check(tenant)
+          .then((d) => budgetAlerter.observe(tenant, d.spent))
+          .catch(() => {});
+      }
+      if (costAnomalyDetector !== undefined && amount > 0) {
+        void costAnomalyDetector.observe(tenant, amount).catch(() => {});
+      }
+      const tokens =
+        (detail?.promptTokens ?? 0) + (detail?.completionTokens ?? 0);
+      if (tokens > 0) {
+        void rateLimitEnforcer
+          .consume({
+            ...(detail?.apiKeyId !== undefined
+              ? { apiKeyId: detail.apiKeyId }
+              : {}),
+            ...(detail?.provider !== undefined
+              ? { provider: detail.provider }
+              : {}),
+            tokens,
+          })
+          .catch(() => {});
+      }
+    },
+  };
 
   // ── Audit log ─────────────────────────────────────────────────────────────
   // Req 1.9 (platform-hardening): every failed durable audit write increments
@@ -433,6 +473,8 @@ export function buildObservability(
     spendRecorder,
     tokenLimitService,
     tokenLimitEnforcer,
+    rateLimitEnforcer,
+    providerBudgetFilter,
     tokenLimitStore,
     usageAnalytics,
     auditLog,

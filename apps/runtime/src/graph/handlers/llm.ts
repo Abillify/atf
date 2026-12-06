@@ -202,7 +202,8 @@ export function createLlmNodeHandler(
         {
           isAvailable: (candidate) =>
             runtime.providerCircuitBreaker?.getState(candidate.provider)
-              .state !== "open",
+              .state !== "open" &&
+            (runtime.isProviderWithinBudget?.(candidate.provider) ?? true),
           ...(stickyKey !== undefined ? { stickyKey } : {}),
           ...(load !== undefined ? load : {}),
         },

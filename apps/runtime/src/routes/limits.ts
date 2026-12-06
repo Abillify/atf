@@ -54,8 +54,21 @@ export function createLimitsRouter(deps: {
   analytics: UsageAnalytics;
   operatorAuth: OperatorAuthorizer;
   auditLog?: AuditLog;
+  /**
+   * Called after every create/update/delete so caches holding the limit list
+   * (the T14.6 rate-limit enforcer) drop their stale entries immediately
+   * instead of waiting for their TTL.
+   */
+  onLimitsChanged?: () => void;
 }): Hono {
-  const { service, store, analytics, operatorAuth, auditLog } = deps;
+  const {
+    service,
+    store,
+    analytics,
+    operatorAuth,
+    auditLog,
+    onLimitsChanged,
+  } = deps;
   const router = new Hono();
 
   const authRead = (ctx: Context): Promise<{ ok: boolean }> =>
@@ -94,6 +107,7 @@ export function createLimitsRouter(deps: {
       );
     }
     const limit = await store.upsert(parsed.value);
+    onLimitsChanged?.();
     auditLog?.record({
       actor: r.actor?.name ?? "operator",
       ...(r.actor?.role !== undefined ? { role: r.actor.role } : {}),
@@ -127,6 +141,7 @@ export function createLimitsRouter(deps: {
         404,
       );
     }
+    onLimitsChanged?.();
     auditLog?.record({
       actor: r.actor?.name ?? "operator",
       ...(r.actor?.role !== undefined ? { role: r.actor.role } : {}),
@@ -143,6 +158,7 @@ export function createLimitsRouter(deps: {
     if (!r.ok) return unauthorized(ctx);
     const id = ctx.req.param("id");
     const deleted = await store.remove(id);
+    if (deleted) onLimitsChanged?.();
     auditLog?.record({
       actor: r.actor?.name ?? "operator",
       ...(r.actor?.role !== undefined ? { role: r.actor.role } : {}),

@@ -163,6 +163,8 @@ export interface ManagementRouteDeps {
   usageAnalytics: ObservabilityResult["usageAnalytics"];
   tokenLimitService: ObservabilityResult["tokenLimitService"];
   tokenLimitStore: ObservabilityResult["tokenLimitStore"];
+  /** T14.6: limit-list caches are invalidated on operator writes. */
+  rateLimitEnforcer: ObservabilityResult["rateLimitEnforcer"];
   sloRegistry: SloRegistry;
   shadowModeService: ShadowModeService;
   abManager: AbManager | undefined;
@@ -252,6 +254,7 @@ export async function registerManagementRoutes(
     usageAnalytics,
     tokenLimitService,
     tokenLimitStore,
+    rateLimitEnforcer,
     sloRegistry,
     shadowModeService,
     abManager,
@@ -999,6 +1002,9 @@ export async function registerManagementRoutes(
       analytics: usageAnalytics,
       operatorAuth,
       auditLog,
+      // Drop the (local) rate-limit cache right away; other replicas converge
+      // within the cache TTL.
+      onLimitsChanged: () => rateLimitEnforcer.invalidateLimits(),
     }),
   );
 

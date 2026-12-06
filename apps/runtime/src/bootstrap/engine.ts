@@ -129,6 +129,7 @@ export async function buildEngine(
     flowStore,
     storeFactory,
     toolOutputValidator,
+    isProviderWithinBudget,
   }: {
     semanticCache: SemanticCache | undefined;
     responseCache: ResponseCache | undefined;
@@ -150,6 +151,12 @@ export async function buildEngine(
     flowStore: import("../graph/flow-store.js").FlowStore | undefined;
     storeFactory?: StoreFactory;
     toolOutputValidator?: import("../mcp/tool-output-validator.js").ToolOutputValidator;
+    /**
+     * Operator provider-budget predicate (T14.6): model pools skip providers
+     * whose token/cost/TPM budget is exhausted while other members remain
+     * available. Absent means every provider is within budget.
+     */
+    isProviderWithinBudget?: (provider: string) => boolean;
   },
 ): Promise<EngineResult> {
   // ── Provider key pool ──────────────────────────────────────────────────────
@@ -286,6 +293,9 @@ export async function buildEngine(
     reranker,
     toolOutputValidator,
     providerCircuitBreaker,
+    ...(isProviderWithinBudget !== undefined
+      ? { isProviderWithinBudget }
+      : {}),
     ...(citationIndex !== undefined ? { citationIndex } : {}),
     flowSlo,
     logger,

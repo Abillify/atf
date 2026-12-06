@@ -743,6 +743,16 @@ the security value of the control depends on knowing which paths it does not cov
   client once fleet-wide instead of once per pod (the backends fail open on Redis errors);
   the Runtime's webhook router shares its `REDIS_URL`-backed store the same way. With
   `REPLICAS > 1` and no shared store, the production gate fails or warns.
+- **Hierarchical budgets and rate limits.** Limit rules cover the scopes `global`, `user`,
+  `flow`, `apiKey`, `tenant` and `provider`, cap tokens and cost (`limitCost`), and count
+  against a rolling window or a calendar day/week/month anchored in `LIMITS_TIMEZONE`
+  (IANA zone, default `UTC`). Per-key and per-provider `limitRpm`/`limitTpm` reject
+  over-limit requests with `429` and `Retry-After`; TPM meters actual usage after each
+  call. A `provider`-scope budget filters the model pool — an over-budget provider is
+  skipped while another member serves the call, and a request is denied only when every
+  candidate is exhausted. Counters share Redis at `REDIS_URL` and stay per-replica
+  (with a one-time warning) without it. Spend rows record the authenticating key
+  (`cost_ledger.api_key_id`); `/monitoring/limits` reports usage per rule.
 - **FinOps accounting.** Usage and cost per tenant, day, and model, with forecasting and CO2
   accounting derived from configurable energy and grid-intensity factors.
 - **Currency labelling.** Every cost display renders in one configured currency

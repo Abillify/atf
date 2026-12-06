@@ -389,13 +389,20 @@ export function createChatRouter(
             ? "budget_exceeded"
             : admitted.failure.code === "token_limit"
               ? "token_limit_exceeded"
-              : admitted.failure.code === "capacity"
-                ? "queue_full"
-                : admitted.failure.code === "compliance"
-                  ? "compliance_policy"
-                  : "forbidden";
+              : admitted.failure.code === "rate_limit"
+                ? "rate_limited"
+                : admitted.failure.code === "capacity"
+                  ? "queue_full"
+                  : admitted.failure.code === "compliance"
+                    ? "compliance_policy"
+                    : "forbidden";
         metrics?.recordRejected(rejectionReason);
         if (admitted.failure.status === 503) ctx.header("Retry-After", "5");
+        if (admitted.failure.status === 429)
+          ctx.header(
+            "Retry-After",
+            String(admitted.failure.retryAfterSeconds ?? 1),
+          );
         return ctx.json(
           {
             error: {
@@ -405,9 +412,11 @@ export function createChatRouter(
                   ? "not_found_error"
                   : admitted.failure.status === 402
                     ? "insufficient_quota"
-                    : admitted.failure.status === 503
-                      ? "overloaded_error"
-                      : "permission_error",
+                    : admitted.failure.status === 429
+                      ? "rate_limit_error"
+                      : admitted.failure.status === 503
+                        ? "overloaded_error"
+                        : "permission_error",
             },
           },
           admitted.failure.status,
