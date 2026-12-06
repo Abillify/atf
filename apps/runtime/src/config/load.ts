@@ -464,6 +464,7 @@ export function loadConfig(): AppConfig {
     budgetDailyPerTenant: env.BUDGET_DAILY_PER_TENANT,
     currency: env.CURRENCY,
     llmPricing: env.LLM_PRICING,
+    modelCatalogFile: env.MODEL_CATALOG_FILE,
     tracingEnabled: env.TRACING_ENABLED,
     otelExporterOtlpEndpoint: env.OTEL_EXPORTER_OTLP_ENDPOINT,
     otelServiceName: env.OTEL_SERVICE_NAME,

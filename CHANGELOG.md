@@ -20,6 +20,24 @@ releases:
 
 ### Added
 
+- **Runtime** (model catalog): `MODEL_CATALOG_FILE` points at an operator-supplied
+  JSON file describing every model — prices (input, output, cache read, cache
+  write per 1M tokens), context window, max output and capabilities (vision,
+  tools, JSON-schema output, reasoning). The adapter reads both the ATF native
+  shape and the LiteLLM community file format (`input_cost_per_token`,
+  `max_input_tokens`, `supports_vision`, …; per-token prices scaled to per-1M),
+  so operators can bind their own copy of that catalog — it is not copied into
+  this repository. The catalog feeds cost estimation, context-window resolution
+  and capability checks with precedence explicit configuration > catalog >
+  built-in tables; a half price (one side missing) never shadows the built-in
+  table, and engine-strategy fields (cache scheme, parameter quirks) stay
+  engine-owned. Prompt-cache pricing became real: when a price carries
+  `cacheRead`/`cacheWrite` and the provider reports the cache breakdown
+  (`prompt_tokens_details`, now additively including
+  `cache_creation_input_tokens`), the cached prompt subset and cache writes
+  bill at their own rates. A broken path or invalid JSON fails startup loudly.
+  Without the variable, every cost, window and capability lookup is identical
+  to before (snapshot-verified).
 - **Runtime** (hierarchical budgets): token limits gained the scopes `apiKey`,
   `tenant` and `provider` next to the existing `global`/`user`/`flow`, cost caps
   (`limitCost`, USD) next to the token cap, and calendar periods

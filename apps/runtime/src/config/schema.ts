@@ -610,6 +610,14 @@ export interface AppConfig {
    */
   currency?: Currency;
   llmPricing?: Record<string, { prompt: number; completion: number }>;
+  /**
+   * Path to an operator-supplied model catalog (T14.7): per-model prices
+   * (input/output/cache), context window, max output and capabilities.
+   * Accepted formats: the ATF native shape and the LiteLLM community file.
+   * Precedence: explicit config > catalog > built-in tables. Unset keeps
+   * cost, window and capability resolution exactly as before.
+   */
+  modelCatalogFile?: string;
   tracingEnabled?: boolean;
   otelExporterOtlpEndpoint?: string;
   otelServiceName?: string;
@@ -3437,6 +3445,12 @@ export const EnvSchema = z.object({
       }
       return result.data;
     }),
+  /**
+   * T14.7: file path of the operator model catalog. Read once at startup
+   * (`config/model-catalog.ts`); a broken path or invalid JSON fails startup
+   * loudly instead of silently leaving models unpriced. Unset = no catalog.
+   */
+  MODEL_CATALOG_FILE: z.string().optional(),
   LLM_PRICING: z
     .string()
     .optional()

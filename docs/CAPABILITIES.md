@@ -755,6 +755,15 @@ the security value of the control depends on knowing which paths it does not cov
   (`cost_ledger.api_key_id`); `/monitoring/limits` reports usage per rule.
 - **FinOps accounting.** Usage and cost per tenant, day, and model, with forecasting and CO2
   accounting derived from configurable energy and grid-intensity factors.
+- **Model catalog.** `MODEL_CATALOG_FILE` points at an operator JSON file with per-model
+  prices (input, output, cache read, cache write), context window, max output and
+  capabilities (vision, tools, JSON-schema output, reasoning). The adapter reads the ATF
+  native shape and the LiteLLM community format, so operators can bind their own copy of
+  that catalog. It feeds cost estimation, context-window resolution and capability checks
+  with precedence explicit configuration > catalog > built-in tables; engine-strategy
+  fields stay engine-owned. When a price carries cache rates and the provider reports the
+  cache breakdown, cached prompt tokens and cache writes bill at their own rates.
+  Unset keeps every lookup identical to the built-in tables.
 - **Currency labelling.** Every cost display renders in one configured currency
   (`CURRENCY`, default `EUR`; the Control mirrors it via `NEXT_PUBLIC_CURRENCY`, frozen at
   build time). Values are never converted — only the label changes, and internal and wire

@@ -97,6 +97,7 @@ import {
 import { ensureBunGlobals } from "./bun-globals.js";
 import { createLlmProvider } from "./graph/llm-factory.js";
 import { setDefaultCharsPerToken } from "./graph/context-window.js";
+import { loadModelCatalog, setModelCatalog } from "./config/model-catalog.js";
 import { ExecutionAdmissionService } from "./graph/execution-admission.js";
 
 if (import.meta.main) {
@@ -133,6 +134,13 @@ if (import.meta.main) {
       exporter: config.otelExporterOtlpEndpoint ?? "debug-log",
       service: config.otelServiceName ?? "aiperator",
     });
+  }
+
+  // 2b. Model catalog (T14.7): operator-supplied prices, context windows and
+  // capabilities (MODEL_CATALOG_FILE). Loaded once; a broken path or invalid
+  // JSON fails startup loudly. Unset = empty registry, behaviour unchanged.
+  if (config.modelCatalogFile !== undefined) {
+    setModelCatalog(loadModelCatalog(config.modelCatalogFile, logger));
   }
 
   // 3. Production-readiness gate

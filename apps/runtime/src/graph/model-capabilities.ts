@@ -32,6 +32,8 @@ import {
   isLocalProviderName,
   resolveProviderProtocol,
 } from "../config/providers.js";
+import { getModelCatalog } from "../config/model-catalog.js";
+import type { ModelCatalogEntry } from "../config/model-catalog.js";
 
 /**
  * How a `classifier` node should obtain schema-conforming JSON from a model:
@@ -348,9 +350,41 @@ function globToRegExp(glob: string): RegExp {
 }
 
 /**
+ * Apply an operator catalog row (T14.7) on top of the built-in rules. Only
+ * the DECLARATIVE vendor facts are taken from the catalog — vision, tool
+ * calling, reasoning, JSON-schema support and the context window. The
+ * engine-strategy fields (`promptCache`, `allowSystemInMessages`,
+ * `unsupportedParameters`, `suppressThinkingKwargs`) stay engine-owned: they
+ * encode verified API quirks, not vendor marketing.
+ *
+ * JSON-schema mapping: `true` upgrades the safe `prompt_validate` default to
+ * the enforced `response_format` path but never downgrades a native
+ * `generateObject` provider; `false` forces the universal `prompt_validate`.
+ */
+function applyCatalogEntry(
+  caps: ModelCapabilities,
+  entry: ModelCatalogEntry,
+): ModelCapabilities {
+  const next: ModelCapabilities = { ...caps };
+  if (entry.vision !== undefined) next.visionInput = entry.vision;
+  if (entry.tools !== undefined) next.toolCalling = entry.tools;
+  if (entry.reasoning !== undefined) next.reasoning = entry.reasoning;
+  if (entry.contextLength !== undefined && entry.contextLength > 0) {
+    next.contextLength = entry.contextLength;
+  }
+  if (entry.structuredOutput === true && next.structuredOutput === "prompt_validate") {
+    next.structuredOutput = "response_format";
+  } else if (entry.structuredOutput === false) {
+    next.structuredOutput = "prompt_validate";
+  }
+  return next;
+}
+
+/**
  * Resolves the effective capabilities for a (provider, model) pair by merging
  * the global default, the provider-level rule, and any matching model-glob
- * rules (in declaration order, later overrides earlier).
+ * rules (in declaration order, later overrides earlier), then the operator
+ * catalog (`MODEL_CATALOG_FILE`, T14.7) on top.
  */
 export function getModelCapabilities(
   provider: string,
@@ -367,5 +401,9 @@ export function getModelCapabilities(
       continue;
     caps = { ...caps, ...rule.caps };
   }
+  // The operator catalog is keyed by the provider NAME the operator writes in
+  // the flow (their fact about their deployment), not by the resolved protocol.
+  const catalogEntry = getModelCatalog()?.entry(provider, model);
+  if (catalogEntry !== undefined) caps = applyCatalogEntry(caps, catalogEntry);
   return caps;
 }

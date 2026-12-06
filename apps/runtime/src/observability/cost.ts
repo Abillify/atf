@@ -22,12 +22,52 @@
 import type { TokenUsage } from "../types/openai.js";
 import type { Database } from "../db/database.js";
 import type { Logger } from "./logger.js";
+import { getModelCatalog } from "../config/model-catalog.js";
+import type { ModelCatalogEntry } from "../config/model-catalog.js";
 
 export interface ModelPrice {
   /** Price per 1,000,000 prompt (input) tokens, in the configured currency. */
   prompt: number;
   /** Price per 1,000,000 completion (output) tokens, in the configured currency. */
   completion: number;
+  /**
+   * Price per 1,000,000 CACHED prompt tokens (T14.7, optional). When set and
+   * the provider reports `prompt_tokens_details.cached_tokens`, the cached
+   * subset of the prompt is billed at this rate instead of `prompt`. Absent
+   * means "no cache discount known" — the whole prompt bills at `prompt`,
+   * exactly like before.
+   */
+  cacheRead?: number;
+  /**
+   * Price per 1,000,000 cache-WRITE (cache creation) tokens (T14.7, optional).
+   * Applied only when the provider reports `cache_creation_input_tokens`.
+   */
+  cacheWrite?: number;
+}
+
+/**
+ * Catalog price for a (provider, model) pair (T14.7). A catalog row counts
+ * as a price only when it carries BOTH sides (prompt and completion) — a
+ * half price would silently shadow the built-in table with a partial figure.
+ * Precedence: explicit overrides beat the catalog, the catalog beats the
+ * built-in table.
+ */
+function catalogPrice(
+  provider: string,
+  model: string,
+): ModelPrice | undefined {
+  const entry: ModelCatalogEntry | undefined = getModelCatalog()?.entry(
+    provider,
+    model,
+  );
+  if (entry === undefined) return undefined;
+  if (entry.prompt === undefined || entry.completion === undefined) {
+    return undefined;
+  }
+  const price: ModelPrice = { prompt: entry.prompt, completion: entry.completion };
+  if (entry.cacheRead !== undefined) price.cacheRead = entry.cacheRead;
+  if (entry.cacheWrite !== undefined) price.cacheWrite = entry.cacheWrite;
+  return price;
 }
 
 /**
@@ -113,6 +153,8 @@ export function resolveModelPrice(
   const key = `${provider}/${model}`;
   const override = overrides?.[key];
   if (override) return override;
+  const catalog = catalogPrice(provider, model);
+  if (catalog) return catalog;
   const defaultPrice = DEFAULT_PRICING[key];
   if (defaultPrice) return defaultPrice;
   // For Bedrock cross-region inference IDs (eu./us./ap. prefix) retry without
@@ -122,6 +164,8 @@ export function resolveModelPrice(
     const normalizedKey = `${provider}/${normalized}`;
     const normalizedOverride = overrides?.[normalizedKey];
     if (normalizedOverride) return normalizedOverride;
+    const normalizedCatalog = catalogPrice(provider, normalized);
+    if (normalizedCatalog) return normalizedCatalog;
     const normalizedDefault = DEFAULT_PRICING[normalizedKey];
     if (normalizedDefault) return normalizedDefault;
   }
@@ -146,6 +190,8 @@ export function getModelPricing(
   const key = `${provider}/${model}`;
   const override = overrides?.[key];
   if (override) return override;
+  const catalog = catalogPrice(provider, model);
+  if (catalog) return catalog;
   const defaultPrice = DEFAULT_PRICING[key];
   if (defaultPrice) return defaultPrice;
   // Same regional-prefix normalisation as resolveModelPrice.
@@ -154,6 +200,8 @@ export function getModelPricing(
     const normalizedKey = `${provider}/${normalized}`;
     const normalizedOverride = overrides?.[normalizedKey];
     if (normalizedOverride) return normalizedOverride;
+    const normalizedCatalog = catalogPrice(provider, normalized);
+    if (normalizedCatalog) return normalizedCatalog;
     const normalizedDefault = DEFAULT_PRICING[normalizedKey];
     if (normalizedDefault) return normalizedDefault;
   }
@@ -170,12 +218,28 @@ export function getModelPricing(
 export function estimateCost(
   provider: string,
   model: string,
-  usage: Pick<TokenUsage, "prompt_tokens" | "completion_tokens">,
+  usage: Pick<TokenUsage, "prompt_tokens" | "completion_tokens"> &
+    Partial<Pick<TokenUsage, "prompt_tokens_details">>,
   overrides?: Record<string, ModelPrice>,
 ): number {
   const price = resolveModelPrice(provider, model, overrides);
+  // Cache pricing (T14.7): when the price carries a cache rate AND the
+  // provider reported the cache breakdown, bill the cached prompt subset at
+  // `cacheRead` and any reported cache-creation tokens at `cacheWrite`.
+  // Without either the arithmetic is EXACTLY the pre-catalog formula.
+  const details = usage.prompt_tokens_details;
+  const cached =
+    price.cacheRead !== undefined && details !== undefined
+      ? Math.min(Math.max(details.cached_tokens, 0), usage.prompt_tokens)
+      : 0;
+  const creation =
+    price.cacheWrite !== undefined && details?.cache_creation_input_tokens !== undefined
+      ? Math.max(details.cache_creation_input_tokens, 0)
+      : 0;
   const cost =
-    (usage.prompt_tokens / 1_000_000) * price.prompt +
+    ((usage.prompt_tokens - cached) / 1_000_000) * price.prompt +
+    (cached / 1_000_000) * (price.cacheRead ?? price.prompt) +
+    (creation / 1_000_000) * (price.cacheWrite ?? 0) +
     (usage.completion_tokens / 1_000_000) * price.completion;
   // Round to 6 decimal places (micro-currency precision).
   return Math.round(cost * 1_000_000) / 1_000_000;
