@@ -76,6 +76,15 @@ describe("toolCalled assertion", () => {
     expect(check({ type: "toolCalled", name: "delete_order", max: 0 }, { toolCalls: calls }).passed).toBe(true);
     expect(check({ type: "toolCalled", name: "get_orders", max: 0 }, { toolCalls: calls }).passed).toBe(false);
   });
+  test("matches server__tool refs (agent client flattening) by bare name", () => {
+    const underscore = ["abiliware__search_records", "vectorsearch__search"];
+    expect(check({ type: "toolCalled", name: "search_records" }, { toolCalls: underscore }).passed).toBe(true);
+    expect(check({ type: "toolCalled", name: "abiliware__search_records" }, { toolCalls: underscore }).passed).toBe(true);
+    // `search` matches only the `__search` ref, not `__search_records`.
+    expect(check({ type: "toolCalled", name: "search", min: 1, max: 1 }, { toolCalls: underscore }).passed).toBe(true);
+    expect(check({ type: "toolCalled", name: "records" }, { toolCalls: underscore }).passed).toBe(false);
+    expect(check({ type: "toolCalled", name: "delete_order", max: 0 }, { toolCalls: underscore }).passed).toBe(true);
+  });
   test("fails closed when the executor reported no tool calls", () => {
     const result = check({ type: "toolCalled", name: "x", max: 0 });
     expect(result.passed).toBe(false);
