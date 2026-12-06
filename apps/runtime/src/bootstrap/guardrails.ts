@@ -102,6 +102,8 @@ export async function buildGuardrails(
         provider: config.inputGuardrailModel.provider,
         model: config.inputGuardrailModel.model,
         minScore: config.inputGuardrailModelMinScore ?? 0.3,
+        invocation: config.inputGuardrailModelInvocation ?? "gray-zone",
+        sampleRate: config.inputGuardrailModelSampleRate ?? 0,
         failMode: config.inputGuardrailModelFailMode ?? "open",
         maxChars: config.inputGuardrailMaxChars ?? 8000,
       });
@@ -110,6 +112,24 @@ export async function buildGuardrails(
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  } else if (
+    inputGuardrail !== undefined &&
+    config.inputGuardrailModel === undefined &&
+    (config.inputGuardrailModelInvocation === "always" ||
+      (config.inputGuardrailModelInvocation === "sample" &&
+        (config.inputGuardrailModelSampleRate ?? 0) > 0))
+  ) {
+    // T1.2: the invocation mode asks for a model opinion that cannot run —
+    // INPUT_GUARDRAIL_MODEL is not configured. Warn, do not fail the start
+    // (the heuristic guardrail still works on its own).
+    logger.warn(
+      "INPUT_GUARDRAIL_MODEL_INVOCATION asks for model classification but " +
+        "INPUT_GUARDRAIL_MODEL is not set — running heuristic-only",
+      {
+        invocation: config.inputGuardrailModelInvocation,
+        sampleRate: config.inputGuardrailModelSampleRate ?? 0,
+      },
+    );
   }
 
   // ── Output guardrail ──────────────────────────────────────────────────────

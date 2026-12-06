@@ -299,6 +299,10 @@ export async function registerInferenceRoutes(
                 inputGuardrailClassify,
                 inputGuardrailModelMinScore:
                   config.inputGuardrailModelMinScore ?? 0.3,
+                inputGuardrailModelInvocation:
+                  config.inputGuardrailModelInvocation ?? "gray-zone",
+                inputGuardrailModelSampleRate:
+                  config.inputGuardrailModelSampleRate ?? 0,
               }
             : {}),
         }

@@ -333,7 +333,12 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
 
 - **Input guardrails.** Pattern and model-based detection of prompt injection and jailbreak
   attempts before the request reaches the graph (`INPUT_GUARDRAILS_ENABLED`,
-  `INPUT_GUARDRAIL_MODE`, `INPUT_GUARDRAIL_THRESHOLD`).
+  `INPUT_GUARDRAIL_MODE`, `INPUT_GUARDRAIL_THRESHOLD`). When a classifier model is
+  configured (`INPUT_GUARDRAIL_MODEL`), `INPUT_GUARDRAIL_MODEL_INVOCATION` chooses when it
+  runs: `gray-zone` (default) only on heuristic gray-zone scores, `always` on every request
+  so reworded injections the patterns miss still get a model opinion, or `sample` on a
+  fraction (`INPUT_GUARDRAIL_MODEL_SAMPLE_RATE`). The combined verdict stays
+  `max(heuristic, model)` in every mode.
 - **Output guardrails.** Response filtering and PII redaction on the way out
   (`OUTPUT_GUARDRAILS_ENABLED`, `GUARDRAIL_MODE`, `GUARDRAIL_REDACT_PII`).
 - **Tool egress control.** Outbound tool traffic is checked against an egress policy, which

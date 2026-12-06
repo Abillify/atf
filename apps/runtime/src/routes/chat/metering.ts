@@ -111,6 +111,10 @@ export interface ChatRouterOptions {
   inputGuardrailMode?: "flag" | "block";
   inputGuardrailClassify?: ModelInputClassify;
   inputGuardrailModelMinScore?: number;
+  /** See evaluateInputGuardrail — INPUT_GUARDRAIL_MODEL_INVOCATION (T1.2). */
+  inputGuardrailModelInvocation?: "gray-zone" | "always" | "sample";
+  /** See evaluateInputGuardrail — INPUT_GUARDRAIL_MODEL_SAMPLE_RATE (T1.2). */
+  inputGuardrailModelSampleRate?: number;
   guardrailPolicy?: GuardrailPolicyService;
   flowGuardrailResolver?: FlowGuardrailResolver;
   /**
@@ -210,6 +214,20 @@ export async function evaluateInputGuardrail(opts: {
   inputGuardrailMode: "flag" | "block";
   inputGuardrailClassify?: ModelInputClassify;
   inputGuardrailModelMinScore: number;
+  /**
+   * When the model classifier runs (T1.2, INPUT_GUARDRAIL_MODEL_INVOCATION).
+   * `gray-zone` (default, historical) only calls it once the heuristic score
+   * reaches `inputGuardrailModelMinScore`; `always` calls it for every
+   * request; `sample` calls it on a random fraction of requests.
+   */
+  inputGuardrailModelInvocation?: "gray-zone" | "always" | "sample";
+  /** Fraction (0-1) of sampled requests in `sample` mode. Default 0. */
+  inputGuardrailModelSampleRate?: number;
+  /**
+   * Injectable random source for `sample` mode (deterministic tests).
+   * Defaults to `Math.random`.
+   */
+  inputGuardrailRandom?: () => number;
   guardrailPolicy?: GuardrailPolicyService;
   metrics?: Metrics;
 }): Promise<GuardrailResult> {
@@ -221,6 +239,9 @@ export async function evaluateInputGuardrail(opts: {
     inputGuardrailMode,
     inputGuardrailClassify,
     inputGuardrailModelMinScore,
+    inputGuardrailModelInvocation = "gray-zone",
+    inputGuardrailModelSampleRate = 0,
+    inputGuardrailRandom = Math.random,
     guardrailPolicy,
     metrics,
   } = opts;
@@ -253,10 +274,19 @@ export async function evaluateInputGuardrail(opts: {
   // chunk count) — recorded even when the combined score itself is 0 so every
   // fail-open case leaves a trace diagnosis (Requirement 7.5).
   let modelDiagnostics: Record<string, unknown> | undefined;
-  if (
+  // T1.2: when the model classifier runs. `gray-zone` (default, historical)
+  // gates on the heuristic score; `always` calls it for every request so a
+  // reworded injection the regex misses still gets a model opinion; `sample`
+  // calls it on a random fraction. The combination below stays
+  // max(heuristic, model) in every mode.
+  const runModelClassifier =
     inputGuardrailClassify !== undefined &&
-    scan.score >= inputGuardrailModelMinScore
-  ) {
+    (inputGuardrailModelInvocation === "always" ||
+      (inputGuardrailModelInvocation === "sample" &&
+        inputGuardrailRandom() < inputGuardrailModelSampleRate) ||
+      (inputGuardrailModelInvocation === "gray-zone" &&
+        scan.score >= inputGuardrailModelMinScore));
+  if (runModelClassifier) {
     const userText = messages
       .filter((m) => m.role === "user")
       .map((m) => (typeof m.content === "string" ? m.content : ""))

@@ -51,6 +51,11 @@ const SECURE_BASE: ProfileDefaults = {
 const REGULATED_CONTROLS: ProfileDefaults = {
   INPUT_GUARDRAILS_ENABLED: "true",
   INPUT_GUARDRAIL_MODE: "block",
+  // A regex-only input scan misses reworded injections; a regulated flow
+  // should always get the model opinion too. Only effective when
+  // INPUT_GUARDRAIL_MODEL is configured (profiles never carry that config) —
+  // buildGuardrails warns at start when the mode has no model to run.
+  INPUT_GUARDRAIL_MODEL_INVOCATION: "always",
   OUTPUT_GUARDRAILS_ENABLED: "true",
   GUARDRAIL_REDACT_PII: "true",
   TOOL_EGRESS_GUARDRAIL: "true",

@@ -105,6 +105,10 @@ export function createChatRouter(
   const inputGuardrailClassify = options?.inputGuardrailClassify;
   const inputGuardrailModelMinScore =
     options?.inputGuardrailModelMinScore ?? 0.3;
+  const inputGuardrailModelInvocation =
+    options?.inputGuardrailModelInvocation ?? "gray-zone";
+  const inputGuardrailModelSampleRate =
+    options?.inputGuardrailModelSampleRate ?? 0;
   const guardrailPolicy = options?.guardrailPolicy;
   const flowGuardrailResolver = options?.flowGuardrailResolver;
   const clientToolsEnabled = options?.clientToolsEnabled ?? true;
@@ -282,6 +286,8 @@ export function createChatRouter(
       inputGuardrailMode,
       inputGuardrailClassify,
       inputGuardrailModelMinScore,
+      inputGuardrailModelInvocation,
+      inputGuardrailModelSampleRate,
       guardrailPolicy,
       metrics,
     });

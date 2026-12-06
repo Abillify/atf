@@ -554,6 +554,8 @@ export function loadConfig(): AppConfig {
     inputGuardrailThreshold: env.INPUT_GUARDRAIL_THRESHOLD,
     inputGuardrailModel: env.INPUT_GUARDRAIL_MODEL,
     inputGuardrailModelMinScore: env.INPUT_GUARDRAIL_MODEL_MIN_SCORE,
+    inputGuardrailModelInvocation: env.INPUT_GUARDRAIL_MODEL_INVOCATION,
+    inputGuardrailModelSampleRate: env.INPUT_GUARDRAIL_MODEL_SAMPLE_RATE,
     // Requirement 7.5: environment-conditional default — fail-open in
     // Development (availability), fail-closed in Production (protection).
     inputGuardrailModelFailMode:

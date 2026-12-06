@@ -769,6 +769,20 @@ export interface AppConfig {
   inputGuardrailModel?: LlmConfig;
   inputGuardrailModelMinScore?: number;
   /**
+   * When the model-based input classifier runs (T1.2). `gray-zone` (default,
+   * historical) only calls it once the heuristic reaches
+   * `inputGuardrailModelMinScore`; `always` calls it for every request so a
+   * reworded injection the regex misses still gets a model opinion; `sample`
+   * calls it on a random fraction (`inputGuardrailModelSampleRate`). The
+   * combination stays `max(heuristic, model)` in every mode.
+   */
+  inputGuardrailModelInvocation?: "gray-zone" | "always" | "sample";
+  /**
+   * Fraction (0-1) of requests that run the model classifier in `sample`
+   * invocation mode. Only consulted when the mode is `sample`; 0 disables it.
+   */
+  inputGuardrailModelSampleRate?: number;
+  /**
    * Fail mode of the model-based input guardrail (Requirement 7.5). Resolved
    * in load.ts: `open` in Development, `closed` in Production when unset.
    */
@@ -2925,6 +2939,22 @@ export const EnvSchema = z.object({
       return result.data;
     }),
   INPUT_GUARDRAIL_MODEL_MIN_SCORE: z.coerce.number().min(0).max(1).default(0.3),
+  /**
+   * When the model-based input classifier runs (T1.2). `gray-zone` (default,
+   * historical behaviour) only calls it once the heuristic score reaches
+   * `INPUT_GUARDRAIL_MODEL_MIN_SCORE`; `always` calls it for every request;
+   * `sample` calls it on a random fraction of requests
+   * (`INPUT_GUARDRAIL_MODEL_SAMPLE_RATE`). Only effective when
+   * `INPUT_GUARDRAIL_MODEL` is set.
+   */
+  INPUT_GUARDRAIL_MODEL_INVOCATION: z
+    .enum(["gray-zone", "always", "sample"])
+    .default("gray-zone"),
+  /**
+   * Fraction (0-1) of requests that run the model classifier when
+   * `INPUT_GUARDRAIL_MODEL_INVOCATION=sample`. Ignored in the other modes.
+   */
+  INPUT_GUARDRAIL_MODEL_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),
   /**
    * Fail mode of the model-based input classifier. No Zod default: the
    * effective default is environment-conditional and resolved in load.ts —

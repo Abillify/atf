@@ -39,6 +39,15 @@ releases:
   that reaches the model can no longer persist itself as a long-term memory
   or preference. The recall-only `memory` node and the explicit
   `POST /v1/memory` API are unaffected.
+- **Runtime** (input guardrails): new `INPUT_GUARDRAIL_MODEL_INVOCATION`
+  (`gray-zone` = default = historical behaviour, `always`, `sample`) and
+  `INPUT_GUARDRAIL_MODEL_SAMPLE_RATE` (0-1, default 0, only used by
+  `sample`). With `always`, the model classifier runs on every request — not
+  only when the heuristic reaches `INPUT_GUARDRAIL_MODEL_MIN_SCORE` — so a
+  reworded injection the patterns miss still gets a model opinion; the
+  combined verdict stays `max(heuristic, model)`. The `regulated` profiles
+  set `always`. Only effective when `INPUT_GUARDRAIL_MODEL` is configured;
+  otherwise the start logs a warning and the heuristic keeps running.
 
 ## [0.32.5] - 2026-12-01
 

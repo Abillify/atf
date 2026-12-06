@@ -42,6 +42,9 @@ describe("applyProfile", () => {
       // Taint tracking is always on here, so durable memory writes must be
       // suppressed on tainted runs (memory-poisoning gate).
       expect(r.env.MEMORY_CAPTURE_ON_TAINT).toBe("skip");
+      // A regulated flow should always get the model opinion on input text,
+      // not only in the heuristic gray zone (warns at start without a model).
+      expect(r.env.INPUT_GUARDRAIL_MODEL_INVOCATION).toBe("always");
       expect(r.env.AI_DISCLOSURE).toBe("header");
       expect(r.env.COMPLIANCE_POLICY_REQUIRED).toBe("true");
       // Would abort the start without RECEIPT_SIGNING_KEY (profiles carry no secrets).
