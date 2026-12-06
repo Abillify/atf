@@ -437,11 +437,17 @@ export function createStateless2026Router(deps: StatelessDeps): Router {
           return error(res, 400, body.id, -32602, "decision must be approved or denied");
         if (params.approver !== undefined && (typeof params.approver !== "string" || !params.approver.trim()))
           return error(res, 400, body.id, -32602, "approver must be a non-empty string");
+        const signingKey =
+          decision === "approved"
+            ? deps.policies?.approval.signingKey ||
+              process.env.MCPGATE_APPROVAL_SIGNING_KEY ||
+              undefined
+            : undefined;
         const secret =
           decision === "approved"
             ? deps.policies?.approval.secret || process.env.MCPGATE_APPROVAL_SECRET
             : undefined;
-        if (decision === "approved" && !secret)
+        if (decision === "approved" && !secret && !signingKey)
           return error(res, 503, body.id, -32003, "Approval service is not configured");
         // WHO resolves is the verified identity, never a client-supplied string:
         // `params.approver` is kept only as a display label next to it.
@@ -493,8 +499,8 @@ export function createStateless2026Router(deps: StatelessDeps): Router {
           await pendingStore.markResolved(pending.requestState, "denied");
           result = envelope(serverInfo, { requestState: pending.requestState, decision: "denied" });
         } else {
-          if (!secret) throw new Error("Approval service is not configured");
-          const approvalToken = mintApprovalToken({
+          if (!secret && !signingKey) throw new Error("Approval service is not configured");
+          const approvalToken = await mintApprovalToken({
             subject: pending.owner,
             tool: pending.tool,
             argsFingerprint: pending.fingerprint,
@@ -504,7 +510,8 @@ export function createStateless2026Router(deps: StatelessDeps): Router {
               : {}),
             approver: resolver,
             approverOwner: approvalOwner(ctx),
-            secret,
+            secret: secret ?? "",
+            ...(signingKey !== undefined ? { signingKey } : {}),
             ttlMs: deps.policies?.approval.ttlMs ?? 300_000,
           });
           // The requester can pick the one-shot token up via approvals/get;

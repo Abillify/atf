@@ -54,6 +54,7 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0042 | [Identity provisioning: OIDC group claims first, SCIM only where claims cannot reach](0042-provisioning-oidc-claims-before-scim.md) | Accepted  |
 | 0043 | [Exposing flows as A2A agents: agent-card mapping and controls](0043-a2a-agent-endpoint-mapping-flows.md) | Accepted  |
 | 0044 | [MCP elicitation as an additional approval surface](0044-mcp-elicitation-for-approvals.md) | Accepted  |
+| 0045 | [Asymmetric approval tokens in the Gate](0045-asymmetric-approval-tokens-in-the-gate.md) | Accepted  |
 
 ## Conventions
 

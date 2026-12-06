@@ -24,6 +24,7 @@ import { createSseRouter } from "./mcp/sse.ts";
 import { createStreamableRouter } from "./mcp/streamable.ts";
 import { createStateless2026Router } from "./mcp/stateless-2026.ts";
 import { createWellKnownRouter } from "./auth/well-known.ts";
+import { approvalPublicJwks, resolveApprovalSigningKey } from "./crypto/approval-signing.ts";
 import { createRateLimitStore } from "./server/rate-limit-store.ts";
 import { createErasureRouter } from "./server/erasure-routes.ts";
 import { createIdentityRateLimiter } from "./server/identity-rate-limit.ts";
@@ -160,10 +161,18 @@ export async function buildApp(
   // predicate reads from the configured `oauth.groupClaim` (Req 6.2). The
   // holder is swapped in place on hot-reload so open sessions never recompile.
   const policyRef: GovernancePolicyRef = { current: undefined };
+  // The active approval signing key (ADR-0045), kept in a holder so the
+  // JWKS endpoint and hot-reload see the current value without remounting.
+  const approvalSigningKeyRef: { current: string | undefined } = {
+    current: resolveApprovalSigningKey(config.policies.approval.signingKey),
+  };
   const rebuildGovernancePolicy = (policies: GovernanceConfig): void => {
     policyRef.current = new GovernancePolicy(
       compilePolicy(policies, { groupClaim: config.auth.oauth?.groupClaim }),
       approvalStore,
+    );
+    approvalSigningKeyRef.current = resolveApprovalSigningKey(
+      policies.approval.signingKey,
     );
   };
   rebuildGovernancePolicy(config.policies);
@@ -391,6 +400,24 @@ export async function buildApp(
       authConfig: config.auth,
     }),
   );
+
+  // ── Approval-token JWKS (ADR-0045, never rate-limited) ──────────────────
+  // Public verification key for asymmetrically signed approval tokens. Always
+  // mounted; without a signing key it answers the empty key set, so verifiers
+  // can poll uniformly. Fails closed (500) when a configured key is unreadable.
+  app.get("/.well-known/atf-approval-jwks.json", async (_req, res) => {
+    try {
+      res
+        .type("application/json")
+        .set("Cache-Control", "public, max-age=300")
+        .json(await approvalPublicJwks(approvalSigningKeyRef.current));
+    } catch (error) {
+      res.status(500).json({
+        error: "approval_jwks_unavailable",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
 
   // ── Subject erasure (DSAR) for the persistent audit sink (Req 2.8) ──────────
   // Service-auth endpoint on the shared erasure contract; idempotent over

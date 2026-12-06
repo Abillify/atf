@@ -216,6 +216,37 @@
         }
       }
     },
+    "/.well-known/atf-approval-jwks.json": {
+      "get": {
+        "tags": [
+          "Security"
+        ],
+        "summary": "Public verification key (JWKS) for asymmetrically signed approval tokens (ADR-0045); empty key set while approval tokens are HMAC-signed",
+        "operationId": "get__well_known_atf_approval_jwks_json",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/erasure": {
       "post": {
         "tags": [

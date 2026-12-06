@@ -62,6 +62,17 @@ releases:
   production deployment that has approval rules but
   `requireDifferentApprover: false` fails the readiness gate fatally instead
   of warning. Defaults keep today's behaviour unchanged.
+- **Gate** (approval tokens, asymmetric): optional Ed25519 signing key
+  `policies.approval.signingKey` / `MCPGATE_APPROVAL_SIGNING_KEY`
+  (`…_FILE` per ADR-0040). When set, approval tokens are compact JWS
+  (`alg: EdDSA`, `kid` = RFC 7638 thumbprint) with byte-identical payload
+  claims, and the public key is published at
+  `GET /.well-known/atf-approval-jwks.json` (empty key set otherwise), so a
+  verifier no longer needs the HMAC secret (ADR-0045). Verification branches
+  on the token shape — three segments JWS, two HMAC — with no fallback
+  between the key sources; both formats verify while both are configured,
+  which is the transition window. Without a signing key everything stays
+  HMAC-signed as before. Rotation: `docs/runbooks/approval-token-rotation.md`.
 
 ## [0.32.5] - 2026-12-01
 

@@ -5,6 +5,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type { AuthContext } from "../auth/context.ts";
 import type { GovernanceConfig, PolicyRule } from "../config/schema.ts";
 import { sign, stable } from "../crypto/canonical.ts";
+import { signApprovalPayload, verifyApprovalJws } from "../crypto/approval-signing.ts";
 import {
   defaultApprovalConsumptionStore,
   type ApprovalConsumptionStore,
@@ -169,33 +170,45 @@ export interface MintApprovalOptions extends ApprovalRequest {
    */
   approverOwner?: string;
   secret: string;
+  /**
+   * Ed25519 PKCS#8 PEM (ADR-0045). When set, the token is a compact JWS
+   * (`alg: EdDSA`, `kid`) instead of an HMAC; the payload claims are
+   * byte-identical either way. Absent keeps the HMAC format.
+   */
+  signingKey?: string;
   ttlMs: number;
   now?: number;
   jti?: string;
 }
-export function mintApprovalToken(options: MintApprovalOptions): string {
+export async function mintApprovalToken(
+  options: MintApprovalOptions,
+): Promise<string> {
   if (!options.approver.trim()) throw new Error("Approver identity is required");
   const now = options.now ?? Date.now();
-  const payload = Buffer.from(
-    JSON.stringify({
-      jti: options.jti ?? randomUUID(),
-      approver: options.approver,
-      ...(options.approverOwner !== undefined ? { aown: options.approverOwner } : {}),
-      sub: options.subject,
-      tool: options.tool,
-      args: options.argsFingerprint,
-      // Fingerprint canonicalisation marker (Req 6.4): `2` is the code-unit
-      // sort order; tokens minted before this change carry no marker and were
-      // canonicalised with `localeCompare`.
-      fp: 2,
-      requestState: options.requestState,
-      ...(options.evidenceContractHash !== undefined
-        ? { evidence: options.evidenceContractHash }
-        : {}),
-      iat: now,
-      exp: now + options.ttlMs,
-    }),
-  ).toString("base64url");
+  const payloadJson = JSON.stringify({
+    jti: options.jti ?? randomUUID(),
+    approver: options.approver,
+    ...(options.approverOwner !== undefined ? { aown: options.approverOwner } : {}),
+    sub: options.subject,
+    tool: options.tool,
+    args: options.argsFingerprint,
+    // Fingerprint canonicalisation marker (Req 6.4): `2` is the code-unit
+    // sort order; tokens minted before this change carry no marker and were
+    // canonicalised with `localeCompare`.
+    fp: 2,
+    requestState: options.requestState,
+    ...(options.evidenceContractHash !== undefined
+      ? { evidence: options.evidenceContractHash }
+      : {}),
+    iat: now,
+    exp: now + options.ttlMs,
+  });
+  // The HMAC token's first segment and the JWS token's payload segment are the
+  // same base64url encoding, so every claim check is format-independent.
+  const payload = Buffer.from(payloadJson).toString("base64url");
+  if (options.signingKey !== undefined && options.signingKey.trim() !== "") {
+    return signApprovalPayload(payloadJson, options.signingKey);
+  }
   return `${payload}.${sign(payload, options.secret)}`;
 }
 /** Everything one governance check needs, from a single rule scan (Req 6.3). */
@@ -300,17 +313,36 @@ export class GovernancePolicy {
     evidenceContractHash?: string,
     consume = true,
   ): Promise<boolean> {
-    const secret =
-      this.config.approval.secret || process.env.MCPGATE_APPROVAL_SECRET;
-    if (!secret || typeof token !== "string") return false;
-    const [payload, signature] = token.split(".");
-    if (!payload || !signature) return false;
-    const expected = sign(payload, secret);
-    if (
-      signature.length !== expected.length ||
-      !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
-    )
-      return false;
+    if (typeof token !== "string") return false;
+    const segments = token.split(".");
+    // The envelope decides the key source, never a fallback (ADR-0045):
+    // three segments are a compact JWS verified against the configured
+    // Ed25519 key, two are the legacy HMAC. Both formats verify while both
+    // are configured — that is the transition window.
+    const signingKey =
+      this.config.approval.signingKey ||
+      process.env.MCPGATE_APPROVAL_SIGNING_KEY ||
+      undefined;
+    let payload: string;
+    if (segments.length === 3) {
+      if (!signingKey) return false;
+      const verified = await verifyApprovalJws(token, signingKey);
+      if (verified === undefined) return false;
+      payload = verified;
+    } else {
+      const secret =
+        this.config.approval.secret || process.env.MCPGATE_APPROVAL_SECRET;
+      if (!secret || segments.length !== 2) return false;
+      const [hmacPayload, signature] = segments;
+      if (!hmacPayload || !signature) return false;
+      const expected = sign(hmacPayload, secret);
+      if (
+        signature.length !== expected.length ||
+        !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
+      )
+        return false;
+      payload = hmacPayload;
+    }
     try {
       const d = JSON.parse(Buffer.from(payload, "base64url").toString()) as {
         jti: string;

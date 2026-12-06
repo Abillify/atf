@@ -57,7 +57,7 @@ describe("governance policies", () => {
       approval: { ttlMs: 1000, secret: "0123456789abcdef" },
     });
     const request = policy.approvalRequest(ctx, "write", { id: 1 });
-    const token = mintApprovalToken({
+    const token = await mintApprovalToken({
       ...request,
       approver: "security@example.test",
       secret: "0123456789abcdef",
@@ -137,7 +137,7 @@ describe("Evidence-Bound Approval", () => {
       approval: { ttlMs: 1000, secret: "0123456789abcdef" },
     });
     const evidenceContractHash = "a".repeat(64);
-    const token = mintApprovalToken({
+    const token = await mintApprovalToken({
       ...policy.approvalRequest(ctx, "write", { id: 1 }),
       evidenceContractHash,
       approver: "security@example.test",
@@ -281,7 +281,7 @@ describe("fingerprint canonicalisation (Req 6.4)", () => {
     ).toBe(true);
     // A new-style token carries the fp marker and uses the code-unit digest.
     const request = policy.approvalRequest(ctx, "write", args);
-    const newToken = mintApprovalToken({
+    const newToken = await mintApprovalToken({
       ...request,
       approver: "security@example.test",
       secret,

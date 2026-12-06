@@ -47,7 +47,7 @@ const TOOL = {
   inputSchema: { type: "object", properties: { id: { type: "integer" } }, required: [] },
 };
 
-function config(requireDifferentApprover: boolean) {
+function config(requireDifferentApprover: boolean, signingKey?: string) {
   return AppConfigSchema.parse({
     server: { port: 3000 },
     tenantIsolation: { enabled: true, defaultTenantId: "default", claimNames: ["tenant"] },
@@ -84,7 +84,13 @@ function config(requireDifferentApprover: boolean) {
     tools: [TOOL],
     policies: {
       defaultEffect: "allow",
-      approval: { secret: "separation-approval-secret", ttlMs: 300_000, maxPending: 10, requireDifferentApprover },
+      approval: {
+        secret: "separation-approval-secret",
+        ttlMs: 300_000,
+        maxPending: 10,
+        requireDifferentApprover,
+        ...(signingKey !== undefined ? { signingKey } : {}),
+      },
       rules: [{ effect: "approval", match: { tool: "approved_orders" } }],
     },
   });
@@ -267,6 +273,74 @@ describe("approvals/resolve · separation of duties (requireDifferentApprover=tr
   });
 });
 
+describe("approvals/resolve · asymmetric tokens (ADR-0045)", () => {
+  it("mints an EdDSA token through the real resolve path and spends it once", async () => {
+    const { generateKeyPairSync } = await import("node:crypto");
+    const pem = generateKeyPairSync("ed25519").privateKey.export({
+      format: "pem",
+      type: "pkcs8",
+    });
+    const handle = await buildApp(config(true, pem), { db: new FakeDb({ main: [{ id: 7 }] }) });
+    const { server, port } = await listen(handle.app);
+    const rpc = (token: string, method: string, params: Record<string, unknown> = {}) =>
+      fetch(`http://127.0.0.1:${port}/mcp/v2026`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          "MCP-Protocol-Version": "2026-07-28",
+          "Mcp-Method": method,
+          ...(method === "tools/call" && typeof params.name === "string" ? { "Mcp-Name": params.name } : {}),
+          ...(method === "io.modelcontextprotocol/approvals/resolve" && typeof params.requestState === "string"
+            ? { "Mcp-Request-State": params.requestState }
+            : {}),
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method,
+          params,
+          _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" },
+        }),
+      });
+    try {
+      const requested = (await (
+        await rpc(REQUESTER, "tools/call", { name: "approved_orders", arguments: { id: 7 } })
+      ).json()) as { result: { inputRequests: Array<{ requestState: string }> } };
+      const requestState = String(requested.result.inputRequests[0]?.requestState);
+      const resolved = (await (
+        await rpc(APPROVER, "io.modelcontextprotocol/approvals/resolve", { requestState, decision: "approved" })
+      ).json()) as { result: { approvalToken: string } };
+      // The minted token is a compact JWS, not an HMAC pair.
+      expect(resolved.result.approvalToken.split(".").length).toBe(3);
+      const header = JSON.parse(
+        Buffer.from(resolved.result.approvalToken.split(".")[0] ?? "", "base64url").toString(),
+      ) as { alg: string; kid: string };
+      expect(header.alg).toBe("EdDSA");
+      // The JWKS endpoint publishes the matching public key.
+      const jwks = (await (
+        await fetch(`http://127.0.0.1:${port}/.well-known/atf-approval-jwks.json`)
+      ).json()) as { keys: Array<{ kid: string }> };
+      expect(jwks.keys.length).toBe(1);
+      expect(jwks.keys[0]?.kid).toBe(header.kid);
+      // The requester spends the signed token exactly once.
+      const run = () =>
+        rpc(REQUESTER, "tools/call", {
+          name: "approved_orders",
+          arguments: { id: 7 },
+          _meta: { "io.modelcontextprotocol/approvalToken": resolved.result.approvalToken },
+        });
+      const first = (await (await run()).json()) as { result: { resultType: string } };
+      expect(first.result.resultType).toBe("complete");
+      const replay = (await (await run()).json()) as { result: { resultType: string } };
+      expect(replay.result.resultType).toBe("input_required");
+    } finally {
+      server.close();
+      await handle.shutdown();
+    }
+  });
+});
+
 describe("verifyApproval · approver separation at verify time", () => {
   const viewer: AuthContext = {
     method: "static",
@@ -295,7 +369,7 @@ describe("verifyApproval · approver separation at verify time", () => {
 
   // A token minted before the flag was enabled can carry the owner hash as
   // approver (self-resolve); `sub` is the approvalOwner hash of the caller.
-  function selfToken(): string {
+  async function selfToken(): Promise<string> {
     return mintApprovalToken({
       subject: approvalOwner(viewer),
       tool: "approved_orders",
@@ -311,7 +385,7 @@ describe("verifyApproval · approver separation at verify time", () => {
     const policyOn = policy(true);
     expect(
       await policyOn.verifyApproval(
-        selfToken(),
+        await selfToken(),
         viewer,
         "approved_orders",
         { id: 7 },
@@ -322,7 +396,7 @@ describe("verifyApproval · approver separation at verify time", () => {
   });
 
   it("accepts a token from a different approver when the flag is on", async () => {
-    const token = mintApprovalToken({
+    const token = await mintApprovalToken({
       subject: approvalOwner(viewer),
       tool: "approved_orders",
       argsFingerprint: approvalArgsFingerprint({ id: 7 }),
@@ -346,7 +420,7 @@ describe("verifyApproval · approver separation at verify time", () => {
   it("still accepts a self token when the flag is off (unchanged default)", async () => {
     expect(
       await policy(false).verifyApproval(
-        selfToken(),
+        await selfToken(),
         viewer,
         "approved_orders",
         { id: 7 },
@@ -477,7 +551,7 @@ describe("verifyApproval · self-resolved token through the real resolve path", 
       headers: {},
       rawToken: "x",
     };
-    const token = mintApprovalToken({
+    const token = await mintApprovalToken({
       subject: approvalOwner(viewer),
       tool: "approved_orders",
       argsFingerprint: approvalArgsFingerprint({ id: 7 }),

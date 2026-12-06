@@ -846,6 +846,8 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
     "`report` logs incompatible tool schema changes, `strict` refuses them",
   "Gate:MCPGATE_APPROVAL_SECRET":
     "SECRET. HMAC key for approval tokens when `approval.secret` is not set in YAML; without either, no approval token validates",
+  "Gate:MCPGATE_APPROVAL_SIGNING_KEY":
+    "SECRET. Ed25519 signing key (PKCS#8 PEM) for approval tokens (ADR-0045); when set, tokens are EdDSA-signed and the public key is published at `/.well-known/atf-approval-jwks.json`. Without it, tokens stay HMAC-signed. `…_FILE` reads it from a file (ADR-0040)",
   "Gate:MCPGATE_AUTH_ADDITIONAL_OIDC_ISSUER":
     "Additional trusted OIDC issuer; set together with …_JWKS_URI and …_AUDIENCE",
   "Gate:MCPGATE_AUTH_ADDITIONAL_OIDC_JWKS_URI":

@@ -1782,6 +1782,16 @@ export const GovernanceConfigSchema = z
          * absent value behaves exactly like `warn`.
          */
         enforcementLevel: z.enum(["warn", "strict"]).optional(),
+        /**
+         * Ed25519 signing key (PKCS#8 PEM) for approval tokens (ADR-0045).
+         * When set, resolved approvals mint compact-JWS tokens
+         * (`alg: EdDSA`) and the public key is published at
+         * `/.well-known/atf-approval-jwks.json`; HMAC tokens minted before
+         * the switch keep verifying while a `secret` is configured. Absent
+         * (default): tokens stay HMAC-signed, exactly as before. Also settable
+         * via `MCPGATE_APPROVAL_SIGNING_KEY` (or its `*_FILE` pointer).
+         */
+        signingKey: z.string().min(32).optional(),
       })
       .default({
         ttlMs: 300_000,
