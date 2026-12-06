@@ -101,7 +101,7 @@ interface SearchEvidence {
 	figure_id?: string;
 }
 
-interface SearchHit {
+export interface SearchHit {
 	base_ref?: string;
 	reference: string;
 	evidence?: SearchEvidence;
@@ -500,7 +500,7 @@ export function toRankedHits(hits: SearchHit[]): RankedHit[] {
 	}));
 }
 
-function expectedRefs(
+export function expectedRefs(
 	question: GoldenQuestion,
 	docReference: string,
 ): {

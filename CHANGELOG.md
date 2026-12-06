@@ -20,6 +20,17 @@ releases:
 
 ### Added
 
+- **Eval** (abstention threshold sweep):
+  `scripts/eval/abstention-sweep.ts` (`bun run eval:abstention-sweep`) takes
+  the raw-score capture of a harness run and sweeps `abstention_min_score`
+  over a grid, reporting abstention precision and recall, false-answer rate
+  and false-abstention rate per threshold — computed by the same
+  `abstentionMetrics` a gated live run uses. With `--alpha` it calibrates the
+  threshold by split conformal conformity (rank ⌈(1−α)(n+1)⌉ of the
+  calibration half's abstain-question top scores) and checks the bound on the
+  held-out half; a failed check is reported, not thrown. `docs/BENCHMARKS.md`
+  documents the method; no numbers are published until a scored CI run
+  exists.
 - **Eval** (private goldsets): the retrieval harness scores annotated fixtures
   kept outside this repository at any `--fixture` path, and a goldset can now
   carry an optional `provenance` block (`dataset_id`, `created_by`,

@@ -370,6 +370,40 @@ budget), a missing or duplicated shard and any question answered twice or not
 at all. The report records `parameters.shards`; its latency percentiles pool
 the per-question samples of all shards, which ran on runners of the same type.
 
+## Abstention threshold sweep (`abstention-sweep.ts`)
+
+`abstention_min_score` decides when the system stays silent: a question counts
+as answered only when a top-k hit carries a raw retrieval score at or above the
+threshold. Choosing it is a trade-off between answering unanswerable questions
+(false answers) and dropping answerable ones (false abstentions), and the
+sweep makes that trade-off visible instead of guessed.
+
+The sweep needs raw scores, so run the harness with `--capture` first (the
+capture file maps question id → the hits of that question, scores included)
+and feed it together with the golden set that produced it:
+
+```bash
+bun run eval:retrieval -- --capture reports/eval/capture.json ...
+bun run eval:abstention-sweep -- --responses reports/eval/capture.json \
+  --alpha 0.1 --out reports/eval/abstention-sweep --label prod
+```
+
+The report contains a threshold grid (default 0…1 in steps of 0.05) with
+abstention precision and recall, false-answer rate, false-abstention rate and
+the abstention count per threshold — computed by the same
+`abstentionMetrics` the gated harness uses, so a sweep row predicts what a
+live run gated at that value reports.
+
+With `--alpha` the report gains a **split conformal** calibration: the top-hit
+scores of a calibration half of the abstain questions give the threshold at
+the conformal rank ⌈(1−α)(n+1)⌉, which controls the false-answer rate at level
+α without distributional assumptions; the held-out half then *checks* that
+claim and the report says whether the check passed. A failed check is a
+result, not an error — with a small sample or weak score separation the
+guarantee legitimately does not hold, and the honest response is more data,
+not another seed. `--calibration-fraction` (default 0.5) and `--seed`
+(default 42, deterministic) control the split.
+
 ## The eval stack
 
 `compose.eval.yaml` is the eval-only stack: Search + Extract + a **real**
@@ -542,6 +576,6 @@ bun run eval:retrieval -- --collection <name> \
 ## Tests and types
 
 ```bash
-bun run eval:test          # unit tests for metrics, fixture loader, groundedness set, extraction quality
+bun run eval:test          # unit tests for metrics, fixture loader, groundedness set, extraction quality, abstention sweep
 bun run eval:typecheck     # tsc --noEmit for the harness
 ```
