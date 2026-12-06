@@ -18,6 +18,14 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Config** (stability): default-snapshot tests for the Runtime, Gate and
+  Search effective configurations. The effective config for fixed minimal
+  environments is compared against checked-in snapshots; existing defaults are
+  frozen (regeneration via `UPDATE_ENV_SNAPSHOT=1` can only ADD keys and
+  refuses changed or removed ones). Unintended default changes now fail CI.
+
 ## [0.32.5] - 2026-12-01
 
 ### Changed
