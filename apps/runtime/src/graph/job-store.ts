@@ -59,6 +59,17 @@
  * targets one) — the same "no interactive token" situation a scheduled
  * trigger run is already in.
  *
+ * ## Cancellation
+ *
+ * `cancel` moves a not-yet-settled job (`queued`/`running`) to the terminal
+ * `cancelled` state (T14.13 — `POST /v1/responses/:id/cancel`). The
+ * executing attempt is stopped in-process through `job-cancellation.ts`
+ * when it runs on the cancelling replica; a remote replica's attempt cannot
+ * be reached directly, so the store itself is the guarantee: `markRunning`,
+ * `complete`, `fail` and `setProgress` never overwrite a `cancelled` record,
+ * which makes the remote attempt's late writes no-ops. The client-visible
+ * outcome is therefore final at cancel time on every deployment shape.
+ *
  * No `any` at module boundaries.
  */
 
@@ -72,7 +83,13 @@ import {
   type RedisClientLike,
 } from "../util/redis-client.js";
 
-export type JobStatus = "queued" | "running" | "completed" | "failed";
+export type JobStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  /** Terminal state reached via {@link JobStore.cancel}; never overwritten. */
+  | "cancelled";
 
 /**
  * Minimal, SECRET-FREE snapshot of a submission, retained so a retry can
@@ -251,6 +268,17 @@ export interface JobStore {
   /** Marks a job failed with an error message. */
   fail(id: string, error: string): void | Promise<void>;
   /**
+   * Moves a not-yet-settled job (`queued`/`running`) to the terminal
+   * `cancelled` state and clears its lease. Returns `false` (and changes
+   * nothing) when the job is unknown or already terminal — cancelling is
+   * idempotent from the client's point of view. The other lifecycle methods
+   * (`markRunning`/`complete`/`fail`/`setProgress`) treat `cancelled` as
+   * final, so a late write from the executing replica — possibly running on
+   * another replica that has not observed the cancel yet — cannot resurrect
+   * the job.
+   */
+  cancel(id: string): boolean | Promise<boolean>;
+  /**
    * Stores the latest progress snapshot on a job. No-op when the job is
    * unknown or expired. Callers throttle how often they write; the store
    * simply keeps the most recent value.
@@ -330,6 +358,8 @@ export class InMemoryJobStore implements JobStore {
   markRunning(id: string, leaseMs?: number): void {
     const j = this.jobs.get(id);
     if (j === undefined) return;
+    // A cancelled job is terminal — a (re)start must never resurrect it.
+    if (j.status === "cancelled") return;
     j.status = "running";
     j.updatedAt = this.nowIso();
     if (leaseMs !== undefined) {
@@ -375,6 +405,9 @@ export class InMemoryJobStore implements JobStore {
   complete(id: string, result: ChatCompletionResponse): void {
     const j = this.jobs.get(id);
     if (j === undefined) return;
+    // See markRunning — a cancel that landed while the flow was still
+    // executing wins over the attempt's late settlement.
+    if (j.status === "cancelled") return;
     j.status = "completed";
     j.result = result;
     j.updatedAt = this.nowIso();
@@ -384,15 +417,27 @@ export class InMemoryJobStore implements JobStore {
   fail(id: string, error: string): void {
     const j = this.jobs.get(id);
     if (j === undefined) return;
+    if (j.status === "cancelled") return;
     j.status = "failed";
     j.error = error;
     j.updatedAt = this.nowIso();
     delete j.leaseExpiresAt;
   }
 
+  cancel(id: string): boolean {
+    const j = this.jobs.get(id);
+    if (j === undefined) return false;
+    if (j.status !== "queued" && j.status !== "running") return false;
+    j.status = "cancelled";
+    j.updatedAt = this.nowIso();
+    delete j.leaseExpiresAt;
+    return true;
+  }
+
   setProgress(id: string, progress: JobProgress): void {
     const j = this.jobs.get(id);
     if (j === undefined) return;
+    if (j.status === "cancelled") return;
     j.progress = progress;
     j.updatedAt = this.nowIso();
   }
@@ -490,14 +535,21 @@ export class RedisJobStore implements JobStore {
     return rec;
   }
 
-  /** Read-modify-write a job, preserving its TTL. No-op on unknown/expired id. */
+  /**
+   * Read-modify-write a job, preserving its TTL. No-op on unknown/expired id.
+   * With `preserveCancelled`, a record already in the terminal `cancelled`
+   * state is never rewritten — the in-flight attempt (possibly on another
+   * replica that has not observed the cancel) must not resurrect the job.
+   */
   private async mutate(
     id: string,
     fn: (rec: JobRecord) => void,
+    preserveCancelled = false,
   ): Promise<void> {
     try {
       const rec = await this.get(id);
       if (rec === undefined) return;
+      if (preserveCancelled && rec.status === "cancelled") return;
       fn(rec);
       rec.updatedAt = new Date().toISOString();
       await this.client.send("SET", [
@@ -527,27 +579,34 @@ export class RedisJobStore implements JobStore {
   private static readonly RUNNING_INDEX_KEY = "aiperator:jobs:running";
 
   async markRunning(id: string, leaseMs?: number): Promise<void> {
-    await this.mutate(id, (r) => {
-      r.status = "running";
-      if (leaseMs !== undefined) {
-        r.leaseExpiresAt = new Date(Date.now() + leaseMs).toISOString();
-      } else {
-        delete r.leaseExpiresAt;
-      }
-    });
-    if (leaseMs !== undefined) {
-      try {
-        await this.client.send("ZADD", [
-          RedisJobStore.RUNNING_INDEX_KEY,
-          String(Date.now() + leaseMs),
-          id,
-        ]);
-      } catch (err) {
-        this.logger?.warn("Job running-index ZADD error", {
-          id,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
+    await this.mutate(
+      id,
+      (r) => {
+        r.status = "running";
+        if (leaseMs !== undefined) {
+          r.leaseExpiresAt = new Date(Date.now() + leaseMs).toISOString();
+        } else {
+          delete r.leaseExpiresAt;
+        }
+      },
+      true,
+    );
+    if (leaseMs === undefined) return;
+    // Only index a job that actually reached `running` — a cancelled job's
+    // markRunning was a no-op above and must not re-enter the lease index.
+    const rec = await this.get(id);
+    if (rec?.status !== "running") return;
+    try {
+      await this.client.send("ZADD", [
+        RedisJobStore.RUNNING_INDEX_KEY,
+        String(Date.now() + leaseMs),
+        id,
+      ]);
+    } catch (err) {
+      this.logger?.warn("Job running-index ZADD error", {
+        id,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
@@ -630,27 +689,51 @@ export class RedisJobStore implements JobStore {
   }
 
   async complete(id: string, result: ChatCompletionResponse): Promise<void> {
-    await this.mutate(id, (r) => {
-      r.status = "completed";
-      r.result = result;
-      delete r.leaseExpiresAt;
-    });
+    await this.mutate(
+      id,
+      (r) => {
+        r.status = "completed";
+        r.result = result;
+        delete r.leaseExpiresAt;
+      },
+      true,
+    );
     await this.removeFromRunningIndex(id);
   }
 
   async fail(id: string, error: string): Promise<void> {
-    await this.mutate(id, (r) => {
-      r.status = "failed";
-      r.error = error;
-      delete r.leaseExpiresAt;
-    });
+    await this.mutate(
+      id,
+      (r) => {
+        r.status = "failed";
+        r.error = error;
+        delete r.leaseExpiresAt;
+      },
+      true,
+    );
     await this.removeFromRunningIndex(id);
   }
 
-  async setProgress(id: string, progress: JobProgress): Promise<void> {
+  async cancel(id: string): Promise<boolean> {
+    const rec = await this.get(id);
+    if (rec === undefined) return false;
+    if (rec.status !== "queued" && rec.status !== "running") return false;
     await this.mutate(id, (r) => {
-      r.progress = progress;
+      r.status = "cancelled";
+      delete r.leaseExpiresAt;
     });
+    await this.removeFromRunningIndex(id);
+    return true;
+  }
+
+  async setProgress(id: string, progress: JobProgress): Promise<void> {
+    await this.mutate(
+      id,
+      (r) => {
+        r.progress = progress;
+      },
+      true,
+    );
   }
 
   async get(id: string): Promise<JobRecord | undefined> {

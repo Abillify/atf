@@ -286,6 +286,63 @@ describe("RedisJobStore", () => {
       expect(await store.requeueForRetry("nope")).toBeUndefined();
     });
   });
+
+  describe("cancel (T14.13)", () => {
+    it("cancels a running job, clears the lease and leaves the running index", async () => {
+      const redis = new FakeRedis();
+      const store = new RedisJobStore(redis);
+      await store.create({ id: "job-c1", model: "flow-c", owner: "tenant-x" });
+      await store.markRunning("job-c1", 60_000);
+      expect(await store.cancel("job-c1")).toBe(true);
+      const rec = await store.get("job-c1");
+      expect(rec?.status).toBe("cancelled");
+      expect(rec?.leaseExpiresAt).toBeUndefined();
+      expect(redis.zsets.get("aiperator:jobs:running")?.has("job-c1")).toBeFalsy();
+    });
+
+    it("cancels a queued job", async () => {
+      const redis = new FakeRedis();
+      const store = new RedisJobStore(redis);
+      await store.create({ id: "job-c2", model: "flow-c" });
+      expect(await store.cancel("job-c2")).toBe(true);
+      expect((await store.get("job-c2"))?.status).toBe("cancelled");
+    });
+
+    it("returns false for an unknown or terminal job", async () => {
+      const redis = new FakeRedis();
+      const store = new RedisJobStore(redis);
+      expect(await store.cancel("nope")).toBe(false);
+      await store.create({ id: "job-c3", model: "flow-c" });
+      await store.complete("job-c3", sampleResult);
+      expect(await store.cancel("job-c3")).toBe(false);
+      expect((await store.get("job-c3"))?.status).toBe("completed");
+    });
+
+    it("a cancel on one replica wins over a late settlement on another", async () => {
+      const redis = new FakeRedis(); // shared backing store
+      const replicaA = new RedisJobStore(redis);
+      const replicaB = new RedisJobStore(redis);
+      await replicaA.create({ id: "job-c4", model: "flow-c" });
+      await replicaA.markRunning("job-c4", 60_000);
+      // Replica B cancels while A's attempt is still executing.
+      expect(await replicaB.cancel("job-c4")).toBe(true);
+      await replicaA.complete("job-c4", sampleResult);
+      expect((await replicaA.get("job-c4"))?.status).toBe("cancelled");
+      expect((await replicaA.get("job-c4"))?.result).toBeUndefined();
+      await replicaA.fail("job-c4", "too late");
+      expect((await replicaA.get("job-c4"))?.status).toBe("cancelled");
+    });
+
+    it("markRunning never re-registers a cancelled job in the lease index", async () => {
+      const redis = new FakeRedis();
+      const store = new RedisJobStore(redis);
+      await store.create({ id: "job-c5", model: "flow-c" });
+      await store.cancel("job-c5");
+      await store.markRunning("job-c5", 60_000);
+      expect((await store.get("job-c5"))?.status).toBe("cancelled");
+      expect(redis.zsets.get("aiperator:jobs:running")?.has("job-c5")).toBeFalsy();
+    });
+  });
 });
 
 describe("RedisJobStore.setProgress", () => {
