@@ -1237,6 +1237,39 @@ export const FlowDefinitionSchema: z.ZodType<FlowDefinition> = z.object({
 		.describe(
 			"Service objectives for this flow. The Runtime evaluates them over the last `window` executions per replica; breaches show in GET /monitoring/flow-health and as aiperator_flow_slo_breach_total.",
 		),
+	topicGuard: z
+		.object({
+			allow: z
+				.array(z.string().trim().min(1).max(500))
+				.min(1)
+				.max(200)
+				.optional(),
+			deny: z
+				.array(z.string().trim().min(1).max(500))
+				.min(1)
+				.max(200)
+				.optional(),
+			threshold: z.number().gt(0).max(1).optional(),
+			onViolation: z.enum(["refuse", "flag"]).optional(),
+			refuseMessage: z.string().trim().min(1).max(2000).optional(),
+		})
+		.superRefine((guard, ctx) => {
+			// An empty guard would embed the message against nothing and deny
+			// every request with an allow list — require at least one example.
+			if (
+				guard.allow === undefined &&
+				guard.deny === undefined
+			) {
+				ctx.addIssue({
+					code: z.ZodIssueCode.custom,
+					message: "topicGuard needs at least one example in allow or deny",
+				});
+			}
+		})
+		.optional()
+		.describe(
+			"Embedding-based topic guard: the latest user message is compared to the example sentences by cosine similarity. A deny match — or, with a non-empty allow list, no match at or above `threshold` (default 0.7) — is a violation: `refuse` (default) answers with `refuseMessage` before any node runs, `flag` records it and continues. Needs EMBEDDING_MODEL; without it or on embedding failure the guard fails open. Absent: no embedding call.",
+		),
 	nodes: z
 		.array(FlowNodeSchema)
 		.min(1)

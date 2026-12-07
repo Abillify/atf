@@ -163,6 +163,50 @@
       },
       "additionalProperties": false
     },
+    "topicGuard": {
+      "description": "Embedding-based topic guard: the latest user message is compared to the example sentences by cosine similarity. A deny match — or, with a non-empty allow list, no match at or above `threshold` (default 0.7) — is a violation: `refuse` (default) answers with `refuseMessage` before any node runs, `flag` records it and continues. Needs EMBEDDING_MODEL; without it or on embedding failure the guard fails open. Absent: no embedding call.",
+      "type": "object",
+      "properties": {
+        "allow": {
+          "minItems": 1,
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "deny": {
+          "minItems": 1,
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "threshold": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "onViolation": {
+          "type": "string",
+          "enum": [
+            "refuse",
+            "flag"
+          ]
+        },
+        "refuseMessage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      },
+      "additionalProperties": false
+    },
     "nodes": {
       "minItems": 1,
       "maxItems": 100,

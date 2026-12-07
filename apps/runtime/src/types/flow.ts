@@ -650,6 +650,17 @@ export interface FlowDefinition {
    * Evaluation never interferes with the execution itself.
    */
   slo?: FlowServiceObjectives;
+  /**
+   * Embedding-based topic guard (T14.10). The latest user message is embedded
+   * and compared to the example sentences by cosine similarity: a strong match
+   * on a `deny` example — or, when `allow` is non-empty, no match above
+   * `threshold` — is a violation, handled per `onViolation` (`refuse` answers
+   * with `refuseMessage` before any node runs; `flag` lets the run proceed and
+   * records the verdict). Needs an embedding model (`EMBEDDING_MODEL`);
+   * without one, or when embedding fails, the guard fails open and never
+   * blocks. Absent → no embedding call at all (behaviour unchanged).
+   */
+  topicGuard?: FlowTopicGuard;
   /** Flow nodes — between 1 and 100 */
   nodes: FlowNode[];
   /** Flow edges — between 0 and 500 */
@@ -700,6 +711,36 @@ export interface FlowServiceObjectives {
   maxTokensP50?: number;
   /** Upper bound for the share of errored executions in the window (0..1). */
   maxErrorRate?: number;
+}
+
+/**
+ * Embedding-based topic guard declared by a flow (`topicGuard` block).
+ * Implemented by `TopicGuardEvaluator` in `graph/topic-guard.ts`; enforced
+ * centrally in `executeFlow` before the graph runs. Both lists are example
+ * sentences, not patterns — classification is by cosine similarity, so
+ * paraphrases of an example match without any keyword overlap.
+ */
+export interface FlowTopicGuard {
+  /**
+   * Example sentences of topics the flow handles. When non-empty, a request
+   * that matches NONE of them above `threshold` is a violation.
+   */
+  allow?: string[];
+  /** Example sentences of topics the flow must not handle. */
+  deny?: string[];
+  /**
+   * Cosine-similarity cut-off in (0, 1]; default 0.7. A similarity at or above
+   * it counts as a match.
+   */
+  threshold?: number;
+  /**
+   * `refuse` (default): answer with `refuseMessage` and end the run before any
+   * node executes. `flag`: run normally, record the violation in metrics and
+   * the debug trace only.
+   */
+  onViolation?: "refuse" | "flag";
+  /** Answer for a refused run; defaults to a neutral refusal. */
+  refuseMessage?: string;
 }
 
 /**

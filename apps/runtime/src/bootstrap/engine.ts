@@ -51,7 +51,8 @@ import {
   type LlmProviderFactory,
 } from "../graph/graph-engine.js";
 import { ProviderKeyPool } from "../graph/provider-key-pool.js";
-import { createLlmProvider } from "../graph/llm-factory.js";
+import { createEmbeddingProvider, createLlmProvider } from "../graph/llm-factory.js";
+import { AiSdkEmbedder, FallbackEmbedder } from "../graph/semantic-cache.js";
 import { createCheckpointer } from "../graph/checkpointer.js";
 import { createRedisThreadLock } from "../graph/thread-lock.js";
 import { createConcurrencyLimiterFromFactory } from "../graph/distributed-semaphore.js";
@@ -261,6 +262,36 @@ export async function buildEngine(
     }
   }
 
+  // ── Topic guard embedder (T14.10) ──────────────────────────────────────────
+  // Independent of the RAG embedder (which only exists with a vector store):
+  // a flow may declare `topicGuard` in any deployment that has an embedding
+  // model. Construction is I/O-free (the provider SDK is only contacted on the
+  // first embed call), so building it eagerly costs nothing when no flow uses
+  // the guard. Same primary/fallback shape as the shared embedder in cache.ts.
+  let topicGuardEmbedder: Embedder | undefined;
+  if (config.embeddingModel !== undefined) {
+    try {
+      const guardPrimary = new AiSdkEmbedder(
+        createEmbeddingProvider(config.embeddingModel, config),
+      );
+      topicGuardEmbedder =
+        config.embeddingFallbackModel !== undefined
+          ? new FallbackEmbedder(
+              guardPrimary,
+              new AiSdkEmbedder(
+                createEmbeddingProvider(config.embeddingFallbackModel, config),
+              ),
+              logger,
+              config.embeddingExpectedDimension,
+            )
+          : guardPrimary;
+    } catch (err) {
+      logger.warn("Failed to create topic guard embedding model", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   // ── Graph engine ───────────────────────────────────────────────────────────
   const providerCircuitBreaker = createProviderCircuitBreaker();
   // Flow service objectives (flow `slo` block): process-local ring buffers per
@@ -296,6 +327,7 @@ export async function buildEngine(
     reranker,
     toolOutputValidator,
     ...(externalGuardrails !== undefined ? { externalGuardrails } : {}),
+    ...(topicGuardEmbedder !== undefined ? { topicGuardEmbedder } : {}),
     providerCircuitBreaker,
     ...(isProviderWithinBudget !== undefined
       ? { isProviderWithinBudget }

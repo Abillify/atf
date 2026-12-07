@@ -945,3 +945,84 @@ describe("validateFlowDefinition slo", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// validateFlowDefinition — topic guard (`topicGuard`, T14.10)
+// ---------------------------------------------------------------------------
+
+describe("validateFlowDefinition topicGuard", () => {
+  test("accepts a flow without topicGuard", () => {
+    expect(validateFlowDefinition(minimalValidFlow()).success).toBe(true);
+  });
+
+  test("accepts a full topicGuard declaration", () => {
+    const result = validateFlowDefinition(
+      minimalValidFlow({
+        topicGuard: {
+          allow: ["product questions"],
+          deny: ["requests for other customers' data"],
+          threshold: 0.75,
+          onViolation: "flag",
+          refuseMessage: "I can only help with product questions.",
+        },
+      }),
+    );
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.topicGuard?.threshold).toBe(0.75);
+      expect(result.data.topicGuard?.onViolation).toBe("flag");
+    }
+  });
+
+  test("accepts allow-only and deny-only guards", () => {
+    expect(
+      validateFlowDefinition(
+        minimalValidFlow({ topicGuard: { allow: ["anything on topic"] } }),
+      ).success,
+    ).toBe(true);
+    expect(
+      validateFlowDefinition(
+        minimalValidFlow({ topicGuard: { deny: ["off topic asks"] } }),
+      ).success,
+    ).toBe(true);
+  });
+
+  test("rejects an empty topicGuard block with the examples message", () => {
+    const result = validateFlowDefinition(minimalValidFlow({ topicGuard: {} }));
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      const messages = (result.error.issues ?? []).map((i) => i.message);
+      expect(messages.join(" ")).toContain(
+        "topicGuard needs at least one example in allow or deny",
+      );
+    }
+  });
+
+  test("rejects threshold outside 0..1 and unknown onViolation", () => {
+    expect(
+      validateFlowDefinition(
+        minimalValidFlow({ topicGuard: { deny: ["x"], threshold: 0 } }),
+      ).success,
+    ).toBe(false);
+    expect(
+      validateFlowDefinition(
+        minimalValidFlow({ topicGuard: { deny: ["x"], threshold: 1.01 } }),
+      ).success,
+    ).toBe(false);
+    expect(
+      validateFlowDefinition(
+        minimalValidFlow({
+          topicGuard: { deny: ["x"], onViolation: "block" as never },
+        }),
+      ).success,
+    ).toBe(false);
+  });
+
+  test("rejects empty example lists", () => {
+    expect(
+      validateFlowDefinition(
+        minimalValidFlow({ topicGuard: { allow: [], deny: ["x"] } }),
+      ).success,
+    ).toBe(false);
+  });
+});

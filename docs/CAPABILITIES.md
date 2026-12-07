@@ -370,6 +370,17 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   blocks) counted in `aiperator_external_guardrail_error_total`. Calls use the protected
   egress client; the external output check covers the non-streaming path. Unset = no client,
   behaviour unchanged.
+- **Flow topic guard.** An individual flow can restrict itself to its own topics with a
+  top-level `topicGuard` block: `allow` and `deny` hold example sentences, and the latest
+  user message is classified by cosine similarity (threshold default 0.7) — a deny match
+  always violates, and with an `allow` list a message matching nothing above the threshold
+  violates too. `onViolation: refuse` (default) answers with `refuseMessage` before any
+  node, span or model call runs, so a refusal costs one embedding call; `flag` records the
+  verdict (`aiperator_topic_guard_total`) and lets the flow run, which is how a guard is
+  tuned against real traffic before switching it to refuse. Example vectors are memoised
+  per sentence; the guard needs `EMBEDDING_MODEL` and fails open without it or on any
+  embedding error — a flow without the field never calls the embedder. See
+  `deploy/examples/flows/09-topic-guard.yaml`.
 - **Content trust across services.** The taint signal survives the hop between services:
   Search labels every document-read response (per item and envelope, worst hit wins), the
   Runtime parses the labels into retrieved chunks and taints the execution on a `suspected`

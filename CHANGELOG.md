@@ -20,6 +20,20 @@ releases:
 
 ### Added
 
+- **Runtime** (topic guard): flows may declare a top-level `topicGuard` block
+  (`allow`, `deny`, `threshold`, `onViolation`, `refuseMessage`) that gates the
+  whole execution on embedding similarity of the latest user message. A deny
+  example at or above `threshold` (default 0.7) always violates
+  (`denied_topic`); with an `allow` list present, a message matching nothing
+  above it violates too (`no_allowed_topic`). `onViolation: refuse` (the
+  default) answers with `refuseMessage` before any node, span or model call —
+  a refusal costs one embedding call and nothing else; `flag` logs, counts
+  (`aiperator_topic_guard_total`) and lets the flow run. Example vectors are
+  memoised per sentence, so steady state is one embedding per request. The
+  guard fails open everywhere: no `EMBEDDING_MODEL`, a failing embedding call
+  or a non-string message never block a flow that would otherwise run, and a
+  flow without the field never touches the embedder. See
+  `deploy/examples/flows/09-topic-guard.yaml`.
 - **Runtime** (external guardrails): `GUARDRAIL_PROVIDERS` (JSON list of
   `name`, `url`, `directions`, `failMode`, `timeoutMs`) connects third-party
   guardrail services over one fixed HTTP protocol

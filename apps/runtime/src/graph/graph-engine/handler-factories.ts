@@ -101,7 +101,8 @@ import {
   setGenAiRequestAttributes,
   setGenAiResponseAttributes,
 } from "../../observability/gen-ai-semconv.js";
-import { makeErrorChunk, batchBySerializedBytes } from "../exec-runtime.js";
+import { makeErrorChunk, makeTokenChunk, batchBySerializedBytes } from "../exec-runtime.js";
+import { TopicGuardEvaluator, TOPIC_GUARD_DEFAULT_REFUSAL } from "../topic-guard.js";
 import type {
   ExecRuntime,
   UsageAccumulator,
@@ -206,6 +207,15 @@ export interface GraphEngineOptions {
   /** T14.9: external guardrail providers — see ExecRuntime.externalGuardrails. */
   externalGuardrails?: import("../external-guardrails.js").ExternalGuardrailClient;
   /**
+   * Embedder for the flow-level topic guard (T14.10, flow field
+   * `topicGuard`). Independent of the RAG embedder: a flow can declare a
+   * topic guard even without a vector store. Defaults to undefined — a
+   * flow declaring `topicGuard` without an embedder logs a warning, counts
+   * `aiperator_topic_guard_total{outcome="no_embedder"}` and runs unguarded
+   * (fail-open).
+   */
+  topicGuardEmbedder?: Embedder;
+  /**
    * Opt-in answer citation index (`CITATION_INDEX_ENABLED` + `DATABASE_URL`).
    * When set, every successful execution with a final answer records which of
    * its registered chunks the answer cited — asynchronously, after the
@@ -300,6 +310,10 @@ class GraphEngineServiceImpl implements GraphEngineService {
   private readonly externalGuardrails:
     | import("../external-guardrails.js").ExternalGuardrailClient
     | undefined;
+  /** T14.10: embedder for the flow-level topic guard — see GraphEngineOptions. */
+  private readonly topicGuardEmbedder: Embedder | undefined;
+  /** Created lazily on the first flow that declares a `topicGuard` (T14.10). */
+  private topicGuardEvaluator: TopicGuardEvaluator | undefined;
 
   /** Optional transient store for generated media served over `/media/:id`. */
   private readonly mediaStore: MediaStore | undefined;
@@ -360,6 +374,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       reranker,
       toolOutputValidator,
       externalGuardrails,
+      topicGuardEmbedder,
       providerCircuitBreaker,
       isProviderWithinBudget,
       citationIndex,
@@ -398,6 +413,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
     this.reranker = reranker;
     this.toolOutputValidator = toolOutputValidator;
     this.externalGuardrails = externalGuardrails;
+    this.topicGuardEmbedder = topicGuardEmbedder;
     this.citationIndex = citationIndex;
     this.flowSlo = flowSlo;
     this.semaphore = new Semaphore(
@@ -739,6 +755,93 @@ class GraphEngineServiceImpl implements GraphEngineService {
 
     const executionId = ctx.executionId;
     const model = flowId;
+
+    // Flow-level topic guard (T14.10): embedding similarity of the last user
+    // message against the flow's allow/deny examples. Runs before any span,
+    // trace, thread lock or model call — a refusal costs nothing but the
+    // guard embedding itself. Fail-open on any error: the guard must never
+    // break a flow that would otherwise run.
+    if (resolvedFlow.topicGuard !== undefined) {
+      const guard = resolvedFlow.topicGuard;
+      const guardOnViolation = guard.onViolation ?? "refuse";
+      if (this.topicGuardEmbedder === undefined) {
+        this.logger?.warn(
+          "Flow declares topicGuard but no embedding model is configured — running unguarded",
+          { flowId },
+        );
+        this.metrics.recordCounter("aiperator_topic_guard_total", {
+          flow: flowId,
+          outcome: "no_embedder",
+        });
+      } else {
+        this.topicGuardEvaluator ??= new TopicGuardEvaluator(
+          this.topicGuardEmbedder,
+        );
+        const guardText = [...messages]
+          .reverse()
+          .find((m) => m.role === "user")?.content;
+        const verdict = await this.topicGuardEvaluator.evaluate(
+          guard,
+          typeof guardText === "string" ? guardText : "",
+        );
+        if (verdict.violated) {
+          if (guardOnViolation === "flag") {
+            this.logger?.warn(
+              "Topic guard violation flagged (execution continues)",
+              {
+                flowId,
+                executionId,
+                reason: verdict.reason,
+                bestDeny: verdict.bestDeny,
+                bestAllow: verdict.bestAllow,
+              },
+            );
+            this.metrics.recordCounter("aiperator_topic_guard_total", {
+              flow: flowId,
+              outcome: "flagged",
+            });
+          } else {
+            this.logger?.info("Topic guard refused execution", {
+              flowId,
+              executionId,
+              reason: verdict.reason,
+              bestDeny: verdict.bestDeny,
+              bestAllow: verdict.bestAllow,
+            });
+            this.metrics.recordCounter("aiperator_topic_guard_total", {
+              flow: flowId,
+              outcome: "refused",
+            });
+            // Nothing is open yet except a locally owned deadline timer
+            // (direct callers only — executeFlow clears its own).
+            if (timer !== undefined) clearTimeout(timer);
+            await onChunk(
+              makeTokenChunk(
+                crypto.randomUUID(),
+                model,
+                guard.refuseMessage ?? TOPIC_GUARD_DEFAULT_REFUSAL,
+              ),
+            );
+            await onDone({
+              prompt_tokens: 0,
+              completion_tokens: 0,
+              total_tokens: 0,
+            });
+            return;
+          }
+        } else if (verdict.reason === "error") {
+          this.logger?.warn("Topic guard failed — continuing unguarded", {
+            flowId,
+            executionId,
+            error: verdict.error,
+          });
+          this.metrics.recordCounter("aiperator_topic_guard_total", {
+            flow: flowId,
+            outcome: "error",
+          });
+        }
+      }
+    }
 
     // --- Distributed tracing: one flow span (child of the inbound caller
     // trace when present), with a child span per executed node. ---
