@@ -13,7 +13,7 @@
     },
     "apps/control": {
       "name": "@atf/control",
-      "version": "0.32.4",
+      "version": "0.32.5",
       "dependencies": {
         "@atf/canonical-json": "workspace:1.0.1",
         "@atf/security-kit": "workspace:1.4.0",
@@ -49,7 +49,7 @@
     },
     "apps/extract": {
       "name": "@atf/extract",
-      "version": "0.32.4",
+      "version": "0.32.5",
       "dependencies": {
         "@atf/canonical-json": "workspace:1.0.1",
         "@atf/erasure-contract": "workspace:1.0.1",
@@ -60,7 +60,7 @@
         "express": "5.3.0",
         "fast-xml-parser": "5.12.1",
         "fflate": "0.8.3",
-        "jose": "6.2.15",
+        "jose": "6.2.19",
         "multer": "2.5.0",
         "pg": "8.23.1",
         "pino": "10.4.0",
@@ -85,7 +85,7 @@
     },
     "apps/gate": {
       "name": "@atf/gate",
-      "version": "0.32.4",
+      "version": "0.32.5",
       "dependencies": {
         "@atf/canonical-json": "workspace:1.0.1",
         "@atf/erasure-contract": "workspace:1.0.1",
@@ -100,7 +100,7 @@
         "cors": "2.8.6",
         "express": "5.3.0",
         "express-rate-limit": "8.7.5",
-        "jose": "6.2.15",
+        "jose": "6.2.19",
         "knex": "3.3.0",
         "mqtt": "5.16.1",
         "mysql2": "3.24.6",
@@ -158,7 +158,7 @@
     },
     "apps/runtime": {
       "name": "@atf/runtime",
-      "version": "0.32.4",
+      "version": "0.32.5",
       "dependencies": {
         "@ai-sdk/amazon-bedrock": "5.0.150",
         "@ai-sdk/anthropic": "4.0.111",
@@ -184,7 +184,7 @@
         "ai": "7.0.184",
         "chokidar": "6.0.0",
         "hono": "4.13.23",
-        "jose": "6.2.15",
+        "jose": "6.2.19",
         "yaml": "2.9.1",
         "zod": "4.6.7",
       },
@@ -196,7 +196,7 @@
     },
     "apps/search": {
       "name": "@atf/search",
-      "version": "0.32.4",
+      "version": "0.32.5",
       "dependencies": {
         "@atf/canonical-json": "workspace:1.0.1",
         "@atf/erasure-contract": "workspace:1.0.1",
@@ -208,7 +208,7 @@
         "@aws-sdk/client-bedrock-runtime": "3.1179.0",
         "@modelcontextprotocol/sdk": "1.32.2",
         "express": "5.3.0",
-        "jose": "6.2.15",
+        "jose": "6.2.19",
         "pg": "8.23.1",
         "pino": "10.4.0",
         "pino-http": "11.0.0",
@@ -231,7 +231,7 @@
     },
     "integration/system": {
       "name": "@atf/system-integration",
-      "version": "0.32.4",
+      "version": "0.32.5",
       "dependencies": {
         "@atf/contract-adapter": "workspace:1.0.0",
         "@atf/evidence-contract": "workspace:1.1.1",
@@ -359,7 +359,7 @@
       "name": "@atf/security-kit",
       "version": "1.4.0",
       "dependencies": {
-        "jose": "6.2.15",
+        "jose": "6.2.19",
         "undici": "8.12.4",
       },
       "devDependencies": {
@@ -657,13 +657,13 @@
 
     "@next/swc-darwin-x64": ["@next/swc-darwin-x64@16.4.6", "", { "os": "darwin", "cpu": "x64" }, "sha512-eIPGZIqC+8JKaeZmvnCANJQF4xWkkHqSnAAajtFxgwDMAOnCgxNvP52SeWZ41PyVwoe+Le/NQuZSaQ8j7YshSA=="],
 
-    "@next/swc-linux-arm64-gnu": ["@next/swc-linux-arm64-gnu@16.4.6", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-9nI6O8vvczH2D9ZNdMGqb/3NuT15T9ksOZnAmx9/gjF2cOi74+xxyf1Hk96uIMfm14c9y6wHeBq6SH8g6udvcA=="],
+    "@next/swc-linux-arm64-gnu": ["@next/swc-linux-arm64-gnu@16.4.6", "", { "os": "linux", "cpu": "arm64" }, "sha512-9nI6O8vvczH2D9ZNdMGqb/3NuT15T9ksOZnAmx9/gjF2cOi74+xxyf1Hk96uIMfm14c9y6wHeBq6SH8g6udvcA=="],
 
-    "@next/swc-linux-arm64-musl": ["@next/swc-linux-arm64-musl@16.4.6", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-7/qPhTxDp2ScluOJOhLuhWmlA17o1yZ0SIgpISBCpBxXgtnK4+KGywBpFkfLPiU1rnSM1faFGzYkH6i7JdTrqA=="],
+    "@next/swc-linux-arm64-musl": ["@next/swc-linux-arm64-musl@16.4.6", "", { "os": "linux", "cpu": "arm64" }, "sha512-7/qPhTxDp2ScluOJOhLuhWmlA17o1yZ0SIgpISBCpBxXgtnK4+KGywBpFkfLPiU1rnSM1faFGzYkH6i7JdTrqA=="],
 
-    "@next/swc-linux-x64-gnu": ["@next/swc-linux-x64-gnu@16.4.6", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-oOpbNa8XOW1qCGd9VvzC4fbkkRxEls7/WI6tz+YHC0xRA7KpV1U7DrAnCPjzVyOk/karzWEepCOcTIDmwK8FwQ=="],
+    "@next/swc-linux-x64-gnu": ["@next/swc-linux-x64-gnu@16.4.6", "", { "os": "linux", "cpu": "x64" }, "sha512-oOpbNa8XOW1qCGd9VvzC4fbkkRxEls7/WI6tz+YHC0xRA7KpV1U7DrAnCPjzVyOk/karzWEepCOcTIDmwK8FwQ=="],
 
-    "@next/swc-linux-x64-musl": ["@next/swc-linux-x64-musl@16.4.6", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-aM8CZ+OR2EwXaAYw7KGkW2GDmNDsLBIRe1MMRZCJPTdw/xhTD0IMUVO4sf3KqrzuRouGzwwLZn34+gFeVXiUQA=="],
+    "@next/swc-linux-x64-musl": ["@next/swc-linux-x64-musl@16.4.6", "", { "os": "linux", "cpu": "x64" }, "sha512-aM8CZ+OR2EwXaAYw7KGkW2GDmNDsLBIRe1MMRZCJPTdw/xhTD0IMUVO4sf3KqrzuRouGzwwLZn34+gFeVXiUQA=="],
 
     "@next/swc-win32-arm64-msvc": ["@next/swc-win32-arm64-msvc@16.4.6", "", { "os": "win32", "cpu": "arm64" }, "sha512-U0p7/tEtqvHX2crhd841CDwKtp5CFkKXVjOhmfccR3Pvp64sj8KBwRqsvltqLOwVBbj0NtkxwXSDpEHYGbxeXQ=="],
 
@@ -1387,7 +1387,7 @@
 
     "jiti": ["jiti@2.7.0", "", { "bin": { "jiti": "lib/jiti-cli.mjs" } }, "sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ=="],
 
-    "jose": ["jose@6.2.15", "", {}, "sha512-qdF6ewcZARtef63fJ9AKKZPgxw+t7USH6HLXYcD4CrdmSvDp79rpJSPFEKc90QBeGS63u1KQtN2MZQHC0yDIzA=="],
+    "jose": ["jose@6.2.19", "", {}, "sha512-NnThKzdK4dJTUQOBoMB0bF3Xmw4EtbFTo4xzeLaoBwcuOdBVDQcKB3/86DUTWjVMXkZOdaqZVo2OU6DllhS+9Q=="],
 
     "js-tiktoken": ["js-tiktoken@1.0.21", "", { "dependencies": { "base64-js": "^1.5.1" } }, "sha512-biOj/6M5qdgx5TKjDnFT1ymSpM5tbd3ylwDtrQvFQSu0Z7bBYko2dF+W/aUkXUPuk6IVpRxk/3Q2sHOzGlS36g=="],
 
