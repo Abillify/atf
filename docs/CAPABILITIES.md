@@ -838,6 +838,14 @@ the security value of the control depends on knowing which paths it does not cov
   (`AUTHN_MODE`, `JWT_*`, `OIDC_*`).
 - **Issuer to tenant binding.** With several trusted issuers, `JWT_ISSUER_TENANTS` limits the
   tenants each issuer may claim; other combinations get 401.
+- **Content-logging mode.** A tenant (or a single API key, overriding the tenant) can set
+  `contentLogging: "metadata-only"` so prompts and answers never persist in operational
+  stores: debug traces, replay snapshots, execution history (including the live SSE
+  stream), shadow comparisons, and the semantic cache keep metadata, counts, and hashes
+  only. Such runs cannot be replayed or optimized — the routes answer with an explicit
+  hint instead of an empty result. Default `full`; receipts and the audit chain are
+  unaffected (they store hashes anyway). Set via `POST`/`PATCH /admin/tenants` and
+  `POST /admin/tenants/:id/keys`.
 - **Token and key rotation.** Search and Extract accept `API_TOKEN_NEXT` next to `API_TOKEN`
   during a rotation; API keys can be peppered (`API_KEY_PEPPER`, lazy hash migration).
 - **Transport security.** Search and Extract can serve HTTPS and verify client certificates

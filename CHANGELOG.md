@@ -20,6 +20,22 @@ releases:
 
 ### Added
 
+- **Runtime** (content-logging mode per tenant or API key): a tenant — or a
+  single API key, overriding its tenant — can set
+  `contentLogging: "metadata-only"` so prompt and answer text never persist in
+  operational stores. The mode is resolved once per request during
+  authentication (the key attribute wins; the JWT path uses a TTL-cached
+  tenant lookup) and enforced at the single write point of each store: debug
+  traces drop message and node payloads, replay snapshots are stored without
+  content, execution-history events are stripped before recording and before
+  the live SSE broadcast, shadow sampling skips the run, and the semantic
+  cache never ingests it. Replay, the optimizer, and evaluation-dataset
+  generation refuse such executions with an explicit hint (HTTP 409, type
+  `content_logging_metadata_only`) instead of an empty result. Receipts and
+  the audit chain are unchanged — they carry hashes and metadata only. The
+  attribute is managed through `POST`/`PATCH /admin/tenants` and
+  `POST /admin/tenants/:id/keys` (migration 58, additive, nullable). Default
+  `full`: a deployment that sets nothing behaves exactly as before.
 - **Runtime** (compliance policy inheritance and scopes): a
   `compliance-policy.yaml` may now set `extends: <ref>` to inherit a base
   policy and `scopes: [...]` to govern only matching requests (ADR-0009
