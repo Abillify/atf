@@ -23,7 +23,15 @@ export const DECISION_RECEIPT_TYPE = "atf.decision-receipt";
 export const DECISION_RECEIPT_VERSION = 1;
 
 /** What a receipt attests. */
-export type DecisionReceiptKind = "chat_completion" | "tool_call";
+export type DecisionReceiptKind =
+  | "chat_completion"
+  | "tool_call"
+  /**
+   * One governed proxy-endpoint call (T14.14): an embeddings, images or rerank
+   * request served without a flow. Same payload shape, so a verifier needs no
+   * new logic — only the `flow_id` marker `proxy/<endpoint>` is new.
+   */
+  | "proxy_endpoint";
 
 /** SHA-256 hex digests over the policy artifacts in force at execution time. */
 export interface ReceiptPolicyHashes {
