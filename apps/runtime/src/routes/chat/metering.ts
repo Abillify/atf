@@ -44,6 +44,8 @@ import type { ModelQualityRegistry } from "../../graph/model-quality.js";
 import type { ByokResolver } from "../../graph/tenant-provider-keys.js";
 import type { IdempotencyStore } from "../../graph/idempotency-store.js";
 import { createProgressWriteThrottle, type JobStore } from "../../graph/job-store.js";
+import { combineAbortSignals } from "../../graph/exec-runtime.js";
+import { registerJobAbortController } from "./job-cancellation.js";
 import { registerHarnessProgressSink } from "../../graph/agent-harness/progress-event.js";
 import type { LlmConfig } from "../../types/flow.js";
 import {
@@ -1262,6 +1264,20 @@ async function runJobAttempt(opts: {
     (progress) => progressThrottle.submit(progress),
   );
 
+  // Background cancellation (T14.13): a `POST /v1/responses/:id/cancel` on
+  // THIS replica aborts the attempt through this controller. The signal is
+  // combined with any pre-existing one (a client disconnect still works) and
+  // flows into the engine via `RequestContext.abortSignal`. A cancel landing
+  // on another replica cannot reach this controller — there the store-level
+  // `cancelled` state plus the lifecycle guards settle the matter (see
+  // `job-cancellation.ts`).
+  const cancelController = new AbortController();
+  const unregisterCancel = registerJobAbortController(jobId, cancelController);
+  requestCtx.abortSignal = combineAbortSignals(
+    requestCtx.abortSignal,
+    cancelController.signal,
+  );
+
   const content: string[] = [];
   let jobError = false;
   let jobUsage: TokenUsage | undefined;
@@ -1291,6 +1307,7 @@ async function runJobAttempt(opts: {
   } finally {
     if (heartbeat !== undefined) clearInterval(heartbeat);
     unregisterProgress();
+    unregisterCancel();
   }
 
   // The harness is done publishing — persist the last snapshot before the
