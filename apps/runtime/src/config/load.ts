@@ -404,6 +404,8 @@ export function loadConfig(): AppConfig {
     piiVaultDetokenizeTools: env.PII_VAULT_DETOKENIZE_TOOLS,
     piiVaultScope: env.PII_VAULT_SCOPE,
     proxyModels: env.PROXY_MODELS,
+    proxyEndpoints: env.PROXY_ENDPOINTS,
+    proxyEndpointModels: env.PROXY_ENDPOINT_MODELS,
     piiDetectors: env.PII_DETECTORS
       ? env.PII_DETECTORS.split(",")
           .map((s) => s.trim())

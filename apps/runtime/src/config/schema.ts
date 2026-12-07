@@ -16,6 +16,15 @@
  */
 
 import type { ProxyModelEntry } from "../graph/flow-registry-proxy.js";
+import type {
+  ProxyEndpointEntry,
+  ProxyEndpointKind,
+} from "./proxy-endpoints.js";
+import {
+  isProxyConfigError,
+  parseProxyEndpointModels,
+  parseProxyEndpoints,
+} from "./proxy-endpoints.js";
 import { z } from "zod";
 import type { OperationalProfile } from "@atf/security-kit";
 import type { ProviderKeys } from "../graph/provider-key-pool.js";
@@ -501,6 +510,13 @@ export interface AppConfig {
   piiVaultConsistentTokens?: boolean;
   /** Trust-proxy model mapping (`PROXY_MODELS`, ADR 0038). Empty = off. */
   proxyModels?: ProxyModelEntry[];
+  /**
+   * Governed proxy endpoints to expose (`PROXY_ENDPOINTS`, T14.14 / D7).
+   * Empty or unset registers no routes. Audio is never offered.
+   */
+  proxyEndpoints?: ProxyEndpointKind[];
+  /** Model mapping for those endpoints (`PROXY_ENDPOINT_MODELS`). */
+  proxyEndpointModels?: ProxyEndpointEntry[];
   /** `PII_VAULT_SCOPE`: `messages` (default) or `messages+context` (ADR 0036, step 4). */
   piiVaultScope?: "messages" | "messages+context";
   /** Tool patterns whose arguments are detokenized before the call (`PII_VAULT_DETOKENIZE_TOOLS`). */
@@ -3439,6 +3455,47 @@ export const EnvSchema = z.object({
         return z.NEVER;
       }
       return result.data;
+    }),
+  /**
+   * Governed proxy endpoints (T14.14, D7): comma-separated list of `embeddings`,
+   * `images`, `rerank`. Empty or unset registers **no** routes at all. Each
+   * enabled endpoint serves only the models mapped by `PROXY_ENDPOINT_MODELS`
+   * and runs under tenant auth, budget, PII vault, audit and receipts.
+   * Audio is deliberately not offered. Example: `embeddings,rerank`.
+   */
+  PROXY_ENDPOINTS: z
+    .string()
+    .optional()
+    .transform((raw, ctx): ProxyEndpointKind[] => {
+      const result = parseProxyEndpoints(raw);
+      if (isProxyConfigError(result)) {
+        result.issues.forEach((message) => {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message });
+        });
+        return z.NEVER;
+      }
+      return result.value;
+    }),
+  /**
+   * Model mapping for the governed proxy endpoints (T14.14): JSON list of
+   * `{ "kind", "match", "provider", "model" }`, the analogue of `PROXY_MODELS`
+   * for `PROXY_ENDPOINTS`. `kind` is `embeddings`, `images` or `rerank`;
+   * `match` is an exact model name or a prefix ending in `*`. `rerank` entries
+   * may set `upstream` to `tei` (Hugging Face `/rerank`) or `openai` (default).
+   * Example: `[{"kind":"rerank","match":"bge-*","provider":"tei-main","model":"bge-reranker-v2"}]`.
+   */
+  PROXY_ENDPOINT_MODELS: z
+    .string()
+    .optional()
+    .transform((raw, ctx): ProxyEndpointEntry[] => {
+      const result = parseProxyEndpointModels(raw);
+      if (isProxyConfigError(result)) {
+        result.issues.forEach((message) => {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message });
+        });
+        return z.NEVER;
+      }
+      return result.value;
     }),
   FALLBACK_LLM: z
     .string()
