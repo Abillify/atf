@@ -58,6 +58,10 @@ import {
   reportingValidator,
 } from "../injection-findings.js";
 import { labelToolResult, registerToolResult } from "../provenance/collect.js";
+import {
+  argumentPolicyGuardForRuntime,
+  enforceArgumentPolicies,
+} from "../provenance/enforce.js";
 
 const DEFAULT_PAGE_SIZE = 200;
 const DEFAULT_MAX_PAGES = 50;
@@ -361,6 +365,44 @@ export function createToolNodeHandler(
                 await runtime.onToolError?.(
                   toolCallId,
                   `denied by policy rule ${decision.ruleId}`,
+                  0,
+                );
+                skipTool = true;
+                break;
+              }
+            }
+
+            // Argument policies (ADR-0047): a rule may require that an
+            // argument's VALUE comes from a trusted origin. Inert unless the
+            // loaded policy uses `argumentRules` and this execution carries
+            // the provenance registry that implies.
+            const argumentGuard = argumentPolicyGuardForRuntime(
+              runtime,
+              node.id,
+            );
+            if (argumentGuard !== undefined) {
+              const argDecision = await enforceArgumentPolicies(
+                argumentGuard,
+                {
+                  toolRef,
+                  nodeId: node.id,
+                  args,
+                  ctx: runtime.ctx,
+                },
+              );
+              if (!argDecision.allowed) {
+                errors.push({
+                  message: `Tool "${toolRef}" was not allowed: ${argDecision.reason}`,
+                  type: "tool_error",
+                  details: {
+                    node_id: node.id,
+                    tool: toolRef,
+                    argumentPolicy: true,
+                  },
+                });
+                await runtime.onToolError?.(
+                  toolCallId,
+                  `not allowed: ${argDecision.reason}`,
                   0,
                 );
                 skipTool = true;

@@ -401,6 +401,23 @@ releases:
   (none exist yet — the accessor `hasArgumentRules` reports `false` for every
   policy until the next task), so no current deployment tracks any value and
   behaviour is unchanged.
+- **Runtime** (argument policies, ADR-0047): a tool-authz rule gains the
+  optional `argumentRules` list — per-argument origin gates
+  (`{ arg, requireOrigin: "trusted", onViolation: "approval" | "deny" }`,
+  default `approval`) evaluated against the execution's provenance registry
+  before the tool dispatches, independently of the allow/deny cascade. The
+  `arg` address is a name or a dotted path (`filter.tag`); an argument the
+  call does not carry is not a violation, a value the registry never saw is
+  (`unknown` origin, the safe side). `graph/provenance/enforce.ts` turns a
+  violation into a decision the way the taint rule does: `deny` refuses
+  immediately, `approval` asks a human through the existing approval gate and
+  fails closed on denial, timeout or a missing gate; the outcome is traced as
+  an `argument_policy_decision` node diagnostic and counted by
+  `aiperator_argument_policy_total`. Enforcement is wired at the tool-node
+  boundary only; the LLM tool loop stays a separate opt-in step (ADR-0047 §4).
+  A rule set without `argumentRules` parses, evaluates and hashes
+  bit-identically to before and builds no registry, so every current
+  deployment is untouched.
 
 ### Docs
 
