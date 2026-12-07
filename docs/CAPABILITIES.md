@@ -429,8 +429,11 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   code, and it fails closed by default (`TOOL_AUTHZ_FAIL_CLOSED`).
 - **Groundedness checking.** Answers are scored against the retrieved sources to detect
   claims the sources do not support — lexically (the default heuristic), semantically by
-  embeddings, or by judge model (`GROUNDEDNESS_ENABLED`, `GROUNDEDNESS_MODE`,
-  `GROUNDEDNESS_TYPE`, `GROUNDEDNESS_PASS_THRESHOLD`).
+  embeddings, by judge model, or per claim against the cited passages
+  (`GROUNDEDNESS_ENABLED`, `GROUNDEDNESS_MODE`, `GROUNDEDNESS_TYPE`,
+  `GROUNDEDNESS_PASS_THRESHOLD`). In the claims type the mode `abstain` can replace an
+  under-supported answer with a stated abstention instead of a footer
+  (`GROUNDEDNESS_ABSTAIN_THRESHOLD`, `GROUNDEDNESS_ABSTAIN_RESPONSE`).
 - **Continuous red teaming.** A scheduled attack suite probes configured flows, scores the
   results with a judge model, and tracks a security posture value over time
   (`RED_TEAM_ENABLED`, `RED_TEAM_INTERVAL_MS`).

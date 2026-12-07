@@ -129,6 +129,23 @@ export function createNodeLifecycle(deps: {
       report: GroundednessReport,
       instance?: string,
     ): Promise<void> => {
+      // Claims verdict summary (T3.4): present only when the scoring type is
+      // "claims". Additive — consumers that ignore it keep working; the full
+      // per-claim results stay in the report for the receipt builder.
+      const claims =
+        report.claims !== undefined
+          ? {
+              verifier: report.claims.set.verifier,
+              decomposer: report.claims.decomposition.decomposer,
+              claims_total: report.claims.set.claims_total,
+              supported: report.claims.set.supported,
+              contradicted: report.claims.set.contradicted,
+              unverifiable: report.claims.set.unverifiable,
+              errored: report.claims.set.errored,
+              supported_ratio: report.claims.set.supported_ratio,
+            }
+          : undefined;
+      const abstained = report.abstainResponse !== undefined;
       nodeGroundedness.set(nodeStateKey(nodeId, instance), {
         score: report.score,
         passed: report.passed,
@@ -137,6 +154,8 @@ export function createNodeLifecycle(deps: {
           sentence: u.sentence,
           support: u.support,
         })),
+        ...(claims !== undefined ? { claims } : {}),
+        ...(abstained ? { abstained: true } : {}),
       });
       await onChunk({
         id: crypto.randomUUID(),
@@ -153,6 +172,8 @@ export function createNodeLifecycle(deps: {
             sentence: u.sentence,
             support: u.support,
           })),
+          ...(claims !== undefined ? { claims } : {}),
+          ...(abstained ? { abstained: true } : {}),
         },
       } as ChatCompletionChunk);
     };

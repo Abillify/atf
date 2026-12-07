@@ -515,6 +515,8 @@ export function loadConfig(): AppConfig {
     groundingNliModel: env.GROUNDING_NLI_MODEL,
     groundingNliToken: env.GROUNDING_NLI_TOKEN,
     groundingFailMode: env.GROUNDING_FAIL_MODE,
+    groundednessAbstainThreshold: env.GROUNDEDNESS_ABSTAIN_THRESHOLD,
+    groundednessAbstainResponse: env.GROUNDEDNESS_ABSTAIN_RESPONSE,
     canaryJudgeModel: env.CANARY_JUDGE_MODEL,
     replayEnabled: env.REPLAY_ENABLED,
     citationIndexEnabled: env.CITATION_INDEX_ENABLED,

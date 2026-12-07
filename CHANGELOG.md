@@ -66,6 +66,42 @@ releases:
   computed. A binary classification head cannot express contradiction, so it can
   only ever report `supported` or `unverifiable`. Experimental — documented
   under "Claim-level grounding verification" in `docs/STABILITY.md` (ADR-0046).
+- **Runtime** (claims answer stage and abstention): with
+  `GROUNDEDNESS_ENABLED=true` and `GROUNDEDNESS_TYPE=claims`, the groundedness
+  gate now verifies the finished answer per claim instead of scoring it
+  lexically. The new module `graph/claims/answer-stage.ts` glues the two
+  building blocks together at the point the answer is finished — decompose,
+  verify against the registered `[n]` passages (full evidence text, chunk and
+  character span where the citation carries them), and project the verdict set
+  onto the existing `GroundednessResult` contract so trace, SSE and metrics keep
+  working unchanged. The gate receives the evaluator as an injected dependency
+  (`claimsRunner`) rather than importing the verifier itself, because
+  `verify.ts` already imports the lexical scorer from `groundedness.ts` and a
+  reverse runtime import would close a cycle; bootstrap wires the two together
+  and falls back to lexical scoring with a warning when no verifier can be
+  built. In `annotate` mode the verdict summary (verifier kind and model,
+  decomposer, per-verdict counts, `supported_ratio`) travels in the debug trace
+  and the `groundedness` SSE chunk — both fields additive — and the answer is
+  never altered. In `block` mode the existing footer gains the line
+  `(verified per claim by <kind>/<model>)`. The new mode `abstain`
+  (`GROUNDEDNESS_MODE=abstain`) replaces the answer with a configurable
+  abstention response (`GROUNDEDNESS_ABSTAIN_RESPONSE`, default a short
+  statement that a reliable answer was not possible) whenever the supported
+  share falls below `GROUNDEDNESS_ABSTAIN_THRESHOLD` (default
+  `GROUNDEDNESS_PASS_THRESHOLD`; calibrate it against labeled data rather than
+  reusing the pass threshold blindly). The response names the unverified
+  statements and the consulted sources, and because a live stream cannot be
+  retracted it follows the exact timing of the existing block footer: streamed
+  as a trailing chunk while the persisted and returned message carries the
+  abstention alone. Outside the claims type `abstain` acts like `block` —
+  withholding an answer over a lexical heuristic is not the contract — and an
+  answer with no sources is never replaced. The new counter
+  `aiperator_groundedness_abstain_total` counts replacements; the existing
+  `aiperator_groundedness_total` keeps its meaning and counts an abstained
+  answer as `failed`. Both new variables are unset by default and every
+  deployment ships `GROUNDEDNESS_ENABLED=false`, so nothing changes until a
+  deployment opts in. Experimental — documented under "Claims answer stage and
+  abstention" in `docs/STABILITY.md` (ADR-0046).
 - **Runtime** (governed proxy endpoints for embeddings, images and rerank):
   three new inference-plane routes — `POST /v1/embeddings` and
   `POST /v1/images/generations` (both OpenAI-compatible) and `POST /v1/rerank`

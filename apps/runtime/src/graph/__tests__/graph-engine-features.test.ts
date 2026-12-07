@@ -337,4 +337,75 @@ describe("groundedness gate (LLM node with retrieval context)", () => {
     const text = chunks.map((c) => c.choices[0]?.delta?.content ?? "").join("");
     expect(text).toContain("Note");
   });
+
+  test("abstain mode (claims) replaces the answer and flags the chunk", async () => {
+    // A claims gate whose verifier rejects every claim: below the abstain
+    // threshold the answer is replaced by the configured abstention.
+    const gate = mustCreateGroundednessGate({
+      enabled: true,
+      mode: "abstain",
+      groundednessType: "claims",
+      abstainThreshold: 0.8,
+      abstainResponse: "Das kann ich nicht belegt beantworten.",
+      claimsRunner: async () => ({
+        result: {
+          score: 0,
+          checkedSentences: 1,
+          groundedSentences: 0,
+          unsupported: [
+            { sentence: "Paris ist die Hauptstadt.", support: 0, grounded: false },
+          ],
+          noSources: false,
+          passed: false,
+        },
+        set: {
+          verifier: { kind: "lexical", model: "scripted" },
+          fail_mode: "open",
+          results: [],
+          claims_total: 1,
+          supported: 0,
+          contradicted: 0,
+          unverifiable: 1,
+          errored: 0,
+          no_evidence: false,
+          supported_ratio: 0,
+        },
+        decomposition: { decomposer: "deterministic" },
+      }),
+    });
+    const engine = createGraphEngine(baseConfig, {
+      flowRegistry: registry(flow),
+      mcpWrapper: fakeMcp("Paris is the capital of France, on the river Seine."),
+      llmProviderFactory: mockLlm(["Paris ", "ist die Hauptstadt."]),
+      groundednessGate: gate,
+    });
+    const chunks: ChatCompletionChunk[] = [];
+    await engine.executeFlow(
+      "rag-flow",
+      [{ role: "user", content: "capital of France?" }],
+      ctx,
+      async (c) => {
+        chunks.push(c);
+      },
+      async () => {},
+    );
+    type G = {
+      passed: boolean;
+      abstained?: boolean;
+      claims?: { supported_ratio: number; verifier: { model: string } };
+    };
+    const g = chunks
+      .map((c) => (c as unknown as { groundedness?: G }).groundedness)
+      .filter((x): x is G => x !== undefined);
+    expect(g.length).toBe(1);
+    expect(at(g, 0).passed).toBe(false);
+    expect(at(g, 0).abstained).toBe(true);
+    expect(at(g, 0).claims?.supported_ratio).toBe(0);
+    expect(at(g, 0).claims?.verifier.model).toBe("scripted");
+
+    // The abstention is streamed as a trailing chunk (the live draft cannot be
+    // retracted); the persisted message carries the abstention alone (T3.5).
+    const text = chunks.map((c) => c.choices[0]?.delta?.content ?? "").join("");
+    expect(text).toContain("Das kann ich nicht belegt beantworten.");
+  });
 });

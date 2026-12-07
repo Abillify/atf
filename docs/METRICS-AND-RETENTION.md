@@ -37,7 +37,8 @@ value; histograms expose `_bucket`, `_count` and `_sum` series per metric.
 | aiperator_active_executions | runtime | gauge | Number of currently active executions. | — |
 | aiperator_queue_depth | runtime | gauge | Current execution queue depth. | warn when steadily increasing |
 | aiperator_flow_load_failures | runtime | gauge | Number of flow files currently failing to load. | warn when > 0 |
-| aiperator_groundedness_total | runtime | counter | Groundedness-gate outcomes by result. | — |
+| aiperator_groundedness_total | runtime | counter | Groundedness-gate outcomes by result. An abstained answer (`GROUNDEDNESS_MODE=abstain`) counts as `failed` here — the draft did not pass. | — |
+| aiperator_groundedness_abstain_total | runtime | counter | Answers replaced by the abstention response (`GROUNDEDNESS_MODE=abstain` with `GROUNDEDNESS_TYPE=claims`), labelled `reason`. | — |
 | aiperator_approvals_total | runtime | counter | Approval-gate decisions by decision. | — |
 | aiperator_approvals_relayed_total | runtime | counter | Local pre-action approvals relayed to an MCP server's own approval request for the same call (`APPROVAL_RELAY_LOCAL_DECISION`), by `tool`. | — |
 | aiperator_audit_write_failures_total | runtime | counter | Audit-log write failures. | — |

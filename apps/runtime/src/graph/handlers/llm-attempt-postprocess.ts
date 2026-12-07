@@ -48,6 +48,7 @@ import {
   type SourcesCheckConfig,
 } from "../answer-sources-check.js";
 import { detectTextToolCall } from "../text-tool-call.js";
+import { claimEvidenceFromCitations } from "../claims/answer-stage.js";
 import { findCopiedAssistantHistoryIndex } from "./llm-history-copy.js";
 import {
   DEFAULT_EMPTY_RESPONSE_FALLBACK,
@@ -1254,10 +1255,22 @@ export async function postprocessAttempt(
       }
     }
     if (st.fullText.trim().length > 0) {
+      // Structured evidence for the claims scorer: the registered `[n]` passages,
+      // which is exactly what a claim's citation markers point at. Absent a
+      // citation index the gate degrades `sources` to unmarked evidence.
+      const evidence =
+        runtime.lookupCitation !== undefined &&
+        runtime.citationCount !== undefined
+          ? claimEvidenceFromCitations(
+              runtime.lookupCitation,
+              runtime.citationCount(),
+            )
+          : undefined;
       const report = await runtime.groundednessGate.evaluate(
         st.fullText,
         sources,
         runtime.signal,
+        evidence,
       );
       if (!report.noSources) {
         runtime.metrics.recordCounter("aiperator_groundedness_total", {
@@ -1269,7 +1282,23 @@ export async function postprocessAttempt(
       } catch {
         /* disconnect */
       }
-      if (report.warningFooter !== undefined) {
+      if (report.abstainResponse !== undefined) {
+        // `GROUNDEDNESS_MODE=abstain` (T3.4): the draft answer is not
+        // delivered. The live stream cannot be retracted — the abstention
+        // follows the same timing as the block footer (after the last token,
+        // before `sendFinish`) — so it is streamed as a trailing chunk while
+        // the persisted and returned message carries the abstention alone.
+        runtime.metrics.recordCounter("aiperator_groundedness_abstain_total", {
+          reason: "below_threshold",
+        });
+        st.fullText = report.abstainResponse;
+        st.forcedAnswer = true;
+        try {
+          await runtime.onToken(node.id, report.abstainResponse);
+        } catch {
+          /* disconnect */
+        }
+      } else if (report.warningFooter !== undefined) {
         groundedFooter = report.warningFooter;
         try {
           await runtime.onToken(node.id, groundedFooter);

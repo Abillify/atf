@@ -514,6 +514,26 @@ export interface DebugGroundedness {
   passed: boolean;
   checked_sentences: number;
   unsupported: Array<{ sentence: string; support: number }>;
+  /**
+   * Claims verdict summary (`GROUNDEDNESS_TYPE=claims`, T3.4 / ADR-0046).
+   * Additive: absent for the lexical/semantic/llm scorers. The full per-claim
+   * results are not duplicated here — the receipt (T3.5) carries them.
+   */
+  claims?: {
+    verifier: { kind: string; model: string };
+    decomposer: string;
+    claims_total: number;
+    supported: number;
+    contradicted: number;
+    unverifiable: number;
+    errored: number;
+    supported_ratio: number;
+  };
+  /**
+   * True when `GROUNDEDNESS_MODE=abstain` replaced the answer with the
+   * abstention response (T3.4). Additive.
+   */
+  abstained?: boolean;
 }
 
 // ---------------------------------------------------------------------------

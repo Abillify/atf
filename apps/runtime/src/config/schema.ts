@@ -724,7 +724,7 @@ export interface AppConfig {
    */
   embedSearchFigures?: boolean;
   groundednessEnabled?: boolean;
-  groundednessMode?: "annotate" | "block";
+  groundednessMode?: "annotate" | "block" | "abstain";
   groundednessPassThreshold?: number;
   groundednessType?: "lexical" | "semantic" | "llm" | "claims";
   groundednessSemanticThreshold?: number;
@@ -755,6 +755,14 @@ export interface AppConfig {
    * counts them against it.
    */
   groundingFailMode?: "open" | "closed";
+  /**
+   * Share of verified claims an answer needs in `GROUNDEDNESS_MODE=abstain`
+   * (`GROUNDEDNESS_ABSTAIN_THRESHOLD`, T3.4). Unset falls back to
+   * `groundednessPassThreshold`.
+   */
+  groundednessAbstainThreshold?: number;
+  /** Intro line of the abstention answer (`GROUNDEDNESS_ABSTAIN_RESPONSE`). */
+  groundednessAbstainResponse?: string;
   canaryJudgeModel?: LlmConfig;
   replayEnabled?: boolean;
   /**
@@ -2648,12 +2656,26 @@ export const EnvSchema = z.object({
     .string()
     .optional()
     .transform((raw): boolean => raw === "true" || raw === "1"),
-  GROUNDEDNESS_MODE: z.enum(["annotate", "block"]).default("annotate"),
+  GROUNDEDNESS_MODE: z
+    .enum(["annotate", "block", "abstain"])
+    .default("annotate"),
   GROUNDEDNESS_PASS_THRESHOLD: z.coerce.number().min(0).max(1).default(0.7),
   GROUNDEDNESS_TYPE: z
     .enum(["lexical", "semantic", "llm", "claims"])
     .default("lexical"),
   GROUNDEDNESS_SEMANTIC_THRESHOLD: z.coerce.number().min(0).max(1).default(0.8),
+  /**
+   * Share of verified claims an answer needs in `GROUNDEDNESS_MODE=abstain`
+   * before it is delivered (T3.4, claims type only). Defaults to
+   * `GROUNDEDNESS_PASS_THRESHOLD`; calibrate it against labeled data (T2.2)
+   * instead of reusing the pass threshold blindly.
+   */
+  GROUNDEDNESS_ABSTAIN_THRESHOLD: z.coerce.number().min(0).max(1).optional(),
+  /**
+   * Intro line of the abstention answer in `GROUNDEDNESS_MODE=abstain`. The
+   * grounding summary and the consulted sources are appended by the gate.
+   */
+  GROUNDEDNESS_ABSTAIN_RESPONSE: z.string().min(1).max(2000).optional(),
   GROUNDEDNESS_MAX_SOURCE_CHUNKS: z.coerce
     .number()
     .int()

@@ -39,6 +39,8 @@ import {
   createGroundednessGate,
   type GroundednessGate,
 } from "../graph/groundedness.js";
+import { createClaimsAnswerStageRunner } from "../graph/claims/answer-stage.js";
+import { createClaimVerifier } from "../graph/claims/verify.js";
 import {
   createLlmProvider,
   createEmbeddingProvider,
@@ -265,6 +267,73 @@ export async function buildGuardrails(
     }
   }
 
+  // Claims answer stage (T3.4 / ADR-0046): decompose + verify per claim. The
+  // gate takes the evaluator as an injected runner — `graph/claims/verify.ts`
+  // imports the lexical scorer from `graph/groundedness.ts` at runtime, so the
+  // gate must not import the claims package back. A verifier outage is not a
+  // startup failure: the claims type then scores lexically with a warning, and
+  // `GROUNDING_FAIL_MODE=closed` turns a runtime outage into abstention.
+  let claimsRunner:
+    | ReturnType<typeof createClaimsAnswerStageRunner>
+    | undefined;
+  if (
+    config.groundednessEnabled === true &&
+    config.groundednessType === "claims"
+  ) {
+    try {
+      const judgeModel =
+        config.groundednessJudgeModel !== undefined
+          ? createLlmProvider(config.groundednessJudgeModel, config)
+          : undefined;
+      const decomposerModel =
+        config.groundednessDecomposerModel !== undefined
+          ? createLlmProvider(config.groundednessDecomposerModel, config)
+          : undefined;
+      const verifier = createClaimVerifier(
+        {
+          ...(config.groundingNliUrl !== undefined
+            ? { nliUrl: config.groundingNliUrl }
+            : {}),
+          ...(config.groundingNliModel !== undefined
+            ? { nliModel: config.groundingNliModel }
+            : {}),
+          ...(config.groundingNliToken !== undefined
+            ? { nliToken: config.groundingNliToken }
+            : {}),
+          ...(judgeModel !== undefined ? { llmModel: judgeModel } : {}),
+          ...(config.groundednessJudgeModel !== undefined
+            ? {
+                llmModelId: `${config.groundednessJudgeModel.provider}/${config.groundednessJudgeModel.model}`,
+              }
+            : {}),
+        },
+        logger,
+      );
+      claimsRunner = createClaimsAnswerStageRunner(
+        {
+          verifier,
+          ...(decomposerModel !== undefined ? { decomposerModel } : {}),
+          ...(config.groundingFailMode !== undefined
+            ? { failMode: config.groundingFailMode }
+            : {}),
+        },
+        config.groundednessPassThreshold ?? 0.7,
+      );
+      logger.info("Claims answer stage enabled", {
+        verifier: verifier.kind,
+        verifier_model: verifier.model,
+        decomposer:
+          config.groundednessDecomposerModel !== undefined ? "llm" : "deterministic",
+        fail_mode: config.groundingFailMode ?? "open",
+      });
+    } catch (err) {
+      logger.warn(
+        "Failed to build the claims answer stage — groundedness falls back to lexical",
+        { error: err instanceof Error ? err.message : String(err) },
+      );
+    }
+  }
+
   const groundednessGate = createGroundednessGate(
     {
       enabled: config.groundednessEnabled ?? false,
@@ -275,6 +344,13 @@ export async function buildGuardrails(
       maxSourceChunks: config.groundednessMaxSourceChunks,
       embedder: groundednessEmbedder,
       llmModel: groundednessLlm,
+      ...(claimsRunner !== undefined ? { claimsRunner } : {}),
+      ...(config.groundednessAbstainThreshold !== undefined
+        ? { abstainThreshold: config.groundednessAbstainThreshold }
+        : {}),
+      ...(config.groundednessAbstainResponse !== undefined
+        ? { abstainResponse: config.groundednessAbstainResponse }
+        : {}),
     },
     logger,
   );
