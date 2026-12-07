@@ -122,6 +122,63 @@ export interface ReceiptCost {
 }
 
 /**
+ * Where a grounding verdict came from (T3.5, ADR-0046). `kind` is the
+ * verifier backend (`"nli-http" | "llm" | "lexical"`), kept as `string` so
+ * this module stays free of imports from the claims package.
+ */
+export interface ReceiptGroundingVerifier {
+  kind: string;
+  model: string;
+}
+
+/**
+ * The passage a grounding verdict was based on (T3.5). Reference metadata
+ * only — the passage text never enters the receipt; it is attested through
+ * {@link ReceiptGroundingClaim.evidence_hash} so a holder with the document
+ * can re-check it (`atf-verify --check-evidence`).
+ */
+export interface ReceiptGroundingEvidenceRef {
+  /** Name of the origin: citation title, tool name or `base_ref`. */
+  source: string;
+  document_id: string | null;
+  chunk_id: string | null;
+  char_start: number | null;
+  char_end: number | null;
+}
+
+/**
+ * One attested claim (T3.5). The claim text itself is NOT in the receipt
+ * (PII constraint, Req 15.6) — only its SHA-256, so a holder who knows the
+ * answer can confirm which claim a verdict refers to without the receipt
+ * leaking content.
+ */
+export interface ReceiptGroundingClaim {
+  /** SHA-256 hex over the claim text (UTF-8). */
+  claim_hash: string;
+  verdict: "supported" | "contradicted" | "unverifiable";
+  /** Verifier confidence in [0,1]; for `lexical` the support fraction. */
+  score: number;
+  /** Passage the verdict was based on; null when there was none. */
+  evidence_ref: ReceiptGroundingEvidenceRef | null;
+  /** SHA-256 hex over the evidence passage text; null with no passage. */
+  evidence_hash: string | null;
+}
+
+/**
+ * Claim-level grounding attestation (`GROUNDEDNESS_TYPE=claims`, T3.5).
+ * Present when the claims answer stage ran for this execution's answer;
+ * `null` on every receipt where it did not (all other groundedness types,
+ * lexical fallbacks, and every deployment without the claims stage).
+ */
+export interface ReceiptGrounding {
+  verifier: ReceiptGroundingVerifier;
+  /** One entry per claim, in answer order. */
+  claims: ReceiptGroundingClaim[];
+  /** Share of supported claims over those that could be assessed. */
+  supported_ratio: number;
+}
+
+/**
  * The complete Decision_Receipt payload. Every field is CBOR-encodable
  * (strings, numbers, booleans, null, arrays, string-keyed maps). `undefined`
  * never appears — absent values are `null` or empty collections.
@@ -150,6 +207,14 @@ export interface DecisionReceiptPayload {
   finished_at: string;
   /** SHA-256 over the response content (chat completion) or tool result. */
   response_hash: string;
+  /**
+   * Claim-level grounding attestation (T3.5, ADR-0046). Additive: `null`
+   * when the claims answer stage did not run, so receipts issued before and
+   * after this field carry the same information for every deployment that
+   * does not use `GROUNDEDNESS_TYPE=claims`. Only the `chat_completion`
+   * receipt carries it — tool-call receipts attest the call, not the answer.
+   */
+  grounding: ReceiptGrounding | null;
 }
 
 /** A receipt after signing: payload plus the COSE_Sign1 wire form. */

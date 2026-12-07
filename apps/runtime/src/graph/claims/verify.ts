@@ -89,6 +89,13 @@ export interface EvidenceSpan {
   /** Index into the evidence array the verdict was computed from. */
   evidence_index: number;
   source: string;
+  /**
+   * The `[n]` marker of the passage in the answer's citation index, when the
+   * evidence carried one. `evidence_index` is positional within the (possibly
+   * filtered) array the verifier saw; the marker is the stable identity a
+   * consumer outside that call — the receipt builder, T3.5 — maps back by.
+   */
+  marker?: number;
   document_id?: string;
   chunk_id?: string;
   char_start?: number;
@@ -183,6 +190,7 @@ function spanOf(index: number, evidence: ClaimEvidence[]): EvidenceSpan {
   return {
     evidence_index: index,
     source: item.source,
+    ...(item.marker !== undefined ? { marker: item.marker } : {}),
     ...(item.document_id !== undefined ? { document_id: item.document_id } : {}),
     ...(item.chunk_id !== undefined ? { chunk_id: item.chunk_id } : {}),
     ...(item.char_start !== undefined ? { char_start: item.char_start } : {}),

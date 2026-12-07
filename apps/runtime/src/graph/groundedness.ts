@@ -45,6 +45,7 @@ import type { Logger } from "../observability/logger.js";
 import { generateObject } from "ai";
 import { z } from "zod";
 import type { LanguageModel } from "ai";
+import type { ReceiptGrounding } from "../receipts/types.js";
 import { cosineSimilarity, type Embedder } from "./semantic-cache.js";
 
 // ---------------------------------------------------------------------------
@@ -277,6 +278,13 @@ export interface ClaimsReportPayload {
   result: GroundednessResult;
   set: GroundednessClaimsVerdictSet;
   decomposition: { decomposer: string };
+  /**
+   * Receipt projection of the verdict set (T3.5) — hashes and references
+   * only, no claim or passage text. Type-only twin of `ReceiptGrounding` in
+   * `receipts/types.ts`, which imports nothing, so this keeps the module's
+   * dependency graph unchanged.
+   */
+  grounding: ReceiptGrounding;
 }
 
 export const DEFAULT_GROUNDEDNESS_OPTIONS: GroundednessOptions = {
@@ -585,6 +593,13 @@ export interface GroundednessClaimsDetail {
   set: GroundednessClaimsVerdictSet;
   /** The decomposition the verdicts are relative to. */
   decomposition: { decomposer: string };
+  /**
+   * Receipt projection of the verdict set (T3.5): per-claim hashes, verdicts,
+   * scores and evidence references. The engine copies it verbatim into the
+   * debug trace so the receipt builder can attest claim-level grounding
+   * without importing the claims package.
+   */
+  grounding: ReceiptGrounding;
 }
 
 export interface GroundednessReport extends GroundednessResult {
@@ -735,7 +750,11 @@ class GroundednessGateImpl implements GroundednessGate {
           evidence ?? GroundednessGateImpl.evidenceFromSources(sources);
         const payload = await this.options.claimsRunner(answer, ev, signal);
         result = payload.result;
-        claimsDetail = { set: payload.set, decomposition: payload.decomposition };
+        claimsDetail = {
+          set: payload.set,
+          decomposition: payload.decomposition,
+          grounding: payload.grounding,
+        };
       }
     } else {
       result = checkGroundedness(answer, sources, this.options);

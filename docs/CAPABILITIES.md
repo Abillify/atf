@@ -634,7 +634,12 @@ the security value of the control depends on knowing which paths it does not cov
   to a transparency log (`receipt_log`); the public key is served at
   `/.well-known/atf-receipt-jwks.json`. With a database the log is shared by all replicas —
   appended under an advisory lock, so every replica proves against the same tree (ADR 0039).
-  Rotation notes: `runbooks/key-rotation.md`.
+  When the claims grounding stage runs (`GROUNDEDNESS_TYPE=claims`), the chat-completion
+  receipt additionally seals a `grounding` attestation: per claim its hash, verdict, score and
+  evidence reference with the passage hash — hashes only, never claim or passage text — so a
+  holder re-checks every verdict offline with `atf-verify --receipt <file> --jwks <url>
+  --check-evidence <file>` (a JSON map of passage text by SHA-256 hex). Rotation notes:
+  `runbooks/key-rotation.md`.
 - **Flow identity in traces.** Debug traces carry `flow_version`, `flow_digest` (a hash of the
   executed flow with includes expanded) and `subflow_versions[]`; CI fails a flow change without
   a `metadata.version` bump (`check:flow-versions`).

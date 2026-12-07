@@ -154,6 +154,13 @@ export function createNodeLifecycle(deps: {
           sentence: u.sentence,
           support: u.support,
         })),
+        // Receipt projection (T3.5): the sealed trace is the single path the
+        // Decision_Receipt builder reads claim-level grounding from — hashes
+        // and references only, never claim or passage text. Not part of the
+        // SSE chunk: a hash list tells a live client nothing it can render.
+        ...(report.claims !== undefined
+          ? { grounding: report.claims.grounding }
+          : {}),
         ...(claims !== undefined ? { claims } : {}),
         ...(abstained ? { abstained: true } : {}),
       });

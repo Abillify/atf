@@ -515,6 +515,15 @@ export interface DebugGroundedness {
   checked_sentences: number;
   unsupported: Array<{ sentence: string; support: number }>;
   /**
+   * Claim-level grounding attestation (`GROUNDEDNESS_TYPE=claims`, T3.5 /
+   * ADR-0046): per-claim hashes, verdicts, scores and evidence references —
+   * no claim or passage text (PII rule, Req 15.6). The receipt builder reads
+   * exactly this object into the receipt's `grounding` field, so the trace is
+   * the single plumbing path from the claims gate to the receipt. Additive:
+   * absent whenever the claims stage did not produce one.
+   */
+  grounding?: import("../receipts/types.js").ReceiptGrounding;
+  /**
    * Claims verdict summary (`GROUNDEDNESS_TYPE=claims`, T3.4 / ADR-0046).
    * Additive: absent for the lexical/semantic/llm scorers. The full per-claim
    * results are not duplicated here — the receipt (T3.5) carries them.

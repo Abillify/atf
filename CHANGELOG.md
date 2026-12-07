@@ -102,6 +102,29 @@ releases:
   deployment ships `GROUNDEDNESS_ENABLED=false`, so nothing changes until a
   deployment opts in. Experimental — documented under "Claims answer stage and
   abstention" in `docs/STABILITY.md` (ADR-0046).
+- **Runtime** (receipt grounding attestation): when the claims answer stage
+  runs, the Decision_Receipt gains a `grounding` field attesting every verdict
+  (T3.5 of ADR-0046). The field is additive — `DECISION_RECEIPT_VERSION`
+  stays `1` — and carries the verifier (`kind` and `model`), one entry per
+  claim with `claim_hash` (SHA-256 over the claim text), `verdict`, `score`,
+  an `evidence_ref` (source, document id, chunk id, character span) and
+  `evidence_hash` (SHA-256 over the passage text the verdict read), plus the
+  `supported_ratio`. The PII rule decides the shape: neither claim nor
+  passage text enters the receipt — a holder who has the answer and the
+  source document re-checks every verdict offline, and a receipt from a run
+  without the claims stage carries `grounding: null` exactly as before. Only
+  the `chat_completion` receipt attests grounding; `tool_call` children
+  attest the call, not the answer. For this, `EvidenceSpan` gained the
+  optional citation `marker`: `evidence_index` is positional within the
+  (possibly marker-filtered) array the verifier saw, so the stable `[n]`
+  identity is what maps a verdict back to the right passage, and a span
+  without a marker over marked evidence yields no `evidence_hash` rather than
+  hashing the wrong text. `atf-verify` verifies old and new receipts
+  unchanged and gains `--check-evidence <file>`: a JSON object mapping each
+  passage text by its SHA-256 hex; every sealed `evidence_hash` must appear
+  and the file's text must reproduce it, so a passage that drifted from what
+  the Runtime sealed is reported. Experimental — documented under "Receipt
+  grounding attestation" in `docs/STABILITY.md`.
 - **Runtime** (governed proxy endpoints for embeddings, images and rerank):
   three new inference-plane routes — `POST /v1/embeddings` and
   `POST /v1/images/generations` (both OpenAI-compatible) and `POST /v1/rerank`

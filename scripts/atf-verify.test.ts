@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import { describe, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +14,10 @@ import {
 import { parseReceiptSigningKey } from "../apps/runtime/src/receipts/signing-key.ts";
 import { signReceiptPayload } from "../apps/runtime/src/receipts/receipt-builder.ts";
 import { InMemoryTransparencyLog } from "../apps/runtime/src/receipts/transparency-log.ts";
-import type { DecisionReceiptPayload } from "../apps/runtime/src/receipts/types.ts";
+import type {
+  DecisionReceiptPayload,
+  ReceiptGrounding,
+} from "../apps/runtime/src/receipts/types.ts";
 import {
   parseEvidenceSigningKey,
   type Ed25519EvidenceKey,
@@ -78,7 +82,12 @@ function fixturePayload(receiptId: string): DecisionReceiptPayload {
     started_at: "2026-01-01T00:00:00.000Z",
     finished_at: "2026-01-01T00:00:01.000Z",
     response_hash: "a".repeat(64),
+    grounding: null,
   };
+}
+
+function sha256Hex(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
 interface Artifacts {
@@ -91,13 +100,14 @@ interface Artifacts {
 
 /** Issue a receipt, append it to a transparency log, and write the three
  * files a holder would download from the Runtime. */
-async function makeArtifacts(receiptId: string): Promise<Artifacts> {
+async function makeArtifacts(
+  receiptId: string,
+  grounding?: ReceiptGrounding,
+): Promise<Artifacts> {
   const key = await parseReceiptSigningKey(SEED_B64);
-  const signed = await signReceiptPayload(
-    fixturePayload(receiptId),
-    key.privateKey,
-    key.kid,
-  );
+  const payload = fixturePayload(receiptId);
+  if (grounding !== undefined) payload.grounding = grounding;
+  const signed = await signReceiptPayload(payload, key.privateKey, key.kid);
   const log = new InMemoryTransparencyLog(key.privateKey, key.kid);
   await log.append(receiptId, signed.coseBytes);
   await log.sealTreeHead();
@@ -336,6 +346,198 @@ describe("atf-verify CLI", () => {
     const r2 = await runCli(["--receipt", a.receiptPath, "--jwks", "/nope/x"]);
     expect(r2.exit).toBe(2);
     expect(r2.stderr).toContain("cannot read JWKS file");
+    const r3 = await runCli(["--bundle", "/nope/b", "--check-evidence", "/nope/e"]);
+    expect(r3.exit).toBe(2);
+    expect(r3.stderr).toContain("--check-evidence is only valid with --receipt");
+  });
+
+  // -------------------------------------------------------------------------
+  // Grounding attestation (T3.5): receipts issued without one keep verifying
+  // unchanged; --check-evidence reproduces every sealed evidence_hash from a
+  // local passage file.
+  // -------------------------------------------------------------------------
+
+  const passageA = "Der Mahnbescheid wurde am 1. Januar zugestellt.";
+  const passageB = "Der offene Betrag liegt bei 500 Euro.";
+  const groundingFixture: ReceiptGrounding = {
+    verifier: { kind: "llm", model: "judge-model-1" },
+    claims: [
+      {
+        claim_hash: sha256Hex("Der Mahnbescheid wurde zugestellt."),
+        verdict: "supported",
+        score: 0.95,
+        evidence_ref: {
+          source: "dok-a",
+          document_id: "doc-1",
+          chunk_id: "chunk-1",
+          char_start: 0,
+          char_end: 51,
+        },
+        evidence_hash: sha256Hex(passageA),
+      },
+      {
+        claim_hash: sha256Hex("Der Betrag liegt bei 500 Euro."),
+        verdict: "supported",
+        score: 0.9,
+        evidence_ref: {
+          source: "dok-b",
+          document_id: "doc-2",
+          chunk_id: null,
+          char_start: null,
+          char_end: null,
+        },
+        evidence_hash: sha256Hex(passageB),
+      },
+      {
+        claim_hash: sha256Hex("Der Schuldner ist verzogen."),
+        verdict: "unverifiable",
+        score: 0,
+        evidence_ref: null,
+        evidence_hash: null,
+      },
+    ],
+    supported_ratio: 0.6666666666666666,
+  };
+
+  it("verifies an old receipt without a grounding field unchanged", async () => {
+    // The default fixture has grounding: null — the pre-T3.5 shape. It must
+    // still verify, and --json must report no grounding section.
+    const a = await makeArtifacts("r-g-old");
+    const r = await runCli([
+      "--receipt",
+      a.receiptPath,
+      "--jwks",
+      a.jwksPath,
+      "--json",
+    ]);
+    expect(r.exit).toBe(0);
+    const report = JSON.parse(r.stdout) as { valid: boolean };
+    expect(report.valid).toBe(true);
+  });
+
+  it("verifies a receipt carrying a grounding attestation", async () => {
+    const a = await makeArtifacts("r-g-new", groundingFixture);
+    const r = await runCli([
+      "--receipt",
+      a.receiptPath,
+      "--jwks",
+      a.jwksPath,
+      "--json",
+    ]);
+    expect(r.exit).toBe(0);
+    const report = JSON.parse(r.stdout) as { valid: boolean };
+    expect(report.valid).toBe(true);
+  });
+
+  it("--check-evidence reproduces every sealed evidence_hash", async () => {
+    const a = await makeArtifacts("r-g-check", groundingFixture);
+    const evidencePath = join(a.dir, "evidence.json");
+    await writeFile(
+      evidencePath,
+      JSON.stringify({ [sha256Hex(passageA)]: passageA, [sha256Hex(passageB)]: passageB }),
+    );
+    const r = await runCli([
+      "--receipt",
+      a.receiptPath,
+      "--jwks",
+      a.jwksPath,
+      "--check-evidence",
+      evidencePath,
+      "--json",
+    ]);
+    expect(r.exit).toBe(0);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      grounding: {
+        valid: boolean;
+        present: boolean;
+        claims: number;
+        matched: number;
+        supported: number;
+        unverifiable: number;
+      } | null;
+    };
+    expect(report.valid).toBe(true);
+    expect(report.grounding?.present).toBe(true);
+    expect(report.grounding?.claims).toBe(3);
+    expect(report.grounding?.matched).toBe(2);
+    expect(report.grounding?.supported).toBe(2);
+    expect(report.grounding?.unverifiable).toBe(1);
+  });
+
+  it("--check-evidence rejects a passage that does not hash to the seal", async () => {
+    const a = await makeArtifacts("r-g-tamper", groundingFixture);
+    const evidencePath = join(a.dir, "evidence.json");
+    await writeFile(
+      evidencePath,
+      JSON.stringify({
+        [sha256Hex(passageA)]: "Der Mahnbescheid wurde am 2. Januar zugestellt.",
+        [sha256Hex(passageB)]: passageB,
+      }),
+    );
+    const r = await runCli([
+      "--receipt",
+      a.receiptPath,
+      "--jwks",
+      a.jwksPath,
+      "--check-evidence",
+      evidencePath,
+      "--json",
+    ]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      grounding: { matched: number } | null;
+    };
+    expect(report.valid).toBe(false);
+    expect(report.grounding?.matched).toBe(1);
+  });
+
+  it("--check-evidence rejects a missing passage", async () => {
+    const a = await makeArtifacts("r-g-missing", groundingFixture);
+    const evidencePath = join(a.dir, "evidence.json");
+    await writeFile(
+      evidencePath,
+      JSON.stringify({ [sha256Hex(passageA)]: passageA }),
+    );
+    const r = await runCli([
+      "--receipt",
+      a.receiptPath,
+      "--jwks",
+      a.jwksPath,
+      "--check-evidence",
+      evidencePath,
+      "--json",
+    ]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      grounding: { matched: number } | null;
+    };
+    expect(report.valid).toBe(false);
+    expect(report.grounding?.matched).toBe(1);
+  });
+
+  it("--check-evidence fails on a receipt without a grounding attestation", async () => {
+    const a = await makeArtifacts("r-g-absent");
+    const evidencePath = join(a.dir, "evidence.json");
+    await writeFile(evidencePath, JSON.stringify({ [sha256Hex(passageA)]: passageA }));
+    const r = await runCli([
+      "--receipt",
+      a.receiptPath,
+      "--jwks",
+      a.jwksPath,
+      "--check-evidence",
+      evidencePath,
+      "--json",
+    ]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      grounding: { present: boolean } | null;
+    };
+    expect(report.valid).toBe(false);
+    expect(report.grounding?.present).toBe(false);
   });
 
   it("prints help with --help (exit 0)", async () => {

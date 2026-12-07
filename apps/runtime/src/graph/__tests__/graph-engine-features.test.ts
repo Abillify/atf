@@ -371,6 +371,11 @@ describe("groundedness gate (LLM node with retrieval context)", () => {
           supported_ratio: 0,
         },
         decomposition: { decomposer: "deterministic" },
+        grounding: {
+          verifier: { kind: "lexical", model: "scripted" },
+          claims: [],
+          supported_ratio: 0,
+        },
       }),
     });
     const engine = createGraphEngine(baseConfig, {

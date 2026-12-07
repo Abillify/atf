@@ -256,6 +256,11 @@ describe("createGroundednessGate", () => {
           supported_ratio: 0.5,
         },
         decomposition: { decomposer: "deterministic" },
+        grounding: {
+          verifier: { kind: "lexical", model: "scripted" },
+          claims: [],
+          supported_ratio: 0.5,
+        },
       }),
     });
     const report = await gate.evaluate(
@@ -303,6 +308,11 @@ describe("createGroundednessGate", () => {
           supported_ratio: 0.5,
         },
         decomposition: { decomposer: "deterministic" },
+        grounding: {
+          verifier: { kind: "llm", model: "judge-x" },
+          claims: [],
+          supported_ratio: 0.5,
+        },
       }),
     });
     const report = await gate.evaluate(
@@ -350,6 +360,11 @@ describe("createGroundednessGate", () => {
           supported_ratio: 0.8,
         },
         decomposition: { decomposer: "deterministic" },
+        grounding: {
+          verifier: { kind: "lexical", model: "scripted" },
+          claims: [],
+          supported_ratio: 0.8,
+        },
       }),
     });
     const report = await gate.evaluate("Viele Aussagen.", ["Belegtext."]);
@@ -402,6 +417,11 @@ describe("createGroundednessGate", () => {
           supported_ratio: 1,
         },
         decomposition: { decomposer: "deterministic" },
+        grounding: {
+          verifier: { kind: "lexical", model: "scripted" },
+          claims: [],
+          supported_ratio: 1,
+        },
       }),
     });
     const report = await gate.evaluate("Freie Plauderei ohne Belege.", []);

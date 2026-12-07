@@ -13,7 +13,9 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  cborDecode,
   cborDecodeSign1,
+  type CborValue,
   coseSign1Verify,
   exportEd25519RawPublicKey,
 } from "@atf/security-kit";
@@ -32,6 +34,7 @@ import {
 import {
   DECISION_RECEIPT_TYPE,
   DECISION_RECEIPT_VERSION,
+  type ReceiptGrounding,
 } from "../types.js";
 
 const EXECUTION_ID = "11111111-2222-3333-4444-555555555555";
@@ -232,6 +235,118 @@ describe("buildReceiptPayloads (Req 15.1, 15.2)", () => {
     expect(payloads[0]?.approvals).toEqual([]);
     expect(payloads[0]?.tool_calls).toEqual([]);
     expect(payloads[0]?.retrieval_sources).toEqual([]);
+  });
+});
+
+describe("grounding attestation (T3.5)", () => {
+  const grounding: ReceiptGrounding = {
+    verifier: { kind: "llm", model: "judge-model-1" },
+    claims: [
+      {
+        claim_hash: "c".repeat(64),
+        verdict: "supported",
+        score: 0.95,
+        evidence_ref: {
+          source: "dok-a",
+          document_id: "doc-1",
+          chunk_id: "chunk-1",
+          char_start: 10,
+          char_end: 61,
+        },
+        evidence_hash: "d".repeat(64),
+      },
+      {
+        claim_hash: "e".repeat(64),
+        verdict: "unverifiable",
+        score: 0,
+        evidence_ref: null,
+        evidence_hash: null,
+      },
+    ],
+    supported_ratio: 0.5,
+  };
+
+  test("null without a groundedness report on any node", () => {
+    const payloads = buildReceiptPayloads(makeTrace(), makeCtx());
+    for (const payload of payloads) {
+      expect(payload.grounding).toBeNull();
+    }
+  });
+
+  test("parent takes the trace node's grounding, children stay null", () => {
+    const trace = makeTrace();
+    const node = trace.nodes[0];
+    if (node === undefined) throw new Error("missing node");
+    node.groundedness = {
+      score: 0.5,
+      passed: false,
+      checked_sentences: 2,
+      unsupported: [],
+      grounding,
+    };
+    const payloads = buildReceiptPayloads(trace, makeCtx());
+    const parent = payloads[0];
+    expect(parent?.grounding).toEqual(grounding);
+    for (const child of payloads.slice(1)) {
+      expect(child?.grounding).toBeNull();
+    }
+  });
+
+  test("the LAST grounded node wins (answer node is last)", () => {
+    const trace = makeTrace();
+    const other: ReceiptGrounding = {
+      verifier: { kind: "lexical", model: "none" },
+      claims: [],
+      supported_ratio: 1,
+    };
+    trace.nodes = [
+      {
+        ...trace.nodes[0],
+        groundedness: {
+          score: 1,
+          passed: true,
+          checked_sentences: 1,
+          unsupported: [],
+          grounding: other,
+        },
+      },
+      {
+        ...trace.nodes[0],
+        node_id: "final-answer",
+        groundedness: {
+          score: 0.5,
+          passed: false,
+          checked_sentences: 2,
+          unsupported: [],
+          grounding,
+        },
+      },
+    ];
+    const [parent] = buildReceiptPayloads(trace, makeCtx());
+    expect(parent?.grounding).toEqual(grounding);
+  });
+
+  test("grounding survives the CBOR round-trip and stays hash-only", () => {
+    const trace = makeTrace();
+    const node = trace.nodes[0];
+    if (node === undefined) throw new Error("missing node");
+    node.groundedness = {
+      score: 0.5,
+      passed: false,
+      checked_sentences: 2,
+      unsupported: [],
+      grounding,
+    };
+    const [parent] = buildReceiptPayloads(trace, makeCtx());
+    if (parent === undefined) throw new Error("missing parent payload");
+    const decoded = cborDecode(cborEncodeReceiptPayload(parent)) as {
+      grounding: CborValue;
+    };
+    expect(decoded.grounding).toEqual(grounding as unknown as CborValue);
+    // PII rule: no claim or passage text — only hashes and references.
+    const json = JSON.stringify(parent.grounding);
+    expect(json).not.toContain("Mahnbescheid");
+    expect(json).toContain("c".repeat(64));
   });
 });
 

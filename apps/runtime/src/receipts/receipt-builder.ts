@@ -39,6 +39,7 @@ import type {
   DecisionReceiptPayload,
   ReceiptApproval,
   ReceiptCost,
+  ReceiptGrounding,
   ReceiptModelUsage,
   ReceiptRetrievalSource,
   ReceiptToolCallRef,
@@ -248,6 +249,32 @@ export function cborEncodeReceiptPayload(
     started_at: payload.started_at,
     finished_at: payload.finished_at,
     response_hash: payload.response_hash,
+    grounding:
+      payload.grounding === null
+        ? null
+        : {
+            verifier: {
+              kind: payload.grounding.verifier.kind,
+              model: payload.grounding.verifier.model,
+            },
+            claims: payload.grounding.claims.map((c) => ({
+              claim_hash: c.claim_hash,
+              verdict: c.verdict,
+              score: c.score,
+              evidence_ref:
+                c.evidence_ref === null
+                  ? null
+                  : {
+                      source: c.evidence_ref.source,
+                      document_id: c.evidence_ref.document_id,
+                      chunk_id: c.evidence_ref.chunk_id,
+                      char_start: c.evidence_ref.char_start,
+                      char_end: c.evidence_ref.char_end,
+                    },
+              evidence_hash: c.evidence_hash,
+            })),
+            supported_ratio: payload.grounding.supported_ratio,
+          },
   });
 }
 
@@ -330,7 +357,29 @@ function basePayload(
     started_at: trace.started_at,
     finished_at: finishedAt,
     response_hash: responseHash,
+    // Set by buildReceiptPayloads for the chat-completion receipt; tool-call
+    // children attest the call, not the answer, and keep `null`.
+    grounding: null,
   };
+}
+
+/**
+ * The claim-level grounding attestation for this execution (T3.5): the
+ * `grounding` projection the claims answer stage attached to a node's
+ * groundedness report in the sealed trace. When several nodes carry one (a
+ * flow with multiple gated LLM nodes), the LAST one wins — it belongs to the
+ * node that produced the delivered answer, which is what the receipt
+ * attests. `null` when the claims stage never ran (every other groundedness
+ * type, every deployment without it).
+ */
+function collectGrounding(trace: DebugTrace): ReceiptGrounding | null {
+  let grounding: ReceiptGrounding | null = null;
+  for (const node of trace.nodes) {
+    if (node.groundedness?.grounding !== undefined) {
+      grounding = node.groundedness.grounding;
+    }
+  }
+  return grounding;
 }
 
 /** Every tool call observed in the trace, in node order. */
@@ -368,6 +417,7 @@ export function buildReceiptPayloads(
   ctx: ReceiptBuildContext,
 ): DecisionReceiptPayload[] {
   const parent = basePayload(trace, ctx);
+  parent.grounding = collectGrounding(trace);
   const calls = allToolCalls(trace);
   parent.tool_calls = calls.map(({ nodeId, call }) =>
     toolCallRef(nodeId, call),

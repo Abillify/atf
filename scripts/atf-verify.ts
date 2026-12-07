@@ -8,9 +8,13 @@
  * Checks, without contacting the issuing Runtime, that
  *
  *   1. the receipt's COSE_Sign1 (Ed25519) signature verifies against a key
- *      from a JWKS (URL or local file, selected by `kid`), and
+ *      from a JWKS (URL or local file, selected by `kid`),
  *   2. with --proof, that the receipt is included in the RFC 6962 Merkle
- *      tree covered by the signed tree head (SCITT-style audit anchor).
+ *      tree covered by the signed tree head (SCITT-style audit anchor), and
+ *   3. with --check-evidence, that every evidence hash in the receipt's
+ *      grounding attestation is reproduced by a passage text supplied in a
+ *      local JSON file (sha256 hex -> text). Receipts issued before the
+ *      grounding field, or without one, carry nothing to check.
  *
  * Inputs are the files a holder downloads from the Runtime:
  *
@@ -48,7 +52,7 @@
  *
  * Usage:
  *   atf-verify --receipt <file> --jwks <url|file> [--proof <file>]
- *              [--kid <kid>] [--json] [--help]
+ *              [--check-evidence <file>] [--kid <kid>] [--json] [--help]
  *   atf-verify --bundle <file> --jwks <url|file> [--kid <kid>] [--json]
  *              [--help]
  *   atf-verify --erasure-receipt <file> --jwks <url|file> [--kid <kid>]
@@ -86,7 +90,11 @@ import {
   type SignedEvidenceBundle,
   verifyEvidenceBundle,
 } from "../apps/runtime/src/observability/evidence-bundle.ts";
-import { createPublicKey, verify as ed25519Verify } from "node:crypto";
+import {
+  createHash,
+  createPublicKey,
+  verify as ed25519Verify,
+} from "node:crypto";
 import type { ErasureReceiptEnvelope } from "../apps/runtime/src/compliance/erasure-receipt.ts";
 import {
   ERASURE_RECEIPT_TYPE,
@@ -169,6 +177,13 @@ Options:
   --proof <file>    Inclusion proof from GET /v1/receipts/{id}/proof (JSON).
                     Receipt mode only. When given, the Merkle inclusion and
                     the signed tree head are verified too.
+  --check-evidence <file>
+                    Evidence file for the grounding attestation (receipt mode
+                    only): a JSON object mapping the sha256 hex of each
+                    passage text to that text. Every evidence_hash sealed in
+                    the receipt's grounding must appear as a key and the
+                    file's text must hash to it. A receipt without a
+                    grounding attestation fails this check.
   --kid <kid>       Override the key id selected from the JWKS (default: the
                     kid in the artifact).
   --json            Emit a machine-readable JSON report instead of text.
@@ -203,6 +218,7 @@ interface CliOptions {
   anchor?: string;
   jwks: string;
   proof?: string;
+  checkEvidence?: string;
   kid?: string;
   json: boolean;
   help: boolean;
@@ -246,6 +262,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
       case "--proof":
         opts.proof = needValue(arg, argv[++i]);
         break;
+      case "--check-evidence":
+        opts.checkEvidence = needValue(arg, argv[++i]);
+        break;
       case "--kid":
         opts.kid = needValue(arg, argv[++i]);
         break;
@@ -284,6 +303,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
   }
   if (opts.proof !== undefined && opts.receipt === undefined) {
     throw new UsageError("--proof is only valid with --receipt");
+  }
+  if (opts.checkEvidence !== undefined && opts.receipt === undefined) {
+    throw new UsageError("--check-evidence is only valid with --receipt");
   }
   if (opts.anchor !== undefined && opts.auditExport === undefined) {
     throw new UsageError("--anchor is only valid with --audit-export");
@@ -327,6 +349,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
       : {}),
     ...(opts.anchor !== undefined ? { anchor: opts.anchor } : {}),
     ...(opts.proof !== undefined ? { proof: opts.proof } : {}),
+    ...(opts.checkEvidence !== undefined
+      ? { checkEvidence: opts.checkEvidence }
+      : {}),
     ...(opts.kid !== undefined ? { kid: opts.kid } : {}),
   };
 }
@@ -737,8 +762,141 @@ interface Report {
   kid: string | null;
   signature_valid: boolean;
   inclusion: InclusionReport | null;
+  /** Present only with --check-evidence (grounding attestation, T3.5). */
+  grounding: GroundingReport | null;
   summary: Record<string, string>;
   errors: string[];
+}
+
+interface GroundingReport {
+  valid: boolean;
+  /** Whether the receipt carries a grounding attestation at all. */
+  present: boolean;
+  /** Claims listed in the attestation. */
+  claims: number;
+  /** Claims whose evidence_hash was reproduced from the evidence file. */
+  matched: number;
+  /** Verdict counts of the attestation as sealed. */
+  supported: number;
+  contradicted: number;
+  unverifiable: number;
+  errors: string[];
+}
+
+function sha256Hex(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+function asMap(v: CborValue | undefined): Record<string, CborValue> | undefined {
+  if (
+    v === null ||
+    v === undefined ||
+    typeof v !== "object" ||
+    Array.isArray(v) ||
+    v instanceof Uint8Array ||
+    "entries" in v ||
+    "tag" in v
+  ) {
+    return undefined;
+  }
+  return v as Record<string, CborValue>;
+}
+
+function asList(v: CborValue | undefined): CborValue[] | undefined {
+  return Array.isArray(v) ? v : undefined;
+}
+
+/**
+ * `--check-evidence`: reproduce every `evidence_hash` of the receipt's
+ * grounding attestation (T3.5) from a local evidence file mapping the sha256
+ * hex of each passage text to that text. The signature already proves the
+ * attestation came from the Runtime; this proves the sealed hashes still
+ * match the passages a holder can present — a hash listed here that the
+ * file's text does not reproduce means the passage and the receipt disagree.
+ * Claims without evidence (unsupported / unverifiable verdicts) carry no hash
+ * and are counted, not checked.
+ */
+async function checkGrounding(
+  fields: Record<string, CborValue> | undefined,
+  evidencePath: string,
+): Promise<GroundingReport> {
+  const errors: string[] = [];
+  let evidence: Record<string, string>;
+  {
+    let text: string;
+    try {
+      text = await readFile(evidencePath, "utf8");
+    } catch {
+      throw new UsageError(`cannot read evidence file: ${evidencePath}`);
+    }
+    let doc: unknown;
+    try {
+      doc = JSON.parse(text);
+    } catch {
+      throw new UsageError(`evidence file is not valid JSON: ${evidencePath}`);
+    }
+    const m = asMap(doc as CborValue);
+    if (
+      m === undefined ||
+      !Object.values(m).every((v) => typeof v === "string")
+    ) {
+      throw new UsageError(
+        `evidence file must be a JSON object of sha256 hex -> text: ${evidencePath}`,
+      );
+    }
+    evidence = m as unknown as Record<string, string>;
+  }
+
+  const report: GroundingReport = {
+    valid: false,
+    present: false,
+    claims: 0,
+    matched: 0,
+    supported: 0,
+    contradicted: 0,
+    unverifiable: 0,
+    errors,
+  };
+
+  const grounding = fields !== undefined ? asMap(fields.grounding) : undefined;
+  if (grounding === undefined) {
+    errors.push(
+      "receipt carries no grounding attestation (claims grounding was not active)",
+    );
+    return report;
+  }
+  report.present = true;
+  const claims = asList(grounding.claims) ?? [];
+  report.claims = claims.length;
+  for (let i = 0; i < claims.length; i++) {
+    const claim = asMap(claims[i]);
+    if (claim === undefined) {
+      errors.push(`grounding claim ${i} is not a map`);
+      continue;
+    }
+    const verdict = claim.verdict;
+    if (verdict === "supported") report.supported++;
+    else if (verdict === "contradicted") report.contradicted++;
+    else if (verdict === "unverifiable") report.unverifiable++;
+    const hash = claim.evidence_hash;
+    if (hash === null || typeof hash !== "string") continue;
+    const passage = evidence[hash];
+    if (passage === undefined) {
+      errors.push(
+        `evidence file has no passage for sealed hash ${hash.slice(0, 16)}...`,
+      );
+      continue;
+    }
+    if (sha256Hex(passage) !== hash) {
+      errors.push(
+        `passage for ${hash.slice(0, 16)}... does not hash to the sealed evidence_hash`,
+      );
+      continue;
+    }
+    report.matched++;
+  }
+  report.valid = errors.length === 0;
+  return report;
 }
 
 async function run(opts: CliOptions): Promise<Report> {
@@ -755,6 +913,7 @@ async function run(opts: CliOptions): Promise<Report> {
       kid: null,
       signature_valid: false,
       inclusion: null,
+      grounding: null,
       summary: {},
       errors: ["receipt is not a valid COSE_Sign1 message"],
     };
@@ -770,6 +929,7 @@ async function run(opts: CliOptions): Promise<Report> {
       kid: null,
       signature_valid: false,
       inclusion: null,
+      grounding: null,
       summary: {},
       errors: ["receipt protected header is invalid"],
     };
@@ -781,6 +941,7 @@ async function run(opts: CliOptions): Promise<Report> {
       kid: header.kid ?? null,
       signature_valid: false,
       inclusion: null,
+      grounding: null,
       summary: {},
       errors: [`unsupported COSE alg ${header.alg} (only EdDSA/-8 is supported)`],
     };
@@ -861,12 +1022,19 @@ async function run(opts: CliOptions): Promise<Report> {
     }
   }
 
+  let grounding: GroundingReport | null = null;
+  if (opts.checkEvidence !== undefined) {
+    grounding = await checkGrounding(fields, opts.checkEvidence);
+    for (const e of grounding.errors) errors.push(e);
+  }
+
   return {
     valid: errors.length === 0,
     receipt_id: receiptId,
     kid: kid ?? null,
     signature_valid: signatureValid,
     inclusion,
+    grounding,
     summary,
     errors,
   };
@@ -1492,6 +1660,25 @@ function printText(report: Report, opts: CliOptions): void {
     if (inc.head_timestamp !== null) {
       console.log(line("head time:", inc.head_timestamp));
     }
+  }
+  if (report.grounding !== null) {
+    const g = report.grounding;
+    console.log(
+      line(
+        "grounding:",
+        g.present
+          ? `${g.claims} claims, verdicts supported=${g.supported} contradicted=${g.contradicted} unverifiable=${g.unverifiable}`
+          : "ABSENT",
+      ),
+    );
+    console.log(
+      line(
+        "evidence:",
+        g.present
+          ? `${g.matched}/${g.claims} hashes reproduced`
+          : "-",
+      ),
+    );
   }
   if (report.errors.length > 0) {
     console.log("");

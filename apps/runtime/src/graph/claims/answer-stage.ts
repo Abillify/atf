@@ -30,10 +30,12 @@
 
 import type { LanguageModel } from "ai";
 import type { Citation } from "../../types/openai.js";
+import type { ReceiptGrounding } from "../../receipts/types.js";
 import type {
   GroundednessResult,
   SentenceVerdict,
 } from "../groundedness.js";
+import { projectClaimsGrounding } from "./receipt-grounding.js";
 import {
   decomposeClaims,
   decomposeClaimsWithLlm,
@@ -147,6 +149,12 @@ export interface ClaimsAnswerStageReport {
   result: GroundednessResult;
   set: ClaimVerificationSet;
   decomposition: ClaimDecomposition;
+  /**
+   * The receipt projection of this pass (T3.5): per-claim hashes, verdicts,
+   * scores and evidence references — no claim or passage text. The gate
+   * forwards it unchanged; the receipt builder reads it off the report.
+   */
+  grounding: ReceiptGrounding;
 }
 
 /**
@@ -175,6 +183,11 @@ export function createClaimsAnswerStageRunner(
       result: claimsOutcomeToGroundednessResult(outcome, passThreshold),
       set: outcome.set,
       decomposition: outcome.decomposition,
+      grounding: projectClaimsGrounding(
+        outcome.set,
+        outcome.decomposition,
+        evidence,
+      ),
     };
   };
 }
