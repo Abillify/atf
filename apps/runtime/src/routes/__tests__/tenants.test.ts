@@ -203,6 +203,104 @@ describe("API-key expiry (regression: expires_at was never enforced)", () => {
   });
 });
 
+// T14.12: the contentLogging attribute on tenants, tenant updates and keys.
+describe("Content logging attribute (T14.12)", () => {
+  async function makeTenant(app: ReturnType<typeof buildApp>["app"]) {
+    const { tenant } = (await (
+      await app.request("/admin/tenants", json({ name: "T" }))
+    ).json()) as { tenant: { id: string } };
+    return tenant;
+  }
+
+  it("create without contentLogging leaves the attribute unset (default full)", async () => {
+    const { app } = buildApp();
+    const res = await app.request("/admin/tenants", json({ name: "Plain" }));
+    const { tenant } = (await res.json()) as {
+      tenant: { contentLogging?: string };
+    };
+    expect(tenant.contentLogging).toBeUndefined();
+  });
+
+  it("create with contentLogging round-trips through GET", async () => {
+    const { app } = buildApp();
+    const res = await app.request(
+      "/admin/tenants",
+      json({ name: "Quiet", contentLogging: "metadata-only" }),
+    );
+    expect(res.status).toBe(201);
+    const { tenant } = (await res.json()) as {
+      tenant: { id: string; contentLogging?: string };
+    };
+    expect(tenant.contentLogging).toBe("metadata-only");
+    const fetched = (await (await get(`/admin/tenants/${tenant.id}`, app)).json()) as {
+      tenant: { contentLogging?: string };
+    };
+    expect(fetched.tenant.contentLogging).toBe("metadata-only");
+  });
+
+  it("create with an invalid value is rejected with 400", async () => {
+    const { app } = buildApp();
+    const res = await app.request(
+      "/admin/tenants",
+      json({ name: "Bad", contentLogging: "off" }),
+    );
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: { message: string } };
+    expect(body.error.message).toContain("contentLogging");
+  });
+
+  it("PATCH updates contentLogging and audits the change", async () => {
+    const { app, auditLog } = buildApp();
+    const tenant = await makeTenant(app);
+    const res = await app.request(
+      `/admin/tenants/${tenant.id}`,
+      json({ contentLogging: "metadata-only" }, "PATCH"),
+    );
+    expect(res.status).toBe(200);
+    const { tenant: updated } = (await res.json()) as {
+      tenant: { contentLogging?: string };
+    };
+    expect(updated.contentLogging).toBe("metadata-only");
+    const entries = await auditLog.list();
+    const update = entries.find((e) => e.action === "tenant.update");
+    expect(update?.details).toEqual({ contentLogging: "metadata-only" });
+  });
+
+  it("PATCH with an invalid value is rejected and leaves the tenant unchanged", async () => {
+    const { app } = buildApp();
+    const tenant = await makeTenant(app);
+    const res = await app.request(
+      `/admin/tenants/${tenant.id}`,
+      json({ contentLogging: 42 }, "PATCH"),
+    );
+    expect(res.status).toBe(400);
+    const fetched = (await (await get(`/admin/tenants/${tenant.id}`, app)).json()) as {
+      tenant: { contentLogging?: string };
+    };
+    expect(fetched.tenant.contentLogging).toBeUndefined();
+  });
+
+  it("key create honours contentLogging and rejects an invalid value", async () => {
+    const { app } = buildApp();
+    const tenant = await makeTenant(app);
+    const ok = await app.request(
+      `/admin/tenants/${tenant.id}/keys`,
+      json({ name: "quiet-key", contentLogging: "metadata-only" }),
+    );
+    expect(ok.status).toBe(201);
+    const { key } = (await ok.json()) as {
+      key: { contentLogging?: string };
+    };
+    expect(key.contentLogging).toBe("metadata-only");
+
+    const bad = await app.request(
+      `/admin/tenants/${tenant.id}/keys`,
+      json({ name: "bad-key", contentLogging: "none" }),
+    );
+    expect(bad.status).toBe(400);
+  });
+});
+
 describe("Usage and billing export", () => {
   it("returns usage data and a Stripe-compatible export", async () => {
     const { app, usageMeter } = buildApp();

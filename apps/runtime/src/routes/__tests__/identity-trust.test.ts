@@ -411,3 +411,40 @@ describe("buildRequestContext identity trust", () => {
     expect(ctx.groups).toEqual(["Dev", "OPS"]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// T14.12: content-logging mode threading (never client-assertable)
+// ---------------------------------------------------------------------------
+
+describe("buildRequestContext content logging (T14.12)", () => {
+  const base = { ssoToken: "tok", claims: null, metadata: {} };
+
+  test("the middleware-provided mode reaches the request context", () => {
+    const ctx = buildRequestContext({
+      ...base,
+      contentLogging: "metadata-only",
+    });
+    expect(ctx.contentLogging).toBe("metadata-only");
+  });
+
+  test("the API-key identity attribute outranks the middleware option", () => {
+    // The key identity comes from the store; the option comes from the JWT
+    // resolver. When both are present the more specific (key) value wins.
+    const ctx = buildRequestContext({
+      ...base,
+      contentLogging: "full",
+      apiKeyIdentity: {
+        tenantId: "acme",
+        tenantName: "Acme Inc.",
+        plan: "pro",
+        contentLogging: "metadata-only",
+      },
+    });
+    expect(ctx.contentLogging).toBe("metadata-only");
+  });
+
+  test("no mode anywhere leaves the field unset (default full)", () => {
+    const ctx = buildRequestContext({ ...base });
+    expect(ctx.contentLogging).toBeUndefined();
+  });
+});
