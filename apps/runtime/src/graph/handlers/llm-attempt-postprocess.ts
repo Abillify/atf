@@ -9,6 +9,7 @@
 import { AIMessage } from "@langchain/core/messages";
 import type { ModelMessage, streamText } from "ai";
 import type { FlowNode, LlmConfig } from "../../types/flow.js";
+import { isMetadataOnlyContentLogging } from "../../types/content-logging.js";
 import {
   describePromptSchemaIssues,
   describeProviderError,
@@ -1209,7 +1210,17 @@ export async function postprocessAttempt(
   // Never cache a response the repetition guard had to truncate: it is
   // a degenerate/looped output, and persisting it would replay the
   // corrupted answer on every future cache hit.
-  if (cacheable && !st.loopAborted && !st.outputAborted) {
+  //
+  // T14.12: a metadata-only tenant must never have its prompt/response text
+  // persisted anywhere, and a cache entry stores exactly that text. Skipping
+  // the write here (the single cache ingest point) means such a tenant's
+  // scope stays empty, so the unchanged read path can never hit either.
+  if (
+    cacheable &&
+    !isMetadataOnlyContentLogging(runtime.ctx.contentLogging) &&
+    !st.loopAborted &&
+    !st.outputAborted
+  ) {
     const cachedValue: CachedResponse = {
       text: st.fullText,
       usage: {
