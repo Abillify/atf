@@ -731,6 +731,12 @@ export interface AppConfig {
   groundednessMaxSourceChunks?: number;
   groundednessEmbeddingModel?: EmbeddingConfig;
   groundednessJudgeModel?: LlmConfig;
+  /**
+   * Optional model for claim decomposition (`GROUNDING_DECOMPOSER_MODEL`,
+   * T3.2 / ADR-0046). Unset keeps the deterministic decomposer, which needs no
+   * model at all. Only consulted by the claim-based verifier path.
+   */
+  groundednessDecomposerModel?: LlmConfig;
   canaryJudgeModel?: LlmConfig;
   replayEnabled?: boolean;
   /**
@@ -2682,6 +2688,35 @@ export const EnvSchema = z.object({
           ctx.addIssue({
             ...issue,
             path: ["GROUNDEDNESS_JUDGE_MODEL", ...issue.path],
+          });
+        });
+        return z.NEVER;
+      }
+      return result.data;
+    }),
+  // T3.2 / ADR-0046: optional model for claim decomposition. Unset (default)
+  // keeps the deterministic decomposer, so no existing deployment changes.
+  GROUNDING_DECOMPOSER_MODEL: z
+    .string()
+    .optional()
+    .transform((raw, ctx): LlmConfig | undefined => {
+      if (raw === undefined || raw.trim() === "") return undefined;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "GROUNDING_DECOMPOSER_MODEL must be a valid JSON object",
+        });
+        return z.NEVER;
+      }
+      const result = LlmConfigSchema.safeParse(parsed);
+      if (!result.success) {
+        result.error.issues.forEach((issue) => {
+          ctx.addIssue({
+            ...issue,
+            path: ["GROUNDING_DECOMPOSER_MODEL", ...issue.path],
           });
         });
         return z.NEVER;

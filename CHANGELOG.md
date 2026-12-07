@@ -20,6 +20,24 @@ releases:
 
 ### Added
 
+- **Runtime** (claim decomposition for verifiable grounding): the new module
+  `graph/claims/decompose.ts` splits an answer into individual assertions
+  (`Claim`: `id`, `text`, `char_span` into the answer, `citation_markers`) so a
+  later step can verify statements rather than sentences — the first building
+  block of ADR-0046. The default decomposer is deterministic and model-free:
+  it walks the answer line by line with absolute offsets, drops headings,
+  fenced code and the trailing sources section, treats every list item as its
+  own assertion, splits paragraphs at sentence boundaries, and splits a
+  semicolon or colon enumeration only when every resulting piece still carries
+  an assertion, so no fragment of the answer is ever lost. The invariant
+  `answer.slice(...char_span) === claim.text` holds for every claim. The
+  optional LLM decomposer is used only when the new
+  `GROUNDING_DECOMPOSER_MODEL` is set; it must copy each claim verbatim, and
+  any rephrasing, overlap, reordering, dropped or invented citation marker
+  makes the result rejected and the deterministic claims used instead, with
+  the reason recorded in `fallback_reason`. Nothing calls the module yet, so
+  no deployment changes behaviour; the verifier and the answer-stage
+  integration follow in the next tasks of this phase.
 - **Runtime** (governed proxy endpoints for embeddings, images and rerank):
   three new inference-plane routes — `POST /v1/embeddings` and
   `POST /v1/images/generations` (both OpenAI-compatible) and `POST /v1/rerank`

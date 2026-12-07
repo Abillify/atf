@@ -510,6 +510,7 @@ export function loadConfig(): AppConfig {
     groundednessMaxSourceChunks: env.GROUNDEDNESS_MAX_SOURCE_CHUNKS,
     groundednessEmbeddingModel: env.GROUNDEDNESS_EMBEDDING_MODEL,
     groundednessJudgeModel: env.GROUNDEDNESS_JUDGE_MODEL,
+    groundednessDecomposerModel: env.GROUNDING_DECOMPOSER_MODEL,
     canaryJudgeModel: env.CANARY_JUDGE_MODEL,
     replayEnabled: env.REPLAY_ENABLED,
     citationIndexEnabled: env.CITATION_INDEX_ENABLED,
