@@ -1136,6 +1136,8 @@ if (import.meta.main) {
           receiptSigningKey,
         }
       : {}),
+    // Governed proxy endpoints (T14.14) tokenize outbound text with the vault.
+    ...(piiVault !== undefined ? { piiVault } : {}),
     // Evidence-chain JWKS (ADR 0030).
     ...(evidenceKey !== undefined ? { evidenceKey } : {}),
   });

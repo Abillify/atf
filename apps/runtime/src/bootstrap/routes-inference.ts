@@ -46,6 +46,8 @@ import { createJobsRouter } from "../routes/jobs.js";
 import { createMediaRouter } from "../routes/media.js";
 import { aiDisclosureMiddleware } from "../middleware/ai-disclosure.js";
 import { createModelsRouter } from "../routes/models.js";
+import { createProxyEndpointsRouter } from "../routes/proxy-endpoints.js";
+import type { PiiVault } from "../graph/pii-vault.js";
 import { createReceiptJwksRouter } from "../routes/receipt-jwks.js";
 import { createEvidenceJwksRouter } from "../routes/evidence-jwks.js";
 import {
@@ -116,6 +118,11 @@ export interface InferenceRouteDeps {
   transparencyLog?: TransparencyLog;
   receiptSigningKey?: ReceiptSigningKey;
   /**
+   * PII vault (T14.14) — the governed proxy endpoints tokenize outbound text
+   * with it when enabled. Present only when PII_VAULT is on.
+   */
+  piiVault?: PiiVault;
+  /**
    * Ed25519 evidence key (ADR 0030) — when present, its public half is
    * published at `/.well-known/atf-evidence-jwks.json` for offline
    * third-party verification of audit anchors, Evidence Bundles, and
@@ -172,6 +179,7 @@ export async function registerInferenceRoutes(
     receiptStore,
     transparencyLog,
     receiptSigningKey,
+    piiVault,
     evidenceKey,
   } = deps;
   // Decision_Receipts (Req 15.4): routes + public JWKS only exist when the
@@ -391,6 +399,40 @@ export async function registerInferenceRoutes(
   if (jobStore !== undefined) {
     app.route("/", createJobsRouter(jobStore));
     logger.info("Async job status API enabled at /v1/jobs/:id");
+  }
+
+  // Governed proxy endpoints (T14.14, decision D7): `POST /v1/embeddings`,
+  // `/v1/images/generations` and `/v1/rerank`. Absent unless PROXY_ENDPOINTS
+  // names at least one endpoint, so a default deployment does not expose them
+  // at all — the route reference lists them as a conditional group.
+  if (config.proxyEndpoints !== undefined && config.proxyEndpoints.length > 0) {
+    app.route(
+      "/",
+      createProxyEndpointsRouter({
+        endpoints: config.proxyEndpoints,
+        entries: config.proxyEndpointModels ?? [],
+        logger: logger.child({ component: "proxy-endpoints" }),
+        metrics,
+        auditLog,
+        ...(budgetService !== undefined ? { costTracker: budgetService } : {}),
+        budgetDailyPerTenant: config.budgetDailyPerTenant ?? 0,
+        // Same pricing source a flow node uses, so a proxy call is never
+        // silently free for a model the operator priced in LLM_PRICING.
+        ...(config.llmPricing !== undefined
+          ? { pricingOverrides: config.llmPricing }
+          : {}),
+        ...(piiVault !== undefined ? { vault: piiVault } : {}),
+        ...(receiptStore !== undefined ? { receiptStore } : {}),
+        ...(transparencyLog !== undefined ? { transparencyLog } : {}),
+        ...(receiptSigningKey !== undefined ? { receiptSigningKey } : {}),
+        getToolAuthzHash: () => toolAuthzLoader.engine.policyHash(),
+        getCompliancePolicy,
+      }),
+    );
+    logger.info("Governed proxy endpoints enabled", {
+      endpoints: config.proxyEndpoints.join(","),
+      mappings: (config.proxyEndpointModels ?? []).length,
+    });
   }
 
   // Decision_Receipts (Req 15.4): tenant-scoped receipt lookup, Merkle
