@@ -15,6 +15,7 @@ import type {
   OpenAITool,
   ToolChoice,
 } from "./openai.js";
+import type { ContentLoggingMode } from "./content-logging.js";
 
 // ---------------------------------------------------------------------------
 // NodeExecutionEvent
@@ -269,6 +270,15 @@ export interface AgentExecutionContext {
    * per-key budgets / rate limits. Absent for JWT and key-less requests.
    */
   apiKeyId?: string;
+  /**
+   * Content-logging mode resolved once per request from the API key / tenant
+   * attribute (T14.12). `"metadata-only"` means prompt/response text and tool
+   * payloads must never be persisted to the debug trace, replay store,
+   * execution history, shadow comparisons or response caches. Absent ≡
+   * `"full"` — the default, byte-identical to pre-T14.12 behaviour.
+   * See `types/content-logging.ts`.
+   */
+  contentLogging?: ContentLoggingMode;
 
   // -------------------------------------------------------------------------
   // Conversation identifiers forwarded by the client (Open WebUI) in the

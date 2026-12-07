@@ -1860,6 +1860,23 @@ export const MIGRATIONS: readonly Migration[] = [
          ON token_limits (scope_type, COALESCE(scope_id, ''), COALESCE(model, ''), period, period_kind)`,
     ],
   },
+  {
+    version: 58,
+    name: "per-tenant / per-api-key content logging mode",
+    statements: [
+      // T14.12: tenants (or single API keys) may opt out of having prompt /
+      // response TEXT persisted in the runtime's own stores (debug trace,
+      // replay, execution history, shadow comparisons, response caches).
+      // NULL means "not set" — a key inherits its tenant's value, a tenant
+      // without a value behaves exactly like 'full' (the unchanged default).
+      // The CHECK only allows the two documented modes; anything else fails
+      // loudly at the database boundary.
+      `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS content_logging TEXT
+         CHECK (content_logging IN ('full', 'metadata-only'))`,
+      `ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS content_logging TEXT
+         CHECK (content_logging IN ('full', 'metadata-only'))`,
+    ],
+  },
 ];
 export const LATEST_SCHEMA_VERSION: number = MIGRATIONS.reduce(
   (max, m) => Math.max(m.version, max),

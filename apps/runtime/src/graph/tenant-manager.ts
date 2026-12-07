@@ -32,6 +32,10 @@ import crypto from "node:crypto";
 import type { Database } from "../db/database.js";
 import { safeSqlIdentifier } from "../db/sql-identifier.js";
 import type { Logger } from "../observability/logger.js";
+import {
+  type ContentLoggingMode,
+  parseContentLoggingMode,
+} from "../types/content-logging.js";
 
 // ---------------------------------------------------------------------------
 // Models
@@ -43,6 +47,14 @@ export interface Tenant {
   plan: string;
   dailyBudget?: number;
   metadata?: Record<string, unknown>;
+  /**
+   * Content-logging mode for this tenant (T14.12). `"metadata-only"` keeps
+   * prompt/response text out of the debug trace, replay store, execution
+   * history, shadow comparisons and response caches. Absent ≡ `"full"` —
+   * the unchanged default. An API key's own attribute overrides this one.
+   * See `types/content-logging.ts`.
+   */
+  contentLogging?: ContentLoggingMode;
   createdAt: string;
   updatedAt: string;
 }
@@ -65,6 +77,13 @@ export interface ApiKey {
    * unchanged) so an operator can see it lapsed rather than having it vanish.
    */
   expiresAt?: string;
+  /**
+   * Per-key content-logging override (T14.12). When set, wins over the
+   * tenant's `contentLogging` for requests authenticated with this key.
+   * Absent ≡ inherit the tenant attribute (≡ `"full"` when that is absent
+   * too).
+   */
+  contentLogging?: ContentLoggingMode;
 }
 
 export interface ApiKeyCreated extends ApiKey {
@@ -78,6 +97,7 @@ export interface TenantStore {
     plan?: string;
     dailyBudget?: number;
     metadata?: Record<string, unknown>;
+    contentLogging?: ContentLoggingMode;
   }): Promise<Tenant>;
   getTenant(id: string): Promise<Tenant | undefined>;
   listTenants(limit?: number): Promise<Tenant[]>;
@@ -88,18 +108,21 @@ export interface TenantStore {
       plan?: string;
       dailyBudget?: number;
       metadata?: Record<string, unknown>;
+      contentLogging?: ContentLoggingMode;
     },
   ): Promise<Tenant | undefined>;
   deleteTenant(id: string): Promise<boolean>;
   /**
    * Creates a new API key. `expiresAt` (ISO-8601) is optional — omitted means
    * the key never expires on its own (the pre-expiry behaviour), matching
-   * every existing caller unchanged.
+   * every existing caller unchanged. `contentLogging` (T14.12) is a per-key
+   * override that wins over the tenant attribute; omitted means inherit.
    */
   createApiKey(
     tenantId: string,
     name: string,
     expiresAt?: string,
+    contentLogging?: ContentLoggingMode,
   ): Promise<ApiKeyCreated>;
   revokeApiKey(id: string): Promise<boolean>;
   listApiKeys(tenantId: string): Promise<ApiKey[]>;
@@ -118,7 +141,9 @@ export interface TenantStore {
    */
   lookupApiKeyAttribution?(
     rawKey: string,
-  ): Promise<{ keyId: string; tenant: Tenant } | undefined>;
+  ): Promise<
+    { keyId: string; tenant: Tenant; keyContentLogging?: ContentLoggingMode } | undefined
+  >;
 }
 
 // ---------------------------------------------------------------------------
@@ -219,6 +244,7 @@ export class InMemoryTenantStore implements TenantStore {
     plan?: string;
     dailyBudget?: number;
     metadata?: Record<string, unknown>;
+    contentLogging?: ContentLoggingMode;
   }): Promise<Tenant> {
     const now = new Date().toISOString();
     const t: Tenant = {
@@ -229,6 +255,9 @@ export class InMemoryTenantStore implements TenantStore {
         ? { dailyBudget: input.dailyBudget }
         : {}),
       ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
+      ...(input.contentLogging !== undefined
+        ? { contentLogging: input.contentLogging }
+        : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -254,6 +283,7 @@ export class InMemoryTenantStore implements TenantStore {
       plan?: string;
       dailyBudget?: number;
       metadata?: Record<string, unknown>;
+      contentLogging?: ContentLoggingMode;
     },
   ): Promise<Tenant | undefined> {
     const t = this.tenants.get(id);
@@ -262,6 +292,8 @@ export class InMemoryTenantStore implements TenantStore {
     if (updates.plan !== undefined) t.plan = updates.plan;
     if (updates.dailyBudget !== undefined) t.dailyBudget = updates.dailyBudget;
     if (updates.metadata !== undefined) t.metadata = updates.metadata;
+    if (updates.contentLogging !== undefined)
+      t.contentLogging = updates.contentLogging;
     t.updatedAt = new Date().toISOString();
     return { ...t };
   }
@@ -276,6 +308,7 @@ export class InMemoryTenantStore implements TenantStore {
     tenantId: string,
     name: string,
     expiresAt?: string,
+    contentLogging?: ContentLoggingMode,
   ): Promise<ApiKeyCreated> {
     if (!this.tenants.has(tenantId)) throw new TenantNotFoundError(tenantId);
     const { rawKey, keyPrefix, keyHash, hashAlg } = generateApiKey(this.pepper);
@@ -290,6 +323,7 @@ export class InMemoryTenantStore implements TenantStore {
       status: "active",
       createdAt: now,
       ...(expiresAt !== undefined ? { expiresAt } : {}),
+      ...(contentLogging !== undefined ? { contentLogging } : {}),
     };
     this.keys.set(key.id, key);
     const { keyHash: _h, hashAlg: _a, ...pub } = key;
@@ -322,7 +356,9 @@ export class InMemoryTenantStore implements TenantStore {
 
   async lookupApiKeyAttribution(
     rawKey: string,
-  ): Promise<{ keyId: string; tenant: Tenant } | undefined> {
+  ): Promise<
+    { keyId: string; tenant: Tenant; keyContentLogging?: ContentLoggingMode } | undefined
+  > {
     // Req 7.9: with a pepper configured, check the HMAC form first; only on a
     // miss fall back to the legacy SHA-256 form and migrate the row in place
     // on a successful (active, non-expired) hit.
@@ -353,7 +389,14 @@ export class InMemoryTenantStore implements TenantStore {
       }
       key.lastUsedAt = new Date().toISOString();
       const tenant = this.tenants.get(key.tenantId);
-      return tenant === undefined ? undefined : { keyId: key.id, tenant };
+      if (tenant === undefined) return undefined;
+      return {
+        keyId: key.id,
+        tenant,
+        ...(key.contentLogging !== undefined
+          ? { keyContentLogging: key.contentLogging }
+          : {}),
+      };
     }
     return undefined;
   }
@@ -369,6 +412,7 @@ interface TenantRow {
   plan: string;
   daily_budget: number | string | null;
   metadata: unknown;
+  content_logging?: string | null;
   created_at: string | Date;
   updated_at: string | Date;
 }
@@ -385,6 +429,7 @@ interface ApiKeyRow {
   created_at: string | Date;
   revoked_at: string | Date | null;
   expires_at: string | Date | null;
+  content_logging?: string | null;
 }
 
 function toIso(v: string | Date | null): string {
@@ -423,6 +468,8 @@ function rowToTenant(r: TenantRow): Tenant {
   if (budget !== undefined) t.dailyBudget = budget;
   const meta = parseMeta(r.metadata);
   if (meta !== undefined) t.metadata = meta;
+  const cl = parseContentLoggingMode(r.content_logging);
+  if (cl !== undefined) t.contentLogging = cl;
   return t;
 }
 
@@ -438,6 +485,8 @@ function rowToApiKey(r: ApiKeyRow): ApiKey {
   if (r.last_used_at !== null) k.lastUsedAt = toIso(r.last_used_at);
   if (r.revoked_at !== null) k.revokedAt = toIso(r.revoked_at);
   if (r.expires_at !== null) k.expiresAt = toIso(r.expires_at);
+  const cl = parseContentLoggingMode(r.content_logging);
+  if (cl !== undefined) k.contentLogging = cl;
   return k;
 }
 
@@ -473,17 +522,19 @@ export class PostgresTenantStore implements TenantStore {
     plan?: string;
     dailyBudget?: number;
     metadata?: Record<string, unknown>;
+    contentLogging?: ContentLoggingMode;
   }): Promise<Tenant> {
     const id = crypto.randomUUID();
     await this.db.query(
-      `INSERT INTO tenants (id, name, plan, daily_budget, metadata)
-       VALUES ($1, $2, $3, $4, $5::text::jsonb)`,
+      `INSERT INTO tenants (id, name, plan, daily_budget, metadata, content_logging)
+       VALUES ($1, $2, $3, $4, $5::text::jsonb, $6)`,
       [
         id,
         input.name,
         input.plan ?? "free",
         input.dailyBudget ?? null,
         input.metadata !== undefined ? JSON.stringify(input.metadata) : null,
+        input.contentLogging ?? null,
       ],
     );
     const created = await this.getTenant(id);
@@ -496,7 +547,7 @@ export class PostgresTenantStore implements TenantStore {
 
   async getTenant(id: string): Promise<Tenant | undefined> {
     const rows = await this.db.query<TenantRow>(
-      `SELECT id,name,plan,daily_budget,metadata,created_at,updated_at
+      `SELECT id,name,plan,daily_budget,metadata,content_logging,created_at,updated_at
          FROM tenants WHERE id=$1`,
       [id],
     );
@@ -505,7 +556,7 @@ export class PostgresTenantStore implements TenantStore {
 
   async listTenants(limit = 100): Promise<Tenant[]> {
     const rows = await this.db.query<TenantRow>(
-      `SELECT id,name,plan,daily_budget,metadata,created_at,updated_at
+      `SELECT id,name,plan,daily_budget,metadata,content_logging,created_at,updated_at
          FROM tenants ORDER BY created_at DESC LIMIT $1`,
       [Math.max(1, limit)],
     );
@@ -519,6 +570,7 @@ export class PostgresTenantStore implements TenantStore {
       plan?: string;
       dailyBudget?: number;
       metadata?: Record<string, unknown>;
+      contentLogging?: ContentLoggingMode;
     },
   ): Promise<Tenant | undefined> {
     const sets: string[] = [];
@@ -537,6 +589,8 @@ export class PostgresTenantStore implements TenantStore {
       addSet("daily_budget", updates.dailyBudget);
     if (updates.metadata !== undefined)
       addSet("metadata", JSON.stringify(updates.metadata), "::jsonb");
+    if (updates.contentLogging !== undefined)
+      addSet("content_logging", updates.contentLogging);
     if (sets.length === 0) return this.getTenant(id);
     sets.push("updated_at=now()");
     await this.db.query(
@@ -558,6 +612,7 @@ export class PostgresTenantStore implements TenantStore {
     tenantId: string,
     name: string,
     expiresAt?: string,
+    contentLogging?: ContentLoggingMode,
   ): Promise<ApiKeyCreated> {
     const tenant = await this.getTenant(tenantId);
     if (tenant === undefined) throw new TenantNotFoundError(tenantId);
@@ -566,12 +621,21 @@ export class PostgresTenantStore implements TenantStore {
     // api_keys is RLS-scoped: insert + read-back run under the tenant GUC.
     const rows = await this.scoped(tenantId, async (db) => {
       await db.query(
-        `INSERT INTO api_keys (id, tenant_id, name, key_prefix, key_hash, hash_alg, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz)`,
-        [id, tenantId, name, keyPrefix, keyHash, hashAlg, expiresAt ?? null],
+        `INSERT INTO api_keys (id, tenant_id, name, key_prefix, key_hash, hash_alg, expires_at, content_logging)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8)`,
+        [
+          id,
+          tenantId,
+          name,
+          keyPrefix,
+          keyHash,
+          hashAlg,
+          expiresAt ?? null,
+          contentLogging ?? null,
+        ],
       );
       return db.query<ApiKeyRow>(
-        `SELECT id,tenant_id,name,key_prefix,status,last_used_at,created_at,revoked_at,expires_at
+        `SELECT id,tenant_id,name,key_prefix,status,last_used_at,created_at,revoked_at,expires_at,content_logging
            FROM api_keys WHERE id=$1`,
         [id],
       );
@@ -600,7 +664,7 @@ export class PostgresTenantStore implements TenantStore {
   async listApiKeys(tenantId: string): Promise<ApiKey[]> {
     const rows = await this.scoped(tenantId, (db) =>
       db.query<ApiKeyRow>(
-        `SELECT id,tenant_id,name,key_prefix,status,last_used_at,created_at,revoked_at,expires_at
+        `SELECT id,tenant_id,name,key_prefix,status,last_used_at,created_at,revoked_at,expires_at,content_logging
            FROM api_keys WHERE tenant_id=$1 ORDER BY created_at DESC`,
         [tenantId],
       ),
@@ -619,7 +683,9 @@ export class PostgresTenantStore implements TenantStore {
 
   async lookupApiKeyAttribution(
     rawKey: string,
-  ): Promise<{ keyId: string; tenant: Tenant } | undefined> {
+  ): Promise<
+    { keyId: string; tenant: Tenant; keyContentLogging?: ContentLoggingMode } | undefined
+  > {
     // Req 7.9: with a pepper configured, probe the HMAC form first. Only on a
     // miss probe the legacy SHA-256 form; a SHA-256 hit is migrated to the
     // peppered HMAC form in place (lazy migration) so the next lookup — and
@@ -641,7 +707,7 @@ export class PostgresTenantStore implements TenantStore {
       // application code. `hash_alg` is part of the predicate so a row that
       // was already migrated can never be matched by its stale SHA-256 hash.
       const rows = await this.db.query<ApiKeyRow & { tenant_id: string }>(
-        `SELECT k.id, k.tenant_id
+        `SELECT k.id, k.tenant_id, k.content_logging
            FROM api_keys k
           WHERE k.key_hash=$1 AND k.hash_alg=$2 AND k.status='active'
             AND (k.expires_at IS NULL OR k.expires_at > now())
@@ -651,6 +717,7 @@ export class PostgresTenantStore implements TenantStore {
       const row = rows[0];
       if (row === undefined) continue;
       const { id: keyId, tenant_id: tenantId } = row;
+      const keyContentLogging = parseContentLoggingMode(row.content_logging);
       if (alg === "sha256" && this.pepper !== undefined) {
         // Lazy migration (Req 7.9): replace the SHA-256 hash with the peppered
         // HMAC. Awaited — a key must not keep authenticating through the
@@ -679,7 +746,12 @@ export class PostgresTenantStore implements TenantStore {
           }),
         );
       const tenant = await this.getTenant(tenantId);
-      return tenant === undefined ? undefined : { keyId, tenant };
+      if (tenant === undefined) return undefined;
+      return {
+        keyId,
+        tenant,
+        ...(keyContentLogging !== undefined ? { keyContentLogging } : {}),
+      };
     }
     return undefined;
   }

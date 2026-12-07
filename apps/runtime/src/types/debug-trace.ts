@@ -23,6 +23,7 @@
  */
 
 import type { EdgeFlowRecord } from "./edge-flow.js";
+import type { ContentLoggingMode } from "./content-logging.js";
 import type { HarnessProgress } from "../graph/agent-harness/progress-event.js";
 
 // ---------------------------------------------------------------------------
@@ -104,6 +105,15 @@ export interface DebugTrace {
    * excerpt from a complete text instead of guessing.
    */
   limits?: DebugTraceLimits;
+
+  /**
+   * Content-logging mode of the execution (T14.12). `"metadata-only"` means
+   * the store redacted every free-text field on ingest — ids, models, token
+   * counts, latencies and statuses remain. Absent ≡ `"full"`. Readers use
+   * this to distinguish "no content recorded" from "content aged out".
+   * See `types/content-logging.ts`.
+   */
+  content_logging?: ContentLoggingMode;
 }
 
 /**
