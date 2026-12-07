@@ -908,6 +908,9 @@ export function createFinalize(
 
     const boundaryMeta = {
       flowId: flowToRun,
+      ...(requestCtx.contentLogging !== undefined
+        ? { contentLogging: requestCtx.contentLogging }
+        : {}),
       ...(requestCtx.clientId !== undefined
         ? { tenantId: requestCtx.clientId }
         : {}),

@@ -22,6 +22,7 @@ import { upgradeWebSocket } from "hono/bun";
 import { randomUUID } from "node:crypto";
 import type { WSContext } from "hono/ws";
 import type { NodeExecutionEvent } from "../types/monitoring.js";
+import { isMetadataOnlyContentLogging } from "../types/content-logging.js";
 import type { AppConfig } from "../config/index.js";
 import { isValidJwtFormat, extractBearerToken } from "../middleware/auth.js";
 import { createOperatorAuthorizer } from "../middleware/operator-rbac.js";
@@ -351,6 +352,36 @@ export interface MonitoringServiceInterface {
   clearHistory(): Promise<number>;
 }
 
+/**
+ * T14.12: the single enforcement point for content logging on the execution
+ * history. When the request's tenant/key is `metadata-only`, every text field
+ * on the event is emptied before the event is persisted OR broadcast — the
+ * live dashboard sees exactly what the durable history stores, so content
+ * cannot leak through the SSE stream of a tenant that must not keep it.
+ * Structural metadata (ids, status, timing, tokens, cost, model, user
+ * attribution for erasure) is preserved.
+ */
+export function stripEventContentForMode(
+  event: NodeExecutionEvent,
+  meta?: ExecutionEventMeta,
+): NodeExecutionEvent {
+  if (!isMetadataOnlyContentLogging(meta?.contentLogging)) return event;
+  return {
+    ...event,
+    prompt: undefined,
+    response: undefined,
+    user_prompt: undefined,
+    ...(event.tool_calls !== undefined
+      ? {
+          tool_calls: event.tool_calls.map((call) => ({
+            ...call,
+            args_json: "",
+          })),
+        }
+      : {}),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // MonitoringService implementation
 // ---------------------------------------------------------------------------
@@ -463,10 +494,10 @@ export class MonitoringService implements MonitoringServiceInterface {
     event: NodeExecutionEvent,
     meta?: ExecutionEventMeta,
   ): void {
-    const enriched: NodeExecutionEvent = {
-      ...event,
-      execution_id: executionId,
-    };
+    const enriched: NodeExecutionEvent = stripEventContentForMode(
+      { ...event, execution_id: executionId },
+      meta,
+    );
     // Persist for audit/history at the ORIGIN only (cross-replica events arrive
     // via subscribe→broadcastLocal and must not be double-written).
     this.executionStore.recordEvent(enriched, meta);

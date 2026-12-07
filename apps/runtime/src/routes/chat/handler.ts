@@ -979,7 +979,12 @@ export function extractUserPromptPreview(
 export function emitBoundaryNode(
   monitoring: MonitoringServiceInterface | undefined,
   executionId: string,
-  meta: { flowId?: string; tenantId?: string },
+  meta: {
+    flowId?: string;
+    tenantId?: string;
+    /** T14.12: forwarded to the monitoring service's central strip point. */
+    contentLogging?: ContentLoggingMode;
+  },
   node: {
     nodeId: string;
     sequence?: number;

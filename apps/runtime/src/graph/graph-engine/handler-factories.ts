@@ -910,6 +910,9 @@ class GraphEngineServiceImpl implements GraphEngineService {
 
     const monitoringMeta: ExecutionEventMeta = {
       flowId,
+      ...(ctx.contentLogging !== undefined
+        ? { contentLogging: ctx.contentLogging }
+        : {}),
       ...(ctx.clientId !== undefined ? { tenantId: ctx.clientId } : {}),
       ...(typeof ctx.requestParams?.conversation_id === "string"
         ? { conversationId: ctx.requestParams.conversation_id }

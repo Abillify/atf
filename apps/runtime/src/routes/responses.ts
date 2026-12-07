@@ -522,6 +522,9 @@ export function createResponsesRouter(
     // Emit the synthetic request boundary node
     const boundaryMeta = {
       flowId: flowToRun,
+      ...(requestCtx.contentLogging !== undefined
+        ? { contentLogging: requestCtx.contentLogging }
+        : {}),
       ...(requestCtx.clientId !== undefined
         ? { tenantId: requestCtx.clientId }
         : {}),

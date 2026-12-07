@@ -85,6 +85,7 @@ import { buildGuardrails } from "./bootstrap/guardrails.js";
 import { buildEngine } from "./bootstrap/engine.js";
 import { buildAssistants } from "./bootstrap/assistants.js";
 import { registerAssistantRunDispatcher } from "./bootstrap/assistant-run-dispatch.js";
+import { createContentLoggingResolver } from "./types/content-logging.js";
 import { buildRedTeam } from "./bootstrap/red-team.js";
 import { createHttpMiddleware } from "./bootstrap/http-middleware.js";
 import { registerInferenceRoutes } from "./bootstrap/routes-inference.js";
@@ -884,6 +885,14 @@ if (import.meta.main) {
       monitoringService,
       jwtVerifier,
       getExecutionAdmission: () => executionAdmission,
+      // T14.12: durable assistant runs bypass the HTTP auth middleware, so
+      // they resolve the tenant's content-logging mode here (same TTL-cached
+      // store the middleware uses). Absent → default (full) applies.
+      ...(config.tenantManagementEnabled === true && tenantStore !== undefined
+        ? {
+            contentLoggingResolver: createContentLoggingResolver(tenantStore),
+          }
+        : {}),
       logger,
     });
   }

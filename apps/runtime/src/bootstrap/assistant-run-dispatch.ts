@@ -26,6 +26,7 @@ import type { GraphEngineService } from "../graph/graph-engine.js";
 import type { JwtVerifier } from "../middleware/jwt-verifier.js";
 import type { MonitoringServiceInterface } from "../monitoring/monitoring-service.js";
 import type { Logger } from "../observability/logger.js";
+import type { ContentLoggingMode } from "../types/content-logging.js";
 import type { AssistantsResult } from "./assistants.js";
 
 export interface AssistantRunDispatchDeps {
@@ -35,6 +36,13 @@ export interface AssistantRunDispatchDeps {
   jwtVerifier: JwtVerifier;
   /** Lazy — the admission service is constructed after this registration. */
   getExecutionAdmission: () => ExecutionAdmissionService;
+  /**
+   * T14.12: resolves the tenant's content-logging mode (same TTL-cached store
+   * the HTTP auth middleware uses). Durable runs bypass the HTTP auth layer,
+   * so the dispatcher resolves the mode itself and stamps it on the execution
+   * context and boundary events. Absent → the default (full) applies.
+   */
+  contentLoggingResolver?: (tenantId: string) => Promise<ContentLoggingMode | undefined>;
   logger: Logger;
 }
 
@@ -65,8 +73,14 @@ function rocketChatProgressMessage(raw: string): string | undefined {
 export function registerAssistantRunDispatcher(
   deps: AssistantRunDispatchDeps,
 ): void {
-  const { assistantsResult, graphEngine, monitoringService, jwtVerifier, logger } =
-    deps;
+  const {
+    assistantsResult,
+    graphEngine,
+    monitoringService,
+    jwtVerifier,
+    contentLoggingResolver,
+    logger,
+  } = deps;
   assistantsResult.setRunDispatcher(async (run: AssistantRun) => {
     const flowId = run.resumePayload.flowId;
     if (typeof flowId !== "string" || flowId.length === 0) {
@@ -114,12 +128,20 @@ export function registerAssistantRunDispatcher(
     let reasoning = "";
     let lastProgress = "";
     let lastProgressAt = 0;
+    // T14.12: resolve the tenant's content-logging mode once per run so both
+    // the boundary events and every node event (via the execution context)
+    // pass the monitoring service's central strip point.
+    const contentLogging = await contentLoggingResolver?.(
+      run.scope.tenantId,
+    );
     const boundaryMeta = {
       flowId,
       tenantId: run.scope.tenantId,
+      ...(contentLogging !== undefined ? { contentLogging } : {}),
     };
     const executionContext = {
       ssoToken: authority.token,
+      ...(contentLogging !== undefined ? { contentLogging } : {}),
       // Durable assistant runs bypass the HTTP auth middleware. Verify the
       // resolved bearer above and preserve its complete JWT payload so custom
       // permission claims (for example `tools`) can be attested by the signed
