@@ -29,6 +29,10 @@
 import { Hono } from "hono";
 import type { TenantStore } from "../graph/tenant-manager.js";
 import { TenantNotFoundError } from "../graph/tenant-manager.js";
+import {
+  type ContentLoggingMode,
+  parseContentLoggingMode,
+} from "../types/content-logging.js";
 import type { UsageMeter } from "../observability/billing.js";
 import { toStripeUsageRecord } from "../observability/billing.js";
 import type { AuditLog } from "../observability/audit-log.js";
@@ -98,6 +102,32 @@ export function createTenantsRouter(deps: TenantsRouterDeps): Hono {
       401,
     );
 
+  /**
+   * Validate the optional `contentLogging` body attribute (T14.12). Returns a
+   * 400 response when the value is present but not one of the two modes;
+   * `undefined` means "not set" (inherit / default full).
+   */
+  const invalidContentLogging = (
+    ctx: import("hono").Context,
+    raw: unknown,
+  ): { mode?: ContentLoggingMode; error?: Response } => {
+    if (raw === undefined || raw === null) return {};
+    const mode = parseContentLoggingMode(raw);
+    if (mode !== undefined) return { mode };
+    return {
+      error: ctx.json(
+        {
+          error: {
+            message:
+              "Field 'contentLogging' must be 'full' or 'metadata-only'.",
+            type: "invalid_request_error",
+          },
+        },
+        400,
+      ),
+    };
+  };
+
   const notFound = (ctx: import("hono").Context, id: string) =>
     ctx.json(
       {
@@ -120,6 +150,7 @@ export function createTenantsRouter(deps: TenantsRouterDeps): Hono {
       plan?: string;
       dailyBudget?: number;
       metadata?: Record<string, unknown>;
+      contentLogging?: unknown;
     };
     try {
       body = await ctx.req.json();
@@ -145,6 +176,8 @@ export function createTenantsRouter(deps: TenantsRouterDeps): Hono {
         400,
       );
     }
+    const cl = invalidContentLogging(ctx, body.contentLogging);
+    if (cl.error !== undefined) return cl.error;
     const tenant = await tenantStore.createTenant({
       name: body.name.trim(),
       ...(body.plan !== undefined ? { plan: body.plan } : {}),
@@ -152,6 +185,7 @@ export function createTenantsRouter(deps: TenantsRouterDeps): Hono {
         ? { dailyBudget: body.dailyBudget }
         : {}),
       ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
+      ...(cl.mode !== undefined ? { contentLogging: cl.mode } : {}),
     });
     auditLog?.record({
       actor: actor.name,
@@ -188,6 +222,7 @@ export function createTenantsRouter(deps: TenantsRouterDeps): Hono {
       plan?: string;
       dailyBudget?: number;
       metadata?: Record<string, unknown>;
+      contentLogging?: unknown;
     };
     try {
       body = await ctx.req.json();
@@ -202,13 +237,23 @@ export function createTenantsRouter(deps: TenantsRouterDeps): Hono {
         400,
       );
     }
-    const tenant = await tenantStore.updateTenant(id, body);
+    const cl = invalidContentLogging(ctx, body.contentLogging);
+    if (cl.error !== undefined) return cl.error;
+    const { contentLogging: _rawCl, ...updates } = body;
+    void _rawCl;
+    const tenant = await tenantStore.updateTenant(id, {
+      ...updates,
+      ...(cl.mode !== undefined ? { contentLogging: cl.mode } : {}),
+    });
     if (tenant === undefined) return notFound(ctx, id);
     auditLog?.record({
       actor: actor.name,
       role: actor.role,
       action: "tenant.update",
       target: id,
+      ...(cl.mode !== undefined
+        ? { details: { contentLogging: cl.mode } }
+        : {}),
     });
     return ctx.json({ tenant });
   });
@@ -242,7 +287,12 @@ export function createTenantsRouter(deps: TenantsRouterDeps): Hono {
     const actor = await guard(ctx, "flows:write");
     if (!actor) return unauthorized(ctx);
     const tenantId = ctx.req.param("id");
-    let body: { name?: string; expiresAt?: string; expiresInDays?: number };
+    let body: {
+      name?: string;
+      expiresAt?: string;
+      expiresInDays?: number;
+      contentLogging?: unknown;
+    };
     try {
       body = await ctx.req.json();
     } catch {
@@ -256,6 +306,8 @@ export function createTenantsRouter(deps: TenantsRouterDeps): Hono {
         400,
       );
     }
+    const keyCl = invalidContentLogging(ctx, body.contentLogging);
+    if (keyCl.error !== undefined) return keyCl.error;
     const name =
       typeof body.name === "string" && body.name.trim().length > 0
         ? body.name.trim()
@@ -291,7 +343,12 @@ export function createTenantsRouter(deps: TenantsRouterDeps): Hono {
     }
 
     try {
-      const key = await tenantStore.createApiKey(tenantId, name, expiresAt);
+      const key = await tenantStore.createApiKey(
+        tenantId,
+        name,
+        expiresAt,
+        keyCl.mode,
+      );
       // Regulierte Aktion (Req 1.4): a credential is only handed out once the
       // creation is durably audited.
       if (auditLog !== undefined) {
@@ -304,6 +361,9 @@ export function createTenantsRouter(deps: TenantsRouterDeps): Hono {
             details: {
               tenantId,
               ...(expiresAt !== undefined ? { expiresAt } : {}),
+              ...(keyCl.mode !== undefined
+                ? { contentLogging: keyCl.mode }
+                : {}),
             },
           });
         } catch {
