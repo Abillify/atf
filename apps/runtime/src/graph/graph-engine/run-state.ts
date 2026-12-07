@@ -242,6 +242,9 @@ export function startDebugTrace(deps: {
         status: "running",
         started_at: new Date().toISOString(),
         finished_at: null,
+        ...(ctx.contentLogging !== undefined
+          ? { content_logging: ctx.contentLogging }
+          : {}),
         context: {
           ...(ctx.chatId !== undefined ? { chat_id: ctx.chatId } : {}),
           ...(ctx.sessionId !== undefined ? { session_id: ctx.sessionId } : {}),
