@@ -151,4 +151,23 @@ describe("POST /optimizer/analyze/:executionId", () => {
     });
     expect(res.status).toBe(501);
   });
+
+  // T14.12: metadata-only tenant → the trace exists but its text was never
+  // stored; the route answers 409 with a clear hint instead of "aged out".
+  test("returns 409 when the trace is metadata-only", async () => {
+    const analyzer = fakeAnalyzer();
+    analyzer.contentLoggingMode = (executionId: string) =>
+      executionId === "exec-cl" ? "metadata-only" : undefined;
+    const res = await app(analyzer).request("/optimizer/analyze/exec-cl", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as {
+      error: { type: string; message: string };
+    };
+    expect(body.error.type).toBe("content_logging_metadata_only");
+    expect(body.error.message).toContain("metadata-only");
+  });
 });

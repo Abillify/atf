@@ -39,7 +39,7 @@
  */
 
 import type { FlowDefinition } from "../types/flow.js";
-import type { ReplayStore } from "./replay.js";
+import { isMetadataOnlySnapshot, type ReplayStore } from "./replay.js";
 import type { FlowStore } from "./flow-store.js";
 import type { FlowExecutor } from "../eval/eval-runner.js";
 import type { Judge, EvalCase, CaseResult } from "../eval/eval-runner.js";
@@ -552,7 +552,11 @@ class FlowOptimizerImpl implements FlowOptimizer {
       });
       const minSamples = config.minSamples ?? 5;
       const maxSamples = config.maxSamples ?? 20;
-      const flowSnapshots = await this.replayStore.list(maxSamples * 3, { flowId: config.flowId });
+      const listed = await this.replayStore.list(maxSamples * 3, { flowId: config.flowId });
+      // T14.12: metadata-only executions carry no prompt/response text, so they
+      // cannot become eval cases. Skipping them here keeps the "sample too few"
+      // hint honest instead of mining empty cases.
+      const flowSnapshots = listed.filter((s) => !isMetadataOnlySnapshot(s));
 
       if (flowSnapshots.length < minSamples) {
         // Studio "Canvas" runs execute an unsaved draft under a throwaway id

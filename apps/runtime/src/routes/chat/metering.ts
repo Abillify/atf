@@ -38,6 +38,7 @@ import type { Metrics } from "../../observability/metrics.js";
 import { formatCostWithCurrency } from "../../util/currency.js";
 import type { CanaryManager, Variant } from "../../graph/canary.js";
 import type { ReplayService } from "../../graph/replay.js";
+import { isMetadataOnlyContentLogging } from "../../types/content-logging.js";
 import type { Judge } from "../../eval/eval-runner.js";
 import type { ModelQualityRegistry } from "../../graph/model-quality.js";
 import type { ByokResolver } from "../../graph/tenant-provider-keys.js";
@@ -1011,17 +1012,27 @@ export function createFinalize(
     }
     if (replayService !== undefined) {
       try {
-        const verifiedContext = createVerifiedExecutionContext(requestCtx, executionContextSecret);
+        // T14.12: a metadata-only tenant never has prompt/response text in the
+        // replay store. The snapshot itself stays (execution id, flow, timing,
+        // subject identity for erasure) with an explicit marker so replay and
+        // the optimizer report "content not stored" instead of an empty run.
+        const metadataOnly = isMetadataOnlyContentLogging(
+          requestCtx.contentLogging,
+        );
+        const verifiedContext = metadataOnly
+          ? undefined
+          : createVerifiedExecutionContext(requestCtx, executionContextSecret);
         const replayMetadata = { ...metadata };
         delete replayMetadata.__token;
         delete replayMetadata.__verifiedContext;
         if (verifiedContext !== undefined) replayMetadata.__verifiedContext = verifiedContext;
+        if (metadataOnly) replayMetadata.content_logging = "metadata-only";
         await replayService.capture({
           executionId: requestCtx.executionId,
           flowId: flowToRun,
-          messages,
+          messages: metadataOnly ? [] : messages,
           ...(Object.keys(replayMetadata).length > 0 ? { metadata: replayMetadata } : {}),
-          responseText,
+          responseText: metadataOnly ? "" : responseText,
           createdAt: new Date().toISOString(),
           ...(requestCtx.clientId !== undefined
             ? { tenantId: requestCtx.clientId }
@@ -1121,10 +1132,13 @@ export function createFinalize(
 
     // Shadow mode: fire-and-forget quality comparison AFTER production response
     // is committed. Never affects the production response path or latency.
+    // T14.12: skipped for metadata-only tenants — a comparison record carries
+    // the query preview and both answers, which such a tenant must not store.
     if (
       shadowModeService?.runner !== undefined &&
       !hadError &&
-      responseText.trim().length > 0
+      responseText.trim().length > 0 &&
+      !isMetadataOnlyContentLogging(requestCtx.contentLogging)
     ) {
       const shadowConfigs = shadowModeService.configs();
       // Forward the caller's SSO token to the shadow run (via the replay

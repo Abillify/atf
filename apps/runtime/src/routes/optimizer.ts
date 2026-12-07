@@ -387,6 +387,23 @@ export function createOptimizerRouter(deps: OptimizerRouterDeps): Hono {
       ...(typeof body.goal === "string" ? { goal: body.goal } : {}),
     };
 
+    // T14.12: a metadata-only tenant's trace exists but its text was never
+    // stored — refuse before spending an analysis model call on an empty trace.
+    if (traceAnalyzer.contentLoggingMode?.(executionId) === "metadata-only") {
+      return c.json(
+        {
+          error: {
+            message:
+              `Execution "${executionId}" belongs to a tenant with content ` +
+              "logging set to 'metadata-only': the prompt and response text " +
+              "were never stored, so there is nothing to analyse.",
+            type: "content_logging_metadata_only",
+          },
+        },
+        409,
+      );
+    }
+
     let analysis: Awaited<ReturnType<typeof traceAnalyzer.analyze>>;
     try {
       analysis = await traceAnalyzer.analyze(executionId, options);

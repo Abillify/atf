@@ -28,7 +28,10 @@ import type {
   ResolvedApproval,
 } from "../graph/approval-gate.js";
 import type { ReplayService, ReplayOverrides } from "../graph/replay.js";
-import { ReplayNotFoundError } from "../graph/replay.js";
+import {
+  ReplayContentLoggingError,
+  ReplayNotFoundError,
+} from "../graph/replay.js";
 import type { CanaryManager } from "../graph/canary.js";
 import type { ChatMessage } from "../types/openai.js";
 import {
@@ -906,6 +909,23 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
           return ctx.json(
             { error: { message: err.message, type: "not_found_error" } },
             404,
+          );
+        }
+        if (err instanceof ReplayContentLoggingError) {
+          // T14.12: the tenant disabled content logging — the run exists,
+          // its text was simply never stored. Clear hint instead of an
+          // empty/confusing replay result.
+          return ctx.json(
+            {
+              error: {
+                message:
+                  "This execution belongs to a tenant with content logging " +
+                  "set to 'metadata-only': the prompt and response text were " +
+                  "never stored, so it cannot be replayed.",
+                type: "content_logging_metadata_only",
+              },
+            },
+            409,
           );
         }
         const message = err instanceof Error ? err.message : String(err);

@@ -841,6 +841,33 @@ describe("replay route", () => {
     });
     expect(res.status).toBe(404);
   });
+
+  // T14.12: metadata-only tenant → the run exists but its text was never
+  // stored; the route answers with a clear hint instead of an empty replay.
+  test("metadata-only execution → 409 with content_logging hint", async () => {
+    const store = new InMemoryReplayStore();
+    const svc = createReplayService(store, async () => ({ text: "" }));
+    await svc.capture({
+      executionId: "exec-cl",
+      flowId: "helpdesk",
+      messages: [],
+      responseText: "",
+      createdAt: new Date().toISOString(),
+      metadata: { content_logging: "metadata-only" },
+    });
+    const a = app({ replayService: svc });
+    const res = await a.request("/monitoring/replay", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ execution_id: "exec-cl" }),
+    });
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as {
+      error: { type: string; message: string };
+    };
+    expect(body.error.type).toBe("content_logging_metadata_only");
+    expect(body.error.message).toContain("metadata-only");
+  });
 });
 
 describe("canary status route", () => {
