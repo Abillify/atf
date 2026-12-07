@@ -833,6 +833,147 @@
         "x-enabled-when": "jobStore !== undefined"
       }
     },
+    "/v1/embeddings": {
+      "post": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible embeddings through ATF governance (PROXY_ENDPOINTS=embeddings, model mapped in PROXY_ENDPOINT_MODELS). Successful calls carry X-ATF-Receipt",
+        "operationId": "post__v1_embeddings",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.proxyEndpoints !== undefined && config.proxyEndpoints.length > 0"
+      }
+    },
+    "/v1/images/generations": {
+      "post": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible image generation through ATF governance (PROXY_ENDPOINTS=images, model mapped in PROXY_ENDPOINT_MODELS). Successful calls carry X-ATF-Receipt",
+        "operationId": "post__v1_images_generations",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.proxyEndpoints !== undefined && config.proxyEndpoints.length > 0"
+      }
+    },
+    "/v1/rerank": {
+      "post": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "Rerank in the common model/query/documents/top_n shape (PROXY_ENDPOINTS=rerank, model mapped in PROXY_ENDPOINT_MODELS); upstreams speak the OpenAI-compatible or TEI dialect. Successful calls carry X-ATF-Receipt",
+        "operationId": "post__v1_rerank",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.proxyEndpoints !== undefined && config.proxyEndpoints.length > 0"
+      }
+    },
     "/v1/receipts": {
       "get": {
         "tags": [

@@ -297,6 +297,27 @@ const META_RULES: Array<
     auth: "bearer",
   },
   {
+    prefix: "/v1/embeddings",
+    tag: "Inference",
+    summary:
+      "OpenAI-compatible embeddings through ATF governance (PROXY_ENDPOINTS=embeddings, model mapped in PROXY_ENDPOINT_MODELS). Successful calls carry X-ATF-Receipt",
+    auth: "bearer",
+  },
+  {
+    prefix: "/v1/images",
+    tag: "Inference",
+    summary:
+      "OpenAI-compatible image generation through ATF governance (PROXY_ENDPOINTS=images, model mapped in PROXY_ENDPOINT_MODELS). Successful calls carry X-ATF-Receipt",
+    auth: "bearer",
+  },
+  {
+    prefix: "/v1/rerank",
+    tag: "Inference",
+    summary:
+      "Rerank in the common model/query/documents/top_n shape (PROXY_ENDPOINTS=rerank, model mapped in PROXY_ENDPOINT_MODELS); upstreams speak the OpenAI-compatible or TEI dialect. Successful calls carry X-ATF-Receipt",
+    auth: "bearer",
+  },
+  {
     prefix: "/v1/",
     tag: "Inference",
     summary: "Inference-plane endpoint",
