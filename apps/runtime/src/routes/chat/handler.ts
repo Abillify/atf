@@ -11,6 +11,7 @@
 
 import type { ChatCompletionRequest, TokenUsage } from "../../types/openai.js";
 import type { RequestContext } from "../../types/monitoring.js";
+import type { ContentLoggingMode } from "../../types/content-logging.js";
 import {
   REQUEST_NODE_ID,
   RESPONSE_NODE_ID,
@@ -584,7 +585,15 @@ export function buildRequestContext(opts: {
     plan: string;
     /** Id of the authenticating API key (T14.6), when the store reports it. */
     keyId?: string;
+    /** Effective content-logging mode of key/tenant (T14.12). */
+    contentLogging?: ContentLoggingMode;
   };
+  /**
+   * Content-logging mode established by the authentication middleware
+   * (T14.12, `CONTENT_LOGGING_KEY`). The API-key identity's own attribute
+   * wins; `undefined` ≡ `"full"` — the unchanged default.
+   */
+  contentLogging?: ContentLoggingMode;
 }): RequestContext {
   const { ssoToken, claims, metadata, owui } = opts;
   const trustClientIdentity = opts.trustClientIdentity ?? false;
@@ -832,6 +841,14 @@ export function buildRequestContext(opts: {
     // T14.6: the authenticating API key id (only present for `aip-…` requests
     // whose store reports attribution) — cost attribution + per-key limits.
     apiKeyId: apiKeyIdentity?.keyId,
+    // T14.12: resolved once here from the credential; every store's ingest
+    // point enforces it. Set only for the restrictive mode so the default
+    // context stays byte-identical.
+    ...(apiKeyIdentity?.contentLogging !== undefined
+      ? { contentLogging: apiKeyIdentity.contentLogging }
+      : opts.contentLogging !== undefined
+        ? { contentLogging: opts.contentLogging }
+        : {}),
     chatId,
     sessionId,
     authenticatedSessionId,

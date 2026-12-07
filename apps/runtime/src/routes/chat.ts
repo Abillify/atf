@@ -25,6 +25,7 @@ import {
   AUTH_PRINCIPAL_KEY,
   TRACE_CONTEXT_KEY,
   API_KEY_IDENTITY_KEY,
+  CONTENT_LOGGING_KEY,
 } from "../middleware/auth.js";
 import type { JwtVerifier } from "../middleware/jwt-verifier.js";
 import type { ChatCompletionRequest, TokenUsage } from "../types/openai.js";
@@ -234,6 +235,11 @@ export function createChatRouter(
         ? { verifiedTenantId: principal.tenantId }
         : {}),
       ...(apiKeyIdentity !== undefined ? { apiKeyIdentity } : {}),
+      // T14.12: set by the auth middleware for JWT requests whose tenant is
+      // metadata-only; API-key requests carry it on apiKeyIdentity instead.
+      ...(ctx.get(CONTENT_LOGGING_KEY) !== undefined
+        ? { contentLogging: ctx.get(CONTENT_LOGGING_KEY) }
+        : {}),
       trustClientIdentity: trustedIdentityHeaders,
       strictIdentityHeaders,
       identityClaimsVerified: principal?.verified === true,

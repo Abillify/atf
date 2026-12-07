@@ -21,6 +21,7 @@ import { secureHeaders } from "hono/secure-headers";
 import type { AppConfig } from "../config/index.js";
 import type { StoreFactory } from "../db/store/index.js";
 import type { TenantStore } from "../graph/tenant-manager.js";
+import { createContentLoggingResolver } from "../types/content-logging.js";
 import { resolveApiKey } from "../middleware/api-key-auth.js";
 import {
   authMiddleware,
@@ -256,6 +257,15 @@ export function createHttpMiddleware(
   if (apiKeyResolver !== undefined) {
     logger.info("API key authentication enabled for /v1/* (aip-… keys)");
   }
+  // T14.12: JWT-authenticated requests resolve the effective tenant's
+  // content-logging mode through a small TTL cache over the tenant store
+  // (API-key requests carry it on the resolved identity instead). Absent
+  // when tenant management is off — the feature is then inert and the
+  // default (full) applies everywhere.
+  const contentLoggingResolver =
+    config.tenantManagementEnabled === true && tenantStore !== undefined
+      ? createContentLoggingResolver(tenantStore)
+      : undefined;
   app.use(
     "/v1/*",
     exceptMedia(
@@ -273,6 +283,9 @@ export function createHttpMiddleware(
             }
           : {}),
         defaultTenantId: config.defaultTenantId ?? "default",
+        ...(contentLoggingResolver !== undefined
+          ? { contentLoggingResolver }
+          : {}),
       }),
     ),
   );

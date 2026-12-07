@@ -31,6 +31,7 @@ import {
   API_KEY_PREFIX,
   type ResolvedApiKeyIdentity,
 } from "./api-key-auth.js";
+import type { ContentLoggingMode } from "../types/content-logging.js";
 
 // ---------------------------------------------------------------------------
 // Context keys
@@ -92,6 +93,15 @@ export interface AuthMiddlewareOptions {
    * {@link issuerMayClaimTenant} binding.
    */
   issuerDefaultTenants?: Record<string, string>;
+  /**
+   * Resolve a tenant's content-logging mode for JWT-authenticated requests
+   * (T14.12). Injected like {@link ApiKeyResolver} so the middleware stays
+   * free of a tenant-store dependency; the API-key path carries the mode on
+   * the resolved identity instead. Absent ≡ feature off (always full).
+   */
+  contentLoggingResolver?: (
+    tenantId: string,
+  ) => Promise<ContentLoggingMode | undefined>;
 }
 
 /**
@@ -147,6 +157,17 @@ export const TRACE_CONTEXT_KEY = "trace_context" as const;
 export const API_KEY_IDENTITY_KEY = "api_key_identity" as const;
 
 /**
+ * Hono context key carrying the effective content-logging mode (T14.12) for
+ * the authenticated request. Set ONLY when it is `"metadata-only"` — absent
+ * ≡ `"full"`, so default deployments never see this key and behave exactly
+ * as before. For API-key requests the value comes from the key/tenant
+ * attributes resolved during authentication; for JWT requests from the
+ * resolved tenant via {@link AuthMiddlewareOptions.contentLoggingResolver}.
+ * See `types/content-logging.ts`.
+ */
+export const CONTENT_LOGGING_KEY = "content_logging" as const;
+
+/**
  * Resolves a raw `aip-…` key to a tenant identity, or `undefined` when the key
  * is unknown/revoked. Injected so the middleware stays free of a tenant-store
  * dependency (and so the API-key path is simply absent — and cleanly rejected —
@@ -173,6 +194,7 @@ export interface AuthContext {
     [AUTH_PRINCIPAL_KEY]: AuthPrincipal;
     [TRACE_CONTEXT_KEY]?: TraceContextValue;
     [API_KEY_IDENTITY_KEY]?: ResolvedApiKeyIdentity;
+    [CONTENT_LOGGING_KEY]?: ContentLoggingMode;
   };
 }
 
@@ -382,6 +404,11 @@ export function authMiddleware(
           : identity.tenantId;
       ctx.set(TOKEN_KEY, token);
       ctx.set(API_KEY_IDENTITY_KEY, { ...identity, tenantId });
+      // T14.12: the key/tenant attributes were resolved during the key
+      // lookup; only the restrictive mode needs to reach the context.
+      if (identity.contentLogging === "metadata-only") {
+        ctx.set(CONTENT_LOGGING_KEY, "metadata-only");
+      }
       ctx.set(AUTH_PRINCIPAL_KEY, {
         method: "api_key",
         verified: true,
@@ -491,6 +518,17 @@ export function authMiddleware(
         },
         401,
       );
+    }
+
+    // T14.12: JWT path — resolve the effective tenant's content-logging mode.
+    // Failures inside the resolver degrade to undefined (= full); auth must
+    // never depend on the tenant store being reachable for this.
+    if (
+      options.contentLoggingResolver !== undefined &&
+      tenantId !== undefined
+    ) {
+      const mode = await options.contentLoggingResolver(tenantId);
+      if (mode === "metadata-only") ctx.set(CONTENT_LOGGING_KEY, mode);
     }
 
     ctx.set(TOKEN_KEY, token);

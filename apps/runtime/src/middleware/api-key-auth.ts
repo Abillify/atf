@@ -21,6 +21,7 @@
 
 import type { TenantStore } from "../graph/tenant-manager.js";
 import type { Logger } from "../observability/logger.js";
+import type { ContentLoggingMode } from "../types/content-logging.js";
 
 export const API_KEY_PREFIX = "aip-";
 
@@ -34,6 +35,13 @@ export interface ResolvedApiKeyIdentity {
    * attribute cost and enforce per-key budgets / rate limits.
    */
   keyId?: string | undefined;
+  /**
+   * Effective content-logging mode for requests with this key (T14.12): the
+   * key's own attribute when set, otherwise the tenant's. `undefined` ≡
+   * `"full"` — the unchanged default. Enforcement happens at each store's
+   * ingest point via `AgentExecutionContext.contentLogging`.
+   */
+  contentLogging?: ContentLoggingMode | undefined;
 }
 
 /**
@@ -52,16 +60,25 @@ export async function resolveApiKey(
     if (store.lookupApiKeyAttribution !== undefined) {
       const hit = await store.lookupApiKeyAttribution(rawKey);
       if (hit === undefined) return undefined;
+      const mode = hit.keyContentLogging ?? hit.tenant.contentLogging;
       return {
         tenantId: hit.tenant.id,
         tenantName: hit.tenant.name,
         plan: hit.tenant.plan,
         keyId: hit.keyId,
+        ...(mode !== undefined ? { contentLogging: mode } : {}),
       };
     }
     const tenant = await store.lookupByApiKey(rawKey);
     if (tenant === undefined) return undefined;
-    return { tenantId: tenant.id, tenantName: tenant.name, plan: tenant.plan };
+    return {
+      tenantId: tenant.id,
+      tenantName: tenant.name,
+      plan: tenant.plan,
+      ...(tenant.contentLogging !== undefined
+        ? { contentLogging: tenant.contentLogging }
+        : {}),
+    };
   } catch (err) {
     logger?.warn("API key lookup failed", {
       error: err instanceof Error ? err.message : String(err),

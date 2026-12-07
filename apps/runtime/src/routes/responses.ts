@@ -30,6 +30,7 @@ import {
   AUTH_PRINCIPAL_KEY,
   TRACE_CONTEXT_KEY,
   API_KEY_IDENTITY_KEY,
+  CONTENT_LOGGING_KEY,
 } from "../middleware/auth.js";
 import type { JwtVerifier } from "../middleware/jwt-verifier.js";
 import type { MonitoringServiceInterface } from "../monitoring/monitoring-service.js";
@@ -221,6 +222,11 @@ export function createResponsesRouter(
         ? { verifiedTenantId: principal.tenantId }
         : {}),
       ...(apiKeyIdentity !== undefined ? { apiKeyIdentity } : {}),
+      // T14.12: JWT tenants with metadata-only content logging (the API-key
+      // path carries the mode on apiKeyIdentity instead).
+      ...(ctx.get(CONTENT_LOGGING_KEY) !== undefined
+        ? { contentLogging: ctx.get(CONTENT_LOGGING_KEY) }
+        : {}),
       trustClientIdentity: trustedIdentityHeaders,
       strictIdentityHeaders,
       identityClaimsVerified: principal?.verified === true,
