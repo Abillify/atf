@@ -20,6 +20,7 @@ import { getRuntime, lastUserQuery } from "../exec-runtime.js";
 import type { AgentState } from "../graph-engine.js";
 import type { RetrievedChunk } from "../vector-store.js";
 import { markTaintFromRetrieval, reportingValidator } from "../injection-findings.js";
+import { registerRetrieval } from "../provenance/collect.js";
 import { checkExternalStructured } from "../external-guardrails.js";
 import { getPiiContextScope } from "../pii-tool-boundary.js";
 
@@ -242,6 +243,13 @@ export function createRetrievalNodeHandler(
       const validator = reportingValidator(runtime, node.id);
       // TAINT_MODE=on-untrusted-source: retrieved text taints the run on arrival.
       markTaintFromRetrieval(runtime, node.id, `retrieval/${collection}`, chunks.length);
+      // ADR-0047: retrieved chunk texts are untrusted VALUES, source
+      // `retrieval/<collection>`. No-op without a provenance registry.
+      registerRetrieval(
+        runtime.provenance,
+        collection,
+        chunks.map((c) => c.text),
+      );
       const scannedTexts =
         validator !== undefined
           ? ((validator.validate(

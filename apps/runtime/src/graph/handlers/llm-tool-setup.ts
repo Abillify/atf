@@ -46,6 +46,7 @@ import {
   markTaintFromUntrustedSource,
   reportingValidator,
 } from "../injection-findings.js";
+import { labelToolResult, registerToolResult } from "../provenance/collect.js";
 import { taintGuardForNode } from "../execution-taint.js";
 import {
   clientToolJournalBinding,
@@ -267,6 +268,12 @@ export async function setupLlmTools(params: {
               sourceRef,
               toolContent,
               resultMeta,
+            );
+            // ADR-0047: same signal recorded per VALUE for argument policies.
+            registerToolResult(
+              runtime.provenance,
+              toolContent,
+              labelToolResult(sourceRef, resultMeta, runtime.contentTrustOf),
             );
           },
           // Ref-handle indirection (config.refHandles): resolve the model's

@@ -68,6 +68,7 @@ Experimental features may change in a minor release; each change is listed in th
 | Claim-level grounding verification | `GROUNDEDNESS_TYPE=claims`, `GROUNDING_NLI_URL`, `GROUNDING_NLI_MODEL`, `GROUNDING_FAIL_MODE`, `graph/claims/verify.ts` |
 | Claims answer stage and abstention | `GROUNDEDNESS_MODE=abstain`, `GROUNDEDNESS_ABSTAIN_THRESHOLD`, `GROUNDEDNESS_ABSTAIN_RESPONSE`, `graph/claims/answer-stage.ts` |
 | Receipt grounding attestation | the `grounding` field of a Decision_Receipt, `atf-verify --check-evidence` |
+| Value-level provenance registry | `graph/provenance/` (built only when a tool-authz policy uses `argumentRules`) |
 
 A feature leaves this list when it has proven itself in use; it then becomes
 stable in the minor release that announces it.

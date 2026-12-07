@@ -659,6 +659,13 @@ export interface ExecRuntime {
    */
   contentTrustOf?: (server: string) => "trusted" | "untrusted";
   /**
+   * Per-execution value registry (ADR-0047): provenance labels per string
+   * value, consulted by tool-authz `argumentRules` before a call. Built only
+   * when a loaded policy uses argument rules (or a flow uses the quarantine
+   * fields); absent → no value tracking, no behaviour change.
+   */
+  provenance?: import("./provenance/registry.js").ProvenanceRegistry;
+  /**
    * How retrieved chunks are handed to the model: `spotlight` wraps them in a
    * delimited untrusted-data block, `legacy` keeps the plain `[n] text` list.
    * Absent → `legacy`.

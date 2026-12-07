@@ -55,6 +55,8 @@ import type { OutputGuardrail } from "../output-guardrails.js";
 import type { ToolEgressGuardrail } from "../output-guardrails.js";
 import type { FlowGuardrailOverride } from "../flow-guardrail-resolver.js";
 import { createExecutionTaint } from "../execution-taint.js";
+import { createProvenanceRegistry } from "../provenance/registry.js";
+import { registerRequestInputs } from "../provenance/collect.js";
 import {
   ExecutionBudget,
   executionBudgetErrorOf,
@@ -1103,6 +1105,19 @@ class GraphEngineServiceImpl implements GraphEngineService {
         : undefined;
     if (executionTaint !== undefined) ctx.executionTaint = executionTaint;
 
+    // ADR-0047: per-execution value registry for origin-aware argument
+    // policies. Built ONLY when the loaded tool-authz policy uses
+    // `argumentRules` — a run under any other configuration tracks no values
+    // and behaves bit-identically to before. The request's own text (system
+    // prompt + user turns) is the declared trust root.
+    const provenanceRegistry =
+      this.toolAuthzEngine?.hasArgumentRules === true
+        ? createProvenanceRegistry()
+        : undefined;
+    if (provenanceRegistry !== undefined) {
+      registerRequestInputs(provenanceRegistry, messages);
+    }
+
     const runtime: ExecRuntime = {
       appConfig: this.appConfig,
       pricingOverrides,
@@ -1319,6 +1334,9 @@ class GraphEngineServiceImpl implements GraphEngineService {
       // server explicitly marked `contentTrust: "trusted"` counts as trusted;
       // an unknown server is untrusted.
       contentTrustOf: buildContentTrustLookup(this.appConfig.mcpServers),
+      ...(provenanceRegistry !== undefined
+        ? { provenance: provenanceRegistry }
+        : {}),
     };
 
     // --- Compile once (cached by checksum) + pass runtime via configurable ---

@@ -379,6 +379,28 @@ releases:
   between the key sources; both formats verify while both are configured,
   which is the transition window. Without a signing key everything stays
   HMAC-signed as before. Rotation: `docs/runbooks/approval-token-rotation.md`.
+- **Runtime** (value-level provenance, ADR-0047): the new module
+  `graph/provenance/` labels string VALUES with their origin for one
+  execution — the layer beneath the run-wide execution taint. `labels.ts`
+  defines `ProvenanceLabel` (`trust: "trusted" | "untrusted"`, capped
+  `sources`) with a join semilattice (untrusted wins, sources merge) and
+  `LabeledValue<T>`. `registry.ts` adds the per-execution `ProvenanceRegistry`:
+  values are keyed by a normalized SHA-256 (trim, collapsed whitespace,
+  casefolded) with a 6-character minimum, and because a model rewrites what it
+  forwards, the registry also indexes the entities inside registered values
+  (e-mail, IBAN, phone via the existing PII detectors, URL via a local
+  pattern) — an argument matches a registered value when it normalizes to it
+  or contains one of its entities. Entry and value-length caps evict oldest
+  first; a miss is `unknown`, never a silent `trusted`. `collect.ts` records
+  the labels where the platform already sees the trust signal: tool results
+  (untrusted unless the serving MCP server is explicitly `contentTrust:
+  "trusted"` and carries no Gate `_meta` untrusted label — same precedence as
+  the taint rule), retrieved chunks (untrusted, `retrieval/<collection>`), and
+  the request's own system/user text as the declared trust root. The registry
+  is built only when the loaded tool-authz policy uses `argumentRules`
+  (none exist yet — the accessor `hasArgumentRules` reports `false` for every
+  policy until the next task), so no current deployment tracks any value and
+  behaviour is unchanged.
 
 ### Docs
 

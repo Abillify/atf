@@ -226,6 +226,13 @@ export interface ToolAuthzEngine {
   /** True when at least one rule is configured. */
   readonly active: boolean;
 
+  /**
+   * True when at least one rule carries `argumentRules` (ADR-0047). The
+   * per-execution provenance registry is built only when this is true, so a
+   * run under a rule set without origin policies tracks no values at all.
+   */
+  readonly hasArgumentRules: boolean;
+
   /** Returns a read-only description of the loaded policy (for the dashboard). */
   describe(): ToolAuthzPolicyDescription;
 
@@ -249,6 +256,15 @@ class ToolAuthzEngineImpl implements ToolAuthzEngine {
 
   get active(): boolean {
     return this.policy.rules.length > 0;
+  }
+
+  /**
+   * False until argument rules exist in the policy format (ADR-0047): the
+   * registry gate stays closed for every rule set a schema without
+   * `argumentRules` can express.
+   */
+  get hasArgumentRules(): boolean {
+    return false;
   }
 
   describe(): ToolAuthzPolicyDescription {
@@ -305,6 +321,7 @@ class ToolAuthzEngineImpl implements ToolAuthzEngine {
 
 class NoopToolAuthzEngine implements ToolAuthzEngine {
   readonly active = false;
+  readonly hasArgumentRules = false;
   evaluate(): AuthzDecision {
     return { allowed: true, ruleId: "default" };
   }
@@ -325,6 +342,7 @@ class NoopToolAuthzEngine implements ToolAuthzEngine {
  */
 class DenyAllToolAuthzEngine implements ToolAuthzEngine {
   readonly active = true;
+  readonly hasArgumentRules = false;
   constructor(private readonly denyReason: string) {}
   evaluate(): AuthzDecision {
     return { allowed: false, ruleId: "fail-closed", reason: this.denyReason };

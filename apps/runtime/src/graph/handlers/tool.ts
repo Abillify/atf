@@ -57,6 +57,7 @@ import {
   markTaintFromUntrustedSource,
   reportingValidator,
 } from "../injection-findings.js";
+import { labelToolResult, registerToolResult } from "../provenance/collect.js";
 
 const DEFAULT_PAGE_SIZE = 200;
 const DEFAULT_MAX_PAGES = 50;
@@ -544,6 +545,13 @@ export function createToolNodeHandler(
           // TAINT_MODE=on-untrusted-source: a Search `content_trust` label or the
           // Gate's `_meta` label taints the run when the content arrives.
           markTaintFromUntrustedSource(runtime, node.id, toolRef, groundedContent, result._meta);
+          // ADR-0047: the same trust signal, recorded per VALUE for argument
+          // policies. No-op unless the run built a provenance registry.
+          registerToolResult(
+            runtime.provenance,
+            groundedContent,
+            labelToolResult(toolRef, result._meta, runtime.contentTrustOf),
+          );
           const validator = reportingValidator(runtime, node.id);
           const scannedContent =
             validator !== undefined
