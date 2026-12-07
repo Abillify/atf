@@ -396,6 +396,27 @@ releases:
   ADR fixes the design before the modules exist, and it states the limits
   (decomposition is itself a judgement, cited evidence is not truth, evidence
   hashes age with the source) as well as what is decided.
+- **Docs** (provenance): new
+  [ADR-0047](docs/adr/0047-value-level-provenance-and-argument-policies.md),
+  *Value-level provenance and argument policies* (Proposed). It records the
+  CaMeL-shaped data-flow control the platform is missing between its two
+  existing ones: the execution taint (ADR 0032) is a per-run boolean that
+  cannot tell a user-typed argument from one a retrieved document dictated,
+  and declarative tool authorization (ADR 0011) sees argument names and flat
+  constraints but no origin. The ADR adds a two-valued `ProvenanceLabel` with
+  a join semilattice, a per-execution value registry keyed by normalized
+  content hash plus extracted entities (e-mail, URL, IBAN, phone — reusing
+  `findPiiMatches`), additive `argumentRules` on a tool-authz rule with
+  `requireOrigin` and `onViolation: approval|deny`, a quarantined `llm` node
+  shape returning only schema-typed values, harness-side enforcement behind
+  `TAINT_AGENT_HARNESS` (default off), and an optional hashed
+  `information_flow` section in the Decision_Receipt that keeps `version` at
+  1. The existing taint stays as it is; where both controls apply the
+  stricter wins; nothing configured means byte-identical behaviour. No
+  behaviour change and no new variable yet — the ADR fixes the design before
+  the modules exist, and it states the limits (provenance is best-effort, a
+  reformulated value escapes lookup, the trusted user is a policy fiction) as
+  well as what is decided.
 
 ## [0.32.5] - 2026-12-01
 
