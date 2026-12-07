@@ -38,6 +38,34 @@ releases:
   the reason recorded in `fallback_reason`. Nothing calls the module yet, so
   no deployment changes behaviour; the verifier and the answer-stage
   integration follow in the next tasks of this phase.
+- **Runtime** (claim verifiers for verifiable grounding): the new module
+  `graph/claims/verify.ts` adds the `ClaimVerifier` interface
+  (`verify(claim, evidence[]) → verdict`, `score`, `evidence_span`) with three
+  backends and a fixed preference order. `nli-http` posts one
+  premise/hypothesis request per claim carrying all of its passages as pairs to
+  the classifier named by the new `GROUNDING_NLI_URL` / `GROUNDING_NLI_MODEL`
+  (optional `GROUNDING_NLI_TOKEN`), over the guarded egress client; it reads
+  both response shapes a TEI classification head produces — a per-pair
+  entailment probability and a full `{label, score}` distribution — and matches
+  labels by name, so nothing depends on their order. `llm` asks the existing
+  judge model for a structured verdict and the number of the passage it relied
+  on. `lexical` reuses `checkGroundedness` as the emergency backend, and is what
+  runs when neither of the other two is configured. Two rules hold in all three:
+  a verifier that is unreachable or returns something unusable yields
+  `unverifiable` with `errored: true` instead of an exception, because a
+  grounding outage is a policy question and must not fail a flow; and every
+  `supported` or `contradicted` verdict names the passage that produced it, so a
+  verdict stays re-checkable. `verifyClaims` aggregates a
+  `ClaimVerificationSet` with the per-claim verdicts and a `supported_ratio`
+  whose denominator the new `GROUNDING_FAIL_MODE` controls — `open` (default)
+  drops claims the verifier could not assess, `closed` counts them against the
+  answer. `GROUNDEDNESS_TYPE` accepts the new value `claims`; the default stays
+  `lexical`, and because the answer stage is not wired to the verifier until the
+  next task, a deployment that sets it today keeps the lexical score and is told
+  so by a startup warning rather than being shown a number that was never
+  computed. A binary classification head cannot express contradiction, so it can
+  only ever report `supported` or `unverifiable`. Experimental — documented
+  under "Claim-level grounding verification" in `docs/STABILITY.md` (ADR-0046).
 - **Runtime** (governed proxy endpoints for embeddings, images and rerank):
   three new inference-plane routes — `POST /v1/embeddings` and
   `POST /v1/images/generations` (both OpenAI-compatible) and `POST /v1/rerank`

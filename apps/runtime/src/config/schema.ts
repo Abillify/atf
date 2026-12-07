@@ -726,7 +726,7 @@ export interface AppConfig {
   groundednessEnabled?: boolean;
   groundednessMode?: "annotate" | "block";
   groundednessPassThreshold?: number;
-  groundednessType?: "lexical" | "semantic" | "llm";
+  groundednessType?: "lexical" | "semantic" | "llm" | "claims";
   groundednessSemanticThreshold?: number;
   groundednessMaxSourceChunks?: number;
   groundednessEmbeddingModel?: EmbeddingConfig;
@@ -737,6 +737,24 @@ export interface AppConfig {
    * model at all. Only consulted by the claim-based verifier path.
    */
   groundednessDecomposerModel?: LlmConfig;
+  /**
+   * Premise/hypothesis classifier endpoint for claim verification
+   * (`GROUNDING_NLI_URL`, T3.3 / ADR-0046). Together with
+   * `groundingNliModel` it selects the `nli-http` backend; unset, the verifier
+   * falls back to the judge model and then to lexical containment.
+   */
+  groundingNliUrl?: string;
+  /** Model name sent to `groundingNliUrl` (`GROUNDING_NLI_MODEL`). */
+  groundingNliModel?: string;
+  /** Optional bearer token for `groundingNliUrl` (`GROUNDING_NLI_TOKEN`). */
+  groundingNliToken?: string;
+  /**
+   * What an unverifiable claim means for the ratio (`GROUNDING_FAIL_MODE`,
+   * default `open`). `open` drops claims the verifier could not assess from the
+   * denominator, so a classifier outage cannot withhold an answer; `closed`
+   * counts them against it.
+   */
+  groundingFailMode?: "open" | "closed";
   canaryJudgeModel?: LlmConfig;
   replayEnabled?: boolean;
   /**
@@ -2632,7 +2650,9 @@ export const EnvSchema = z.object({
     .transform((raw): boolean => raw === "true" || raw === "1"),
   GROUNDEDNESS_MODE: z.enum(["annotate", "block"]).default("annotate"),
   GROUNDEDNESS_PASS_THRESHOLD: z.coerce.number().min(0).max(1).default(0.7),
-  GROUNDEDNESS_TYPE: z.enum(["lexical", "semantic", "llm"]).default("lexical"),
+  GROUNDEDNESS_TYPE: z
+    .enum(["lexical", "semantic", "llm", "claims"])
+    .default("lexical"),
   GROUNDEDNESS_SEMANTIC_THRESHOLD: z.coerce.number().min(0).max(1).default(0.8),
   GROUNDEDNESS_MAX_SOURCE_CHUNKS: z.coerce
     .number()
@@ -2723,6 +2743,14 @@ export const EnvSchema = z.object({
       }
       return result.data;
     }),
+  // T3.3 / ADR-0046: claim verifier selection. All three default to the
+  // behaviour that existed before: with no NLI endpoint and no judge model the
+  // lexical emergency backend is used, and `open` keeps a verifier outage from
+  // changing an answer.
+  GROUNDING_NLI_URL: z.string().url().optional(),
+  GROUNDING_NLI_MODEL: z.string().min(1).optional(),
+  GROUNDING_NLI_TOKEN: z.string().min(1).optional(),
+  GROUNDING_FAIL_MODE: z.enum(["open", "closed"]).default("open"),
   REPLAY_ENABLED: z
     .string()
     .optional()

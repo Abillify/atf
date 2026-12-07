@@ -216,7 +216,12 @@ export interface GroundednessOptions {
   passThreshold: number;
   /** Sentences with fewer content tokens than this are skipped (greetings, etc.). Default 4. */
   minContentTokens: number;
-  groundednessType: "lexical" | "semantic" | "llm";
+  /**
+   * Scoring backend. `claims` (ADR-0046) is accepted by the configuration so a
+   * deployment can be staged ahead of the answer-stage integration; until that
+   * lands the gate scores lexically and says so in a warning.
+   */
+  groundednessType: "lexical" | "semantic" | "llm" | "claims";
   semanticThreshold: number;
   embedder?: Embedder;
   llmModel?: LanguageModel;
@@ -568,6 +573,15 @@ class GroundednessGateImpl implements GroundednessGate {
           signal,
         );
       }
+    } else if (this.options.groundednessType === "claims") {
+      // The claim verifier itself lives in `graph/claims/verify.ts`. Reaching it
+      // from the answer stage is a separate change, so a deployment that sets
+      // this value today keeps the lexical score and is told so rather than
+      // being shown a claim-based number that was never computed.
+      this.logger?.warn(
+        "GROUNDEDNESS_TYPE=claims is not wired into the answer stage yet; scoring lexically.",
+      );
+      result = checkGroundedness(answer, sources, this.options);
     } else {
       result = checkGroundedness(answer, sources, this.options);
     }
@@ -601,7 +615,7 @@ export interface GroundednessConfig {
   sentenceSupportThreshold?: number;
   passThreshold?: number;
   minContentTokens?: number;
-  groundednessType?: "lexical" | "semantic" | "llm";
+  groundednessType?: "lexical" | "semantic" | "llm" | "claims";
   semanticThreshold?: number;
   /**
    * Maximum number of source sentences to embed when using semantic mode.

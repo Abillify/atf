@@ -202,6 +202,33 @@ describe("createGroundednessGate", () => {
     expect(report.passed).toBe(true);
   });
 
+  test("the claims type scores lexically until the answer stage is wired", async () => {
+    const warnings: string[] = [];
+    const logger = {
+      warn: (message: string) => warnings.push(message),
+      info: () => {},
+      error: () => {},
+      debug: () => {},
+    } as unknown as import("../../observability/logger.js").Logger;
+    const gate = mustCreateGroundednessGate(
+      {
+        enabled: true,
+        groundednessType: "claims",
+        minContentTokens: 2,
+      },
+      logger,
+    );
+    const report = await gate.evaluate("The capital of France is Paris.", [
+      "Paris is the capital of France.",
+    ]);
+    // No claim verdict is claimed before T3.4 integrates the verifier, so the
+    // lexical score is reported and the gap is stated rather than hidden.
+    expect(report.passed).toBe(true);
+    expect(warnings.some((w) => w.includes("GROUNDEDNESS_TYPE=claims"))).toBe(
+      true,
+    );
+  });
+
   test("maxSourceChunks is forwarded from gate config", async () => {
     let embeddedCount = 0;
     const trackingEmbedder = {
