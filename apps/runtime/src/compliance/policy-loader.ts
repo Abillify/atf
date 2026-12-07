@@ -14,14 +14,23 @@
  *     successful load or by removing the file.
  *   - `reload()` is called by the chokidar file-watcher via `onComplianceChange`
  *     in the flow-parser service.
+ *   - The file may inherit from a base policy via `extends` and confine
+ *     itself to `scopes` (ADR-0009 amendment 2026-12-07). What is loaded —
+ *     and what the decision receipt hashes — is the RESOLVED policy (see
+ *     `policy-resolver.ts`); a file without those fields resolves to itself
+ *     unchanged, so existing deployments keep their receipt hashes.
+ *     A broken link in the chain (missing parent, cycle, parent outside
+ *     FLOWS_DIR) is a load error like any other: last valid policy stays in
+ *     force, or admission is blocked at startup.
  *
  * No `any` at module boundaries.
  */
 
+import path from "node:path";
 import type { CompliancePolicy } from "./policy-schema.js";
-import { CompliancePolicySchema } from "./policy-schema.js";
 import type { Logger } from "../observability/logger.js";
-import { parseFlowFile, resolveConfigFile } from "../util/parse-flow-file.js";
+import { resolveConfigFile } from "../util/parse-flow-file.js";
+import { resolvePolicyChain, type ResolvedPolicyChain } from "./policy-resolver.js";
 
 const POLICY_FILE = "compliance-policy";
 
@@ -83,33 +92,28 @@ class CompliancePolicyLoaderImpl implements CompliancePolicyLoader {
       return;
     }
 
-    let raw: unknown;
+    let resolved: ResolvedPolicyChain;
     try {
-      raw = parseFlowFile(filePath);
+      resolved = resolvePolicyChain(this.flowsDir, filePath);
     } catch (err) {
-      this.fail(filePath, `unreadable: ${err instanceof Error ? err.message : String(err)}`);
-      return;
-    }
-
-    const result = CompliancePolicySchema.safeParse(raw);
-    if (!result.success) {
       this.fail(
         filePath,
-        `schema validation failed: ${result.error.issues
-          .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
-          .join("; ")}`,
+        err instanceof Error ? err.message : String(err),
       );
       return;
     }
 
-    this._policy = result.data;
+    this._policy = resolved.policy;
     this._loadError = undefined;
     this.logger?.info("[Compliance] Policy loaded", {
-      dataRules: result.data.dataRules?.length ?? 0,
-      modelRules: result.data.modelRules?.length ?? 0,
-      approvalRules: result.data.approvalRules?.length ?? 0,
-      retentionRules: result.data.retentionRules?.length ?? 0,
-      auditRules: result.data.auditRules?.length ?? 0,
+      dataRules: resolved.policy.dataRules?.length ?? 0,
+      modelRules: resolved.policy.modelRules?.length ?? 0,
+      approvalRules: resolved.policy.approvalRules?.length ?? 0,
+      retentionRules: resolved.policy.retentionRules?.length ?? 0,
+      auditRules: resolved.policy.auditRules?.length ?? 0,
+      ...(resolved.files.length > 1
+        ? { extendsChain: resolved.files.map((f) => path.basename(f)).join(" < ") }
+        : {}),
     });
   }
 

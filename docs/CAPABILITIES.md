@@ -563,6 +563,16 @@ the security value of the control depends on knowing which paths it does not cov
   live instance and its watcher treats the removal as "policy disabled", so requests are admitted
   again until readiness or a restart reports it. Start from
   [`deploy/examples/flows/compliance-policy.example.yaml`](../deploy/examples/flows/compliance-policy.example.yaml).
+- **Inheritance and scopes.** A policy file may set `extends: <ref>` to inherit a base policy
+  (resolved relative to the file, inside `FLOWS_DIR`; transitive chains with cycle detection). The
+  child's rules win: data/retention/audit rules replace the base entry for the same key, model
+  and approval rules union child-first, and `failClosed`/`scopes` are inherited unless set. A
+  policy may also set `scopes:` (tenant / flow / provider / model, `*` wildcards) to govern only
+  matching requests; a policy without `scopes` is global, and fields a request does not carry
+  count as matching, so scoping never opens a bypass. The loader stores the *resolved* policy, so
+  the `complianceHash` in every decision receipt covers the effective merged rules. A file
+  without either field parses, evaluates and hashes exactly as before. Neutral starting points
+  live in [`deploy/examples/compliance-policies/`](../deploy/examples/compliance-policies/).
 - **Enforcement points and limits.** Model/data admission is applied by the centralized
   execution-admission path and chat preflight before graph execution; tool approval rules are
   checked when configured `llm` and deterministic `tool` nodes invoke a tool. Approval rules

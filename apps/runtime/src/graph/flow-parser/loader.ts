@@ -276,6 +276,12 @@ const MCP_BASE = "mcp";
 const TOOL_AUTHZ_BASE = "tool-authz";
 const COMPLIANCE_POLICY_BASE = "compliance-policy";
 const SHADOW_BASE = "shadow";
+/**
+ * Sub-directory of FLOWS_DIR holding base compliance policies that
+ * `compliance-policy.yaml` inherits from via `extends` (ADR-0009 amendment
+ * 2026-12-07). Files there are policy documents, never flows.
+ */
+const COMPLIANCE_POLICIES_DIR = "compliance-policies";
 
 const RESERVED_BASES = new Set([
   DISPATCH_BASE,
@@ -635,6 +641,17 @@ class FlowParserServiceImpl implements FlowParserService {
 
       // Bench files are release-gate definitions, not flows — never loaded.
       if (isBenchPath(relToFlowsDir)) return;
+
+      // Base compliance policies under `compliance-policies/` are inheritance
+      // targets for `compliance-policy.yaml` (ADR-0009 amendment), never
+      // flows. A change there re-resolves the effective policy.
+      if (
+        relToFlowsDir === COMPLIANCE_POLICIES_DIR ||
+        relToFlowsDir.startsWith(`${COMPLIANCE_POLICIES_DIR}${path.sep}`)
+      ) {
+        this.options.onComplianceChange?.();
+        return;
+      }
 
       const ext = path.extname(file).toLowerCase();
       if (!isFlowFileExtension(ext)) return;

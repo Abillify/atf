@@ -8,7 +8,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createCompliancePolicyLoader } from "../policy-loader.js";
@@ -29,6 +29,11 @@ const UNPARSEABLE = "modelRules: [unclosed\n";
 let dir: string;
 const write = (content: string) =>
   writeFileSync(path.join(dir, "compliance-policy.yaml"), content);
+const writeNamed = (name: string, content: string) => {
+  const target = path.join(dir, name);
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, content);
+};
 
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "atf-policy-"));
@@ -99,5 +104,86 @@ describe("createCompliancePolicyLoader", () => {
     expect(loader.policy).toBeUndefined();
     expect(loader.loadError).toBeUndefined();
     expect(loader.enforcementBlocked).toBe(false);
+  });
+});
+
+describe("createCompliancePolicyLoader — extends (ADR-0009 amendment)", () => {
+  it("loads the resolved policy of an extends chain", () => {
+    writeNamed(
+      "base.yaml",
+      `version: "1"
+modelRules:
+  - tenant: "*"
+    blockedModels:
+      - provider: legacy
+        model: "legacy-*"
+`,
+    );
+    writeNamed(
+      "compliance-policy.yaml",
+      `extends: base
+modelRules:
+  - tenant: "t1"
+    allowedModels:
+      - provider: eu-inference
+        model: "*"
+`,
+    );
+    const loader = createCompliancePolicyLoader(dir);
+    expect(loader.hasPolicy).toBe(true);
+    expect(loader.loadError).toBeUndefined();
+    // Child rule first, base rule merged in; extends stripped.
+    expect(loader.policy?.modelRules).toHaveLength(2);
+    expect(loader.policy?.modelRules?.[0]?.tenant).toBe("t1");
+    expect(loader.policy?.extends).toBeUndefined();
+  });
+
+  it("a broken extends link keeps the last valid policy in force", () => {
+    write(VALID);
+    const loader = createCompliancePolicyLoader(dir);
+    const before = loader.policy;
+
+    writeNamed(
+      "compliance-policy.yaml",
+      `extends: missing-base
+modelRules:
+  - tenant: "*"
+    blockedModels:
+      - provider: openai
+        model: "gpt-3*"
+`,
+    );
+    loader.reload();
+    expect(loader.policy).toBe(before);
+    expect(loader.loadError).toContain("missing-base");
+    expect(loader.enforcementBlocked).toBe(false);
+  });
+
+  it("a broken extends link at startup blocks enforcement", () => {
+    writeNamed("compliance-policy.yaml", `extends: missing-base\n`);
+    const loader = createCompliancePolicyLoader(dir);
+    expect(loader.policy).toBeUndefined();
+    expect(loader.enforcementBlocked).toBe(true);
+    expect(loader.loadError).toContain("missing-base");
+  });
+
+  it("hot-reloads when only the base file changes", () => {
+    writeNamed("base.yaml", `version: "1"\n`);
+    writeNamed("compliance-policy.yaml", `extends: base\n`);
+    const loader = createCompliancePolicyLoader(dir);
+    expect(loader.policy?.modelRules).toBeUndefined();
+
+    writeNamed(
+      "base.yaml",
+      `version: "1"
+modelRules:
+  - tenant: "*"
+    blockedModels:
+      - provider: legacy
+        model: "legacy-*"
+`,
+    );
+    loader.reload();
+    expect(loader.policy?.modelRules).toHaveLength(1);
   });
 });

@@ -1,0 +1,26 @@
+# Compliance policy template: human approval for every writing tool.
+#
+# Scoped example (ADR-0009 amendment): the policy only governs the
+# "support-*" flow family, so it can sit next to global policies without
+# changing anyone else's behaviour. Copy into your flows directory (as
+# `compliance-policy.yaml`, or as a base referenced via `extends`) and adapt
+# the tool patterns, flow pattern and timeout.
+version: "1"
+description: Every write or delete tool needs a human approval in support flows.
+
+scopes:
+  # This policy applies only to requests whose flow id starts with "support-".
+  # A request without a resolvable flow id is still governed (unknown fields
+  # count as matching), so scoping never opens a bypass.
+  - flow: support-*
+    description: Support automation flows.
+
+approvalRules:
+  - toolPatterns:
+      - "*-write"
+      - "*-delete"
+      - "db-execute"
+    timeoutMs: 300000
+    exemptRoles:
+      - compliance-officer
+    description: Write and delete tools require a human approval.

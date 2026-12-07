@@ -1,0 +1,30 @@
+# Compliance policy template: local models only for personal data.
+#
+# Extends the GDPR baseline and tightens it: anything classified as personal
+# data may only be processed by self-hosted (on-premise) models. Cloud
+# providers stay available for data that is not personal.
+#
+# Copy both files into your flows directory; `extends` resolves relative to
+# this file and may point at `gdpr-baseline` (extension optional) or a
+# subdirectory such as `compliance-policies/gdpr-baseline`.
+version: "1"
+extends: gdpr-baseline
+description: Personal data is processed exclusively on self-hosted models.
+
+dataRules:
+  # Replaces the baseline rule for the same data class: self-hosted only.
+  - dataClass: personal
+    allowedProviders:
+      - provider: self-hosted
+    description: Personal data is routed to self-hosted models only.
+
+modelRules:
+  # Defence in depth: block the commercial clouds for every tenant, so a
+  # missing data classification cannot route data out by accident.
+  - tenant: "*"
+    blockedModels:
+      - provider: openai
+        model: "*"
+      - provider: anthropic
+        model: "*"
+    description: Commercial cloud providers are blocked for all tenants.

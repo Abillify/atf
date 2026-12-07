@@ -20,6 +20,27 @@ releases:
 
 ### Added
 
+- **Runtime** (compliance policy inheritance and scopes): a
+  `compliance-policy.yaml` may now set `extends: <ref>` to inherit a base
+  policy and `scopes: [...]` to govern only matching requests (ADR-0009
+  amendment). `extends` resolves relative to the file, `.yaml`/`.yml`/`.json`
+  optional, and must stay inside `FLOWS_DIR`; chains are transitive with
+  cycle detection and a depth cap, and a broken link is a load error — the
+  same failure semantics as a malformed file (last valid policy stays in
+  force on hot reload, admission blocks at startup). The child's rules win:
+  data/retention/audit rules replace the base entry for the same key, model
+  and approval rules union child-first, `failClosed` and `scopes` are
+  inherited unless the child sets them. `scopes` match `tenant`, `flow`,
+  `provider` and `model` with `*` wildcards (OR across entries, AND within
+  one); a policy without `scopes` is global, and fields a request does not
+  carry count as matching, so a scoped policy still governs requests whose
+  tenant or flow is unknown and scoping can never open a bypass. The loader
+  stores the resolved policy, so the `complianceHash` in every decision
+  receipt covers the effective merged rules. A policy file without either
+  field parses, evaluates and hashes byte-identically to before (golden-hash
+  tests). `deploy/examples/compliance-policies/` ships a neutral template
+  library (GDPR-style baseline, self-hosted-only for personal data, approval
+  for writing tools) validated by a test so the examples cannot rot.
 - **Runtime** (topic guard): flows may declare a top-level `topicGuard` block
   (`allow`, `deny`, `threshold`, `onViolation`, `refuseMessage`) that gates the
   whole execution on embedding similarity of the latest user message. A deny

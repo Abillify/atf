@@ -1,0 +1,44 @@
+# Compliance policy template: GDPR-style baseline (synthetic example).
+#
+# Base policy for inheritance via `extends` (ADR-0009). Copy into your flows
+# directory (or reference it from `compliance-policy.yaml`) and adapt every
+# provider, model, region and retention period to your deployment. This is a
+# neutral starting point, not legal or regulatory advice.
+version: "1"
+description: "Baseline policy: EU processing for personal data, legacy model block."
+
+dataRules:
+  # Personal data may only be processed by the listed EU-hosted providers.
+  # An empty list would block all LLM calls for this data class.
+  - dataClass: personal
+    allowedProviders:
+      - provider: eu-inference
+        allowedRegions:
+          - eu-central-1
+      - provider: self-hosted
+    description: Personal data stays with EU-hosted or self-hosted providers.
+  # Sensitive data is self-hosted only.
+  - dataClass: sensitive
+    allowedProviders:
+      - provider: self-hosted
+    description: Sensitive data is processed on self-hosted models only.
+
+modelRules:
+  # No tenant may call the retired legacy provider.
+  - tenant: "*"
+    blockedModels:
+      - provider: legacy
+        model: "legacy-*"
+    description: The legacy provider is decommissioned for all tenants.
+
+auditRules:
+  # Record every approval-related action at full verbosity.
+  - actionPrefix: approvals.
+    verbosity: full
+    description: Approval decisions are audited with full request details.
+
+retentionRules:
+  # Transcripts with personal data are short-lived.
+  - dataClass: personal
+    maxAgeDays: 30
+    description: Personal data transcripts are deleted after 30 days.
