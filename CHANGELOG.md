@@ -20,6 +20,22 @@ releases:
 
 ### Added
 
+- **Runtime** (background execution for `/v1/responses`): with a job store
+  configured, the OpenAI field `background: true` (like the existing
+  `metadata.async` / `X-Async`) submits the run as a durable job, and two new
+  endpoints poll and stop it by the id the 202 returned:
+  `GET /v1/responses/{id}` renders the job as a `response` object (`queued`,
+  `in_progress` with the latest harness snapshot in the additive `progress`
+  field, `failed` with the error, `completed` with the translated result),
+  `POST /v1/responses/{id}/cancel` moves it to the new terminal `cancelled`
+  state — final in the job store (a late `complete`/`fail`/`setProgress` of
+  the running attempt cannot overwrite it) and an immediate abort of the
+  execution on the replica that runs it. Ownership scoping matches
+  `GET /v1/jobs/{id}`: a foreign or unknown id answers 404 without leaking
+  existence. Without a job store `background` stays ignored and the routes
+  are not registered — the synchronous behaviour is byte-identical to before,
+  as is the 202 body (`chat.completion.job`) of the chat route. Control's
+  job contract accepts the additional `cancelled` status.
 - **Runtime** (content-logging mode per tenant or API key): a tenant — or a
   single API key, overriding its tenant — can set
   `contentLogging: "metadata-only"` so prompt and answer text never persist in

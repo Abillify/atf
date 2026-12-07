@@ -36,7 +36,7 @@ bun run --filter @atf/runtime build
 | Group | Purpose |
 | --- | --- |
 | `/v1/chat/completions` | OpenAI-compatible chat, streaming over SSE. Flows appear as models |
-| `/v1/responses` | Responses API surface |
+| `/v1/responses` | Responses API surface; with a job store, `background: true` submits a durable run — `GET /v1/responses/:id` polls status and partial progress, `POST /v1/responses/:id/cancel` cancels it |
 | `/v1/models` | Model listing (flows appear as models; `metadata.hidden` omits one) |
 | `/v1/jobs/:id` | Result of an asynchronous execution |
 | `/v1/media/:id` | Generated media |

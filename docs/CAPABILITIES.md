@@ -137,7 +137,15 @@ retrieval and caches (`EMBEDDING_MODEL`) but does not offer `POST /v1/embeddings
 - **Triggers.** A flow can start from an HMAC-signed webhook or on a schedule, not only from
   a chat request. `TRIGGERS_REQUIRE_SIGNATURE` controls signature enforcement.
 - **Asynchronous jobs.** Long runs execute in the background and are polled by job id, with
-  optional lease-based recovery after a replica restart.
+  optional lease-based recovery after a replica restart. On `/v1/responses` the same submission
+  is reachable with the OpenAI field `background: true` (or `metadata.async` / `X-Async`):
+  `GET /v1/responses/{id}` then renders the job as a `response` object — `queued`,
+  `in_progress` with the latest harness snapshot in `progress`, `failed` with the error — and
+  `POST /v1/responses/{id}/cancel` stops it. Cancellation is terminal in the job store (a late
+  write of the running attempt cannot resurrect it) and aborts the execution immediately on the
+  replica that runs it; a cancel routed to another replica settles cluster-wide through the
+  store. Without a job store configured, `background` is ignored and the request answers
+  synchronously as before.
 - **Flow load failures are visible.** `/health/ready` carries an informational `flow_load`
   check (`degraded` with only the number of failed files in `flow_load_failures`; never a 503;
   file names and reasons are in the flow load log, not in the unauthenticated probe) and the gauge
