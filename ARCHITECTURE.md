@@ -124,6 +124,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createMessagesRouter` | — (full paths) | always | POST `/v1/messages` |
 | `createResponsesRouter` | — (full paths) | always | POST `/v1/responses`<br/>GET `/v1/responses/:id`<br/>POST `/v1/responses/:id/cancel` |
 | `createJobsRouter` | — (full paths) | `jobStore is set` | GET `/v1/jobs/:id` |
+| `createProxyEndpointsRouter` | — (full paths) | `proxyEndpoints is set && proxyEndpoints.length > 0` | POST `/v1/embeddings`<br/>POST `/v1/images/generations`<br/>POST `/v1/rerank` |
 | `createReceiptsRouter` | — (full paths) | `receiptsEnabled && receiptStore is set` | GET `/v1/receipts`<br/>GET `/v1/receipts/:id`<br/>GET `/v1/receipts/:id/proof` |
 | `createReceiptJwksRouter` | — (full paths) | `receiptsEnabled && receiptStore is set` | GET `/.well-known/atf-receipt-jwks.json` |
 | `createEvidenceJwksRouter` | — (full paths) | `evidenceKey is set || erasureJwksKey is set` | GET `/.well-known/atf-evidence-jwks.json` |

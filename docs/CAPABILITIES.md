@@ -132,6 +132,20 @@ retrieval and caches (`EMBEDDING_MODEL`) but does not offer `POST /v1/embeddings
   accepted there) over the same pipeline and refuses fields it cannot honour (`thinking`,
   `cache_control`, …) with a 400. Preset `ATF_PRESET=trust-proxy`. See
   [TRUST-PROXY.md](TRUST-PROXY.md).
+- **Governed proxy endpoints (experimental).** Trust-proxy mode governs chat. The same
+  governance can be extended to the three remaining single-call endpoints a deployment
+  usually leaves on its LLM gateway: `POST /v1/embeddings` and `POST /v1/images/generations`
+  (OpenAI-compatible) and `POST /v1/rerank` (`model` / `query` / `documents` / `top_n` →
+  `results[{index, relevance_score}]`). Enable per kind with
+  `PROXY_ENDPOINTS=embeddings,images,rerank` and map the model names a client sends with
+  `PROXY_ENDPOINT_MODELS` (same `model=provider/model` syntax as `PROXY_MODELS`, plus
+  `upstream: tei` for a TEI reranker). Set neither and the routes are not registered. Each
+  call then runs the tenant budget check, PII tokenization of the outbound text, an audit
+  entry, cost accounting and a Decision_Receipt (`kind: "proxy_endpoint"`, returned as
+  `X-ATF-Receipt`) — the receipt carries hashes and usage, never the content, and image
+  bytes are never tokenized or stored. Rerank upstreams may answer in the OpenAI-compatible
+  or the TEI dialect; both are what Search already speaks. Audio endpoints are deliberately
+  not offered yet.
 - **Flow as MCP server.** A flow can itself be exposed as an MCP tool, which lets one ATF
   deployment compose another.
 - **Triggers.** A flow can start from an HMAC-signed webhook or on a schedule, not only from

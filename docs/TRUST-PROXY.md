@@ -119,6 +119,41 @@ of the pipeline is kept (`invalid_request_error`, `authentication_error`, `permi
 
 `/v1/messages` serves flows as well: a client that names a real flow runs that flow.
 
+## Beyond chat: embeddings, images and rerank
+
+Chat is not the only traffic a deployment leaves on its LLM gateway. Three single-call
+endpoints can be brought under the same controls without becoming flows:
+
+| Route | Shape | Upstream dialects |
+| --- | --- | --- |
+| `POST /v1/embeddings` | OpenAI: `model`, `input` (string or array) → `data[].embedding`, `usage` | OpenAI |
+| `POST /v1/images/generations` | OpenAI: `model`, `prompt`, `n`, `size` → `created`, `data[]` | OpenAI, Ollama |
+| `POST /v1/rerank` | `model`, `query`, `documents` (or `texts`), `top_n` → `results[{index, relevance_score}]` | OpenAI-compatible, TEI |
+
+```bash
+PROXY_ENDPOINTS='embeddings,rerank'
+PROXY_ENDPOINT_MODELS='[{"kind":"embeddings","match":"text-embedding-3-*","provider":"openai-main","model":"text-embedding-3-small"},
+                        {"kind":"rerank","match":"bge-reranker","provider":"tei-local","model":"reranker","upstream":"tei"}]'
+```
+
+`PROXY_ENDPOINTS` lists the kinds to serve; a kind that is not listed answers 404 and does
+not appear in the route table. `PROXY_ENDPOINT_MODELS` maps the model names a client sends
+with the same `match` / `provider` / `model` syntax as `PROXY_MODELS`; `upstream` selects the
+rerank dialect (`openai` is the default, `tei` is valid for rerank only). A model that is not
+mapped is refused with a 404 naming it — never forwarded, so the endpoint cannot become an
+open proxy.
+
+What applies to every call: the tenant's daily budget (a call over it answers 402 before the
+upstream is reached), PII tokenization of the outbound text, an audit entry
+(`proxy.<endpoint>`), cost accounting with the `LLM_PRICING` overrides, and a Decision_Receipt
+with `kind: "proxy_endpoint"` whose id is returned in `X-ATF-Receipt`. Image bytes are never
+tokenized or stored — the receipt records the count and the formats returned. Audio endpoints
+are not offered; see [ROADMAP.md](../ROADMAP.md).
+
+Unlike `PROXY_MODELS`, these routes do not run a flow: there is no guardrail pipeline, no
+retrieval and no tool loop, because there is no conversation. That is the trade-off for
+keeping a client's embedding and rerank calls on their existing request shapes.
+
 ## What you can prove afterwards
 
 - Every proxied request has a debug trace with `flow_id: __proxy__.<n>` and the upstream model.

@@ -49,4 +49,9 @@ open is the implementation.
   an approval inside the MCP session, on stateful Gate transports.
 - **Remote key adapters** (AWS KMS, GCP KMS, Azure Key Vault, PKCS#11), one at a time,
   each for a named deployment that needs it.
+- **Audio endpoints under ATF governance**: `POST /v1/audio/transcriptions` and
+  `POST /v1/audio/speech` as governed companions to the embeddings, image and rerank
+  endpoints. Deferred because the payload is binary rather than text: the PII vault
+  tokenizes text, so audio needs a decided boundary for what ATF inspects and what it
+  only relays, attests and bills. No `/v1/audio/*` route is registered today.
 - **Document content in Control** behind a stricter permission than the metadata view.

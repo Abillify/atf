@@ -20,6 +20,27 @@ releases:
 
 ### Added
 
+- **Runtime** (governed proxy endpoints for embeddings, images and rerank):
+  three new inference-plane routes — `POST /v1/embeddings` and
+  `POST /v1/images/generations` (both OpenAI-compatible) and `POST /v1/rerank`
+  in the widely used `model` / `query` / `documents` / `top_n` shape — relay a
+  single upstream call through ATF instead of letting clients reach the gateway
+  directly. They are registered only when the new `PROXY_ENDPOINTS` lists the
+  kind and the requested model is mapped in the new `PROXY_ENDPOINT_MODELS`
+  (same `model=provider/model` syntax as `PROXY_MODELS`); with neither set the
+  routes do not exist at all, and the route reference shows them as a
+  conditional group. Behind the existing `/v1/*` authentication and rate
+  limiting, every call passes the tenant daily-budget admission check, PII
+  tokenization of the outbound text, an audit entry (`proxy.<endpoint>`), cost
+  accounting that honours the `LLM_PRICING` overrides, and a
+  Decision_Receipt — `kind: "proxy_endpoint"`, the same CBOR/COSE format and
+  verification path as a chat receipt — whose id is returned in
+  `X-ATF-Receipt`. Rerank upstreams speak both dialects ATF already consumes
+  in search: the OpenAI-compatible `results[].relevance_score` form and the
+  TEI `texts` request with a bare `[{index, score}]` answer, normalised to the
+  documented response. Audio is deliberately deferred: no `/v1/audio/*` route
+  is registered (see ROADMAP "Later"). Experimental — documented under
+  STABILITY.md.
 - **Runtime** (background execution for `/v1/responses`): with a job store
   configured, the OpenAI field `background: true` (like the existing
   `metadata.async` / `X-Async`) submits the run as a durable job, and two new

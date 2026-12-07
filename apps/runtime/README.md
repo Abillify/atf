@@ -47,6 +47,7 @@ bun run --filter @atf/runtime build
 | `/.well-known/atf-transaction-jwks.json` | Public keys for agent transaction tokens, so a Gate verifies them without a shared secret |
 | `/.well-known/atf-jwks.json` | Every public signing key above in one set, each with `kid`, `alg`, `use: "sig"` and `atf_purpose` (`evidence`, `erasure-receipt`, `decision-receipt`, `transaction`); the per-purpose endpoints stay |
 | `/v1/analysis-artifacts/*` | Stored analysis artifacts |
+| `/v1/embeddings`, `/v1/images/generations`, `/v1/rerank` | Governed proxy endpoints for a mapped model, per kind only when listed in `PROXY_ENDPOINTS` (experimental; no route at all otherwise) |
 | `/v1/me/*` | Self-service data access and erasure (DSAR) for the calling identity |
 | `/flows/*` | Flow listing, validation, versions, and Studio operations: source-form read and write-back, named drafts (`/flows/:id/drafts`), sub-flow files, test runs, node type catalog, variable and expression evaluation, Copilots |
 | `/triggers/*`, `/webhooks/git` | Scheduled and event-based starts; GitOps webhook (off unless GitOps is enabled) |
