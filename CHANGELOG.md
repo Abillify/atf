@@ -275,6 +275,23 @@ releases:
   which is the transition window. Without a signing key everything stays
   HMAC-signed as before. Rotation: `docs/runbooks/approval-token-rotation.md`.
 
+### Docs
+
+- **Docs** (grounding): new [ADR-0046](docs/adr/0046-verifiable-claim-level-grounding.md),
+  *Verifiable claim-level grounding* (Proposed). It records the shape of a
+  per-claim replacement for the sentence-level lexical gate: atomic claims with
+  a character span into the answer and their `[n]` markers, a three-way verdict
+  (`supported` / `contradicted` / `unverifiable`) instead of today's
+  supported-or-unsupported, a `ClaimVerifier` interface with an HTTP NLI backend
+  preferred over the LLM judge on cost grounds, an `open|closed` verifier failure
+  policy, a calibrated abstention threshold taken from the T2.2 sweep rather
+  than hand-set, and an optional hashed `grounding` section in the
+  Decision_Receipt that keeps `version` at 1 because an added optional field is
+  not an incompatible change. No behaviour change and no new variable yet — the
+  ADR fixes the design before the modules exist, and it states the limits
+  (decomposition is itself a judgement, cited evidence is not truth, evidence
+  hashes age with the source) as well as what is decided.
+
 ## [0.32.5] - 2026-12-01
 
 ### Changed
