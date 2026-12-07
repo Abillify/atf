@@ -13,6 +13,7 @@
  */
 
 import crypto from "node:crypto";
+import type { JobRecord } from "../../graph/job-store.js";
 import type {
   ChatMessage,
   ContentBlock,
@@ -356,5 +357,66 @@ export function chatResponseToResponses(
     ...(chat.usage !== undefined
       ? { usage: toResponsesUsage(chat.usage) }
       : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Background job → Responses `response` object (T14.13)
+// ---------------------------------------------------------------------------
+
+/**
+ * Renders a background job record as a Responses API `response` object for
+ * `GET /v1/responses/{id}` (T14.13). The id the client polls with (the job
+ * id returned by the 202) is echoed as the response id.
+ *
+ * Status mapping (job store → OpenAI-shaped): `queued` → `queued`,
+ * `running` → `in_progress`, `completed` → the stored chat result translated
+ * via {@link chatResponseToResponses}, `failed` → `failed` with the stored
+ * error, `cancelled` → `cancelled` (ATF extension — OpenAI has no cancelled
+ * response status; clients treat it as a terminal non-completed state).
+ *
+ * The descriptive request fields (instructions, tools, sampling) are not
+ * persisted on the job record, so they render as neutral defaults — the
+ * authoritative result data (output, usage, error, progress) is complete.
+ * `progress` is the ATF extension carrying the latest harness snapshot —
+ * the "partial result" a polling client sees while the run is in flight.
+ */
+export function jobRecordToResponses(
+  job: JobRecord,
+  responseId: string,
+): ResponsesResponse {
+  const req: ResponsesRequest = { model: job.model, input: "" };
+  const createdAtSeconds = Math.floor(
+    new Date(job.createdAt).getTime() / 1000,
+  );
+  if (job.status === "completed" && job.result !== undefined) {
+    const done = chatResponseToResponses(job.result, req, responseId);
+    return job.progress !== undefined
+      ? { ...done, progress: job.progress }
+      : done;
+  }
+  const status: ResponsesResponse["status"] =
+    job.status === "running"
+      ? "in_progress"
+      : job.status === "failed"
+        ? "failed"
+        : job.status === "cancelled"
+          ? "cancelled"
+          : "queued";
+  return {
+    id: responseId,
+    object: "response",
+    created_at: createdAtSeconds,
+    status,
+    model: job.model,
+    output: [],
+    output_text: "",
+    error:
+      job.status === "failed"
+        ? { code: "server_error", message: job.error ?? "execution failed" }
+        : null,
+    incomplete_details: null,
+    ...baseResponseFields(req),
+    ...(job.progress !== undefined ? { progress: job.progress } : {}),
   };
 }

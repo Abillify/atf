@@ -21,9 +21,11 @@
 
 import { isProxyRegistry } from "../graph/flow-registry-proxy.js";
 import { Hono } from "hono";
+import type { Context } from "hono";
 import type { FlowRegistry } from "../graph/flow-parser.js";
 import type { FlowDispatcher } from "../graph/flow-dispatcher.js";
 import type { GraphEngineService } from "../graph/graph-engine.js";
+import type { JobRecord } from "../graph/job-store.js";
 import type { AuthContext } from "../middleware/auth.js";
 import {
   TOKEN_KEY,
@@ -31,6 +33,7 @@ import {
   TRACE_CONTEXT_KEY,
   API_KEY_IDENTITY_KEY,
   CONTENT_LOGGING_KEY,
+  deriveAuthenticatedOwner,
 } from "../middleware/auth.js";
 import type { JwtVerifier } from "../middleware/jwt-verifier.js";
 import type { MonitoringServiceInterface } from "../monitoring/monitoring-service.js";
@@ -57,6 +60,7 @@ import {
 } from "./chat/metering.js";
 import type { ChatRouterOptions } from "./chat/metering.js";
 import { executeNonStreaming } from "./chat/streaming.js";
+import { abortJobAttempt } from "./chat/job-cancellation.js";
 import { decideFlowAccess } from "../graph/flow-authorizer.js";
 
 import {
@@ -64,6 +68,7 @@ import {
   translateTools,
   translateToolChoice,
   chatResponseToResponses,
+  jobRecordToResponses,
   newResponseId,
 } from "./responses/translate.js";
 import { executeResponsesStreaming } from "./responses/streaming.js";
@@ -678,6 +683,83 @@ export function createResponsesRouter(
     const status = responsesBody.status === "failed" ? 500 : 200;
     return ctx.json(responsesBody, status);
   });
+
+  // ---------------------------------------------------------------------------
+  // Background execution (T14.13) — poll & cancel
+  // ---------------------------------------------------------------------------
+  //
+  // `background: true` (or `metadata.async` / `X-Async: true`) with a job
+  // store configured submits through `dispatchAsyncJob` above and returns
+  // HTTP 202 whose `id` is polled here:
+  //
+  //   GET  /v1/responses/:id          → status + partial result (`progress`)
+  //   POST /v1/responses/:id/cancel   → terminal `cancelled`, aborts the run
+  //
+  // The 202 body keeps the pre-existing `chat.completion.job` shape (wire
+  // compatibility — R1); the polling endpoints render the OpenAI-shaped
+  // `response` object for the same id. Without a job store no background run
+  // can exist, so the routes are not registered at all and the synchronous
+  // behaviour is unchanged.
+  //
+  // Ownership scoping mirrors `GET /v1/jobs/:id`: a job that recorded an
+  // owner is only visible to the same identity, and a mismatch answers 404
+  // so the existence of another tenant's response is not leaked.
+  if (jobStore !== undefined) {
+    const store = jobStore;
+
+    /** Resolve a pollable job, or `undefined` when it must read as 404. */
+    const findOwned = async (
+      ctx: Context<AuthContext>,
+      id: string,
+    ): Promise<JobRecord | undefined> => {
+      const job = await store.get(id);
+      if (job === undefined) return undefined;
+      if (job.owner === undefined) return job;
+      const token = ctx.get(TOKEN_KEY) ?? "";
+      const owner = deriveAuthenticatedOwner(
+        ctx.get(AUTH_PRINCIPAL_KEY),
+        token,
+      );
+      return owner === job.owner ? job : undefined;
+    };
+
+    const notFound = (
+      ctx: Context<AuthContext>,
+      id: string,
+    ): Response =>
+      ctx.json(
+        {
+          error: {
+            message: `Response "${id}" not found.`,
+            type: "not_found_error",
+          },
+        },
+        404,
+      );
+
+    router.get("/v1/responses/:id", async (ctx) => {
+      const id = ctx.req.param("id");
+      const job = await findOwned(ctx, id);
+      if (job === undefined) return notFound(ctx, id);
+      return ctx.json(jobRecordToResponses(job, id));
+    });
+
+    router.post("/v1/responses/:id/cancel", async (ctx) => {
+      const id = ctx.req.param("id");
+      if ((await findOwned(ctx, id)) === undefined) return notFound(ctx, id);
+      // The store flip is the cluster-wide guarantee: it is terminal, so late
+      // writes of the running attempt become no-ops even on another replica.
+      // The in-process abort additionally stops a run executing on THIS
+      // replica right away (see `job-cancellation.ts`). Cancelling an
+      // already-settled response is a no-op that returns it, matching
+      // OpenAI's cancel semantics.
+      await store.cancel(id);
+      abortJobAttempt(id);
+      const job = (await store.get(id)) ?? (await findOwned(ctx, id));
+      if (job === undefined) return notFound(ctx, id);
+      return ctx.json(jobRecordToResponses(job, id));
+    });
+  }
 
   return router;
 }
