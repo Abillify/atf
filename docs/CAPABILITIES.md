@@ -638,7 +638,14 @@ the security value of the control depends on knowing which paths it does not cov
   receipt additionally seals a `grounding` attestation: per claim its hash, verdict, score and
   evidence reference with the passage hash — hashes only, never claim or passage text — so a
   holder re-checks every verdict offline with `atf-verify --receipt <file> --jwks <url>
-  --check-evidence <file>` (a JSON map of passage text by SHA-256 hex). Rotation notes:
+  --check-evidence <file>` (a JSON map of passage text by SHA-256 hex). When a tool-authz
+  policy uses `argumentRules`, every evaluated tool call also seals an `information_flow`
+  attestation: per call its tool ref and node, per addressed argument its name, origin
+  (`trusted`/`untrusted`/`unknown`), the SHA-256 hashes of the source refs it was seen in,
+  and the decision the gate reached (`allowed`/`approved`/`denied`/`no_gate`) — argument
+  values never appear, only names and hashes — reproducible offline with
+  `atf-verify --receipt <file> --jwks <url> --check-sources <file>` (a JSON map of source
+  refs by SHA-256 hex). Rotation notes:
   `runbooks/key-rotation.md`.
 - **Flow identity in traces.** Debug traces carry `flow_version`, `flow_digest` (a hash of the
   executed flow with includes expanded) and `subflow_versions[]`; CI fails a flow change without

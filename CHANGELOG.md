@@ -20,6 +20,23 @@ releases:
 
 ### Added
 
+- **Runtime** (information-flow attestation in receipts): when a tool-authz
+  policy uses `argumentRules`, every evaluated tool call now seals an
+  `information_flow` field in its Decision_Receipt (ADR-0047 §4). Per call it
+  records the tool ref and node id; per rule-addressed argument the call
+  carried it records the argument name, its origin
+  (`trusted`/`untrusted`/`unknown`), the SHA-256 hashes of the source refs the
+  value was seen in, and the decision the gate reached — `allowed` when the
+  origin satisfied the rule, otherwise `approved`, `denied` or `no_gate`.
+  Argument values never appear in the receipt, only names and hashes (Req
+  15.6). The parent receipt carries every evaluated call in execution order,
+  a tool-call child its own entry. `atf-verify` understands the field
+  additively and reproduces every sealed source hash with the new
+  `--check-sources <file>` option (a JSON map of source refs by SHA-256
+  hex); receipts issued without the field keep verifying unchanged. The
+  violations-only enforcement path is byte-identical; the attestation runs
+  through a separate uncapped evaluation pass only when a receipt sink is
+  configured.
 - **Runtime** (quarantined extraction step): a tool-less `llm` node can set
   the new `config.quarantine` with a narrow `outputSchema` (ADR-0047 §5). The
   node runs on the structured-output path and its result is checked against a
