@@ -20,6 +20,18 @@ releases:
 
 ### Added
 
+- **Runtime** (gateway session affinity): a provider instance can set
+  `forwardSessionHeaders: true` (opt-in) so every request to that endpoint
+  carries the current conversation id as a stable session header, letting an
+  LLM gateway in front of the models pin a conversation to one upstream
+  deployment and keep its prompt cache warm. `sessionHeaderName` picks the
+  header field and defaults to `x-litellm-session-id`. The value comes from
+  the flow execution's request context (OpenAI-compatible `conversation_id`,
+  else the session id); outside an execution no header is sent, and providers
+  without the field keep byte-identical requests. Applies to the `openai` and
+  `ollama` protocols. `DEPLOYMENT.md` gains a "Running behind an LLM gateway"
+  section covering which Runtime features a gateway makes redundant and how
+  per-flow cost attribution works.
 - **Runtime** (cache-aware pool routing): the new pool strategy
   `prefix-affinity` routes a request by consistent hashing over the prompt
   prefix (system prompt plus the first four messages) onto a pool member, so a

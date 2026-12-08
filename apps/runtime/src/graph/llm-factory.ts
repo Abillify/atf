@@ -31,6 +31,7 @@ import { parseBedrockByokCredentials } from "./tenant-provider-keys.js";
 import { egressFetch, egressFetchWithoutKeepAlive } from "../security/egress.js";
 import { trackEndpointLoad } from "./endpoint-load.js";
 import { createLlmTransportFetch } from "./llm-transport.js";
+import { currentLlmSessionId } from "./session-header.js";
 
 // ---------------------------------------------------------------------------
 // reasoning_content fetch interceptor
@@ -238,6 +239,41 @@ export function recoverReasoningOnlyJson(payload: unknown): unknown | null {
  * The response transform is streaming-safe: it processes one SSE line at a time
  * and never buffers more than a single line, so TTFT is unaffected.
  */
+/**
+ * Default header name for {@link withSessionHeader}: the field LiteLLM's
+ * session affinity (`enable_session_affinity`) keys on. Any valid HTTP field
+ * name can be configured per provider instance (`sessionHeaderName`).
+ */
+export const DEFAULT_SESSION_HEADER_NAME = "x-litellm-session-id";
+
+/**
+ * Adds the current execution's session header to every request, so an LLM
+ * gateway in front of the endpoint can pin a conversation to one upstream
+ * deployment (prompt-cache / replica affinity).
+ *
+ * The value comes from the {@link ./session-header.ts} AsyncLocalStorage scope
+ * at *request* time, not factory time: one model object may serve several
+ * conversations. Outside an execution (background jobs, simulations, direct
+ * calls) no id exists and requests pass through untouched — the header is
+ * never invented and never stale.
+ */
+export function withSessionHeader(
+  baseFetch: typeof fetch,
+  headerName: string = DEFAULT_SESSION_HEADER_NAME,
+): typeof fetch {
+  const fn = async (
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1],
+  ): Promise<Response> => {
+    const sessionId = currentLlmSessionId();
+    if (sessionId === undefined) return baseFetch(input, init);
+    const headers = new Headers(init?.headers);
+    headers.set(headerName, sessionId);
+    return baseFetch(input, { ...init, headers });
+  };
+  return fn as unknown as typeof fetch;
+}
+
 function makeReasoningFetch(
   chatTemplateKwargs?: Record<string, unknown>,
   reasoningEffort?: string,
@@ -541,6 +577,16 @@ export function createLlmProvider(
       keepAlive,
     }),
   );
+  // Gateway session affinity (`forwardSessionHeaders`, opt-in per instance):
+  // adds the execution's conversation id as a stable header so the gateway
+  // pins the conversation upstream. Without the flag the request path stays
+  // byte-identical — the wrapper is not even constructed. Only the
+  // OpenAI-compatible protocols below take a custom fetch; the SDK-native
+  // clients (google/azure/bedrock/anthropic) keep their default transport.
+  const requestFetch =
+    instance?.forwardSessionHeaders === true
+      ? withSessionHeader(baseFetch, instance.sessionHeaderName)
+      : baseFetch;
   const protocol = resolveProviderProtocol(config.provider);
   if (protocol === undefined) throw new UnknownProviderError(config.provider);
   // Optional `chat_template_kwargs` (e.g. `{ enable_thinking: false }`) sourced
@@ -593,7 +639,7 @@ export function createLlmProvider(
           chatTemplateKwargs,
           reasoningEffort,
           extraBody,
-          baseFetch,
+          requestFetch,
         ),
       } as Parameters<typeof createOpenAI>[0]);
       // Use the Chat Completions API (`/v1/chat/completions`) explicitly rather
@@ -633,7 +679,7 @@ export function createLlmProvider(
           chatTemplateKwargs,
           reasoningEffort,
           extraBody,
-          baseFetch,
+          requestFetch,
         ),
       } as Parameters<typeof createOpenAI>[0]);
       // Chat Completions API explicitly (see the openai case above): Ollama's

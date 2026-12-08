@@ -134,7 +134,26 @@ export interface ProviderInstance {
    * Redis errors fall back to the process-local state (fail-open).
    */
   loadSharing?: "redis";
+  /**
+   * Send a stable session header with every request to this endpoint so an
+   * LLM gateway in front of it can pin a conversation to one upstream
+   * deployment (cache / affinity). The value is the conversation id of the
+   * current flow execution; outside an execution no header is sent.
+   * Applies to the OpenAI-compatible protocols (`openai`, `ollama`).
+   */
+  forwardSessionHeaders?: boolean;
+  /**
+   * Header name used with `forwardSessionHeaders`. Must be a valid HTTP field
+   * name; defaults to `x-litellm-session-id`.
+   */
+  sessionHeaderName?: string;
 }
+
+/**
+ * HTTP field-name token (RFC 9110): no separators, whitespace or control
+ * characters, so a configured name can never inject additional headers.
+ */
+const HTTP_FIELD_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 /**
  * Accepts both camelCase and snake_case keys so the env array can be written in
@@ -167,6 +186,24 @@ const ProviderInstanceSchema = z
     load_probe: z.enum(["llama-slots"]).optional(),
     loadSharing: z.enum(["redis"]).optional(),
     load_sharing: z.enum(["redis"]).optional(),
+    forwardSessionHeaders: z.boolean().optional(),
+    forward_session_headers: z.boolean().optional(),
+    sessionHeaderName: z
+      .string()
+      .regex(
+        HTTP_FIELD_NAME_PATTERN,
+        "sessionHeaderName must be a valid HTTP header name",
+      )
+      .max(128)
+      .optional(),
+    session_header_name: z
+      .string()
+      .regex(
+        HTTP_FIELD_NAME_PATTERN,
+        "session_header_name must be a valid HTTP header name",
+      )
+      .max(128)
+      .optional(),
   })
   .transform((raw): ProviderInstance => {
     const pick = (
@@ -185,6 +222,12 @@ const ProviderInstanceSchema = z
     const maxConcurrent = raw.maxConcurrent ?? raw.max_concurrent;
     const loadProbe = raw.loadProbe ?? raw.load_probe;
     const loadSharing = raw.loadSharing ?? raw.load_sharing;
+    const forwardSessionHeaders =
+      raw.forwardSessionHeaders ?? raw.forward_session_headers;
+    const sessionHeaderName = pick(
+      raw.sessionHeaderName,
+      raw.session_header_name,
+    );
     return {
       name: raw.name,
       protocol: raw.protocol,
@@ -201,6 +244,10 @@ const ProviderInstanceSchema = z
       ...(maxConcurrent !== undefined ? { maxConcurrent } : {}),
       ...(loadProbe !== undefined ? { loadProbe } : {}),
       ...(loadSharing !== undefined ? { loadSharing } : {}),
+      ...(forwardSessionHeaders !== undefined
+        ? { forwardSessionHeaders }
+        : {}),
+      ...(sessionHeaderName !== undefined ? { sessionHeaderName } : {}),
     };
   });
 

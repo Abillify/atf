@@ -35,6 +35,7 @@ import type { FlowRegistry } from "../flow-parser.js";
 import { applyFlowVariables } from "../flow-parser.js";
 import type { McpWrapperService } from "../../mcp/mcp-wrapper.js";
 import { createLlmProvider } from "../llm-factory.js";
+import { runInLlmSessionScope } from "../session-header.js";
 import { chatMessageToBaseMessage } from "../message-mapping.js";
 import type { ModelQualityRegistry } from "../model-quality.js";
 import type { ResponseCache } from "../response-cache.js";
@@ -658,16 +659,25 @@ class GraphEngineServiceImpl implements GraphEngineService {
     }
 
     try {
-      await this._executeFlowInternal(
-        flowId,
-        messages,
-        ctx,
-        onChunk,
-        onDone,
-        monitoring,
-        guardrailOverride,
-        onFinalResponse,
-        { timeoutMs, deadline },
+      // Publish the conversation id for opted-in providers
+      // (`forwardSessionHeaders`): every model request this execution — and
+      // only this execution — can then attach it as a gateway session header.
+      // Simulations and background jobs never enter this method, so they
+      // never send a session header.
+      await runInLlmSessionScope(
+        conversationStickyKey(ctx).conversation,
+        () =>
+          this._executeFlowInternal(
+            flowId,
+            messages,
+            ctx,
+            onChunk,
+            onDone,
+            monitoring,
+            guardrailOverride,
+            onFinalResponse,
+            { timeoutMs, deadline },
+          ),
       );
     } finally {
       clearTimeout(deadlineTimer);

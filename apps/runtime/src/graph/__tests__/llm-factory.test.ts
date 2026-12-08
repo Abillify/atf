@@ -19,7 +19,9 @@ import {
   recoverReasoningOnlyJson,
   resolveLlmKeepAlive,
   selectLlmTransportFetches,
+  withSessionHeader,
 } from "../llm-factory.js";
+import { runInLlmSessionScope } from "../session-header.js";
 import { egressFetch, egressFetchWithoutKeepAlive } from "../../security/egress.js";
 import { generateText, generateImage } from "ai";
 import { setProviderRegistry } from "../../config/providers.js";
@@ -655,5 +657,167 @@ describe("makeImageFetch", () => {
     expect(inits[0]?.method).toBe("POST");
     expect(inits[0]?.signal).toBe(signal);
     expect(inits[0]?.headers).toEqual({ "content-type": "application/json" });
+  });
+});
+
+describe("withSessionHeader — gateway session affinity", () => {
+  afterEach(() => {
+    setProviderRegistry(undefined);
+  });
+
+  const completion = () =>
+    new Response(
+      JSON.stringify({
+        id: "c1",
+        object: "chat.completion",
+        created: 0,
+        model: "m",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "hello" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+
+  // Captures the header the wrapper produced for the outgoing request.
+  const captureHeader = (name: string) => {
+    const seen: (string | null)[] = [];
+    const stub = (async (_i: RequestInfo | URL, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers).get(name));
+      return completion();
+    }) as unknown as typeof fetch;
+    return { seen, stub };
+  };
+
+  test("adds the default session header when opted in and in scope", async () => {
+    setProviderRegistry([
+      {
+        name: "gw",
+        protocol: "openai",
+        url: "http://gw:4000/v1",
+        forwardSessionHeaders: true,
+      },
+    ]);
+    const { seen, stub } = captureHeader("x-litellm-session-id");
+    const model = createLlmProvider({ provider: "gw", model: "m" }, cfg(), {
+      fetch: stub,
+    });
+    await runInLlmSessionScope("conv-42", () =>
+      generateText({ model, prompt: "hi", maxRetries: 0 }),
+    );
+    expect(seen).toEqual(["conv-42"]);
+  });
+
+  test("honours a custom sessionHeaderName", async () => {
+    setProviderRegistry([
+      {
+        name: "gw",
+        protocol: "openai",
+        url: "http://gw:4000/v1",
+        forwardSessionHeaders: true,
+        sessionHeaderName: "x-gw-affinity",
+      },
+    ]);
+    const { seen, stub } = captureHeader("x-gw-affinity");
+    const model = createLlmProvider({ provider: "gw", model: "m" }, cfg(), {
+      fetch: stub,
+    });
+    await runInLlmSessionScope("s-7", () =>
+      generateText({ model, prompt: "hi", maxRetries: 0 }),
+    );
+    expect(seen).toEqual(["s-7"]);
+  });
+
+  test("works for the ollama protocol too", async () => {
+    setProviderRegistry([
+      {
+        name: "oll",
+        protocol: "ollama",
+        url: "http://oll:11434",
+        forwardSessionHeaders: true,
+      },
+    ]);
+    const { seen, stub } = captureHeader("x-litellm-session-id");
+    const model = createLlmProvider({ provider: "oll", model: "m" }, cfg(), {
+      fetch: stub,
+    });
+    await runInLlmSessionScope("conv-9", () =>
+      generateText({ model, prompt: "hi", maxRetries: 0 }),
+    );
+    expect(seen).toEqual(["conv-9"]);
+  });
+
+  test("opted in but outside an execution: no header (never invented)", async () => {
+    setProviderRegistry([
+      {
+        name: "gw",
+        protocol: "openai",
+        url: "http://gw:4000/v1",
+        forwardSessionHeaders: true,
+      },
+    ]);
+    const { seen, stub } = captureHeader("x-litellm-session-id");
+    const model = createLlmProvider({ provider: "gw", model: "m" }, cfg(), {
+      fetch: stub,
+    });
+    await generateText({ model, prompt: "hi", maxRetries: 0 });
+    expect(seen).toEqual([null]);
+  });
+
+  test("AK — without the field the request carries no session header", async () => {
+    setProviderRegistry([
+      { name: "plain", protocol: "openai", url: "http://plain:8000/v1" },
+    ]);
+    const { seen, stub } = captureHeader("x-litellm-session-id");
+    const model = createLlmProvider({ provider: "plain", model: "m" }, cfg(), {
+      fetch: stub,
+    });
+    // Even inside a scope a provider that did not opt in stays byte-identical.
+    await runInLlmSessionScope("conv-1", () =>
+      generateText({ model, prompt: "hi", maxRetries: 0 }),
+    );
+    expect(seen).toEqual([null]);
+  });
+
+  test("preserves headers the SDK already set", async () => {
+    setProviderRegistry([
+      {
+        name: "gw",
+        protocol: "openai",
+        url: "http://gw:4000/v1",
+        forwardSessionHeaders: true,
+      },
+    ]);
+    const auths: (string | null)[] = [];
+    const stub = (async (_i: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      auths.push(headers.get("authorization"));
+      expect(headers.get("x-litellm-session-id")).toBe("conv-x");
+      return completion();
+    }) as unknown as typeof fetch;
+    const model = createLlmProvider({ provider: "gw", model: "m" }, cfg(), {
+      fetch: stub,
+      apiKey: "secret",
+    });
+    await runInLlmSessionScope("conv-x", () =>
+      generateText({ model, prompt: "hi", maxRetries: 0 }),
+    );
+    expect(auths).toEqual(["Bearer secret"]);
+  });
+
+  test("withSessionHeader is a pass-through outside a scope", async () => {
+    const seen: (string | null)[] = [];
+    const base = (async (_i: RequestInfo | URL, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers).get("x-litellm-session-id"));
+      return new Response("{}");
+    }) as unknown as typeof fetch;
+    const wrapped = withSessionHeader(base);
+    await wrapped("http://x/v1/chat/completions", { method: "POST" });
+    expect(seen).toEqual([null]);
   });
 });

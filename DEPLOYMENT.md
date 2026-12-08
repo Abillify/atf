@@ -132,6 +132,25 @@ All model settings use the provider instance `name`, not a protocol name. Runtim
 
 Per-protocol variables such as `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `GOOGLE_API_KEY`, `OLLAMA_BASE_URL`, `AZURE_*`, `BEDROCK_*`, and `ANTHROPIC_API_KEY` are **not** Runtime configuration sources and are ignored by the Runtime process. They are still read by the standalone smoke scripts under `apps/runtime/scripts/` and by the model integration tests, which talk to providers directly and bypass the provider registry deliberately. Do not set them on a production Runtime deployment; they will have no effect and will mislead the next person reading the manifest.
 
+### Running behind an LLM gateway
+
+Some operators put an LLM gateway (LiteLLM Proxy and similar) in front of the model servers for central auth, budgets, and cost accounting. The Runtime works unchanged behind a gateway — point a `PROVIDERS` instance at the gateway URL like at any other OpenAI-compatible endpoint — but two things are worth knowing.
+
+First, several Runtime features overlap with what a gateway does, and running both is usually redundant:
+
+- **Model pools and load balancing** (`pool` nodes, `round-robin`/`prefix-affinity`/`complexity` strategies, `maxConcurrent`, `loadProbe`, `loadSharing`): a gateway that load-balances deployments makes the pool's balancing moot. Pick one layer for it. If the gateway balances, declare single-member pools or plain provider references; if the Runtime balances, give it the real endpoints and let the gateway handle only auth/accounting.
+- **Retries and transport hardening**: the Runtime retries a dropped connection exactly once at the transport layer. A gateway with its own retry policy can multiply retries; keep the total budget in mind (`EXECUTION_TIMEOUT_MS` bounds the whole request either way).
+
+Second, a gateway pins conversations to one upstream deployment only when every request carries a stable session id. Opt in per provider instance:
+
+```dotenv
+PROVIDERS=[{"name":"gw","protocol":"openai","url":"https://gateway.internal:4000/v1","forwardSessionHeaders":true}]
+```
+
+`forwardSessionHeaders: true` adds the current conversation id (the OpenAI-compatible `conversation_id` request parameter, else the session id) as a header on every request to that endpoint, so the gateway's session affinity keeps a conversation on the same deployment and its prompt cache stays warm. `sessionHeaderName` overrides the header field; it defaults to `x-litellm-session-id`. Requests to providers without the field are byte-identical to before, and requests outside a flow execution (background jobs, simulations) never carry a session header.
+
+**Cost attribution per flow.** With a gateway in front, per-flow cost accounting works best by giving each flow (or tenant) its own gateway API key and mapping keys back to flows in the gateway's spend logs. The Runtime's own cost tracking (`DEFAULT_LLM`/node models with per-model prices, the `atf_llm_cost_usd` metric, and per-execution usage in the monitoring stream) stays accurate behind a gateway because it reads the usage returned in responses; treat the gateway's ledger as the cross-check, not the replacement. Tag requests with the flow id where the gateway supports metadata passthrough so both ledgers can be joined.
+
 ## Production minimums
 
 A production deployment must define and verify, per service:
