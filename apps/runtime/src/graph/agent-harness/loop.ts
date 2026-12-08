@@ -920,7 +920,12 @@ export function createAgentHarnessNodeHandler(
         progress.tasks,
         batchLimit,
         (t) =>
-          cfg.consequentialTargets?.includes(t.target) === true &&
+          (cfg.consequentialTargets?.includes(t.target) === true ||
+            // Under the opt-in harness taint rule (ADR-0047 §6), a tainted run
+            // may prompt per delegation, so each task runs alone — same rule
+            // as consequential targets. Off/clean runs: predicate unchanged.
+            (runtime.appConfig.taintAgentHarness === "on" &&
+              runtime.taint?.tainted === true)) &&
           runtime.approvalGate?.enabled === true,
         // Coverage lanes share the same target by design; each lane runs as
         // its own delegation instance.

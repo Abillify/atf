@@ -418,6 +418,22 @@ releases:
   A rule set without `argumentRules` parses, evaluates and hashes
   bit-identically to before and builds no registry, so every current
   deployment is untouched.
+- **Runtime** (harness taint enforcement, ADR-0047 §6): the new variable
+  `TAINT_AGENT_HARNESS=off|on` (default `off`, `on` in the `regulated`
+  profiles) routes the agent harness's own delegation decision through the
+  same taint approval rule that guards the tool boundary. While the execution
+  is tainted, delegating to a worker node that declares a tool without
+  `readOnlyHint` needs a human approval and never reaches the target handler
+  when denied, timed out or unapprovable — closing the documented gap where a
+  prompt injection could steer the planner toward a consequential worker. A
+  target that declares no tools, or only tools annotated read-only, stays
+  unaffected like a `readOnlyHint` tool call; a target whose annotations
+  cannot be read counts as a write (fail safe). Outcomes reuse the existing
+  `tainted_write_tool_approval` trace diagnostic and
+  `aiperator_taint_approvals_total` metric with the tool ref
+  `harness/<target>`, and a tainted gated run selects its tasks one at a time
+  like consequential targets do. With the switch off — the default for every
+  current deployment — no annotation lookups happen and behaviour is unchanged.
 
 ### Docs
 

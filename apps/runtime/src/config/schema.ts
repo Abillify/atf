@@ -683,6 +683,12 @@ export interface AppConfig {
    */
   taintMode?: "on-finding" | "on-untrusted-source";
   /**
+   * Harness taint enforcement (ADR-0047 §6): `on` routes every agent-harness
+   * delegation through the taint approval rule while the run is tainted,
+   * unless the target node's tools are all `readOnlyHint`. Default `off`.
+   */
+  taintAgentHarness?: "off" | "on";
+  /**
    * Machine-readable AI disclosure on completions (EU AI Act Art. 50):
    * `off` (default), `header` (`X-AI-Generated: true`) or `field`
    * (`metadata.ai_generated: "true"`; a stream gets the header).
@@ -2518,6 +2524,16 @@ export const EnvSchema = z.object({
   TAINT_MODE: z
     .enum(["on-finding", "on-untrusted-source"])
     .default("on-finding"),
+  /**
+   * Apply the taint rule to the agent harness's own delegation decision
+   * (ADR-0047 §6): while the execution is tainted, delegating to a worker node
+   * that declares a tool without `readOnlyHint` needs an approval, same as a
+   * write tool call. `off` (default) keeps the previous behaviour; `on` closes
+   * the documented gap for flows whose harness workers can write. Opt-in
+   * because a `readOnlyHint` is a self-report and production harness flows
+   * pair a tainted planner with read-only search workers by design.
+   */
+  TAINT_AGENT_HARNESS: z.enum(["off", "on"]).default("off"),
   /**
    * Marks successful completions as AI-generated for downstream systems
    * (EU AI Act Art. 50): `header` adds `X-AI-Generated: true` to

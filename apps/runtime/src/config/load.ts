@@ -489,6 +489,7 @@ export function loadConfig(): AppConfig {
     retrievalContextMode: env.RETRIEVAL_CONTEXT_MODE,
     taintWriteToolsRequireApproval: env.TAINT_WRITE_TOOLS_REQUIRE_APPROVAL,
     taintMode: env.TAINT_MODE,
+    taintAgentHarness: env.TAINT_AGENT_HARNESS,
     aiDisclosure: env.AI_DISCLOSURE,
     approvalGateEnabled: env.APPROVAL_GATE_ENABLED,
     approvalRequireTools: env.APPROVAL_REQUIRE_TOOLS,

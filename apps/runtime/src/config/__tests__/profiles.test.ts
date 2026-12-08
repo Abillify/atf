@@ -39,6 +39,8 @@ describe("applyProfile", () => {
     for (const name of ["regulated", "regulated-multitenant"]) {
       const r = applyProfile({ PROFILE: name });
       expect(r.env.TAINT_MODE).toBe("on-untrusted-source");
+      // A regulated deployment also closes the harness gap (ADR-0047 §6).
+      expect(r.env.TAINT_AGENT_HARNESS).toBe("on");
       // Taint tracking is always on here, so durable memory writes must be
       // suppressed on tainted runs (memory-poisoning gate).
       expect(r.env.MEMORY_CAPTURE_ON_TAINT).toBe("skip");
@@ -54,6 +56,7 @@ describe("applyProfile", () => {
       expect(r.env.DECISION_RECEIPTS_ENABLED).toBeUndefined();
     }
     expect(applyProfile({ PROFILE: "secure" }).env.TAINT_MODE).toBeUndefined();
+    expect(applyProfile({ PROFILE: "secure" }).env.TAINT_AGENT_HARNESS).toBeUndefined();
   });
 
   it("never overrides an explicitly-set variable (explicit env wins)", () => {

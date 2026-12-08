@@ -18,6 +18,7 @@ import { resolveAssistantScope } from "../../assistants/types.js";
 import type { FlowNode } from "../../types/flow.js";
 import { NODE_INSTANCE_KEY } from "../graph-engine/node-instance.js";
 import type { AgentState, ExecRuntime } from "../graph-engine.js";
+import { harnessTaintGateForRuntime } from "./loop-taint.js";
 import { delegate } from "./tools.js";
 
 /** Registry override used by tests to inject handler factories. */
@@ -98,12 +99,37 @@ export const createDelegationRunner = ({
     ok: false,
   });
 
+  // Taint rule for the harness's own delegation decision (ADR-0047 §6).
+  // Undefined unless TAINT_AGENT_HARNESS=on and the run carries a taint
+  // record, so the default path below is untouched.
+  const taintGate = harnessTaintGateForRuntime(runtime, node, nodeMap);
+
   const runDelegation = async (
     target: string,
     taskKey: string,
     delegateState: AgentState,
     delegateConfig: LangGraphRunnableConfig,
   ): Promise<{ update: Partial<AgentState>; ok: boolean }> => {
+    // Opt-in harness taint enforcement: a tainted run may only delegate to a
+    // verifiably read-only target without an approval (ADR-0047 §6). Denied or
+    // unapprovable delegations never reach the target handler.
+    if (taintGate !== undefined) {
+      const decision = await taintGate.check(target, taskKey);
+      if (!decision.allowed) {
+        return {
+          update: {
+            errors: [
+              {
+                message: `Delegation to "${target}" was not executed: ${decision.reason ?? "approval required after a suspected prompt injection"}.`,
+                type: "execution_error",
+                details: { node_id: target, tainted: true },
+              },
+            ],
+          },
+          ok: false,
+        };
+      }
+    }
     // The task key names this delegation instance so the engine can keep the
     // target node's execution state separate from concurrent delegations.
     const configWithInstance: LangGraphRunnableConfig = {

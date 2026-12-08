@@ -72,6 +72,9 @@ const REGULATED_CONTROLS: ProfileDefaults = {
   // `DECISION_RECEIPTS_ENABLED` is deliberately NOT set here: it aborts the
   // start without a `RECEIPT_SIGNING_KEY`, and profiles never carry secrets.
   TAINT_MODE: "on-untrusted-source",
+  // A regulated deployment also closes the harness gap (ADR-0047 §6): a
+  // tainted run may only delegate to a verifiably read-only worker node.
+  TAINT_AGENT_HARNESS: "on",
   // A tainted run must not write durable memory: with taint tracking always on
   // here, this closes the memory-poisoning path through prompt injection.
   MEMORY_CAPTURE_ON_TAINT: "skip",
