@@ -525,6 +525,17 @@ export function createOptimizerRouter(deps: OptimizerRouterDeps): Hono {
       ...(body.strategy === "reflective"
         ? { strategy: "reflective" as const }
         : {}),
+      // Bounded field search over whitelisted node fields (T6.2). Default
+      // off — no field is varied unless explicitly requested.
+      ...(body.fieldSearch === true ? { fieldSearch: true } : {}),
+      ...(typeof body.fieldSearchMaxCandidates === "number"
+        ? {
+            fieldSearchMaxCandidates: Math.max(
+              1,
+              Math.min(24, Math.floor(body.fieldSearchMaxCandidates)),
+            ),
+          }
+        : {}),
     };
 
     auditLog?.record({

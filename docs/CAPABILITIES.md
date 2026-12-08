@@ -757,7 +757,12 @@ the security value of the control depends on knowing which paths it does not cov
   reflective strategy (`strategy: "reflective"` on the run request): the generator model diagnoses
   the run's failed production cases from their trace digests and writes targeted replacement
   prompts, which are scored on every bench case and recorded as a per-case Pareto front before the
-  same promotion rules apply.
+  same promotion rules apply. A run can instead opt into bounded field tuning (`fieldSearch: true`):
+  a small deterministic grid over whitelisted numeric node knobs (`maxToolSteps`,
+  `toolResultBudget.*`, `toolLoopGuard.churn*`, `historyCompression.thresholdRatio`, retrieval
+  `topK`) with hard bounds, scored on the same bench without any LLM call; the winner is recorded
+  as a `metadata.$include.patches` patch (`fieldPatches`) so applying it keeps the flow file's
+  comments and structure.
 - **Autopilot governance.** Automated promotion is bounded by a drift guard, a per-window
   promotion cap, and an optional approval requirement (`AUTOPILOT_*`).
 

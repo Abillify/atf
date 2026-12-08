@@ -20,6 +20,21 @@ releases:
 
 ### Added
 
+- **Runtime** (bounded field tuning): `POST /optimizer/:flowId/run` accepts
+  `fieldSearch: true` (opt-in) to tune whitelisted numeric node knobs —
+  `maxToolSteps` (1–64), `toolResultBudget.perResultChars` / `perTurnChars`,
+  `toolLoopGuard.churnWarnAt` / `churnBlockAt`,
+  `historyCompression.thresholdRatio` (0.5–0.9) and retrieval `topK` (1–50) —
+  over a small deterministic grid instead of generating prompt variants (no
+  LLM call). Only fields the flow actually sets are varied, the churn warn
+  value is never proposed at or above the block value in force, and every
+  candidate is scored on the same bench (judge score, cost, latency) as any
+  other variant. The winning candidate (clears `minScoreImprovement`) is
+  recorded on the run as `fieldPatches` in `metadata.$include.patches` format
+  (`{ <nodeId>: <partial node> }`), so it can be applied to the flow file
+  without losing comments or structure; `fieldSearchMaxCandidates` (default 8,
+  max 24) caps the grid budget. Promotion is unchanged: draft plus optional
+  canary, never automatic publishing.
 - **Runtime** (reflective prompt optimization): `POST /optimizer/:flowId/run`
   accepts an optional `strategy: "reflective"` (opt-in; the default strategy is
   unchanged). The reflective strategy collects the failed cases of the run's own

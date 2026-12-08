@@ -72,6 +72,14 @@ export interface NodeEdit {
   addTools?: string[];
   /** Tool refs to remove from the node's `tools` list. */
   removeTools?: string[];
+  /**
+   * Partial `config` object, deep-merged into the node's existing config
+   * (objects merge, arrays/scalars replace). Produced by the bounded field
+   * search (T6.2, `field-search.ts`) — the keys it may name are whitelisted
+   * there, and the same patch shape is what `metadata.$include.patches`
+   * accepts in a flow file.
+   */
+  configPatch?: Record<string, unknown>;
 }
 
 /**
@@ -296,7 +304,52 @@ function applyNodeEdit(node: FlowNode, edit: NodeEdit): FlowNode {
     next = { ...next, tools: [...new Set(merged)] };
   }
 
+  if (edit.configPatch !== undefined) {
+    next = {
+      ...next,
+      config: mergeConfigPatch(
+        (next.config ?? {}) as Record<string, unknown>,
+        edit.configPatch,
+      ),
+    };
+  }
+
   return next;
+}
+
+/**
+ * Deep-merges a partial config into a node config (pure): plain objects merge
+ * recursively, arrays and scalars replace — the same semantics as
+ * `metadata.$include.patches` in the flow loader, so an evaluated edit and a
+ * patched flow file mean the same thing.
+ */
+function mergeConfigPatch(
+  base: Record<string, unknown>,
+  patch: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") {
+      continue;
+    }
+    const existing = out[key];
+    if (
+      typeof value === "object" &&
+      value !== null &&
+      !Array.isArray(value) &&
+      typeof existing === "object" &&
+      existing !== null &&
+      !Array.isArray(existing)
+    ) {
+      out[key] = mergeConfigPatch(
+        existing as Record<string, unknown>,
+        value as Record<string, unknown>,
+      );
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
 }
 
 /**

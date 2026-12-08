@@ -68,6 +68,10 @@ import {
   summarizeTrace,
   type TraceAnalysis,
 } from "./trace-analyzer.js";
+import {
+  planFieldCandidates,
+  includePatchFromEdits,
+} from "./field-search.js";
 import type { DebugTraceStore } from "../monitoring/debug-trace-store.js";
 import type { LanguageModel } from "ai";
 
@@ -208,6 +212,23 @@ export interface OptimizerConfig {
    */
   judgeMode?: "single" | "pairwise";
   /**
+   * Bounded field search (T6.2): instead of LLM-generated variants, evaluate
+   * a small deterministic grid over the WHITELISTED node fields
+   * (`maxToolSteps`, `toolResultBudget.*`, `toolLoopGuard.churn*`,
+   * `historyCompression.thresholdRatio`, retrieval `topK` — see
+   * `graph/field-search.ts` for the exact bounds). Only fields the flow
+   * actually sets are varied; every candidate is a single-field
+   * {@link StructuralEdit} scored on the same bench (judge score, cost,
+   * latency) as any other variant. The winning candidate (clears
+   * `minScoreImprovement` over the baseline) is recorded on the run as
+   * `fieldPatches` in `metadata.$include.patches` format, so it can be
+   * applied to the flow file without losing comments or structure. Default
+   * false — no field is ever changed unless this is set.
+   */
+  fieldSearch?: boolean;
+  /** Candidate budget for {@link fieldSearch}. Default 8, max 24. */
+  fieldSearchMaxCandidates?: number;
+  /**
    * Variant-generation strategy (T6.1). Omitted / `"default"` keeps the
    * classic behaviour byte-for-byte (prompt rewrites, or structural variants
    * when `allowStructural` is set). `"reflective"` (GEPA-style) first
@@ -322,6 +343,19 @@ export interface OptimizationRun {
   scopeNodeIds?: string[];
   /** Analysis of the seed trace (when `analysisExecutionId` was provided). */
   analysis?: TraceAnalysis;
+  /**
+   * Winning field-search candidate (T6.2): label of the evaluated variant
+   * whose single-field change beat the baseline by `minScoreImprovement`.
+   */
+  fieldSearchWinner?: string;
+  /**
+   * Winning field-search changes in `metadata.$include.patches` format
+   * (`{ <nodeId>: <partial node> }`, T6.2). Paste-ready for the flow file:
+   * the loader deep-merges each entry into the node of that id, so comments
+   * and structure of the original file survive. Absent when no candidate
+   * cleared the improvement bar.
+   */
+  fieldPatches?: Record<string, Record<string, unknown>>;
   /** LLM's root-cause diagnosis of the failed baseline cases (T6.1, reflective runs). */
   reflectiveDiagnosis?: string;
   /** Per-case Pareto front over baseline + candidates (T6.1, reflective runs). */
@@ -629,7 +663,11 @@ class FlowOptimizerImpl implements FlowOptimizer {
       // are self-describing (their edits name the nodes), so a target is
       // optional there — used only for the before/after systemPrompt diff.
       const targetNodeId = resolveTargetNode(evalBaseFlow, config.targetNodeId);
-      if (targetNodeId === undefined && config.allowStructural !== true) {
+      if (
+        targetNodeId === undefined &&
+        config.allowStructural !== true &&
+        config.fieldSearch !== true
+      ) {
         return this.finishRun(
           run,
           "skipped",
@@ -879,11 +917,69 @@ class FlowOptimizerImpl implements FlowOptimizer {
         seeds: seedVariants.length,
         mode: config.allowStructural === true ? "structural" : "prompt",
       });
+      // Field search (T6.2): deterministic grid over whitelisted node fields
+      // instead of LLM generation. Candidates are single-field structural
+      // edits scored on the same bench; the winner is also recorded as a
+      // `metadata.$include.patches` patch on the run (section 6c).
+      const fieldSearch = config.fieldSearch === true;
       let variants: GeneratedVariant[] = [];
       try {
         if (requestedCount <= 0) {
           // Seed-only run (or a no-op) — skip generation entirely.
           variants = [];
+        } else if (fieldSearch) {
+          const candidates = planFieldCandidates(evalBaseFlow, {
+            maxCandidates: Math.max(
+              1,
+              Math.min(24, config.fieldSearchMaxCandidates ?? 8),
+            ),
+          });
+          if (candidates.length === 0) {
+            return this.finishRun(
+              run,
+              "skipped",
+              "Field search found nothing to tune: no node of this flow sets a whitelisted field " +
+                "(maxToolSteps, toolResultBudget.*, toolLoopGuard.churn*, " +
+                "historyCompression.thresholdRatio, retrieval topK). " +
+                "Fields that are unset run on the deployment default and are not optimized.",
+            );
+          }
+          for (const candidate of candidates) {
+            const definition = applyStructuralVariant(
+              evalBaseFlow,
+              candidate.edit,
+              candidate.label,
+            );
+            const report = validateFlow(definition, config.knownToolIds);
+            if (!report.valid) {
+              this.logger?.warn("Optimizer: dropping field candidate that fails validation", {
+                label: candidate.label,
+              });
+              continue;
+            }
+            variants.push(
+              this.toGeneratedFromStructural(
+                {
+                  label: candidate.label,
+                  definition,
+                  edit: candidate.edit,
+                  summary: candidate.summary,
+                },
+                targetNodeId,
+              ),
+            );
+          }
+          if (variants.length === 0) {
+            return this.finishRun(
+              run,
+              "error",
+              "Field search: every candidate failed flow validation",
+            );
+          }
+          this.logger?.info("Optimizer: field-search candidates planned", {
+            candidates: candidates.length,
+            evaluated: variants.length,
+          });
         } else if (
           reflective &&
           config.allowStructural !== true &&
@@ -1181,6 +1277,39 @@ class FlowOptimizerImpl implements FlowOptimizer {
         this.logger?.info("Optimizer: pairwise pass complete", {
           judged: variantResults.filter((v) => v.pairwise !== undefined).length,
         });
+      }
+
+      // --- 6c. Field-search winner + $include.patches output (T6.2) -------
+      // The best single-field change that clears the improvement bar over the
+      // baseline is recorded as a paste-ready `metadata.$include.patches`
+      // value: applying it to the flow file keeps comments and structure.
+      // Promotion itself is unchanged — section 7 (autoPromote) or a manual
+      // promote() still follow the same gates.
+      if (fieldSearch) {
+        const minImprovement = config.minScoreImprovement ?? 0.05;
+        const baseline = run.baselineScore ?? 0;
+        const winner = variantResults
+          .filter(
+            (v) =>
+              v.error === undefined &&
+              v.avgScore !== undefined &&
+              v.edit !== undefined &&
+              v.avgScore - baseline >= minImprovement,
+          )
+          .sort((a, b) => (b.avgScore ?? 0) - (a.avgScore ?? 0))[0];
+        if (winner !== undefined && winner.edit !== undefined) {
+          run.fieldSearchWinner = winner.label;
+          run.fieldPatches = includePatchFromEdits([winner.edit]);
+          this.logger?.info("Optimizer: field-search winner recorded", {
+            label: winner.label,
+            improvement: (winner.avgScore ?? 0) - baseline,
+          });
+        } else {
+          this.logger?.info(
+            "Optimizer: no field-search candidate cleared the improvement threshold",
+            { threshold: minImprovement, baselineScore: baseline },
+          );
+        }
       }
 
       // --- 7. Auto-promote if configured ----------------------------------

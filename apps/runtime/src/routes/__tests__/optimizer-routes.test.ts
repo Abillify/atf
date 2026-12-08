@@ -149,6 +149,25 @@ describe("optimizer routes", () => {
     expect(at(opt.runCalls, 1).strategy).toBeUndefined();
   });
 
+  test("fieldSearch and fieldSearchMaxCandidates are forwarded and clamped", async () => {
+    const opt = makeFakeOptimizer();
+    const a = app(opt);
+    await a.request("/optimizer/flow-1/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fieldSearch: true, fieldSearchMaxCandidates: 99 }),
+    });
+    expect(at(opt.runCalls, 0).fieldSearch).toBe(true);
+    expect(at(opt.runCalls, 0).fieldSearchMaxCandidates).toBe(24);
+    await a.request("/optimizer/flow-1/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fieldSearch: "yes" }),
+    });
+    // Only a real boolean enables the search — anything else keeps the default.
+    expect(at(opt.runCalls, 1).fieldSearch).toBeUndefined();
+  });
+
   test("GET /:flowId/runs lists runs for the flow", async () => {
     const a = app(makeFakeOptimizer());
     const res = await a.request("/optimizer/flow-1/runs");
