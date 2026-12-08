@@ -520,6 +520,11 @@ export function createOptimizerRouter(deps: OptimizerRouterDeps): Hono {
       // Judge comparison mode (T2.3). Default stays "single" — pairwise is
       // opt-in per run and only effective when a pairwise judge is wired.
       ...(body.judgeMode === "pairwise" ? { judgeMode: "pairwise" as const } : {}),
+      // Generation strategy (T6.1). Default stays the classic generation —
+      // reflective (GEPA-style) is opt-in per run.
+      ...(body.strategy === "reflective"
+        ? { strategy: "reflective" as const }
+        : {}),
     };
 
     auditLog?.record({

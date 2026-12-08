@@ -20,6 +20,17 @@ releases:
 
 ### Added
 
+- **Runtime** (reflective prompt optimization): `POST /optimizer/:flowId/run`
+  accepts an optional `strategy: "reflective"` (opt-in; the default strategy is
+  unchanged). The reflective strategy collects the failed cases of the run's own
+  baseline evaluation, summarizes each one's debug trace into a compact digest,
+  and asks the generator model for a diagnosis plus complete replacement prompts
+  (a GEPA-style reflection). Candidates are evaluated on every bench case, a
+  per-case Pareto front is recorded on the run
+  (`reflectiveDiagnosis`, `reflectivePareto`, `reflectiveParetoWinner`), and
+  promotion still follows the existing rules: draft plus optional canary, never
+  automatic publishing. If the reflection call fails, the run falls back to the
+  default generation and completes normally.
 - **Runtime** (code mode — tool programs in the sandbox): an `llm` node can
   set `config.codeMode: { enabled: true, tools: [...] }` to give the model one
   extra tool, `run_tool_program` (ADR 0048). The model writes a short

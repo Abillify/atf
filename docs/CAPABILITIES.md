@@ -753,7 +753,11 @@ the security value of the control depends on knowing which paths it does not cov
   (`OPTIMIZER_ENABLED`, `OPTIMIZER_SCHEDULE_*`). It optimizes flows that exist only as files in
   `FLOWS_DIR` as well; promoting a variant publishes an online version that then takes precedence
   over the file. A run whose baseline or whose every variant could not be scored ends in `error`
-  naming the reason instead of reporting a result there is nothing behind.
+  naming the reason instead of reporting a result there is nothing behind. A run can opt into the
+  reflective strategy (`strategy: "reflective"` on the run request): the generator model diagnoses
+  the run's failed production cases from their trace digests and writes targeted replacement
+  prompts, which are scored on every bench case and recorded as a per-case Pareto front before the
+  same promotion rules apply.
 - **Autopilot governance.** Automated promotion is bounded by a drift guard, a per-window
   promotion cap, and an optional approval requirement (`AUTOPILOT_*`).
 

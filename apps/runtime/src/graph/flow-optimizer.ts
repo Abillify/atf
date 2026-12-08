@@ -51,9 +51,11 @@ import { runEval } from "../eval/eval-runner.js";
 import {
   generatePromptVariants,
   generateStructuralVariants,
+  generateReflectiveVariants,
   applyVariant,
   applyStructuralEdit,
   applyStructuralVariant,
+  type ReflectiveFailedCase,
   type StructuralVariant,
   type StructuralEdit,
   type GenerateVariantsOptions,
@@ -63,6 +65,7 @@ import { extractSubFlow } from "./sub-flow.js";
 import {
   analyzeTrace,
   renderAnalysisContext,
+  summarizeTrace,
   type TraceAnalysis,
 } from "./trace-analyzer.js";
 import type { DebugTraceStore } from "../monitoring/debug-trace-store.js";
@@ -204,6 +207,20 @@ export interface OptimizerConfig {
    * pairwise judge to be wired (engine wires it with the judge model).
    */
   judgeMode?: "single" | "pairwise";
+  /**
+   * Variant-generation strategy (T6.1). Omitted / `"default"` keeps the
+   * classic behaviour byte-for-byte (prompt rewrites, or structural variants
+   * when `allowStructural` is set). `"reflective"` (GEPA-style) first
+   * evaluates the baseline, then asks the generator to diagnose WHY the
+   * failed cases fail — grounded in their debug-trace digests when available
+   * — and to propose prompt candidates targeting that diagnosis. Every
+   * candidate is still evaluated on ALL bench cases and a per-case Pareto
+   * front is recorded on the run (`reflectivePareto`). If the reflective
+   * generation fails, the run falls back to the default generation so it
+   * still produces candidates. Promotion is unchanged: draft + optional
+   * canary/auto-promote guards, never automatic publishing beyond them.
+   */
+  strategy?: "default" | "reflective";
 }
 
 export interface VariantEvalResult {
@@ -233,7 +250,21 @@ export interface VariantEvalResult {
   pairwise?: { wins: number; losses: number; ties: number };
   /** Variant wins / compared cases in the pairwise pass (T2.3). */
   pairwiseWinRate?: number;
+  /**
+   * Case ids (source execution ids) where this variant sits on the per-case
+   * Pareto front — it ties the best score observed for that case across the
+   * baseline and all candidates (T6.1, reflective runs only).
+   */
+  paretoCases?: string[];
 }
+
+/**
+ * Per-case Pareto front (T6.1): case id → labels of the candidates (plus
+ * `"baseline"`) that achieved the best judge score observed for that case.
+ * Recorded on reflective runs so an operator can see that no single candidate
+ * dominates everywhere — the GEPA insight behind per-case selection.
+ */
+export type ParetoFront = Record<string, string[]>;
 
 /**
  * One evaluated case for a baseline or variant — the traceable unit the UI
@@ -291,6 +322,12 @@ export interface OptimizationRun {
   scopeNodeIds?: string[];
   /** Analysis of the seed trace (when `analysisExecutionId` was provided). */
   analysis?: TraceAnalysis;
+  /** LLM's root-cause diagnosis of the failed baseline cases (T6.1, reflective runs). */
+  reflectiveDiagnosis?: string;
+  /** Per-case Pareto front over baseline + candidates (T6.1, reflective runs). */
+  reflectivePareto?: ParetoFront;
+  /** Label of the candidate on the most per-case Pareto fronts (T6.1, reflective runs). */
+  reflectiveParetoWinner?: string;
   error?: string;
 }
 
@@ -385,6 +422,64 @@ function toCaseResults(
 /** The executor error, else the first judge failure (it leaves the case unscored). */
 function caseError(c: CaseResult): string | undefined {
   return c.error ?? c.assertions.find((a) => a.detail?.startsWith("judge error") === true)?.detail;
+}
+
+/**
+ * Per-case Pareto front over the baseline and all evaluated candidates
+ * (T6.1, GEPA-style). For every case the best judge score observed across
+ * all participants forms the front; every participant tying that best is on
+ * the front for the case (the baseline under the label `"baseline"`). Cases
+ * where no participant produced a score are omitted. The winner is the
+ * candidate (never the baseline) appearing on the most fronts, ties broken
+ * by avg score — informational, since promotion keeps its own gates.
+ *
+ * Pure; exported for tests.
+ */
+export function computeParetoFront(
+  baselineCases: readonly OptimizerCaseResult[],
+  variantResults: readonly VariantEvalResult[],
+): { front: ParetoFront; byVariant: Map<string, string[]>; winner?: string } {
+  const front: ParetoFront = {};
+  const byVariant = new Map<string, string[]>();
+  const frontCount = new Map<string, number>();
+
+  const usableVariants = variantResults.filter(
+    (v) => v.error === undefined,
+  );
+  for (const bc of baselineCases) {
+    const scored: Array<{ label: string; score: number }> = [];
+    if (bc.error === undefined && bc.score !== undefined) {
+      scored.push({ label: "baseline", score: bc.score });
+    }
+    for (const v of usableVariants) {
+      const vc = v.cases.find((c) => c.caseId === bc.caseId);
+      if (vc !== undefined && vc.error === undefined && vc.score !== undefined) {
+        scored.push({ label: v.label, score: vc.score });
+      }
+    }
+    if (scored.length === 0) continue;
+    const best = Math.max(...scored.map((s) => s.score));
+    const members = scored.filter((s) => s.score === best).map((s) => s.label);
+    front[bc.caseId] = members;
+    for (const m of members) {
+      if (m === "baseline") continue;
+      const list = byVariant.get(m) ?? [];
+      list.push(bc.caseId);
+      byVariant.set(m, list);
+      frontCount.set(m, (frontCount.get(m) ?? 0) + 1);
+    }
+  }
+
+  const avgByLabel = new Map<string, number>(
+    usableVariants.map((v) => [v.label, v.avgScore ?? 0]),
+  );
+  const winner = [...frontCount.entries()]
+    .sort(
+      (a, b) =>
+        b[1] - a[1] || (avgByLabel.get(b[0]) ?? 0) - (avgByLabel.get(a[0]) ?? 0),
+    )[0]?.[0];
+
+  return { front, byVariant, ...(winner !== undefined ? { winner } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -736,6 +831,37 @@ class FlowOptimizerImpl implements FlowOptimizer {
         passRate: baselineReport.passRate,
       });
 
+      // --- 4b. Reflective: collect failed baseline cases (T6.1) -----------
+      // GEPA-style: the reflection reads what actually failed, grounded in
+      // the case's debug trace when one is still available. `caseId` is the
+      // source execution id, so the trace lookup is direct. Only ever runs
+      // for `strategy: "reflective"` — the default path is untouched.
+      const reflective = config.strategy === "reflective";
+      let reflectiveFailedCases: ReflectiveFailedCase[] = [];
+      if (reflective) {
+        reflectiveFailedCases = (run.baselineCases ?? [])
+          .filter((c) => !c.passed)
+          .map((c) => {
+            const trace = this.debugTraceStore?.getTrace(c.caseId);
+            const digest =
+              trace !== undefined ? summarizeTrace(trace) : undefined;
+            return {
+              userPrompt: c.userPrompt,
+              responseText: c.responseText,
+              ...(c.error !== undefined ? { error: c.error } : {}),
+              ...(digest !== undefined && digest.trim().length > 0
+                ? { traceDigest: digest }
+                : {}),
+            };
+          });
+        this.logger?.info("Optimizer: reflective pass prepared", {
+          failedCases: reflectiveFailedCases.length,
+          withTrace: reflectiveFailedCases.filter(
+            (c) => c.traceDigest !== undefined,
+          ).length,
+        });
+      }
+
       // --- 5. Generate variants (prompt-only or structural) ---------------
       run.status = "generating";
       const requestedCount = config.variantCount ?? 3;
@@ -753,11 +879,76 @@ class FlowOptimizerImpl implements FlowOptimizer {
         seeds: seedVariants.length,
         mode: config.allowStructural === true ? "structural" : "prompt",
       });
-      let variants: GeneratedVariant[];
+      let variants: GeneratedVariant[] = [];
       try {
         if (requestedCount <= 0) {
           // Seed-only run (or a no-op) — skip generation entirely.
           variants = [];
+        } else if (
+          reflective &&
+          config.allowStructural !== true &&
+          targetNodeId !== undefined
+        ) {
+          // Reflective (GEPA-style) prompt candidates: diagnose the failed
+          // cases first, then propose prompts targeting the diagnosis. A
+          // failed reflection degrades to the default generator instead of
+          // failing the run — the operator still gets candidates to review.
+          let reflectiveOk = false;
+          try {
+            const result = await generateReflectiveVariants(
+              evalBaseFlow,
+              targetNodeId,
+              this.generatorModel,
+              {
+                count: requestedCount,
+                ...(goal !== undefined ? { optimizationGoal: goal } : {}),
+                ...(config.suggestTemperature !== undefined
+                  ? { suggestTemperature: config.suggestTemperature }
+                  : {}),
+                failedCases: reflectiveFailedCases,
+              },
+            );
+            run.reflectiveDiagnosis = result.diagnosis;
+            this.logger?.info("Optimizer: reflective candidates generated", {
+              candidates: result.variants.length,
+            });
+            variants = result.variants.map((v) => ({
+              label: v.label,
+              definition: v.definition,
+              systemPrompt: v.systemPrompt,
+              ...(v.temperature !== undefined
+                ? { temperature: v.temperature }
+                : {}),
+            }));
+            reflectiveOk = true;
+          } catch (err) {
+            this.logger?.warn(
+              "Optimizer: reflective generation failed — falling back to default generation",
+              { error: err instanceof Error ? err.message : String(err) },
+            );
+          }
+          if (!reflectiveOk) {
+            const prompt = await generatePromptVariants(
+              evalBaseFlow,
+              targetNodeId,
+              this.generatorModel,
+              {
+                count: requestedCount,
+                ...(goal !== undefined ? { optimizationGoal: goal } : {}),
+                ...(config.suggestTemperature !== undefined
+                  ? { suggestTemperature: config.suggestTemperature }
+                  : {}),
+              },
+            );
+            variants = prompt.map((v) => ({
+              label: v.label,
+              definition: v.definition,
+              systemPrompt: v.systemPrompt,
+              ...(v.temperature !== undefined
+                ? { temperature: v.temperature }
+                : {}),
+            }));
+          }
         } else if (config.allowStructural === true) {
           const structural = await generateStructuralVariants(
             evalBaseFlow,
@@ -905,6 +1096,29 @@ class FlowOptimizerImpl implements FlowOptimizer {
           variantResults.find((v) => v.error !== undefined)?.error ??
           "no case was scored";
         return this.finishRun(run, "error", `No variant could be evaluated: ${reason}`);
+      }
+
+      // --- 6a. Per-case Pareto front (T6.1, reflective runs) --------------
+      // No single candidate dominates everywhere: for every case the best
+      // score observed across baseline + candidates forms the front, and
+      // every participant tying it is on the front for that case. Recorded
+      // on the run for traceability; the front-count winner is informational
+      // — promotion still follows the score/pairwise gates below unchanged.
+      if (reflective) {
+        const pareto = computeParetoFront(
+          run.baselineCases ?? [],
+          variantResults,
+        );
+        run.reflectivePareto = pareto.front;
+        run.reflectiveParetoWinner = pareto.winner;
+        for (const v of variantResults) {
+          const cases = pareto.byVariant.get(v.label);
+          if (cases !== undefined && cases.length > 0) v.paretoCases = cases;
+        }
+        this.logger?.info("Optimizer: per-case Pareto front computed", {
+          cases: Object.keys(pareto.front).length,
+          winner: pareto.winner,
+        });
       }
 
       // --- 6b. Pairwise head-to-head pass vs the baseline (T2.3, opt-in) ---

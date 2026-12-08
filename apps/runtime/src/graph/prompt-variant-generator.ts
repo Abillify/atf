@@ -642,3 +642,175 @@ export async function generateStructuralVariants(
 
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// Reflective generator (T6.1, GEPA-style)
+// ---------------------------------------------------------------------------
+
+/**
+ * One baseline case that did NOT pass, in the shape the reflective generator
+ * consumes. `traceDigest` is a bounded textual digest of the case's debug
+ * trace when one is still available — it grounds the diagnosis in what the
+ * flow actually did, not just in the final answer.
+ */
+export interface ReflectiveFailedCase {
+  userPrompt: string;
+  responseText: string;
+  error?: string;
+  traceDigest?: string;
+}
+
+/**
+ * Outcome of one reflection call (T6.1): the LLM's diagnosis of WHY the
+ * baseline fails, plus prompt candidates intended to fix exactly that.
+ */
+export interface ReflectiveGeneration {
+  diagnosis: string;
+  variants: PromptVariant[];
+}
+
+const ReflectiveVariantObjectSchema = z.object({
+  label: z
+    .string()
+    .min(1)
+    .max(64)
+    .describe("Short, unique label for this candidate (e.g. 'cite-sources')."),
+  systemPrompt: z
+    .string()
+    .min(10)
+    .max(65_536)
+    .describe(
+      "The complete revised system prompt. Must be a full, self-contained instruction.",
+    ),
+  reasoning: z
+    .string()
+    .describe("How this candidate addresses the diagnosis and the failed cases."),
+  temperature: z
+    .number()
+    .min(0)
+    .max(2)
+    .optional()
+    .describe("Optional temperature suggestion. Omit to keep the current value."),
+});
+
+const ReflectiveResponseSchema = z.object({
+  diagnosis: z
+    .string()
+    .min(1)
+    .describe(
+      "Why the current system prompt fails on the shown cases — one concrete root cause.",
+    ),
+  variants: z
+    .array(ReflectiveVariantObjectSchema)
+    .min(1)
+    .max(10)
+    .describe("Array of distinct revised system prompts targeting the diagnosis."),
+});
+
+const REFLECTIVE_SYSTEM_PROMPT = `You are an expert prompt engineer for LLM-based agent flows.
+You are shown failed production cases (user input, the answer that was judged as not passing, and when available a digest of the execution trace).
+First write a concise DIAGNOSIS: the single most likely root cause in the current system prompt for these failures.
+Then generate revised system-prompt candidates that fix exactly that root cause.
+Each candidate must be a COMPLETE, SELF-CONTAINED system prompt (not a diff or comment).
+Make candidates meaningfully different from each other and from the current prompt.`;
+
+/** Renders the failed-case block of the reflection prompt (pure, exported for tests). */
+export function renderFailedCases(
+  failedCases: readonly ReflectiveFailedCase[],
+  maxCases: number,
+): string {
+  if (failedCases.length === 0) {
+    return "(no failed cases available — reflect on the current prompt itself)";
+  }
+  const clip = (s: string, cap: number): string =>
+    s.length > cap ? `${s.slice(0, cap)}…` : s;
+  const lines: string[] = [];
+  const shown = failedCases.slice(0, maxCases);
+  for (let i = 0; i < shown.length; i++) {
+    const c = shown[i];
+    if (c === undefined) continue;
+    lines.push(`### Failed case ${i + 1}`);
+    lines.push(`User: ${clip(c.userPrompt.replace(/\s+/g, " "), 500)}`);
+    lines.push(`Answer: ${clip(c.responseText.replace(/\s+/g, " "), 500)}`);
+    if (c.error !== undefined) lines.push(`Error: ${clip(c.error, 200)}`);
+    if (c.traceDigest !== undefined && c.traceDigest.trim().length > 0) {
+      lines.push("Trace digest:");
+      lines.push(clip(c.traceDigest, 1200));
+    }
+    lines.push("");
+  }
+  if (failedCases.length > maxCases) {
+    lines.push(`(${failedCases.length - maxCases} more failed cases omitted)`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * One reflective generation step (T6.1, GEPA-style): the model reads the
+ * failed baseline cases (with trace digests when available), writes a
+ * diagnosis, and proposes prompt candidates that target it. Candidates go
+ * through the same {@link applyVariant} path as the classic generator, so the
+ * optimizer evaluates and promotes them identically.
+ *
+ * The error propagates only when the LLM call itself fails, so the optimizer
+ * can log and skip the reflective pass without failing the run.
+ */
+export async function generateReflectiveVariants(
+  flow: FlowDefinition,
+  targetNodeId: string,
+  model: LanguageModel,
+  options: GenerateVariantsOptions & {
+    failedCases: readonly ReflectiveFailedCase[];
+  },
+): Promise<ReflectiveGeneration> {
+  const count = Math.min(10, Math.max(1, options.count ?? 3));
+  const targetNode = findTargetNode(flow, targetNodeId);
+  const currentPrompt = targetNode?.systemPrompt ?? "(no system prompt set)";
+
+  const goal = options.optimizationGoal
+    ? `\n\nOptimization goal: ${options.optimizationGoal}`
+    : "";
+  const tempNote = options.suggestTemperature
+    ? "\nYou may also suggest a temperature adjustment if appropriate."
+    : "";
+
+  const prompt =
+    `Flow: "${flow.name}" (id: ${flow.id})\n` +
+    `Target node: ${targetNodeId}\n\n` +
+    `Current system prompt:\n"""\n${currentPrompt}\n"""\n` +
+    goal +
+    tempNote +
+    `\n\nFailed cases from production evaluation:\n` +
+    renderFailedCases(options.failedCases, 8) +
+    `\n\nWrite the diagnosis, then generate exactly ${count} distinct revised prompts.`;
+
+  const { object } = await generateObject({
+    model,
+    schema: ReflectiveResponseSchema,
+    system: REFLECTIVE_SYSTEM_PROMPT,
+    prompt,
+    temperature: 0.7,
+  });
+
+  const variants: PromptVariant[] = [];
+  const seenLabels = new Set<string>();
+  for (const v of object.variants) {
+    let label = v.label;
+    let n = 2;
+    while (seenLabels.has(label)) label = `${v.label}-${n++}`;
+    seenLabels.add(label);
+    variants.push({
+      label,
+      systemPrompt: v.systemPrompt,
+      ...(v.temperature !== undefined ? { temperature: v.temperature } : {}),
+      definition: applyVariant(
+        flow,
+        targetNodeId,
+        v.systemPrompt,
+        label,
+        v.temperature,
+      ),
+    });
+  }
+  return { diagnosis: object.diagnosis, variants };
+}
