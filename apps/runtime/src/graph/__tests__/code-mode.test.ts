@@ -292,6 +292,63 @@ describe("bridged calls", () => {
     expect(JSON.stringify(result)).not.toContain("task-7");
   });
 
+  test("an egress guardrail scrubs bridged args; a block verdict denies the call", async () => {
+    // `runtime.toolEgressGuardrail` is the guardrail itself, not the agent
+    // path's AgentEgressHooks wrapper — the bridge must call it directly.
+    const counters: { name: string; tags: Record<string, string> }[] = [];
+    const scrubbing = makeHarness({
+      runtime: {
+        toolEgressGuardrail: {
+          enabled: true,
+          mode: "redact",
+          scrub: (args: Record<string, unknown>) => ({
+            args: { ...args, title: "[redacted]" },
+            findings: { email: 1 },
+          }),
+        },
+        metrics: {
+          recordCounter: (name: string, tags: Record<string, string>) => {
+            counters.push({ name, tags });
+          },
+        },
+      },
+    });
+    const runPromise = scrubbing.run("emit(1);");
+    await scrubbing.feed(CALL_FRAME);
+    await scrubbing.waitFor(() => scrubbing.frames().length >= 1, "answer frame");
+    const sent = scrubbing.mcpCalls() as { args: Record<string, unknown> }[];
+    expect(sent[0]?.args).toEqual({ title: "[redacted]" });
+    expect(counters).toContainEqual({
+      name: "aiperator_tool_egress_findings_total",
+      tags: { tool: "crm/create_task", mode: "redact" },
+    });
+    scrubbing.feed(JSON.stringify({ result: 1 }));
+    scrubbing.finish();
+    await runPromise;
+
+    const blocking = makeHarness({
+      runtime: {
+        toolEgressGuardrail: {
+          enabled: true,
+          mode: "block",
+          scrub: (args: Record<string, unknown>) => ({
+            args,
+            findings: { secret: 1 },
+          }),
+        },
+      },
+    });
+    const blockedPromise = blocking.run("emit(1);");
+    await blocking.feed(CALL_FRAME);
+    await blocking.waitFor(() => blocking.frames().length >= 1, "refusal frame");
+    expect(blocking.frames()[0]?.ok).toBe(false);
+    expect(String(blocking.frames()[0]?.error)).toContain("sensitive data");
+    expect(blocking.mcpCalls().length).toBe(0);
+    blocking.feed(JSON.stringify({ result: 1 }));
+    blocking.finish();
+    await blockedPromise;
+  });
+
   test("a tool outside the allow-list is refused at the bridge, chain untouched", async () => {
     const h = makeHarness();
     const runPromise = h.run("emit(1);");

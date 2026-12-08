@@ -353,7 +353,7 @@ async function runCodeModeProgram(
       handle?.writeFrame(encodeAnswerFrame(id, true, payload));
       return;
     }
-    handle?.writeFrame(encodeAnswerFrame(id, false, payload));
+    handle?.writeFrame(encodeAnswerFrame(id, false, String(payload)));
   };
 
   const handleFrame = async (frame: ProgramFrame): Promise<void> => {
@@ -574,17 +574,19 @@ async function runCodeModeProgram(
       }
 
       // Egress DLP on the arguments — same shape as the agent tool path.
+      // `runtime.toolEgressGuardrail` is the guardrail itself (the agent path
+      // wraps it in AgentEgressHooks for its own callback; the runtime field
+      // is unwrapped, as in the tool node handler).
       let outboundArgs = args;
       const egress = runtime.toolEgressGuardrail;
       if (egress !== undefined) {
-        const scrubbed = egress.guardrail.scrub(args);
+        const scrubbed = egress.scrub(args);
         if (hasFindings(scrubbed.findings)) {
-          egress.onFindings?.(toolRef, scrubbed.findings);
           runtime.metrics.recordCounter("aiperator_tool_egress_findings_total", {
             tool: toolRef,
-            mode: egress.guardrail.mode,
+            mode: egress.mode,
           });
-          if (egress.guardrail.mode === "block") {
+          if (egress.mode === "block") {
             recordBridge("denied");
             answer(
               id,
@@ -620,7 +622,7 @@ async function runCodeModeProgram(
         );
         return;
       }
-      outboundArgs = externalInput.value;
+      outboundArgs = externalInput.value as Record<string, unknown>;
 
       const contextualized = await enrichToolArguments(
         mcpWrapper,
