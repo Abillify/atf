@@ -44,7 +44,7 @@ function fakeMcp(annotations?: Annotations): McpWrapperService {
     connect: async () => {},
     reconnect: async () => {},
     listTools: async () => ["fake/write"],
-    getFilteredToolSchema: async (_s, t) => ({
+    getFilteredToolSchema: async (_s: string, t: string) => ({
       name: t,
       ...(annotations !== undefined ? { annotations } : {}),
       inputSchema: { type: "object", properties: {} },
