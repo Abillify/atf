@@ -3,7 +3,7 @@
 
 # Flow cookbook
 
-Thirteen patterns, one per recipe, each with the failure mode it prevents. [FLOWS.md](FLOWS.md)
+Fourteen patterns, one per recipe, each with the failure mode it prevents. [FLOWS.md](FLOWS.md)
 is the reference — every field, bound and operator. This document is the other half: which
 settings belong together, what a field does when the thing it depends on is missing, and why a
 recipe is wired the way it is.
@@ -15,7 +15,7 @@ passes the flow validator in CI:
 ```bash
 cd apps/runtime
 bun run scripts/cli.ts validate ../../deploy/examples/flows/cookbook/ --require-version
-# 13 file(s) checked — 13 valid, 0 invalid, 0 warning(s)
+# 14 file(s) checked — 14 valid, 0 invalid, 0 warning(s)
 ```
 
 So a snippet here is not a fragment that merely looks right. If a field changes, the recipe
@@ -822,6 +822,86 @@ extracted shape rather than on whatever the documents said.
 
 **Reference.** [`llm` settings](FLOWS.md#llm-llm) ·
 [CAPABILITIES.md](CAPABILITIES.md) — provenance and argument policies
+
+---
+
+## Recipe 14 — research through a tool program (code mode)
+
+📄 [`14-code-mode-research.yaml`](../deploy/examples/flows/cookbook/14-code-mode-research.yaml)
+
+**Problem.** Recipe 05 bounds an agent loop, but the loop still pays one model turn per
+tool call, and every tool result travels through the model window a second time when the
+answer is written. A researcher that reads six documents spends fourteen turns and carries
+six full documents in context — on a small local model that alone can fill the window.
+Code mode inverts the control: the model writes *one* JavaScript program, the program
+calls the tools in a loop inside the sandbox, and only the value it `emit`s returns as the
+tool result.
+
+```yaml
+  - id: research
+    type: llm
+    llm: { shortcut: chat }
+    tools: [vectorsearch/search, vectorsearch/get_documents]
+    config:
+      codeMode:
+        enabled: true
+        tools: [vectorsearch/search, vectorsearch/get_documents]
+```
+
+**How it works.** `config.codeMode` adds a single tool, `run_tool_program`, whose
+allow-list is `config.codeMode.tools`. The model's program runs in the assistant's pinned
+sandbox container with no network; each `await tools.search.search_documents({...})` in
+the program is an RPC call back into the Runtime, where it passes the *same* approval,
+authorization, argument-merging, egress and budget chain as a call the model had to make
+one turn at a time. The program's intermediate results live in its own memory and in the
+trace — never in the model window. The program ends with one `emit(value)`; that value,
+size-capped, is the tool result the conversation sees.
+
+The flow stays valid and runnable everywhere: without `SANDBOX_ENABLED`, without an
+assistant binding on the request, or without a connected MCP tool, the tool is simply not
+offered and the node behaves exactly like recipe 05. That is also why this recipe is a
+copy of recipe 05 plus one config key — the ceilings (`maxToolSteps`, `toolArgs`,
+`toolResultBudget`) are not replaced by code mode, they apply to the bridged calls too.
+
+**Measured.** The eval harness
+[`../scripts/eval/code-mode-token-compare.ts`](../scripts/eval/code-mode-token-compare.ts)
+replays the same six-search task through the real bridge — real child process, real RPC
+frames, real tool-call plumbing — against a deterministic mock MCP server, and counts
+tokens with the Runtime's own estimator (`estimateTokensFromText`). The direct side models
+the loop the engine actually produces (one call per turn, full history re-sent each turn,
+~3,000-character results). It is a deterministic replay for documentation, **not** a
+published benchmark — no live model participates, and [BENCHMARKS.md](BENCHMARKS.md)
+deliberately does not carry these numbers:
+
+| Mode | Model turns | Model tool calls | Bridged calls | Prompt tok | Completion tok | Total tok | Tool chars in window |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Direct loop (one call per turn) | 7 | 6 | 0 | 19,329 | 227 | 19,556 | 20,163 |
+| Code mode (one program) | 2 | 1 | 6 | 1,171 | 214 | 1,385 | 1,280 |
+
+Same task, same six searches, same digest at the end: **14.1× fewer tokens**, because five
+round trips of document text never enter the window. The harness runs in CI
+(`bun run eval:test`) so the ratio cannot silently rot.
+
+**Pitfalls.**
+
+- **The allow-list is the security boundary.** A program can only call refs listed in
+  `codeMode.tools`, exactly as written — anything else is refused at the bridge before the
+  chain runs. Keep write tools out of it unless the program is meant to write; approval
+  prompts inside a program are per bridged call and a human answers each one.
+- **`emit` is the only output channel.** A program that computes without emitting returns
+  an empty digest; a program that logs instead of emitting gets at most 200 log lines back
+  and still needs an `emit`. One program, one value.
+- **The digest must be enough for the answer.** The answering node no longer sees the raw
+  documents, so the system prompt has to tell the program which fields to keep. A model
+  that writes a program returning whole documents defeats the purpose — the size cap
+  truncates it, and the answer degrades visibly rather than silently.
+- **Programs are capped**: 32 bridged calls, a wall-clock limit from the node timeout, and
+  a bounded emitted value. A research job that genuinely needs 200 searches is a
+  `transform`-plus-`tool` pipeline, not a program.
+
+**Reference.** [`llm` — `codeMode`](FLOWS.md#llm-llm) ·
+[ADR-0048](adr/0048-tool-programs-in-the-sandbox.md) ·
+[SECURITY.md](../SECURITY.md) — sandbox threat model
 
 ---
 

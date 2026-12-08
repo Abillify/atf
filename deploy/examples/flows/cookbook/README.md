@@ -3,7 +3,7 @@
 
 # Flow cookbook
 
-Thirteen small flows, one pattern each, every one of them passing the flow validator. The
+Fourteen small flows, one pattern each, every one of them passing the flow validator. The
 narrative is [docs/FLOW-COOKBOOK.md](../../../../docs/FLOW-COOKBOOK.md); this directory holds
 the files behind its excerpts, so a snippet in the docs is always a complete, validatable flow
 rather than a fragment that only looks plausible.
@@ -17,7 +17,7 @@ bun run scripts/cli.ts validate ../../deploy/examples/flows/cookbook/ --require-
 
 Deliberately. The Runtime scans `FLOWS_DIR` one level deep and does not recurse, so a
 subdirectory of the flows directory is invisible to it — the cookbook can be validated in CI
-without ever becoming part of a running deployment, where thirteen extra flows in `GET /v1/models`
+without ever becoming part of a running deployment, where fourteen extra flows in `GET /v1/models`
 would be noise. The same trick keeps `bench/` and `prompts/` out of the flow list.
 
 Copying a recipe into production means copying the file up one level (or into your own flows
@@ -64,6 +64,7 @@ file's shape without any flow depending on it. Both are named `.example` because
 | [`11-small-local-model.yaml`](11-small-local-model.yaml) | The settings a small local model actually needs |
 | [`12-error-fallback.yaml`](12-error-fallback.yaml) | Keep a run alive on a degraded answer |
 | [`13-quarantined-extraction.yaml`](13-quarantined-extraction.yaml) | Extract typed facts from untrusted text; answer without its raw words |
+| [`14-code-mode-research.yaml`](14-code-mode-research.yaml) | Run the research loop as one sandboxed program; only the digest re-enters the model window |
 
 Supporting files: [`model-shortcuts.yaml`](model-shortcuts.yaml) (see above),
 [`constants.example.yaml`](constants.example.yaml), [`subflows/`](subflows/) (the fragment

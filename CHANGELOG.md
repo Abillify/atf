@@ -38,6 +38,22 @@ releases:
   listing the program run itself still goes through the sandbox approval.
   Without `config.codeMode` nothing changes: the tool does not exist.
   Experimental (see STABILITY.md).
+- **Docs** (cookbook recipe 14):
+  [`deploy/examples/flows/cookbook/14-code-mode-research.yaml`](deploy/examples/flows/cookbook/14-code-mode-research.yaml)
+  is recipe 05 plus the `config.codeMode` key — the same research loop run as one
+  sandboxed program, with the requirements, the caps and the digest-shaped prompt
+  written out. [FLOW-COOKBOOK.md](docs/FLOW-COOKBOOK.md) documents it together with a
+  measured token comparison.
+- **Eval** (code-mode token harness):
+  `scripts/eval/code-mode-token-compare.ts` replays one six-search research task
+  twice — once as the ordinary model-driven tool loop, once as a single tool program
+  through the real bridge (real child process, real NDJSON RPC, real tool-call
+  plumbing) against a deterministic mock MCP server — and counts tokens with the
+  Runtime's own estimator. The recorded replay is 19,556 tokens against 1,385 for the
+  same task and the same digest (14.1×), because the intermediate document text never
+  enters the model window. Documentation only: the numbers are a deterministic replay
+  with no live model and are deliberately **not** published in
+  [BENCHMARKS.md](docs/BENCHMARKS.md). Runs in CI with `bun run eval:test`.
 - **Runtime** (information-flow attestation in receipts): when a tool-authz
   policy uses `argumentRules`, every evaluated tool call now seals an
   `information_flow` field in its Decision_Receipt (ADR-0047 §4). Per call it
@@ -393,6 +409,18 @@ releases:
   environments is compared against checked-in snapshots; existing defaults are
   frozen (regeneration via `UPDATE_ENV_SNAPSHOT=1` can only ADD keys and
   refuses changed or removed ones). Unintended default changes now fail CI.
+
+### Fixed
+
+- **Runtime** (code mode egress DLP): the `run_tool_program` bridge reads
+  `runtime.toolEgressGuardrail`, which is the guardrail itself — not the agent
+  path's `{ guardrail, onFindings }` hook wrapper the bridge had assumed. With
+  `TOOL_EGRESS_GUARDRAIL` enabled, every bridged call threw a `TypeError` on the
+  wrapper and failed as "Tool execution failed." instead of scrubbing or blocking
+  outbound arguments. The bridge now calls `scrub` directly, honours the
+  guardrail's `redact`/`block` mode, and keeps the findings counter. The
+  guardrail-off path (the default) is unchanged. Regression-tested in
+  `src/graph/__tests__/code-mode.test.ts`.
 
 ### Security
 
