@@ -15,6 +15,10 @@
  *      grounding attestation is reproduced by a passage text supplied in a
  *      local JSON file (sha256 hex -> text). Receipts issued before the
  *      grounding field, or without one, carry nothing to check.
+ *   4. with --check-sources, that every source hash in the receipt's
+ *      information_flow attestation is reproduced by a source ref supplied
+ *      in a local JSON file (sha256 hex -> ref). Receipts issued before the
+ *      information_flow field, or without one, carry nothing to check.
  *
  * Inputs are the files a holder downloads from the Runtime:
  *
@@ -52,7 +56,8 @@
  *
  * Usage:
  *   atf-verify --receipt <file> --jwks <url|file> [--proof <file>]
- *              [--check-evidence <file>] [--kid <kid>] [--json] [--help]
+ *              [--check-evidence <file>] [--check-sources <file>]
+ *              [--kid <kid>] [--json] [--help]
  *   atf-verify --bundle <file> --jwks <url|file> [--kid <kid>] [--json]
  *              [--help]
  *   atf-verify --erasure-receipt <file> --jwks <url|file> [--kid <kid>]
@@ -184,6 +189,13 @@ Options:
                     the receipt's grounding must appear as a key and the
                     file's text must hash to it. A receipt without a
                     grounding attestation fails this check.
+  --check-sources <file>
+                    Source file for the information_flow attestation (receipt
+                    mode only): a JSON object mapping the sha256 hex of each
+                    provenance source ref to that ref. Every sources_hash
+                    sealed in the receipt's information_flow must appear as a
+                    key and the file's ref must hash to it. A receipt without
+                    an information_flow attestation fails this check.
   --kid <kid>       Override the key id selected from the JWKS (default: the
                     kid in the artifact).
   --json            Emit a machine-readable JSON report instead of text.
@@ -219,6 +231,7 @@ interface CliOptions {
   jwks: string;
   proof?: string;
   checkEvidence?: string;
+  checkSources?: string;
   kid?: string;
   json: boolean;
   help: boolean;
@@ -265,6 +278,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
       case "--check-evidence":
         opts.checkEvidence = needValue(arg, argv[++i]);
         break;
+      case "--check-sources":
+        opts.checkSources = needValue(arg, argv[++i]);
+        break;
       case "--kid":
         opts.kid = needValue(arg, argv[++i]);
         break;
@@ -306,6 +322,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
   }
   if (opts.checkEvidence !== undefined && opts.receipt === undefined) {
     throw new UsageError("--check-evidence is only valid with --receipt");
+  }
+  if (opts.checkSources !== undefined && opts.receipt === undefined) {
+    throw new UsageError("--check-sources is only valid with --receipt");
   }
   if (opts.anchor !== undefined && opts.auditExport === undefined) {
     throw new UsageError("--anchor is only valid with --audit-export");
@@ -351,6 +370,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
     ...(opts.proof !== undefined ? { proof: opts.proof } : {}),
     ...(opts.checkEvidence !== undefined
       ? { checkEvidence: opts.checkEvidence }
+      : {}),
+    ...(opts.checkSources !== undefined
+      ? { checkSources: opts.checkSources }
       : {}),
     ...(opts.kid !== undefined ? { kid: opts.kid } : {}),
   };
@@ -764,6 +786,8 @@ interface Report {
   inclusion: InclusionReport | null;
   /** Present only with --check-evidence (grounding attestation, T3.5). */
   grounding: GroundingReport | null;
+  /** Present only with --check-sources (information flow, T4.6). */
+  information_flow: InformationFlowReport | null;
   summary: Record<string, string>;
   errors: string[];
 }
@@ -780,6 +804,26 @@ interface GroundingReport {
   supported: number;
   contradicted: number;
   unverifiable: number;
+  errors: string[];
+}
+
+interface InformationFlowReport {
+  valid: boolean;
+  /** Whether the receipt carries an information_flow attestation at all. */
+  present: boolean;
+  /** Tool calls listed in the attestation. */
+  calls: number;
+  /** Rule-addressed arguments across all calls. */
+  args: number;
+  /** Argument decision counts as sealed. */
+  allowed: number;
+  approved: number;
+  denied: number;
+  no_gate: number;
+  /** Source hashes sealed in the attestation. */
+  sources_checked: number;
+  /** Source hashes reproduced from the source file. */
+  sources_matched: number;
   errors: string[];
 }
 
@@ -899,6 +943,123 @@ async function checkGrounding(
   return report;
 }
 
+/**
+ * `--check-sources`: reproduce every `sources_hash` of the receipt's
+ * information_flow attestation (T4.6) from a local source file mapping the
+ * sha256 hex of each provenance source ref to that ref. The signature
+ * already proves the attestation came from the Runtime; this proves the
+ * sealed hashes still match the source refs a holder can present — a hash
+ * listed here that the file's ref does not reproduce means the source and
+ * the receipt disagree. Arguments without sources (a `trusted` or `unknown`
+ * origin carries none) are counted, not checked.
+ */
+async function checkInformationFlow(
+  fields: Record<string, CborValue> | undefined,
+  sourcesPath: string,
+): Promise<InformationFlowReport> {
+  const errors: string[] = [];
+  let sources: Record<string, string>;
+  {
+    let text: string;
+    try {
+      text = await readFile(sourcesPath, "utf8");
+    } catch {
+      throw new UsageError(`cannot read source file: ${sourcesPath}`);
+    }
+    let doc: unknown;
+    try {
+      doc = JSON.parse(text);
+    } catch {
+      throw new UsageError(`source file is not valid JSON: ${sourcesPath}`);
+    }
+    const m = asMap(doc as CborValue);
+    if (
+      m === undefined ||
+      !Object.values(m).every((v) => typeof v === "string")
+    ) {
+      throw new UsageError(
+        `source file must be a JSON object of sha256 hex -> source ref: ${sourcesPath}`,
+      );
+    }
+    sources = m as unknown as Record<string, string>;
+  }
+
+  const report: InformationFlowReport = {
+    valid: false,
+    present: false,
+    calls: 0,
+    args: 0,
+    allowed: 0,
+    approved: 0,
+    denied: 0,
+    no_gate: 0,
+    sources_checked: 0,
+    sources_matched: 0,
+    errors,
+  };
+
+  const flow =
+    fields !== undefined ? asList(fields.information_flow) : undefined;
+  if (flow === undefined) {
+    errors.push(
+      "receipt carries no information_flow attestation (argument policies were not active)",
+    );
+    return report;
+  }
+  report.present = true;
+  report.calls = flow.length;
+  for (let i = 0; i < flow.length; i++) {
+    const entry = asMap(flow[i]);
+    if (entry === undefined) {
+      errors.push(`information_flow entry ${i} is not a map`);
+      continue;
+    }
+    const args = asList(entry.args) ?? [];
+    for (let j = 0; j < args.length; j++) {
+      const arg = asMap(args[j]);
+      if (arg === undefined) {
+        errors.push(
+          `information_flow args ${i}.${j} is not a map`,
+        );
+        continue;
+      }
+      report.args++;
+      const decision = arg.decision;
+      if (decision === "allowed") report.allowed++;
+      else if (decision === "approved") report.approved++;
+      else if (decision === "denied") report.denied++;
+      else if (decision === "no_gate") report.no_gate++;
+      const hashes = asList(arg.sources_hashes) ?? [];
+      for (let k = 0; k < hashes.length; k++) {
+        const hash = hashes[k];
+        if (typeof hash !== "string") {
+          errors.push(
+            `information_flow sources_hashes ${i}.${j}.${k} is not a string`,
+          );
+          continue;
+        }
+        report.sources_checked++;
+        const ref = sources[hash];
+        if (ref === undefined) {
+          errors.push(
+            `source file has no ref for sealed hash ${hash.slice(0, 16)}...`,
+          );
+          continue;
+        }
+        if (sha256Hex(ref) !== hash) {
+          errors.push(
+            `source ref for ${hash.slice(0, 16)}... does not hash to the sealed sources_hash`,
+          );
+          continue;
+        }
+        report.sources_matched++;
+      }
+    }
+  }
+  report.valid = errors.length === 0;
+  return report;
+}
+
 async function run(opts: CliOptions): Promise<Report> {
   const errors: string[] = [];
   const coseBytes = await loadReceiptBytes(opts.receipt ?? "");
@@ -914,6 +1075,7 @@ async function run(opts: CliOptions): Promise<Report> {
       signature_valid: false,
       inclusion: null,
       grounding: null,
+      information_flow: null,
       summary: {},
       errors: ["receipt is not a valid COSE_Sign1 message"],
     };
@@ -930,6 +1092,7 @@ async function run(opts: CliOptions): Promise<Report> {
       signature_valid: false,
       inclusion: null,
       grounding: null,
+      information_flow: null,
       summary: {},
       errors: ["receipt protected header is invalid"],
     };
@@ -942,6 +1105,7 @@ async function run(opts: CliOptions): Promise<Report> {
       signature_valid: false,
       inclusion: null,
       grounding: null,
+      information_flow: null,
       summary: {},
       errors: [`unsupported COSE alg ${header.alg} (only EdDSA/-8 is supported)`],
     };
@@ -1028,6 +1192,12 @@ async function run(opts: CliOptions): Promise<Report> {
     for (const e of grounding.errors) errors.push(e);
   }
 
+  let informationFlow: InformationFlowReport | null = null;
+  if (opts.checkSources !== undefined) {
+    informationFlow = await checkInformationFlow(fields, opts.checkSources);
+    for (const e of informationFlow.errors) errors.push(e);
+  }
+
   return {
     valid: errors.length === 0,
     receipt_id: receiptId,
@@ -1035,6 +1205,7 @@ async function run(opts: CliOptions): Promise<Report> {
     signature_valid: signatureValid,
     inclusion,
     grounding,
+    information_flow: informationFlow,
     summary,
     errors,
   };
@@ -1676,6 +1847,25 @@ function printText(report: Report, opts: CliOptions): void {
         "evidence:",
         g.present
           ? `${g.matched}/${g.claims} hashes reproduced`
+          : "-",
+      ),
+    );
+  }
+  if (report.information_flow !== null) {
+    const f = report.information_flow;
+    console.log(
+      line(
+        "info flow:",
+        f.present
+          ? `${f.calls} calls, ${f.args} args, decisions allowed=${f.allowed} approved=${f.approved} denied=${f.denied} no_gate=${f.no_gate}`
+          : "ABSENT",
+      ),
+    );
+    console.log(
+      line(
+        "sources:",
+        f.present
+          ? `${f.sources_matched}/${f.sources_checked} hashes reproduced`
           : "-",
       ),
     );
