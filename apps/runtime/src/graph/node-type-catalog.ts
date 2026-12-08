@@ -774,6 +774,48 @@ const LLM: NodeTypeDoc = {
       },
     },
     {
+      key: "quarantine",
+      kind: "object",
+      label: "Quarantined extraction",
+      advanced: true,
+      description:
+        "Isolate the node's output from the prose it read: the node must be tool-less and emit ONE JSON object conforming to a narrow dialect (enums, numbers, booleans, strings with `pattern` or `maxLength` <= 200). A non-conforming output fails the node instead of being emitted, and every produced value is registered untrusted with source `quarantine/<nodeId>`. Cannot be combined with `outputSchema`.",
+      fields: [
+        {
+          key: "outputSchema",
+          kind: "json",
+          label: "Quarantine output schema",
+          required: true,
+          description:
+            "JSON Schema of the extracted object: type object with properties; each property is an enum, a number/integer/boolean, or a string with `pattern` or `maxLength` (1-200).",
+          example: {
+            type: "object",
+            properties: {
+              urgency: { enum: ["low", "high"] },
+              reference: { type: "string", pattern: "^[A-Z]{3}-[0-9]{4}$" },
+            },
+            required: ["urgency"],
+          },
+        },
+      ],
+      example: {
+        outputSchema: {
+          type: "object",
+          properties: { urgency: { enum: ["low", "high"] } },
+          required: ["urgency"],
+        },
+      },
+    },
+    {
+      key: "contextPolicy",
+      kind: "enum",
+      label: "Context policy",
+      advanced: true,
+      options: ["trusted-only"],
+      description:
+        "`trusted-only` removes the raw text of untrusted sources (retrieval context, untrusted tool results) from this node's prompt, leaving the request's own text and typed values such as a quarantined node's JSON output.",
+    },
+    {
       key: "finalAnswerContract",
       kind: "object",
       label: "Final answer markers",

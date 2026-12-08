@@ -49,6 +49,7 @@ import {
   measureContextPressure,
   charsPerTokenFor,
 } from "../context-window.js";
+import { isRetrievalContextMessage } from "./retrieval.js";
 import {
   compressHistory,
   dedupeRepeatedToolResults,
@@ -114,13 +115,84 @@ export async function buildLlmMessages(params: {
   const dropRagContext =
     (node.config as { dropRagContext?: boolean } | undefined)
       ?.dropRagContext === true;
-  const groundedMessages = dropRagContext
-    ? state.messages.filter((m) => {
-        if (m._getType() !== "system") return true;
-        const c = (m as { content?: unknown }).content;
-        return !(typeof c === "string" && isRagContextMessage(c));
-      })
-    : state.messages;
+  // Context policy (ADR-0047 §5, T4.5): `trusted-only` keeps the raw text of
+  // untrusted sources out of this node's prompt — the injected retrieval
+  // context and every tool result whose serving MCP server is not explicitly
+  // `contentTrust: "trusted"` (an unmapped tool name is treated as untrusted,
+  // same conservatism as the taint rule). What remains are the request's own
+  // text and the typed values earlier nodes produced (a quarantined node's
+  // JSON output is an assistant message, and its values are registered
+  // untrusted in the provenance registry for argument policies). Opt-in per
+  // node; flows without the field take the untouched path.
+  const contextPolicy = (node.config as { contextPolicy?: unknown } | undefined)
+    ?.contextPolicy;
+  const trustedOnly = contextPolicy === "trusted-only";
+  // Tool-call ids whose result came from an untrusted server. The whole round
+  // goes — dropping only the ToolMessage would leave an assistant message
+  // with a dangling tool_call, which the provider APIs reject.
+  let untrustedCallIds: Set<string> | undefined;
+  if (trustedOnly) {
+    untrustedCallIds = new Set<string>();
+    const untrustedKeys = new Set<string>();
+    for (const [ref, key] of Object.entries(toolKeyByRef)) {
+      const server = ref.split("/")[0] ?? "";
+      if (runtime.contentTrustOf?.(server) !== "trusted") {
+        untrustedKeys.add(key);
+      }
+    }
+    for (const m of state.messages) {
+      if (m._getType() !== "tool") continue;
+      const msg = m as { name?: unknown; tool_call_id?: unknown };
+      if (
+        typeof msg.name === "string" &&
+        untrustedKeys.has(msg.name) &&
+        typeof msg.tool_call_id === "string"
+      ) {
+        untrustedCallIds.add(msg.tool_call_id);
+      }
+    }
+  }
+  const groundedMessages =
+    dropRagContext || trustedOnly
+      ? state.messages.filter((m) => {
+          const type = m._getType();
+          if (type === "system") {
+            if (!dropRagContext && !trustedOnly) return true;
+            const c = (m as { content?: unknown }).content;
+            if (typeof c !== "string") return true;
+            if (isRagContextMessage(c)) return false;
+            // The retrieval node's injected context is a second injection
+            // shape (CONTEXT_INSTRUCTION, not the fusion marker). Only
+            // trusted-only drops it — `dropRagContext` keeps its historical
+            // meaning untouched.
+            if (trustedOnly && isRetrievalContextMessage(c)) return false;
+            return true;
+          }
+          if (trustedOnly) {
+            if (type === "tool") {
+              const id = (m as { tool_call_id?: unknown }).tool_call_id;
+              return !(
+                typeof id === "string" && untrustedCallIds?.has(id) === true
+              );
+            }
+            if (type === "ai") {
+              const calls = (m as { tool_calls?: { id?: string }[] })
+                .tool_calls;
+              if (Array.isArray(calls)) {
+                for (const call of calls) {
+                  if (
+                    typeof call?.id === "string" &&
+                    untrustedCallIds?.has(call.id) === true
+                  ) {
+                    return false;
+                  }
+                }
+              }
+            }
+          }
+          return true;
+        })
+      : state.messages;
   // Ref-handle opt-in (config.refHandles): the tool node registered the
   // grounding references; swap them for short handles on the MODEL-FACING
   // copy only. The grounding header advertises `(Ref: ...)` as the

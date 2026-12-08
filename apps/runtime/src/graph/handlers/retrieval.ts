@@ -66,6 +66,17 @@ const CONTEXT_INSTRUCTION =
   `say so explicitly.`;
 
 /**
+ * True for the grounding system message a `retrieval` node injects, in either
+ * of its shapes (`legacy` or `spotlight` — both start with the same
+ * instruction). `contextPolicy: "trusted-only"` uses this to keep retrieved
+ * text out of a node's prompt; the separate `isRagContextMessage()` recognises
+ * the parallel-fusion context block, which is a different injection shape.
+ */
+export function isRetrievalContextMessage(content: string): boolean {
+  return content.startsWith(CONTEXT_INSTRUCTION);
+}
+
+/**
  * Builds the grounding system message for the retrieved chunks.
  *
  * `legacy` is the plain `[n] text` list. `spotlight` keeps the same

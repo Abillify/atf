@@ -1026,3 +1026,104 @@ describe("validateFlowDefinition topicGuard", () => {
     ).toBe(false);
   });
 });
+
+// Quarantined extraction (ADR-0047 §5, T4.5).
+describe("quarantine config validation", () => {
+  const goodSchema = {
+    type: "object",
+    properties: {
+      urgency: { enum: ["unknown", "low", "high"] },
+      ref: { type: "string", pattern: "^[A-Z]{3}-[0-9]{4}$" },
+    },
+    required: ["urgency"],
+  };
+
+  test("accepts a tool-less llm node with a dialect schema", () => {
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "llm",
+        config: { quarantine: { outputSchema: goodSchema } },
+      }).success,
+    ).toBe(true);
+  });
+
+  test("accepts contextPolicy trusted-only", () => {
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "llm",
+        config: { contextPolicy: "trusted-only" },
+      }).success,
+    ).toBe(true);
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "llm",
+        config: { contextPolicy: "everything" },
+      }).success,
+    ).toBe(false);
+  });
+
+  test("rejects quarantine on a node with tools", () => {
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "llm",
+        tools: ["srv/tool"],
+        config: { quarantine: { outputSchema: goodSchema } },
+      }).success,
+    ).toBe(false);
+  });
+
+  test("rejects quarantine on a non-llm node", () => {
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "tool",
+        tools: ["srv/tool"],
+        config: { quarantine: { outputSchema: goodSchema } },
+      }).success,
+    ).toBe(false);
+  });
+
+  test("rejects quarantine combined with outputSchema", () => {
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "llm",
+        config: {
+          quarantine: { outputSchema: goodSchema },
+          outputSchema: { schema: goodSchema },
+        },
+      }).success,
+    ).toBe(false);
+  });
+
+  test("rejects a schema outside the dialect at load", () => {
+    const result = FlowNodeSchema.safeParse({
+      id: "n1",
+      type: "llm",
+      config: {
+        quarantine: {
+          outputSchema: {
+            type: "object",
+            properties: { free: { type: "string" } },
+          },
+        },
+      },
+    });
+    expect(result.success).toBe(false);
+  });
+
+  test("flows without the fields validate unchanged", () => {
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "llm",
+        tools: ["srv/tool"],
+        config: { outputSchema: { schema: goodSchema } },
+      }).success,
+    ).toBe(true);
+  });
+});

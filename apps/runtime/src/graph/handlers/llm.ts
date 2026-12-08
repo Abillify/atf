@@ -84,6 +84,7 @@ import {
   parseLlmOutputSchema,
   runStructuredLlmOutput,
 } from "./llm-structured.js";
+import { parseQuarantineConfig } from "../quarantine.js";
 import {
   readSafeAssistantRetryToolRefs,
   setupLlmTools,
@@ -378,7 +379,15 @@ export function createLlmNodeHandler(
     const outputSchema = parseLlmOutputSchema(
       node.config as Record<string, unknown> | undefined,
     );
-    if (outputSchema !== undefined) {
+    // Quarantined extraction (ADR-0047 §5, T4.5): `config.quarantine` reuses
+    // the structured-output machinery — the node emits ONE JSON object — and
+    // adds the dialect check + provenance registration inside
+    // `runStructuredLlmOutput`. Flow validation guarantees the node is
+    // tool-less; the schema dialect was validated at load.
+    const quarantine = parseQuarantineConfig(
+      node.config as Record<string, unknown> | undefined,
+    );
+    if (outputSchema !== undefined || quarantine !== undefined) {
       if (finalAnswerContract !== undefined) {
         return {
           currentNodeId: node.id,
@@ -420,7 +429,14 @@ export function createLlmNodeHandler(
         messages: messagesWithSystemPrompt,
         temperature,
         maxTokens,
-        output: outputSchema,
+        // A quarantined node has no `outputSchema` (flow validation excludes
+        // the combination); its quarantine schema is the output schema.
+        output:
+          outputSchema ??
+          { schema: quarantine?.outputSchema ?? {}, name: "output" },
+        ...(quarantine !== undefined
+          ? { quarantineSchema: quarantine.outputSchema }
+          : {}),
       });
     }
 

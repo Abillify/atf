@@ -21,6 +21,7 @@ import type {
 import { DATA_CLASSES } from "../../types/flow.js";
 import { defaultNodeHandlerRegistry } from "../node-handler-registry.js";
 import { getModelCapabilities } from "../model-capabilities.js";
+import { describeQuarantineSchemaIssues } from "../quarantine.js";
 
 // ---------------------------------------------------------------------------
 // Validation Error Type
@@ -423,6 +424,22 @@ export const LlmNodeConfigSchema = z
 			})
 			.strict()
 			.optional(),
+		// Quarantined extraction (ADR-0047 §5, T4.5): the node may only emit
+		// values of a deliberately narrow dialect — enums, numbers, booleans
+		// and strings with a pattern or a maxLength of at most 200. The
+		// dialect itself is validated in the superRefine below (and at run
+		// time per produced value), so a flow whose quarantine could not
+		// actually quarantine fails to load rather than at run time.
+		quarantine: z
+			.object({
+				outputSchema: z.record(z.string(), z.unknown()),
+			})
+			.strict()
+			.optional(),
+		// Context policy (ADR-0047 §5): `trusted-only` keeps the raw text of
+		// untrusted sources (injected retrieval context, tool results from
+		// servers that are not explicitly trusted) out of this node's prompt.
+		contextPolicy: z.enum(["trusted-only"]).optional(),
 	})
 	.passthrough()
 	.superRefine((config, ctx) => {
@@ -435,6 +452,37 @@ export const LlmNodeConfigSchema = z
 				path: ["finalAnswerContract"],
 				message: "finalAnswerContract cannot be combined with outputSchema",
 			});
+		}
+		if (
+			config.quarantine !== undefined &&
+			config.outputSchema !== undefined
+		) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["quarantine"],
+				message: "quarantine cannot be combined with outputSchema",
+			});
+		}
+		if (
+			config.quarantine !== undefined &&
+			config.finalAnswerContract !== undefined
+		) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["quarantine"],
+				message: "quarantine cannot be combined with finalAnswerContract",
+			});
+		}
+		if (config.quarantine !== undefined) {
+			for (const issue of describeQuarantineSchemaIssues(
+				(config.quarantine as { outputSchema?: unknown }).outputSchema,
+			)) {
+				ctx.addIssue({
+					code: z.ZodIssueCode.custom,
+					path: ["quarantine", "outputSchema"],
+					message: issue,
+				});
+			}
 		}
 	});
 
@@ -1014,6 +1062,34 @@ export const FlowNodeSchema: z.ZodType<FlowNode> = z
 				code: z.ZodIssueCode.custom,
 				path: ["config", "finalAnswerContract"],
 				message: "finalAnswerContract requires a tool-less LLM node",
+			});
+		}
+
+		// Quarantined extraction (ADR-0047 §5): a node that may only hand on a
+		// shape must not be able to act at all — no tools. The check fires
+		// only for flows that set the field, so existing flows keep
+		// validating (the field itself is new, hence new flows only).
+		if (
+			node.type !== "llm" &&
+			(node.config as Record<string, unknown> | undefined)?.quarantine !==
+				undefined
+		) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["config", "quarantine"],
+				message: "config.quarantine is only valid on an llm node",
+			});
+		}
+		if (
+			node.type === "llm" &&
+			(node.config as Record<string, unknown> | undefined)?.quarantine !==
+				undefined &&
+			(node.tools?.length ?? 0) > 0
+		) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["config", "quarantine"],
+				message: "config.quarantine requires a tool-less LLM node",
 			});
 		}
 

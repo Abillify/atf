@@ -1106,12 +1106,21 @@ class GraphEngineServiceImpl implements GraphEngineService {
     if (executionTaint !== undefined) ctx.executionTaint = executionTaint;
 
     // ADR-0047: per-execution value registry for origin-aware argument
-    // policies. Built ONLY when the loaded tool-authz policy uses
-    // `argumentRules` — a run under any other configuration tracks no values
-    // and behaves bit-identically to before. The request's own text (system
-    // prompt + user turns) is the declared trust root.
+    // policies. Built when the loaded tool-authz policy uses `argumentRules`,
+    // or when the flow uses the quarantine fields (§8: a flow with
+    // `quarantine` / `contextPolicy: "trusted-only"` needs the registry so a
+    // quarantined node's values stay traceable). A run under any other
+    // configuration tracks no values and behaves bit-identically to before.
+    // The request's own text (system prompt + user turns) is the trust root.
+    const flowUsesProvenance = resolvedFlow.nodes.some(
+      (node) =>
+        (node.config as { quarantine?: unknown } | undefined)?.quarantine !==
+          undefined ||
+        (node.config as { contextPolicy?: unknown } | undefined)
+          ?.contextPolicy === "trusted-only",
+    );
     const provenanceRegistry =
-      this.toolAuthzEngine?.hasArgumentRules === true
+      this.toolAuthzEngine?.hasArgumentRules === true || flowUsesProvenance
         ? createProvenanceRegistry()
         : undefined;
     if (provenanceRegistry !== undefined) {
