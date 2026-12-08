@@ -100,6 +100,7 @@ import { createLlmProvider } from "./graph/llm-factory.js";
 import { setDefaultCharsPerToken } from "./graph/context-window.js";
 import { loadModelCatalog, setModelCatalog } from "./config/model-catalog.js";
 import { ExecutionAdmissionService } from "./graph/execution-admission.js";
+import { closeEndpointLoadShared } from "./graph/endpoint-load.js";
 
 if (import.meta.main) {
   // 0. Bun globals (SQL / RedisClient on globalThis).
@@ -1280,6 +1281,9 @@ if (import.meta.main) {
         assistantsResult?.shutdown();
       },
       () => pubsub?.close(),
+      // T7.1: release the shared endpoint-load Redis client (no-op when the
+      // feature was never configured).
+      () => closeEndpointLoadShared(),
       // Flush any batched-but-not-yet-written node_events rows BEFORE closing
       // the database connection, so a shutdown during an open batch window
       // does not silently drop the tail of the audit trail.

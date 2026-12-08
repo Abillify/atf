@@ -20,6 +20,15 @@ releases:
 
 ### Added
 
+- **Runtime** (shared endpoint load across replicas): a provider instance can
+  set `loadSharing: "redis"` (opt-in, with `maxConcurrent`) to mirror its
+  in-flight requests and pool claims to Redis (`REDIS_URL`), so every Runtime
+  replica sees the cluster-wide load of a shared inference endpoint instead of
+  only its own process's requests. Entries are heartbeated and expire after
+  30 s, so a crashed replica never
+  blocks an endpoint; any Redis error falls back to the process-local count
+  (fail-open). Without the field — or without `REDIS_URL` — the busy-aware pool
+  selection behaves exactly as before.
 - **Runtime** (bounded field tuning): `POST /optimizer/:flowId/run` accepts
   `fieldSearch: true` (opt-in) to tune whitelisted numeric node knobs —
   `maxToolSteps` (1–64), `toolResultBudget.perResultChars` / `perTurnChars`,

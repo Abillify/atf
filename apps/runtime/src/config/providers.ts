@@ -126,6 +126,14 @@ export interface ProviderInstance {
    * sees requests from other clients. Only used with `maxConcurrent`.
    */
   loadProbe?: "llama-slots";
+  /**
+   * Share this endpoint's in-flight counters and pool claims with the other
+   * Runtime replicas through Redis (`REDIS_URL`), so a busy endpoint is
+   * recognised cluster-wide instead of per process
+   * (see `src/graph/endpoint-load.ts`). Only used with `maxConcurrent`;
+   * Redis errors fall back to the process-local state (fail-open).
+   */
+  loadSharing?: "redis";
 }
 
 /**
@@ -157,6 +165,8 @@ const ProviderInstanceSchema = z
     max_concurrent: z.number().int().min(1).max(1024).optional(),
     loadProbe: z.enum(["llama-slots"]).optional(),
     load_probe: z.enum(["llama-slots"]).optional(),
+    loadSharing: z.enum(["redis"]).optional(),
+    load_sharing: z.enum(["redis"]).optional(),
   })
   .transform((raw): ProviderInstance => {
     const pick = (
@@ -174,6 +184,7 @@ const ProviderInstanceSchema = z
     const keepAlive = raw.keepAlive ?? raw.keep_alive;
     const maxConcurrent = raw.maxConcurrent ?? raw.max_concurrent;
     const loadProbe = raw.loadProbe ?? raw.load_probe;
+    const loadSharing = raw.loadSharing ?? raw.load_sharing;
     return {
       name: raw.name,
       protocol: raw.protocol,
@@ -189,6 +200,7 @@ const ProviderInstanceSchema = z
       ...(keepAlive !== undefined ? { keepAlive } : {}),
       ...(maxConcurrent !== undefined ? { maxConcurrent } : {}),
       ...(loadProbe !== undefined ? { loadProbe } : {}),
+      ...(loadSharing !== undefined ? { loadSharing } : {}),
     };
   });
 

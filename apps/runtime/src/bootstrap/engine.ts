@@ -56,6 +56,11 @@ import { AiSdkEmbedder, FallbackEmbedder } from "../graph/semantic-cache.js";
 import { createCheckpointer } from "../graph/checkpointer.js";
 import { createRedisThreadLock } from "../graph/thread-lock.js";
 import { createConcurrencyLimiterFromFactory } from "../graph/distributed-semaphore.js";
+import { configureEndpointLoadShared } from "../graph/endpoint-load.js";
+import {
+  configuredProviderNames,
+  getProviderInstance,
+} from "../config/providers.js";
 import type { StoreFactory } from "../db/store/index.js";
 import { ModelQualityRegistry } from "../graph/model-quality.js";
 import { InMemoryMediaStore } from "../graph/media-store.js";
@@ -203,6 +208,22 @@ export async function buildEngine(
       : undefined;
   if (threadLock !== undefined) {
     logger.info("Distributed conversation thread locking enabled via Redis");
+  }
+
+  // ── Shared endpoint load across replicas (T7.1) ────────────────────────────
+  // Opt-in per provider via `loadSharing: "redis"`; enabling the backend here
+  // is inert until such a provider exists. Fail-open: without REDIS_URL or a
+  // usable client the endpoint counters stay process-local.
+  configureEndpointLoadShared({ redisUrl: config.redisUrl, logger });
+  if (
+    config.redisUrl !== undefined &&
+    configuredProviderNames().some(
+      (name) =>
+        getProviderInstance(name)?.loadSharing === "redis" &&
+        getProviderInstance(name)?.maxConcurrent !== undefined,
+    )
+  ) {
+    logger.info("Shared endpoint load enabled for loadSharing providers via Redis");
   }
 
   // ── Global concurrency limiter (Req. 2.4 — cluster-wide via StoreFactory) ──
