@@ -793,11 +793,16 @@ the security value of the control depends on knowing which paths it does not cov
   diagnostics are also written to the server log with execution, flow, and node ids.
 - **Model pools per shortcut.** A model shortcut in `flows/model-shortcuts.yaml` can name a pool
   of members (engine/model pairs or other shortcuts) with a selection strategy — `fallback`,
-  `round-robin`, `weighted-round-robin`, `random`, `weighted-random`, or `least-used`. The `llm`
+  `round-robin`, `weighted-round-robin`, `random`, `weighted-random`, `least-used`, or
+  `prefix-affinity`. The `llm`
   and `classifier` handlers try the resolved candidates in the strategy's order, using each later
   member as a failover, and skip a member whose provider circuit breaker is open. Every pool member
   is included in the flow's model, capability, compliance, and token-limit accounting, so a rotated-
   to or failed-over model is never invisible to those checks.
+  `prefix-affinity` is cache-aware routing: it hashes the request's prompt prefix (system prompt
+  plus the first four messages) and sends it to the member consistent hashing picks, so a repeating
+  conversation keeps landing on the same endpoint and hits that endpoint's prompt cache. A busy
+  target moves behind the free members like under the load rules below.
 - **Sticky pools for prefix caches.** A pool may set `sticky: execution | conversation`
   instead of rotating: a tool-carrying turn stays on the model that started the execution
   (`execution`) or on the model that answered the conversation (`conversation`, across

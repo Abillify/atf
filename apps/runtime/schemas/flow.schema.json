@@ -308,7 +308,8 @@
                           "weighted-round-robin",
                           "random",
                           "weighted-random",
-                          "least-used"
+                          "least-used",
+                          "prefix-affinity"
                         ]
                       },
                       "candidates": {
@@ -500,7 +501,8 @@
                                 "weighted-round-robin",
                                 "random",
                                 "weighted-random",
-                                "least-used"
+                                "least-used",
+                                "prefix-affinity"
                               ]
                             },
                             "candidates": {
@@ -709,7 +711,8 @@
                 "weighted-round-robin",
                 "random",
                 "weighted-random",
-                "least-used"
+                "least-used",
+                "prefix-affinity"
               ]
             },
             "candidates": {

@@ -30,7 +30,8 @@
  * `"round-robin"` sub-pool as its primary member and only fall through to the
  * next outer member when the whole sub-pool is unavailable. A pool carries a
  * `strategy` (`"fallback"`, `"round-robin"`, `"weighted-round-robin"`,
- * `"random"`, `"weighted-random"`, `"least-used"`). Expansion writes the FIRST
+ * `"random"`, `"weighted-random"`, `"least-used"`, `"prefix-affinity"`).
+ * Expansion writes the FIRST
  * LEAF into the node's `provider`/`model`/`parameters` and attaches a
  * `pool: { strategy, candidates }` (candidates may themselves carry a nested
  * `pool`) that the `llm` / `classifier` handlers use for selection at runtime.
@@ -239,6 +240,7 @@ function parseShortcutsData(raw: unknown): ModelShortcutsData {
         "random",
         "weighted-random",
         "least-used",
+        "prefix-affinity",
       ];
       const strategy = validStrategies.includes(
         poolSource?.strategy as LlmPoolStrategy,

@@ -283,7 +283,7 @@ export const LLM_MODEL_FIELDS: ConfigField[] = [
     kind: "json",
     label: "Model pool",
     description:
-      "Ordered model chain attached by a POOL shortcut, or written directly: `{ strategy?, candidates: [{ provider, model, parameters? }, …] }`. `strategy`: `fallback` (default — strict order, each later member is a failover), `round-robin`, `weighted-round-robin`, `random`, `weighted-random`, `least-used`. The host `llm` always carries the first candidate's provider/model, so consumers that ignore `pool` still see a valid model. A candidate may itself carry a nested `pool`.",
+      "Ordered model chain attached by a POOL shortcut, or written directly: `{ strategy?, candidates: [{ provider, model, parameters? }, …] }`. `strategy`: `fallback` (default — strict order, each later member is a failover), `round-robin`, `weighted-round-robin`, `random`, `weighted-random`, `least-used`, `prefix-affinity` (consistent hashing of the prompt prefix — system prompt + first messages — onto the members, so a repeating prefix keeps hitting the same endpoint's prompt cache; a busy target moves behind free members). The host `llm` always carries the first candidate's provider/model, so consumers that ignore `pool` still see a valid model. A candidate may itself carry a nested `pool`.",
     example: { strategy: "fallback", candidates: [{ provider: "openai", model: "gpt-4o" }, { provider: "ollama", model: "qwen3-32b" }] },
   },
 ];

@@ -20,6 +20,14 @@ releases:
 
 ### Added
 
+- **Runtime** (cache-aware pool routing): the new pool strategy
+  `prefix-affinity` routes a request by consistent hashing over the prompt
+  prefix (system prompt plus the first four messages) onto a pool member, so a
+  repeating conversation keeps hitting the same endpoint and reuses that
+  endpoint's prompt cache. A busy hashed target moves behind the free members
+  (existing busy logic), and the failover chain follows the hashing order.
+  Without an `affinityKey` the strategy degrades to the configured order; every
+  other strategy is byte-identical to before.
 - **Runtime** (shared endpoint load across replicas): a provider instance can
   set `loadSharing: "redis"` (opt-in, with `maxConcurrent`) to mirror its
   in-flight requests and pool claims to Redis (`REDIS_URL`), so every Runtime

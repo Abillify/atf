@@ -231,6 +231,7 @@ const PoolStrategySchema = z
 		"random",
 		"weighted-random",
 		"least-used",
+		"prefix-affinity",
 	])
 	.optional();
 

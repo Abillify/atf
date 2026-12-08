@@ -38,13 +38,18 @@ import {
 
 import { filterLlmParameters } from "../llm-factory.js";
 import { buildClassificationNamespaces } from "../classification-access.js";
-import { coreMessagesToText } from "../message-mapping.js";
+import {
+  baseMessagesToModelMessages,
+  coreMessagesToText,
+} from "../message-mapping.js";
 
 import {
   buildPoolCandidateChain,
   poolLeafConfigs,
   poolSignature,
   poolStickiness,
+  poolUsesPrefixAffinity,
+  prefixAffinityKey,
 } from "../model-pool.js";
 import { claimEndpoint, poolLoadOptions } from "../endpoint-load.js";
 
@@ -197,6 +202,16 @@ export function createLlmNodeHandler(
       const load = await poolLoadOptions(
         poolLeafConfigs(llmConfig).map((leaf) => leaf.provider),
       );
+      // Prefix-affinity routing hashes the prompt prefix (system prompt +
+      // first messages) so a repeating conversation keeps hitting the same
+      // endpoint's prompt cache. Only computed when a pool at some level
+      // actually declares the strategy — every other pool is untouched.
+      const affinityKey = poolUsesPrefixAffinity(llmConfig)
+        ? prefixAffinityKey(
+            resolved.systemPrompt,
+            baseMessagesToModelMessages(state.messages),
+          )
+        : undefined;
       const chain = buildPoolCandidateChain(
         llmConfig,
         `${runtime.flowId ?? ""}/${node.id}/${poolSignature(llmConfig.pool.candidates)}`,
@@ -206,6 +221,7 @@ export function createLlmNodeHandler(
               .state !== "open" &&
             (runtime.isProviderWithinBudget?.(candidate.provider) ?? true),
           ...(stickyKey !== undefined ? { stickyKey } : {}),
+          ...(affinityKey !== undefined ? { affinityKey } : {}),
           ...(load !== undefined ? load : {}),
         },
       );

@@ -20,6 +20,16 @@
  *                        gracefully when the rotated-to member is down.
  *   - weighted-round-robin / random / weighted-random / least-used — see the
  *                        helpers below.
+ *   - `"prefix-affinity"` — cache-aware routing: hash the request's prompt
+ *                        prefix (system prompt + first messages, see
+ *                        {@link prefixAffinityKey}) and send it to the member
+ *                        rendezvous hashing picks, so a repeating prefix keeps
+ *                        landing on the same endpoint and hits its prompt
+ *                        cache. A busy target moves behind the free members
+ *                        like under the load rules below; the remaining members
+ *                        follow in hashing order as failovers. Without an
+ *                        `affinityKey` on the options the strategy degrades to
+ *                        the configured order.
  *
  * Nested pools: a candidate may itself carry a `pool` (a pool shortcut that
  * references another pool shortcut). Such a candidate is resolved recursively
@@ -61,6 +71,8 @@
  * No `any` at module boundaries.
  */
 
+import crypto from "node:crypto";
+import type { ModelMessage } from "ai";
 import type {
   LlmConfig,
   LlmPoolStickiness,
@@ -189,6 +201,88 @@ export interface PoolSelectionOptions {
    * primary. When every leaf is busy the order is unchanged.
    */
   isBusy?: (candidate: LlmConfig) => boolean;
+  /**
+   * Hash of the request's prompt prefix (see {@link prefixAffinityKey}), used
+   * by the `prefix-affinity` strategy at any pool level. Omitted (or a pool
+   * without that strategy) leaves the behaviour of every other strategy
+   * unchanged; a `prefix-affinity` pool without a key orders like `fallback`.
+   */
+  affinityKey?: string;
+}
+
+/** How many leading messages {@link prefixAffinityKey} hashes into the key. */
+export const PREFIX_AFFINITY_MESSAGE_COUNT = 4;
+
+/**
+ * Hash of a request's prompt prefix — the system prompt plus the first
+ * {@link PREFIX_AFFINITY_MESSAGE_COUNT} messages — for the `prefix-affinity`
+ * strategy. Only textual content contributes (image and other parts are
+ * skipped), so replaying the same conversation prefix yields the same key and
+ * the pool keeps sending it to the same endpoint, where the provider's prompt
+ * cache lives. The key deliberately covers only the LEADING messages: later
+ * turns move the hash and would defeat the cache the strategy exists for.
+ */
+export function prefixAffinityKey(
+  systemPrompt: string | undefined,
+  messages: readonly ModelMessage[],
+  maxMessages: number = PREFIX_AFFINITY_MESSAGE_COUNT,
+): string {
+  const hash = crypto.createHash("sha256");
+  hash.update(systemPrompt ?? "");
+  for (const message of messages.slice(0, maxMessages)) {
+    hash.update("\u0000");
+    hash.update(message.role);
+    hash.update(": ");
+    const content = message.content;
+    if (typeof content === "string") {
+      hash.update(content);
+    } else if (Array.isArray(content)) {
+      for (const rawPart of content) {
+        const part = rawPart as { type?: string; text?: string };
+        if (part.type === "text" && typeof part.text === "string") {
+          hash.update(part.text);
+        }
+      }
+    }
+  }
+  return hash.digest("hex");
+}
+
+/**
+ * Whether `config` or any nested sub-pool declares `prefix-affinity`, so
+ * callers can skip building the (cheap but not free) affinity key for pools
+ * that never read it.
+ */
+export function poolUsesPrefixAffinity(config: LlmConfig): boolean {
+  const pool = config.pool;
+  if (pool === undefined || !Array.isArray(pool.candidates)) return false;
+  if (pool.strategy === "prefix-affinity") return true;
+  return pool.candidates.some((candidate) => poolUsesPrefixAffinity(candidate));
+}
+
+/**
+ * Rendezvous (highest-random-value) hashing: each candidate scores
+ * `sha256(affinityKey | leaf identity)` and the candidates sort by score
+ * descending, ties by configured index. The top score becomes the primary and
+ * the rest are failovers in hashing order. Like consistent hashing this is
+ * stable per key and spreads keys evenly; unlike a ring it needs no
+ * virtual nodes at pool sizes of a handful of members, and a member leaving
+ * the pool only moves the keys it owned.
+ */
+function prefixAffinityOrder(
+  candidates: readonly LlmConfig[],
+  affinityKey: string,
+): LlmConfig[] {
+  if (candidates.length <= 1) return [...candidates];
+  const scored = candidates.map((candidate, index) => {
+    const digest = crypto
+      .createHash("sha256")
+      .update(`${affinityKey}\u0000${leafKeyOf(candidate)}`)
+      .digest();
+    return { candidate, index, score: digest.readUInt32BE(0) };
+  });
+  scored.sort((left, right) => right.score - left.score || left.index - right.index);
+  return scored.map((entry) => entry.candidate);
 }
 
 /**
@@ -358,7 +452,15 @@ function orderLevel(
   strategy: LlmPoolStrategy,
   cursorKey: string,
   random: () => number,
+  affinityKey: string | undefined,
 ): LlmConfig[] {
+  if (strategy === "prefix-affinity") {
+    // No key (caller had no prompt prefix to hash): degrade to the configured
+    // order rather than inventing one.
+    return affinityKey === undefined
+      ? [...candidates]
+      : prefixAffinityOrder(candidates, affinityKey);
+  }
   if (strategy === "round-robin") return rotateForRoundRobin(candidates, cursorKey);
   if (strategy === "weighted-round-robin" || strategy === "weighted-random") {
     return weightedOrder(candidates, cursorKey, strategy, random);
@@ -469,7 +571,7 @@ function expandPoolCandidateChain(
   }
 
   const strategy: LlmPoolStrategy = pool.strategy ?? "fallback";
-  const ordered = orderLevel(usable, strategy, cursorKey, random);
+  const ordered = orderLevel(usable, strategy, cursorKey, random, options.affinityKey);
 
   const leaves: LlmConfig[] = [];
   for (const candidate of ordered) {

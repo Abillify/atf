@@ -47,6 +47,8 @@ import {
   poolLeafConfigs,
   poolSignature,
   poolStickiness,
+  poolUsesPrefixAffinity,
+  prefixAffinityKey,
 } from "../model-pool.js";
 import { claimEndpoint, poolLoadOptions } from "../endpoint-load.js";
 import { providerTransportErrorCode } from "../provider-circuit-breaker.js";
@@ -240,6 +242,13 @@ export function createClassifierNodeHandler(
             poolLeafConfigs(llmConfig).map((leaf) => leaf.provider),
           )
         : undefined;
+    // Prefix-affinity routing hashes the prompt prefix (resolved system prompt
+    // + first messages) so a repeating conversation keeps hitting the same
+    // endpoint's prompt cache. Only computed when a pool at some level actually
+    // declares the strategy — every other pool is untouched.
+    const affinityKey = poolUsesPrefixAffinity(llmConfig)
+      ? prefixAffinityKey(resolvedSystemPrompt, coreMessages)
+      : undefined;
     const poolChain = buildPoolCandidateChain(
       llmConfig,
       `${runtime.flowId ?? ""}/${node.id}/${poolSignature(llmConfig.pool?.candidates ?? [])}`,
@@ -249,6 +258,7 @@ export function createClassifierNodeHandler(
             .state !== "open" &&
           (runtime.isProviderWithinBudget?.(candidate.provider) ?? true),
         ...(stickyKey !== undefined ? { stickyKey } : {}),
+        ...(affinityKey !== undefined ? { affinityKey } : {}),
         ...(load !== undefined ? load : {}),
       },
     );

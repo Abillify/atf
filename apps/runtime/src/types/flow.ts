@@ -71,6 +71,12 @@ export interface LlmParameters {
  *   shared cursor each call; the member the cursor lands on becomes the primary
  *   and the remaining members (in configured order, wrapped) act as failovers,
  *   so a pool still degrades gracefully when the rotated-to member is down.
+ * - `"prefix-affinity"` — cache-aware routing: hash the request's prompt prefix
+ *   (system prompt + first messages, see `prefixAffinityKey`) and send it to the
+ *   member consistent hashing picks, so a repeating prefix keeps landing on the
+ *   same endpoint and hits its prompt cache. A busy target falls back to the
+ *   next member (existing busy logic); the remaining members follow in hashing
+ *   order as failovers.
  */
 export type LlmPoolStrategy =
   | "fallback"
@@ -78,7 +84,8 @@ export type LlmPoolStrategy =
   | "weighted-round-robin"
   | "random"
   | "weighted-random"
-  | "least-used";
+  | "least-used"
+  | "prefix-affinity";
 
 /**
  * Stickiness for a model pool (see {@link LlmPoolConfig}): how long calls
