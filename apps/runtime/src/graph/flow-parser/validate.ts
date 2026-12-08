@@ -424,6 +424,27 @@ export const LlmNodeConfigSchema = z
 			})
 			.strict()
 			.optional(),
+		// Code mode (ADR-0048, T5.2): the model may run a JavaScript program
+		// in the sandbox that calls the listed tools over the RPC bridge.
+		// The allow-list is required when enabled — a code-mode node without
+		// an explicit list of callable tools would be an unbounded surface,
+		// so the flow fails to load rather than granting everything.
+		codeMode: z
+			.object({
+				enabled: z.boolean().optional(),
+				tools: z.array(z.string().min(1).max(512)).min(1).max(64).optional(),
+			})
+			.strict()
+			.superRefine((codeMode, inner) => {
+				if (codeMode.enabled === true && codeMode.tools === undefined) {
+					inner.addIssue({
+						code: z.ZodIssueCode.custom,
+						path: ["tools"],
+						message: "codeMode.tools is required when codeMode.enabled is true",
+					});
+				}
+			})
+			.optional(),
 		// Quarantined extraction (ADR-0047 §5, T4.5): the node may only emit
 		// values of a deliberately narrow dialect — enums, numbers, booleans
 		// and strings with a pattern or a maxLength of at most 200. The

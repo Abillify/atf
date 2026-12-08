@@ -20,6 +20,24 @@ releases:
 
 ### Added
 
+- **Runtime** (code mode — tool programs in the sandbox): an `llm` node can
+  set `config.codeMode: { enabled: true, tools: [...] }` to give the model one
+  extra tool, `run_tool_program` (ADR 0048). The model writes a short
+  JavaScript program that calls the allow-listed MCP tools as async functions
+  in sequence inside the code sandbox, so a multi-step job costs one
+  conversation turn instead of one per call. Every bridged call passes the
+  same chain a `tool` node call passes — human approval, authorization policy,
+  argument policies, taint gate, egress DLP, external guardrails, grounding,
+  provenance, injection scanning, PII tokenization and the run budget — and a
+  tool outside the allow-list is refused at the bridge before the chain is
+  consulted. The program talks NDJSON over stdio, is capped at 32 bridged
+  calls, and only its final `emit(value)` reaches the model; intermediate
+  results never enter the conversation. Code mode pins the sandbox network to
+  `none` even on deployments that allow egress, requires `SANDBOX_ENABLED`
+  with a reachable container runtime and an assistant-bound session, and
+  listing the program run itself still goes through the sandbox approval.
+  Without `config.codeMode` nothing changes: the tool does not exist.
+  Experimental (see STABILITY.md).
 - **Runtime** (information-flow attestation in receipts): when a tool-authz
   policy uses `argumentRules`, every evaluated tool call now seals an
   `information_flow` field in its Decision_Receipt (ADR-0047 §4). Per call it

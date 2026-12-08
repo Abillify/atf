@@ -33,6 +33,7 @@ import {
 import { IMAGE_INSPECTION_TOOL_NAME } from "../image-reference.js";
 import { buildContextOffloadTools } from "../context-offload-tool.js";
 import { buildShowFigureTools } from "../figure-embedding.js";
+import { buildCodeModeTools, parseCodeModeConfig } from "../code-mode.js";
 import {
   parseToolSelection,
   expandPatterns,
@@ -786,6 +787,62 @@ export async function setupLlmTools(params: {
         aiTools = { ...(aiTools ?? {}), ...figureTools };
         if (activeToolKeys !== undefined) {
           for (const k of Object.keys(figureTools)) activeToolKeys.add(k);
+        }
+      }
+    }
+  }
+
+  // Code mode (ADR-0048, T5.2, see `code-mode.ts`): a node that declares
+  // `config.codeMode` gets the `run_tool_program` tool, letting the model run
+  // a sandboxed JavaScript program over the bridged tools. Needs a live
+  // sandbox, an assistant binding (the program runs in an assistant
+  // workspace), and at least one MCP server (otherwise there is nothing to
+  // bridge). Without the config field nothing here runs — flows are unaffected.
+  const codeModeCfg = parseCodeModeConfig(node.config);
+  if (codeModeCfg !== undefined) {
+    const assistants = runtime.assistants;
+    const sandbox = assistants?.sandbox;
+    const missing: string[] = [];
+    if (assistants === undefined || assistantSessionBinding === undefined) {
+      missing.push("an assistant session binding");
+    }
+    if (sandbox === undefined || !sandbox.available) {
+      missing.push("an enabled sandbox with a reachable container runtime");
+    }
+    if (runtime.mcpWrapper === undefined) {
+      missing.push("a configured MCP server");
+    }
+    if (missing.length > 0) {
+      runtime.onNodeDiagnostic?.(node.id, {
+        level: "warn",
+        code: "code_mode_unavailable",
+        message:
+          `Node ${node.id} declares config.codeMode but it needs ` +
+          `${missing.join(", ")}. The run_tool_program tool is not exposed for ` +
+          "this node.",
+      });
+    } else if (
+      assistants !== undefined &&
+      sandbox !== undefined &&
+      assistantSessionBinding !== undefined
+    ) {
+      const record = await assistants.ensureAssistant({
+        scope: assistantSessionBinding.scope,
+      });
+      const codeTools = buildCodeModeTools({
+        runtime,
+        node,
+        sandbox,
+        scope: assistantSessionBinding.scope,
+        autonomy: record.autonomy,
+        assistantActive: record.status === "active",
+        allowedTools: codeModeCfg.tools,
+        existingTools: aiTools,
+      });
+      if (Object.keys(codeTools).length > 0) {
+        aiTools = { ...(aiTools ?? {}), ...codeTools };
+        if (activeToolKeys !== undefined) {
+          for (const k of Object.keys(codeTools)) activeToolKeys.add(k);
         }
       }
     }

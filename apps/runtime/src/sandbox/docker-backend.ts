@@ -126,6 +126,34 @@ export interface SandboxRunRequest {
   signal?: AbortSignal;
 }
 
+/**
+ * A run driven over stdin/stdout instead of fire-and-forget (ADR-0048).
+ *
+ * The program speaks NDJSON: {@link handshake} is the first frame it sees on
+ * stdin, and every complete stdout line is delivered to {@link onLine} as it
+ * arrives. The host answers calls through the returned handle while the
+ * container is still running.
+ */
+export interface SandboxRpcRunRequest extends SandboxRunRequest {
+  handshake: string;
+  onLine: (line: string) => void;
+}
+
+/** Live handle on a running RPC program. */
+export interface SandboxRpcHandle {
+  /** Write one host→program frame (the line must include its newline). */
+  writeFrame(line: string): void;
+  /** Close the program's stdin so it can finish cleanly. */
+  closeStdin(): void;
+  /**
+   * Terminate the run now (SIGKILL). Used when the host can no longer trust
+   * the stream — a protocol violation, not a script failure.
+   */
+  kill(): void;
+  /** Resolves when the container exits; never rejects for a script failure. */
+  done: Promise<SandboxRunResult>;
+}
+
 /** Executes scripts in throw-away containers. */
 export class ContainerSandboxBackend {
   private readonly workdir: string;
@@ -207,13 +235,202 @@ export class ContainerSandboxBackend {
   }
 
   /**
+   * Runs an RPC program (ADR-0048): same container, same flags, plus a live
+   * stdin.
+   *
+   * The only structural difference from {@link run} is `--interactive=true`
+   * and a piped stdin, so the host can answer the program's calls while it
+   * runs. Every hardening flag is shared with `run` on purpose — an RPC run
+   * must not be a second, subtly weaker execution path.
+   */
+  runRpc(request: SandboxRpcRunRequest): SandboxRpcHandle {
+    const startedAt = Date.now();
+    const args = this.buildContainerArgs(request, true);
+
+    this.config.logger?.debug("Sandbox RPC run starting", {
+      interpreter: request.interpreter,
+      script: request.relativeScriptPath,
+      network: request.network,
+    });
+
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(this.config.binary, [...args], {
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+    } catch (err) {
+      return {
+        writeFrame: () => {},
+        closeStdin: () => {},
+        kill: () => {},
+        done: Promise.resolve({
+          status: "runtime-error",
+          stdout: "",
+          stderr: err instanceof Error ? err.message : String(err),
+          truncated: false,
+          durationMs: Date.now() - startedAt,
+          summary:
+            "The container runtime could not start the program. This is an infrastructure problem, " +
+            "not a problem with your code. Report it to the user rather than retrying.",
+        }),
+      };
+    }
+
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    let settled = false;
+    let lineBuffer = "";
+
+    // Raw stdout is kept for the result envelope, but a runaway print loop
+    // must not grow host memory without bound. Frames are forwarded to
+    // onLine regardless; only the retained copy is capped.
+    const RAW_CAP = 8 * 1024 * 1024;
+    let rawCapped = false;
+
+    const emitLine = (line: string): void => {
+      try {
+        request.onLine(line);
+      } catch {
+        // A host-side handler error must not kill the container mid-run; the
+        // bridge reports its own failures through answer frames.
+      }
+    };
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      const text = chunk.toString("utf8");
+      if (!rawCapped) {
+        if (stdout.length + text.length > RAW_CAP) {
+          rawCapped = true;
+        } else {
+          stdout += text;
+        }
+      }
+      lineBuffer += text;
+      let idx = lineBuffer.indexOf("\n");
+      while (idx >= 0) {
+        const line = lineBuffer.slice(0, idx);
+        lineBuffer = lineBuffer.slice(idx + 1);
+        idx = lineBuffer.indexOf("\n");
+        if (line.length > 0) emitLine(line);
+      }
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      if (stderr.length < RAW_CAP) stderr += chunk.toString("utf8");
+    });
+
+    // The handshake names the bridged functions; the program waits for it.
+    try {
+      child.stdin?.write(request.handshake);
+    } catch {
+      // A container that already died surfaces through the exit code instead.
+    }
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, request.limits.timeoutMs);
+    (timer as unknown as { unref?: () => void }).unref?.();
+
+    const onAbort = (): void => {
+      child.kill("SIGKILL");
+    };
+    request.signal?.addEventListener("abort", onAbort, { once: true });
+
+    const done = new Promise<SandboxRunResult>((resolve) => {
+      const finish = (outcome: SpawnOutcome): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        request.signal?.removeEventListener("abort", onAbort);
+        if (lineBuffer.length > 0) emitLine(lineBuffer);
+        const bounded = boundSandboxOutput({
+          stdout: outcome.stdout,
+          stderr: outcome.stderr,
+          maxChars: request.limits.maxOutputChars,
+        });
+        const status = classifyOutcome(outcome, request.limits);
+        this.config.logger?.info("Sandbox RPC run finished", {
+          interpreter: request.interpreter,
+          status,
+          durationMs: Date.now() - startedAt,
+        });
+        resolve({
+          status,
+          ...(outcome.exitCode !== undefined ? { exitCode: outcome.exitCode } : {}),
+          stdout: bounded.stdout,
+          stderr: bounded.stderr,
+          truncated: bounded.truncated || rawCapped,
+          durationMs: Date.now() - startedAt,
+          summary: summarize(status, outcome.exitCode, request.limits, bounded.truncated),
+        });
+      };
+
+      child.on("error", (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        request.signal?.removeEventListener("abort", onAbort);
+        resolve({
+          status: "runtime-error",
+          stdout: "",
+          stderr: err instanceof Error ? err.message : String(err),
+          truncated: false,
+          durationMs: Date.now() - startedAt,
+          summary:
+            "The container runtime could not start the program. This is an infrastructure problem, " +
+            "not a problem with your code. Report it to the user rather than retrying.",
+        });
+      });
+
+      child.on("close", (code, killSignal) => {
+        finish({
+          exitCode: code ?? undefined,
+          signal: killSignal ?? undefined,
+          stdout,
+          stderr,
+          timedOut,
+        });
+      });
+    });
+
+    return {
+      writeFrame: (line: string): void => {
+        try {
+          child.stdin?.write(line);
+        } catch {
+          // The program is gone; its pending calls end with the run.
+        }
+      },
+      closeStdin: (): void => {
+        try {
+          child.stdin?.end();
+        } catch {
+          // Already closed.
+        }
+      },
+      kill: (): void => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Already gone.
+        }
+      },
+      done,
+    };
+  }
+
+  /**
    * Builds the container argument vector.
    *
    * Each flag carries the reason it exists. They are not interchangeable defaults:
    * removing any one of them re-opens a specific hole, and the next person to debug
    * a failing script will be tempted to remove exactly the one that matters.
    */
-  private buildContainerArgs(request: SandboxRunRequest): string[] {
+  private buildContainerArgs(
+    request: SandboxRunRequest,
+    interactive = false,
+  ): string[] {
     const scriptInContainer = path.posix.join(
       this.workdir,
       // Normalise separators so a Windows-authored relative path still addresses
@@ -226,10 +443,11 @@ export class ContainerSandboxBackend {
       // Never leave a container behind. A reaper for orphaned containers would be a
       // second system to keep correct.
       "--rm",
-      // No TTY, no stdin. The script cannot prompt, so it cannot hang waiting for
-      // input that will never arrive — a wedged container that only the timeout
-      // resolves.
-      "--interactive=false",
+      // No TTY. For a one-shot run stdin is closed as well, so the script cannot
+      // prompt and hang waiting for input that will never arrive — a wedged
+      // container that only the timeout resolves. An RPC run opens stdin on
+      // purpose: that is the channel its calls are answered on.
+      interactive ? "--interactive=true" : "--interactive=false",
       // Unprivileged. A container escape should not begin as root, and files
       // written into the mounted workspace get an unprivileged owner.
       "--user",

@@ -74,6 +74,7 @@ Experimental features may change in a minor release; each change is listed in th
 | Taint gate for agent-harness delegations | `TAINT_AGENT_HARNESS` |
 | Quarantined LLM extraction | `config.quarantine` on a tool-less `llm` node |
 | Trusted-only node context | `config.contextPolicy: "trusted-only"` on an `llm` node |
+| Code mode (tool programs in the sandbox) | `config.codeMode` on an `llm` node |
 
 A feature leaves this list when it has proven itself in use; it then becomes
 stable in the minor release that announces it.

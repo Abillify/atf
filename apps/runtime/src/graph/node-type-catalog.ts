@@ -982,6 +982,32 @@ const LLM: NodeTypeDoc = {
       ],
     },
     {
+      key: "codeMode",
+      kind: "object",
+      label: "Code mode (tool programs)",
+      advanced: true,
+      description:
+        "Adds the run_tool_program tool: the model writes a short JavaScript program that runs in the sandbox and calls the listed tools over an RPC bridge, so a multi-step job costs one model turn instead of one per call. Every bridged call still passes the full approval, authorization and guardrail chain; the container stays offline and only the final emit(value) reaches the conversation. Needs a deployment with SANDBOX_ENABLED and an assistant-bound session.",
+      fields: [
+        {
+          key: "enabled",
+          kind: "boolean",
+          label: "Enabled",
+          default: false,
+          description: "Turns code mode on for this node.",
+        },
+        {
+          key: "tools",
+          kind: "tool-list",
+          label: "Callable tools",
+          required: true,
+          description:
+            "Tool refs the program may call, exactly as written. Required when enabled; a call to anything else is refused at the bridge.",
+          example: ["crm/create_task", "search/search_documents"],
+        },
+      ],
+    },
+    {
       key: "allowTrailingAssistantTurn",
       kind: "boolean",
       label: "Allow trailing assistant turn",

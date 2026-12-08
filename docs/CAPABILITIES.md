@@ -446,6 +446,13 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   a hard security boundary (ADR 0006).
 - **Code sandbox.** Generated or tool-provided code executes in a resource-bounded container
   with network access off by default (`SANDBOX_ENABLED`, `SANDBOX_NETWORK_ENABLED`).
+- **Code mode (tool programs).** An `llm` node with `config.codeMode` gains one extra tool,
+  `run_tool_program`: the model writes a short JavaScript program that calls an allow-listed
+  set of MCP tools in sequence inside the sandbox, so a multi-step job costs one conversation
+  turn instead of one per call. Every bridged call passes the same approval, authorization,
+  taint, egress and guardrail chain as a direct tool call — a program cannot bypass them —
+  and only the program's final `emit(value)` reaches the model. The run pins the network off
+  and needs an assistant-bound session (ADR 0048).
 
 ## Human-in-the-loop approvals
 
