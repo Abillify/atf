@@ -20,6 +20,33 @@ releases:
 
 ### Added
 
+- **Runtime** (quarantined extraction step): a tool-less `llm` node can set
+  the new `config.quarantine` with a narrow `outputSchema` (ADR-0047 §5). The
+  node runs on the structured-output path and its result is checked against a
+  closed dialect — enums, numbers, booleans and strings that carry a `pattern`
+  or a `maxLength` of at most 200 — before anything is emitted. A parsable
+  output outside the dialect is rejected with the new
+  `quarantine_output_rejected` diagnostic and the node fails after its
+  retries instead of passing the value on; un-parsable text was already
+  rejected by the structured path, so no free-form model text ever crosses
+  the boundary. Every accepted value is registered in the value-level
+  provenance registry as untrusted with the source `quarantine/<nodeId>`, so
+  an argument policy on a following tool sees a produced value as untrusted
+  content and can deny it. The new module is `graph/quarantine.ts`; the
+  schema itself is validated at flow-load time, so an unsupported shape fails
+  the flow parse rather than the first execution.
+- **Runtime** (trusted-only node context): an `llm` node can set the new
+  `config.contextPolicy: "trusted-only"`. The node's prompt then keeps the
+  request's own text and the typed values earlier nodes produced, while the
+  injected retrieval context and every tool round whose serving MCP server is
+  not explicitly `contentTrust: "trusted"` is dropped (an unmapped tool is
+  treated as untrusted, same conservatism as the taint rule; a dropped tool
+  result takes its assistant `tool_call` round with it so the provider never
+  sees a dangling call). Together with `config.quarantine` this is the
+  reading half of ADR-0047 §5: a downstream node can act on the quarantined
+  facts without ever re-showing the untrusted text to a model. The
+  provenance registry is now also built when a flow uses either field, and
+  flows that configure neither take the untouched path.
 - **Runtime** (claim decomposition for verifiable grounding): the new module
   `graph/claims/decompose.ts` splits an answer into individual assertions
   (`Claim`: `id`, `text`, `char_span` into the answer, `citation_markers`) so a

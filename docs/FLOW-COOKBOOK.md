@@ -3,7 +3,7 @@
 
 # Flow cookbook
 
-Twelve patterns, one per recipe, each with the failure mode it prevents. [FLOWS.md](FLOWS.md)
+Thirteen patterns, one per recipe, each with the failure mode it prevents. [FLOWS.md](FLOWS.md)
 is the reference — every field, bound and operator. This document is the other half: which
 settings belong together, what a field does when the thing it depends on is missing, and why a
 recipe is wired the way it is.
@@ -15,7 +15,7 @@ passes the flow validator in CI:
 ```bash
 cd apps/runtime
 bun run scripts/cli.ts validate ../../deploy/examples/flows/cookbook/ --require-version
-# 12 file(s) checked — 12 valid, 0 invalid, 0 warning(s)
+# 13 file(s) checked — 13 valid, 0 invalid, 0 warning(s)
 ```
 
 So a snippet here is not a fragment that merely looks right. If a field changes, the recipe
@@ -747,6 +747,81 @@ way.
 **Reference.** [Settings on every node](FLOWS.md#settings-on-every-node) ·
 [Edges and conditions](FLOWS.md#edges-and-conditions) ·
 [Flow fields — `recovery`](FLOWS.md#flow-fields)
+
+---
+
+## Recipe 13 — extracting typed facts from untrusted text
+
+📄 [`13-quarantined-extraction.yaml`](../deploy/examples/flows/cookbook/13-quarantined-extraction.yaml)
+
+**Problem.** A retrieved document is attacker-controlled text. When an answering
+model reads it directly, a prompt hidden inside the document travels into the
+answer — and into any tool call the answer triggers. The pattern: an isolated
+extraction node reads the untrusted text but may only hand on a narrow typed
+object, and the answering node never sees the raw words.
+
+```yaml
+nodes:
+  - id: retrieve
+    type: retrieval
+    config: { collection: intake, topK: 5 }
+
+  - id: extract_facts
+    type: llm
+    config:
+      quarantine:
+        outputSchema:
+          type: object
+          properties:
+            urgency: { enum: [unknown, low, normal, high] }
+            item_count: { type: "integer", minimum: 0, maximum: 100000 }
+            ticket_ref: { type: string, pattern: "^[A-Z]{3}-[0-9]{4}$" }
+          required: [urgency]
+
+  - id: answer
+    type: llm
+    config:
+      contextPolicy: trusted-only
+```
+
+**How it works.** `config.quarantine` reuses the structured-output machinery —
+the node emits ONE JSON object — and adds two guarantees around it. First, the
+output must satisfy a narrow dialect: enums, numbers, booleans, and strings that
+carry a `pattern` or a `maxLength` of at most 200. There is no unbounded string
+in the dialect, so nothing that reads like a sentence can cross the boundary; a
+non-conforming output fails the node instead of being emitted. Second, every
+produced value is registered `untrusted` with source `quarantine/<nodeId>`, so
+an argument policy on a later tool call can require its arguments to come from
+the user rather than from extracted text.
+
+`config.contextPolicy: "trusted-only"` on the answering node closes the other
+half: the injected retrieval context and every tool result whose serving MCP
+server is not `contentTrust: "trusted"` are dropped from its prompt. What
+remains is the request's own text and the typed values earlier nodes produced —
+the quarantined JSON object is an assistant message, and the model acts on the
+extracted shape rather than on whatever the documents said.
+
+**Pitfalls.**
+
+- **The node must be tool-less.** A node that may only hand on a shape must not
+  be able to act at all; flow validation rejects `quarantine` together with
+  `tools`, and rejects the combination with `outputSchema` (the quarantine
+  schema *is* its output schema).
+- **Fail closed means fail.** A quarantined node never emits raw text, not even
+  on its last attempt — unlike a plain `outputSchema` node, which emits the raw
+  response when parsing never succeeded. That is the point: the fallback that
+  "keeps the answer alive" is exactly the leak this field exists to prevent.
+  Give the flow a `router` on `hasErrors` if a degraded path is wanted.
+- **`contextPolicy` is per node.** It filters the prompt of the node that sets
+  it; other nodes still see the raw context. And it drops whole tool rounds —
+  an assistant tool call and its result go together, because a dangling tool
+  call is rejected by the provider APIs.
+- **The dialect is validated at load.** A schema outside the dialect (a free
+  string, a nested object, an enum member longer than 200 characters) is a flow
+  validation error, not a runtime surprise.
+
+**Reference.** [`llm` settings](FLOWS.md#llm-llm) ·
+[CAPABILITIES.md](CAPABILITIES.md) — provenance and argument policies
 
 ---
 
