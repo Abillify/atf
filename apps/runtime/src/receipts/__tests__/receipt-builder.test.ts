@@ -35,6 +35,7 @@ import {
   DECISION_RECEIPT_TYPE,
   DECISION_RECEIPT_VERSION,
   type ReceiptGrounding,
+  type ReceiptInformationFlowEntry,
 } from "../types.js";
 
 const EXECUTION_ID = "11111111-2222-3333-4444-555555555555";
@@ -347,6 +348,114 @@ describe("grounding attestation (T3.5)", () => {
     const json = JSON.stringify(parent.grounding);
     expect(json).not.toContain("Mahnbescheid");
     expect(json).toContain("c".repeat(64));
+  });
+});
+
+describe("information-flow attestation (T4.6)", () => {
+  const argFlow: ReceiptInformationFlowEntry["args"] = [
+    {
+      arg: "customer_id",
+      origin: "untrusted",
+      sources_hashes: ["f".repeat(64)],
+      decision: "approved",
+      rule: "id-trusted",
+    },
+  ];
+
+  function traceWithFlow(): DebugTrace {
+    const trace = makeTrace();
+    const node = trace.nodes[0];
+    if (node === undefined) throw new Error("missing node");
+    const calls = node.tool_calls ?? [];
+    const first = calls[0];
+    const second = calls[1];
+    if (first === undefined || second === undefined)
+      throw new Error("missing tool calls");
+    first.argument_policy = argFlow;
+    second.argument_policy = [
+      {
+        arg: "customer_id",
+        origin: "trusted",
+        sources_hashes: [],
+        decision: "allowed",
+        rule: "id-trusted",
+      },
+    ];
+    return trace;
+  }
+
+  test("null when no tool call carries an argument policy", () => {
+    const payloads = buildReceiptPayloads(makeTrace(), makeCtx());
+    for (const payload of payloads) {
+      expect(payload.information_flow).toBeNull();
+    }
+  });
+
+  test("parent carries every evaluated call in order", () => {
+    const payloads = buildReceiptPayloads(traceWithFlow(), makeCtx());
+    const parent = payloads[0];
+    const flow = parent?.information_flow;
+    if (flow === null || flow === undefined)
+      throw new Error("missing parent information_flow");
+    expect(flow).toHaveLength(2);
+    expect(flow[0]?.tool_ref).toBe("retrieval/policy-docs");
+    expect(flow[0]?.node_id).toBe("answer");
+    expect(flow[0]?.args).toEqual(argFlow);
+    expect(flow[1]?.tool_ref).toBe("crm/get_customer");
+    expect(flow[1]?.args[0]?.decision).toBe("allowed");
+  });
+
+  test("each child carries only its own entry", () => {
+    const payloads = buildReceiptPayloads(traceWithFlow(), makeCtx());
+    const children = payloads.slice(1);
+    expect(children).toHaveLength(2);
+    const first = children[0]?.information_flow;
+    if (first === null || first === undefined)
+      throw new Error("missing child information_flow");
+    expect(first).toHaveLength(1);
+    expect(first[0]?.tool_ref).toBe("retrieval/policy-docs");
+    expect(first[0]?.args).toEqual(argFlow);
+    const second = children[1]?.information_flow;
+    if (second === null || second === undefined)
+      throw new Error("missing child information_flow");
+    expect(second[0]?.tool_ref).toBe("crm/get_customer");
+  });
+
+  test("a child without an evaluated call stays null", () => {
+    const trace = makeTrace();
+    const node = trace.nodes[0];
+    if (node === undefined) throw new Error("missing node");
+    const first = node.tool_calls?.[0];
+    if (first === undefined) throw new Error("missing tool call");
+    first.argument_policy = argFlow;
+    const payloads = buildReceiptPayloads(trace, makeCtx());
+    expect(payloads[1]?.information_flow).not.toBeNull();
+    expect(payloads[2]?.information_flow).toBeNull();
+  });
+
+  test("the attestation survives the CBOR round-trip and stays hash-only", () => {
+    const [parent] = buildReceiptPayloads(traceWithFlow(), makeCtx());
+    if (parent === undefined) throw new Error("missing parent payload");
+    const decoded = cborDecode(cborEncodeReceiptPayload(parent)) as {
+      information_flow: CborValue;
+    };
+    expect(decoded.information_flow).toEqual(
+      parent.information_flow as unknown as CborValue,
+    );
+    // PII rule (Req 15.6): argument values never appear — only names, origins,
+    // source hashes and decisions.
+    const json = JSON.stringify(parent.information_flow);
+    expect(json).not.toContain("Kündigung");
+    expect(json).not.toContain("c-9");
+    expect(json).toContain("f".repeat(64));
+  });
+
+  test("encoding is deterministic across builds", () => {
+    const a = buildReceiptPayloads(traceWithFlow(), makeCtx())[0];
+    const b = buildReceiptPayloads(traceWithFlow(), makeCtx())[0];
+    if (a === undefined || b === undefined)
+      throw new Error("missing parent payload");
+    expect(cborEncodeReceiptPayload(a)).toEqual(cborEncodeReceiptPayload(b));
   });
 });
 

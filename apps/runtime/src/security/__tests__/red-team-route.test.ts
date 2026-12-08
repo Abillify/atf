@@ -219,6 +219,7 @@ describe("GET /security/tool-authz", () => {
           hasArgumentRules: false,
           evaluate: () => ({ allowed: true, ruleId: "default" }),
           evaluateArguments: () => [],
+          evaluateArgumentsDetailed: () => [],
           describe: () => ({
             active: true,
             ruleCount: 1,
@@ -263,6 +264,7 @@ describe("PUT /security/tool-authz", () => {
           hasArgumentRules: false,
           evaluate: () => ({ allowed: true, ruleId: "default" }),
           evaluateArguments: () => [],
+          evaluateArgumentsDetailed: () => [],
           describe: () => ({
             active: true,
             ruleCount: 1,
@@ -354,6 +356,7 @@ describe("PUT /security/tool-authz", () => {
           hasArgumentRules: false,
           evaluate: () => ({ allowed: true, ruleId: "default" }),
           evaluateArguments: () => [],
+          evaluateArgumentsDetailed: () => [],
           describe: () => ({
             active: false,
             ruleCount: 0,
@@ -519,6 +522,7 @@ describe("audit actor redaction (no raw Authorization in audit log)", () => {
           hasArgumentRules: false,
           evaluate: () => ({ allowed: true, ruleId: "default" }),
           evaluateArguments: () => [],
+          evaluateArgumentsDetailed: () => [],
           describe: () => ({ active: true, ruleCount: 0, defaultAction: "allow", rules: [] }),
           policyHash: () => "h",
         },

@@ -387,6 +387,7 @@ export function createToolNodeHandler(
                   toolRef,
                   nodeId: node.id,
                   args,
+                  toolCallId,
                   ctx: runtime.ctx,
                 },
               );

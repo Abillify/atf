@@ -165,7 +165,7 @@ export interface AuthzDecision {
 }
 
 /**
- * One provenance gate that a call violates (ADR-0047): which rule asked for
+ * One origin gate that a call violates (ADR-0047): which rule asked for
  * the argument, what origin the value actually carries, and what the rule
  * wants to happen about it.
  */
@@ -177,6 +177,25 @@ export interface ArgumentViolation {
   origin: "untrusted" | "unknown";
   /** Registered sources behind the origin, empty for `unknown`. */
   sources: readonly string[];
+  onViolation: "approval" | "deny";
+}
+
+/**
+ * The full record of one rule-addressed argument on a call (T4.6): the
+ * origin it resolved to and whether that origin violated the rule. Unlike
+ * {@link ArgumentViolation} this also covers arguments that PASSED (a
+ * `trusted` origin, `violated: false`), which is what the receipt's
+ * `information_flow` attestation needs — a per-call record of every argument
+ * an origin policy actually looked at, not just the ones that tripped.
+ */
+export interface ArgumentEvaluation {
+  ruleId: string;
+  arg: string;
+  origin: "trusted" | "untrusted" | "unknown";
+  /** Registered sources behind the origin, empty for `trusted`/`unknown`. */
+  sources: readonly string[];
+  /** True when the origin failed `requireOrigin` (untrusted or unknown). */
+  violated: boolean;
   onViolation: "approval" | "deny";
 }
 
@@ -330,6 +349,22 @@ export interface ToolAuthzEngine {
     registry: ProvenanceRegistry,
   ): ArgumentViolation[];
 
+  /**
+   * The full per-argument record of the origin gates that apply to one call
+   * (T4.6): every rule-addressed argument the call carries, with its resolved
+   * origin and whether it violated the rule — including the arguments that
+   * PASSED. This is the source of the receipt's `information_flow`
+   * attestation, which needs a complete record of what an origin policy
+   * looked at, not just the violations. Returns an empty array when no rule
+   * uses `argumentRules`.
+   */
+  evaluateArgumentsDetailed(
+    toolId: string,
+    args: Record<string, unknown>,
+    ctx: RequestContext,
+    registry: ProvenanceRegistry,
+  ): ArgumentEvaluation[];
+
   /** Returns a read-only description of the loaded policy (for the dashboard). */
   describe(): ToolAuthzPolicyDescription;
 
@@ -397,6 +432,46 @@ class ToolAuthzEngineImpl implements ToolAuthzEngine {
     registry: ProvenanceRegistry,
   ): ArgumentViolation[] {
     const violations: ArgumentViolation[] = [];
+    for (const evaluation of this.eachArgumentEvaluation(
+      toolId,
+      args,
+      ctx,
+      registry,
+    )) {
+      if (!evaluation.violated) continue;
+      violations.push({
+        ruleId: evaluation.ruleId,
+        arg: evaluation.arg,
+        origin: evaluation.origin === "untrusted" ? "untrusted" : "unknown",
+        sources: evaluation.sources,
+        onViolation: evaluation.onViolation,
+      });
+      if (violations.length >= MAX_REPORTED_VIOLATIONS) break;
+    }
+    return violations;
+  }
+
+  evaluateArgumentsDetailed(
+    toolId: string,
+    args: Record<string, unknown>,
+    ctx: RequestContext,
+    registry: ProvenanceRegistry,
+  ): ArgumentEvaluation[] {
+    return [...this.eachArgumentEvaluation(toolId, args, ctx, registry)];
+  }
+
+  /**
+   * Shared scan behind {@link evaluateArguments} and
+   * {@link evaluateArgumentsDetailed}: one record per rule-addressed
+   * argument the call carries, in rule order, including the ones whose
+   * origin passed. The caller stops the generator once its report is full.
+   */
+  *eachArgumentEvaluation(
+    toolId: string,
+    args: Record<string, unknown>,
+    ctx: RequestContext,
+    registry: ProvenanceRegistry,
+  ): Generator<ArgumentEvaluation> {
     for (const rule of this.policy.rules) {
       if (rule.argumentRules === undefined || rule.argumentRules.length === 0)
         continue;
@@ -405,21 +480,20 @@ class ToolAuthzEngineImpl implements ToolAuthzEngine {
       for (const argRule of rule.argumentRules) {
         const value = resolveArgAddress(args, argRule.arg);
         // A call that carries no value for the address forwards nothing that
-        // could come from untrusted content — not a violation.
+        // could come from untrusted content — not a violation, and nothing
+        // to attest either.
         if (value === undefined) continue;
         const info = originOfArgument(registry, value);
-        if (info.origin === "trusted") continue;
-        violations.push({
+        yield {
           ruleId: rule.id,
           arg: argRule.arg,
-          origin: info.origin === "untrusted" ? "untrusted" : "unknown",
+          origin: info.origin,
           sources: info.sources,
+          violated: info.origin !== "trusted",
           onViolation: argRule.onViolation,
-        });
-        if (violations.length >= MAX_REPORTED_VIOLATIONS) return violations;
+        };
       }
     }
-    return violations;
   }
 
   evaluate(
@@ -462,6 +536,9 @@ class NoopToolAuthzEngine implements ToolAuthzEngine {
   evaluateArguments(): ArgumentViolation[] {
     return [];
   }
+  evaluateArgumentsDetailed(): ArgumentEvaluation[] {
+    return [];
+  }
   describe(): ToolAuthzPolicyDescription {
     return { active: false, ruleCount: 0, defaultAction: "allow", rules: [] };
   }
@@ -485,6 +562,9 @@ class DenyAllToolAuthzEngine implements ToolAuthzEngine {
     return { allowed: false, ruleId: "fail-closed", reason: this.denyReason };
   }
   evaluateArguments(): ArgumentViolation[] {
+    return [];
+  }
+  evaluateArgumentsDetailed(): ArgumentEvaluation[] {
     return [];
   }
   describe(): ToolAuthzPolicyDescription {

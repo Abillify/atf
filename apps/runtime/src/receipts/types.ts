@@ -179,6 +179,44 @@ export interface ReceiptGrounding {
 }
 
 /**
+ * One argument an origin policy checked on a tool call (T4.6). The VALUE of
+ * the argument is never in the receipt (PII constraint, Req 15.6) — only its
+ * resolved origin and the SHA-256 hex of each registered source ref, so a
+ * holder who knows the sources can confirm the provenance without the
+ * receipt leaking content or even the argument name's data (the `arg` is the
+ * rule-written address, e.g. `recipient`, not a value).
+ */
+export interface ReceiptInformationFlowArg {
+  /** The addressed argument (name or dotted path), as written in the rule. */
+  arg: string;
+  /** Origin the value resolved to at enforcement time. */
+  origin: "trusted" | "untrusted" | "unknown";
+  /** SHA-256 hex over each registered source ref; empty for `trusted`. */
+  sources_hashes: string[];
+  /**
+   * What became of this argument: `allowed` when its origin satisfied the
+   * rule; otherwise the outcome the violation produced — `approved` / `denied`
+   * through the approval gate, `no_gate` when no gate was configured.
+   */
+  decision: "allowed" | "approved" | "denied" | "no_gate";
+  /** ID of the rule that addressed the argument. */
+  rule: string;
+}
+
+/**
+ * One tool call an argument policy evaluated (T4.6, ADR-0047): the tool
+ * reference and one entry per rule-addressed argument the call carried.
+ */
+export interface ReceiptInformationFlowEntry {
+  /** Full tool reference, e.g. `crm/update`. */
+  tool_ref: string;
+  /** Graph node that made the call. */
+  node_id: string;
+  /** Every rule-addressed argument present on the call, in rule order. */
+  args: ReceiptInformationFlowArg[];
+}
+
+/**
  * The complete Decision_Receipt payload. Every field is CBOR-encodable
  * (strings, numbers, booleans, null, arrays, string-keyed maps). `undefined`
  * never appears — absent values are `null` or empty collections.
@@ -215,6 +253,15 @@ export interface DecisionReceiptPayload {
    * receipt carries it — tool-call receipts attest the call, not the answer.
    */
   grounding: ReceiptGrounding | null;
+  /**
+   * Argument-provenance attestation (T4.6, ADR-0047). Additive: `null` when
+   * no argument policy evaluated a tool call in this execution, so receipts
+   * issued before and after this field carry the same information for every
+   * deployment without `argumentRules`. The `chat_completion` receipt carries
+   * every evaluated call in execution order; a `tool_call` receipt carries
+   * only its own call's entry (or `null` when its call was not evaluated).
+   */
+  information_flow: ReceiptInformationFlowEntry[] | null;
 }
 
 /** A receipt after signing: payload plus the COSE_Sign1 wire form. */

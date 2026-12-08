@@ -23,10 +23,13 @@ import {
   type ApprovalRegistry,
   type PendingApproval,
 } from "../approval-gate.js";
+import { createHash } from "node:crypto";
 import type {
+  ArgumentEvaluation,
   ArgumentViolation,
   ToolAuthzEngine,
 } from "../tool-authz.js";
+import type { ReceiptInformationFlowArg } from "../../receipts/types.js";
 import type { ProvenanceRegistry } from "./registry.js";
 import type { RequestContext } from "../../types/monitoring.js";
 import type { NodeDiagnosticInput } from "../../types/debug-trace.js";
@@ -44,6 +47,20 @@ export interface ArgumentPolicyGuard {
     nodeId: string;
     outcome: "allowed" | "approved" | "denied" | "no_gate";
     violations: readonly ArgumentViolation[];
+  }) => void;
+  /**
+   * Sink for the per-call argument attestation (T4.6): every rule-addressed
+   * argument the call carried with its origin, hashed sources and the call's
+   * outcome. Called for EVERY evaluated call — a clean call included — so
+   * the receipt can attest what the policy looked at, not just what it
+   * rejected. Never throws.
+   */
+  onAttestation?: (info: {
+    toolCallId: string;
+    toolRef: string;
+    nodeId: string;
+    outcome: "allowed" | "approved" | "denied" | "no_gate";
+    evaluations: readonly ArgumentEvaluation[];
   }) => void;
 }
 
@@ -64,6 +81,7 @@ export function argumentPolicyGuardForRuntime(
     | "approvalGate"
     | "onApprovalRequired"
     | "onNodeDiagnostic"
+    | "onToolArgumentPolicy"
     | "metrics"
   >,
   nodeId: string,
@@ -85,6 +103,43 @@ export function argumentPolicyGuardForRuntime(
         outcome: info.outcome,
       });
     },
+    onAttestation: (info) => {
+      if (runtime.onToolArgumentPolicy === undefined) return;
+      runtime.onToolArgumentPolicy(
+        info.toolCallId,
+        info.evaluations.map((e) => argumentFlowArg(e, info.outcome)),
+      );
+    },
+  };
+}
+
+/**
+ * Project one evaluation onto the receipt's `information_flow` argument
+ * record (T4.6). Source refs are hashed (SHA-256, hex) so the attestation
+ * carries no clear-text references. The per-argument `decision` is `allowed`
+ * when the origin satisfied the rule — recording that an origin policy
+ * looked at the value and accepted it — and otherwise the outcome the
+ * violation produced through the gate (`approved` / `denied`) or `no_gate`
+ * when no gate was configured.
+ */
+function argumentFlowArg(
+  evaluation: ArgumentEvaluation,
+  outcome: "allowed" | "approved" | "denied" | "no_gate",
+): ReceiptInformationFlowArg {
+  const decision: ReceiptInformationFlowArg["decision"] =
+    evaluation.violated === false
+      ? "allowed"
+      : outcome === "approved" || outcome === "denied"
+        ? outcome
+        : "no_gate";
+  return {
+    arg: evaluation.arg,
+    origin: evaluation.origin,
+    sources_hashes: evaluation.sources.map((source) =>
+      createHash("sha256").update(source, "utf8").digest("hex"),
+    ),
+    decision,
+    rule: evaluation.ruleId,
   };
 }
 
@@ -114,6 +169,8 @@ export async function enforceArgumentPolicies(
     toolRef: string;
     nodeId: string;
     args: Record<string, unknown>;
+    /** Identifies the debug-trace tool call this enforcement belongs to (T4.6). */
+    toolCallId?: string;
     ctx: Pick<
       RequestContext,
       "executionId" | "clientId" | "userName" | "userEmail" | "userId"
@@ -127,7 +184,34 @@ export async function enforceArgumentPolicies(
     call.ctx as RequestContext,
     guard.registry,
   );
-  if (violations.length === 0) return { allowed: true };
+  // The attestation (T4.6) covers EVERY rule-addressed argument the call
+  // carried — including the ones that passed — so it needs the detailed
+  // pass. Only computed when a sink is wired; the enforcement result itself
+  // stays on the violations-only path above.
+  const attest = (
+    outcome: "allowed" | "approved" | "denied" | "no_gate",
+  ): void => {
+    if (guard.onAttestation === undefined || call.toolCallId === undefined)
+      return;
+    const detailed = guard.engine.evaluateArgumentsDetailed(
+      call.toolRef,
+      call.args,
+      call.ctx as RequestContext,
+      guard.registry,
+    );
+    if (detailed.length === 0) return;
+    guard.onAttestation({
+      toolCallId: call.toolCallId,
+      toolRef: call.toolRef,
+      nodeId: call.nodeId,
+      outcome,
+      evaluations: detailed,
+    });
+  };
+  if (violations.length === 0) {
+    attest("allowed");
+    return { allowed: true };
+  }
   const denied = violations.find((v) => v.onViolation === "deny");
   if (denied !== undefined) {
     guard.onOutcome?.({
@@ -136,6 +220,7 @@ export async function enforceArgumentPolicies(
       outcome: "denied",
       violations,
     });
+    attest("denied");
     return {
       allowed: false,
       reason: `blocked by argument policy (rule ${denied.ruleId}): ${describeViolations(violations)}`,
@@ -149,6 +234,7 @@ export async function enforceArgumentPolicies(
       outcome: "no_gate",
       violations,
     });
+    attest("no_gate");
     return {
       allowed: false,
       reason:
@@ -187,6 +273,7 @@ export async function enforceArgumentPolicies(
     outcome: decision.approved ? "approved" : "denied",
     violations,
   });
+  attest(decision.approved ? "approved" : "denied");
   if (decision.approved) return { allowed: true };
   return {
     allowed: false,

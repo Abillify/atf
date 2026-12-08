@@ -40,6 +40,7 @@ import type {
   ReceiptApproval,
   ReceiptCost,
   ReceiptGrounding,
+  ReceiptInformationFlowEntry,
   ReceiptModelUsage,
   ReceiptRetrievalSource,
   ReceiptToolCallRef,
@@ -275,6 +276,20 @@ export function cborEncodeReceiptPayload(
             })),
             supported_ratio: payload.grounding.supported_ratio,
           },
+    information_flow:
+      payload.information_flow === null
+        ? null
+        : payload.information_flow.map((entry) => ({
+            tool_ref: entry.tool_ref,
+            node_id: entry.node_id,
+            args: entry.args.map((a) => ({
+              arg: a.arg,
+              origin: a.origin,
+              sources_hashes: [...a.sources_hashes],
+              decision: a.decision,
+              rule: a.rule,
+            })),
+          })),
   });
 }
 
@@ -360,7 +375,35 @@ function basePayload(
     // Set by buildReceiptPayloads for the chat-completion receipt; tool-call
     // children attest the call, not the answer, and keep `null`.
     grounding: null,
+    // Set by buildReceiptPayloads from the trace's per-call argument-policy
+    // attestations (T4.6); `null` when no argument policy evaluated a call.
+    information_flow: null,
   };
+}
+
+/**
+ * The information-flow attestation for this execution (T4.6): the
+ * per-call `argument_policy` records the argument-policy guard attached to
+ * debug-trace tool calls, projected onto receipt entries in execution order.
+ * `null` when no argument policy evaluated any call (no `argumentRules` in
+ * force, or no provenance registry) — a deployment without argument policies
+ * produces byte-identical receipts to before this field existed.
+ */
+function collectInformationFlow(
+  trace: DebugTrace,
+): ReceiptInformationFlowEntry[] | null {
+  const entries: ReceiptInformationFlowEntry[] = [];
+  for (const node of trace.nodes) {
+    for (const call of node.tool_calls ?? []) {
+      if (call.argument_policy === undefined) continue;
+      entries.push({
+        tool_ref: call.name,
+        node_id: node.node_id,
+        args: call.argument_policy,
+      });
+    }
+  }
+  return entries.length > 0 ? entries : null;
 }
 
 /**
@@ -418,6 +461,7 @@ export function buildReceiptPayloads(
 ): DecisionReceiptPayload[] {
   const parent = basePayload(trace, ctx);
   parent.grounding = collectGrounding(trace);
+  parent.information_flow = collectInformationFlow(trace);
   const calls = allToolCalls(trace);
   parent.tool_calls = calls.map(({ nodeId, call }) =>
     toolCallRef(nodeId, call),
@@ -442,6 +486,18 @@ export function buildReceiptPayloads(
       call.result === null || call.result === undefined
         ? ""
         : sha256Canonical(call.result);
+    // A child attests only ITS call's argument flow (T4.6), never the
+    // sibling calls the parent aggregates.
+    child.information_flow =
+      call.argument_policy === undefined
+        ? null
+        : [
+            {
+              tool_ref: call.name,
+              node_id: nodeId,
+              args: call.argument_policy,
+            },
+          ];
     out.push(child);
   }
   return out;

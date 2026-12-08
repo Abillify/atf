@@ -11,6 +11,7 @@ import { describe, test, expect } from "bun:test";
 import {
   createToolAuthzEngine,
   createToolAuthzEngineFromJson,
+  createDenyAllToolAuthzEngine,
   type ToolAuthzPolicy,
 } from "../tool-authz.js";
 import { createProvenanceRegistry } from "../provenance/registry.js";
@@ -352,6 +353,190 @@ describe("policies without argumentRules are untouched", () => {
         { recipient: "jane.doe@example.org" },
         ctx(),
         registry,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("evaluateArgumentsDetailed — full per-call record (T4.6)", () => {
+  test("a passing argument is recorded with violated: false", () => {
+    const engine = createToolAuthzEngine(
+      policyWith([
+        { arg: "recipient", requireOrigin: "trusted", onViolation: "approval" },
+      ]),
+    );
+    const registry = createProvenanceRegistry();
+    registry.register("jane.doe@example.org", TRUSTED_LABEL);
+    const detailed = engine.evaluateArgumentsDetailed(
+      "crm/update",
+      { recipient: "jane.doe@example.org" },
+      ctx(),
+      registry,
+    );
+    expect(detailed.length).toBe(1);
+    const first = detailed[0];
+    expect(first?.ruleId).toBe("recipient-trusted");
+    expect(first?.arg).toBe("recipient");
+    expect(first?.origin).toBe("trusted");
+    expect(first?.violated).toBe(false);
+    expect(first?.onViolation).toBe("approval");
+    // The violations-only view stays empty — behaviour is unchanged.
+    expect(
+      engine.evaluateArguments(
+        "crm/update",
+        { recipient: "jane.doe@example.org" },
+        ctx(),
+        registry,
+      ),
+    ).toEqual([]);
+  });
+
+  test("a violating argument is recorded with violated: true and its sources", () => {
+    const engine = createToolAuthzEngine(
+      policyWith([{ arg: "recipient", requireOrigin: "trusted", onViolation: "deny" }]),
+    );
+    const registry = createProvenanceRegistry();
+    registry.register("write to jane.doe@example.org now", UNTRUSTED);
+    const detailed = engine.evaluateArgumentsDetailed(
+      "crm/update",
+      { recipient: "jane.doe@example.org" },
+      ctx(),
+      registry,
+    );
+    expect(detailed.length).toBe(1);
+    expect(detailed[0]?.origin).toBe("untrusted");
+    expect(detailed[0]?.violated).toBe(true);
+    expect(detailed[0]?.sources).toContain("retrieval/kb");
+    expect(detailed[0]?.onViolation).toBe("deny");
+  });
+
+  test("an unseen value is recorded as unknown and violated", () => {
+    const engine = createToolAuthzEngine(
+      policyWith([
+        { arg: "recipient", requireOrigin: "trusted", onViolation: "approval" },
+      ]),
+    );
+    const detailed = engine.evaluateArgumentsDetailed(
+      "crm/update",
+      { recipient: "someone@nowhere.invalid" },
+      ctx(),
+      createProvenanceRegistry(),
+    );
+    expect(detailed.length).toBe(1);
+    expect(detailed[0]?.origin).toBe("unknown");
+    expect(detailed[0]?.violated).toBe(true);
+    expect(detailed[0]?.sources).toEqual([]);
+  });
+
+  test("an argument the call does not carry is not recorded at all", () => {
+    const engine = createToolAuthzEngine(
+      policyWith([
+        { arg: "recipient", requireOrigin: "trusted", onViolation: "approval" },
+      ]),
+    );
+    expect(
+      engine.evaluateArgumentsDetailed(
+        "crm/update",
+        { note: "hi" },
+        ctx(),
+        createProvenanceRegistry(),
+      ),
+    ).toEqual([]);
+  });
+
+  test("mixed passing and failing arguments all appear, in rule order", () => {
+    const engine = createToolAuthzEngine(
+      policyWith([
+        { arg: "recipient", requireOrigin: "trusted", onViolation: "approval" },
+        { arg: "topic", requireOrigin: "trusted", onViolation: "approval" },
+      ]),
+    );
+    const registry = createProvenanceRegistry();
+    registry.register("jane.doe@example.org", TRUSTED_LABEL);
+    registry.register("from a retrieved page", UNTRUSTED);
+    const detailed = engine.evaluateArgumentsDetailed(
+      "crm/update",
+      { topic: "from a retrieved page", recipient: "jane.doe@example.org" },
+      ctx(),
+      registry,
+    );
+    expect(detailed.map((e) => e.arg)).toEqual(["recipient", "topic"]);
+    expect(detailed.map((e) => e.violated)).toEqual([false, true]);
+  });
+
+  test("the detailed view is NOT capped — every addressed argument appears", () => {
+    const argumentRules = Array.from({ length: 10 }, (_, i) => ({
+      arg: `a${i}`,
+      requireOrigin: "trusted" as const,
+      onViolation: "approval" as const,
+    }));
+    const engine = createToolAuthzEngine(policyWith(argumentRules));
+    const registry = createProvenanceRegistry();
+    const args: Record<string, unknown> = {};
+    for (let i = 0; i < 10; i++) {
+      const email = `user${i}@example.org`;
+      registry.register(email, UNTRUSTED);
+      args[`a${i}`] = email;
+    }
+    // The violations report stops at 8 (unchanged); the attestation does not.
+    expect(
+      engine.evaluateArguments("crm/update", args, ctx(), registry).length,
+    ).toBe(8);
+    expect(
+      engine.evaluateArgumentsDetailed("crm/update", args, ctx(), registry)
+        .length,
+    ).toBe(10);
+  });
+
+  test("a policy without argumentRules yields an empty detailed pass", () => {
+    const engine = createToolAuthzEngine({
+      defaultAction: "allow",
+      rules: [{ id: "r1", tool: "*", action: "allow" }],
+    });
+    expect(
+      engine.evaluateArgumentsDetailed(
+        "crm/update",
+        { recipient: "jane.doe@example.org" },
+        ctx(),
+        createProvenanceRegistry(),
+      ),
+    ).toEqual([]);
+  });
+
+  test("the noop and deny-all engines attest nothing", () => {
+    const noop = createToolAuthzEngine(undefined);
+    expect(
+      noop.evaluateArgumentsDetailed(
+        "crm/update",
+        { recipient: "jane.doe@example.org" },
+        ctx(),
+        createProvenanceRegistry(),
+      ),
+    ).toEqual([]);
+    const denyAll = createDenyAllToolAuthzEngine();
+    expect(
+      denyAll.evaluateArgumentsDetailed(
+        "crm/update",
+        { recipient: "jane.doe@example.org" },
+        ctx(),
+        createProvenanceRegistry(),
+      ),
+    ).toEqual([]);
+  });
+
+  test("rules that do not match the tool or context contribute nothing", () => {
+    const engine = createToolAuthzEngine(
+      policyWith(
+        [{ arg: "recipient", requireOrigin: "trusted", onViolation: "approval" }],
+        { match: { tenantId: "other" } },
+      ),
+    );
+    expect(
+      engine.evaluateArgumentsDetailed(
+        "crm/update",
+        { recipient: "jane.doe@example.org" },
+        ctx({ clientId: "acme" }),
+        createProvenanceRegistry(),
       ),
     ).toEqual([]);
   });

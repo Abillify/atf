@@ -62,6 +62,7 @@ function fixturePayload(
     finished_at: "2026-01-01T00:00:01.000Z",
     response_hash: "a".repeat(64),
     grounding: null,
+    information_flow: null,
   };
 }
 

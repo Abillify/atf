@@ -582,6 +582,16 @@ export interface DebugToolCall {
       source_tool_call_id?: string;
     };
   };
+  /**
+   * Argument-provenance attestation recorded when an argument policy
+   * (ADR-0047) evaluated THIS call (T4.6). One entry per rule-addressed
+   * argument the call carried — including the ones whose origin passed —
+   * with the call's outcome. Absent when no argument policy ran on the call
+   * (no `argumentRules` in force, or the call never reached the guard). The
+   * receipt builder projects this onto the Decision_Receipt's
+   * `information_flow` field; the trace is the single plumbing path.
+   */
+  argument_policy?: import("../receipts/types.js").ReceiptInformationFlowEntry["args"];
   /** Execution wall-clock time in seconds (rounded to 3 decimal places). */
   exec_time_seconds?: number;
   /** ISO-8601 timestamp when the tool call was initiated. */

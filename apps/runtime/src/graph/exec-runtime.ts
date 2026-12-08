@@ -279,6 +279,18 @@ export interface ExecRuntime {
     >,
   ) => void;
   /**
+   * Records the argument-policy attestation for one tool call (T4.6): every
+   * rule-addressed argument the call carried, its resolved origin, hashed
+   * sources and the call's outcome. Called by the argument-policy guard at
+   * every enforcement point — clean calls included — and stored on the
+   * owning debug-trace tool call for the receipt builder. No-op without a
+   * debug store.
+   */
+  onToolArgumentPolicy?: (
+    toolCallId: string,
+    args: import("../receipts/types.js").ReceiptInformationFlowArg[],
+  ) => void;
+  /**
    * Optionally wraps one model-initiated tool execution after its effective
    * arguments are known but before journaling or external dispatch. Coverage
    * assignments use this to single-flight semantically identical read-only
