@@ -516,6 +516,27 @@ releases:
   the modules exist, and it states the limits (provenance is best-effort, a
   reformulated value escapes lookup, the trusted user is a policy fiction) as
   well as what is decided.
+- **Docs** (code mode): new
+  [ADR-0048](docs/adr/0048-tool-programs-in-the-sandbox.md),
+  *Tool programs in the sandbox* (Proposed). It records the shape of a code
+  mode for tools: a node opts in with `config.codeMode`
+  (`enabled`/`tools`), the model then gets one `run_tool_program` tool whose
+  JavaScript runs in the existing hardened container, and every tool call the
+  program makes returns over a stdio JSON-RPC bridge through the same chain
+  the deterministic tool node applies — tool authorization, argument
+  policies, taint, approval, egress DLP, trace and audit — so receipts and
+  the `information_flow` attestation cover code mode without new fields.
+  Allow-list membership is checked before the chain, never instead of it;
+  code mode pins `network: none` even where the sandbox allows egress;
+  budgets (calls, frame size, output, time) bound the program; the autonomy
+  decision of the sandbox policy still gates running model-authored code at
+  all, and per-call approvals still gate each consequential action inside it.
+  Only the emitted final value reaches the model context — the token
+  argument and a security property at once. No behaviour change and no new
+  variable yet — the ADR fixes the design before the modules exist, and it
+  states the limits (provenance stays best-effort through reformatting, the
+  container remains the escape boundary, the debug trace becomes the primary
+  diagnostic surface) as well as what is decided.
 
 ## [0.32.5] - 2026-12-01
 

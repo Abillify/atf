@@ -57,6 +57,7 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0045 | [Asymmetric approval tokens in the Gate](0045-asymmetric-approval-tokens-in-the-gate.md) | Accepted  |
 | 0046 | [Verifiable claim-level grounding](0046-verifiable-claim-level-grounding.md) | Proposed  |
 | 0047 | [Value-level provenance and argument policies](0047-value-level-provenance-and-argument-policies.md) | Proposed  |
+| 0048 | [Tool programs in the sandbox](0048-tool-programs-in-the-sandbox.md) | Proposed  |
 
 ## Conventions
 
