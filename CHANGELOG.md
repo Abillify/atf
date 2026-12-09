@@ -20,6 +20,13 @@ releases:
 
 ### Added
 
+- **Tooling** (T11.1): `bun run config-inventory [--out <file>]` classifies every variable of the
+  configuration reference by presets that set it, security relevance (by name), number of source files
+  that read it and presence on the essentials page, and lists deprecation proposals (declared but
+  not read; read in one place without default). Proposals only; security-relevant, required, preset-set
+  and essential variables are never listed. The report goes outside the repository (a path inside it is
+  refused).
+
 - **Runtime** (experimental, ADR 0052): `MEMORY_CONSOLIDATION=on` makes long-term memory
   bitemporal. Facts carry `validFrom`, `validTo`, `recordedAt`, `supersededBy`,
   `sourceExecutionId`, `sourceTrust` and `confidence` in the vector store's metadata (no schema
