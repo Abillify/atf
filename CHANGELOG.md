@@ -605,6 +605,12 @@ releases:
 
 ### Security
 
+- **Runtime/Gate/Search**: `ws` 8.23.0 (root override) for CVE-2026-140009.
+  `ws` arrives transitively through `mqtt` and `langsmith`; the override pins the
+  patched release across the workspace images.
+- **Outpost Desktop**: `serde_json` 1.0.157 for RUSTSEC-2026-0649, -0650 and -0659;
+  yanked `pin-project-lite`, `serde` and `async-executor` releases replaced.
+
 - **Runtime** (memory poisoning): new `MEMORY_CAPTURE_ON_TAINT`
   (`allow` = default = historical behaviour, `skip` set by the `regulated`
   profiles). With `skip`, an execution whose taint fired stores nothing
