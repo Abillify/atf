@@ -21,7 +21,7 @@
         "build": "bun build ./src/index.ts ./src/browser.ts --outdir ./dist --target bun"
     },
     "dependencies": {
-        "jose": "6.2.15",
+        "jose": "6.2.19",
         "undici": "8.12.4"
     },
     "devDependencies": {
