@@ -388,6 +388,31 @@ resolve per run. `$include.subflows` merges a fragment's nodes and edges into th
 they had been written here; `$include.patches` then adjusts one setting of an included node by
 id instead of forking the fragment.
 
+**One setting for every node of a type.** `$include.patches` names single nodes, so it cannot say
+"every `llm` node". `nodeDefaults` does:
+
+```yaml
+nodeDefaults:
+  llm:
+    llm: { shortcut: fast }
+    tools: [vectorsearch/search, vectorsearch/get]
+    config: { maxToolSteps: 3 }
+
+nodes:
+  - id: triage
+    type: llm                      # gets all three defaults
+  - id: answer
+    type: llm
+    tools: [vectorsearch/search]   # replaces the default list
+    config: { maxToolSteps: null } # drops the default key
+```
+
+Each node starts from the defaults of its type and its own fields win: objects merge, arrays and
+scalars replace, `null` drops the key. The defaults cannot set `id` or `type`, and they apply to
+nodes merged in from sub-flows as well. A shortcut, a `{{vars.*}}` placeholder or a prompt include
+inside the defaults resolves on each node, exactly as if it had been written there. The editor
+form keeps `nodeDefaults` as written; the loaded flow carries the effective nodes.
+
 **Pitfalls.**
 
 - **An include brings nodes in, it does not place them.** Every node must be reachable from the

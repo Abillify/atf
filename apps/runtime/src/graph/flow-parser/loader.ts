@@ -27,6 +27,7 @@ import {
 } from "./validate.js";
 import {
   applyIncludePatches,
+  applyNodeDefaults,
   FlowIncludeError,
   resolveFlowIncludes,
   resolveFlowSourceIncludes,
@@ -159,6 +160,9 @@ export function expandFlowSource(
       if (!(error instanceof FlowIncludeError)) throw error;
     }
   }
+  // The editor's semantic checks see the effective nodes; a malformed
+  // `nodeDefaults` is reported when the flow loads, so expansion carries on.
+  applyNodeDefaults(clone);
   makeFlowValueResolver(flowsDir)(clone, undefined, fileName);
   return clone;
 }

@@ -10,6 +10,7 @@
  */
 
 import { z } from "zod";
+import { applyNodeDefaults, NODE_DEFAULTS_KEY } from "./normalize.js";
 import { isKnownProviderName } from "../../config/providers.js";
 import type {
 	FlowDefinition,
@@ -1421,6 +1422,12 @@ export const FlowDefinitionSchema: z.ZodType<FlowDefinition> = z.object({
 		.describe(
 			"Connections between nodes; 0–500. The run starts at the first node; a node without an outgoing edge ends it. In a flow file optional when `metadata.$include` merges them in.",
 		),
+	nodeDefaults: z
+		.record(z.string(), z.record(z.string(), z.unknown()))
+		.optional()
+		.describe(
+			"Defaults per node type: `{ <type>: <partial node> }` (for example `llm: { llm: { shortcut: fast }, tools: [...] }`). Every node of that type starts from the defaults and its own fields win: objects merge recursively, arrays and scalars replace, `null` drops the default key. The partial node must not set `id` or `type`. Applies to nodes merged in from sub-flows too. Expanded at load; the runtime definition carries the effective nodes.",
+		),
 	metadata: z
 		.record(z.string(), z.unknown())
 		.optional()
@@ -1504,7 +1511,41 @@ export type ValidationResult =
  * 4. Conditions syntax validity (non-empty string check)
  *
  */
+/**
+ * Applies `nodeDefaults` to a copy of `raw` (the input is not mutated). Input
+ * without them is returned as is.
+ */
+function expandNodeDefaults(
+	raw: unknown,
+): { ok: true; raw: unknown } | { ok: false; result: ValidationResult } {
+	if (
+		typeof raw !== "object" ||
+		raw === null ||
+		Array.isArray(raw) ||
+		!(NODE_DEFAULTS_KEY in raw)
+	) {
+		return { ok: true, raw };
+	}
+	const clone = structuredClone(raw) as Record<string, unknown>;
+	const problem = applyNodeDefaults(clone);
+	if (problem !== undefined) {
+		return {
+			ok: false,
+			result: {
+				success: false,
+				error: { reason: problem, details: { nodeDefaults: problem } },
+			},
+		};
+	}
+	return { ok: true, raw: clone };
+}
+
 export function validateFlowDefinition(raw: unknown): ValidationResult {
+	// Step 0: `nodeDefaults` become part of the nodes (a no-op for a flow
+	// without them, and after `validateFlowSource` has already expanded them).
+	const expanded = expandNodeDefaults(raw);
+	if (!expanded.ok) return expanded.result;
+	raw = expanded.raw;
 	// Step 1: Zod schema validation
 	const zodResult = FlowDefinitionSchema.safeParse(raw);
 	if (!zodResult.success) {
@@ -1598,6 +1639,12 @@ export function validateFlowSource(
 	if (typeof raw !== "object" || raw === null) {
 		return validateFlowDefinition(raw);
 	}
+
+	// `nodeDefaults` first: variables and model shortcuts inside them must be
+	// resolved on the nodes they land on.
+	const withDefaults = expandNodeDefaults(raw);
+	if (!withDefaults.ok) return withDefaults.result;
+	raw = withDefaults.raw;
 
 	// Validate against default variable values for full correctness checking.
 	const defaultsClone = structuredClone(raw) as Record<string, unknown>;

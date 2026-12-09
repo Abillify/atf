@@ -655,6 +655,11 @@ export interface FlowDefinition {
    */
   pricing?: Record<string, FlowModelPrice>;
   /**
+   * Authoring-only defaults per node type; expanded onto the nodes at load, so a
+   * loaded definition no longer carries it.
+   */
+  nodeDefaults?: Record<string, Record<string, unknown>>;
+  /**
    * Data classifications this flow processes (e.g. `["personal", "financial"]`)
    * — declared once for the whole flow so the compliance policy engine's
    * `dataRules` (`compliance-policy.yaml`, ADR-0009) can enforce provider/region

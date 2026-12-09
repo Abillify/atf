@@ -169,6 +169,52 @@ export function deepMergePatch(
   }
 }
 
+/** Top-level flow key holding per-node-type defaults (see {@link applyNodeDefaults}). */
+export const NODE_DEFAULTS_KEY = "nodeDefaults";
+
+/**
+ * Expands `nodeDefaults` of a flow onto its nodes, in place, and removes the
+ * key (so a second call is a no-op and the runtime definition carries only the
+ * effective nodes). `nodeDefaults` maps a node type to a partial node; for every
+ * node of that type the defaults are the base and the node wins: objects merge
+ * recursively, arrays and scalars of the node replace the default, `null` in
+ * the node drops the default key. A flow without `nodeDefaults` is untouched.
+ * Returns an error message for a malformed `nodeDefaults`, else undefined.
+ */
+export function applyNodeDefaults(raw: Record<string, unknown>): string | undefined {
+  if (!(NODE_DEFAULTS_KEY in raw)) return undefined;
+  const defaults = raw[NODE_DEFAULTS_KEY];
+  if (defaults === undefined) {
+    delete raw[NODE_DEFAULTS_KEY];
+    return undefined;
+  }
+  if (!isPlainObject(defaults)) {
+    return "nodeDefaults must map node types to partial nodes";
+  }
+  for (const [type, partial] of Object.entries(defaults)) {
+    if (type.trim().length === 0) return "nodeDefaults has an empty node type";
+    if (!isPlainObject(partial)) {
+      return `nodeDefaults.${type} must be an object`;
+    }
+    for (const forbidden of ["id", "type"]) {
+      if (forbidden in partial) {
+        return `nodeDefaults.${type} must not set "${forbidden}"`;
+      }
+    }
+  }
+  const nodes = Array.isArray(raw.nodes) ? raw.nodes : [];
+  raw.nodes = nodes.map((node) => {
+    if (!isPlainObject(node) || typeof node.type !== "string") return node;
+    const base = defaults[node.type];
+    if (!isPlainObject(base)) return node;
+    const merged = structuredClone(base);
+    deepMergePatch(merged, node);
+    return merged;
+  });
+  delete raw[NODE_DEFAULTS_KEY];
+  return undefined;
+}
+
 /**
  * Applies `$include.patches` to the nodes of `raw`. Throws a
  * {@link FlowIncludeError} for a malformed patch set, an id that matches no
@@ -613,6 +659,16 @@ export function resolveFlowIncludes(
   onWarning?: (reason: string) => void,
 ): void {
   resolvePromptIncludes(raw, flowsDir, fileName);
+  // `nodeDefaults` hold partial nodes of their own: resolve their prompt
+  // includes here, so the defaults are complete when they are applied later.
+  const defaults = raw[NODE_DEFAULTS_KEY];
+  if (isPlainObject(defaults)) {
+    resolvePromptIncludes(
+      { nodes: Object.values(defaults).filter(isPlainObject) },
+      flowsDir,
+      fileName,
+    );
+  }
   mergeSubflows(raw, flowsDir, fileName, true, onWarning);
 }
 

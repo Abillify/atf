@@ -20,6 +20,12 @@ releases:
 
 ### Added
 
+- **Runtime** (T11.2): flows take an optional `nodeDefaults: { <node type>: <partial node> }`.
+  Every node of the type starts from the defaults and its own fields win (objects merge, arrays and
+  scalars replace, `null` drops the key); sub-flow nodes included. `$include.patches` could only
+  name single nodes. Expanded at load, so the loaded definition carries the effective nodes; flows
+  without the field load exactly as before. `docs/FLOWS.md` and `flow.schema.json` regenerated.
+
 - **Tooling** (T11.1): `bun run config-inventory [--out <file>]` classifies every variable of the
   configuration reference by presets that set it, security relevance (by name), number of source files
   that read it and presence on the essentials page, and lists deprecation proposals (declared but
