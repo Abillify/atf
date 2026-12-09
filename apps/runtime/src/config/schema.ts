@@ -412,6 +412,8 @@ export interface AppConfig {
    * routing, caching and cascades saved. Unset: no savings report.
    */
   finopsBaselineModel?: string;
+  /** Mounts the OpenAI-compatible Batch API (`/v1/files`, `/v1/batches`). Experimental. Default off. */
+  batchApiEnabled?: boolean;
   /** Per-provider/model energy-factor overrides (JSON array) for the FinOps CO2 report. */
   co2EnergyFactors?: import("../observability/finops.js").EnergyFactor[];
   /** Unified request authentication mode. When omitted, legacy verifier settings are inferred. */
@@ -1889,6 +1891,12 @@ export const EnvSchema = z.object({
     .min(0)
     .max(100000)
     .default(100),
+  // `undefined` rather than `false` when off, so the effective defaults of an
+  // existing deployment stay exactly what they were.
+  BATCH_API_ENABLED: z
+    .string()
+    .optional()
+    .transform((raw): boolean | undefined => (raw === "true" || raw === "1" ? true : undefined)),
   RESPONSE_CACHE_ENABLED: z
     .string()
     .optional()

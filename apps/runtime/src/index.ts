@@ -1116,6 +1116,7 @@ if (import.meta.main) {
     app,
     config,
     logger,
+    storeFactory,
     flowRegistry,
     database,
     analysisArtifactStore,

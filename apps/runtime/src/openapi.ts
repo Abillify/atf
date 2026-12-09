@@ -311,6 +311,20 @@ const META_RULES: Array<
     auth: "bearer",
   },
   {
+    prefix: "/v1/files",
+    tag: "Inference",
+    summary:
+      "OpenAI-compatible file upload for the Batch API (BATCH_API_ENABLED=true, experimental); files belong to the submitting tenant or credential",
+    auth: "bearer",
+  },
+  {
+    prefix: "/v1/batches",
+    tag: "Inference",
+    summary:
+      "OpenAI-compatible Batch API (BATCH_API_ENABLED=true, experimental): each line runs as a governed chat completion",
+    auth: "bearer",
+  },
+  {
     prefix: "/v1/rerank",
     tag: "Inference",
     summary:

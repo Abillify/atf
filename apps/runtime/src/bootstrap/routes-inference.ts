@@ -43,6 +43,10 @@ import { createAnalysisArtifactsRouter } from "../routes/analysis-artifacts.js";
 import { createChatRouter } from "../routes/chat.js";
 import { createHealthRouter } from "../routes/health.js";
 import { createJobsRouter } from "../routes/jobs.js";
+import { createBatchRouter } from "../routes/batch.js";
+import { BatchRunner } from "../batch/batch-runner.js";
+import { BatchStores, type StoredBatch, type StoredFile } from "../batch/batch-store.js";
+import type { StoreFactory } from "../db/store/index.js";
 import { createMediaRouter } from "../routes/media.js";
 import { aiDisclosureMiddleware } from "../middleware/ai-disclosure.js";
 import { createModelsRouter } from "../routes/models.js";
@@ -109,6 +113,8 @@ export interface InferenceRouteDeps {
   graphEngine: GraphEngineService;
   monitoringService: MonitoringServiceInterface;
   flowDispatcher: FlowDispatcher;
+  /** Backing for the Batch API's files and batch records (BATCH_API_ENABLED). */
+  storeFactory?: StoreFactory;
   /** Lazy read of the compliance policy — the loader is built in the management plane. */
   getCompliancePolicy: () => CompliancePolicy | undefined;
   /** Lazy read of the loader's `enforcementBlocked` (invalid policy, none loaded). */
@@ -399,6 +405,23 @@ export async function registerInferenceRoutes(
   if (jobStore !== undefined) {
     app.route("/", createJobsRouter(jobStore));
     logger.info("Async job status API enabled at /v1/jobs/:id");
+  }
+
+  // Batch API (T14.15, experimental): `/v1/files` and `/v1/batches`. Only with
+  // BATCH_API_ENABLED=true. Each line runs as a normal chat request through
+  // this very app, so every governance step applies.
+  if (config.batchApiEnabled === true && deps.storeFactory !== undefined) {
+    const stores = new BatchStores(
+      deps.storeFactory.keyValue<string, StoredFile>("batch-files"),
+      deps.storeFactory.keyValue<string, StoredBatch>("batches"),
+    );
+    const runner = new BatchRunner(
+      stores,
+      (request) => Promise.resolve(app.fetch(request)),
+      logger.child({ component: "batch" }),
+    );
+    app.route("/", createBatchRouter({ stores, runner }));
+    logger.info("Batch API enabled at /v1/files and /v1/batches (experimental)");
   }
 
   // Governed proxy endpoints (T14.14, decision D7): `POST /v1/embeddings`,

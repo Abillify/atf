@@ -833,6 +833,343 @@
         "x-enabled-when": "jobStore !== undefined"
       }
     },
+    "/v1/files": {
+      "post": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible file upload for the Batch API (BATCH_API_ENABLED=true, experimental); files belong to the submitting tenant or credential",
+        "operationId": "post__v1_files",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.batchApiEnabled === true && deps.storeFactory !== undefined"
+      }
+    },
+    "/v1/files/{id}": {
+      "get": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible file upload for the Batch API (BATCH_API_ENABLED=true, experimental); files belong to the submitting tenant or credential",
+        "operationId": "get__v1_files_id_",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.batchApiEnabled === true && deps.storeFactory !== undefined"
+      },
+      "delete": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible file upload for the Batch API (BATCH_API_ENABLED=true, experimental); files belong to the submitting tenant or credential",
+        "operationId": "delete__v1_files_id_",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.batchApiEnabled === true && deps.storeFactory !== undefined"
+      }
+    },
+    "/v1/files/{id}/content": {
+      "get": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible file upload for the Batch API (BATCH_API_ENABLED=true, experimental); files belong to the submitting tenant or credential",
+        "operationId": "get__v1_files_id_content",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.batchApiEnabled === true && deps.storeFactory !== undefined"
+      }
+    },
+    "/v1/batches": {
+      "post": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible Batch API (BATCH_API_ENABLED=true, experimental): each line runs as a governed chat completion",
+        "operationId": "post__v1_batches",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.batchApiEnabled === true && deps.storeFactory !== undefined"
+      }
+    },
+    "/v1/batches/{id}": {
+      "get": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible Batch API (BATCH_API_ENABLED=true, experimental): each line runs as a governed chat completion",
+        "operationId": "get__v1_batches_id_",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.batchApiEnabled === true && deps.storeFactory !== undefined"
+      }
+    },
+    "/v1/batches/{id}/cancel": {
+      "post": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible Batch API (BATCH_API_ENABLED=true, experimental): each line runs as a governed chat completion",
+        "operationId": "post__v1_batches_id_cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.batchApiEnabled === true && deps.storeFactory !== undefined"
+      }
+    },
     "/v1/embeddings": {
       "post": {
         "tags": [

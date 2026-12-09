@@ -20,6 +20,12 @@ releases:
 
 ### Added
 
+- **Runtime** (Batch API, experimental): `BATCH_API_ENABLED=true` mounts the OpenAI-compatible
+  `/v1/files` and `/v1/batches`. Each line of an uploaded JSONL file runs as a normal chat
+  completion with the submitter's identity and full governance; results come back as an
+  OpenAI-format output file plus an error file, and a batch can be cancelled. Off by default;
+  listed under Experimental in STABILITY.md.
+
 - **Runtime** (FinOps savings against a baseline): `FINOPS_BASELINE_MODEL=provider/model`
   enables `GET /admin/finops/savings`, which prices all handled tokens — metered calls and
   response-cache hits — on the baseline model and reports total savings, the share from

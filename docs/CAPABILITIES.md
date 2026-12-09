@@ -884,6 +884,17 @@ the security value of the control depends on knowing which paths it does not cov
   (`cost_ledger.api_key_id`); `/monitoring/limits` reports usage per rule.
 - **FinOps accounting.** Usage and cost per tenant, day, and model, with forecasting and CO2
   accounting derived from configurable energy and grid-intensity factors.
+- **Batch API (experimental).** With `BATCH_API_ENABLED=true` the OpenAI-compatible `/v1/files`
+  and `/v1/batches` accept a JSONL file of `POST /v1/chat/completions` requests (up to 1000 lines,
+  10 MB, no streaming), run them in the background and return a result file in the OpenAI format
+  (`output_file_id`; lines that never got an HTTP answer, and cancelled or expired lines, are in
+  `error_file_id`). Every line is a normal chat request with the submitter's identity, so
+  authentication, rate limits, guardrails, authorization, compliance, budgets, metering and
+  receipts apply per line, and provider load is throttled by the overload queue. Files and batches
+  belong to the submitting tenant or credential, expire (files after 7 days) and can be cancelled;
+  records live in the central store (durable with Redis or Postgres). The submitter's credential is
+  held in memory only, so a batch whose process stops cannot continue: it is reported `failed`
+  after ten idle minutes and the client resubmits the lines without a result.
 - **Savings against a baseline.** With `FINOPS_BASELINE_MODEL=provider/model`,
   `GET /admin/finops/savings` prices every token the deployment handled on that model and compares
   it with what was spent: the difference splits into routing savings (calls that ran on cheaper
