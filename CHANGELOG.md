@@ -20,6 +20,12 @@ releases:
 
 ### Added
 
+- **Runtime** (central alerting): `ALERT_SINKS` (JSON array of webhook or Slack-compatible sinks,
+  each with optional event filter, minimum severity and cooldown) receives budget thresholds,
+  provider outages and cooldowns, overload-queue congestion, SLO breaches, approval backlogs,
+  failed erasures and invalid compliance policies. Payloads hold no prompt or answer content.
+  Unset by default; the existing SLO and budget webhooks are unchanged.
+
 - **Runtime** (Batch API, experimental): `BATCH_API_ENABLED=true` mounts the OpenAI-compatible
   `/v1/files` and `/v1/batches`. Each line of an uploaded JSONL file runs as a normal chat
   completion with the submitter's identity and full governance; results come back as an

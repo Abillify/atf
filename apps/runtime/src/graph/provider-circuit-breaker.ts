@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
+import { emitAlert } from "../alerting/alert-dispatcher.js";
+
 export interface ProviderCircuitSnapshot {
 	state: "closed" | "open";
 	failure_count: number;
@@ -108,6 +110,20 @@ export function createProviderCircuitBreaker(
 				openUntil: opened ? timestamp + cooldownMs : 0,
 			};
 			states.set(provider, next);
+			if (opened && (current?.openUntil ?? 0) === 0) {
+				emitAlert({
+					type: "provider_unavailable",
+					severity: "critical",
+					key: provider,
+					summary: `Provider ${provider} is unreachable; its circuit breaker opened.`,
+					fields: {
+						provider,
+						failures: consecutiveTransportFailures,
+						reason: "circuit_open",
+						...(errorCode !== undefined ? { error_code: errorCode } : {}),
+					},
+				});
+			}
 			return snapshot(next);
 		},
 		recordReachable(provider) {

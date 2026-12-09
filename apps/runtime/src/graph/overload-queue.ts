@@ -31,6 +31,7 @@
  */
 
 import { getProviderInstance } from "../config/providers.js";
+import { emitAlert } from "../alerting/alert-dispatcher.js";
 
 /** Default ceiling on one request's wait in the queue. */
 export const OVERLOAD_QUEUE_DEFAULT_MAX_WAIT_MS = 30_000;
@@ -191,6 +192,15 @@ function reportOverload(
   settings: OverloadQueueSettings,
   store: CongestionStore | undefined,
 ): void {
+  if (!state.congested) {
+    emitAlert({
+      type: "queue_congested",
+      severity: "warning",
+      key: provider,
+      summary: `Endpoint ${provider} is overloaded; new requests wait in the queue.`,
+      fields: { provider, max_wait_ms: settings.maxWaitMs },
+    });
+  }
   state.congested = true;
   state.successes = 0;
   state.nextProbeAt = Date.now() + settings.probeBackoffMs;

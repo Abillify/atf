@@ -33,6 +33,7 @@
  */
 
 import { getProviderInstance } from "../config/providers.js";
+import { emitAlert } from "../alerting/alert-dispatcher.js";
 
 /** Statuses that start a cooldown unless the operator lists others. */
 export const COOLDOWN_DEFAULT_STATUSES: readonly number[] = [429, 503];
@@ -151,6 +152,15 @@ export function recordProviderResponse(
   // reopen a member the provider asked us to leave alone.
   if (existing === undefined || existing.until < until) {
     cooling.set(key, { until, status });
+  }
+  if (existing === undefined || existing.until <= now) {
+    emitAlert({
+      type: "provider_unavailable",
+      severity: "warning",
+      key: `${provider}/${model}`,
+      summary: `${provider}/${model} answered ${status} and is resting for ${Math.round(duration / 1000)} s.`,
+      fields: { provider, model, status, cooldown_ms: duration, reason: "cooldown" },
+    });
   }
   prune(now);
 }

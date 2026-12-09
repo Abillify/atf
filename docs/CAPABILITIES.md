@@ -884,6 +884,17 @@ the security value of the control depends on knowing which paths it does not cov
   (`cost_ledger.api_key_id`); `/monitoring/limits` reports usage per rule.
 - **FinOps accounting.** Usage and cost per tenant, day, and model, with forecasting and CO2
   accounting derived from configurable energy and grid-intensity factors.
+- **Central alerting.** `ALERT_SINKS` (JSON array) routes operational events to webhooks and
+  Slack-compatible incoming webhooks: budget thresholds (80 % and 100 % of a token or cost limit,
+  plus the tenant cap thresholds of `BUDGET_ALERT_THRESHOLDS`), a provider that rests after a
+  rate-limit answer or whose circuit breaker opened, an endpoint that turned congested (overload
+  queue), an SLO breach, an approval backlog (20 waiting or one older than 30 minutes), an erasure
+  that failed or only partly succeeded, and a compliance policy that became invalid. A sink may
+  limit itself to event types and a minimum severity and sets its own cooldown (default 15
+  minutes per event type and subject). Payloads carry identifiers and numbers only; content-like
+  fields are dropped and the rest is redacted like log output. There is no e-mail sink, as the
+  runtime ships no SMTP client. Without `ALERT_SINKS` nothing is sent beyond today's
+  `SLO_ALERT_WEBHOOK_URL` and `BUDGET_ALERT_WEBHOOK_URL`, which keep working unchanged.
 - **Batch API (experimental).** With `BATCH_API_ENABLED=true` the OpenAI-compatible `/v1/files`
   and `/v1/batches` accept a JSONL file of `POST /v1/chat/completions` requests (up to 1000 lines,
   10 MB, no streaming), run them in the background and return a result file in the OpenAI format

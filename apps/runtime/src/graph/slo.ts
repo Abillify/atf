@@ -32,6 +32,7 @@
 
 import type { Logger } from "../observability/logger.js";
 import { egressFetch } from "../security/egress.js";
+import { alertingActive, emitAlert } from "../alerting/alert-dispatcher.js";
 
 /** A monotonic clock (ms). Injectable for deterministic tests. */
 export type Clock = () => number;
@@ -190,13 +191,27 @@ class SloRegistryImpl implements SloRegistry {
 
   /** Fires the breach webhook on a fresh, proven breach (edge-triggered + cooldown). */
   private maybeAlertBreach(target: SloTarget): void {
-    if (this.alert.webhookUrl === undefined) return;
+    if (this.alert.webhookUrl === undefined && !alertingActive()) return;
     const entry = this.evaluateTarget(target);
     const key = target.flow;
     const isBreach = entry.proven && !entry.attained;
     const was = this.breachedState.get(key) ?? false;
     this.breachedState.set(key, isBreach);
     if (!isBreach || was) return; // not a fresh breach transition
+    emitAlert({
+      type: "slo_breach",
+      severity: "warning",
+      key: entry.flow,
+      summary: `Flow "${entry.flow}" no longer meets its quality/cost objective.`,
+      fields: {
+        flow: entry.flow,
+        observed_quality: entry.observedQuality,
+        observed_cost_usd: entry.observedCostUsd,
+        meets_quality: entry.meetsQuality,
+        meets_cost: entry.meetsCost,
+      },
+    });
+    if (this.alert.webhookUrl === undefined) return;
 
     const now = this.clock();
     const last = this.lastAlertMs.get(key) ?? -Infinity;

@@ -32,6 +32,7 @@
 
 import crypto from "node:crypto";
 import type { Database } from "../db/database.js";
+import { alertingActive, emitAlert } from "../alerting/alert-dispatcher.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1015,6 +1016,7 @@ export class TokenLimitEnforcer {
   async check(request: EnforcementRequest): Promise<LimitViolation | null> {
     if (!(await this.hasAnyLimit())) return null;
     const consumptions = await this.service.listWithConsumption();
+    if (alertingActive()) for (const c of consumptions) alertOnBudget(c);
     const exhaustedProviders = new Map<string, LimitConsumption>();
     for (const c of consumptions) {
       if (c.model !== null && !(request.models ?? []).includes(c.model))
@@ -1039,6 +1041,39 @@ export class TokenLimitEnforcer {
     }
     return null;
   }
+}
+
+/** Fractions of a limit that raise a `budget_threshold` alert. */
+const BUDGET_ALERT_THRESHOLDS = [0.8, 1] as const;
+
+/**
+ * Reports a limit that reached 80 % or 100 % of its token or cost cap. The
+ * dispatcher's cooldown keeps a busy limit from producing one message per
+ * request.
+ */
+function alertOnBudget(c: LimitConsumption): void {
+  const tokenShare = c.limitTokens > 0 ? c.used.totalTokens / c.limitTokens : 0;
+  const costShare = c.limitCost > 0 ? c.used.cost / c.limitCost : 0;
+  const utilization = Math.max(tokenShare, costShare);
+  let crossed: number | undefined;
+  for (const threshold of BUDGET_ALERT_THRESHOLDS) {
+    if (utilization >= threshold) crossed = threshold;
+  }
+  if (crossed === undefined) return;
+  const scope = c.scopeId === null ? c.scopeType : `${c.scopeType}:${c.scopeId}`;
+  emitAlert({
+    type: "budget_threshold",
+    severity: crossed >= 1 ? "critical" : "warning",
+    key: `limit:${c.id}:${crossed}`,
+    summary: `Limit ${scope} used ${Math.round(utilization * 100)} % of its ${tokenShare >= costShare ? "token" : "cost"} budget.`,
+    fields: {
+      scope: c.scopeType,
+      scope_id: c.scopeId ?? "",
+      period: c.period,
+      threshold: crossed,
+      utilization: Math.round(utilization * 10_000) / 10_000,
+    },
+  });
 }
 
 /** Whether a consumption reached its token cap or its cost cap. */

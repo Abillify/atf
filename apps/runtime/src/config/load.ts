@@ -333,6 +333,7 @@ export function loadConfig(): AppConfig {
     co2GridCarbonIntensity: env.CO2_GRID_CARBON_INTENSITY,
     finopsBaselineModel: env.FINOPS_BASELINE_MODEL,
     batchApiEnabled: env.BATCH_API_ENABLED,
+    alertSinks: env.ALERT_SINKS,
     co2EnergyFactors: env.CO2_ENERGY_FACTORS,
     monitoringTicketTtlSeconds: env.MONITORING_TICKET_TTL_SECONDS,
     authnMode: env.AUTHN_MODE,

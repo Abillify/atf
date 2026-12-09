@@ -26,6 +26,7 @@ import {
   parseProxyEndpoints,
 } from "./proxy-endpoints.js";
 import { z } from "zod";
+import { AlertSinksSchema } from "../alerting/alert-types.js";
 import type { OperationalProfile } from "@atf/security-kit";
 import type { ProviderKeys } from "../graph/provider-key-pool.js";
 import {
@@ -412,6 +413,8 @@ export interface AppConfig {
    * routing, caching and cascades saved. Unset: no savings report.
    */
   finopsBaselineModel?: string;
+  /** Alert sinks (webhook, Slack-compatible) for operational events (`ALERT_SINKS`). */
+  alertSinks?: import("../alerting/alert-types.js").AlertSinkConfig[];
   /** Mounts the OpenAI-compatible Batch API (`/v1/files`, `/v1/batches`). Experimental. Default off. */
   batchApiEnabled?: boolean;
   /** Per-provider/model energy-factor overrides (JSON array) for the FinOps CO2 report. */
@@ -1891,6 +1894,27 @@ export const EnvSchema = z.object({
     .min(0)
     .max(100000)
     .default(100),
+  ALERT_SINKS: z
+    .string()
+    .optional()
+    .transform((raw, ctx): import("../alerting/alert-types.js").AlertSinkConfig[] | undefined => {
+      if (raw === undefined || raw.trim() === "") return undefined;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "ALERT_SINKS must be a valid JSON array" });
+        return z.NEVER;
+      }
+      const result = AlertSinksSchema.safeParse(parsed);
+      if (!result.success) {
+        result.error.issues.forEach((issue) => {
+          ctx.addIssue({ ...issue, path: ["ALERT_SINKS", ...issue.path] });
+        });
+        return z.NEVER;
+      }
+      return result.data;
+    }),
   // `undefined` rather than `false` when off, so the effective defaults of an
   // existing deployment stay exactly what they were.
   BATCH_API_ENABLED: z

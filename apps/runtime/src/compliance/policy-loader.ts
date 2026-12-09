@@ -31,6 +31,7 @@ import type { CompliancePolicy } from "./policy-schema.js";
 import type { Logger } from "../observability/logger.js";
 import { resolveConfigFile } from "../util/parse-flow-file.js";
 import { resolvePolicyChain, type ResolvedPolicyChain } from "./policy-resolver.js";
+import { emitAlert } from "../alerting/alert-dispatcher.js";
 
 const POLICY_FILE = "compliance-policy";
 
@@ -123,6 +124,16 @@ class CompliancePolicyLoaderImpl implements CompliancePolicyLoader {
    */
   private fail(filePath: string, reason: string): void {
     this._loadError = reason;
+    emitAlert({
+      type: "compliance_policy_invalid",
+      severity: this._policy !== undefined ? "warning" : "critical",
+      key: path.basename(filePath),
+      summary:
+        this._policy !== undefined
+          ? "The compliance policy is invalid; the last valid policy stays in force."
+          : "The compliance policy is invalid and none is loaded; all runs are denied.",
+      fields: { file: path.basename(filePath), enforcing_last_valid: this._policy !== undefined },
+    });
     if (this._policy !== undefined) {
       this.logger?.error(
         "[Compliance] compliance-policy is invalid — keeping the last valid policy in force",

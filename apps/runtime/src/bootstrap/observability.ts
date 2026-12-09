@@ -82,6 +82,12 @@ import type { ReplayStore } from "../graph/replay.js";
 import type { ExecutionStore } from "../monitoring/execution-store.js";
 import type { PiiVaultStore } from "../graph/pii-vault.js";
 import {
+  AlertDispatcher,
+  alertingActive,
+  emitAlert,
+  setAlertDispatcher,
+} from "../alerting/alert-dispatcher.js";
+import {
   SINGLE_TENANT_SCOPE,
   type SemanticCache,
 } from "../graph/semantic-cache.js";
@@ -212,14 +218,45 @@ export function buildObservability(
       ? createWebhookSink(config.budgetAlertWebhookUrl, { logger })
       : undefined;
 
+  // Central alert dispatcher (ALERT_SINKS). Without sinks it stays inactive and
+  // every emitter is a no-op.
+  setAlertDispatcher(
+    (config.alertSinks?.length ?? 0) > 0
+      ? new AlertDispatcher({ sinks: config.alertSinks ?? [], logger })
+      : undefined,
+  );
+
+  // The budget threshold webhook keeps working as before; the central
+  // dispatcher gets the same crossing as one more event.
+  const budgetSink: import("../observability/budget-alerts.js").AlertSink | undefined =
+    webhookSink !== undefined || alertingActive()
+      ? async (alert) => {
+          emitAlert({
+            type: "budget_threshold",
+            severity: alert.threshold >= 1 ? "critical" : "warning",
+            key: `tenant:${alert.tenant}:${alert.threshold}`,
+            summary: `Tenant ${alert.tenant} used ${Math.round(alert.utilization * 100)} % of its daily budget.`,
+            fields: {
+              scope: "tenant",
+              tenant: alert.tenant,
+              threshold: alert.threshold,
+              spent: alert.spent,
+              cap: alert.cap,
+              utilization: alert.utilization,
+            },
+          });
+          return webhookSink !== undefined ? webhookSink(alert) : true;
+        }
+      : undefined;
+
   const budgetAlerter =
-    webhookSink !== undefined &&
+    budgetSink !== undefined &&
     (config.budgetAlertThresholds?.length ?? 0) > 0 &&
     (config.budgetDailyPerTenant ?? 0) > 0
       ? new BudgetAlerter({
           thresholds: config.budgetAlertThresholds ?? [],
           cap: config.budgetDailyPerTenant ?? 0,
-          sink: webhookSink,
+          sink: budgetSink,
           logger,
         })
       : undefined;
