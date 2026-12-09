@@ -20,6 +20,13 @@ releases:
 
 ### Added
 
+- **Runtime** (FinOps savings against a baseline): `FINOPS_BASELINE_MODEL=provider/model`
+  enables `GET /admin/finops/savings`, which prices all handled tokens — metered calls and
+  response-cache hits — on the baseline model and reports total savings, the share from
+  routing and the share from cache hits (a hit counts as its full baseline price). New
+  `cacheSavedTokensByModel` field in the metrics summary. The Control FinOps page shows the
+  figures only when a baseline is configured. Without the variable nothing changes.
+
 - **Runtime** (adaptive model routing): a pool can set `strategy: adaptive`. Requests are
   typed locally; per request type and member a Beta posterior learns from user feedback,
   groundedness scores, tool errors and loop-guard blocks, and Thompson sampling (optionally

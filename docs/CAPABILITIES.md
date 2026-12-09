@@ -884,6 +884,14 @@ the security value of the control depends on knowing which paths it does not cov
   (`cost_ledger.api_key_id`); `/monitoring/limits` reports usage per rule.
 - **FinOps accounting.** Usage and cost per tenant, day, and model, with forecasting and CO2
   accounting derived from configurable energy and grid-intensity factors.
+- **Savings against a baseline.** With `FINOPS_BASELINE_MODEL=provider/model`,
+  `GET /admin/finops/savings` prices every token the deployment handled on that model and compares
+  it with what was spent: the difference splits into routing savings (calls that ran on cheaper
+  models, including pools, cascades and local models) and cache savings (a response-cache hit
+  counts as its full baseline price, since nothing was billed). The figures come from the
+  in-memory metrics of the process, like the CO2 report, and the Control FinOps page shows them
+  only when a baseline is set. A provider's own prompt-cache discount is part of the metered
+  cost and therefore part of the savings. Without the variable nothing is computed.
 - **Model catalog.** `MODEL_CATALOG_FILE` points at an operator JSON file with per-model
   prices (input, output, cache read, cache write), context window, max output and
   capabilities (vision, tools, JSON-schema output, reasoning). The adapter reads the ATF

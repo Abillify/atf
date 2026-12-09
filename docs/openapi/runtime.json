@@ -11275,6 +11275,42 @@
         ]
       }
     },
+    "/admin/finops/savings": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "FinOps forecasts and CO₂ accounting",
+        "operationId": "get__admin_finops_savings",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/monitoring/shadow": {
       "get": {
         "tags": [

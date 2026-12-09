@@ -70,6 +70,11 @@ export interface MetricsSummary {
     string,
     { prompt: number; completion: number; cachedPrompt?: number }
   >;
+  /**
+   * Tokens that response-cache hits avoided, by `provider/model` of the model
+   * that would have answered (FinOps savings report).
+   */
+  cacheSavedTokensByModel: Record<string, { prompt: number; completion: number }>;
   activeExecutions: number;
   queueDepth: number;
   /** Response cache hits and misses (0 when caching disabled). */
@@ -400,6 +405,7 @@ class MetricsRegistry implements Metrics {
       string,
       { prompt: number; completion: number; cachedPrompt?: number }
     > = {};
+    const cacheSavedTokensByModel: Record<string, { prompt: number; completion: number }> = {};
     let cacheHits = 0;
     let cacheMisses = 0;
     let cacheExactHits = 0;
@@ -449,6 +455,12 @@ class MetricsRegistry implements Metrics {
         const m = `${labels.provider ?? "?"}/${labels.model ?? "?"}`;
         costTotal += value;
         costByModel[m] = (costByModel[m] ?? 0) + value;
+      } else if (name === "aiperator_cache_saved_tokens_total") {
+        const m = `${labels.provider ?? "?"}/${labels.model ?? "?"}`;
+        const entry = cacheSavedTokensByModel[m] ?? { prompt: 0, completion: 0 };
+        if (labels.type === "prompt") entry.prompt += value;
+        else if (labels.type === "completion") entry.completion += value;
+        cacheSavedTokensByModel[m] = entry;
       } else if (name === "aiperator_response_cache_total") {
         if (labels.result === "hit") cacheHits += value;
         else if (labels.result === "miss") cacheMisses += value;
@@ -493,6 +505,7 @@ class MetricsRegistry implements Metrics {
       tokensByModel,
       activeExecutions,
       queueDepth,
+      cacheSavedTokensByModel,
       cacheHits,
       cacheMisses,
       cacheExactHits,
@@ -571,6 +584,7 @@ class NoopMetrics implements Metrics {
       costTotal: 0,
       costByModel: {},
       tokensByModel: {},
+      cacheSavedTokensByModel: {},
       activeExecutions: 0,
       queueDepth: 0,
       cacheHits: 0,

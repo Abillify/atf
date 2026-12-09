@@ -75,6 +75,7 @@ import type { CachedResponse } from "../response-cache.js";
 import { SINGLE_TENANT_SCOPE } from "../response-cache.js";
 import { SINGLE_USER_SCOPE } from "../semantic-cache.js";
 
+import type { ExecRuntime } from "../exec-runtime.js";
 import {
   sameModel,
   getRuntime,
@@ -605,6 +606,7 @@ export function createLlmNodeHandler(
         hit: CachedResponse,
       ): Promise<Partial<AgentState>> => {
         runtime.metrics.recordCache("exact-hit");
+        recordCacheSavings(runtime, llmConfig, hit.usage);
         try {
           await runtime.onToken(node.id, hit.text);
         } catch {
@@ -626,6 +628,7 @@ export function createLlmNodeHandler(
         hit: CachedResponse,
       ): Promise<Partial<AgentState>> => {
         runtime.metrics.recordCache("semantic-hit");
+        recordCacheSavings(runtime, llmConfig, hit.usage);
         try {
           await runtime.onToken(node.id, hit.text);
         } catch {
@@ -894,3 +897,31 @@ export const nodeType: NodeHandlerRegistration = {
   emitsLifecycle: true,
   factory: (node) => withCascade(node, createLlmNodeHandler),
 };
+
+/**
+ * A response-cache hit avoided a provider call: record the tokens it avoided
+ * for the model that would have answered, so the FinOps savings report can
+ * price them. Counts only, no content.
+ */
+function recordCacheSavings(
+  runtime: ExecRuntime,
+  llm: LlmConfig | undefined,
+  usage: { promptTokens: number; completionTokens: number },
+): void {
+  if (llm === undefined) return;
+  const labels = { provider: llm.provider, model: llm.model };
+  if (usage.promptTokens > 0) {
+    runtime.metrics.recordCounter(
+      "aiperator_cache_saved_tokens_total",
+      { ...labels, type: "prompt" },
+      usage.promptTokens,
+    );
+  }
+  if (usage.completionTokens > 0) {
+    runtime.metrics.recordCounter(
+      "aiperator_cache_saved_tokens_total",
+      { ...labels, type: "completion" },
+      usage.completionTokens,
+    );
+  }
+}

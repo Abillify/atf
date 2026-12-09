@@ -167,7 +167,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createPostureRouter` | — (full paths) | always | GET `/monitoring/posture` |
 | `createServicesRouter` | — (full paths) | always | GET `/monitoring/services` |
 | `createCitationImpactRouter` | — (full paths) | always | GET `/monitoring/citation-impact` |
-| `createFinopsRouter` | — (full paths) | always | GET `/admin/finops/forecast/:tenantId`<br/>GET `/admin/finops/co2` |
+| `createFinopsRouter` | — (full paths) | always | GET `/admin/finops/forecast/:tenantId`<br/>GET `/admin/finops/co2`<br/>GET `/admin/finops/savings` |
 | `createShadowRouter` | — (full paths) | always | GET `/monitoring/shadow`<br/>GET `/monitoring/shadow/comparisons`<br/>GET `/monitoring/shadow/:flowId` |
 | `createTriggersRouter` | — (full paths) | always | POST `/triggers/:flowId`<br/>GET `/triggers` |
 | `stubRouter` | `/autopilot` | always | _stub router (503 until configured)_ |

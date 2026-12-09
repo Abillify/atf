@@ -17,6 +17,8 @@
  *     new persistence and reuses the same 24h-ish window the Cost & Tokens
  *     dashboard already shows.
  *
+ *   GET /admin/finops/savings — what routing and caching saved against `FINOPS_BASELINE_MODEL`
+ *
  * Gated by `monitoring:read` (Operator RBAC) — same plane as `/monitoring/*`.
  *
  * No `any` at module boundaries.
@@ -24,10 +26,15 @@
 
 import { Hono } from "hono";
 import type { Context } from "hono";
-import type { BudgetService } from "../observability/cost.js";
+import type { BudgetService, ModelPrice } from "../observability/cost.js";
 import type { Metrics } from "../observability/metrics.js";
-import { forecastTenantBudget, co2Report } from "../observability/finops.js";
-import type { EnergyFactor } from "../observability/finops.js";
+import {
+  forecastTenantBudget,
+  co2Report,
+  parseBaselineModel,
+  savingsReport,
+} from "../observability/finops.js";
+import type { EnergyFactor, ModelTokenUsage } from "../observability/finops.js";
 import {
   createOperatorAuthorizer,
   type OperatorAuthorizer,
@@ -38,6 +45,10 @@ export interface FinopsRouterDeps {
   metrics?: Metrics;
   co2GridCarbonIntensity?: number;
   co2EnergyFactors?: EnergyFactor[];
+  /** `provider/model` the savings report compares against; unset = no savings report. */
+  baselineModel?: string;
+  /** Price overrides, as for the metered cost. */
+  pricing?: Record<string, ModelPrice>;
   authRequired?: boolean;
   operatorAuth?: OperatorAuthorizer;
 }
@@ -118,6 +129,44 @@ export function createFinopsRouter(deps: FinopsRouterDeps): Hono {
       ...(deps.co2EnergyFactors !== undefined
         ? { energyFactors: deps.co2EnergyFactors }
         : {}),
+    });
+    return ctx.json({ report });
+  });
+
+  // --- Savings against a baseline model ---------------------------------------
+  router.get("/admin/finops/savings", async (ctx) => {
+    const r = await authed(ctx);
+    if (!r.ok) return unauthorized(ctx);
+
+    const baseline =
+      deps.baselineModel !== undefined ? parseBaselineModel(deps.baselineModel) : undefined;
+    if (baseline === undefined) {
+      return ctx.json(
+        {
+          error: {
+            message:
+              "No baseline model configured. Set FINOPS_BASELINE_MODEL (provider/model) to enable the savings report.",
+            type: "not_available",
+          },
+        },
+        503,
+      );
+    }
+    const summary = deps.metrics?.summary();
+    const usageByModel: Record<string, ModelTokenUsage> = {};
+    for (const [key, t] of Object.entries(summary?.tokensByModel ?? {})) {
+      usageByModel[key] = { promptTokens: t.prompt, completionTokens: t.completion };
+    }
+    const cacheSavedByModel: Record<string, ModelTokenUsage> = {};
+    for (const [key, t] of Object.entries(summary?.cacheSavedTokensByModel ?? {})) {
+      cacheSavedByModel[key] = { promptTokens: t.prompt, completionTokens: t.completion };
+    }
+    const report = savingsReport({
+      baseline,
+      usageByModel,
+      costByModel: summary?.costByModel ?? {},
+      cacheSavedByModel,
+      ...(deps.pricing !== undefined ? { pricing: deps.pricing } : {}),
     });
     return ctx.json({ report });
   });

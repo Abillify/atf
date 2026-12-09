@@ -30,7 +30,7 @@
  * No `any` at module boundaries.
  */
 
-import type { BudgetService } from "./cost.js";
+import { estimateCost, type BudgetService, type ModelPrice } from "./cost.js";
 
 // ---------------------------------------------------------------------------
 // Budget burn-rate forecast
@@ -417,5 +417,139 @@ export function co2Report(
     totalEstimatedKgCo2e: Math.round(totalKg * 1_000_000) / 1_000_000,
     byModel: rows.sort((a, b) => b.estimatedKgCo2e - a.estimatedKgCo2e),
     carKmEquivalent: Math.round((totalKg / CAR_KG_CO2E_PER_KM) * 10) / 10,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Savings against a baseline model
+// ---------------------------------------------------------------------------
+
+/** Token usage of one model, as the metrics summary reports it. */
+export interface ModelTokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+}
+
+export interface SavingsModelRow {
+  provider: string;
+  model: string;
+  promptTokens: number;
+  completionTokens: number;
+  /** What the calls cost (the metered figure). */
+  actualCost: number;
+  /** What the same tokens would have cost on the baseline model. */
+  baselineCost: number;
+  /** `baselineCost - actualCost`; negative when the model is dearer than the baseline. */
+  savings: number;
+}
+
+export interface SavingsReport {
+  baselineModel: string;
+  /** Metered spend of the calls that reached a provider. */
+  actualCost: number;
+  /** The same traffic, cache hits included, priced on the baseline model. */
+  baselineCost: number;
+  /** `baselineCost - actualCost` = `routingSavings + cacheSavings`. */
+  totalSavings: number;
+  /** Savings as a share of `baselineCost` (0 when the baseline cost is 0). */
+  savingsPercent: number;
+  /** Savings from using other models than the baseline for calls that were made. */
+  routingSavings: number;
+  /** Savings from response-cache hits: their full baseline cost, as nothing was billed. */
+  cacheSavings: number;
+  cache: {
+    hitPromptTokens: number;
+    hitCompletionTokens: number;
+  };
+  byModel: SavingsModelRow[];
+}
+
+/**
+ * Splits `provider/model` at the first slash. `undefined` for a value without
+ * a provider or a model part.
+ */
+export function parseBaselineModel(
+  value: string,
+): { provider: string; model: string } | undefined {
+  const trimmed = value.trim();
+  const slash = trimmed.indexOf("/");
+  if (slash <= 0 || slash === trimmed.length - 1) return undefined;
+  return { provider: trimmed.slice(0, slash), model: trimmed.slice(slash + 1) };
+}
+
+const round6 = (n: number): number => Math.round(n * 1_000_000) / 1_000_000;
+
+/**
+ * Prices every token the deployment handled — metered calls and response-cache
+ * hits — on the baseline model and compares it with what was actually spent.
+ *
+ * A cache hit is a full saving: it cost nothing and would have cost its whole
+ * baseline price. The baseline prices all prompt tokens at the normal rate; a
+ * provider's own prompt-cache discount is already inside `actualCost`, so it
+ * shows up as a saving too.
+ */
+export function savingsReport(input: {
+  baseline: { provider: string; model: string };
+  /** Tokens of calls that reached a provider, by `provider/model`. */
+  usageByModel: Record<string, ModelTokenUsage>;
+  /** Metered cost of those calls, by `provider/model`. */
+  costByModel: Record<string, number>;
+  /** Tokens a response-cache hit avoided, by `provider/model` of the model that would have answered. */
+  cacheSavedByModel: Record<string, ModelTokenUsage>;
+  pricing?: Record<string, ModelPrice>;
+}): SavingsReport {
+  const { baseline, pricing } = input;
+  // Same arithmetic as the metered cost (price table per million tokens).
+  const baselineOf = (u: ModelTokenUsage): number =>
+    estimateCost(
+      baseline.provider,
+      baseline.model,
+      { prompt_tokens: u.promptTokens, completion_tokens: u.completionTokens },
+      pricing,
+    );
+
+  const rows: SavingsModelRow[] = [];
+  let actual = 0;
+  let baselineMetered = 0;
+  const keys = new Set([...Object.keys(input.usageByModel), ...Object.keys(input.costByModel)]);
+  for (const key of keys) {
+    const usage = input.usageByModel[key] ?? { promptTokens: 0, completionTokens: 0 };
+    const cost = input.costByModel[key] ?? 0;
+    const slash = key.indexOf("/");
+    const baselineCost = baselineOf(usage);
+    actual += cost;
+    baselineMetered += baselineCost;
+    rows.push({
+      provider: slash > 0 ? key.slice(0, slash) : "unknown",
+      model: slash > 0 ? key.slice(slash + 1) : key,
+      promptTokens: usage.promptTokens,
+      completionTokens: usage.completionTokens,
+      actualCost: round6(cost),
+      baselineCost: round6(baselineCost),
+      savings: round6(baselineCost - cost),
+    });
+  }
+
+  let hitPrompt = 0;
+  let hitCompletion = 0;
+  for (const u of Object.values(input.cacheSavedByModel)) {
+    hitPrompt += u.promptTokens;
+    hitCompletion += u.completionTokens;
+  }
+  const cacheSavings = baselineOf({ promptTokens: hitPrompt, completionTokens: hitCompletion });
+
+  const baselineCost = baselineMetered + cacheSavings;
+  const totalSavings = baselineCost - actual;
+  return {
+    baselineModel: `${baseline.provider}/${baseline.model}`,
+    actualCost: round6(actual),
+    baselineCost: round6(baselineCost),
+    totalSavings: round6(totalSavings),
+    savingsPercent:
+      baselineCost > 0 ? Math.round((totalSavings / baselineCost) * 10_000) / 100 : 0,
+    routingSavings: round6(baselineMetered - actual),
+    cacheSavings: round6(cacheSavings),
+    cache: { hitPromptTokens: hitPrompt, hitCompletionTokens: hitCompletion },
+    byModel: rows.sort((a, b) => b.savings - a.savings),
   };
 }

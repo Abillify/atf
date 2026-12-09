@@ -407,6 +407,11 @@ export interface AppConfig {
   localProviders?: string[];
   /** kg CO2e emitted per kWh of grid electricity, for the FinOps CO2 report. Default 0.4. */
   co2GridCarbonIntensity?: number;
+  /**
+   * Baseline model (`provider/model`) the FinOps savings report prices all traffic on to show what
+   * routing, caching and cascades saved. Unset: no savings report.
+   */
+  finopsBaselineModel?: string;
   /** Per-provider/model energy-factor overrides (JSON array) for the FinOps CO2 report. */
   co2EnergyFactors?: import("../observability/finops.js").EnergyFactor[];
   /** Unified request authentication mode. When omitted, legacy verifier settings are inferred. */
@@ -1633,6 +1638,14 @@ export const EnvSchema = z.object({
             .filter((s) => s.length > 0),
     ),
   CO2_GRID_CARBON_INTENSITY: z.coerce.number().min(0).max(2).optional(),
+  FINOPS_BASELINE_MODEL: z
+    .string()
+    .optional()
+    .transform((raw) => (raw === undefined || raw.trim() === "" ? undefined : raw.trim()))
+    .refine(
+      (value) => value === undefined || /^[^/\s]+\/\S+$/.test(value),
+      "FINOPS_BASELINE_MODEL must look like provider/model, for example openai/gpt-4o",
+    ),
   CO2_ENERGY_FACTORS: z
     .string()
     .optional()

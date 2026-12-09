@@ -1261,6 +1261,10 @@ export async function registerManagementRoutes(
         ...(config.co2EnergyFactors !== undefined
           ? { co2EnergyFactors: config.co2EnergyFactors }
           : {}),
+        ...(config.finopsBaselineModel !== undefined
+          ? { baselineModel: config.finopsBaselineModel }
+          : {}),
+        ...(config.llmPricing !== undefined ? { pricing: config.llmPricing } : {}),
         authRequired: config.monitoringAuthRequired,
         operatorAuth,
       }),
