@@ -61,6 +61,7 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0049 | [External agent runtimes under governance](0049-external-agent-runtimes-under-governance.md) | Proposed  |
 | 0050 | [Visual multi-vector retrieval as an opt-in, experimental search surface](0050-visual-multi-vector-retrieval.md) | Accepted  |
 | 0051 | [Cedar as an opt-in decision engine for tool authorization](0051-cedar-as-tool-authorization-engine.md) | Accepted  |
+| 0052 | [Bitemporal assistant memory as an opt-in consolidation mode](0052-bitemporal-assistant-memory.md) | Accepted  |
 
 ## Conventions
 
