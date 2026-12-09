@@ -20,6 +20,16 @@ releases:
 
 ### Added
 
+- **Runtime** (cooldown per pool member): a provider instance can set
+  `cooldown: { onStatus, minMs, maxMs }` (opt-in; `cooldown: {}` enables the defaults).
+  A 429 or 503 answer (or any status the operator lists, except 400) puts the member that
+  answered — provider plus model — to rest for the time the provider asked for
+  (`Retry-After-Ms`, else `Retry-After`), clamped to `minMs`..`maxMs`. Pools and fallback
+  chains try other members first and still try a cooling member when it is the last one
+  left, so no request fails because of a cooldown and no new error appears. A successful
+  answer ends it. Unlike the flow-local circuit breaker this reacts to rate limits and is
+  shared across executions. Providers without the field are unchanged.
+
 - **Runtime** (priority queue for congested endpoints): a provider instance can set
   `overloadQueue: { enabled: true, maxWaitMs, probeSuccesses, probeBackoffMs }` (opt-in).
   While the endpoint is healthy every call is admitted immediately. A 429 or 503 response

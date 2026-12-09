@@ -30,6 +30,7 @@ import {
 import { parseBedrockByokCredentials } from "./tenant-provider-keys.js";
 import { egressFetch, egressFetchWithoutKeepAlive } from "../security/egress.js";
 import { trackEndpointLoad } from "./endpoint-load.js";
+import { withProviderCooldown } from "./provider-cooldown.js";
 import { createLlmTransportFetch } from "./llm-transport.js";
 import { currentLlmSessionId } from "./session-header.js";
 
@@ -568,14 +569,21 @@ export function createLlmProvider(
   // In-flight accounting for busy-aware pools (`maxConcurrent` instances
   // only; a no-op wrapper otherwise). Outside the connect-retry, so one
   // logical request counts once.
-  const baseFetch = trackEndpointLoad(
+  // Cooldown per pool member (`cooldown`, opt-in per instance): observes the
+  // final HTTP answer, so it also sees what the queue and transport retries
+  // saw. Returns the inner fetch untouched without the field.
+  const baseFetch = withProviderCooldown(
     config.provider,
-    createLlmTransportFetch({
-      ...selectLlmTransportFetches(keepAlive, options?.fetch),
-      provider: config.provider,
-      model: config.model,
-      keepAlive,
-    }),
+    config.model,
+    trackEndpointLoad(
+      config.provider,
+      createLlmTransportFetch({
+        ...selectLlmTransportFetches(keepAlive, options?.fetch),
+        provider: config.provider,
+        model: config.model,
+        keepAlive,
+      }),
+    ),
   );
   // Gateway session affinity (`forwardSessionHeaders`, opt-in per instance):
   // adds the execution's conversation id as a stable header so the gateway
@@ -803,14 +811,21 @@ export function createImageProvider(
   const overrideKey = options?.apiKey;
   const instance = getProviderInstance(config.provider);
   const keepAlive = resolveLlmKeepAlive(instance, appConfig);
-  const baseFetch = trackEndpointLoad(
+  // Cooldown per pool member (`cooldown`, opt-in per instance): observes the
+  // final HTTP answer, so it also sees what the queue and transport retries
+  // saw. Returns the inner fetch untouched without the field.
+  const baseFetch = withProviderCooldown(
     config.provider,
-    createLlmTransportFetch({
-      ...selectLlmTransportFetches(keepAlive, options?.fetch),
-      provider: config.provider,
-      model: config.model,
-      keepAlive,
-    }),
+    config.model,
+    trackEndpointLoad(
+      config.provider,
+      createLlmTransportFetch({
+        ...selectLlmTransportFetches(keepAlive, options?.fetch),
+        provider: config.provider,
+        model: config.model,
+        keepAlive,
+      }),
+    ),
   );
   const protocol = resolveProviderProtocol(config.provider);
   if (protocol === undefined) throw new UnknownProviderError(config.provider);

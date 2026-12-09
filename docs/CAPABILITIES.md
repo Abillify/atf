@@ -823,6 +823,13 @@ the security value of the control depends on knowing which paths it does not cov
   takes the existing retry/failover/error path, so no new error appears. Pools move a congested
   member behind the healthy ones. Without the field nothing changes, including what `priority`
   means.
+- **Cooldown per pool member after a rate limit.** A provider with `cooldown: {}` (optionally
+  `onStatus`, `minMs`, `maxMs`) puts the member that answered 429 or 503 to rest for as long as
+  the provider asked (`Retry-After-Ms` or `Retry-After`), clamped to a floor and a ceiling.
+  Pools and fallback chains try the other members first; a cooling member that is the last one
+  left is still tried, so a cooldown alone never fails a request. It is keyed by provider and
+  model and shared by all executions of the process, unlike the flow-local circuit breaker,
+  which ignores 429 and `Retry-After`. Without the field nothing changes.
 - **Provider key pool.** Multiple keys per provider with automatic quarantine on error, which
   spreads provider-side rate limits.
 - **Three cache layers.** Response cache, semantic cache for equivalent-meaning requests, and

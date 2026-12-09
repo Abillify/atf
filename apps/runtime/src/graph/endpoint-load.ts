@@ -70,6 +70,10 @@ import {
   type CongestionStore,
 } from "./overload-queue.js";
 import { currentLlmPriority } from "./execution-priority.js";
+import {
+  hasCooldownProvider,
+  isMemberCoolingDown,
+} from "./provider-cooldown.js";
 
 /** How long a `/slots` probe result is reused. */
 export const PROBE_CACHE_MS = 500;
@@ -765,9 +769,15 @@ export function resetEndpointLoad(): void {
 export async function poolLoadOptions(
   leafProviders: readonly string[],
   fetchImpl: typeof fetch = egressFetch,
-): Promise<{ isBusy: (candidate: { provider: string }) => boolean } | undefined> {
+): Promise<
+  | { isBusy: (candidate: { provider: string; model?: string }) => boolean }
+  | undefined
+> {
   const queued = hasOverloadQueueProvider(leafProviders);
-  if (!hasLoadLimitedProvider(leafProviders) && !queued) return undefined;
+  const cooling = hasCooldownProvider(leafProviders);
+  if (!hasLoadLimitedProvider(leafProviders) && !queued && !cooling) {
+    return undefined;
+  }
   await refreshEndpointLoad(leafProviders, fetchImpl);
   if (queued) {
     // Import congestion announced by other replicas so the pool already
@@ -780,11 +790,14 @@ export async function poolLoadOptions(
     }
   }
   const now = Date.now();
-  // A congested member is demoted like a busy one (`demoteBusyLeaves`): other
-  // members are tried first, but it stays reachable when it is the only one.
+  // A congested or cooling member is demoted like a busy one
+  // (`demoteBusyLeaves`): other members are tried first, but it stays
+  // reachable when it is the only one.
   return {
     isBusy: (candidate) =>
       isEndpointBusy(candidate.provider, now) ||
-      isEndpointCongested(candidate.provider),
+      isEndpointCongested(candidate.provider) ||
+      (candidate.model !== undefined &&
+        isMemberCoolingDown(candidate.provider, candidate.model, now)),
   };
 }

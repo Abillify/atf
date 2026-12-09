@@ -171,6 +171,27 @@ export interface ProviderInstance {
     /** Wait before the next recovery probe. Default 2000. */
     probeBackoffMs?: number;
   };
+  /**
+   * Cooldown for the pool MEMBERS (provider + model) of this instance after a
+   * rate-limit or overload answer (see `src/graph/provider-cooldown.ts`).
+   * Opt-in: without the field nothing is recorded and no member is ever
+   * skipped for it. A response whose status is in `onStatus` (default
+   * `[429, 503]`) puts the member that answered into cooldown for the time the
+   * provider asked for (`Retry-After-Ms` or `Retry-After`), clamped to
+   * `minMs`..`maxMs`, or `minMs` when it gave no hint. A pool or fallback
+   * chain then tries the other members first; a cooling member is still tried
+   * when it is the last one left. A successful answer ends the cooldown.
+   * Process-local. `400` is not accepted: it is a request error, not a health
+   * signal (an oversized prompt is handled by the context-length retry).
+   */
+  cooldown?: {
+    /** Statuses that start a cooldown. Default `[429, 503]`. */
+    onStatus?: number[];
+    /** Floor, and the duration when the provider gave no hint. Default 5000. */
+    minMs?: number;
+    /** Ceiling for a provider-requested wait. Default 120000. */
+    maxMs?: number;
+  };
 }
 
 /**
@@ -203,6 +224,49 @@ const OverloadQueueSchema = z
       ...(maxWaitMs !== undefined ? { maxWaitMs } : {}),
       ...(probeSuccesses !== undefined ? { probeSuccesses } : {}),
       ...(probeBackoffMs !== undefined ? { probeBackoffMs } : {}),
+    };
+  });
+
+/**
+ * The `cooldown` block (camelCase and snake_case keys inside, like
+ * {@link OverloadQueueSchema}). `400` is rejected on purpose: it is a request
+ * error, never evidence that the provider is unhealthy.
+ */
+const CooldownStatusSchema = z
+  .number()
+  .int()
+  .min(400)
+  .max(599)
+  .refine((status) => status !== 400, {
+    message:
+      "400 is a request error, not a provider health signal; context-length rejections have their own retry",
+  });
+
+const CooldownSchema = z
+  .object({
+    onStatus: z.array(CooldownStatusSchema).min(1).max(16).optional(),
+    on_status: z.array(CooldownStatusSchema).min(1).max(16).optional(),
+    minMs: z.number().int().min(0).max(3_600_000).optional(),
+    min_ms: z.number().int().min(0).max(3_600_000).optional(),
+    maxMs: z.number().int().min(0).max(3_600_000).optional(),
+    max_ms: z.number().int().min(0).max(3_600_000).optional(),
+  })
+  .refine(
+    (raw) => {
+      const min = raw.minMs ?? raw.min_ms;
+      const max = raw.maxMs ?? raw.max_ms;
+      return min === undefined || max === undefined || min <= max;
+    },
+    { message: "cooldown.minMs must not exceed cooldown.maxMs" },
+  )
+  .transform((raw): NonNullable<ProviderInstance["cooldown"]> => {
+    const onStatus = raw.onStatus ?? raw.on_status;
+    const minMs = raw.minMs ?? raw.min_ms;
+    const maxMs = raw.maxMs ?? raw.max_ms;
+    return {
+      ...(onStatus !== undefined ? { onStatus: [...new Set(onStatus)] } : {}),
+      ...(minMs !== undefined ? { minMs } : {}),
+      ...(maxMs !== undefined ? { maxMs } : {}),
     };
   });
 
@@ -257,6 +321,7 @@ const ProviderInstanceSchema = z
       .optional(),
     overloadQueue: OverloadQueueSchema.optional(),
     overload_queue: OverloadQueueSchema.optional(),
+    cooldown: CooldownSchema.optional(),
   })
   .transform((raw): ProviderInstance => {
     const pick = (
@@ -303,6 +368,7 @@ const ProviderInstanceSchema = z
         : {}),
       ...(sessionHeaderName !== undefined ? { sessionHeaderName } : {}),
       ...(overloadQueue !== undefined ? { overloadQueue } : {}),
+      ...(raw.cooldown !== undefined ? { cooldown: raw.cooldown } : {}),
     };
   });
 
