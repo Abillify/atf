@@ -702,7 +702,7 @@ describe("runBenchCases — client tools", () => {
     };
     const bench: BenchFile = {
       version: 1,
-      flow: "abiliware",
+      flow: "erp",
       thresholds: { passRate: 1 },
       cases: [
         {

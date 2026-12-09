@@ -2616,7 +2616,7 @@ export const EnvSchema = z.object({
   /**
    * N-27: require the normal API auth for `GET /v1/media/:id` instead of the
    * unguessable-id capability. Turn on where all consumers fetch media through
-   * an authenticated backend (e.g. the abiliware chat proxy). Leave off for
+   * an authenticated backend (e.g. a chat proxy in front of an embedded widget). Leave off for
    * Open WebUI, whose `<img>` tags load media without a bearer.
    */
   MEDIA_REQUIRE_AUTH: z
@@ -2626,7 +2626,7 @@ export const EnvSchema = z.object({
   /**
    * Comma-separated tool patterns that always need human approval: a full ref
    * (`server/tool`), a bare tool name, `server/*`, `*`, or a glob with `*`
-   * (`abiliware/update_*`). Applies to `tool` nodes and to MCP tools an `llm`
+   * (`erp/update_*`). Applies to `tool` nodes and to MCP tools an `llm`
    * node calls; MCP servers that gate a call themselves are asked in addition.
    */
   APPROVAL_REQUIRE_TOOLS: z

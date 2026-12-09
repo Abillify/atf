@@ -86,7 +86,7 @@ const TEMPLATE = "{{requestParams.deployment.url}}/mcp";
 
 function mkTemplatedConfig(over: Partial<McpServerConfig> = {}): McpServerConfig {
   return {
-    name: "abiliware",
+    name: "erp",
     url: undefined,
     urlTemplate: TEMPLATE,
     urlTemplateAllowedOrigins: ["https://tenant-a.example", "https://tenant-b.example", "https://x.example"],
@@ -138,7 +138,7 @@ describe("urlTemplate — callTool", () => {
     const w = createMcpWrapper({ clientFactory });
     await w.connect(mkTemplatedConfig());
     await w.callTool(
-      "abiliware",
+      "erp",
       "t",
       { query: "hi" },
       mkCtx({ requestParams: params("https://tenant-a.example") }),
@@ -156,7 +156,7 @@ describe("urlTemplate — callTool", () => {
     const w = createMcpWrapper({ clientFactory });
     await w.connect(mkTemplatedConfig());
     await expect(
-      w.callTool("abiliware", "t", { query: "x" }, mkCtx()),
+      w.callTool("erp", "t", { query: "x" }, mkCtx()),
     ).rejects.toThrow(/urlTemplate resolved requestParams\.deployment\.url/);
     expect(created).toHaveLength(0);
   });
@@ -165,13 +165,13 @@ describe("urlTemplate — callTool", () => {
     const w = createMcpWrapper({ clientFactory });
     await w.connect(mkTemplatedConfig());
     await w.callTool(
-      "abiliware",
+      "erp",
       "t",
       {},
       mkCtx({ requestParams: params("https://tenant-a.example") }),
     );
     await w.callTool(
-      "abiliware",
+      "erp",
       "t",
       {},
       mkCtx({ requestParams: params("https://tenant-b.example") }),
@@ -185,13 +185,13 @@ describe("urlTemplate — callTool", () => {
     const w = createMcpWrapper({ clientFactory });
     await w.connect(mkTemplatedConfig());
     await w.callTool(
-      "abiliware",
+      "erp",
       "t",
       {},
       mkCtx({ requestParams: params("https://tenant-a.example") }),
     );
     await w.callTool(
-      "abiliware",
+      "erp",
       "t",
       {},
       mkCtx({ requestParams: params("https://tenant-a.example") }),
@@ -203,13 +203,13 @@ describe("urlTemplate — callTool", () => {
     const w = createMcpWrapper({ clientFactory });
     await w.connect(mkTemplatedConfig());
     await w.callTool(
-      "abiliware",
+      "erp",
       "t",
       {},
       mkCtx({ ssoToken: "tokenA", requestParams: params("https://x.example") }),
     );
     await w.callTool(
-      "abiliware",
+      "erp",
       "t",
       {},
       mkCtx({ ssoToken: "tokenB", requestParams: params("https://x.example") }),
@@ -224,14 +224,14 @@ describe("urlTemplate — discovery", () => {
   test("listTools fails closed without requestParams", async () => {
     const w = createMcpWrapper({ clientFactory });
     await w.connect(mkTemplatedConfig());
-    await expect(w.listTools("abiliware")).rejects.toThrow(/urlTemplate/);
+    await expect(w.listTools("erp")).rejects.toThrow(/urlTemplate/);
     expect(created).toHaveLength(0);
   });
 
   test("listTools resolves the endpoint from requestParams", async () => {
     const w = createMcpWrapper({ clientFactory });
     await w.connect(mkTemplatedConfig());
-    const tools = await w.listTools("abiliware", {
+    const tools = await w.listTools("erp", {
       authToken: "sso-abc",
       requestParams: params("https://tenant-a.example"),
     });
@@ -242,7 +242,7 @@ describe("urlTemplate — discovery", () => {
   test("getFilteredToolSchema resolves the endpoint from requestParams", async () => {
     const w = createMcpWrapper({ clientFactory });
     await w.connect(mkTemplatedConfig());
-    const schema = await w.getFilteredToolSchema("abiliware", "t", {
+    const schema = await w.getFilteredToolSchema("erp", "t", {
       authToken: "sso-abc",
       requestParams: params("https://tenant-a.example"),
     });
@@ -254,7 +254,7 @@ describe("urlTemplate — discovery", () => {
     const w = createMcpWrapper({ clientFactory });
     await w.connect(mkTemplatedConfig());
     await expect(
-      w.getFilteredToolSchema("abiliware", "t", { authToken: "sso-abc" }),
+      w.getFilteredToolSchema("erp", "t", { authToken: "sso-abc" }),
     ).rejects.toThrow(/urlTemplate/);
   });
 });

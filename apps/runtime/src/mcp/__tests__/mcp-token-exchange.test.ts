@@ -366,9 +366,9 @@ describe("MCP wrapper — tokenExchange.audienceByOrigin", () => {
   };
   const templated = (audience?: string): McpServerConfig =>
     ({
-      name: "abiliware",
+      name: "erp",
       urlTemplate: "{{requestParams.deployment.url}}/mcp",
-      urlTemplateAllowedOrigins: ["https://*.abillify.io"],
+      urlTemplateAllowedOrigins: ["https://*.example.test"],
       transport: "http",
       forwardAuthToken: true,
       tokenExchange: {
@@ -378,8 +378,8 @@ describe("MCP wrapper — tokenExchange.audienceByOrigin", () => {
         clientSecret: "resolved",
         ...(audience !== undefined ? { audience } : {}),
         audienceByOrigin: {
-          "https://a.abillify.io": "erp-a",
-          "https://b.abillify.io": "erp-b",
+          "https://a.example.test": "erp-a",
+          "https://b.example.test": "erp-b",
         },
       },
     }) as McpServerConfig;
@@ -394,8 +394,8 @@ describe("MCP wrapper — tokenExchange.audienceByOrigin", () => {
     const wrapper = createMcpWrapper({ clientFactory, tokenExchangerFactory: perAudienceFactory });
     await wrapper.connect(templated());
 
-    await wrapper.callTool("abiliware", "t", {}, at("https://a.abillify.io"));
-    await wrapper.callTool("abiliware", "t", {}, at("https://b.abillify.io"));
+    await wrapper.callTool("erp", "t", {}, at("https://a.example.test"));
+    await wrapper.callTool("erp", "t", {}, at("https://b.example.test"));
 
     expect(audiences).toEqual(["erp-a", "erp-b"]);
     const bearers = created.map((c) => c.authorization()).filter((a) => a !== undefined);
@@ -407,8 +407,8 @@ describe("MCP wrapper — tokenExchange.audienceByOrigin", () => {
     await wrapper.connect(templated());
 
     await expect(
-      wrapper.callTool("abiliware", "t", {}, at("https://c.abillify.io")),
-    ).rejects.toThrow(/no audience configured for origin https:\/\/c\.abillify\.io/);
+      wrapper.callTool("erp", "t", {}, at("https://c.example.test")),
+    ).rejects.toThrow(/no audience configured for origin https:\/\/c\.example\.test/);
     expect(audiences).toEqual([]);
     expect(created.some((c) => c.authorization()?.includes("user-subject-token"))).toBe(false);
   });
@@ -417,7 +417,7 @@ describe("MCP wrapper — tokenExchange.audienceByOrigin", () => {
     const wrapper = createMcpWrapper({ clientFactory, tokenExchangerFactory: perAudienceFactory });
     await wrapper.connect(templated("erp-default"));
 
-    await wrapper.callTool("abiliware", "t", {}, at("https://c.abillify.io"));
+    await wrapper.callTool("erp", "t", {}, at("https://c.example.test"));
     expect(audiences).toEqual(["erp-default"]);
   });
 });

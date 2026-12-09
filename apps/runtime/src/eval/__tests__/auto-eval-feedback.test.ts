@@ -15,7 +15,7 @@ import type { ExecutionFeedback } from "../../feedback/execution-feedback.js";
 function snap(executionId: string, createdAt: string, content = executionId): ExecutionSnapshot {
   return {
     executionId,
-    flowId: "abiliware",
+    flowId: "erp",
     messages: [{ role: "user", content }],
     responseText: `Antwort ${executionId} mit genug Text`,
     createdAt,
@@ -26,7 +26,7 @@ function fb(executionId: string, rating: "up" | "down", extra: Partial<Execution
   return {
     tenantId: "t",
     executionId,
-    flowId: "abiliware",
+    flowId: "erp",
     userId: "u",
     rating,
     reasons: [],

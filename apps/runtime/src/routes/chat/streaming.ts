@@ -518,7 +518,7 @@ export async function executeNonStreaming(
 
         // Process reasoning (thinking) deltas — surfaced on the assembled
         // message as reasoning_content so non-streaming clients (e.g. the
-        // abiliware chat widget via the moleculer proxy) can show the
+        // an embedded chat widget behind a backend proxy) can show the
         // model's thoughts. Same OpenAI-compatible field name as the
         // streaming delta.
         if (

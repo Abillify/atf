@@ -661,7 +661,7 @@ Changes since 0.21.0 that need operator attention:
    you set — a broad `*` or `server/*` now gates every agent-loop call of that server. Where
    the MCP server asks for the same call as well, the local decision is relayed once
    (`APPROVAL_RELAY_LOCAL_DECISION=false` asks again).
-3. **Approval patterns accept `*` globs** (`abiliware/update_*`, `*_case`). Patterns without a
+3. **Approval patterns accept `*` globs** (`erp/update_*`, `*_case`). Patterns without a
    `*` behave as before. The same grammar applies to `PII_VAULT_DETOKENIZE_TOOLS`.
 4. **Taint approvals carry the caller's owner key**, so they now appear in
    `GET /v1/approvals/mine` for the user who caused them.

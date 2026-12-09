@@ -6,7 +6,7 @@
  *
  * The operator plane (`/monitoring/approvals*`) requires operator RBAC or a
  * per-approval capability token (approvalLinkSecret). An embedded chat client
- * — e.g. the abiliware ERP assistant, whose approval gate blocks the
+ * — e.g. an embedded ERP assistant, whose approval gate blocks the
  * in-flight `/v1/chat/completions` request while a tool call awaits human
  * review — has neither. It DOES hold the same user bearer that opened the
  * chat request, and every pending approval now carries `ownerKey` =
