@@ -555,6 +555,7 @@ export function registerSearchTool(opts: McpToolContext): void {
           | "unavailable"
           | "failed"
           | "empty-or-invalid"
+          | "budget-exceeded"
           | null;
       } = pipe.rerank
         ? {

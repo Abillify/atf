@@ -291,7 +291,14 @@ vector database is required.
 - **Hybrid search.** Dense vector similarity and full-text search fused with Reciprocal Rank
   Fusion (`RRF_K`, `HYBRID_SEARCH`).
 - **Reranking.** A second, more precise ordering pass over the candidate set, available
-  synchronously or streamed, with an optional fallback reranker.
+  synchronously or streamed, with an optional fallback reranker. An optional **cascade**
+  (`RERANK_CASCADE_MODEL`) lets a fast model score the first `RERANK_CASCADE_TOP_N` candidates
+  and sends only the best `RERANK_CASCADE_TOP_M` to the main reranker; the other candidates
+  stay behind them in fused order (the result is marked `partial`), and a failing fast stage
+  falls back to reranking everything with the main model. `RERANK_TIME_BUDGET_MS` bounds one
+  rerank call; past it the fused order stands and `/search` and `/v2/search` answer with
+  `rerank_state: "skipped_budget"`. The abandoned upstream request is not cancelled. Neither
+  is set by default, and then ranking is unchanged.
 - **Retrieval quality techniques.** HyDE, semantic chunking, late chunking, and contextual
   retrieval prefixes, each independently configurable.
 - **Answer-ready retrieval.** `retrieve_for_answer` (MCP) and `POST /v2/retrieve` split a question

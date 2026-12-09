@@ -20,6 +20,13 @@ releases:
 
 ### Added
 
+- **Search** (rerank cascade and time budget): `RERANK_CASCADE_MODEL` (with `RERANK_CASCADE_URL`,
+  `RERANK_CASCADE_TOP_N`, `RERANK_CASCADE_TOP_M`) puts a fast first stage in front of the main
+  reranker, and `RERANK_TIME_BUDGET_MS` bounds one rerank call. When the budget is exceeded the
+  fused order stands and `/search` and `/v2/search` add the optional field
+  `rerank_state: "skipped_budget"`. Both are off by default; ranking and responses are unchanged
+  without them.
+
 - **Runtime** (A2A endpoint, experimental): `A2A_ENABLED=true` exposes flows as Agent2Agent 1.0.0
   agents ([ADR 0043](docs/adr/0043-a2a-agent-endpoint-mapping-flows.md)): the public agent card at
   `/.well-known/agent-card.json` (no flows listed), and JSON-RPC at `POST /a2a` with

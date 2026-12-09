@@ -151,6 +151,21 @@ export interface Config {
   rerankFallbackModel: string | null; // RERANK_FALLBACK_MODEL (enables fallback)
   rerankFallbackInputSeparator: string; // RERANK_FALLBACK_SEPARATOR (default: "\n")
   rerankFallbackEndpoint: "embeddings" | "rerank"; // RERANK_FALLBACK_ENDPOINT
+  /**
+   * Optional fast first rerank stage (T8.1). Enabled only when its model is
+   * configured: it scores the first `rerankCascadeTopN` candidates, the best
+   * `rerankCascadeTopM` go on to the main reranker. Null = no cascade.
+   */
+  rerankCascadeUrl: string | null; // RERANK_CASCADE_URL (default: RERANK_URL)
+  rerankCascadeModel: string | null; // RERANK_CASCADE_MODEL (enables the cascade)
+  rerankCascadeTopN: number; // RERANK_CASCADE_TOP_N (default: 100)
+  rerankCascadeTopM: number; // RERANK_CASCADE_TOP_M (default: 20)
+  /**
+   * Time budget for the whole rerank call in ms. When it is exceeded the fused
+   * order stands and the response carries `rerank_state: "skipped_budget"`.
+   * Null = no budget (the previous behaviour).
+   */
+  rerankTimeBudgetMs: number | null; // RERANK_TIME_BUDGET_MS (default: unset)
   rerankFallbackDocumentsField: string; // RERANK_FALLBACK_DOCUMENTS_FIELD
   /** Bearer token for the fallback reranker server. Independent of `RERANK_API_KEY`. */
   rerankFallbackApiKey: string | null; // RERANK_FALLBACK_API_KEY (optional)
@@ -1640,6 +1655,20 @@ export function loadConfig(): Config {
   const rerankFallbackDocumentsField =
     optionalString("RERANK_FALLBACK_DOCUMENTS_FIELD") ?? "texts";
   const rerankFallbackApiKey = optionalString("RERANK_FALLBACK_API_KEY");
+  const rerankCascadeModel = optionalString("RERANK_CASCADE_MODEL");
+  const rerankCascadeUrl = rerankCascadeModel
+    ? (optionalString("RERANK_CASCADE_URL") ?? rerankUrl)
+    : null;
+  const rerankCascadeTopN = parseIntEnv("RERANK_CASCADE_TOP_N", 100, { max: 1000 });
+  const rerankCascadeTopM = parseIntEnv("RERANK_CASCADE_TOP_M", 20, { max: 1000 });
+  if (rerankCascadeModel && rerankCascadeTopM > rerankCascadeTopN) {
+    throw new Error("RERANK_CASCADE_TOP_M must not exceed RERANK_CASCADE_TOP_N");
+  }
+  const rerankTimeBudgetRaw = process.env["RERANK_TIME_BUDGET_MS"];
+  const rerankTimeBudgetMs =
+    rerankTimeBudgetRaw === undefined || rerankTimeBudgetRaw.trim() === ""
+      ? null
+      : parseIntEnv("RERANK_TIME_BUDGET_MS", 0, { min: 1 });
   const rerankCandidateMultiplier = parseIntEnv(
     "RERANK_CANDIDATE_MULTIPLIER",
     4,
@@ -1891,6 +1920,11 @@ export function loadConfig(): Config {
     rerankFallbackEndpoint,
     rerankFallbackDocumentsField,
     rerankFallbackApiKey,
+    rerankCascadeUrl,
+    rerankCascadeModel,
+    rerankCascadeTopN,
+    rerankCascadeTopM,
+    rerankTimeBudgetMs,
     hybridSearch,
     bodyLimit,
     maxQueryChars,

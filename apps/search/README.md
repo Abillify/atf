@@ -459,6 +459,9 @@ The v2 variables worth deciding deliberately:
 | `BATCH_WORKER_EMBED_CONCURRENCY` | 4 | Chunks of one batch embedded in parallel |
 | `RERANK_BATCH_SIZE`, `RERANK_BATCH_CONCURRENCY` | 16, 2 | Candidates per rerank request, and requests in flight |
 | `RERANK_GLOBAL_CONCURRENCY` | 0 | Rerank calls in flight across the whole process (0 = unlimited) |
+| `RERANK_CASCADE_MODEL`, `RERANK_CASCADE_URL` | unset | A fast first rerank stage; enabled by its model, the URL defaults to `RERANK_URL` |
+| `RERANK_CASCADE_TOP_N`, `RERANK_CASCADE_TOP_M` | 100, 20 | The fast stage scores the first N candidates; the best M go to the main reranker. M must not exceed N |
+| `RERANK_TIME_BUDGET_MS` | unset | Wall-clock budget of one rerank call; when exceeded the fused order stands and the response carries `rerank_state: "skipped_budget"` |
 | `HYDE_CACHE_TTL_SECONDS` | 600 | HyDE generation cache lifetime; 0 disables |
 | `SEARCH_MAX_QUERY_CHARS` | 400 | Longer queries are cut at the last space before the limit; responses carry `query_truncated` |
 | `SEARCH_GROUP_MAX_CHUNKS_PER_DOCUMENT` | 8 | Best-scoring chunks kept per document by `group_by_document` (1-64); a cut document reports `truncated` and `omitted_chunks` |

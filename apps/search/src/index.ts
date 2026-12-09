@@ -52,6 +52,8 @@ import {
   type EmbeddingClient,
 } from "./embedding-client.js";
 import {
+  createBudgetedRerankerClient,
+  createCascadeRerankerClient,
   createFallbackRerankerClient,
   createRerankerClient,
 } from "./reranker-client.js";
@@ -467,7 +469,7 @@ export function createApp(
           outputTokenCost: config.rerankFallbackOutputTokenCost,
         })
       : null;
-  const rerankerClient =
+  const baseRerankerClient =
     primaryRerankerClient && fallbackRerankerClient
       ? createFallbackRerankerClient(
           primaryRerankerClient,
@@ -475,6 +477,38 @@ export function createApp(
           logger,
         )
       : primaryRerankerClient;
+  // T8.1: optional fast first stage in front of the main reranker.
+  const cascadeFastClient =
+    baseRerankerClient && config.rerankCascadeModel && config.rerankCascadeUrl
+      ? createRerankerClient({
+          rerankUrl: config.rerankCascadeUrl,
+          rerankModel: config.rerankCascadeModel,
+          separator: config.rerankInputSeparator,
+          endpoint: config.rerankEndpoint,
+          documentsField: config.rerankDocumentsField,
+          apiKey: config.rerankApiKey,
+          scoreTransform: config.rerankScoreTransform,
+          logger,
+          timeoutMs: config.fetchTimeoutMs,
+          batchSize: config.rerankBatchSize,
+          batchConcurrency: config.rerankBatchConcurrency,
+          globalConcurrency: config.rerankGlobalConcurrency,
+          inputTokenCost: config.rerankInputTokenCost,
+          outputTokenCost: config.rerankOutputTokenCost,
+        })
+      : null;
+  const cascadedRerankerClient =
+    baseRerankerClient && cascadeFastClient
+      ? createCascadeRerankerClient(cascadeFastClient, baseRerankerClient, {
+          topN: config.rerankCascadeTopN,
+          topM: config.rerankCascadeTopM,
+          logger,
+        })
+      : baseRerankerClient;
+  const rerankerClient =
+    cascadedRerankerClient && config.rerankTimeBudgetMs !== null
+      ? createBudgetedRerankerClient(cascadedRerankerClient, config.rerankTimeBudgetMs)
+      : cascadedRerankerClient;
 
   const sparseClient =
     config.sparseModel && sparseBreaker

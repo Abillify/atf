@@ -872,6 +872,13 @@
                     "abstention": {
                       "$ref": "#/components/schemas/Abstention",
                       "description": "MIN_RERANK_SCORE abstention signal (only when a threshold is configured)."
+                    },
+                    "rerank_state": {
+                      "type": "string",
+                      "enum": [
+                        "skipped_budget"
+                      ],
+                      "description": "Present only when RERANK_TIME_BUDGET_MS was exceeded: the reranker did not answer in time and the results keep their fused (pre-rerank) order."
                     }
                   }
                 }
@@ -4993,6 +5000,13 @@
                     "query_truncated": {
                       "type": "boolean",
                       "description": "Present (true) when the query was cut to SEARCH_MAX_QUERY_CHARS before searching."
+                    },
+                    "rerank_state": {
+                      "type": "string",
+                      "enum": [
+                        "skipped_budget"
+                      ],
+                      "description": "Present only when RERANK_TIME_BUDGET_MS was exceeded: the reranker did not answer in time and the results keep their fused (pre-rerank) order."
                     },
                     "hyde_applied": {
                       "type": "boolean",

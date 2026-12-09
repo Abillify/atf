@@ -628,6 +628,12 @@ export function createSearchV2Handler(
       const hydeFields = hydeRequested
         ? { hyde_applied: pipeline.hyde.applied }
         : {};
+      // Present only when RERANK_TIME_BUDGET_MS cut the rerank short, so every
+      // other response keeps its previous shape.
+      const rerankStateFields =
+        pipeline.rerank?.fallbackReason === "budget-exceeded"
+          ? { rerank_state: "skipped_budget" as const }
+          : {};
       res.status(200).json(
         pipeline.minScore.abstention
           ? {
@@ -636,6 +642,7 @@ export function createSearchV2Handler(
               ...trustFields,
               ...(queryTruncated ? { query_truncated: true } : {}),
               ...hydeFields,
+              ...rerankStateFields,
               abstention: pipeline.minScore.abstention,
             }
           : {
@@ -644,6 +651,7 @@ export function createSearchV2Handler(
               ...trustFields,
               ...(queryTruncated ? { query_truncated: true } : {}),
               ...hydeFields,
+              ...rerankStateFields,
             },
       );
     } catch (err) {
