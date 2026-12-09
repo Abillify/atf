@@ -20,6 +20,10 @@ releases:
 
 ### Added
 
+- **Search** (binary quantization for existing collections): `bun run quantization:binary
+  <collection>` converts a collection that already holds data, with a backfill, concurrent index
+  builds and the switch to two-stage search as the last step. Needs pgvector >= 0.7.
+
 - **Search** (rerank cascade and time budget): `RERANK_CASCADE_MODEL` (with `RERANK_CASCADE_URL`,
   `RERANK_CASCADE_TOP_N`, `RERANK_CASCADE_TOP_M`) puts a fast first stage in front of the main
   reranker, and `RERANK_TIME_BUDGET_MS` bounds one rerank call. When the budget is exceeded the
@@ -711,6 +715,14 @@ releases:
   states the limits (provenance stays best-effort through reformatting, the
   container remains the escape boundary, the debug trace becomes the primary
   diagnostic surface) as well as what is decided.
+
+### Fixed
+
+- **Search**: the stored quantization of an existing collection is no longer overwritten by the
+  server default (`QUANTIZATION`) or an `X-Quantization` header on the next ingest. Before, a
+  collection without a `bit_vector` column could be flagged `binary` and then fail its upserts, and
+  a binary collection could silently lose its two-stage search. Existing collections keep what
+  their table has; use `quantization:binary` to convert one.
 
 ## [0.32.5] - 2026-12-01
 

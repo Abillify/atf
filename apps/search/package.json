@@ -10,6 +10,7 @@
         "dev": "bun --watch run src/index.ts",
         "migrate": "bun run scripts/migrate.ts",
         "fts:language": "bun run scripts/set-fts-language.ts",
+        "quantization:binary": "bun run scripts/enable-binary-quantization.ts",
         "test": "node node_modules/vitest/vitest.mjs run",
         "typecheck": "tsc --noEmit",
         "coverage:check": "node scripts/check-coverage.mjs",

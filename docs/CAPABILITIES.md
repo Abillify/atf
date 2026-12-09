@@ -311,6 +311,11 @@ vector database is required.
 - **Collections and versioning.** Multiple collections with their own language configuration,
   document versioning, and score-keyset pagination that stays stable across pages.
 - **Storage efficiency.** Vector quantization and half-precision storage reduce index size.
+- **Binary quantization for existing collections.** `bun run quantization:binary <collection>`
+  (Search, pgvector >= 0.7) adds and backfills a bit vector, builds the Hamming indexes without
+  blocking writers and then switches the collection to two-stage search. Resumable; the switch
+  is the last step. The stored quantization of an existing collection is no longer overwritten by
+  the server default on the next ingest.
 - **Embedding drift protection.** `EMBED_MODEL_REVISION` and `EMBED_EXPECTED_DIMENSION` make
   an unsafe in-place embedding model change fail fast rather than silently degrade relevance.
 - **Bounded query cost.** `SEARCH_MAX_QUERY_CHARS` (default 400) cuts longer queries at the

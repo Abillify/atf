@@ -268,6 +268,12 @@ export interface CollectionMeta {
   sparseVocabSize: number | null;
   /** Quantization scheme applied to this collection's vectors. */
   quantization: "none" | "binary";
+  /**
+   * True while an existing collection is being converted to binary quantization
+   * (T8.2): the `bit_vector` column exists and new writes fill it, but searches
+   * still use the float32 path until the backfill and index are done.
+   */
+  binaryBuilding?: boolean;
   /** Embedding dimension; required for binary bit(n) casts. */
   vectorSize: number | null;
   /** Additive provenance fields; null means a legacy collection has no recorded value. */
@@ -481,6 +487,10 @@ async function ensureCollectionConfigTableLocked(client: PoolClient): Promise<vo
   await client.query(
     `ALTER TABLE vs_collection_config ADD COLUMN IF NOT EXISTS embedding_model TEXT, ADD COLUMN IF NOT EXISTS embedding_model_revision TEXT, ADD COLUMN IF NOT EXISTS index_build_version TEXT, ADD COLUMN IF NOT EXISTS index_algorithm TEXT, ADD COLUMN IF NOT EXISTS index_parameters JSONB`,
   );
+  // T8.2: additive; FALSE for every existing row.
+  await client.query(
+    `ALTER TABLE vs_collection_config ADD COLUMN IF NOT EXISTS quantization_building BOOLEAN NOT NULL DEFAULT FALSE`,
+  );
 }
 
 export async function loadCollectionMeta(
@@ -492,6 +502,7 @@ export async function loadCollectionMeta(
     sparse_enabled: boolean;
     sparse_vocab_size: number | null;
     quantization: string;
+    quantization_building: boolean | null;
     vector_size: number | null;
     allowed_users: string[] | null;
     allowed_groups: string[] | null;
@@ -501,7 +512,7 @@ export async function loadCollectionMeta(
     index_algorithm: string | null;
     index_parameters: Record<string, number> | null;
   }>(
-    `SELECT fts_language, sparse_enabled, sparse_vocab_size, quantization, vector_size,
+    `SELECT fts_language, sparse_enabled, sparse_vocab_size, quantization, quantization_building, vector_size,
             allowed_users, allowed_groups, embedding_model, embedding_model_revision,
             index_build_version, index_algorithm, index_parameters
      FROM vs_collection_config WHERE collection_table = $1`,
@@ -514,6 +525,7 @@ export async function loadCollectionMeta(
     sparseEnabled: row.sparse_enabled,
     sparseVocabSize: row.sparse_vocab_size,
     quantization: row.quantization === "binary" ? "binary" : "none",
+    binaryBuilding: row.quantization_building === true,
     vectorSize: row.vector_size,
     allowedUsers: row.allowed_users ?? [],
     allowedGroups: row.allowed_groups ?? [],
@@ -534,14 +546,16 @@ export async function saveCollectionMeta(
   await client.query(
     `INSERT INTO vs_collection_config
        (collection_table, schema_version, fts_language, sparse_enabled, sparse_vocab_size, quantization, vector_size,
-        embedding_model, embedding_model_revision, index_build_version, index_algorithm, index_parameters)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        embedding_model, embedding_model_revision, index_build_version, index_algorithm, index_parameters,
+        quantization_building)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
      ON CONFLICT (collection_table) DO UPDATE SET
        schema_version    = EXCLUDED.schema_version,
        fts_language      = EXCLUDED.fts_language,
        sparse_enabled    = EXCLUDED.sparse_enabled,
        sparse_vocab_size = EXCLUDED.sparse_vocab_size,
        quantization      = EXCLUDED.quantization,
+       quantization_building = EXCLUDED.quantization_building,
        vector_size       = EXCLUDED.vector_size,
        embedding_model   = COALESCE(vs_collection_config.embedding_model, EXCLUDED.embedding_model),
        embedding_model_revision = COALESCE(vs_collection_config.embedding_model_revision, EXCLUDED.embedding_model_revision),
@@ -559,6 +573,7 @@ export async function saveCollectionMeta(
       meta.indexBuildVersion ?? null,
       meta.indexAlgorithm ?? null,
       meta.indexParameters ? JSON.stringify(meta.indexParameters) : null,
+      meta.binaryBuilding === true,
     ],
   );
 }
@@ -757,6 +772,16 @@ export async function ensureCollectionDDL(
     );
     const isGenuinelyNewCollection =
       existingMeta === null && tableLookup.rows[0]?.table_name == null;
+    // The quantization of an EXISTING collection is a fact about its table
+    // (does it have a `bit_vector` column and index?), not a request parameter.
+    // Taking the caller's value used to flip the stored setting on every
+    // ensure, e.g. QUANTIZATION=binary on a collection without the column made
+    // the next upsert fail. Switching an existing collection is an explicit
+    // operation (`enableBinaryQuantization`).
+    if (existingMeta !== null) {
+      meta.quantization = existingMeta.quantization;
+      meta.binaryBuilding = existingMeta.binaryBuilding === true;
+    }
 
     // table   = validated collection name prefixed with vc_ (letters/digits/underscores only)
     // vecType, hnswM, efConstruction, cosineOps = trusted server config, not user input
@@ -939,7 +964,8 @@ export function buildUpsertSqlParts(
 ): UpsertSqlParts {
   const sparseEnabled = meta.sparseEnabled && meta.sparseVocabSize !== null;
   const binaryEnabled =
-    meta.quantization === "binary" && meta.vectorSize !== null;
+    (meta.quantization === "binary" || meta.binaryBuilding === true) &&
+    meta.vectorSize !== null;
 
   const sparseCol = sparseEnabled ? ", sparse_vector" : "";
   const sparseUpdate = sparseEnabled
@@ -982,7 +1008,8 @@ export function pushExtraParams(
 ): void {
   const sparseEnabled = meta.sparseEnabled && meta.sparseVocabSize !== null;
   const binaryEnabled =
-    meta.quantization === "binary" && meta.vectorSize !== null;
+    (meta.quantization === "binary" || meta.binaryBuilding === true) &&
+    meta.vectorSize !== null;
 
   if (sparseEnabled) {
     params.push(

@@ -1407,6 +1407,20 @@ export interface PostgresClient {
   ): Promise<PostgresResponse<{ updated: number; unchanged: boolean }>>;
 
   /**
+   * Convert an existing collection to binary quantization (T8.2): add and
+   * backfill `bit_vector`, build the Hamming indexes with CREATE INDEX
+   * CONCURRENTLY, then switch searches to the two-stage path. Idempotent and
+   * resumable; `unchanged: true` when the collection is already binary.
+   * Fails (without switching) when pgvector is older than 0.7 or rows are
+   * still missing their bit vector at the end.
+   */
+  enableBinaryQuantization(
+    collection: string,
+  ): Promise<
+    PostgresResponse<{ unchanged: boolean; backfilled: number; remaining: number }>
+  >;
+
+  /**
    * Record a completed search operation in the stats buffer.
    * Called by the search handler after reranking (if any) completes so that
    * the `reranked` flag in vs_search_stats is accurate.
