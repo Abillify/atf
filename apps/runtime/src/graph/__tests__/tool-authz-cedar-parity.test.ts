@@ -205,7 +205,7 @@ describe("generated policies", () => {
       }
     }
     expect(compared).toBe(40000);
-  });
+  }, 60_000); // property run: ~3 s locally, ~9 s on a shared CI runner
 });
 
 // --- argument rules -----------------------------------------------------------
