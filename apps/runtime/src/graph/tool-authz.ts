@@ -68,6 +68,9 @@ import {
   originOfArgument,
   type ProvenanceRegistry,
 } from "./provenance/registry.js";
+import { createCedarToolAuthzEngine } from "./cedar/cedar-engine.js";
+import { CedarTranslationError } from "./cedar/cedar-translate.js";
+import { CedarUnavailableError } from "./cedar/cedar-engine.js";
 
 // ---------------------------------------------------------------------------
 // Schema
@@ -601,6 +604,33 @@ export interface ToolAuthzFactoryOptions {
    * `false` only to consciously opt into the legacy fail-open behaviour.
    */
   failClosed?: boolean;
+  /**
+   * Who takes the decisions (ADR 0051). `native` (the default) is the engine in
+   * this file; `cedar` translates the same policy to Cedar and lets Cedar
+   * decide. A policy Cedar cannot express exactly is treated like a malformed
+   * one; Cedar not loading at all throws, so startup fails.
+   */
+  engine?: "native" | "cedar";
+}
+
+/** Build the engine for a validated, non-empty policy. */
+function buildEngine(
+  policy: ToolAuthzPolicy,
+  opts: ToolAuthzFactoryOptions,
+): { engine: ToolAuthzEngine; error?: string } {
+  if (opts.engine !== "cedar") return { engine: new ToolAuthzEngineImpl(policy) };
+  try {
+    return { engine: createCedarToolAuthzEngine(policy) };
+  } catch (err) {
+    if (!(err instanceof CedarTranslationError)) throw err;
+    return {
+      engine:
+        opts.failClosed === false
+          ? new NoopToolAuthzEngine()
+          : new DenyAllToolAuthzEngine(FAIL_CLOSED_REASON),
+      error: err.message,
+    };
+  }
 }
 
 /** Public entry point to build the fail-closed engine (e.g. from the loader). */
@@ -628,7 +658,7 @@ export function createToolAuthzEngine(
       : new DenyAllToolAuthzEngine(FAIL_CLOSED_REASON);
   }
   if (parsed.data.rules.length === 0) return new NoopToolAuthzEngine();
-  return new ToolAuthzEngineImpl(parsed.data);
+  return buildEngine(parsed.data, opts).engine;
 }
 
 /**
@@ -656,8 +686,9 @@ export function createToolAuthzEngineFromJson(
           .join("; "),
       };
     }
-    return { engine: new ToolAuthzEngineImpl(parsed.data) };
+    return buildEngine(parsed.data, opts);
   } catch (err) {
+    if (err instanceof CedarUnavailableError) throw err;
     return {
       engine: failEngine(),
       error: err instanceof Error ? err.message : String(err),

@@ -443,7 +443,11 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   `/v1/responses`, or `metadata.ai_generated: "true"` in a JSON body (a stream carries the
   header).
 - **Declarative tool authorization.** Which principal may invoke which tool is policy, not
-  code, and it fails closed by default (`TOOL_AUTHZ_FAIL_CLOSED`).
+  code, and it fails closed by default (`TOOL_AUTHZ_FAIL_CLOSED`). With
+  `TOOL_AUTHZ_ENGINE=cedar` (experimental) the same `tool-authz.json` is translated to Cedar at
+  load and Cedar takes every decision; a parity test holds it to the native engine's answers.
+  Cedar not loading stops the start; a policy it cannot express exactly (a bound with more than
+  four decimal places, more than 200 rules) is handled like a malformed one (ADR 0051).
 - **Groundedness checking.** Answers are scored against the retrieved sources to detect
   claims the sources do not support — lexically (the default heuristic), semantically by
   embeddings, by judge model, or per claim against the cited passages

@@ -448,6 +448,7 @@ export function loadConfig(): AppConfig {
     requireJwtVerification: env.JWT_REQUIRE_VERIFICATION,
     allowUnverifiedJwt: env.JWT_ALLOW_UNVERIFIED,
     toolAuthzFailClosed: env.TOOL_AUTHZ_FAIL_CLOSED,
+    toolAuthzEngine: env.TOOL_AUTHZ_ENGINE,
     maxRequestBodyBytes: env.MAX_REQUEST_BODY_BYTES,
     rateLimitPerMinute: env.RATE_LIMIT_PER_MINUTE,
     rateLimitPerUserPerMinute: env.RATE_LIMIT_PER_USER_PER_MINUTE,

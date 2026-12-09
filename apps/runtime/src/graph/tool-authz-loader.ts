@@ -72,13 +72,15 @@ class ToolAuthzLoaderImpl implements ToolAuthzLoader {
   private _policyStale = false;
   private readonly filePath: string;
   private readonly failClosed: boolean;
+  private readonly engineKind: "native" | "cedar";
   private readonly metrics: Metrics | undefined;
 
   constructor(
     flowsDir: string,
     private readonly logger?: Logger,
-    options?: { failClosed?: boolean; metrics?: Metrics },
+    options?: { failClosed?: boolean; metrics?: Metrics; engine?: "native" | "cedar" },
   ) {
+    this.engineKind = options?.engine ?? "native";
     this.filePath = path.join(flowsDir, TOOL_AUTHZ_FILE);
     // Fail-closed is the secure default; callers opt out with failClosed:false.
     this.failClosed = options?.failClosed !== false;
@@ -149,6 +151,7 @@ class ToolAuthzLoaderImpl implements ToolAuthzLoader {
       const raw = fs.readFileSync(this.filePath, "utf-8");
       const { engine, error } = createToolAuthzEngineFromJson(raw, {
         failClosed: this.failClosed,
+        engine: this.engineKind,
       });
       if (error !== undefined) {
         // Malformed policy. Fail-closed: if we have no last-known-good policy
@@ -199,7 +202,7 @@ class ToolAuthzLoaderImpl implements ToolAuthzLoader {
 export function createToolAuthzLoader(
   flowsDir: string,
   logger?: Logger,
-  options?: { failClosed?: boolean; metrics?: Metrics },
+  options?: { failClosed?: boolean; metrics?: Metrics; engine?: "native" | "cedar" },
 ): ToolAuthzLoader {
   return new ToolAuthzLoaderImpl(flowsDir, logger, options);
 }

@@ -57,6 +57,7 @@ import {
 import { createStudioTestRegistry } from "./graph/flow-registry-studio.js";
 import { createAbManager, type AbManager } from "./graph/flow-ab.js";
 import { createToolAuthzLoader } from "./graph/tool-authz-loader.js";
+import { loadCedar } from "./graph/cedar/cedar-engine.js";
 import { createFlowMcpServer } from "./mcp/flow-mcp-server.js";
 import { initRuntimeEgress } from "./security/egress.js";
 // ── Bootstrap modules ─────────────────────────────────────────────────────
@@ -391,8 +392,12 @@ if (import.meta.main) {
     );
   }
 
+  // ADR 0051: with TOOL_AUTHZ_ENGINE=cedar the module must load and pass its
+  // self-test now; a runtime that cannot decide tool calls does not start.
+  if (config.toolAuthzEngine === "cedar") loadCedar();
   const toolAuthzLoader = createToolAuthzLoader(config.flowsDir, logger, {
     failClosed: config.toolAuthzFailClosed === true,
+    engine: config.toolAuthzEngine ?? "native",
     // Req 7.7: a failed policy reload increments aiperator_policy_stale_total
     // and flips the loader's policyStale flag (surfaced in /health/ready).
     metrics,

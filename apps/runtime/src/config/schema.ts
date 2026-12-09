@@ -601,6 +601,8 @@ export interface AppConfig {
   requireJwtVerification?: boolean;
   allowUnverifiedJwt?: boolean;
   toolAuthzFailClosed?: boolean;
+  /** `cedar` lets Cedar take tool-authorization decisions (ADR 0051); `undefined` is the native engine. */
+  toolAuthzEngine?: "cedar";
   maxRequestBodyBytes?: number;
   rateLimitPerMinute?: number;
   rateLimitPerUserPerMinute?: number;
@@ -2331,6 +2333,17 @@ export const EnvSchema = z.object({
         ? SECURE_DEFAULTS.toolAuthzFailClosed
         : raw === "true" || raw === "1",
     ),
+  /** Who decides tool-authorization requests: `native` (default) or `cedar` (the same policy translated to Cedar, ADR 0051). */
+  TOOL_AUTHZ_ENGINE: z
+    .string()
+    .optional()
+    .transform((raw, ctx): "cedar" | undefined => {
+      const v = raw?.trim().toLowerCase();
+      if (v === undefined || v === "" || v === "native") return undefined;
+      if (v === "cedar") return "cedar";
+      ctx.addIssue({ code: "custom", message: "TOOL_AUTHZ_ENGINE must be native or cedar" });
+      return z.NEVER;
+    }),
   MAX_REQUEST_BODY_BYTES: z.coerce
     .number()
     .int()

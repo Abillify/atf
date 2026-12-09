@@ -1007,6 +1007,25 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:npm/%40cedar-policy%2Fcedar-wasm@4.15.0",
+      "group": "@cedar-policy",
+      "name": "cedar-wasm",
+      "version": "4.15.0",
+      "licenses": [
+        {
+          "expression": "Apache-2.0"
+        }
+      ],
+      "purl": "pkg:npm/%40cedar-policy%2Fcedar-wasm@4.15.0",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:npm/%40cfworker%2Fjson-schema@4.1.6",
       "group": "@cfworker",
       "name": "json-schema",

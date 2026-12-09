@@ -13,7 +13,7 @@
     },
     "apps/control": {
       "name": "@atf/control",
-      "version": "0.32.4",
+      "version": "0.32.5",
       "dependencies": {
         "@atf/canonical-json": "workspace:1.0.1",
         "@atf/security-kit": "workspace:1.4.0",
@@ -49,7 +49,7 @@
     },
     "apps/extract": {
       "name": "@atf/extract",
-      "version": "0.32.4",
+      "version": "0.32.5",
       "dependencies": {
         "@atf/canonical-json": "workspace:1.0.1",
         "@atf/erasure-contract": "workspace:1.0.1",
@@ -85,7 +85,7 @@
     },
     "apps/gate": {
       "name": "@atf/gate",
-      "version": "0.32.4",
+      "version": "0.32.5",
       "dependencies": {
         "@atf/canonical-json": "workspace:1.0.1",
         "@atf/erasure-contract": "workspace:1.0.1",
@@ -158,7 +158,7 @@
     },
     "apps/runtime": {
       "name": "@atf/runtime",
-      "version": "0.32.4",
+      "version": "0.32.5",
       "dependencies": {
         "@ai-sdk/amazon-bedrock": "5.0.150",
         "@ai-sdk/anthropic": "4.0.111",
@@ -176,6 +176,7 @@
         "@atf/security-kit": "workspace:1.4.0",
         "@atf/transaction-contract": "workspace:1.1.0",
         "@aws-sdk/client-bedrock-agent-runtime": "3.1179.0",
+        "@cedar-policy/cedar-wasm": "4.15.0",
         "@huggingface/transformers": "4.3.2",
         "@langchain/core": "1.5.1",
         "@langchain/langgraph": "1.7.5",
@@ -196,7 +197,7 @@
     },
     "apps/search": {
       "name": "@atf/search",
-      "version": "0.32.4",
+      "version": "0.32.5",
       "dependencies": {
         "@atf/canonical-json": "workspace:1.0.1",
         "@atf/erasure-contract": "workspace:1.0.1",
@@ -231,7 +232,7 @@
     },
     "integration/system": {
       "name": "@atf/system-integration",
-      "version": "0.32.4",
+      "version": "0.32.5",
       "dependencies": {
         "@atf/contract-adapter": "workspace:1.0.0",
         "@atf/evidence-contract": "workspace:1.1.1",
@@ -538,6 +539,8 @@
     "@biomejs/cli-win32-x64": ["@biomejs/cli-win32-x64@2.6.4", "", { "os": "win32", "cpu": "x64" }, "sha512-pYsMy5AThiHFOZAsngg8qN4PurM6nInKBhVX7sbj3eNpRQqo1Hb0MgCwPL7VqVMrmcEEMj9Ks3qbkallR65e8g=="],
 
     "@bramus/specificity": ["@bramus/specificity@2.4.3", "", { "dependencies": { "css-tree": "^3.2.1" }, "bin": { "specificity": "bin/cli.js" } }, "sha512-0GEz8qJWokkUVYQYRukmkSHIFNoBH8QTreeHrAFbvz1XFYc3Y+puhMs8PQ5x8GNugiC2l5jvDBXKLbBIByeSBw=="],
+
+    "@cedar-policy/cedar-wasm": ["@cedar-policy/cedar-wasm@4.15.0", "", {}, "sha512-j/5dIUzaEy9MsCOGiFewmeptRTmS3lrnZSYIZlPKw6123725oLHFkIaxVSNJXkmxLNcOT/uMLYQl94RYf4i2og=="],
 
     "@cfworker/json-schema": ["@cfworker/json-schema@4.1.6", "", {}, "sha512-YzVGTHXf4bzlyAL5KAvHYCdNbbt6zM5cYkAgxqxQPDQM6aZ4ShIIN5yJ+6q7YeonnevxT8k/LmD2tJi/jOiKkg=="],
 

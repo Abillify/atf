@@ -20,6 +20,12 @@ releases:
 
 ### Added
 
+- **Runtime** (experimental, ADR 0051): `TOOL_AUTHZ_ENGINE=cedar` translates `tool-authz.json`
+  (rules, constraints, argument rules) to Cedar at load and lets Cedar take every tool-authorization
+  decision. Default `native`, unchanged. New dependency `@cedar-policy/cedar-wasm` 4.15.0
+  (Apache-2.0), loaded only with `cedar`; Cedar that cannot be loaded stops the start. Not
+  supported by the translation: bounds with more than four decimal places, more than 200 rules.
+
 - **Search** (experimental visual page retrieval, ADR 0050): with `VISUAL_EMBED_URL`
   (`VISUAL_EMBED_DIM`, `VISUAL_EMBED_TOKEN`, `VISUAL_CANDIDATES`) the routes `POST
   /v2/visual/pages`, `POST /v2/visual/search` and `DELETE /v2/visual/documents/{ref}` index page
