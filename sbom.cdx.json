@@ -50,7 +50,7 @@
       },
       {
         "name": "atf:cargo-lock:sha256",
-        "value": "23fd37ac53d05959ccc96391f6d490e4b80bcfdac615f5ac3ccec6afdb2075fc"
+        "value": "1ea42702b317c0b5f73dd2c49f45bc9928b33a1713386322a67731712b8e0d95"
       }
     ]
   },
@@ -4345,15 +4345,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/async-executor@1.14.0",
+      "bom-ref": "pkg:cargo/async-executor@1.14.1",
       "name": "async-executor",
-      "version": "1.14.0",
+      "version": "1.14.1",
       "licenses": [
         {
           "expression": "Apache-2.0 OR MIT"
         }
       ],
-      "purl": "pkg:cargo/async-executor@1.14.0",
+      "purl": "pkg:cargo/async-executor@1.14.1",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -13597,15 +13597,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/pin-project-lite@0.2.17",
+      "bom-ref": "pkg:cargo/pin-project-lite@0.2.19",
       "name": "pin-project-lite",
-      "version": "0.2.17",
+      "version": "0.2.19",
       "licenses": [
         {
           "expression": "Apache-2.0 OR MIT"
         }
       ],
-      "purl": "pkg:cargo/pin-project-lite@0.2.17",
+      "purl": "pkg:cargo/pin-project-lite@0.2.19",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -15667,15 +15667,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/serde@1.0.229",
+      "bom-ref": "pkg:cargo/serde@1.0.230",
       "name": "serde",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "licenses": [
         {
           "expression": "MIT OR Apache-2.0"
         }
       ],
-      "purl": "pkg:cargo/serde@1.0.229",
+      "purl": "pkg:cargo/serde@1.0.230",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -15703,15 +15703,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/serde_core@1.0.229",
+      "bom-ref": "pkg:cargo/serde_core@1.0.230",
       "name": "serde_core",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "licenses": [
         {
           "expression": "MIT OR Apache-2.0"
         }
       ],
-      "purl": "pkg:cargo/serde_core@1.0.229",
+      "purl": "pkg:cargo/serde_core@1.0.230",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -15721,15 +15721,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/serde_derive@1.0.229",
+      "bom-ref": "pkg:cargo/serde_derive@1.0.230",
       "name": "serde_derive",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "licenses": [
         {
           "expression": "MIT OR Apache-2.0"
         }
       ],
-      "purl": "pkg:cargo/serde_derive@1.0.229",
+      "purl": "pkg:cargo/serde_derive@1.0.230",
       "properties": [
         {
           "name": "atf:compliance:classification",
