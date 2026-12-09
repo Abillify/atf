@@ -210,6 +210,18 @@ const META_RULES: Array<
     auth: "bearer",
   },
   {
+    prefix: "/.well-known/agent-card.json",
+    tag: "A2A",
+    summary: "Public A2A agent card (deployment only, no flows); with A2A_ENABLED",
+    auth: "none",
+  },
+  {
+    prefix: "/a2a",
+    tag: "A2A",
+    summary: "A2A JSON-RPC endpoint (experimental); with A2A_ENABLED",
+    auth: "bearer",
+  },
+  {
     prefix: "/mcp",
     tag: "MCP",
     summary: "MCP tool-call transport",

@@ -7,7 +7,7 @@ Date: 2026-11-11
 
 ## Status
 
-Accepted (2026-11-12). Not yet implemented. Protocol facts below were checked against the
+Accepted (2026-11-12). Implemented in the next release (experimental, `A2A_ENABLED`). Not yet confirmed against an external A2A reference client; the conformance run listed under the implementation plan is open. Task state names and the `SendMessageResponse` wrapper follow the JSON-RPC binding of the 1.0.0 specification as understood at implementation time. Protocol facts below were checked against the
 Agent2Agent specification, version 1.0.0 (a2a-protocol.org, "Latest Released Version 1.0.0");
 section numbers refer to that document. The implementation pins this version.
 

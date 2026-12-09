@@ -999,6 +999,18 @@ not exposed as an endpoint. Two additional inbound paths exist.
 
 - **Webhooks.** A `trigger` node accepts a signed inbound call and starts a flow.
 - **Rocket.Chat.** A direct-message assistant, off by default (`ROCKETCHAT_ENABLED`).
+- **A2A (experimental).** With `A2A_ENABLED=true` the Runtime speaks Agent2Agent 1.0.0 over
+  JSON-RPC at `POST /a2a`, with the public card at `/.well-known/agent-card.json`
+  ([ADR 0043](adr/0043-a2a-agent-endpoint-mapping-flows.md)). The public card describes the
+  deployment and lists no flow; `GetExtendedAgentCard` (authenticated) lists exactly the flows
+  the caller may run, by the same filter as `GET /v1/models`. `SendMessage` and
+  `SendStreamingMessage` run the chat pipeline with the caller's own credential, so guardrails,
+  budgets, approvals, receipts and audit apply unchanged; `returnImmediately` uses the async job
+  path and `GetTask` reads the job. A message's `metadata.skillId` selects the flow; without it
+  the flow dispatcher decides. A resent `messageId` is deduplicated through the idempotency key
+  `a2a:<tenant>:<messageId>`. A policy refusal is `REJECTED`; a budget or execution error is
+  `FAILED`. `CancelTask`, `ListTasks`, `SubscribeToTask` and push notifications are not offered,
+  and `INPUT_REQUIRED` / `AUTH_REQUIRED` are not produced.
 
 ### Rocket.Chat
 

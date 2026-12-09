@@ -64,6 +64,7 @@ Experimental features may change in a minor release; each change is listed in th
 | Trust-proxy mode | `PROXY_MODELS`, `POST /v1/messages`, the `trust-proxy` preset |
 | Governed proxy endpoints | `PROXY_ENDPOINTS`, `PROXY_ENDPOINT_MODELS`, `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/rerank` |
 | Batch API | `BATCH_API_ENABLED`, `/v1/files`, `/v1/batches` |
+| A2A endpoint | `A2A_ENABLED`, `POST /a2a`, `/.well-known/agent-card.json` |
 | PII vault beyond messages | `PII_VAULT_SCOPE=messages+context`, `PII_VAULT_DETOKENIZE_TOOLS` |
 | Claim decomposition for grounding | `GROUNDING_DECOMPOSER_MODEL`, `graph/claims/decompose.ts` |
 | Claim-level grounding verification | `GROUNDEDNESS_TYPE=claims`, `GROUNDING_NLI_URL`, `GROUNDING_NLI_MODEL`, `GROUNDING_FAIL_MODE`, `graph/claims/verify.ts` |

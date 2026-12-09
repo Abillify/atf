@@ -20,6 +20,14 @@ releases:
 
 ### Added
 
+- **Runtime** (A2A endpoint, experimental): `A2A_ENABLED=true` exposes flows as Agent2Agent 1.0.0
+  agents ([ADR 0043](docs/adr/0043-a2a-agent-endpoint-mapping-flows.md)): the public agent card at
+  `/.well-known/agent-card.json` (no flows listed), and JSON-RPC at `POST /a2a` with
+  `SendMessage`, `SendStreamingMessage`, `GetTask` and `GetExtendedAgentCard` (the authenticated
+  card lists only the flows the caller may run). Messages run through the chat pipeline with the
+  caller's own credential. Off by default; the effective defaults of an existing deployment are
+  unchanged.
+
 - **Runtime** (central alerting): `ALERT_SINKS` (JSON array of webhook or Slack-compatible sinks,
   each with optional event filter, minimum severity and cooldown) receives budget thresholds,
   provider outages and cooldowns, overload-queue congestion, SLO breaches, approval backlogs,

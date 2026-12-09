@@ -417,6 +417,8 @@ export interface AppConfig {
   alertSinks?: import("../alerting/alert-types.js").AlertSinkConfig[];
   /** Mounts the OpenAI-compatible Batch API (`/v1/files`, `/v1/batches`). Experimental. Default off. */
   batchApiEnabled?: boolean;
+  /** Mounts the A2A endpoint (`/a2a`, `/.well-known/agent-card.json`). Experimental. Default off. */
+  a2aEnabled?: boolean;
   /** Per-provider/model energy-factor overrides (JSON array) for the FinOps CO2 report. */
   co2EnergyFactors?: import("../observability/finops.js").EnergyFactor[];
   /** Unified request authentication mode. When omitted, legacy verifier settings are inferred. */
@@ -1918,6 +1920,10 @@ export const EnvSchema = z.object({
   // `undefined` rather than `false` when off, so the effective defaults of an
   // existing deployment stay exactly what they were.
   BATCH_API_ENABLED: z
+    .string()
+    .optional()
+    .transform((raw): boolean | undefined => (raw === "true" || raw === "1" ? true : undefined)),
+  A2A_ENABLED: z
     .string()
     .optional()
     .transform((raw): boolean | undefined => (raw === "true" || raw === "1" ? true : undefined)),

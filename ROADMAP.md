@@ -40,10 +40,6 @@ open is the implementation.
 
 ## Later
 
-- **Agent-to-agent protocol**
-  ([ADR 0043](docs/adr/0043-a2a-agent-endpoint-mapping-flows.md)): an A2A endpoint that
-  translates onto the chat pipeline, with flows listed only on the authenticated agent
-  card.
 - **MCP elicitation for approvals**
   ([ADR 0044](docs/adr/0044-mcp-elicitation-for-approvals.md)): an optional way to answer
   an approval inside the MCP session, on stateful Gate transports.

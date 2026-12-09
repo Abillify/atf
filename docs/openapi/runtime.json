@@ -12,6 +12,9 @@
   ],
   "tags": [
     {
+      "name": "A2A"
+    },
+    {
       "name": "Admin"
     },
     {
@@ -1737,6 +1740,85 @@
             "bearerAuth": []
           }
         ]
+      }
+    },
+    "/.well-known/agent-card.json": {
+      "get": {
+        "tags": [
+          "A2A"
+        ],
+        "summary": "Public A2A agent card (deployment only, no flows); with A2A_ENABLED",
+        "operationId": "get__well_known_agent_card_json",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-enabled-when": "config.a2aEnabled === true"
+      }
+    },
+    "/a2a": {
+      "post": {
+        "tags": [
+          "A2A"
+        ],
+        "summary": "A2A JSON-RPC endpoint (experimental); with A2A_ENABLED",
+        "operationId": "post__a2a",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.a2aEnabled === true"
       }
     },
     "/security/red-team/{flowId}/run": {

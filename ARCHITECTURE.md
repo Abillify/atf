@@ -131,6 +131,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createEvidenceJwksRouter` | — (full paths) | `evidenceKey is set || erasureJwksKey is set` | GET `/.well-known/atf-evidence-jwks.json` |
 | `createAtfJwksRouter` | — (full paths) | always | GET `/.well-known/atf-jwks.json` |
 | `createFlowMcpRouter` | — (full paths) | always | ALL `/mcp` |
+| `createA2aRouter` | — (full paths) | `a2aEnabled` | GET `/.well-known/agent-card.json`<br/>POST `/a2a` |
 | `createRedTeamRouter` | — (full paths) | always | POST `/security/red-team/:flowId/run`<br/>GET `/security/red-team/runs`<br/>GET `/security/red-team/runs/:runId`<br/>GET `/security/red-team/posture`<br/>GET `/security/red-team/attacks`<br/>POST `/security/red-team/attacks/refresh`<br/>POST `/security/red-team/attacks/register`<br/>GET `/security/tool-authz`<br/>PUT `/security/tool-authz`<br/>GET `/security/mcp` |
 | `createRagRouter` | — (full paths) | `vectorStore is set && ragEmbedder is set` | POST `/v1/rag/:collection/documents`<br/>DELETE `/v1/rag/:collection/documents`<br/>DELETE `/v1/rag/:collection`<br/>GET `/v1/rag/collections`<br/>GET `/v1/rag/:collection/count`<br/>GET `/v1/rag/:collection/documents` |
 | `createMemoryRouter` | — (full paths) | `memoryStore is set` | POST `/v1/memory`<br/>POST `/v1/memory/recall`<br/>DELETE `/v1/memory`<br/>GET `/v1/memory/count`<br/>GET `/admin/memory/sessions`<br/>GET `/admin/memory/sessions/:id`<br/>DELETE `/admin/memory/sessions/:id` |

@@ -1188,6 +1188,7 @@ if (import.meta.main) {
       monitoringService,
       jwtVerifier,
       apiKeyResolver,
+      ...(jobStore !== undefined ? { jobStore } : {}),
       rateLimitStore,
       operatorAuth,
       metricsOperatorAuth,

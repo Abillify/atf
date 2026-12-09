@@ -73,6 +73,8 @@ import { createControlRouter } from "../routes/control.js";
 import { createDebugRouter } from "../routes/debug.js";
 import { createEvalRouter } from "../routes/eval.js";
 import { createFlowMcpRouter } from "../routes/flow-mcp.js";
+import { createA2aRouter } from "../routes/a2a.js";
+import { version as runtimeVersion } from "../../package.json";
 import { createFlowsRouter } from "../routes/flows.js";
 import { createGuardrailsRouter } from "../routes/guardrails.js";
 import { createLimitsRouter } from "../routes/limits.js";
@@ -112,6 +114,8 @@ export interface ManagementRouteDeps {
   monitoringService: MonitoringServiceInterface;
   jwtVerifier: JwtVerifier;
   apiKeyResolver: ApiKeyResolver | undefined;
+  /** Backs A2A `GetTask` / `returnImmediately` (A2A_ENABLED). */
+  jobStore?: import("../graph/job-store.js").JobStore;
   operatorAuth: OperatorAuthorizer;
   metricsOperatorAuth: OperatorAuthorizer;
   metricsAuthRequiredFlag: boolean;
@@ -284,6 +288,38 @@ export async function registerManagementRoutes(
     }),
   );
   app.route("/", createFlowMcpRouter({ flowMcpServer }));
+
+  // A2A (T14.18, ADR 0043, experimental): only with A2A_ENABLED=true. The public
+  // agent card needs no credential and names no flow; `/a2a` authenticates like
+  // /v1/*. Messages run through this very app, so no policy lives in the router.
+  if (config.a2aEnabled === true) {
+    app.use(
+      "/a2a",
+      authMiddleware(jwtVerifier, apiKeyResolver, {
+        mode: config.authnMode,
+        tenantIsolationEnabled: config.tenantIsolationEnabled,
+        ...(config.jwtIssuerTenants !== undefined
+          ? { issuerTenants: config.jwtIssuerTenants }
+          : {}),
+        defaultTenantId: config.defaultTenantId ?? "default",
+      }),
+    );
+    app.route(
+      "/",
+      createA2aRouter({
+        flowRegistry,
+        dispatch: (request) => Promise.resolve(app.fetch(request)),
+        authorizer: flowAuthorizer,
+        authzEnabled: config.authzEnabled ?? true,
+        flowScopeClaims: config.flowScopeClaims,
+        ...(deps.jobStore !== undefined ? { jobStore: deps.jobStore } : {}),
+        oidcIssuer: config.oidcIssuer,
+        apiKeysEnabled: apiKeyResolver !== undefined,
+        version: runtimeVersion,
+      }),
+    );
+    logger.info("A2A endpoint enabled at /a2a (experimental)");
+  }
   logger.info("Flow-as-MCP-Server enabled at /mcp", {
     flows: flowRegistry.list().map((f) => f.id),
   });
