@@ -233,6 +233,7 @@ const PoolStrategySchema = z
 		"least-used",
 		"prefix-affinity",
 		"complexity",
+		"adaptive",
 	])
 	.optional();
 
@@ -260,6 +261,14 @@ const PoolComplexitySchema = z
 	})
 	.optional();
 
+/** `pool.adaptive`: exploration cap and price penalty of an adaptive pool. */
+const PoolAdaptiveSchema = z
+	.object({
+		maxExploreShare: z.number().min(0).max(1).optional(),
+		costWeight: z.number().finite().min(0).optional(),
+	})
+	.optional();
+
 const PoolStickySchema = z
 	.enum(["none", "execution", "conversation"])
 	.optional();
@@ -282,6 +291,7 @@ const LlmPoolCandidateSchema: z.ZodType<LlmConfig> = z.lazy(() =>
 				candidates: z.array(LlmPoolCandidateSchema).min(1),
 				sticky: PoolStickySchema,
 				complexity: PoolComplexitySchema,
+				adaptive: PoolAdaptiveSchema,
 			})
 			.optional(),
 	}),
@@ -314,6 +324,7 @@ export const LlmConfigSchema: z.ZodType<LlmConfig> = z
 				candidates: z.array(LlmPoolCandidateSchema).min(1),
 				sticky: PoolStickySchema,
 				complexity: PoolComplexitySchema,
+				adaptive: PoolAdaptiveSchema,
 			})
 			.optional()
 			.describe(

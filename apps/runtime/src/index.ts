@@ -101,6 +101,7 @@ import { setDefaultCharsPerToken } from "./graph/context-window.js";
 import { loadModelCatalog, setModelCatalog } from "./config/model-catalog.js";
 import { ExecutionAdmissionService } from "./graph/execution-admission.js";
 import { closeEndpointLoadShared } from "./graph/endpoint-load.js";
+import { adaptiveRoutingRefusal } from "./graph/adaptive-governance.js";
 
 if (import.meta.main) {
   // 0. Bun globals (SQL / RedisClient on globalThis).
@@ -1008,6 +1009,15 @@ if (import.meta.main) {
     replayStore,
     executionAdmission,
   });
+
+  // Adaptive (learned) model routing is refused in the regulated profiles.
+  {
+    const refusal = adaptiveRoutingRefusal(config.profile, flowRegistry.list());
+    if (refusal !== undefined) {
+      logger.error(`Readiness failure: ${refusal}`);
+      process.exit(1);
+    }
+  }
 
   // Pre-validate + cache graphs for all loaded flows
   for (const flow of flowRegistry.list()) {

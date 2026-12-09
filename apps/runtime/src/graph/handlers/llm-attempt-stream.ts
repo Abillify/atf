@@ -21,6 +21,7 @@ import {
 } from "../repetition-guard.js";
 import { looksLikeTextToolCallPrefix } from "../text-tool-call.js";
 import type { ExecRuntime } from "../exec-runtime.js";
+import { adaptiveRouter } from "../adaptive-router.js";
 import {
   PREAMBLE_MAX_CHARS,
   PREAMBLE_MAX_MS,
@@ -370,6 +371,7 @@ export async function runAttemptStream(ctx: AttemptStreamCtx): Promise<void> {
         // `isError` result (e.g. a gate rejecting the transaction
         // token) is indistinguishable from any other failure.
         const excerpt = toolErrorExcerpt(rawOutput);
+        reportAdaptiveToolError(runtime);
         runtime.onNodeDiagnostic?.(node.id, {
           level: "error",
           code: "tool_result_error",
@@ -454,6 +456,7 @@ export async function runAttemptStream(ctx: AttemptStreamCtx): Promise<void> {
           : typeof error === "string"
             ? error
             : undefined;
+      reportAdaptiveToolError(runtime);
       runtime.onNodeDiagnostic?.(node.id, {
         level: "error",
         code: "tool_execution_failed",
@@ -638,5 +641,12 @@ export async function runAttemptStream(ctx: AttemptStreamCtx): Promise<void> {
       });
       return;
     }
+  }
+}
+
+/** A tool failure is a negative reward for the adaptive pick of this execution. */
+function reportAdaptiveToolError(runtime: ExecRuntime): void {
+  if (runtime.executionId !== undefined) {
+    adaptiveRouter.recordReward(runtime.executionId, { source: "tool_error" });
   }
 }

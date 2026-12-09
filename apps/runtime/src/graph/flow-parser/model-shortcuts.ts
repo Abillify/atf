@@ -31,7 +31,7 @@
  * next outer member when the whole sub-pool is unavailable. A pool carries a
  * `strategy` (`"fallback"`, `"round-robin"`, `"weighted-round-robin"`,
  * `"random"`, `"weighted-random"`, `"least-used"`, `"prefix-affinity"`,
- * `"complexity"`).
+ * `"complexity"`, `"adaptive"`).
  * Expansion writes the FIRST
  * LEAF into the node's `provider`/`model`/`parameters` and attaches a
  * `pool: { strategy, candidates }` (candidates may themselves carry a nested
@@ -50,6 +50,7 @@ import * as fs from "node:fs";
 import type {
   ComplexityLevel,
   LlmConfig,
+  LlmPoolAdaptiveConfig,
   LlmPoolComplexityConfig,
   LlmPoolStickiness,
   LlmPoolStrategy,
@@ -126,6 +127,8 @@ interface PoolShortcutDef {
   sticky?: LlmPoolStickiness;
   /** Settings of the `complexity` strategy. */
   complexity?: LlmPoolComplexityConfig;
+  /** Settings of the `adaptive` strategy. */
+  adaptive?: LlmPoolAdaptiveConfig;
   /** Ordered members (>= 1 after parsing). */
   members: PoolMemberDef[];
   /**
@@ -211,6 +214,22 @@ function readQualityTier(value: unknown): number | undefined {
     value <= 10
     ? value
     : undefined;
+}
+
+/** Reads the `adaptive:` block; values outside their range are dropped. */
+function readAdaptiveConfig(raw: unknown): LlmPoolAdaptiveConfig | undefined {
+  if (!isRecord(raw)) return undefined;
+  const share = raw.maxExploreShare;
+  const weight = raw.costWeight;
+  const out: LlmPoolAdaptiveConfig = {
+    ...(typeof share === "number" && share >= 0 && share <= 1
+      ? { maxExploreShare: share }
+      : {}),
+    ...(typeof weight === "number" && Number.isFinite(weight) && weight >= 0
+      ? { costWeight: weight }
+      : {}),
+  };
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 const COMPLEXITY_LEVEL_NAMES: readonly ComplexityLevel[] = [
@@ -301,6 +320,7 @@ function parseShortcutsData(raw: unknown): ModelShortcutsData {
         "least-used",
         "prefix-affinity",
         "complexity",
+        "adaptive",
       ];
       const strategy = validStrategies.includes(
         poolSource?.strategy as LlmPoolStrategy,
@@ -360,10 +380,12 @@ function parseShortcutsData(raw: unknown): ModelShortcutsData {
       }
       if (members.length === 0) return null;
       const complexity = readComplexityConfig(poolSource?.complexity);
+      const adaptive = readAdaptiveConfig(poolSource?.adaptive);
       return {
         strategy,
         ...(sticky !== undefined ? { sticky } : {}),
         ...(complexity !== undefined ? { complexity } : {}),
+        ...(adaptive !== undefined ? { adaptive } : {}),
         members,
         ...(isRecord(poolSource?.parameters)
           ? { parameters: poolSource.parameters }
@@ -700,6 +722,17 @@ function expandShortcutToConfig(
       );
     }
   }
+  if (
+    shortcut.strategy === "adaptive" &&
+    sticky !== undefined &&
+    sticky !== "none"
+  ) {
+    warn(
+      fileName,
+      `Model shortcut "${name}" combines strategy "adaptive" with sticky "${sticky}"; stickiness is ignored for adaptive pools`,
+    );
+    sticky = undefined;
+  }
   config.pool = {
     strategy: shortcut.strategy,
     candidates,
@@ -707,6 +740,7 @@ function expandShortcutToConfig(
     ...(shortcut.complexity !== undefined
       ? { complexity: shortcut.complexity }
       : {}),
+    ...(shortcut.adaptive !== undefined ? { adaptive: shortcut.adaptive } : {}),
   };
   return config;
 }

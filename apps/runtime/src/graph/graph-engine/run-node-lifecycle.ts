@@ -32,6 +32,7 @@ import { cascadeSummary, providerAttemptsSummary } from "./tool-usage.js";
 import type { AgentState } from "./state.js";
 import type { NodeRunState } from "./run-state.js";
 import { nodeStateKey } from "./node-instance.js";
+import { adaptiveRouter } from "../adaptive-router.js";
 
 /**
  * Creates the per-execution node lifecycle callbacks. Deps are
@@ -146,6 +147,11 @@ export function createNodeLifecycle(deps: {
             }
           : undefined;
       const abstained = report.abstainResponse !== undefined;
+      // Adaptive pools learn from the grounding score of the answer they produced.
+      adaptiveRouter.recordReward(executionId, {
+        source: "groundedness",
+        score: report.score,
+      });
       nodeGroundedness.set(nodeStateKey(nodeId, instance), {
         score: report.score,
         passed: report.passed,

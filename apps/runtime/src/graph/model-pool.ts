@@ -90,6 +90,11 @@ import type {
   LlmPoolStrategy,
 } from "../types/flow.js";
 import {
+  adaptiveRouter,
+  type AdaptiveDecision,
+  type RequestType,
+} from "./adaptive-router.js";
+import {
   complexityTargetTier,
   type ComplexityClassification,
 } from "./complexity-classifier.js";
@@ -230,6 +235,27 @@ export interface PoolSelectionOptions {
    * `complexity` pool without a classification orders like `fallback`.
    */
   complexity?: ComplexityClassification;
+  /**
+   * Inputs of the `adaptive` strategy (see `adaptive-router.ts`), used at any
+   * pool level. Without it an `adaptive` pool orders like `fallback`.
+   */
+  adaptive?: {
+    requestType: RequestType;
+    /** Execution that later reward signals attach to. */
+    executionId?: string;
+    /** Price of a member for the cost penalty (larger = dearer). */
+    priceOf?: (member: LlmConfig) => number;
+    /** Receives the decision of every adaptive level (for diagnostics). */
+    onDecision?: (decision: AdaptiveDecision) => void;
+  };
+}
+
+/** True when `config` is, or contains at any level, an `adaptive` pool. */
+export function poolUsesAdaptive(config: LlmConfig): boolean {
+  const pool = config.pool;
+  if (pool === undefined || !Array.isArray(pool.candidates)) return false;
+  if (pool.strategy === "adaptive") return true;
+  return pool.candidates.some((candidate) => poolUsesAdaptive(candidate));
 }
 
 /**
@@ -581,7 +607,24 @@ function orderLevel(
   affinityKey: string | undefined,
   complexity: ComplexityClassification | undefined,
   pool: LlmPoolConfig,
+  adaptive: PoolSelectionOptions["adaptive"],
 ): LlmConfig[] {
+  if (strategy === "adaptive") {
+    if (adaptive === undefined) return [...candidates];
+    const decision = adaptiveRouter.select({
+      poolKey: cursorKey,
+      requestType: adaptive.requestType,
+      candidates,
+      settings: pool.adaptive,
+      rng: random,
+      ...(adaptive.priceOf !== undefined ? { priceOf: adaptive.priceOf } : {}),
+      ...(adaptive.executionId !== undefined
+        ? { executionId: adaptive.executionId }
+        : {}),
+    });
+    adaptive.onDecision?.(decision);
+    return decision.order;
+  }
   if (strategy === "complexity") {
     return complexityOrder(candidates, complexity, pool.complexity);
   }
@@ -670,6 +713,8 @@ export function buildPoolCandidateChain(
 export function poolStickiness(config: LlmConfig): LlmPoolStickiness | undefined {
   const pool = config.pool;
   if (pool === undefined || !Array.isArray(pool.candidates)) return undefined;
+  // An adaptive pool learns per call; pinning the first pick would defeat it.
+  if (pool.strategy === "adaptive") return "none";
   if (pool.sticky !== undefined) return pool.sticky;
   for (const candidate of pool.candidates) {
     const nested = poolStickiness(candidate);
@@ -710,6 +755,7 @@ function expandPoolCandidateChain(
     options.affinityKey,
     options.complexity,
     pool,
+    options.adaptive,
   );
 
   const leaves: LlmConfig[] = [];

@@ -50,10 +50,15 @@ import {
   poolLeafConfigs,
   poolSignature,
   poolStickiness,
+  poolUsesAdaptive,
   poolUsesComplexity,
   poolUsesPrefixAffinity,
   prefixAffinityKey,
 } from "../model-pool.js";
+import {
+  adaptiveDiagnosticDetails,
+  adaptiveSelectionInputs,
+} from "../adaptive-router.js";
 import {
   classifyComplexity,
   lastUserMessageFeatures,
@@ -237,6 +242,15 @@ export function createLlmNodeHandler(
               complexitySettings.keywords,
             )
           : undefined;
+      // Adaptive (bandit) routing: type the request locally and let the pool
+      // sample the members; the decision is reported below.
+      const adaptiveInputs = poolUsesAdaptive(llmConfig)
+        ? adaptiveSelectionInputs({
+            messages: baseMessagesToModelMessages(state.messages),
+            executionId: runtime.executionId,
+            pricing: runtime.pricingOverrides ?? runtime.appConfig.llmPricing,
+          })
+        : undefined;
       const chain = buildPoolCandidateChain(
         llmConfig,
         `${runtime.flowId ?? ""}/${node.id}/${poolSignature(llmConfig.pool.candidates)}`,
@@ -248,10 +262,20 @@ export function createLlmNodeHandler(
           ...(stickyKey !== undefined ? { stickyKey } : {}),
           ...(affinityKey !== undefined ? { affinityKey } : {}),
           ...(complexity !== undefined ? { complexity } : {}),
+          ...(adaptiveInputs !== undefined ? { adaptive: adaptiveInputs.options } : {}),
           ...(load !== undefined ? load : {}),
         },
       );
       const primary = chain[0];
+      const adaptiveDecision = adaptiveInputs?.decisions[0];
+      if (adaptiveDecision !== undefined && primary !== undefined) {
+        runtime.onNodeDiagnostic?.(node.id, {
+          level: "info",
+          code: "llm_pool_adaptive",
+          message: `Adaptive routing typed the request "${adaptiveDecision.requestType}" and selected ${primary.provider}/${primary.model}${adaptiveDecision.exploring ? " (exploring)" : ""}.`,
+          details: adaptiveDiagnosticDetails(adaptiveDecision, primary),
+        });
+      }
       if (complexity !== undefined && primary !== undefined) {
         runtime.onNodeDiagnostic?.(node.id, {
           level: "info",

@@ -20,6 +20,15 @@ releases:
 
 ### Added
 
+- **Runtime** (adaptive model routing): a pool can set `strategy: adaptive`. Requests are
+  typed locally; per request type and member a Beta posterior learns from user feedback,
+  groundedness scores, tool errors and loop-guard blocks, and Thompson sampling (optionally
+  weighted by price via `adaptive.costWeight`) picks the model, with exploration capped by
+  `adaptive.maxExploreShare` (default 0.1). The decision and posteriors appear in the node
+  diagnostics as `llm_pool_adaptive`. Opt-in per pool; the runtime refuses to start with such a
+  flow under the `regulated` and `regulated-multitenant` profiles. Learning state is in memory
+  per process.
+
 - **Runtime** (complexity routing for pools): a pool can set `strategy: complexity` and give
   its members a `qualityTier`. A local rule-based classifier rates each request (`simple`,
   `medium`, `complex`, `reasoning`), a tier table maps the level to a target tier, and the

@@ -794,7 +794,7 @@ the security value of the control depends on knowing which paths it does not cov
 - **Model pools per shortcut.** A model shortcut in `flows/model-shortcuts.yaml` can name a pool
   of members (engine/model pairs or other shortcuts) with a selection strategy — `fallback`,
   `round-robin`, `weighted-round-robin`, `random`, `weighted-random`, `least-used`,
-  `prefix-affinity`, or `complexity`. The `llm`
+  `prefix-affinity`, `complexity`, or `adaptive`. The `llm`
   and `classifier` handlers try the resolved candidates in the strategy's order, using each later
   member as a failover, and skip a member whose provider circuit breaker is open. Every pool member
   is included in the flow's model, capability, compliance, and token-limit accounting, so a rotated-
@@ -810,6 +810,18 @@ the security value of the control depends on knowing which paths it does not cov
   target goes first, the rest follow as failover. Members without `qualityTier` trail; operator
   keywords (`complexity.keywords`) force a level. The decision is in the node diagnostics as
   `llm_pool_complexity`. A sticky pin is ignored for complexity pools.
+  `adaptive` is a learning router (a multi-armed bandit): the request is typed locally (code,
+  analysis, research, extraction, writing, general); per type and member a Beta posterior of the
+  success rate is kept, and Thompson sampling — minus an optional price penalty `costWeight` —
+  picks the primary, the rest follow as failovers. Rewards come from user feedback
+  (`/v1/feedback`), the groundedness score, and negative signals from tool errors and loop-guard
+  blocks, attached by execution id; a changed thumb replaces the earlier one. Sampling may only
+  deviate from the best-known member on `adaptive.maxExploreShare` (default 0.1) of the calls per
+  type. Every decision is in the node diagnostics as `llm_pool_adaptive`, with the posteriors and
+  without request text. State is per process and in memory; a restart starts from the uninformed
+  prior. Sticky is ignored. A flow with an `adaptive` pool stops the runtime from starting under
+  the `regulated` and `regulated-multitenant` profiles, because the answering model must follow
+  from the flow definition there.
 - **Sticky pools for prefix caches.** A pool may set `sticky: execution | conversation`
   instead of rotating: a tool-carrying turn stays on the model that started the execution
   (`execution`) or on the model that answered the conversation (`conversation`, across

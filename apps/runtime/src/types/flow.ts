@@ -84,6 +84,12 @@ export interface LlmParameters {
  *   that still reaches it (the cheapest sufficient member). The remaining
  *   members follow as failovers, upgrades before downgrades. A pool without
  *   any `qualityTier` keeps the configured order.
+ * - `"adaptive"` — a multi-armed bandit (see `adaptive-router.ts`). Requests are
+ *   typed locally (code, writing, analysis, research, extraction, general); per
+ *   (type, member) a Beta posterior learns from reward signals after the call
+ *   (user feedback, groundedness, judge scores, tool errors). Thompson sampling,
+ *   weighted against model price, picks the primary; exploration is capped by
+ *   `adaptive.maxExploreShare`. Refused at startup in the regulated profiles.
  */
 export type LlmPoolStrategy =
   | "fallback"
@@ -93,7 +99,24 @@ export type LlmPoolStrategy =
   | "weighted-random"
   | "least-used"
   | "prefix-affinity"
-  | "complexity";
+  | "complexity"
+  | "adaptive";
+
+/** Settings of an `adaptive` pool (see {@link LlmPoolStrategy}). */
+export interface LlmPoolAdaptiveConfig {
+  /**
+   * Upper bound (0–1) on the share of calls, per request type, on which
+   * sampling may pick a member other than the one with the best expected
+   * score. Default 0.1.
+   */
+  maxExploreShare?: number;
+  /**
+   * Weight (>= 0) of the price penalty: the score of a member is its sampled
+   * success rate minus `costWeight` times its price relative to the dearest
+   * member. Default 0 (quality only).
+   */
+  costWeight?: number;
+}
 
 /** Request complexity as rated by `classifyComplexity`, lowest to highest. */
 export type ComplexityLevel = "simple" | "medium" | "complex" | "reasoning";
@@ -174,6 +197,8 @@ export interface LlmPoolConfig {
   sticky?: LlmPoolStickiness;
   /** Settings of the `complexity` strategy; ignored by every other strategy. */
   complexity?: LlmPoolComplexityConfig;
+  /** Settings of the `adaptive` strategy; ignored by every other strategy. */
+  adaptive?: LlmPoolAdaptiveConfig;
 }
 
 /**

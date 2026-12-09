@@ -469,6 +469,11 @@ export interface ExecRuntime {
    * the same endpoint (prefix-cache affinity).
    */
   poolSticky?: { execution: string; conversation?: string };
+  /**
+   * Id of the execution (the chat completion id without its prefix). Adaptive
+   * pools attach reward signals such as user feedback to it.
+   */
+  executionId?: string;
   /** LLM provider factory — defaults to the real createLlmProvider. */
   llmProviderFactory: LlmProviderFactory;
   /** Flow-local provider availability state shared by all nodes in this run. */

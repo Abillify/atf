@@ -1252,6 +1252,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
         : {}),
       // Identity keys for model-pool stickiness: a unique id per execution,
       // plus the conversation id when the request carries one.
+      executionId: ctx.executionId,
       poolSticky: {
         execution: crypto.randomUUID(),
         ...conversationStickyKey(ctx),

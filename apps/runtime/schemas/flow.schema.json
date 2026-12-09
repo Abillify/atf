@@ -310,7 +310,8 @@
                           "weighted-random",
                           "least-used",
                           "prefix-affinity",
-                          "complexity"
+                          "complexity",
+                          "adaptive"
                         ]
                       },
                       "candidates": {
@@ -398,6 +399,21 @@
                               }
                             },
                             "additionalProperties": false
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "adaptive": {
+                        "type": "object",
+                        "properties": {
+                          "maxExploreShare": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                          },
+                          "costWeight": {
+                            "type": "number",
+                            "minimum": 0
                           }
                         },
                         "additionalProperties": false
@@ -578,7 +594,8 @@
                                 "weighted-random",
                                 "least-used",
                                 "prefix-affinity",
-                                "complexity"
+                                "complexity",
+                                "adaptive"
                               ]
                             },
                             "candidates": {
@@ -666,6 +683,21 @@
                                     }
                                   },
                                   "additionalProperties": false
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "adaptive": {
+                              "type": "object",
+                              "properties": {
+                                "maxExploreShare": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1
+                                },
+                                "costWeight": {
+                                  "type": "number",
+                                  "minimum": 0
                                 }
                               },
                               "additionalProperties": false
@@ -868,7 +900,8 @@
                 "weighted-random",
                 "least-used",
                 "prefix-affinity",
-                "complexity"
+                "complexity",
+                "adaptive"
               ]
             },
             "candidates": {
@@ -956,6 +989,21 @@
                     }
                   },
                   "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "adaptive": {
+              "type": "object",
+              "properties": {
+                "maxExploreShare": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "costWeight": {
+                  "type": "number",
+                  "minimum": 0
                 }
               },
               "additionalProperties": false

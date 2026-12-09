@@ -49,10 +49,15 @@ import {
   poolLeafConfigs,
   poolSignature,
   poolStickiness,
+  poolUsesAdaptive,
   poolUsesComplexity,
   poolUsesPrefixAffinity,
   prefixAffinityKey,
 } from "../model-pool.js";
+import {
+  adaptiveDiagnosticDetails,
+  adaptiveSelectionInputs,
+} from "../adaptive-router.js";
 import {
   classifyComplexity,
   lastUserMessageFeatures,
@@ -269,6 +274,15 @@ export function createClassifierNodeHandler(
             complexitySettings.keywords,
           )
         : undefined;
+    // Adaptive (bandit) routing: type the request locally and let the pool
+    // sample the members; the decision is reported below.
+    const adaptiveInputs = poolUsesAdaptive(llmConfig)
+      ? adaptiveSelectionInputs({
+          messages: coreMessages,
+          executionId: runtime.executionId,
+          pricing: runtime.pricingOverrides ?? runtime.appConfig.llmPricing,
+        })
+      : undefined;
     const poolChain = buildPoolCandidateChain(
       llmConfig,
       `${runtime.flowId ?? ""}/${node.id}/${poolSignature(llmConfig.pool?.candidates ?? [])}`,
@@ -280,9 +294,19 @@ export function createClassifierNodeHandler(
         ...(stickyKey !== undefined ? { stickyKey } : {}),
         ...(affinityKey !== undefined ? { affinityKey } : {}),
         ...(complexity !== undefined ? { complexity } : {}),
+        ...(adaptiveInputs !== undefined ? { adaptive: adaptiveInputs.options } : {}),
         ...(load !== undefined ? load : {}),
       },
     );
+    const adaptiveDecision = adaptiveInputs?.decisions[0];
+    if (adaptiveDecision !== undefined && poolChain[0] !== undefined) {
+      runtime.onNodeDiagnostic?.(node.id, {
+        level: "info",
+        code: "llm_pool_adaptive",
+        message: `Adaptive routing typed the request "${adaptiveDecision.requestType}" and selected ${poolChain[0].provider}/${poolChain[0].model}${adaptiveDecision.exploring ? " (exploring)" : ""}.`,
+        details: adaptiveDiagnosticDetails(adaptiveDecision, poolChain[0]),
+      });
+    }
     if (complexity !== undefined && poolChain[0] !== undefined) {
       runtime.onNodeDiagnostic?.(node.id, {
         level: "info",
