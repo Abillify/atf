@@ -76,6 +76,9 @@ const NON_CONFIG_NAMES = new Set([
 	// Test and CI gates. Present in source only to skip suites.
 	"CI",
 	"RUN_MODEL_INTEGRATION",
+	// Search's variable; the Runtime only looks it up in `validate --lint` to
+	// warn about `rerank: true` without it. It is not Runtime configuration.
+	"RERANK_TIME_BUDGET_MS",
 	// Placeholder in docs/UI strings such as `{{env.NAME}}`.
 	"NAME",
 ]);
