@@ -62,7 +62,7 @@ describe("parseModelCatalog", () => {
     expect(catalog.entry("acme", "llm")?.prompt).toBe(1);
   });
 
-  it("reads the LiteLLM format and scales per-token prices to per-1M", () => {
+  it("reads the per-token format and scales per-token prices to per-1M", () => {
     const catalog = parseModelCatalog(
       JSON.stringify({
         "vendor/model-x": {
@@ -92,7 +92,7 @@ describe("parseModelCatalog", () => {
     expect(entry?.reasoning).toBe(true);
   });
 
-  it("prefers ATF field names over LiteLLM ones in a mixed row", () => {
+  it("prefers ATF field names over per-token ones in a mixed row", () => {
     const catalog = parseModelCatalog(
       JSON.stringify({
         "m/mixed": { prompt: 7, input_cost_per_token: 99e-6, completion: 8 },

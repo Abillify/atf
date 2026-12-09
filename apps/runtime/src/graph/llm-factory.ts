@@ -241,11 +241,11 @@ export function recoverReasoningOnlyJson(payload: unknown): unknown | null {
  * and never buffers more than a single line, so TTFT is unaffected.
  */
 /**
- * Default header name for {@link withSessionHeader}: the field LiteLLM's
- * session affinity (`enable_session_affinity`) keys on. Any valid HTTP field
- * name can be configured per provider instance (`sessionHeaderName`).
+ * Default header name for {@link withSessionHeader}: a neutral session field.
+ * Gateways key session affinity on different header names, so any valid HTTP
+ * field name can be configured per provider instance (`sessionHeaderName`).
  */
-export const DEFAULT_SESSION_HEADER_NAME = "x-litellm-session-id";
+export const DEFAULT_SESSION_HEADER_NAME = "x-session-id";
 
 /**
  * Adds the current execution's session header to every request, so an LLM

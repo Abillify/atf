@@ -18,7 +18,7 @@
  *       "spans": [{ "start": n, "end": n, "replacement": "...",
  *                   "category": "...", "score": 0..1 }] }
  *
- * Semantics (plan T14.9, modelled on LiteLLM's generic guardrail API):
+ * Semantics (plan T14.9, modelled on the generic guardrail APIs of common LLM gateways):
  * - Providers are configured via `GUARDRAIL_PROVIDERS` (JSON list of
  *   `{ name, url, directions, failMode, timeoutMs }`). Unset = no provider
  *   is ever called — every hook is a no-op (R1).

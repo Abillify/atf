@@ -134,7 +134,7 @@ export interface RerankerClientConfig {
    * Optional Bearer token. When set, sent as `Authorization: Bearer <token>`
    * on every upstream request (native rerank endpoint and the embeddings
    * probe/bi-encoder/rank-pooling paths alike). Needed for OpenAI-compatible
-   * servers such as a LiteLLM proxy that reject unauthenticated calls.
+   * servers such as an LLM gateway that reject unauthenticated calls.
    */
   apiKey?: string | null;
   inputTokenCost?: number;

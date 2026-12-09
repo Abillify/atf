@@ -151,7 +151,7 @@ releases:
   carries the current conversation id as a stable session header, letting an
   LLM gateway in front of the models pin a conversation to one upstream
   deployment and keep its prompt cache warm. `sessionHeaderName` picks the
-  header field and defaults to `x-litellm-session-id`. The value comes from
+  header field and defaults to `x-session-id`. The value comes from
   the flow execution's request context (OpenAI-compatible `conversation_id`,
   else the session id); outside an execution no header is sent, and providers
   without the field keep byte-identical requests. Applies to the `openai` and
@@ -514,7 +514,7 @@ releases:
   JSON file describing every model — prices (input, output, cache read, cache
   write per 1M tokens), context window, max output and capabilities (vision,
   tools, JSON-schema output, reasoning). The adapter reads both the ATF native
-  shape and the LiteLLM community file format (`input_cost_per_token`,
+  shape and the community per-token catalog format (`input_cost_per_token`,
   `max_input_tokens`, `supports_vision`, …; per-token prices scaled to per-1M),
   so operators can bind their own copy of that catalog — it is not copied into
   this repository. The catalog feeds cost estimation, context-window resolution
@@ -1799,7 +1799,7 @@ releases:
 
 - **Search** (`apps/search`): embedding, rerank, sparse and tokenize requests
   sent no `Authorization` header and therefore failed with HTTP 401 against
-  backends that require authentication (such as a LiteLLM proxy). The new
+  backends that require authentication (such as an LLM gateway). The new
   optional configuration `EMBED_API_KEY`, `EMBED_FALLBACK_API_KEY`,
   `RERANK_API_KEY`, `RERANK_FALLBACK_API_KEY`, `SPARSE_API_KEY` and
   `TOKENIZE_API_KEY` pass a bearer token to the respective upstream; when unset
@@ -1882,7 +1882,7 @@ releases:
 
 ### Added
 
-- **Runtime** (media tools): a `mediaTools` entry declares the wire protocol its model speaks with `mode: chat` (default, unchanged) | `image-generation` | `image-edit`. The two image modes build an image model with `createImageProvider()` (`openai`/`ollama` only, with keep-alive, endpoint load tracking and the egress fetch) and call `/images/generations` or `/images/edits`, so a dedicated image server that exposes no chat route (mflux behind LiteLLM, DALL·E, gpt-image) can serve a media tool at all — previously every media tool went through `generateText()`, which only ever produced a picture because the Google provider honours `responseModalities`.
+- **Runtime** (media tools): a `mediaTools` entry declares the wire protocol its model speaks with `mode: chat` (default, unchanged) | `image-generation` | `image-edit`. The two image modes build an image model with `createImageProvider()` (`openai`/`ollama` only, with keep-alive, endpoint load tracking and the egress fetch) and call `/images/generations` or `/images/edits`, so a dedicated image server that exposes no chat route (mflux behind a gateway, DALL·E, gpt-image) can serve a media tool at all — previously every media tool went through `generateText()`, which only ever produced a picture because the Google provider honours `responseModalities`.
 - **Runtime** (media tools): `defaultSize` (`WxH`) pins the output size at the operator instead of the model — a ratio the model invents is rejected by every strict server — and `maxInputImages` caps an edit call at 1..4 pictures. `imageDescription` overrides the tool description shown to the hosting model.
 - **Runtime** (media tools): `img-N` references now resolve to images already present in the conversation even without `imageInspection`. `registerInlineImages()` parks the bytes without rewriting the messages, so a vision-capable responder still sees the picture while the edit tool resolves the reference. The `image` argument is optional: omitted, the newest image in the conversation is edited, which is what "mache es heller" means.
 

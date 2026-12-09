@@ -5,7 +5,7 @@
  * LLM session scope: carries the conversation id of the current flow
  * execution down to the provider fetch layer.
  *
- * A gateway in front of the model servers (LiteLLM and friends) can pin a
+ * A gateway in front of the model servers (an LLM gateway) can pin a
  * conversation to one upstream deployment when every request carries a stable
  * session header. The fetch layer does not know the request context, so the
  * execution publishes the conversation id through an AsyncLocalStorage scope —

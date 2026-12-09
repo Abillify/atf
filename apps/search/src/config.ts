@@ -55,7 +55,7 @@ export interface Config {
   /**
    * Optional Bearer token for the embedding server (sent as
    * `Authorization: Bearer <key>`). Required for OpenAI-compatible servers such
-   * as a LiteLLM proxy that reject unauthenticated calls. Ignored on Bedrock.
+   * as an LLM gateway that reject unauthenticated calls. Ignored on Bedrock.
    */
   embedApiKey: string | null; // EMBED_API_KEY (optional)
   /** Optional secondary embedder, enabled only when its model is configured. */
@@ -143,7 +143,7 @@ export interface Config {
    * Optional Bearer token for the reranker server (sent as
    * `Authorization: Bearer <key>` on the native rerank endpoint and the
    * embeddings probe/bi-encoder/rank-pooling paths). Required for
-   * OpenAI-compatible servers such as a LiteLLM proxy.
+   * OpenAI-compatible servers such as an LLM gateway.
    */
   rerankApiKey: string | null; // RERANK_API_KEY (optional)
   /** Optional secondary reranker, enabled only when its model is configured. */
@@ -360,7 +360,7 @@ export interface Config {
   /**
    * Optional Bearer token for the SPLADE server (sent as
    * `Authorization: Bearer <key>`). Required for OpenAI-compatible servers such
-   * as a LiteLLM proxy. Ignored on Bedrock.
+   * as an LLM gateway. Ignored on Bedrock.
    */
   sparseApiKey: string | null; // SPARSE_API_KEY (optional)
   /** Vocabulary size of the SPLADE model. Default: 30522. */
@@ -378,7 +378,7 @@ export interface Config {
   /**
    * Optional Bearer token for the `/tokenize` endpoint (sent as
    * `Authorization: Bearer <key>`). Needed when the tokenizer sits behind an
-   * authenticating proxy such as a LiteLLM gateway.
+   * authenticating proxy such as an LLM gateway.
    */
   tokenizeApiKey: string | null; // TOKENIZE_API_KEY (optional)
   /**

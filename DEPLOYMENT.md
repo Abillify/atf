@@ -134,7 +134,7 @@ Per-protocol variables such as `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `GOOGLE_API_
 
 ### Running behind an LLM gateway
 
-Some operators put an LLM gateway (LiteLLM Proxy and similar) in front of the model servers for central auth, budgets, and cost accounting. The Runtime works unchanged behind a gateway — point a `PROVIDERS` instance at the gateway URL like at any other OpenAI-compatible endpoint — but two things are worth knowing.
+Some operators put an LLM gateway in front of the model servers for central auth, budgets, and cost accounting. The Runtime works unchanged behind a gateway — point a `PROVIDERS` instance at the gateway URL like at any other OpenAI-compatible endpoint — but two things are worth knowing.
 
 First, several Runtime features overlap with what a gateway does, and running both is usually redundant:
 
@@ -147,7 +147,7 @@ Second, a gateway pins conversations to one upstream deployment only when every 
 PROVIDERS=[{"name":"gw","protocol":"openai","url":"https://gateway.internal:4000/v1","forwardSessionHeaders":true}]
 ```
 
-`forwardSessionHeaders: true` adds the current conversation id (the OpenAI-compatible `conversation_id` request parameter, else the session id) as a header on every request to that endpoint, so the gateway's session affinity keeps a conversation on the same deployment and its prompt cache stays warm. `sessionHeaderName` overrides the header field; it defaults to `x-litellm-session-id`. Requests to providers without the field are byte-identical to before, and requests outside a flow execution (background jobs, simulations) never carry a session header.
+`forwardSessionHeaders: true` adds the current conversation id (the OpenAI-compatible `conversation_id` request parameter, else the session id) as a header on every request to that endpoint, so the gateway's session affinity keeps a conversation on the same deployment and its prompt cache stays warm. `sessionHeaderName` overrides the header field; it defaults to `x-session-id`. Requests to providers without the field are byte-identical to before, and requests outside a flow execution (background jobs, simulations) never carry a session header.
 
 **Cost attribution per flow.** With a gateway in front, per-flow cost accounting works best by giving each flow (or tenant) its own gateway API key and mapping keys back to flows in the gateway's spend logs. The Runtime's own cost tracking (`DEFAULT_LLM`/node models with per-model prices, the `atf_llm_cost_usd` metric, and per-execution usage in the monitoring stream) stays accurate behind a gateway because it reads the usage returned in responses; treat the gateway's ledger as the cross-check, not the replacement. Tag requests with the flow id where the gateway supports metadata passthrough so both ledgers can be joined.
 

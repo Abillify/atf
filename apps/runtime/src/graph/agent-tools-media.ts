@@ -258,7 +258,7 @@ type MediaCallOutcome =
  *   - `chat`  — `generateText()` on a multimodal chat model that answers with a
  *     file part (Google's image models with `responseModalities: ["IMAGE"]`).
  *   - `image` / `edit` — `generateImage()` on an `ImageModelV4`, i.e. the
- *     OpenAI **images** API. A dedicated image server (mflux behind LiteLLM,
+ *     OpenAI **images** API. A dedicated image server (mflux behind a gateway,
  *     DALL·E, gpt-image) implements only this API — it has no chat route, and a
  *     chat provider never parses image output — so the chat path would return
  *     zero files and the tool would report `no_media` for a request the server

@@ -79,7 +79,7 @@ export interface TokenCounterConfig {
   getRequestId?: () => string | undefined;
   /**
    * Optional Bearer token. When set, sent as `Authorization: Bearer <token>`
-   * on the tokenize request (OpenAI-compatible servers such as a LiteLLM proxy).
+   * on the tokenize request (OpenAI-compatible servers such as an LLM gateway).
    */
   apiKey?: string | null;
   /** Injectable fetch. Defaults to `globalThis.fetch`. Present for testing. */

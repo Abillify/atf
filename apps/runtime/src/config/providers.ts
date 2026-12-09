@@ -144,7 +144,7 @@ export interface ProviderInstance {
   forwardSessionHeaders?: boolean;
   /**
    * Header name used with `forwardSessionHeaders`. Must be a valid HTTP field
-   * name; defaults to `x-litellm-session-id`.
+   * name; defaults to `x-session-id`.
    */
   sessionHeaderName?: string;
   /**

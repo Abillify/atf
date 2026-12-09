@@ -647,7 +647,7 @@ export interface AppConfig {
   /**
    * Path to an operator-supplied model catalog (T14.7): per-model prices
    * (input/output/cache), context window, max output and capabilities.
-   * Accepted formats: the ATF native shape and the LiteLLM community file.
+   * Accepted formats: the ATF native shape and the community per-token catalog format.
    * Precedence: explicit config > catalog > built-in tables. Unset keeps
    * cost, window and capability resolution exactly as before.
    */

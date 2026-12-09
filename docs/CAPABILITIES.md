@@ -83,7 +83,7 @@ retrieval and caches (`EMBEDDING_MODEL`) but does not offer `POST /v1/embeddings
   *exposed by Runtime* — but a `mediaTools` entry with `mode: image-generation` or
   `image-edit` *consumes* the OpenAI-compatible images API of an upstream image server
   (`/images/generations`, `/images/edits`), which is how a dedicated generator such as mflux
-  (via LiteLLM) is reached; `mode: chat`, the default, keeps using the chat API.
+  (via an LLM gateway) is reached; `mode: chat`, the default, keeps using the chat API.
   A text-only `llm` node can additionally declare `config.imageInspection`: inline images are
   then parked in a run-scoped, byte-owned reference registry and replaced by short `img-N`
   references. A minimal configuration is:
@@ -954,7 +954,7 @@ the security value of the control depends on knowing which paths it does not cov
 - **Model catalog.** `MODEL_CATALOG_FILE` points at an operator JSON file with per-model
   prices (input, output, cache read, cache write), context window, max output and
   capabilities (vision, tools, JSON-schema output, reasoning). The adapter reads the ATF
-  native shape and the LiteLLM community format, so operators can bind their own copy of
+  native shape and the community per-token catalog format, so operators can bind their own copy of
   that catalog. It feeds cost estimation, context-window resolution and capability checks
   with precedence explicit configuration > catalog > built-in tables; engine-strategy
   fields stay engine-owned. When a price carries cache rates and the provider reports the

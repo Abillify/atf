@@ -34,7 +34,7 @@ export interface EmbeddingClientConfig {
   getRequestId?: () => string | undefined;
   /**
    * Optional Bearer token. When set, sent as `Authorization: Bearer <token>`
-   * on the HTTP request (OpenAI-compatible servers such as a LiteLLM proxy).
+   * on the HTTP request (OpenAI-compatible servers such as an LLM gateway).
    * Ignored on the Bedrock code path, which uses the AWS SDK's own credentials.
    */
   apiKey?: string | null;

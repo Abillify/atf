@@ -202,8 +202,8 @@ export function createChatRouter(
     // OpenAI-compatible default: streaming is opt-in. Only stream when the
     // client explicitly requests `stream: true`. A client that omits `stream`
     // (or sets it false) gets a single non-streamed JSON chat.completion — the
-    // behaviour standard OpenAI SDKs / litellm (non-streaming path) expect.
-    // Returning SSE to a non-streaming request makes litellm reject the body
+    // behaviour standard OpenAI SDKs and gateway clients (non-streaming path) expect.
+    // Returning SSE to a non-streaming request makes such clients reject the body
     // with "Empty or invalid response from LLM endpoint" (e.g. Qodo Merge).
     const streamMode = request.stream === true;
 

@@ -27,7 +27,7 @@ export interface SparseEmbeddingClientConfig {
   circuitBreaker?: CircuitBreaker;
   /**
    * Optional Bearer token. When set, sent as `Authorization: Bearer <token>`
-   * on the HTTP request (OpenAI-compatible servers such as a LiteLLM proxy).
+   * on the HTTP request (OpenAI-compatible servers such as an LLM gateway).
    * Ignored on the Bedrock code path.
    */
   apiKey?: string | null;

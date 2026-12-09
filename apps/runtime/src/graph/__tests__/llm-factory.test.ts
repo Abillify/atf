@@ -456,9 +456,9 @@ describe("createImageProvider", () => {
 
   test("an openai provider yields an image model for the configured model id", () => {
     setProviderRegistry([
-      { name: "litellm", protocol: "openai", url: "http://gateway:4000/v1", apiKey: "k" },
+      { name: "gateway", protocol: "openai", url: "http://gateway:4000/v1", apiKey: "k" },
     ]);
-    const m = createImageProvider({ provider: "litellm", model: "qwen-image" }, cfg());
+    const m = createImageProvider({ provider: "gateway", model: "qwen-image" }, cfg());
     expect(m.specificationVersion).toBe("v4");
     expect(m.provider).toBe("openai.image");
     expect(m.modelId).toBe("qwen-image");
@@ -499,7 +499,7 @@ describe("createImageProvider", () => {
 
   test("posts a generations request and reads the image back", async () => {
     setProviderRegistry([
-      { name: "litellm", protocol: "openai", url: "http://gateway:4000/v1" },
+      { name: "gateway", protocol: "openai", url: "http://gateway:4000/v1" },
     ]);
     const seen: { url: string; body: Record<string, unknown> }[] = [];
     const stub = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -513,7 +513,7 @@ describe("createImageProvider", () => {
       );
     }) as unknown as typeof fetch;
     const model = createImageProvider(
-      { provider: "litellm", model: "qwen-image" },
+      { provider: "gateway", model: "qwen-image" },
       cfg(),
       { fetch: stub },
     );
@@ -528,7 +528,7 @@ describe("createImageProvider", () => {
 
   test("an edit request goes out as multipart to /images/edits", async () => {
     setProviderRegistry([
-      { name: "litellm", protocol: "openai", url: "http://gateway:4000/v1" },
+      { name: "gateway", protocol: "openai", url: "http://gateway:4000/v1" },
     ]);
     const seen: { url: string; type: string }[] = [];
     const stub = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -542,7 +542,7 @@ describe("createImageProvider", () => {
       );
     }) as unknown as typeof fetch;
     const model = createImageProvider(
-      { provider: "litellm", model: "qwen-image-edit" },
+      { provider: "gateway", model: "qwen-image-edit" },
       cfg(),
       { fetch: stub },
     );
@@ -558,7 +558,7 @@ describe("createImageProvider", () => {
 
   test("parameters.extraBody reaches the JSON body (mflux-only knobs)", async () => {
     setProviderRegistry([
-      { name: "litellm", protocol: "openai", url: "http://gateway:4000/v1" },
+      { name: "gateway", protocol: "openai", url: "http://gateway:4000/v1" },
     ]);
     let body: Record<string, unknown> = {};
     const stub = (async (_i: RequestInfo | URL, init?: RequestInit) => {
@@ -570,7 +570,7 @@ describe("createImageProvider", () => {
     }) as unknown as typeof fetch;
     const model = createImageProvider(
       {
-        provider: "litellm",
+        provider: "gateway",
         model: "qwen-image",
         parameters: { extraBody: { num_inference_steps: 20, negative_prompt: "blur" } },
       },
@@ -585,7 +585,7 @@ describe("createImageProvider", () => {
 
   test("a per-call key override wins over the registry key", async () => {
     setProviderRegistry([
-      { name: "litellm", protocol: "openai", url: "http://gateway:4000/v1", apiKey: "pool" },
+      { name: "gateway", protocol: "openai", url: "http://gateway:4000/v1", apiKey: "pool" },
     ]);
     const seen: { auth: string | null } = { auth: null };
     const stub = (async (_i: RequestInfo | URL, init?: RequestInit) => {
@@ -595,7 +595,7 @@ describe("createImageProvider", () => {
         headers: { "content-type": "application/json" },
       });
     }) as unknown as typeof fetch;
-    const model = createImageProvider({ provider: "litellm", model: "m" }, cfg(), {
+    const model = createImageProvider({ provider: "gateway", model: "m" }, cfg(), {
       fetch: stub,
       apiKey: "byok",
     });
@@ -703,7 +703,7 @@ describe("withSessionHeader — gateway session affinity", () => {
         forwardSessionHeaders: true,
       },
     ]);
-    const { seen, stub } = captureHeader("x-litellm-session-id");
+    const { seen, stub } = captureHeader("x-session-id");
     const model = createLlmProvider({ provider: "gw", model: "m" }, cfg(), {
       fetch: stub,
     });
@@ -742,7 +742,7 @@ describe("withSessionHeader — gateway session affinity", () => {
         forwardSessionHeaders: true,
       },
     ]);
-    const { seen, stub } = captureHeader("x-litellm-session-id");
+    const { seen, stub } = captureHeader("x-session-id");
     const model = createLlmProvider({ provider: "oll", model: "m" }, cfg(), {
       fetch: stub,
     });
@@ -761,7 +761,7 @@ describe("withSessionHeader — gateway session affinity", () => {
         forwardSessionHeaders: true,
       },
     ]);
-    const { seen, stub } = captureHeader("x-litellm-session-id");
+    const { seen, stub } = captureHeader("x-session-id");
     const model = createLlmProvider({ provider: "gw", model: "m" }, cfg(), {
       fetch: stub,
     });
@@ -773,7 +773,7 @@ describe("withSessionHeader — gateway session affinity", () => {
     setProviderRegistry([
       { name: "plain", protocol: "openai", url: "http://plain:8000/v1" },
     ]);
-    const { seen, stub } = captureHeader("x-litellm-session-id");
+    const { seen, stub } = captureHeader("x-session-id");
     const model = createLlmProvider({ provider: "plain", model: "m" }, cfg(), {
       fetch: stub,
     });
@@ -797,7 +797,7 @@ describe("withSessionHeader — gateway session affinity", () => {
     const stub = (async (_i: RequestInfo | URL, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
       auths.push(headers.get("authorization"));
-      expect(headers.get("x-litellm-session-id")).toBe("conv-x");
+      expect(headers.get("x-session-id")).toBe("conv-x");
       return completion();
     }) as unknown as typeof fetch;
     const model = createLlmProvider({ provider: "gw", model: "m" }, cfg(), {
@@ -813,7 +813,7 @@ describe("withSessionHeader — gateway session affinity", () => {
   test("withSessionHeader is a pass-through outside a scope", async () => {
     const seen: (string | null)[] = [];
     const base = (async (_i: RequestInfo | URL, init?: RequestInit) => {
-      seen.push(new Headers(init?.headers).get("x-litellm-session-id"));
+      seen.push(new Headers(init?.headers).get("x-session-id"));
       return new Response("{}");
     }) as unknown as typeof fetch;
     const wrapped = withSessionHeader(base);

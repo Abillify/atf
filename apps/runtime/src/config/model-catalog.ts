@@ -25,7 +25,7 @@
  *    tokens), `contextLength`, `maxOutputTokens`, `vision`, `tools`,
  *    `structuredOutput`, `reasoning`. An optional top-level `models` wrapper
  *    is unwrapped.
- * 2. LiteLLM — the field names of the community `model_prices_and_context_
+ * 2. Per-token — the field names of the community `model_prices_and_context_
  *    window.json` (`input_cost_per_token`, `output_cost_per_token`,
  *    `cache_read_input_token_cost`, `cache_creation_input_token_cost`,
  *    `max_input_tokens`, `max_output_tokens`, `supports_vision`,
@@ -74,7 +74,7 @@ export interface ModelCatalog {
   entry(provider: string, model: string): ModelCatalogEntry | undefined;
 }
 
-/** Scale factor from LiteLLM per-token prices to the per-1M convention. */
+/** Scale factor from per-token prices to the per-1M convention. */
 const PER_TOKEN_TO_PER_M = 1_000_000;
 
 /** Round away float noise from the per-token scaling (10 decimals). */
@@ -85,15 +85,15 @@ function tidy(value: number): number {
 function readNumber(
   raw: Record<string, unknown>,
   atfKey: string,
-  litellmKey: string | undefined,
+  perTokenKey: string | undefined,
   scale = 1,
 ): number | undefined {
   const atf = raw[atfKey];
   if (typeof atf === "number" && Number.isFinite(atf) && atf >= 0) {
     return atf;
   }
-  if (litellmKey !== undefined) {
-    const ll = raw[litellmKey];
+  if (perTokenKey !== undefined) {
+    const ll = raw[perTokenKey];
     if (typeof ll === "number" && Number.isFinite(ll) && ll >= 0) {
       return tidy(ll * scale);
     }
@@ -104,18 +104,18 @@ function readNumber(
 function readBoolean(
   raw: Record<string, unknown>,
   atfKey: string,
-  litellmKey: string | undefined,
+  perTokenKey: string | undefined,
 ): boolean | undefined {
   const atf = raw[atfKey];
   if (typeof atf === "boolean") return atf;
-  if (litellmKey !== undefined) {
-    const ll = raw[litellmKey];
+  if (perTokenKey !== undefined) {
+    const ll = raw[perTokenKey];
     if (typeof ll === "boolean") return ll;
   }
   return undefined;
 }
 
-/** Parse one catalog row, accepting both the ATF and the LiteLLM spelling. */
+/** Parse one catalog row, accepting both the ATF and the per-token spelling. */
 function parseEntry(raw: unknown): ModelCatalogEntry | undefined {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return undefined;

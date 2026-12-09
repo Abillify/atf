@@ -20,7 +20,7 @@
  *    honest without a tokenizer guess.
  *  - {@link ProviderBudgetFilter} — pool-side: an over-budget provider
  *    (window budget OR TPM bucket exhausted) is skipped while other pool
- *    members remain available, mirroring LiteLLM's budget-limiter behaviour of
+ *    members remain available, mirroring the budget-limiter behaviour of common LLM gateways of
  *    filtering deployments instead of failing calls.
  *
  * Counting uses fixed 60-second buckets so every replica agrees on the
