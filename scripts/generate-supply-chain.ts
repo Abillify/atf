@@ -500,6 +500,12 @@ const ALLOWED_LICENSE_EXPRESSIONS = new Map<string, string>([
 	["id:BlueOak-1.0.0", "BlueOak-1.0.0"],
 	["id:CC0-1.0", "CC0-1.0"],
 	["and(id:MIT,id:ISC)", "MIT AND ISC"],
+	// victory-vendor 38 (Recharts 3.11, Control): bundles d3 modules under their
+	// own permissive licenses and declares all three.
+	[
+		"and(and(id:MIT,id:ISC),id:BSD-3-Clause)",
+		"MIT AND ISC AND BSD-3-Clause",
+	],
 	["or(id:MIT,id:Apache-2.0)", "MIT OR Apache-2.0"],
 	// Same dual license, operand order as declared by the Tauri packages.
 	["or(id:Apache-2.0,id:MIT)", "Apache-2.0 OR MIT"],
