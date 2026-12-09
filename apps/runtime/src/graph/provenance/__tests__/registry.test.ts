@@ -48,7 +48,7 @@ describe("provenance registry — entities", () => {
     );
     expect(entities).toContain("max.beispiel@firma.de");
     expect(entities).toContain("de89370400440532013000");
-    expect(entities.some((e) => e.includes("https://example.com/a/b"))).toBe(true);
+    expect(entities).toContain("https://example.com/a/b?x=1");
     expect(entities.some((e) => e.includes("12345678"))).toBe(true);
   });
 

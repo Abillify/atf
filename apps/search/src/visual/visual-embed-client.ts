@@ -16,6 +16,7 @@
  * normalised; the client does not renormalise them.
  */
 
+import { trimTrailingSlashes } from "@atf/security-kit";
 import type pino from "pino";
 import { injectTraceHeaders } from "../trace-context.js";
 
@@ -50,7 +51,7 @@ function validRows(value: unknown, dim: number, maxRows: number): value is numbe
 
 export function createVisualEmbedClient(config: VisualEmbedClientConfig): VisualEmbedClient {
   const { dim, logger, timeoutMs = 60_000, maxRows = 4096 } = config;
-  const base = config.url.replace(/\/+$/, "");
+  const base = trimTrailingSlashes(config.url);
 
   async function call(
     path: string,
