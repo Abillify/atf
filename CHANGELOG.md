@@ -18,6 +18,8 @@ releases:
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-09
+
 ### Added
 
 - **Runtime** (T11.3): `validate --lint` in `apps/runtime/scripts/cli.ts` adds hints as warnings
@@ -593,6 +595,14 @@ releases:
 
 ### Fixed
 
+- **Search**: the stored quantization of an existing collection is no longer overwritten by the
+  server default (`QUANTIZATION`) or an `X-Quantization` header on the next ingest. Before, a
+  collection without a `bit_vector` column could be flagged `binary` and then fail its upserts, and
+  a binary collection could silently lose its two-stage search. Existing collections keep what
+  their table has; use `quantization:binary` to convert one.
+- **Eval**: `toolCalled` assertions also match tool refs reported in the `server__tool`
+  style (agent tool clients flatten MCP refs that way), not only `server/tool`. Bench cases
+  that checked a bare tool name counted zero calls although the trace showed the call.
 - **Runtime** (code mode egress DLP): the `run_tool_program` bridge reads
   `runtime.toolEgressGuardrail`, which is the guardrail itself — not the agent
   path's `{ guardrail, onFindings }` hook wrapper the bridge had assumed. With
@@ -770,14 +780,6 @@ releases:
   states the limits (provenance stays best-effort through reformatting, the
   container remains the escape boundary, the debug trace becomes the primary
   diagnostic surface) as well as what is decided.
-
-### Fixed
-
-- **Search**: the stored quantization of an existing collection is no longer overwritten by the
-  server default (`QUANTIZATION`) or an `X-Quantization` header on the next ingest. Before, a
-  collection without a `bit_vector` column could be flagged `binary` and then fail its upserts, and
-  a binary collection could silently lose its two-stage search. Existing collections keep what
-  their table has; use `quantization:binary` to convert one.
 
 ## [0.32.5] - 2026-12-01
 
@@ -3119,7 +3121,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.32.5...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.33.0...HEAD
+[0.33.0]: https://github.com/Abillify/atf/compare/v0.32.5...v0.33.0
 [0.32.5]: https://github.com/Abillify/atf/compare/v0.32.4...v0.32.5
 [0.32.4]: https://github.com/Abillify/atf/compare/v0.32.3...v0.32.4
 [0.32.3]: https://github.com/Abillify/atf/compare/v0.32.2...v0.32.3
