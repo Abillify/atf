@@ -36,6 +36,7 @@ import { applyFlowVariables } from "../flow-parser.js";
 import type { McpWrapperService } from "../../mcp/mcp-wrapper.js";
 import { createLlmProvider } from "../llm-factory.js";
 import { runInLlmSessionScope } from "../session-header.js";
+import { runInLlmPriorityScope } from "../execution-priority.js";
 import { chatMessageToBaseMessage } from "../message-mapping.js";
 import type { ModelQualityRegistry } from "../model-quality.js";
 import type { ResponseCache } from "../response-cache.js";
@@ -664,19 +665,25 @@ class GraphEngineServiceImpl implements GraphEngineService {
       // only this execution — can then attach it as a gateway session header.
       // Simulations and background jobs never enter this method, so they
       // never send a session header.
+      // The same execution priority the semaphore used is published for the
+      // provider overload queue (`overloadQueue`, opt-in per provider): there
+      // it orders requests waiting in front of a congested endpoint. Providers
+      // without the queue never read it.
       await runInLlmSessionScope(
         conversationStickyKey(ctx).conversation,
         () =>
-          this._executeFlowInternal(
-            flowId,
-            messages,
-            ctx,
-            onChunk,
-            onDone,
-            monitoring,
-            guardrailOverride,
-            onFinalResponse,
-            { timeoutMs, deadline },
+          runInLlmPriorityScope(flowPriority, () =>
+            this._executeFlowInternal(
+              flowId,
+              messages,
+              ctx,
+              onChunk,
+              onDone,
+              monitoring,
+              guardrailOverride,
+              onFinalResponse,
+              { timeoutMs, deadline },
+            ),
           ),
       );
     } finally {

@@ -814,6 +814,15 @@ the security value of the control depends on knowing which paths it does not cov
   busy member moves to the free member that serves the call. The load is what the Runtime
   process has in flight, plus — with `loadProbe: "llama-slots"` — llama.cpp's live `/slots`
   state, which also covers other clients of the same server.
+- **Priority queue for a congested endpoint.** A provider with `overloadQueue: { enabled: true }`
+  admits every call immediately while it is healthy. When it answers 429 or 503 (or another
+  replica announced that through Redis with `loadSharing: "redis"`), later calls wait in a
+  queue ordered by the flow's `priority` — higher first, FIFO within a priority, so interactive
+  requests overtake background research. One probe after a backoff tests the recovery, then the
+  waiters are released in order. A call that waits longer than `maxWaitMs` is sent anyway and
+  takes the existing retry/failover/error path, so no new error appears. Pools move a congested
+  member behind the healthy ones. Without the field nothing changes, including what `priority`
+  means.
 - **Provider key pool.** Multiple keys per provider with automatic quarantine on error, which
   spreads provider-side rate limits.
 - **Three cache layers.** Response cache, semantic cache for equivalent-meaning requests, and

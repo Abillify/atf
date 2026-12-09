@@ -147,6 +147,30 @@ export interface ProviderInstance {
    * name; defaults to `x-litellm-session-id`.
    */
   sessionHeaderName?: string;
+  /**
+   * Priority queue for requests to this endpoint while it is CONGESTED
+   * (see `src/graph/overload-queue.ts`). A healthy endpoint admits every call
+   * immediately, exactly as without this field. The endpoint turns congested
+   * when a response reports overload (HTTP 429 or 503), or — with
+   * `loadSharing: "redis"` — when another replica announced it. While
+   * congested, new requests wait in a queue ordered by the flow/node
+   * `priority` (higher runs first, FIFO within equal priorities — the same
+   * order the execution semaphore uses); one request at a time probes
+   * recovery after a backoff, and after `probeSuccesses` successes the
+   * waiters are released in order. A request whose wait exceeds `maxWaitMs`
+   * is sent anyway and so continues on the existing retry / failover / error
+   * path — no new error type. Pools demote a congested member like a busy
+   * one. Redis errors fall back to the process-local queue (fail-open).
+   */
+  overloadQueue?: {
+    enabled: boolean;
+    /** Ceiling on one request's wait before it continues. Default 30000. */
+    maxWaitMs?: number;
+    /** Probe successes needed to reopen the endpoint. Default 1. */
+    probeSuccesses?: number;
+    /** Wait before the next recovery probe. Default 2000. */
+    probeBackoffMs?: number;
+  };
 }
 
 /**
@@ -154,6 +178,33 @@ export interface ProviderInstance {
  * characters, so a configured name can never inject additional headers.
  */
 const HTTP_FIELD_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+/**
+ * The `overloadQueue` block, accepting camelCase and snake_case keys inside
+ * the object as well (the env array is written by different tooling). The
+ * transform normalises to the camelCase shape of {@link ProviderInstance}.
+ */
+const OverloadQueueSchema = z
+  .object({
+    enabled: z.boolean(),
+    maxWaitMs: z.number().int().min(0).max(600_000).optional(),
+    max_wait_ms: z.number().int().min(0).max(600_000).optional(),
+    probeSuccesses: z.number().int().min(1).max(100).optional(),
+    probe_successes: z.number().int().min(1).max(100).optional(),
+    probeBackoffMs: z.number().int().min(0).max(300_000).optional(),
+    probe_backoff_ms: z.number().int().min(0).max(300_000).optional(),
+  })
+  .transform((raw): NonNullable<ProviderInstance["overloadQueue"]> => {
+    const maxWaitMs = raw.maxWaitMs ?? raw.max_wait_ms;
+    const probeSuccesses = raw.probeSuccesses ?? raw.probe_successes;
+    const probeBackoffMs = raw.probeBackoffMs ?? raw.probe_backoff_ms;
+    return {
+      enabled: raw.enabled,
+      ...(maxWaitMs !== undefined ? { maxWaitMs } : {}),
+      ...(probeSuccesses !== undefined ? { probeSuccesses } : {}),
+      ...(probeBackoffMs !== undefined ? { probeBackoffMs } : {}),
+    };
+  });
 
 /**
  * Accepts both camelCase and snake_case keys so the env array can be written in
@@ -204,6 +255,8 @@ const ProviderInstanceSchema = z
       )
       .max(128)
       .optional(),
+    overloadQueue: OverloadQueueSchema.optional(),
+    overload_queue: OverloadQueueSchema.optional(),
   })
   .transform((raw): ProviderInstance => {
     const pick = (
@@ -228,6 +281,7 @@ const ProviderInstanceSchema = z
       raw.sessionHeaderName,
       raw.session_header_name,
     );
+    const overloadQueue = raw.overloadQueue ?? raw.overload_queue;
     return {
       name: raw.name,
       protocol: raw.protocol,
@@ -248,6 +302,7 @@ const ProviderInstanceSchema = z
         ? { forwardSessionHeaders }
         : {}),
       ...(sessionHeaderName !== undefined ? { sessionHeaderName } : {}),
+      ...(overloadQueue !== undefined ? { overloadQueue } : {}),
     };
   });
 

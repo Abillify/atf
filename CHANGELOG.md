@@ -20,6 +20,18 @@ releases:
 
 ### Added
 
+- **Runtime** (priority queue for congested endpoints): a provider instance can set
+  `overloadQueue: { enabled: true, maxWaitMs, probeSuccesses, probeBackoffMs }` (opt-in).
+  While the endpoint is healthy every call is admitted immediately. A 429 or 503 response
+  turns it congested; later calls then wait ordered by the flow's `priority` (higher first,
+  FIFO within a priority — the order the execution semaphore uses), one probe after a
+  backoff tests the recovery, and after `probeSuccesses` successes the waiters are released
+  in order. A wait beyond `maxWaitMs` sends the request anyway, so it follows the existing
+  retry, failover and error path; no new error type. Pools demote a congested member like a
+  busy one. With `loadSharing: "redis"` an overload is announced across replicas (fail-open
+  on Redis errors). Providers without the field, and the meaning of `priority` without it,
+  are unchanged.
+
 - **Runtime** (gateway session affinity): a provider instance can set
   `forwardSessionHeaders: true` (opt-in) so every request to that endpoint
   carries the current conversation id as a stable session header, letting an

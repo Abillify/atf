@@ -42,6 +42,14 @@
  * reflects the server's own view (it already sees every client), the shared
  * counters additionally cover other replicas' short-lived pool claims.
  *
+ * With `overloadQueue: { enabled: true }` on a provider (T14.1) the fetch
+ * wrapper below additionally routes every request through the priority queue
+ * of `overload-queue.ts`, which holds requests back while the endpoint is
+ * congested (HTTP 429/503) and releases them by priority after recovery
+ * probes. This module only supplies the Redis mirror of the congested flag
+ * (`loadSharing: "redis"`, {@link congestionStore}) and demotes congested
+ * pool members like busy ones. Without the field none of that runs.
+ *
  * No `any` at module boundaries.
  */
 
@@ -53,6 +61,15 @@ import {
   createRedisClient,
   type RedisClientLike,
 } from "../util/redis-client.js";
+import {
+  admitThroughOverloadQueue,
+  isEndpointCongested,
+  noteCongestedElsewhere,
+  overloadQueueSettings,
+  resetOverloadQueues,
+  type CongestionStore,
+} from "./overload-queue.js";
+import { currentLlmPriority } from "./execution-priority.js";
 
 /** How long a `/slots` probe result is reused. */
 export const PROBE_CACHE_MS = 500;
@@ -73,6 +90,13 @@ export const IN_FLIGHT_MAX_AGE_MS = 15 * 60 * 1000;
  * expires after this long. Best-effort: shared counts steer selection only.
  */
 export const SHARED_TTL_MS = 30_000;
+
+/**
+ * TTL of the mirrored congested flag. Refreshed by every overload report;
+ * expires when the reporting replica dies, so a crash never congests an
+ * endpoint cluster-wide forever.
+ */
+export const SHARED_CONGESTED_TTL_MS = 60_000;
 
 interface ProbeResult {
   /** Slots that are processing a request. */
@@ -305,6 +329,84 @@ function remoteCounts(
     return { inflight: 0, claims: 0 };
   }
   return { inflight: cached.inflight ?? 0, claims: cached.claims ?? 0 };
+}
+
+function congestedKey(provider: string): string {
+  return `aiperator:endpoint-load:${provider}:congested`;
+}
+
+/** provider -> last read of the shared congested flag. */
+const congestedReads = new Map<string, { at: number; value: boolean }>();
+
+function sharesCongestionViaRedis(provider: string): boolean {
+  return (
+    shared !== undefined &&
+    getProviderInstance(provider)?.loadSharing === "redis"
+  );
+}
+
+/**
+ * Redis mirror of the overload queue's congested flag (T14.1). Every method is
+ * fail-open: without `loadSharing: "redis"`, without a client or on any Redis
+ * error the queue simply stays process-local.
+ */
+const congestionStore: CongestionStore = {
+  async isCongestedElsewhere(provider) {
+    const backend = shared;
+    if (backend === undefined || !sharesCongestionViaRedis(provider)) {
+      return false;
+    }
+    const now = Date.now();
+    const cached = congestedReads.get(provider);
+    if (cached !== undefined && now - cached.at < PROBE_CACHE_MS) {
+      return cached.value;
+    }
+    let value = false;
+    try {
+      const reply = await backend.client.send("GET", [congestedKey(provider)]);
+      value = reply !== null && reply !== undefined;
+    } catch {
+      value = false;
+    }
+    congestedReads.set(provider, { at: now, value });
+    return value;
+  },
+  announce(provider) {
+    const backend = shared;
+    if (backend === undefined || !sharesCongestionViaRedis(provider)) return;
+    try {
+      void backend.client
+        .send("SET", [
+          congestedKey(provider),
+          "1",
+          "PX",
+          String(SHARED_CONGESTED_TTL_MS),
+        ])
+        .catch(() => {});
+    } catch {
+      // Fail-open: only the other replicas miss this announcement.
+    }
+  },
+  withdraw(provider) {
+    congestedReads.delete(provider);
+    const backend = shared;
+    if (backend === undefined || !sharesCongestionViaRedis(provider)) return;
+    try {
+      void backend.client.send("DEL", [congestedKey(provider)]).catch(() => {});
+    } catch {
+      // Fail-open.
+    }
+  },
+};
+
+/** True when at least one of `providers` has the overload queue enabled. */
+export function hasOverloadQueueProvider(
+  providers: Iterable<string>,
+): boolean {
+  for (const provider of providers) {
+    if (overloadQueueSettings(provider) !== undefined) return true;
+  }
+  return false;
 }
 
 /** Capacity of a provider, or `undefined` when it has no limit. */
@@ -559,19 +661,37 @@ export function trackEndpointLoad(
   provider: string,
   baseFetch: typeof fetch,
 ): typeof fetch {
-  if (endpointCapacity(provider) === undefined) return baseFetch;
+  const limited = endpointCapacity(provider) !== undefined;
+  const queued = overloadQueueSettings(provider) !== undefined;
+  if (!limited && !queued) return baseFetch;
   const tracked = async (
     input: Parameters<typeof fetch>[0],
     init?: Parameters<typeof fetch>[1],
   ): Promise<Response> => {
+    // Overload queue (opt-in): wait while the endpoint is congested. Outside
+    // the in-flight accounting, so a queued request does not count as load.
+    const admission = queued
+      ? await admitThroughOverloadQueue(provider, {
+          priority: currentLlmPriority(),
+          ...(init?.signal !== undefined && init.signal !== null
+            ? { signal: init.signal }
+            : {}),
+          store: congestionStore,
+        })
+      : undefined;
     const release = acquireEndpointSlot(provider);
     let response: Response;
     try {
       response = await baseFetch(input, init);
     } catch (error) {
       release();
+      admission?.settle("error");
       throw error;
     }
+    admission?.settle(response.status);
+    // A provider that only has the queue (no `maxConcurrent`) needs no
+    // in-flight accounting: hand the response through untouched.
+    if (!limited) return response;
     const body = response.body;
     if (body === null) {
       release();
@@ -615,6 +735,7 @@ export function closeEndpointLoadShared(): void {
   const backend = shared;
   shared = undefined;
   sharedCounts.clear();
+  congestedReads.clear();
   try {
     backend?.client.close?.();
   } catch {
@@ -632,6 +753,8 @@ export function resetEndpointLoad(): void {
   pendingSyncs.clear();
   shared = undefined;
   nextEntryId = 0;
+  resetOverloadQueues();
+  congestedReads.clear();
 }
 
 /**
@@ -643,8 +766,25 @@ export async function poolLoadOptions(
   leafProviders: readonly string[],
   fetchImpl: typeof fetch = egressFetch,
 ): Promise<{ isBusy: (candidate: { provider: string }) => boolean } | undefined> {
-  if (!hasLoadLimitedProvider(leafProviders)) return undefined;
+  const queued = hasOverloadQueueProvider(leafProviders);
+  if (!hasLoadLimitedProvider(leafProviders) && !queued) return undefined;
   await refreshEndpointLoad(leafProviders, fetchImpl);
+  if (queued) {
+    // Import congestion announced by other replicas so the pool already
+    // routes around the member before a request has to wait for it.
+    for (const provider of new Set(leafProviders)) {
+      if (overloadQueueSettings(provider) === undefined) continue;
+      if (await congestionStore.isCongestedElsewhere(provider)) {
+        noteCongestedElsewhere(provider);
+      }
+    }
+  }
   const now = Date.now();
-  return { isBusy: (candidate) => isEndpointBusy(candidate.provider, now) };
+  // A congested member is demoted like a busy one (`demoteBusyLeaves`): other
+  // members are tried first, but it stays reachable when it is the only one.
+  return {
+    isBusy: (candidate) =>
+      isEndpointBusy(candidate.provider, now) ||
+      isEndpointCongested(candidate.provider),
+  };
 }
