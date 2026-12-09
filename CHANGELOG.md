@@ -20,6 +20,16 @@ releases:
 
 ### Added
 
+- **Runtime** (experimental, ADR 0052): `MEMORY_CONSOLIDATION=on` makes long-term memory
+  bitemporal. Facts carry `validFrom`, `validTo`, `recordedAt`, `supersededBy`,
+  `sourceExecutionId`, `sourceTrust` and `confidence` in the vector store's metadata (no schema
+  change; the in-memory and Postgres backends behave alike). Auto-capture retrieves the facts the
+  user already has and lets the extraction model answer with `add`, `update` or `invalidate`; a
+  corrected fact is closed and linked to its successor instead of kept next to it, and recall
+  returns only facts valid now. `GET /v1/me/memory` lists the caller's facts with provenance and
+  validity (closed versions included) and `DELETE /v1/me/memory/{id}` removes one; both use the
+  identity of `/v1/me/data`. Default `off` is unchanged: same stored shape, same recall.
+
 - **Runtime** (experimental, T9.2): `policy prove --invariants <file>` in `apps/runtime/scripts/cli.ts`
   checks invariants over tools, flows, the tool-authorization policy and the compliance policy by
   bounded enumeration and reports counterexamples (tool, flow, node, role). With `--signing-key-file`

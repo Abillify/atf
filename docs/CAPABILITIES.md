@@ -438,6 +438,16 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   `memory` node is recall-only, and the explicit `POST /v1/memory` API is a direct user
   action outside any run and stays ungated. Without a taint record (taint tracking off)
   the behaviour is unchanged.
+- **Bitemporal memory.** `MEMORY_CONSOLIDATION=on` (experimental, default `off`; ADR 0052)
+  gives each stored fact a validity interval and provenance (`validFrom`, `validTo`,
+  `recordedAt`, `supersededBy`, `sourceExecutionId`, `sourceTrust` from the run's taint,
+  `confidence`), kept in the vector store's metadata so both backends need no migration. Auto-capture
+  shows the extraction model the facts already stored and takes `add`, `update` or `invalidate`
+  back; the model can name only ids it was shown. A corrected fact is closed and linked to its
+  successor, and recall returns only facts valid now. Entries without the attributes stay valid
+  without limit. `GET /v1/me/memory` and `DELETE /v1/me/memory/{id}` let the user see (closed
+  versions included) and remove their own facts; subject erasure removes every version. With the
+  mode off, nothing is written or read differently.
 - **AI disclosure.** `AI_DISCLOSURE=header|field` (default `off`) marks successful
   completions as AI-generated: `X-AI-Generated: true` on `/v1/chat/completions` and
   `/v1/responses`, or `metadata.ai_generated: "true"` in a JSON body (a stream carries the

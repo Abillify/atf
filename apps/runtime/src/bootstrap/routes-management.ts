@@ -789,6 +789,7 @@ export async function registerManagementRoutes(
         authRequired: config.monitoringAuthRequired,
         operatorAuth,
         auditLog,
+        ...(memoryStore !== undefined ? { memoryStore } : {}),
         ...(config.auditPseudonymPepper !== undefined
           ? { auditPseudonymPepper: config.auditPseudonymPepper }
           : {}),

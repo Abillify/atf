@@ -67,6 +67,7 @@ Experimental features may change in a minor release; each change is listed in th
 | Visual page retrieval | `VISUAL_EMBED_URL`, `POST /v2/visual/pages`, `POST /v2/visual/search`, `DELETE /v2/visual/documents/{ref}` (ADR 0050) |
 | Policy proofs | `bun run scripts/cli.ts policy prove`, the `atf.policy-proof` document, `atf-verify --policy-proof` |
 | Cedar tool-authorization engine | `TOOL_AUTHZ_ENGINE=cedar` (ADR 0051) |
+| Bitemporal memory consolidation | `MEMORY_CONSOLIDATION=on`, `GET /v1/me/memory`, `DELETE /v1/me/memory/{id}` (ADR 0052) |
 | A2A endpoint | `A2A_ENABLED`, `POST /a2a`, `/.well-known/agent-card.json` |
 | PII vault beyond messages | `PII_VAULT_SCOPE=messages+context`, `PII_VAULT_DETOKENIZE_TOOLS` |
 | Claim decomposition for grounding | `GROUNDING_DECOMPOSER_MODEL`, `graph/claims/decompose.ts` |

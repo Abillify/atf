@@ -39,6 +39,10 @@ import {
 import { createVectorStore, type VectorStore } from "../graph/vector-store.js";
 import { createMemoryStore, type MemoryStore } from "../graph/memory-store.js";
 import {
+  createMemoryOperationsExtractor,
+  type MemoryOperationsExtract,
+} from "../graph/memory-consolidation.js";
+import {
   createMemoryExtractor,
   type MemoryExtract,
 } from "../graph/memory-extractor.js";
@@ -234,8 +238,43 @@ export async function buildCache(
       logger,
     );
   }
+  // MEMORY_CONSOLIDATION=on (ADR 0052): the operation extractor shares the
+  // extraction model of auto-capture. Without a model the store still tracks
+  // validity and provenance but has no consolidating capture.
+  let memoryOperationsExtract: MemoryOperationsExtract | undefined;
+  if (config.memoryConsolidation === "on" && config.memoryEnabled === true) {
+    const modelConfig = config.memoryExtractionModel ?? config.defaultLlm;
+    if (modelConfig === undefined) {
+      logger.warn(
+        "MEMORY_CONSOLIDATION=on but no MEMORY_EXTRACTION_MODEL or DEFAULT_LLM is configured; consolidating capture disabled.",
+      );
+    } else {
+      try {
+        memoryOperationsExtract = createMemoryOperationsExtractor(
+          createLlmProvider(modelConfig, config),
+          { logger, metrics },
+        );
+      } catch (err) {
+        logger.warn(
+          "Failed to build memory consolidation model — consolidating capture disabled",
+          { error: err instanceof Error ? err.message : String(err) },
+        );
+      }
+    }
+  }
   const memoryStore: MemoryStore | undefined = createMemoryStore(
-    { enabled: config.memoryEnabled ?? false },
+    {
+      enabled: config.memoryEnabled ?? false,
+      ...(config.memoryConsolidation === "on"
+        ? {
+            consolidation: {
+              ...(memoryOperationsExtract !== undefined
+                ? { extract: memoryOperationsExtract }
+                : {}),
+            },
+          }
+        : {}),
+    },
     memoryVectorStore,
     embedder,
     logger,

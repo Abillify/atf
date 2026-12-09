@@ -1097,7 +1097,26 @@ export function createFinalize(
                     })
                     .join(" ")
                 : "";
-          if (text.trim().length > 0) {
+          if (text.trim().length > 0 && memoryStore.captureTurn !== undefined) {
+            // MEMORY_CONSOLIDATION=on (ADR 0052): operations against the facts
+            // already stored, with the run's provenance. Never throws.
+            const taint = requestCtx.executionTaint;
+            await memoryStore.captureTurn(
+              scope,
+              {
+                userMessage: text,
+                ...(responseText.trim().length > 0
+                  ? { assistantMessage: responseText }
+                  : {}),
+              },
+              {
+                sourceExecutionId: requestCtx.executionId,
+                ...(taint !== undefined
+                  ? { sourceTrust: taint.tainted ? ("untrusted" as const) : ("trusted" as const) }
+                  : {}),
+              },
+            );
+          } else if (text.trim().length > 0) {
             try {
               const facts = await memoryExtractor({
                 userMessage: text,

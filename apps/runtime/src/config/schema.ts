@@ -927,6 +927,8 @@ export interface AppConfig {
    * suppresses automatic memory writes on tainted runs. Absent means `allow`.
    */
   memoryCaptureOnTaint?: "allow" | "skip";
+  /** `on` turns on bitemporal memory consolidation (ADR 0052); `undefined` is the historical behaviour. */
+  memoryConsolidation?: "on";
   memoryExtractionModel?: LlmConfig;
   // -------------------------------------------------------------------------
   // Per-user assistants
@@ -3347,6 +3349,17 @@ export const EnvSchema = z.object({
   MEMORY_CAPTURE_ON_TAINT: z
     .enum(["allow", "skip"])
     .default("allow"),
+  /** Bitemporal memory (ADR 0052): `off` (default) or `on` — facts carry validity and provenance, a corrected fact is superseded rather than kept next to the old one, and recall returns only facts valid now. */
+  MEMORY_CONSOLIDATION: z
+    .string()
+    .optional()
+    .transform((raw, ctx): "on" | undefined => {
+      const v = raw?.trim().toLowerCase();
+      if (v === undefined || v === "" || v === "off") return undefined;
+      if (v === "on") return "on";
+      ctx.addIssue({ code: "custom", message: "MEMORY_CONSOLIDATION must be off or on" });
+      return z.NEVER;
+    }),
   // -------------------------------------------------------------------------
   // Per-user assistants
   // -------------------------------------------------------------------------

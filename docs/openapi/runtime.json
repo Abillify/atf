@@ -8690,6 +8690,90 @@
         "x-enabled-when": "retentionService !== undefined"
       }
     },
+    "/v1/me/memory": {
+      "get": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "Inference-plane endpoint",
+        "operationId": "get__v1_me_memory",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "retentionService !== undefined"
+      }
+    },
+    "/v1/me/memory/{id}": {
+      "delete": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "Inference-plane endpoint",
+        "operationId": "delete__v1_me_memory_id_",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "retentionService !== undefined"
+      }
+    },
     "/v1/me/data/erasures/{id}": {
       "get": {
         "tags": [

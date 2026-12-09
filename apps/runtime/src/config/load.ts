@@ -600,6 +600,7 @@ export function loadConfig(): AppConfig {
     memoryTopK: env.MEMORY_TOP_K,
     memoryAutoCapture: env.MEMORY_AUTO_CAPTURE,
     memoryCaptureOnTaint: env.MEMORY_CAPTURE_ON_TAINT,
+    memoryConsolidation: env.MEMORY_CONSOLIDATION,
     memoryExtractionModel: env.MEMORY_EXTRACTION_MODEL,
     assistantsEnabled: env.ASSISTANTS_ENABLED,
     assistantWorkspaceRoot: env.ASSISTANT_WORKSPACE_ROOT,

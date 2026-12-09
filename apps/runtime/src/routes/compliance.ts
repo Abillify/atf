@@ -29,6 +29,8 @@
  * No `any` at module boundaries.
  */
 
+import type { MemoryStore, MemoryScope } from "../graph/memory-store.js";
+import { isValidAt } from "../graph/memory-consolidation.js";
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -97,6 +99,12 @@ export interface ComplianceRouterDeps {
   auditPseudonymPepper?: string;
   /** JWT verifier used to extract the calling user's identity for DSAR endpoints. */
   jwtVerifier?: JwtVerifier;
+  /**
+   * Long-term memory store. When present, `GET /v1/me/memory` and
+   * `DELETE /v1/me/memory/:id` let a user see and remove their own facts
+   * (ADR 0052). Absent = the routes are not mounted.
+   */
+  memoryStore?: MemoryStore;
   /**
    * Optional deps for GET /admin/compliance/dossier. Absent deps degrade the
    * dossier gracefully (e.g. no policy loaded, no eval history, no red-team
@@ -698,6 +706,84 @@ export function createComplianceRouter(deps: ComplianceRouterDeps): Hono {
       note: "To receive a full export of your stored data, contact the platform operator.",
     });
   });
+
+  // GET /v1/me/memory and DELETE /v1/me/memory/:id — the caller's own
+  // long-term memory with provenance and validity (ADR 0052). Same identity as
+  // /v1/me/data: a verified token with `iss` and `sub`. The scope is the one
+  // subject erasure addresses (tenant + sub), plus the verified email alias.
+  if (deps.memoryStore !== undefined) {
+    const memoryStore = deps.memoryStore;
+    const memoryScopes = (subject: ErasureSubject): MemoryScope[] =>
+      subjectUserIds(subject).map((userId) => ({
+        userId,
+        ...(subject.tenantId !== undefined
+          ? { tenantId: subject.tenantId }
+          : {}),
+      }));
+
+    dsarRouter.get("/v1/me/memory", async (ctx) => {
+      const caller = resolveCallerSubject(
+        ctx as unknown as Context<AuthContext>,
+      );
+      if (caller === null) return noIdentity(ctx);
+      const requested = Number.parseInt(ctx.req.query("limit") ?? "", 10);
+      const limit =
+        Number.isFinite(requested) && requested > 0
+          ? Math.min(requested, 500)
+          : 100;
+      const now = new Date();
+      const facts: Array<Record<string, unknown>> = [];
+      for (const scope of memoryScopes(caller.subject)) {
+        for (const e of await memoryStore.listEntries(scope, limit)) {
+          facts.push({
+            id: e.id,
+            text: e.text,
+            ...(e.kind !== undefined ? { kind: e.kind } : {}),
+            ...(e.createdAt !== undefined ? { createdAt: e.createdAt } : {}),
+            ...(e.validFrom !== undefined ? { validFrom: e.validFrom } : {}),
+            ...(e.validTo !== undefined ? { validTo: e.validTo } : {}),
+            ...(e.recordedAt !== undefined ? { recordedAt: e.recordedAt } : {}),
+            ...(e.supersededBy !== undefined
+              ? { supersededBy: e.supersededBy }
+              : {}),
+            ...(e.sourceExecutionId !== undefined
+              ? { sourceExecutionId: e.sourceExecutionId }
+              : {}),
+            ...(e.sourceTrust !== undefined
+              ? { sourceTrust: e.sourceTrust }
+              : {}),
+            ...(e.confidence !== undefined ? { confidence: e.confidence } : {}),
+            current: isValidAt(e as unknown as Record<string, unknown>, now),
+          });
+        }
+      }
+      return ctx.json({ facts: facts.slice(0, limit) });
+    });
+
+    dsarRouter.delete("/v1/me/memory/:id", async (ctx) => {
+      const caller = resolveCallerSubject(
+        ctx as unknown as Context<AuthContext>,
+      );
+      if (caller === null) return noIdentity(ctx);
+      const id = ctx.req.param("id");
+      let removed = 0;
+      for (const scope of memoryScopes(caller.subject)) {
+        removed += await memoryStore.forget(scope, [id]);
+      }
+      if (removed === 0) {
+        return ctx.json(
+          {
+            error: {
+              message: "No such memory.",
+              type: "invalid_request_error",
+            },
+          },
+          404,
+        );
+      }
+      return ctx.json({ removed });
+    });
+  }
 
   // DELETE /v1/me/data — GDPR Art.17 right-to-erasure for the calling identity.
   dsarRouter.delete("/v1/me/data", async (ctx) => {
