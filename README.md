@@ -334,6 +334,7 @@ atf-verify --bundle <file> --jwks <url|file>                     # signed eviden
 atf-verify --erasure-receipt <file> --jwks <url|file>            # erasure receipt
 atf-verify --audit-export <file> [--anchor <file>]               # audit log (+ anchors)
 atf-verify --release-receipt <file> --jwks <url|file>          # flow release receipt
+atf-verify --policy-proof <file> --jwks <url|file>             # policy proof (verdict must be "holds")
 ```
 
 Exit codes: `0` verified, `1` verification failed, `2` usage or input error.

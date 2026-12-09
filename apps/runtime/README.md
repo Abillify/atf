@@ -270,6 +270,50 @@ flow version passed its bench gate:
 bun run scripts/atf-verify.ts --release-receipt <flowId>.release-receipt.json --jwks <url|file>
 ```
 
+## Policy proofs (experimental)
+
+`policy prove` checks stated invariants over the tools, flows and policies of a deployment and
+reports a concrete counterexample (tool, flow, node, role) when one fails. The Cedar WASM build has
+no SMT analysis (ADR 0051), so this is a bounded enumeration: the universe is the tool inventory
+plus every tool a flow references, all flows and nodes, and the roles the policies name.
+
+```bash
+# from apps/runtime
+bun run scripts/cli.ts policy prove --invariants invariants.json --flows-dir ./flows \
+  --tools tools.json [--tool-authz ./flows/tool-authz.json] [--compliance-policy ./flows/compliance-policy.yaml] \
+  [--local-providers ollama,vllm] [--approval-require-tools 'crm/*'] \
+  [--signing-key-file ./evidence.key] [--out ./policy-proof.json] [--json]
+```
+
+```json
+[
+  { "id": "destructive-needs-approval", "forall": "tool", "where": { "destructiveHint": true }, "require": "approval" },
+  { "id": "personal-data-stays-local", "forall": "flow", "where": { "dataClasses": ["personal"] }, "require": "model.local" }
+]
+```
+
+- `forall: "tool"` with `require: "approval"` (every call needs an approval, or the tool is denied
+  outright) or `"deny"`; `where` filters by `destructiveHint`, `readOnlyHint`, `idempotentHint`,
+  `openWorldHint`, `mayWrite` (no `readOnlyHint: true`), a `tool` glob or a `server`.
+- `forall: "flow"` with `require: "model.local"` or `"residency.compliant"`; `where` filters by
+  `dataClasses` (any of) or a `flow` id glob. An invariants file may also be
+  `{ "localProviders": [...], "invariants": [...] }`.
+- `--tools` is the tool inventory with annotations: a list of `{ "id": "server/tool", "annotations": {...} }`
+  or `{ "servers": { "<server>": [ { "name", "annotations" } ] } }`, i.e. saved `tools/list` results.
+  Annotations are only known from the servers; a tool without them matches no annotation filter.
+- Exit 0: every invariant holds; 1: a counterexample, or a flow that could not be analysed (the
+  verdict is then `incomplete`; set `PROVIDERS` as for `validate`); 2: usage or input error.
+- The report lists its assumptions. Tool-authorization rules limited by tenant, user, client or
+  argument values are treated as possibly applying; approval is counted where a node list,
+  `APPROVAL_REQUIRE_TOOLS` or an `approvalRules` entry matches, without checking that the approval
+  gate is configured.
+- With `--signing-key-file` the report is Ed25519-signed (`atf.policy-proof`). It is verified
+  offline, and only a verdict of `holds` exits 0:
+
+```bash
+bun run scripts/atf-verify.ts --policy-proof policy-proof.json --jwks <url|file>
+```
+
 ## Layout
 
 ```text

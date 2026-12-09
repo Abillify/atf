@@ -743,6 +743,12 @@ the security value of the control depends on knowing which paths it does not cov
   can emit an Ed25519-signed release receipt (`atf.flow-release-receipt`) over the flow digest,
   bench digest and results, verifiable independently with
   `atf-verify --release-receipt <file> --jwks <url|file>`.
+- **Policy proofs (experimental).** `bun run scripts/cli.ts policy prove --invariants <file>` (in
+  `apps/runtime`) checks invariants such as "every destructive tool needs approval" or "flows with
+  personal data only use local models" over the tool inventory, the flows, the tool-authorization
+  policy and the compliance policy, by bounded enumeration, and names a counterexample (tool, flow,
+  node, role) when one fails. The report lists its assumptions and can be Ed25519-signed and
+  verified offline with `atf-verify --policy-proof <file> --jwks <url|file>`.
 - **Bench cases from executions (experimental).** `bun run scripts/cli.ts bench capture` (in `apps/runtime`)
   turns recorded executions (`--execution <id>`, chosen in the Control history) into bench
   cases for `flows release`: the conversation, a `toolCalled` assertion per tool the

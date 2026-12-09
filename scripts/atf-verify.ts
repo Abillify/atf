@@ -47,6 +47,14 @@
  *                     (without the signature field) is verified offline
  *                     against the key from the JWKS and the document is
  *                     schema-checked.
+ *   --policy-proof <file>
+ *                     Signed policy proof (JSON with "type":
+ *                     "atf.policy-proof", written by
+ *                     "policy prove --signing-key-file"): the Ed25519
+ *                     signature over the canonical JSON report without its
+ *                     "signature" field is verified offline, the document
+ *                     is schema-checked, and the exit code is 0 only when
+ *                     the verdict is "holds".
  *   --audit-export <file>
  *                     Audit-log export (JSONL from
  *                     GET /monitoring/audit/export?format=jsonl): the hash
@@ -119,6 +127,12 @@ import {
   releaseReceiptSigningBytes,
 } from "../apps/runtime/src/eval/flow-release.ts";
 import {
+  type SignedPolicyProof,
+  PolicyProofSchema,
+  POLICY_PROOF_TYPE,
+  policyProofSigningBytes,
+} from "../apps/runtime/src/policy/policy-prove.ts";
+import {
   citationImpactSigningBytes,
   type CitationImpactReport,
 } from "../apps/runtime/src/compliance/citation-impact.ts";
@@ -135,6 +149,7 @@ Usage:
   atf-verify --erasure-receipt <file> --jwks <url|file> [options]
   atf-verify --release-receipt <file> --jwks <url|file> [options]
   atf-verify --citation-impact <file> --jwks <url|file> [options]
+  atf-verify --policy-proof <file> --jwks <url|file> [options]
   atf-verify --audit-export <file> [--anchor <file>] [--jwks <url|file>]
              [options]
 
@@ -216,6 +231,7 @@ type Mode =
   | "bundle"
   | "erasure-receipt"
   | "release-receipt"
+  | "policy-proof"
   | "citation-impact"
   | "audit-export";
 
@@ -225,6 +241,7 @@ interface CliOptions {
   bundle?: string;
   erasureReceipt?: string;
   releaseReceipt?: string;
+  policyProof?: string;
   citationImpact?: string;
   auditExport?: string;
   anchor?: string;
@@ -259,6 +276,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
         break;
       case "--release-receipt":
         opts.releaseReceipt = needValue(arg, argv[++i]);
+        break;
+      case "--policy-proof":
+        opts.policyProof = needValue(arg, argv[++i]);
         break;
       case "--citation-impact":
         opts.citationImpact = needValue(arg, argv[++i]);
@@ -304,6 +324,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
     opts.bundle !== undefined ? "--bundle" : undefined,
     opts.erasureReceipt !== undefined ? "--erasure-receipt" : undefined,
     opts.releaseReceipt !== undefined ? "--release-receipt" : undefined,
+    opts.policyProof !== undefined ? "--policy-proof" : undefined,
     opts.citationImpact !== undefined ? "--citation-impact" : undefined,
     opts.auditExport !== undefined ? "--audit-export" : undefined,
   ].filter((flag): flag is string => flag !== undefined);
@@ -314,7 +335,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
   }
   if (modeFlags.length === 0) {
     throw new UsageError(
-      "--receipt, --bundle, --erasure-receipt, --release-receipt, --citation-impact or --audit-export is required",
+      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact or --audit-export is required",
     );
   }
   if (opts.proof !== undefined && opts.receipt === undefined) {
@@ -344,7 +365,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
           ? "erasure-receipt"
           : opts.releaseReceipt !== undefined
             ? "release-receipt"
-            : opts.citationImpact !== undefined
+            : opts.policyProof !== undefined
+              ? "policy-proof"
+              : opts.citationImpact !== undefined
               ? "citation-impact"
               : opts.auditExport !== undefined
                 ? "audit-export"
@@ -359,6 +382,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
       : {}),
     ...(opts.releaseReceipt !== undefined
       ? { releaseReceipt: opts.releaseReceipt }
+      : {}),
+    ...(opts.policyProof !== undefined
+      ? { policyProof: opts.policyProof }
       : {}),
     ...(opts.citationImpact !== undefined
       ? { citationImpact: opts.citationImpact }
@@ -1377,6 +1403,125 @@ function printErasureReceiptText(
   console.log(`RESULT: ${report.valid ? "VALID" : "INVALID"}`);
 }
 
+interface PolicyProofReportView {
+  valid: boolean;
+  mode: "policy-proof";
+  verdict: string | null;
+  created_at: string | null;
+  engine: string | null;
+  results: Array<{ id: string; status: string; checked: number }>;
+  algorithm: string | null;
+  kid: string | null;
+  signature_valid: boolean;
+  verifier: string | null;
+  errors: string[];
+}
+
+async function loadPolicyProofFile(path: string): Promise<SignedPolicyProof> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch {
+    throw new UsageError(`cannot read policy proof file: ${path}`);
+  }
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    throw new UsageError(`policy proof file is not valid JSON: ${path}`);
+  }
+  const top = (doc ?? {}) as Record<string, unknown>;
+  if (top.type !== POLICY_PROOF_TYPE) {
+    throw new UsageError(`policy proof file has no "type" of "${POLICY_PROOF_TYPE}": ${path}`);
+  }
+  const sig = top.signature;
+  if (sig === null || typeof sig !== "object" || Array.isArray(sig)) {
+    throw new UsageError(`policy proof file has no "signature" object (unsigned proofs cannot be verified): ${path}`);
+  }
+  const s = sig as Record<string, unknown>;
+  if (s.alg !== "EdDSA") {
+    throw new UsageError(`policy proof file has an unsupported signature algorithm: ${path}`);
+  }
+  if (typeof s.kid !== "string" || s.kid === "" || typeof s.value !== "string") {
+    throw new UsageError(`policy proof file has an incomplete "signature": ${path}`);
+  }
+  return doc as unknown as SignedPolicyProof;
+}
+
+async function runPolicyProof(opts: CliOptions): Promise<PolicyProofReportView> {
+  const proof = await loadPolicyProofFile(opts.policyProof ?? "");
+  const jwks = await loadJwks(opts.jwks);
+  const kid = opts.kid ?? proof.signature.kid;
+  const jwk = selectKey(jwks.keys, kid);
+  let publicKey: ReturnType<typeof createPublicKey>;
+  try {
+    publicKey = createPublicKey({ key: jwk, format: "jwk" });
+  } catch {
+    throw new UsageError(`JWKS key "${jwk.kid ?? "?"}" is not a usable Ed25519 public key`);
+  }
+  const errors: string[] = [];
+  let signatureValid = true;
+  try {
+    signatureValid = ed25519Verify(
+      null,
+      Buffer.from(policyProofSigningBytes(proof), "utf8"),
+      publicKey,
+      Buffer.from(proof.signature.value, "base64url"),
+    );
+  } catch {
+    signatureValid = false;
+  }
+  if (!signatureValid) errors.push("signature does not verify against this key");
+  const parsed = PolicyProofSchema.safeParse(proof);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      const at = issue.path.length > 0 ? ` at ${issue.path.join(".")}` : "";
+      errors.push(`document is not a valid policy proof${at}: ${issue.message}`);
+    }
+  }
+  const verdict = typeof proof.verdict === "string" ? proof.verdict : null;
+  if (signatureValid && parsed.success && verdict !== "holds") {
+    errors.push(`the proof is genuine but its verdict is "${verdict ?? "?"}", not "holds"`);
+  }
+  return {
+    valid: signatureValid && parsed.success && verdict === "holds",
+    mode: "policy-proof",
+    verdict,
+    created_at: typeof proof.createdAt === "string" ? proof.createdAt : null,
+    engine: typeof proof.engine === "string" ? proof.engine : null,
+    results: Array.isArray(proof.results)
+      ? proof.results.map((r) => ({ id: String(r.id), status: String(r.status), checked: Number(r.checked) }))
+      : [],
+    algorithm: proof.signature?.alg ?? null,
+    kid: kid ?? proof.signature?.kid ?? null,
+    signature_valid: signatureValid,
+    verifier: opts.jwks,
+    errors,
+  };
+}
+
+function printPolicyProofText(report: PolicyProofReportView, opts: CliOptions): void {
+  const line = (label: string, value: string): string => `  ${label.padEnd(14)}${value}`;
+  console.log("ATF policy proof verification (offline)");
+  console.log("");
+  console.log(line("proof:", opts.policyProof ?? "-"));
+  console.log(line("engine:", report.engine ?? "-"));
+  console.log(line("created:", report.created_at ?? "-"));
+  console.log(line("verdict:", report.verdict ?? "-"));
+  for (const r of report.results) console.log(line(`  ${r.id}:`, `${r.status} (${r.checked} checked)`));
+  console.log(line("algorithm:", report.algorithm ?? "-"));
+  console.log("");
+  console.log(line("jwks:", report.verifier ?? "-"));
+  console.log(line("kid:", report.kid ?? "-"));
+  console.log(line("signature:", report.signature_valid ? "VALID" : "INVALID"));
+  if (report.errors.length > 0) {
+    console.log("");
+    for (const e of report.errors) console.error(`  ! ${e}`);
+  }
+  console.log("");
+  console.log(`RESULT: ${report.valid ? "VALID" : "INVALID"}`);
+}
+
 interface ReleaseReceiptReport {
   valid: boolean;
   mode: "release-receipt";
@@ -1908,6 +2053,15 @@ async function main(): Promise<number> {
       console.log(JSON.stringify(report, null, 2));
     } else {
       printReleaseReceiptText(report, opts);
+    }
+    return report.valid ? EXIT_VALID : EXIT_INVALID;
+  }
+  if (opts.mode === "policy-proof") {
+    const report = await runPolicyProof(opts);
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      printPolicyProofText(report, opts);
     }
     return report.valid ? EXIT_VALID : EXIT_INVALID;
   }

@@ -37,6 +37,12 @@ import {
 } from "../apps/runtime/src/compliance/erasure-receipt.ts";
 import type { ErasureReceiptPayload } from "../packages/erasure-contract/src/receipt.ts";
 import {
+  signPolicyProof,
+  proveInvariants,
+  type PolicyProofReport,
+  type SignedPolicyProof,
+} from "../apps/runtime/src/policy/policy-prove.ts";
+import {
   InMemoryAuditLog,
   signAuditAnchor,
   type AuditRecord,
@@ -345,7 +351,7 @@ describe("atf-verify CLI", () => {
     const r1 = await runCli([]);
     expect(r1.exit).toBe(2);
     expect(r1.stderr).toContain(
-      "--receipt, --bundle, --erasure-receipt, --release-receipt, --citation-impact or --audit-export is required",
+      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact or --audit-export is required",
     );
     const a = await makeArtifacts("r-usage");
     const r2 = await runCli(["--receipt", a.receiptPath, "--jwks", "/nope/x"]);
@@ -1694,5 +1700,82 @@ describe("atf-verify --citation-impact", () => {
     ]);
     expect(bad.exit).toBe(2);
     expect(bad.stderr).toContain("citation impact file is not valid JSON");
+  });
+});
+
+async function makePolicyProofArtifacts(label: string, verdict: "holds" | "violated"): Promise<{
+  dir: string;
+  proofPath: string;
+  jwksPath: string;
+  proof: SignedPolicyProof;
+}> {
+  const dir = await mkdtemp(join(tmpdir(), "atf-verify-policy-proof-"));
+  const key = parseEvidenceSigningKey(SEED_B64);
+  if (key === undefined) throw new Error("fixture signing key missing");
+  const report: PolicyProofReport = proveInvariants(
+    { flows: [], tools: [{ id: `crm/${label}`, annotations: { destructiveHint: true } }], approvalRequireTools: verdict === "holds" ? ["*"] : [] },
+    [{ id: "destructive-needs-approval", forall: "tool", where: { destructiveHint: true }, require: "approval" }],
+    { createdAt: "2026-12-09T12:00:00.000Z", digests: { invariants: [], flows: [], tools: [] } },
+  );
+  const proof = signPolicyProof(report, key);
+  const proofPath = join(dir, "policy-proof.json");
+  await writeFile(proofPath, JSON.stringify(proof));
+  const jwksPath = join(dir, "jwks.json");
+  await writeFile(jwksPath, JSON.stringify({ keys: [{ ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" }] }));
+  return { dir, proofPath, jwksPath, proof };
+}
+
+describe("atf-verify --policy-proof", () => {
+  it("verifies a genuine proof whose verdict is holds (exit 0)", async () => {
+    const a = await makePolicyProofArtifacts("ok", "holds");
+    const r = await runCli(["--policy-proof", a.proofPath, "--jwks", a.jwksPath, "--json"]);
+    expect(r.exit).toBe(0);
+    const report = JSON.parse(r.stdout) as { valid: boolean; mode: string; verdict: string; signature_valid: boolean; results: Array<{ id: string; status: string }> };
+    expect(report).toMatchObject({ valid: true, mode: "policy-proof", verdict: "holds", signature_valid: true });
+    expect(report.results[0]).toMatchObject({ id: "destructive-needs-approval", status: "holds" });
+    const text = await runCli(["--policy-proof", a.proofPath, "--jwks", a.jwksPath]);
+    expect(text.stdout).toContain("RESULT: VALID");
+  });
+
+  it("a genuine proof of a violated invariant is not valid (exit 1) but its signature is", async () => {
+    const a = await makePolicyProofArtifacts("bad", "violated");
+    const r = await runCli(["--policy-proof", a.proofPath, "--jwks", a.jwksPath, "--json"]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as { valid: boolean; verdict: string; signature_valid: boolean; errors: string[] };
+    expect(report).toMatchObject({ valid: false, verdict: "violated", signature_valid: true });
+    expect(report.errors.join(" ")).toContain('verdict is "violated"');
+  });
+
+  it("fails when the verdict was edited after signing (exit 1)", async () => {
+    const a = await makePolicyProofArtifacts("tampered", "violated");
+    const tampered = { ...a.proof, verdict: "holds" } as SignedPolicyProof;
+    const path = join(a.dir, "tampered.json");
+    await writeFile(path, JSON.stringify(tampered));
+    const r = await runCli(["--policy-proof", path, "--jwks", a.jwksPath]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+    expect(r.stderr).toContain("signature does not verify against this key");
+  });
+
+  it("rejects an unsigned proof and a wrong type as input errors (exit 2)", async () => {
+    const a = await makePolicyProofArtifacts("inputs", "holds");
+    const { signature: _s, ...unsigned } = a.proof;
+    const unsignedPath = join(a.dir, "unsigned.json");
+    await writeFile(unsignedPath, JSON.stringify(unsigned));
+    const u = await runCli(["--policy-proof", unsignedPath, "--jwks", a.jwksPath]);
+    expect(u.exit).toBe(2);
+    expect(u.stderr).toContain('no "signature" object');
+    const wrongPath = join(a.dir, "wrong.json");
+    await writeFile(wrongPath, JSON.stringify({ ...a.proof, type: "atf.something-else" }));
+    const w = await runCli(["--policy-proof", wrongPath, "--jwks", a.jwksPath]);
+    expect(w.exit).toBe(2);
+    expect(w.stderr).toContain('no "type" of "atf.policy-proof"');
+  });
+
+  it("cannot be combined with another mode", async () => {
+    const a = await makePolicyProofArtifacts("combo", "holds");
+    const r = await runCli(["--policy-proof", a.proofPath, "--bundle", a.proofPath, "--jwks", a.jwksPath]);
+    expect(r.exit).toBe(2);
+    expect(r.stderr).toContain("cannot be combined");
   });
 });

@@ -89,6 +89,15 @@ import {
   type Ed25519EvidenceKey,
 } from "../src/observability/evidence-key.js";
 import type { FlowDefinition } from "../src/types/flow.js";
+import { ToolAuthzPolicySchema } from "../src/graph/tool-authz.js";
+import { resolvePolicyChain } from "../src/compliance/policy-resolver.js";
+import {
+  parseInvariantFile,
+  parseToolInventory,
+  proveInvariants,
+  signPolicyProof,
+  type PolicyProofReport,
+} from "../src/policy/policy-prove.js";
 
 // ---------------------------------------------------------------------------
 // ANSI helpers
@@ -150,6 +159,18 @@ interface ParsedArgs {
   allowRaw: boolean;
   /** judge calibrate: JSON labels file with human vs judge verdicts. */
   labels?: string;
+  /** policy prove: invariants file. */
+  invariants?: string;
+  /** policy prove: tool inventory file. */
+  toolsFile?: string;
+  /** policy prove: tool-authorization policy (default `<flows-dir>/tool-authz.json`). */
+  toolAuthzFile?: string;
+  /** policy prove: compliance policy (default `<flows-dir>/compliance-policy.*`). */
+  compliancePolicyFile?: string;
+  /** policy prove: providers that count as local. */
+  localProviders?: string;
+  /** policy prove: the runtime's APPROVAL_REQUIRE_TOOLS. */
+  approvalRequireTools?: string;
 }
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -196,6 +217,12 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (a === "--append") { result.append = true; i++; continue; }
     if (a === "--allow-raw") { result.allowRaw = true; i++; continue; }
     if (a === "--labels" && i + 1 < args.length) { result.labels = args[++i] ?? ""; i++; continue; }
+    if (a === "--invariants" && i + 1 < args.length) { result.invariants = args[++i] ?? ""; i++; continue; }
+    if (a === "--tools" && i + 1 < args.length) { result.toolsFile = args[++i] ?? ""; i++; continue; }
+    if (a === "--tool-authz" && i + 1 < args.length) { result.toolAuthzFile = args[++i] ?? ""; i++; continue; }
+    if (a === "--compliance-policy" && i + 1 < args.length) { result.compliancePolicyFile = args[++i] ?? ""; i++; continue; }
+    if (a === "--local-providers" && i + 1 < args.length) { result.localProviders = args[++i] ?? ""; i++; continue; }
+    if (a === "--approval-require-tools" && i + 1 < args.length) { result.approvalRequireTools = args[++i] ?? ""; i++; continue; }
     if (!result.command && !a.startsWith("-")) { result.command = a; i++; continue; }
     if (!a.startsWith("-")) { result.positional.push(a); i++; continue; }
     i++;
@@ -1804,6 +1831,136 @@ async function cmdFlowsRelease(args: ParsedArgs): Promise<number> {
 }
 
 // ---------------------------------------------------------------------------
+// policy prove
+// ---------------------------------------------------------------------------
+
+/** Split a comma-separated option into trimmed, non-empty entries. */
+function csv(value: string | undefined): string[] {
+  return (value ?? "").split(",").map((x) => x.trim()).filter((x) => x !== "");
+}
+
+/**
+ * policy prove: check stated invariants over the tools, flows and policies of
+ * a deployment (ADR 0051, bounded enumeration). Exit 0 = every invariant
+ * holds, 1 = a counterexample was found or a flow could not be analysed,
+ * 2 = usage or input error.
+ */
+async function cmdPolicyProve(args: ParsedArgs): Promise<number> {
+  const usage = (message: string): number => {
+    console.error(`${fail} ${message}`);
+    return 2;
+  };
+  if (!args.invariants) return usage("Usage: policy prove --invariants <file> [--flows-dir <dir>] [--tools <file>] [--tool-authz <file>] [--compliance-policy <file>] [--local-providers a,b] [--approval-require-tools a,b] [--signing-key-file <file>] [--out <file>] [--json]");
+  const flowsDir = args.flowsDir && args.flowsDir !== "" ? args.flowsDir : "flows";
+  if (!fs.existsSync(flowsDir) || !fs.statSync(flowsDir).isDirectory()) return usage(`Flows directory not found: ${flowsDir}`);
+
+  const readJson = (file: string, what: string): unknown => {
+    let text: string;
+    try {
+      text = fs.readFileSync(file, "utf8");
+    } catch {
+      throw new Error(`cannot read ${what}: ${file}`);
+    }
+    try {
+      return /\.ya?ml$/i.test(file) ? parseFlowFile(file) : JSON.parse(text);
+    } catch (err) {
+      throw new Error(`${what} is not valid: ${file} (${err instanceof Error ? err.message : String(err)})`);
+    }
+  };
+
+  let invariantsRaw: unknown;
+  let parsedInvariants: ReturnType<typeof parseInvariantFile>;
+  let tools: ReturnType<typeof parseToolInventory> = [];
+  let toolsRaw: unknown = [];
+  let toolAuthz: ReturnType<typeof ToolAuthzPolicySchema.parse> | undefined;
+  let compliance: ReturnType<typeof resolvePolicyChain>["policy"] | undefined;
+  try {
+    invariantsRaw = readJson(args.invariants, "invariants file");
+    parsedInvariants = parseInvariantFile(invariantsRaw);
+    if (args.toolsFile) {
+      toolsRaw = readJson(args.toolsFile, "tool inventory");
+      tools = parseToolInventory(toolsRaw);
+    }
+    const authzFile = args.toolAuthzFile ?? path.join(flowsDir, "tool-authz.json");
+    if (args.toolAuthzFile !== undefined || fs.existsSync(authzFile)) {
+      toolAuthz = ToolAuthzPolicySchema.parse(readJson(authzFile, "tool-authorization policy"));
+    }
+    const complianceFile = args.compliancePolicyFile ?? resolveConfigFile(flowsDir, "compliance-policy") ?? undefined;
+    if (complianceFile !== undefined) compliance = resolvePolicyChain(flowsDir, complianceFile).policy;
+  } catch (err) {
+    return usage(err instanceof Error ? err.message : String(err));
+  }
+
+  let signingKey: Ed25519EvidenceKey | undefined;
+  if (args.signingKeyFile) {
+    try {
+      signingKey = parseEvidenceSigningKey(fs.readFileSync(args.signingKeyFile, "utf8").trim());
+    } catch (err) {
+      return usage(`Failed to read signing key ${args.signingKeyFile}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (signingKey === undefined) return usage(`Signing key file ${args.signingKeyFile} is empty`);
+  }
+
+  registerProvidersFromEnv();
+  const flows: FlowDefinition[] = [];
+  const skipped: Array<{ file: string; reason: string }> = [];
+  for (const file of collectFlowFiles(flowsDir)) {
+    try {
+      flows.push(resolveFlowFile(file));
+    } catch (err) {
+      skipped.push({ file: path.basename(file), reason: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  const localFromFile = parsedInvariants.localProviders ?? [];
+  const localProviders = new Set([...(csv(args.localProviders).length > 0 ? csv(args.localProviders) : localFromFile.length > 0 ? localFromFile : ["ollama"])]);
+  const report: PolicyProofReport = proveInvariants(
+    {
+      flows,
+      ...(toolAuthz !== undefined ? { toolAuthz } : {}),
+      ...(compliance !== undefined ? { compliance } : {}),
+      tools,
+      localProviders,
+      approvalRequireTools: csv(args.approvalRequireTools),
+    },
+    parsedInvariants.invariants,
+    {
+      createdAt: new Date().toISOString(),
+      skipped,
+      digests: { invariants: invariantsRaw, flows: flows.map((f) => computeFlowDigest(f)).sort(), tools: toolsRaw },
+    },
+  );
+
+  let outPath: string | undefined;
+  const document = signingKey !== undefined && report.verdict !== "incomplete" ? signPolicyProof(report, signingKey) : report;
+  if (document !== report || (args.out !== undefined && args.out !== "")) {
+    outPath = args.out !== undefined && args.out !== "" ? args.out : path.join(process.cwd(), "policy-proof.json");
+    try {
+      fs.writeFileSync(outPath, `${JSON.stringify(document, null, 2)}\n`, "utf8");
+    } catch (err) {
+      return usage(`Failed to write ${outPath}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  if (args.json) {
+    console.log(JSON.stringify(document, null, 2));
+  } else {
+    console.log(`${bold("policy prove")} — bounded enumeration over ${report.universe.tools} tool(s), ${report.universe.flows} flow(s), ${report.universe.roles.length} role(s)\n`);
+    for (const r of report.results) {
+      const icon = r.status === "holds" ? ok : fail;
+      console.log(`${icon} ${bold(r.id)} — ${r.forall} ${JSON.stringify(r.where)} require ${r.require}: ${r.status} (${r.checked} checked)`);
+      for (const ce of r.counterexamples.slice(0, 5)) console.log(`     ${dim(JSON.stringify(ce))}`);
+      if (r.counterexamples.length > 5 || r.truncated) console.log(`     ${dim(`… ${r.truncated ? "more than " : ""}${r.counterexamples.length} counterexample(s); the full list is in the JSON output`)}`);
+    }
+    for (const s of report.skipped) console.log(`${warn} ${c.yellow}not analysed${c.reset} ${s.file}: ${s.reason}`);
+    if (report.skipped.length > 0 && !process.env.PROVIDERS) console.log(`${warn} ${c.yellow}hint:${c.reset} PROVIDERS is not set; flows that name a provider instance cannot be analysed without it.`);
+    console.log(`\n${report.verdict === "holds" ? ok : fail} verdict: ${bold(report.verdict)}${"signature" in document ? ` — signed (kid ${document.signature.kid})` : ""}`);
+    if (outPath !== undefined) console.log(`${ok} Written to ${outPath}`);
+  }
+  return report.verdict === "holds" ? 0 : 1;
+}
+
+// ---------------------------------------------------------------------------
 // judge calibrate
 // ---------------------------------------------------------------------------
 
@@ -1867,6 +2024,7 @@ ${bold("Commands:")}
   ${bold("flows release")} <flowId>          Run a flow's bench file against a server as a release gate (--flows-dir, --base, --baseline; the flow's slo supplies thresholds the bench file omits)
   ${bold("citations impact")}               List past answers whose cited passages changed or disappeared (--since, --base-ref)
   ${bold("bench capture")}                 Turn executions into bench cases for flows release (--execution, --out, --append, --allow-raw)
+  ${bold("policy prove")}                 Check invariants over tools, flows and policies by bounded enumeration (--invariants, --flows-dir, --tools, --signing-key-file, --out)
   ${bold("judge calibrate")}              Score judge verdicts against human labels: Cohen's κ + Spearman ρ (--labels <file>)
 
 ${bold("Options:")}
@@ -1888,6 +2046,11 @@ ${bold("Options:")}
   --execution <id>                  Execution to capture, repeatable (bench capture)
   --append                          Add captured cases to an existing bench file (bench capture; without it an existing file is refused)
   --allow-raw                       Keep personal data in captured inputs (bench capture; refused without it)
+  --invariants <file>               Invariants to check (policy prove)
+  --tools <file>                    Tool inventory with annotations, e.g. saved tools/list results (policy prove)
+  --tool-authz <file>, --compliance-policy <file>  Policies to check; default: tool-authz.json and compliance-policy.* in --flows-dir (policy prove)
+  --local-providers <a,b>           Providers that count as local, default ollama (policy prove)
+  --approval-require-tools <a,b>    The runtime's APPROVAL_REQUIRE_TOOLS (policy prove)
   --json                            Output raw JSON
   --help, -h                        Show this help
 
@@ -1985,6 +2148,17 @@ async function main(): Promise<void> {
         exitCode = await cmdBenchCapture(args);
       } else {
         console.error(`${fail} Unknown bench subcommand: ${sub ?? "(none)"} — expected "capture"`);
+        showHelp();
+        exitCode = 1;
+      }
+      break;
+    }
+    case "policy": {
+      const sub = args.positional.shift();
+      if (sub === "prove") {
+        exitCode = await cmdPolicyProve(args);
+      } else {
+        console.error(`${fail} Unknown policy subcommand: ${sub ?? "(none)"} — expected "prove"`);
         showHelp();
         exitCode = 1;
       }

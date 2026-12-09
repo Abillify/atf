@@ -20,6 +20,13 @@ releases:
 
 ### Added
 
+- **Runtime** (experimental, T9.2): `policy prove --invariants <file>` in `apps/runtime/scripts/cli.ts`
+  checks invariants over tools, flows, the tool-authorization policy and the compliance policy by
+  bounded enumeration and reports counterexamples (tool, flow, node, role). With `--signing-key-file`
+  the report is an Ed25519-signed `atf.policy-proof`, verified offline by `atf-verify --policy-proof`
+  (exit 0 only for a verdict of `holds`). Cedar's SMT analysis is not available in the WASM build
+  (ADR 0051), hence the enumeration.
+
 - **Runtime** (experimental, ADR 0051): `TOOL_AUTHZ_ENGINE=cedar` translates `tool-authz.json`
   (rules, constraints, argument rules) to Cedar at load and lets Cedar take every tool-authorization
   decision. Default `native`, unchanged. New dependency `@cedar-policy/cedar-wasm` 4.15.0

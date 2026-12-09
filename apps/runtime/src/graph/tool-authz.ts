@@ -228,7 +228,7 @@ function resolveArgAddress(
 // Matching helpers
 // ---------------------------------------------------------------------------
 
-function toolMatches(pattern: string, toolId: string): boolean {
+export function toolMatches(pattern: string, toolId: string): boolean {
   if (pattern === "*") return true;
   if (pattern.endsWith("/*")) {
     const prefix = pattern.slice(0, -2);
