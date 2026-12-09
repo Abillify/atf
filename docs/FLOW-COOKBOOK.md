@@ -18,6 +18,12 @@ bun run scripts/cli.ts validate ../../deploy/examples/flows/cookbook/ --require-
 # 14 file(s) checked — 14 valid, 0 invalid, 0 warning(s)
 ```
 
+`validate --lint` adds hints that never change the exit code: the same long tool list on several
+nodes, `rerank: true` while `RERANK_TIME_BUDGET_MS` is unset, a missing `metadata.version`,
+`nodeDefaults` for a type no node has, and — with `--tools <inventory.json>` (and `--tool-authz`,
+default `<flows-dir>/tool-authz.json`) — a write tool next to a retrieval node that no
+`argumentRules` entry covers. Without `--lint` the output is exactly as before.
+
 So a snippet here is not a fragment that merely looks right. If a field changes, the recipe
 stops validating, and CI says so — which is the reason the recipes exist as files rather than
 as prose.
@@ -389,7 +395,8 @@ they had been written here; `$include.patches` then adjusts one setting of an in
 id instead of forking the fragment.
 
 **One setting for every node of a type.** `$include.patches` names single nodes, so it cannot say
-"every `llm` node". `nodeDefaults` does:
+"every `llm` node". `nodeDefaults` does (this excerpt is not part of a recipe file; its behaviour is
+covered by `apps/runtime/src/graph/__tests__/flow-node-defaults.test.ts`):
 
 ```yaml
 nodeDefaults:

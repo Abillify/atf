@@ -20,6 +20,12 @@ releases:
 
 ### Added
 
+- **Runtime** (T11.3): `validate --lint` in `apps/runtime/scripts/cli.ts` adds hints as warnings
+  (exit code and output without the switch unchanged): identical long tool lists on several nodes
+  (use `nodeDefaults` or an anchor), `rerank: true` without `RERANK_TIME_BUDGET_MS`, missing
+  `metadata.version`, `nodeDefaults` for an unused node type, and, with `--tools`, a write tool next
+  to a retrieval node without covering `argumentRules`.
+
 - **Runtime** (T11.2): flows take an optional `nodeDefaults: { <node type>: <partial node> }`.
   Every node of the type starts from the defaults and its own fields win (objects merge, arrays and
   scalars replace, `null` drops the key); sub-flow nodes included. `$include.patches` could only

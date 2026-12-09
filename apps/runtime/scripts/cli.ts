@@ -36,6 +36,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { parseFlowFile, resolveConfigFile } from "../src/util/parse-flow-file.js";
 import { validateFlow } from "../src/graph/flow-validator.js";
+import { lintFlow, type LintOptions } from "../src/graph/flow-lint.js";
 import { validateFlowSource } from "../src/graph/flow-parser/validate.js";
 import {
   resolveFlowIncludes,
@@ -133,6 +134,8 @@ interface ParsedArgs {
   help: boolean;
   /** validate: fail when an entry flow has no semantic `metadata.version`. */
   requireVersion: boolean;
+  /** validate: also print lint hints (warnings only; the exit code is unchanged). */
+  lint: boolean;
   /** verify-bundle: JWKS (http(s) URL or local file) with the Ed25519 evidence key. */
   jwks?: string;
   /** verify-bundle: key id to select from the JWKS (default: the bundle's kid). */
@@ -183,6 +186,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     json: false,
     help: false,
     requireVersion: false,
+    lint: false,
     executions: [],
     append: false,
     allowRaw: false,
@@ -194,6 +198,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (a === "--help" || a === "-h") { result.help = true; i++; continue; }
     if (a === "--json") { result.json = true; i++; continue; }
     if (a === "--require-version") { result.requireVersion = true; i++; continue; }
+    if (a === "--lint") { result.lint = true; i++; continue; }
     if (a === "--server" && i + 1 < args.length) { result.server = args[++i] ?? ""; i++; continue; }
     if (a === "--token" && i + 1 < args.length) { result.token = args[++i] ?? ""; i++; continue; }
     if (a === "--jwks" && i + 1 < args.length) {
@@ -539,6 +544,37 @@ export function registerProvidersFromEnv(): void {
   setProviderRegistry(parsed.data);
 }
 
+/** Inventory and policy for `validate --lint` (both optional). */
+function loadLintOptions(args: ParsedArgs, flowsDir: string): LintOptions {
+  const options: LintOptions = { env: process.env };
+  const read = (file: string, what: string): unknown => {
+    try {
+      return /\.ya?ml$/i.test(file) ? parseFlowFile(file) : JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch (err) {
+      throw new Error(`${what} is not readable: ${file} (${err instanceof Error ? err.message : String(err)})`);
+    }
+  };
+  if (args.toolsFile) options.tools = parseToolInventory(read(args.toolsFile, "tool inventory"));
+  const authzFile = args.toolAuthzFile ?? path.join(findFlowsDir(flowsDir), "tool-authz.json");
+  if (args.toolAuthzFile !== undefined || fs.existsSync(authzFile)) {
+    options.toolAuthz = ToolAuthzPolicySchema.parse(read(authzFile, "tool-authorization policy"));
+  }
+  return options;
+}
+
+/** Lint hints of one flow file as validation warnings. A file that cannot be resolved yields none (validate reports why). */
+function lintFlowFile(file: string, options: LintOptions): FlowIssue[] {
+  const raw = loadFlowFile(file);
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return [];
+  const flowsDir = findFlowsDir(file);
+  try {
+    resolveFlowIncludes(raw as Record<string, unknown>, flowsDir, path.relative(flowsDir, file), () => {});
+  } catch {
+    return [];
+  }
+  return lintFlow(raw, options).map((f) => ({ path: f.path, message: `[lint ${f.rule}] ${f.message}` }));
+}
+
 /** validate: check flow files offline without a running server. */
 async function cmdValidate(args: ParsedArgs): Promise<number> {
   const [target] = args.positional;
@@ -574,6 +610,19 @@ async function cmdValidate(args: ParsedArgs): Promise<number> {
     return 1;
   }
 
+  let lintOptions: LintOptions = { env: process.env };
+  if (args.lint) {
+    try {
+      lintOptions = loadLintOptions(args, targetStat.isDirectory() ? target : path.dirname(target));
+    } catch (err) {
+      console.error(`${fail} ${err instanceof Error ? err.message : String(err)}`);
+      return 1;
+    }
+    if (!args.json && lintOptions.tools === undefined) {
+      console.log(`${info} ${dim("lint: the write-tool rule needs a tool inventory (--tools <file>); it is skipped")}`);
+    }
+  }
+
   let exitCode = 0;
   // A named provider only resolves when the deployment's PROVIDERS JSON is in
   // the environment; remember that this run failed on it so the operator is
@@ -586,6 +635,7 @@ async function cmdValidate(args: ParsedArgs): Promise<number> {
     if (!process.env.PROVIDERS && report.errors.some((e) => e.message === PROVIDER_UNRESOLVED_MESSAGE)) {
       missingProviders = true;
     }
+    if (args.lint) report.warnings.push(...lintFlowFile(file, lintOptions));
     if (args.requireVersion) {
       const problem = flowVersionProblem(loadFlowFile(file));
       if (problem !== undefined) {
@@ -2012,7 +2062,7 @@ ${bold("Usage:")}
   bun run scripts/cli.ts <command> [options]
 
 ${bold("Commands:")}
-  ${bold("validate")} <file|dir> [--require-version]  Validate flow YAML/JSON files offline (--require-version: metadata.version must be x.y.z)
+  ${bold("validate")} <file|dir> [--require-version] [--lint]  Validate flow YAML/JSON files offline (--require-version: metadata.version must be x.y.z; --lint: add hints, warnings only; with --tools/--tool-authz it checks write tools)
   ${bold("diff")} <fileA> <fileB>            Show structural diff between two flows
   ${bold("deploy")} <file>                   Validate + publish a flow to a server
   ${bold("test")} <flowId>                   Send a test message to a flow
