@@ -58,6 +58,7 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0046 | [Verifiable claim-level grounding](0046-verifiable-claim-level-grounding.md) | Proposed  |
 | 0047 | [Value-level provenance and argument policies](0047-value-level-provenance-and-argument-policies.md) | Proposed  |
 | 0048 | [Tool programs in the sandbox](0048-tool-programs-in-the-sandbox.md) | Proposed  |
+| 0049 | [External agent runtimes under governance](0049-external-agent-runtimes-under-governance.md) | Proposed  |
 
 ## Conventions
 
