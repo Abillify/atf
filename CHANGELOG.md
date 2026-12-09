@@ -20,6 +20,13 @@ releases:
 
 ### Added
 
+- **Search** (experimental visual page retrieval, ADR 0050): with `VISUAL_EMBED_URL`
+  (`VISUAL_EMBED_DIM`, `VISUAL_EMBED_TOKEN`, `VISUAL_CANDIDATES`) the routes `POST
+  /v2/visual/pages`, `POST /v2/visual/search` and `DELETE /v2/visual/documents/{ref}` index page
+  images through an external multi-vector embedding service and rank them with MaxSim over a
+  pooled-vector candidate stage. Off by default; nothing changes without the variable. Not covered
+  by `/v1/erasure` yet.
+
 - **Search** (binary quantization for existing collections): `bun run quantization:binary
   <collection>` converts a collection that already holds data, with a backfill, concurrent index
   builds and the switch to two-stage search as the last step. Needs pgvector >= 0.7.

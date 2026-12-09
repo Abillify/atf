@@ -1455,5 +1455,15 @@ export interface PostgresClient {
     params?: readonly unknown[],
   ): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }>;
 
+  /**
+   * Run the fixed SQL of the visual page store (T8.3) on this client's pool.
+   * Only called by `VisualStore`, which uses constant statements with bound
+   * parameters.
+   */
+  queryVisualStore(
+    sql: string,
+    params?: readonly unknown[],
+  ): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }>;
+
   close(): Promise<void>;
 }

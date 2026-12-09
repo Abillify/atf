@@ -106,6 +106,24 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
       return response.result;
     },
 
+    async queryVisualStore(
+      sql: string,
+      params: readonly unknown[] = [],
+    ): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }> {
+      const response = await withClient(async (client) => {
+        const result = await client.query(sql, [...params]);
+        return {
+          rows: result.rows as Array<Record<string, unknown>>,
+          rowCount: result.rowCount ?? 0,
+        };
+      });
+      if (!response.ok)
+        throw new Error(response.error.message, {
+          cause: response.error.cause,
+        });
+      return response.result;
+    },
+
     getStatsCounters() {
       return statsBuffer.getCounters();
     },

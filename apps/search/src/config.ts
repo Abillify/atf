@@ -160,6 +160,10 @@ export interface Config {
   rerankCascadeModel: string | null; // RERANK_CASCADE_MODEL (enables the cascade)
   rerankCascadeTopN: number; // RERANK_CASCADE_TOP_N (default: 100)
   rerankCascadeTopM: number; // RERANK_CASCADE_TOP_M (default: 20)
+  visualEmbedUrl: string | null; // VISUAL_EMBED_URL (enables experimental visual retrieval, ADR 0050)
+  visualEmbedDim: number; // VISUAL_EMBED_DIM (default: 128)
+  visualEmbedToken: string | null; // VISUAL_EMBED_TOKEN
+  visualCandidates: number; // VISUAL_CANDIDATES (default: 50)
   /**
    * Time budget for the whole rerank call in ms. When it is exceeded the fused
    * order stands and the response carries `rerank_state: "skipped_budget"`.
@@ -1664,6 +1668,10 @@ export function loadConfig(): Config {
   if (rerankCascadeModel && rerankCascadeTopM > rerankCascadeTopN) {
     throw new Error("RERANK_CASCADE_TOP_M must not exceed RERANK_CASCADE_TOP_N");
   }
+  const visualEmbedUrl = optionalString("VISUAL_EMBED_URL");
+  const visualEmbedDim = parseIntEnv("VISUAL_EMBED_DIM", 128, { min: 1, max: 2000 });
+  const visualEmbedToken = optionalString("VISUAL_EMBED_TOKEN");
+  const visualCandidates = parseIntEnv("VISUAL_CANDIDATES", 50, { min: 1, max: 1000 });
   const rerankTimeBudgetRaw = process.env["RERANK_TIME_BUDGET_MS"];
   const rerankTimeBudgetMs =
     rerankTimeBudgetRaw === undefined || rerankTimeBudgetRaw.trim() === ""
@@ -1924,6 +1932,10 @@ export function loadConfig(): Config {
     rerankCascadeModel,
     rerankCascadeTopN,
     rerankCascadeTopM,
+    visualEmbedUrl,
+    visualEmbedDim,
+    visualEmbedToken,
+    visualCandidates,
     rerankTimeBudgetMs,
     hybridSearch,
     bodyLimit,

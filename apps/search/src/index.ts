@@ -72,6 +72,9 @@ import { createCircuitBreaker } from "./retry.js";
 import { createIngestHandler } from "./handlers/ingest.js";
 import { createIngestBatchHandler } from "./handlers/ingest-batch.js";
 import { createRevisionHandlers } from "./handlers/revisions.js";
+import { createVisualHandlers } from "./handlers/visual.js";
+import { VisualStore } from "./visual/visual-store.js";
+import { createVisualEmbedClient } from "./visual/visual-embed-client.js";
 import { createDocumentSourceHandlers } from "./handlers/document-sources.js";
 import { createDocumentDiffHandler } from "./handlers/document-diff-v2.js";
 import { createCitationsCheckHandler } from "./handlers/citations-check-v2.js";
@@ -1351,6 +1354,27 @@ export function createApp(
     collectionAccessHeader,
     revisionHandlers.abort,
   );
+
+  // ── Experimental visual page retrieval (T8.3, ADR 0050) ───────────────────
+  if (config.visualEmbedUrl) {
+    const visualHandlers = createVisualHandlers({
+      store: new VisualStore(
+        (sql, params) => postgresClient.queryVisualStore(sql, params),
+        config.visualEmbedDim,
+      ),
+      embed: createVisualEmbedClient({
+        url: config.visualEmbedUrl,
+        dim: config.visualEmbedDim,
+        token: config.visualEmbedToken,
+        logger,
+      }),
+      candidates: config.visualCandidates,
+    });
+    const visualJson = express.json({ limit: "40mb" });
+    app.post("/v2/visual/pages", authMiddleware, authorizeWrite, collectionAccessHeader, visualJson, visualHandlers.indexPage);
+    app.post("/v2/visual/search", authMiddleware, authorizeRead, collectionAccessHeader, visualJson, visualHandlers.search);
+    app.delete("/v2/visual/documents/:ref", authMiddleware, authorizeWrite, collectionAccessHeader, visualHandlers.deleteDocument);
+  }
 
   // ── v2 source identification (dedup + version chains) ────────────────────
   app.post(

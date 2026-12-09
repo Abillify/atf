@@ -477,6 +477,8 @@ The v2 variables worth deciding deliberately:
 | `RERANK_GLOBAL_CONCURRENCY` | 0 | Rerank calls in flight across the whole process (0 = unlimited) |
 | `RERANK_CASCADE_MODEL`, `RERANK_CASCADE_URL` | unset | A fast first rerank stage; enabled by its model, the URL defaults to `RERANK_URL` |
 | `RERANK_CASCADE_TOP_N`, `RERANK_CASCADE_TOP_M` | 100, 20 | The fast stage scores the first N candidates; the best M go to the main reranker. M must not exceed N |
+| `VISUAL_EMBED_URL` | unset | Enables the experimental visual page routes (ADR 0050); base URL of a service with `POST /embed/page` (`{image_base64, mime_type}` returns `{patches}`) and `POST /embed/query` (`{text}` returns `{tokens}`) |
+| `VISUAL_EMBED_DIM`, `VISUAL_EMBED_TOKEN`, `VISUAL_CANDIDATES` | 128, unset, 50 | Vector dimension the service returns, its bearer token, and how many pooled-vector candidates are re-scored with MaxSim |
 | `RERANK_TIME_BUDGET_MS` | unset | Wall-clock budget of one rerank call; when exceeded the fused order stands and the response carries `rerank_state: "skipped_budget"` |
 | `HYDE_CACHE_TTL_SECONDS` | 600 | HyDE generation cache lifetime; 0 disables |
 | `SEARCH_MAX_QUERY_CHARS` | 400 | Longer queries are cut at the last space before the limit; responses carry `query_truncated` |

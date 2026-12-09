@@ -316,6 +316,11 @@ vector database is required.
   blocking writers and then switches the collection to two-stage search. Resumable; the switch
   is the last step. The stored quantization of an existing collection is no longer overwritten by
   the server default on the next ingest.
+- **Visual page retrieval (experimental).** With `VISUAL_EMBED_URL` pointing at a ColPali-style
+  embedding service, `POST /v2/visual/pages` indexes page images and `POST /v2/visual/search`
+  ranks them by late interaction: candidates from a pooled vector (pgvector), then exact MaxSim
+  over the stored patch vectors. Off by default; no such service ships with ATF, there is no
+  per-row ACL, and erasure does not cover these tables yet (ADR 0050).
 - **Embedding drift protection.** `EMBED_MODEL_REVISION` and `EMBED_EXPECTED_DIMENSION` make
   an unsafe in-place embedding model change fail fast rather than silently degrade relevance.
 - **Bounded query cost.** `SEARCH_MAX_QUERY_CHARS` (default 400) cuts longer queries at the

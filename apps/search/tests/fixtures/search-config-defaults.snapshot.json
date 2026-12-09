@@ -178,5 +178,9 @@
     "operatorGroup": null,
     "scopes": [],
     "tenantId": "default"
-  }
+  },
+  "visualCandidates": 50,
+  "visualEmbedDim": 128,
+  "visualEmbedToken": null,
+  "visualEmbedUrl": null
 }

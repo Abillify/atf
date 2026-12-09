@@ -755,6 +755,8 @@ function render(sections: Section[]): string {
 // ---------------------------------------------------------------------------
 
 const CURATED_DESCRIPTIONS: Record<string, string> = {
+  VISUAL_EMBED_TOKEN:
+    "Bearer token sent to the visual embedding service of the experimental visual page retrieval; unset sends no Authorization header",
   // Shared access control (Search, Extract)
   AUTHN_MODE:
     "API authentication: `disabled`, `token` (API_TOKEN), `oidc` (API_OIDC_ISSUERS) or `token_or_oidc`. Inferred from what is configured when unset; a mode without its credentials fails startup",
