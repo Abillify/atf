@@ -44,12 +44,19 @@ import {
 import { getModelCapabilities } from "../model-capabilities.js";
 import {
   buildPoolCandidateChain,
+  complexityDiagnosticDetails,
+  poolComplexitySettings,
   poolLeafConfigs,
   poolSignature,
   poolStickiness,
+  poolUsesComplexity,
   poolUsesPrefixAffinity,
   prefixAffinityKey,
 } from "../model-pool.js";
+import {
+  classifyComplexity,
+  lastUserMessageFeatures,
+} from "../complexity-classifier.js";
 import { claimEndpoint, poolLoadOptions } from "../endpoint-load.js";
 import { providerTransportErrorCode } from "../provider-circuit-breaker.js";
 import type { AgentState } from "../graph-engine.js";
@@ -249,6 +256,19 @@ export function createClassifierNodeHandler(
     const affinityKey = poolUsesPrefixAffinity(llmConfig)
       ? prefixAffinityKey(resolvedSystemPrompt, coreMessages)
       : undefined;
+    // Complexity routing: rate the request locally and let the pool pick the
+    // lowest sufficient quality tier. Only computed for `complexity` pools.
+    const complexitySettings = poolUsesComplexity(llmConfig)
+      ? poolComplexitySettings(llmConfig)
+      : undefined;
+    const complexity =
+      complexitySettings !== undefined
+        ? classifyComplexity(
+            // A classifier makes one structured call and has no tool loop.
+            { ...lastUserMessageFeatures(coreMessages), hasTools: false },
+            complexitySettings.keywords,
+          )
+        : undefined;
     const poolChain = buildPoolCandidateChain(
       llmConfig,
       `${runtime.flowId ?? ""}/${node.id}/${poolSignature(llmConfig.pool?.candidates ?? [])}`,
@@ -259,9 +279,22 @@ export function createClassifierNodeHandler(
           (runtime.isProviderWithinBudget?.(candidate.provider) ?? true),
         ...(stickyKey !== undefined ? { stickyKey } : {}),
         ...(affinityKey !== undefined ? { affinityKey } : {}),
+        ...(complexity !== undefined ? { complexity } : {}),
         ...(load !== undefined ? load : {}),
       },
     );
+    if (complexity !== undefined && poolChain[0] !== undefined) {
+      runtime.onNodeDiagnostic?.(node.id, {
+        level: "info",
+        code: "llm_pool_complexity",
+        message: `Complexity routing rated the request "${complexity.level}" and selected ${poolChain[0].provider}/${poolChain[0].model}.`,
+        details: complexityDiagnosticDetails(
+          complexity,
+          complexitySettings,
+          poolChain[0],
+        ),
+      });
+    }
     if (load !== undefined && poolChain[0] !== undefined) {
       claimEndpoint(poolChain[0].provider);
     }

@@ -20,6 +20,13 @@ releases:
 
 ### Added
 
+- **Runtime** (complexity routing for pools): a pool can set `strategy: complexity` and give
+  its members a `qualityTier`. A local rule-based classifier rates each request (`simple`,
+  `medium`, `complex`, `reasoning`), a tier table maps the level to a target tier, and the
+  cheapest member that is good enough is tried first; the other members stay failovers. The
+  decision appears in the node diagnostics as `llm_pool_complexity` without request text. Pools
+  with other strategies and members without `qualityTier` are unchanged.
+
 - **Runtime** (cooldown per pool member): a provider instance can set
   `cooldown: { onStatus, minMs, maxMs }` (opt-in; `cooldown: {}` enables the defaults).
   A 429 or 503 answer (or any status the operator lists, except 400) puts the member that

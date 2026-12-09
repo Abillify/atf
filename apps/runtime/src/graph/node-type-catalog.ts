@@ -283,8 +283,15 @@ export const LLM_MODEL_FIELDS: ConfigField[] = [
     kind: "json",
     label: "Model pool",
     description:
-      "Ordered model chain attached by a POOL shortcut, or written directly: `{ strategy?, candidates: [{ provider, model, parameters? }, …] }`. `strategy`: `fallback` (default — strict order, each later member is a failover), `round-robin`, `weighted-round-robin`, `random`, `weighted-random`, `least-used`, `prefix-affinity` (consistent hashing of the prompt prefix — system prompt + first messages — onto the members, so a repeating prefix keeps hitting the same endpoint's prompt cache; a busy target moves behind free members). The host `llm` always carries the first candidate's provider/model, so consumers that ignore `pool` still see a valid model. A candidate may itself carry a nested `pool`.",
+      "Ordered model chain attached by a POOL shortcut, or written directly: `{ strategy?, candidates: [{ provider, model, parameters? }, …] }`. `strategy`: `fallback` (default — strict order, each later member is a failover), `round-robin`, `weighted-round-robin`, `random`, `weighted-random`, `least-used`, `prefix-affinity` (consistent hashing of the prompt prefix — system prompt + first messages — onto the members, so a repeating prefix keeps hitting the same endpoint's prompt cache; a busy target moves behind free members), `complexity` (a local rule-based classifier rates the request simple/medium/complex/reasoning, a table maps that to a quality tier, and the member with the lowest sufficient `qualityTier` is the primary; `pool.complexity` holds the optional `tiers` table and keyword overrides). The host `llm` always carries the first candidate's provider/model, so consumers that ignore `pool` still see a valid model. A candidate may itself carry a nested `pool`.",
     example: { strategy: "fallback", candidates: [{ provider: "openai", model: "gpt-4o" }, { provider: "ollama", model: "qwen3-32b" }] },
+  },  {
+    key: "llm.qualityTier",
+    kind: "number",
+    label: "Quality tier",
+    description:
+      "Rank of this model for `complexity` pools (1 = small/cheap, higher = more capable). A complexity pool tries the member with the lowest tier that is at least the request's target tier first; members without a tier trail. Ignored outside complexity pools.",
+    example: 2,
   },
 ];
 

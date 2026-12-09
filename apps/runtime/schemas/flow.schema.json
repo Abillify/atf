@@ -309,7 +309,8 @@
                           "random",
                           "weighted-random",
                           "least-used",
-                          "prefix-affinity"
+                          "prefix-affinity",
+                          "complexity"
                         ]
                       },
                       "candidates": {
@@ -326,6 +327,80 @@
                           "execution",
                           "conversation"
                         ]
+                      },
+                      "complexity": {
+                        "type": "object",
+                        "properties": {
+                          "tiers": {
+                            "type": "object",
+                            "properties": {
+                              "simple": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 10
+                              },
+                              "medium": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 10
+                              },
+                              "complex": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 10
+                              },
+                              "reasoning": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 10
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "keywords": {
+                            "type": "object",
+                            "properties": {
+                              "simple": {
+                                "maxItems": 32,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                }
+                              },
+                              "medium": {
+                                "maxItems": 32,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                }
+                              },
+                              "complex": {
+                                "maxItems": 32,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                }
+                              },
+                              "reasoning": {
+                                "maxItems": 32,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                }
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        },
+                        "additionalProperties": false
                       }
                     },
                     "required": [
@@ -502,7 +577,8 @@
                                 "random",
                                 "weighted-random",
                                 "least-used",
-                                "prefix-affinity"
+                                "prefix-affinity",
+                                "complexity"
                               ]
                             },
                             "candidates": {
@@ -519,6 +595,80 @@
                                 "execution",
                                 "conversation"
                               ]
+                            },
+                            "complexity": {
+                              "type": "object",
+                              "properties": {
+                                "tiers": {
+                                  "type": "object",
+                                  "properties": {
+                                    "simple": {
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 10
+                                    },
+                                    "medium": {
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 10
+                                    },
+                                    "complex": {
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 10
+                                    },
+                                    "reasoning": {
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 10
+                                    }
+                                  },
+                                  "additionalProperties": false
+                                },
+                                "keywords": {
+                                  "type": "object",
+                                  "properties": {
+                                    "simple": {
+                                      "maxItems": 32,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64
+                                      }
+                                    },
+                                    "medium": {
+                                      "maxItems": 32,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64
+                                      }
+                                    },
+                                    "complex": {
+                                      "maxItems": 32,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64
+                                      }
+                                    },
+                                    "reasoning": {
+                                      "maxItems": 32,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64
+                                      }
+                                    }
+                                  },
+                                  "additionalProperties": false
+                                }
+                              },
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -700,6 +850,11 @@
           "type": "number",
           "exclusiveMinimum": 0
         },
+        "qualityTier": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
         "pool": {
           "type": "object",
           "properties": {
@@ -712,7 +867,8 @@
                 "random",
                 "weighted-random",
                 "least-used",
-                "prefix-affinity"
+                "prefix-affinity",
+                "complexity"
               ]
             },
             "candidates": {
@@ -729,6 +885,80 @@
                 "execution",
                 "conversation"
               ]
+            },
+            "complexity": {
+              "type": "object",
+              "properties": {
+                "tiers": {
+                  "type": "object",
+                  "properties": {
+                    "simple": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 10
+                    },
+                    "medium": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 10
+                    },
+                    "complex": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 10
+                    },
+                    "reasoning": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 10
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "keywords": {
+                  "type": "object",
+                  "properties": {
+                    "simple": {
+                      "maxItems": 32,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "medium": {
+                      "maxItems": 32,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "complex": {
+                      "maxItems": 32,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "reasoning": {
+                      "maxItems": 32,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
             }
           },
           "required": [

@@ -77,6 +77,13 @@ export interface LlmParameters {
  *   same endpoint and hits its prompt cache. A busy target falls back to the
  *   next member (existing busy logic); the remaining members follow in hashing
  *   order as failovers.
+ * - `"complexity"` — a local, rule-based classifier (no model call, well under
+ *   1 ms; see `complexity-classifier.ts`) rates the request as `simple`,
+ *   `medium`, `complex` or `reasoning`; a table maps that level to a quality
+ *   tier and the pool picks the member whose `qualityTier` is the lowest one
+ *   that still reaches it (the cheapest sufficient member). The remaining
+ *   members follow as failovers, upgrades before downgrades. A pool without
+ *   any `qualityTier` keeps the configured order.
  */
 export type LlmPoolStrategy =
   | "fallback"
@@ -85,7 +92,30 @@ export type LlmPoolStrategy =
   | "random"
   | "weighted-random"
   | "least-used"
-  | "prefix-affinity";
+  | "prefix-affinity"
+  | "complexity";
+
+/** Request complexity as rated by `classifyComplexity`, lowest to highest. */
+export type ComplexityLevel = "simple" | "medium" | "complex" | "reasoning";
+
+/**
+ * Settings of a `complexity` pool (see {@link LlmPoolStrategy}). Both parts are
+ * optional; an empty object keeps every default.
+ */
+export interface LlmPoolComplexityConfig {
+  /**
+   * Quality tier each complexity level asks for. Defaults: simple 1, medium 2,
+   * complex 3, reasoning 4. A member serves a level when its `qualityTier` is
+   * at least that high.
+   */
+  tiers?: Partial<Record<ComplexityLevel, number>>;
+  /**
+   * Operator keywords that force a level: when the request contains one
+   * (case-insensitive, whole words), the highest level among the matching
+   * keywords replaces the computed one.
+   */
+  keywords?: Partial<Record<ComplexityLevel, string[]>>;
+}
 
 /**
  * Stickiness for a model pool (see {@link LlmPoolConfig}): how long calls
@@ -142,6 +172,8 @@ export interface LlmPoolConfig {
    * first call (see {@link LlmPoolStickiness}). Defaults to `"none"`.
    */
   sticky?: LlmPoolStickiness;
+  /** Settings of the `complexity` strategy; ignored by every other strategy. */
+  complexity?: LlmPoolComplexityConfig;
 }
 
 /**
@@ -177,6 +209,12 @@ export interface LlmConfig {
   charsPerToken?: number;
   /** Optional relative pool weight. Ignored outside a pool. */
   weight?: number;
+  /**
+   * Quality tier of this pool member (positive integer, higher = more capable).
+   * Read by the `complexity` pool strategy only; ignored elsewhere. A nested
+   * sub-pool without its own tier counts as the highest tier among its leaves.
+   */
+  qualityTier?: number;
   /**
    * Optional model pool, set by the parser when the node's shortcut resolves to
    * a POOL (see {@link LlmPoolConfig}). When present, the streaming `llm` and

@@ -45,12 +45,19 @@ import {
 
 import {
   buildPoolCandidateChain,
+  complexityDiagnosticDetails,
+  poolComplexitySettings,
   poolLeafConfigs,
   poolSignature,
   poolStickiness,
+  poolUsesComplexity,
   poolUsesPrefixAffinity,
   prefixAffinityKey,
 } from "../model-pool.js";
+import {
+  classifyComplexity,
+  lastUserMessageFeatures,
+} from "../complexity-classifier.js";
 import { claimEndpoint, poolLoadOptions } from "../endpoint-load.js";
 
 import {
@@ -212,6 +219,24 @@ export function createLlmNodeHandler(
             baseMessagesToModelMessages(state.messages),
           )
         : undefined;
+      // Complexity routing rates the request locally (rules, no model call)
+      // and picks the member whose quality tier is the lowest sufficient one.
+      // Only computed when a pool at some level declares the strategy.
+      const complexitySettings = poolUsesComplexity(llmConfig)
+        ? poolComplexitySettings(llmConfig)
+        : undefined;
+      const complexity =
+        complexitySettings !== undefined
+          ? classifyComplexity(
+              {
+                ...lastUserMessageFeatures(
+                  baseMessagesToModelMessages(state.messages),
+                ),
+                hasTools: (node.tools?.length ?? 0) > 0,
+              },
+              complexitySettings.keywords,
+            )
+          : undefined;
       const chain = buildPoolCandidateChain(
         llmConfig,
         `${runtime.flowId ?? ""}/${node.id}/${poolSignature(llmConfig.pool.candidates)}`,
@@ -222,10 +247,23 @@ export function createLlmNodeHandler(
             (runtime.isProviderWithinBudget?.(candidate.provider) ?? true),
           ...(stickyKey !== undefined ? { stickyKey } : {}),
           ...(affinityKey !== undefined ? { affinityKey } : {}),
+          ...(complexity !== undefined ? { complexity } : {}),
           ...(load !== undefined ? load : {}),
         },
       );
       const primary = chain[0];
+      if (complexity !== undefined && primary !== undefined) {
+        runtime.onNodeDiagnostic?.(node.id, {
+          level: "info",
+          code: "llm_pool_complexity",
+          message: `Complexity routing rated the request "${complexity.level}" and selected ${primary.provider}/${primary.model}.`,
+          details: complexityDiagnosticDetails(
+            complexity,
+            complexitySettings,
+            primary,
+          ),
+        });
+      }
       if (primary !== undefined) {
         if (load !== undefined) claimEndpoint(primary.provider);
         poolChain = chain;

@@ -30,6 +30,15 @@
  *                        follow in hashing order as failovers. Without an
  *                        `affinityKey` on the options the strategy degrades to
  *                        the configured order.
+ *   - `"complexity"`   — a local rule-based classifier rates the request
+ *                        (simple/medium/complex/reasoning, see
+ *                        `complexity-classifier.ts`); a table maps the level
+ *                        to a quality tier and the member with the LOWEST
+ *                        sufficient `qualityTier` becomes the primary (the
+ *                        cheapest one that is good enough). The rest follow as
+ *                        failovers — stronger ones ascending, then weaker ones
+ *                        strongest first. No classification, or no rated
+ *                        member, keeps the configured order.
  *
  * Nested pools: a candidate may itself carry a `pool` (a pool shortcut that
  * references another pool shortcut). Such a candidate is resolved recursively
@@ -75,9 +84,15 @@ import crypto from "node:crypto";
 import type { ModelMessage } from "ai";
 import type {
   LlmConfig,
+  LlmPoolComplexityConfig,
+  LlmPoolConfig,
   LlmPoolStickiness,
   LlmPoolStrategy,
 } from "../types/flow.js";
+import {
+  complexityTargetTier,
+  type ComplexityClassification,
+} from "./complexity-classifier.js";
 
 /**
  * Monotonic round-robin cursors keyed by pool identity. Values grow without
@@ -208,6 +223,117 @@ export interface PoolSelectionOptions {
    * unchanged; a `prefix-affinity` pool without a key orders like `fallback`.
    */
   affinityKey?: string;
+  /**
+   * Classification of the current request (see `complexity-classifier.ts`),
+   * used by the `complexity` strategy at any pool level. Omitted (or a pool
+   * without that strategy) leaves every other strategy unchanged; a
+   * `complexity` pool without a classification orders like `fallback`.
+   */
+  complexity?: ComplexityClassification;
+}
+
+/**
+ * True when `config` is, or contains at any nesting level, a pool using the
+ * `complexity` strategy. Lets callers skip classifying requests for pools that
+ * never read the result.
+ */
+export function poolUsesComplexity(config: LlmConfig): boolean {
+  const pool = config.pool;
+  if (pool === undefined || !Array.isArray(pool.candidates)) return false;
+  if (pool.strategy === "complexity") return true;
+  return pool.candidates.some((candidate) => poolUsesComplexity(candidate));
+}
+
+/**
+ * The settings of the first `complexity` pool found depth-first (the outermost
+ * one wins). Its keyword overrides drive the single classification that every
+ * `complexity` pool level of the request shares.
+ */
+export function poolComplexitySettings(
+  config: LlmConfig,
+): LlmPoolComplexityConfig | undefined {
+  const pool = config.pool;
+  if (pool === undefined || !Array.isArray(pool.candidates)) return undefined;
+  if (pool.strategy === "complexity") return pool.complexity ?? {};
+  for (const candidate of pool.candidates) {
+    const nested = poolComplexitySettings(candidate);
+    if (nested !== undefined) return nested;
+  }
+  return undefined;
+}
+
+/**
+ * Debug-trace details of one complexity routing decision: the rating, the tier
+ * it asked for and the member selected. Counts and rule ids only — never the
+ * request text.
+ */
+export function complexityDiagnosticDetails(
+  classification: ComplexityClassification,
+  settings: LlmPoolComplexityConfig | undefined,
+  selected: LlmConfig,
+): Record<string, unknown> {
+  const selectedTier = memberQualityTier(selected);
+  return {
+    level: classification.level,
+    score: classification.score,
+    signals: classification.signals,
+    ...(classification.override !== undefined
+      ? { override: classification.override }
+      : {}),
+    target_tier: complexityTargetTier(settings, classification.level),
+    selected: `${selected.provider}/${selected.model}`,
+    ...(selectedTier !== undefined ? { selected_tier: selectedTier } : {}),
+  };
+}
+
+/**
+ * Quality tier of a pool member: its own `qualityTier`, or for a nested
+ * sub-pool without one the highest tier among its leaves. `undefined` when
+ * nothing under it is rated.
+ */
+export function memberQualityTier(candidate: LlmConfig): number | undefined {
+  if (candidate.qualityTier !== undefined) return candidate.qualityTier;
+  const nested = candidate.pool;
+  if (nested === undefined || !Array.isArray(nested.candidates)) return undefined;
+  let best: number | undefined;
+  for (const inner of nested.candidates) {
+    const tier = memberQualityTier(inner);
+    if (tier !== undefined && (best === undefined || tier > best)) best = tier;
+  }
+  return best;
+}
+
+/**
+ * Orders one `complexity` pool level. The request's level maps to a target
+ * tier; members that reach it come first, the LOWEST sufficient tier leading
+ * (the cheapest member that is good enough), then the stronger ones ascending.
+ * Members below the target follow, the strongest of them first — a degrade
+ * beats an error. Unrated members trail in configured order. Equal tiers keep
+ * the configured order. Without a classification, or when no member is rated,
+ * the configured order is kept.
+ */
+function complexityOrder(
+  candidates: readonly LlmConfig[],
+  classification: ComplexityClassification | undefined,
+  settings: LlmPoolComplexityConfig | undefined,
+): LlmConfig[] {
+  if (classification === undefined) return [...candidates];
+  const rated: Array<{ candidate: LlmConfig; tier: number; index: number }> = [];
+  const unrated: LlmConfig[] = [];
+  candidates.forEach((candidate, index) => {
+    const tier = memberQualityTier(candidate);
+    if (tier === undefined) unrated.push(candidate);
+    else rated.push({ candidate, tier, index });
+  });
+  if (rated.length === 0) return [...candidates];
+  const target = complexityTargetTier(settings, classification.level);
+  const sufficient = rated
+    .filter((entry) => entry.tier >= target)
+    .sort((a, b) => a.tier - b.tier || a.index - b.index);
+  const below = rated
+    .filter((entry) => entry.tier < target)
+    .sort((a, b) => b.tier - a.tier || a.index - b.index);
+  return [...sufficient, ...below].map((entry) => entry.candidate).concat(unrated);
 }
 
 /** How many leading messages {@link prefixAffinityKey} hashes into the key. */
@@ -453,7 +579,12 @@ function orderLevel(
   cursorKey: string,
   random: () => number,
   affinityKey: string | undefined,
+  complexity: ComplexityClassification | undefined,
+  pool: LlmPoolConfig,
 ): LlmConfig[] {
+  if (strategy === "complexity") {
+    return complexityOrder(candidates, complexity, pool.complexity);
+  }
   if (strategy === "prefix-affinity") {
     // No key (caller had no prompt prefix to hash): degrade to the configured
     // order rather than inventing one.
@@ -571,7 +702,15 @@ function expandPoolCandidateChain(
   }
 
   const strategy: LlmPoolStrategy = pool.strategy ?? "fallback";
-  const ordered = orderLevel(usable, strategy, cursorKey, random, options.affinityKey);
+  const ordered = orderLevel(
+    usable,
+    strategy,
+    cursorKey,
+    random,
+    options.affinityKey,
+    options.complexity,
+    pool,
+  );
 
   const leaves: LlmConfig[] = [];
   for (const candidate of ordered) {

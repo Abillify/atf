@@ -232,7 +232,32 @@ const PoolStrategySchema = z
 		"weighted-random",
 		"least-used",
 		"prefix-affinity",
+		"complexity",
 	])
+	.optional();
+
+const QualityTierSchema = z.number().int().min(1).max(10);
+
+/** `pool.complexity`: level → tier table and keyword overrides. */
+const PoolComplexitySchema = z
+	.object({
+		tiers: z
+			.object({
+				simple: QualityTierSchema.optional(),
+				medium: QualityTierSchema.optional(),
+				complex: QualityTierSchema.optional(),
+				reasoning: QualityTierSchema.optional(),
+			})
+			.optional(),
+		keywords: z
+			.object({
+				simple: z.array(z.string().min(1).max(64)).max(32).optional(),
+				medium: z.array(z.string().min(1).max(64)).max(32).optional(),
+				complex: z.array(z.string().min(1).max(64)).max(32).optional(),
+				reasoning: z.array(z.string().min(1).max(64)).max(32).optional(),
+			})
+			.optional(),
+	})
 	.optional();
 
 const PoolStickySchema = z
@@ -250,11 +275,13 @@ const LlmPoolCandidateSchema: z.ZodType<LlmConfig> = z.lazy(() =>
 		parameters: LlmParametersSchema.optional(),
 		charsPerToken: z.number().min(1).max(8).optional(),
 		weight: z.number().finite().positive().optional(),
+		qualityTier: QualityTierSchema.optional(),
 		pool: z
 			.object({
 				strategy: PoolStrategySchema,
 				candidates: z.array(LlmPoolCandidateSchema).min(1),
 				sticky: PoolStickySchema,
+				complexity: PoolComplexitySchema,
 			})
 			.optional(),
 	}),
@@ -286,6 +313,7 @@ export const LlmConfigSchema: z.ZodType<LlmConfig> = z
 				strategy: PoolStrategySchema,
 				candidates: z.array(LlmPoolCandidateSchema).min(1),
 				sticky: PoolStickySchema,
+				complexity: PoolComplexitySchema,
 			})
 			.optional()
 			.describe(
