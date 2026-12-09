@@ -43,6 +43,10 @@ open is the implementation.
 - **MCP elicitation for approvals**
   ([ADR 0044](docs/adr/0044-mcp-elicitation-for-approvals.md)): an optional way to answer
   an approval inside the MCP session, on stateful Gate transports.
+- **Attested confidential inference**
+  ([ADR 0053](docs/adr/0053-attested-confidential-inference.md), Proposed): an optional
+  receipt claim carrying a provider's hardware attestation. Design only; needs a named
+  provider that offers attestation.
 - **Remote key adapters** (AWS KMS, GCP KMS, Azure Key Vault, PKCS#11), one at a time,
   each for a named deployment that needs it.
 - **Audio endpoints under ATF governance**: `POST /v1/audio/transcriptions` and
