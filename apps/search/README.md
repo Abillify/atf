@@ -149,6 +149,22 @@ Extract's emitter writes documents through these routes (the OpenAPI document ha
 
 Behaviour worth knowing:
 
+- **Binary quantization of an existing collection.** `QUANTIZATION=binary` (or `X-Quantization:
+  binary`) only applies to collections created afterwards. `bun run quantization:binary <collection>`
+  converts one that already holds data (pgvector >= 0.7): it adds and backfills a `bit_vector`
+  column, builds the Hamming HNSW indexes with `CREATE INDEX CONCURRENTLY`, and only then switches
+  searches to the two-stage path (Hamming candidates, exact re-scoring with the stored vector).
+  Reads and writes keep working meanwhile, and searches stay on the float32 path until the last
+  step. The script is resumable. Restart the other Search instances first so none of them writes
+  rows without a bit vector; if rows are left it fails without switching, and a second run finishes.
+  The candidate pool is `limit x RERANK_CANDIDATE_MULTIPLIER` (default 4), and the number of
+  candidates decides recall. A synthetic measurement (3000 random unit vectors, 256 dimensions,
+  top 10, the worst case because random vectors have no cluster structure) recovers 33 % of the
+  exact top 10 with a factor of 4, 51 % with 10, 65 % with 20 and 80 % with 40; real embeddings
+  recall far more, but that is not measured here, so check a collection with the retrieval eval
+  (`scripts/eval/retrieval.ts`) before and after, and raise `RERANK_CANDIDATE_MULTIPLIER` if recall drops.
+  The conversion maps a component to 1 when it is > 0 (pgvector), while new writes map >= 0 to 1;
+  the two differ only for components that are exactly 0.
 - A revision may name a collection that does not exist yet. The batch worker creates it on the
   first batch, with the embedding's vector size and the defaults of the v1 ingest paths
   (`FTS_LANGUAGE`, quantization, sparse vocabulary, embedding model provenance).
@@ -459,6 +475,11 @@ The v2 variables worth deciding deliberately:
 | `BATCH_WORKER_EMBED_CONCURRENCY` | 4 | Chunks of one batch embedded in parallel |
 | `RERANK_BATCH_SIZE`, `RERANK_BATCH_CONCURRENCY` | 16, 2 | Candidates per rerank request, and requests in flight |
 | `RERANK_GLOBAL_CONCURRENCY` | 0 | Rerank calls in flight across the whole process (0 = unlimited) |
+| `RERANK_CASCADE_MODEL`, `RERANK_CASCADE_URL` | unset | A fast first rerank stage; enabled by its model, the URL defaults to `RERANK_URL` |
+| `RERANK_CASCADE_TOP_N`, `RERANK_CASCADE_TOP_M` | 100, 20 | The fast stage scores the first N candidates; the best M go to the main reranker. M must not exceed N |
+| `VISUAL_EMBED_URL` | unset | Enables the experimental visual page routes (ADR 0050); base URL of a service with `POST /embed/page` (`{image_base64, mime_type}` returns `{patches}`) and `POST /embed/query` (`{text}` returns `{tokens}`) |
+| `VISUAL_EMBED_DIM`, `VISUAL_EMBED_TOKEN`, `VISUAL_CANDIDATES` | 128, unset, 50 | Vector dimension the service returns, its bearer token, and how many pooled-vector candidates are re-scored with MaxSim |
+| `RERANK_TIME_BUDGET_MS` | unset | Wall-clock budget of one rerank call; when exceeded the fused order stands and the response carries `rerank_state: "skipped_budget"` |
 | `HYDE_CACHE_TTL_SECONDS` | 600 | HyDE generation cache lifetime; 0 disables |
 | `SEARCH_MAX_QUERY_CHARS` | 400 | Longer queries are cut at the last space before the limit; responses carry `query_truncated` |
 | `SEARCH_GROUP_MAX_CHUNKS_PER_DOCUMENT` | 8 | Best-scoring chunks kept per document by `group_by_document` (1-64); a cut document reports `truncated` and `omitted_chunks` |

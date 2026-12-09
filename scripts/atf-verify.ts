@@ -8,9 +8,17 @@
  * Checks, without contacting the issuing Runtime, that
  *
  *   1. the receipt's COSE_Sign1 (Ed25519) signature verifies against a key
- *      from a JWKS (URL or local file, selected by `kid`), and
+ *      from a JWKS (URL or local file, selected by `kid`),
  *   2. with --proof, that the receipt is included in the RFC 6962 Merkle
- *      tree covered by the signed tree head (SCITT-style audit anchor).
+ *      tree covered by the signed tree head (SCITT-style audit anchor), and
+ *   3. with --check-evidence, that every evidence hash in the receipt's
+ *      grounding attestation is reproduced by a passage text supplied in a
+ *      local JSON file (sha256 hex -> text). Receipts issued before the
+ *      grounding field, or without one, carry nothing to check.
+ *   4. with --check-sources, that every source hash in the receipt's
+ *      information_flow attestation is reproduced by a source ref supplied
+ *      in a local JSON file (sha256 hex -> ref). Receipts issued before the
+ *      information_flow field, or without one, carry nothing to check.
  *
  * Inputs are the files a holder downloads from the Runtime:
  *
@@ -39,6 +47,14 @@
  *                     (without the signature field) is verified offline
  *                     against the key from the JWKS and the document is
  *                     schema-checked.
+ *   --policy-proof <file>
+ *                     Signed policy proof (JSON with "type":
+ *                     "atf.policy-proof", written by
+ *                     "policy prove --signing-key-file"): the Ed25519
+ *                     signature over the canonical JSON report without its
+ *                     "signature" field is verified offline, the document
+ *                     is schema-checked, and the exit code is 0 only when
+ *                     the verdict is "holds".
  *   --audit-export <file>
  *                     Audit-log export (JSONL from
  *                     GET /monitoring/audit/export?format=jsonl): the hash
@@ -48,6 +64,7 @@
  *
  * Usage:
  *   atf-verify --receipt <file> --jwks <url|file> [--proof <file>]
+ *              [--check-evidence <file>] [--check-sources <file>]
  *              [--kid <kid>] [--json] [--help]
  *   atf-verify --bundle <file> --jwks <url|file> [--kid <kid>] [--json]
  *              [--help]
@@ -86,7 +103,11 @@ import {
   type SignedEvidenceBundle,
   verifyEvidenceBundle,
 } from "../apps/runtime/src/observability/evidence-bundle.ts";
-import { createPublicKey, verify as ed25519Verify } from "node:crypto";
+import {
+  createHash,
+  createPublicKey,
+  verify as ed25519Verify,
+} from "node:crypto";
 import type { ErasureReceiptEnvelope } from "../apps/runtime/src/compliance/erasure-receipt.ts";
 import {
   ERASURE_RECEIPT_TYPE,
@@ -106,6 +127,12 @@ import {
   releaseReceiptSigningBytes,
 } from "../apps/runtime/src/eval/flow-release.ts";
 import {
+  type SignedPolicyProof,
+  PolicyProofSchema,
+  POLICY_PROOF_TYPE,
+  policyProofSigningBytes,
+} from "../apps/runtime/src/policy/policy-prove.ts";
+import {
   citationImpactSigningBytes,
   type CitationImpactReport,
 } from "../apps/runtime/src/compliance/citation-impact.ts";
@@ -122,6 +149,7 @@ Usage:
   atf-verify --erasure-receipt <file> --jwks <url|file> [options]
   atf-verify --release-receipt <file> --jwks <url|file> [options]
   atf-verify --citation-impact <file> --jwks <url|file> [options]
+  atf-verify --policy-proof <file> --jwks <url|file> [options]
   atf-verify --audit-export <file> [--anchor <file>] [--jwks <url|file>]
              [options]
 
@@ -169,6 +197,20 @@ Options:
   --proof <file>    Inclusion proof from GET /v1/receipts/{id}/proof (JSON).
                     Receipt mode only. When given, the Merkle inclusion and
                     the signed tree head are verified too.
+  --check-evidence <file>
+                    Evidence file for the grounding attestation (receipt mode
+                    only): a JSON object mapping the sha256 hex of each
+                    passage text to that text. Every evidence_hash sealed in
+                    the receipt's grounding must appear as a key and the
+                    file's text must hash to it. A receipt without a
+                    grounding attestation fails this check.
+  --check-sources <file>
+                    Source file for the information_flow attestation (receipt
+                    mode only): a JSON object mapping the sha256 hex of each
+                    provenance source ref to that ref. Every sources_hash
+                    sealed in the receipt's information_flow must appear as a
+                    key and the file's ref must hash to it. A receipt without
+                    an information_flow attestation fails this check.
   --kid <kid>       Override the key id selected from the JWKS (default: the
                     kid in the artifact).
   --json            Emit a machine-readable JSON report instead of text.
@@ -189,6 +231,7 @@ type Mode =
   | "bundle"
   | "erasure-receipt"
   | "release-receipt"
+  | "policy-proof"
   | "citation-impact"
   | "audit-export";
 
@@ -198,11 +241,14 @@ interface CliOptions {
   bundle?: string;
   erasureReceipt?: string;
   releaseReceipt?: string;
+  policyProof?: string;
   citationImpact?: string;
   auditExport?: string;
   anchor?: string;
   jwks: string;
   proof?: string;
+  checkEvidence?: string;
+  checkSources?: string;
   kid?: string;
   json: boolean;
   help: boolean;
@@ -231,6 +277,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
       case "--release-receipt":
         opts.releaseReceipt = needValue(arg, argv[++i]);
         break;
+      case "--policy-proof":
+        opts.policyProof = needValue(arg, argv[++i]);
+        break;
       case "--citation-impact":
         opts.citationImpact = needValue(arg, argv[++i]);
         break;
@@ -245,6 +294,12 @@ function parseArgs(argv: readonly string[]): CliOptions {
         break;
       case "--proof":
         opts.proof = needValue(arg, argv[++i]);
+        break;
+      case "--check-evidence":
+        opts.checkEvidence = needValue(arg, argv[++i]);
+        break;
+      case "--check-sources":
+        opts.checkSources = needValue(arg, argv[++i]);
         break;
       case "--kid":
         opts.kid = needValue(arg, argv[++i]);
@@ -269,6 +324,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
     opts.bundle !== undefined ? "--bundle" : undefined,
     opts.erasureReceipt !== undefined ? "--erasure-receipt" : undefined,
     opts.releaseReceipt !== undefined ? "--release-receipt" : undefined,
+    opts.policyProof !== undefined ? "--policy-proof" : undefined,
     opts.citationImpact !== undefined ? "--citation-impact" : undefined,
     opts.auditExport !== undefined ? "--audit-export" : undefined,
   ].filter((flag): flag is string => flag !== undefined);
@@ -279,11 +335,17 @@ function parseArgs(argv: readonly string[]): CliOptions {
   }
   if (modeFlags.length === 0) {
     throw new UsageError(
-      "--receipt, --bundle, --erasure-receipt, --release-receipt, --citation-impact or --audit-export is required",
+      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact or --audit-export is required",
     );
   }
   if (opts.proof !== undefined && opts.receipt === undefined) {
     throw new UsageError("--proof is only valid with --receipt");
+  }
+  if (opts.checkEvidence !== undefined && opts.receipt === undefined) {
+    throw new UsageError("--check-evidence is only valid with --receipt");
+  }
+  if (opts.checkSources !== undefined && opts.receipt === undefined) {
+    throw new UsageError("--check-sources is only valid with --receipt");
   }
   if (opts.anchor !== undefined && opts.auditExport === undefined) {
     throw new UsageError("--anchor is only valid with --audit-export");
@@ -303,7 +365,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
           ? "erasure-receipt"
           : opts.releaseReceipt !== undefined
             ? "release-receipt"
-            : opts.citationImpact !== undefined
+            : opts.policyProof !== undefined
+              ? "policy-proof"
+              : opts.citationImpact !== undefined
               ? "citation-impact"
               : opts.auditExport !== undefined
                 ? "audit-export"
@@ -319,6 +383,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
     ...(opts.releaseReceipt !== undefined
       ? { releaseReceipt: opts.releaseReceipt }
       : {}),
+    ...(opts.policyProof !== undefined
+      ? { policyProof: opts.policyProof }
+      : {}),
     ...(opts.citationImpact !== undefined
       ? { citationImpact: opts.citationImpact }
       : {}),
@@ -327,6 +394,12 @@ function parseArgs(argv: readonly string[]): CliOptions {
       : {}),
     ...(opts.anchor !== undefined ? { anchor: opts.anchor } : {}),
     ...(opts.proof !== undefined ? { proof: opts.proof } : {}),
+    ...(opts.checkEvidence !== undefined
+      ? { checkEvidence: opts.checkEvidence }
+      : {}),
+    ...(opts.checkSources !== undefined
+      ? { checkSources: opts.checkSources }
+      : {}),
     ...(opts.kid !== undefined ? { kid: opts.kid } : {}),
   };
 }
@@ -737,8 +810,280 @@ interface Report {
   kid: string | null;
   signature_valid: boolean;
   inclusion: InclusionReport | null;
+  /** Present only with --check-evidence (grounding attestation, T3.5). */
+  grounding: GroundingReport | null;
+  /** Present only with --check-sources (information flow, T4.6). */
+  information_flow: InformationFlowReport | null;
   summary: Record<string, string>;
   errors: string[];
+}
+
+interface GroundingReport {
+  valid: boolean;
+  /** Whether the receipt carries a grounding attestation at all. */
+  present: boolean;
+  /** Claims listed in the attestation. */
+  claims: number;
+  /** Claims whose evidence_hash was reproduced from the evidence file. */
+  matched: number;
+  /** Verdict counts of the attestation as sealed. */
+  supported: number;
+  contradicted: number;
+  unverifiable: number;
+  errors: string[];
+}
+
+interface InformationFlowReport {
+  valid: boolean;
+  /** Whether the receipt carries an information_flow attestation at all. */
+  present: boolean;
+  /** Tool calls listed in the attestation. */
+  calls: number;
+  /** Rule-addressed arguments across all calls. */
+  args: number;
+  /** Argument decision counts as sealed. */
+  allowed: number;
+  approved: number;
+  denied: number;
+  no_gate: number;
+  /** Source hashes sealed in the attestation. */
+  sources_checked: number;
+  /** Source hashes reproduced from the source file. */
+  sources_matched: number;
+  errors: string[];
+}
+
+function sha256Hex(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+function asMap(v: CborValue | undefined): Record<string, CborValue> | undefined {
+  if (
+    v === null ||
+    v === undefined ||
+    typeof v !== "object" ||
+    Array.isArray(v) ||
+    v instanceof Uint8Array ||
+    "entries" in v ||
+    "tag" in v
+  ) {
+    return undefined;
+  }
+  return v as Record<string, CborValue>;
+}
+
+function asList(v: CborValue | undefined): CborValue[] | undefined {
+  return Array.isArray(v) ? v : undefined;
+}
+
+/**
+ * `--check-evidence`: reproduce every `evidence_hash` of the receipt's
+ * grounding attestation (T3.5) from a local evidence file mapping the sha256
+ * hex of each passage text to that text. The signature already proves the
+ * attestation came from the Runtime; this proves the sealed hashes still
+ * match the passages a holder can present — a hash listed here that the
+ * file's text does not reproduce means the passage and the receipt disagree.
+ * Claims without evidence (unsupported / unverifiable verdicts) carry no hash
+ * and are counted, not checked.
+ */
+async function checkGrounding(
+  fields: Record<string, CborValue> | undefined,
+  evidencePath: string,
+): Promise<GroundingReport> {
+  const errors: string[] = [];
+  let evidence: Record<string, string>;
+  {
+    let text: string;
+    try {
+      text = await readFile(evidencePath, "utf8");
+    } catch {
+      throw new UsageError(`cannot read evidence file: ${evidencePath}`);
+    }
+    let doc: unknown;
+    try {
+      doc = JSON.parse(text);
+    } catch {
+      throw new UsageError(`evidence file is not valid JSON: ${evidencePath}`);
+    }
+    const m = asMap(doc as CborValue);
+    if (
+      m === undefined ||
+      !Object.values(m).every((v) => typeof v === "string")
+    ) {
+      throw new UsageError(
+        `evidence file must be a JSON object of sha256 hex -> text: ${evidencePath}`,
+      );
+    }
+    evidence = m as unknown as Record<string, string>;
+  }
+
+  const report: GroundingReport = {
+    valid: false,
+    present: false,
+    claims: 0,
+    matched: 0,
+    supported: 0,
+    contradicted: 0,
+    unverifiable: 0,
+    errors,
+  };
+
+  const grounding = fields !== undefined ? asMap(fields.grounding) : undefined;
+  if (grounding === undefined) {
+    errors.push(
+      "receipt carries no grounding attestation (claims grounding was not active)",
+    );
+    return report;
+  }
+  report.present = true;
+  const claims = asList(grounding.claims) ?? [];
+  report.claims = claims.length;
+  for (let i = 0; i < claims.length; i++) {
+    const claim = asMap(claims[i]);
+    if (claim === undefined) {
+      errors.push(`grounding claim ${i} is not a map`);
+      continue;
+    }
+    const verdict = claim.verdict;
+    if (verdict === "supported") report.supported++;
+    else if (verdict === "contradicted") report.contradicted++;
+    else if (verdict === "unverifiable") report.unverifiable++;
+    const hash = claim.evidence_hash;
+    if (hash === null || typeof hash !== "string") continue;
+    const passage = evidence[hash];
+    if (passage === undefined) {
+      errors.push(
+        `evidence file has no passage for sealed hash ${hash.slice(0, 16)}...`,
+      );
+      continue;
+    }
+    if (sha256Hex(passage) !== hash) {
+      errors.push(
+        `passage for ${hash.slice(0, 16)}... does not hash to the sealed evidence_hash`,
+      );
+      continue;
+    }
+    report.matched++;
+  }
+  report.valid = errors.length === 0;
+  return report;
+}
+
+/**
+ * `--check-sources`: reproduce every `sources_hash` of the receipt's
+ * information_flow attestation (T4.6) from a local source file mapping the
+ * sha256 hex of each provenance source ref to that ref. The signature
+ * already proves the attestation came from the Runtime; this proves the
+ * sealed hashes still match the source refs a holder can present — a hash
+ * listed here that the file's ref does not reproduce means the source and
+ * the receipt disagree. Arguments without sources (a `trusted` or `unknown`
+ * origin carries none) are counted, not checked.
+ */
+async function checkInformationFlow(
+  fields: Record<string, CborValue> | undefined,
+  sourcesPath: string,
+): Promise<InformationFlowReport> {
+  const errors: string[] = [];
+  let sources: Record<string, string>;
+  {
+    let text: string;
+    try {
+      text = await readFile(sourcesPath, "utf8");
+    } catch {
+      throw new UsageError(`cannot read source file: ${sourcesPath}`);
+    }
+    let doc: unknown;
+    try {
+      doc = JSON.parse(text);
+    } catch {
+      throw new UsageError(`source file is not valid JSON: ${sourcesPath}`);
+    }
+    const m = asMap(doc as CborValue);
+    if (
+      m === undefined ||
+      !Object.values(m).every((v) => typeof v === "string")
+    ) {
+      throw new UsageError(
+        `source file must be a JSON object of sha256 hex -> source ref: ${sourcesPath}`,
+      );
+    }
+    sources = m as unknown as Record<string, string>;
+  }
+
+  const report: InformationFlowReport = {
+    valid: false,
+    present: false,
+    calls: 0,
+    args: 0,
+    allowed: 0,
+    approved: 0,
+    denied: 0,
+    no_gate: 0,
+    sources_checked: 0,
+    sources_matched: 0,
+    errors,
+  };
+
+  const flow =
+    fields !== undefined ? asList(fields.information_flow) : undefined;
+  if (flow === undefined) {
+    errors.push(
+      "receipt carries no information_flow attestation (argument policies were not active)",
+    );
+    return report;
+  }
+  report.present = true;
+  report.calls = flow.length;
+  for (let i = 0; i < flow.length; i++) {
+    const entry = asMap(flow[i]);
+    if (entry === undefined) {
+      errors.push(`information_flow entry ${i} is not a map`);
+      continue;
+    }
+    const args = asList(entry.args) ?? [];
+    for (let j = 0; j < args.length; j++) {
+      const arg = asMap(args[j]);
+      if (arg === undefined) {
+        errors.push(
+          `information_flow args ${i}.${j} is not a map`,
+        );
+        continue;
+      }
+      report.args++;
+      const decision = arg.decision;
+      if (decision === "allowed") report.allowed++;
+      else if (decision === "approved") report.approved++;
+      else if (decision === "denied") report.denied++;
+      else if (decision === "no_gate") report.no_gate++;
+      const hashes = asList(arg.sources_hashes) ?? [];
+      for (let k = 0; k < hashes.length; k++) {
+        const hash = hashes[k];
+        if (typeof hash !== "string") {
+          errors.push(
+            `information_flow sources_hashes ${i}.${j}.${k} is not a string`,
+          );
+          continue;
+        }
+        report.sources_checked++;
+        const ref = sources[hash];
+        if (ref === undefined) {
+          errors.push(
+            `source file has no ref for sealed hash ${hash.slice(0, 16)}...`,
+          );
+          continue;
+        }
+        if (sha256Hex(ref) !== hash) {
+          errors.push(
+            `source ref for ${hash.slice(0, 16)}... does not hash to the sealed sources_hash`,
+          );
+          continue;
+        }
+        report.sources_matched++;
+      }
+    }
+  }
+  report.valid = errors.length === 0;
+  return report;
 }
 
 async function run(opts: CliOptions): Promise<Report> {
@@ -755,6 +1100,8 @@ async function run(opts: CliOptions): Promise<Report> {
       kid: null,
       signature_valid: false,
       inclusion: null,
+      grounding: null,
+      information_flow: null,
       summary: {},
       errors: ["receipt is not a valid COSE_Sign1 message"],
     };
@@ -770,6 +1117,8 @@ async function run(opts: CliOptions): Promise<Report> {
       kid: null,
       signature_valid: false,
       inclusion: null,
+      grounding: null,
+      information_flow: null,
       summary: {},
       errors: ["receipt protected header is invalid"],
     };
@@ -781,6 +1130,8 @@ async function run(opts: CliOptions): Promise<Report> {
       kid: header.kid ?? null,
       signature_valid: false,
       inclusion: null,
+      grounding: null,
+      information_flow: null,
       summary: {},
       errors: [`unsupported COSE alg ${header.alg} (only EdDSA/-8 is supported)`],
     };
@@ -861,12 +1212,26 @@ async function run(opts: CliOptions): Promise<Report> {
     }
   }
 
+  let grounding: GroundingReport | null = null;
+  if (opts.checkEvidence !== undefined) {
+    grounding = await checkGrounding(fields, opts.checkEvidence);
+    for (const e of grounding.errors) errors.push(e);
+  }
+
+  let informationFlow: InformationFlowReport | null = null;
+  if (opts.checkSources !== undefined) {
+    informationFlow = await checkInformationFlow(fields, opts.checkSources);
+    for (const e of informationFlow.errors) errors.push(e);
+  }
+
   return {
     valid: errors.length === 0,
     receipt_id: receiptId,
     kid: kid ?? null,
     signature_valid: signatureValid,
     inclusion,
+    grounding,
+    information_flow: informationFlow,
     summary,
     errors,
   };
@@ -1025,6 +1390,125 @@ function printErasureReceiptText(
   console.log(line("scope:", report.scope ?? "-"));
   console.log(line("status:", report.status ?? "-"));
   console.log(line("completed:", report.completed_at ?? "-"));
+  console.log(line("algorithm:", report.algorithm ?? "-"));
+  console.log("");
+  console.log(line("jwks:", report.verifier ?? "-"));
+  console.log(line("kid:", report.kid ?? "-"));
+  console.log(line("signature:", report.signature_valid ? "VALID" : "INVALID"));
+  if (report.errors.length > 0) {
+    console.log("");
+    for (const e of report.errors) console.error(`  ! ${e}`);
+  }
+  console.log("");
+  console.log(`RESULT: ${report.valid ? "VALID" : "INVALID"}`);
+}
+
+interface PolicyProofReportView {
+  valid: boolean;
+  mode: "policy-proof";
+  verdict: string | null;
+  created_at: string | null;
+  engine: string | null;
+  results: Array<{ id: string; status: string; checked: number }>;
+  algorithm: string | null;
+  kid: string | null;
+  signature_valid: boolean;
+  verifier: string | null;
+  errors: string[];
+}
+
+async function loadPolicyProofFile(path: string): Promise<SignedPolicyProof> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch {
+    throw new UsageError(`cannot read policy proof file: ${path}`);
+  }
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    throw new UsageError(`policy proof file is not valid JSON: ${path}`);
+  }
+  const top = (doc ?? {}) as Record<string, unknown>;
+  if (top.type !== POLICY_PROOF_TYPE) {
+    throw new UsageError(`policy proof file has no "type" of "${POLICY_PROOF_TYPE}": ${path}`);
+  }
+  const sig = top.signature;
+  if (sig === null || typeof sig !== "object" || Array.isArray(sig)) {
+    throw new UsageError(`policy proof file has no "signature" object (unsigned proofs cannot be verified): ${path}`);
+  }
+  const s = sig as Record<string, unknown>;
+  if (s.alg !== "EdDSA") {
+    throw new UsageError(`policy proof file has an unsupported signature algorithm: ${path}`);
+  }
+  if (typeof s.kid !== "string" || s.kid === "" || typeof s.value !== "string") {
+    throw new UsageError(`policy proof file has an incomplete "signature": ${path}`);
+  }
+  return doc as unknown as SignedPolicyProof;
+}
+
+async function runPolicyProof(opts: CliOptions): Promise<PolicyProofReportView> {
+  const proof = await loadPolicyProofFile(opts.policyProof ?? "");
+  const jwks = await loadJwks(opts.jwks);
+  const kid = opts.kid ?? proof.signature.kid;
+  const jwk = selectKey(jwks.keys, kid);
+  let publicKey: ReturnType<typeof createPublicKey>;
+  try {
+    publicKey = createPublicKey({ key: jwk, format: "jwk" });
+  } catch {
+    throw new UsageError(`JWKS key "${jwk.kid ?? "?"}" is not a usable Ed25519 public key`);
+  }
+  const errors: string[] = [];
+  let signatureValid = true;
+  try {
+    signatureValid = ed25519Verify(
+      null,
+      Buffer.from(policyProofSigningBytes(proof), "utf8"),
+      publicKey,
+      Buffer.from(proof.signature.value, "base64url"),
+    );
+  } catch {
+    signatureValid = false;
+  }
+  if (!signatureValid) errors.push("signature does not verify against this key");
+  const parsed = PolicyProofSchema.safeParse(proof);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      const at = issue.path.length > 0 ? ` at ${issue.path.join(".")}` : "";
+      errors.push(`document is not a valid policy proof${at}: ${issue.message}`);
+    }
+  }
+  const verdict = typeof proof.verdict === "string" ? proof.verdict : null;
+  if (signatureValid && parsed.success && verdict !== "holds") {
+    errors.push(`the proof is genuine but its verdict is "${verdict ?? "?"}", not "holds"`);
+  }
+  return {
+    valid: signatureValid && parsed.success && verdict === "holds",
+    mode: "policy-proof",
+    verdict,
+    created_at: typeof proof.createdAt === "string" ? proof.createdAt : null,
+    engine: typeof proof.engine === "string" ? proof.engine : null,
+    results: Array.isArray(proof.results)
+      ? proof.results.map((r) => ({ id: String(r.id), status: String(r.status), checked: Number(r.checked) }))
+      : [],
+    algorithm: proof.signature?.alg ?? null,
+    kid: kid ?? proof.signature?.kid ?? null,
+    signature_valid: signatureValid,
+    verifier: opts.jwks,
+    errors,
+  };
+}
+
+function printPolicyProofText(report: PolicyProofReportView, opts: CliOptions): void {
+  const line = (label: string, value: string): string => `  ${label.padEnd(14)}${value}`;
+  console.log("ATF policy proof verification (offline)");
+  console.log("");
+  console.log(line("proof:", opts.policyProof ?? "-"));
+  console.log(line("engine:", report.engine ?? "-"));
+  console.log(line("created:", report.created_at ?? "-"));
+  console.log(line("verdict:", report.verdict ?? "-"));
+  for (const r of report.results) console.log(line(`  ${r.id}:`, `${r.status} (${r.checked} checked)`));
   console.log(line("algorithm:", report.algorithm ?? "-"));
   console.log("");
   console.log(line("jwks:", report.verifier ?? "-"));
@@ -1493,6 +1977,44 @@ function printText(report: Report, opts: CliOptions): void {
       console.log(line("head time:", inc.head_timestamp));
     }
   }
+  if (report.grounding !== null) {
+    const g = report.grounding;
+    console.log(
+      line(
+        "grounding:",
+        g.present
+          ? `${g.claims} claims, verdicts supported=${g.supported} contradicted=${g.contradicted} unverifiable=${g.unverifiable}`
+          : "ABSENT",
+      ),
+    );
+    console.log(
+      line(
+        "evidence:",
+        g.present
+          ? `${g.matched}/${g.claims} hashes reproduced`
+          : "-",
+      ),
+    );
+  }
+  if (report.information_flow !== null) {
+    const f = report.information_flow;
+    console.log(
+      line(
+        "info flow:",
+        f.present
+          ? `${f.calls} calls, ${f.args} args, decisions allowed=${f.allowed} approved=${f.approved} denied=${f.denied} no_gate=${f.no_gate}`
+          : "ABSENT",
+      ),
+    );
+    console.log(
+      line(
+        "sources:",
+        f.present
+          ? `${f.sources_matched}/${f.sources_checked} hashes reproduced`
+          : "-",
+      ),
+    );
+  }
   if (report.errors.length > 0) {
     console.log("");
     for (const e of report.errors) console.error(`  ! ${e}`);
@@ -1531,6 +2053,15 @@ async function main(): Promise<number> {
       console.log(JSON.stringify(report, null, 2));
     } else {
       printReleaseReceiptText(report, opts);
+    }
+    return report.valid ? EXIT_VALID : EXIT_INVALID;
+  }
+  if (opts.mode === "policy-proof") {
+    const report = await runPolicyProof(opts);
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      printPolicyProofText(report, opts);
     }
     return report.valid ? EXIT_VALID : EXIT_INVALID;
   }

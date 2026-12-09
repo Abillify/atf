@@ -8,6 +8,8 @@
 import { describe, test, expect } from "bun:test";
 import {
   InMemoryReplayStore,
+  isMetadataOnlySnapshot,
+  ReplayContentLoggingError,
   textSimilarity,
   createReplayService,
   ReplayNotFoundError,
@@ -151,5 +153,36 @@ describe("ReplayService", () => {
     expect(r.changed).toBe(true);
     expect(r.similarity).toBeGreaterThan(0);
     expect(r.similarity).toBeLessThan(1);
+  });
+
+  // T14.12: content logging "metadata-only" — the snapshot exists but its
+  // text was never stored, so replay must refuse with a clear error.
+  test("metadata-only snapshot: replay refuses with ReplayContentLoggingError", async () => {
+    const store = new InMemoryReplayStore();
+    await store.save(
+      snap({ messages: [], responseText: "", metadata: { content_logging: "metadata-only" } }),
+    );
+    let executorCalled = false;
+    const svc = createReplayService(store, async () => {
+      executorCalled = true;
+      return { text: "x" };
+    });
+    await expect(svc.replay("exec-1")).rejects.toBeInstanceOf(
+      ReplayContentLoggingError,
+    );
+    expect(executorCalled).toBe(false);
+  });
+
+  test("isMetadataOnlySnapshot: marker only on explicit metadata", () => {
+    expect(isMetadataOnlySnapshot(snap())).toBe(false);
+    expect(isMetadataOnlySnapshot(snap({ metadata: {} }))).toBe(false);
+    expect(
+      isMetadataOnlySnapshot(snap({ metadata: { content_logging: "full" } })),
+    ).toBe(false);
+    expect(
+      isMetadataOnlySnapshot(
+        snap({ metadata: { content_logging: "metadata-only" } }),
+      ),
+    ).toBe(true);
   });
 });

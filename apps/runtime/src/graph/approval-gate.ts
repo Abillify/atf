@@ -43,7 +43,7 @@ import type { Logger } from "../observability/logger.js";
  * listed (by full ref `server/tool`, bare name, or `server/*` / `*` wildcard)
  * in either the node-level list or the global list. A pattern containing `*`
  * elsewhere is a glob (`*` = any run of characters): one with a `/` is matched
- * against the full ref (`abiliware/update_*`), one without against the bare
+ * against the full ref (`erp/update_*`), one without against the bare
  * tool name (`update_*`, `*_case`).
  */
 export function toolRequiresApproval(
@@ -318,7 +318,7 @@ function stableJson(value: unknown): string {
 
 /**
  * Top-level argument keys that carry the model's free-text explanation, not
- * the action itself (e.g. abiliware `update_record.reason`, shown on the card).
+ * the action itself (e.g. an ERP `update_record.reason`, shown on the card).
  * The model rephrases them on every retry, so they must not make an otherwise
  * identical write look like a new call (N-33 regression, 2026-11-30: a denied
  * `update_record` came back 3.3 s later with a reworded `reason`).

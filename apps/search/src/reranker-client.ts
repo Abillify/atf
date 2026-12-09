@@ -134,7 +134,7 @@ export interface RerankerClientConfig {
    * Optional Bearer token. When set, sent as `Authorization: Bearer <token>`
    * on every upstream request (native rerank endpoint and the embeddings
    * probe/bi-encoder/rank-pooling paths alike). Needed for OpenAI-compatible
-   * servers such as a LiteLLM proxy that reject unauthenticated calls.
+   * servers such as an LLM gateway that reject unauthenticated calls.
    */
   apiKey?: string | null;
   inputTokenCost?: number;
@@ -149,7 +149,11 @@ export interface RerankScore {
 }
 
 export interface RerankError {
-  code: "RERANK_UNREACHABLE" | "RERANK_HTTP_ERROR" | "RERANK_INVALID_RESPONSE";
+  code:
+    | "RERANK_UNREACHABLE"
+    | "RERANK_HTTP_ERROR"
+    | "RERANK_INVALID_RESPONSE"
+    | "RERANK_BUDGET_EXCEEDED";
   message: string;
   cause?: unknown;
 }
@@ -441,6 +445,111 @@ export function createFallbackRerankerClient(
         );
       }
       return fallbackResult;
+    },
+  };
+}
+
+export interface CascadeRerankerOptions {
+  /** Candidates (in input order) the fast stage scores. */
+  topN: number;
+  /** Best candidates of the fast stage that the main reranker scores. */
+  topM: number;
+  logger: pino.Logger;
+}
+
+/**
+ * Two-stage rerank (T8.1): a fast model scores the first `topN` documents, the
+ * best `topM` of them go to the main model. Only those `topM` carry a score in
+ * the result and the response is flagged `partial`, so the existing partial
+ * handling keeps every other candidate behind them in its fused order instead
+ * of dropping it. A failing or empty fast stage degrades to the main reranker
+ * over all documents, as if no cascade were configured.
+ */
+export function createCascadeRerankerClient(
+  fast: RerankerClient,
+  main: RerankerClient,
+  options: CascadeRerankerOptions,
+): RerankerClient {
+  const { topN, topM, logger } = options;
+  return {
+    async rerank(query: string, documents: string[]): Promise<RerankResponse> {
+      // A list that already fits the second stage needs no first stage.
+      if (documents.length <= topM) return main.rerank(query, documents);
+
+      const head = documents.slice(0, topN);
+      const first = await fast.rerank(query, head);
+      if (!first.ok || first.result.length === 0) {
+        logger.warn(
+          { code: first.ok ? "empty" : first.error.code },
+          "Cascade first stage unusable; reranking all candidates with the main reranker",
+        );
+        return main.rerank(query, documents);
+      }
+      const picked = [...first.result]
+        .filter((s) => s.index >= 0 && s.index < head.length)
+        .sort((a, b) => b.score - a.score || a.index - b.index)
+        .slice(0, topM)
+        .map((s) => s.index);
+      if (picked.length === 0) return main.rerank(query, documents);
+
+      const second = await main.rerank(
+        query,
+        picked.map((i) => documents[i] as string),
+      );
+      if (!second.ok) return second;
+      const usage =
+        first.usage !== undefined || second.usage !== undefined
+          ? {
+              inputTokens:
+                (first.usage?.inputTokens ?? 0) + (second.usage?.inputTokens ?? 0),
+              outputTokens:
+                (first.usage?.outputTokens ?? 0) + (second.usage?.outputTokens ?? 0),
+              cost: (first.usage?.cost ?? 0) + (second.usage?.cost ?? 0),
+            }
+          : undefined;
+      return {
+        ok: true,
+        result: second.result
+          .filter((s) => s.index >= 0 && s.index < picked.length)
+          .map((s) => ({ index: picked[s.index] as number, score: s.score })),
+        ...(usage !== undefined ? { usage } : {}),
+        partial: true,
+      };
+    },
+  };
+}
+
+/**
+ * Bounds one rerank call by a wall-clock budget (T8.1). Past the budget the
+ * call resolves with a `RERANK_BUDGET_EXCEEDED` error, which the pipeline
+ * treats like any rerank failure: the fused order stands. The abandoned
+ * upstream request is not cancelled; its own timeout still applies.
+ */
+export function createBudgetedRerankerClient(
+  inner: RerankerClient,
+  budgetMs: number,
+): RerankerClient {
+  return {
+    async rerank(query: string, documents: string[]): Promise<RerankResponse> {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const budget = new Promise<RerankResponse>((resolve) => {
+        timer = setTimeout(
+          () =>
+            resolve({
+              ok: false,
+              error: {
+                code: "RERANK_BUDGET_EXCEEDED",
+                message: `Rerank exceeded its ${budgetMs} ms time budget`,
+              },
+            }),
+          budgetMs,
+        );
+      });
+      try {
+        return await Promise.race([inner.rerank(query, documents), budget]);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
     },
   };
 }

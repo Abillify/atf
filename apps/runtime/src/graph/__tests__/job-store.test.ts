@@ -214,6 +214,80 @@ describe("InMemoryJobStore", () => {
       expect(s.requeueForRetry("nope")).toBeUndefined();
     });
   });
+
+  describe("cancel (T14.13)", () => {
+    test("cancels a queued job and clears its lease", () => {
+      const s = new InMemoryJobStore();
+      s.create({ id: "jc1", model: "flow-x" });
+      expect(s.cancel("jc1")).toBe(true);
+      const j = s.get("jc1");
+      if (j === undefined) throw new Error("expected job jc1");
+      expect(j.status).toBe("cancelled");
+      expect(j.leaseExpiresAt).toBeUndefined();
+    });
+
+    test("cancels a running job", () => {
+      const s = new InMemoryJobStore();
+      s.create({ id: "jc2", model: "flow-x" });
+      s.markRunning("jc2", 60_000);
+      expect(s.cancel("jc2")).toBe(true);
+      expect(s.get("jc2")?.status).toBe("cancelled");
+    });
+
+    test("returns false for an unknown job", () => {
+      expect(new InMemoryJobStore().cancel("nope")).toBe(false);
+    });
+
+    test("is idempotent-false once the job is terminal", () => {
+      const s = new InMemoryJobStore();
+      s.create({ id: "jc3", model: "flow-x" });
+      s.complete("jc3", resp("done"));
+      expect(s.cancel("jc3")).toBe(false);
+      expect(s.get("jc3")?.status).toBe("completed");
+      s.create({ id: "jc4", model: "flow-x" });
+      s.cancel("jc4");
+      expect(s.cancel("jc4")).toBe(false);
+      expect(s.get("jc4")?.status).toBe("cancelled");
+    });
+
+    test("a cancel wins over the attempt's late settlement", () => {
+      const s = new InMemoryJobStore();
+      s.create({ id: "jc5", model: "flow-x" });
+      s.markRunning("jc5", 60_000);
+      s.cancel("jc5");
+      // The detached attempt finishes after the cancel landed.
+      s.complete("jc5", resp("too late"));
+      expect(s.get("jc5")?.status).toBe("cancelled");
+      expect(s.get("jc5")?.result).toBeUndefined();
+      s.fail("jc5", "too late");
+      expect(s.get("jc5")?.status).toBe("cancelled");
+      expect(s.get("jc5")?.error).toBeUndefined();
+    });
+
+    test("markRunning, setProgress and requeue never resurrect a cancelled job", () => {
+      const s = new InMemoryJobStore();
+      s.create({
+        id: "jc6",
+        model: "flow-x",
+        maxAttempts: 3,
+        resumePayload: { flowId: "flow-x", messages: [] },
+      });
+      s.markRunning("jc6", 60_000);
+      s.cancel("jc6");
+      s.markRunning("jc6", 60_000);
+      expect(s.get("jc6")?.status).toBe("cancelled");
+      s.setProgress("jc6", {
+        phase: "research",
+        tasksDone: 1,
+        tasksTotal: 4,
+        elapsedMs: 10,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      });
+      expect(s.get("jc6")?.progress).toBeUndefined();
+      expect(s.requeueForRetry("jc6")).toBeUndefined();
+      expect(s.listOrphaned(Date.now() + 10_000_000)).toHaveLength(0);
+    });
+  });
 });
 
 describe("setProgress", () => {

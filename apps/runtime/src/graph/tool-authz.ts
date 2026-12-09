@@ -47,6 +47,14 @@
  *      A numeric argument outside `[min, max]` causes the rule to match.
  *      An argument not in `allowedValues` causes the rule to match.
  *   5. If no rule matches, `defaultAction` applies (default: "allow").
+ *   6. `argumentRules` (ADR-0047) gate individual arguments by VALUE PROVENANCE:
+ *      `{ "arg": "recipient", "requireOrigin": "trusted", "onViolation":
+ *      "approval" }` refuses (or asks a human about) a call whose `recipient`
+ *      value came from untrusted content (a retrieved document, a tool
+ *      result). They are evaluated independently of the allow/deny cascade on
+ *      every rule whose tool and context match, and only when the execution
+ *      carries a provenance registry — a policy without `argumentRules`
+ *      parses, evaluates and hashes bit-identically to the format without them.
  *
  * No `any` at module boundaries.
  */
@@ -56,6 +64,13 @@ import { createHash } from "node:crypto";
 import { canonicalizeJson } from "@atf/erasure-contract";
 import { z } from "zod";
 import type { RequestContext } from "../types/monitoring.js";
+import {
+  originOfArgument,
+  type ProvenanceRegistry,
+} from "./provenance/registry.js";
+import { createCedarToolAuthzEngine } from "./cedar/cedar-engine.js";
+import { CedarTranslationError } from "./cedar/cedar-translate.js";
+import { CedarUnavailableError } from "./cedar/cedar-engine.js";
 
 // ---------------------------------------------------------------------------
 // Schema
@@ -72,6 +87,27 @@ const MatchSchema = z.object({
   role: z.string().optional(),
   userId: z.string().optional(),
   clientId: z.string().optional(),
+});
+
+/**
+ * Provenance gate on ONE argument of a matching tool call (ADR-0047).
+ * `arg` addresses the argument by name; dotted paths (`filter.tag`) walk
+ * nested objects. `requireOrigin` is the only accepted requirement today:
+ * the argument (or any string nested in it, or any entity inside it) must
+ * trace back to a registered trusted value. A value the registry does not
+ * know is `unknown`, which fails `trusted` — the safe side.
+ */
+const ArgumentRuleSchema = z.object({
+  /** Argument name, or a dotted path into a nested argument object. */
+  arg: z.string().min(1),
+  /** The origin the argument value must carry. Only `trusted` today. */
+  requireOrigin: z.literal("trusted"),
+  /**
+   * What happens on a violation: `deny` refuses the call like a deny rule;
+   * `approval` raises a human approval through the existing gate and denies
+   * when no gate is configured (fail closed).
+   */
+  onViolation: z.enum(["approval", "deny"]).default("approval"),
 });
 
 const RuleSchema = z.object({
@@ -97,6 +133,14 @@ const RuleSchema = z.object({
    * breached (OR). Ignored when there are no constraints.
    */
   constraintMode: z.enum(["all", "any"]).optional(),
+  /**
+   * Per-argument provenance gates (ADR-0047). Evaluated independently of the
+   * allow/deny cascade: a rule whose tool and context match contributes its
+   * argument rules, and a violation acts with its own `onViolation` semantic.
+   * Absent (or empty) means the rule constrains no argument value — the
+   * common case, and byte-identical to the format without this field.
+   */
+  argumentRules: z.array(ArgumentRuleSchema).optional(),
   action: z.enum(["allow", "deny"]),
   /** Human-readable explanation included in the denial error. */
   reason: z.string().optional(),
@@ -110,6 +154,7 @@ export const ToolAuthzPolicySchema = z.object({
 export type ToolAuthzRule = z.infer<typeof RuleSchema>;
 export type ToolAuthzPolicy = z.infer<typeof ToolAuthzPolicySchema>;
 export type ConstraintSpec = z.infer<typeof ConstraintSchema>;
+export type ArgumentRuleSpec = z.infer<typeof ArgumentRuleSchema>;
 
 // ---------------------------------------------------------------------------
 // Decision
@@ -122,11 +167,68 @@ export interface AuthzDecision {
   reason?: string;
 }
 
+/**
+ * One origin gate that a call violates (ADR-0047): which rule asked for
+ * the argument, what origin the value actually carries, and what the rule
+ * wants to happen about it.
+ */
+export interface ArgumentViolation {
+  ruleId: string;
+  /** The addressed argument (name or dotted path), as written in the rule. */
+  arg: string;
+  /** Origin the value resolved to: `untrusted` or `unknown`. */
+  origin: "untrusted" | "unknown";
+  /** Registered sources behind the origin, empty for `unknown`. */
+  sources: readonly string[];
+  onViolation: "approval" | "deny";
+}
+
+/**
+ * The full record of one rule-addressed argument on a call (T4.6): the
+ * origin it resolved to and whether that origin violated the rule. Unlike
+ * {@link ArgumentViolation} this also covers arguments that PASSED (a
+ * `trusted` origin, `violated: false`), which is what the receipt's
+ * `information_flow` attestation needs — a per-call record of every argument
+ * an origin policy actually looked at, not just the ones that tripped.
+ */
+export interface ArgumentEvaluation {
+  ruleId: string;
+  arg: string;
+  origin: "trusted" | "untrusted" | "unknown";
+  /** Registered sources behind the origin, empty for `trusted`/`unknown`. */
+  sources: readonly string[];
+  /** True when the origin failed `requireOrigin` (untrusted or unknown). */
+  violated: boolean;
+  onViolation: "approval" | "deny";
+}
+
+/** How many violations one evaluation reports at most (message-size cap). */
+const MAX_REPORTED_VIOLATIONS = 8;
+
+/**
+ * Resolve an argument address: a plain name, or a dotted path into nested
+ * objects (`filter.tag`). A path that does not exist yields `undefined`,
+ * which is NOT a violation — a call that carries no value for the address
+ * forwards nothing that could come from untrusted content, the same reading
+ * {@link constraintViolated} applies to a missing constrained argument.
+ */
+function resolveArgAddress(
+  args: Record<string, unknown>,
+  path: string,
+): unknown {
+  let current: unknown = args;
+  for (const part of path.split(".")) {
+    if (current === null || typeof current !== "object") return undefined;
+    current = (current as Record<string, unknown>)[part];
+  }
+  return current;
+}
+
 // ---------------------------------------------------------------------------
 // Matching helpers
 // ---------------------------------------------------------------------------
 
-function toolMatches(pattern: string, toolId: string): boolean {
+export function toolMatches(pattern: string, toolId: string): boolean {
   if (pattern === "*") return true;
   if (pattern.endsWith("/*")) {
     const prefix = pattern.slice(0, -2);
@@ -208,6 +310,7 @@ export interface ToolAuthzPolicyDescription {
     match?: Record<string, string>;
     constraints?: Record<string, ConstraintSpec>;
     constraintMode?: "all" | "any";
+    argumentRules?: ArgumentRuleSpec[];
     reason?: string;
   }>;
 }
@@ -225,6 +328,45 @@ export interface ToolAuthzEngine {
 
   /** True when at least one rule is configured. */
   readonly active: boolean;
+
+  /**
+   * True when at least one rule carries `argumentRules` (ADR-0047). The
+   * per-execution provenance registry is built only when this is true, so a
+   * run under a rule set without origin policies tracks no values at all.
+   */
+  readonly hasArgumentRules: boolean;
+
+  /**
+   * Provenance gates (ADR-0047) that apply to one call, evaluated against the
+   * execution's value registry. Every rule whose `tool` and `match` apply
+   * contributes its `argumentRules`, independently of the allow/deny cascade
+   * and of `constraints` — an origin gate is not a value bound. A rule that
+   * addresses an argument the call does not carry contributes nothing.
+   * Returns an empty array when no rule uses `argumentRules`, so a policy
+   * without the field costs one pass over the rules and no registry lookup.
+   */
+  evaluateArguments(
+    toolId: string,
+    args: Record<string, unknown>,
+    ctx: RequestContext,
+    registry: ProvenanceRegistry,
+  ): ArgumentViolation[];
+
+  /**
+   * The full per-argument record of the origin gates that apply to one call
+   * (T4.6): every rule-addressed argument the call carries, with its resolved
+   * origin and whether it violated the rule — including the arguments that
+   * PASSED. This is the source of the receipt's `information_flow`
+   * attestation, which needs a complete record of what an origin policy
+   * looked at, not just the violations. Returns an empty array when no rule
+   * uses `argumentRules`.
+   */
+  evaluateArgumentsDetailed(
+    toolId: string,
+    args: Record<string, unknown>,
+    ctx: RequestContext,
+    registry: ProvenanceRegistry,
+  ): ArgumentEvaluation[];
 
   /** Returns a read-only description of the loaded policy (for the dashboard). */
   describe(): ToolAuthzPolicyDescription;
@@ -251,6 +393,17 @@ class ToolAuthzEngineImpl implements ToolAuthzEngine {
     return this.policy.rules.length > 0;
   }
 
+  /**
+   * True when at least one rule carries `argumentRules` (ADR-0047). This is
+   * what opens the provenance registry for an execution: a rule set without
+   * the field tracks no values at all.
+   */
+  get hasArgumentRules(): boolean {
+    return this.policy.rules.some(
+      (r) => r.argumentRules !== undefined && r.argumentRules.length > 0,
+    );
+  }
+
   describe(): ToolAuthzPolicyDescription {
     return {
       active: this.active,
@@ -267,9 +420,83 @@ class ToolAuthzEngineImpl implements ToolAuthzEngine {
         ...(r.constraintMode !== undefined
           ? { constraintMode: r.constraintMode }
           : {}),
+        ...(r.argumentRules !== undefined
+          ? { argumentRules: r.argumentRules }
+          : {}),
         ...(r.reason !== undefined ? { reason: r.reason } : {}),
       })),
     };
+  }
+
+  evaluateArguments(
+    toolId: string,
+    args: Record<string, unknown>,
+    ctx: RequestContext,
+    registry: ProvenanceRegistry,
+  ): ArgumentViolation[] {
+    const violations: ArgumentViolation[] = [];
+    for (const evaluation of this.eachArgumentEvaluation(
+      toolId,
+      args,
+      ctx,
+      registry,
+    )) {
+      if (!evaluation.violated) continue;
+      violations.push({
+        ruleId: evaluation.ruleId,
+        arg: evaluation.arg,
+        origin: evaluation.origin === "untrusted" ? "untrusted" : "unknown",
+        sources: evaluation.sources,
+        onViolation: evaluation.onViolation,
+      });
+      if (violations.length >= MAX_REPORTED_VIOLATIONS) break;
+    }
+    return violations;
+  }
+
+  evaluateArgumentsDetailed(
+    toolId: string,
+    args: Record<string, unknown>,
+    ctx: RequestContext,
+    registry: ProvenanceRegistry,
+  ): ArgumentEvaluation[] {
+    return [...this.eachArgumentEvaluation(toolId, args, ctx, registry)];
+  }
+
+  /**
+   * Shared scan behind {@link evaluateArguments} and
+   * {@link evaluateArgumentsDetailed}: one record per rule-addressed
+   * argument the call carries, in rule order, including the ones whose
+   * origin passed. The caller stops the generator once its report is full.
+   */
+  *eachArgumentEvaluation(
+    toolId: string,
+    args: Record<string, unknown>,
+    ctx: RequestContext,
+    registry: ProvenanceRegistry,
+  ): Generator<ArgumentEvaluation> {
+    for (const rule of this.policy.rules) {
+      if (rule.argumentRules === undefined || rule.argumentRules.length === 0)
+        continue;
+      if (!toolMatches(rule.tool, toolId)) continue;
+      if (!contextMatches(rule.match, ctx)) continue;
+      for (const argRule of rule.argumentRules) {
+        const value = resolveArgAddress(args, argRule.arg);
+        // A call that carries no value for the address forwards nothing that
+        // could come from untrusted content — not a violation, and nothing
+        // to attest either.
+        if (value === undefined) continue;
+        const info = originOfArgument(registry, value);
+        yield {
+          ruleId: rule.id,
+          arg: argRule.arg,
+          origin: info.origin,
+          sources: info.sources,
+          violated: info.origin !== "trusted",
+          onViolation: argRule.onViolation,
+        };
+      }
+    }
   }
 
   evaluate(
@@ -305,8 +532,15 @@ class ToolAuthzEngineImpl implements ToolAuthzEngine {
 
 class NoopToolAuthzEngine implements ToolAuthzEngine {
   readonly active = false;
+  readonly hasArgumentRules = false;
   evaluate(): AuthzDecision {
     return { allowed: true, ruleId: "default" };
+  }
+  evaluateArguments(): ArgumentViolation[] {
+    return [];
+  }
+  evaluateArgumentsDetailed(): ArgumentEvaluation[] {
+    return [];
   }
   describe(): ToolAuthzPolicyDescription {
     return { active: false, ruleCount: 0, defaultAction: "allow", rules: [] };
@@ -325,9 +559,16 @@ class NoopToolAuthzEngine implements ToolAuthzEngine {
  */
 class DenyAllToolAuthzEngine implements ToolAuthzEngine {
   readonly active = true;
+  readonly hasArgumentRules = false;
   constructor(private readonly denyReason: string) {}
   evaluate(): AuthzDecision {
     return { allowed: false, ruleId: "fail-closed", reason: this.denyReason };
+  }
+  evaluateArguments(): ArgumentViolation[] {
+    return [];
+  }
+  evaluateArgumentsDetailed(): ArgumentEvaluation[] {
+    return [];
   }
   describe(): ToolAuthzPolicyDescription {
     return { active: true, ruleCount: 0, defaultAction: "deny", rules: [] };
@@ -363,6 +604,33 @@ export interface ToolAuthzFactoryOptions {
    * `false` only to consciously opt into the legacy fail-open behaviour.
    */
   failClosed?: boolean;
+  /**
+   * Who takes the decisions (ADR 0051). `native` (the default) is the engine in
+   * this file; `cedar` translates the same policy to Cedar and lets Cedar
+   * decide. A policy Cedar cannot express exactly is treated like a malformed
+   * one; Cedar not loading at all throws, so startup fails.
+   */
+  engine?: "native" | "cedar";
+}
+
+/** Build the engine for a validated, non-empty policy. */
+function buildEngine(
+  policy: ToolAuthzPolicy,
+  opts: ToolAuthzFactoryOptions,
+): { engine: ToolAuthzEngine; error?: string } {
+  if (opts.engine !== "cedar") return { engine: new ToolAuthzEngineImpl(policy) };
+  try {
+    return { engine: createCedarToolAuthzEngine(policy) };
+  } catch (err) {
+    if (!(err instanceof CedarTranslationError)) throw err;
+    return {
+      engine:
+        opts.failClosed === false
+          ? new NoopToolAuthzEngine()
+          : new DenyAllToolAuthzEngine(FAIL_CLOSED_REASON),
+      error: err.message,
+    };
+  }
 }
 
 /** Public entry point to build the fail-closed engine (e.g. from the loader). */
@@ -390,7 +658,7 @@ export function createToolAuthzEngine(
       : new DenyAllToolAuthzEngine(FAIL_CLOSED_REASON);
   }
   if (parsed.data.rules.length === 0) return new NoopToolAuthzEngine();
-  return new ToolAuthzEngineImpl(parsed.data);
+  return buildEngine(parsed.data, opts).engine;
 }
 
 /**
@@ -418,8 +686,9 @@ export function createToolAuthzEngineFromJson(
           .join("; "),
       };
     }
-    return { engine: new ToolAuthzEngineImpl(parsed.data) };
+    return buildEngine(parsed.data, opts);
   } catch (err) {
+    if (err instanceof CedarUnavailableError) throw err;
     return {
       engine: failEngine(),
       error: err instanceof Error ? err.message : String(err),

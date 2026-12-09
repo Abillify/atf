@@ -122,13 +122,16 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createMediaRouter` | — (full paths) | always | GET `/v1/media/:id` |
 | `createChatRouter` | — (full paths) | always | POST `/v1/chat/completions` |
 | `createMessagesRouter` | — (full paths) | always | POST `/v1/messages` |
-| `createResponsesRouter` | — (full paths) | always | POST `/v1/responses` |
+| `createResponsesRouter` | — (full paths) | always | POST `/v1/responses`<br/>GET `/v1/responses/:id`<br/>POST `/v1/responses/:id/cancel` |
 | `createJobsRouter` | — (full paths) | `jobStore is set` | GET `/v1/jobs/:id` |
+| `createBatchRouter` | — (full paths) | `batchApiEnabled && deps.storeFactory is set` | POST `/v1/files`<br/>GET `/v1/files/:id`<br/>GET `/v1/files/:id/content`<br/>DELETE `/v1/files/:id`<br/>POST `/v1/batches`<br/>GET `/v1/batches/:id`<br/>POST `/v1/batches/:id/cancel` |
+| `createProxyEndpointsRouter` | — (full paths) | `proxyEndpoints is set && proxyEndpoints.length > 0` | POST `/v1/embeddings`<br/>POST `/v1/images/generations`<br/>POST `/v1/rerank` |
 | `createReceiptsRouter` | — (full paths) | `receiptsEnabled && receiptStore is set` | GET `/v1/receipts`<br/>GET `/v1/receipts/:id`<br/>GET `/v1/receipts/:id/proof` |
 | `createReceiptJwksRouter` | — (full paths) | `receiptsEnabled && receiptStore is set` | GET `/.well-known/atf-receipt-jwks.json` |
 | `createEvidenceJwksRouter` | — (full paths) | `evidenceKey is set || erasureJwksKey is set` | GET `/.well-known/atf-evidence-jwks.json` |
 | `createAtfJwksRouter` | — (full paths) | always | GET `/.well-known/atf-jwks.json` |
 | `createFlowMcpRouter` | — (full paths) | always | ALL `/mcp` |
+| `createA2aRouter` | — (full paths) | `a2aEnabled` | GET `/.well-known/agent-card.json`<br/>POST `/a2a` |
 | `createRedTeamRouter` | — (full paths) | always | POST `/security/red-team/:flowId/run`<br/>GET `/security/red-team/runs`<br/>GET `/security/red-team/runs/:runId`<br/>GET `/security/red-team/posture`<br/>GET `/security/red-team/attacks`<br/>POST `/security/red-team/attacks/refresh`<br/>POST `/security/red-team/attacks/register`<br/>GET `/security/tool-authz`<br/>PUT `/security/tool-authz`<br/>GET `/security/mcp` |
 | `createRagRouter` | — (full paths) | `vectorStore is set && ragEmbedder is set` | POST `/v1/rag/:collection/documents`<br/>DELETE `/v1/rag/:collection/documents`<br/>DELETE `/v1/rag/:collection`<br/>GET `/v1/rag/collections`<br/>GET `/v1/rag/:collection/count`<br/>GET `/v1/rag/:collection/documents` |
 | `createMemoryRouter` | — (full paths) | `memoryStore is set` | POST `/v1/memory`<br/>POST `/v1/memory/recall`<br/>DELETE `/v1/memory`<br/>GET `/v1/memory/count`<br/>GET `/admin/memory/sessions`<br/>GET `/admin/memory/sessions/:id`<br/>DELETE `/admin/memory/sessions/:id` |
@@ -150,7 +153,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createCompliancePolicyRouter` | `/admin/compliance-policy` | always | GET `/admin/compliance-policy/`<br/>POST `/admin/compliance-policy/evaluate`<br/>GET `/admin/compliance-policy/report`<br/>GET `/admin/compliance-policy/report.csv` |
 | `createPolicyReplayRouter` | `/admin/policy-replay` | always | POST `/admin/policy-replay/`<br/>POST `/admin/policy-replay/stream` |
 | `createEvalRunsRouter` | — (full paths) | always | POST `/admin/eval/matrix-runs`<br/>GET `/admin/eval/matrix-runs`<br/>GET `/admin/eval/matrix-runs/:id`<br/>GET `/admin/eval/matrix-runs/:runId/cells/:cellId/trace`<br/>POST `/admin/eval/runs`<br/>GET `/admin/eval/runs` |
-| `createComplianceRouter` | — (full paths) | `retentionService is set` | GET `/admin/compliance/status`<br/>POST `/admin/compliance/sweep`<br/>POST `/admin/compliance/forget`<br/>POST `/admin/compliance/erasures/:id/retry`<br/>GET `/admin/compliance/dossier`<br/>GET `/admin/compliance/audit-anchor`<br/>POST `/admin/compliance/audit-anchor`<br/>GET `/admin/compliance/ropa`<br/>GET `/v1/me/data`<br/>DELETE `/v1/me/data`<br/>GET `/v1/me/data/erasures/:id` |
+| `createComplianceRouter` | — (full paths) | `retentionService is set` | GET `/admin/compliance/status`<br/>POST `/admin/compliance/sweep`<br/>POST `/admin/compliance/forget`<br/>POST `/admin/compliance/erasures/:id/retry`<br/>GET `/admin/compliance/dossier`<br/>GET `/admin/compliance/audit-anchor`<br/>POST `/admin/compliance/audit-anchor`<br/>GET `/admin/compliance/ropa`<br/>GET `/v1/me/data`<br/>GET `/v1/me/memory`<br/>DELETE `/v1/me/memory/:id`<br/>DELETE `/v1/me/data`<br/>GET `/v1/me/data/erasures/:id` |
 | `createFlowsRouter` | — (full paths) | always | GET `/flows`<br/>GET `/flows/subflows`<br/>GET `/flows/subflows/content`<br/>POST `/flows/subflows/write`<br/>GET `/flows/prompts/content`<br/>POST `/flows/prompts/write`<br/>GET `/flows/node-types`<br/>POST `/flows/variables/evaluate`<br/>POST `/flows/expressions/evaluate`<br/>GET `/flows/experiments`<br/>POST `/flows/validate`<br/>POST `/flows/expressions/copilot`<br/>POST `/flows/:id/copilot`<br/>GET `/flows/:id`<br/>POST `/flows/:id/test-run`<br/>PUT `/flows/:id/draft`<br/>GET `/flows/:id/drafts`<br/>PUT `/flows/:id/drafts/:draftId`<br/>DELETE `/flows/:id/drafts/:draftId`<br/>POST `/flows/:id/publish`<br/>DELETE `/flows/:id`<br/>GET `/flows/:id/capabilities`<br/>GET `/flows/:id/compatibility`<br/>GET `/flows/:id/passport`<br/>GET `/flows/diff/compare`<br/>GET `/flows/:id/diff`<br/>POST `/flows/:id/simulate`<br/>GET `/flows/:id/versions`<br/>POST `/flows/:id/rollback` |
 | `createMonitoringRouter` | — (full paths) | always | POST `/monitoring/ticket`<br/>GET `/monitoring/events/buffer`<br/>GET `/monitoring/history`<br/>GET `/monitoring/history/facets`<br/>GET `/monitoring/flow-stats`<br/>GET `/monitoring/usage`<br/>GET `/monitoring/history/:id`<br/>DELETE `/monitoring/history`<br/>GET `/monitoring/audit`<br/>GET `/monitoring/audit/export`<br/>GET `/monitoring/audit/verify`<br/>GET `/monitoring/events` |
 | `createFlowHealthRouter` | — (full paths) | always | GET `/monitoring/flow-health` |
@@ -166,7 +169,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createPostureRouter` | — (full paths) | always | GET `/monitoring/posture` |
 | `createServicesRouter` | — (full paths) | always | GET `/monitoring/services` |
 | `createCitationImpactRouter` | — (full paths) | always | GET `/monitoring/citation-impact` |
-| `createFinopsRouter` | — (full paths) | always | GET `/admin/finops/forecast/:tenantId`<br/>GET `/admin/finops/co2` |
+| `createFinopsRouter` | — (full paths) | always | GET `/admin/finops/forecast/:tenantId`<br/>GET `/admin/finops/co2`<br/>GET `/admin/finops/savings` |
 | `createShadowRouter` | — (full paths) | always | GET `/monitoring/shadow`<br/>GET `/monitoring/shadow/comparisons`<br/>GET `/monitoring/shadow/:flowId` |
 | `createTriggersRouter` | — (full paths) | always | POST `/triggers/:flowId`<br/>GET `/triggers` |
 | `stubRouter` | `/autopilot` | always | _stub router (503 until configured)_ |

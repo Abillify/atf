@@ -135,6 +135,43 @@ describe("PROVIDERS parsing", () => {
     expect(parsed.data[2].keepAlive).toBe(true);
     expect("keepAlive" in parsed.data[3]).toBe(false);
   });
+  test("normalises the optional gateway session-header fields", () => {
+    const parsed = ProviderInstancesSchema.safeParse([
+      { name: "a", protocol: "openai", forwardSessionHeaders: true },
+      { name: "b", protocol: "openai", forward_session_headers: true },
+      {
+        name: "c",
+        protocol: "openai",
+        forwardSessionHeaders: false,
+        sessionHeaderName: "x-session-id",
+      },
+      { name: "d", protocol: "openai", session_header_name: "x-gw-session" },
+      { name: "e", protocol: "openai" },
+    ]);
+    if (!parsed.success) throw new Error("expected session-header fields to parse");
+    expect(parsed.data[0].forwardSessionHeaders).toBe(true);
+    expect(parsed.data[1].forwardSessionHeaders).toBe(true);
+    expect(parsed.data[2]).toMatchObject({
+      forwardSessionHeaders: false,
+      sessionHeaderName: "x-session-id",
+    });
+    expect(parsed.data[3].sessionHeaderName).toBe("x-gw-session");
+    expect("forwardSessionHeaders" in parsed.data[4]).toBe(false);
+    expect("sessionHeaderName" in parsed.data[4]).toBe(false);
+  });
+  test("rejects a session header name that is not a valid HTTP field name", () => {
+    // CRLF / whitespace / separators would allow header injection.
+    expect(
+      ProviderInstancesSchema.safeParse([
+        { name: "a", protocol: "openai", sessionHeaderName: "x bad\r\nname" },
+      ]).success,
+    ).toBe(false);
+    expect(
+      ProviderInstancesSchema.safeParse([
+        { name: "b", protocol: "openai", sessionHeaderName: "" },
+      ]).success,
+    ).toBe(false);
+  });
   test("rejects duplicate names and unknown protocols", () => {
     expect(
       ProviderInstancesSchema.safeParse([

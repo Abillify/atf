@@ -31,7 +31,9 @@ import {
   uniqueMediaToolKey,
 } from "../agent-tools.js";
 import { IMAGE_INSPECTION_TOOL_NAME } from "../image-reference.js";
+import { buildContextOffloadTools } from "../context-offload-tool.js";
 import { buildShowFigureTools } from "../figure-embedding.js";
+import { buildCodeModeTools, parseCodeModeConfig } from "../code-mode.js";
 import {
   parseToolSelection,
   expandPatterns,
@@ -45,6 +47,7 @@ import {
   markTaintFromUntrustedSource,
   reportingValidator,
 } from "../injection-findings.js";
+import { labelToolResult, registerToolResult } from "../provenance/collect.js";
 import { taintGuardForNode } from "../execution-taint.js";
 import {
   clientToolJournalBinding,
@@ -242,6 +245,12 @@ export async function setupLlmTools(params: {
           ...(loopGuardedExecuteToolCall !== undefined
             ? { executeToolCall: loopGuardedExecuteToolCall }
             : {}),
+          // T14.9: external guardrail providers for the tool_input/tool_output
+          // directions of the agent tool loop (no-op when unset).
+          ...(runtime.externalGuardrails !== undefined
+            ? { externalGuardrails: runtime.externalGuardrails }
+            : {}),
+          ...(runtime.flowId !== undefined ? { flowId: runtime.flowId } : {}),
           // Write tools need approval once the injection scan has flagged
           // content in this run (no-op for a clean run or read-only tools).
           ...(taintGuard !== undefined ? { taint: taintGuard } : {}),
@@ -260,6 +269,12 @@ export async function setupLlmTools(params: {
               sourceRef,
               toolContent,
               resultMeta,
+            );
+            // ADR-0047: same signal recorded per VALUE for argument policies.
+            registerToolResult(
+              runtime.provenance,
+              toolContent,
+              labelToolResult(sourceRef, resultMeta, runtime.contentTrustOf),
             );
           },
           // Ref-handle indirection (config.refHandles): resolve the model's
@@ -686,6 +701,45 @@ export async function setupLlmTools(params: {
     }
   }
 
+  // Context offload retrieval (T14.8, see `context-offload.ts`): a node that
+  // enables `config.contextOffload` gets the `retrieve_content` tool so it can
+  // read back content the prompt assembly parked for this run. Built after the
+  // client tools like `inspect_image`, so a client declaration cannot shadow
+  // the internal server-executed retrieval tool. Without the config field (or
+  // without the run store) the tool never appears — flows are unaffected.
+  const contextOffloadCfg = (
+    node.config as
+      | { contextOffload?: { enabled?: boolean } }
+      | undefined
+  )?.contextOffload;
+  if (contextOffloadCfg?.enabled === true) {
+    if (runtime.contextOffloadStore === undefined) {
+      runtime.onNodeDiagnostic?.(node.id, {
+        level: "warn",
+        code: "context_offload_unavailable",
+        message:
+          `Node ${node.id} declares config.contextOffload but the flow run ` +
+          "has no offload store, so content cannot be parked or retrieved. " +
+          "This is an engine wiring bug — report it.",
+      });
+    } else {
+      const offloadTools = buildContextOffloadTools({
+        existingTools: aiTools,
+        nodeId: node.id,
+        store: runtime.contextOffloadStore,
+        runtime,
+        onEffectiveArgs: (toolCallId, toolName, argsJson) =>
+          runtime.onToolEffectiveArgs?.(toolCallId, toolName, argsJson),
+      });
+      if (Object.keys(offloadTools).length > 0) {
+        aiTools = { ...(aiTools ?? {}), ...offloadTools };
+        if (activeToolKeys !== undefined) {
+          for (const k of Object.keys(offloadTools)) activeToolKeys.add(k);
+        }
+      }
+    }
+  }
+
   // Figure embedding (`show_figure`, see `figure-embedding.ts`): the node may
   // put a document figure into its answer as a short-lived media link. Double
   // gate — the deployment must enable it (`EMBED_SEARCH_FIGURES=true`) and be
@@ -733,6 +787,62 @@ export async function setupLlmTools(params: {
         aiTools = { ...(aiTools ?? {}), ...figureTools };
         if (activeToolKeys !== undefined) {
           for (const k of Object.keys(figureTools)) activeToolKeys.add(k);
+        }
+      }
+    }
+  }
+
+  // Code mode (ADR-0048, T5.2, see `code-mode.ts`): a node that declares
+  // `config.codeMode` gets the `run_tool_program` tool, letting the model run
+  // a sandboxed JavaScript program over the bridged tools. Needs a live
+  // sandbox, an assistant binding (the program runs in an assistant
+  // workspace), and at least one MCP server (otherwise there is nothing to
+  // bridge). Without the config field nothing here runs — flows are unaffected.
+  const codeModeCfg = parseCodeModeConfig(node.config);
+  if (codeModeCfg !== undefined) {
+    const assistants = runtime.assistants;
+    const sandbox = assistants?.sandbox;
+    const missing: string[] = [];
+    if (assistants === undefined || assistantSessionBinding === undefined) {
+      missing.push("an assistant session binding");
+    }
+    if (sandbox === undefined || !sandbox.available) {
+      missing.push("an enabled sandbox with a reachable container runtime");
+    }
+    if (runtime.mcpWrapper === undefined) {
+      missing.push("a configured MCP server");
+    }
+    if (missing.length > 0) {
+      runtime.onNodeDiagnostic?.(node.id, {
+        level: "warn",
+        code: "code_mode_unavailable",
+        message:
+          `Node ${node.id} declares config.codeMode but it needs ` +
+          `${missing.join(", ")}. The run_tool_program tool is not exposed for ` +
+          "this node.",
+      });
+    } else if (
+      assistants !== undefined &&
+      sandbox !== undefined &&
+      assistantSessionBinding !== undefined
+    ) {
+      const record = await assistants.ensureAssistant({
+        scope: assistantSessionBinding.scope,
+      });
+      const codeTools = buildCodeModeTools({
+        runtime,
+        node,
+        sandbox,
+        scope: assistantSessionBinding.scope,
+        autonomy: record.autonomy,
+        assistantActive: record.status === "active",
+        allowedTools: codeModeCfg.tools,
+        existingTools: aiTools,
+      });
+      if (Object.keys(codeTools).length > 0) {
+        aiTools = { ...(aiTools ?? {}), ...codeTools };
+        if (activeToolKeys !== undefined) {
+          for (const k of Object.keys(codeTools)) activeToolKeys.add(k);
         }
       }
     }

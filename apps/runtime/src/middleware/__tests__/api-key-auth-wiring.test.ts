@@ -21,6 +21,7 @@ import {
   authMiddleware,
   TOKEN_KEY,
   API_KEY_IDENTITY_KEY,
+  CONTENT_LOGGING_KEY,
   type AuthContext,
   type ApiKeyResolver,
 } from "../auth.js";
@@ -254,5 +255,163 @@ describe("resolveApiKey", () => {
       }),
     );
     expect(result).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// T14.12: the contentLogging attribute flows through resolution and middleware
+// ---------------------------------------------------------------------------
+
+describe("resolveApiKey content logging (T14.12)", () => {
+  const store = (impl: Partial<TenantStore>): TenantStore =>
+    impl as unknown as TenantStore;
+
+  test("the key attribute wins over the tenant attribute", async () => {
+    const result = await resolveApiKey(
+      VALID_KEY,
+      store({
+        lookupApiKeyAttribution: async () => ({
+          keyId: "k-1",
+          tenant: {
+            id: "acme",
+            name: "Acme Inc.",
+            plan: "pro",
+            createdAt: "",
+            updatedAt: "",
+            contentLogging: "metadata-only",
+          },
+          keyContentLogging: "full",
+        }),
+      }),
+    );
+    expect(result?.contentLogging).toBe("full");
+  });
+
+  test("without a key attribute the tenant attribute applies", async () => {
+    const result = await resolveApiKey(
+      VALID_KEY,
+      store({
+        lookupApiKeyAttribution: async () => ({
+          keyId: "k-1",
+          tenant: {
+            id: "acme",
+            name: "Acme Inc.",
+            plan: "pro",
+            createdAt: "",
+            updatedAt: "",
+            contentLogging: "metadata-only",
+          },
+        }),
+      }),
+    );
+    expect(result?.contentLogging).toBe("metadata-only");
+  });
+
+  test("the plain-lookup fallback still carries the tenant attribute", async () => {
+    const result = await resolveApiKey(
+      VALID_KEY,
+      store({
+        lookupByApiKey: async () => ({
+          id: "acme",
+          name: "Acme Inc.",
+          plan: "pro",
+          createdAt: "",
+          updatedAt: "",
+          contentLogging: "metadata-only",
+        }),
+      }),
+    );
+    expect(result?.contentLogging).toBe("metadata-only");
+  });
+
+  test("no attribute anywhere leaves the field unset (default full)", async () => {
+    const result = await resolveApiKey(
+      VALID_KEY,
+      store({
+        lookupByApiKey: async () => ({
+          id: "acme",
+          name: "Acme Inc.",
+          plan: "pro",
+          createdAt: "",
+          updatedAt: "",
+        }),
+      }),
+    );
+    expect(result?.contentLogging).toBeUndefined();
+  });
+});
+
+describe("auth middleware content logging (T14.12)", () => {
+  function probe(opts: {
+    apiKeyResolver?: ApiKeyResolver;
+    contentLoggingResolver?: (
+      tenantId: string,
+    ) => Promise<"full" | "metadata-only" | undefined>;
+  }) {
+    const a = new Hono<AuthContext>();
+    a.use(
+      "/v1/*",
+      authMiddleware(undefined, opts.apiKeyResolver, {
+        // Legacy mode: the JWT branch resolves the deployment's default
+        // tenant, which is what the content-logging resolver is asked about.
+        tenantIsolationEnabled: false,
+        ...(opts.contentLoggingResolver !== undefined
+          ? { contentLoggingResolver: opts.contentLoggingResolver }
+          : {}),
+      }),
+    );
+    a.get("/v1/probe", (ctx) =>
+      ctx.json({ contentLogging: ctx.get(CONTENT_LOGGING_KEY) ?? null }),
+    );
+    return a;
+  }
+
+  test("a metadata-only key sets the context flag", async () => {
+    const res = await probe({
+      apiKeyResolver: async () => ({
+        tenantId: "acme",
+        tenantName: "Acme Inc.",
+        plan: "pro",
+        contentLogging: "metadata-only",
+      }),
+    }).request("/v1/probe", bearer(VALID_KEY));
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { contentLogging: unknown }).contentLogging).toBe(
+      "metadata-only",
+    );
+  });
+
+  test("a full-mode key leaves the context flag unset (default unchanged)", async () => {
+    const res = await probe({
+      apiKeyResolver: async () => ({
+        tenantId: "acme",
+        tenantName: "Acme Inc.",
+        plan: "pro",
+        contentLogging: "full",
+      }),
+    }).request("/v1/probe", bearer(VALID_KEY));
+    expect(((await res.json()) as { contentLogging: unknown }).contentLogging).toBeNull();
+  });
+
+  test("the JWT path resolves the tenant attribute via the resolver", async () => {
+    const seen: string[] = [];
+    const res = await probe({
+      contentLoggingResolver: async (tenantId) => {
+        seen.push(tenantId);
+        return "metadata-only";
+      },
+    }).request("/v1/probe", bearer(JWT));
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { contentLogging: unknown }).contentLogging).toBe(
+      "metadata-only",
+    );
+    // Without isolation the deployment's default tenant is the resolved one.
+    expect(seen).toEqual(["default"]);
+  });
+
+  test("no resolver configured: JWT path stays untouched", async () => {
+    const res = await probe({}).request("/v1/probe", bearer(JWT));
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { contentLogging: unknown }).contentLogging).toBeNull();
   });
 });

@@ -62,7 +62,25 @@ Experimental features may change in a minor release; each change is listed in th
 | SharePoint source of the Outpost | source type `sharepoint` |
 | Output format of `atf-doctor` | the table and the `--json` document |
 | Trust-proxy mode | `PROXY_MODELS`, `POST /v1/messages`, the `trust-proxy` preset |
+| Governed proxy endpoints | `PROXY_ENDPOINTS`, `PROXY_ENDPOINT_MODELS`, `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/rerank` |
+| Batch API | `BATCH_API_ENABLED`, `/v1/files`, `/v1/batches` |
+| Visual page retrieval | `VISUAL_EMBED_URL`, `POST /v2/visual/pages`, `POST /v2/visual/search`, `DELETE /v2/visual/documents/{ref}` (ADR 0050) |
+| Policy proofs | `bun run scripts/cli.ts policy prove`, the `atf.policy-proof` document, `atf-verify --policy-proof` |
+| Cedar tool-authorization engine | `TOOL_AUTHZ_ENGINE=cedar` (ADR 0051) |
+| Bitemporal memory consolidation | `MEMORY_CONSOLIDATION=on`, `GET /v1/me/memory`, `DELETE /v1/me/memory/{id}` (ADR 0052) |
+| A2A endpoint | `A2A_ENABLED`, `POST /a2a`, `/.well-known/agent-card.json` |
 | PII vault beyond messages | `PII_VAULT_SCOPE=messages+context`, `PII_VAULT_DETOKENIZE_TOOLS` |
+| Claim decomposition for grounding | `GROUNDING_DECOMPOSER_MODEL`, `graph/claims/decompose.ts` |
+| Claim-level grounding verification | `GROUNDEDNESS_TYPE=claims`, `GROUNDING_NLI_URL`, `GROUNDING_NLI_MODEL`, `GROUNDING_FAIL_MODE`, `graph/claims/verify.ts` |
+| Claims answer stage and abstention | `GROUNDEDNESS_MODE=abstain`, `GROUNDEDNESS_ABSTAIN_THRESHOLD`, `GROUNDEDNESS_ABSTAIN_RESPONSE`, `graph/claims/answer-stage.ts` |
+| Receipt grounding attestation | the `grounding` field of a Decision_Receipt, `atf-verify --check-evidence` |
+| Receipt information-flow attestation | the `information_flow` field of a Decision_Receipt, `atf-verify --check-sources` |
+| Argument-level tool policies | the `argumentRules` of a tool-authz rule |
+| Value-level provenance registry | `graph/provenance/` (built only when a tool-authz policy uses `argumentRules`, or a flow uses `config.quarantine` or `config.contextPolicy`) |
+| Taint gate for agent-harness delegations | `TAINT_AGENT_HARNESS` |
+| Quarantined LLM extraction | `config.quarantine` on a tool-less `llm` node |
+| Trusted-only node context | `config.contextPolicy: "trusted-only"` on an `llm` node |
+| Code mode (tool programs in the sandbox) | `config.codeMode` on an `llm` node |
 
 A feature leaves this list when it has proven itself in use; it then becomes
 stable in the minor release that announces it.

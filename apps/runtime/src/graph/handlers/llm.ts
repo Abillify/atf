@@ -38,14 +38,31 @@ import {
 
 import { filterLlmParameters } from "../llm-factory.js";
 import { buildClassificationNamespaces } from "../classification-access.js";
-import { coreMessagesToText } from "../message-mapping.js";
+import {
+  baseMessagesToModelMessages,
+  coreMessagesToText,
+} from "../message-mapping.js";
 
 import {
   buildPoolCandidateChain,
+  complexityDiagnosticDetails,
+  poolComplexitySettings,
   poolLeafConfigs,
   poolSignature,
   poolStickiness,
+  poolUsesAdaptive,
+  poolUsesComplexity,
+  poolUsesPrefixAffinity,
+  prefixAffinityKey,
 } from "../model-pool.js";
+import {
+  adaptiveDiagnosticDetails,
+  adaptiveSelectionInputs,
+} from "../adaptive-router.js";
+import {
+  classifyComplexity,
+  lastUserMessageFeatures,
+} from "../complexity-classifier.js";
 import { claimEndpoint, poolLoadOptions } from "../endpoint-load.js";
 
 import {
@@ -58,6 +75,7 @@ import type { CachedResponse } from "../response-cache.js";
 import { SINGLE_TENANT_SCOPE } from "../response-cache.js";
 import { SINGLE_USER_SCOPE } from "../semantic-cache.js";
 
+import type { ExecRuntime } from "../exec-runtime.js";
 import {
   sameModel,
   getRuntime,
@@ -84,6 +102,7 @@ import {
   parseLlmOutputSchema,
   runStructuredLlmOutput,
 } from "./llm-structured.js";
+import { parseQuarantineConfig } from "../quarantine.js";
 import {
   readSafeAssistantRetryToolRefs,
   setupLlmTools,
@@ -196,18 +215,80 @@ export function createLlmNodeHandler(
       const load = await poolLoadOptions(
         poolLeafConfigs(llmConfig).map((leaf) => leaf.provider),
       );
+      // Prefix-affinity routing hashes the prompt prefix (system prompt +
+      // first messages) so a repeating conversation keeps hitting the same
+      // endpoint's prompt cache. Only computed when a pool at some level
+      // actually declares the strategy — every other pool is untouched.
+      const affinityKey = poolUsesPrefixAffinity(llmConfig)
+        ? prefixAffinityKey(
+            resolved.systemPrompt,
+            baseMessagesToModelMessages(state.messages),
+          )
+        : undefined;
+      // Complexity routing rates the request locally (rules, no model call)
+      // and picks the member whose quality tier is the lowest sufficient one.
+      // Only computed when a pool at some level declares the strategy.
+      const complexitySettings = poolUsesComplexity(llmConfig)
+        ? poolComplexitySettings(llmConfig)
+        : undefined;
+      const complexity =
+        complexitySettings !== undefined
+          ? classifyComplexity(
+              {
+                ...lastUserMessageFeatures(
+                  baseMessagesToModelMessages(state.messages),
+                ),
+                hasTools: (node.tools?.length ?? 0) > 0,
+              },
+              complexitySettings.keywords,
+            )
+          : undefined;
+      // Adaptive (bandit) routing: type the request locally and let the pool
+      // sample the members; the decision is reported below.
+      const adaptiveInputs = poolUsesAdaptive(llmConfig)
+        ? adaptiveSelectionInputs({
+            messages: baseMessagesToModelMessages(state.messages),
+            executionId: runtime.executionId,
+            pricing: runtime.pricingOverrides ?? runtime.appConfig.llmPricing,
+          })
+        : undefined;
       const chain = buildPoolCandidateChain(
         llmConfig,
         `${runtime.flowId ?? ""}/${node.id}/${poolSignature(llmConfig.pool.candidates)}`,
         {
           isAvailable: (candidate) =>
             runtime.providerCircuitBreaker?.getState(candidate.provider)
-              .state !== "open",
+              .state !== "open" &&
+            (runtime.isProviderWithinBudget?.(candidate.provider) ?? true),
           ...(stickyKey !== undefined ? { stickyKey } : {}),
+          ...(affinityKey !== undefined ? { affinityKey } : {}),
+          ...(complexity !== undefined ? { complexity } : {}),
+          ...(adaptiveInputs !== undefined ? { adaptive: adaptiveInputs.options } : {}),
           ...(load !== undefined ? load : {}),
         },
       );
       const primary = chain[0];
+      const adaptiveDecision = adaptiveInputs?.decisions[0];
+      if (adaptiveDecision !== undefined && primary !== undefined) {
+        runtime.onNodeDiagnostic?.(node.id, {
+          level: "info",
+          code: "llm_pool_adaptive",
+          message: `Adaptive routing typed the request "${adaptiveDecision.requestType}" and selected ${primary.provider}/${primary.model}${adaptiveDecision.exploring ? " (exploring)" : ""}.`,
+          details: adaptiveDiagnosticDetails(adaptiveDecision, primary),
+        });
+      }
+      if (complexity !== undefined && primary !== undefined) {
+        runtime.onNodeDiagnostic?.(node.id, {
+          level: "info",
+          code: "llm_pool_complexity",
+          message: `Complexity routing rated the request "${complexity.level}" and selected ${primary.provider}/${primary.model}.`,
+          details: complexityDiagnosticDetails(
+            complexity,
+            complexitySettings,
+            primary,
+          ),
+        });
+      }
       if (primary !== undefined) {
         if (load !== undefined) claimEndpoint(primary.provider);
         poolChain = chain;
@@ -377,7 +458,15 @@ export function createLlmNodeHandler(
     const outputSchema = parseLlmOutputSchema(
       node.config as Record<string, unknown> | undefined,
     );
-    if (outputSchema !== undefined) {
+    // Quarantined extraction (ADR-0047 §5, T4.5): `config.quarantine` reuses
+    // the structured-output machinery — the node emits ONE JSON object — and
+    // adds the dialect check + provenance registration inside
+    // `runStructuredLlmOutput`. Flow validation guarantees the node is
+    // tool-less; the schema dialect was validated at load.
+    const quarantine = parseQuarantineConfig(
+      node.config as Record<string, unknown> | undefined,
+    );
+    if (outputSchema !== undefined || quarantine !== undefined) {
       if (finalAnswerContract !== undefined) {
         return {
           currentNodeId: node.id,
@@ -419,7 +508,14 @@ export function createLlmNodeHandler(
         messages: messagesWithSystemPrompt,
         temperature,
         maxTokens,
-        output: outputSchema,
+        // A quarantined node has no `outputSchema` (flow validation excludes
+        // the combination); its quarantine schema is the output schema.
+        output:
+          outputSchema ??
+          { schema: quarantine?.outputSchema ?? {}, name: "output" },
+        ...(quarantine !== undefined
+          ? { quarantineSchema: quarantine.outputSchema }
+          : {}),
       });
     }
 
@@ -510,6 +606,7 @@ export function createLlmNodeHandler(
         hit: CachedResponse,
       ): Promise<Partial<AgentState>> => {
         runtime.metrics.recordCache("exact-hit");
+        recordCacheSavings(runtime, llmConfig, hit.usage);
         try {
           await runtime.onToken(node.id, hit.text);
         } catch {
@@ -531,6 +628,7 @@ export function createLlmNodeHandler(
         hit: CachedResponse,
       ): Promise<Partial<AgentState>> => {
         runtime.metrics.recordCache("semantic-hit");
+        recordCacheSavings(runtime, llmConfig, hit.usage);
         try {
           await runtime.onToken(node.id, hit.text);
         } catch {
@@ -799,3 +897,31 @@ export const nodeType: NodeHandlerRegistration = {
   emitsLifecycle: true,
   factory: (node) => withCascade(node, createLlmNodeHandler),
 };
+
+/**
+ * A response-cache hit avoided a provider call: record the tokens it avoided
+ * for the model that would have answered, so the FinOps savings report can
+ * price them. Counts only, no content.
+ */
+function recordCacheSavings(
+  runtime: ExecRuntime,
+  llm: LlmConfig | undefined,
+  usage: { promptTokens: number; completionTokens: number },
+): void {
+  if (llm === undefined) return;
+  const labels = { provider: llm.provider, model: llm.model };
+  if (usage.promptTokens > 0) {
+    runtime.metrics.recordCounter(
+      "aiperator_cache_saved_tokens_total",
+      { ...labels, type: "prompt" },
+      usage.promptTokens,
+    );
+  }
+  if (usage.completionTokens > 0) {
+    runtime.metrics.recordCounter(
+      "aiperator_cache_saved_tokens_total",
+      { ...labels, type: "completion" },
+      usage.completionTokens,
+    );
+  }
+}

@@ -10,6 +10,9 @@
     "enumMembers": "off",
     "duplicates": "off"
   },
+  "ignore": [
+    "deploy/examples/**"
+  ],
   "ignoreBinaries": [
     "prlimit",
     "pdftotext",

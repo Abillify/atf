@@ -323,6 +323,109 @@ describe("executeFlow — semantic cache", () => {
     expect(calls).toBe(2); // a SECOND provider call — no cross-tenant reuse
   });
 
+  test("a metadata-only run never writes a cache entry (T14.12)", async () => {
+    // Same embedder as the reuse test: the two prompts are near-duplicates, so
+    // a normal run would serve the second from cache. A metadata-only tenant
+    // must not persist the response text, so the write is skipped and the
+    // second request pays for its own provider call.
+    const embedder: Embedder = {
+      embed: async (text: string) => {
+        if (text.includes("hi")) return [1, 0, 0];
+        return [0.99, 0.01, 0];
+      },
+    };
+    const semCache = createSemanticCache(
+      { enabled: true, threshold: 0.9, ttlSeconds: 300 },
+      embedder,
+    );
+    if (semCache === undefined) throw new Error("expected the semantic cache to be enabled");
+
+    let calls = 0;
+    const countingFactory = () => {
+      calls++;
+      return new MockLanguageModelV3({
+        doStream: async () =>
+          ({
+            stream: new ReadableStream({
+              start(controller: ReadableStreamDefaultController<unknown>) {
+                controller.enqueue({ type: "text-start", id: "1" });
+                controller.enqueue({
+                  type: "text-delta",
+                  id: "1",
+                  delta: "Paris",
+                });
+                controller.enqueue({ type: "text-end", id: "1" });
+                controller.enqueue({
+                  type: "finish",
+                  finishReason: { unified: "stop" as const, raw: "stop" },
+                  usage: {
+                    inputTokens: {
+                      total: 7,
+                      noCache: undefined,
+                      cacheRead: undefined,
+                      cacheWrite: undefined,
+                    },
+                    outputTokens: {
+                      total: 5,
+                      text: undefined,
+                      reasoning: undefined,
+                    },
+                  },
+                });
+                controller.close();
+              },
+            }),
+          }) as unknown as import("@ai-sdk/provider").LanguageModelV3StreamResult,
+      });
+    };
+
+    const engine = createGraphEngine(
+      {
+        ...baseConfig,
+        defaultLlm: {
+          provider: "openai",
+          model: "mock-model",
+          parameters: { temperature: 0 },
+        },
+      },
+      {
+        flowRegistry: singleNodeRegistry(flow),
+        llmProviderFactory: countingFactory,
+        semanticCache: semCache,
+      },
+    );
+
+    await engine.executeFlow(
+      "g-flow",
+      [{ role: "user", content: "hi" }],
+      {
+        ssoToken: "a.b.c",
+        executionId: "exec-cl",
+        clientId: "tenant-cl",
+        contentLogging: "metadata-only",
+      },
+      async () => {},
+      async () => {},
+    );
+    expect(calls).toBe(1);
+
+    // The metadata-only run stored nothing, so the near-duplicate pays for a
+    // fresh provider call instead of hitting a cache entry it must not have.
+    await engine.executeFlow(
+      "g-flow",
+      [{ role: "user", content: "different but similar" }],
+      {
+        ssoToken: "a.b.c",
+        executionId: "exec-cl-2",
+        clientId: "tenant-cl",
+        contentLogging: "metadata-only",
+      },
+      async () => {},
+      async () => {},
+    );
+    expect(calls).toBe(2);
+  });
+
   test("embeds only the last user message, not the shared system prompt", async () => {
     // The system prompt is long and identical for both requests. The fake
     // embedder maps each question to an orthogonal vector, so a hit is only

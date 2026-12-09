@@ -94,6 +94,12 @@ export interface ToolAuthzRuleView {
     string,
     { min?: number; max?: number; allowedValues?: unknown[] }
   >;
+  /** Origin gates on individual arguments (ADR-0047); absent when unused. */
+  argumentRules?: {
+    arg: string;
+    requireOrigin: "trusted";
+    onViolation: "approval" | "deny";
+  }[];
   reason?: string;
 }
 

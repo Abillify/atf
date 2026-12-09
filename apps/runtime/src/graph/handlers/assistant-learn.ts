@@ -160,13 +160,40 @@ export function createAssistantLearnNodeHandler(
     if (runtime.ctx.suppressSideEffects === true) {
       return { currentNodeId: node.id };
     }
+    // MEMORY_CAPTURE_ON_TAINT=skip: durable preference writes go through the
+    // same gate as the chat finalize's memory auto-capture — a run whose
+    // execution taint fired had untrusted content reach the model, and a
+    // prompt injection must not persist itself as a durable preference. The
+    // rest of this node (transcript, turn bookkeeping) is operational record
+    // of the turn, not model-derived memory, and stays unchanged. Without a
+    // taint record (taint tracking off) behaviour is unchanged.
+    const captureSkippedByTaint =
+      runtime.appConfig.memoryCaptureOnTaint === "skip" &&
+      runtime.taint?.tainted === true;
+    if (captureSkippedByTaint) {
+      runtime.metrics.recordCounter("atf_memory_capture_skipped_total", {
+        reason: "taint",
+      });
+      runtime.onNodeDiagnostic?.(node.id, {
+        level: "info",
+        code: "memory_capture_skipped_taint",
+        message:
+          "Durable preference capture was skipped because untrusted content " +
+          "reached the model during this run (MEMORY_CAPTURE_ON_TAINT=skip).",
+        details: {
+          reason: "taint",
+          sources: [...(runtime.taint?.sources ?? [])],
+        },
+      });
+    }
     try {
-      if (preferences.assistantName !== undefined) {
+      if (!captureSkippedByTaint && preferences.assistantName !== undefined) {
         await assistants.stores.assistants.update(scope, {
           displayName: preferences.assistantName,
         });
       }
       if (
+        !captureSkippedByTaint &&
         preferences.preferredUserName !== undefined &&
         runtime.memoryStore !== undefined
       ) {

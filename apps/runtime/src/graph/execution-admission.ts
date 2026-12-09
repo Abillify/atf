@@ -86,9 +86,11 @@ function collectExecutionLlmConfigs(
 export type ByokMode = "disabled" | "optional" | "required";
 
 export interface AdmissionFailure {
-  status: 402 | 403 | 404 | 503;
-  code: "not_found" | "forbidden" | "compliance" | "capacity" | "budget" | "token_limit" | "byok";
+  status: 402 | 403 | 404 | 429 | 503;
+  code: "not_found" | "forbidden" | "compliance" | "capacity" | "budget" | "token_limit" | "rate_limit" | "byok";
   message: string;
+  /** Seconds until the current rate window rolls over (rate_limit only). */
+  retryAfterSeconds?: number;
 }
 
 export type AdmissionResult = { allowed: true } | { allowed: false; failure: AdmissionFailure };
@@ -131,6 +133,7 @@ export class ExecutionAdmissionService {
       costTracker?: BudgetService;
       budgetDailyPerTenant?: number;
       limitEnforcer?: TokenLimitEnforcer;
+      rateEnforcer?: import("../observability/rate-limits.js").RequestRateLimitEnforcer;
       byokResolver?: ByokResolver;
       byokMode?: ByokMode;
       defaultLlm?: LlmConfig;
@@ -211,11 +214,52 @@ export class ExecutionAdmissionService {
         const violation = await this.opts.limitEnforcer.check({
           userId: requestCtx.userId,
           flowId,
+          ...(requestCtx.clientId !== undefined
+            ? { tenantId: requestCtx.clientId }
+            : {}),
+          ...(requestCtx.apiKeyId !== undefined
+            ? { apiKeyId: requestCtx.apiKeyId }
+            : {}),
           models: llmConfigs.map((config) => config.model),
+          // Provider-scope limits only block admission when EVERY candidate
+          // provider is over budget (the pool skips over-budget members).
+          providers: [
+            ...new Set(llmConfigs.map((config) => config.provider)),
+          ],
         });
-        if (violation !== null) return this.deny(402, "token_limit", "Token limit has been exhausted.");
+        if (violation !== null)
+          return this.deny(
+            402,
+            "token_limit",
+            violation.dimension === "cost"
+              ? "Cost budget has been exhausted."
+              : "Token limit has been exhausted.",
+          );
       } catch {
         // Preserve the existing token-limit availability behavior.
+      }
+    }
+    // Per-key / per-provider REQUEST-RATE caps (T14.6). Fail-open inside the
+    // enforcer; no-op when no RPM limit is configured (the default).
+    if (this.opts.rateEnforcer !== undefined) {
+      const rate = await this.opts.rateEnforcer.check({
+        ...(requestCtx.apiKeyId !== undefined
+          ? { apiKeyId: requestCtx.apiKeyId }
+          : {}),
+        providers: [...new Set(llmConfigs.map((config) => config.provider))],
+      });
+      if (!rate.allowed) {
+        return {
+          allowed: false,
+          failure: {
+            status: 429,
+            code: "rate_limit",
+            message: `Rate limit exceeded for ${rate.scope ?? "caller"}.`,
+            ...(rate.retryAfterSeconds !== undefined
+              ? { retryAfterSeconds: rate.retryAfterSeconds }
+              : {}),
+          },
+        };
       }
     }
 

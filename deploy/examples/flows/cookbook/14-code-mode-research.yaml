@@ -1,0 +1,82 @@
+id: cb-code-mode-research
+name: Cookbook — research through a tool program
+description: >-
+  The research loop of recipe 05, run in code mode: the model writes one program that
+  calls the search tools in a loop, and only the program's emitted digest returns to the
+  model's context. Six searches cost two model turns and one tool result instead of
+  fourteen turns and six full documents. Needs a sandbox and an assistant binding;
+  without them the node behaves exactly like recipe 05.
+metadata:
+  version: 1.0.0
+dataClasses:
+  - internal
+recovery:
+  retry: true
+budgets:
+  maxTokens: 30000
+  maxToolCalls: 12
+  maxWallMs: 90000
+
+variables:
+  search_collection: cases
+
+nodes:
+  # Same research node as recipe 05 — same tools, same argument merging, same output caps —
+  # plus one config key. `codeMode` adds the `run_tool_program` tool, whose allow-list is
+  # `config.codeMode.tools`. A program can only call tools on that list; everything else is
+  # refused at the bridge before the security chain even runs.
+  #
+  # Requirements, checked at request time, each with a readable diagnostic when missing:
+  #   - SANDBOX_ENABLED=true and a container runtime on the host (the program runs in the
+  #     assistant's pinned sandbox image, network `none` — the bridged calls are the only
+  #     way out);
+  #   - an assistant binding on the request (the sandbox workspace is per-assistant);
+  #   - at least one connected MCP tool.
+  # Without any of them the tool is not offered and the model falls back to the ordinary
+  # loop above — the flow stays valid and runnable on a deployment with no sandbox.
+  - id: research
+    type: llm
+    label: Research through a program
+    llm: { shortcut: chat }
+    tools: [vectorsearch/search, vectorsearch/get_documents]
+    systemPrompt: >-
+      Research the case the user describes and report the findings as bullet points with
+      the document each finding came from. When run_tool_program is available, prefer it:
+      write one program that searches every case mentioned, keeps only the sentences the
+      answer needs, and emits a single digest. Stop as soon as the question is answered.
+    config:
+      # The opt-in. `tools` is the program's allow-list — usually a subset of the node's
+      # `tools`, because the point of the program is to batch the cheap repeated reads,
+      # not to hand it the write tools.
+      codeMode:
+        enabled: true
+        tools: [vectorsearch/search, vectorsearch/get_documents]
+
+      # The ceilings from recipe 05 still apply, and they apply to the program too: a
+      # bridged call passes the same approval, authorization, egress and budget chain as
+      # a tool-node call, and the program itself is capped (32 calls, 200 log lines, one
+      # emitted value). maxToolSteps now counts model turns, and a program is one turn.
+      maxToolSteps: 8
+      toolArgs:
+        vectorsearch/search: { collection: "{{vars.search_collection}}", limit: 5 }
+        vectorsearch/get_documents: { collection: "{{vars.search_collection}}" }
+      toolResultBudget:
+        perResultChars: 4000
+        perTurnChars: 12000
+      suppressToolPreamble: true
+      streamToolResultDetails: false
+
+  # The synthesiser sees the digest, not the documents — which is the whole token
+  # argument (ADR-0048): intermediate results live in the program's memory and in the
+  # trace, never in the model window. Write the systemPrompt so the digest is enough:
+  # ask for the fields the answer needs, and the program's emit carries them.
+  - id: answer
+    type: llm
+    label: Answer
+    llm: { shortcut: structured }
+    systemPrompt: >-
+      Summarise the findings for the user. Answer only from the findings; if they are
+      incomplete, say what is missing.
+
+edges:
+  - { source: research, target: answer }

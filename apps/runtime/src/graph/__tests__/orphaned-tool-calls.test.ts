@@ -171,7 +171,7 @@ describe("reconcileThreadedHistory — replayed passthrough tool calls", () => {
 			new HumanMessage("Fasse Kontakt zusammen"),
 			new AIMessage({
 				content: "",
-				tool_calls: [{ id: "c1", name: "abiliware/open_page", args: {} }],
+				tool_calls: [{ id: "c1", name: "erp/open_page", args: {} }],
 			}),
 		];
 		// The client replays the same call WITH the real arguments plus the result.
@@ -182,7 +182,7 @@ describe("reconcileThreadedHistory — replayed passthrough tool calls", () => {
 				tool_calls: [
 					{
 						id: "c1",
-						name: "abiliware/open_page",
+						name: "erp/open_page",
 						args: { page: "identity", term: "Mustermann, Max" },
 					},
 				],

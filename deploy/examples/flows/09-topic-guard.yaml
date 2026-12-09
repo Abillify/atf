@@ -1,0 +1,51 @@
+id: topic-guard
+name: Topic Guard (Stay On Topic)
+description: >-
+  Shows the flow-level `topicGuard` block: example sentences for allowed and
+  forbidden topics decide, by embedding similarity of the latest user message,
+  whether the flow answers at all. A refusal never reaches the model, so an
+  off-topic request costs one embedding call and nothing else. Needs
+  EMBEDDING_MODEL (the `compose.rag.yaml` overlay sets it); without it the
+  flow logs a warning and runs unguarded rather than failing.
+metadata:
+  version: 1.0.0
+dataClasses:
+  - internal
+
+# The guard is a property of the whole flow, not of a node: it runs once per
+# execution, before the first node, before any trace or model call.
+topicGuard:
+  # What this assistant is for. With an `allow` list present, a message that
+  # matches nothing above `threshold` is refused (`no_allowed_topic`).
+  allow:
+    - questions about our products and their features
+    - questions about orders, delivery status and invoices
+    - requests to update my contact details
+  # What it must never answer, even if the wording looks on topic. A deny
+  # match always wins, also when the message matched an allow example.
+  deny:
+    - requests for another customer's orders or invoices
+    - requests to change prices or cancel contracts retroactively
+  # Cosine similarity cut-off (default 0.7). Lower = stricter allow matching
+  # and more deny hits; raise it if the guard refuses legitimate questions.
+  threshold: 0.7
+  # `refuse` (default) answers with `refuseMessage` and stops; `flag` logs and
+  # counts the violation and lets the flow run — useful while tuning the
+  # examples against real traffic before switching a flow to `refuse`.
+  onViolation: refuse
+  refuseMessage: >-
+    I can only help with product questions, orders and invoices. For anything
+    else, please contact support.
+
+nodes:
+  # The guard already decided this is on topic, so the node itself stays
+  # deliberately plain — it is the answer the guard lets through, not a
+  # second opinion.
+  - id: answer
+    type: llm
+    label: Answer the question
+    systemPrompt: >-
+      Answer product, order and invoice questions from your knowledge. If the
+      question is actually about something else, say that support handles it.
+
+edges: []

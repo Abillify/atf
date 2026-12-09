@@ -20,6 +20,10 @@
       "description": "Query the vector index"
     },
     {
+      "name": "Visual",
+      "description": "Experimental visual page retrieval (ADR 0050). Mounted only when VISUAL_EMBED_URL is set."
+    },
+    {
       "name": "Ingest",
       "description": "Add or update documents"
     },
@@ -872,6 +876,13 @@
                     "abstention": {
                       "$ref": "#/components/schemas/Abstention",
                       "description": "MIN_RERANK_SCORE abstention signal (only when a threshold is configured)."
+                    },
+                    "rerank_state": {
+                      "type": "string",
+                      "enum": [
+                        "skipped_budget"
+                      ],
+                      "description": "Present only when RERANK_TIME_BUDGET_MS was exceeded: the reranker did not answer in time and the results keep their fused (pre-rerank) order."
                     }
                   }
                 }
@@ -3240,6 +3251,195 @@
         }
       }
     },
+    "/v2/visual/pages": {
+      "post": {
+        "tags": [
+          "Visual"
+        ],
+        "operationId": "indexVisualPage",
+        "summary": "Index one page image (experimental)",
+        "description": "Sends the image to the visual embedding service and stores the page's pooled and patch vectors. Present only when VISUAL_EMBED_URL is set. Access is by collection ACL; there is no row ACL.",
+        "parameters": [
+          {
+            "name": "X-Collection",
+            "in": "header",
+            "required": false,
+            "description": "Collection (default `documents`).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reference",
+                  "page",
+                  "image_base64",
+                  "mime_type"
+                ],
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  },
+                  "page": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "image_base64": {
+                    "type": "string"
+                  },
+                  "mime_type": {
+                    "type": "string",
+                    "enum": [
+                      "image/png",
+                      "image/jpeg",
+                      "image/webp"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Indexed."
+          },
+          "400": {
+            "description": "Invalid request."
+          },
+          "502": {
+            "description": "The embedding service failed."
+          }
+        }
+      }
+    },
+    "/v2/visual/search": {
+      "post": {
+        "tags": [
+          "Visual"
+        ],
+        "operationId": "searchVisualPages",
+        "summary": "Late-interaction search over indexed pages (experimental)",
+        "description": "Candidates come from the pooled vectors; the best are re-scored with MaxSim. `score` is on the MaxSim scale and is not comparable with text search scores.",
+        "parameters": [
+          {
+            "name": "X-Collection",
+            "in": "header",
+            "required": false,
+            "description": "Collection (default `documents`).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "query"
+                ],
+                "properties": {
+                  "query": {
+                    "type": "string"
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100,
+                    "default": 10
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Ranked pages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "reference": {
+                            "type": "string"
+                          },
+                          "page": {
+                            "type": "integer"
+                          },
+                          "score": {
+                            "type": "number"
+                          },
+                          "candidate_score": {
+                            "type": "number"
+                          }
+                        }
+                      }
+                    },
+                    "candidates": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request."
+          },
+          "502": {
+            "description": "The embedding service failed."
+          }
+        }
+      }
+    },
+    "/v2/visual/documents/{ref}": {
+      "delete": {
+        "tags": [
+          "Visual"
+        ],
+        "operationId": "deleteVisualDocument",
+        "summary": "Remove a document's visual pages (experimental)",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Collection",
+            "in": "header",
+            "required": false,
+            "description": "Collection (default `documents`).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed; the body carries the page count."
+          }
+        }
+      }
+    },
     "/v2/documents/{ref}/revisions": {
       "post": {
         "tags": [
@@ -4993,6 +5193,13 @@
                     "query_truncated": {
                       "type": "boolean",
                       "description": "Present (true) when the query was cut to SEARCH_MAX_QUERY_CHARS before searching."
+                    },
+                    "rerank_state": {
+                      "type": "string",
+                      "enum": [
+                        "skipped_budget"
+                      ],
+                      "description": "Present only when RERANK_TIME_BUDGET_MS was exceeded: the reranker did not answer in time and the results keep their fused (pre-rerank) order."
                     },
                     "hyde_applied": {
                       "type": "boolean",

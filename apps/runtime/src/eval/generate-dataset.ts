@@ -26,7 +26,11 @@ import * as fs from "node:fs";
 import { loadConfig } from "../config/index.js";
 import { createLogger } from "../observability/logger.js";
 import { createDatabase } from "../db/database.js";
-import { PostgresReplayStore, type ReplayStore } from "../graph/replay.js";
+import {
+  isMetadataOnlySnapshot,
+  PostgresReplayStore,
+  type ReplayStore,
+} from "../graph/replay.js";
 import { buildAutoEvalDataset, type BuildDatasetOptions } from "./auto-eval.js";
 
 interface CliArgs {
@@ -91,7 +95,10 @@ async function main(): Promise<void> {
   }
 
   const store: ReplayStore = new PostgresReplayStore(database, logger);
-  const snapshots = await store.list(args.limit);
+  const listed = await store.list(args.limit);
+  // T14.12: metadata-only executions never stored prompt/response text, so
+  // they cannot become regression cases.
+  const snapshots = listed.filter((s) => !isMetadataOnlySnapshot(s));
 
   const options: BuildDatasetOptions = {
     keyPhrases: args.keyPhrases,

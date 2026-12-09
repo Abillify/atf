@@ -182,6 +182,15 @@ const SURFACE: Record<string, Record<string, Op>> = {
       auth: "none",
     },
   },
+  "/.well-known/atf-approval-jwks.json": {
+    get: {
+      tag: "Security",
+      summary:
+        "Public verification key (JWKS) for asymmetrically signed approval tokens (ADR-0045); " +
+        "empty key set while approval tokens are HMAC-signed",
+      auth: "none",
+    },
+  },
   "/v1/erasure": {
     post: {
       tag: "Security",

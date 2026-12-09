@@ -6,26 +6,37 @@
  *
  * Anti-hallucination stage. After an LLM node has produced an answer *and* the
  * flow gathered retrieval context (tool/RAG results or citations), this gate
- * checks how much of the answer is actually supported by that context. Every
- * declarative sentence is scored against the retrieved sources; sentences whose
- * support falls below a threshold are flagged as ungrounded.
+ * checks how much of the answer is actually supported by that context. In the
+ * default lexical mode every declarative sentence is scored against the
+ * retrieved sources; sentences whose support falls below a threshold are
+ * flagged as ungrounded (see the scoring types below for the other modes).
  *
  * Why this matters for the platform's domain: in legal / debt-collection /
  * client-document answering, a fluent but unsupported claim is the existential
  * risk. The gate turns "the model said so" into "the model said so AND it is
  * traceable to a source" — and surfaces the gap when it is not.
  *
- * Three modes:
- *   - "off"      — never used (the gate is simply not constructed).
+ * Three modes (`GROUNDEDNESS_MODE`; "off" is not a mode value — the gate is
+ * simply not constructed when `GROUNDEDNESS_ENABLED=false`):
  *   - "annotate" — compute the score, emit it, never alter the answer.
  *   - "block"    — additionally append a visible warning footer listing the
  *                  unsupported claims so the reader is told not to trust them.
+ *   - "abstain"  — claims mode only (T3.4): when the share of verified claims
+ *                  falls below `abstainThreshold`, the answer is replaced by a
+ *                  configurable abstention response with its reasoning and
+ *                  sources. Outside `GROUNDEDNESS_TYPE=claims` the mode acts
+ *                  like "block" — replacing text on a lexical score would
+ *                  withhold answers over a heuristic floor.
  *
- * The detection logic ({@link checkGroundedness}) is pure and exported, so the
- * scoring/thresholding is fully unit-testable without any model calls. The gate
- * is deliberately heuristic (lexical containment, no embeddings) so it adds
- * negligible latency and never makes its own provider call; an embedding- or
- * judge-based scorer can be layered on later behind the same interface.
+ * Three scoring types (`GROUNDEDNESS_TYPE`, default "lexical"), each behind the
+ * same {@link GroundednessGate} interface:
+ *   - "lexical"  — pure heuristic containment ({@link checkGroundedness}):
+ *                  negligible latency, no provider call, fully unit-testable.
+ *   - "semantic" — embedding cosine similarity ({@link
+ *                  checkGroundednessSemantic}) via an injected
+ *                  {@link Embedder}; falls back to lexical when none is set.
+ *   - "llm"      — LLM-as-judge ({@link checkGroundednessLlm}) via an injected
+ *                  judge model; falls back to lexical when none is set.
  *
  * No `any` at module boundaries.
  */
@@ -34,6 +45,7 @@ import type { Logger } from "../observability/logger.js";
 import { generateObject } from "ai";
 import { z } from "zod";
 import type { LanguageModel } from "ai";
+import type { ReceiptGrounding } from "../receipts/types.js";
 import { cosineSimilarity, type Embedder } from "./semantic-cache.js";
 
 // ---------------------------------------------------------------------------
@@ -211,7 +223,13 @@ export interface GroundednessOptions {
   passThreshold: number;
   /** Sentences with fewer content tokens than this are skipped (greetings, etc.). Default 4. */
   minContentTokens: number;
-  groundednessType: "lexical" | "semantic" | "llm";
+  /**
+   * Scoring backend. `claims` (ADR-0046, T3.3/T3.4) verifies per-claim
+   * verdicts through the injected `claimsRunner`; without a runner (bootstrap
+   * failed to build one, or a unit test left it unset) the gate scores
+   * lexically and says so in a warning.
+   */
+  groundednessType: "lexical" | "semantic" | "llm" | "claims";
   semanticThreshold: number;
   embedder?: Embedder;
   llmModel?: LanguageModel;
@@ -221,6 +239,52 @@ export interface GroundednessOptions {
    * costs proportional. Default 200.
    */
   maxSourceChunks: number;
+  /**
+   * Injected claims evaluator (`GROUNDEDNESS_TYPE=claims`, T3.4). The gate
+   * deliberately does not construct it — `graph/claims/verify.ts` imports the
+   * lexical scorer from this module at runtime, so importing it back would
+   * close a cycle. Bootstrap wires the production runner
+   * (`createClaimsAnswerStageRunner`); tests inject a scripted one. Without an
+   * evaluator the claims type falls back to lexical scoring and says so.
+   */
+  claimsRunner?: (
+    answer: string,
+    evidence: ClaimEvidence[],
+    signal?: AbortSignal,
+  ) => Promise<ClaimsReportPayload>;
+}
+
+/**
+ * Evidence passage the claims evaluator checks a claim against. Structural
+ * twin of `ClaimEvidence` in `graph/claims/verify.ts` — kept local so this
+ * module stays import-free of the claims package.
+ */
+export interface ClaimEvidence {
+  /** The `[n]` marker of this passage in the answer's citation index. */
+  marker?: number;
+  source: string;
+  document_id?: string;
+  chunk_id?: string;
+  char_start?: number;
+  char_end?: number;
+  text: string;
+}
+
+/**
+ * What a claims runner returns: the existing result contract plus the verdict
+ * detail. Structural twin of `ClaimsAnswerStageReport`.
+ */
+export interface ClaimsReportPayload {
+  result: GroundednessResult;
+  set: GroundednessClaimsVerdictSet;
+  decomposition: { decomposer: string };
+  /**
+   * Receipt projection of the verdict set (T3.5) — hashes and references
+   * only, no claim or passage text. Type-only twin of `ReceiptGrounding` in
+   * `receipts/types.ts`, which imports nothing, so this keeps the module's
+   * dependency graph unchanged.
+   */
+  grounding: ReceiptGrounding;
 }
 
 export const DEFAULT_GROUNDEDNESS_OPTIONS: GroundednessOptions = {
@@ -495,11 +559,60 @@ export async function checkGroundednessLlm(
 // Gate facade + factory
 // ---------------------------------------------------------------------------
 
-export type GroundednessMode = "annotate" | "block";
+export type GroundednessMode = "annotate" | "block" | "abstain";
+
+/**
+ * Scalar summary of a `ClaimVerificationSet` (see `graph/claims/verify.ts`).
+ * Declared structurally here so this module keeps a one-directional
+ * dependency: the answer-stage module imports this one, never the other way —
+ * `verify.ts` already imports the lexical scorer from here. The full per-claim
+ * `results` array travels inside `set` for consumers that import the claims
+ * package (the receipt builder in T3.5); trace and metrics read only these
+ * fields.
+ */
+export interface GroundednessClaimsVerdictSet {
+  verifier: { kind: string; model: string };
+  fail_mode: string;
+  results: unknown[];
+  claims_total: number;
+  supported: number;
+  contradicted: number;
+  unverifiable: number;
+  errored: number;
+  no_evidence: boolean;
+  supported_ratio: number;
+}
+
+/**
+ * The claims verdict detail a report carries when the scoring type is
+ * "claims". Structurally satisfied by `ClaimsAnswerStageReport`'s fields in
+ * `graph/claims/answer-stage.ts`.
+ */
+export interface GroundednessClaimsDetail {
+  /** Verdict set: per-claim verdicts, counts and the supported ratio. */
+  set: GroundednessClaimsVerdictSet;
+  /** The decomposition the verdicts are relative to. */
+  decomposition: { decomposer: string };
+  /**
+   * Receipt projection of the verdict set (T3.5): per-claim hashes, verdicts,
+   * scores and evidence references. The engine copies it verbatim into the
+   * debug trace so the receipt builder can attest claim-level grounding
+   * without importing the claims package.
+   */
+  grounding: ReceiptGrounding;
+}
 
 export interface GroundednessReport extends GroundednessResult {
   /** Optional footer text to append to the answer (block mode, on failure). */
   warningFooter?: string;
+  /**
+   * Set in "abstain" mode when the supported ratio fell below the abstain
+   * threshold: the answer must be replaced by this text (with its own
+   * reasoning and sources) instead of being delivered.
+   */
+  abstainResponse?: string;
+  /** Claims verdict detail — present only when the type is "claims". */
+  claims?: GroundednessClaimsDetail;
 }
 
 export interface GroundednessGate {
@@ -512,11 +625,17 @@ export interface GroundednessGate {
    * gate runs AFTER the last token is streamed and BEFORE `sendFinish`, so an
    * unbounded judge call here is a real user-visible stall past the timeout,
    * not just a background cost leak.
+   *
+   * `evidence` — the structured citation passages behind the answer's `[n]`
+   * markers (claims type only, T3.4). Without it the claims scorer degrades
+   * the plain `sources` strings to unmarked evidence, which loses the
+   * per-claim marker routing but keeps the verdict meaningful.
    */
   evaluate(
     answer: string,
     sources: string[],
     signal?: AbortSignal,
+    evidence?: ClaimEvidence[],
   ): Promise<GroundednessReport>;
 }
 
@@ -526,14 +645,67 @@ class GroundednessGateImpl implements GroundednessGate {
     readonly mode: GroundednessMode,
     private readonly options: GroundednessOptions,
     private readonly logger?: Logger,
+    /** `GROUNDEDNESS_ABSTAIN_THRESHOLD` — calibrated share of verified claims. */
+    private readonly abstainThreshold = options.passThreshold,
+    /** `GROUNDEDNESS_ABSTAIN_RESPONSE` — intro line of the abstention answer. */
+    private readonly abstainResponse?: string,
   ) {}
+
+  /** Degrade plain source strings to unmarked evidence (claims fallback). */
+  private static evidenceFromSources(sources: string[]): ClaimEvidence[] {
+    return sources
+      .filter((s) => s.trim().length > 0)
+      .map((text, i) => ({ source: `source ${i + 1}`, text }));
+  }
+
+  private buildAbstainResponse(
+    result: GroundednessResult,
+    detail: GroundednessClaimsDetail,
+    evidence: ClaimEvidence[],
+  ): string {
+    const intro =
+      this.abstainResponse ??
+      "I cannot answer this reliably: too much of the draft answer was not supported by the retrieved sources.";
+    const d = detail.set;
+    const lines: string[] = [
+      intro,
+      "",
+      "---",
+      `⚠️ **Grounding check:** ${d.claims_total - d.supported} of ${d.claims_total} statement(s) could not be verified (supported ratio ${(result.score * 100).toFixed(0)}%, verifier ${d.verifier.kind}/${d.verifier.model}).`,
+    ];
+    if (result.unsupported.length > 0) {
+      const claims = result.unsupported
+        .slice(0, 5)
+        .map((u) => `• ${u.sentence}`)
+        .join("\n");
+      lines.push("", "Unverified statements:", claims);
+    }
+    const sources = [
+      ...new Set(
+        evidence
+          .filter((e) => e.text.trim().length > 0)
+          .slice(0, 5)
+          .map((e) =>
+            e.marker !== undefined
+              ? `• [${e.marker}] ${e.source}`
+              : `• ${e.source}`,
+          ),
+      ),
+    ];
+    if (sources.length > 0) {
+      lines.push("", "Sources consulted:", sources.join("\n"));
+    }
+    return lines.join("\n");
+  }
 
   async evaluate(
     answer: string,
     sources: string[],
     signal?: AbortSignal,
+    evidence?: ClaimEvidence[],
   ): Promise<GroundednessReport> {
     let result: GroundednessResult;
+    let claimsDetail: GroundednessClaimsDetail | undefined;
     if (this.options.groundednessType === "semantic") {
       if (this.options.embedder === undefined) {
         this.logger?.warn(
@@ -563,19 +735,64 @@ class GroundednessGateImpl implements GroundednessGate {
           signal,
         );
       }
+    } else if (this.options.groundednessType === "claims") {
+      if (this.options.claimsRunner === undefined) {
+        // Bootstrap could not build a verifier (or a unit test left the runner
+        // unset). A deployment that set GROUNDEDNESS_TYPE=claims keeps the
+        // lexical score and is told so rather than being shown a claim-based
+        // number that was never computed.
+        this.logger?.warn(
+          "GROUNDEDNESS_TYPE=claims is configured but no claim verifier is wired; scoring lexically.",
+        );
+        result = checkGroundedness(answer, sources, this.options);
+      } else {
+        const ev =
+          evidence ?? GroundednessGateImpl.evidenceFromSources(sources);
+        const payload = await this.options.claimsRunner(answer, ev, signal);
+        result = payload.result;
+        claimsDetail = {
+          set: payload.set,
+          decomposition: payload.decomposition,
+          grounding: payload.grounding,
+        };
+      }
     } else {
       result = checkGroundedness(answer, sources, this.options);
     }
 
-    if (result.passed || result.noSources) return result;
+    // Abstain policy (T3.4): claims mode only — replacing an answer on the
+    // strength of a lexical containment floor would withhold answers over a
+    // heuristic, so outside the claims type "abstain" acts like "block".
+    const abstained =
+      this.mode === "abstain" &&
+      claimsDetail !== undefined &&
+      !result.noSources &&
+      result.score < this.abstainThreshold;
 
-    this.logger?.warn("Ungrounded answer detected", {
-      score: result.score,
-      checked: result.checkedSentences,
-      unsupported: result.unsupported.length,
-    });
+    if (!result.passed && !result.noSources) {
+      this.logger?.warn("Ungrounded answer detected", {
+        score: result.score,
+        checked: result.checkedSentences,
+        unsupported: result.unsupported.length,
+      });
+    }
 
-    if (this.mode === "block") {
+    if (abstained) {
+      return {
+        ...result,
+        ...(claimsDetail !== undefined ? { claims: claimsDetail } : {}),
+        abstainResponse: this.buildAbstainResponse(
+          result,
+          claimsDetail as GroundednessClaimsDetail,
+          evidence ?? GroundednessGateImpl.evidenceFromSources(sources),
+        ),
+      };
+    }
+    if (result.passed || result.noSources) {
+      return claimsDetail !== undefined ? { ...result, claims: claimsDetail } : result;
+    }
+
+    if (this.mode === "block" || this.mode === "abstain") {
       const claims = result.unsupported
         .slice(0, 5)
         .map((u) => `• ${u.sentence}`)
@@ -583,10 +800,17 @@ class GroundednessGateImpl implements GroundednessGate {
       const footer =
         `\n\n---\n⚠️ **Note:** parts of this answer ` +
         `(${result.unsupported.length} statement(s), score ${(result.score * 100).toFixed(0)}%) ` +
-        `could not be supported by the retrieved sources and may be unreliable:\n${claims}`;
-      return { ...result, warningFooter: footer };
+        `could not be supported by the retrieved sources and may be unreliable:\n${claims}` +
+        (claimsDetail !== undefined
+          ? `\n(verified per claim by ${claimsDetail.set.verifier.kind}/${claimsDetail.set.verifier.model})`
+          : "");
+      return {
+        ...result,
+        warningFooter: footer,
+        ...(claimsDetail !== undefined ? { claims: claimsDetail } : {}),
+      };
     }
-    return result;
+    return claimsDetail !== undefined ? { ...result, claims: claimsDetail } : result;
   }
 }
 
@@ -596,7 +820,7 @@ export interface GroundednessConfig {
   sentenceSupportThreshold?: number;
   passThreshold?: number;
   minContentTokens?: number;
-  groundednessType?: "lexical" | "semantic" | "llm";
+  groundednessType?: "lexical" | "semantic" | "llm" | "claims";
   semanticThreshold?: number;
   /**
    * Maximum number of source sentences to embed when using semantic mode.
@@ -605,6 +829,25 @@ export interface GroundednessConfig {
   maxSourceChunks?: number;
   embedder?: Embedder;
   llmModel?: LanguageModel;
+  /**
+   * Claims evaluator for `groundednessType: "claims"` (T3.4). Production code
+   * passes `createClaimsAnswerStageRunner(...)` from `graph/claims/answer-stage.ts`;
+   * the gate never imports that module itself (cycle guard, see
+   * {@link GroundednessOptions.claimsRunner}).
+   */
+  claimsRunner?: GroundednessOptions["claimsRunner"];
+  /**
+   * `GROUNDEDNESS_ABSTAIN_THRESHOLD` — share of verified claims an answer
+   * needs in "abstain" mode before it is delivered. Defaults to
+   * `passThreshold`; calibrate it (T2.2) rather than reusing the pass
+   * threshold blindly.
+   */
+  abstainThreshold?: number;
+  /**
+   * `GROUNDEDNESS_ABSTAIN_RESPONSE` — intro line of the abstention answer.
+   * The grounding summary and the consulted sources are appended by the gate.
+   */
+  abstainResponse?: string;
 }
 
 /**
@@ -630,11 +873,25 @@ export function createGroundednessGate(
       config.maxSourceChunks ?? DEFAULT_GROUNDEDNESS_OPTIONS.maxSourceChunks,
     embedder: config.embedder,
     llmModel: config.llmModel,
+    claimsRunner: config.claimsRunner,
   };
   logger?.info("Groundedness gate enabled", {
     mode: config.mode ?? "annotate",
     type: options.groundednessType,
     passThreshold: options.passThreshold,
+    ...(config.mode === "abstain"
+      ? {
+          abstainThreshold:
+            config.abstainThreshold ??
+            (config.passThreshold ?? DEFAULT_GROUNDEDNESS_OPTIONS.passThreshold),
+        }
+      : {}),
   });
-  return new GroundednessGateImpl(config.mode ?? "annotate", options, logger);
+  return new GroundednessGateImpl(
+    config.mode ?? "annotate",
+    options,
+    logger,
+    config.abstainThreshold ?? options.passThreshold,
+    config.abstainResponse,
+  );
 }

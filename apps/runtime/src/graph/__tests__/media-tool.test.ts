@@ -320,7 +320,7 @@ describe("uniqueMediaToolKey", () => {
 // ---------------------------------------------------------------------------
 // Images-API media tools (`mode: image-generation` / `image-edit`)
 //
-// A dedicated image server (mflux behind LiteLLM, DALL·E, gpt-image) answers
+// A dedicated image server (mflux behind a gateway, DALL·E, gpt-image) answers
 // only on the OpenAI *images* API. The chat path above can never reach it — a
 // chat provider does not parse image output — so these tools run
 // `generateImage()` on an injected `ImageModelV4` instead. What is under test
@@ -393,7 +393,7 @@ function nodeWithImagesTool(
           name: mode === "image-edit" ? "edit_image" : "generate_image",
           mode,
           defaultSize: "1024x1024",
-          llm: { provider: "litellm", model: "qwen-image" },
+          llm: { provider: "gateway", model: "qwen-image" },
           ...overrides,
         },
       ],
@@ -607,7 +607,7 @@ describe("media tools — images API (mode image-generation)", () => {
       { toolCallId: "call-1" },
     );
     expect(llmCalls).toHaveLength(1);
-    expect(llmCalls[0]?.[0]).toBe("litellm");
+    expect(llmCalls[0]?.[0]).toBe("gateway");
     expect(llmCalls[0]?.[1]).toBe("qwen-image");
     expect(llmCalls[0]?.[3]).toBe(0);
     expect(llmCalls[0]?.[4]).toBe(0);
@@ -627,7 +627,7 @@ describe("media tools — images API (mode image-generation)", () => {
           usage: { inputTokens: 1_000, outputTokens: 2_000, totalTokens: 3_000 },
         }),
       emit: async () => {},
-      pricingOverrides: { "litellm/qwen-image": { prompt: 1, completion: 1 } },
+      pricingOverrides: { "gateway/qwen-image": { prompt: 1, completion: 1 } },
       metrics: {
         recordLlmCall: (...a: unknown[]) => {
           llmCalls.push(a);
@@ -867,12 +867,12 @@ describe("editMediaToolNames", () => {
           {
             name: "generate_image",
             mode: "image-generation",
-            llm: { provider: "litellm", model: "qwen-image" },
+            llm: { provider: "gateway", model: "qwen-image" },
           },
           {
             name: "edit_image",
             mode: "image-edit",
-            llm: { provider: "litellm", model: "qwen-image-edit" },
+            llm: { provider: "gateway", model: "qwen-image-edit" },
           },
         ],
       },
@@ -894,7 +894,7 @@ describe("editMediaToolNames", () => {
           {
             name: "edit_image",
             mode: "image-edit",
-            llm: { provider: "litellm", model: "b" },
+            llm: { provider: "gateway", model: "b" },
           },
         ],
       },

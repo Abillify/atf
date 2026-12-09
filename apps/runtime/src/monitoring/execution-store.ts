@@ -24,6 +24,7 @@ import {
   FLOW_END_NODE_ID,
   RESPONSE_NODE_ID,
 } from "../types/monitoring.js";
+import type { ContentLoggingMode } from "../types/content-logging.js";
 import type { Database } from "../db/database.js";
 import type { Logger } from "../observability/logger.js";
 import {
@@ -235,6 +236,13 @@ export interface ExecutionEventMeta {
   sessionId?: string;
   /** Verified token issuer (`iss`); lets self-service erasure scope `sub`. */
   issuer?: string;
+  /**
+   * T14.12: content-logging mode of the tenant/key that ran the request.
+   * `"metadata-only"` makes the monitoring service strip every text field
+   * (prompt, response, user prompt preview, tool arguments) before the event
+   * is persisted to the execution history or broadcast to dashboards.
+   */
+  contentLogging?: ContentLoggingMode;
 }
 
 /**

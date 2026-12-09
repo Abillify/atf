@@ -36,6 +36,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { parseFlowFile, resolveConfigFile } from "../src/util/parse-flow-file.js";
 import { validateFlow } from "../src/graph/flow-validator.js";
+import { lintFlow, type LintOptions } from "../src/graph/flow-lint.js";
 import { validateFlowSource } from "../src/graph/flow-parser/validate.js";
 import {
   resolveFlowIncludes,
@@ -62,6 +63,11 @@ import {
   type CapturedBenchCase,
 } from "../src/eval/bench-capture.js";
 import type { DebugTrace } from "../src/types/debug-trace.js";
+import {
+  calibrationReport,
+  parseCalibrationLabels,
+  type CalibrationReport,
+} from "../src/eval/judge-calibration.js";
 import { computeFlowDigest } from "../src/graph/flow-revision.js";
 import { resolveFlowFile } from "../src/graph/flow-parser/loader.js";
 import { createHttpExecutor } from "../src/eval/run.js";
@@ -84,6 +90,15 @@ import {
   type Ed25519EvidenceKey,
 } from "../src/observability/evidence-key.js";
 import type { FlowDefinition } from "../src/types/flow.js";
+import { ToolAuthzPolicySchema } from "../src/graph/tool-authz.js";
+import { resolvePolicyChain } from "../src/compliance/policy-resolver.js";
+import {
+  parseInvariantFile,
+  parseToolInventory,
+  proveInvariants,
+  signPolicyProof,
+  type PolicyProofReport,
+} from "../src/policy/policy-prove.js";
 
 // ---------------------------------------------------------------------------
 // ANSI helpers
@@ -119,6 +134,8 @@ interface ParsedArgs {
   help: boolean;
   /** validate: fail when an entry flow has no semantic `metadata.version`. */
   requireVersion: boolean;
+  /** validate: also print lint hints (warnings only; the exit code is unchanged). */
+  lint: boolean;
   /** verify-bundle: JWKS (http(s) URL or local file) with the Ed25519 evidence key. */
   jwks?: string;
   /** verify-bundle: key id to select from the JWKS (default: the bundle's kid). */
@@ -143,6 +160,20 @@ interface ParsedArgs {
   append: boolean;
   /** bench capture: allow personal data in the captured input. */
   allowRaw: boolean;
+  /** judge calibrate: JSON labels file with human vs judge verdicts. */
+  labels?: string;
+  /** policy prove: invariants file. */
+  invariants?: string;
+  /** policy prove: tool inventory file. */
+  toolsFile?: string;
+  /** policy prove: tool-authorization policy (default `<flows-dir>/tool-authz.json`). */
+  toolAuthzFile?: string;
+  /** policy prove: compliance policy (default `<flows-dir>/compliance-policy.*`). */
+  compliancePolicyFile?: string;
+  /** policy prove: providers that count as local. */
+  localProviders?: string;
+  /** policy prove: the runtime's APPROVAL_REQUIRE_TOOLS. */
+  approvalRequireTools?: string;
 }
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -155,6 +186,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     json: false,
     help: false,
     requireVersion: false,
+    lint: false,
     executions: [],
     append: false,
     allowRaw: false,
@@ -166,6 +198,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (a === "--help" || a === "-h") { result.help = true; i++; continue; }
     if (a === "--json") { result.json = true; i++; continue; }
     if (a === "--require-version") { result.requireVersion = true; i++; continue; }
+    if (a === "--lint") { result.lint = true; i++; continue; }
     if (a === "--server" && i + 1 < args.length) { result.server = args[++i] ?? ""; i++; continue; }
     if (a === "--token" && i + 1 < args.length) { result.token = args[++i] ?? ""; i++; continue; }
     if (a === "--jwks" && i + 1 < args.length) {
@@ -188,6 +221,13 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (a === "--execution" && i + 1 < args.length) { result.executions.push(args[++i] ?? ""); i++; continue; }
     if (a === "--append") { result.append = true; i++; continue; }
     if (a === "--allow-raw") { result.allowRaw = true; i++; continue; }
+    if (a === "--labels" && i + 1 < args.length) { result.labels = args[++i] ?? ""; i++; continue; }
+    if (a === "--invariants" && i + 1 < args.length) { result.invariants = args[++i] ?? ""; i++; continue; }
+    if (a === "--tools" && i + 1 < args.length) { result.toolsFile = args[++i] ?? ""; i++; continue; }
+    if (a === "--tool-authz" && i + 1 < args.length) { result.toolAuthzFile = args[++i] ?? ""; i++; continue; }
+    if (a === "--compliance-policy" && i + 1 < args.length) { result.compliancePolicyFile = args[++i] ?? ""; i++; continue; }
+    if (a === "--local-providers" && i + 1 < args.length) { result.localProviders = args[++i] ?? ""; i++; continue; }
+    if (a === "--approval-require-tools" && i + 1 < args.length) { result.approvalRequireTools = args[++i] ?? ""; i++; continue; }
     if (!result.command && !a.startsWith("-")) { result.command = a; i++; continue; }
     if (!a.startsWith("-")) { result.positional.push(a); i++; continue; }
     i++;
@@ -504,6 +544,37 @@ export function registerProvidersFromEnv(): void {
   setProviderRegistry(parsed.data);
 }
 
+/** Inventory and policy for `validate --lint` (both optional). */
+function loadLintOptions(args: ParsedArgs, flowsDir: string): LintOptions {
+  const options: LintOptions = { env: process.env };
+  const read = (file: string, what: string): unknown => {
+    try {
+      return /\.ya?ml$/i.test(file) ? parseFlowFile(file) : JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch (err) {
+      throw new Error(`${what} is not readable: ${file} (${err instanceof Error ? err.message : String(err)})`);
+    }
+  };
+  if (args.toolsFile) options.tools = parseToolInventory(read(args.toolsFile, "tool inventory"));
+  const authzFile = args.toolAuthzFile ?? path.join(findFlowsDir(flowsDir), "tool-authz.json");
+  if (args.toolAuthzFile !== undefined || fs.existsSync(authzFile)) {
+    options.toolAuthz = ToolAuthzPolicySchema.parse(read(authzFile, "tool-authorization policy"));
+  }
+  return options;
+}
+
+/** Lint hints of one flow file as validation warnings. A file that cannot be resolved yields none (validate reports why). */
+function lintFlowFile(file: string, options: LintOptions): FlowIssue[] {
+  const raw = loadFlowFile(file);
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return [];
+  const flowsDir = findFlowsDir(file);
+  try {
+    resolveFlowIncludes(raw as Record<string, unknown>, flowsDir, path.relative(flowsDir, file), () => {});
+  } catch {
+    return [];
+  }
+  return lintFlow(raw, options).map((f) => ({ path: f.path, message: `[lint ${f.rule}] ${f.message}` }));
+}
+
 /** validate: check flow files offline without a running server. */
 async function cmdValidate(args: ParsedArgs): Promise<number> {
   const [target] = args.positional;
@@ -539,6 +610,19 @@ async function cmdValidate(args: ParsedArgs): Promise<number> {
     return 1;
   }
 
+  let lintOptions: LintOptions = { env: process.env };
+  if (args.lint) {
+    try {
+      lintOptions = loadLintOptions(args, targetStat.isDirectory() ? target : path.dirname(target));
+    } catch (err) {
+      console.error(`${fail} ${err instanceof Error ? err.message : String(err)}`);
+      return 1;
+    }
+    if (!args.json && lintOptions.tools === undefined) {
+      console.log(`${info} ${dim("lint: the write-tool rule needs a tool inventory (--tools <file>); it is skipped")}`);
+    }
+  }
+
   let exitCode = 0;
   // A named provider only resolves when the deployment's PROVIDERS JSON is in
   // the environment; remember that this run failed on it so the operator is
@@ -551,6 +635,7 @@ async function cmdValidate(args: ParsedArgs): Promise<number> {
     if (!process.env.PROVIDERS && report.errors.some((e) => e.message === PROVIDER_UNRESOLVED_MESSAGE)) {
       missingProviders = true;
     }
+    if (args.lint) report.warnings.push(...lintFlowFile(file, lintOptions));
     if (args.requireVersion) {
       const problem = flowVersionProblem(loadFlowFile(file));
       if (problem !== undefined) {
@@ -1572,6 +1657,13 @@ async function cmdFlowsRelease(args: ParsedArgs): Promise<number> {
     console.error(`${fail} flows release requires --flows-dir <dir>`);
     return 1;
   }
+  // The head digest is taken over the RESOLVED definition, which runs schema
+  // validation — and a flow whose `llm.provider` names a PROVIDERS instance
+  // only validates when that registry is populated, exactly like `validate`.
+  // Without this, `flows release` fails offline on any named-provider flow with
+  // "provider must be a configured PROVIDERS name" even though the server loads
+  // it fine.
+  registerProvidersFromEnv();
 
   const flowPath = resolveConfigFile(flowsDir, flowId);
   if (flowPath === null) {
@@ -1789,6 +1881,176 @@ async function cmdFlowsRelease(args: ParsedArgs): Promise<number> {
 }
 
 // ---------------------------------------------------------------------------
+// policy prove
+// ---------------------------------------------------------------------------
+
+/** Split a comma-separated option into trimmed, non-empty entries. */
+function csv(value: string | undefined): string[] {
+  return (value ?? "").split(",").map((x) => x.trim()).filter((x) => x !== "");
+}
+
+/**
+ * policy prove: check stated invariants over the tools, flows and policies of
+ * a deployment (ADR 0051, bounded enumeration). Exit 0 = every invariant
+ * holds, 1 = a counterexample was found or a flow could not be analysed,
+ * 2 = usage or input error.
+ */
+async function cmdPolicyProve(args: ParsedArgs): Promise<number> {
+  const usage = (message: string): number => {
+    console.error(`${fail} ${message}`);
+    return 2;
+  };
+  if (!args.invariants) return usage("Usage: policy prove --invariants <file> [--flows-dir <dir>] [--tools <file>] [--tool-authz <file>] [--compliance-policy <file>] [--local-providers a,b] [--approval-require-tools a,b] [--signing-key-file <file>] [--out <file>] [--json]");
+  const flowsDir = args.flowsDir && args.flowsDir !== "" ? args.flowsDir : "flows";
+  if (!fs.existsSync(flowsDir) || !fs.statSync(flowsDir).isDirectory()) return usage(`Flows directory not found: ${flowsDir}`);
+
+  const readJson = (file: string, what: string): unknown => {
+    let text: string;
+    try {
+      text = fs.readFileSync(file, "utf8");
+    } catch {
+      throw new Error(`cannot read ${what}: ${file}`);
+    }
+    try {
+      return /\.ya?ml$/i.test(file) ? parseFlowFile(file) : JSON.parse(text);
+    } catch (err) {
+      throw new Error(`${what} is not valid: ${file} (${err instanceof Error ? err.message : String(err)})`);
+    }
+  };
+
+  let invariantsRaw: unknown;
+  let parsedInvariants: ReturnType<typeof parseInvariantFile>;
+  let tools: ReturnType<typeof parseToolInventory> = [];
+  let toolsRaw: unknown = [];
+  let toolAuthz: ReturnType<typeof ToolAuthzPolicySchema.parse> | undefined;
+  let compliance: ReturnType<typeof resolvePolicyChain>["policy"] | undefined;
+  try {
+    invariantsRaw = readJson(args.invariants, "invariants file");
+    parsedInvariants = parseInvariantFile(invariantsRaw);
+    if (args.toolsFile) {
+      toolsRaw = readJson(args.toolsFile, "tool inventory");
+      tools = parseToolInventory(toolsRaw);
+    }
+    const authzFile = args.toolAuthzFile ?? path.join(flowsDir, "tool-authz.json");
+    if (args.toolAuthzFile !== undefined || fs.existsSync(authzFile)) {
+      toolAuthz = ToolAuthzPolicySchema.parse(readJson(authzFile, "tool-authorization policy"));
+    }
+    const complianceFile = args.compliancePolicyFile ?? resolveConfigFile(flowsDir, "compliance-policy") ?? undefined;
+    if (complianceFile !== undefined) compliance = resolvePolicyChain(flowsDir, complianceFile).policy;
+  } catch (err) {
+    return usage(err instanceof Error ? err.message : String(err));
+  }
+
+  let signingKey: Ed25519EvidenceKey | undefined;
+  if (args.signingKeyFile) {
+    try {
+      signingKey = parseEvidenceSigningKey(fs.readFileSync(args.signingKeyFile, "utf8").trim());
+    } catch (err) {
+      return usage(`Failed to read signing key ${args.signingKeyFile}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (signingKey === undefined) return usage(`Signing key file ${args.signingKeyFile} is empty`);
+  }
+
+  registerProvidersFromEnv();
+  const flows: FlowDefinition[] = [];
+  const skipped: Array<{ file: string; reason: string }> = [];
+  for (const file of collectFlowFiles(flowsDir)) {
+    try {
+      flows.push(resolveFlowFile(file));
+    } catch (err) {
+      skipped.push({ file: path.basename(file), reason: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  const localFromFile = parsedInvariants.localProviders ?? [];
+  const localProviders = new Set([...(csv(args.localProviders).length > 0 ? csv(args.localProviders) : localFromFile.length > 0 ? localFromFile : ["ollama"])]);
+  const report: PolicyProofReport = proveInvariants(
+    {
+      flows,
+      ...(toolAuthz !== undefined ? { toolAuthz } : {}),
+      ...(compliance !== undefined ? { compliance } : {}),
+      tools,
+      localProviders,
+      approvalRequireTools: csv(args.approvalRequireTools),
+    },
+    parsedInvariants.invariants,
+    {
+      createdAt: new Date().toISOString(),
+      skipped,
+      digests: { invariants: invariantsRaw, flows: flows.map((f) => computeFlowDigest(f)).sort(), tools: toolsRaw },
+    },
+  );
+
+  let outPath: string | undefined;
+  const document = signingKey !== undefined && report.verdict !== "incomplete" ? signPolicyProof(report, signingKey) : report;
+  if (document !== report || (args.out !== undefined && args.out !== "")) {
+    outPath = args.out !== undefined && args.out !== "" ? args.out : path.join(process.cwd(), "policy-proof.json");
+    try {
+      fs.writeFileSync(outPath, `${JSON.stringify(document, null, 2)}\n`, "utf8");
+    } catch (err) {
+      return usage(`Failed to write ${outPath}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  if (args.json) {
+    console.log(JSON.stringify(document, null, 2));
+  } else {
+    console.log(`${bold("policy prove")} — bounded enumeration over ${report.universe.tools} tool(s), ${report.universe.flows} flow(s), ${report.universe.roles.length} role(s)\n`);
+    for (const r of report.results) {
+      const icon = r.status === "holds" ? ok : fail;
+      console.log(`${icon} ${bold(r.id)} — ${r.forall} ${JSON.stringify(r.where)} require ${r.require}: ${r.status} (${r.checked} checked)`);
+      for (const ce of r.counterexamples.slice(0, 5)) console.log(`     ${dim(JSON.stringify(ce))}`);
+      if (r.counterexamples.length > 5 || r.truncated) console.log(`     ${dim(`… ${r.truncated ? "more than " : ""}${r.counterexamples.length} counterexample(s); the full list is in the JSON output`)}`);
+    }
+    for (const s of report.skipped) console.log(`${warn} ${c.yellow}not analysed${c.reset} ${s.file}: ${s.reason}`);
+    if (report.skipped.length > 0 && !process.env.PROVIDERS) console.log(`${warn} ${c.yellow}hint:${c.reset} PROVIDERS is not set; flows that name a provider instance cannot be analysed without it.`);
+    console.log(`\n${report.verdict === "holds" ? ok : fail} verdict: ${bold(report.verdict)}${"signature" in document ? ` — signed (kid ${document.signature.kid})` : ""}`);
+    if (outPath !== undefined) console.log(`${ok} Written to ${outPath}`);
+  }
+  return report.verdict === "holds" ? 0 : 1;
+}
+
+// ---------------------------------------------------------------------------
+// judge calibrate
+// ---------------------------------------------------------------------------
+
+async function cmdJudgeCalibrate(args: ParsedArgs): Promise<number> {
+  if (args.labels === undefined || args.labels.length === 0) {
+    console.error(`${fail} judge calibrate requires --labels <file>`);
+    return 1;
+  }
+  let raw: string;
+  try {
+    raw = fs.readFileSync(args.labels, "utf8");
+  } catch (err) {
+    console.error(
+      `${fail} Cannot read labels file ${args.labels}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 1;
+  }
+  let report: CalibrationReport;
+  try {
+    report = calibrationReport(parseCalibrationLabels(raw));
+  } catch (err) {
+    console.error(`${fail} ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+  if (args.json) {
+    console.log(JSON.stringify(report, null, 2));
+    return 0;
+  }
+  console.log(`${ok} Judge calibration over ${report.count} labelled verdict(s):`);
+  console.log(`  Cohen's kappa (categorical): ${report.kappa.toFixed(4)}`);
+  if (report.rho !== undefined) {
+    console.log(`  Spearman rho (numeric, ${report.rhoCount} rows):  ${report.rho.toFixed(4)}`);
+  } else {
+    console.log("  Spearman rho: n/a (needs ≥ 2 rows with numeric human AND judge labels)");
+  }
+  console.log("  Interpretation: κ/ρ near 1 = judge tracks the humans; near 0 = no better than chance.");
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
 // Help
 // ---------------------------------------------------------------------------
 
@@ -1800,7 +2062,7 @@ ${bold("Usage:")}
   bun run scripts/cli.ts <command> [options]
 
 ${bold("Commands:")}
-  ${bold("validate")} <file|dir> [--require-version]  Validate flow YAML/JSON files offline (--require-version: metadata.version must be x.y.z)
+  ${bold("validate")} <file|dir> [--require-version] [--lint]  Validate flow YAML/JSON files offline (--require-version: metadata.version must be x.y.z; --lint: add hints, warnings only; with --tools/--tool-authz it checks write tools)
   ${bold("diff")} <fileA> <fileB>            Show structural diff between two flows
   ${bold("deploy")} <file>                   Validate + publish a flow to a server
   ${bold("test")} <flowId>                   Send a test message to a flow
@@ -1812,6 +2074,8 @@ ${bold("Commands:")}
   ${bold("flows release")} <flowId>          Run a flow's bench file against a server as a release gate (--flows-dir, --base, --baseline; the flow's slo supplies thresholds the bench file omits)
   ${bold("citations impact")}               List past answers whose cited passages changed or disappeared (--since, --base-ref)
   ${bold("bench capture")}                 Turn executions into bench cases for flows release (--execution, --out, --append, --allow-raw)
+  ${bold("policy prove")}                 Check invariants over tools, flows and policies by bounded enumeration (--invariants, --flows-dir, --tools, --signing-key-file, --out)
+  ${bold("judge calibrate")}              Score judge verdicts against human labels: Cohen's κ + Spearman ρ (--labels <file>)
 
 ${bold("Options:")}
   --server <url>                    Backend base URL (default: AIPERATOR_SERVER env or http://localhost:3000)
@@ -1832,6 +2096,11 @@ ${bold("Options:")}
   --execution <id>                  Execution to capture, repeatable (bench capture)
   --append                          Add captured cases to an existing bench file (bench capture; without it an existing file is refused)
   --allow-raw                       Keep personal data in captured inputs (bench capture; refused without it)
+  --invariants <file>               Invariants to check (policy prove)
+  --tools <file>                    Tool inventory with annotations, e.g. saved tools/list results (policy prove)
+  --tool-authz <file>, --compliance-policy <file>  Policies to check; default: tool-authz.json and compliance-policy.* in --flows-dir (policy prove)
+  --local-providers <a,b>           Providers that count as local, default ollama (policy prove)
+  --approval-require-tools <a,b>    The runtime's APPROVAL_REQUIRE_TOOLS (policy prove)
   --json                            Output raw JSON
   --help, -h                        Show this help
 
@@ -1929,6 +2198,28 @@ async function main(): Promise<void> {
         exitCode = await cmdBenchCapture(args);
       } else {
         console.error(`${fail} Unknown bench subcommand: ${sub ?? "(none)"} — expected "capture"`);
+        showHelp();
+        exitCode = 1;
+      }
+      break;
+    }
+    case "policy": {
+      const sub = args.positional.shift();
+      if (sub === "prove") {
+        exitCode = await cmdPolicyProve(args);
+      } else {
+        console.error(`${fail} Unknown policy subcommand: ${sub ?? "(none)"} — expected "prove"`);
+        showHelp();
+        exitCode = 1;
+      }
+      break;
+    }
+    case "judge": {
+      const sub = args.positional.shift();
+      if (sub === "calibrate") {
+        exitCode = await cmdJudgeCalibrate(args);
+      } else {
+        console.error(`${fail} Unknown judge subcommand: ${sub ?? "(none)"} — expected "calibrate"`);
         showHelp();
         exitCode = 1;
       }

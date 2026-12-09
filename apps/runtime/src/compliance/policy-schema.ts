@@ -139,6 +139,22 @@ const ModelRuleSchema = z.object({
   description: z.string().optional(),
 });
 
+const PolicyScopeSchema = z.object({
+  /**
+   * Tenant id this scope covers. "*" = all tenants; supports the same
+   * "*" prefix/suffix wildcards as tool patterns (e.g. "crm-*").
+   */
+  tenant: z.string().min(1).optional(),
+  /** Flow id this scope covers; supports "*" wildcards (e.g. "support-*"). */
+  flow: z.string().min(1).optional(),
+  /** LLM provider id this scope covers; supports "*" wildcards. */
+  provider: z.string().min(1).optional(),
+  /** Model id this scope covers; supports "*" wildcards (e.g. "gpt-4*"). */
+  model: z.string().min(1).optional(),
+  /** Human-readable description for audit reports. */
+  description: z.string().optional(),
+});
+
 // ---------------------------------------------------------------------------
 // Top-level policy schema
 // ---------------------------------------------------------------------------
@@ -158,6 +174,24 @@ export const CompliancePolicySchema = z.object({
    * Default true (fail-closed). Set to false only in development.
    */
   failClosed: z.boolean().default(true),
+  /**
+   * Optional base policy this file inherits from (resolved relative to this
+   * file's directory, `.yaml`/`.yml`/`.json` extension optional; the target
+   * must stay inside the flows directory). The loader merges the base rules
+   * under this file's rules — this file's entries win for first-match rule
+   * kinds (data/approval/retention/audit), model rules combine as a union —
+   * and strips nothing else. Absent means no inheritance: the file is the
+   * whole policy, exactly as before this field existed.
+   */
+  extends: z.string().min(1).optional(),
+  /**
+   * Optional list of scopes this policy governs. Absent or empty = global
+   * (unchanged behavior). When present, the policy's rules only apply to
+   * requests matching at least one scope entry; fields a request does not
+   * carry are treated as matching (a scoped policy still covers requests
+   * whose tenant/flow is unknown, so scoping can never open a bypass).
+   */
+  scopes: z.array(PolicyScopeSchema).min(1).optional(),
   dataRules: z.array(DataRuleSchema).optional(),
   approvalRules: z.array(ApprovalRuleSchema).optional(),
   retentionRules: z.array(RetentionRuleSchema).optional(),
@@ -166,6 +200,7 @@ export const CompliancePolicySchema = z.object({
 });
 
 export type CompliancePolicy = z.infer<typeof CompliancePolicySchema>;
+export type PolicyScope = z.infer<typeof PolicyScopeSchema>;
 export type DataRule = z.infer<typeof DataRuleSchema>;
 export type ApprovalRule = z.infer<typeof ApprovalRuleSchema>;
 export type RetentionRule = z.infer<typeof RetentionRuleSchema>;

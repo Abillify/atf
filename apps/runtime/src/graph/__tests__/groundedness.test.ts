@@ -202,6 +202,233 @@ describe("createGroundednessGate", () => {
     expect(report.passed).toBe(true);
   });
 
+  test("the claims type scores lexically when no verifier is wired", async () => {
+    const warnings: string[] = [];
+    const logger = {
+      warn: (message: string) => warnings.push(message),
+      info: () => {},
+      error: () => {},
+      debug: () => {},
+    } as unknown as import("../../observability/logger.js").Logger;
+    const gate = mustCreateGroundednessGate(
+      {
+        enabled: true,
+        groundednessType: "claims",
+        minContentTokens: 2,
+      },
+      logger,
+    );
+    const report = await gate.evaluate("The capital of France is Paris.", [
+      "Paris is the capital of France.",
+    ]);
+    // Without a claimsRunner (bootstrap could not build a verifier) the gate
+    // keeps the lexical score and states the gap rather than hiding it.
+    expect(report.passed).toBe(true);
+    expect(report.claims).toBeUndefined();
+    expect(warnings.some((w) => w.includes("GROUNDEDNESS_TYPE=claims"))).toBe(
+      true,
+    );
+  });
+
+  test("claims runner verdicts surface in the report (annotate mode)", async () => {
+    const gate = mustCreateGroundednessGate({
+      enabled: true,
+      groundednessType: "claims",
+      claimsRunner: async () => ({
+        result: {
+          score: 0.5,
+          checkedSentences: 2,
+          groundedSentences: 1,
+          unsupported: [{ sentence: "Zweite Aussage.", support: 0, grounded: false }],
+          noSources: false,
+          passed: false,
+        },
+        set: {
+          verifier: { kind: "lexical", model: "scripted" },
+          fail_mode: "open",
+          results: [],
+          claims_total: 2,
+          supported: 1,
+          contradicted: 0,
+          unverifiable: 1,
+          errored: 0,
+          no_evidence: false,
+          supported_ratio: 0.5,
+        },
+        decomposition: { decomposer: "deterministic" },
+        grounding: {
+          verifier: { kind: "lexical", model: "scripted" },
+          claims: [],
+          supported_ratio: 0.5,
+        },
+      }),
+    });
+    const report = await gate.evaluate(
+      "Erste Aussage. Zweite Aussage.",
+      ["Belegtext."],
+      undefined,
+      [{ marker: 1, source: "Dok A", text: "Belegtext." }],
+    );
+    expect(report.score).toBe(0.5);
+    expect(report.passed).toBe(false);
+    // Annotate mode: verdict detail travels, the answer is never altered.
+    expect(report.warningFooter).toBeUndefined();
+    expect(report.abstainResponse).toBeUndefined();
+    expect(report.claims?.set.verifier.model).toBe("scripted");
+    expect(report.claims?.set.supported_ratio).toBe(0.5);
+    expect(report.claims?.decomposition.decomposer).toBe("deterministic");
+  });
+
+  test("abstain mode replaces the answer below the abstain threshold", async () => {
+    const gate = mustCreateGroundednessGate({
+      enabled: true,
+      mode: "abstain",
+      groundednessType: "claims",
+      abstainThreshold: 0.8,
+      abstainResponse: "Das kann ich nicht belegt beantworten.",
+      claimsRunner: async () => ({
+        result: {
+          score: 0.5,
+          checkedSentences: 2,
+          groundedSentences: 1,
+          unsupported: [{ sentence: "Zweite Aussage.", support: 0, grounded: false }],
+          noSources: false,
+          passed: false,
+        },
+        set: {
+          verifier: { kind: "llm", model: "judge-x" },
+          fail_mode: "open",
+          results: [],
+          claims_total: 2,
+          supported: 1,
+          contradicted: 0,
+          unverifiable: 1,
+          errored: 0,
+          no_evidence: false,
+          supported_ratio: 0.5,
+        },
+        decomposition: { decomposer: "deterministic" },
+        grounding: {
+          verifier: { kind: "llm", model: "judge-x" },
+          claims: [],
+          supported_ratio: 0.5,
+        },
+      }),
+    });
+    const report = await gate.evaluate(
+      "Erste Aussage. Zweite Aussage.",
+      ["Belegtext."],
+      undefined,
+      [{ marker: 1, source: "Dok A", text: "Belegtext." }],
+    );
+    expect(report.abstainResponse).toBeDefined();
+    const abstain = report.abstainResponse ?? "";
+    expect(abstain).toContain("Das kann ich nicht belegt beantworten.");
+    expect(abstain).toContain("1 of 2");
+    expect(abstain).toContain("judge-x");
+    expect(abstain).toContain("Zweite Aussage.");
+    expect(abstain).toContain("[1] Dok A");
+    // The draft answer itself is not additionally footed — it is replaced.
+    expect(report.warningFooter).toBeUndefined();
+  });
+
+  test("abstain mode delivers the answer at or above the threshold", async () => {
+    const gate = mustCreateGroundednessGate({
+      enabled: true,
+      mode: "abstain",
+      groundednessType: "claims",
+      abstainThreshold: 0.8,
+      claimsRunner: async () => ({
+        result: {
+          score: 0.8,
+          checkedSentences: 5,
+          groundedSentences: 4,
+          unsupported: [],
+          noSources: false,
+          passed: true,
+        },
+        set: {
+          verifier: { kind: "lexical", model: "scripted" },
+          fail_mode: "open",
+          results: [],
+          claims_total: 5,
+          supported: 4,
+          contradicted: 0,
+          unverifiable: 1,
+          errored: 0,
+          no_evidence: false,
+          supported_ratio: 0.8,
+        },
+        decomposition: { decomposer: "deterministic" },
+        grounding: {
+          verifier: { kind: "lexical", model: "scripted" },
+          claims: [],
+          supported_ratio: 0.8,
+        },
+      }),
+    });
+    const report = await gate.evaluate("Viele Aussagen.", ["Belegtext."]);
+    expect(report.abstainResponse).toBeUndefined();
+    expect(report.passed).toBe(true);
+  });
+
+  test("abstain outside the claims type acts like block (footer, no replacement)", async () => {
+    const gate = mustCreateGroundednessGate({
+      enabled: true,
+      mode: "abstain",
+      passThreshold: 0.9,
+      minContentTokens: 2,
+    });
+    const report = await gate.evaluate(
+      "The capital of France is Paris. Quantum entanglement powers the municipal trams through wormholes.",
+      ["The capital of France is Paris."],
+    );
+    // No claims verdict exists for a lexical score, so nothing is replaced —
+    // withholding an answer over a heuristic floor is not the contract.
+    expect(report.abstainResponse).toBeUndefined();
+    expect(report.warningFooter).toBeDefined();
+  });
+
+  test("abstain with no sources never replaces the answer", async () => {
+    const gate = mustCreateGroundednessGate({
+      enabled: true,
+      mode: "abstain",
+      groundednessType: "claims",
+      abstainThreshold: 0.9,
+      claimsRunner: async () => ({
+        result: {
+          score: 1,
+          checkedSentences: 0,
+          groundedSentences: 0,
+          unsupported: [],
+          noSources: true,
+          passed: true,
+        },
+        set: {
+          verifier: { kind: "lexical", model: "scripted" },
+          fail_mode: "open",
+          results: [],
+          claims_total: 0,
+          supported: 0,
+          contradicted: 0,
+          unverifiable: 0,
+          errored: 0,
+          no_evidence: true,
+          supported_ratio: 1,
+        },
+        decomposition: { decomposer: "deterministic" },
+        grounding: {
+          verifier: { kind: "lexical", model: "scripted" },
+          claims: [],
+          supported_ratio: 1,
+        },
+      }),
+    });
+    const report = await gate.evaluate("Freie Plauderei ohne Belege.", []);
+    expect(report.abstainResponse).toBeUndefined();
+    expect(report.noSources).toBe(true);
+  });
+
   test("maxSourceChunks is forwarded from gate config", async () => {
     let embeddedCount = 0;
     const trackingEmbedder = {

@@ -36,7 +36,7 @@ bun run --filter @atf/runtime build
 | Group | Purpose |
 | --- | --- |
 | `/v1/chat/completions` | OpenAI-compatible chat, streaming over SSE. Flows appear as models |
-| `/v1/responses` | Responses API surface |
+| `/v1/responses` | Responses API surface; with a job store, `background: true` submits a durable run — `GET /v1/responses/:id` polls status and partial progress, `POST /v1/responses/:id/cancel` cancels it |
 | `/v1/models` | Model listing (flows appear as models; `metadata.hidden` omits one) |
 | `/v1/jobs/:id` | Result of an asynchronous execution |
 | `/v1/media/:id` | Generated media |
@@ -47,6 +47,7 @@ bun run --filter @atf/runtime build
 | `/.well-known/atf-transaction-jwks.json` | Public keys for agent transaction tokens, so a Gate verifies them without a shared secret |
 | `/.well-known/atf-jwks.json` | Every public signing key above in one set, each with `kid`, `alg`, `use: "sig"` and `atf_purpose` (`evidence`, `erasure-receipt`, `decision-receipt`, `transaction`); the per-purpose endpoints stay |
 | `/v1/analysis-artifacts/*` | Stored analysis artifacts |
+| `/v1/embeddings`, `/v1/images/generations`, `/v1/rerank` | Governed proxy endpoints for a mapped model, per kind only when listed in `PROXY_ENDPOINTS` (experimental; no route at all otherwise) |
 | `/v1/me/*` | Self-service data access and erasure (DSAR) for the calling identity |
 | `/flows/*` | Flow listing, validation, versions, and Studio operations: source-form read and write-back, named drafts (`/flows/:id/drafts`), sub-flow files, test runs, node type catalog, variable and expression evaluation, Copilots |
 | `/triggers/*`, `/webhooks/git` | Scheduled and event-based starts; GitOps webhook (off unless GitOps is enabled) |
@@ -267,6 +268,50 @@ flow version passed its bench gate:
 
 ```bash
 bun run scripts/atf-verify.ts --release-receipt <flowId>.release-receipt.json --jwks <url|file>
+```
+
+## Policy proofs (experimental)
+
+`policy prove` checks stated invariants over the tools, flows and policies of a deployment and
+reports a concrete counterexample (tool, flow, node, role) when one fails. The Cedar WASM build has
+no SMT analysis (ADR 0051), so this is a bounded enumeration: the universe is the tool inventory
+plus every tool a flow references, all flows and nodes, and the roles the policies name.
+
+```bash
+# from apps/runtime
+bun run scripts/cli.ts policy prove --invariants invariants.json --flows-dir ./flows \
+  --tools tools.json [--tool-authz ./flows/tool-authz.json] [--compliance-policy ./flows/compliance-policy.yaml] \
+  [--local-providers ollama,vllm] [--approval-require-tools 'crm/*'] \
+  [--signing-key-file ./evidence.key] [--out ./policy-proof.json] [--json]
+```
+
+```json
+[
+  { "id": "destructive-needs-approval", "forall": "tool", "where": { "destructiveHint": true }, "require": "approval" },
+  { "id": "personal-data-stays-local", "forall": "flow", "where": { "dataClasses": ["personal"] }, "require": "model.local" }
+]
+```
+
+- `forall: "tool"` with `require: "approval"` (every call needs an approval, or the tool is denied
+  outright) or `"deny"`; `where` filters by `destructiveHint`, `readOnlyHint`, `idempotentHint`,
+  `openWorldHint`, `mayWrite` (no `readOnlyHint: true`), a `tool` glob or a `server`.
+- `forall: "flow"` with `require: "model.local"` or `"residency.compliant"`; `where` filters by
+  `dataClasses` (any of) or a `flow` id glob. An invariants file may also be
+  `{ "localProviders": [...], "invariants": [...] }`.
+- `--tools` is the tool inventory with annotations: a list of `{ "id": "server/tool", "annotations": {...} }`
+  or `{ "servers": { "<server>": [ { "name", "annotations" } ] } }`, i.e. saved `tools/list` results.
+  Annotations are only known from the servers; a tool without them matches no annotation filter.
+- Exit 0: every invariant holds; 1: a counterexample, or a flow that could not be analysed (the
+  verdict is then `incomplete`; set `PROVIDERS` as for `validate`); 2: usage or input error.
+- The report lists its assumptions. Tool-authorization rules limited by tenant, user, client or
+  argument values are treated as possibly applying; approval is counted where a node list,
+  `APPROVAL_REQUIRE_TOOLS` or an `approvalRules` entry matches, without checking that the approval
+  gate is configured.
+- With `--signing-key-file` the report is Ed25519-signed (`atf.policy-proof`). It is verified
+  offline, and only a verdict of `holds` exits 0:
+
+```bash
+bun run scripts/atf-verify.ts --policy-proof policy-proof.json --jwks <url|file>
 ```
 
 ## Layout

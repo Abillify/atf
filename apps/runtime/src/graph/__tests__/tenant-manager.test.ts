@@ -120,6 +120,18 @@ describe("InMemoryTenantStore", () => {
     ).toBeUndefined();
   });
 
+  it("lookupApiKeyAttribution reports the key id alongside the tenant (T14.6)", async () => {
+    const { store, tenant } = await seeded();
+    const created = await store.createApiKey(tenant.id, "attributed");
+    const hit = await store.lookupApiKeyAttribution(created.rawKey);
+    expect(hit?.keyId).toBe(created.id);
+    expect(hit?.tenant.id).toBe(tenant.id);
+
+    // Revocation removes attribution too.
+    await store.revokeApiKey(created.id);
+    expect(await store.lookupApiKeyAttribution(created.rawKey)).toBeUndefined();
+  });
+
   it("revokes a key so it no longer resolves", async () => {
     const { store, tenant } = await seeded();
     const { rawKey, id } = await store.createApiKey(tenant.id, "k");
@@ -388,5 +400,151 @@ describe("API-key pepper (Req 7.9)", () => {
     const { db } = fakeDb();
     const store = new PostgresTenantStore(db, undefined, { pepper: "p" });
     expect(await store.lookupByApiKey("aip-not-a-real-key-123456")).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// T14.12: contentLogging attribute on tenants and keys
+// ---------------------------------------------------------------------------
+
+describe("Content logging attribute (T14.12)", () => {
+  it("InMemory: tenant attribute round-trips through create/update/get", async () => {
+    const store = new InMemoryTenantStore();
+    const created = await store.createTenant({
+      name: "Quiet",
+      contentLogging: "metadata-only",
+    });
+    expect(created.contentLogging).toBe("metadata-only");
+    expect((await store.getTenant(created.id))?.contentLogging).toBe(
+      "metadata-only",
+    );
+    const updated = await store.updateTenant(created.id, {
+      contentLogging: "full",
+    });
+    expect(updated?.contentLogging).toBe("full");
+  });
+
+  it("InMemory: create without the attribute leaves it unset", async () => {
+    const store = new InMemoryTenantStore();
+    const created = await store.createTenant({ name: "Plain" });
+    expect(created.contentLogging).toBeUndefined();
+  });
+
+  it("InMemory: lookupApiKeyAttribution reports the key's own attribute", async () => {
+    const store = new InMemoryTenantStore();
+    const tenant = await store.createTenant({ name: "T" });
+    const quiet = await store.createApiKey(
+      tenant.id,
+      "quiet",
+      undefined,
+      "metadata-only",
+    );
+    const plain = await store.createApiKey(tenant.id, "plain");
+
+    const quietHit = await store.lookupApiKeyAttribution(quiet.rawKey);
+    expect(quietHit?.keyContentLogging).toBe("metadata-only");
+    const plainHit = await store.lookupApiKeyAttribution(plain.rawKey);
+    expect(plainHit?.keyContentLogging).toBeUndefined();
+  });
+
+  it("InMemory: listApiKeys exposes the attribute without leaking hashes", async () => {
+    const store = new InMemoryTenantStore();
+    const tenant = await store.createTenant({ name: "T" });
+    await store.createApiKey(tenant.id, "quiet", undefined, "metadata-only");
+    const keys = await store.listApiKeys(tenant.id);
+    const key0 = keys[0];
+    if (key0 === undefined) throw new Error("expected a listed key");
+    expect(key0.contentLogging).toBe("metadata-only");
+    expect((key0 as { keyHash?: unknown }).keyHash).toBeUndefined();
+  });
+
+  it("Postgres: tenant + key attributes persist through the SQL layer", async () => {
+    // Minimal fake covering exactly the statements the content-logging path
+    // issues (INSERT/SELECT with the content_logging column).
+    const apiKeys: Array<Record<string, unknown>> = [];
+    const tenants: Array<Record<string, unknown>> = [];
+    const db: Database = {
+      query: async <T,>(
+        sql: string,
+        params: readonly unknown[] = [],
+      ): Promise<T[]> => {
+        const p = params as unknown[];
+        if (sql.includes("INSERT INTO tenants")) {
+          tenants.push({
+            id: p[0],
+            name: p[1],
+            plan: p[2],
+            daily_budget: p[3],
+            metadata: p[4],
+            content_logging: p[5] ?? null,
+            created_at: new Date(),
+            updated_at: new Date(),
+          });
+          return [];
+        }
+        if (sql.includes("INSERT INTO api_keys")) {
+          apiKeys.push({
+            id: p[0],
+            tenant_id: p[1],
+            name: p[2],
+            key_prefix: p[3],
+            key_hash: p[4],
+            hash_alg: p[5],
+            expires_at: p[6] ?? null,
+            content_logging: p[7] ?? null,
+            status: "active",
+            last_used_at: null,
+            created_at: new Date(),
+            revoked_at: null,
+          });
+          return [];
+        }
+        if (sql.includes("FROM api_keys k")) {
+          const [hash, alg] = p as [string, string];
+          return apiKeys
+            .filter(
+              (k) =>
+                k.key_hash === hash &&
+                k.hash_alg === alg &&
+                k.status === "active",
+            )
+            .map((k) => ({
+              id: k.id,
+              tenant_id: k.tenant_id,
+              content_logging: k.content_logging,
+            })) as T[];
+        }
+        if (sql.includes("UPDATE api_keys SET last_used_at")) {
+          return [];
+        }
+        if (sql.includes("FROM api_keys WHERE id=$1")) {
+          return apiKeys.filter((k) => k.id === p[0]) as T[];
+        }
+        if (sql.includes("FROM tenants WHERE id=$1")) {
+          return tenants.filter((t) => t.id === p[0]) as T[];
+        }
+        throw new Error(`fakeDb: unexpected SQL: ${sql}`);
+      },
+      close: async () => {},
+      withOperator: async <T,>(cb: (db: Database) => Promise<T>) => cb(db),
+    };
+    const store = new PostgresTenantStore(db);
+    const tenant = await store.createTenant({
+      name: "Quiet",
+      contentLogging: "metadata-only",
+    });
+    expect(tenant.contentLogging).toBe("metadata-only");
+
+    const key = await store.createApiKey(
+      tenant.id,
+      "k",
+      undefined,
+      "metadata-only",
+    );
+    expect(key.contentLogging).toBe("metadata-only");
+
+    const hit = await store.lookupApiKeyAttribution(key.rawKey);
+    expect(hit?.tenant.contentLogging).toBe("metadata-only");
+    expect(hit?.keyContentLogging).toBe("metadata-only");
   });
 });

@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Elastic-2.0
+// SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
+
+/**
+ * Provenance collection points (ADR-0047).
+ *
+ * Where the platform already sees the trust signal of arriving content, this
+ * module records it per value into the execution's
+ * {@link ProvenanceRegistry}. The three collection points mirror the taint
+ * marking in `injection-findings.ts` — same sources, same precedence — but
+ * label values instead of the run:
+ *
+ * - Tool results: untrusted when the Gate `_meta["io.atf/content-trust"]`
+ *   label or a Search `content_trust` label says so, or when the serving MCP
+ *   server is not explicitly `contentTrust: "trusted"`; trusted otherwise.
+ *   The same precedence `markTaintFromUntrustedSource` applies.
+ * - Retrieval chunks: untrusted, source `retrieval/<collection>` — Search
+ *   labels everything untrusted today (ADR 0032).
+ * - The user's request text and the system prompt: trusted. This is the
+ *   planner/user boundary of the CaMeL pattern and a declared policy choice,
+ *   not an observation (ADR-0047 §3).
+ *
+ * Every function is a no-op when no registry is present, so a run that did
+ * not opt in pays nothing.
+ */
+
+import { GATE_CONTENT_TRUST_META_KEY } from "../injection-findings.js";
+import { collectStrings, type ProvenanceRegistry } from "./registry.js";
+import { labelFor, type ProvenanceLabel } from "./labels.js";
+
+/** True when the MCP result `_meta` carries the Gate's untrusted label. */
+function metaLabelsUntrusted(meta: unknown): boolean {
+  if (meta === null || typeof meta !== "object") return false;
+  const label = (meta as Record<string, unknown>)[GATE_CONTENT_TRUST_META_KEY];
+  return (
+    label !== null &&
+    typeof label === "object" &&
+    (label as Record<string, unknown>).content_trust === "untrusted"
+  );
+}
+
+/**
+ * Label a tool result the way the taint rule labels the run: an explicit
+ * untrusted `_meta` label wins; otherwise the server's configured trust
+ * decides (an unknown server is untrusted).
+ */
+export function labelToolResult(
+  sourceRef: string,
+  meta: unknown,
+  contentTrustOf: ((server: string) => "trusted" | "untrusted") | undefined,
+): ProvenanceLabel {
+  if (metaLabelsUntrusted(meta)) return labelFor("untrusted", [sourceRef]);
+  const server = sourceRef.split("/")[0] ?? "";
+  const trusted = contentTrustOf?.(server) === "trusted";
+  return labelFor(trusted ? "trusted" : "untrusted", [sourceRef]);
+}
+
+/** Register every string of a (JSON-ish) tool result under `label`. */
+export function registerToolResult(
+  registry: ProvenanceRegistry | undefined,
+  content: unknown,
+  label: ProvenanceLabel,
+): void {
+  if (registry === undefined) return;
+  for (const text of collectStrings(content)) {
+    registry.register(text, label);
+  }
+}
+
+
+/** Register retrieved chunk texts: untrusted, source `retrieval/<collection>`. */
+export function registerRetrieval(
+  registry: ProvenanceRegistry | undefined,
+  collection: string,
+  texts: readonly string[],
+): void {
+  if (registry === undefined) return;
+  const label = labelFor("untrusted", [`retrieval/${collection}`]);
+  for (const text of texts) {
+    registry.register(text, label);
+  }
+}
+
+/**
+ * Register the request's own text as the trust root: system messages and the
+ * user's turns are `trusted`. Called once per run before any node executes.
+ */
+export function registerRequestInputs(
+  registry: ProvenanceRegistry | undefined,
+  messages: ReadonlyArray<{ role: string; content: unknown }>,
+): void {
+  if (registry === undefined) return;
+  for (const message of messages) {
+    if (message.role !== "system" && message.role !== "user") continue;
+    const label = labelFor("trusted", [message.role]);
+    for (const text of collectStrings(message.content)) {
+      registry.register(text, label);
+    }
+  }
+}
+
+

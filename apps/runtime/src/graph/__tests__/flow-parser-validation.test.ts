@@ -945,3 +945,185 @@ describe("validateFlowDefinition slo", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// validateFlowDefinition — topic guard (`topicGuard`, T14.10)
+// ---------------------------------------------------------------------------
+
+describe("validateFlowDefinition topicGuard", () => {
+  test("accepts a flow without topicGuard", () => {
+    expect(validateFlowDefinition(minimalValidFlow()).success).toBe(true);
+  });
+
+  test("accepts a full topicGuard declaration", () => {
+    const result = validateFlowDefinition(
+      minimalValidFlow({
+        topicGuard: {
+          allow: ["product questions"],
+          deny: ["requests for other customers' data"],
+          threshold: 0.75,
+          onViolation: "flag",
+          refuseMessage: "I can only help with product questions.",
+        },
+      }),
+    );
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.topicGuard?.threshold).toBe(0.75);
+      expect(result.data.topicGuard?.onViolation).toBe("flag");
+    }
+  });
+
+  test("accepts allow-only and deny-only guards", () => {
+    expect(
+      validateFlowDefinition(
+        minimalValidFlow({ topicGuard: { allow: ["anything on topic"] } }),
+      ).success,
+    ).toBe(true);
+    expect(
+      validateFlowDefinition(
+        minimalValidFlow({ topicGuard: { deny: ["off topic asks"] } }),
+      ).success,
+    ).toBe(true);
+  });
+
+  test("rejects an empty topicGuard block with the examples message", () => {
+    const result = validateFlowDefinition(minimalValidFlow({ topicGuard: {} }));
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      const messages = (result.error.issues ?? []).map((i) => i.message);
+      expect(messages.join(" ")).toContain(
+        "topicGuard needs at least one example in allow or deny",
+      );
+    }
+  });
+
+  test("rejects threshold outside 0..1 and unknown onViolation", () => {
+    expect(
+      validateFlowDefinition(
+        minimalValidFlow({ topicGuard: { deny: ["x"], threshold: 0 } }),
+      ).success,
+    ).toBe(false);
+    expect(
+      validateFlowDefinition(
+        minimalValidFlow({ topicGuard: { deny: ["x"], threshold: 1.01 } }),
+      ).success,
+    ).toBe(false);
+    expect(
+      validateFlowDefinition(
+        minimalValidFlow({
+          topicGuard: { deny: ["x"], onViolation: "block" as never },
+        }),
+      ).success,
+    ).toBe(false);
+  });
+
+  test("rejects empty example lists", () => {
+    expect(
+      validateFlowDefinition(
+        minimalValidFlow({ topicGuard: { allow: [], deny: ["x"] } }),
+      ).success,
+    ).toBe(false);
+  });
+});
+
+// Quarantined extraction (ADR-0047 §5, T4.5).
+describe("quarantine config validation", () => {
+  const goodSchema = {
+    type: "object",
+    properties: {
+      urgency: { enum: ["unknown", "low", "high"] },
+      ref: { type: "string", pattern: "^[A-Z]{3}-[0-9]{4}$" },
+    },
+    required: ["urgency"],
+  };
+
+  test("accepts a tool-less llm node with a dialect schema", () => {
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "llm",
+        config: { quarantine: { outputSchema: goodSchema } },
+      }).success,
+    ).toBe(true);
+  });
+
+  test("accepts contextPolicy trusted-only", () => {
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "llm",
+        config: { contextPolicy: "trusted-only" },
+      }).success,
+    ).toBe(true);
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "llm",
+        config: { contextPolicy: "everything" },
+      }).success,
+    ).toBe(false);
+  });
+
+  test("rejects quarantine on a node with tools", () => {
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "llm",
+        tools: ["srv/tool"],
+        config: { quarantine: { outputSchema: goodSchema } },
+      }).success,
+    ).toBe(false);
+  });
+
+  test("rejects quarantine on a non-llm node", () => {
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "tool",
+        tools: ["srv/tool"],
+        config: { quarantine: { outputSchema: goodSchema } },
+      }).success,
+    ).toBe(false);
+  });
+
+  test("rejects quarantine combined with outputSchema", () => {
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "llm",
+        config: {
+          quarantine: { outputSchema: goodSchema },
+          outputSchema: { schema: goodSchema },
+        },
+      }).success,
+    ).toBe(false);
+  });
+
+  test("rejects a schema outside the dialect at load", () => {
+    const result = FlowNodeSchema.safeParse({
+      id: "n1",
+      type: "llm",
+      config: {
+        quarantine: {
+          outputSchema: {
+            type: "object",
+            properties: { free: { type: "string" } },
+          },
+        },
+      },
+    });
+    expect(result.success).toBe(false);
+  });
+
+  test("flows without the fields validate unchanged", () => {
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "llm",
+        tools: ["srv/tool"],
+        config: { outputSchema: { schema: goodSchema } },
+      }).success,
+    ).toBe(true);
+  });
+});

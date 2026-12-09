@@ -64,6 +64,11 @@ import type {
   SemanticCache,
   SemanticCacheKeyInput,
 } from "../semantic-cache.js";
+import {
+  cooldownRemainingMs,
+  cooldownStatus,
+  isMemberCoolingDown,
+} from "../provider-cooldown.js";
 import { runAttemptStream } from "./llm-attempt-stream.js";
 import {
   isolateToolsFromLlmTransportScope,
@@ -214,6 +219,31 @@ export async function runCandidateLoop(
   let contextBudgetScale = 1;
   for (const [c, candidate] of candidates.entries()) {
     const isFallback = c > 0;
+    // Cooldown after a rate limit (`cooldown`, opt-in per provider): prefer a
+    // later candidate that is not cooling. The last usable candidate is still
+    // tried, so a cooldown alone never fails a request.
+    const cooldownMs = cooldownRemainingMs(candidate.provider, candidate.model);
+    if (
+      cooldownMs > 0 &&
+      candidates
+        .slice(c + 1)
+        .some((later) => !isMemberCoolingDown(later.provider, later.model))
+    ) {
+      runtime.onNodeDiagnostic?.(node.id, {
+        level: "info",
+        code: "llm_provider_cooldown",
+        message: `Skipping ${candidate.provider}/${candidate.model}: cooling down after a rate-limit or overload answer.`,
+        details: {
+          phase: "provider-selection",
+          candidate_index: c,
+          provider: candidate.provider,
+          model: candidate.model,
+          retry_in_ms: cooldownMs,
+          status: cooldownStatus(candidate.provider, candidate.model),
+        },
+      });
+      continue;
+    }
     const circuitState = runtime.providerCircuitBreaker?.getState(
       candidate.provider,
     );

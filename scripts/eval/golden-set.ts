@@ -124,8 +124,86 @@ export interface GoldenSet {
 	version: string;
 	/** Free-text description of provenance and intent. */
 	description?: string;
+	/**
+	 * Optional provenance of the annotations (task T2.1). A private goldset
+	 * lives outside this repository; the block records where it came from and
+	 * whether it holds personal data, so the harness can refuse to write
+	 * question or answer text into a report it might be shared as.
+	 */
+	provenance?: GoldenSetProvenance;
 	documents: GoldenDocument[];
 	questions: GoldenQuestion[];
+}
+
+/**
+ * Provenance of a goldset (task T2.1). Every field is optional so the shipped
+ * synthetic fixtures stay valid unchanged. `contains_personal_data` is the
+ * operative one: when true, the harness writes only ids into its reports.
+ */
+export interface GoldenSetProvenance {
+	/** Stable identifier of the dataset, e.g. `acme-claims-2026-q1`. */
+	dataset_id?: string;
+	/** Who annotated it (person or team), for accountability. */
+	created_by?: string;
+	/** Version of the annotation guideline the annotators worked from. */
+	annotation_guideline_version?: string;
+	/** Licence or usage restriction of the underlying documents. */
+	license?: string;
+	/**
+	 * True when questions or expected answers contain personal data. The
+	 * harness then redacts question and answer text from every report and
+	 * prints identifiers only.
+	 */
+	contains_personal_data?: boolean;
+}
+
+/** Parse the optional `provenance` block of a goldset. */
+export function parseProvenance(
+	value: unknown,
+	path = "provenance",
+): GoldenSetProvenance {
+	if (!isRecord(value)) throw new GoldenSetError(`${path} must be an object`);
+	const provenance: GoldenSetProvenance = {};
+	for (const key of [
+		"dataset_id",
+		"created_by",
+		"annotation_guideline_version",
+		"license",
+	] as const) {
+		if (value[key] !== undefined) {
+			provenance[key] = requireString(value[key], `${path}.${key}`);
+		}
+	}
+	if (value.contains_personal_data !== undefined) {
+		if (typeof value.contains_personal_data !== "boolean") {
+			throw new GoldenSetError(`${path}.contains_personal_data must be a boolean`);
+		}
+		provenance.contains_personal_data = value.contains_personal_data;
+	}
+	return provenance;
+}
+
+/**
+ * True when a goldset is marked as holding personal data. Absent provenance is
+ * treated as "no personal data", which is the case for every fixture that
+ * ships in this repository.
+ */
+export function containsPersonalData(set: GoldenSet): boolean {
+	return set.provenance?.contains_personal_data === true;
+}
+
+/**
+ * Render a question or answer for anything the harness writes (reports, logs,
+ * error messages). A goldset without personal data keeps the text; a set
+ * marked `contains_personal_data` contributes identifiers only, so a report of
+ * such a run can be shared without leaking the annotated content (T2.1).
+ */
+export function safeText(
+	set: GoldenSet,
+	id: string,
+	text: string,
+): string {
+	return containsPersonalData(set) ? `<redacted ${id}>` : text;
 }
 
 class GoldenSetError extends Error {}
@@ -381,6 +459,9 @@ export function parseGoldenSet(value: unknown): GoldenSet {
 	if (value.description !== undefined) {
 		set.description = requireString(value.description, "description");
 	}
+	if (value.provenance !== undefined) {
+		set.provenance = parseProvenance(value.provenance);
+	}
 	return set;
 }
 
@@ -470,6 +551,9 @@ export function expandVariantSet(variants: VariantSet, base: GoldenSet): GoldenS
 	return {
 		version: `${base.version}+de-morphology.${variants.version}`,
 		...(variants.description !== undefined ? { description: variants.description } : {}),
+		// The variants re-ask base questions, so the base set's provenance —
+		// including a personal-data mark — carries over unchanged.
+		...(base.provenance !== undefined ? { provenance: base.provenance } : {}),
 		documents: base.documents,
 		questions,
 	};

@@ -57,6 +57,7 @@ import {
 import { createStudioTestRegistry } from "./graph/flow-registry-studio.js";
 import { createAbManager, type AbManager } from "./graph/flow-ab.js";
 import { createToolAuthzLoader } from "./graph/tool-authz-loader.js";
+import { loadCedar } from "./graph/cedar/cedar-engine.js";
 import { createFlowMcpServer } from "./mcp/flow-mcp-server.js";
 import { initRuntimeEgress } from "./security/egress.js";
 // ── Bootstrap modules ─────────────────────────────────────────────────────
@@ -85,6 +86,7 @@ import { buildGuardrails } from "./bootstrap/guardrails.js";
 import { buildEngine } from "./bootstrap/engine.js";
 import { buildAssistants } from "./bootstrap/assistants.js";
 import { registerAssistantRunDispatcher } from "./bootstrap/assistant-run-dispatch.js";
+import { createContentLoggingResolver } from "./types/content-logging.js";
 import { buildRedTeam } from "./bootstrap/red-team.js";
 import { createHttpMiddleware } from "./bootstrap/http-middleware.js";
 import { registerInferenceRoutes } from "./bootstrap/routes-inference.js";
@@ -97,7 +99,13 @@ import {
 import { ensureBunGlobals } from "./bun-globals.js";
 import { createLlmProvider } from "./graph/llm-factory.js";
 import { setDefaultCharsPerToken } from "./graph/context-window.js";
+import { loadModelCatalog, setModelCatalog } from "./config/model-catalog.js";
 import { ExecutionAdmissionService } from "./graph/execution-admission.js";
+import { closeEndpointLoadShared } from "./graph/endpoint-load.js";
+import { adaptiveRoutingRefusal } from "./graph/adaptive-governance.js";
+import { adaptiveRouter } from "./graph/adaptive-router.js";
+import { startApprovalBacklogWatcher } from "./alerting/approval-backlog-watcher.js";
+import { AdaptivePersistence, PostgresAdaptiveStateStore } from "./graph/adaptive-store.js";
 
 if (import.meta.main) {
   // 0. Bun globals (SQL / RedisClient on globalThis).
@@ -133,6 +141,13 @@ if (import.meta.main) {
       exporter: config.otelExporterOtlpEndpoint ?? "debug-log",
       service: config.otelServiceName ?? "aiperator",
     });
+  }
+
+  // 2b. Model catalog (T14.7): operator-supplied prices, context windows and
+  // capabilities (MODEL_CATALOG_FILE). Loaded once; a broken path or invalid
+  // JSON fails startup loudly. Unset = empty registry, behaviour unchanged.
+  if (config.modelCatalogFile !== undefined) {
+    setModelCatalog(loadModelCatalog(config.modelCatalogFile, logger));
   }
 
   // 3. Production-readiness gate
@@ -228,6 +243,8 @@ if (import.meta.main) {
     spendRecorder,
     tokenLimitService,
     tokenLimitEnforcer,
+    rateLimitEnforcer,
+    providerBudgetFilter,
     tokenLimitStore,
     usageAnalytics,
     auditLog,
@@ -375,8 +392,12 @@ if (import.meta.main) {
     );
   }
 
+  // ADR 0051: with TOOL_AUTHZ_ENGINE=cedar the module must load and pass its
+  // self-test now; a runtime that cannot decide tool calls does not start.
+  if (config.toolAuthzEngine === "cedar") loadCedar();
   const toolAuthzLoader = createToolAuthzLoader(config.flowsDir, logger, {
     failClosed: config.toolAuthzFailClosed === true,
+    engine: config.toolAuthzEngine ?? "native",
     // Req 7.7: a failed policy reload increments aiperator_policy_stale_total
     // and flips the loader's policyStale flag (surfaced in /health/ready).
     metrics,
@@ -517,6 +538,7 @@ if (import.meta.main) {
     outputGuardrail,
     toolEgressGuardrail,
     toolOutputValidator,
+    externalGuardrails,
     flowGuardrailResolver,
     approvalGate,
     groundednessGate,
@@ -593,6 +615,11 @@ if (import.meta.main) {
       flowStore,
       storeFactory,
       toolOutputValidator,
+      ...(externalGuardrails !== undefined ? { externalGuardrails } : {}),
+      // T14.6: over-budget providers are skipped in model pools while other
+      // members stay available (sync predicate over an async-refreshed cache).
+      isProviderWithinBudget: (provider: string) =>
+        providerBudgetFilter.isWithinBudget(provider),
     },
   );
   const {
@@ -868,6 +895,14 @@ if (import.meta.main) {
       monitoringService,
       jwtVerifier,
       getExecutionAdmission: () => executionAdmission,
+      // T14.12: durable assistant runs bypass the HTTP auth middleware, so
+      // they resolve the tenant's content-logging mode here (same TTL-cached
+      // store the middleware uses). Absent → default (full) applies.
+      ...(config.tenantManagementEnabled === true && tenantStore !== undefined
+        ? {
+            contentLoggingResolver: createContentLoggingResolver(tenantStore),
+          }
+        : {}),
       logger,
     });
   }
@@ -942,6 +977,7 @@ if (import.meta.main) {
     costTracker: budgetService,
     budgetDailyPerTenant: config.budgetDailyPerTenant,
     limitEnforcer: tokenLimitEnforcer,
+    rateEnforcer: rateLimitEnforcer,
     byokResolver,
     byokMode: config.byokMode,
     defaultLlm: config.defaultLlm,
@@ -981,6 +1017,33 @@ if (import.meta.main) {
     replayStore,
     executionAdmission,
   });
+
+  // Pending approvals piling up are reported to the alert sinks (no-op without sinks).
+  const stopApprovalBacklogWatcher =
+    approvalGate !== undefined
+      ? startApprovalBacklogWatcher({ listPending: () => approvalGate.listPending() })
+      : undefined;
+
+  // Adaptive routing shares what it learned through Postgres when there is one;
+  // the loop only starts on the first adaptive call.
+  const adaptivePersistence =
+    database !== undefined
+      ? new AdaptivePersistence(
+          adaptiveRouter,
+          new PostgresAdaptiveStateStore(database),
+          logger,
+        )
+      : undefined;
+  adaptivePersistence?.attach();
+
+  // Adaptive (learned) model routing is refused in the regulated profiles.
+  {
+    const refusal = adaptiveRoutingRefusal(config.profile, flowRegistry.list());
+    if (refusal !== undefined) {
+      logger.error(`Readiness failure: ${refusal}`);
+      process.exit(1);
+    }
+  }
 
   // Pre-validate + cache graphs for all loaded flows
   for (const flow of flowRegistry.list()) {
@@ -1065,6 +1128,7 @@ if (import.meta.main) {
     app,
     config,
     logger,
+    storeFactory,
     flowRegistry,
     database,
     analysisArtifactStore,
@@ -1088,10 +1152,12 @@ if (import.meta.main) {
     idempotencyStore,
     inputGuardrail,
     inputGuardrailClassify,
+    ...(externalGuardrails !== undefined ? { externalGuardrails } : {}),
     guardrailPolicy,
     flowGuardrailResolver,
     memoryStore,
     memoryExtractor,
+    debugTraceStore,
     abManager,
     shadowModeService,
     graphEngine,
@@ -1108,6 +1174,8 @@ if (import.meta.main) {
           receiptSigningKey,
         }
       : {}),
+    // Governed proxy endpoints (T14.14) tokenize outbound text with the vault.
+    ...(piiVault !== undefined ? { piiVault } : {}),
     // Evidence-chain JWKS (ADR 0030).
     ...(evidenceKey !== undefined ? { evidenceKey } : {}),
   });
@@ -1125,6 +1193,7 @@ if (import.meta.main) {
       monitoringService,
       jwtVerifier,
       apiKeyResolver,
+      ...(jobStore !== undefined ? { jobStore } : {}),
       rateLimitStore,
       operatorAuth,
       metricsOperatorAuth,
@@ -1176,6 +1245,7 @@ if (import.meta.main) {
       usageAnalytics,
       tokenLimitService,
       tokenLimitStore,
+      rateLimitEnforcer,
       sloRegistry,
       shadowModeService,
       abManager,
@@ -1249,6 +1319,12 @@ if (import.meta.main) {
         assistantsResult?.shutdown();
       },
       () => pubsub?.close(),
+      // T7.1: release the shared endpoint-load Redis client (no-op when the
+      // feature was never configured).
+      () => closeEndpointLoadShared(),
+      // Write the last adaptive-routing changes before the database closes.
+      () => adaptivePersistence?.stop(),
+      () => stopApprovalBacklogWatcher?.(),
       // Flush any batched-but-not-yet-written node_events rows BEFORE closing
       // the database connection, so a shutdown during an open batch window
       // does not silently drop the tail of the audit trail.

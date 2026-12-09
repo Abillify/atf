@@ -32,6 +32,7 @@ import { cascadeSummary, providerAttemptsSummary } from "./tool-usage.js";
 import type { AgentState } from "./state.js";
 import type { NodeRunState } from "./run-state.js";
 import { nodeStateKey } from "./node-instance.js";
+import { adaptiveRouter } from "../adaptive-router.js";
 
 /**
  * Creates the per-execution node lifecycle callbacks. Deps are
@@ -129,6 +130,28 @@ export function createNodeLifecycle(deps: {
       report: GroundednessReport,
       instance?: string,
     ): Promise<void> => {
+      // Claims verdict summary (T3.4): present only when the scoring type is
+      // "claims". Additive — consumers that ignore it keep working; the full
+      // per-claim results stay in the report for the receipt builder.
+      const claims =
+        report.claims !== undefined
+          ? {
+              verifier: report.claims.set.verifier,
+              decomposer: report.claims.decomposition.decomposer,
+              claims_total: report.claims.set.claims_total,
+              supported: report.claims.set.supported,
+              contradicted: report.claims.set.contradicted,
+              unverifiable: report.claims.set.unverifiable,
+              errored: report.claims.set.errored,
+              supported_ratio: report.claims.set.supported_ratio,
+            }
+          : undefined;
+      const abstained = report.abstainResponse !== undefined;
+      // Adaptive pools learn from the grounding score of the answer they produced.
+      adaptiveRouter.recordReward(executionId, {
+        source: "groundedness",
+        score: report.score,
+      });
       nodeGroundedness.set(nodeStateKey(nodeId, instance), {
         score: report.score,
         passed: report.passed,
@@ -137,6 +160,15 @@ export function createNodeLifecycle(deps: {
           sentence: u.sentence,
           support: u.support,
         })),
+        // Receipt projection (T3.5): the sealed trace is the single path the
+        // Decision_Receipt builder reads claim-level grounding from — hashes
+        // and references only, never claim or passage text. Not part of the
+        // SSE chunk: a hash list tells a live client nothing it can render.
+        ...(report.claims !== undefined
+          ? { grounding: report.claims.grounding }
+          : {}),
+        ...(claims !== undefined ? { claims } : {}),
+        ...(abstained ? { abstained: true } : {}),
       });
       await onChunk({
         id: crypto.randomUUID(),
@@ -153,6 +185,8 @@ export function createNodeLifecycle(deps: {
             sentence: u.sentence,
             support: u.support,
           })),
+          ...(claims !== undefined ? { claims } : {}),
+          ...(abstained ? { abstained: true } : {}),
         },
       } as ChatCompletionChunk);
     };

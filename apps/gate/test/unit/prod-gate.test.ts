@@ -1185,6 +1185,81 @@ describe("approver separation gate", () => {
       ),
     ).toBe(false);
   });
+
+  test("warn (default) never makes the missing separation fatal", () => {
+    const report = checkProductionReadiness(
+      goodConfig({ policies: approvalPolicies }),
+      "production",
+    );
+    expect(
+      report.fatal.some((message) =>
+        message.includes("requireDifferentApprover is off"),
+      ),
+    ).toBe(false);
+  });
+
+  test("strict makes the missing separation fatal in production", () => {
+    const report = checkProductionReadiness(
+      goodConfig({
+        policies: {
+          ...approvalPolicies,
+          approval: { secret: "a".repeat(32), enforcementLevel: "strict" },
+        },
+      }),
+      "production",
+    );
+    expect(
+      report.fatal.some(
+        (message) =>
+          message.includes("requireDifferentApprover is off") &&
+          message.includes("enforcementLevel is 'strict'"),
+      ),
+    ).toBe(true);
+  });
+
+  test("strict stays silent when the separation is enabled", () => {
+    const report = checkProductionReadiness(
+      goodConfig({
+        policies: {
+          ...approvalPolicies,
+          approval: {
+            secret: "a".repeat(32),
+            requireDifferentApprover: true,
+            enforcementLevel: "strict",
+          },
+        },
+      }),
+      "production",
+    );
+    expect(
+      report.fatal.some((message) =>
+        message.includes("requireDifferentApprover"),
+      ),
+    ).toBe(false);
+    expect(
+      report.warnings.some((message) =>
+        message.includes("requireDifferentApprover"),
+      ),
+    ).toBe(false);
+  });
+
+  test("strict without approval rules stays silent", () => {
+    const report = checkProductionReadiness(
+      goodConfig({
+        policies: {
+          defaultEffect: "allow",
+          rules: [],
+          approval: { secret: "a".repeat(32), enforcementLevel: "strict" },
+        },
+      }),
+      "production",
+    );
+    expect(
+      report.fatal.some((message) =>
+        message.includes("requireDifferentApprover"),
+      ),
+    ).toBe(false);
+  });
 });
 
 describe("pending-approval replica gate", () => {

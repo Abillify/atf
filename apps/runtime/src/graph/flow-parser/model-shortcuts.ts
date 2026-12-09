@@ -30,7 +30,9 @@
  * `"round-robin"` sub-pool as its primary member and only fall through to the
  * next outer member when the whole sub-pool is unavailable. A pool carries a
  * `strategy` (`"fallback"`, `"round-robin"`, `"weighted-round-robin"`,
- * `"random"`, `"weighted-random"`, `"least-used"`). Expansion writes the FIRST
+ * `"random"`, `"weighted-random"`, `"least-used"`, `"prefix-affinity"`,
+ * `"complexity"`, `"adaptive"`).
+ * Expansion writes the FIRST
  * LEAF into the node's `provider`/`model`/`parameters` and attaches a
  * `pool: { strategy, candidates }` (candidates may themselves carry a nested
  * `pool`) that the `llm` / `classifier` handlers use for selection at runtime.
@@ -46,7 +48,10 @@
 
 import * as fs from "node:fs";
 import type {
+  ComplexityLevel,
   LlmConfig,
+  LlmPoolAdaptiveConfig,
+  LlmPoolComplexityConfig,
   LlmPoolStickiness,
   LlmPoolStrategy,
 } from "../../types/flow.js";
@@ -110,6 +115,8 @@ interface PoolMemberDef {
   charsPerToken?: number;
   /** Optional relative selection weight. */
   weight?: number;
+  /** Quality tier for the `complexity` strategy (positive integer). */
+  qualityTier?: number;
 }
 
 /** A pool shortcut: ordered members + a selection strategy. */
@@ -118,6 +125,10 @@ interface PoolShortcutDef {
   strategy: LlmPoolStrategy;
   /** Prefix-cache stickiness; omitted = `"none"`. */
   sticky?: LlmPoolStickiness;
+  /** Settings of the `complexity` strategy. */
+  complexity?: LlmPoolComplexityConfig;
+  /** Settings of the `adaptive` strategy. */
+  adaptive?: LlmPoolAdaptiveConfig;
   /** Ordered members (>= 1 after parsing). */
   members: PoolMemberDef[];
   /**
@@ -195,6 +206,74 @@ function readCharsPerToken(value: unknown): number | undefined {
     : undefined;
 }
 
+/** A usable `qualityTier` / tier-table value: an integer from 1 to 10. */
+function readQualityTier(value: unknown): number | undefined {
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= 10
+    ? value
+    : undefined;
+}
+
+/** Reads the `adaptive:` block; values outside their range are dropped. */
+function readAdaptiveConfig(raw: unknown): LlmPoolAdaptiveConfig | undefined {
+  if (!isRecord(raw)) return undefined;
+  const share = raw.maxExploreShare;
+  const weight = raw.costWeight;
+  const out: LlmPoolAdaptiveConfig = {
+    ...(typeof share === "number" && share >= 0 && share <= 1
+      ? { maxExploreShare: share }
+      : {}),
+    ...(typeof weight === "number" && Number.isFinite(weight) && weight >= 0
+      ? { costWeight: weight }
+      : {}),
+  };
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+const COMPLEXITY_LEVEL_NAMES: readonly ComplexityLevel[] = [
+  "simple",
+  "medium",
+  "complex",
+  "reasoning",
+];
+
+/**
+ * Reads the `complexity:` block of a pool. Tolerant like the rest of this
+ * file: entries that are not usable (tier outside 1–10, keyword that is not a
+ * short non-empty string) are dropped instead of failing the whole file.
+ */
+function readComplexityConfig(
+  raw: unknown,
+): LlmPoolComplexityConfig | undefined {
+  if (!isRecord(raw)) return undefined;
+  const tiers: Partial<Record<ComplexityLevel, number>> = {};
+  if (isRecord(raw.tiers)) {
+    for (const level of COMPLEXITY_LEVEL_NAMES) {
+      const tier = readQualityTier(raw.tiers[level]);
+      if (tier !== undefined) tiers[level] = tier;
+    }
+  }
+  const keywords: Partial<Record<ComplexityLevel, string[]>> = {};
+  if (isRecord(raw.keywords)) {
+    for (const level of COMPLEXITY_LEVEL_NAMES) {
+      const list = raw.keywords[level];
+      if (!Array.isArray(list)) continue;
+      const clean = list
+        .filter((k): k is string => typeof k === "string")
+        .map((k) => k.trim())
+        .filter((k) => k.length > 0 && k.length <= 64)
+        .slice(0, 32);
+      if (clean.length > 0) keywords[level] = clean;
+    }
+  }
+  return {
+    ...(Object.keys(tiers).length > 0 ? { tiers } : {}),
+    ...(Object.keys(keywords).length > 0 ? { keywords } : {}),
+  };
+}
+
 function parseShortcutsData(raw: unknown): ModelShortcutsData {
   const root = isRecord(raw) ? raw : {};
   const engines = coerceSection<EngineDef>(root.engines, (e) =>
@@ -239,6 +318,9 @@ function parseShortcutsData(raw: unknown): ModelShortcutsData {
         "random",
         "weighted-random",
         "least-used",
+        "prefix-affinity",
+        "complexity",
+        "adaptive",
       ];
       const strategy = validStrategies.includes(
         poolSource?.strategy as LlmPoolStrategy,
@@ -266,6 +348,9 @@ function parseShortcutsData(raw: unknown): ModelShortcutsData {
             rawMember.weight > 0
               ? { weight: rawMember.weight }
               : {}),
+            ...(readQualityTier(rawMember.qualityTier) !== undefined
+              ? { qualityTier: readQualityTier(rawMember.qualityTier) }
+              : {}),
           });
           continue;
         }
@@ -287,13 +372,20 @@ function parseShortcutsData(raw: unknown): ModelShortcutsData {
             rawMember.weight > 0
               ? { weight: rawMember.weight }
               : {}),
+            ...(readQualityTier(rawMember.qualityTier) !== undefined
+              ? { qualityTier: readQualityTier(rawMember.qualityTier) }
+              : {}),
           });
         }
       }
       if (members.length === 0) return null;
+      const complexity = readComplexityConfig(poolSource?.complexity);
+      const adaptive = readAdaptiveConfig(poolSource?.adaptive);
       return {
         strategy,
         ...(sticky !== undefined ? { sticky } : {}),
+        ...(complexity !== undefined ? { complexity } : {}),
+        ...(adaptive !== undefined ? { adaptive } : {}),
         members,
         ...(isRecord(poolSource?.parameters)
           ? { parameters: poolSource.parameters }
@@ -430,6 +522,7 @@ function expandConcrete(
   data: ModelShortcutsData,
   fileName: string,
   shortcutCharsPerToken?: number,
+  qualityTier?: number,
 ): LlmConfig | null {
   const engine = data.engines[engineName];
   if (engine === undefined) {
@@ -460,6 +553,7 @@ function expandConcrete(
   if (weight !== undefined && Number.isFinite(weight) && weight > 0) {
     config.weight = weight;
   }
+  if (qualityTier !== undefined) config.qualityTier = qualityTier;
   if (Object.keys(mergedParams).length > 0) {
     config.parameters = mergedParams;
   }
@@ -574,6 +668,7 @@ function expandShortcutToConfig(
       ) {
         nested.weight = member.weight;
       }
+      if (member.qualityTier !== undefined) nested.qualityTier = member.qualityTier;
       candidates.push(nested);
       continue;
     }
@@ -588,6 +683,7 @@ function expandShortcutToConfig(
       data,
       fileName,
       member.charsPerToken ?? poolCharsPerToken,
+      member.qualityTier,
     );
     if (concrete === null) return null;
     candidates.push(concrete);
@@ -608,12 +704,51 @@ function expandShortcutToConfig(
   if (first.charsPerToken !== undefined) {
     config.charsPerToken = first.charsPerToken;
   }
+  // `complexity` picks a member per request, so pinning the first pick for the
+  // whole execution or conversation would defeat it: stickiness is dropped.
+  let sticky = shortcut.sticky;
+  if (shortcut.strategy === "complexity") {
+    if (sticky !== undefined && sticky !== "none") {
+      warn(
+        fileName,
+        `Model shortcut "${name}" combines strategy "complexity" with sticky "${sticky}"; stickiness is ignored for complexity pools`,
+      );
+      sticky = undefined;
+    }
+    if (!candidates.some((candidate) => hasQualityTier(candidate))) {
+      warn(
+        fileName,
+        `Model shortcut "${name}" uses strategy "complexity" but no member declares a qualityTier; members are used in configured order`,
+      );
+    }
+  }
+  if (
+    shortcut.strategy === "adaptive" &&
+    sticky !== undefined &&
+    sticky !== "none"
+  ) {
+    warn(
+      fileName,
+      `Model shortcut "${name}" combines strategy "adaptive" with sticky "${sticky}"; stickiness is ignored for adaptive pools`,
+    );
+    sticky = undefined;
+  }
   config.pool = {
     strategy: shortcut.strategy,
     candidates,
-    ...(shortcut.sticky !== undefined ? { sticky: shortcut.sticky } : {}),
+    ...(sticky !== undefined ? { sticky } : {}),
+    ...(shortcut.complexity !== undefined
+      ? { complexity: shortcut.complexity }
+      : {}),
+    ...(shortcut.adaptive !== undefined ? { adaptive: shortcut.adaptive } : {}),
   };
   return config;
+}
+
+/** True when a member, or any leaf below a nested sub-pool, has a tier. */
+function hasQualityTier(config: LlmConfig): boolean {
+  if (config.qualityTier !== undefined) return true;
+  return (config.pool?.candidates ?? []).some((inner) => hasQualityTier(inner));
 }
 
 /**

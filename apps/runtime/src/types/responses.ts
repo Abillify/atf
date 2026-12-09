@@ -155,7 +155,13 @@ export interface ResponsesRequest {
   top_p?: number;
   /** Whether OpenAI would persist the response — accepted and ignored. */
   store?: boolean;
-  /** Whether to run in the background — accepted; maps to async job mode. */
+  /**
+   * Whether to run in the background — accepted; maps to async job mode
+   * (T14.13). With a job store configured, the submission returns HTTP 202
+   * and the returned `id` is polled via `GET /v1/responses/{id}` (which also
+   * accepts `POST /v1/responses/{id}/cancel`). Without one, the flag is
+   * ignored and the request runs synchronously as before.
+   */
   background?: boolean;
   /** Per-request flow variable overrides (see chat request `variables`). */
   variables?: Record<string, unknown>;
@@ -220,7 +226,19 @@ export interface ResponsesResponse {
   id: string;
   object: "response";
   created_at: number;
-  status: "completed" | "failed" | "incomplete" | "in_progress";
+  /**
+   * OpenAI response statuses plus the background-run states (`queued`,
+   * `cancelled`, T14.13). `queued`/`in_progress` appear only on
+   * `GET /v1/responses/{id}` while a background job runs; synchronous
+   * responses never carry them.
+   */
+  status:
+    | "completed"
+    | "failed"
+    | "incomplete"
+    | "in_progress"
+    | "queued"
+    | "cancelled";
   model: string;
   output: ResponsesOutputItem[];
   /** SDK convenience: the concatenated assistant text of `output`. */
@@ -236,6 +254,12 @@ export interface ResponsesResponse {
   tools: ResponsesFunctionTool[];
   metadata: Record<string, unknown>;
   usage?: ResponsesUsage;
+  /**
+   * ATF extension (T14.13): latest agent-harness progress snapshot of a
+   * background run, present on `GET /v1/responses/{id}` once the harness
+   * emitted one. OpenAI clients ignore unknown fields.
+   */
+  progress?: import("../graph/job-store.js").JobProgress;
 }
 
 // ---------------------------------------------------------------------------

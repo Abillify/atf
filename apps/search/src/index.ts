@@ -52,6 +52,8 @@ import {
   type EmbeddingClient,
 } from "./embedding-client.js";
 import {
+  createBudgetedRerankerClient,
+  createCascadeRerankerClient,
   createFallbackRerankerClient,
   createRerankerClient,
 } from "./reranker-client.js";
@@ -70,6 +72,9 @@ import { createCircuitBreaker } from "./retry.js";
 import { createIngestHandler } from "./handlers/ingest.js";
 import { createIngestBatchHandler } from "./handlers/ingest-batch.js";
 import { createRevisionHandlers } from "./handlers/revisions.js";
+import { createVisualHandlers } from "./handlers/visual.js";
+import { VisualStore } from "./visual/visual-store.js";
+import { createVisualEmbedClient } from "./visual/visual-embed-client.js";
 import { createDocumentSourceHandlers } from "./handlers/document-sources.js";
 import { createDocumentDiffHandler } from "./handlers/document-diff-v2.js";
 import { createCitationsCheckHandler } from "./handlers/citations-check-v2.js";
@@ -467,7 +472,7 @@ export function createApp(
           outputTokenCost: config.rerankFallbackOutputTokenCost,
         })
       : null;
-  const rerankerClient =
+  const baseRerankerClient =
     primaryRerankerClient && fallbackRerankerClient
       ? createFallbackRerankerClient(
           primaryRerankerClient,
@@ -475,6 +480,38 @@ export function createApp(
           logger,
         )
       : primaryRerankerClient;
+  // T8.1: optional fast first stage in front of the main reranker.
+  const cascadeFastClient =
+    baseRerankerClient && config.rerankCascadeModel && config.rerankCascadeUrl
+      ? createRerankerClient({
+          rerankUrl: config.rerankCascadeUrl,
+          rerankModel: config.rerankCascadeModel,
+          separator: config.rerankInputSeparator,
+          endpoint: config.rerankEndpoint,
+          documentsField: config.rerankDocumentsField,
+          apiKey: config.rerankApiKey,
+          scoreTransform: config.rerankScoreTransform,
+          logger,
+          timeoutMs: config.fetchTimeoutMs,
+          batchSize: config.rerankBatchSize,
+          batchConcurrency: config.rerankBatchConcurrency,
+          globalConcurrency: config.rerankGlobalConcurrency,
+          inputTokenCost: config.rerankInputTokenCost,
+          outputTokenCost: config.rerankOutputTokenCost,
+        })
+      : null;
+  const cascadedRerankerClient =
+    baseRerankerClient && cascadeFastClient
+      ? createCascadeRerankerClient(cascadeFastClient, baseRerankerClient, {
+          topN: config.rerankCascadeTopN,
+          topM: config.rerankCascadeTopM,
+          logger,
+        })
+      : baseRerankerClient;
+  const rerankerClient =
+    cascadedRerankerClient && config.rerankTimeBudgetMs !== null
+      ? createBudgetedRerankerClient(cascadedRerankerClient, config.rerankTimeBudgetMs)
+      : cascadedRerankerClient;
 
   const sparseClient =
     config.sparseModel && sparseBreaker
@@ -1317,6 +1354,27 @@ export function createApp(
     collectionAccessHeader,
     revisionHandlers.abort,
   );
+
+  // ── Experimental visual page retrieval (T8.3, ADR 0050) ───────────────────
+  if (config.visualEmbedUrl) {
+    const visualHandlers = createVisualHandlers({
+      store: new VisualStore(
+        (sql, params) => postgresClient.queryVisualStore(sql, params),
+        config.visualEmbedDim,
+      ),
+      embed: createVisualEmbedClient({
+        url: config.visualEmbedUrl,
+        dim: config.visualEmbedDim,
+        token: config.visualEmbedToken,
+        logger,
+      }),
+      candidates: config.visualCandidates,
+    });
+    const visualJson = express.json({ limit: "40mb" });
+    app.post("/v2/visual/pages", authMiddleware, authorizeWrite, collectionAccessHeader, visualJson, visualHandlers.indexPage);
+    app.post("/v2/visual/search", authMiddleware, authorizeRead, collectionAccessHeader, visualJson, visualHandlers.search);
+    app.delete("/v2/visual/documents/:ref", authMiddleware, authorizeWrite, collectionAccessHeader, visualHandlers.deleteDocument);
+  }
 
   // ── v2 source identification (dedup + version chains) ────────────────────
   app.post(

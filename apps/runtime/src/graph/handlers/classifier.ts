@@ -44,10 +44,24 @@ import {
 import { getModelCapabilities } from "../model-capabilities.js";
 import {
   buildPoolCandidateChain,
+  complexityDiagnosticDetails,
+  poolComplexitySettings,
   poolLeafConfigs,
   poolSignature,
   poolStickiness,
+  poolUsesAdaptive,
+  poolUsesComplexity,
+  poolUsesPrefixAffinity,
+  prefixAffinityKey,
 } from "../model-pool.js";
+import {
+  adaptiveDiagnosticDetails,
+  adaptiveSelectionInputs,
+} from "../adaptive-router.js";
+import {
+  classifyComplexity,
+  lastUserMessageFeatures,
+} from "../complexity-classifier.js";
 import { claimEndpoint, poolLoadOptions } from "../endpoint-load.js";
 import { providerTransportErrorCode } from "../provider-circuit-breaker.js";
 import type { AgentState } from "../graph-engine.js";
@@ -240,17 +254,71 @@ export function createClassifierNodeHandler(
             poolLeafConfigs(llmConfig).map((leaf) => leaf.provider),
           )
         : undefined;
+    // Prefix-affinity routing hashes the prompt prefix (resolved system prompt
+    // + first messages) so a repeating conversation keeps hitting the same
+    // endpoint's prompt cache. Only computed when a pool at some level actually
+    // declares the strategy — every other pool is untouched.
+    const affinityKey = poolUsesPrefixAffinity(llmConfig)
+      ? prefixAffinityKey(resolvedSystemPrompt, coreMessages)
+      : undefined;
+    // Complexity routing: rate the request locally and let the pool pick the
+    // lowest sufficient quality tier. Only computed for `complexity` pools.
+    const complexitySettings = poolUsesComplexity(llmConfig)
+      ? poolComplexitySettings(llmConfig)
+      : undefined;
+    const complexity =
+      complexitySettings !== undefined
+        ? classifyComplexity(
+            // A classifier makes one structured call and has no tool loop.
+            { ...lastUserMessageFeatures(coreMessages), hasTools: false },
+            complexitySettings.keywords,
+          )
+        : undefined;
+    // Adaptive (bandit) routing: type the request locally and let the pool
+    // sample the members; the decision is reported below.
+    const adaptiveInputs = poolUsesAdaptive(llmConfig)
+      ? adaptiveSelectionInputs({
+          messages: coreMessages,
+          executionId: runtime.executionId,
+          pricing: runtime.pricingOverrides ?? runtime.appConfig.llmPricing,
+        })
+      : undefined;
     const poolChain = buildPoolCandidateChain(
       llmConfig,
       `${runtime.flowId ?? ""}/${node.id}/${poolSignature(llmConfig.pool?.candidates ?? [])}`,
       {
         isAvailable: (candidate) =>
-          runtime.providerCircuitBreaker?.getState(candidate.provider).state !==
-          "open",
+          runtime.providerCircuitBreaker?.getState(candidate.provider)
+            .state !== "open" &&
+          (runtime.isProviderWithinBudget?.(candidate.provider) ?? true),
         ...(stickyKey !== undefined ? { stickyKey } : {}),
+        ...(affinityKey !== undefined ? { affinityKey } : {}),
+        ...(complexity !== undefined ? { complexity } : {}),
+        ...(adaptiveInputs !== undefined ? { adaptive: adaptiveInputs.options } : {}),
         ...(load !== undefined ? load : {}),
       },
     );
+    const adaptiveDecision = adaptiveInputs?.decisions[0];
+    if (adaptiveDecision !== undefined && poolChain[0] !== undefined) {
+      runtime.onNodeDiagnostic?.(node.id, {
+        level: "info",
+        code: "llm_pool_adaptive",
+        message: `Adaptive routing typed the request "${adaptiveDecision.requestType}" and selected ${poolChain[0].provider}/${poolChain[0].model}${adaptiveDecision.exploring ? " (exploring)" : ""}.`,
+        details: adaptiveDiagnosticDetails(adaptiveDecision, poolChain[0]),
+      });
+    }
+    if (complexity !== undefined && poolChain[0] !== undefined) {
+      runtime.onNodeDiagnostic?.(node.id, {
+        level: "info",
+        code: "llm_pool_complexity",
+        message: `Complexity routing rated the request "${complexity.level}" and selected ${poolChain[0].provider}/${poolChain[0].model}.`,
+        details: complexityDiagnosticDetails(
+          complexity,
+          complexitySettings,
+          poolChain[0],
+        ),
+      });
+    }
     if (load !== undefined && poolChain[0] !== undefined) {
       claimEndpoint(poolChain[0].provider);
     }

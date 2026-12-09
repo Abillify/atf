@@ -157,6 +157,13 @@ describe("loadConfig() — valid configurations", () => {
     expect(config.rateLimitPostAuthPerMinute).toBe(23);
   });
 
+  // ADR-0047 §6: harness taint enforcement is opt-in.
+  test("TAINT_AGENT_HARNESS defaults to off and parses on", () => {
+    expect(expectConfigSuccess().taintAgentHarness).toBe("off");
+    expect(expectConfigSuccess({ TAINT_AGENT_HARNESS: "on" }).taintAgentHarness).toBe("on");
+    expect(expectConfigSuccess({ TAINT_AGENT_HARNESS: "off" }).taintAgentHarness).toBe("off");
+  });
+
   // Requirement 7.9: API_KEY_PEPPER enables peppered HMAC-SHA-256 key hashing.
   test("API_KEY_PEPPER is undefined by default and passed through when set", () => {
     expect(expectConfigSuccess().apiKeyPepper).toBeUndefined();

@@ -193,7 +193,16 @@ export interface TokenUsage {
    * it, and it is omitted entirely when no provider in the run reported cache
    * data.
    */
-  prompt_tokens_details?: { cached_tokens: number };
+  prompt_tokens_details?: {
+    cached_tokens: number;
+    /**
+     * Tokens written INTO the prompt cache this request (Anthropic
+     * `cache_creation_input_tokens` and compatible reports). Optional and
+     * additive (T14.7) — providers that do not report it leave it absent and
+     * cache-write pricing simply does not apply.
+     */
+    cache_creation_input_tokens?: number;
+  };
   /**
    * Estimated USD cost of the run, summed across every LLM/classifier/tool node
    * at each node's own provider/model price (optional, additive — clients that

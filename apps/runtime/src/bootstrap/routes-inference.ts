@@ -43,9 +43,15 @@ import { createAnalysisArtifactsRouter } from "../routes/analysis-artifacts.js";
 import { createChatRouter } from "../routes/chat.js";
 import { createHealthRouter } from "../routes/health.js";
 import { createJobsRouter } from "../routes/jobs.js";
+import { createBatchRouter } from "../routes/batch.js";
+import { BatchRunner } from "../batch/batch-runner.js";
+import { BatchStores, type StoredBatch, type StoredFile } from "../batch/batch-store.js";
+import type { StoreFactory } from "../db/store/index.js";
 import { createMediaRouter } from "../routes/media.js";
 import { aiDisclosureMiddleware } from "../middleware/ai-disclosure.js";
 import { createModelsRouter } from "../routes/models.js";
+import { createProxyEndpointsRouter } from "../routes/proxy-endpoints.js";
+import type { PiiVault } from "../graph/pii-vault.js";
 import { createReceiptJwksRouter } from "../routes/receipt-jwks.js";
 import { createEvidenceJwksRouter } from "../routes/evidence-jwks.js";
 import {
@@ -94,15 +100,21 @@ export interface InferenceRouteDeps {
   idempotencyStore: PersistenceResult["idempotencyStore"];
   inputGuardrail: GuardrailsResult["inputGuardrail"];
   inputGuardrailClassify: GuardrailsResult["inputGuardrailClassify"];
+  /** T14.9: external guardrail providers (GUARDRAIL_PROVIDERS). */
+  externalGuardrails?: GuardrailsResult["externalGuardrails"];
   guardrailPolicy: GuardrailPolicyService;
   flowGuardrailResolver: GuardrailsResult["flowGuardrailResolver"];
   memoryStore: CacheResult["memoryStore"];
   memoryExtractor: CacheResult["memoryExtractor"];
+  /** Debug trace store — post-execution diagnostics (MEMORY_CAPTURE_ON_TAINT). */
+  debugTraceStore: EngineResult["debugTraceStore"];
   abManager: AbManager | undefined;
   shadowModeService: ShadowModeService;
   graphEngine: GraphEngineService;
   monitoringService: MonitoringServiceInterface;
   flowDispatcher: FlowDispatcher;
+  /** Backing for the Batch API's files and batch records (BATCH_API_ENABLED). */
+  storeFactory?: StoreFactory;
   /** Lazy read of the compliance policy — the loader is built in the management plane. */
   getCompliancePolicy: () => CompliancePolicy | undefined;
   /** Lazy read of the loader's `enforcementBlocked` (invalid policy, none loaded). */
@@ -111,6 +123,11 @@ export interface InferenceRouteDeps {
   receiptStore?: ReceiptStore;
   transparencyLog?: TransparencyLog;
   receiptSigningKey?: ReceiptSigningKey;
+  /**
+   * PII vault (T14.14) — the governed proxy endpoints tokenize outbound text
+   * with it when enabled. Present only when PII_VAULT is on.
+   */
+  piiVault?: PiiVault;
   /**
    * Ed25519 evidence key (ADR 0030) — when present, its public half is
    * published at `/.well-known/atf-evidence-jwks.json` for offline
@@ -153,10 +170,12 @@ export async function registerInferenceRoutes(
     idempotencyStore,
     inputGuardrail,
     inputGuardrailClassify,
+    externalGuardrails,
     guardrailPolicy,
     flowGuardrailResolver,
     memoryStore,
     memoryExtractor,
+    debugTraceStore,
     abManager,
     shadowModeService,
     graphEngine,
@@ -166,6 +185,7 @@ export async function registerInferenceRoutes(
     receiptStore,
     transparencyLog,
     receiptSigningKey,
+    piiVault,
     evidenceKey,
   } = deps;
   // Decision_Receipts (Req 15.4): routes + public JWKS only exist when the
@@ -296,10 +316,17 @@ export async function registerInferenceRoutes(
                 inputGuardrailClassify,
                 inputGuardrailModelMinScore:
                   config.inputGuardrailModelMinScore ?? 0.3,
+                inputGuardrailModelInvocation:
+                  config.inputGuardrailModelInvocation ?? "gray-zone",
+                inputGuardrailModelSampleRate:
+                  config.inputGuardrailModelSampleRate ?? 0,
               }
             : {}),
         }
       : {}),
+    // T14.9: independent of the heuristic layer — GUARDRAIL_PROVIDERS works
+    // even with INPUT_GUARDRAILS_ENABLED=false.
+    ...(externalGuardrails !== undefined ? { externalGuardrails } : {}),
     guardrailPolicy,
     flowGuardrailResolver,
     clientToolsEnabled: config.clientToolsEnabled ?? true,
@@ -312,6 +339,9 @@ export async function registerInferenceRoutes(
           ...(memoryExtractor !== undefined ? { memoryExtractor } : {}),
         }
       : {}),
+    // Opt-in (default `allow`): suppress durable memory writes on tainted runs.
+    memoryCaptureOnTaint: config.memoryCaptureOnTaint ?? "allow",
+    debugTraceStore,
     ...(abManager?.enabled ? { abManager } : {}),
     captureRequestTokens: config.debugCaptureRequestTokens,
     shadowModeService,
@@ -375,6 +405,57 @@ export async function registerInferenceRoutes(
   if (jobStore !== undefined) {
     app.route("/", createJobsRouter(jobStore));
     logger.info("Async job status API enabled at /v1/jobs/:id");
+  }
+
+  // Batch API (T14.15, experimental): `/v1/files` and `/v1/batches`. Only with
+  // BATCH_API_ENABLED=true. Each line runs as a normal chat request through
+  // this very app, so every governance step applies.
+  if (config.batchApiEnabled === true && deps.storeFactory !== undefined) {
+    const stores = new BatchStores(
+      deps.storeFactory.keyValue<string, StoredFile>("batch-files"),
+      deps.storeFactory.keyValue<string, StoredBatch>("batches"),
+    );
+    const runner = new BatchRunner(
+      stores,
+      (request) => Promise.resolve(app.fetch(request)),
+      logger.child({ component: "batch" }),
+    );
+    app.route("/", createBatchRouter({ stores, runner }));
+    logger.info("Batch API enabled at /v1/files and /v1/batches (experimental)");
+  }
+
+  // Governed proxy endpoints (T14.14, decision D7): `POST /v1/embeddings`,
+  // `/v1/images/generations` and `/v1/rerank`. Absent unless PROXY_ENDPOINTS
+  // names at least one endpoint, so a default deployment does not expose them
+  // at all — the route reference lists them as a conditional group.
+  if (config.proxyEndpoints !== undefined && config.proxyEndpoints.length > 0) {
+    app.route(
+      "/",
+      createProxyEndpointsRouter({
+        endpoints: config.proxyEndpoints,
+        entries: config.proxyEndpointModels ?? [],
+        logger: logger.child({ component: "proxy-endpoints" }),
+        metrics,
+        auditLog,
+        ...(budgetService !== undefined ? { costTracker: budgetService } : {}),
+        budgetDailyPerTenant: config.budgetDailyPerTenant ?? 0,
+        // Same pricing source a flow node uses, so a proxy call is never
+        // silently free for a model the operator priced in LLM_PRICING.
+        ...(config.llmPricing !== undefined
+          ? { pricingOverrides: config.llmPricing }
+          : {}),
+        ...(piiVault !== undefined ? { vault: piiVault } : {}),
+        ...(receiptStore !== undefined ? { receiptStore } : {}),
+        ...(transparencyLog !== undefined ? { transparencyLog } : {}),
+        ...(receiptSigningKey !== undefined ? { receiptSigningKey } : {}),
+        getToolAuthzHash: () => toolAuthzLoader.engine.policyHash(),
+        getCompliancePolicy,
+      }),
+    );
+    logger.info("Governed proxy endpoints enabled", {
+      endpoints: config.proxyEndpoints.join(","),
+      mappings: (config.proxyEndpointModels ?? []).length,
+    });
   }
 
   // Decision_Receipts (Req 15.4): tenant-scoped receipt lookup, Merkle

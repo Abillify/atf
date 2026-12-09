@@ -51,10 +51,16 @@ import {
   type LlmProviderFactory,
 } from "../graph/graph-engine.js";
 import { ProviderKeyPool } from "../graph/provider-key-pool.js";
-import { createLlmProvider } from "../graph/llm-factory.js";
+import { createEmbeddingProvider, createLlmProvider } from "../graph/llm-factory.js";
+import { AiSdkEmbedder, FallbackEmbedder } from "../graph/semantic-cache.js";
 import { createCheckpointer } from "../graph/checkpointer.js";
 import { createRedisThreadLock } from "../graph/thread-lock.js";
 import { createConcurrencyLimiterFromFactory } from "../graph/distributed-semaphore.js";
+import { configureEndpointLoadShared } from "../graph/endpoint-load.js";
+import {
+  configuredProviderNames,
+  getProviderInstance,
+} from "../config/providers.js";
 import type { StoreFactory } from "../db/store/index.js";
 import { ModelQualityRegistry } from "../graph/model-quality.js";
 import { InMemoryMediaStore } from "../graph/media-store.js";
@@ -129,6 +135,8 @@ export async function buildEngine(
     flowStore,
     storeFactory,
     toolOutputValidator,
+    externalGuardrails,
+    isProviderWithinBudget,
   }: {
     semanticCache: SemanticCache | undefined;
     responseCache: ResponseCache | undefined;
@@ -150,6 +158,14 @@ export async function buildEngine(
     flowStore: import("../graph/flow-store.js").FlowStore | undefined;
     storeFactory?: StoreFactory;
     toolOutputValidator?: import("../mcp/tool-output-validator.js").ToolOutputValidator;
+    /** T14.9: external guardrail providers (GUARDRAIL_PROVIDERS). */
+    externalGuardrails?: import("../graph/external-guardrails.js").ExternalGuardrailClient;
+    /**
+     * Operator provider-budget predicate (T14.6): model pools skip providers
+     * whose token/cost/TPM budget is exhausted while other members remain
+     * available. Absent means every provider is within budget.
+     */
+    isProviderWithinBudget?: (provider: string) => boolean;
   },
 ): Promise<EngineResult> {
   // ── Provider key pool ──────────────────────────────────────────────────────
@@ -192,6 +208,22 @@ export async function buildEngine(
       : undefined;
   if (threadLock !== undefined) {
     logger.info("Distributed conversation thread locking enabled via Redis");
+  }
+
+  // ── Shared endpoint load across replicas (T7.1) ────────────────────────────
+  // Opt-in per provider via `loadSharing: "redis"`; enabling the backend here
+  // is inert until such a provider exists. Fail-open: without REDIS_URL or a
+  // usable client the endpoint counters stay process-local.
+  configureEndpointLoadShared({ redisUrl: config.redisUrl, logger });
+  if (
+    config.redisUrl !== undefined &&
+    configuredProviderNames().some(
+      (name) =>
+        getProviderInstance(name)?.loadSharing === "redis" &&
+        getProviderInstance(name)?.maxConcurrent !== undefined,
+    )
+  ) {
+    logger.info("Shared endpoint load enabled for loadSharing providers via Redis");
   }
 
   // ── Global concurrency limiter (Req. 2.4 — cluster-wide via StoreFactory) ──
@@ -251,6 +283,36 @@ export async function buildEngine(
     }
   }
 
+  // ── Topic guard embedder (T14.10) ──────────────────────────────────────────
+  // Independent of the RAG embedder (which only exists with a vector store):
+  // a flow may declare `topicGuard` in any deployment that has an embedding
+  // model. Construction is I/O-free (the provider SDK is only contacted on the
+  // first embed call), so building it eagerly costs nothing when no flow uses
+  // the guard. Same primary/fallback shape as the shared embedder in cache.ts.
+  let topicGuardEmbedder: Embedder | undefined;
+  if (config.embeddingModel !== undefined) {
+    try {
+      const guardPrimary = new AiSdkEmbedder(
+        createEmbeddingProvider(config.embeddingModel, config),
+      );
+      topicGuardEmbedder =
+        config.embeddingFallbackModel !== undefined
+          ? new FallbackEmbedder(
+              guardPrimary,
+              new AiSdkEmbedder(
+                createEmbeddingProvider(config.embeddingFallbackModel, config),
+              ),
+              logger,
+              config.embeddingExpectedDimension,
+            )
+          : guardPrimary;
+    } catch (err) {
+      logger.warn("Failed to create topic guard embedding model", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
   // ── Graph engine ───────────────────────────────────────────────────────────
   const providerCircuitBreaker = createProviderCircuitBreaker();
   // Flow service objectives (flow `slo` block): process-local ring buffers per
@@ -285,7 +347,12 @@ export async function buildEngine(
     toolGroupSummarizer,
     reranker,
     toolOutputValidator,
+    ...(externalGuardrails !== undefined ? { externalGuardrails } : {}),
+    ...(topicGuardEmbedder !== undefined ? { topicGuardEmbedder } : {}),
     providerCircuitBreaker,
+    ...(isProviderWithinBudget !== undefined
+      ? { isProviderWithinBudget }
+      : {}),
     ...(citationIndex !== undefined ? { citationIndex } : {}),
     flowSlo,
     logger,
@@ -411,12 +478,17 @@ export async function buildEngine(
       const { createFlowOptimizer } = await import(
         "../graph/flow-optimizer.js"
       );
-      const { createLlmJudge } = await import("../eval/llm-judge.js");
+      const { createLlmJudge, createPairwiseJudge } = await import(
+        "../eval/llm-judge.js"
+      );
       flowOptimizer = createFlowOptimizer({
         replayStore,
         flowStore,
         executor: replayExecutor,
         judge: createLlmJudge(judgeModel),
+        // Enables `judgeMode: "pairwise"` runs (T2.3) — only invoked when a
+        // run explicitly requests that mode, never on the default path.
+        pairwiseJudge: createPairwiseJudge(judgeModel),
         generatorModel: generatorLlm,
         logger,
         // The analyzer reasons over failure/latency evidence — use the judge

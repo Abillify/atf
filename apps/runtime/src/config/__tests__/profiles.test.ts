@@ -39,12 +39,24 @@ describe("applyProfile", () => {
     for (const name of ["regulated", "regulated-multitenant"]) {
       const r = applyProfile({ PROFILE: name });
       expect(r.env.TAINT_MODE).toBe("on-untrusted-source");
+      // A regulated deployment also closes the harness gap (ADR-0047 §6).
+      expect(r.env.TAINT_AGENT_HARNESS).toBe("on");
+      // Taint tracking is always on here, so durable memory writes must be
+      // suppressed on tainted runs (memory-poisoning gate).
+      expect(r.env.MEMORY_CAPTURE_ON_TAINT).toBe("skip");
+      // A regulated flow should always get the model opinion on input text,
+      // not only in the heuristic gray zone (warns at start without a model).
+      expect(r.env.INPUT_GUARDRAIL_MODEL_INVOCATION).toBe("always");
+      // Four-eyes separation: the caller who triggered an execution must not
+      // approve its own pending tool call in a regulated profile.
+      expect(r.env.APPROVAL_REQUIRE_DIFFERENT_APPROVER).toBe("true");
       expect(r.env.AI_DISCLOSURE).toBe("header");
       expect(r.env.COMPLIANCE_POLICY_REQUIRED).toBe("true");
       // Would abort the start without RECEIPT_SIGNING_KEY (profiles carry no secrets).
       expect(r.env.DECISION_RECEIPTS_ENABLED).toBeUndefined();
     }
     expect(applyProfile({ PROFILE: "secure" }).env.TAINT_MODE).toBeUndefined();
+    expect(applyProfile({ PROFILE: "secure" }).env.TAINT_AGENT_HARNESS).toBeUndefined();
   });
 
   it("never overrides an explicitly-set variable (explicit env wins)", () => {

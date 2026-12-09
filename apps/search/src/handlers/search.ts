@@ -671,6 +671,7 @@ export function createSearchHandler(
       }
 
       let rerankApplied = false;
+      let rerankSkippedForBudget = false;
       if (
         rerankMode === "sync" &&
         rerankerClient !== null &&
@@ -684,6 +685,7 @@ export function createSearchHandler(
         );
         results = outcome.results;
         rerankApplied = outcome.applied;
+        rerankSkippedForBudget = outcome.fallbackReason === "budget-exceeded";
       }
 
       // MIN_RERANK_SCORE / abstention (task 6.10, Requirement 4.8): filter the
@@ -800,6 +802,7 @@ export function createSearchHandler(
       if (hydeExpanded) response["hyde_query"] = hydeExpanded;
       if (includeQueryVector) response["query_vector"] = vector;
       if (abstention) response["abstention"] = abstention;
+      if (rerankSkippedForBudget) response["rerank_state"] = "skipped_budget";
       // Retrieved text is untrusted data; injection_risk is a heuristic hint.
       {
         const trust = responseTrustLabels(expandedResults.map((r) => r.content));
@@ -874,7 +877,11 @@ export function createSearchHandler(
 
 // ─── Reranking helper ─────────────────────────────────────────────────────────
 
-export type RerankFallbackReason = "failed" | "empty-or-invalid" | null;
+export type RerankFallbackReason =
+  | "failed"
+  | "empty-or-invalid"
+  | "budget-exceeded"
+  | null;
 
 export interface RerankOutcome {
   results: SearchResult[];
@@ -903,9 +910,12 @@ export async function rerankResultsWithStatus(
   const rerankResponse = await rerankerClient.rerank(query, documents);
 
   if (!rerankResponse.ok) {
+    const overBudget = rerankResponse.error.code === "RERANK_BUDGET_EXCEEDED";
     logger.warn(
       { error: rerankResponse.error },
-      "Reranking failed; falling back to vector-search order",
+      overBudget
+        ? "Rerank time budget exceeded; keeping the fused order"
+        : "Reranking failed; falling back to vector-search order",
     );
     return {
       results,
@@ -914,7 +924,7 @@ export async function rerankResultsWithStatus(
       partial: false,
       scoredCount: 0,
       inputCount: results.length,
-      fallbackReason: "failed",
+      fallbackReason: overBudget ? "budget-exceeded" : "failed",
     };
   }
 

@@ -256,3 +256,51 @@ than a failed request. Output is JSON by default;
   a windowed query — acceptable at current audit-log volumes, but a future
   scaling pass should give `AuditLog` a windowed/paginated list method instead
   of two call sites each re-implementing the same 1000-row fetch-and-filter.
+
+## Amendment (2026-12-07): policy inheritance and scopes
+
+A deployment that wants a shared organisational baseline plus per-flow or
+per-tenant deviations previously had to copy the whole policy into every
+flows directory, and a policy always applied globally to every request. Both
+are addressed additively; a policy file without the new fields is parsed,
+evaluated and hashed exactly as before (asserted against golden hashes in
+`policy-resolver.test.ts`).
+
+- **`extends: <ref>`** — the file inherits from a base policy. The reference
+  resolves relative to the referencing file's directory, `.yaml`/`.yml`/`.json`
+  is optional, and the target must stay inside `FLOWS_DIR` (a `..` escape is a
+  load error, not a silent read). Chains are transitive, with a cycle
+  detector and a depth cap (16); a broken link is a load error, which keeps
+  the last valid policy in force on hot-reload and blocks admission at
+  startup — the same failure semantics as a malformed file.
+- **Merge semantics** (child over base, folded root-down): `dataRules`,
+  `retentionRules` (key: `dataClass`) and `auditRules` (key: `actionPrefix`)
+  replace the base entry for the same key, child entries first;
+  `approvalRules` and `modelRules` union child-first with exact-duplicate
+  removal; `failClosed` and `scopes` are inherited unless the child sets
+  them explicitly; `description` prefers the child. `extends` itself never
+  appears on the resolved object.
+- **`scopes: [...]`** — confine a policy to matching requests by `tenant`,
+  `flow`, `provider` and/or `model` (`*` wildcards, OR across entries, AND
+  within one entry). Absent or empty = global (unchanged). Fields the request
+  does not carry count as matching, so a scoped policy still governs requests
+  whose tenant or flow is unknown — scoping can never open a bypass. The gate
+  lives in the evaluator (`policyMatchesScope`), applied centrally in
+  `evaluatePolicy` and `policyRequiresToolApproval`, so every consumer
+  (chat admission, tool approval) honours scopes without knowing about them.
+- **Receipts**: the loader stores the *resolved* policy, so the
+  `complianceHash` in every decision receipt covers the effective merged
+  rules — a base-policy edit changes the hash of subsequent receipts, which
+  is the point: the receipt proves what was actually enforced, not which
+  filename was configured.
+- **Template library**: `deploy/examples/compliance-policies/` ships neutral
+  starting points (GDPR-style baseline, self-hosted-only-for-personal,
+  approval-for-writing-tools) with a README; a test resolves and validates
+  every file in that directory so the examples cannot rot. Base files live
+  in a subdirectory the flow watcher explicitly skips, so they are never
+  parsed as flows.
+- **Known gap**: `POST /admin/compliance-policy/evaluate` and the policy
+  replay path validate inline candidate documents with the plain schema and
+  do not resolve `extends` (an inline JSON body has no file context to
+  resolve against). File-based policies — the enforcement path — always
+  resolve.

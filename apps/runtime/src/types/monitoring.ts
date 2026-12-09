@@ -15,6 +15,7 @@ import type {
   OpenAITool,
   ToolChoice,
 } from "./openai.js";
+import type { ContentLoggingMode } from "./content-logging.js";
 
 // ---------------------------------------------------------------------------
 // NodeExecutionEvent
@@ -262,6 +263,22 @@ export interface AgentExecutionContext {
   userName?: string;
   /** Tenant/client identifier for multi-tenant deployments (optional) */
   clientId?: string;
+  /**
+   * Id of the API key (`aip-…`) that authenticated this request, when it
+   * authenticated that way and the tenant store reports key attribution
+   * (T14.6). Used to attribute cost-ledger rows to the key and enforce
+   * per-key budgets / rate limits. Absent for JWT and key-less requests.
+   */
+  apiKeyId?: string;
+  /**
+   * Content-logging mode resolved once per request from the API key / tenant
+   * attribute (T14.12). `"metadata-only"` means prompt/response text and tool
+   * payloads must never be persisted to the debug trace, replay store,
+   * execution history, shadow comparisons or response caches. Absent ≡
+   * `"full"` — the default, byte-identical to pre-T14.12 behaviour.
+   * See `types/content-logging.ts`.
+   */
+  contentLogging?: ContentLoggingMode;
 
   // -------------------------------------------------------------------------
   // Conversation identifiers forwarded by the client (Open WebUI) in the
@@ -341,6 +358,18 @@ export interface AgentExecutionContext {
    * executed no LLM node.
    */
   selectedModels?: string[];
+
+  /**
+   * Execution-output accumulator (NOT an input): the per-run injection taint
+   * record created by the graph engine when taint tracking is on (see
+   * `graph/execution-taint.ts`). The engine attaches the SAME object it hands
+   * to node handlers (`ExecRuntime.taint`) here at run start, so the request
+   * path can act on the taint state after the run finished — e.g. skip memory
+   * auto-capture when untrusted content reached the model
+   * (`MEMORY_CAPTURE_ON_TAINT=skip`). Absent when taint tracking is disabled,
+   * which keeps the historical behaviour (no taint object → no gating).
+   */
+  executionTaint?: import("../graph/execution-taint.js").ExecutionTaint;
 
   /**
    * Per-request BYOK provider keys, keyed by provider name, resolved from the

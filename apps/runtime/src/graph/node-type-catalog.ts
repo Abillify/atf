@@ -111,7 +111,7 @@ export const COMMON_CONFIG_FIELDS: ConfigField[] = [
     kind: "tool-list",
     label: "Tools requiring approval",
     description:
-      "Tool refs or patterns (`server/tool`, `server/*`, bare name, or a `*` glob such as `abiliware/update_*`) that must be approved by a human before this node may call them. The call pauses, an approval request appears in Approvals / the client stream, and it is denied automatically when nobody answers in time (fail-closed). Applies to `llm` agent loops and `tool` nodes; an MCP server that asks for approval of the same call itself gets the local decision relayed once (`APPROVAL_RELAY_LOCAL_DECISION`).",
+      "Tool refs or patterns (`server/tool`, `server/*`, bare name, or a `*` glob such as `erp/update_*`) that must be approved by a human before this node may call them. The call pauses, an approval request appears in Approvals / the client stream, and it is denied automatically when nobody answers in time (fail-closed). Applies to `llm` agent loops and `tool` nodes; an MCP server that asks for approval of the same call itself gets the local decision relayed once (`APPROVAL_RELAY_LOCAL_DECISION`).",
     example: ["taiga/task_create", "parking/*"],
   },
   {
@@ -283,8 +283,15 @@ export const LLM_MODEL_FIELDS: ConfigField[] = [
     kind: "json",
     label: "Model pool",
     description:
-      "Ordered model chain attached by a POOL shortcut, or written directly: `{ strategy?, candidates: [{ provider, model, parameters? }, …] }`. `strategy`: `fallback` (default — strict order, each later member is a failover), `round-robin`, `weighted-round-robin`, `random`, `weighted-random`, `least-used`. The host `llm` always carries the first candidate's provider/model, so consumers that ignore `pool` still see a valid model. A candidate may itself carry a nested `pool`.",
+      "Ordered model chain attached by a POOL shortcut, or written directly: `{ strategy?, candidates: [{ provider, model, parameters? }, …] }`. `strategy`: `fallback` (default — strict order, each later member is a failover), `round-robin`, `weighted-round-robin`, `random`, `weighted-random`, `least-used`, `prefix-affinity` (consistent hashing of the prompt prefix — system prompt + first messages — onto the members, so a repeating prefix keeps hitting the same endpoint's prompt cache; a busy target moves behind free members), `complexity` (a local rule-based classifier rates the request simple/medium/complex/reasoning, a table maps that to a quality tier, and the member with the lowest sufficient `qualityTier` is the primary; `pool.complexity` holds the optional `tiers` table and keyword overrides). `adaptive` (a bandit: the request is typed locally, a Beta posterior per request type and member learns from feedback, groundedness and tool-error signals, and Thompson sampling weighted by price picks the primary; `pool.adaptive` sets `maxExploreShare` (default 0.1) and `costWeight` (default 0); refused at startup in the regulated profiles). The host `llm` always carries the first candidate's provider/model, so consumers that ignore `pool` still see a valid model. A candidate may itself carry a nested `pool`.",
     example: { strategy: "fallback", candidates: [{ provider: "openai", model: "gpt-4o" }, { provider: "ollama", model: "qwen3-32b" }] },
+  },  {
+    key: "llm.qualityTier",
+    kind: "number",
+    label: "Quality tier",
+    description:
+      "Rank of this model for `complexity` pools (1 = small/cheap, higher = more capable). A complexity pool tries the member with the lowest tier that is at least the request's target tier first; members without a tier trail. Ignored outside complexity pools.",
+    example: 2,
   },
 ];
 
@@ -774,6 +781,48 @@ const LLM: NodeTypeDoc = {
       },
     },
     {
+      key: "quarantine",
+      kind: "object",
+      label: "Quarantined extraction",
+      advanced: true,
+      description:
+        "Isolate the node's output from the prose it read: the node must be tool-less and emit ONE JSON object conforming to a narrow dialect (enums, numbers, booleans, strings with `pattern` or `maxLength` <= 200). A non-conforming output fails the node instead of being emitted, and every produced value is registered untrusted with source `quarantine/<nodeId>`. Cannot be combined with `outputSchema`.",
+      fields: [
+        {
+          key: "outputSchema",
+          kind: "json",
+          label: "Quarantine output schema",
+          required: true,
+          description:
+            "JSON Schema of the extracted object: type object with properties; each property is an enum, a number/integer/boolean, or a string with `pattern` or `maxLength` (1-200).",
+          example: {
+            type: "object",
+            properties: {
+              urgency: { enum: ["low", "high"] },
+              reference: { type: "string", pattern: "^[A-Z]{3}-[0-9]{4}$" },
+            },
+            required: ["urgency"],
+          },
+        },
+      ],
+      example: {
+        outputSchema: {
+          type: "object",
+          properties: { urgency: { enum: ["low", "high"] } },
+          required: ["urgency"],
+        },
+      },
+    },
+    {
+      key: "contextPolicy",
+      kind: "enum",
+      label: "Context policy",
+      advanced: true,
+      options: ["trusted-only"],
+      description:
+        "`trusted-only` removes the raw text of untrusted sources (retrieval context, untrusted tool results) from this node's prompt, leaving the request's own text and typed values such as a quarantined node's JSON output.",
+    },
+    {
       key: "finalAnswerContract",
       kind: "object",
       label: "Final answer markers",
@@ -899,6 +948,69 @@ const LLM: NodeTypeDoc = {
           kind: "llm",
           label: "Summariser model",
           description: `Model used for summaries; defaults to this node's model. ${LLM_REF_DESC}`,
+        },
+      ],
+    },
+    {
+      key: "contextOffload",
+      kind: "object",
+      label: "Context offload",
+      advanced: true,
+      description:
+        "Lossless complement to history compression: when the prompt is above the threshold, large tool results and old messages least relevant to the current question (BM25) are parked in a run-scoped store and replaced by a short [content offloaded … (key ctx-…)] placeholder. The model reads an original back byte-for-byte with the retrieve_content tool, provenance label included. Runs after compression and before the tool-result budget; needs a known context window. Content lives only for this run.",
+      fields: [
+        {
+          key: "enabled",
+          kind: "boolean",
+          label: "Enabled",
+          default: false,
+          description:
+            "Turns offloading on for this node and adds the retrieve_content tool.",
+        },
+        {
+          key: "thresholdRatio",
+          kind: "number",
+          label: "Threshold ratio",
+          min: 0,
+          max: 1,
+          step: 0.05,
+          description:
+            "Share of the input budget above which offloading starts. Default 0.7.",
+        },
+        {
+          key: "minItemChars",
+          kind: "number",
+          label: "Minimum item size",
+          integer: true,
+          min: 200,
+          description:
+            "Only content items of at least this many characters are offload candidates. Default 4000.",
+        },
+      ],
+    },
+    {
+      key: "codeMode",
+      kind: "object",
+      label: "Code mode (tool programs)",
+      advanced: true,
+      description:
+        "Adds the run_tool_program tool: the model writes a short JavaScript program that runs in the sandbox and calls the listed tools over an RPC bridge, so a multi-step job costs one model turn instead of one per call. Every bridged call still passes the full approval, authorization and guardrail chain; the container stays offline and only the final emit(value) reaches the conversation. Needs a deployment with SANDBOX_ENABLED and an assistant-bound session.",
+      fields: [
+        {
+          key: "enabled",
+          kind: "boolean",
+          label: "Enabled",
+          default: false,
+          description: "Turns code mode on for this node.",
+        },
+        {
+          key: "tools",
+          kind: "tool-list",
+          label: "Callable tools",
+          required: true,
+          description:
+            "Tool refs the program may call, exactly as written. Required when enabled; a call to anything else is refused at the bridge.",
+          example: ["crm/create_task", "search/search_documents"],
         },
       ],
     },

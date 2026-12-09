@@ -126,7 +126,149 @@ export interface ProviderInstance {
    * sees requests from other clients. Only used with `maxConcurrent`.
    */
   loadProbe?: "llama-slots";
+  /**
+   * Share this endpoint's in-flight counters and pool claims with the other
+   * Runtime replicas through Redis (`REDIS_URL`), so a busy endpoint is
+   * recognised cluster-wide instead of per process
+   * (see `src/graph/endpoint-load.ts`). Only used with `maxConcurrent`;
+   * Redis errors fall back to the process-local state (fail-open).
+   */
+  loadSharing?: "redis";
+  /**
+   * Send a stable session header with every request to this endpoint so an
+   * LLM gateway in front of it can pin a conversation to one upstream
+   * deployment (cache / affinity). The value is the conversation id of the
+   * current flow execution; outside an execution no header is sent.
+   * Applies to the OpenAI-compatible protocols (`openai`, `ollama`).
+   */
+  forwardSessionHeaders?: boolean;
+  /**
+   * Header name used with `forwardSessionHeaders`. Must be a valid HTTP field
+   * name; defaults to `x-session-id`.
+   */
+  sessionHeaderName?: string;
+  /**
+   * Priority queue for requests to this endpoint while it is CONGESTED
+   * (see `src/graph/overload-queue.ts`). A healthy endpoint admits every call
+   * immediately, exactly as without this field. The endpoint turns congested
+   * when a response reports overload (HTTP 429 or 503), or — with
+   * `loadSharing: "redis"` — when another replica announced it. While
+   * congested, new requests wait in a queue ordered by the flow/node
+   * `priority` (higher runs first, FIFO within equal priorities — the same
+   * order the execution semaphore uses); one request at a time probes
+   * recovery after a backoff, and after `probeSuccesses` successes the
+   * waiters are released in order. A request whose wait exceeds `maxWaitMs`
+   * is sent anyway and so continues on the existing retry / failover / error
+   * path — no new error type. Pools demote a congested member like a busy
+   * one. Redis errors fall back to the process-local queue (fail-open).
+   */
+  overloadQueue?: {
+    enabled: boolean;
+    /** Ceiling on one request's wait before it continues. Default 30000. */
+    maxWaitMs?: number;
+    /** Probe successes needed to reopen the endpoint. Default 1. */
+    probeSuccesses?: number;
+    /** Wait before the next recovery probe. Default 2000. */
+    probeBackoffMs?: number;
+  };
+  /**
+   * Cooldown for the pool MEMBERS (provider + model) of this instance after a
+   * rate-limit or overload answer (see `src/graph/provider-cooldown.ts`).
+   * Opt-in: without the field nothing is recorded and no member is ever
+   * skipped for it. A response whose status is in `onStatus` (default
+   * `[429, 503]`) puts the member that answered into cooldown for the time the
+   * provider asked for (`Retry-After-Ms` or `Retry-After`), clamped to
+   * `minMs`..`maxMs`, or `minMs` when it gave no hint. A pool or fallback
+   * chain then tries the other members first; a cooling member is still tried
+   * when it is the last one left. A successful answer ends the cooldown.
+   * Process-local. `400` is not accepted: it is a request error, not a health
+   * signal (an oversized prompt is handled by the context-length retry).
+   */
+  cooldown?: {
+    /** Statuses that start a cooldown. Default `[429, 503]`. */
+    onStatus?: number[];
+    /** Floor, and the duration when the provider gave no hint. Default 5000. */
+    minMs?: number;
+    /** Ceiling for a provider-requested wait. Default 120000. */
+    maxMs?: number;
+  };
 }
+
+/**
+ * HTTP field-name token (RFC 9110): no separators, whitespace or control
+ * characters, so a configured name can never inject additional headers.
+ */
+const HTTP_FIELD_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+/**
+ * The `overloadQueue` block, accepting camelCase and snake_case keys inside
+ * the object as well (the env array is written by different tooling). The
+ * transform normalises to the camelCase shape of {@link ProviderInstance}.
+ */
+const OverloadQueueSchema = z
+  .object({
+    enabled: z.boolean(),
+    maxWaitMs: z.number().int().min(0).max(600_000).optional(),
+    max_wait_ms: z.number().int().min(0).max(600_000).optional(),
+    probeSuccesses: z.number().int().min(1).max(100).optional(),
+    probe_successes: z.number().int().min(1).max(100).optional(),
+    probeBackoffMs: z.number().int().min(0).max(300_000).optional(),
+    probe_backoff_ms: z.number().int().min(0).max(300_000).optional(),
+  })
+  .transform((raw): NonNullable<ProviderInstance["overloadQueue"]> => {
+    const maxWaitMs = raw.maxWaitMs ?? raw.max_wait_ms;
+    const probeSuccesses = raw.probeSuccesses ?? raw.probe_successes;
+    const probeBackoffMs = raw.probeBackoffMs ?? raw.probe_backoff_ms;
+    return {
+      enabled: raw.enabled,
+      ...(maxWaitMs !== undefined ? { maxWaitMs } : {}),
+      ...(probeSuccesses !== undefined ? { probeSuccesses } : {}),
+      ...(probeBackoffMs !== undefined ? { probeBackoffMs } : {}),
+    };
+  });
+
+/**
+ * The `cooldown` block (camelCase and snake_case keys inside, like
+ * {@link OverloadQueueSchema}). `400` is rejected on purpose: it is a request
+ * error, never evidence that the provider is unhealthy.
+ */
+const CooldownStatusSchema = z
+  .number()
+  .int()
+  .min(400)
+  .max(599)
+  .refine((status) => status !== 400, {
+    message:
+      "400 is a request error, not a provider health signal; context-length rejections have their own retry",
+  });
+
+const CooldownSchema = z
+  .object({
+    onStatus: z.array(CooldownStatusSchema).min(1).max(16).optional(),
+    on_status: z.array(CooldownStatusSchema).min(1).max(16).optional(),
+    minMs: z.number().int().min(0).max(3_600_000).optional(),
+    min_ms: z.number().int().min(0).max(3_600_000).optional(),
+    maxMs: z.number().int().min(0).max(3_600_000).optional(),
+    max_ms: z.number().int().min(0).max(3_600_000).optional(),
+  })
+  .refine(
+    (raw) => {
+      const min = raw.minMs ?? raw.min_ms;
+      const max = raw.maxMs ?? raw.max_ms;
+      return min === undefined || max === undefined || min <= max;
+    },
+    { message: "cooldown.minMs must not exceed cooldown.maxMs" },
+  )
+  .transform((raw): NonNullable<ProviderInstance["cooldown"]> => {
+    const onStatus = raw.onStatus ?? raw.on_status;
+    const minMs = raw.minMs ?? raw.min_ms;
+    const maxMs = raw.maxMs ?? raw.max_ms;
+    return {
+      ...(onStatus !== undefined ? { onStatus: [...new Set(onStatus)] } : {}),
+      ...(minMs !== undefined ? { minMs } : {}),
+      ...(maxMs !== undefined ? { maxMs } : {}),
+    };
+  });
 
 /**
  * Accepts both camelCase and snake_case keys so the env array can be written in
@@ -157,6 +299,29 @@ const ProviderInstanceSchema = z
     max_concurrent: z.number().int().min(1).max(1024).optional(),
     loadProbe: z.enum(["llama-slots"]).optional(),
     load_probe: z.enum(["llama-slots"]).optional(),
+    loadSharing: z.enum(["redis"]).optional(),
+    load_sharing: z.enum(["redis"]).optional(),
+    forwardSessionHeaders: z.boolean().optional(),
+    forward_session_headers: z.boolean().optional(),
+    sessionHeaderName: z
+      .string()
+      .regex(
+        HTTP_FIELD_NAME_PATTERN,
+        "sessionHeaderName must be a valid HTTP header name",
+      )
+      .max(128)
+      .optional(),
+    session_header_name: z
+      .string()
+      .regex(
+        HTTP_FIELD_NAME_PATTERN,
+        "session_header_name must be a valid HTTP header name",
+      )
+      .max(128)
+      .optional(),
+    overloadQueue: OverloadQueueSchema.optional(),
+    overload_queue: OverloadQueueSchema.optional(),
+    cooldown: CooldownSchema.optional(),
   })
   .transform((raw): ProviderInstance => {
     const pick = (
@@ -174,6 +339,14 @@ const ProviderInstanceSchema = z
     const keepAlive = raw.keepAlive ?? raw.keep_alive;
     const maxConcurrent = raw.maxConcurrent ?? raw.max_concurrent;
     const loadProbe = raw.loadProbe ?? raw.load_probe;
+    const loadSharing = raw.loadSharing ?? raw.load_sharing;
+    const forwardSessionHeaders =
+      raw.forwardSessionHeaders ?? raw.forward_session_headers;
+    const sessionHeaderName = pick(
+      raw.sessionHeaderName,
+      raw.session_header_name,
+    );
+    const overloadQueue = raw.overloadQueue ?? raw.overload_queue;
     return {
       name: raw.name,
       protocol: raw.protocol,
@@ -189,6 +362,13 @@ const ProviderInstanceSchema = z
       ...(keepAlive !== undefined ? { keepAlive } : {}),
       ...(maxConcurrent !== undefined ? { maxConcurrent } : {}),
       ...(loadProbe !== undefined ? { loadProbe } : {}),
+      ...(loadSharing !== undefined ? { loadSharing } : {}),
+      ...(forwardSessionHeaders !== undefined
+        ? { forwardSessionHeaders }
+        : {}),
+      ...(sessionHeaderName !== undefined ? { sessionHeaderName } : {}),
+      ...(overloadQueue !== undefined ? { overloadQueue } : {}),
+      ...(raw.cooldown !== undefined ? { cooldown: raw.cooldown } : {}),
     };
   });
 

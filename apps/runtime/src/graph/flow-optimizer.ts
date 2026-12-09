@@ -39,10 +39,11 @@
  */
 
 import type { FlowDefinition } from "../types/flow.js";
-import type { ReplayStore } from "./replay.js";
+import { isMetadataOnlySnapshot, type ReplayStore } from "./replay.js";
 import type { FlowStore } from "./flow-store.js";
 import type { FlowExecutor } from "../eval/eval-runner.js";
 import type { Judge, EvalCase, CaseResult } from "../eval/eval-runner.js";
+import type { PairwiseJudge } from "../eval/llm-judge.js";
 import type { Logger } from "../observability/logger.js";
 import { buildAutoEvalDataset, verdictOf } from "../eval/auto-eval.js";
 import type { ExecutionFeedback, ExecutionFeedbackStore } from "../feedback/execution-feedback.js";
@@ -50,9 +51,11 @@ import { runEval } from "../eval/eval-runner.js";
 import {
   generatePromptVariants,
   generateStructuralVariants,
+  generateReflectiveVariants,
   applyVariant,
   applyStructuralEdit,
   applyStructuralVariant,
+  type ReflectiveFailedCase,
   type StructuralVariant,
   type StructuralEdit,
   type GenerateVariantsOptions,
@@ -62,8 +65,13 @@ import { extractSubFlow } from "./sub-flow.js";
 import {
   analyzeTrace,
   renderAnalysisContext,
+  summarizeTrace,
   type TraceAnalysis,
 } from "./trace-analyzer.js";
+import {
+  planFieldCandidates,
+  includePatchFromEdits,
+} from "./field-search.js";
 import type { DebugTraceStore } from "../monitoring/debug-trace-store.js";
 import type { LanguageModel } from "ai";
 
@@ -193,6 +201,47 @@ export interface OptimizerConfig {
   seedEdits?: StructuralEdit[];
   /** MCP tool ids known to the platform — validates structural tool edits. */
   knownToolIds?: ReadonlySet<string>;
+  /**
+   * Judge comparison mode (T2.3). `"single"` (default, unchanged): variants
+   * are graded with absolute judge scores only. `"pairwise"`: additionally
+   * compares every variant answer head-to-head against the baseline answer
+   * for the same case with BOTH presentation orders (position-bias
+   * cancellation, contradictory orders count as tie). Auto-promotion then
+   * additionally requires a pairwise win rate strictly above 0.5. Needs a
+   * pairwise judge to be wired (engine wires it with the judge model).
+   */
+  judgeMode?: "single" | "pairwise";
+  /**
+   * Bounded field search (T6.2): instead of LLM-generated variants, evaluate
+   * a small deterministic grid over the WHITELISTED node fields
+   * (`maxToolSteps`, `toolResultBudget.*`, `toolLoopGuard.churn*`,
+   * `historyCompression.thresholdRatio`, retrieval `topK` — see
+   * `graph/field-search.ts` for the exact bounds). Only fields the flow
+   * actually sets are varied; every candidate is a single-field
+   * {@link StructuralEdit} scored on the same bench (judge score, cost,
+   * latency) as any other variant. The winning candidate (clears
+   * `minScoreImprovement` over the baseline) is recorded on the run as
+   * `fieldPatches` in `metadata.$include.patches` format, so it can be
+   * applied to the flow file without losing comments or structure. Default
+   * false — no field is ever changed unless this is set.
+   */
+  fieldSearch?: boolean;
+  /** Candidate budget for {@link fieldSearch}. Default 8, max 24. */
+  fieldSearchMaxCandidates?: number;
+  /**
+   * Variant-generation strategy (T6.1). Omitted / `"default"` keeps the
+   * classic behaviour byte-for-byte (prompt rewrites, or structural variants
+   * when `allowStructural` is set). `"reflective"` (GEPA-style) first
+   * evaluates the baseline, then asks the generator to diagnose WHY the
+   * failed cases fail — grounded in their debug-trace digests when available
+   * — and to propose prompt candidates targeting that diagnosis. Every
+   * candidate is still evaluated on ALL bench cases and a per-case Pareto
+   * front is recorded on the run (`reflectivePareto`). If the reflective
+   * generation fails, the run falls back to the default generation so it
+   * still produces candidates. Promotion is unchanged: draft + optional
+   * canary/auto-promote guards, never automatic publishing beyond them.
+   */
+  strategy?: "default" | "reflective";
 }
 
 export interface VariantEvalResult {
@@ -215,7 +264,28 @@ export interface VariantEvalResult {
   edit?: StructuralEdit;
   /** Human summary of the change (structural variants). */
   summary?: string;
+  /**
+   * Head-to-head outcome vs the baseline (T2.3, only when the run used
+   * `judgeMode: "pairwise"`): per-case wins/losses/ties of the VARIANT.
+   */
+  pairwise?: { wins: number; losses: number; ties: number };
+  /** Variant wins / compared cases in the pairwise pass (T2.3). */
+  pairwiseWinRate?: number;
+  /**
+   * Case ids (source execution ids) where this variant sits on the per-case
+   * Pareto front — it ties the best score observed for that case across the
+   * baseline and all candidates (T6.1, reflective runs only).
+   */
+  paretoCases?: string[];
 }
+
+/**
+ * Per-case Pareto front (T6.1): case id → labels of the candidates (plus
+ * `"baseline"`) that achieved the best judge score observed for that case.
+ * Recorded on reflective runs so an operator can see that no single candidate
+ * dominates everywhere — the GEPA insight behind per-case selection.
+ */
+export type ParetoFront = Record<string, string[]>;
 
 /**
  * One evaluated case for a baseline or variant — the traceable unit the UI
@@ -273,6 +343,25 @@ export interface OptimizationRun {
   scopeNodeIds?: string[];
   /** Analysis of the seed trace (when `analysisExecutionId` was provided). */
   analysis?: TraceAnalysis;
+  /**
+   * Winning field-search candidate (T6.2): label of the evaluated variant
+   * whose single-field change beat the baseline by `minScoreImprovement`.
+   */
+  fieldSearchWinner?: string;
+  /**
+   * Winning field-search changes in `metadata.$include.patches` format
+   * (`{ <nodeId>: <partial node> }`, T6.2). Paste-ready for the flow file:
+   * the loader deep-merges each entry into the node of that id, so comments
+   * and structure of the original file survive. Absent when no candidate
+   * cleared the improvement bar.
+   */
+  fieldPatches?: Record<string, Record<string, unknown>>;
+  /** LLM's root-cause diagnosis of the failed baseline cases (T6.1, reflective runs). */
+  reflectiveDiagnosis?: string;
+  /** Per-case Pareto front over baseline + candidates (T6.1, reflective runs). */
+  reflectivePareto?: ParetoFront;
+  /** Label of the candidate on the most per-case Pareto fronts (T6.1, reflective runs). */
+  reflectiveParetoWinner?: string;
   error?: string;
 }
 
@@ -369,6 +458,64 @@ function caseError(c: CaseResult): string | undefined {
   return c.error ?? c.assertions.find((a) => a.detail?.startsWith("judge error") === true)?.detail;
 }
 
+/**
+ * Per-case Pareto front over the baseline and all evaluated candidates
+ * (T6.1, GEPA-style). For every case the best judge score observed across
+ * all participants forms the front; every participant tying that best is on
+ * the front for the case (the baseline under the label `"baseline"`). Cases
+ * where no participant produced a score are omitted. The winner is the
+ * candidate (never the baseline) appearing on the most fronts, ties broken
+ * by avg score — informational, since promotion keeps its own gates.
+ *
+ * Pure; exported for tests.
+ */
+export function computeParetoFront(
+  baselineCases: readonly OptimizerCaseResult[],
+  variantResults: readonly VariantEvalResult[],
+): { front: ParetoFront; byVariant: Map<string, string[]>; winner?: string } {
+  const front: ParetoFront = {};
+  const byVariant = new Map<string, string[]>();
+  const frontCount = new Map<string, number>();
+
+  const usableVariants = variantResults.filter(
+    (v) => v.error === undefined,
+  );
+  for (const bc of baselineCases) {
+    const scored: Array<{ label: string; score: number }> = [];
+    if (bc.error === undefined && bc.score !== undefined) {
+      scored.push({ label: "baseline", score: bc.score });
+    }
+    for (const v of usableVariants) {
+      const vc = v.cases.find((c) => c.caseId === bc.caseId);
+      if (vc !== undefined && vc.error === undefined && vc.score !== undefined) {
+        scored.push({ label: v.label, score: vc.score });
+      }
+    }
+    if (scored.length === 0) continue;
+    const best = Math.max(...scored.map((s) => s.score));
+    const members = scored.filter((s) => s.score === best).map((s) => s.label);
+    front[bc.caseId] = members;
+    for (const m of members) {
+      if (m === "baseline") continue;
+      const list = byVariant.get(m) ?? [];
+      list.push(bc.caseId);
+      byVariant.set(m, list);
+      frontCount.set(m, (frontCount.get(m) ?? 0) + 1);
+    }
+  }
+
+  const avgByLabel = new Map<string, number>(
+    usableVariants.map((v) => [v.label, v.avgScore ?? 0]),
+  );
+  const winner = [...frontCount.entries()]
+    .sort(
+      (a, b) =>
+        b[1] - a[1] || (avgByLabel.get(b[0]) ?? 0) - (avgByLabel.get(a[0]) ?? 0),
+    )[0]?.[0];
+
+  return { front, byVariant, ...(winner !== undefined ? { winner } : {}) };
+}
+
 // ---------------------------------------------------------------------------
 // Implementation
 // ---------------------------------------------------------------------------
@@ -396,6 +543,8 @@ class FlowOptimizerImpl implements FlowOptimizer {
     private readonly registerFlow?: (def: FlowDefinition) => () => void,
     /** Optional: end-user answer ratings, see {@link FlowOptimizerDeps.feedbackStore}. */
     private readonly feedbackStore?: ExecutionFeedbackStore,
+    /** Optional: pairwise judge enabling `judgeMode: "pairwise"` (T2.3). */
+    private readonly pairwiseJudge?: PairwiseJudge,
   ) {}
 
   /**
@@ -514,7 +663,11 @@ class FlowOptimizerImpl implements FlowOptimizer {
       // are self-describing (their edits name the nodes), so a target is
       // optional there — used only for the before/after systemPrompt diff.
       const targetNodeId = resolveTargetNode(evalBaseFlow, config.targetNodeId);
-      if (targetNodeId === undefined && config.allowStructural !== true) {
+      if (
+        targetNodeId === undefined &&
+        config.allowStructural !== true &&
+        config.fieldSearch !== true
+      ) {
         return this.finishRun(
           run,
           "skipped",
@@ -532,7 +685,11 @@ class FlowOptimizerImpl implements FlowOptimizer {
       });
       const minSamples = config.minSamples ?? 5;
       const maxSamples = config.maxSamples ?? 20;
-      const flowSnapshots = await this.replayStore.list(maxSamples * 3, { flowId: config.flowId });
+      const listed = await this.replayStore.list(maxSamples * 3, { flowId: config.flowId });
+      // T14.12: metadata-only executions carry no prompt/response text, so they
+      // cannot become eval cases. Skipping them here keeps the "sample too few"
+      // hint honest instead of mining empty cases.
+      const flowSnapshots = listed.filter((s) => !isMetadataOnlySnapshot(s));
 
       if (flowSnapshots.length < minSamples) {
         // Studio "Canvas" runs execute an unsaved draft under a throwaway id
@@ -712,6 +869,37 @@ class FlowOptimizerImpl implements FlowOptimizer {
         passRate: baselineReport.passRate,
       });
 
+      // --- 4b. Reflective: collect failed baseline cases (T6.1) -----------
+      // GEPA-style: the reflection reads what actually failed, grounded in
+      // the case's debug trace when one is still available. `caseId` is the
+      // source execution id, so the trace lookup is direct. Only ever runs
+      // for `strategy: "reflective"` — the default path is untouched.
+      const reflective = config.strategy === "reflective";
+      let reflectiveFailedCases: ReflectiveFailedCase[] = [];
+      if (reflective) {
+        reflectiveFailedCases = (run.baselineCases ?? [])
+          .filter((c) => !c.passed)
+          .map((c) => {
+            const trace = this.debugTraceStore?.getTrace(c.caseId);
+            const digest =
+              trace !== undefined ? summarizeTrace(trace) : undefined;
+            return {
+              userPrompt: c.userPrompt,
+              responseText: c.responseText,
+              ...(c.error !== undefined ? { error: c.error } : {}),
+              ...(digest !== undefined && digest.trim().length > 0
+                ? { traceDigest: digest }
+                : {}),
+            };
+          });
+        this.logger?.info("Optimizer: reflective pass prepared", {
+          failedCases: reflectiveFailedCases.length,
+          withTrace: reflectiveFailedCases.filter(
+            (c) => c.traceDigest !== undefined,
+          ).length,
+        });
+      }
+
       // --- 5. Generate variants (prompt-only or structural) ---------------
       run.status = "generating";
       const requestedCount = config.variantCount ?? 3;
@@ -729,11 +917,134 @@ class FlowOptimizerImpl implements FlowOptimizer {
         seeds: seedVariants.length,
         mode: config.allowStructural === true ? "structural" : "prompt",
       });
-      let variants: GeneratedVariant[];
+      // Field search (T6.2): deterministic grid over whitelisted node fields
+      // instead of LLM generation. Candidates are single-field structural
+      // edits scored on the same bench; the winner is also recorded as a
+      // `metadata.$include.patches` patch on the run (section 6c).
+      const fieldSearch = config.fieldSearch === true;
+      let variants: GeneratedVariant[] = [];
       try {
         if (requestedCount <= 0) {
           // Seed-only run (or a no-op) — skip generation entirely.
           variants = [];
+        } else if (fieldSearch) {
+          const candidates = planFieldCandidates(evalBaseFlow, {
+            maxCandidates: Math.max(
+              1,
+              Math.min(24, config.fieldSearchMaxCandidates ?? 8),
+            ),
+          });
+          if (candidates.length === 0) {
+            return this.finishRun(
+              run,
+              "skipped",
+              "Field search found nothing to tune: no node of this flow sets a whitelisted field " +
+                "(maxToolSteps, toolResultBudget.*, toolLoopGuard.churn*, " +
+                "historyCompression.thresholdRatio, retrieval topK). " +
+                "Fields that are unset run on the deployment default and are not optimized.",
+            );
+          }
+          for (const candidate of candidates) {
+            const definition = applyStructuralVariant(
+              evalBaseFlow,
+              candidate.edit,
+              candidate.label,
+            );
+            const report = validateFlow(definition, config.knownToolIds);
+            if (!report.valid) {
+              this.logger?.warn("Optimizer: dropping field candidate that fails validation", {
+                label: candidate.label,
+              });
+              continue;
+            }
+            variants.push(
+              this.toGeneratedFromStructural(
+                {
+                  label: candidate.label,
+                  definition,
+                  edit: candidate.edit,
+                  summary: candidate.summary,
+                },
+                targetNodeId,
+              ),
+            );
+          }
+          if (variants.length === 0) {
+            return this.finishRun(
+              run,
+              "error",
+              "Field search: every candidate failed flow validation",
+            );
+          }
+          this.logger?.info("Optimizer: field-search candidates planned", {
+            candidates: candidates.length,
+            evaluated: variants.length,
+          });
+        } else if (
+          reflective &&
+          config.allowStructural !== true &&
+          targetNodeId !== undefined
+        ) {
+          // Reflective (GEPA-style) prompt candidates: diagnose the failed
+          // cases first, then propose prompts targeting the diagnosis. A
+          // failed reflection degrades to the default generator instead of
+          // failing the run — the operator still gets candidates to review.
+          let reflectiveOk = false;
+          try {
+            const result = await generateReflectiveVariants(
+              evalBaseFlow,
+              targetNodeId,
+              this.generatorModel,
+              {
+                count: requestedCount,
+                ...(goal !== undefined ? { optimizationGoal: goal } : {}),
+                ...(config.suggestTemperature !== undefined
+                  ? { suggestTemperature: config.suggestTemperature }
+                  : {}),
+                failedCases: reflectiveFailedCases,
+              },
+            );
+            run.reflectiveDiagnosis = result.diagnosis;
+            this.logger?.info("Optimizer: reflective candidates generated", {
+              candidates: result.variants.length,
+            });
+            variants = result.variants.map((v) => ({
+              label: v.label,
+              definition: v.definition,
+              systemPrompt: v.systemPrompt,
+              ...(v.temperature !== undefined
+                ? { temperature: v.temperature }
+                : {}),
+            }));
+            reflectiveOk = true;
+          } catch (err) {
+            this.logger?.warn(
+              "Optimizer: reflective generation failed — falling back to default generation",
+              { error: err instanceof Error ? err.message : String(err) },
+            );
+          }
+          if (!reflectiveOk) {
+            const prompt = await generatePromptVariants(
+              evalBaseFlow,
+              targetNodeId,
+              this.generatorModel,
+              {
+                count: requestedCount,
+                ...(goal !== undefined ? { optimizationGoal: goal } : {}),
+                ...(config.suggestTemperature !== undefined
+                  ? { suggestTemperature: config.suggestTemperature }
+                  : {}),
+              },
+            );
+            variants = prompt.map((v) => ({
+              label: v.label,
+              definition: v.definition,
+              systemPrompt: v.systemPrompt,
+              ...(v.temperature !== undefined
+                ? { temperature: v.temperature }
+                : {}),
+            }));
+          }
         } else if (config.allowStructural === true) {
           const structural = await generateStructuralVariants(
             evalBaseFlow,
@@ -883,21 +1194,149 @@ class FlowOptimizerImpl implements FlowOptimizer {
         return this.finishRun(run, "error", `No variant could be evaluated: ${reason}`);
       }
 
-      // --- 7. Auto-promote if configured ----------------------------------
-      if (config.autoPromote === true) {
-        run.status = "promoting";
+      // --- 6a. Per-case Pareto front (T6.1, reflective runs) --------------
+      // No single candidate dominates everywhere: for every case the best
+      // score observed across baseline + candidates forms the front, and
+      // every participant tying it is on the front for that case. Recorded
+      // on the run for traceability; the front-count winner is informational
+      // — promotion still follows the score/pairwise gates below unchanged.
+      if (reflective) {
+        const pareto = computeParetoFront(
+          run.baselineCases ?? [],
+          variantResults,
+        );
+        run.reflectivePareto = pareto.front;
+        run.reflectiveParetoWinner = pareto.winner;
+        for (const v of variantResults) {
+          const cases = pareto.byVariant.get(v.label);
+          if (cases !== undefined && cases.length > 0) v.paretoCases = cases;
+        }
+        this.logger?.info("Optimizer: per-case Pareto front computed", {
+          cases: Object.keys(pareto.front).length,
+          winner: pareto.winner,
+        });
+      }
+
+      // --- 6b. Pairwise head-to-head pass vs the baseline (T2.3, opt-in) ---
+      if (config.judgeMode === "pairwise") {
+        if (this.pairwiseJudge === undefined) {
+          return this.finishRun(
+            run,
+            "skipped",
+            'judgeMode "pairwise" requires a pairwise judge — none is wired. '+
+              "Configure OPTIMIZER_JUDGE_MODEL (or CANARY_JUDGE_MODEL) so the engine can build one.",
+          );
+        }
+        run.status = "evaluating";
+        const pairwiseCriteria =
+          "Does the assistant's answer correctly and completely address the user's question? " +
+          "Is it factually grounded in the conversation context?";
+        const baselineByCaseId = new Map(
+          (run.baselineCases ?? []).map((c) => [c.caseId, c] as const),
+        );
+        const messagesByCaseId = new Map<string, EvalCase["messages"]>();
+        for (const c of dataset.cases) {
+          const key = c.id.startsWith("auto-") ? c.id.slice("auto-".length) : c.id;
+          messagesByCaseId.set(key, c.messages);
+        }
+        for (const variant of variantResults) {
+          if (variant.error !== undefined) continue;
+          let wins = 0;
+          let losses = 0;
+          let ties = 0;
+          for (const vc of variant.cases) {
+            const bc = baselineByCaseId.get(vc.caseId);
+            if (bc === undefined || vc.error !== undefined || bc.error !== undefined) continue;
+            try {
+              const verdict = await this.pairwiseJudge({
+                criteria: pairwiseCriteria,
+                messages: messagesByCaseId.get(vc.caseId) ?? [],
+                responseA: bc.responseText,
+                responseB: vc.responseText,
+              });
+              if (verdict.winner === "b") wins++;
+              else if (verdict.winner === "a") losses++;
+              else ties++;
+            } catch (err) {
+              // A failed comparison is neither a win nor a loss — skip the case.
+              this.logger?.warn("Optimizer: pairwise comparison failed for a case",
+                {
+                  label: variant.label,
+                  caseId: vc.caseId,
+                  error: err instanceof Error ? err.message : String(err),
+                },
+              );
+            }
+          }
+          const compared = wins + losses + ties;
+          if (compared > 0) {
+            variant.pairwise = { wins, losses, ties };
+            variant.pairwiseWinRate = wins / compared;
+          }
+        }
+        this.logger?.info("Optimizer: pairwise pass complete", {
+          judged: variantResults.filter((v) => v.pairwise !== undefined).length,
+        });
+      }
+
+      // --- 6c. Field-search winner + $include.patches output (T6.2) -------
+      // The best single-field change that clears the improvement bar over the
+      // baseline is recorded as a paste-ready `metadata.$include.patches`
+      // value: applying it to the flow file keeps comments and structure.
+      // Promotion itself is unchanged — section 7 (autoPromote) or a manual
+      // promote() still follow the same gates.
+      if (fieldSearch) {
         const minImprovement = config.minScoreImprovement ?? 0.05;
         const baseline = run.baselineScore ?? 0;
-
-        // Find the best scoring variant that clears the improvement bar.
         const winner = variantResults
           .filter(
             (v) =>
               v.error === undefined &&
               v.avgScore !== undefined &&
+              v.edit !== undefined &&
               v.avgScore - baseline >= minImprovement,
           )
           .sort((a, b) => (b.avgScore ?? 0) - (a.avgScore ?? 0))[0];
+        if (winner !== undefined && winner.edit !== undefined) {
+          run.fieldSearchWinner = winner.label;
+          run.fieldPatches = includePatchFromEdits([winner.edit]);
+          this.logger?.info("Optimizer: field-search winner recorded", {
+            label: winner.label,
+            improvement: (winner.avgScore ?? 0) - baseline,
+          });
+        } else {
+          this.logger?.info(
+            "Optimizer: no field-search candidate cleared the improvement threshold",
+            { threshold: minImprovement, baselineScore: baseline },
+          );
+        }
+      }
+
+      // --- 7. Auto-promote if configured ----------------------------------
+      if (config.autoPromote === true) {
+        run.status = "promoting";
+        const minImprovement = config.minScoreImprovement ?? 0.05;
+        const baseline = run.baselineScore ?? 0;
+        const pairwiseMode = config.judgeMode === "pairwise";
+
+        // Find the best scoring variant that clears the improvement bar. In
+        // pairwise mode (T2.3) a variant must ALSO win the head-to-head
+        // against the baseline (win rate > 0.5) — absolute score gains alone
+        // are not enough, and the winner is ordered by the pairwise result.
+        const winner = variantResults
+          .filter(
+            (v) =>
+              v.error === undefined &&
+              v.avgScore !== undefined &&
+              v.avgScore - baseline >= minImprovement &&
+              (!pairwiseMode || (v.pairwiseWinRate !== undefined && v.pairwiseWinRate > 0.5)),
+          )
+          .sort((a, b) =>
+            pairwiseMode
+              ? (b.pairwiseWinRate ?? 0) - (a.pairwiseWinRate ?? 0) ||
+                (b.avgScore ?? 0) - (a.avgScore ?? 0)
+              : (b.avgScore ?? 0) - (a.avgScore ?? 0),
+          )[0];
 
         if (winner !== undefined) {
           const promoted = await this.promoteVariant(
@@ -1176,6 +1615,12 @@ export interface FlowOptimizerDeps {
    * "must improve" eval cases and their explanations steer variant generation.
    */
   feedbackStore?: ExecutionFeedbackStore;
+  /**
+   * Pairwise judge used when a run sets `judgeMode: "pairwise"` (T2.3).
+   * Without it such a run is skipped with an explicit reason — the requested
+   * comparison mode is never silently downgraded.
+   */
+  pairwiseJudge?: PairwiseJudge;
 }
 
 /**
@@ -1231,5 +1676,6 @@ export function createFlowOptimizer(deps: FlowOptimizerDeps): FlowOptimizer {
     deps.fileFlows,
     deps.registerFlow,
     deps.feedbackStore,
+    deps.pairwiseJudge,
   );
 }

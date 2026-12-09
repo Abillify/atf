@@ -210,6 +210,18 @@ const META_RULES: Array<
     auth: "bearer",
   },
   {
+    prefix: "/.well-known/agent-card.json",
+    tag: "A2A",
+    summary: "Public A2A agent card (deployment only, no flows); with A2A_ENABLED",
+    auth: "none",
+  },
+  {
+    prefix: "/a2a",
+    tag: "A2A",
+    summary: "A2A JSON-RPC endpoint (experimental); with A2A_ENABLED",
+    auth: "bearer",
+  },
+  {
     prefix: "/mcp",
     tag: "MCP",
     summary: "MCP tool-call transport",
@@ -294,6 +306,41 @@ const META_RULES: Array<
     prefix: "/v1/memory",
     tag: "Memory",
     summary: "Long-term memory store",
+    auth: "bearer",
+  },
+  {
+    prefix: "/v1/embeddings",
+    tag: "Inference",
+    summary:
+      "OpenAI-compatible embeddings through ATF governance (PROXY_ENDPOINTS=embeddings, model mapped in PROXY_ENDPOINT_MODELS). Successful calls carry X-ATF-Receipt",
+    auth: "bearer",
+  },
+  {
+    prefix: "/v1/images",
+    tag: "Inference",
+    summary:
+      "OpenAI-compatible image generation through ATF governance (PROXY_ENDPOINTS=images, model mapped in PROXY_ENDPOINT_MODELS). Successful calls carry X-ATF-Receipt",
+    auth: "bearer",
+  },
+  {
+    prefix: "/v1/files",
+    tag: "Inference",
+    summary:
+      "OpenAI-compatible file upload for the Batch API (BATCH_API_ENABLED=true, experimental); files belong to the submitting tenant or credential",
+    auth: "bearer",
+  },
+  {
+    prefix: "/v1/batches",
+    tag: "Inference",
+    summary:
+      "OpenAI-compatible Batch API (BATCH_API_ENABLED=true, experimental): each line runs as a governed chat completion",
+    auth: "bearer",
+  },
+  {
+    prefix: "/v1/rerank",
+    tag: "Inference",
+    summary:
+      "Rerank in the common model/query/documents/top_n shape (PROXY_ENDPOINTS=rerank, model mapped in PROXY_ENDPOINT_MODELS); upstreams speak the OpenAI-compatible or TEI dialect. Successful calls carry X-ATF-Receipt",
     auth: "bearer",
   },
   {

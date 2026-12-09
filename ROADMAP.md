@@ -40,13 +40,18 @@ open is the implementation.
 
 ## Later
 
-- **Agent-to-agent protocol**
-  ([ADR 0043](docs/adr/0043-a2a-agent-endpoint-mapping-flows.md)): an A2A endpoint that
-  translates onto the chat pipeline, with flows listed only on the authenticated agent
-  card.
 - **MCP elicitation for approvals**
   ([ADR 0044](docs/adr/0044-mcp-elicitation-for-approvals.md)): an optional way to answer
   an approval inside the MCP session, on stateful Gate transports.
+- **Attested confidential inference**
+  ([ADR 0053](docs/adr/0053-attested-confidential-inference.md), Proposed): an optional
+  receipt claim carrying a provider's hardware attestation. Design only; needs a named
+  provider that offers attestation.
 - **Remote key adapters** (AWS KMS, GCP KMS, Azure Key Vault, PKCS#11), one at a time,
   each for a named deployment that needs it.
+- **Audio endpoints under ATF governance**: `POST /v1/audio/transcriptions` and
+  `POST /v1/audio/speech` as governed companions to the embeddings, image and rerank
+  endpoints. Deferred because the payload is binary rather than text: the PII vault
+  tokenizes text, so audio needs a decided boundary for what ATF inspects and what it
+  only relays, attests and bills. No `/v1/audio/*` route is registered today.
 - **Document content in Control** behind a stricter permission than the metadata view.

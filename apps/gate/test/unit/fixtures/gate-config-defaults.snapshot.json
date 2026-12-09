@@ -1,0 +1,146 @@
+{
+  "apps": [],
+  "auth": {
+    "mode": "static",
+    "static": {
+      "tokens": [
+        {
+          "claims": {},
+          "scopes": [],
+          "token": "snapshot-test-token",
+          "username": "snapshot"
+        }
+      ]
+    }
+  },
+  "authorization": {
+    "enabled": true
+  },
+  "databases": {},
+  "monitoring": {
+    "audit": {
+      "appendOnly": false,
+      "enabled": false,
+      "redact": {
+        "enabled": true,
+        "extraKeys": [],
+        "paths": [
+          "query.bindings"
+        ]
+      }
+    },
+    "bufferSize": 200,
+    "cluster": {
+      "channel": "mcpgate:monitor"
+    },
+    "enabled": true,
+    "includeToolContent": false,
+    "playground": {
+      "allowWrite": false,
+      "enabled": false
+    },
+    "redact": {
+      "enabled": true,
+      "extraKeys": [],
+      "maxArrayLength": 100,
+      "maxDepth": 8,
+      "maxStringLength": 2048
+    },
+    "tenantScope": "session"
+  },
+  "policies": {
+    "approval": {
+      "approverScope": "approvals:resolve",
+      "maxPending": 1000,
+      "requireDifferentApprover": false,
+      "ttlMs": 300000
+    },
+    "defaultEffect": "allow",
+    "rules": []
+  },
+  "prompts": [],
+  "resources": [],
+  "schemaCompatibility": {
+    "mode": "report"
+  },
+  "server": {
+    "allowedHosts": [],
+    "cors": {
+      "enabled": false,
+      "origins": []
+    },
+    "host": "0.0.0.0",
+    "mcp2026": {
+      "enabled": true,
+      "path": "/mcp/v2026"
+    },
+    "mcpPath": "/mcp",
+    "messagePath": "/messages",
+    "metrics": {
+      "allowUnauthenticated": false,
+      "enabled": true,
+      "path": "/metrics"
+    },
+    "name": "mcpgate",
+    "outbound": {
+      "allowedHosts": []
+    },
+    "pagination": {},
+    "port": 3000,
+    "rateLimit": {
+      "enabled": true,
+      "max": 200,
+      "perIdentity": {
+        "enabled": false,
+        "failMode": "closed",
+        "max": 120,
+        "store": {
+          "prefix": "mcpgate:rl:identity:",
+          "type": "memory"
+        },
+        "windowMs": 60000
+      },
+      "store": {
+        "prefix": "mcpgate:rl:",
+        "type": "memory"
+      },
+      "windowMs": 60000
+    },
+    "reload": {
+      "debounceMs": 300,
+      "enabled": false
+    },
+    "sessions": {
+      "idleTimeoutMs": 1800000,
+      "max": 2000,
+      "sweepIntervalMs": 60000
+    },
+    "ssePath": "/sse",
+    "trustProxy": 1,
+    "version": "0.32.5"
+  },
+  "skills": [],
+  "tasks": {
+    "asyncTools": [],
+    "maxEntries": 1000,
+    "ttlMs": 300000
+  },
+  "tenantIsolation": {
+    "claimNames": [
+      "tenant_id",
+      "tenant",
+      "tid",
+      "client_id"
+    ],
+    "defaultTenantId": "default",
+    "enabled": false,
+    "isolatedDatabases": [],
+    "issuerTenants": {},
+    "sqlValidationMode": "report"
+  },
+  "tools": [],
+  "tracing": {
+    "enabled": false,
+    "serviceName": "mcpgate"
+  }
+}

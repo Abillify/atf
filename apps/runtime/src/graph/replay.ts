@@ -424,6 +424,28 @@ export class ReplayNotFoundError extends Error {
   }
 }
 
+/**
+ * The snapshot exists but its tenant had content logging set to
+ * `"metadata-only"` (T14.12): the prompt and response text were never
+ * stored, so a replay cannot reproduce the original run. Callers map this to
+ * a clear hint instead of a confusing empty result.
+ */
+export class ReplayContentLoggingError extends Error {
+  constructor(executionId: string) {
+    super(
+      `Execution "${executionId}" was recorded with metadata-only content ` +
+        "logging: the prompt and response text were never stored, so this " +
+        "run cannot be replayed.",
+    );
+    this.name = "ReplayContentLoggingError";
+  }
+}
+
+/** True when a snapshot was captured without content (T14.12). */
+export function isMetadataOnlySnapshot(snapshot: ExecutionSnapshot): boolean {
+  return snapshot.metadata?.content_logging === "metadata-only";
+}
+
 export interface ReplayService {
   capture(snapshot: ExecutionSnapshot): Promise<void>;
   replay(
@@ -449,6 +471,11 @@ class ReplayServiceImpl implements ReplayService {
   ): Promise<ReplayResult> {
     const snapshot = await this.store.get(executionId);
     if (snapshot === undefined) throw new ReplayNotFoundError(executionId);
+    // T14.12: a metadata-only snapshot carries no prompt/response text —
+    // replaying it would silently compare against an empty original.
+    if (isMetadataOnlySnapshot(snapshot)) {
+      throw new ReplayContentLoggingError(executionId);
+    }
 
     const flowId = overrides.flowId ?? snapshot.flowId;
     const messages = overrides.messages ?? snapshot.messages;

@@ -36,7 +36,8 @@
 		"eval:retrieval:de": "bun run scripts/eval/retrieval.ts --fixture scripts/eval/golden-set/de-morphology.v1.json",
 		"eval:groundedness": "bun run scripts/eval/groundedness.ts",
 		"eval:extract-quality": "bun run scripts/eval/extract-quality.ts",
-		"eval:test": "bun test scripts/eval/metrics.test.ts scripts/eval/extraction-metrics.test.ts scripts/eval/golden-set.test.ts scripts/eval/retrieval.test.ts scripts/eval/de-morphology.test.ts scripts/eval/groundedness.test.ts scripts/eval/extract-quality.test.ts",
+		"eval:abstention-sweep": "bun run scripts/eval/abstention-sweep.ts",
+		"eval:test": "bun test scripts/eval/metrics.test.ts scripts/eval/extraction-metrics.test.ts scripts/eval/golden-set.test.ts scripts/eval/retrieval.test.ts scripts/eval/de-morphology.test.ts scripts/eval/groundedness.test.ts scripts/eval/extract-quality.test.ts scripts/eval/abstention-sweep.test.ts scripts/eval/code-mode-token-compare.test.ts",
 		"eval:typecheck": "tsc --noEmit -p scripts/eval/tsconfig.json",
 		"atf-verify": "bun run scripts/atf-verify.ts",
 		"atf-verify:build": "bun build --compile scripts/atf-verify.ts --outfile dist/bin/atf-verify",
@@ -57,6 +58,8 @@
 		"check:raw-fetch": "bun run scripts/check-raw-fetch.ts",
 		"check:jsonb-casts": "bun run scripts/check-jsonb-casts.ts",
 		"check:config-essentials": "bun run scripts/check-config-essentials.ts",
+		"config-inventory": "bun run scripts/config-inventory.ts",
+		"config-inventory:test": "bun test ./scripts/config-inventory.test.ts",
 		"check:desktop-updater": "bun run scripts/check-desktop-updater.ts",
 		"check:workspace-counts": "bun run scripts/check-workspace-counts.ts",
 		"check:links": "bun run scripts/check-markdown-links.ts",
@@ -88,6 +91,7 @@
 		"proxy-addr": "2.0.8",
 		"sharp": "0.35.5",
 		"source-map-js": "1.2.2",
+		"ws": "8.23.0",
 		"zod": "4.6.7"
 	},
 	"engines": {

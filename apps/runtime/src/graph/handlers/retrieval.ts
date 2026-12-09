@@ -20,6 +20,8 @@ import { getRuntime, lastUserQuery } from "../exec-runtime.js";
 import type { AgentState } from "../graph-engine.js";
 import type { RetrievedChunk } from "../vector-store.js";
 import { markTaintFromRetrieval, reportingValidator } from "../injection-findings.js";
+import { registerRetrieval } from "../provenance/collect.js";
+import { checkExternalStructured } from "../external-guardrails.js";
 import { getPiiContextScope } from "../pii-tool-boundary.js";
 
 interface RetrievalNodeConfig {
@@ -62,6 +64,17 @@ const CONTEXT_INSTRUCTION =
   `Use ONLY the following retrieved context to answer the user's ` +
   `question, and cite sources as [n]. If the context is insufficient, ` +
   `say so explicitly.`;
+
+/**
+ * True for the grounding system message a `retrieval` node injects, in either
+ * of its shapes (`legacy` or `spotlight` — both start with the same
+ * instruction). `contextPolicy: "trusted-only"` uses this to keep retrieved
+ * text out of a node's prompt; the separate `isRagContextMessage()` recognises
+ * the parallel-fusion context block, which is a different injection shape.
+ */
+export function isRetrievalContextMessage(content: string): boolean {
+  return content.startsWith(CONTEXT_INSTRUCTION);
+}
 
 /**
  * Builds the grounding system message for the retrieved chunks.
@@ -241,6 +254,13 @@ export function createRetrievalNodeHandler(
       const validator = reportingValidator(runtime, node.id);
       // TAINT_MODE=on-untrusted-source: retrieved text taints the run on arrival.
       markTaintFromRetrieval(runtime, node.id, `retrieval/${collection}`, chunks.length);
+      // ADR-0047: retrieved chunk texts are untrusted VALUES, source
+      // `retrieval/<collection>`. No-op without a provenance registry.
+      registerRetrieval(
+        runtime.provenance,
+        collection,
+        chunks.map((c) => c.text),
+      );
       const scannedTexts =
         validator !== undefined
           ? ((validator.validate(
@@ -250,14 +270,34 @@ export function createRetrievalNodeHandler(
               typeof t === "string" ? t : (chunks[i]?.text ?? ""),
             )
           : chunks.map((c) => c.text);
+      // T14.9: external `tool_output` guardrail over the retrieved chunks —
+      // a `block` verdict drops the retrieval context for this node (the run
+      // continues without it, like an empty retrieval); `redact` edits text.
+      const externalChecked = await checkExternalStructured(
+        runtime.externalGuardrails,
+        "tool_output",
+        scannedTexts,
+        {
+          ...(runtime.flowId !== undefined
+            ? { flow: runtime.flowId }
+            : {}),
+          ...(runtime.ctx.clientId !== undefined
+            ? { tenant: runtime.ctx.clientId }
+            : {}),
+          metadata: { tool: `retrieval/${collection}`, node: node.id },
+        },
+      );
+      const checkedTexts = externalChecked.blocked
+        ? scannedTexts.map(() => "")
+        : (externalChecked.value as string[]);
       // PII_VAULT_SCOPE=messages+context (ADR 0036, step 4): the chunks the
       // model reads — and the copy the groundedness gate scores — carry
       // placeholders; the citations streamed to the caller keep the real text.
       const piiScope = getPiiContextScope();
       const chunkTexts =
         piiScope !== undefined
-          ? await piiScope.tokenizeValue(runtime.ctx, scannedTexts)
-          : scannedTexts;
+          ? await piiScope.tokenizeValue(runtime.ctx, checkedTexts)
+          : checkedTexts;
 
       // Build a grounding context system message the next LLM node will see.
       const systemMsg = new SystemMessage({

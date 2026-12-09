@@ -35,6 +35,8 @@ import type { FlowRegistry } from "../flow-parser.js";
 import { applyFlowVariables } from "../flow-parser.js";
 import type { McpWrapperService } from "../../mcp/mcp-wrapper.js";
 import { createLlmProvider } from "../llm-factory.js";
+import { runInLlmSessionScope } from "../session-header.js";
+import { runInLlmPriorityScope } from "../execution-priority.js";
 import { chatMessageToBaseMessage } from "../message-mapping.js";
 import type { ModelQualityRegistry } from "../model-quality.js";
 import type { ResponseCache } from "../response-cache.js";
@@ -50,10 +52,13 @@ import type { MediaStore } from "../media-store.js";
 import { decodeBase64Bytes, mediaExtension } from "../media-store.js";
 import { HashedImageRefRegistry } from "../image-reference.js";
 import { HashRefHandleRegistry } from "../ref-handles.js";
+import { createContextOffloadStore } from "../context-offload.js";
 import type { OutputGuardrail } from "../output-guardrails.js";
 import type { ToolEgressGuardrail } from "../output-guardrails.js";
 import type { FlowGuardrailOverride } from "../flow-guardrail-resolver.js";
 import { createExecutionTaint } from "../execution-taint.js";
+import { createProvenanceRegistry } from "../provenance/registry.js";
+import { registerRequestInputs } from "../provenance/collect.js";
 import {
   ExecutionBudget,
   executionBudgetErrorOf,
@@ -100,7 +105,8 @@ import {
   setGenAiRequestAttributes,
   setGenAiResponseAttributes,
 } from "../../observability/gen-ai-semconv.js";
-import { makeErrorChunk, batchBySerializedBytes } from "../exec-runtime.js";
+import { makeErrorChunk, makeTokenChunk, batchBySerializedBytes } from "../exec-runtime.js";
+import { TopicGuardEvaluator, TOPIC_GUARD_DEFAULT_REFUSAL } from "../topic-guard.js";
 import type {
   ExecRuntime,
   UsageAccumulator,
@@ -202,6 +208,17 @@ export interface GraphEngineOptions {
   toolGroupSummarizer?: ToolGroupSummarizer;
   reranker?: Reranker;
   toolOutputValidator?: import("../../mcp/tool-output-validator.js").ToolOutputValidator;
+  /** T14.9: external guardrail providers — see ExecRuntime.externalGuardrails. */
+  externalGuardrails?: import("../external-guardrails.js").ExternalGuardrailClient;
+  /**
+   * Embedder for the flow-level topic guard (T14.10, flow field
+   * `topicGuard`). Independent of the RAG embedder: a flow can declare a
+   * topic guard even without a vector store. Defaults to undefined — a
+   * flow declaring `topicGuard` without an embedder logs a warning, counts
+   * `aiperator_topic_guard_total{outcome="no_embedder"}` and runs unguarded
+   * (fail-open).
+   */
+  topicGuardEmbedder?: Embedder;
   /**
    * Opt-in answer citation index (`CITATION_INDEX_ENABLED` + `DATABASE_URL`).
    * When set, every successful execution with a final answer records which of
@@ -225,6 +242,14 @@ export interface GraphEngineOptions {
    * cannot skip the provider in another.
    */
   providerCircuitBreaker?: ProviderCircuitBreaker;
+  /**
+   * Operator-level provider budget predicate (T14.6): false for a provider
+   * whose configured token/cost/TPM budget is currently exhausted. Model pools
+   * then SKIP that candidate while other members stay available — a budget is a
+   * filter, never a hard failure by itself. Absent (the default) means every
+   * provider is within budget, so behaviour is unchanged.
+   */
+  isProviderWithinBudget?: (provider: string) => boolean;
 }
 
 class GraphEngineServiceImpl implements GraphEngineService {
@@ -235,6 +260,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
   private readonly semaphore: Semaphore;
   private readonly metrics: Metrics;
   private readonly providerCircuitBreaker: ProviderCircuitBreaker;
+  private readonly isProviderWithinBudget: (provider: string) => boolean;
   private readonly costTracker: SpendRecorder | undefined;
   private readonly checkpointer:
     | import("@langchain/langgraph").BaseCheckpointSaver
@@ -284,6 +310,14 @@ class GraphEngineServiceImpl implements GraphEngineService {
   private readonly toolOutputValidator:
     | import("../../mcp/tool-output-validator.js").ToolOutputValidator
     | undefined;
+  /** T14.9: external guardrail providers (GUARDRAIL_PROVIDERS). */
+  private readonly externalGuardrails:
+    | import("../external-guardrails.js").ExternalGuardrailClient
+    | undefined;
+  /** T14.10: embedder for the flow-level topic guard — see GraphEngineOptions. */
+  private readonly topicGuardEmbedder: Embedder | undefined;
+  /** Created lazily on the first flow that declares a `topicGuard` (T14.10). */
+  private topicGuardEvaluator: TopicGuardEvaluator | undefined;
 
   /** Optional transient store for generated media served over `/media/:id`. */
   private readonly mediaStore: MediaStore | undefined;
@@ -343,7 +377,10 @@ class GraphEngineServiceImpl implements GraphEngineService {
       toolGroupSummarizer,
       reranker,
       toolOutputValidator,
+      externalGuardrails,
+      topicGuardEmbedder,
       providerCircuitBreaker,
+      isProviderWithinBudget,
       citationIndex,
       flowSlo,
       logger,
@@ -379,6 +416,8 @@ class GraphEngineServiceImpl implements GraphEngineService {
     this.toolGroupSummarizer = toolGroupSummarizer;
     this.reranker = reranker;
     this.toolOutputValidator = toolOutputValidator;
+    this.externalGuardrails = externalGuardrails;
+    this.topicGuardEmbedder = topicGuardEmbedder;
     this.citationIndex = citationIndex;
     this.flowSlo = flowSlo;
     this.semaphore = new Semaphore(
@@ -387,6 +426,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
     );
     this.metrics = metrics ?? createMetrics(false);
     this.providerCircuitBreaker = providerCircuitBreaker ?? createProviderCircuitBreaker();
+    this.isProviderWithinBudget = isProviderWithinBudget ?? (() => true);
     this.costTracker = costTracker;
   }
 
@@ -620,16 +660,31 @@ class GraphEngineServiceImpl implements GraphEngineService {
     }
 
     try {
-      await this._executeFlowInternal(
-        flowId,
-        messages,
-        ctx,
-        onChunk,
-        onDone,
-        monitoring,
-        guardrailOverride,
-        onFinalResponse,
-        { timeoutMs, deadline },
+      // Publish the conversation id for opted-in providers
+      // (`forwardSessionHeaders`): every model request this execution — and
+      // only this execution — can then attach it as a gateway session header.
+      // Simulations and background jobs never enter this method, so they
+      // never send a session header.
+      // The same execution priority the semaphore used is published for the
+      // provider overload queue (`overloadQueue`, opt-in per provider): there
+      // it orders requests waiting in front of a congested endpoint. Providers
+      // without the queue never read it.
+      await runInLlmSessionScope(
+        conversationStickyKey(ctx).conversation,
+        () =>
+          runInLlmPriorityScope(flowPriority, () =>
+            this._executeFlowInternal(
+              flowId,
+              messages,
+              ctx,
+              onChunk,
+              onDone,
+              monitoring,
+              guardrailOverride,
+              onFinalResponse,
+              { timeoutMs, deadline },
+            ),
+          ),
       );
     } finally {
       clearTimeout(deadlineTimer);
@@ -720,6 +775,93 @@ class GraphEngineServiceImpl implements GraphEngineService {
     const executionId = ctx.executionId;
     const model = flowId;
 
+    // Flow-level topic guard (T14.10): embedding similarity of the last user
+    // message against the flow's allow/deny examples. Runs before any span,
+    // trace, thread lock or model call — a refusal costs nothing but the
+    // guard embedding itself. Fail-open on any error: the guard must never
+    // break a flow that would otherwise run.
+    if (resolvedFlow.topicGuard !== undefined) {
+      const guard = resolvedFlow.topicGuard;
+      const guardOnViolation = guard.onViolation ?? "refuse";
+      if (this.topicGuardEmbedder === undefined) {
+        this.logger?.warn(
+          "Flow declares topicGuard but no embedding model is configured — running unguarded",
+          { flowId },
+        );
+        this.metrics.recordCounter("aiperator_topic_guard_total", {
+          flow: flowId,
+          outcome: "no_embedder",
+        });
+      } else {
+        this.topicGuardEvaluator ??= new TopicGuardEvaluator(
+          this.topicGuardEmbedder,
+        );
+        const guardText = [...messages]
+          .reverse()
+          .find((m) => m.role === "user")?.content;
+        const verdict = await this.topicGuardEvaluator.evaluate(
+          guard,
+          typeof guardText === "string" ? guardText : "",
+        );
+        if (verdict.violated) {
+          if (guardOnViolation === "flag") {
+            this.logger?.warn(
+              "Topic guard violation flagged (execution continues)",
+              {
+                flowId,
+                executionId,
+                reason: verdict.reason,
+                bestDeny: verdict.bestDeny,
+                bestAllow: verdict.bestAllow,
+              },
+            );
+            this.metrics.recordCounter("aiperator_topic_guard_total", {
+              flow: flowId,
+              outcome: "flagged",
+            });
+          } else {
+            this.logger?.info("Topic guard refused execution", {
+              flowId,
+              executionId,
+              reason: verdict.reason,
+              bestDeny: verdict.bestDeny,
+              bestAllow: verdict.bestAllow,
+            });
+            this.metrics.recordCounter("aiperator_topic_guard_total", {
+              flow: flowId,
+              outcome: "refused",
+            });
+            // Nothing is open yet except a locally owned deadline timer
+            // (direct callers only — executeFlow clears its own).
+            if (timer !== undefined) clearTimeout(timer);
+            await onChunk(
+              makeTokenChunk(
+                crypto.randomUUID(),
+                model,
+                guard.refuseMessage ?? TOPIC_GUARD_DEFAULT_REFUSAL,
+              ),
+            );
+            await onDone({
+              prompt_tokens: 0,
+              completion_tokens: 0,
+              total_tokens: 0,
+            });
+            return;
+          }
+        } else if (verdict.reason === "error") {
+          this.logger?.warn("Topic guard failed — continuing unguarded", {
+            flowId,
+            executionId,
+            error: verdict.error,
+          });
+          this.metrics.recordCounter("aiperator_topic_guard_total", {
+            flow: flowId,
+            outcome: "error",
+          });
+        }
+      }
+    }
+
     // --- Distributed tracing: one flow span (child of the inbound caller
     // trace when present), with a child span per executed node. ---
     const spanManager: FlowSpanManager = createFlowSpanManager(this.tracer, {
@@ -767,6 +909,17 @@ class GraphEngineServiceImpl implements GraphEngineService {
     )
       ? new HashRefHandleRegistry()
       : undefined;
+    // Context offload (T14.8, config.contextOffload): one store for the whole
+    // run when ANY node opts in, so a placeholder written by one node's prompt
+    // assembly resolves through another node's retrieve_content call. Flows
+    // without the field pay nothing (undefined everywhere, no tool, no pass).
+    const contextOffloadStore = resolvedFlow.nodes.some(
+      (node) =>
+        (node.config as { contextOffload?: { enabled?: unknown } } | undefined)
+          ?.contextOffload?.enabled === true,
+    )
+      ? createContextOffloadStore()
+      : undefined;
     const sse = new SseEmitter(onChunk, model, guardrail, refHandles);
     const { onToken, onReasoning, emitReasoningStep } = sse;    if (flowProgressEnabled) {
       await emitReasoningStep("🧭 Recherche gestartet\n");
@@ -776,6 +929,9 @@ class GraphEngineServiceImpl implements GraphEngineService {
 
     const monitoringMeta: ExecutionEventMeta = {
       flowId,
+      ...(ctx.contentLogging !== undefined
+        ? { contentLogging: ctx.contentLogging }
+        : {}),
       ...(ctx.clientId !== undefined ? { tenantId: ctx.clientId } : {}),
       ...(typeof ctx.requestParams?.conversation_id === "string"
         ? { conversationId: ctx.requestParams.conversation_id }
@@ -854,6 +1010,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       toolNodes,
       emitToolNodeEnd,
       mergeToolTraceMetadata,
+      recordToolArgumentPolicy,
       onToolCall,
       onToolEffectiveArgs,
       onClientToolCall,
@@ -952,6 +1109,42 @@ class GraphEngineServiceImpl implements GraphEngineService {
       // no cache concept) would be a false alarm.
     };
 
+    // The per-run injection taint record. Created once per execution and shared
+    // by identity: node handlers read it through `ExecRuntime.taint` (marked by
+    // `injection-findings.ts`), and the request path reads the SAME object after
+    // the run through `ctx.executionTaint` — the existing request-context return
+    // channel, so post-execution consumers (memory auto-capture in finalize)
+    // can act on the taint without any new global state.
+    const executionTaint =
+      (this.appConfig.taintWriteToolsRequireApproval ??
+        this.appConfig.appEnv === "production") ||
+      this.appConfig.taintMode === "on-untrusted-source"
+        ? createExecutionTaint()
+        : undefined;
+    if (executionTaint !== undefined) ctx.executionTaint = executionTaint;
+
+    // ADR-0047: per-execution value registry for origin-aware argument
+    // policies. Built when the loaded tool-authz policy uses `argumentRules`,
+    // or when the flow uses the quarantine fields (§8: a flow with
+    // `quarantine` / `contextPolicy: "trusted-only"` needs the registry so a
+    // quarantined node's values stay traceable). A run under any other
+    // configuration tracks no values and behaves bit-identically to before.
+    // The request's own text (system prompt + user turns) is the trust root.
+    const flowUsesProvenance = resolvedFlow.nodes.some(
+      (node) =>
+        (node.config as { quarantine?: unknown } | undefined)?.quarantine !==
+          undefined ||
+        (node.config as { contextPolicy?: unknown } | undefined)
+          ?.contextPolicy === "trusted-only",
+    );
+    const provenanceRegistry =
+      this.toolAuthzEngine?.hasArgumentRules === true || flowUsesProvenance
+        ? createProvenanceRegistry()
+        : undefined;
+    if (provenanceRegistry !== undefined) {
+      registerRequestInputs(provenanceRegistry, messages);
+    }
+
     const runtime: ExecRuntime = {
       appConfig: this.appConfig,
       pricingOverrides,
@@ -969,6 +1162,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       onToolCall,
       onToolEffectiveArgs,
       onToolTraceMetadata: mergeToolTraceMetadata,
+      onToolArgumentPolicy: recordToolArgumentPolicy,
       onClientToolCall,
       onToolResult,
       onToolError,
@@ -1058,6 +1252,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
         : {}),
       // Identity keys for model-pool stickiness: a unique id per execution,
       // plus the conversation id when the request carries one.
+      executionId: ctx.executionId,
       poolSticky: {
         execution: crypto.randomUUID(),
         ...conversationStickyKey(ctx),
@@ -1069,6 +1264,9 @@ class GraphEngineServiceImpl implements GraphEngineService {
       providerCircuitBreaker: createObservedProviderCircuitBreaker(
         this.providerCircuitBreaker,
       ),
+      // Operator provider-budget predicate (T14.6): model pools skip providers
+      // whose budget is exhausted while other members stay available.
+      isProviderWithinBudget: this.isProviderWithinBudget,
       ...(this.mediaStore !== undefined &&
       this.appConfig.mediaBaseUrl !== undefined
         ? {
@@ -1084,6 +1282,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       // rehydrated into refs (see `rehydrateMediaRefs`).
       ...(this.mediaStore !== undefined ? { mediaStore: this.mediaStore } : {}),
       ...(refHandles !== undefined ? { refHandles } : {}),
+      ...(contextOffloadStore !== undefined ? { contextOffloadStore } : {}),
       // Memory of config.stickyArgs for this execution.
       stickyArgs: new Map<string, unknown>(),
       metrics: this.metrics,
@@ -1147,17 +1346,16 @@ class GraphEngineServiceImpl implements GraphEngineService {
       ...(this.toolOutputValidator?.enabled
         ? { toolOutputValidator: this.toolOutputValidator }
         : {}),
+      ...(this.externalGuardrails !== undefined
+        ? { externalGuardrails: this.externalGuardrails }
+        : {}),
       // Injection hardening, safe by default in production: spotlighting of
       // retrieved context and approval for write tools after an injection
       // finding. Elsewhere both stay off, so existing flows are unchanged.
       retrievalContextMode:
         this.appConfig.retrievalContextMode ??
         (this.appConfig.appEnv === "production" ? "spotlight" : "legacy"),
-      ...((this.appConfig.taintWriteToolsRequireApproval ??
-        this.appConfig.appEnv === "production") ||
-      this.appConfig.taintMode === "on-untrusted-source"
-        ? { taint: createExecutionTaint() }
-        : {}),
+      ...(executionTaint !== undefined ? { taint: executionTaint } : {}),
       ...(this.appConfig.taintMode === "on-untrusted-source"
         ? { taintMode: "on-untrusted-source" as const }
         : {}),
@@ -1165,6 +1363,9 @@ class GraphEngineServiceImpl implements GraphEngineService {
       // server explicitly marked `contentTrust: "trusted"` counts as trusted;
       // an unknown server is untrusted.
       contentTrustOf: buildContentTrustLookup(this.appConfig.mcpServers),
+      ...(provenanceRegistry !== undefined
+        ? { provenance: provenanceRegistry }
+        : {}),
     };
 
     // --- Compile once (cached by checksum) + pass runtime via configurable ---

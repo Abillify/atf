@@ -113,6 +113,20 @@ grounded and one with unsupported claims, scored by the runtime's lexical
 groundedness checker. Reference mode calibrates the checker; scoring real model
 answers needs `--answers <file>` produced by a live model.
 
+**Abstention threshold sweep**
+([`scripts/eval/abstention-sweep.ts`](../scripts/eval/abstention-sweep.ts),
+`bun run eval:abstention-sweep`). Consumes the raw-score capture of a harness
+run (`--capture`) and sweeps `abstention_min_score` over a grid, reporting
+abstention precision and recall, false-answer rate and false-abstention rate
+per threshold through the same `abstentionMetrics` the gated harness uses.
+With `--alpha` it additionally calibrates the threshold by split conformal
+conformity: the nonconformity score of an unanswerable question is its top-hit
+score, the threshold is the rank ⌈(1−α)(n+1)⌉ of the calibration half, and the
+held-out half checks the resulting false-answer bound. **No numbers are
+published here**: a sweep row is only meaningful against a scored run of a
+real embedding model, and no CI artifact of one exists yet — the method is
+documented so the first CI run can fill the table, not to imply a measurement.
+
 ## Environment
 
 **The retrieval runs.** Executed by GitHub Actions, not on this machine:

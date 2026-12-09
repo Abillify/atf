@@ -71,6 +71,25 @@ export interface LlmParameters {
  *   shared cursor each call; the member the cursor lands on becomes the primary
  *   and the remaining members (in configured order, wrapped) act as failovers,
  *   so a pool still degrades gracefully when the rotated-to member is down.
+ * - `"prefix-affinity"` — cache-aware routing: hash the request's prompt prefix
+ *   (system prompt + first messages, see `prefixAffinityKey`) and send it to the
+ *   member consistent hashing picks, so a repeating prefix keeps landing on the
+ *   same endpoint and hits its prompt cache. A busy target falls back to the
+ *   next member (existing busy logic); the remaining members follow in hashing
+ *   order as failovers.
+ * - `"complexity"` — a local, rule-based classifier (no model call, well under
+ *   1 ms; see `complexity-classifier.ts`) rates the request as `simple`,
+ *   `medium`, `complex` or `reasoning`; a table maps that level to a quality
+ *   tier and the pool picks the member whose `qualityTier` is the lowest one
+ *   that still reaches it (the cheapest sufficient member). The remaining
+ *   members follow as failovers, upgrades before downgrades. A pool without
+ *   any `qualityTier` keeps the configured order.
+ * - `"adaptive"` — a multi-armed bandit (see `adaptive-router.ts`). Requests are
+ *   typed locally (code, writing, analysis, research, extraction, general); per
+ *   (type, member) a Beta posterior learns from reward signals after the call
+ *   (user feedback, groundedness, judge scores, tool errors). Thompson sampling,
+ *   weighted against model price, picks the primary; exploration is capped by
+ *   `adaptive.maxExploreShare`. Refused at startup in the regulated profiles.
  */
 export type LlmPoolStrategy =
   | "fallback"
@@ -78,7 +97,48 @@ export type LlmPoolStrategy =
   | "weighted-round-robin"
   | "random"
   | "weighted-random"
-  | "least-used";
+  | "least-used"
+  | "prefix-affinity"
+  | "complexity"
+  | "adaptive";
+
+/** Settings of an `adaptive` pool (see {@link LlmPoolStrategy}). */
+export interface LlmPoolAdaptiveConfig {
+  /**
+   * Upper bound (0–1) on the share of calls, per request type, on which
+   * sampling may pick a member other than the one with the best expected
+   * score. Default 0.1.
+   */
+  maxExploreShare?: number;
+  /**
+   * Weight (>= 0) of the price penalty: the score of a member is its sampled
+   * success rate minus `costWeight` times its price relative to the dearest
+   * member. Default 0 (quality only).
+   */
+  costWeight?: number;
+}
+
+/** Request complexity as rated by `classifyComplexity`, lowest to highest. */
+export type ComplexityLevel = "simple" | "medium" | "complex" | "reasoning";
+
+/**
+ * Settings of a `complexity` pool (see {@link LlmPoolStrategy}). Both parts are
+ * optional; an empty object keeps every default.
+ */
+export interface LlmPoolComplexityConfig {
+  /**
+   * Quality tier each complexity level asks for. Defaults: simple 1, medium 2,
+   * complex 3, reasoning 4. A member serves a level when its `qualityTier` is
+   * at least that high.
+   */
+  tiers?: Partial<Record<ComplexityLevel, number>>;
+  /**
+   * Operator keywords that force a level: when the request contains one
+   * (case-insensitive, whole words), the highest level among the matching
+   * keywords replaces the computed one.
+   */
+  keywords?: Partial<Record<ComplexityLevel, string[]>>;
+}
 
 /**
  * Stickiness for a model pool (see {@link LlmPoolConfig}): how long calls
@@ -135,6 +195,10 @@ export interface LlmPoolConfig {
    * first call (see {@link LlmPoolStickiness}). Defaults to `"none"`.
    */
   sticky?: LlmPoolStickiness;
+  /** Settings of the `complexity` strategy; ignored by every other strategy. */
+  complexity?: LlmPoolComplexityConfig;
+  /** Settings of the `adaptive` strategy; ignored by every other strategy. */
+  adaptive?: LlmPoolAdaptiveConfig;
 }
 
 /**
@@ -170,6 +234,12 @@ export interface LlmConfig {
   charsPerToken?: number;
   /** Optional relative pool weight. Ignored outside a pool. */
   weight?: number;
+  /**
+   * Quality tier of this pool member (positive integer, higher = more capable).
+   * Read by the `complexity` pool strategy only; ignored elsewhere. A nested
+   * sub-pool without its own tier counts as the highest tier among its leaves.
+   */
+  qualityTier?: number;
   /**
    * Optional model pool, set by the parser when the node's shortcut resolves to
    * a POOL (see {@link LlmPoolConfig}). When present, the streaming `llm` and
@@ -585,6 +655,11 @@ export interface FlowDefinition {
    */
   pricing?: Record<string, FlowModelPrice>;
   /**
+   * Authoring-only defaults per node type; expanded onto the nodes at load, so a
+   * loaded definition no longer carries it.
+   */
+  nodeDefaults?: Record<string, Record<string, unknown>>;
+  /**
    * Data classifications this flow processes (e.g. `["personal", "financial"]`)
    * — declared once for the whole flow so the compliance policy engine's
    * `dataRules` (`compliance-policy.yaml`, ADR-0009) can enforce provider/region
@@ -650,6 +725,17 @@ export interface FlowDefinition {
    * Evaluation never interferes with the execution itself.
    */
   slo?: FlowServiceObjectives;
+  /**
+   * Embedding-based topic guard (T14.10). The latest user message is embedded
+   * and compared to the example sentences by cosine similarity: a strong match
+   * on a `deny` example — or, when `allow` is non-empty, no match above
+   * `threshold` — is a violation, handled per `onViolation` (`refuse` answers
+   * with `refuseMessage` before any node runs; `flag` lets the run proceed and
+   * records the verdict). Needs an embedding model (`EMBEDDING_MODEL`);
+   * without one, or when embedding fails, the guard fails open and never
+   * blocks. Absent → no embedding call at all (behaviour unchanged).
+   */
+  topicGuard?: FlowTopicGuard;
   /** Flow nodes — between 1 and 100 */
   nodes: FlowNode[];
   /** Flow edges — between 0 and 500 */
@@ -700,6 +786,36 @@ export interface FlowServiceObjectives {
   maxTokensP50?: number;
   /** Upper bound for the share of errored executions in the window (0..1). */
   maxErrorRate?: number;
+}
+
+/**
+ * Embedding-based topic guard declared by a flow (`topicGuard` block).
+ * Implemented by `TopicGuardEvaluator` in `graph/topic-guard.ts`; enforced
+ * centrally in `executeFlow` before the graph runs. Both lists are example
+ * sentences, not patterns — classification is by cosine similarity, so
+ * paraphrases of an example match without any keyword overlap.
+ */
+export interface FlowTopicGuard {
+  /**
+   * Example sentences of topics the flow handles. When non-empty, a request
+   * that matches NONE of them above `threshold` is a violation.
+   */
+  allow?: string[];
+  /** Example sentences of topics the flow must not handle. */
+  deny?: string[];
+  /**
+   * Cosine-similarity cut-off in (0, 1]; default 0.7. A similarity at or above
+   * it counts as a match.
+   */
+  threshold?: number;
+  /**
+   * `refuse` (default): answer with `refuseMessage` and end the run before any
+   * node executes. `flag`: run normally, record the violation in metrics and
+   * the debug trace only.
+   */
+  onViolation?: "refuse" | "flag";
+  /** Answer for a refused run; defaults to a neutral refusal. */
+  refuseMessage?: string;
 }
 
 /**

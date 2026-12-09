@@ -183,8 +183,44 @@ bun run eval:fixture       # writes golden-set/golden-set.v1.json
 
 Bump `VERSION` in `golden-set/build-fixture.ts` on every change to the fixture.
 
-To evaluate against real corpora, keep your annotated fixture **out of the public
-tree** (e.g. under `internal/`) and pass it with `--fixture`.
+## Private goldsets (T2.1)
+
+A goldset annotated on real customer documents must never enter this
+repository. Keep the file **outside the repo** — the harness accepts any path,
+so an absolute path or a path under a sibling deployment repository works
+directly:
+
+```bash
+bun run eval:retrieval -- \
+  --fixture /secure/place/goldsets/acme-2026-q1.json \
+  --collection acme --out /secure/place/reports/acme --label acme-baseline
+```
+
+(Write reports outside the repository too — `--out` resolves absolute paths as
+given.)
+
+Every goldset may carry an optional `provenance` block recording where its
+annotations came from. Start from
+`golden-set/TEMPLATE.private.json`, copy it out of the repo, and fill it in:
+
+| Field | Meaning |
+| --- | --- |
+| `dataset_id` | Stable identifier of the dataset, e.g. `acme-claims-2026-q1` |
+| `created_by` | Who annotated it (person or team) |
+| `annotation_guideline_version` | Version of the guideline the annotators worked from |
+| `license` | Usage restriction of the underlying documents |
+| `contains_personal_data` | `true` when questions or expected answers contain personal data |
+
+**Fragen und Antworten annotiert ein Mensch** — the harness never generates the
+expected pages, figures or cells; it only scores them.
+
+When `contains_personal_data` is `true`, the harness writes **identifiers
+only**: reports (JSON and Markdown) never contain question or answer text, the
+Markdown carries a visible *Personal-data goldset* warning, and failing Search
+requests name the question by id (`<redacted q-42>`) instead of echoing its
+text into logs. A set without the mark behaves exactly as before, so the
+shipped synthetic fixtures are unaffected. The provenance block itself appears
+in the report so a reviewer can see which dataset a run was scored against.
 
 ## Running the harness
 
@@ -334,6 +370,40 @@ budget), a missing or duplicated shard and any question answered twice or not
 at all. The report records `parameters.shards`; its latency percentiles pool
 the per-question samples of all shards, which ran on runners of the same type.
 
+## Abstention threshold sweep (`abstention-sweep.ts`)
+
+`abstention_min_score` decides when the system stays silent: a question counts
+as answered only when a top-k hit carries a raw retrieval score at or above the
+threshold. Choosing it is a trade-off between answering unanswerable questions
+(false answers) and dropping answerable ones (false abstentions), and the
+sweep makes that trade-off visible instead of guessed.
+
+The sweep needs raw scores, so run the harness with `--capture` first (the
+capture file maps question id → the hits of that question, scores included)
+and feed it together with the golden set that produced it:
+
+```bash
+bun run eval:retrieval -- --capture reports/eval/capture.json ...
+bun run eval:abstention-sweep -- --responses reports/eval/capture.json \
+  --alpha 0.1 --out reports/eval/abstention-sweep --label prod
+```
+
+The report contains a threshold grid (default 0…1 in steps of 0.05) with
+abstention precision and recall, false-answer rate, false-abstention rate and
+the abstention count per threshold — computed by the same
+`abstentionMetrics` the gated harness uses, so a sweep row predicts what a
+live run gated at that value reports.
+
+With `--alpha` the report gains a **split conformal** calibration: the top-hit
+scores of a calibration half of the abstain questions give the threshold at
+the conformal rank ⌈(1−α)(n+1)⌉, which controls the false-answer rate at level
+α without distributional assumptions; the held-out half then *checks* that
+claim and the report says whether the check passed. A failed check is a
+result, not an error — with a small sample or weak score separation the
+guarantee legitimately does not hold, and the honest response is more data,
+not another seed. `--calibration-fraction` (default 0.5) and `--seed`
+(default 42, deterministic) control the split.
+
 ## The eval stack
 
 `compose.eval.yaml` is the eval-only stack: Search + Extract + a **real**
@@ -478,6 +548,19 @@ Groundedness checker (`checkGroundedness`, lexical, no model call):
 - **Answers mode** (`--answers <file>`, JSON map of item id → answer) scores
   answers a live model produced. Producing them requires a live model; no such
   numbers are recorded (`baseline/groundedness.live.md`: „nicht gemessen").
+- **Generate mode** (`--generate --runtime-url <url> --model <id>`) produces
+  those answers itself through the OpenAI-compatible
+  `POST /v1/chat/completions` of a running Runtime (or any compatible flow
+  endpoint; `--token` adds a bearer), then scores them like answers mode. By
+  default the item's retrieval context goes into the prompt — the measurement
+  is then "does the answer stay within the supplied context", not a retrieval
+  failure in disguise; `--no-context` sends the bare question. `--out <file>`
+  stores the answer map so scoring can be re-run offline with `--answers`.
+  The report records the endpoint and model that produced the answers. A
+  non-2xx response or an empty completion fails the run — a missing answer is
+  never silently scored as a low one. Verified end to end against the
+  deterministic `echo-mock.py` (which echoes a fixed sentence frame around the
+  prompt, so its scores exercise the plumbing, not model quality).
 
 The lexical checker measures word overlap, not meaning: paraphrases score lower
 and a wrong claim made from context words can pass. Treat it as a floor, not as
@@ -506,6 +589,6 @@ bun run eval:retrieval -- --collection <name> \
 ## Tests and types
 
 ```bash
-bun run eval:test          # unit tests for metrics, fixture loader, groundedness set, extraction quality
+bun run eval:test          # unit tests for metrics, fixture loader, groundedness set, extraction quality, abstention sweep
 bun run eval:typecheck     # tsc --noEmit for the harness
 ```

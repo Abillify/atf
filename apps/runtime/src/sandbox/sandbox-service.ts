@@ -32,7 +32,11 @@ import { WorkspacePathError } from "../assistants/workspace.js";
 import type { AssistantScope, AssistantAutonomy } from "../assistants/types.js";
 import type { ApprovalRegistry } from "../graph/approval-gate.js";
 import type { Logger } from "../observability/logger.js";
-import type { ContainerSandboxBackend, SandboxRunResult } from "./docker-backend.js";
+import type {
+  ContainerSandboxBackend,
+  SandboxRpcHandle,
+  SandboxRunResult,
+} from "./docker-backend.js";
 import {
   decideSandboxExecution,
   type SandboxExecutionRequest,
@@ -348,7 +352,154 @@ export class SandboxService {
     });
     return { kind: "executed", result };
   }
+
+  /**
+   * Runs a tool program over the RPC protocol (ADR-0048).
+   *
+   * Same order as {@link execute} — policy, containment, existence, approval,
+   * execution — with two deliberate differences. First, the network is pinned to
+   * `"none"` here rather than read from deployment options: a program can call
+   * bridged tools, and those calls are the only sanctioned way out, so the
+   * container itself never needs a network even on an egress deployment. Second,
+   * the run stays live: the caller receives the handle and answers the program's
+   * calls on `onLine` until `handle.done` resolves.
+   *
+   * Never throws for a refusal or a denial, for the same reason `execute` does not.
+   */
+  async executeProgram(params: {
+    context: SandboxCallContext;
+    /** Program file in the assistant's workspace, `.mjs` for the node runtime. */
+    relativeScriptPath: string;
+    /** Host→program handshake frame, newline-terminated. */
+    handshake: string;
+    onLine: (line: string) => void;
+  }): Promise<SandboxProgramOutcome> {
+    const { context } = params;
+    const backend = this.options.backend;
+    const request: SandboxExecutionRequest = {
+      interpreter: "node",
+      scriptPath: params.relativeScriptPath,
+      purpose: "code-mode tool program",
+    };
+
+    const decision = decideSandboxExecution({
+      request,
+      capability: {
+        runtimeAvailable: backend !== undefined,
+        enabledForDeployment: this.options.enabled,
+        enabledForAssistant: context.enabledForAssistant,
+        autonomy: context.autonomy,
+        assistantActive: context.assistantActive,
+      },
+      ...(this.options.limits !== undefined ? { limits: this.options.limits } : {}),
+      // Pinned, not configured — see the doc comment.
+      network: "none",
+    });
+    if (!decision.allow) {
+      return { kind: "refused", detail: decision.detail };
+    }
+    if (backend === undefined) {
+      return {
+        kind: "refused",
+        detail: "No container runtime is available on this deployment.",
+      };
+    }
+
+    let workspacePath: string;
+    let absoluteScript: string;
+    try {
+      workspacePath = await this.options.workspaces.ensureWorkspace(context.scope);
+      absoluteScript = await this.options.workspaces.resolveInWorkspace(
+        context.scope,
+        params.relativeScriptPath,
+      );
+    } catch (err) {
+      if (err instanceof WorkspacePathError) {
+        return { kind: "refused", detail: err.message };
+      }
+      throw err;
+    }
+
+    if (!fs.existsSync(absoluteScript)) {
+      return {
+        kind: "refused",
+        detail: `There is no program at ${params.relativeScriptPath} in your workspace.`,
+      };
+    }
+
+    if (decision.requiresApproval) {
+      const gate = this.options.approvals;
+      if (gate === undefined || !gate.enabled) {
+        return {
+          kind: "refused",
+          detail:
+            "Running a tool program needs a human decision at your autonomy level, but no " +
+            "approval channel is configured on this deployment, so it cannot be run. Explain " +
+            "to the user what the program does and let them run it themselves.",
+        };
+      }
+      const outcome = await gate.request({
+        executionId: context.executionId,
+        nodeId: context.nodeId,
+        // Same namespace as a plain script run: this is still "the assistant wants
+        // to execute node code", and the approval history should read that way.
+        tool: "sandbox/node",
+        args: {
+          script: params.relativeScriptPath,
+          argumentCount: 0,
+          network: "none",
+          purpose: request.purpose,
+          prompt: decision.approvalPrompt ?? "",
+        },
+        ...(context.scope.tenantId !== "_" ? { tenantId: context.scope.tenantId } : {}),
+        ...(context.requestedBy !== undefined ? { requestedBy: context.requestedBy } : {}),
+      });
+      if (!outcome.approved) {
+        return {
+          kind: "denied",
+          timedOut: outcome.timedOut === true,
+          detail:
+            outcome.timedOut === true
+              ? "The approval request expired without a decision, so the program was not run. " +
+                "Do not retry it in a loop — tell the user it is waiting on them."
+              : `A human declined to run the program${outcome.reason !== undefined ? `: ${outcome.reason}` : "."} ` +
+                "Do not retry it. Ask what they would prefer instead.",
+        };
+      }
+    }
+
+    const relativeScriptPath = path.relative(workspacePath, absoluteScript);
+    const handle = backend.runRpc({
+      workspacePath,
+      relativeScriptPath,
+      interpreter: "node",
+      args: [],
+      limits: decision.limits,
+      network: "none",
+      handshake: params.handshake,
+      onLine: params.onLine,
+      ...(context.signal !== undefined ? { signal: context.signal } : {}),
+    });
+
+    this.options.logger?.info("Sandbox program run started", {
+      assistantId: context.scope.assistantId,
+      script: relativeScriptPath,
+    });
+    return { kind: "executed", handle };
+  }
 }
+
+/**
+ * Outcome of starting a tool program.
+ *
+ * The executed case carries the live handle rather than a finished result: the
+ * bridge must answer calls while the program runs, so completion is `handle.done`
+ * and not the return of this method.
+ */
+export type SandboxProgramOutcome =
+  | { kind: "executed"; handle: SandboxRpcHandle }
+  | { kind: "refused"; detail: string }
+  | { kind: "denied"; detail: string; timedOut: boolean };
 
 /**
  * Renders a run outcome as the text handed back to the model.

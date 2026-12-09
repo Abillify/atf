@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
-export type JobStatus = "queued" | "running" | "completed" | "failed";
+export type JobStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled";
 
 export interface JobView {
   id: string;
@@ -34,7 +39,7 @@ export function inspectJobView(value: unknown): JobViewInspection {
     if (typeof job[key] !== "string" || job[key] === "") findings.push(`$.${key}: expected a non-empty string`);
   };
   for (const key of ["id", "model", "created_at", "updated_at"]) stringField(key);
-  if (!(["queued", "running", "completed", "failed"] as unknown[]).includes(job.status)) {
+  if (!(["queued", "running", "completed", "failed", "cancelled"] as unknown[]).includes(job.status)) {
     findings.push("$.status: expected a known job status");
   }
   for (const key of ["attempt", "max_attempts"]) {

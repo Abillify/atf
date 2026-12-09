@@ -16,7 +16,17 @@
  */
 
 import type { ProxyModelEntry } from "../graph/flow-registry-proxy.js";
+import type {
+  ProxyEndpointEntry,
+  ProxyEndpointKind,
+} from "./proxy-endpoints.js";
+import {
+  isProxyConfigError,
+  parseProxyEndpointModels,
+  parseProxyEndpoints,
+} from "./proxy-endpoints.js";
 import { z } from "zod";
+import { AlertSinksSchema } from "../alerting/alert-types.js";
 import type { OperationalProfile } from "@atf/security-kit";
 import type { ProviderKeys } from "../graph/provider-key-pool.js";
 import {
@@ -35,6 +45,10 @@ import {
   parseOriginPattern,
 } from "../mcp/wrapper/url-template.js";
 import type { ErasureTargetConfig } from "../compliance/erasure-targets.js";
+import {
+  ExternalGuardrailProviderSchema,
+  type ExternalGuardrailProviderConfig,
+} from "../graph/external-guardrails.js";
 import { SECURE_DEFAULTS } from "./defaults.js";
 
 import type { ProviderInstance } from "./providers.js";
@@ -394,6 +408,17 @@ export interface AppConfig {
   localProviders?: string[];
   /** kg CO2e emitted per kWh of grid electricity, for the FinOps CO2 report. Default 0.4. */
   co2GridCarbonIntensity?: number;
+  /**
+   * Baseline model (`provider/model`) the FinOps savings report prices all traffic on to show what
+   * routing, caching and cascades saved. Unset: no savings report.
+   */
+  finopsBaselineModel?: string;
+  /** Alert sinks (webhook, Slack-compatible) for operational events (`ALERT_SINKS`). */
+  alertSinks?: import("../alerting/alert-types.js").AlertSinkConfig[];
+  /** Mounts the OpenAI-compatible Batch API (`/v1/files`, `/v1/batches`). Experimental. Default off. */
+  batchApiEnabled?: boolean;
+  /** Mounts the A2A endpoint (`/a2a`, `/.well-known/agent-card.json`). Experimental. Default off. */
+  a2aEnabled?: boolean;
   /** Per-provider/model energy-factor overrides (JSON array) for the FinOps CO2 report. */
   co2EnergyFactors?: import("../observability/finops.js").EnergyFactor[];
   /** Unified request authentication mode. When omitted, legacy verifier settings are inferred. */
@@ -445,6 +470,11 @@ export interface AppConfig {
    * fills it (default 1) and the prod gate treats it as `?? 1`.
    */
   replicas?: number;
+  /**
+   * IANA time zone used to anchor CALENDAR-period token/cost limits
+   * (`LIMITS_TIMEZONE`, default UTC). Rolling-period limits ignore it.
+   */
+  limitsTimezone?: string;
   databaseUrl?: string;
   databasePoolMax?: number;
   /**
@@ -492,6 +522,13 @@ export interface AppConfig {
   piiVaultConsistentTokens?: boolean;
   /** Trust-proxy model mapping (`PROXY_MODELS`, ADR 0038). Empty = off. */
   proxyModels?: ProxyModelEntry[];
+  /**
+   * Governed proxy endpoints to expose (`PROXY_ENDPOINTS`, T14.14 / D7).
+   * Empty or unset registers no routes. Audio is never offered.
+   */
+  proxyEndpoints?: ProxyEndpointKind[];
+  /** Model mapping for those endpoints (`PROXY_ENDPOINT_MODELS`). */
+  proxyEndpointModels?: ProxyEndpointEntry[];
   /** `PII_VAULT_SCOPE`: `messages` (default) or `messages+context` (ADR 0036, step 4). */
   piiVaultScope?: "messages" | "messages+context";
   /** Tool patterns whose arguments are detokenized before the call (`PII_VAULT_DETOKENIZE_TOOLS`). */
@@ -564,6 +601,8 @@ export interface AppConfig {
   requireJwtVerification?: boolean;
   allowUnverifiedJwt?: boolean;
   toolAuthzFailClosed?: boolean;
+  /** `cedar` lets Cedar take tool-authorization decisions (ADR 0051); `undefined` is the native engine. */
+  toolAuthzEngine?: "cedar";
   maxRequestBodyBytes?: number;
   rateLimitPerMinute?: number;
   rateLimitPerUserPerMinute?: number;
@@ -605,6 +644,14 @@ export interface AppConfig {
    */
   currency?: Currency;
   llmPricing?: Record<string, { prompt: number; completion: number }>;
+  /**
+   * Path to an operator-supplied model catalog (T14.7): per-model prices
+   * (input/output/cache), context window, max output and capabilities.
+   * Accepted formats: the ATF native shape and the community per-token catalog format.
+   * Precedence: explicit config > catalog > built-in tables. Unset keeps
+   * cost, window and capability resolution exactly as before.
+   */
+  modelCatalogFile?: string;
   tracingEnabled?: boolean;
   otelExporterOtlpEndpoint?: string;
   otelServiceName?: string;
@@ -615,6 +662,11 @@ export interface AppConfig {
   guardrailMode?: "redact" | "block";
   toolEgressGuardrailEnabled?: boolean;
   toolEgressMode?: "redact" | "block";
+  /**
+   * External guardrail providers (GUARDRAIL_PROVIDERS, T14.9). Empty = the
+   * external guardrail layer is off and never issues a request.
+   */
+  guardrailProviders?: ExternalGuardrailProviderConfig[];
   /** Egress_Guard: split-DNS host exceptions allowed to reach private ranges. */
   egressAllowPrivateHosts?: string[];
   /** Egress_Guard: optional destination allow-list (empty = any public host). */
@@ -645,6 +697,12 @@ export interface AppConfig {
    */
   taintMode?: "on-finding" | "on-untrusted-source";
   /**
+   * Harness taint enforcement (ADR-0047 §6): `on` routes every agent-harness
+   * delegation through the taint approval rule while the run is tainted,
+   * unless the target node's tools are all `readOnlyHint`. Default `off`.
+   */
+  taintAgentHarness?: "off" | "on";
+  /**
    * Machine-readable AI disclosure on completions (EU AI Act Art. 50):
    * `off` (default), `header` (`X-AI-Generated: true`) or `field`
    * (`metadata.ai_generated: "true"`; a stream gets the header).
@@ -653,6 +711,8 @@ export interface AppConfig {
   approvalGateEnabled?: boolean;
   approvalRequireTools?: string[];
   approvalTimeoutMs?: number;
+  /** Four-eyes separation on /v1/approvals/mine — see APPROVAL_REQUIRE_DIFFERENT_APPROVER. */
+  approvalRequireDifferentApprover?: boolean;
   /**
    * Two-step confirmation for in-chat approval links; default true when unset.
    * See `APPROVAL_LINK_CONFIRM`.
@@ -684,13 +744,45 @@ export interface AppConfig {
    */
   embedSearchFigures?: boolean;
   groundednessEnabled?: boolean;
-  groundednessMode?: "annotate" | "block";
+  groundednessMode?: "annotate" | "block" | "abstain";
   groundednessPassThreshold?: number;
-  groundednessType?: "lexical" | "semantic" | "llm";
+  groundednessType?: "lexical" | "semantic" | "llm" | "claims";
   groundednessSemanticThreshold?: number;
   groundednessMaxSourceChunks?: number;
   groundednessEmbeddingModel?: EmbeddingConfig;
   groundednessJudgeModel?: LlmConfig;
+  /**
+   * Optional model for claim decomposition (`GROUNDING_DECOMPOSER_MODEL`,
+   * T3.2 / ADR-0046). Unset keeps the deterministic decomposer, which needs no
+   * model at all. Only consulted by the claim-based verifier path.
+   */
+  groundednessDecomposerModel?: LlmConfig;
+  /**
+   * Premise/hypothesis classifier endpoint for claim verification
+   * (`GROUNDING_NLI_URL`, T3.3 / ADR-0046). Together with
+   * `groundingNliModel` it selects the `nli-http` backend; unset, the verifier
+   * falls back to the judge model and then to lexical containment.
+   */
+  groundingNliUrl?: string;
+  /** Model name sent to `groundingNliUrl` (`GROUNDING_NLI_MODEL`). */
+  groundingNliModel?: string;
+  /** Optional bearer token for `groundingNliUrl` (`GROUNDING_NLI_TOKEN`). */
+  groundingNliToken?: string;
+  /**
+   * What an unverifiable claim means for the ratio (`GROUNDING_FAIL_MODE`,
+   * default `open`). `open` drops claims the verifier could not assess from the
+   * denominator, so a classifier outage cannot withhold an answer; `closed`
+   * counts them against it.
+   */
+  groundingFailMode?: "open" | "closed";
+  /**
+   * Share of verified claims an answer needs in `GROUNDEDNESS_MODE=abstain`
+   * (`GROUNDEDNESS_ABSTAIN_THRESHOLD`, T3.4). Unset falls back to
+   * `groundednessPassThreshold`.
+   */
+  groundednessAbstainThreshold?: number;
+  /** Intro line of the abstention answer (`GROUNDEDNESS_ABSTAIN_RESPONSE`). */
+  groundednessAbstainResponse?: string;
   canaryJudgeModel?: LlmConfig;
   replayEnabled?: boolean;
   /**
@@ -724,6 +816,13 @@ export interface AppConfig {
   optimizerScheduleVariantCount?: number;
   optimizerScheduleMinScoreImprovement?: number;
   optimizerScheduleGoal?: string;
+  /**
+   * Judge comparison mode for autopilot-started optimizer runs (T2.3).
+   * Absent/"single" keeps today's absolute-score grading; "pairwise" makes
+   * every auto-promotion additionally clear a head-to-head win against the
+   * baseline. Opt-in — the default behaviour is unchanged.
+   */
+  optimizerJudgeMode?: "single" | "pairwise";
   /**
    * When true (the safe default), the Continuous Safety & Quality Autopilot
    * never auto-promotes an optimized variant — it runs the full cycle and
@@ -769,6 +868,20 @@ export interface AppConfig {
   inputGuardrailModel?: LlmConfig;
   inputGuardrailModelMinScore?: number;
   /**
+   * When the model-based input classifier runs (T1.2). `gray-zone` (default,
+   * historical) only calls it once the heuristic reaches
+   * `inputGuardrailModelMinScore`; `always` calls it for every request so a
+   * reworded injection the regex misses still gets a model opinion; `sample`
+   * calls it on a random fraction (`inputGuardrailModelSampleRate`). The
+   * combination stays `max(heuristic, model)` in every mode.
+   */
+  inputGuardrailModelInvocation?: "gray-zone" | "always" | "sample";
+  /**
+   * Fraction (0-1) of requests that run the model classifier in `sample`
+   * invocation mode. Only consulted when the mode is `sample`; 0 disables it.
+   */
+  inputGuardrailModelSampleRate?: number;
+  /**
    * Fail mode of the model-based input guardrail (Requirement 7.5). Resolved
    * in load.ts: `open` in Development, `closed` in Production when unset.
    */
@@ -808,6 +921,14 @@ export interface AppConfig {
   memoryEnabled?: boolean;
   memoryTopK?: number;
   memoryAutoCapture?: boolean;
+  /**
+   * Durable-memory behaviour for runs whose execution taint fired: `allow`
+   * (default, historical) stores extracted facts/preferences anyway, `skip`
+   * suppresses automatic memory writes on tainted runs. Absent means `allow`.
+   */
+  memoryCaptureOnTaint?: "allow" | "skip";
+  /** `on` turns on bitemporal memory consolidation (ADR 0052); `undefined` is the historical behaviour. */
+  memoryConsolidation?: "on";
   memoryExtractionModel?: LlmConfig;
   // -------------------------------------------------------------------------
   // Per-user assistants
@@ -1528,6 +1649,14 @@ export const EnvSchema = z.object({
             .filter((s) => s.length > 0),
     ),
   CO2_GRID_CARBON_INTENSITY: z.coerce.number().min(0).max(2).optional(),
+  FINOPS_BASELINE_MODEL: z
+    .string()
+    .optional()
+    .transform((raw) => (raw === undefined || raw.trim() === "" ? undefined : raw.trim()))
+    .refine(
+      (value) => value === undefined || /^[^/\s]+\/\S+$/.test(value),
+      "FINOPS_BASELINE_MODEL must look like provider/model, for example openai/gpt-4o",
+    ),
   CO2_ENERGY_FACTORS: z
     .string()
     .optional()
@@ -1720,6 +1849,13 @@ export const EnvSchema = z.object({
    * red-team schedules). Default 1 keeps single-container installs quiet.
    */
   REPLICAS: z.coerce.number().int().min(1).default(1),
+  /**
+   * IANA time zone anchoring CALENDAR-period limits (T14.6): the day/week/
+   * month a `periodKind: "calendar"` rule counts against. Default UTC keeps
+   * existing behaviour identical — rolling limits never consult it and no
+   * calendar rules exist until an operator creates one.
+   */
+  LIMITS_TIMEZONE: z.string().default("UTC"),
   DATABASE_URL: z.string().optional(),
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(1000).default(10),
   /**
@@ -1764,6 +1900,37 @@ export const EnvSchema = z.object({
     .min(0)
     .max(100000)
     .default(100),
+  ALERT_SINKS: z
+    .string()
+    .optional()
+    .transform((raw, ctx): import("../alerting/alert-types.js").AlertSinkConfig[] | undefined => {
+      if (raw === undefined || raw.trim() === "") return undefined;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "ALERT_SINKS must be a valid JSON array" });
+        return z.NEVER;
+      }
+      const result = AlertSinksSchema.safeParse(parsed);
+      if (!result.success) {
+        result.error.issues.forEach((issue) => {
+          ctx.addIssue({ ...issue, path: ["ALERT_SINKS", ...issue.path] });
+        });
+        return z.NEVER;
+      }
+      return result.data;
+    }),
+  // `undefined` rather than `false` when off, so the effective defaults of an
+  // existing deployment stay exactly what they were.
+  BATCH_API_ENABLED: z
+    .string()
+    .optional()
+    .transform((raw): boolean | undefined => (raw === "true" || raw === "1" ? true : undefined)),
+  A2A_ENABLED: z
+    .string()
+    .optional()
+    .transform((raw): boolean | undefined => (raw === "true" || raw === "1" ? true : undefined)),
   RESPONSE_CACHE_ENABLED: z
     .string()
     .optional()
@@ -2168,6 +2335,17 @@ export const EnvSchema = z.object({
         ? SECURE_DEFAULTS.toolAuthzFailClosed
         : raw === "true" || raw === "1",
     ),
+  /** Who decides tool-authorization requests: `native` (default) or `cedar` (the same policy translated to Cedar, ADR 0051). */
+  TOOL_AUTHZ_ENGINE: z
+    .string()
+    .optional()
+    .transform((raw, ctx): "cedar" | undefined => {
+      const v = raw?.trim().toLowerCase();
+      if (v === undefined || v === "" || v === "native") return undefined;
+      if (v === "cedar") return "cedar";
+      ctx.addIssue({ code: "custom", message: "TOOL_AUTHZ_ENGINE must be native or cedar" });
+      return z.NEVER;
+    }),
   MAX_REQUEST_BODY_BYTES: z.coerce
     .number()
     .int()
@@ -2413,6 +2591,16 @@ export const EnvSchema = z.object({
     .enum(["on-finding", "on-untrusted-source"])
     .default("on-finding"),
   /**
+   * Apply the taint rule to the agent harness's own delegation decision
+   * (ADR-0047 §6): while the execution is tainted, delegating to a worker node
+   * that declares a tool without `readOnlyHint` needs an approval, same as a
+   * write tool call. `off` (default) keeps the previous behaviour; `on` closes
+   * the documented gap for flows whose harness workers can write. Opt-in
+   * because a `readOnlyHint` is a self-report and production harness flows
+   * pair a tainted planner with read-only search workers by design.
+   */
+  TAINT_AGENT_HARNESS: z.enum(["off", "on"]).default("off"),
+  /**
    * Marks successful completions as AI-generated for downstream systems
    * (EU AI Act Art. 50): `header` adds `X-AI-Generated: true` to
    * `/v1/chat/completions` and `/v1/responses`; `field` adds
@@ -2428,7 +2616,7 @@ export const EnvSchema = z.object({
   /**
    * N-27: require the normal API auth for `GET /v1/media/:id` instead of the
    * unguessable-id capability. Turn on where all consumers fetch media through
-   * an authenticated backend (e.g. the abiliware chat proxy). Leave off for
+   * an authenticated backend (e.g. a chat proxy in front of an embedded widget). Leave off for
    * Open WebUI, whose `<img>` tags load media without a bearer.
    */
   MEDIA_REQUIRE_AUTH: z
@@ -2438,7 +2626,7 @@ export const EnvSchema = z.object({
   /**
    * Comma-separated tool patterns that always need human approval: a full ref
    * (`server/tool`), a bare tool name, `server/*`, `*`, or a glob with `*`
-   * (`abiliware/update_*`). Applies to `tool` nodes and to MCP tools an `llm`
+   * (`erp/update_*`). Applies to `tool` nodes and to MCP tools an `llm`
    * node calls; MCP servers that gate a call themselves are asked in addition.
    */
   APPROVAL_REQUIRE_TOOLS: z
@@ -2458,6 +2646,21 @@ export const EnvSchema = z.object({
     .min(1000)
     .max(3_600_000)
     .default(30_000),
+  /**
+   * Four-eyes separation on the caller-scoped approval plane. Off (default):
+   * the caller who triggered an execution may decide its pending approval on
+   * `POST /v1/approvals/mine/:id/decide` — today's behaviour, where the human
+   * decision is taken by whoever sits in front of that caller. On: an
+   * `approved` decision from the same bearer that triggered the execution is
+   * rejected with 403 (a `denied` decision always stays allowed — refusing is
+   * fail-closed); a different principal must approve, e.g. an operator on the
+   * control plane. The Gate has the analogous
+   * `policies.approval.requireDifferentApprover` for `approvals/resolve`.
+   */
+  APPROVAL_REQUIRE_DIFFERENT_APPROVER: z
+    .string()
+    .optional()
+    .transform((raw): boolean => raw === "true" || raw === "1"),
   /**
    * Two-step confirmation for the in-chat approval links. Default true: the
    * first `GET …/decide` only renders a confirmation page and a second, signed
@@ -2535,10 +2738,26 @@ export const EnvSchema = z.object({
     .string()
     .optional()
     .transform((raw): boolean => raw === "true" || raw === "1"),
-  GROUNDEDNESS_MODE: z.enum(["annotate", "block"]).default("annotate"),
+  GROUNDEDNESS_MODE: z
+    .enum(["annotate", "block", "abstain"])
+    .default("annotate"),
   GROUNDEDNESS_PASS_THRESHOLD: z.coerce.number().min(0).max(1).default(0.7),
-  GROUNDEDNESS_TYPE: z.enum(["lexical", "semantic", "llm"]).default("lexical"),
+  GROUNDEDNESS_TYPE: z
+    .enum(["lexical", "semantic", "llm", "claims"])
+    .default("lexical"),
   GROUNDEDNESS_SEMANTIC_THRESHOLD: z.coerce.number().min(0).max(1).default(0.8),
+  /**
+   * Share of verified claims an answer needs in `GROUNDEDNESS_MODE=abstain`
+   * before it is delivered (T3.4, claims type only). Defaults to
+   * `GROUNDEDNESS_PASS_THRESHOLD`; calibrate it against labeled data (T2.2)
+   * instead of reusing the pass threshold blindly.
+   */
+  GROUNDEDNESS_ABSTAIN_THRESHOLD: z.coerce.number().min(0).max(1).optional(),
+  /**
+   * Intro line of the abstention answer in `GROUNDEDNESS_MODE=abstain`. The
+   * grounding summary and the consulted sources are appended by the gate.
+   */
+  GROUNDEDNESS_ABSTAIN_RESPONSE: z.string().min(1).max(2000).optional(),
   GROUNDEDNESS_MAX_SOURCE_CHUNKS: z.coerce
     .number()
     .int()
@@ -2599,6 +2818,43 @@ export const EnvSchema = z.object({
       }
       return result.data;
     }),
+  // T3.2 / ADR-0046: optional model for claim decomposition. Unset (default)
+  // keeps the deterministic decomposer, so no existing deployment changes.
+  GROUNDING_DECOMPOSER_MODEL: z
+    .string()
+    .optional()
+    .transform((raw, ctx): LlmConfig | undefined => {
+      if (raw === undefined || raw.trim() === "") return undefined;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "GROUNDING_DECOMPOSER_MODEL must be a valid JSON object",
+        });
+        return z.NEVER;
+      }
+      const result = LlmConfigSchema.safeParse(parsed);
+      if (!result.success) {
+        result.error.issues.forEach((issue) => {
+          ctx.addIssue({
+            ...issue,
+            path: ["GROUNDING_DECOMPOSER_MODEL", ...issue.path],
+          });
+        });
+        return z.NEVER;
+      }
+      return result.data;
+    }),
+  // T3.3 / ADR-0046: claim verifier selection. All three default to the
+  // behaviour that existed before: with no NLI endpoint and no judge model the
+  // lexical emergency backend is used, and `open` keeps a verifier outage from
+  // changing an answer.
+  GROUNDING_NLI_URL: z.string().url().optional(),
+  GROUNDING_NLI_MODEL: z.string().min(1).optional(),
+  GROUNDING_NLI_TOKEN: z.string().min(1).optional(),
+  GROUNDING_FAIL_MODE: z.enum(["open", "closed"]).default("open"),
   REPLAY_ENABLED: z
     .string()
     .optional()
@@ -2722,6 +2978,7 @@ export const EnvSchema = z.object({
     .max(1)
     .default(0.05),
   OPTIMIZER_SCHEDULE_GOAL: z.string().optional(),
+  OPTIMIZER_JUDGE_MODE: z.enum(["single", "pairwise"]).optional(),
   AUTOPILOT_REQUIRE_APPROVAL: z
     .string()
     .optional()
@@ -2891,6 +3148,41 @@ export const EnvSchema = z.object({
     .transform((raw): boolean => raw === "true" || raw === "1"),
   INPUT_GUARDRAIL_MODE: z.enum(["flag", "block"]).default("flag"),
   INPUT_GUARDRAIL_THRESHOLD: z.coerce.number().min(0).max(1).default(0.8),
+  /**
+   * External guardrail services (T14.9), e.g.
+   * `[{"name":"pii-check","url":"http://guardrail.local:8090/check",
+   * "directions":["input","output"],"failMode":"open","timeoutMs":2000}]`.
+   * Each entry speaks the fixed HTTP contract documented in
+   * `docs/openapi/guardrail-api.json`; results combine into the guardrail
+   * chain by max score. Unset = no external call ever happens. Outbound
+   * requests go through the Egress_Guard like every runtime HTTP call.
+   */
+  GUARDRAIL_PROVIDERS: z
+    .string()
+    .optional()
+    .transform((raw, ctx): ExternalGuardrailProviderConfig[] => {
+      if (raw === undefined || raw.trim() === "") return [];
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "GUARDRAIL_PROVIDERS must be a valid JSON array",
+        });
+        return z.NEVER;
+      }
+      const result = z
+        .array(ExternalGuardrailProviderSchema)
+        .safeParse(parsed);
+      if (!result.success) {
+        result.error.issues.forEach((issue) => {
+          ctx.addIssue({ ...issue, path: ["GUARDRAIL_PROVIDERS", ...issue.path] });
+        });
+        return z.NEVER;
+      }
+      return result.data;
+    }),
   INPUT_GUARDRAIL_MODEL: z
     .string()
     .optional()
@@ -2919,6 +3211,22 @@ export const EnvSchema = z.object({
       return result.data;
     }),
   INPUT_GUARDRAIL_MODEL_MIN_SCORE: z.coerce.number().min(0).max(1).default(0.3),
+  /**
+   * When the model-based input classifier runs (T1.2). `gray-zone` (default,
+   * historical behaviour) only calls it once the heuristic score reaches
+   * `INPUT_GUARDRAIL_MODEL_MIN_SCORE`; `always` calls it for every request;
+   * `sample` calls it on a random fraction of requests
+   * (`INPUT_GUARDRAIL_MODEL_SAMPLE_RATE`). Only effective when
+   * `INPUT_GUARDRAIL_MODEL` is set.
+   */
+  INPUT_GUARDRAIL_MODEL_INVOCATION: z
+    .enum(["gray-zone", "always", "sample"])
+    .default("gray-zone"),
+  /**
+   * Fraction (0-1) of requests that run the model classifier when
+   * `INPUT_GUARDRAIL_MODEL_INVOCATION=sample`. Ignored in the other modes.
+   */
+  INPUT_GUARDRAIL_MODEL_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),
   /**
    * Fail mode of the model-based input classifier. No Zod default: the
    * effective default is environment-conditional and resolved in load.ts —
@@ -3031,6 +3339,27 @@ export const EnvSchema = z.object({
     .string()
     .optional()
     .transform((raw): boolean => raw === "true" || raw === "1"),
+  // What durable memory capture does when untrusted (injection-tainted)
+  // content reached the model during the run. `allow` (default) keeps the
+  // historical behaviour and stores facts regardless of the taint; `skip`
+  // suppresses every automatic write for a tainted run so a prompt injection
+  // cannot persist itself into long-term memory. Only meaningful when a taint
+  // record exists (taint tracking on); without one the behaviour is `allow`
+  // either way. See docs/THREAT-MODEL.md (memory poisoning).
+  MEMORY_CAPTURE_ON_TAINT: z
+    .enum(["allow", "skip"])
+    .default("allow"),
+  /** Bitemporal memory (ADR 0052): `off` (default) or `on` — facts carry validity and provenance, a corrected fact is superseded rather than kept next to the old one, and recall returns only facts valid now. */
+  MEMORY_CONSOLIDATION: z
+    .string()
+    .optional()
+    .transform((raw, ctx): "on" | undefined => {
+      const v = raw?.trim().toLowerCase();
+      if (v === undefined || v === "" || v === "off") return undefined;
+      if (v === "on") return "on";
+      ctx.addIssue({ code: "custom", message: "MEMORY_CONSOLIDATION must be off or on" });
+      return z.NEVER;
+    }),
   // -------------------------------------------------------------------------
   // Per-user assistants
   // -------------------------------------------------------------------------
@@ -3305,6 +3634,47 @@ export const EnvSchema = z.object({
       }
       return result.data;
     }),
+  /**
+   * Governed proxy endpoints (T14.14, D7): comma-separated list of `embeddings`,
+   * `images`, `rerank`. Empty or unset registers **no** routes at all. Each
+   * enabled endpoint serves only the models mapped by `PROXY_ENDPOINT_MODELS`
+   * and runs under tenant auth, budget, PII vault, audit and receipts.
+   * Audio is deliberately not offered. Example: `embeddings,rerank`.
+   */
+  PROXY_ENDPOINTS: z
+    .string()
+    .optional()
+    .transform((raw, ctx): ProxyEndpointKind[] => {
+      const result = parseProxyEndpoints(raw);
+      if (isProxyConfigError(result)) {
+        result.issues.forEach((message) => {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message });
+        });
+        return z.NEVER;
+      }
+      return result.value;
+    }),
+  /**
+   * Model mapping for the governed proxy endpoints (T14.14): JSON list of
+   * `{ "kind", "match", "provider", "model" }`, the analogue of `PROXY_MODELS`
+   * for `PROXY_ENDPOINTS`. `kind` is `embeddings`, `images` or `rerank`;
+   * `match` is an exact model name or a prefix ending in `*`. `rerank` entries
+   * may set `upstream` to `tei` (Hugging Face `/rerank`) or `openai` (default).
+   * Example: `[{"kind":"rerank","match":"bge-*","provider":"tei-main","model":"bge-reranker-v2"}]`.
+   */
+  PROXY_ENDPOINT_MODELS: z
+    .string()
+    .optional()
+    .transform((raw, ctx): ProxyEndpointEntry[] => {
+      const result = parseProxyEndpointModels(raw);
+      if (isProxyConfigError(result)) {
+        result.issues.forEach((message) => {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message });
+        });
+        return z.NEVER;
+      }
+      return result.value;
+    }),
   FALLBACK_LLM: z
     .string()
     .optional()
@@ -3354,6 +3724,12 @@ export const EnvSchema = z.object({
       }
       return result.data;
     }),
+  /**
+   * T14.7: file path of the operator model catalog. Read once at startup
+   * (`config/model-catalog.ts`); a broken path or invalid JSON fails startup
+   * loudly instead of silently leaving models unpriced. Unset = no catalog.
+   */
+  MODEL_CATALOG_FILE: z.string().optional(),
   LLM_PRICING: z
     .string()
     .optional()

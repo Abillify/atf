@@ -53,6 +53,7 @@ import type {
   RetentionService,
 } from "../observability/retention.js";
 import type { ErasureTargetConfig } from "./erasure-targets.js";
+import { emitAlert } from "../alerting/alert-dispatcher.js";
 import {
   createSignedReceipt,
   type ErasureReceiptEnvelope,
@@ -218,6 +219,23 @@ function rowToOperation(raw: RowShape): ErasureOperation | null {
  * `failed` (`not_configured` is a deliberate state and does not fail the
  * operation); `failed` iff every store failed; `partial` otherwise.
  */
+function alertOnFailure(operation: ErasureOperation): void {
+  if (operation.status !== "failed" && operation.status !== "partial") return;
+  emitAlert({
+    type: "erasure_failed",
+    severity: operation.status === "failed" ? "critical" : "warning",
+    key: operation.requestId,
+    summary: `Erasure request ${operation.requestId} finished ${operation.status}.`,
+    fields: {
+      request_id: operation.requestId,
+      tenant: operation.tenantId,
+      status: operation.status,
+      failed_stores: operation.results.filter((r) => r.status === "failed").length,
+      stores: operation.results.length,
+    },
+  });
+}
+
 export function aggregateStatus(results: ErasureStoreResult[]): ErasureOperationStatus {
   const failed = results.filter((r) => r.status === "failed").length;
   if (failed === 0) return "complete";
@@ -801,6 +819,7 @@ export function createErasureOrchestrator(
       updatedAt: new Date().toISOString(),
     };
     await store.update(completed);
+    alertOnFailure(completed);
     return finish(completed);
   };
   /** Receipt first (it hashes the subject), then drop the cleartext of a finished operation. */
@@ -877,6 +896,7 @@ export function createErasureOrchestrator(
       updatedAt: new Date().toISOString(),
     };
     await store.update(updated);
+    alertOnFailure(updated);
     return finish(updated);
   };
   const setReceipt = async (requestId: string, receipt: unknown): Promise<void> => {

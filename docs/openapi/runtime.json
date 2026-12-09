@@ -12,6 +12,9 @@
   ],
   "tags": [
     {
+      "name": "A2A"
+    },
+    {
       "name": "Admin"
     },
     {
@@ -684,6 +687,108 @@
         ]
       }
     },
+    "/v1/responses/{id}": {
+      "get": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible responses API (AI_DISCLOSURE=header|field marks successful responses as AI-generated: X-AI-Generated: true, or metadata.ai_generated = true (string))",
+        "operationId": "get__v1_responses_id_",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/responses/{id}/cancel": {
+      "post": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible responses API (AI_DISCLOSURE=header|field marks successful responses as AI-generated: X-AI-Generated: true, or metadata.ai_generated = true (string))",
+        "operationId": "post__v1_responses_id_cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/v1/jobs/{id}": {
       "get": {
         "tags": [
@@ -729,6 +834,484 @@
           }
         ],
         "x-enabled-when": "jobStore !== undefined"
+      }
+    },
+    "/v1/files": {
+      "post": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible file upload for the Batch API (BATCH_API_ENABLED=true, experimental); files belong to the submitting tenant or credential",
+        "operationId": "post__v1_files",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.batchApiEnabled === true && deps.storeFactory !== undefined"
+      }
+    },
+    "/v1/files/{id}": {
+      "get": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible file upload for the Batch API (BATCH_API_ENABLED=true, experimental); files belong to the submitting tenant or credential",
+        "operationId": "get__v1_files_id_",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.batchApiEnabled === true && deps.storeFactory !== undefined"
+      },
+      "delete": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible file upload for the Batch API (BATCH_API_ENABLED=true, experimental); files belong to the submitting tenant or credential",
+        "operationId": "delete__v1_files_id_",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.batchApiEnabled === true && deps.storeFactory !== undefined"
+      }
+    },
+    "/v1/files/{id}/content": {
+      "get": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible file upload for the Batch API (BATCH_API_ENABLED=true, experimental); files belong to the submitting tenant or credential",
+        "operationId": "get__v1_files_id_content",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.batchApiEnabled === true && deps.storeFactory !== undefined"
+      }
+    },
+    "/v1/batches": {
+      "post": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible Batch API (BATCH_API_ENABLED=true, experimental): each line runs as a governed chat completion",
+        "operationId": "post__v1_batches",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.batchApiEnabled === true && deps.storeFactory !== undefined"
+      }
+    },
+    "/v1/batches/{id}": {
+      "get": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible Batch API (BATCH_API_ENABLED=true, experimental): each line runs as a governed chat completion",
+        "operationId": "get__v1_batches_id_",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.batchApiEnabled === true && deps.storeFactory !== undefined"
+      }
+    },
+    "/v1/batches/{id}/cancel": {
+      "post": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible Batch API (BATCH_API_ENABLED=true, experimental): each line runs as a governed chat completion",
+        "operationId": "post__v1_batches_id_cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.batchApiEnabled === true && deps.storeFactory !== undefined"
+      }
+    },
+    "/v1/embeddings": {
+      "post": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible embeddings through ATF governance (PROXY_ENDPOINTS=embeddings, model mapped in PROXY_ENDPOINT_MODELS). Successful calls carry X-ATF-Receipt",
+        "operationId": "post__v1_embeddings",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.proxyEndpoints !== undefined && config.proxyEndpoints.length > 0"
+      }
+    },
+    "/v1/images/generations": {
+      "post": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "OpenAI-compatible image generation through ATF governance (PROXY_ENDPOINTS=images, model mapped in PROXY_ENDPOINT_MODELS). Successful calls carry X-ATF-Receipt",
+        "operationId": "post__v1_images_generations",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.proxyEndpoints !== undefined && config.proxyEndpoints.length > 0"
+      }
+    },
+    "/v1/rerank": {
+      "post": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "Rerank in the common model/query/documents/top_n shape (PROXY_ENDPOINTS=rerank, model mapped in PROXY_ENDPOINT_MODELS); upstreams speak the OpenAI-compatible or TEI dialect. Successful calls carry X-ATF-Receipt",
+        "operationId": "post__v1_rerank",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.proxyEndpoints !== undefined && config.proxyEndpoints.length > 0"
       }
     },
     "/v1/receipts": {
@@ -1157,6 +1740,85 @@
             "bearerAuth": []
           }
         ]
+      }
+    },
+    "/.well-known/agent-card.json": {
+      "get": {
+        "tags": [
+          "A2A"
+        ],
+        "summary": "Public A2A agent card (deployment only, no flows); with A2A_ENABLED",
+        "operationId": "get__well_known_agent_card_json",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-enabled-when": "config.a2aEnabled === true"
+      }
+    },
+    "/a2a": {
+      "post": {
+        "tags": [
+          "A2A"
+        ],
+        "summary": "A2A JSON-RPC endpoint (experimental); with A2A_ENABLED",
+        "operationId": "post__a2a",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "config.a2aEnabled === true"
       }
     },
     "/security/red-team/{flowId}/run": {
@@ -8028,6 +8690,90 @@
         "x-enabled-when": "retentionService !== undefined"
       }
     },
+    "/v1/me/memory": {
+      "get": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "Inference-plane endpoint",
+        "operationId": "get__v1_me_memory",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "retentionService !== undefined"
+      }
+    },
+    "/v1/me/memory/{id}": {
+      "delete": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "Inference-plane endpoint",
+        "operationId": "delete__v1_me_memory_id_",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "retentionService !== undefined"
+      }
+    },
     "/v1/me/data/erasures/{id}": {
       "get": {
         "tags": [
@@ -11003,6 +11749,42 @@
         ],
         "summary": "FinOps forecasts and CO₂ accounting",
         "operationId": "get__admin_finops_co2",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/admin/finops/savings": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "FinOps forecasts and CO₂ accounting",
+        "operationId": "get__admin_finops_savings",
         "responses": {
           "200": {
             "description": "Success",

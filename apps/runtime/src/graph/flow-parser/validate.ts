@@ -10,6 +10,7 @@
  */
 
 import { z } from "zod";
+import { applyNodeDefaults, NODE_DEFAULTS_KEY } from "./normalize.js";
 import { isKnownProviderName } from "../../config/providers.js";
 import type {
 	FlowDefinition,
@@ -21,6 +22,7 @@ import type {
 import { DATA_CLASSES } from "../../types/flow.js";
 import { defaultNodeHandlerRegistry } from "../node-handler-registry.js";
 import { getModelCapabilities } from "../model-capabilities.js";
+import { describeQuarantineSchemaIssues } from "../quarantine.js";
 
 // ---------------------------------------------------------------------------
 // Validation Error Type
@@ -230,7 +232,42 @@ const PoolStrategySchema = z
 		"random",
 		"weighted-random",
 		"least-used",
+		"prefix-affinity",
+		"complexity",
+		"adaptive",
 	])
+	.optional();
+
+const QualityTierSchema = z.number().int().min(1).max(10);
+
+/** `pool.complexity`: level → tier table and keyword overrides. */
+const PoolComplexitySchema = z
+	.object({
+		tiers: z
+			.object({
+				simple: QualityTierSchema.optional(),
+				medium: QualityTierSchema.optional(),
+				complex: QualityTierSchema.optional(),
+				reasoning: QualityTierSchema.optional(),
+			})
+			.optional(),
+		keywords: z
+			.object({
+				simple: z.array(z.string().min(1).max(64)).max(32).optional(),
+				medium: z.array(z.string().min(1).max(64)).max(32).optional(),
+				complex: z.array(z.string().min(1).max(64)).max(32).optional(),
+				reasoning: z.array(z.string().min(1).max(64)).max(32).optional(),
+			})
+			.optional(),
+	})
+	.optional();
+
+/** `pool.adaptive`: exploration cap and price penalty of an adaptive pool. */
+const PoolAdaptiveSchema = z
+	.object({
+		maxExploreShare: z.number().min(0).max(1).optional(),
+		costWeight: z.number().finite().min(0).optional(),
+	})
 	.optional();
 
 const PoolStickySchema = z
@@ -248,11 +285,14 @@ const LlmPoolCandidateSchema: z.ZodType<LlmConfig> = z.lazy(() =>
 		parameters: LlmParametersSchema.optional(),
 		charsPerToken: z.number().min(1).max(8).optional(),
 		weight: z.number().finite().positive().optional(),
+		qualityTier: QualityTierSchema.optional(),
 		pool: z
 			.object({
 				strategy: PoolStrategySchema,
 				candidates: z.array(LlmPoolCandidateSchema).min(1),
 				sticky: PoolStickySchema,
+				complexity: PoolComplexitySchema,
+				adaptive: PoolAdaptiveSchema,
 			})
 			.optional(),
 	}),
@@ -284,6 +324,8 @@ export const LlmConfigSchema: z.ZodType<LlmConfig> = z
 				strategy: PoolStrategySchema,
 				candidates: z.array(LlmPoolCandidateSchema).min(1),
 				sticky: PoolStickySchema,
+				complexity: PoolComplexitySchema,
+				adaptive: PoolAdaptiveSchema,
 			})
 			.optional()
 			.describe(
@@ -411,6 +453,55 @@ export const LlmNodeConfigSchema = z
 				perTurnChars: z.number().int().min(1_000).max(2_000_000).optional(),
 			})
 			.optional(),
+		// Context offload (T14.8): lossless parking of large low-relevance
+		// content with a retrievable placeholder. Bounds mirror the runtime
+		// defaults in `graph/context-offload.ts`; the ratio is exclusive-ish
+		// (0..1) like historyCompression's.
+		contextOffload: z
+			.object({
+				enabled: z.boolean().optional(),
+				thresholdRatio: z.number().min(0.05).max(0.95).optional(),
+				minItemChars: z.number().int().min(200).max(1_000_000).optional(),
+			})
+			.strict()
+			.optional(),
+		// Code mode (ADR-0048, T5.2): the model may run a JavaScript program
+		// in the sandbox that calls the listed tools over the RPC bridge.
+		// The allow-list is required when enabled — a code-mode node without
+		// an explicit list of callable tools would be an unbounded surface,
+		// so the flow fails to load rather than granting everything.
+		codeMode: z
+			.object({
+				enabled: z.boolean().optional(),
+				tools: z.array(z.string().min(1).max(512)).min(1).max(64).optional(),
+			})
+			.strict()
+			.superRefine((codeMode, inner) => {
+				if (codeMode.enabled === true && codeMode.tools === undefined) {
+					inner.addIssue({
+						code: z.ZodIssueCode.custom,
+						path: ["tools"],
+						message: "codeMode.tools is required when codeMode.enabled is true",
+					});
+				}
+			})
+			.optional(),
+		// Quarantined extraction (ADR-0047 §5, T4.5): the node may only emit
+		// values of a deliberately narrow dialect — enums, numbers, booleans
+		// and strings with a pattern or a maxLength of at most 200. The
+		// dialect itself is validated in the superRefine below (and at run
+		// time per produced value), so a flow whose quarantine could not
+		// actually quarantine fails to load rather than at run time.
+		quarantine: z
+			.object({
+				outputSchema: z.record(z.string(), z.unknown()),
+			})
+			.strict()
+			.optional(),
+		// Context policy (ADR-0047 §5): `trusted-only` keeps the raw text of
+		// untrusted sources (injected retrieval context, tool results from
+		// servers that are not explicitly trusted) out of this node's prompt.
+		contextPolicy: z.enum(["trusted-only"]).optional(),
 	})
 	.passthrough()
 	.superRefine((config, ctx) => {
@@ -423,6 +514,37 @@ export const LlmNodeConfigSchema = z
 				path: ["finalAnswerContract"],
 				message: "finalAnswerContract cannot be combined with outputSchema",
 			});
+		}
+		if (
+			config.quarantine !== undefined &&
+			config.outputSchema !== undefined
+		) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["quarantine"],
+				message: "quarantine cannot be combined with outputSchema",
+			});
+		}
+		if (
+			config.quarantine !== undefined &&
+			config.finalAnswerContract !== undefined
+		) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["quarantine"],
+				message: "quarantine cannot be combined with finalAnswerContract",
+			});
+		}
+		if (config.quarantine !== undefined) {
+			for (const issue of describeQuarantineSchemaIssues(
+				(config.quarantine as { outputSchema?: unknown }).outputSchema,
+			)) {
+				ctx.addIssue({
+					code: z.ZodIssueCode.custom,
+					path: ["quarantine", "outputSchema"],
+					message: issue,
+				});
+			}
 		}
 	});
 
@@ -1005,6 +1127,34 @@ export const FlowNodeSchema: z.ZodType<FlowNode> = z
 			});
 		}
 
+		// Quarantined extraction (ADR-0047 §5): a node that may only hand on a
+		// shape must not be able to act at all — no tools. The check fires
+		// only for flows that set the field, so existing flows keep
+		// validating (the field itself is new, hence new flows only).
+		if (
+			node.type !== "llm" &&
+			(node.config as Record<string, unknown> | undefined)?.quarantine !==
+				undefined
+		) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["config", "quarantine"],
+				message: "config.quarantine is only valid on an llm node",
+			});
+		}
+		if (
+			node.type === "llm" &&
+			(node.config as Record<string, unknown> | undefined)?.quarantine !==
+				undefined &&
+			(node.tools?.length ?? 0) > 0
+		) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["config", "quarantine"],
+				message: "config.quarantine requires a tool-less LLM node",
+			});
+		}
+
 		const configSchema =
 			registration?.configSchema ?? BUILTIN_CONFIG_SCHEMAS[node.type];
 		if (configSchema !== undefined) {
@@ -1225,6 +1375,39 @@ export const FlowDefinitionSchema: z.ZodType<FlowDefinition> = z.object({
 		.describe(
 			"Service objectives for this flow. The Runtime evaluates them over the last `window` executions per replica; breaches show in GET /monitoring/flow-health and as aiperator_flow_slo_breach_total.",
 		),
+	topicGuard: z
+		.object({
+			allow: z
+				.array(z.string().trim().min(1).max(500))
+				.min(1)
+				.max(200)
+				.optional(),
+			deny: z
+				.array(z.string().trim().min(1).max(500))
+				.min(1)
+				.max(200)
+				.optional(),
+			threshold: z.number().gt(0).max(1).optional(),
+			onViolation: z.enum(["refuse", "flag"]).optional(),
+			refuseMessage: z.string().trim().min(1).max(2000).optional(),
+		})
+		.superRefine((guard, ctx) => {
+			// An empty guard would embed the message against nothing and deny
+			// every request with an allow list — require at least one example.
+			if (
+				guard.allow === undefined &&
+				guard.deny === undefined
+			) {
+				ctx.addIssue({
+					code: z.ZodIssueCode.custom,
+					message: "topicGuard needs at least one example in allow or deny",
+				});
+			}
+		})
+		.optional()
+		.describe(
+			"Embedding-based topic guard: the latest user message is compared to the example sentences by cosine similarity. A deny match — or, with a non-empty allow list, no match at or above `threshold` (default 0.7) — is a violation: `refuse` (default) answers with `refuseMessage` before any node runs, `flag` records it and continues. Needs EMBEDDING_MODEL; without it or on embedding failure the guard fails open. Absent: no embedding call.",
+		),
 	nodes: z
 		.array(FlowNodeSchema)
 		.min(1)
@@ -1238,6 +1421,12 @@ export const FlowDefinitionSchema: z.ZodType<FlowDefinition> = z.object({
 		.max(500)
 		.describe(
 			"Connections between nodes; 0–500. The run starts at the first node; a node without an outgoing edge ends it. In a flow file optional when `metadata.$include` merges them in.",
+		),
+	nodeDefaults: z
+		.record(z.string(), z.record(z.string(), z.unknown()))
+		.optional()
+		.describe(
+			"Defaults per node type: `{ <type>: <partial node> }` (for example `llm: { llm: { shortcut: fast }, tools: [...] }`). Every node of that type starts from the defaults and its own fields win: objects merge recursively, arrays and scalars replace, `null` drops the default key. The partial node must not set `id` or `type`. Applies to nodes merged in from sub-flows too. Expanded at load; the runtime definition carries the effective nodes.",
 		),
 	metadata: z
 		.record(z.string(), z.unknown())
@@ -1322,7 +1511,41 @@ export type ValidationResult =
  * 4. Conditions syntax validity (non-empty string check)
  *
  */
+/**
+ * Applies `nodeDefaults` to a copy of `raw` (the input is not mutated). Input
+ * without them is returned as is.
+ */
+function expandNodeDefaults(
+	raw: unknown,
+): { ok: true; raw: unknown } | { ok: false; result: ValidationResult } {
+	if (
+		typeof raw !== "object" ||
+		raw === null ||
+		Array.isArray(raw) ||
+		!(NODE_DEFAULTS_KEY in raw)
+	) {
+		return { ok: true, raw };
+	}
+	const clone = structuredClone(raw) as Record<string, unknown>;
+	const problem = applyNodeDefaults(clone);
+	if (problem !== undefined) {
+		return {
+			ok: false,
+			result: {
+				success: false,
+				error: { reason: problem, details: { nodeDefaults: problem } },
+			},
+		};
+	}
+	return { ok: true, raw: clone };
+}
+
 export function validateFlowDefinition(raw: unknown): ValidationResult {
+	// Step 0: `nodeDefaults` become part of the nodes (a no-op for a flow
+	// without them, and after `validateFlowSource` has already expanded them).
+	const expanded = expandNodeDefaults(raw);
+	if (!expanded.ok) return expanded.result;
+	raw = expanded.raw;
 	// Step 1: Zod schema validation
 	const zodResult = FlowDefinitionSchema.safeParse(raw);
 	if (!zodResult.success) {
@@ -1416,6 +1639,12 @@ export function validateFlowSource(
 	if (typeof raw !== "object" || raw === null) {
 		return validateFlowDefinition(raw);
 	}
+
+	// `nodeDefaults` first: variables and model shortcuts inside them must be
+	// resolved on the nodes they land on.
+	const withDefaults = expandNodeDefaults(raw);
+	if (!withDefaults.ok) return withDefaults.result;
+	raw = withDefaults.raw;
 
 	// Validate against default variable values for full correctness checking.
 	const defaultsClone = structuredClone(raw) as Record<string, unknown>;

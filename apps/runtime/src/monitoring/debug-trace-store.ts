@@ -30,15 +30,18 @@
  */
 
 import type {
+  DebugMessage,
   DebugTrace,
   DebugTraceContext,
   DebugTraceLimits,
   DebugNodeTrace,
   DebugNodeAttempt,
+  DebugToolCall,
   DebugUsage,
   DebugStreamError,
 } from "../types/debug-trace.js";
 import type { EdgeFlowRecord } from "../types/edge-flow.js";
+import { isMetadataOnlyContentLogging } from "../types/content-logging.js";
 import {
   DEFAULT_DEBUG_TRACE_LIMITS,
   clampDebugNode,
@@ -128,6 +131,104 @@ export interface DebugTraceStore {
 /** Cap on edge-flow records kept per trace (newest win on a loop). */
 const MAX_EDGE_FLOWS_PER_TRACE = 200;
 
+// ---------------------------------------------------------------------------
+// Content-logging redaction (T14.12)
+// ---------------------------------------------------------------------------
+
+/**
+ * Remove the free-text content of one conversation message while keeping the
+ * role, tool-call ids and message structure. Multimodal content arrays are
+ * dropped entirely — block payloads (text, image data) are exactly what a
+ * metadata-only tenant must not have stored.
+ */
+export function stripDebugMessageContent(
+  message: DebugMessage,
+): DebugMessage {
+  return {
+    ...message,
+    content: typeof message.content === "string" ? "" : [],
+    ...(message.tool_calls !== undefined
+      ? {
+          tool_calls: message.tool_calls.map((call) => ({
+            ...call,
+            function: { ...call.function, arguments: "" },
+          })),
+        }
+      : {}),
+  };
+}
+
+function stripToolCallContent(call: DebugToolCall): DebugToolCall {
+  const { arguments: _args, result: _result, ...rest } = call;
+  return { ...rest, arguments: null, result: null };
+}
+
+function stripNodeTextFields<T extends DebugNodeTrace | DebugNodeAttempt>(
+  node: T,
+): T {
+  return {
+    ...node,
+    full_prompt: undefined,
+    full_response: undefined,
+    full_reasoning: undefined,
+    tool_calls: (node.tool_calls ?? []).map(stripToolCallContent),
+    ...(node.tool_selection !== undefined
+      ? { tool_selection: { ...node.tool_selection, query: "" } }
+      : {}),
+    ...(node.classifier !== undefined
+      ? {
+          classifier: {
+            ...node.classifier,
+            raw_output: "",
+            parsed: null,
+          },
+        }
+      : {}),
+    ...(node.groundedness !== undefined
+      ? {
+          groundedness: {
+            ...node.groundedness,
+            unsupported: node.groundedness.unsupported.map((item) => ({
+              ...item,
+              sentence: "",
+            })),
+          },
+        }
+      : {}),
+    ...(node.progress !== undefined
+      ? {
+          progress: {
+            phase: node.progress.phase,
+            tasksDone: node.progress.tasksDone,
+            tasksTotal: node.progress.tasksTotal,
+            ...(node.progress.coverage !== undefined
+              ? { coverage: node.progress.coverage }
+              : {}),
+            elapsedMs: node.progress.elapsedMs,
+            ...(node.progress.etaMs !== undefined
+              ? { etaMs: node.progress.etaMs }
+              : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+/**
+ * Remove every prompt/response/tool/classifier text from a node record (and
+ * recursively from its stored attempts). Statuses, timings, models, token
+ * counts, costs, ids, refs, scores and the diagnostics timeline are metadata
+ * and stay — they are what a metadata-only tenant may still debug with.
+ */
+export function stripDebugNodeContent(node: DebugNodeTrace): DebugNodeTrace {
+  return {
+    ...stripNodeTextFields(node),
+    ...(node.attempts !== undefined
+      ? { attempts: node.attempts.map(stripNodeTextFields) }
+      : {}),
+  };
+}
+
 function nodeAttempt(node: DebugNodeTrace): DebugNodeAttempt | undefined {
   if (node.attempt === undefined) return undefined;
   const {
@@ -157,6 +258,11 @@ export class InMemoryDebugTraceStore implements DebugTraceStore {
   startTrace(trace: DebugTrace): void {
     if (this.traces.has(trace.execution_id)) return;
     const bounded = clampDebugTrace(trace, this.limits);
+    if (isMetadataOnlyContentLogging(bounded.content_logging)) {
+      bounded.input_messages = bounded.input_messages.map(
+        stripDebugMessageContent,
+      );
+    }
     this.traces.set(bounded.execution_id, bounded);
     this.order.push(bounded.execution_id);
     this.evictIfNeeded();
@@ -165,7 +271,10 @@ export class InMemoryDebugTraceStore implements DebugTraceStore {
   upsertNode(executionId: string, node: DebugNodeTrace): void {
     const trace = this.traces.get(executionId);
     if (trace === undefined) return;
-    const bounded = clampDebugNode(node, this.limits);
+    const source = isMetadataOnlyContentLogging(trace.content_logging)
+      ? stripDebugNodeContent(node)
+      : node;
+    const bounded = clampDebugNode(source, this.limits);
     // One entry per flow node and delegation instance: concurrent delegations
     // to the same node (instance_id set) must not replace each other.
     const idx = trace.nodes.findIndex(
@@ -212,7 +321,16 @@ export class InMemoryDebugTraceStore implements DebugTraceStore {
   upsertEdgeFlow(executionId: string, record: EdgeFlowRecord): void {
     const trace = this.traces.get(executionId);
     if (trace === undefined) return;
-    const bounded = clampEdgeFlowRecord(record, this.limits);
+    const source = isMetadataOnlyContentLogging(trace.content_logging)
+      ? {
+          ...record,
+          items: record.items.map((item) => {
+            const { content: _content, ...rest } = item;
+            return rest;
+          }),
+        }
+      : record;
+    const bounded = clampEdgeFlowRecord(source, this.limits);
     const flows = trace.edge_flows ?? [];
     flows.push(bounded);
     // Ring semantics within the trace: a pathological loop could otherwise
@@ -237,10 +355,14 @@ export class InMemoryDebugTraceStore implements DebugTraceStore {
     trace.usage = usage;
     trace.errors = errors;
     if (final !== undefined) {
-      trace.final_response = clampUtf8(
-        final.response,
-        this.limits.finalResponseBytes,
-      );
+      // T14.12: a metadata-only trace never stores the answer text — the
+      // producing node id is metadata and stays.
+      if (!isMetadataOnlyContentLogging(trace.content_logging)) {
+        trace.final_response = clampUtf8(
+          final.response,
+          this.limits.finalResponseBytes,
+        );
+      }
       if (final.nodeId !== undefined) trace.final_node_id = final.nodeId;
     }
   }

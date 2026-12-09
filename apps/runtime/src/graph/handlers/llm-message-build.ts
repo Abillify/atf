@@ -47,12 +47,19 @@ import {
 } from "../image-reference.js";
 import {
   measureContextPressure,
+  charsPerTokenFor,
 } from "../context-window.js";
+import { isRetrievalContextMessage } from "./retrieval.js";
 import {
   compressHistory,
   dedupeRepeatedToolResults,
   effectiveThresholdRatio,
 } from "../history-compression.js";
+import {
+  DEFAULT_OFFLOAD_MIN_ITEM_CHARS,
+  DEFAULT_OFFLOAD_THRESHOLD_RATIO,
+  offloadLargeContent,
+} from "../context-offload.js";
 import { createHistorySummarizer } from "../history-summarizer.js";
 import { applyToolResultBudget } from "../tool-result-budget.js";
 import {
@@ -108,13 +115,84 @@ export async function buildLlmMessages(params: {
   const dropRagContext =
     (node.config as { dropRagContext?: boolean } | undefined)
       ?.dropRagContext === true;
-  const groundedMessages = dropRagContext
-    ? state.messages.filter((m) => {
-        if (m._getType() !== "system") return true;
-        const c = (m as { content?: unknown }).content;
-        return !(typeof c === "string" && isRagContextMessage(c));
-      })
-    : state.messages;
+  // Context policy (ADR-0047 §5, T4.5): `trusted-only` keeps the raw text of
+  // untrusted sources out of this node's prompt — the injected retrieval
+  // context and every tool result whose serving MCP server is not explicitly
+  // `contentTrust: "trusted"` (an unmapped tool name is treated as untrusted,
+  // same conservatism as the taint rule). What remains are the request's own
+  // text and the typed values earlier nodes produced (a quarantined node's
+  // JSON output is an assistant message, and its values are registered
+  // untrusted in the provenance registry for argument policies). Opt-in per
+  // node; flows without the field take the untouched path.
+  const contextPolicy = (node.config as { contextPolicy?: unknown } | undefined)
+    ?.contextPolicy;
+  const trustedOnly = contextPolicy === "trusted-only";
+  // Tool-call ids whose result came from an untrusted server. The whole round
+  // goes — dropping only the ToolMessage would leave an assistant message
+  // with a dangling tool_call, which the provider APIs reject.
+  let untrustedCallIds: Set<string> | undefined;
+  if (trustedOnly) {
+    untrustedCallIds = new Set<string>();
+    const untrustedKeys = new Set<string>();
+    for (const [ref, key] of Object.entries(toolKeyByRef)) {
+      const server = ref.split("/")[0] ?? "";
+      if (runtime.contentTrustOf?.(server) !== "trusted") {
+        untrustedKeys.add(key);
+      }
+    }
+    for (const m of state.messages) {
+      if (m._getType() !== "tool") continue;
+      const msg = m as { name?: unknown; tool_call_id?: unknown };
+      if (
+        typeof msg.name === "string" &&
+        untrustedKeys.has(msg.name) &&
+        typeof msg.tool_call_id === "string"
+      ) {
+        untrustedCallIds.add(msg.tool_call_id);
+      }
+    }
+  }
+  const groundedMessages =
+    dropRagContext || trustedOnly
+      ? state.messages.filter((m) => {
+          const type = m._getType();
+          if (type === "system") {
+            if (!dropRagContext && !trustedOnly) return true;
+            const c = (m as { content?: unknown }).content;
+            if (typeof c !== "string") return true;
+            if (isRagContextMessage(c)) return false;
+            // The retrieval node's injected context is a second injection
+            // shape (CONTEXT_INSTRUCTION, not the fusion marker). Only
+            // trusted-only drops it — `dropRagContext` keeps its historical
+            // meaning untouched.
+            if (trustedOnly && isRetrievalContextMessage(c)) return false;
+            return true;
+          }
+          if (trustedOnly) {
+            if (type === "tool") {
+              const id = (m as { tool_call_id?: unknown }).tool_call_id;
+              return !(
+                typeof id === "string" && untrustedCallIds?.has(id) === true
+              );
+            }
+            if (type === "ai") {
+              const calls = (m as { tool_calls?: { id?: string }[] })
+                .tool_calls;
+              if (Array.isArray(calls)) {
+                for (const call of calls) {
+                  if (
+                    typeof call?.id === "string" &&
+                    untrustedCallIds?.has(call.id) === true
+                  ) {
+                    return false;
+                  }
+                }
+              }
+            }
+          }
+          return true;
+        })
+      : state.messages;
   // Ref-handle opt-in (config.refHandles): the tool node registered the
   // grounding references; swap them for short handles on the MODEL-FACING
   // copy only. The grounding header advertises `(Ref: ...)` as the
@@ -330,6 +408,77 @@ export async function buildLlmMessages(params: {
     }
   }
 
+  // ── Context offload (T14.8) ──────────────────────────────────────────────
+  // Lossless stage between compression and the tool-result budget: large,
+  // low-relevance items are parked in the run store and replaced by a
+  // `[content offloaded … (key ctx-…)]` placeholder the model can read back
+  // with `retrieve_content`. ORDER IS LOAD-BEARING: compression runs first
+  // because the summariser must SEE everything it summarises; the budget runs
+  // last as the final hard cap (it also caps placeholder text like any other
+  // content, which is harmless — placeholders are ~200 chars). Offloading
+  // above the threshold usually removes the pressure before the budget has to
+  // elide anything. Model-facing copy only — persisted state keeps originals.
+  const offloadCfg = (
+    node.config as
+      | {
+          contextOffload?: {
+            enabled?: boolean;
+            thresholdRatio?: number;
+            minItemChars?: number;
+          };
+        }
+      | undefined
+  )?.contextOffload;
+  let offloadedMessages = compressedMessages;
+  if (
+    offloadCfg?.enabled === true &&
+    runtime.contextOffloadStore !== undefined
+  ) {
+    const offloadPressure = measureContextPressure(
+      compressedMessages,
+      llmConfig,
+      maxTokens,
+    );
+    const offloaded = offloadLargeContent(compressedMessages, {
+      store: runtime.contextOffloadStore,
+      minItemChars:
+        typeof offloadCfg.minItemChars === "number" &&
+        offloadCfg.minItemChars > 0
+          ? Math.floor(offloadCfg.minItemChars)
+          : DEFAULT_OFFLOAD_MIN_ITEM_CHARS,
+      thresholdRatio:
+        typeof offloadCfg.thresholdRatio === "number" &&
+        offloadCfg.thresholdRatio > 0 &&
+        offloadCfg.thresholdRatio < 1
+          ? offloadCfg.thresholdRatio
+          : DEFAULT_OFFLOAD_THRESHOLD_RATIO,
+      ...(offloadPressure.utilization !== undefined
+        ? { utilization: offloadPressure.utilization }
+        : {}),
+      estimatedTokens: offloadPressure.estimatedTokens,
+      ...(offloadPressure.inputBudget !== undefined
+        ? { inputBudget: offloadPressure.inputBudget }
+        : {}),
+      charsPerToken: charsPerTokenFor(llmConfig),
+    });
+    offloadedMessages = offloaded.messages;
+    if (offloaded.stats.offloaded > 0) {
+      runtime.metrics.recordCounter(
+        "aiperator_context_offload_total",
+        { node: node.id },
+        offloaded.stats.offloaded,
+      );
+      runtime.onNodeDiagnostic?.(node.id, {
+        level: "info",
+        code: "context_offloaded",
+        message:
+          `${offloaded.stats.offloaded} content item(s) offloaded for this run ` +
+          `(${offloaded.stats.charsSaved} characters replaced by retrievable ` +
+          `placeholders). Use retrieve_content with the shown key to read one back.`,
+      });
+    }
+  }
+
   // Bound tool output that arrived in the INCOMING history, not just output
   // this node produces. Two paths feed oversized results into a prompt:
   // (a) the agent loop, handled in `prepareStep` below, and (b) history — an
@@ -339,7 +488,7 @@ export async function buildLlmMessages(params: {
   // loop even starts. Deterministic and idempotent, so re-capping content that
   // was already capped on a previous turn is a no-op and the prefix holds.
   const historyBudgeted = applyToolResultBudget(
-    compressedMessages,
+    offloadedMessages,
     toolResultBudget,
   );
   if (historyBudgeted.stats.charsSaved > 0) {

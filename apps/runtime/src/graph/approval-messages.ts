@@ -80,6 +80,10 @@ export interface ApprovalMessages {
   invalidConfirmation: string;
   /** Detail of the rejection for a stale or mismatched confirmation. */
   invalidConfirmationNote: string;
+  /** Heading shown when four-eyes separation blocks a self-approval. */
+  selfApprovalBlocked: string;
+  /** Detail shown when four-eyes separation blocks a self-approval. */
+  selfApprovalBlockedNote: string;
   /** Heading shown when a decision took effect but was not audited ({decision}). */
   auditEntryMissing: string;
   /** Detail shown when a decision took effect but was not audited. */
@@ -119,6 +123,11 @@ export const APPROVAL_MESSAGES: Record<ApprovalMessageLocale, ApprovalMessages> 
       invalidConfirmationNote:
         "The confirmation link is stale or belongs to a different decision. " +
         "Open the approval again.",
+      selfApprovalBlocked: "Self-approval is disabled",
+      selfApprovalBlockedNote:
+        "Four-eyes separation is enabled: the person who triggered this " +
+        "request cannot approve it. A different principal must decide. " +
+        "Denying it here stays possible.",
       auditEntryMissing: "{decision} — audit entry missing",
       auditEntryMissingNote:
         "The decision took effect, but it could not be recorded in the audit " +
@@ -156,6 +165,11 @@ export const APPROVAL_MESSAGES: Record<ApprovalMessageLocale, ApprovalMessages> 
       invalidConfirmationNote:
         "Der Bestätigungslink ist veraltet oder gehört zu einer anderen " +
         "Entscheidung. Öffne die Freigabe erneut.",
+      selfApprovalBlocked: "Selbstfreigabe deaktiviert",
+      selfApprovalBlockedNote:
+        "Das Vier-Augen-Prinzip ist aktiviert: Wer diese Anfrage ausgelöst " +
+        "hat, darf sie nicht genehmigen. Eine andere Person muss " +
+        "entscheiden. Ablehnen bleibt hier möglich.",
       auditEntryMissing: "{decision} — Audit-Eintrag fehlt",
       auditEntryMissingNote:
         "Die Entscheidung wurde wirksam, konnte aber nicht im Audit-Protokoll " +

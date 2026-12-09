@@ -29,6 +29,7 @@ import { AUTH_PRINCIPAL_KEY, resolveTenantClaim } from "../middleware/auth.js";
 import type { AuthContext } from "../middleware/auth.js";
 import type { ReplayStore, ExecutionSnapshot } from "../graph/replay.js";
 import { parseFeedbackInput, type ExecutionFeedbackStore, type ExecutionFeedback } from "../feedback/execution-feedback.js";
+import { adaptiveRouter } from "../graph/adaptive-router.js";
 import { normalizeExecutionId } from "../util/execution-id.js";
 
 export interface FeedbackRouterDeps {
@@ -137,6 +138,8 @@ export function createFeedbackRouter(deps: FeedbackRouterDeps): Hono<AuthContext
       reasons: input.reasons,
       ...(input.comment !== undefined ? { comment: input.comment } : {}),
     });
+    // Adaptive pools learn from the thumb; a changed rating replaces the earlier one.
+    adaptiveRouter.recordReward(r.executionId, { source: "feedback", rating: saved.rating });
     return ctx.json({ feedback: view(saved) });
   });
 

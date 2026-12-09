@@ -39,6 +39,8 @@ import type {
   DecisionReceiptPayload,
   ReceiptApproval,
   ReceiptCost,
+  ReceiptGrounding,
+  ReceiptInformationFlowEntry,
   ReceiptModelUsage,
   ReceiptRetrievalSource,
   ReceiptToolCallRef,
@@ -248,6 +250,46 @@ export function cborEncodeReceiptPayload(
     started_at: payload.started_at,
     finished_at: payload.finished_at,
     response_hash: payload.response_hash,
+    grounding:
+      payload.grounding === null
+        ? null
+        : {
+            verifier: {
+              kind: payload.grounding.verifier.kind,
+              model: payload.grounding.verifier.model,
+            },
+            claims: payload.grounding.claims.map((c) => ({
+              claim_hash: c.claim_hash,
+              verdict: c.verdict,
+              score: c.score,
+              evidence_ref:
+                c.evidence_ref === null
+                  ? null
+                  : {
+                      source: c.evidence_ref.source,
+                      document_id: c.evidence_ref.document_id,
+                      chunk_id: c.evidence_ref.chunk_id,
+                      char_start: c.evidence_ref.char_start,
+                      char_end: c.evidence_ref.char_end,
+                    },
+              evidence_hash: c.evidence_hash,
+            })),
+            supported_ratio: payload.grounding.supported_ratio,
+          },
+    information_flow:
+      payload.information_flow === null
+        ? null
+        : payload.information_flow.map((entry) => ({
+            tool_ref: entry.tool_ref,
+            node_id: entry.node_id,
+            args: entry.args.map((a) => ({
+              arg: a.arg,
+              origin: a.origin,
+              sources_hashes: [...a.sources_hashes],
+              decision: a.decision,
+              rule: a.rule,
+            })),
+          })),
   });
 }
 
@@ -330,7 +372,57 @@ function basePayload(
     started_at: trace.started_at,
     finished_at: finishedAt,
     response_hash: responseHash,
+    // Set by buildReceiptPayloads for the chat-completion receipt; tool-call
+    // children attest the call, not the answer, and keep `null`.
+    grounding: null,
+    // Set by buildReceiptPayloads from the trace's per-call argument-policy
+    // attestations (T4.6); `null` when no argument policy evaluated a call.
+    information_flow: null,
   };
+}
+
+/**
+ * The information-flow attestation for this execution (T4.6): the
+ * per-call `argument_policy` records the argument-policy guard attached to
+ * debug-trace tool calls, projected onto receipt entries in execution order.
+ * `null` when no argument policy evaluated any call (no `argumentRules` in
+ * force, or no provenance registry) — a deployment without argument policies
+ * produces byte-identical receipts to before this field existed.
+ */
+function collectInformationFlow(
+  trace: DebugTrace,
+): ReceiptInformationFlowEntry[] | null {
+  const entries: ReceiptInformationFlowEntry[] = [];
+  for (const node of trace.nodes) {
+    for (const call of node.tool_calls ?? []) {
+      if (call.argument_policy === undefined) continue;
+      entries.push({
+        tool_ref: call.name,
+        node_id: node.node_id,
+        args: call.argument_policy,
+      });
+    }
+  }
+  return entries.length > 0 ? entries : null;
+}
+
+/**
+ * The claim-level grounding attestation for this execution (T3.5): the
+ * `grounding` projection the claims answer stage attached to a node's
+ * groundedness report in the sealed trace. When several nodes carry one (a
+ * flow with multiple gated LLM nodes), the LAST one wins — it belongs to the
+ * node that produced the delivered answer, which is what the receipt
+ * attests. `null` when the claims stage never ran (every other groundedness
+ * type, every deployment without it).
+ */
+function collectGrounding(trace: DebugTrace): ReceiptGrounding | null {
+  let grounding: ReceiptGrounding | null = null;
+  for (const node of trace.nodes) {
+    if (node.groundedness?.grounding !== undefined) {
+      grounding = node.groundedness.grounding;
+    }
+  }
+  return grounding;
 }
 
 /** Every tool call observed in the trace, in node order. */
@@ -368,6 +460,8 @@ export function buildReceiptPayloads(
   ctx: ReceiptBuildContext,
 ): DecisionReceiptPayload[] {
   const parent = basePayload(trace, ctx);
+  parent.grounding = collectGrounding(trace);
+  parent.information_flow = collectInformationFlow(trace);
   const calls = allToolCalls(trace);
   parent.tool_calls = calls.map(({ nodeId, call }) =>
     toolCallRef(nodeId, call),
@@ -392,6 +486,18 @@ export function buildReceiptPayloads(
       call.result === null || call.result === undefined
         ? ""
         : sha256Canonical(call.result);
+    // A child attests only ITS call's argument flow (T4.6), never the
+    // sibling calls the parent aggregates.
+    child.information_flow =
+      call.argument_policy === undefined
+        ? null
+        : [
+            {
+              tool_ref: call.name,
+              node_id: nodeId,
+              args: call.argument_policy,
+            },
+          ];
     out.push(child);
   }
   return out;

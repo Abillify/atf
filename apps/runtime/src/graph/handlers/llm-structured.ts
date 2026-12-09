@@ -59,6 +59,10 @@ import {
 import { extractJsonFromText } from "../exec-runtime.js";
 import type { ExecRuntime } from "../exec-runtime.js";
 import type { AgentState } from "../graph-engine.js";
+import {
+  checkQuarantineValue,
+  registerQuarantineValues,
+} from "../quarantine.js";
 
 /**
  * Parsed `config.outputSchema` for an `llm` node.
@@ -183,6 +187,16 @@ export interface StructuredLlmArgs {
   temperature: number | undefined;
   maxTokens: number | undefined;
   output: LlmOutputSchemaConfig;
+  /**
+   * Quarantined extraction (ADR-0047 §5, T4.5): when set, the produced object
+   * must additionally satisfy this narrow dialect (already validated at flow
+   * load). Unlike the unparsable path — which emits the raw text after the
+   * final attempt — quarantine FAILS CLOSED: an output that does not conform
+   * never leaves the node, because its whole purpose is that untrusted prose
+   * cannot cross the boundary. On success every value is registered
+   * `untrusted` with source `quarantine/<nodeId>`.
+   */
+  quarantineSchema?: Record<string, unknown>;
 }
 
 /**
@@ -527,6 +541,53 @@ export async function runStructuredLlmOutput(
         completionTokens,
         cost,
       );
+
+      // Quarantined extraction (ADR-0047 §5, T4.5): the produced object must
+      // additionally satisfy the narrow dialect. Fail CLOSED — unlike the
+      // unparsable path above, which emits the raw text after the final
+      // attempt, a quarantined node never emits a non-conforming output (and
+      // never raw text): the whole point is that prose read from untrusted
+      // content cannot cross the boundary. A conforming output is registered
+      // `untrusted` with source `quarantine/<nodeId>` so an argument policy
+      // sees its values, and re-serialised canonically so the persisted
+      // message is exactly the typed object.
+      if (args.quarantineSchema !== undefined) {
+        const violations =
+          parsed === null
+            ? ["the output is not a parsable JSON object"]
+            : checkQuarantineValue(args.quarantineSchema, parsed);
+        if (violations.length > 0) {
+          runtime.metrics.recordCounter(
+            "aiperator_quarantine_output_rejected_total",
+            { node: node.id },
+          );
+          runtime.onNodeDiagnostic?.(node.id, {
+            level: attempt >= maxAttempts || aborted ? "error" : "warn",
+            code: "quarantine_output_rejected",
+            message:
+              `Quarantined output violates its dialect: ${violations.join("; ")}`,
+            details: { attempt, max_attempts: maxAttempts, violations },
+          });
+          if (!aborted && attempt < maxAttempts) {
+            await delayUnlessAborted(retryDelayMs * attempt, runtime.signal);
+            continue;
+          }
+          return {
+            currentNodeId: node.id,
+            errors: [
+              {
+                message:
+                  `Node "${node.id}": quarantined output does not conform ` +
+                  `(${violations.join("; ")}).`,
+                type: "execution_error",
+                details: { node_id: node.id, violations },
+              },
+            ],
+          };
+        }
+        registerQuarantineValues(runtime.provenance, node.id, parsed);
+        text = JSON.stringify(parsed);
+      }
 
       // Stream the JSON out as the node's assistant content. On stream=false the
       // engine accumulates onToken output into `choices[0].message.content`,

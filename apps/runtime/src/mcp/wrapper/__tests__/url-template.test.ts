@@ -20,7 +20,7 @@ import {
 } from "../url-template.js";
 
 const templated = {
-  name: "abiliware",
+  name: "erp",
   urlTemplate: "{{requestParams.deployment.url}}/mcp",
   urlTemplateAllowedOrigins: [
     "https://tenant.example",
@@ -143,17 +143,17 @@ describe("resolveServerUrl — templated configs", () => {
 
   test("error messages name the server and urlTemplate", () => {
     expect(() => resolveServerUrl(templated, {})).toThrow(
-      /abiliware.*urlTemplate/s,
+      /erp.*urlTemplate/s,
     );
   });
 });
 
 describe("resolveServerUrl — urlTemplateAllowedOrigins", () => {
   const erp = {
-    name: "abiliware",
+    name: "erp",
     urlTemplate: "{{requestParams.deployment.url}}/mcp",
     urlTemplateAllowedOrigins: [
-      "https://*.abillify.io",
+      "https://*.example.test",
       "https://erp.kunde.example:8443",
     ],
   };
@@ -169,21 +169,21 @@ describe("resolveServerUrl — urlTemplateAllowedOrigins", () => {
   });
 
   test("wildcard covers one or more leading labels", () => {
-    expect(at("https://tenant-a.abillify.io")).toBe(
-      "https://tenant-a.abillify.io/mcp",
+    expect(at("https://tenant-a.example.test")).toBe(
+      "https://tenant-a.example.test/mcp",
     );
-    expect(at("https://a.b.abillify.io")).toBe("https://a.b.abillify.io/mcp");
+    expect(at("https://a.b.example.test")).toBe("https://a.b.example.test/mcp");
   });
 
   test("wildcard never covers the bare suffix or a look-alike host", () => {
-    expect(() => at("https://abillify.io")).toThrow(/not listed/);
-    expect(() => at("https://evilabillify.io")).toThrow(/not listed/);
-    expect(() => at("https://abillify.io.attacker.example")).toThrow(/not listed/);
+    expect(() => at("https://example.test")).toThrow(/not listed/);
+    expect(() => at("https://evilexample.test")).toThrow(/not listed/);
+    expect(() => at("https://example.test.attacker.example")).toThrow(/not listed/);
   });
 
   test("scheme and port must match exactly", () => {
-    expect(() => at("http://tenant-a.abillify.io")).toThrow(/not listed/);
-    expect(() => at("https://tenant-a.abillify.io:8443")).toThrow(/not listed/);
+    expect(() => at("http://tenant-a.example.test")).toThrow(/not listed/);
+    expect(() => at("https://tenant-a.example.test:8443")).toThrow(/not listed/);
     expect(at("https://erp.kunde.example:8443")).toBe(
       "https://erp.kunde.example:8443/mcp",
     );
@@ -191,8 +191,8 @@ describe("resolveServerUrl — urlTemplateAllowedOrigins", () => {
   });
 
   test("host comparison ignores case", () => {
-    expect(at("https://TENANT-A.Abillify.IO")).toBe(
-      "https://tenant-a.abillify.io/mcp",
+    expect(at("https://TENANT-A.Example.TEST")).toBe(
+      "https://tenant-a.example.test/mcp",
     );
   });
 

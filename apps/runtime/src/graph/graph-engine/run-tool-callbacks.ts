@@ -303,6 +303,33 @@ export function createToolCallbacks(deps: {
       }
     };
 
+    // --- Argument-policy attestation (T4.6) ---
+    // Same shape as `mergeToolTraceMetadata`: the guard records the
+    // attestation while the tool call is executing, which can race the
+    // stream consumer that creates the debug call — so it parks in a pending
+    // map and is applied either immediately (debug call already present) or
+    // when `onToolCall` creates it.
+    type ArgumentPolicyTrace = NonNullable<DebugToolCall["argument_policy"]>;
+    const pendingToolArgumentPolicy = new Map<string, ArgumentPolicyTrace>();
+    const recordToolArgumentPolicy = (
+      toolCallId: string,
+      args: ArgumentPolicyTrace,
+    ): void => {
+      pendingToolArgumentPolicy.set(toolCallId, args);
+      if (getDebugStore() === undefined) return;
+      const ownerNodeId = toolCallOwnerNodeIds.get(toolCallId);
+      const call =
+        ownerNodeId === undefined
+          ? undefined
+          : nodeDebugToolCalls
+              .get(ownerNodeId)
+              ?.findLast((item) => item.id === toolCallId);
+      if (call !== undefined) {
+        call.argument_policy = args;
+        pendingToolArgumentPolicy.delete(toolCallId);
+      }
+    };
+
     const onToolCall = async (
       toolCallId: string,
       toolName: string,
@@ -372,8 +399,15 @@ export function createToolCallbacks(deps: {
           ...(pendingToolTraceMetadata.has(toolCallId)
             ? { coverage_search: pendingToolTraceMetadata.get(toolCallId) }
             : {}),
+          ...(pendingToolArgumentPolicy.has(toolCallId)
+            ? {
+                argument_policy:
+                  pendingToolArgumentPolicy.get(toolCallId),
+              }
+            : {}),
         });
         pendingToolTraceMetadata.delete(toolCallId);
+        pendingToolArgumentPolicy.delete(toolCallId);
         nodeDebugToolCalls.set(activeNodeId, debugCalls);
       }
       // The initial line carries NO argument payload: at this moment only the
@@ -921,6 +955,7 @@ export function createToolCallbacks(deps: {
     emitToolNodeStart,
     emitToolNodeEnd,
     mergeToolTraceMetadata,
+    recordToolArgumentPolicy,
     onToolCall,
     onToolEffectiveArgs,
     onClientToolCall,

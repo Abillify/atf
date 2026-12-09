@@ -387,6 +387,23 @@ export function createOptimizerRouter(deps: OptimizerRouterDeps): Hono {
       ...(typeof body.goal === "string" ? { goal: body.goal } : {}),
     };
 
+    // T14.12: a metadata-only tenant's trace exists but its text was never
+    // stored — refuse before spending an analysis model call on an empty trace.
+    if (traceAnalyzer.contentLoggingMode?.(executionId) === "metadata-only") {
+      return c.json(
+        {
+          error: {
+            message:
+              `Execution "${executionId}" belongs to a tenant with content ` +
+              "logging set to 'metadata-only': the prompt and response text " +
+              "were never stored, so there is nothing to analyse.",
+            type: "content_logging_metadata_only",
+          },
+        },
+        409,
+      );
+    }
+
     let analysis: Awaited<ReturnType<typeof traceAnalyzer.analyze>>;
     try {
       analysis = await traceAnalyzer.analyze(executionId, options);
@@ -499,6 +516,25 @@ export function createOptimizerRouter(deps: OptimizerRouterDeps): Hono {
       // "create variant from this suggestion" out of a trace analysis).
       ...(Array.isArray(body.seedEdits)
         ? { seedEdits: body.seedEdits.filter(isStructuralEditLike) }
+        : {}),
+      // Judge comparison mode (T2.3). Default stays "single" — pairwise is
+      // opt-in per run and only effective when a pairwise judge is wired.
+      ...(body.judgeMode === "pairwise" ? { judgeMode: "pairwise" as const } : {}),
+      // Generation strategy (T6.1). Default stays the classic generation —
+      // reflective (GEPA-style) is opt-in per run.
+      ...(body.strategy === "reflective"
+        ? { strategy: "reflective" as const }
+        : {}),
+      // Bounded field search over whitelisted node fields (T6.2). Default
+      // off — no field is varied unless explicitly requested.
+      ...(body.fieldSearch === true ? { fieldSearch: true } : {}),
+      ...(typeof body.fieldSearchMaxCandidates === "number"
+        ? {
+            fieldSearchMaxCandidates: Math.max(
+              1,
+              Math.min(24, Math.floor(body.fieldSearchMaxCandidates)),
+            ),
+          }
         : {}),
     };
 

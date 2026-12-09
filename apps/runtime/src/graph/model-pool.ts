@@ -20,6 +20,25 @@
  *                        gracefully when the rotated-to member is down.
  *   - weighted-round-robin / random / weighted-random / least-used — see the
  *                        helpers below.
+ *   - `"prefix-affinity"` — cache-aware routing: hash the request's prompt
+ *                        prefix (system prompt + first messages, see
+ *                        {@link prefixAffinityKey}) and send it to the member
+ *                        rendezvous hashing picks, so a repeating prefix keeps
+ *                        landing on the same endpoint and hits its prompt
+ *                        cache. A busy target moves behind the free members
+ *                        like under the load rules below; the remaining members
+ *                        follow in hashing order as failovers. Without an
+ *                        `affinityKey` on the options the strategy degrades to
+ *                        the configured order.
+ *   - `"complexity"`   — a local rule-based classifier rates the request
+ *                        (simple/medium/complex/reasoning, see
+ *                        `complexity-classifier.ts`); a table maps the level
+ *                        to a quality tier and the member with the LOWEST
+ *                        sufficient `qualityTier` becomes the primary (the
+ *                        cheapest one that is good enough). The rest follow as
+ *                        failovers — stronger ones ascending, then weaker ones
+ *                        strongest first. No classification, or no rated
+ *                        member, keeps the configured order.
  *
  * Nested pools: a candidate may itself carry a `pool` (a pool shortcut that
  * references another pool shortcut). Such a candidate is resolved recursively
@@ -61,11 +80,24 @@
  * No `any` at module boundaries.
  */
 
+import crypto from "node:crypto";
+import type { ModelMessage } from "ai";
 import type {
   LlmConfig,
+  LlmPoolComplexityConfig,
+  LlmPoolConfig,
   LlmPoolStickiness,
   LlmPoolStrategy,
 } from "../types/flow.js";
+import {
+  adaptiveRouter,
+  type AdaptiveDecision,
+  type RequestType,
+} from "./adaptive-router.js";
+import {
+  complexityTargetTier,
+  type ComplexityClassification,
+} from "./complexity-classifier.js";
 
 /**
  * Monotonic round-robin cursors keyed by pool identity. Values grow without
@@ -189,6 +221,220 @@ export interface PoolSelectionOptions {
    * primary. When every leaf is busy the order is unchanged.
    */
   isBusy?: (candidate: LlmConfig) => boolean;
+  /**
+   * Hash of the request's prompt prefix (see {@link prefixAffinityKey}), used
+   * by the `prefix-affinity` strategy at any pool level. Omitted (or a pool
+   * without that strategy) leaves the behaviour of every other strategy
+   * unchanged; a `prefix-affinity` pool without a key orders like `fallback`.
+   */
+  affinityKey?: string;
+  /**
+   * Classification of the current request (see `complexity-classifier.ts`),
+   * used by the `complexity` strategy at any pool level. Omitted (or a pool
+   * without that strategy) leaves every other strategy unchanged; a
+   * `complexity` pool without a classification orders like `fallback`.
+   */
+  complexity?: ComplexityClassification;
+  /**
+   * Inputs of the `adaptive` strategy (see `adaptive-router.ts`), used at any
+   * pool level. Without it an `adaptive` pool orders like `fallback`.
+   */
+  adaptive?: {
+    requestType: RequestType;
+    /** Execution that later reward signals attach to. */
+    executionId?: string;
+    /** Price of a member for the cost penalty (larger = dearer). */
+    priceOf?: (member: LlmConfig) => number;
+    /** Receives the decision of every adaptive level (for diagnostics). */
+    onDecision?: (decision: AdaptiveDecision) => void;
+  };
+}
+
+/** True when `config` is, or contains at any level, an `adaptive` pool. */
+export function poolUsesAdaptive(config: LlmConfig): boolean {
+  const pool = config.pool;
+  if (pool === undefined || !Array.isArray(pool.candidates)) return false;
+  if (pool.strategy === "adaptive") return true;
+  return pool.candidates.some((candidate) => poolUsesAdaptive(candidate));
+}
+
+/**
+ * True when `config` is, or contains at any nesting level, a pool using the
+ * `complexity` strategy. Lets callers skip classifying requests for pools that
+ * never read the result.
+ */
+export function poolUsesComplexity(config: LlmConfig): boolean {
+  const pool = config.pool;
+  if (pool === undefined || !Array.isArray(pool.candidates)) return false;
+  if (pool.strategy === "complexity") return true;
+  return pool.candidates.some((candidate) => poolUsesComplexity(candidate));
+}
+
+/**
+ * The settings of the first `complexity` pool found depth-first (the outermost
+ * one wins). Its keyword overrides drive the single classification that every
+ * `complexity` pool level of the request shares.
+ */
+export function poolComplexitySettings(
+  config: LlmConfig,
+): LlmPoolComplexityConfig | undefined {
+  const pool = config.pool;
+  if (pool === undefined || !Array.isArray(pool.candidates)) return undefined;
+  if (pool.strategy === "complexity") return pool.complexity ?? {};
+  for (const candidate of pool.candidates) {
+    const nested = poolComplexitySettings(candidate);
+    if (nested !== undefined) return nested;
+  }
+  return undefined;
+}
+
+/**
+ * Debug-trace details of one complexity routing decision: the rating, the tier
+ * it asked for and the member selected. Counts and rule ids only — never the
+ * request text.
+ */
+export function complexityDiagnosticDetails(
+  classification: ComplexityClassification,
+  settings: LlmPoolComplexityConfig | undefined,
+  selected: LlmConfig,
+): Record<string, unknown> {
+  const selectedTier = memberQualityTier(selected);
+  return {
+    level: classification.level,
+    score: classification.score,
+    signals: classification.signals,
+    ...(classification.override !== undefined
+      ? { override: classification.override }
+      : {}),
+    target_tier: complexityTargetTier(settings, classification.level),
+    selected: `${selected.provider}/${selected.model}`,
+    ...(selectedTier !== undefined ? { selected_tier: selectedTier } : {}),
+  };
+}
+
+/**
+ * Quality tier of a pool member: its own `qualityTier`, or for a nested
+ * sub-pool without one the highest tier among its leaves. `undefined` when
+ * nothing under it is rated.
+ */
+export function memberQualityTier(candidate: LlmConfig): number | undefined {
+  if (candidate.qualityTier !== undefined) return candidate.qualityTier;
+  const nested = candidate.pool;
+  if (nested === undefined || !Array.isArray(nested.candidates)) return undefined;
+  let best: number | undefined;
+  for (const inner of nested.candidates) {
+    const tier = memberQualityTier(inner);
+    if (tier !== undefined && (best === undefined || tier > best)) best = tier;
+  }
+  return best;
+}
+
+/**
+ * Orders one `complexity` pool level. The request's level maps to a target
+ * tier; members that reach it come first, the LOWEST sufficient tier leading
+ * (the cheapest member that is good enough), then the stronger ones ascending.
+ * Members below the target follow, the strongest of them first — a degrade
+ * beats an error. Unrated members trail in configured order. Equal tiers keep
+ * the configured order. Without a classification, or when no member is rated,
+ * the configured order is kept.
+ */
+function complexityOrder(
+  candidates: readonly LlmConfig[],
+  classification: ComplexityClassification | undefined,
+  settings: LlmPoolComplexityConfig | undefined,
+): LlmConfig[] {
+  if (classification === undefined) return [...candidates];
+  const rated: Array<{ candidate: LlmConfig; tier: number; index: number }> = [];
+  const unrated: LlmConfig[] = [];
+  candidates.forEach((candidate, index) => {
+    const tier = memberQualityTier(candidate);
+    if (tier === undefined) unrated.push(candidate);
+    else rated.push({ candidate, tier, index });
+  });
+  if (rated.length === 0) return [...candidates];
+  const target = complexityTargetTier(settings, classification.level);
+  const sufficient = rated
+    .filter((entry) => entry.tier >= target)
+    .sort((a, b) => a.tier - b.tier || a.index - b.index);
+  const below = rated
+    .filter((entry) => entry.tier < target)
+    .sort((a, b) => b.tier - a.tier || a.index - b.index);
+  return [...sufficient, ...below].map((entry) => entry.candidate).concat(unrated);
+}
+
+/** How many leading messages {@link prefixAffinityKey} hashes into the key. */
+export const PREFIX_AFFINITY_MESSAGE_COUNT = 4;
+
+/**
+ * Hash of a request's prompt prefix — the system prompt plus the first
+ * {@link PREFIX_AFFINITY_MESSAGE_COUNT} messages — for the `prefix-affinity`
+ * strategy. Only textual content contributes (image and other parts are
+ * skipped), so replaying the same conversation prefix yields the same key and
+ * the pool keeps sending it to the same endpoint, where the provider's prompt
+ * cache lives. The key deliberately covers only the LEADING messages: later
+ * turns move the hash and would defeat the cache the strategy exists for.
+ */
+export function prefixAffinityKey(
+  systemPrompt: string | undefined,
+  messages: readonly ModelMessage[],
+  maxMessages: number = PREFIX_AFFINITY_MESSAGE_COUNT,
+): string {
+  const hash = crypto.createHash("sha256");
+  hash.update(systemPrompt ?? "");
+  for (const message of messages.slice(0, maxMessages)) {
+    hash.update("\u0000");
+    hash.update(message.role);
+    hash.update(": ");
+    const content = message.content;
+    if (typeof content === "string") {
+      hash.update(content);
+    } else if (Array.isArray(content)) {
+      for (const rawPart of content) {
+        const part = rawPart as { type?: string; text?: string };
+        if (part.type === "text" && typeof part.text === "string") {
+          hash.update(part.text);
+        }
+      }
+    }
+  }
+  return hash.digest("hex");
+}
+
+/**
+ * Whether `config` or any nested sub-pool declares `prefix-affinity`, so
+ * callers can skip building the (cheap but not free) affinity key for pools
+ * that never read it.
+ */
+export function poolUsesPrefixAffinity(config: LlmConfig): boolean {
+  const pool = config.pool;
+  if (pool === undefined || !Array.isArray(pool.candidates)) return false;
+  if (pool.strategy === "prefix-affinity") return true;
+  return pool.candidates.some((candidate) => poolUsesPrefixAffinity(candidate));
+}
+
+/**
+ * Rendezvous (highest-random-value) hashing: each candidate scores
+ * `sha256(affinityKey | leaf identity)` and the candidates sort by score
+ * descending, ties by configured index. The top score becomes the primary and
+ * the rest are failovers in hashing order. Like consistent hashing this is
+ * stable per key and spreads keys evenly; unlike a ring it needs no
+ * virtual nodes at pool sizes of a handful of members, and a member leaving
+ * the pool only moves the keys it owned.
+ */
+function prefixAffinityOrder(
+  candidates: readonly LlmConfig[],
+  affinityKey: string,
+): LlmConfig[] {
+  if (candidates.length <= 1) return [...candidates];
+  const scored = candidates.map((candidate, index) => {
+    const digest = crypto
+      .createHash("sha256")
+      .update(`${affinityKey}\u0000${leafKeyOf(candidate)}`)
+      .digest();
+    return { candidate, index, score: digest.readUInt32BE(0) };
+  });
+  scored.sort((left, right) => right.score - left.score || left.index - right.index);
+  return scored.map((entry) => entry.candidate);
 }
 
 /**
@@ -358,7 +604,37 @@ function orderLevel(
   strategy: LlmPoolStrategy,
   cursorKey: string,
   random: () => number,
+  affinityKey: string | undefined,
+  complexity: ComplexityClassification | undefined,
+  pool: LlmPoolConfig,
+  adaptive: PoolSelectionOptions["adaptive"],
 ): LlmConfig[] {
+  if (strategy === "adaptive") {
+    if (adaptive === undefined) return [...candidates];
+    const decision = adaptiveRouter.select({
+      poolKey: cursorKey,
+      requestType: adaptive.requestType,
+      candidates,
+      settings: pool.adaptive,
+      rng: random,
+      ...(adaptive.priceOf !== undefined ? { priceOf: adaptive.priceOf } : {}),
+      ...(adaptive.executionId !== undefined
+        ? { executionId: adaptive.executionId }
+        : {}),
+    });
+    adaptive.onDecision?.(decision);
+    return decision.order;
+  }
+  if (strategy === "complexity") {
+    return complexityOrder(candidates, complexity, pool.complexity);
+  }
+  if (strategy === "prefix-affinity") {
+    // No key (caller had no prompt prefix to hash): degrade to the configured
+    // order rather than inventing one.
+    return affinityKey === undefined
+      ? [...candidates]
+      : prefixAffinityOrder(candidates, affinityKey);
+  }
   if (strategy === "round-robin") return rotateForRoundRobin(candidates, cursorKey);
   if (strategy === "weighted-round-robin" || strategy === "weighted-random") {
     return weightedOrder(candidates, cursorKey, strategy, random);
@@ -437,6 +713,8 @@ export function buildPoolCandidateChain(
 export function poolStickiness(config: LlmConfig): LlmPoolStickiness | undefined {
   const pool = config.pool;
   if (pool === undefined || !Array.isArray(pool.candidates)) return undefined;
+  // An adaptive pool learns per call; pinning the first pick would defeat it.
+  if (pool.strategy === "adaptive") return "none";
   if (pool.sticky !== undefined) return pool.sticky;
   for (const candidate of pool.candidates) {
     const nested = poolStickiness(candidate);
@@ -469,7 +747,16 @@ function expandPoolCandidateChain(
   }
 
   const strategy: LlmPoolStrategy = pool.strategy ?? "fallback";
-  const ordered = orderLevel(usable, strategy, cursorKey, random);
+  const ordered = orderLevel(
+    usable,
+    strategy,
+    cursorKey,
+    random,
+    options.affinityKey,
+    options.complexity,
+    pool,
+    options.adaptive,
+  );
 
   const leaves: LlmConfig[] = [];
   for (const candidate of ordered) {

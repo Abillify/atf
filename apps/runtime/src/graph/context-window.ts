@@ -33,6 +33,7 @@ import type { ModelMessage } from "ai";
 import type { LlmConfig } from "../types/flow.js";
 import { getModelCapabilities } from "./model-capabilities.js";
 import { estimateTokensFromText } from "../observability/cost.js";
+import { getModelCatalog } from "../config/model-catalog.js";
 
 /**
  * Characters per token for the coarse estimator. Matches
@@ -109,8 +110,8 @@ export function readContextLengthOverride(
 /**
  * Resolves the effective context window for a model.
  *
- * Precedence: explicit `llm.parameters.contextLength` → capability registry →
- * `undefined` (unknown).
+ * Precedence: explicit `llm.parameters.contextLength` → operator catalog
+ * (`MODEL_CATALOG_FILE`, T14.7) → capability registry → `undefined` (unknown).
  */
 export function resolveContextWindow(
   llmConfig: Pick<LlmConfig, "provider" | "model" | "parameters"> | undefined,
@@ -118,6 +119,8 @@ export function resolveContextWindow(
   if (llmConfig === undefined) return undefined;
   const override = readContextLengthOverride(llmConfig);
   if (override !== undefined) return override;
+  const catalogEntry = getModelCatalog()?.entry(llmConfig.provider, llmConfig.model);
+  if (catalogEntry?.contextLength !== undefined) return catalogEntry.contextLength;
   return getModelCapabilities(llmConfig.provider, llmConfig.model).contextLength;
 }
 

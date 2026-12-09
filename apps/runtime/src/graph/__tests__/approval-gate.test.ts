@@ -251,7 +251,7 @@ describe("idempotentApprovalGate (N-33)", () => {
     const gate = idem(mustCreateApprovalGate({ enabled: true, timeoutMs: 5000 }));
     let notified = 0;
     let id = "";
-    const req = { executionId: "e1", nodeId: "n", tool: "abiliware/create_note", args: { b: 1, a: "x" } };
+    const req = { executionId: "e1", nodeId: "n", tool: "erp/create_note", args: { b: 1, a: "x" } };
     const p1 = gate.request(req, (p) => {
       notified++;
       id = p.id;
@@ -289,7 +289,7 @@ describe("idempotentApprovalGate (N-33)", () => {
     const idem = await load();
     const gate = idem(mustCreateApprovalGate({ enabled: true, timeoutMs: 5000 }));
     let id = "";
-    const base = { executionId: "e1", nodeId: "n", tool: "abiliware/update_record" };
+    const base = { executionId: "e1", nodeId: "n", tool: "erp/update_record" };
     const values = { table: "voucher", id: 3518, values: { total: 999 } };
     const first = gate.request(
       { ...base, args: { ...values, reason: "Betrag laut Anfrage korrigieren" } },

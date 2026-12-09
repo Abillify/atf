@@ -146,6 +146,9 @@ export async function buildAutopilot(
       maxAutoPromotionsPerWindow:
         config.autopilotMaxAutoPromotionsPerWindow ?? 3,
       driftWindowMs: config.autopilotDriftWindowMs ?? 86_400_000,
+      ...(config.optimizerJudgeMode !== undefined
+        ? { judgeMode: config.optimizerJudgeMode }
+        : {}),
     },
   );
 

@@ -33,6 +33,7 @@ async function start(extra: Record<string, unknown>): Promise<number> {
     AppConfigSchema.parse({
       server: { port: 3000, rateLimit: { enabled: false }, ...extra.server },
       auth: extra.auth,
+      policies: extra.policies,
       monitoring: { enabled: false },
     }),
     { db: new FakeDb({}) },
@@ -82,6 +83,51 @@ describe("/.well-known/oauth-protected-resource", () => {
     });
     for (let i = 0; i < 5; i++) {
       const res = await fetch(`http://127.0.0.1:${port}${PROTECTED_RESOURCE_PATH}`);
+      expect(res.status).toBe(200);
+    }
+  });
+});
+
+describe("/.well-known/atf-approval-jwks.json (ADR-0045)", () => {
+  const APPROVAL_JWKS_PATH = "/.well-known/atf-approval-jwks.json";
+
+  it("answers the empty key set while approval tokens are HMAC-signed", async () => {
+    const port = await start({
+      auth: { mode: "static", static: { tokens: [{ token: "t" }] } },
+    });
+    const res = await fetch(`http://127.0.0.1:${port}${APPROVAL_JWKS_PATH}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(res.headers.get("cache-control")).toContain("max-age=300");
+    expect(await res.json()).toEqual({ keys: [] });
+  });
+
+  it("publishes the public Ed25519 verification key when configured", async () => {
+    const { generateKeyPairSync } = await import("node:crypto");
+    const pem = generateKeyPairSync("ed25519").privateKey.export({
+      format: "pem",
+      type: "pkcs8",
+    });
+    const port = await start({
+      auth: { mode: "static", static: { tokens: [{ token: "t" }] } },
+      policies: { approval: { signingKey: pem } },
+    });
+    const res = await fetch(`http://127.0.0.1:${port}${APPROVAL_JWKS_PATH}`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { keys: Array<Record<string, unknown>> };
+    expect(body.keys.length).toBe(1);
+    expect(body.keys[0]).toMatchObject({ kty: "OKP", crv: "Ed25519", alg: "EdDSA", use: "sig" });
+    expect(typeof body.keys[0]?.kid).toBe("string");
+    expect(body.keys[0]?.d).toBeUndefined();
+  });
+
+  it("is never rate-limited", async () => {
+    const port = await start({
+      server: { rateLimit: { enabled: true, max: 1, windowMs: 60_000 } },
+      auth: { mode: "static", static: { tokens: [{ token: "t" }] } },
+    });
+    for (let i = 0; i < 5; i++) {
+      const res = await fetch(`http://127.0.0.1:${port}${APPROVAL_JWKS_PATH}`);
       expect(res.status).toBe(200);
     }
   });

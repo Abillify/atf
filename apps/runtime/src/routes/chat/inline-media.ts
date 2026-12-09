@@ -6,7 +6,7 @@
  *
  * `POST /v1/assistants/:id/uploads` answers with a *relative* capability URL
  * (`/v1/media/<id>.<ext>`), and chat clients send exactly that URL back as an
- * `image_url` part. A provider (or the LiteLLM gateway in front of it) cannot
+ * `image_url` part. A provider (or an LLM gateway in front of it) cannot
  * resolve a relative URL and rejects the whole request with
  * `Failed to load image … Invalid url.` (E2E 2026-11-30, N-10). Even an
  * absolute `MEDIA_BASE_URL` link only works when the provider can reach this

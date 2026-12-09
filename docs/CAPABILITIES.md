@@ -83,7 +83,7 @@ retrieval and caches (`EMBEDDING_MODEL`) but does not offer `POST /v1/embeddings
   *exposed by Runtime* — but a `mediaTools` entry with `mode: image-generation` or
   `image-edit` *consumes* the OpenAI-compatible images API of an upstream image server
   (`/images/generations`, `/images/edits`), which is how a dedicated generator such as mflux
-  (via LiteLLM) is reached; `mode: chat`, the default, keeps using the chat API.
+  (via an LLM gateway) is reached; `mode: chat`, the default, keeps using the chat API.
   A text-only `llm` node can additionally declare `config.imageInspection`: inline images are
   then parked in a run-scoped, byte-owned reference registry and replaced by short `img-N`
   references. A minimal configuration is:
@@ -132,12 +132,34 @@ retrieval and caches (`EMBEDDING_MODEL`) but does not offer `POST /v1/embeddings
   accepted there) over the same pipeline and refuses fields it cannot honour (`thinking`,
   `cache_control`, …) with a 400. Preset `ATF_PRESET=trust-proxy`. See
   [TRUST-PROXY.md](TRUST-PROXY.md).
+- **Governed proxy endpoints (experimental).** Trust-proxy mode governs chat. The same
+  governance can be extended to the three remaining single-call endpoints a deployment
+  usually leaves on its LLM gateway: `POST /v1/embeddings` and `POST /v1/images/generations`
+  (OpenAI-compatible) and `POST /v1/rerank` (`model` / `query` / `documents` / `top_n` →
+  `results[{index, relevance_score}]`). Enable per kind with
+  `PROXY_ENDPOINTS=embeddings,images,rerank` and map the model names a client sends with
+  `PROXY_ENDPOINT_MODELS` (same `model=provider/model` syntax as `PROXY_MODELS`, plus
+  `upstream: tei` for a TEI reranker). Set neither and the routes are not registered. Each
+  call then runs the tenant budget check, PII tokenization of the outbound text, an audit
+  entry, cost accounting and a Decision_Receipt (`kind: "proxy_endpoint"`, returned as
+  `X-ATF-Receipt`) — the receipt carries hashes and usage, never the content, and image
+  bytes are never tokenized or stored. Rerank upstreams may answer in the OpenAI-compatible
+  or the TEI dialect; both are what Search already speaks. Audio endpoints are deliberately
+  not offered yet.
 - **Flow as MCP server.** A flow can itself be exposed as an MCP tool, which lets one ATF
   deployment compose another.
 - **Triggers.** A flow can start from an HMAC-signed webhook or on a schedule, not only from
   a chat request. `TRIGGERS_REQUIRE_SIGNATURE` controls signature enforcement.
 - **Asynchronous jobs.** Long runs execute in the background and are polled by job id, with
-  optional lease-based recovery after a replica restart.
+  optional lease-based recovery after a replica restart. On `/v1/responses` the same submission
+  is reachable with the OpenAI field `background: true` (or `metadata.async` / `X-Async`):
+  `GET /v1/responses/{id}` then renders the job as a `response` object — `queued`,
+  `in_progress` with the latest harness snapshot in `progress`, `failed` with the error — and
+  `POST /v1/responses/{id}/cancel` stops it. Cancellation is terminal in the job store (a late
+  write of the running attempt cannot resurrect it) and aborts the execution immediately on the
+  replica that runs it; a cancel routed to another replica settles cluster-wide through the
+  store. Without a job store configured, `background` is ignored and the request answers
+  synchronously as before.
 - **Flow load failures are visible.** `/health/ready` carries an informational `flow_load`
   check (`degraded` with only the number of failed files in `flow_load_failures`; never a 503;
   file names and reasons are in the flow load log, not in the unauthenticated probe) and the gauge
@@ -269,7 +291,14 @@ vector database is required.
 - **Hybrid search.** Dense vector similarity and full-text search fused with Reciprocal Rank
   Fusion (`RRF_K`, `HYBRID_SEARCH`).
 - **Reranking.** A second, more precise ordering pass over the candidate set, available
-  synchronously or streamed, with an optional fallback reranker.
+  synchronously or streamed, with an optional fallback reranker. An optional **cascade**
+  (`RERANK_CASCADE_MODEL`) lets a fast model score the first `RERANK_CASCADE_TOP_N` candidates
+  and sends only the best `RERANK_CASCADE_TOP_M` to the main reranker; the other candidates
+  stay behind them in fused order (the result is marked `partial`), and a failing fast stage
+  falls back to reranking everything with the main model. `RERANK_TIME_BUDGET_MS` bounds one
+  rerank call; past it the fused order stands and `/search` and `/v2/search` answer with
+  `rerank_state: "skipped_budget"`. The abandoned upstream request is not cancelled. Neither
+  is set by default, and then ranking is unchanged.
 - **Retrieval quality techniques.** HyDE, semantic chunking, late chunking, and contextual
   retrieval prefixes, each independently configurable.
 - **Answer-ready retrieval.** `retrieve_for_answer` (MCP) and `POST /v2/retrieve` split a question
@@ -282,6 +311,16 @@ vector database is required.
 - **Collections and versioning.** Multiple collections with their own language configuration,
   document versioning, and score-keyset pagination that stays stable across pages.
 - **Storage efficiency.** Vector quantization and half-precision storage reduce index size.
+- **Binary quantization for existing collections.** `bun run quantization:binary <collection>`
+  (Search, pgvector >= 0.7) adds and backfills a bit vector, builds the Hamming indexes without
+  blocking writers and then switches the collection to two-stage search. Resumable; the switch
+  is the last step. The stored quantization of an existing collection is no longer overwritten by
+  the server default on the next ingest.
+- **Visual page retrieval (experimental).** With `VISUAL_EMBED_URL` pointing at a ColPali-style
+  embedding service, `POST /v2/visual/pages` indexes page images and `POST /v2/visual/search`
+  ranks them by late interaction: candidates from a pooled vector (pgvector), then exact MaxSim
+  over the stored patch vectors. Off by default; no such service ships with ATF, there is no
+  per-row ACL, and erasure does not cover these tables yet (ADR 0050).
 - **Embedding drift protection.** `EMBED_MODEL_REVISION` and `EMBED_EXPECTED_DIMENSION` make
   an unsafe in-place embedding model change fail fast rather than silently degrade relevance.
 - **Bounded query cost.** `SEARCH_MAX_QUERY_CHARS` (default 400) cuts longer queries at the
@@ -333,7 +372,12 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
 
 - **Input guardrails.** Pattern and model-based detection of prompt injection and jailbreak
   attempts before the request reaches the graph (`INPUT_GUARDRAILS_ENABLED`,
-  `INPUT_GUARDRAIL_MODE`, `INPUT_GUARDRAIL_THRESHOLD`).
+  `INPUT_GUARDRAIL_MODE`, `INPUT_GUARDRAIL_THRESHOLD`). When a classifier model is
+  configured (`INPUT_GUARDRAIL_MODEL`), `INPUT_GUARDRAIL_MODEL_INVOCATION` chooses when it
+  runs: `gray-zone` (default) only on heuristic gray-zone scores, `always` on every request
+  so reworded injections the patterns miss still get a model opinion, or `sample` on a
+  fraction (`INPUT_GUARDRAIL_MODEL_SAMPLE_RATE`). The combined verdict stays
+  `max(heuristic, model)` in every mode.
 - **Output guardrails.** Response filtering and PII redaction on the way out
   (`OUTPUT_GUARDRAILS_ENABLED`, `GUARDRAIL_MODE`, `GUARDRAIL_REDACT_PII`).
 - **Tool egress control.** Outbound tool traffic is checked against an egress policy, which
@@ -353,6 +397,29 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   needs human approval for the rest of the run (`TAINT_WRITE_TOOLS_REQUIRE_APPROVAL`, unset = on
   in production; recorded as `tainted_write_tool_approval`). Search results carry
   `content_trust: untrusted` and an `injection_risk` hint.
+- **External guardrail providers.** Third-party guardrail services plug into the existing
+  chain over one fixed HTTP protocol (`GUARDRAIL_PROVIDERS`, a JSON list of `name`, `url`,
+  `directions`, `failMode`, `timeoutMs`; contract in `docs/openapi/guardrail-api.json`,
+  example adapter in `deploy/examples/guardrail-mock/`). The runtime POSTs the text plus
+  flow, tenant and metadata for each subscribed direction — `input`, `output`, `tool_input`,
+  `tool_output` — and acts on `allow`, `block` or `redact`; redaction applies the provider's
+  character spans (default `[REDACTED]`) before the text continues. Providers combine by
+  worst decision and maximum score, categories appear as `external:<category>` risk signals,
+  and unreachable providers follow the per-provider `failMode` (`open` default, `closed`
+  blocks) counted in `aiperator_external_guardrail_error_total`. Calls use the protected
+  egress client; the external output check covers the non-streaming path. Unset = no client,
+  behaviour unchanged.
+- **Flow topic guard.** An individual flow can restrict itself to its own topics with a
+  top-level `topicGuard` block: `allow` and `deny` hold example sentences, and the latest
+  user message is classified by cosine similarity (threshold default 0.7) — a deny match
+  always violates, and with an `allow` list a message matching nothing above the threshold
+  violates too. `onViolation: refuse` (default) answers with `refuseMessage` before any
+  node, span or model call runs, so a refusal costs one embedding call; `flag` records the
+  verdict (`aiperator_topic_guard_total`) and lets the flow run, which is how a guard is
+  tuned against real traffic before switching it to refuse. Example vectors are memoised
+  per sentence; the guard needs `EMBEDDING_MODEL` and fails open without it or on any
+  embedding error — a flow without the field never calls the embedder. See
+  `deploy/examples/flows/09-topic-guard.yaml`.
 - **Content trust across services.** The taint signal survives the hop between services:
   Search labels every document-read response (per item and envelope, worst hit wins), the
   Runtime parses the labels into retrieved chunks and taints the execution on a `suspected`
@@ -360,15 +427,44 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   `_meta["io.atf/content-trust"]`. With `TAINT_MODE=on-untrusted-source` (default
   `on-finding`) the result of any MCP server not marked `contentTrust: trusted` taints the
   execution, so internal curated servers must be labelled explicitly.
+- **Memory capture on tainted runs.** A tainted execution can also be made durable: the
+  post-execution memory auto-capture (`MEMORY_AUTO_CAPTURE`) and the `assistant-learn`
+  node's explicit preference writes extract text from a run whose answer may have been
+  steered by injected content. `MEMORY_CAPTURE_ON_TAINT` (default `allow` = historical
+  behaviour) governs this; `skip` (set by the `regulated` profiles) suppresses every
+  automatic durable memory write when the run's taint fired, recording a
+  `memory_capture_skipped_taint` debug-trace diagnostic, the
+  `atf_memory_capture_skipped_total{reason="taint"}` metric and an info log instead. The
+  `memory` node is recall-only, and the explicit `POST /v1/memory` API is a direct user
+  action outside any run and stays ungated. Without a taint record (taint tracking off)
+  the behaviour is unchanged.
+- **Bitemporal memory.** `MEMORY_CONSOLIDATION=on` (experimental, default `off`; ADR 0052)
+  gives each stored fact a validity interval and provenance (`validFrom`, `validTo`,
+  `recordedAt`, `supersededBy`, `sourceExecutionId`, `sourceTrust` from the run's taint,
+  `confidence`), kept in the vector store's metadata so both backends need no migration. Auto-capture
+  shows the extraction model the facts already stored and takes `add`, `update` or `invalidate`
+  back; the model can name only ids it was shown. A corrected fact is closed and linked to its
+  successor, and recall returns only facts valid now. Entries without the attributes stay valid
+  without limit. `GET /v1/me/memory` and `DELETE /v1/me/memory/{id}` let the user see (closed
+  versions included) and remove their own facts; subject erasure removes every version. With the
+  mode off, nothing is written or read differently.
 - **AI disclosure.** `AI_DISCLOSURE=header|field` (default `off`) marks successful
   completions as AI-generated: `X-AI-Generated: true` on `/v1/chat/completions` and
   `/v1/responses`, or `metadata.ai_generated: "true"` in a JSON body (a stream carries the
   header).
 - **Declarative tool authorization.** Which principal may invoke which tool is policy, not
-  code, and it fails closed by default (`TOOL_AUTHZ_FAIL_CLOSED`).
-- **Groundedness checking.** Answers are scored against the retrieved sources, semantically
-  or by judge model, to detect claims the sources do not support
-  (`GROUNDEDNESS_ENABLED`, `GROUNDEDNESS_MODE`, `GROUNDEDNESS_PASS_THRESHOLD`).
+  code, and it fails closed by default (`TOOL_AUTHZ_FAIL_CLOSED`). With
+  `TOOL_AUTHZ_ENGINE=cedar` (experimental) the same `tool-authz.json` is translated to Cedar at
+  load and Cedar takes every decision; a parity test holds it to the native engine's answers.
+  Cedar not loading stops the start; a policy it cannot express exactly (a bound with more than
+  four decimal places, more than 200 rules) is handled like a malformed one (ADR 0051).
+- **Groundedness checking.** Answers are scored against the retrieved sources to detect
+  claims the sources do not support — lexically (the default heuristic), semantically by
+  embeddings, by judge model, or per claim against the cited passages
+  (`GROUNDEDNESS_ENABLED`, `GROUNDEDNESS_MODE`, `GROUNDEDNESS_TYPE`,
+  `GROUNDEDNESS_PASS_THRESHOLD`). In the claims type the mode `abstain` can replace an
+  under-supported answer with a stated abstention instead of a footer
+  (`GROUNDEDNESS_ABSTAIN_THRESHOLD`, `GROUNDEDNESS_ABSTAIN_RESPONSE`).
 - **Continuous red teaming.** A scheduled attack suite probes configured flows, scores the
   results with a judge model, and tracks a security posture value over time
   (`RED_TEAM_ENABLED`, `RED_TEAM_INTERVAL_MS`).
@@ -381,6 +477,13 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   a hard security boundary (ADR 0006).
 - **Code sandbox.** Generated or tool-provided code executes in a resource-bounded container
   with network access off by default (`SANDBOX_ENABLED`, `SANDBOX_NETWORK_ENABLED`).
+- **Code mode (tool programs).** An `llm` node with `config.codeMode` gains one extra tool,
+  `run_tool_program`: the model writes a short JavaScript program that calls an allow-listed
+  set of MCP tools in sequence inside the sandbox, so a multi-step job costs one conversation
+  turn instead of one per call. Every bridged call passes the same approval, authorization,
+  taint, egress and guardrail chain as a direct tool call — a program cannot bypass them —
+  and only the program's final `emit(value)` reaches the model. The run pins the network off
+  and needs an assistant-bound session (ADR 0048).
 
 ## Human-in-the-loop approvals
 
@@ -422,7 +525,13 @@ Consequential actions can require a human decision before they execute.
   different principal of the same tenant holding `policies.approval.approverScope`. The
   Gate's 2026 endpoint adds `approvals/list` (own requests, or the tenant's for scope
   holders) and `approvals/get` (status and, once approved, the one-shot token for the
-  requester).
+  requester). `policies.approval.enforcementLevel: strict` turns a missing separation into
+  a fatal production-gate finding instead of a warning. On the Runtime, the analogous
+  `APPROVAL_REQUIRE_DIFFERENT_APPROVER` (default `off`, `true` in the regulated profile)
+  closes the caller-scoped queue: an approve via `/v1/approvals/mine` — where the
+  owner-key match proves the decider is the bearer that triggered the execution — answers
+  403, and on the control plane an approve requires a verified operator identity while the
+  open plane and the in-chat capability link keep the fail-closed path (denying).
 - **Audited.** Every decision, including timeouts, is written to the audit log and counted as
   a metric.
 
@@ -517,6 +626,16 @@ the security value of the control depends on knowing which paths it does not cov
   live instance and its watcher treats the removal as "policy disabled", so requests are admitted
   again until readiness or a restart reports it. Start from
   [`deploy/examples/flows/compliance-policy.example.yaml`](../deploy/examples/flows/compliance-policy.example.yaml).
+- **Inheritance and scopes.** A policy file may set `extends: <ref>` to inherit a base policy
+  (resolved relative to the file, inside `FLOWS_DIR`; transitive chains with cycle detection). The
+  child's rules win: data/retention/audit rules replace the base entry for the same key, model
+  and approval rules union child-first, and `failClosed`/`scopes` are inherited unless set. A
+  policy may also set `scopes:` (tenant / flow / provider / model, `*` wildcards) to govern only
+  matching requests; a policy without `scopes` is global, and fields a request does not carry
+  count as matching, so scoping never opens a bypass. The loader stores the *resolved* policy, so
+  the `complianceHash` in every decision receipt covers the effective merged rules. A file
+  without either field parses, evaluates and hashes exactly as before. Neutral starting points
+  live in [`deploy/examples/compliance-policies/`](../deploy/examples/compliance-policies/).
 - **Enforcement points and limits.** Model/data admission is applied by the centralized
   execution-admission path and chat preflight before graph execution; tool approval rules are
   checked when configured `llm` and deterministic `tool` nodes invoke a tool. Approval rules
@@ -553,7 +672,19 @@ the security value of the control depends on knowing which paths it does not cov
   to a transparency log (`receipt_log`); the public key is served at
   `/.well-known/atf-receipt-jwks.json`. With a database the log is shared by all replicas —
   appended under an advisory lock, so every replica proves against the same tree (ADR 0039).
-  Rotation notes: `runbooks/key-rotation.md`.
+  When the claims grounding stage runs (`GROUNDEDNESS_TYPE=claims`), the chat-completion
+  receipt additionally seals a `grounding` attestation: per claim its hash, verdict, score and
+  evidence reference with the passage hash — hashes only, never claim or passage text — so a
+  holder re-checks every verdict offline with `atf-verify --receipt <file> --jwks <url>
+  --check-evidence <file>` (a JSON map of passage text by SHA-256 hex). When a tool-authz
+  policy uses `argumentRules`, every evaluated tool call also seals an `information_flow`
+  attestation: per call its tool ref and node, per addressed argument its name, origin
+  (`trusted`/`untrusted`/`unknown`), the SHA-256 hashes of the source refs it was seen in,
+  and the decision the gate reached (`allowed`/`approved`/`denied`/`no_gate`) — argument
+  values never appear, only names and hashes — reproducible offline with
+  `atf-verify --receipt <file> --jwks <url> --check-sources <file>` (a JSON map of source
+  refs by SHA-256 hex). Rotation notes:
+  `runbooks/key-rotation.md`.
 - **Flow identity in traces.** Debug traces carry `flow_version`, `flow_digest` (a hash of the
   executed flow with includes expanded) and `subflow_versions[]`; CI fails a flow change without
   a `metadata.version` bump (`check:flow-versions`).
@@ -622,6 +753,12 @@ the security value of the control depends on knowing which paths it does not cov
   can emit an Ed25519-signed release receipt (`atf.flow-release-receipt`) over the flow digest,
   bench digest and results, verifiable independently with
   `atf-verify --release-receipt <file> --jwks <url|file>`.
+- **Policy proofs (experimental).** `bun run scripts/cli.ts policy prove --invariants <file>` (in
+  `apps/runtime`) checks invariants such as "every destructive tool needs approval" or "flows with
+  personal data only use local models" over the tool inventory, the flows, the tool-authorization
+  policy and the compliance policy, by bounded enumeration, and names a counterexample (tool, flow,
+  node, role) when one fails. The report lists its assumptions and can be Ed25519-signed and
+  verified offline with `atf-verify --policy-proof <file> --jwks <url|file>`.
 - **Bench cases from executions (experimental).** `bun run scripts/cli.ts bench capture` (in `apps/runtime`)
   turns recorded executions (`--execution <id>`, chosen in the Control history) into bench
   cases for `flows release`: the conversation, a `toolCalled` assertion per tool the
@@ -653,7 +790,16 @@ the security value of the control depends on knowing which paths it does not cov
   (`OPTIMIZER_ENABLED`, `OPTIMIZER_SCHEDULE_*`). It optimizes flows that exist only as files in
   `FLOWS_DIR` as well; promoting a variant publishes an online version that then takes precedence
   over the file. A run whose baseline or whose every variant could not be scored ends in `error`
-  naming the reason instead of reporting a result there is nothing behind.
+  naming the reason instead of reporting a result there is nothing behind. A run can opt into the
+  reflective strategy (`strategy: "reflective"` on the run request): the generator model diagnoses
+  the run's failed production cases from their trace digests and writes targeted replacement
+  prompts, which are scored on every bench case and recorded as a per-case Pareto front before the
+  same promotion rules apply. A run can instead opt into bounded field tuning (`fieldSearch: true`):
+  a small deterministic grid over whitelisted numeric node knobs (`maxToolSteps`,
+  `toolResultBudget.*`, `toolLoopGuard.churn*`, `historyCompression.thresholdRatio`, retrieval
+  `topK`) with hard bounds, scored on the same bench without any LLM call; the winner is recorded
+  as a `metadata.$include.patches` patch (`fieldPatches`) so applying it keeps the flow file's
+  comments and structure.
 - **Autopilot governance.** Automated promotion is bounded by a drift guard, a per-window
   promotion cap, and an optional approval requirement (`AUTOPILOT_*`).
 
@@ -684,11 +830,38 @@ the security value of the control depends on knowing which paths it does not cov
   diagnostics are also written to the server log with execution, flow, and node ids.
 - **Model pools per shortcut.** A model shortcut in `flows/model-shortcuts.yaml` can name a pool
   of members (engine/model pairs or other shortcuts) with a selection strategy — `fallback`,
-  `round-robin`, `weighted-round-robin`, `random`, `weighted-random`, or `least-used`. The `llm`
+  `round-robin`, `weighted-round-robin`, `random`, `weighted-random`, `least-used`,
+  `prefix-affinity`, `complexity`, or `adaptive`. The `llm`
   and `classifier` handlers try the resolved candidates in the strategy's order, using each later
   member as a failover, and skip a member whose provider circuit breaker is open. Every pool member
   is included in the flow's model, capability, compliance, and token-limit accounting, so a rotated-
   to or failed-over model is never invisible to those checks.
+  `prefix-affinity` is cache-aware routing: it hashes the request's prompt prefix (system prompt
+  plus the first four messages) and sends it to the member consistent hashing picks, so a repeating
+  conversation keeps landing on the same endpoint and hits that endpoint's prompt cache. A busy
+  target moves behind the free members like under the load rules below.
+  `complexity` is quality-tier routing: a rule-based classifier (no model call, no request text in
+  logs) rates the last user message as `simple`, `medium`, `complex` or `reasoning` from length, code,
+  analysis wording, tools and images; a tier table (default 1/2/3/4, override with `complexity.tiers`)
+  maps the level to a target tier, and the member with the lowest `qualityTier` that is at least the
+  target goes first, the rest follow as failover. Members without `qualityTier` trail; operator
+  keywords (`complexity.keywords`) force a level. The decision is in the node diagnostics as
+  `llm_pool_complexity`. A sticky pin is ignored for complexity pools.
+  `adaptive` is a learning router (a multi-armed bandit): the request is typed locally (code,
+  analysis, research, extraction, writing, general); per type and member a Beta posterior of the
+  success rate is kept, and Thompson sampling — minus an optional price penalty `costWeight` —
+  picks the primary, the rest follow as failovers. Rewards come from user feedback
+  (`/v1/feedback`), the groundedness score, and negative signals from tool errors and loop-guard
+  blocks, attached by execution id; a changed thumb replaces the earlier one. Sampling may only
+  deviate from the best-known member on `adaptive.maxExploreShare` (default 0.1) of the calls per
+  type. Every decision is in the node diagnostics as `llm_pool_adaptive`, with the posteriors and
+  without request text. With a database the learned counts are shared through the
+  `adaptive_routing_cells` table (each process adds its changes, so replicas merge instead of
+  overwriting, and re-reads the shared state every 30 s; it starts on the first adaptive call and
+  a database failure never stops routing). Without a database the state is per process and a
+  restart starts from the uninformed prior. Sticky is ignored. A flow with an `adaptive` pool stops the runtime from starting under
+  the `regulated` and `regulated-multitenant` profiles, because the answering model must follow
+  from the flow definition there.
 - **Sticky pools for prefix caches.** A pool may set `sticky: execution | conversation`
   instead of rotating: a tool-carrying turn stays on the model that started the execution
   (`execution`) or on the model that answered the conversation (`conversation`, across
@@ -700,6 +873,22 @@ the security value of the control depends on knowing which paths it does not cov
   busy member moves to the free member that serves the call. The load is what the Runtime
   process has in flight, plus — with `loadProbe: "llama-slots"` — llama.cpp's live `/slots`
   state, which also covers other clients of the same server.
+- **Priority queue for a congested endpoint.** A provider with `overloadQueue: { enabled: true }`
+  admits every call immediately while it is healthy. When it answers 429 or 503 (or another
+  replica announced that through Redis with `loadSharing: "redis"`), later calls wait in a
+  queue ordered by the flow's `priority` — higher first, FIFO within a priority, so interactive
+  requests overtake background research. One probe after a backoff tests the recovery, then the
+  waiters are released in order. A call that waits longer than `maxWaitMs` is sent anyway and
+  takes the existing retry/failover/error path, so no new error appears. Pools move a congested
+  member behind the healthy ones. Without the field nothing changes, including what `priority`
+  means.
+- **Cooldown per pool member after a rate limit.** A provider with `cooldown: {}` (optionally
+  `onStatus`, `minMs`, `maxMs`) puts the member that answered 429 or 503 to rest for as long as
+  the provider asked (`Retry-After-Ms` or `Retry-After`), clamped to a floor and a ceiling.
+  Pools and fallback chains try the other members first; a cooling member that is the last one
+  left is still tried, so a cooldown alone never fails a request. It is keyed by provider and
+  model and shared by all executions of the process, unlike the flow-local circuit breaker,
+  which ignores 429 and `Retry-After`. Without the field nothing changes.
 - **Provider key pool.** Multiple keys per provider with automatic quarantine on error, which
   spreads provider-side rate limits.
 - **Three cache layers.** Response cache, semantic cache for equivalent-meaning requests, and
@@ -720,8 +909,68 @@ the security value of the control depends on knowing which paths it does not cov
   client once fleet-wide instead of once per pod (the backends fail open on Redis errors);
   the Runtime's webhook router shares its `REDIS_URL`-backed store the same way. With
   `REPLICAS > 1` and no shared store, the production gate fails or warns.
+- **Hierarchical budgets and rate limits.** Limit rules cover the scopes `global`, `user`,
+  `flow`, `apiKey`, `tenant` and `provider`, cap tokens and cost (`limitCost`), and count
+  against a rolling window or a calendar day/week/month anchored in `LIMITS_TIMEZONE`
+  (IANA zone, default `UTC`). Per-key and per-provider `limitRpm`/`limitTpm` reject
+  over-limit requests with `429` and `Retry-After`; TPM meters actual usage after each
+  call. A `provider`-scope budget filters the model pool — an over-budget provider is
+  skipped while another member serves the call, and a request is denied only when every
+  candidate is exhausted. Counters share Redis at `REDIS_URL` and stay per-replica
+  (with a one-time warning) without it. Spend rows record the authenticating key
+  (`cost_ledger.api_key_id`); `/monitoring/limits` reports usage per rule.
 - **FinOps accounting.** Usage and cost per tenant, day, and model, with forecasting and CO2
   accounting derived from configurable energy and grid-intensity factors.
+- **Central alerting.** `ALERT_SINKS` (JSON array) routes operational events to webhooks and
+  Slack-compatible incoming webhooks: budget thresholds (80 % and 100 % of a token or cost limit,
+  plus the tenant cap thresholds of `BUDGET_ALERT_THRESHOLDS`), a provider that rests after a
+  rate-limit answer or whose circuit breaker opened, an endpoint that turned congested (overload
+  queue), an SLO breach, an approval backlog (20 waiting or one older than 30 minutes), an erasure
+  that failed or only partly succeeded, and a compliance policy that became invalid. A sink may
+  limit itself to event types and a minimum severity and sets its own cooldown (default 15
+  minutes per event type and subject). Payloads carry identifiers and numbers only; content-like
+  fields are dropped and the rest is redacted like log output. There is no e-mail sink, as the
+  runtime ships no SMTP client. Without `ALERT_SINKS` nothing is sent beyond today's
+  `SLO_ALERT_WEBHOOK_URL` and `BUDGET_ALERT_WEBHOOK_URL`, which keep working unchanged.
+- **Batch API (experimental).** With `BATCH_API_ENABLED=true` the OpenAI-compatible `/v1/files`
+  and `/v1/batches` accept a JSONL file of `POST /v1/chat/completions` requests (up to 1000 lines,
+  10 MB, no streaming), run them in the background and return a result file in the OpenAI format
+  (`output_file_id`; lines that never got an HTTP answer, and cancelled or expired lines, are in
+  `error_file_id`). Every line is a normal chat request with the submitter's identity, so
+  authentication, rate limits, guardrails, authorization, compliance, budgets, metering and
+  receipts apply per line, and provider load is throttled by the overload queue. Files and batches
+  belong to the submitting tenant or credential, expire (files after 7 days) and can be cancelled;
+  records live in the central store (durable with Redis or Postgres). The submitter's credential is
+  held in memory only, so a batch whose process stops cannot continue: it is reported `failed`
+  after ten idle minutes and the client resubmits the lines without a result.
+- **Savings against a baseline.** With `FINOPS_BASELINE_MODEL=provider/model`,
+  `GET /admin/finops/savings` prices every token the deployment handled on that model and compares
+  it with what was spent: the difference splits into routing savings (calls that ran on cheaper
+  models, including pools, cascades and local models) and cache savings (a response-cache hit
+  counts as its full baseline price, since nothing was billed). The figures come from the
+  in-memory metrics of the process, like the CO2 report, and the Control FinOps page shows them
+  only when a baseline is set. A provider's own prompt-cache discount is part of the metered
+  cost and therefore part of the savings. Without the variable nothing is computed.
+- **Model catalog.** `MODEL_CATALOG_FILE` points at an operator JSON file with per-model
+  prices (input, output, cache read, cache write), context window, max output and
+  capabilities (vision, tools, JSON-schema output, reasoning). The adapter reads the ATF
+  native shape and the community per-token catalog format, so operators can bind their own copy of
+  that catalog. It feeds cost estimation, context-window resolution and capability checks
+  with precedence explicit configuration > catalog > built-in tables; engine-strategy
+  fields stay engine-owned. When a price carries cache rates and the provider reports the
+  cache breakdown, cached prompt tokens and cache writes bill at their own rates.
+  Unset keeps every lookup identical to the built-in tables.
+- **Context offload (retrievable relief).** An LLM node with `config.contextOffload`
+  parks large tool results and old messages that are least relevant to the current
+  question (local Okapi-BM25 ranking, no model call) in a run-scoped store above a
+  utilisation threshold, replacing them in the model-facing copy with a short
+  `[content offloaded … (key ctx-…)]` placeholder. The node gets a `retrieve_content`
+  tool that returns the original byte-for-byte — provenance label included — and
+  re-applies the injection marking of the original source, so offloading never launders
+  untrusted content. Keys are content hashes (stable prompt prefix), the store is LRU-
+  bounded and lives only for the run, and an evicted key reports honestly instead of
+  returning wrong bytes. Runs after history compression and before the tool-result
+  budget; without the field the prompt is byte-identical to before.
 - **Currency labelling.** Every cost display renders in one configured currency
   (`CURRENCY`, default `EUR`; the Control mirrors it via `NEXT_PUBLIC_CURRENCY`, frozen at
   build time). Values are never converted — only the label changes, and internal and wire
@@ -752,6 +1001,14 @@ the security value of the control depends on knowing which paths it does not cov
   (`AUTHN_MODE`, `JWT_*`, `OIDC_*`).
 - **Issuer to tenant binding.** With several trusted issuers, `JWT_ISSUER_TENANTS` limits the
   tenants each issuer may claim; other combinations get 401.
+- **Content-logging mode.** A tenant (or a single API key, overriding the tenant) can set
+  `contentLogging: "metadata-only"` so prompts and answers never persist in operational
+  stores: debug traces, replay snapshots, execution history (including the live SSE
+  stream), shadow comparisons, and the semantic cache keep metadata, counts, and hashes
+  only. Such runs cannot be replayed or optimized — the routes answer with an explicit
+  hint instead of an empty result. Default `full`; receipts and the audit chain are
+  unaffected (they store hashes anyway). Set via `POST`/`PATCH /admin/tenants` and
+  `POST /admin/tenants/:id/keys`.
 - **Token and key rotation.** Search and Extract accept `API_TOKEN_NEXT` next to `API_TOKEN`
   during a rotation; API keys can be peppered (`API_KEY_PEPPER`, lazy hash migration).
 - **Transport security.** Search and Extract can serve HTTPS and verify client certificates
@@ -779,6 +1036,18 @@ not exposed as an endpoint. Two additional inbound paths exist.
 
 - **Webhooks.** A `trigger` node accepts a signed inbound call and starts a flow.
 - **Rocket.Chat.** A direct-message assistant, off by default (`ROCKETCHAT_ENABLED`).
+- **A2A (experimental).** With `A2A_ENABLED=true` the Runtime speaks Agent2Agent 1.0.0 over
+  JSON-RPC at `POST /a2a`, with the public card at `/.well-known/agent-card.json`
+  ([ADR 0043](adr/0043-a2a-agent-endpoint-mapping-flows.md)). The public card describes the
+  deployment and lists no flow; `GetExtendedAgentCard` (authenticated) lists exactly the flows
+  the caller may run, by the same filter as `GET /v1/models`. `SendMessage` and
+  `SendStreamingMessage` run the chat pipeline with the caller's own credential, so guardrails,
+  budgets, approvals, receipts and audit apply unchanged; `returnImmediately` uses the async job
+  path and `GetTask` reads the job. A message's `metadata.skillId` selects the flow; without it
+  the flow dispatcher decides. A resent `messageId` is deduplicated through the idempotency key
+  `a2a:<tenant>:<messageId>`. A policy refusal is `REJECTED`; a budget or execution error is
+  `FAILED`. `CancelTask`, `ListTasks`, `SubscribeToTask` and push notifications are not offered,
+  and `INPUT_REQUIRED` / `AUTH_REQUIRED` are not produced.
 
 ### Rocket.Chat
 

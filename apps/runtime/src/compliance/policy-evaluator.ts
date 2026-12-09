@@ -28,6 +28,7 @@ import type {
   ApprovalRule,
   CompliancePolicy,
   DataClass,
+  PolicyScope,
 } from "./policy-schema.js";
 import type { LlmConfig } from "../types/flow.js";
 
@@ -89,7 +90,7 @@ export interface PolicyEvalResult {
 // Glob matching (supports trailing "*" only — sufficient for tool patterns)
 // ---------------------------------------------------------------------------
 
-function matchesGlob(pattern: string, value: string): boolean {
+export function matchesGlob(pattern: string, value: string): boolean {
   if (pattern === "*") return true;
   if (pattern.endsWith("*")) {
     return value.startsWith(pattern.slice(0, -1));
@@ -98,6 +99,69 @@ function matchesGlob(pattern: string, value: string): boolean {
     return value.endsWith(pattern.slice(1));
   }
   return pattern === value;
+}
+
+// ---------------------------------------------------------------------------
+// Scope matching (ADR-0009 amendment 2026-12-07: policy `scopes`)
+// ---------------------------------------------------------------------------
+
+/** Request attributes a policy scope can be matched against. */
+export interface PolicyScopeContext {
+  tenantId?: string;
+  flowId?: string;
+  provider?: string;
+  model?: string;
+}
+
+/**
+ * True when `policy` applies to the given request context. Absent or empty
+ * `scopes` = global (always applies — unchanged behavior for every policy
+ * written before this field existed). With scopes: any single matching entry
+ * is enough (OR across entries, AND across the fields one entry sets). A
+ * field the entry constrains but the request does not carry counts as a
+ * match — a scoped policy must still cover requests whose tenant or flow is
+ * unknown, otherwise scoping would silently disable enforcement for exactly
+ * the unauthenticated traffic that needs it most.
+ */
+export function policyMatchesScope(
+  policy: CompliancePolicy,
+  ctx: PolicyScopeContext,
+): boolean {
+  const scopes = policy.scopes;
+  if (scopes === undefined || scopes.length === 0) return true;
+  return scopes.some((scope) => scopeEntryMatches(scope, ctx));
+}
+
+function scopeEntryMatches(
+  scope: PolicyScope,
+  ctx: PolicyScopeContext,
+): boolean {
+  if (scope.tenant !== undefined && ctx.tenantId !== undefined) {
+    if (!matchesGlob(scope.tenant, ctx.tenantId)) return false;
+  }
+  if (scope.flow !== undefined && ctx.flowId !== undefined) {
+    if (!matchesGlob(scope.flow, ctx.flowId)) return false;
+  }
+  if (scope.provider !== undefined && ctx.provider !== undefined) {
+    if (!matchesGlob(scope.provider, ctx.provider)) return false;
+  }
+  if (scope.model !== undefined && ctx.model !== undefined) {
+    if (!matchesGlob(scope.model, ctx.model)) return false;
+  }
+  return true;
+}
+
+function scopeContextFrom(ctx: EvalRequestContext): PolicyScopeContext {
+  return {
+    ...(ctx.tenantId !== undefined ? { tenantId: ctx.tenantId } : {}),
+    ...(ctx.flowId !== undefined ? { flowId: ctx.flowId } : {}),
+    ...(ctx.llmConfig?.provider !== undefined
+      ? { provider: ctx.llmConfig.provider }
+      : {}),
+    ...(ctx.llmConfig?.model !== undefined
+      ? { model: ctx.llmConfig.model }
+      : {}),
+  };
 }
 
 /**
@@ -154,6 +218,14 @@ export function evaluatePolicy(
 ): PolicyEvalResult {
   if (policy === undefined) {
     return { decision: "allow", violations: [], policyAbsent: true };
+  }
+
+  // A scoped policy only governs matching requests (ADR-0009 amendment
+  // 2026-12-07). A non-matching request behaves like "no policy for this
+  // request": allow with no violations — but `policyAbsent` stays false,
+  // since the policy file IS loaded and other requests are governed by it.
+  if (!policyMatchesScope(policy, scopeContextFrom(ctx))) {
+    return { decision: "allow", violations: [], policyAbsent: false };
   }
 
   const violations: PolicyViolation[] = [];
@@ -370,6 +442,9 @@ export function policyRequiresToolApproval(
   ctx: { role?: string; tenantId?: string; flowId?: string },
 ): ToolApprovalRequirement {
   if (policy === undefined) return { required: false };
+  // Scoped policies never gate tools outside their scopes (ADR-0009
+  // amendment 2026-12-07) — same central rule as `evaluatePolicy`.
+  if (!policyMatchesScope(policy, ctx)) return { required: false };
   const rule = findMatchingApprovalRule(policy, { toolIds: [toolRef], ...ctx });
   if (rule === undefined) return { required: false };
   return {

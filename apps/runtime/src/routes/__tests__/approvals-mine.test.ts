@@ -37,7 +37,7 @@ function req(over: Partial<ApprovalRequest> = {}): ApprovalRequest {
   return {
     executionId: "exec-1",
     nodeId: "n1",
-    tool: "abiliware/update_record",
+    tool: "erp/update_record",
     args: { id: 1 },
     ...over,
   };
@@ -72,7 +72,7 @@ describe("/v1/approvals/mine", () => {
   test("decide approves the caller's own approval and unblocks the gate", async () => {
     const { app, gate } = mount();
     const decided = gate.request(
-      req({ tool: "abiliware/update_record", ownerKey: ownerKey("token-a") }),
+      req({ tool: "erp/update_record", ownerKey: ownerKey("token-a") }),
     );
     const list = (await (
       await app.request("/v1/approvals/mine", {
@@ -219,7 +219,7 @@ describe("/v1/approvals/mine decide — audit (N-28)", () => {
       details: {
         approved: false,
         via: "chat",
-        tool: "abiliware/update_record",
+        tool: "erp/update_record",
         executionId: "exec-1",
       },
     });

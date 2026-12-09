@@ -21,6 +21,7 @@ import {
   validateFtsLanguage,
 } from "./collection-ddl.js";
 import type { PgFactoryCtx } from "./pg-factory-ctx.js";
+import { enableBinaryQuantization } from "./binary-quantization.js";
 import { escapeLikeLiteral, normalizePathPrefix } from "./pg-helpers.js";
 import type {
   CollectionInfo,
@@ -856,6 +857,37 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
         // Rewrite not-yet-flushed stat rows so the periodic flush can't write
         // the old collection name into vs_ingest_stats / vs_search_stats.
         ctx.statsBuffer.renameCollection(oldName, newName);
+      });
+    },
+
+    async enableBinaryQuantization(
+      collection: string,
+    ): Promise<
+      PostgresResponse<{ unchanged: boolean; backfilled: number; remaining: number }>
+    > {
+      let table: string;
+      try {
+        table = collectionTableName(collection);
+      } catch (cause) {
+        return {
+          ok: false,
+          error: {
+            code: "INVALID_COLLECTION_NAME",
+            message: (cause as Error).message,
+            cause,
+          },
+        };
+      }
+      return withClient(async (client) => {
+        await ensureCollectionConfigTable(client);
+        return enableBinaryQuantization(client, {
+          table,
+          collection,
+          hnswM: ctx.ddlConfig.hnswM,
+          efConstruction: ctx.ddlConfig.efConstruction,
+          logger: ctx.logger,
+          onMeta: (meta) => ensuredCollections.set(table, meta),
+        });
       });
     },
 

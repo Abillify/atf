@@ -39,6 +39,7 @@ import { buildGroundingSections } from "../rag-grounding.js";
 import { toolFailureClassFromContent } from "../message-mapping.js";
 import { approvalOwnerKey, approvalRequestedBy } from "../approval-gate.js";
 import { getPiiContextScope, getPiiToolBoundary } from "../pii-tool-boundary.js";
+import { checkExternalStructured } from "../external-guardrails.js";
 import { policyRequiresToolApproval } from "../../compliance/policy-evaluator.js";
 import type { AgentState } from "../graph-engine.js";
 import {
@@ -56,6 +57,11 @@ import {
   markTaintFromUntrustedSource,
   reportingValidator,
 } from "../injection-findings.js";
+import { labelToolResult, registerToolResult } from "../provenance/collect.js";
+import {
+  argumentPolicyGuardForRuntime,
+  enforceArgumentPolicies,
+} from "../provenance/enforce.js";
 
 const DEFAULT_PAGE_SIZE = 200;
 const DEFAULT_MAX_PAGES = 50;
@@ -366,6 +372,45 @@ export function createToolNodeHandler(
               }
             }
 
+            // Argument policies (ADR-0047): a rule may require that an
+            // argument's VALUE comes from a trusted origin. Inert unless the
+            // loaded policy uses `argumentRules` and this execution carries
+            // the provenance registry that implies.
+            const argumentGuard = argumentPolicyGuardForRuntime(
+              runtime,
+              node.id,
+            );
+            if (argumentGuard !== undefined) {
+              const argDecision = await enforceArgumentPolicies(
+                argumentGuard,
+                {
+                  toolRef,
+                  nodeId: node.id,
+                  args,
+                  toolCallId,
+                  ctx: runtime.ctx,
+                },
+              );
+              if (!argDecision.allowed) {
+                errors.push({
+                  message: `Tool "${toolRef}" was not allowed: ${argDecision.reason}`,
+                  type: "tool_error",
+                  details: {
+                    node_id: node.id,
+                    tool: toolRef,
+                    argumentPolicy: true,
+                  },
+                });
+                await runtime.onToolError?.(
+                  toolCallId,
+                  `not allowed: ${argDecision.reason}`,
+                  0,
+                );
+                skipTool = true;
+                break;
+              }
+            }
+
             // Taint: after an injection finding earlier in this run, a tool
             // that is not declared read-only needs human approval.
             const taintGuard = taintGuardForNode(runtime, node.id);
@@ -543,19 +588,49 @@ export function createToolNodeHandler(
           // TAINT_MODE=on-untrusted-source: a Search `content_trust` label or the
           // Gate's `_meta` label taints the run when the content arrives.
           markTaintFromUntrustedSource(runtime, node.id, toolRef, groundedContent, result._meta);
+          // ADR-0047: the same trust signal, recorded per VALUE for argument
+          // policies. No-op unless the run built a provenance registry.
+          registerToolResult(
+            runtime.provenance,
+            groundedContent,
+            labelToolResult(toolRef, result._meta, runtime.contentTrustOf),
+          );
           const validator = reportingValidator(runtime, node.id);
           const scannedContent =
             validator !== undefined
               ? validator.validate(groundedContent, toolRef).content
               : groundedContent;
+          // T14.9: external `tool_output` guardrail — after the local
+          // injection validator, before the result is stored or shown. A
+          // `block` verdict withholds the payload; `redact` edits it.
+          const externalChecked = await checkExternalStructured(
+            runtime.externalGuardrails,
+            "tool_output",
+            scannedContent,
+            {
+              ...(runtime.flowId !== undefined
+                ? { flow: runtime.flowId }
+                : {}),
+              ...(runtime.ctx.clientId !== undefined
+                ? { tenant: runtime.ctx.clientId }
+                : {}),
+              metadata: { tool: toolRef, node: node.id },
+            },
+          );
+          if (externalChecked.blocked) {
+            throw new Error(
+              `Tool result from '${toolRef}' was withheld by an external guardrail provider.`,
+            );
+          }
+          const safeToolContent = externalChecked.value;
           // PII_VAULT_SCOPE=messages+context (ADR 0036, step 4): the result is
           // tokenized after the injection scan and the taint labels, before it
           // is stored, streamed as tool detail, or handed to the next model.
           const piiScope = getPiiContextScope();
           const safeContent =
             piiScope !== undefined
-              ? await piiScope.tokenizeValue(runtime.ctx, scannedContent)
-              : scannedContent;
+              ? await piiScope.tokenizeValue(runtime.ctx, safeToolContent)
+              : safeToolContent;
           accumulated.push({
             tool_call_id: toolCallId,
             tool_name: toolRef,

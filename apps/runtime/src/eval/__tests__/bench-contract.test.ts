@@ -207,7 +207,7 @@ describe("BenchFileSchema", () => {
 describe("bench contract — client tools", () => {
   const base = {
     version: 1,
-    flow: "abiliware",
+    flow: "erp",
     thresholds: { passRate: 1 },
   };
   const tool = {
@@ -226,7 +226,7 @@ describe("bench contract — client tools", () => {
           toolChoice: "auto",
           assert: [
             { type: "clientToolCalled", name: "navigate_to_page", args: { page: "transaction" } },
-            { type: "toolCalled", name: "abiliware/update_record", max: 0 },
+            { type: "toolCalled", name: "erp/update_record", max: 0 },
           ],
         },
       ],

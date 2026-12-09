@@ -9,6 +9,7 @@
  * than replacing it.
  */
 import type { FlowNode } from "../../types/flow.js";
+import { adaptiveRouter } from "../adaptive-router.js";
 import type { ExecRuntime } from "../exec-runtime.js";
 import {
   detectToolLoop,
@@ -149,6 +150,11 @@ export function buildLoopGuardedExecuteToolCall(
             1,
           );
           if (verdict.severity === "critical") {
+            if (runtime.executionId !== undefined) {
+              adaptiveRouter.recordReward(runtime.executionId, {
+                source: "loop_guard",
+              });
+            }
             runtime.onNodeDiagnostic?.(node.id, {
               level: "warn",
               code: "tool_loop_blocked",

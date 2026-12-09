@@ -25,6 +25,7 @@ import type { AuthContext } from "../middleware/auth.js";
 import {
   API_KEY_IDENTITY_KEY,
   AUTH_PRINCIPAL_KEY,
+  CONTENT_LOGGING_KEY,
   TOKEN_KEY,
   TRACE_CONTEXT_KEY,
 } from "../middleware/auth.js";
@@ -67,6 +68,9 @@ export function createMessagesRouter(chat: Hono<AuthContext>): Hono<AuthContext>
     }
     if (vars[API_KEY_IDENTITY_KEY] !== undefined) {
       c.set(API_KEY_IDENTITY_KEY, vars[API_KEY_IDENTITY_KEY]);
+    }
+    if (vars[CONTENT_LOGGING_KEY] !== undefined) {
+      c.set(CONTENT_LOGGING_KEY, vars[CONTENT_LOGGING_KEY]);
     }
     await next();
   });
@@ -112,6 +116,7 @@ export function createMessagesRouter(chat: Hono<AuthContext>): Hono<AuthContext>
       [AUTH_PRINCIPAL_KEY]: ctx.get(AUTH_PRINCIPAL_KEY),
       [TRACE_CONTEXT_KEY]: ctx.get(TRACE_CONTEXT_KEY),
       [API_KEY_IDENTITY_KEY]: ctx.get(API_KEY_IDENTITY_KEY),
+      [CONTENT_LOGGING_KEY]: ctx.get(CONTENT_LOGGING_KEY),
     };
     const response = await inner.fetch(innerRequest, { vars });
 

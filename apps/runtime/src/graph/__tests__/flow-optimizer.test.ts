@@ -23,6 +23,11 @@ import {
 import { InMemoryFlowStore } from "../flow-store.js";
 import type { ReplayStore, ExecutionSnapshot } from "../replay.js";
 import type { FlowExecutor, Judge } from "../../eval/eval-runner.js";
+import type {
+  PairwiseJudge,
+  PairwiseJudgeInput,
+  PairwiseVerdict,
+} from "../../eval/llm-judge.js";
 import type { FlowDefinition } from "../../types/flow.js";
 
 // ---------------------------------------------------------------------------
@@ -694,5 +699,128 @@ describe("FlowOptimizer.getRun / listRuns", () => {
   test("listRuns returns empty for unknown flow", async () => {
     const { optimizer } = await makeOptimizer([]);
     expect(optimizer.listRuns("unknown-flow")).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Pairwise judge mode (T2.3)
+// ---------------------------------------------------------------------------
+
+describe("FlowOptimizer pairwise judge mode", () => {
+  async function makeOptimizerWithPairwise(
+    snapshots: ExecutionSnapshot[],
+    pairwiseJudge: PairwiseJudge | undefined,
+    judgeScore = 0.8,
+  ): Promise<{ optimizer: FlowOptimizer; flowStore: InMemoryFlowStore }> {
+    const flowStore = new InMemoryFlowStore();
+    await flowStore.saveDraft("test-flow", BASE_FLOW, "test");
+    await flowStore.publish("test-flow", "test");
+    const optimizer = createFlowOptimizer({
+      replayStore: makeReplayStore(snapshots),
+      flowStore,
+      executor: makeExecutor(),
+      judge: makeJudge(judgeScore),
+      generatorModel: makeGeneratorModel([
+        { label: "better-prompt", systemPrompt: "Much better system prompt." },
+      ]),
+      ...(pairwiseJudge === undefined ? {} : { pairwiseJudge }),
+    });
+    return { optimizer, flowStore };
+  }
+
+  const verdict = (winner: "a" | "b" | "tie"): PairwiseVerdict => ({
+    winner,
+    judge_version: "judge-v2",
+    judge_model: "fake",
+    prompt_hashes: { forward: "f", reverse: "r" },
+    orders: { forward: winner, reverse: winner },
+  });
+
+  test('judgeMode "pairwise" without a wired pairwise judge skips the run', async () => {
+    const snapshots = Array.from({ length: 10 }, (_, i) => makeSnapshot(i));
+    const { optimizer } = await makeOptimizerWithPairwise(snapshots, undefined);
+    const run = await optimizer.run({
+      flowId: "test-flow",
+      minSamples: 5,
+      minScoreImprovement: 0,
+      autoPromote: true,
+      judgeMode: "pairwise",
+    });
+    expect(run.status).toBe("skipped");
+    expect(run.error).toContain("pairwise judge");
+  });
+
+  test("a variant winning every head-to-head is auto-promoted", async () => {
+    const snapshots = Array.from({ length: 10 }, (_, i) => makeSnapshot(i));
+    const calls: PairwiseJudgeInput[] = [];
+    const pairwiseJudge: PairwiseJudge = async (input) => {
+      calls.push(input);
+      return verdict("b"); // the variant (responseB) wins every case
+    };
+    const { optimizer, flowStore } = await makeOptimizerWithPairwise(snapshots, pairwiseJudge);
+    const run = await optimizer.run({
+      flowId: "test-flow",
+      minSamples: 5,
+      minScoreImprovement: 0,
+      autoPromote: true,
+      judgeMode: "pairwise",
+    });
+    expect(run.status).toBe("done");
+    expect(run.promotedVariant).toBe("better-prompt");
+    const variant = run.variants[0];
+    expect(variant?.pairwise).toEqual({ wins: calls.length, losses: 0, ties: 0 });
+    expect(variant?.pairwiseWinRate).toBe(1);
+    expect(calls.length).toBeGreaterThan(0);
+    // Baseline is always responseA, variant always responseB.
+    for (const c of calls) {
+      expect(c.responseA).toBe("The answer is 42.");
+      expect(c.responseB).toBe("The answer is 42.");
+      expect(c.messages.length).toBeGreaterThan(0);
+    }
+    const record = await flowStore.get("test-flow");
+    expect(record?.published?.nodes[0]?.systemPrompt).toBe("Much better system prompt.");
+  });
+
+  test("ties block auto-promotion even though the score bar is cleared", async () => {
+    const snapshots = Array.from({ length: 10 }, (_, i) => makeSnapshot(i));
+    // Absolute scores clear the (zero) improvement bar, but the head-to-head
+    // says tie — in pairwise mode that must NOT promote.
+    const { optimizer, flowStore } = await makeOptimizerWithPairwise(
+      snapshots,
+      async () => verdict("tie"),
+    );
+    const run = await optimizer.run({
+      flowId: "test-flow",
+      minSamples: 5,
+      minScoreImprovement: 0,
+      autoPromote: true,
+      judgeMode: "pairwise",
+    });
+    expect(run.status).toBe("done");
+    expect(run.promotedVariant).toBeUndefined();
+    expect(run.variants[0]?.pairwiseWinRate).toBe(0);
+    expect(run.variants[0]?.pairwise?.ties).toBeGreaterThan(0);
+    const record = await flowStore.get("test-flow");
+    expect(record?.version).toBe(1);
+  });
+
+  test("default (single) mode never touches the pairwise judge", async () => {
+    const snapshots = Array.from({ length: 10 }, (_, i) => makeSnapshot(i));
+    let pairwiseCalls = 0;
+    const pairwiseJudge: PairwiseJudge = async () => {
+      pairwiseCalls++;
+      return verdict("b");
+    };
+    const { optimizer } = await makeOptimizerWithPairwise(snapshots, pairwiseJudge);
+    const run = await optimizer.run({
+      flowId: "test-flow",
+      minSamples: 5,
+      minScoreImprovement: 0,
+      autoPromote: true,
+    });
+    expect(run.status).toBe("done");
+    expect(run.promotedVariant).toBe("better-prompt");
+    expect(pairwiseCalls).toBe(0);
+    expect(run.variants[0]?.pairwise).toBeUndefined();
   });
 });

@@ -51,6 +51,11 @@ const SECURE_BASE: ProfileDefaults = {
 const REGULATED_CONTROLS: ProfileDefaults = {
   INPUT_GUARDRAILS_ENABLED: "true",
   INPUT_GUARDRAIL_MODE: "block",
+  // A regex-only input scan misses reworded injections; a regulated flow
+  // should always get the model opinion too. Only effective when
+  // INPUT_GUARDRAIL_MODEL is configured (profiles never carry that config) —
+  // buildGuardrails warns at start when the mode has no model to run.
+  INPUT_GUARDRAIL_MODEL_INVOCATION: "always",
   OUTPUT_GUARDRAILS_ENABLED: "true",
   GUARDRAIL_REDACT_PII: "true",
   TOOL_EGRESS_GUARDRAIL: "true",
@@ -58,12 +63,21 @@ const REGULATED_CONTROLS: ProfileDefaults = {
   PII_VAULT_ENABLED: "true",
   PII_VAULT_MULTIMODAL_MODE: "block",
   APPROVAL_GATE_ENABLED: "true",
+  // A regulated flow must not let the caller who triggered an execution
+  // approve its own pending tool call; a second principal decides.
+  APPROVAL_REQUIRE_DIFFERENT_APPROVER: "true",
   RETENTION_ENABLED: "true",
   REPLAY_ENABLED: "true",
   IDEMPOTENCY_ENABLED: "true",
   // `DECISION_RECEIPTS_ENABLED` is deliberately NOT set here: it aborts the
   // start without a `RECEIPT_SIGNING_KEY`, and profiles never carry secrets.
   TAINT_MODE: "on-untrusted-source",
+  // A regulated deployment also closes the harness gap (ADR-0047 §6): a
+  // tainted run may only delegate to a verifiably read-only worker node.
+  TAINT_AGENT_HARNESS: "on",
+  // A tainted run must not write durable memory: with taint tracking always on
+  // here, this closes the memory-poisoning path through prompt injection.
+  MEMORY_CAPTURE_ON_TAINT: "skip",
   AI_DISCLOSURE: "header",
   COMPLIANCE_POLICY_REQUIRED: "true",
 };

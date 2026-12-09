@@ -18,6 +18,767 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Runtime** (T11.3): `validate --lint` in `apps/runtime/scripts/cli.ts` adds hints as warnings
+  (exit code and output without the switch unchanged): identical long tool lists on several nodes
+  (use `nodeDefaults` or an anchor), `rerank: true` without `RERANK_TIME_BUDGET_MS`, missing
+  `metadata.version`, `nodeDefaults` for an unused node type, and, with `--tools`, a write tool next
+  to a retrieval node without covering `argumentRules`.
+
+- **Runtime** (T11.2): flows take an optional `nodeDefaults: { <node type>: <partial node> }`.
+  Every node of the type starts from the defaults and its own fields win (objects merge, arrays and
+  scalars replace, `null` drops the key); sub-flow nodes included. `$include.patches` could only
+  name single nodes. Expanded at load, so the loaded definition carries the effective nodes; flows
+  without the field load exactly as before. `docs/FLOWS.md` and `flow.schema.json` regenerated.
+
+- **Tooling** (T11.1): `bun run config-inventory [--out <file>]` classifies every variable of the
+  configuration reference by presets that set it, security relevance (by name), number of source files
+  that read it and presence on the essentials page, and lists deprecation proposals (declared but
+  not read; read in one place without default). Proposals only; security-relevant, required, preset-set
+  and essential variables are never listed. The report goes outside the repository (a path inside it is
+  refused).
+
+- **Runtime** (experimental, ADR 0052): `MEMORY_CONSOLIDATION=on` makes long-term memory
+  bitemporal. Facts carry `validFrom`, `validTo`, `recordedAt`, `supersededBy`,
+  `sourceExecutionId`, `sourceTrust` and `confidence` in the vector store's metadata (no schema
+  change; the in-memory and Postgres backends behave alike). Auto-capture retrieves the facts the
+  user already has and lets the extraction model answer with `add`, `update` or `invalidate`; a
+  corrected fact is closed and linked to its successor instead of kept next to it, and recall
+  returns only facts valid now. `GET /v1/me/memory` lists the caller's facts with provenance and
+  validity (closed versions included) and `DELETE /v1/me/memory/{id}` removes one; both use the
+  identity of `/v1/me/data`. Default `off` is unchanged: same stored shape, same recall.
+
+- **Runtime** (experimental, T9.2): `policy prove --invariants <file>` in `apps/runtime/scripts/cli.ts`
+  checks invariants over tools, flows, the tool-authorization policy and the compliance policy by
+  bounded enumeration and reports counterexamples (tool, flow, node, role). With `--signing-key-file`
+  the report is an Ed25519-signed `atf.policy-proof`, verified offline by `atf-verify --policy-proof`
+  (exit 0 only for a verdict of `holds`). Cedar's SMT analysis is not available in the WASM build
+  (ADR 0051), hence the enumeration.
+
+- **Runtime** (experimental, ADR 0051): `TOOL_AUTHZ_ENGINE=cedar` translates `tool-authz.json`
+  (rules, constraints, argument rules) to Cedar at load and lets Cedar take every tool-authorization
+  decision. Default `native`, unchanged. New dependency `@cedar-policy/cedar-wasm` 4.15.0
+  (Apache-2.0), loaded only with `cedar`; Cedar that cannot be loaded stops the start. Not
+  supported by the translation: bounds with more than four decimal places, more than 200 rules.
+
+- **Search** (experimental visual page retrieval, ADR 0050): with `VISUAL_EMBED_URL`
+  (`VISUAL_EMBED_DIM`, `VISUAL_EMBED_TOKEN`, `VISUAL_CANDIDATES`) the routes `POST
+  /v2/visual/pages`, `POST /v2/visual/search` and `DELETE /v2/visual/documents/{ref}` index page
+  images through an external multi-vector embedding service and rank them with MaxSim over a
+  pooled-vector candidate stage. Off by default; nothing changes without the variable. Not covered
+  by `/v1/erasure` yet.
+
+- **Search** (binary quantization for existing collections): `bun run quantization:binary
+  <collection>` converts a collection that already holds data, with a backfill, concurrent index
+  builds and the switch to two-stage search as the last step. Needs pgvector >= 0.7.
+
+- **Search** (rerank cascade and time budget): `RERANK_CASCADE_MODEL` (with `RERANK_CASCADE_URL`,
+  `RERANK_CASCADE_TOP_N`, `RERANK_CASCADE_TOP_M`) puts a fast first stage in front of the main
+  reranker, and `RERANK_TIME_BUDGET_MS` bounds one rerank call. When the budget is exceeded the
+  fused order stands and `/search` and `/v2/search` add the optional field
+  `rerank_state: "skipped_budget"`. Both are off by default; ranking and responses are unchanged
+  without them.
+
+- **Runtime** (A2A endpoint, experimental): `A2A_ENABLED=true` exposes flows as Agent2Agent 1.0.0
+  agents ([ADR 0043](docs/adr/0043-a2a-agent-endpoint-mapping-flows.md)): the public agent card at
+  `/.well-known/agent-card.json` (no flows listed), and JSON-RPC at `POST /a2a` with
+  `SendMessage`, `SendStreamingMessage`, `GetTask` and `GetExtendedAgentCard` (the authenticated
+  card lists only the flows the caller may run). Messages run through the chat pipeline with the
+  caller's own credential. Off by default; the effective defaults of an existing deployment are
+  unchanged.
+
+- **Runtime** (central alerting): `ALERT_SINKS` (JSON array of webhook or Slack-compatible sinks,
+  each with optional event filter, minimum severity and cooldown) receives budget thresholds,
+  provider outages and cooldowns, overload-queue congestion, SLO breaches, approval backlogs,
+  failed erasures and invalid compliance policies. Payloads hold no prompt or answer content.
+  Unset by default; the existing SLO and budget webhooks are unchanged.
+
+- **Runtime** (Batch API, experimental): `BATCH_API_ENABLED=true` mounts the OpenAI-compatible
+  `/v1/files` and `/v1/batches`. Each line of an uploaded JSONL file runs as a normal chat
+  completion with the submitter's identity and full governance; results come back as an
+  OpenAI-format output file plus an error file, and a batch can be cancelled. Off by default;
+  listed under Experimental in STABILITY.md.
+
+- **Runtime** (FinOps savings against a baseline): `FINOPS_BASELINE_MODEL=provider/model`
+  enables `GET /admin/finops/savings`, which prices all handled tokens — metered calls and
+  response-cache hits — on the baseline model and reports total savings, the share from
+  routing and the share from cache hits (a hit counts as its full baseline price). New
+  `cacheSavedTokensByModel` field in the metrics summary. The Control FinOps page shows the
+  figures only when a baseline is configured. Without the variable nothing changes.
+
+- **Runtime** (adaptive model routing): a pool can set `strategy: adaptive`. Requests are
+  typed locally; per request type and member a Beta posterior learns from user feedback,
+  groundedness scores, tool errors and loop-guard blocks, and Thompson sampling (optionally
+  weighted by price via `adaptive.costWeight`) picks the model, with exploration capped by
+  `adaptive.maxExploreShare` (default 0.1). The decision and posteriors appear in the node
+  diagnostics as `llm_pool_adaptive`. Opt-in per pool; the runtime refuses to start with such a
+  flow under the `regulated` and `regulated-multitenant` profiles. With a database the learned
+  counts are shared across replicas (new table `adaptive_routing_cells`, migration 59, counts
+  only); without one the state stays in memory per process.
+
+- **Runtime** (complexity routing for pools): a pool can set `strategy: complexity` and give
+  its members a `qualityTier`. A local rule-based classifier rates each request (`simple`,
+  `medium`, `complex`, `reasoning`), a tier table maps the level to a target tier, and the
+  cheapest member that is good enough is tried first; the other members stay failovers. The
+  decision appears in the node diagnostics as `llm_pool_complexity` without request text. Pools
+  with other strategies and members without `qualityTier` are unchanged.
+
+- **Runtime** (cooldown per pool member): a provider instance can set
+  `cooldown: { onStatus, minMs, maxMs }` (opt-in; `cooldown: {}` enables the defaults).
+  A 429 or 503 answer (or any status the operator lists, except 400) puts the member that
+  answered — provider plus model — to rest for the time the provider asked for
+  (`Retry-After-Ms`, else `Retry-After`), clamped to `minMs`..`maxMs`. Pools and fallback
+  chains try other members first and still try a cooling member when it is the last one
+  left, so no request fails because of a cooldown and no new error appears. A successful
+  answer ends it. Unlike the flow-local circuit breaker this reacts to rate limits and is
+  shared across executions. Providers without the field are unchanged.
+
+- **Runtime** (priority queue for congested endpoints): a provider instance can set
+  `overloadQueue: { enabled: true, maxWaitMs, probeSuccesses, probeBackoffMs }` (opt-in).
+  While the endpoint is healthy every call is admitted immediately. A 429 or 503 response
+  turns it congested; later calls then wait ordered by the flow's `priority` (higher first,
+  FIFO within a priority — the order the execution semaphore uses), one probe after a
+  backoff tests the recovery, and after `probeSuccesses` successes the waiters are released
+  in order. A wait beyond `maxWaitMs` sends the request anyway, so it follows the existing
+  retry, failover and error path; no new error type. Pools demote a congested member like a
+  busy one. With `loadSharing: "redis"` an overload is announced across replicas (fail-open
+  on Redis errors). Providers without the field, and the meaning of `priority` without it,
+  are unchanged.
+
+- **Runtime** (gateway session affinity): a provider instance can set
+  `forwardSessionHeaders: true` (opt-in) so every request to that endpoint
+  carries the current conversation id as a stable session header, letting an
+  LLM gateway in front of the models pin a conversation to one upstream
+  deployment and keep its prompt cache warm. `sessionHeaderName` picks the
+  header field and defaults to `x-session-id`. The value comes from
+  the flow execution's request context (OpenAI-compatible `conversation_id`,
+  else the session id); outside an execution no header is sent, and providers
+  without the field keep byte-identical requests. Applies to the `openai` and
+  `ollama` protocols. `DEPLOYMENT.md` gains a "Running behind an LLM gateway"
+  section covering which Runtime features a gateway makes redundant and how
+  per-flow cost attribution works.
+- **Runtime** (cache-aware pool routing): the new pool strategy
+  `prefix-affinity` routes a request by consistent hashing over the prompt
+  prefix (system prompt plus the first four messages) onto a pool member, so a
+  repeating conversation keeps hitting the same endpoint and reuses that
+  endpoint's prompt cache. A busy hashed target moves behind the free members
+  (existing busy logic), and the failover chain follows the hashing order.
+  Without an `affinityKey` the strategy degrades to the configured order; every
+  other strategy is byte-identical to before.
+- **Runtime** (shared endpoint load across replicas): a provider instance can
+  set `loadSharing: "redis"` (opt-in, with `maxConcurrent`) to mirror its
+  in-flight requests and pool claims to Redis (`REDIS_URL`), so every Runtime
+  replica sees the cluster-wide load of a shared inference endpoint instead of
+  only its own process's requests. Entries are heartbeated and expire after
+  30 s, so a crashed replica never
+  blocks an endpoint; any Redis error falls back to the process-local count
+  (fail-open). Without the field — or without `REDIS_URL` — the busy-aware pool
+  selection behaves exactly as before.
+- **Runtime** (bounded field tuning): `POST /optimizer/:flowId/run` accepts
+  `fieldSearch: true` (opt-in) to tune whitelisted numeric node knobs —
+  `maxToolSteps` (1–64), `toolResultBudget.perResultChars` / `perTurnChars`,
+  `toolLoopGuard.churnWarnAt` / `churnBlockAt`,
+  `historyCompression.thresholdRatio` (0.5–0.9) and retrieval `topK` (1–50) —
+  over a small deterministic grid instead of generating prompt variants (no
+  LLM call). Only fields the flow actually sets are varied, the churn warn
+  value is never proposed at or above the block value in force, and every
+  candidate is scored on the same bench (judge score, cost, latency) as any
+  other variant. The winning candidate (clears `minScoreImprovement`) is
+  recorded on the run as `fieldPatches` in `metadata.$include.patches` format
+  (`{ <nodeId>: <partial node> }`), so it can be applied to the flow file
+  without losing comments or structure; `fieldSearchMaxCandidates` (default 8,
+  max 24) caps the grid budget. Promotion is unchanged: draft plus optional
+  canary, never automatic publishing.
+- **Runtime** (reflective prompt optimization): `POST /optimizer/:flowId/run`
+  accepts an optional `strategy: "reflective"` (opt-in; the default strategy is
+  unchanged). The reflective strategy collects the failed cases of the run's own
+  baseline evaluation, summarizes each one's debug trace into a compact digest,
+  and asks the generator model for a diagnosis plus complete replacement prompts
+  (a GEPA-style reflection). Candidates are evaluated on every bench case, a
+  per-case Pareto front is recorded on the run
+  (`reflectiveDiagnosis`, `reflectivePareto`, `reflectiveParetoWinner`), and
+  promotion still follows the existing rules: draft plus optional canary, never
+  automatic publishing. If the reflection call fails, the run falls back to the
+  default generation and completes normally.
+- **Runtime** (code mode — tool programs in the sandbox): an `llm` node can
+  set `config.codeMode: { enabled: true, tools: [...] }` to give the model one
+  extra tool, `run_tool_program` (ADR 0048). The model writes a short
+  JavaScript program that calls the allow-listed MCP tools as async functions
+  in sequence inside the code sandbox, so a multi-step job costs one
+  conversation turn instead of one per call. Every bridged call passes the
+  same chain a `tool` node call passes — human approval, authorization policy,
+  argument policies, taint gate, egress DLP, external guardrails, grounding,
+  provenance, injection scanning, PII tokenization and the run budget — and a
+  tool outside the allow-list is refused at the bridge before the chain is
+  consulted. The program talks NDJSON over stdio, is capped at 32 bridged
+  calls, and only its final `emit(value)` reaches the model; intermediate
+  results never enter the conversation. Code mode pins the sandbox network to
+  `none` even on deployments that allow egress, requires `SANDBOX_ENABLED`
+  with a reachable container runtime and an assistant-bound session, and
+  listing the program run itself still goes through the sandbox approval.
+  Without `config.codeMode` nothing changes: the tool does not exist.
+  Experimental (see STABILITY.md).
+- **Docs** (cookbook recipe 14):
+  [`deploy/examples/flows/cookbook/14-code-mode-research.yaml`](deploy/examples/flows/cookbook/14-code-mode-research.yaml)
+  is recipe 05 plus the `config.codeMode` key — the same research loop run as one
+  sandboxed program, with the requirements, the caps and the digest-shaped prompt
+  written out. [FLOW-COOKBOOK.md](docs/FLOW-COOKBOOK.md) documents it together with a
+  measured token comparison.
+- **Eval** (code-mode token harness):
+  `scripts/eval/code-mode-token-compare.ts` replays one six-search research task
+  twice — once as the ordinary model-driven tool loop, once as a single tool program
+  through the real bridge (real child process, real NDJSON RPC, real tool-call
+  plumbing) against a deterministic mock MCP server — and counts tokens with the
+  Runtime's own estimator. The recorded replay is 19,556 tokens against 1,385 for the
+  same task and the same digest (14.1×), because the intermediate document text never
+  enters the model window. Documentation only: the numbers are a deterministic replay
+  with no live model and are deliberately **not** published in
+  [BENCHMARKS.md](docs/BENCHMARKS.md). Runs in CI with `bun run eval:test`.
+- **Runtime** (information-flow attestation in receipts): when a tool-authz
+  policy uses `argumentRules`, every evaluated tool call now seals an
+  `information_flow` field in its Decision_Receipt (ADR-0047 §4). Per call it
+  records the tool ref and node id; per rule-addressed argument the call
+  carried it records the argument name, its origin
+  (`trusted`/`untrusted`/`unknown`), the SHA-256 hashes of the source refs the
+  value was seen in, and the decision the gate reached — `allowed` when the
+  origin satisfied the rule, otherwise `approved`, `denied` or `no_gate`.
+  Argument values never appear in the receipt, only names and hashes (Req
+  15.6). The parent receipt carries every evaluated call in execution order,
+  a tool-call child its own entry. `atf-verify` understands the field
+  additively and reproduces every sealed source hash with the new
+  `--check-sources <file>` option (a JSON map of source refs by SHA-256
+  hex); receipts issued without the field keep verifying unchanged. The
+  violations-only enforcement path is byte-identical; the attestation runs
+  through a separate uncapped evaluation pass only when a receipt sink is
+  configured.
+- **Runtime** (quarantined extraction step): a tool-less `llm` node can set
+  the new `config.quarantine` with a narrow `outputSchema` (ADR-0047 §5). The
+  node runs on the structured-output path and its result is checked against a
+  closed dialect — enums, numbers, booleans and strings that carry a `pattern`
+  or a `maxLength` of at most 200 — before anything is emitted. A parsable
+  output outside the dialect is rejected with the new
+  `quarantine_output_rejected` diagnostic and the node fails after its
+  retries instead of passing the value on; un-parsable text was already
+  rejected by the structured path, so no free-form model text ever crosses
+  the boundary. Every accepted value is registered in the value-level
+  provenance registry as untrusted with the source `quarantine/<nodeId>`, so
+  an argument policy on a following tool sees a produced value as untrusted
+  content and can deny it. The new module is `graph/quarantine.ts`; the
+  schema itself is validated at flow-load time, so an unsupported shape fails
+  the flow parse rather than the first execution.
+- **Runtime** (trusted-only node context): an `llm` node can set the new
+  `config.contextPolicy: "trusted-only"`. The node's prompt then keeps the
+  request's own text and the typed values earlier nodes produced, while the
+  injected retrieval context and every tool round whose serving MCP server is
+  not explicitly `contentTrust: "trusted"` is dropped (an unmapped tool is
+  treated as untrusted, same conservatism as the taint rule; a dropped tool
+  result takes its assistant `tool_call` round with it so the provider never
+  sees a dangling call). Together with `config.quarantine` this is the
+  reading half of ADR-0047 §5: a downstream node can act on the quarantined
+  facts without ever re-showing the untrusted text to a model. The
+  provenance registry is now also built when a flow uses either field, and
+  flows that configure neither take the untouched path.
+- **Runtime** (claim decomposition for verifiable grounding): the new module
+  `graph/claims/decompose.ts` splits an answer into individual assertions
+  (`Claim`: `id`, `text`, `char_span` into the answer, `citation_markers`) so a
+  later step can verify statements rather than sentences — the first building
+  block of ADR-0046. The default decomposer is deterministic and model-free:
+  it walks the answer line by line with absolute offsets, drops headings,
+  fenced code and the trailing sources section, treats every list item as its
+  own assertion, splits paragraphs at sentence boundaries, and splits a
+  semicolon or colon enumeration only when every resulting piece still carries
+  an assertion, so no fragment of the answer is ever lost. The invariant
+  `answer.slice(...char_span) === claim.text` holds for every claim. The
+  optional LLM decomposer is used only when the new
+  `GROUNDING_DECOMPOSER_MODEL` is set; it must copy each claim verbatim, and
+  any rephrasing, overlap, reordering, dropped or invented citation marker
+  makes the result rejected and the deterministic claims used instead, with
+  the reason recorded in `fallback_reason`. Nothing calls the module yet, so
+  no deployment changes behaviour; the verifier and the answer-stage
+  integration follow in the next tasks of this phase.
+- **Runtime** (claim verifiers for verifiable grounding): the new module
+  `graph/claims/verify.ts` adds the `ClaimVerifier` interface
+  (`verify(claim, evidence[]) → verdict`, `score`, `evidence_span`) with three
+  backends and a fixed preference order. `nli-http` posts one
+  premise/hypothesis request per claim carrying all of its passages as pairs to
+  the classifier named by the new `GROUNDING_NLI_URL` / `GROUNDING_NLI_MODEL`
+  (optional `GROUNDING_NLI_TOKEN`), over the guarded egress client; it reads
+  both response shapes a TEI classification head produces — a per-pair
+  entailment probability and a full `{label, score}` distribution — and matches
+  labels by name, so nothing depends on their order. `llm` asks the existing
+  judge model for a structured verdict and the number of the passage it relied
+  on. `lexical` reuses `checkGroundedness` as the emergency backend, and is what
+  runs when neither of the other two is configured. Two rules hold in all three:
+  a verifier that is unreachable or returns something unusable yields
+  `unverifiable` with `errored: true` instead of an exception, because a
+  grounding outage is a policy question and must not fail a flow; and every
+  `supported` or `contradicted` verdict names the passage that produced it, so a
+  verdict stays re-checkable. `verifyClaims` aggregates a
+  `ClaimVerificationSet` with the per-claim verdicts and a `supported_ratio`
+  whose denominator the new `GROUNDING_FAIL_MODE` controls — `open` (default)
+  drops claims the verifier could not assess, `closed` counts them against the
+  answer. `GROUNDEDNESS_TYPE` accepts the new value `claims`; the default stays
+  `lexical`, and because the answer stage is not wired to the verifier until the
+  next task, a deployment that sets it today keeps the lexical score and is told
+  so by a startup warning rather than being shown a number that was never
+  computed. A binary classification head cannot express contradiction, so it can
+  only ever report `supported` or `unverifiable`. Experimental — documented
+  under "Claim-level grounding verification" in `docs/STABILITY.md` (ADR-0046).
+- **Runtime** (claims answer stage and abstention): with
+  `GROUNDEDNESS_ENABLED=true` and `GROUNDEDNESS_TYPE=claims`, the groundedness
+  gate now verifies the finished answer per claim instead of scoring it
+  lexically. The new module `graph/claims/answer-stage.ts` glues the two
+  building blocks together at the point the answer is finished — decompose,
+  verify against the registered `[n]` passages (full evidence text, chunk and
+  character span where the citation carries them), and project the verdict set
+  onto the existing `GroundednessResult` contract so trace, SSE and metrics keep
+  working unchanged. The gate receives the evaluator as an injected dependency
+  (`claimsRunner`) rather than importing the verifier itself, because
+  `verify.ts` already imports the lexical scorer from `groundedness.ts` and a
+  reverse runtime import would close a cycle; bootstrap wires the two together
+  and falls back to lexical scoring with a warning when no verifier can be
+  built. In `annotate` mode the verdict summary (verifier kind and model,
+  decomposer, per-verdict counts, `supported_ratio`) travels in the debug trace
+  and the `groundedness` SSE chunk — both fields additive — and the answer is
+  never altered. In `block` mode the existing footer gains the line
+  `(verified per claim by <kind>/<model>)`. The new mode `abstain`
+  (`GROUNDEDNESS_MODE=abstain`) replaces the answer with a configurable
+  abstention response (`GROUNDEDNESS_ABSTAIN_RESPONSE`, default a short
+  statement that a reliable answer was not possible) whenever the supported
+  share falls below `GROUNDEDNESS_ABSTAIN_THRESHOLD` (default
+  `GROUNDEDNESS_PASS_THRESHOLD`; calibrate it against labeled data rather than
+  reusing the pass threshold blindly). The response names the unverified
+  statements and the consulted sources, and because a live stream cannot be
+  retracted it follows the exact timing of the existing block footer: streamed
+  as a trailing chunk while the persisted and returned message carries the
+  abstention alone. Outside the claims type `abstain` acts like `block` —
+  withholding an answer over a lexical heuristic is not the contract — and an
+  answer with no sources is never replaced. The new counter
+  `aiperator_groundedness_abstain_total` counts replacements; the existing
+  `aiperator_groundedness_total` keeps its meaning and counts an abstained
+  answer as `failed`. Both new variables are unset by default and every
+  deployment ships `GROUNDEDNESS_ENABLED=false`, so nothing changes until a
+  deployment opts in. Experimental — documented under "Claims answer stage and
+  abstention" in `docs/STABILITY.md` (ADR-0046).
+- **Runtime** (receipt grounding attestation): when the claims answer stage
+  runs, the Decision_Receipt gains a `grounding` field attesting every verdict
+  (T3.5 of ADR-0046). The field is additive — `DECISION_RECEIPT_VERSION`
+  stays `1` — and carries the verifier (`kind` and `model`), one entry per
+  claim with `claim_hash` (SHA-256 over the claim text), `verdict`, `score`,
+  an `evidence_ref` (source, document id, chunk id, character span) and
+  `evidence_hash` (SHA-256 over the passage text the verdict read), plus the
+  `supported_ratio`. The PII rule decides the shape: neither claim nor
+  passage text enters the receipt — a holder who has the answer and the
+  source document re-checks every verdict offline, and a receipt from a run
+  without the claims stage carries `grounding: null` exactly as before. Only
+  the `chat_completion` receipt attests grounding; `tool_call` children
+  attest the call, not the answer. For this, `EvidenceSpan` gained the
+  optional citation `marker`: `evidence_index` is positional within the
+  (possibly marker-filtered) array the verifier saw, so the stable `[n]`
+  identity is what maps a verdict back to the right passage, and a span
+  without a marker over marked evidence yields no `evidence_hash` rather than
+  hashing the wrong text. `atf-verify` verifies old and new receipts
+  unchanged and gains `--check-evidence <file>`: a JSON object mapping each
+  passage text by its SHA-256 hex; every sealed `evidence_hash` must appear
+  and the file's text must reproduce it, so a passage that drifted from what
+  the Runtime sealed is reported. Experimental — documented under "Receipt
+  grounding attestation" in `docs/STABILITY.md`.
+- **Runtime** (governed proxy endpoints for embeddings, images and rerank):
+  three new inference-plane routes — `POST /v1/embeddings` and
+  `POST /v1/images/generations` (both OpenAI-compatible) and `POST /v1/rerank`
+  in the widely used `model` / `query` / `documents` / `top_n` shape — relay a
+  single upstream call through ATF instead of letting clients reach the gateway
+  directly. They are registered only when the new `PROXY_ENDPOINTS` lists the
+  kind and the requested model is mapped in the new `PROXY_ENDPOINT_MODELS`
+  (same `model=provider/model` syntax as `PROXY_MODELS`); with neither set the
+  routes do not exist at all, and the route reference shows them as a
+  conditional group. Behind the existing `/v1/*` authentication and rate
+  limiting, every call passes the tenant daily-budget admission check, PII
+  tokenization of the outbound text, an audit entry (`proxy.<endpoint>`), cost
+  accounting that honours the `LLM_PRICING` overrides, and a
+  Decision_Receipt — `kind: "proxy_endpoint"`, the same CBOR/COSE format and
+  verification path as a chat receipt — whose id is returned in
+  `X-ATF-Receipt`. Rerank upstreams speak both dialects ATF already consumes
+  in search: the OpenAI-compatible `results[].relevance_score` form and the
+  TEI `texts` request with a bare `[{index, score}]` answer, normalised to the
+  documented response. Audio is deliberately deferred: no `/v1/audio/*` route
+  is registered (see ROADMAP "Later"). Experimental — documented under
+  STABILITY.md.
+- **Runtime** (background execution for `/v1/responses`): with a job store
+  configured, the OpenAI field `background: true` (like the existing
+  `metadata.async` / `X-Async`) submits the run as a durable job, and two new
+  endpoints poll and stop it by the id the 202 returned:
+  `GET /v1/responses/{id}` renders the job as a `response` object (`queued`,
+  `in_progress` with the latest harness snapshot in the additive `progress`
+  field, `failed` with the error, `completed` with the translated result),
+  `POST /v1/responses/{id}/cancel` moves it to the new terminal `cancelled`
+  state — final in the job store (a late `complete`/`fail`/`setProgress` of
+  the running attempt cannot overwrite it) and an immediate abort of the
+  execution on the replica that runs it. Ownership scoping matches
+  `GET /v1/jobs/{id}`: a foreign or unknown id answers 404 without leaking
+  existence. Without a job store `background` stays ignored and the routes
+  are not registered — the synchronous behaviour is byte-identical to before,
+  as is the 202 body (`chat.completion.job`) of the chat route. Control's
+  job contract accepts the additional `cancelled` status.
+- **Runtime** (content-logging mode per tenant or API key): a tenant — or a
+  single API key, overriding its tenant — can set
+  `contentLogging: "metadata-only"` so prompt and answer text never persist in
+  operational stores. The mode is resolved once per request during
+  authentication (the key attribute wins; the JWT path uses a TTL-cached
+  tenant lookup) and enforced at the single write point of each store: debug
+  traces drop message and node payloads, replay snapshots are stored without
+  content, execution-history events are stripped before recording and before
+  the live SSE broadcast, shadow sampling skips the run, and the semantic
+  cache never ingests it. Replay, the optimizer, and evaluation-dataset
+  generation refuse such executions with an explicit hint (HTTP 409, type
+  `content_logging_metadata_only`) instead of an empty result. Receipts and
+  the audit chain are unchanged — they carry hashes and metadata only. The
+  attribute is managed through `POST`/`PATCH /admin/tenants` and
+  `POST /admin/tenants/:id/keys` (migration 58, additive, nullable). Default
+  `full`: a deployment that sets nothing behaves exactly as before.
+- **Runtime** (compliance policy inheritance and scopes): a
+  `compliance-policy.yaml` may now set `extends: <ref>` to inherit a base
+  policy and `scopes: [...]` to govern only matching requests (ADR-0009
+  amendment). `extends` resolves relative to the file, `.yaml`/`.yml`/`.json`
+  optional, and must stay inside `FLOWS_DIR`; chains are transitive with
+  cycle detection and a depth cap, and a broken link is a load error — the
+  same failure semantics as a malformed file (last valid policy stays in
+  force on hot reload, admission blocks at startup). The child's rules win:
+  data/retention/audit rules replace the base entry for the same key, model
+  and approval rules union child-first, `failClosed` and `scopes` are
+  inherited unless the child sets them. `scopes` match `tenant`, `flow`,
+  `provider` and `model` with `*` wildcards (OR across entries, AND within
+  one); a policy without `scopes` is global, and fields a request does not
+  carry count as matching, so a scoped policy still governs requests whose
+  tenant or flow is unknown and scoping can never open a bypass. The loader
+  stores the resolved policy, so the `complianceHash` in every decision
+  receipt covers the effective merged rules. A policy file without either
+  field parses, evaluates and hashes byte-identically to before (golden-hash
+  tests). `deploy/examples/compliance-policies/` ships a neutral template
+  library (GDPR-style baseline, self-hosted-only for personal data, approval
+  for writing tools) validated by a test so the examples cannot rot.
+- **Runtime** (topic guard): flows may declare a top-level `topicGuard` block
+  (`allow`, `deny`, `threshold`, `onViolation`, `refuseMessage`) that gates the
+  whole execution on embedding similarity of the latest user message. A deny
+  example at or above `threshold` (default 0.7) always violates
+  (`denied_topic`); with an `allow` list present, a message matching nothing
+  above it violates too (`no_allowed_topic`). `onViolation: refuse` (the
+  default) answers with `refuseMessage` before any node, span or model call —
+  a refusal costs one embedding call and nothing else; `flag` logs, counts
+  (`aiperator_topic_guard_total`) and lets the flow run. Example vectors are
+  memoised per sentence, so steady state is one embedding per request. The
+  guard fails open everywhere: no `EMBEDDING_MODEL`, a failing embedding call
+  or a non-string message never block a flow that would otherwise run, and a
+  flow without the field never touches the embedder. See
+  `deploy/examples/flows/09-topic-guard.yaml`.
+- **Runtime** (external guardrails): `GUARDRAIL_PROVIDERS` (JSON list of
+  `name`, `url`, `directions`, `failMode`, `timeoutMs`) connects third-party
+  guardrail services over one fixed HTTP protocol
+  (`docs/openapi/guardrail-api.json`). For each subscribed direction — `input`,
+  `output`, `tool_input`, `tool_output` — the runtime POSTs the text plus flow,
+  tenant and metadata to the provider and acts on the verdict `allow`, `block`
+  or `redact`. Redaction applies provider-reported character spans
+  (out-of-bounds dropped, overlaps first-wins, default `[REDACTED]`) before the
+  text continues through the pipeline; structured tool values are checked as
+  JSON and re-parsed, a redaction that breaks the JSON is treated as a block.
+  Multiple providers combine by worst decision (`block` > `redact` > `allow`)
+  and maximum score, and their categories surface in the existing risk signals
+  (`external:<category>`) and block messages. Calls run through the protected
+  egress HTTP client with a per-provider timeout; on timeout, transport error
+  or invalid response the per-provider `failMode` decides — `open` (default)
+  allows, `closed` blocks — always counted in
+  `aiperator_external_guardrail_error_total`. Without the variable no client is
+  created and every path is byte-identical to before. The streaming path keeps
+  the synchronous output guardrails (the external output check covers the
+  non-streaming path); `deploy/examples/guardrail-mock/` ships a neutral
+  example adapter.
+- **Runtime** (context offload): an LLM node can set `config.contextOffload`
+  (`enabled`, `thresholdRatio`, `minItemChars`) to make context relief lossless.
+  Above the threshold, large tool results and old messages least relevant to
+  the current question (local Okapi-BM25 — no model call, deterministic) are
+  parked in a run-scoped store and replaced, in the model-facing copy only, by
+  a short `[content offloaded … (key ctx-…)]` placeholder; the model reads an
+  original back byte-for-byte with the new `retrieve_content` tool, provenance
+  label included. Retrieval re-runs the injection marking with the ORIGINAL
+  source ref (validator scan + `TAINT_MODE=on-untrusted-source`), so the store
+  is a detour, not a launder. Keys are content hashes, so re-assembling the
+  same history yields the same placeholders and the prompt prefix survives;
+  the store is bounded (LRU, 64 items / 4M chars) and an evicted key reports
+  honestly instead of returning wrong bytes. The newest tool result and the
+  current question are never candidates. Stage order: history compression
+  first (it must see everything), then offload, then the tool-result budget
+  as the final hard cap. Without the config field no store is created, the
+  tool never appears and the prompt is byte-identical to before.
+- **Runtime** (model catalog): `MODEL_CATALOG_FILE` points at an operator-supplied
+  JSON file describing every model — prices (input, output, cache read, cache
+  write per 1M tokens), context window, max output and capabilities (vision,
+  tools, JSON-schema output, reasoning). The adapter reads both the ATF native
+  shape and the community per-token catalog format (`input_cost_per_token`,
+  `max_input_tokens`, `supports_vision`, …; per-token prices scaled to per-1M),
+  so operators can bind their own copy of that catalog — it is not copied into
+  this repository. The catalog feeds cost estimation, context-window resolution
+  and capability checks with precedence explicit configuration > catalog >
+  built-in tables; a half price (one side missing) never shadows the built-in
+  table, and engine-strategy fields (cache scheme, parameter quirks) stay
+  engine-owned. Prompt-cache pricing became real: when a price carries
+  `cacheRead`/`cacheWrite` and the provider reports the cache breakdown
+  (`prompt_tokens_details`, now additively including
+  `cache_creation_input_tokens`), the cached prompt subset and cache writes
+  bill at their own rates. A broken path or invalid JSON fails startup loudly.
+  Without the variable, every cost, window and capability lookup is identical
+  to before (snapshot-verified).
+- **Runtime** (hierarchical budgets): token limits gained the scopes `apiKey`,
+  `tenant` and `provider` next to the existing `global`/`user`/`flow`, cost caps
+  (`limitCost`, USD) next to the token cap, and calendar periods
+  (`periodKind: "calendar"`) that count against the local day/week/month in the
+  IANA zone `LIMITS_TIMEZONE` (default `UTC`) instead of a rolling window.
+  Per-key and per-provider rate limits (`limitRpm`, `limitTpm`) reject with
+  `429`/`rate_limit_error` and a `Retry-After`; TPM meters actual usage after
+  each call. A `provider`-scope budget acts as a pool filter: an over-budget
+  provider is skipped while another pool member is available, and a request is
+  denied only when every candidate provider is exhausted. Rate-limit counters
+  share Redis when `REDIS_URL` is set and warn once at `REPLICAS > 1` without
+  it. Spend rows carry the authenticating key (`cost_ledger.api_key_id`), so
+  per-key budgets aggregate; `/monitoring/limits` reports the new fields.
+  Every default is unchanged — no new limit exists until an operator creates
+  one, and rolling limits never consult the time zone.
+- **Eval** (groundedness generation): `scripts/eval/groundedness.ts` gained a
+  `--generate --runtime-url <url> --model <id>` mode that produces the live
+  model answers itself through the OpenAI-compatible
+  `POST /v1/chat/completions` (`--token` bearer, `--no-context` to drop the
+  retrieval context from the prompt, `--out <file>` to store the answer map for
+  offline `--answers` re-runs) and scores them like answers mode. The report
+  records the endpoint and model provenance; a non-2xx response or empty
+  completion fails the run instead of scoring a missing answer.
+- **Eval** (judge v2): the LLM judge gained two opt-in grading modes next to
+  the unchanged classic default. `rubric` grades a response per weighted
+  criterion (`llmJudge` assertions and judge inputs carry
+  `rubric: [{ id, description, weight }]`) via a structured reply; the score
+  is the weighted mean and a missing or duplicate grade is a judge error.
+  `pairwise` (`createPairwiseJudge`) compares two answers in both
+  presentation orders (A/B and B/A) and returns `a`/`b`/`tie` — contradictory
+  orders yield `tie`, so position bias cannot invent a winner. Every verdict
+  now carries `judge_version`, `judge_model` and a SHA-256 `prompt_hash` of
+  the exact prompt. Optimizer runs accept `judgeMode: "pairwise"` (API body,
+  `OPTIMIZER_JUDGE_MODE` for autopilot-started runs): auto-promotion then
+  additionally requires a head-to-head win rate above 0.5 against the
+  baseline. New `judge calibrate --labels <file>` CLI command reports Cohen's
+  κ and Spearman's ρ between judge verdicts and human labels.
+- **Eval** (abstention threshold sweep):
+  `scripts/eval/abstention-sweep.ts` (`bun run eval:abstention-sweep`) takes
+  the raw-score capture of a harness run and sweeps `abstention_min_score`
+  over a grid, reporting abstention precision and recall, false-answer rate
+  and false-abstention rate per threshold — computed by the same
+  `abstentionMetrics` a gated live run uses. With `--alpha` it calibrates the
+  threshold by split conformal conformity (rank ⌈(1−α)(n+1)⌉ of the
+  calibration half's abstain-question top scores) and checks the bound on the
+  held-out half; a failed check is reported, not thrown. `docs/BENCHMARKS.md`
+  documents the method; no numbers are published until a scored CI run
+  exists.
+- **Eval** (private goldsets): the retrieval harness scores annotated fixtures
+  kept outside this repository at any `--fixture` path, and a goldset can now
+  carry an optional `provenance` block (`dataset_id`, `created_by`,
+  `annotation_guideline_version`, `license`, `contains_personal_data`). When a
+  set is marked `contains_personal_data: true`, reports and error messages
+  carry question identifiers only — no question or answer text is ever
+  written — and the Markdown report shows a visible personal-data warning.
+  `scripts/eval/golden-set/TEMPLATE.private.json` is a fictitious starting
+  point; `scripts/eval/README.md` documents the workflow.
+- **Config** (stability): default-snapshot tests for the Runtime, Gate and
+  Search effective configurations. The effective config for fixed minimal
+  environments is compared against checked-in snapshots; existing defaults are
+  frozen (regeneration via `UPDATE_ENV_SNAPSHOT=1` can only ADD keys and
+  refuses changed or removed ones). Unintended default changes now fail CI.
+
+### Fixed
+
+- **Runtime** (code mode egress DLP): the `run_tool_program` bridge reads
+  `runtime.toolEgressGuardrail`, which is the guardrail itself — not the agent
+  path's `{ guardrail, onFindings }` hook wrapper the bridge had assumed. With
+  `TOOL_EGRESS_GUARDRAIL` enabled, every bridged call threw a `TypeError` on the
+  wrapper and failed as "Tool execution failed." instead of scrubbing or blocking
+  outbound arguments. The bridge now calls `scrub` directly, honours the
+  guardrail's `redact`/`block` mode, and keeps the findings counter. The
+  guardrail-off path (the default) is unchanged. Regression-tested in
+  `src/graph/__tests__/code-mode.test.ts`.
+
+### Security
+
+- **Runtime/Gate/Search**: `ws` 8.23.0 (root override) for CVE-2026-140009.
+  `ws` arrives transitively through `mqtt` and `langsmith`; the override pins the
+  patched release across the workspace images.
+- **Outpost Desktop**: `serde_json` 1.0.157 for RUSTSEC-2026-0649, -0650 and -0659;
+  yanked `pin-project-lite`, `serde` and `async-executor` releases replaced.
+
+- **Runtime** (memory poisoning): new `MEMORY_CAPTURE_ON_TAINT`
+  (`allow` = default = historical behaviour, `skip` set by the `regulated`
+  profiles). With `skip`, an execution whose taint fired stores nothing
+  durably: the post-execution memory auto-capture is suppressed and the
+  `assistant-learn` node skips its preference writes (operational turn
+  bookkeeping is kept), each recorded as a `memory_capture_skipped_taint`
+  debug-trace diagnostic plus the
+  `atf_memory_capture_skipped_total{reason="taint"}` metric. An injection
+  that reaches the model can no longer persist itself as a long-term memory
+  or preference. The recall-only `memory` node and the explicit
+  `POST /v1/memory` API are unaffected.
+- **Runtime** (input guardrails): new `INPUT_GUARDRAIL_MODEL_INVOCATION`
+  (`gray-zone` = default = historical behaviour, `always`, `sample`) and
+  `INPUT_GUARDRAIL_MODEL_SAMPLE_RATE` (0-1, default 0, only used by
+  `sample`). With `always`, the model classifier runs on every request — not
+  only when the heuristic reaches `INPUT_GUARDRAIL_MODEL_MIN_SCORE` — so a
+  reworded injection the patterns miss still gets a model opinion; the
+  combined verdict stays `max(heuristic, model)`. The `regulated` profiles
+  set `always`. Only effective when `INPUT_GUARDRAIL_MODEL` is configured;
+  otherwise the start logs a warning and the heuristic keeps running.
+- **Runtime + Gate** (approvals, four-eyes): new Runtime
+  `APPROVAL_REQUIRE_DIFFERENT_APPROVER` (default `false`, `true` in the
+  `regulated` profiles) and Gate `policies.approval.enforcementLevel`
+  (`warn` = default = today, `strict`). With the Runtime flag on, the
+  caller who triggered an execution can no longer approve its own pending
+  tool call: an `approved` decision on `/v1/approvals/mine/:id/decide` —
+  where the owner-key match proves the decider is the triggering bearer —
+  answers 403 and the approval stays pending for a different principal; on
+  the control plane an approve requires a verified operator identity, so the
+  open plane and the in-chat capability link keep only the fail-closed path
+  (denying always stays allowed). With the Gate option at `strict`, a
+  production deployment that has approval rules but
+  `requireDifferentApprover: false` fails the readiness gate fatally instead
+  of warning. Defaults keep today's behaviour unchanged.
+- **Gate** (approval tokens, asymmetric): optional Ed25519 signing key
+  `policies.approval.signingKey` / `MCPGATE_APPROVAL_SIGNING_KEY`
+  (`…_FILE` per ADR-0040). When set, approval tokens are compact JWS
+  (`alg: EdDSA`, `kid` = RFC 7638 thumbprint) with byte-identical payload
+  claims, and the public key is published at
+  `GET /.well-known/atf-approval-jwks.json` (empty key set otherwise), so a
+  verifier no longer needs the HMAC secret (ADR-0045). Verification branches
+  on the token shape — three segments JWS, two HMAC — with no fallback
+  between the key sources; both formats verify while both are configured,
+  which is the transition window. Without a signing key everything stays
+  HMAC-signed as before. Rotation: `docs/runbooks/approval-token-rotation.md`.
+- **Runtime** (value-level provenance, ADR-0047): the new module
+  `graph/provenance/` labels string VALUES with their origin for one
+  execution — the layer beneath the run-wide execution taint. `labels.ts`
+  defines `ProvenanceLabel` (`trust: "trusted" | "untrusted"`, capped
+  `sources`) with a join semilattice (untrusted wins, sources merge) and
+  `LabeledValue<T>`. `registry.ts` adds the per-execution `ProvenanceRegistry`:
+  values are keyed by a normalized SHA-256 (trim, collapsed whitespace,
+  casefolded) with a 6-character minimum, and because a model rewrites what it
+  forwards, the registry also indexes the entities inside registered values
+  (e-mail, IBAN, phone via the existing PII detectors, URL via a local
+  pattern) — an argument matches a registered value when it normalizes to it
+  or contains one of its entities. Entry and value-length caps evict oldest
+  first; a miss is `unknown`, never a silent `trusted`. `collect.ts` records
+  the labels where the platform already sees the trust signal: tool results
+  (untrusted unless the serving MCP server is explicitly `contentTrust:
+  "trusted"` and carries no Gate `_meta` untrusted label — same precedence as
+  the taint rule), retrieved chunks (untrusted, `retrieval/<collection>`), and
+  the request's own system/user text as the declared trust root. The registry
+  is built only when the loaded tool-authz policy uses `argumentRules`
+  (none exist yet — the accessor `hasArgumentRules` reports `false` for every
+  policy until the next task), so no current deployment tracks any value and
+  behaviour is unchanged.
+- **Runtime** (argument policies, ADR-0047): a tool-authz rule gains the
+  optional `argumentRules` list — per-argument origin gates
+  (`{ arg, requireOrigin: "trusted", onViolation: "approval" | "deny" }`,
+  default `approval`) evaluated against the execution's provenance registry
+  before the tool dispatches, independently of the allow/deny cascade. The
+  `arg` address is a name or a dotted path (`filter.tag`); an argument the
+  call does not carry is not a violation, a value the registry never saw is
+  (`unknown` origin, the safe side). `graph/provenance/enforce.ts` turns a
+  violation into a decision the way the taint rule does: `deny` refuses
+  immediately, `approval` asks a human through the existing approval gate and
+  fails closed on denial, timeout or a missing gate; the outcome is traced as
+  an `argument_policy_decision` node diagnostic and counted by
+  `aiperator_argument_policy_total`. Enforcement is wired at the tool-node
+  boundary only; the LLM tool loop stays a separate opt-in step (ADR-0047 §4).
+  A rule set without `argumentRules` parses, evaluates and hashes
+  bit-identically to before and builds no registry, so every current
+  deployment is untouched.
+- **Runtime** (harness taint enforcement, ADR-0047 §6): the new variable
+  `TAINT_AGENT_HARNESS=off|on` (default `off`, `on` in the `regulated`
+  profiles) routes the agent harness's own delegation decision through the
+  same taint approval rule that guards the tool boundary. While the execution
+  is tainted, delegating to a worker node that declares a tool without
+  `readOnlyHint` needs a human approval and never reaches the target handler
+  when denied, timed out or unapprovable — closing the documented gap where a
+  prompt injection could steer the planner toward a consequential worker. A
+  target that declares no tools, or only tools annotated read-only, stays
+  unaffected like a `readOnlyHint` tool call; a target whose annotations
+  cannot be read counts as a write (fail safe). Outcomes reuse the existing
+  `tainted_write_tool_approval` trace diagnostic and
+  `aiperator_taint_approvals_total` metric with the tool ref
+  `harness/<target>`, and a tainted gated run selects its tasks one at a time
+  like consequential targets do. With the switch off — the default for every
+  current deployment — no annotation lookups happen and behaviour is unchanged.
+
+### Docs
+
+- **Docs** (grounding): new [ADR-0046](docs/adr/0046-verifiable-claim-level-grounding.md),
+  *Verifiable claim-level grounding* (Proposed). It records the shape of a
+  per-claim replacement for the sentence-level lexical gate: atomic claims with
+  a character span into the answer and their `[n]` markers, a three-way verdict
+  (`supported` / `contradicted` / `unverifiable`) instead of today's
+  supported-or-unsupported, a `ClaimVerifier` interface with an HTTP NLI backend
+  preferred over the LLM judge on cost grounds, an `open|closed` verifier failure
+  policy, a calibrated abstention threshold taken from the T2.2 sweep rather
+  than hand-set, and an optional hashed `grounding` section in the
+  Decision_Receipt that keeps `version` at 1 because an added optional field is
+  not an incompatible change. No behaviour change and no new variable yet — the
+  ADR fixes the design before the modules exist, and it states the limits
+  (decomposition is itself a judgement, cited evidence is not truth, evidence
+  hashes age with the source) as well as what is decided.
+- **Docs** (provenance): new
+  [ADR-0047](docs/adr/0047-value-level-provenance-and-argument-policies.md),
+  *Value-level provenance and argument policies* (Proposed). It records the
+  CaMeL-shaped data-flow control the platform is missing between its two
+  existing ones: the execution taint (ADR 0032) is a per-run boolean that
+  cannot tell a user-typed argument from one a retrieved document dictated,
+  and declarative tool authorization (ADR 0011) sees argument names and flat
+  constraints but no origin. The ADR adds a two-valued `ProvenanceLabel` with
+  a join semilattice, a per-execution value registry keyed by normalized
+  content hash plus extracted entities (e-mail, URL, IBAN, phone — reusing
+  `findPiiMatches`), additive `argumentRules` on a tool-authz rule with
+  `requireOrigin` and `onViolation: approval|deny`, a quarantined `llm` node
+  shape returning only schema-typed values, harness-side enforcement behind
+  `TAINT_AGENT_HARNESS` (default off), and an optional hashed
+  `information_flow` section in the Decision_Receipt that keeps `version` at
+  1. The existing taint stays as it is; where both controls apply the
+  stricter wins; nothing configured means byte-identical behaviour. No
+  behaviour change and no new variable yet — the ADR fixes the design before
+  the modules exist, and it states the limits (provenance is best-effort, a
+  reformulated value escapes lookup, the trusted user is a policy fiction) as
+  well as what is decided.
+- **Docs** (code mode): new
+  [ADR-0048](docs/adr/0048-tool-programs-in-the-sandbox.md),
+  *Tool programs in the sandbox* (Proposed). It records the shape of a code
+  mode for tools: a node opts in with `config.codeMode`
+  (`enabled`/`tools`), the model then gets one `run_tool_program` tool whose
+  JavaScript runs in the existing hardened container, and every tool call the
+  program makes returns over a stdio JSON-RPC bridge through the same chain
+  the deterministic tool node applies — tool authorization, argument
+  policies, taint, approval, egress DLP, trace and audit — so receipts and
+  the `information_flow` attestation cover code mode without new fields.
+  Allow-list membership is checked before the chain, never instead of it;
+  code mode pins `network: none` even where the sandbox allows egress;
+  budgets (calls, frame size, output, time) bound the program; the autonomy
+  decision of the sandbox policy still gates running model-authored code at
+  all, and per-call approvals still gate each consequential action inside it.
+  Only the emitted final value reaches the model context — the token
+  argument and a security property at once. No behaviour change and no new
+  variable yet — the ADR fixes the design before the modules exist, and it
+  states the limits (provenance stays best-effort through reformatting, the
+  container remains the escape boundary, the debug trace becomes the primary
+  diagnostic surface) as well as what is decided.
+
+### Fixed
+
+- **Search**: the stored quantization of an existing collection is no longer overwritten by the
+  server default (`QUANTIZATION`) or an `X-Quantization` header on the next ingest. Before, a
+  collection without a `bit_vector` column could be flagged `binary` and then fail its upserts, and
+  a binary collection could silently lose its two-stage search. Existing collections keep what
+  their table has; use `quantization:binary` to convert one.
+
 ## [0.32.5] - 2026-12-01
 
 ### Changed
@@ -30,6 +791,18 @@ releases:
   (`eval-ablations.yml`). Thresholds and measured configurations are unchanged.
 - **Eval harness**: `retrieval.ts` gains `--shard i/n`/`--shard-out` and
   `--merge` for splitting one run across runners with identical results.
+
+### Docs
+
+- **Runtime** (groundedness): the module header of
+  `apps/runtime/src/graph/groundedness.ts` described only the lexical
+  heuristic ("no embeddings, a judge-based scorer can be layered on later"),
+  which has been stale since `GROUNDEDNESS_TYPE` gained `semantic` and `llm`.
+  It now documents the two modes (`annotate`/`block`) and the three scoring
+  types (`lexical` default, `semantic` via an injected embedder, `llm` via a
+  judge model, both falling back to lexical). `docs/CAPABILITIES.md` made the
+  same incomplete claim ("semantically or by judge model") and now names the
+  lexical default and `GROUNDEDNESS_TYPE`. No behaviour change.
 
 ## [0.32.4] - 2026-12-01
 
@@ -1026,7 +1799,7 @@ releases:
 
 - **Search** (`apps/search`): embedding, rerank, sparse and tokenize requests
   sent no `Authorization` header and therefore failed with HTTP 401 against
-  backends that require authentication (such as a LiteLLM proxy). The new
+  backends that require authentication (such as an LLM gateway). The new
   optional configuration `EMBED_API_KEY`, `EMBED_FALLBACK_API_KEY`,
   `RERANK_API_KEY`, `RERANK_FALLBACK_API_KEY`, `SPARSE_API_KEY` and
   `TOKENIZE_API_KEY` pass a bearer token to the respective upstream; when unset
@@ -1109,7 +1882,7 @@ releases:
 
 ### Added
 
-- **Runtime** (media tools): a `mediaTools` entry declares the wire protocol its model speaks with `mode: chat` (default, unchanged) | `image-generation` | `image-edit`. The two image modes build an image model with `createImageProvider()` (`openai`/`ollama` only, with keep-alive, endpoint load tracking and the egress fetch) and call `/images/generations` or `/images/edits`, so a dedicated image server that exposes no chat route (mflux behind LiteLLM, DALL·E, gpt-image) can serve a media tool at all — previously every media tool went through `generateText()`, which only ever produced a picture because the Google provider honours `responseModalities`.
+- **Runtime** (media tools): a `mediaTools` entry declares the wire protocol its model speaks with `mode: chat` (default, unchanged) | `image-generation` | `image-edit`. The two image modes build an image model with `createImageProvider()` (`openai`/`ollama` only, with keep-alive, endpoint load tracking and the egress fetch) and call `/images/generations` or `/images/edits`, so a dedicated image server that exposes no chat route (mflux behind a gateway, DALL·E, gpt-image) can serve a media tool at all — previously every media tool went through `generateText()`, which only ever produced a picture because the Google provider honours `responseModalities`.
 - **Runtime** (media tools): `defaultSize` (`WxH`) pins the output size at the operator instead of the model — a ratio the model invents is rejected by every strict server — and `maxInputImages` caps an edit call at 1..4 pictures. `imageDescription` overrides the tool description shown to the hosting model.
 - **Runtime** (media tools): `img-N` references now resolve to images already present in the conversation even without `imageInspection`. `registerInlineImages()` parks the bytes without rewriting the messages, so a vision-capable responder still sees the picture while the edit tool resolves the reference. The `image` argument is optional: omitted, the newest image in the conversation is edited, which is what "mache es heller" means.
 

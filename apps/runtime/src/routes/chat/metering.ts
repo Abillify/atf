@@ -38,11 +38,14 @@ import type { Metrics } from "../../observability/metrics.js";
 import { formatCostWithCurrency } from "../../util/currency.js";
 import type { CanaryManager, Variant } from "../../graph/canary.js";
 import type { ReplayService } from "../../graph/replay.js";
+import { isMetadataOnlyContentLogging } from "../../types/content-logging.js";
 import type { Judge } from "../../eval/eval-runner.js";
 import type { ModelQualityRegistry } from "../../graph/model-quality.js";
 import type { ByokResolver } from "../../graph/tenant-provider-keys.js";
 import type { IdempotencyStore } from "../../graph/idempotency-store.js";
 import { createProgressWriteThrottle, type JobStore } from "../../graph/job-store.js";
+import { combineAbortSignals } from "../../graph/exec-runtime.js";
+import { registerJobAbortController } from "./job-cancellation.js";
 import { registerHarnessProgressSink } from "../../graph/agent-harness/progress-event.js";
 import type { LlmConfig } from "../../types/flow.js";
 import {
@@ -52,6 +55,7 @@ import {
 } from "../../graph/verified-execution-context.js";
 import { InputGuardrail } from "../../graph/input-guardrails.js";
 import type { ModelInputClassify } from "../../graph/input-guardrail-model.js";
+import type { ExternalGuardrailClient } from "../../graph/external-guardrails.js";
 import type { GuardrailPolicyService } from "../../graph/guardrail-policy.js";
 import type {
   FlowGuardrailResolver,
@@ -59,6 +63,9 @@ import type {
 } from "../../graph/flow-guardrail-resolver.js";
 import type { MemoryStore } from "../../graph/memory-store.js";
 import { resolveMemoryScope } from "../../graph/memory-store.js";
+import type { DebugTraceStore } from "../../monitoring/debug-trace-store.js";
+import type { NodeDiagnosticInput } from "../../types/debug-trace.js";
+import { createLogger } from "../../observability/logger.js";
 import type { MemoryExtract } from "../../graph/memory-extractor.js";
 import type { AbManager } from "../../graph/flow-ab.js";
 import type { FlowDefinition } from "../../types/flow.js";
@@ -106,8 +113,14 @@ export interface ChatRouterOptions {
   canaryJudge?: Judge;
   inputGuardrail?: InputGuardrail;
   inputGuardrailMode?: "flag" | "block";
+  /** External guardrail providers (GUARDRAIL_PROVIDERS, T14.9). */
+  externalGuardrails?: ExternalGuardrailClient;
   inputGuardrailClassify?: ModelInputClassify;
   inputGuardrailModelMinScore?: number;
+  /** See evaluateInputGuardrail — INPUT_GUARDRAIL_MODEL_INVOCATION (T1.2). */
+  inputGuardrailModelInvocation?: "gray-zone" | "always" | "sample";
+  /** See evaluateInputGuardrail — INPUT_GUARDRAIL_MODEL_SAMPLE_RATE (T1.2). */
+  inputGuardrailModelSampleRate?: number;
   guardrailPolicy?: GuardrailPolicyService;
   flowGuardrailResolver?: FlowGuardrailResolver;
   /**
@@ -130,6 +143,19 @@ export interface ChatRouterOptions {
   memoryStore?: MemoryStore;
   memoryAutoCapture?: boolean;
   memoryExtractor?: MemoryExtract;
+  /**
+   * Durable-memory behaviour when the run's execution taint fired (untrusted
+   * content reached the model). `allow` (default) keeps the historical
+   * behaviour; `skip` suppresses automatic memory writes for tainted runs
+   * (MEMORY_CAPTURE_ON_TAINT). Without a taint record nothing changes.
+   */
+  memoryCaptureOnTaint?: "allow" | "skip";
+  /**
+   * Debug trace store — used to record a node diagnostic when memory capture
+   * is skipped for a tainted run (see MEMORY_CAPTURE_ON_TAINT). Optional; the
+   * skip still happens (with metric + log) when absent.
+   */
+  debugTraceStore?: DebugTraceStore;
   abManager?: AbManager;
   modelQuality?: ModelQualityRegistry;
   /** Declarative cost/quality SLO registry (records quality + cost per flow). */
@@ -178,7 +204,16 @@ export interface ChatRouterOptions {
 type GuardrailRequestCtxPatch = Partial<Pick<RequestContext, "requestParams">>;
 
 export type GuardrailResult =
-  | { blocked: false; requestCtxPatch?: GuardrailRequestCtxPatch }
+  | {
+      blocked: false;
+      requestCtxPatch?: GuardrailRequestCtxPatch;
+      /**
+       * Externally redacted replacement messages (T14.9). Set only when an
+       * external provider returned `redact` for the input direction; the
+       * route must use these messages for the rest of the request.
+       */
+      messages?: ChatCompletionRequest["messages"];
+    }
   | { blocked: true; response: Response };
 
 /**
@@ -192,8 +227,30 @@ export async function evaluateInputGuardrail(opts: {
   ctx: Context;
   inputGuardrail?: InputGuardrail;
   inputGuardrailMode: "flag" | "block";
+  /**
+   * External guardrail providers (T14.9, GUARDRAIL_PROVIDERS). When set,
+   * every user message is checked in parallel against the providers
+   * subscribed to the `input` direction; scores combine into the existing
+   * chain by `max`, an explicit `block` verdict blocks the request, and a
+   * `redact` verdict replaces the message text with the redacted copy.
+   */
+  externalGuardrails?: ExternalGuardrailClient;
   inputGuardrailClassify?: ModelInputClassify;
   inputGuardrailModelMinScore: number;
+  /**
+   * When the model classifier runs (T1.2, INPUT_GUARDRAIL_MODEL_INVOCATION).
+   * `gray-zone` (default, historical) only calls it once the heuristic score
+   * reaches `inputGuardrailModelMinScore`; `always` calls it for every
+   * request; `sample` calls it on a random fraction of requests.
+   */
+  inputGuardrailModelInvocation?: "gray-zone" | "always" | "sample";
+  /** Fraction (0-1) of sampled requests in `sample` mode. Default 0. */
+  inputGuardrailModelSampleRate?: number;
+  /**
+   * Injectable random source for `sample` mode (deterministic tests).
+   * Defaults to `Math.random`.
+   */
+  inputGuardrailRandom?: () => number;
   guardrailPolicy?: GuardrailPolicyService;
   metrics?: Metrics;
 }): Promise<GuardrailResult> {
@@ -201,10 +258,15 @@ export async function evaluateInputGuardrail(opts: {
     messages,
     flowId,
     ctx,
+    requestCtx,
     inputGuardrail,
     inputGuardrailMode,
+    externalGuardrails,
     inputGuardrailClassify,
     inputGuardrailModelMinScore,
+    inputGuardrailModelInvocation = "gray-zone",
+    inputGuardrailModelSampleRate = 0,
+    inputGuardrailRandom = Math.random,
     guardrailPolicy,
     metrics,
   } = opts;
@@ -224,24 +286,127 @@ export async function evaluateInputGuardrail(opts: {
   })();
   const effectiveInputMode = inputOverride?.mode ?? inputGuardrailMode;
 
-  if (effectiveInputGuardrail === undefined) {
-    return { blocked: false };
+  // T14.9: external guardrail providers. Runs independently of the
+  // heuristic layer — GUARDRAIL_PROVIDERS works even with
+  // INPUT_GUARDRAILS_ENABLED=false. Each user message is checked once
+  // against all providers subscribed to `input` (parallel); an explicit
+  // `block` verdict rejects the request, a `redact` verdict replaces the
+  // message text with the redacted copy before anything downstream sees it.
+  let effectiveMessages = messages;
+  let externalRedactionApplied = false;
+  let externalScore = 0;
+  const externalCategories: string[] = [];
+  if (externalGuardrails !== undefined) {
+    const userIndices: number[] = [];
+    messages.forEach((m, i) => {
+      if (m.role === "user") userIndices.push(i);
+    });
+    const outcomes = await Promise.all(
+      userIndices.map((i) => {
+        const content = messages[i]?.content;
+        return externalGuardrails.check("input", typeof content === "string" ? content : "", {
+          flow: flowId,
+          ...(requestCtx.clientId !== undefined
+            ? { tenant: requestCtx.clientId }
+            : {}),
+        });
+      }),
+    );
+    const replacements = new Map<number, string>();
+    for (let k = 0; k < userIndices.length; k++) {
+      const outcome = outcomes[k];
+      const index = userIndices[k];
+      if (outcome === undefined || index === undefined) continue;
+      if (outcome.score > externalScore) externalScore = outcome.score;
+      for (const category of outcome.categories) {
+        if (!externalCategories.includes(category)) {
+          externalCategories.push(category);
+        }
+      }
+      if (outcome.decision === "block") {
+        metrics?.recordRejected("external_input_guardrail");
+        const blockedCategories = outcome.verdicts
+          .map((v) => v.category)
+          .filter((c): c is string => c !== undefined);
+        return {
+          blocked: true,
+          response: ctx.json(
+            {
+              error: {
+                message:
+                  blockedCategories.length > 0
+                    ? `Request was blocked by an external guardrail provider (${blockedCategories.join(", ")}).`
+                    : "Request was blocked by an external guardrail provider.",
+                type: "invalid_request_error",
+              },
+            },
+            422,
+          ),
+        };
+      }
+      if (outcome.decision === "redact" && outcome.redacted) {
+        replacements.set(index, outcome.text);
+      }
+    }
+    if (replacements.size > 0) {
+      effectiveMessages = messages.map((m, i) => {
+        const replacement = replacements.get(i);
+        return replacement === undefined ? m : { ...m, content: replacement };
+      });
+      externalRedactionApplied = true;
+    }
   }
 
-  const scan = effectiveInputGuardrail.scan(messages);
+  if (effectiveInputGuardrail === undefined) {
+    if (externalScore <= 0 && !externalRedactionApplied) {
+      return { blocked: false };
+    }
+    return {
+      blocked: false,
+      ...(effectiveMessages !== messages ? { messages: effectiveMessages } : {}),
+      requestCtxPatch: {
+        requestParams: {
+          ...(externalScore > 0
+            ? {
+                inputRiskScore: externalScore,
+                inputRiskSignals: externalCategories.map(
+                  (c) => `external:${c}`,
+                ),
+              }
+            : {}),
+          ...(externalRedactionApplied
+            ? { inputExternalRedaction: true }
+            : {}),
+        },
+      },
+    };
+  }
+
+  const scan = effectiveInputGuardrail.scan(effectiveMessages);
 
   const blockThreshold = effectiveInputGuardrail.threshold;
-  let combinedScore = scan.score;
+  let combinedScore = Math.max(scan.score, externalScore);
   let modelMatched: string[] = [];
   // Extra trace-requestParams from the model layer (degradation diagnosis,
   // chunk count) — recorded even when the combined score itself is 0 so every
   // fail-open case leaves a trace diagnosis (Requirement 7.5).
   let modelDiagnostics: Record<string, unknown> | undefined;
-  if (
+  // T1.2: when the model classifier runs. `gray-zone` (default, historical)
+  // gates on the heuristic score; `always` calls it for every request so a
+  // reworded injection the regex misses still gets a model opinion; `sample`
+  // calls it on a random fraction. The combination below stays
+  // max(heuristic, model) in every mode.
+  const runModelClassifier =
     inputGuardrailClassify !== undefined &&
-    scan.score >= inputGuardrailModelMinScore
-  ) {
-    const userText = messages
+    (inputGuardrailModelInvocation === "always" ||
+      (inputGuardrailModelInvocation === "sample" &&
+        inputGuardrailRandom() < inputGuardrailModelSampleRate) ||
+      (inputGuardrailModelInvocation === "gray-zone" &&
+        scan.score >= inputGuardrailModelMinScore));
+  if (runModelClassifier) {
+    // The externally redacted copy when one exists — the classifier must see
+    // exactly what the flow will see (T14.9).
+    const userText = effectiveMessages
       .filter((m) => m.role === "user")
       .map((m) => (typeof m.content === "string" ? m.content : ""))
       .join("\n");
@@ -278,10 +443,18 @@ export async function evaluateInputGuardrail(opts: {
     }
   }
   const combinedFlagged = combinedScore >= blockThreshold;
-  const combinedSignals = [...scan.matched, ...modelMatched];
+  const combinedSignals = [
+    ...scan.matched,
+    ...modelMatched,
+    ...externalCategories.map((c) => `external:${c}`),
+  ];
 
   let requestCtxPatch: GuardrailRequestCtxPatch | undefined;
-  if (combinedScore > 0 || modelDiagnostics !== undefined) {
+  if (
+    combinedScore > 0 ||
+    modelDiagnostics !== undefined ||
+    externalRedactionApplied
+  ) {
     if (combinedScore > 0) {
       metrics?.recordCounter("aiperator_input_guardrail_total", {
         result: combinedFlagged ? "flagged" : "scanned",
@@ -294,6 +467,9 @@ export async function evaluateInputGuardrail(opts: {
               inputRiskScore: combinedScore,
               inputRiskSignals: combinedSignals,
             }
+          : {}),
+        ...(externalRedactionApplied
+          ? { inputExternalRedaction: true }
           : {}),
         ...(modelDiagnostics ?? {}),
       },
@@ -317,7 +493,11 @@ export async function evaluateInputGuardrail(opts: {
     };
   }
 
-  return { blocked: false, requestCtxPatch };
+  return {
+    blocked: false,
+    ...(effectiveMessages !== messages ? { messages: effectiveMessages } : {}),
+    requestCtxPatch,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -596,6 +776,61 @@ export function resolveFlowRouting(opts: {
 // Finalize (post-execution side-effects)
 // ---------------------------------------------------------------------------
 
+/**
+ * Node id used for the memory-capture-skipped diagnostic in the debug trace.
+ * Not a flow node — a synthetic post-execution marker, following the reserved
+ * `__request__`/`__response__` boundary-node convention.
+ */
+const MEMORY_CAPTURE_NODE_ID = "__memory_capture__";
+
+const memoryCaptureLog = createLogger("info");
+
+/**
+ * Records that durable memory capture was suppressed for a tainted run
+ * (`MEMORY_CAPTURE_ON_TAINT=skip`): the metric counter, an info log, and —
+ * when a debug trace store is wired — a node diagnostic on the trace. The
+ * diagnostic goes through `upsertNode`, which is a no-op when no trace exists
+ * for the execution (e.g. tracing disabled), so this never throws.
+ */
+function recordMemoryCaptureSkipped(opts: {
+  metrics?: Metrics;
+  debugTraceStore?: DebugTraceStore;
+  executionId: string;
+  flowId: string;
+  clientId?: string;
+  sources: readonly string[];
+}): void {
+  opts.metrics?.recordCounter("atf_memory_capture_skipped_total", {
+    reason: "taint",
+  });
+  memoryCaptureLog.info("Memory capture skipped for tainted execution", {
+    executionId: opts.executionId,
+    flowId: opts.flowId,
+    ...(opts.clientId !== undefined ? { clientId: opts.clientId } : {}),
+    taintSources: [...opts.sources],
+  });
+  if (opts.debugTraceStore === undefined) return;
+  const diagnostic: NodeDiagnosticInput = {
+    level: "info",
+    code: "memory_capture_skipped_taint",
+    message:
+      "Durable memory capture was skipped because untrusted content reached " +
+      "the model during this run (MEMORY_CAPTURE_ON_TAINT=skip).",
+    details: { reason: "taint", sources: [...opts.sources] },
+  };
+  const now = new Date().toISOString();
+  opts.debugTraceStore.upsertNode(opts.executionId, {
+    node_id: MEMORY_CAPTURE_NODE_ID,
+    node_type: "memory-capture",
+    status: "completed",
+    started_at: now,
+    finished_at: now,
+    latency_ms: 0,
+    tool_calls: [],
+    diagnostics: [{ ...diagnostic, at: now }],
+  });
+}
+
 export interface FinalizeOpts {
   requestCtx: RequestContext;
   messages: ChatCompletionRequest["messages"];
@@ -614,6 +849,12 @@ export interface FinalizeOpts {
   memoryStore?: MemoryStore;
   memoryAutoCapture: boolean;
   memoryExtractor?: MemoryExtract;
+  /** See ChatRouterOptions.memoryCaptureOnTaint — defaults to `allow`. */
+  memoryCaptureOnTaint?: "allow" | "skip";
+  /** See ChatRouterOptions.debugTraceStore — optional diagnostic sink. */
+  debugTraceStore?: DebugTraceStore;
+  /** Metrics sink for the capture-skipped counter; absent = no counter. */
+  metrics?: Metrics;
   idempotencyStore?: IdempotencyStore;
   idempotencyKey?: string;
   flowToRun: string;
@@ -652,6 +893,9 @@ export function createFinalize(
     memoryStore,
     memoryAutoCapture,
     memoryExtractor,
+    memoryCaptureOnTaint = "allow",
+    debugTraceStore,
+    metrics,
     idempotencyStore,
     idempotencyKey,
     flowToRun,
@@ -666,6 +910,9 @@ export function createFinalize(
 
     const boundaryMeta = {
       flowId: flowToRun,
+      ...(requestCtx.contentLogging !== undefined
+        ? { contentLogging: requestCtx.contentLogging }
+        : {}),
       ...(requestCtx.clientId !== undefined
         ? { tenantId: requestCtx.clientId }
         : {}),
@@ -770,17 +1017,27 @@ export function createFinalize(
     }
     if (replayService !== undefined) {
       try {
-        const verifiedContext = createVerifiedExecutionContext(requestCtx, executionContextSecret);
+        // T14.12: a metadata-only tenant never has prompt/response text in the
+        // replay store. The snapshot itself stays (execution id, flow, timing,
+        // subject identity for erasure) with an explicit marker so replay and
+        // the optimizer report "content not stored" instead of an empty run.
+        const metadataOnly = isMetadataOnlyContentLogging(
+          requestCtx.contentLogging,
+        );
+        const verifiedContext = metadataOnly
+          ? undefined
+          : createVerifiedExecutionContext(requestCtx, executionContextSecret);
         const replayMetadata = { ...metadata };
         delete replayMetadata.__token;
         delete replayMetadata.__verifiedContext;
         if (verifiedContext !== undefined) replayMetadata.__verifiedContext = verifiedContext;
+        if (metadataOnly) replayMetadata.content_logging = "metadata-only";
         await replayService.capture({
           executionId: requestCtx.executionId,
           flowId: flowToRun,
-          messages,
+          messages: metadataOnly ? [] : messages,
           ...(Object.keys(replayMetadata).length > 0 ? { metadata: replayMetadata } : {}),
-          responseText,
+          responseText: metadataOnly ? "" : responseText,
           createdAt: new Date().toISOString(),
           ...(requestCtx.clientId !== undefined
             ? { tenantId: requestCtx.clientId }
@@ -794,45 +1051,89 @@ export function createFinalize(
       }
     }
 
-    // Long-term memory auto-capture
+    // Long-term memory auto-capture.
+    // MEMORY_CAPTURE_ON_TAINT=skip: a run whose execution taint fired (see
+    // `graph/execution-taint.ts`) had untrusted content reach the model, so
+    // persisting facts extracted from its answer would make a prompt injection
+    // durable (memory poisoning). The taint travels back on the shared request
+    // context (`ctx.executionTaint`, attached by the engine at run start) — no
+    // new global state. Without a taint record (taint tracking off) the
+    // behaviour is unchanged, and `allow` (the default) never skips.
     if (
       memoryStore !== undefined &&
       memoryAutoCapture &&
       memoryExtractor !== undefined &&
       !hadError
     ) {
-      const scope = resolveMemoryScope(requestCtx);
-      if (scope !== undefined) {
-        const lastUser = [...messages].reverse().find((m) => m.role === "user");
-        const lastUserContent = lastUser?.content;
-        const text =
-          typeof lastUserContent === "string"
-            ? lastUserContent
-            : Array.isArray(lastUserContent)
+      if (
+        memoryCaptureOnTaint === "skip" &&
+        requestCtx.executionTaint?.tainted === true
+      ) {
+        recordMemoryCaptureSkipped({
+          metrics,
+          debugTraceStore,
+          executionId: requestCtx.executionId,
+          flowId: flowToRun,
+          ...(requestCtx.clientId !== undefined
+            ? { clientId: requestCtx.clientId }
+            : {}),
+          sources: requestCtx.executionTaint.sources,
+        });
+      } else {
+        const scope = resolveMemoryScope(requestCtx);
+        if (scope !== undefined) {
+          const lastUser = [...messages].reverse().find(
+            (m) => m.role === "user",
+          );
+          const lastUserContent = lastUser?.content;
+          const text =
+            typeof lastUserContent === "string"
               ? lastUserContent
-                  .map((b) => {
-                    const bb = b as { type?: string; text?: string };
-                    return bb.type === "text" ? (bb.text ?? "") : "";
-                  })
-                  .join(" ")
-              : "";
-        if (text.trim().length > 0) {
-          try {
-            const facts = await memoryExtractor({
-              userMessage: text,
-              ...(responseText.trim().length > 0
-                ? { assistantMessage: responseText }
-                : {}),
-            });
-            for (const fact of facts) {
-              const id = crypto
-                .createHash("sha256")
-                .update(fact.toLowerCase())
-                .digest("hex");
-              await memoryStore.remember(scope, fact, { kind: "fact", id });
+              : Array.isArray(lastUserContent)
+                ? lastUserContent
+                    .map((b) => {
+                      const bb = b as { type?: string; text?: string };
+                      return bb.type === "text" ? (bb.text ?? "") : "";
+                    })
+                    .join(" ")
+                : "";
+          if (text.trim().length > 0 && memoryStore.captureTurn !== undefined) {
+            // MEMORY_CONSOLIDATION=on (ADR 0052): operations against the facts
+            // already stored, with the run's provenance. Never throws.
+            const taint = requestCtx.executionTaint;
+            await memoryStore.captureTurn(
+              scope,
+              {
+                userMessage: text,
+                ...(responseText.trim().length > 0
+                  ? { assistantMessage: responseText }
+                  : {}),
+              },
+              {
+                sourceExecutionId: requestCtx.executionId,
+                ...(taint !== undefined
+                  ? { sourceTrust: taint.tainted ? ("untrusted" as const) : ("trusted" as const) }
+                  : {}),
+              },
+            );
+          } else if (text.trim().length > 0) {
+            try {
+              const facts = await memoryExtractor({
+                userMessage: text,
+                ...(responseText.trim().length > 0
+                  ? { assistantMessage: responseText }
+                  : {}),
+              });
+              for (const fact of facts) {
+                const id = crypto
+                  .createHash("sha256")
+                  .update(fact.toLowerCase())
+                  .digest("hex");
+                await memoryStore.remember(scope, fact, { kind: "fact", id });
+              }
+            } catch {
+              /* memory capture is best-effort */
             }
-          } catch {
-            /* memory capture is best-effort */
           }
         }
       }
@@ -855,10 +1156,13 @@ export function createFinalize(
 
     // Shadow mode: fire-and-forget quality comparison AFTER production response
     // is committed. Never affects the production response path or latency.
+    // T14.12: skipped for metadata-only tenants — a comparison record carries
+    // the query preview and both answers, which such a tenant must not store.
     if (
       shadowModeService?.runner !== undefined &&
       !hadError &&
-      responseText.trim().length > 0
+      responseText.trim().length > 0 &&
+      !isMetadataOnlyContentLogging(requestCtx.contentLogging)
     ) {
       const shadowConfigs = shadowModeService.configs();
       // Forward the caller's SSO token to the shadow run (via the replay
@@ -979,6 +1283,20 @@ async function runJobAttempt(opts: {
     (progress) => progressThrottle.submit(progress),
   );
 
+  // Background cancellation (T14.13): a `POST /v1/responses/:id/cancel` on
+  // THIS replica aborts the attempt through this controller. The signal is
+  // combined with any pre-existing one (a client disconnect still works) and
+  // flows into the engine via `RequestContext.abortSignal`. A cancel landing
+  // on another replica cannot reach this controller — there the store-level
+  // `cancelled` state plus the lifecycle guards settle the matter (see
+  // `job-cancellation.ts`).
+  const cancelController = new AbortController();
+  const unregisterCancel = registerJobAbortController(jobId, cancelController);
+  requestCtx.abortSignal = combineAbortSignals(
+    requestCtx.abortSignal,
+    cancelController.signal,
+  );
+
   const content: string[] = [];
   let jobError = false;
   let jobUsage: TokenUsage | undefined;
@@ -1008,6 +1326,7 @@ async function runJobAttempt(opts: {
   } finally {
     if (heartbeat !== undefined) clearInterval(heartbeat);
     unregisterProgress();
+    unregisterCancel();
   }
 
   // The harness is done publishing — persist the last snapshot before the

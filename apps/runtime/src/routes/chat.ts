@@ -25,6 +25,7 @@ import {
   AUTH_PRINCIPAL_KEY,
   TRACE_CONTEXT_KEY,
   API_KEY_IDENTITY_KEY,
+  CONTENT_LOGGING_KEY,
 } from "../middleware/auth.js";
 import type { JwtVerifier } from "../middleware/jwt-verifier.js";
 import type { ChatCompletionRequest, TokenUsage } from "../types/openai.js";
@@ -102,9 +103,14 @@ export function createChatRouter(
   const canaryJudge = options?.canaryJudge;
   const inputGuardrail = options?.inputGuardrail;
   const inputGuardrailMode = options?.inputGuardrailMode ?? "flag";
+  const externalGuardrails = options?.externalGuardrails;
   const inputGuardrailClassify = options?.inputGuardrailClassify;
   const inputGuardrailModelMinScore =
     options?.inputGuardrailModelMinScore ?? 0.3;
+  const inputGuardrailModelInvocation =
+    options?.inputGuardrailModelInvocation ?? "gray-zone";
+  const inputGuardrailModelSampleRate =
+    options?.inputGuardrailModelSampleRate ?? 0;
   const guardrailPolicy = options?.guardrailPolicy;
   const flowGuardrailResolver = options?.flowGuardrailResolver;
   const clientToolsEnabled = options?.clientToolsEnabled ?? true;
@@ -116,6 +122,8 @@ export function createChatRouter(
   const memoryStore = options?.memoryStore;
   const memoryAutoCapture = options?.memoryAutoCapture ?? false;
   const memoryExtractor = options?.memoryExtractor;
+  const memoryCaptureOnTaint = options?.memoryCaptureOnTaint ?? "allow";
+  const debugTraceStore = options?.debugTraceStore;
   const modelQuality = options?.modelQuality;
   const sloRegistry = options?.sloRegistry;
   const byokResolver = options?.byokResolver;
@@ -180,7 +188,9 @@ export function createChatRouter(
       );
     }
 
-    const messages = request.messages;
+    // Reassigned when an external guardrail provider redacts the input
+    // (T14.9) — all downstream consumers must see the redacted copy.
+    let messages = request.messages;
     // N-10: relative `/v1/media/<id>` upload links are unreachable for the
     // provider — embed the bytes from the local media store instead.
     // Expired ids become a short text note (see inline-media.ts).
@@ -192,8 +202,8 @@ export function createChatRouter(
     // OpenAI-compatible default: streaming is opt-in. Only stream when the
     // client explicitly requests `stream: true`. A client that omits `stream`
     // (or sets it false) gets a single non-streamed JSON chat.completion — the
-    // behaviour standard OpenAI SDKs / litellm (non-streaming path) expect.
-    // Returning SSE to a non-streaming request makes litellm reject the body
+    // behaviour standard OpenAI SDKs and gateway clients (non-streaming path) expect.
+    // Returning SSE to a non-streaming request makes such clients reject the body
     // with "Empty or invalid response from LLM endpoint" (e.g. Qodo Merge).
     const streamMode = request.stream === true;
 
@@ -225,6 +235,11 @@ export function createChatRouter(
         ? { verifiedTenantId: principal.tenantId }
         : {}),
       ...(apiKeyIdentity !== undefined ? { apiKeyIdentity } : {}),
+      // T14.12: set by the auth middleware for JWT requests whose tenant is
+      // metadata-only; API-key requests carry it on apiKeyIdentity instead.
+      ...(ctx.get(CONTENT_LOGGING_KEY) !== undefined
+        ? { contentLogging: ctx.get(CONTENT_LOGGING_KEY) }
+        : {}),
       trustClientIdentity: trustedIdentityHeaders,
       strictIdentityHeaders,
       identityClaimsVerified: principal?.verified === true,
@@ -278,13 +293,21 @@ export function createChatRouter(
       ctx,
       inputGuardrail,
       inputGuardrailMode,
+      ...(externalGuardrails !== undefined ? { externalGuardrails } : {}),
       inputGuardrailClassify,
       inputGuardrailModelMinScore,
+      inputGuardrailModelInvocation,
+      inputGuardrailModelSampleRate,
       guardrailPolicy,
       metrics,
     });
     if (guardrailResult.blocked) {
       return guardrailResult.response;
+    }
+    // T14.9: an external provider redacted the input — every downstream
+    // consumer (dispatch, cache key, engine, preview) uses the redacted copy.
+    if (guardrailResult.messages !== undefined) {
+      messages = guardrailResult.messages;
     }
     if (guardrailResult.requestCtxPatch?.requestParams) {
       requestCtx.requestParams = {
@@ -381,13 +404,20 @@ export function createChatRouter(
             ? "budget_exceeded"
             : admitted.failure.code === "token_limit"
               ? "token_limit_exceeded"
-              : admitted.failure.code === "capacity"
-                ? "queue_full"
-                : admitted.failure.code === "compliance"
-                  ? "compliance_policy"
-                  : "forbidden";
+              : admitted.failure.code === "rate_limit"
+                ? "rate_limited"
+                : admitted.failure.code === "capacity"
+                  ? "queue_full"
+                  : admitted.failure.code === "compliance"
+                    ? "compliance_policy"
+                    : "forbidden";
         metrics?.recordRejected(rejectionReason);
         if (admitted.failure.status === 503) ctx.header("Retry-After", "5");
+        if (admitted.failure.status === 429)
+          ctx.header(
+            "Retry-After",
+            String(admitted.failure.retryAfterSeconds ?? 1),
+          );
         return ctx.json(
           {
             error: {
@@ -397,9 +427,11 @@ export function createChatRouter(
                   ? "not_found_error"
                   : admitted.failure.status === 402
                     ? "insufficient_quota"
-                    : admitted.failure.status === 503
-                      ? "overloaded_error"
-                      : "permission_error",
+                    : admitted.failure.status === 429
+                      ? "rate_limit_error"
+                      : admitted.failure.status === 503
+                        ? "overloaded_error"
+                        : "permission_error",
             },
           },
           admitted.failure.status,
@@ -581,6 +613,9 @@ export function createChatRouter(
     // Emit the synthetic request boundary node
     const boundaryMeta = {
       flowId: flowToRun,
+      ...(requestCtx.contentLogging !== undefined
+        ? { contentLogging: requestCtx.contentLogging }
+        : {}),
       ...(requestCtx.clientId !== undefined
         ? { tenantId: requestCtx.clientId }
         : {}),
@@ -642,6 +677,9 @@ export function createChatRouter(
       memoryStore,
       memoryAutoCapture,
       memoryExtractor,
+      memoryCaptureOnTaint,
+      ...(debugTraceStore !== undefined ? { debugTraceStore } : {}),
+      ...(metrics !== undefined ? { metrics } : {}),
       idempotencyStore,
       idempotencyKey,
       flowToRun,
@@ -722,6 +760,7 @@ export function createChatRouter(
           monitoring,
           runtimeGuardrailOverride,
           metrics,
+          ...(externalGuardrails !== undefined ? { externalGuardrails } : {}),
           llmStreamFallbackPolicy: options?.llmStreamFallbackPolicy,
         },
         {

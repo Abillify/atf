@@ -68,6 +68,16 @@ interface Co2Report {
   carKmEquivalent: number;
 }
 
+interface SavingsReport {
+  baselineModel: string;
+  actualCost: number;
+  baselineCost: number;
+  totalSavings: number;
+  savingsPercent: number;
+  routingSavings: number;
+  cacheSavings: number;
+}
+
 // ---------------------------------------------------------------------------
 // Fetch helpers
 // ---------------------------------------------------------------------------
@@ -89,6 +99,15 @@ async function fetchCo2Report(token: string | undefined): Promise<Co2Report> {
   const res = await authFetch(backendUrl("/admin/finops/co2"), token);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as { report: Co2Report };
+  return data.report;
+}
+
+/** `null` when the deployment has no `FINOPS_BASELINE_MODEL` (the runtime answers 503). */
+async function fetchSavingsReport(token: string | undefined): Promise<SavingsReport | null> {
+  const res = await authFetch(backendUrl("/admin/finops/savings"), token);
+  if (res.status === 503) return null;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as { report: SavingsReport };
   return data.report;
 }
 
@@ -150,8 +169,45 @@ export function FinOpsPanel(): React.JSX.Element {
     enabled: ready && isAuthenticated,
   });
 
+  // Shown only when the deployment configured a baseline model.
+  const { data: savings } = useQuery<SavingsReport | null, Error>({
+    queryKey: ["finops-savings"],
+    queryFn: () => fetchSavingsReport(token),
+    enabled: ready && isAuthenticated,
+  });
+
   return (
     <div className="flex flex-col gap-4">
+      {savings && (
+        <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
+          <h3 className="mb-2 text-sm font-semibold text-foreground">
+            {translate("finOpsPanel.savingsTitle", { baseline: savings.baselineModel })}
+          </h3>
+          <div className="flex flex-wrap items-center gap-6">
+            <div className="flex flex-col">
+              <span className="text-xs text-muted-foreground">{translate("finOpsPanel.savingsTotal")}</span>
+              <span className="text-2xl font-bold text-success">
+                {savings.totalSavings.toFixed(2)} ({savings.savingsPercent.toFixed(1)} %)
+              </span>
+            </div>
+            <div className="flex flex-col">
+              <span className="text-xs text-muted-foreground">{translate("finOpsPanel.savingsRouting")}</span>
+              <span className="text-lg text-foreground">{savings.routingSavings.toFixed(2)}</span>
+            </div>
+            <div className="flex flex-col">
+              <span className="text-xs text-muted-foreground">{translate("finOpsPanel.savingsCache")}</span>
+              <span className="text-lg text-foreground">{savings.cacheSavings.toFixed(2)}</span>
+            </div>
+            <div className="flex flex-col">
+              <span className="text-xs text-muted-foreground">{translate("finOpsPanel.savingsActual")}</span>
+              <span className="text-lg text-foreground">
+                {savings.actualCost.toFixed(2)} / {savings.baselineCost.toFixed(2)}
+              </span>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Budget burn-rate forecast */}
       <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
         <h3 className="mb-2 text-sm font-semibold text-foreground">

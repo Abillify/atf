@@ -1832,6 +1832,73 @@ export const MIGRATIONS: readonly Migration[] = [
          CHECK (status IN ('running', 'completed', 'error', 'aborted'))`,
     ],
   },
+  {
+    version: 57,
+    name: "hierarchical budgets: api-key attribution + cost/rate limits",
+    statements: [
+      // T14.6: per-API-key cost budgets need spend rows attributed to the key
+      // that issued the call. `api_keys.id` is resolved during authentication
+      // and recorded on each ledger row. Additive columns; existing rows keep
+      // NULL (unattributed) and are excluded from apiKey-scope aggregation.
+      `ALTER TABLE cost_ledger ADD COLUMN IF NOT EXISTS api_key_id TEXT`,
+      `CREATE INDEX IF NOT EXISTS cost_ledger_api_key_window_idx
+         ON cost_ledger (api_key_id, created_at DESC)`,
+      // Cost budgets alongside token budgets on limit rules. 0 = no cost cap,
+      // which is the value every pre-existing rule gets.
+      `ALTER TABLE token_limits ADD COLUMN IF NOT EXISTS limit_cost NUMERIC(14,6) NOT NULL DEFAULT 0`,
+      // Per-minute rate limits (requests / tokens) for apiKey & provider scopes.
+      // 0 = unset, so pre-existing rules are unaffected.
+      `ALTER TABLE token_limits ADD COLUMN IF NOT EXISTS limit_rpm BIGINT NOT NULL DEFAULT 0`,
+      `ALTER TABLE token_limits ADD COLUMN IF NOT EXISTS limit_tpm BIGINT NOT NULL DEFAULT 0`,
+      // Calendar (timezone-aligned) windows alongside the existing rolling
+      // ones. Existing rows default to 'rolling' and keep their semantics.
+      `ALTER TABLE token_limits ADD COLUMN IF NOT EXISTS period_kind TEXT NOT NULL DEFAULT 'rolling'`,
+      // The combo uniqueness must include period_kind: a rolling-day and a
+      // calendar-day limit for the same scope/model are distinct rules.
+      `DROP INDEX IF EXISTS token_limits_combo_idx`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS token_limits_combo_idx
+         ON token_limits (scope_type, COALESCE(scope_id, ''), COALESCE(model, ''), period, period_kind)`,
+    ],
+  },
+  {
+    version: 58,
+    name: "per-tenant / per-api-key content logging mode",
+    statements: [
+      // T14.12: tenants (or single API keys) may opt out of having prompt /
+      // response TEXT persisted in the runtime's own stores (debug trace,
+      // replay, execution history, shadow comparisons, response caches).
+      // NULL means "not set" — a key inherits its tenant's value, a tenant
+      // without a value behaves exactly like 'full' (the unchanged default).
+      // The CHECK only allows the two documented modes; anything else fails
+      // loudly at the database boundary.
+      `ALTER TABLE tenants ADD COLUMN IF NOT EXISTS content_logging TEXT
+         CHECK (content_logging IN ('full', 'metadata-only'))`,
+      `ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS content_logging TEXT
+         CHECK (content_logging IN ('full', 'metadata-only'))`,
+    ],
+  },
+  {
+    version: 59,
+    name: "adaptive routing posteriors (bandit learning state)",
+    statements: [
+      // T14.4: Beta posteriors of the `adaptive` pool strategy, one row per
+      // (pool, request type, member). Holds counts only — no request text, no
+      // user or tenant identifiers — so it is deployment-level operational
+      // state, not tenant data. Replicas add their deltas (alpha = alpha + $n),
+      // which merges concurrent learning instead of overwriting it.
+      `CREATE TABLE IF NOT EXISTS adaptive_routing_cells (
+         pool_key     TEXT NOT NULL,
+         request_type TEXT NOT NULL,
+         member       TEXT NOT NULL,
+         alpha        DOUBLE PRECISION NOT NULL DEFAULT 1 CHECK (alpha >= 1),
+         beta         DOUBLE PRECISION NOT NULL DEFAULT 1 CHECK (beta >= 1),
+         updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+         PRIMARY KEY (pool_key, request_type, member)
+       )`,
+      `CREATE INDEX IF NOT EXISTS adaptive_routing_cells_updated_idx
+         ON adaptive_routing_cells (updated_at DESC)`,
+    ],
+  },
 ];
 export const LATEST_SCHEMA_VERSION: number = MIGRATIONS.reduce(
   (max, m) => Math.max(m.version, max),

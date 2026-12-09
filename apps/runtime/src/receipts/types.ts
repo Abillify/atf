@@ -23,7 +23,15 @@ export const DECISION_RECEIPT_TYPE = "atf.decision-receipt";
 export const DECISION_RECEIPT_VERSION = 1;
 
 /** What a receipt attests. */
-export type DecisionReceiptKind = "chat_completion" | "tool_call";
+export type DecisionReceiptKind =
+  | "chat_completion"
+  | "tool_call"
+  /**
+   * One governed proxy-endpoint call (T14.14): an embeddings, images or rerank
+   * request served without a flow. Same payload shape, so a verifier needs no
+   * new logic — only the `flow_id` marker `proxy/<endpoint>` is new.
+   */
+  | "proxy_endpoint";
 
 /** SHA-256 hex digests over the policy artifacts in force at execution time. */
 export interface ReceiptPolicyHashes {
@@ -114,6 +122,101 @@ export interface ReceiptCost {
 }
 
 /**
+ * Where a grounding verdict came from (T3.5, ADR-0046). `kind` is the
+ * verifier backend (`"nli-http" | "llm" | "lexical"`), kept as `string` so
+ * this module stays free of imports from the claims package.
+ */
+export interface ReceiptGroundingVerifier {
+  kind: string;
+  model: string;
+}
+
+/**
+ * The passage a grounding verdict was based on (T3.5). Reference metadata
+ * only — the passage text never enters the receipt; it is attested through
+ * {@link ReceiptGroundingClaim.evidence_hash} so a holder with the document
+ * can re-check it (`atf-verify --check-evidence`).
+ */
+export interface ReceiptGroundingEvidenceRef {
+  /** Name of the origin: citation title, tool name or `base_ref`. */
+  source: string;
+  document_id: string | null;
+  chunk_id: string | null;
+  char_start: number | null;
+  char_end: number | null;
+}
+
+/**
+ * One attested claim (T3.5). The claim text itself is NOT in the receipt
+ * (PII constraint, Req 15.6) — only its SHA-256, so a holder who knows the
+ * answer can confirm which claim a verdict refers to without the receipt
+ * leaking content.
+ */
+export interface ReceiptGroundingClaim {
+  /** SHA-256 hex over the claim text (UTF-8). */
+  claim_hash: string;
+  verdict: "supported" | "contradicted" | "unverifiable";
+  /** Verifier confidence in [0,1]; for `lexical` the support fraction. */
+  score: number;
+  /** Passage the verdict was based on; null when there was none. */
+  evidence_ref: ReceiptGroundingEvidenceRef | null;
+  /** SHA-256 hex over the evidence passage text; null with no passage. */
+  evidence_hash: string | null;
+}
+
+/**
+ * Claim-level grounding attestation (`GROUNDEDNESS_TYPE=claims`, T3.5).
+ * Present when the claims answer stage ran for this execution's answer;
+ * `null` on every receipt where it did not (all other groundedness types,
+ * lexical fallbacks, and every deployment without the claims stage).
+ */
+export interface ReceiptGrounding {
+  verifier: ReceiptGroundingVerifier;
+  /** One entry per claim, in answer order. */
+  claims: ReceiptGroundingClaim[];
+  /** Share of supported claims over those that could be assessed. */
+  supported_ratio: number;
+}
+
+/**
+ * One argument an origin policy checked on a tool call (T4.6). The VALUE of
+ * the argument is never in the receipt (PII constraint, Req 15.6) — only its
+ * resolved origin and the SHA-256 hex of each registered source ref, so a
+ * holder who knows the sources can confirm the provenance without the
+ * receipt leaking content or even the argument name's data (the `arg` is the
+ * rule-written address, e.g. `recipient`, not a value).
+ */
+export interface ReceiptInformationFlowArg {
+  /** The addressed argument (name or dotted path), as written in the rule. */
+  arg: string;
+  /** Origin the value resolved to at enforcement time. */
+  origin: "trusted" | "untrusted" | "unknown";
+  /** SHA-256 hex over each registered source ref; empty for `trusted`. */
+  sources_hashes: string[];
+  /**
+   * What became of this argument: `allowed` when its origin satisfied the
+   * rule; otherwise the outcome the violation produced — `approved` / `denied`
+   * through the approval gate, `no_gate` when no gate was configured.
+   */
+  decision: "allowed" | "approved" | "denied" | "no_gate";
+  /** ID of the rule that addressed the argument. */
+  rule: string;
+}
+
+/**
+ * One tool call an argument policy evaluated (T4.6, ADR-0047): the tool
+ * reference and one entry per rule-addressed argument the call carried.
+ */
+export interface ReceiptInformationFlowEntry {
+  /** Full tool reference, e.g. `crm/update`. */
+  tool_ref: string;
+  /** Graph node that made the call. */
+  node_id: string;
+  /** Every rule-addressed argument present on the call, in rule order. */
+  args: ReceiptInformationFlowArg[];
+}
+
+/**
  * The complete Decision_Receipt payload. Every field is CBOR-encodable
  * (strings, numbers, booleans, null, arrays, string-keyed maps). `undefined`
  * never appears — absent values are `null` or empty collections.
@@ -142,6 +245,23 @@ export interface DecisionReceiptPayload {
   finished_at: string;
   /** SHA-256 over the response content (chat completion) or tool result. */
   response_hash: string;
+  /**
+   * Claim-level grounding attestation (T3.5, ADR-0046). Additive: `null`
+   * when the claims answer stage did not run, so receipts issued before and
+   * after this field carry the same information for every deployment that
+   * does not use `GROUNDEDNESS_TYPE=claims`. Only the `chat_completion`
+   * receipt carries it — tool-call receipts attest the call, not the answer.
+   */
+  grounding: ReceiptGrounding | null;
+  /**
+   * Argument-provenance attestation (T4.6, ADR-0047). Additive: `null` when
+   * no argument policy evaluated a tool call in this execution, so receipts
+   * issued before and after this field carry the same information for every
+   * deployment without `argumentRules`. The `chat_completion` receipt carries
+   * every evaluated call in execution order; a `tool_call` receipt carries
+   * only its own call's entry (or `null` when its call was not evaluated).
+   */
+  information_flow: ReceiptInformationFlowEntry[] | null;
 }
 
 /** A receipt after signing: payload plus the COSE_Sign1 wire form. */

@@ -9,12 +9,12 @@ import { describe, test, expect } from "bun:test";
 import { McpServerConfigSchema } from "../schema.js";
 
 const base = {
-  name: "abiliware",
+  name: "erp",
   transport: "http",
   forwardAuthToken: true,
 };
 
-const allow = { urlTemplateAllowedOrigins: ["https://*.abillify.io"] };
+const allow = { urlTemplateAllowedOrigins: ["https://*.example.test"] };
 
 function issues(over: Record<string, unknown>): string[] {
   const r = McpServerConfigSchema.safeParse({ ...base, ...over });
@@ -121,7 +121,7 @@ describe("McpServerConfigSchema — tokenExchange.audienceByOrigin", () => {
         ...templated,
         tokenExchange: {
           ...exchange,
-          audienceByOrigin: { "https://tenant-a.abillify.io": "abiliware-tenant-a" },
+          audienceByOrigin: { "https://tenant-a.example.test": "erp-tenant-a" },
         },
       }),
     ).toEqual([]);
@@ -139,14 +139,14 @@ describe("McpServerConfigSchema — tokenExchange.audienceByOrigin", () => {
       tokenExchange: {
         ...exchange,
         audienceByOrigin: {
-          "https://tenant-a.abillify.io/mcp": "a",
-          "https://*.abillify.io": "b",
+          "https://tenant-a.example.test/mcp": "a",
+          "https://*.example.test": "b",
           "https://other.example": "c",
         },
       },
     }).join("\n");
-    expect(out).toContain("https://tenant-a.abillify.io/mcp");
-    expect(out).toContain("https://*.abillify.io");
+    expect(out).toContain("https://tenant-a.example.test/mcp");
+    expect(out).toContain("https://*.example.test");
     expect(out).toContain("not covered by urlTemplateAllowedOrigins");
   });
 

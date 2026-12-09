@@ -4,7 +4,7 @@
 /**
  * Durable journal rows for CLIENT tools (N-30).
  *
- * Client tools (e.g. the abiliware UI actions `navigate_to_page`,
+ * Client tools (e.g. embedded-assistant UI actions such as `navigate_to_page`,
  * `filter_list`, `build_report`) have no server-side execute: the engine
  * hands the call to the client in the SSE stream, the browser runs it, and the
  * result arrives as a `role: "tool"` message in the NEXT chat request. They
@@ -101,7 +101,7 @@ export interface ClientToolResultMessage {
 }
 
 /**
- * Whether a client tool result reports failure. The abiliware client answers
+ * Whether a client tool result reports failure. An embedded client typically answers
  * `{ok:false, error}`; a top-level `error`/`isError` counts as failure too.
  */
 export function clientToolResultFailed(content: unknown): boolean {

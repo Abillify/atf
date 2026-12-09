@@ -38,6 +38,7 @@ import type {
   DebugNodeDiagnostic,
 } from "../types/debug-trace.js";
 import type { DebugTraceStore } from "../monitoring/debug-trace-store.js";
+import type { ContentLoggingMode } from "../types/content-logging.js";
 import type { Logger } from "../observability/logger.js";
 import type { StructuralEdit } from "./prompt-variant-generator.js";
 
@@ -496,6 +497,12 @@ export interface TraceAnalyzer {
     executionId: string,
     options?: AnalyzeTraceOptions,
   ): Promise<TraceAnalysis | undefined>;
+  /**
+   * T14.12: content-logging mode recorded on a stored debug trace, or
+   * `undefined` when the trace is unknown or logged fully. Lets the HTTP
+   * layer distinguish "aged out" (404) from "content never stored" (409).
+   */
+  contentLoggingMode?(executionId: string): ContentLoggingMode | undefined;
 }
 
 export interface TraceAnalyzerDeps {
@@ -516,6 +523,9 @@ export function createTraceAnalyzer(deps: TraceAnalyzerDeps): TraceAnalyzer {
           options.scopeNodeIds.length > 0,
       });
       return analyzeTrace(trace, deps.model, options ?? {});
+    },
+    contentLoggingMode(executionId) {
+      return deps.debugTraceStore.getTrace(executionId)?.content_logging;
     },
   };
 }

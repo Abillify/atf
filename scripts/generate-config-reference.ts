@@ -76,6 +76,9 @@ const NON_CONFIG_NAMES = new Set([
 	// Test and CI gates. Present in source only to skip suites.
 	"CI",
 	"RUN_MODEL_INTEGRATION",
+	// Search's variable; the Runtime only looks it up in `validate --lint` to
+	// warn about `rerank: true` without it. It is not Runtime configuration.
+	"RERANK_TIME_BUDGET_MS",
 	// Placeholder in docs/UI strings such as `{{env.NAME}}`.
 	"NAME",
 ]);
@@ -693,9 +696,17 @@ function render(sections: Section[]): string {
     'FALLBACK_LLM=\'{"provider":"local","model":"a-local-model"}\'',
     "```",
     "",
-    "Optional provider fields: `url`, `apiKey`, `region`, `accessKeyId`, `secretAccessKey`, `sessionToken`, `resourceName`, `apiVersion`, `local`, `keepAlive`, `maxConcurrent`, `loadProbe`. Supported `protocol` values are `openai`, `google`, `anthropic`, `azure`, `bedrock`, and `ollama`.",
+    "Optional provider fields: `url`, `apiKey`, `region`, `accessKeyId`, `secretAccessKey`, `sessionToken`, `resourceName`, `apiVersion`, `local`, `keepAlive`, `maxConcurrent`, `loadProbe`, `loadSharing`, `forwardSessionHeaders`, `sessionHeaderName`, `overloadQueue`, `cooldown`. Supported `protocol` values are `openai`, `google`, `anthropic`, `azure`, `bedrock`, and `ollama`.",
     "",
     "`maxConcurrent` is the number of requests the endpoint serves at once (for example `1` for a llama.cpp server with one slot). A model pool skips such a member while it is at capacity and sends the call to a free member, even when a sticky pool pinned the execution or conversation to the busy one; the pin then moves to the member that served the call. If every limited member is busy, the pool order stays as it is. The load is what this Runtime process has in flight to the endpoint (counted for the `openai` and `ollama` protocols). `loadProbe: \"llama-slots\"` adds llama.cpp's live `GET /slots` state (instance URL without `/v1`), so requests from other clients count as well; the probe is cached for 0.5 s and falls back to the local count when it fails. Without `maxConcurrent` an endpoint is never treated as busy.",
+    "",
+    "`loadSharing: \"redis\"` mirrors the endpoint's in-flight requests and pool claims through Redis (`REDIS_URL`) so every Runtime replica sees the cluster-wide load, not just the requests of its own process — a single-slot server behind several replicas is recognised as busy by all of them. Only used with `maxConcurrent`. Entries expire when their owning replica stops heartbeating them (30 s), so a crashed replica never blocks an endpoint permanently. Any Redis error falls back to the process-local count (fail-open); without `REDIS_URL` the field is inert. When `loadProbe` is set as well, either signal can mark the endpoint busy: the probe already sees other clients' requests that reached the server, the shared counters additionally cover other replicas' short-lived pool claims.",
+    "",
+    "`forwardSessionHeaders: true` sends a stable session header with every request to this endpoint so an LLM gateway in front of it can pin a conversation to one upstream deployment (prompt-cache or replica affinity). The value is the conversation id of the current flow execution (the OpenAI-compatible `conversation_id` request parameter, else the session id); outside a flow execution — background jobs, simulations — no header is sent, and a provider without the field never sees one, so its requests stay byte-identical. `sessionHeaderName` picks the header field name and defaults to `x-session-id`; set it to the field your gateway keys session affinity on; it must be a valid HTTP field name. Applies to the `openai` and `ollama` protocols, which run through the runtime fetch layer.",
+    "",
+    "`overloadQueue: { enabled: true, maxWaitMs, probeSuccesses, probeBackoffMs }` puts a priority queue in front of a congested endpoint (opt-in per provider instance; the snake_case spelling `overload_queue` works too). While the endpoint is healthy every request is admitted immediately. A response with HTTP 429 or 503 turns it congested; new requests then wait, ordered by the flow's `priority` (higher first, FIFO within equal priorities — the order the execution semaphore uses; the node-level maximum counts too), so interactive requests overtake background research. After `probeBackoffMs` (default 2000) one waiter is admitted as a recovery probe; after `probeSuccesses` (default 1) successful probes the endpoint reopens and the waiters are released in order, a failed probe restarts the backoff, and a probe that never answers is abandoned after 30 s. A request that waits longer than `maxWaitMs` (default 30000) is sent anyway and so ends up on the existing retry, pool-failover and error path — the queue adds no new error type. A request aborted while queued fails with the abort reason without reaching the endpoint. A pool demotes a congested member like a busy one: other members are tried first, but it stays reachable when it is the only one. With `loadSharing: \"redis\"` an overload is announced through Redis (`REDIS_URL`, 60 s TTL) so the other replicas back off too and withdraw the flag after recovery; any Redis error leaves the queue process-local (fail-open). Works with or without `maxConcurrent`. A provider without the field is untouched: the request path, the `priority` semantics and the outgoing requests stay exactly as before.",
+    "",
+    "`cooldown: { onStatus, minMs, maxMs }` puts a pool member (provider plus model) into a cooldown after a rate-limit or overload answer (opt-in per provider instance; `cooldown: {}` enables the defaults). A response whose status is in `onStatus` (default `[429, 503]`) starts it: the member rests for the time the provider asked for (`Retry-After-Ms`, else `Retry-After` as seconds or HTTP date), clamped to `minMs` (default 5000, also used when there is no hint) and `maxMs` (default 120000). A pool or fallback chain then tries the other members first; a cooling member that is the last one left is still tried, so a cooldown alone never fails a request and adds no error type. The member is keyed by provider and model, so a rate-limited model does not take its siblings on the same endpoint with it. A successful answer ends the cooldown, a later shorter hint never shortens an active one, and the state is process-local and bounded. `400` is rejected as a status: it is a request error, not a health signal (an oversized prompt keeps its own context-length retry). This complements the flow-local circuit breaker, which reacts to transport failures and 5xx but not to 429 and ignores `Retry-After`. A provider without the field is untouched.",
     "",
     "`local: true` is an explicit operator assertion that the endpoint is trusted and on-premises. It is never inferred from the URL, because a private-looking hostname is not evidence of a private network.",
     "",
@@ -747,6 +758,8 @@ function render(sections: Section[]): string {
 // ---------------------------------------------------------------------------
 
 const CURATED_DESCRIPTIONS: Record<string, string> = {
+  VISUAL_EMBED_TOKEN:
+    "Bearer token sent to the visual embedding service of the experimental visual page retrieval; unset sends no Authorization header",
   // Shared access control (Search, Extract)
   AUTHN_MODE:
     "API authentication: `disabled`, `token` (API_TOKEN), `oidc` (API_OIDC_ISSUERS) or `token_or_oidc`. Inferred from what is configured when unset; a mode without its credentials fails startup",
@@ -846,6 +859,8 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
     "`report` logs incompatible tool schema changes, `strict` refuses them",
   "Gate:MCPGATE_APPROVAL_SECRET":
     "SECRET. HMAC key for approval tokens when `approval.secret` is not set in YAML; without either, no approval token validates",
+  "Gate:MCPGATE_APPROVAL_SIGNING_KEY":
+    "SECRET. Ed25519 signing key (PKCS#8 PEM) for approval tokens (ADR-0045); when set, tokens are EdDSA-signed and the public key is published at `/.well-known/atf-approval-jwks.json`. Without it, tokens stay HMAC-signed. `…_FILE` reads it from a file (ADR-0040)",
   "Gate:MCPGATE_AUTH_ADDITIONAL_OIDC_ISSUER":
     "Additional trusted OIDC issuer; set together with …_JWKS_URI and …_AUDIENCE",
   "Gate:MCPGATE_AUTH_ADDITIONAL_OIDC_JWKS_URI":

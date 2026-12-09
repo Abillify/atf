@@ -23,6 +23,7 @@
  */
 
 import type { EdgeFlowRecord } from "./edge-flow.js";
+import type { ContentLoggingMode } from "./content-logging.js";
 import type { HarnessProgress } from "../graph/agent-harness/progress-event.js";
 
 // ---------------------------------------------------------------------------
@@ -104,6 +105,15 @@ export interface DebugTrace {
    * excerpt from a complete text instead of guessing.
    */
   limits?: DebugTraceLimits;
+
+  /**
+   * Content-logging mode of the execution (T14.12). `"metadata-only"` means
+   * the store redacted every free-text field on ingest — ids, models, token
+   * counts, latencies and statuses remain. Absent ≡ `"full"`. Readers use
+   * this to distinguish "no content recorded" from "content aged out".
+   * See `types/content-logging.ts`.
+   */
+  content_logging?: ContentLoggingMode;
 }
 
 /**
@@ -504,6 +514,35 @@ export interface DebugGroundedness {
   passed: boolean;
   checked_sentences: number;
   unsupported: Array<{ sentence: string; support: number }>;
+  /**
+   * Claim-level grounding attestation (`GROUNDEDNESS_TYPE=claims`, T3.5 /
+   * ADR-0046): per-claim hashes, verdicts, scores and evidence references —
+   * no claim or passage text (PII rule, Req 15.6). The receipt builder reads
+   * exactly this object into the receipt's `grounding` field, so the trace is
+   * the single plumbing path from the claims gate to the receipt. Additive:
+   * absent whenever the claims stage did not produce one.
+   */
+  grounding?: import("../receipts/types.js").ReceiptGrounding;
+  /**
+   * Claims verdict summary (`GROUNDEDNESS_TYPE=claims`, T3.4 / ADR-0046).
+   * Additive: absent for the lexical/semantic/llm scorers. The full per-claim
+   * results are not duplicated here — the receipt (T3.5) carries them.
+   */
+  claims?: {
+    verifier: { kind: string; model: string };
+    decomposer: string;
+    claims_total: number;
+    supported: number;
+    contradicted: number;
+    unverifiable: number;
+    errored: number;
+    supported_ratio: number;
+  };
+  /**
+   * True when `GROUNDEDNESS_MODE=abstain` replaced the answer with the
+   * abstention response (T3.4). Additive.
+   */
+  abstained?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -543,6 +582,16 @@ export interface DebugToolCall {
       source_tool_call_id?: string;
     };
   };
+  /**
+   * Argument-provenance attestation recorded when an argument policy
+   * (ADR-0047) evaluated THIS call (T4.6). One entry per rule-addressed
+   * argument the call carried — including the ones whose origin passed —
+   * with the call's outcome. Absent when no argument policy ran on the call
+   * (no `argumentRules` in force, or the call never reached the guard). The
+   * receipt builder projects this onto the Decision_Receipt's
+   * `information_flow` field; the trace is the single plumbing path.
+   */
+  argument_policy?: import("../receipts/types.js").ReceiptInformationFlowEntry["args"];
   /** Execution wall-clock time in seconds (rounded to 3 decimal places). */
   exec_time_seconds?: number;
   /** ISO-8601 timestamp when the tool call was initiated. */

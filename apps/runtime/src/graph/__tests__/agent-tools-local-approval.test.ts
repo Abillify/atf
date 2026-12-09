@@ -85,19 +85,19 @@ function gate(
   };
 }
 
-const node: FlowNode = { id: "n1", type: "llm", tools: ["abiliware/update_record"] };
+const node: FlowNode = { id: "n1", type: "llm", tools: ["erp/update_record"] };
 
 describe("buildAiTools — local pre-action approval", () => {
   it("asks a human before calling a matching MCP tool and binds the owner key", async () => {
     const mcp = fakeMcp(async () => ({ content: "ok" }) as McpResult);
-    const g = gate(["abiliware/update_*"], () => ({ approved: true, by: "max" }));
+    const g = gate(["erp/update_*"], () => ({ approved: true, by: "max" }));
     const { tools } = await buildAiTools(node, mcp, CTX, { gate: g.gate } as never);
 
     expect(await executeOnlyTool(tools, { id: 7 })).toBe("ok");
     expect(mcp.calls).toBe(1);
     expect(g.requests).toHaveLength(1);
     expect(g.requests[0]).toMatchObject({
-      tool: "abiliware/update_record",
+      tool: "erp/update_record",
       nodeId: "n1",
       args: { id: 7 },
       tenantId: "tenant-1",
@@ -108,7 +108,7 @@ describe("buildAiTools — local pre-action approval", () => {
 
   it("never calls the tool after a local denial", async () => {
     const mcp = fakeMcp(async () => ({ content: "ok" }) as McpResult);
-    const g = gate(["abiliware/*"], () => ({ approved: false, reason: "nein" }));
+    const g = gate(["erp/*"], () => ({ approved: false, reason: "nein" }));
     const { tools } = await buildAiTools(node, mcp, CTX, { gate: g.gate } as never);
 
     expect(await executeOnlyTool(tools, { id: 7 })).toEqual({
@@ -130,7 +130,7 @@ describe("buildAiTools — local pre-action approval", () => {
 
   it("does not ask locally for a tool that matches no pattern", async () => {
     const mcp = fakeMcp(async () => ({ content: "ok" }) as McpResult);
-    const g = gate(["abiliware/close_*"], () => ({ approved: false }));
+    const g = gate(["erp/close_*"], () => ({ approved: false }));
     const { tools } = await buildAiTools(node, mcp, CTX, { gate: g.gate } as never);
     expect(await executeOnlyTool(tools, {})).toBe("ok");
     expect(g.requests).toHaveLength(0);
@@ -158,7 +158,7 @@ describe("buildAiTools — local pre-action approval", () => {
     const resolutions: unknown[] = [];
     const relayed: string[] = [];
     const mcp = serverGated(resolutions);
-    const g = gate(["abiliware/update_*"], () => ({ approved: true, by: "max" }));
+    const g = gate(["erp/update_*"], () => ({ approved: true, by: "max" }));
     const { tools } = await buildAiTools(node, mcp, CTX, {
       gate: g.gate,
       onRelay: (ref: string) => relayed.push(ref),
@@ -167,13 +167,13 @@ describe("buildAiTools — local pre-action approval", () => {
     expect(await executeOnlyTool(tools, { id: 7 })).toEqual([{ type: "text", text: "done" }]);
     expect(g.requests).toHaveLength(1);
     expect(resolutions).toEqual([{ decision: "approved", approver: "max" }]);
-    expect(relayed).toEqual(["abiliware/update_record"]);
+    expect(relayed).toEqual(["erp/update_record"]);
   });
 
   it("relays only once: a second server round asks the human again", async () => {
     const resolutions: unknown[] = [];
     const mcp = serverGated(resolutions, 2);
-    const g = gate(["abiliware/update_*"], () => ({ approved: true, by: "max" }));
+    const g = gate(["erp/update_*"], () => ({ approved: true, by: "max" }));
     const { tools } = await buildAiTools(node, mcp, CTX, { gate: g.gate } as never);
 
     await executeOnlyTool(tools, { id: 7 });
@@ -185,7 +185,7 @@ describe("buildAiTools — local pre-action approval", () => {
   it("asks twice when relaying is switched off", async () => {
     const resolutions: unknown[] = [];
     const mcp = serverGated(resolutions);
-    const g = gate(["abiliware/update_*"], () => ({ approved: true, by: "max" }));
+    const g = gate(["erp/update_*"], () => ({ approved: true, by: "max" }));
     const { tools } = await buildAiTools(node, mcp, CTX, {
       gate: g.gate,
       relayLocalDecision: false,
@@ -210,13 +210,13 @@ describe("buildAiTools — local pre-action approval", () => {
 
 describe("toolRequiresApproval — glob patterns", () => {
   it("matches a full-ref glob only within its server", () => {
-    expect(toolRequiresApproval("abiliware/update_record", undefined, ["abiliware/update_*"])).toBe(true);
-    expect(toolRequiresApproval("other/update_record", undefined, ["abiliware/update_*"])).toBe(false);
-    expect(toolRequiresApproval("abiliware/get_record", undefined, ["abiliware/update_*"])).toBe(false);
+    expect(toolRequiresApproval("erp/update_record", undefined, ["erp/update_*"])).toBe(true);
+    expect(toolRequiresApproval("other/update_record", undefined, ["erp/update_*"])).toBe(false);
+    expect(toolRequiresApproval("erp/get_record", undefined, ["erp/update_*"])).toBe(false);
   });
 
   it("matches a bare glob against the tool name on any server", () => {
-    expect(toolRequiresApproval("abiliware/close_case", undefined, ["*_case"])).toBe(true);
+    expect(toolRequiresApproval("erp/close_case", undefined, ["*_case"])).toBe(true);
     expect(toolRequiresApproval("taiga/open_case", undefined, ["*_case"])).toBe(true);
     expect(toolRequiresApproval("taiga/cases", undefined, ["*_case"])).toBe(false);
   });

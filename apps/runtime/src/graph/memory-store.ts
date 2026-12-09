@@ -29,6 +29,26 @@ import type { VectorStore } from "./vector-store.js";
 import type { Embedder } from "./semantic-cache.js";
 import type { RequestContext } from "../types/monitoring.js";
 import type { Logger } from "../observability/logger.js";
+import type { RetrievedChunk } from "./vector-store.js";
+import type { MemoryExtractInput } from "./memory-extractor.js";
+import {
+  applyConsolidation,
+  isValidAt,
+  readTemporal,
+  RESERVED_TEMPORAL_KEYS,
+  temporalMetadata,
+  type CaptureProvenance,
+  type ConsolidationResult,
+  type MemoryOperationsExtract,
+  type MemoryTemporal,
+} from "./memory-consolidation.js";
+
+export type {
+  CaptureProvenance,
+  ConsolidationResult,
+  MemoryOperationsExtract,
+  MemoryTemporal,
+} from "./memory-consolidation.js";
 
 // ---------------------------------------------------------------------------
 // Scope
@@ -225,6 +245,11 @@ export interface RememberOptions {
   id?: string;
   /** Extra metadata stored alongside the memory. */
   metadata?: Record<string, unknown>;
+  /**
+   * Validity and provenance (ADR 0052). Honoured only when the store runs with
+   * `MEMORY_CONSOLIDATION=on`; ignored otherwise so the stored shape is unchanged.
+   */
+  temporal?: MemoryTemporal;
 }
 
 /** One memory scope with its entry count — for an admin session-listing view. */
@@ -236,7 +261,7 @@ export interface MemoryScopeSummary {
 }
 
 /** A stored memory entry (no similarity score — not a recall result). */
-export interface MemoryEntry {
+export interface MemoryEntry extends MemoryTemporal {
   id: string;
   text: string;
   kind?: string;
@@ -262,17 +287,78 @@ export interface MemoryStore {
   listScopes(limit?: number): Promise<MemoryScopeSummary[]>;
   /** Lists stored entries for a scope (no query/ranking) — for an admin UI. */
   listEntries(scope: MemoryScope, limit?: number): Promise<MemoryEntry[]>;
+  /**
+   * Consolidating capture (ADR 0052): distils a turn into add/update/invalidate
+   * operations against the scope's current facts. Present only when the store
+   * runs with `MEMORY_CONSOLIDATION=on`; never throws.
+   */
+  captureTurn?(
+    scope: MemoryScope,
+    input: MemoryExtractInput,
+    provenance: CaptureProvenance,
+  ): Promise<ConsolidationResult>;
 }
 
 /** Max characters stored per memory (bounds index size / embedding cost). */
 const MAX_MEMORY_CHARS = 2000;
 
 class MemoryStoreImpl implements MemoryStore {
+  readonly captureTurn?: MemoryStore["captureTurn"];
+
   constructor(
     private readonly store: VectorStore,
     private readonly embedder: Embedder,
     private readonly logger?: Logger,
-  ) {}
+    private readonly consolidation?: {
+      extract?: MemoryOperationsExtract;
+      now?: () => Date;
+    },
+  ) {
+    const extract = consolidation?.extract;
+    if (consolidation !== undefined && extract !== undefined) {
+      this.captureTurn = (scope, input, provenance) =>
+        applyConsolidation(
+          {
+            recallChunks: (sc, q, k) => this.recallChunks(sc, q, k),
+            remember: (sc, text, o) => this.remember(sc, text, o),
+            closeVersion: (sc, chunk, by, at) =>
+              this.closeVersion(sc, chunk, by, at),
+            extract,
+            now: () => this.now(),
+            ...(this.logger !== undefined ? { logger: this.logger } : {}),
+          },
+          scope,
+          input,
+          provenance,
+        );
+    }
+  }
+
+  private now(): Date {
+    return this.consolidation?.now?.() ?? new Date();
+  }
+
+  /** Re-writes a stored fact with `validTo` (and `supersededBy`) set. */
+  private async closeVersion(
+    scope: MemoryScope,
+    chunk: RetrievedChunk,
+    supersededBy: string | undefined,
+    at: Date,
+  ): Promise<void> {
+    const embedding = await this.embedder.embed(chunk.text);
+    await this.store.upsert(memoryCollection(scope), [
+      {
+        id: chunk.id,
+        text: chunk.text,
+        embedding,
+        metadata: {
+          ...(chunk.metadata ?? {}),
+          validTo: at.toISOString(),
+          ...(supersededBy !== undefined ? { supersededBy } : {}),
+        },
+      },
+    ]);
+  }
 
   async remember(
     scope: MemoryScope,
@@ -284,6 +370,8 @@ class MemoryStoreImpl implements MemoryStore {
     const id = opts.id ?? crypto.randomUUID();
     try {
       const embedding = await this.embedder.embed(trimmed);
+      const consolidating = this.consolidation !== undefined;
+      const now = this.now();
       await this.store.upsert(memoryCollection(scope), [
         {
           id,
@@ -292,7 +380,14 @@ class MemoryStoreImpl implements MemoryStore {
           metadata: {
             kind: opts.kind ?? "fact",
             createdAt: new Date().toISOString(),
-            ...(opts.metadata ?? {}),
+            ...(consolidating
+              ? withoutReserved(opts.metadata ?? {})
+              : (opts.metadata ?? {})),
+            // Validity and provenance exist only in consolidation mode; with
+            // the mode off the stored shape is exactly what it always was.
+            ...(consolidating
+              ? temporalMetadata(opts.temporal ?? {}, now)
+              : {}),
           },
         },
       ]);
@@ -314,12 +409,27 @@ class MemoryStoreImpl implements MemoryStore {
     if (query.trim().length === 0) return [];
     try {
       const vector = await this.embedder.embed(query);
-      const chunks = await this.store.query(
-        memoryCollection(scope),
-        vector,
-        Math.max(1, topK),
-        minScore,
-      );
+      let chunks: RetrievedChunk[];
+      if (this.consolidation === undefined) {
+        chunks = await this.store.query(
+          memoryCollection(scope),
+          vector,
+          Math.max(1, topK),
+          minScore,
+        );
+      } else {
+        // Only facts valid now. Closed versions still occupy ranks, so fetch
+        // more than asked for and cut after filtering.
+        const wanted = Math.max(1, topK);
+        const now = this.now();
+        const raw = await this.store.query(
+          memoryCollection(scope),
+          vector,
+          wanted * 4 + 8,
+          minScore,
+        );
+        chunks = raw.filter((c) => isValidAt(c.metadata, now)).slice(0, wanted);
+      }
       return chunks.map((c) => {
         const md = c.metadata ?? {};
         return {
@@ -336,6 +446,29 @@ class MemoryStoreImpl implements MemoryStore {
       });
     } catch (err) {
       this.logger?.warn("Memory recall failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return [];
+    }
+  }
+
+  /** Valid-now chunks closest to `query`, with metadata (consolidation input). */
+  private async recallChunks(
+    scope: MemoryScope,
+    query: string,
+    topK: number,
+  ): Promise<RetrievedChunk[]> {
+    try {
+      const vector = await this.embedder.embed(query);
+      const now = this.now();
+      const raw = await this.store.query(
+        memoryCollection(scope),
+        vector,
+        topK * 4 + 8,
+      );
+      return raw.filter((c) => isValidAt(c.metadata, now)).slice(0, topK);
+    } catch (err) {
+      this.logger?.warn("Memory consolidation recall failed", {
         error: err instanceof Error ? err.message : String(err),
       });
       return [];
@@ -391,13 +524,37 @@ class MemoryStoreImpl implements MemoryStore {
         ...(typeof md.createdAt === "string"
           ? { createdAt: md.createdAt as string }
           : {}),
+        // Absent unless consolidation wrote them, so the listing of a store
+        // that never consolidated is unchanged.
+        ...(this.consolidation !== undefined ? readTemporal(md) : {}),
       };
     });
   }
 }
 
+function withoutReserved(
+  metadata: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(metadata)) {
+    if (!RESERVED_TEMPORAL_KEYS.has(k)) out[k] = v;
+  }
+  return out;
+}
+
 export interface MemoryStoreOptions {
   enabled?: boolean;
+  /**
+   * `MEMORY_CONSOLIDATION=on` (ADR 0052): facts carry validity and provenance,
+   * recall returns only facts valid now, and `captureTurn` consolidates.
+   * Omitted = the historical behaviour, byte for byte.
+   */
+  consolidation?: {
+    /** Operation extractor; without it validity/provenance still apply but `captureTurn` is absent. */
+    extract?: MemoryOperationsExtract;
+    /** Clock, for tests. */
+    now?: () => Date;
+  };
 }
 
 /**
@@ -418,5 +575,10 @@ export function createMemoryStore(
     return undefined;
   }
   logger?.info("Agent long-term memory enabled");
-  return new MemoryStoreImpl(store, embedder, logger);
+  return new MemoryStoreImpl(
+    store,
+    embedder,
+    logger,
+    options.consolidation,
+  );
 }

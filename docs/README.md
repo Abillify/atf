@@ -54,7 +54,7 @@ Shared implementation packages: [canonical JSON](../packages/canonical-json/READ
 | [CONFIGURATION.md](CONFIGURATION.md) | All environment variables per service. **Generated** — run `bun run config-reference` |
 | [CONFIGURATION-ESSENTIALS.md](CONFIGURATION-ESSENTIALS.md) | The short list per service for a first production deployment |
 | [FLOWS.md](FLOWS.md) | Every flow field, node type and setting, placeholder, condition operator, variable reference and calculation function. **Generated** — run `bun run flow-reference` |
-| [FLOW-COOKBOOK.md](FLOW-COOKBOOK.md) | Twelve flow patterns, each a complete validated file under `deploy/examples/flows/cookbook/`, with the failure mode it prevents |
+| [FLOW-COOKBOOK.md](FLOW-COOKBOOK.md) | Thirteen flow patterns, each a complete validated file under `deploy/examples/flows/cookbook/`, with the failure mode it prevents |
 | [UI-STYLE-GUIDE.md](UI-STYLE-GUIDE.md) | Control UI conventions and accessibility expectations |
 | [DEPRECATIONS.md](DEPRECATIONS.md) | Every deprecated option, field and header, with its replacement and removal version |
 | [STABILITY.md](STABILITY.md) | What is covered by semantic versioning from 1.0.0 and which features stay experimental |
@@ -82,6 +82,7 @@ Shared implementation packages: [canonical JSON](../packages/canonical-json/READ
 | [runbooks/scaling.md](runbooks/scaling.md) | Per-service sizing, queue-depth scaling, anti-patterns |
 | [runbooks/redis-outage.md](runbooks/redis-outage.md) | Per-service behaviour, alerting and recovery during a Redis outage |
 | [runbooks/transaction-token-rotation.md](runbooks/transaction-token-rotation.md) | Sequenced transaction-token rotation across Runtime, Gate and Search |
+| [runbooks/approval-token-rotation.md](runbooks/approval-token-rotation.md) | Gate approval-token HMAC→EdDSA migration and signing-key rotation (ADR-0045) |
 
 ## Architecture decisions
 

@@ -1,0 +1,37 @@
+{
+  "version": "0.1.0",
+  "description": "TEMPLATE for a private goldset — copy this file OUTSIDE the repository (the deployment repo or a local directory) and replace every placeholder. The content here is entirely fictitious; it exists to show the shape, not to be indexed. See scripts/eval/README.md, section 'Private goldsets'.",
+  "provenance": {
+    "dataset_id": "example-corp-2026-q1",
+    "created_by": "<who annotated this, e.g. 'docs-team'>",
+    "annotation_guideline_version": "1.0",
+    "license": "<usage restriction of the underlying documents, e.g. 'internal-only'>",
+    "contains_personal_data": false
+  },
+  "documents": [
+    {
+      "id": "doc-handbook",
+      "reference": "example/handbook.pdf",
+      "kind": "pdf",
+      "title": "Example Handbook (fictitious)",
+      "pages": 3,
+      "note": "Replace with one entry per real document. `reference` is the base_ref the document is indexed under; `pages` must match the real page count so expected pages can be validated."
+    }
+  ],
+  "questions": [
+    {
+      "id": "q-example-page",
+      "document": "doc-handbook",
+      "question": "Which fictitious approval limit applies to a travel expense claim?",
+      "expectedPages": [2],
+      "expectedFigures": [],
+      "expectedCells": []
+    },
+    {
+      "id": "q-example-abstain",
+      "document": "doc-handbook",
+      "question": "Which fictitious currency does the handbook use for fuel surcharges?",
+      "abstain": true
+    }
+  ]
+}

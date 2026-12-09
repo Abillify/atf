@@ -164,3 +164,24 @@ than a first attempt's, not a silently dropped one.
   `src/graph/__tests__/job-recovery-sweeper.test.ts`,
   `src/routes/chat/__tests__/dispatch-async-job.test.ts`,
   `apps/control/src/__tests__/JobsPanel.test.tsx`.
+
+## Amendment (T14.13): cancellation
+
+`POST /v1/responses/:id/cancel` (and the `cancelled` terminal state it writes)
+extends this ADR with two guarantees and one documented limit:
+
+- **Store-final.** `JobStore.cancel` flips a `queued`/`running` record to
+  `cancelled` and clears its lease; `markRunning`/`complete`/`fail`/
+  `setProgress` treat `cancelled` as final, so the attempt's late settlement
+  — including a sweeper retry racing the cancel — cannot resurrect the job,
+  on any replica. `requeueForRetry` requires `running`, so a cancelled job is
+  never retried.
+- **Local abort.** `runJobAttempt` registers an `AbortController` per attempt
+  (`src/routes/chat/job-cancellation.ts`); a cancel handled by the replica
+  running the job aborts it through `RequestContext.abortSignal` exactly like
+  a client disconnect.
+- **Limit.** The registry is per-process. A cancel routed to a replica that
+  does not run the job cannot abort its execution directly; that attempt runs
+  to its natural end but its writes are no-ops, so the client-visible outcome
+  is still `cancelled`. Cluster-wide preemption would need a pub/sub channel
+  and was deliberately not added.

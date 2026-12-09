@@ -269,7 +269,7 @@ describe("createHttpExecutor — client tools (passthrough flows)", () => {
     }) as unknown as typeof fetch;
 
     const execute = createHttpExecutor("http://rt", undefined, fetchFn);
-    const result = await execute("abiliware", [{ role: "user", content: "darkmode" }], undefined, {
+    const result = await execute("erp", [{ role: "user", content: "darkmode" }], undefined, {
       tools,
       toolChoice: "auto",
     });

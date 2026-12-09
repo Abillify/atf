@@ -39,6 +39,8 @@ import {
   createGroundednessGate,
   type GroundednessGate,
 } from "../graph/groundedness.js";
+import { createClaimsAnswerStageRunner } from "../graph/claims/answer-stage.js";
+import { createClaimVerifier } from "../graph/claims/verify.js";
 import {
   createLlmProvider,
   createEmbeddingProvider,
@@ -49,6 +51,10 @@ import {
   createToolOutputValidator,
   type ToolOutputValidator,
 } from "../mcp/tool-output-validator.js";
+import {
+  createExternalGuardrailClient,
+  type ExternalGuardrailClient,
+} from "../graph/external-guardrails.js";
 
 export interface GuardrailsResult {
   inputGuardrail: InputGuardrail | undefined;
@@ -58,6 +64,11 @@ export interface GuardrailsResult {
   outputGuardrail: OutputGuardrail | undefined;
   toolEgressGuardrail: ToolEgressGuardrail | undefined;
   toolOutputValidator: ToolOutputValidator | undefined;
+  /**
+   * External guardrail providers (GUARDRAIL_PROVIDERS, T14.9). Undefined
+   * when no provider is configured — every hook then stays a no-op.
+   */
+  externalGuardrails: ExternalGuardrailClient | undefined;
   flowGuardrailResolver: ReturnType<typeof createFlowGuardrailResolver>;
   approvalGate: ApprovalGate | undefined;
   groundednessGate: GroundednessGate | undefined;
@@ -102,6 +113,8 @@ export async function buildGuardrails(
         provider: config.inputGuardrailModel.provider,
         model: config.inputGuardrailModel.model,
         minScore: config.inputGuardrailModelMinScore ?? 0.3,
+        invocation: config.inputGuardrailModelInvocation ?? "gray-zone",
+        sampleRate: config.inputGuardrailModelSampleRate ?? 0,
         failMode: config.inputGuardrailModelFailMode ?? "open",
         maxChars: config.inputGuardrailMaxChars ?? 8000,
       });
@@ -110,6 +123,24 @@ export async function buildGuardrails(
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  } else if (
+    inputGuardrail !== undefined &&
+    config.inputGuardrailModel === undefined &&
+    (config.inputGuardrailModelInvocation === "always" ||
+      (config.inputGuardrailModelInvocation === "sample" &&
+        (config.inputGuardrailModelSampleRate ?? 0) > 0))
+  ) {
+    // T1.2: the invocation mode asks for a model opinion that cannot run —
+    // INPUT_GUARDRAIL_MODEL is not configured. Warn, do not fail the start
+    // (the heuristic guardrail still works on its own).
+    logger.warn(
+      "INPUT_GUARDRAIL_MODEL_INVOCATION asks for model classification but " +
+        "INPUT_GUARDRAIL_MODEL is not set — running heuristic-only",
+      {
+        invocation: config.inputGuardrailModelInvocation,
+        sampleRate: config.inputGuardrailModelSampleRate ?? 0,
+      },
+    );
   }
 
   // ── Output guardrail ──────────────────────────────────────────────────────
@@ -236,6 +267,73 @@ export async function buildGuardrails(
     }
   }
 
+  // Claims answer stage (T3.4 / ADR-0046): decompose + verify per claim. The
+  // gate takes the evaluator as an injected runner — `graph/claims/verify.ts`
+  // imports the lexical scorer from `graph/groundedness.ts` at runtime, so the
+  // gate must not import the claims package back. A verifier outage is not a
+  // startup failure: the claims type then scores lexically with a warning, and
+  // `GROUNDING_FAIL_MODE=closed` turns a runtime outage into abstention.
+  let claimsRunner:
+    | ReturnType<typeof createClaimsAnswerStageRunner>
+    | undefined;
+  if (
+    config.groundednessEnabled === true &&
+    config.groundednessType === "claims"
+  ) {
+    try {
+      const judgeModel =
+        config.groundednessJudgeModel !== undefined
+          ? createLlmProvider(config.groundednessJudgeModel, config)
+          : undefined;
+      const decomposerModel =
+        config.groundednessDecomposerModel !== undefined
+          ? createLlmProvider(config.groundednessDecomposerModel, config)
+          : undefined;
+      const verifier = createClaimVerifier(
+        {
+          ...(config.groundingNliUrl !== undefined
+            ? { nliUrl: config.groundingNliUrl }
+            : {}),
+          ...(config.groundingNliModel !== undefined
+            ? { nliModel: config.groundingNliModel }
+            : {}),
+          ...(config.groundingNliToken !== undefined
+            ? { nliToken: config.groundingNliToken }
+            : {}),
+          ...(judgeModel !== undefined ? { llmModel: judgeModel } : {}),
+          ...(config.groundednessJudgeModel !== undefined
+            ? {
+                llmModelId: `${config.groundednessJudgeModel.provider}/${config.groundednessJudgeModel.model}`,
+              }
+            : {}),
+        },
+        logger,
+      );
+      claimsRunner = createClaimsAnswerStageRunner(
+        {
+          verifier,
+          ...(decomposerModel !== undefined ? { decomposerModel } : {}),
+          ...(config.groundingFailMode !== undefined
+            ? { failMode: config.groundingFailMode }
+            : {}),
+        },
+        config.groundednessPassThreshold ?? 0.7,
+      );
+      logger.info("Claims answer stage enabled", {
+        verifier: verifier.kind,
+        verifier_model: verifier.model,
+        decomposer:
+          config.groundednessDecomposerModel !== undefined ? "llm" : "deterministic",
+        fail_mode: config.groundingFailMode ?? "open",
+      });
+    } catch (err) {
+      logger.warn(
+        "Failed to build the claims answer stage — groundedness falls back to lexical",
+        { error: err instanceof Error ? err.message : String(err) },
+      );
+    }
+  }
+
   const groundednessGate = createGroundednessGate(
     {
       enabled: config.groundednessEnabled ?? false,
@@ -246,6 +344,13 @@ export async function buildGuardrails(
       maxSourceChunks: config.groundednessMaxSourceChunks,
       embedder: groundednessEmbedder,
       llmModel: groundednessLlm,
+      ...(claimsRunner !== undefined ? { claimsRunner } : {}),
+      ...(config.groundednessAbstainThreshold !== undefined
+        ? { abstainThreshold: config.groundednessAbstainThreshold }
+        : {}),
+      ...(config.groundednessAbstainResponse !== undefined
+        ? { abstainResponse: config.groundednessAbstainResponse }
+        : {}),
     },
     logger,
   );
@@ -263,12 +368,22 @@ export async function buildGuardrails(
     logger,
   });
 
+  // ── External guardrail providers (T14.9) ───────────────────────────────
+  // Undefined unless GUARDRAIL_PROVIDERS lists at least one provider; the
+  // provider list itself is validated by the EnvSchema (startup fails on a
+  // malformed entry rather than silently dropping it).
+  const externalGuardrails = createExternalGuardrailClient({
+    providers: config.guardrailProviders ?? [],
+    logger,
+  });
+
   return {
     inputGuardrail,
     inputGuardrailClassify,
     outputGuardrail,
     toolEgressGuardrail,
     toolOutputValidator,
+    externalGuardrails,
     flowGuardrailResolver,
     approvalGate,
     groundednessGate,
