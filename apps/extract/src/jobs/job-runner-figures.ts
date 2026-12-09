@@ -27,10 +27,12 @@ import {
 import { planTiles, shouldTilePage } from "../pipeline/tiling.js";
 import { mergeTileTranscriptions, type TileContribution } from "../pipeline/tile-merge.js";
 import type { PreparedSource, PageImage } from "./page-renderer.js";
-import { buildPageRecord, figureOrdinalOf, pass2Gate } from "./job-runner-pages.js";
+import { figureOrdinalOf, pass2Gate } from "./job-runner-pages.js";
 import { FIGURE2_STAGE, TILED_STAGE, pricingOf, type VisionStageParsed } from "./job-runner-stages.js";
 import type { RunnerEnv } from "./job-runner-env.js";
 import type { Staging } from "./job-runner-staging.js";
+
+export type Figures = ReturnType<typeof createFigures>;
 
 export function createFigures(env: RunnerEnv, staging: Staging) {
   const { config, events, logger, stageHash, store, vision } = env;

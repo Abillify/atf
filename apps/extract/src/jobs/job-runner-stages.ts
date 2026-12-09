@@ -16,10 +16,7 @@ import type { ModelPricing } from "./stage-runner.js";
 import type { PipelineSnapshot } from "./snapshot.js";
 import type { PageClass } from "./page-classifier.js";
 import type { PrevPageContext } from "../vision/prompts.js";
-import { renderHash } from "./page-dedup.js";
 import type { FigureKind } from "@atf/extract-contract/v2";
-import type { PreparedSource } from "./page-renderer.js";
-import { buildPageRecord } from "./job-runner-pages.js";
 
 
 /** Spread helper: attach a model's prices to a stage budget when configured. */

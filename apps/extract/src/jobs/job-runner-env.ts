@@ -9,7 +9,6 @@
  * the one closure.
  */
 
-import type { AsyncLocalStorage } from "node:async_hooks";
 import type { VisionClient } from "../vision/client.js";
 import type { SummaryClient } from "../summary/client.js";
 import type { JobRunnerDeps } from "./job-runner-config.js";
@@ -31,5 +30,13 @@ export interface RunnerEnv {
   identifier: OrNull<JobRunnerDeps["identifier"]>;
   maxTransientWaitMs: number;
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+  fastPathEnabled: boolean;
+  fastPathMaxInkRatio: number;
+  metrics: OrNull<JobRunnerDeps["metrics"]>;
+  summaryClient: SummaryClient | null;
+  emitter: OrNull<JobRunnerDeps["emitter"]>;
+  sourceStore: OrNull<JobRunnerDeps["sourceStore"]>;
+  ocr: OrNull<JobRunnerDeps["ocr"]>;
+  withRunSignal: <T extends { signal?: AbortSignal | undefined }>(input: T) => T;
   // ENV_MEMBERS
 }
