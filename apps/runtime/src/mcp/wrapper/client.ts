@@ -11,34 +11,24 @@
  */
 
 import crypto from "node:crypto";
-import {
-  diffToolSchemas,
-  type ToolSchemas,
-} from "@atf/schema-compatibility";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import {
-  StreamableHTTPClientTransport,
   StreamableHTTPError,
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 export { StreamableHTTPError };
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import { decodeJwt } from "jose";
 import type { McpServerConfig } from "../../config/index.js";
 import type { AgentExecutionContext } from "../../types/monitoring.js";
 import type {
   CapabilityDocument,
   TransactionMeta,
 } from "../../transaction/types.js";
-import {
-  bindEvidenceActionContract,
-  type EvidenceActionContractMeta,
+import type {
+  EvidenceActionContractMeta,
 } from "../../transaction/evidence-contract.js";
 
-import { SchemaCache, DEFAULT_PROTECTED_PARAMS, listAllTools } from "./schema.js";
+import { SchemaCache, DEFAULT_PROTECTED_PARAMS, } from "./schema.js";
 import type { FilteredToolSchema, ToolAnnotations } from "./schema.js";
-import { computeSchemaChecksum } from "./schema.js";
 import {
   isNonRetryableToolCallError,
   resolveInjectedParams,
@@ -46,11 +36,10 @@ import {
   withRetry,
 } from "./tool-proxy.js";
 import type { McpApprovalInputRequest, McpApprovalResolution, ToolResult } from "./tool-proxy.js";
-import { MCP_2026_PROTOCOL_VERSION, Stateless2026Client } from "./stateless-2026-client.js";
+import { Stateless2026Client } from "./stateless-2026-client.js";
 import type { Logger } from "../../observability/logger.js";
 import { egressFetch } from "../../security/egress.js";
 import {
-  EXCHANGE_EXPIRY_MARGIN_MS,
   TokenExchanger,
   createTokenEndpointResolver,
   type TokenExchangeConfig as ResolvedTokenExchangeConfig,
@@ -63,12 +52,19 @@ import type {
   McpTaskHandle,
   McpTaskStatus,
 } from "./stateless-2026-client.js";
+import * as evidence from "./client-evidence.js";
+import * as discovery from "./client-discovery.js";
+import * as connection from "./client-connection.js";
+import * as auth from "./client-auth.js";
 import {
-  isAuthRejectedError,
-  isConnectionError,
-  isSessionExpiredError,
-} from "./client-errors.js";
-import { resolveServerUrl } from "./url-template.js";
+  DEFAULT_MAX_PREPARED_EVIDENCE_CALLS,
+  DEFAULT_MAX_PREPARED_EVIDENCE_CALLS_PER_CALLER,
+  DEFAULT_PREPARED_EVIDENCE_CALL_TTL_MS,
+  MAX_PREPARED_EVIDENCE_CALL_TTL_MS,
+  sessionIdentityHash,
+  type ClientLease,
+  type TokenClientEntry,
+} from "./client-internals.js";
 import type {
   McpWrapperService,
   SchemaCompatibilityMode,
@@ -78,8 +74,6 @@ import {
   buildTransactionMeta,
   nfcNormalizeDeep,
   parseApprovalInputRequests,
-  parseCapabilityDocument,
-  sha256,
 } from "./client-support.js";
 export type {
   McpWrapperService,
@@ -167,72 +161,36 @@ const defaultTokenExchangerFactory = (
   });
 };
 
-function normaliseIssuerUrl(issuer: string): string {
-  return issuer.trim().replace(/\/+$/, "");
-}
-
-/**
- * Identity hash for a per-caller MCP session: the caller's bearer token plus,
- * for a `urlTemplate` server, the endpoint URL resolved for this request.
- * Two peers behind one template config (e.g. one per deployment) therefore
- * never share a session, schema scope, or capability-cache entry — the same
- * caller hitting deployment A must not reuse deployment B's session.
- * For static-URL servers this equals the historical `sha256(token)`.
- */
-function sessionIdentityHash(
-  token: string,
-  resolvedUrl: string | undefined,
-): string {
-  return sha256(resolvedUrl === undefined ? token : `${token}\u0000${resolvedUrl}`);
-}
-
-const DEFAULT_PREPARED_EVIDENCE_CALL_TTL_MS = 300_000;
-const MAX_PREPARED_EVIDENCE_CALL_TTL_MS = 2_147_483_647;
-const DEFAULT_MAX_PREPARED_EVIDENCE_CALLS = 1_000;
-const DEFAULT_MAX_PREPARED_EVIDENCE_CALLS_PER_CALLER = 32;
-
-interface TokenClientEntry {
-  client: Client;
-  lastUsed: number;
-  leases: number;
-  retireWhenIdle: boolean;
-}
-
-interface ClientLease {
-  client: Client;
-  release: () => void;
-}
-
 export class McpWrapper implements McpWrapperService {
   /** Connected MCP clients, keyed by server name */
-  private readonly clients = new Map<string, Client>();
+  readonly clients = new Map<string, Client>();
 
   /** Server configs, keyed by server name */
-  private readonly configs = new Map<string, McpServerConfig>();
+  readonly configs = new Map<string, McpServerConfig>();
 
   /**
    * Server-level MCP `instructions` captured from each server's `initialize`
    * response, keyed by server name. Refreshed on every connect/reconnect.
    */
-  private readonly instructions = new Map<string, string>();
+  readonly instructions = new Map<string, string>();
 
   /** Short-lived discovery cache, including negative legacy results. */
-  private readonly capabilityCache = new Map<
+  readonly capabilityCache = new Map<
     string,
     { value: CapabilityDocument | undefined; expiresAt: number }
   >();
 
-  private readonly capabilityTtlMs: number;
+  readonly capabilityTtlMs: number;
 
   /** Per-attempt MCP request timeout; injectable only to keep recovery tests fast. */
-  private readonly retryTimeoutMs: number;
+  readonly retryTimeoutMs: number;
 
   /**
    * Bound for the initial MCP handshake. It must stay below Bun's default
    * per-test timeout so an unreachable startup server cannot hold bootstrap
    * open indefinitely.
    */
-  private readonly connectTimeoutMs: number;
+  readonly connectTimeoutMs: number;
 
   /**
    * Per-caller MCP clients for `forwardAuthToken` servers. Each distinct caller
@@ -242,13 +200,13 @@ export class McpWrapper implements McpWrapperService {
    * are never retained as pool keys. Idle entries are bounded by
    * {@link maxTokenClientsPerServer}; active leases may temporarily exceed it.
    */
-  private readonly tokenClients = new Map<
+  readonly tokenClients = new Map<
     string,
     Map<string, TokenClientEntry>
   >();
 
   /** In-flight lazy client creation, deduplicated per server/token hash. */
-  private readonly tokenClientCreations = new Map<
+  readonly tokenClientCreations = new Map<
     string,
     Map<string, Promise<TokenClientEntry>>
   >();
@@ -257,26 +215,26 @@ export class McpWrapper implements McpWrapperService {
    * In-flight transport recovery or on-demand shared connect, deduplicated per
    * server/caller session (single-flight).
    */
-  private readonly reconnects = new Map<string, Promise<void>>();
+  readonly reconnects = new Map<string, Promise<void>>();
 
   /**
    * Last failed shared connect per configured server. Drives the on-demand
    * connect backoff so a burst of tool calls against an unreachable server
    * does not open one handshake per call (no thundering herd).
    */
-  private readonly connectFailures = new Map<
+  readonly connectFailures = new Map<
     string,
     { failedAt: number; consecutive: number; message: string }
   >();
 
   /** First backoff window after a failed shared connect (doubles per failure). */
-  private readonly connectBackoffBaseMs: number;
+  readonly connectBackoffBaseMs: number;
 
   /** Upper bound of the shared-connect backoff window. */
-  private readonly connectBackoffMaxMs: number;
+  readonly connectBackoffMaxMs: number;
 
   /** One-time handles for evidence-bound calls; never accepts caller-supplied final args. */
-  private readonly preparedEvidenceCalls = new Map<
+  readonly preparedEvidenceCalls = new Map<
     string,
     {
       serverName: string;
@@ -289,28 +247,28 @@ export class McpWrapper implements McpWrapperService {
   >();
 
   /** Maximum lifetime of a prepared Evidence-Bound Action Contract call. */
-  private readonly preparedEvidenceCallTtlMs: number;
+  readonly preparedEvidenceCallTtlMs: number;
 
   /** Hard process-wide cap for unused prepared calls. */
-  private readonly maxPreparedEvidenceCalls: number;
+  readonly maxPreparedEvidenceCalls: number;
 
   /** Per-server/caller quota that prevents one caller from exhausting the cap. */
-  private readonly maxPreparedEvidenceCallsPerCaller: number;
+  readonly maxPreparedEvidenceCallsPerCaller: number;
 
   /** Max concurrent per-caller sessions retained per forwardAuthToken server. */
-  private readonly maxTokenClientsPerServer: number;
+  readonly maxTokenClientsPerServer: number;
 
   /** Schema cache, checksum store, and last accepted contracts. */
-  private readonly schemaCache: SchemaCache;
+  readonly schemaCache: SchemaCache;
 
-  private readonly schemaCompatibilityMode: SchemaCompatibilityMode;
+  readonly schemaCompatibilityMode: SchemaCompatibilityMode;
 
-  private readonly onSchemaCompatibility?: (
+  readonly onSchemaCompatibility?: (
     report: SchemaCompatibilityReport,
   ) => void;
 
   /** Builds the underlying MCP SDK client (injectable for tests). */
-  private readonly clientFactory: McpClientFactory;
+  readonly clientFactory: McpClientFactory;
 
   /**
    * Per-server RFC 8693 exchangers, keyed by server name. Present only for
@@ -320,16 +278,16 @@ export class McpWrapper implements McpWrapperService {
    * A session's bearer is fixed, so a session whose exchanged token lapsed (see
    * {@link bearerExpiries}) or was rejected with 401 is rebuilt in place.
    */
-  private readonly tokenExchangers = new Map<string, TokenExchanger>();
+  readonly tokenExchangers = new Map<string, TokenExchanger>();
   /**
    * Exchangers of `tokenExchange.audienceByOrigin` servers, one per
    * (server, audience), keyed `${server}\u0000${audience}` and built lazily on
    * the first request that resolves to an origin with that audience.
    */
-  private readonly audienceExchangers = new Map<string, TokenExchanger>();
+  readonly audienceExchangers = new Map<string, TokenExchanger>();
 
   /** Builds a {@link TokenExchanger} for a server config (injectable for tests). */
-  private readonly tokenExchangerFactory: (
+  readonly tokenExchangerFactory: (
     config: McpServerConfig,
   ) => TokenExchanger | undefined;
 
@@ -337,14 +295,14 @@ export class McpWrapper implements McpWrapperService {
    * Outbound fetch for the HTTP/SSE transports. Defaults to the process-wide
    * Egress_Guard (SSRF-safe, Req 7.1/7.2); tests may inject a stub.
    */
-  private readonly fetchFn: typeof fetch;
+  readonly fetchFn: typeof fetch;
 
   /**
    * Expiry (epoch ms) of the exchanged bearer each token-exchange session was
    * created with. A session's bearer never changes, so a session past this
    * point (minus the refresh margin) is rebuilt with a freshly exchanged token.
    */
-  private readonly bearerExpiries = new WeakMap<Client, number>();
+  readonly bearerExpiries = new WeakMap<Client, number>();
 
   constructor(
     options: {
@@ -458,71 +416,8 @@ export class McpWrapper implements McpWrapperService {
    * failing with "not found"; only unconfigured servers report
    * `MCP server not found: <name> (not configured)`.
    */
-  async connect(config: McpServerConfig): Promise<void> {
-    // Build (or drop) the per-server token exchanger before anything else, so a
-    // reconnect that changed the auth config takes effect immediately.
-    this._installTokenExchanger(config);
-
-    if (config.allowAnonymous === true && config.forwardAuthToken === true) {
-      throw new Error(
-        `MCP server ${config.name} cannot combine allowAnonymous=true with forwardAuthToken=true`,
-      );
-    }
-
-    // Keep the config even when the first handshake fails so the periodic
-    // reconnect or a caller-scoped session can recover the server.
-    this.configs.set(config.name, config);
-
-    const hasBootstrapAuthorization = Object.entries(config.headers ?? {}).some(
-      ([name, value]) =>
-        name.toLowerCase() === "authorization" && value.trim().length > 0,
-    );
-    if (
-      config.urlTemplate !== undefined ||
-      (config.forwardAuthToken === true && !hasBootstrapAuthorization)
-    ) {
-      // Startup has no caller identity — and a urlTemplate endpoint has no
-      // fixed URL at all — so connecting here would issue an unauthenticated
-      // initialize/server-discover request, produce a misleading 401, and
-      // prevent otherwise valid caller-scoped flows from compiling.
-      // _getTokenClient() establishes the authenticated session on first use.
-      this.clients.delete(config.name);
-      this.instructions.delete(config.name);
-      this._invalidateCapabilities(config.name);
-      return;
-    }
-
-    const pending = this._createClient(config);
-    let client: Client;
-    try {
-      client = await this._bounded(
-        pending,
-        `MCP connect ${config.name}`,
-        undefined,
-        this._connectTimeoutFor(config),
-      );
-    } catch (error) {
-      // A late SDK connection must not become an unhandled rejection or leak
-      // a live transport after bootstrap has already moved on.
-      void pending.then((lateClient) => lateClient.close()).catch(() => {});
-      // The server stays registered: the first tool call connects on demand
-      // (after the backoff window), the periodic reconnect retries as well.
-      this._recordConnectFailure(config.name, error);
-      throw error;
-    }
-
-    this.clients.set(config.name, client);
-    this._clearConnectFailure(config.name);
-    this._invalidateCapabilities(config.name);
-
-    // Capture the server-level instructions advertised at initialize, so an LLM
-    // node can inject this server's guidance when its tools are selected.
-    const instr = client.getInstructions();
-    if (instr !== undefined && instr.trim().length > 0) {
-      this.instructions.set(config.name, instr);
-    } else {
-      this.instructions.delete(config.name);
-    }
+  connect(config: McpServerConfig): Promise<void> {
+    return connection.connect(this, config);
   }
 
   getInstructions(serverName: string): string | undefined {
@@ -539,27 +434,13 @@ export class McpWrapper implements McpWrapperService {
    * `audienceByOrigin` server drops every cached per-audience exchanger so a
    * changed map takes effect, and builds them again on demand.
    */
-  private _installTokenExchanger(config: McpServerConfig): void {
-    const prefix = `${config.name}\u0000`;
-    for (const key of this.audienceExchangers.keys()) {
-      if (key.startsWith(prefix)) this.audienceExchangers.delete(key);
-    }
-    if (config.tokenExchange?.audienceByOrigin !== undefined) {
-      this.tokenExchangers.delete(config.name);
-      return;
-    }
-    const exchanger = this.tokenExchangerFactory(config);
-    if (exchanger !== undefined)
-      this.tokenExchangers.set(config.name, exchanger);
-    else this.tokenExchangers.delete(config.name);
+  _installTokenExchanger(config: McpServerConfig): void {
+    auth.installTokenExchanger(this, config);
   }
 
   /** True when the server exchanges caller tokens at all (any audience mode). */
-  private _hasTokenExchange(serverName: string): boolean {
-    return (
-      this.tokenExchangers.has(serverName) ||
-      this.configs.get(serverName)?.tokenExchange?.audienceByOrigin !== undefined
-    );
+  _hasTokenExchange(serverName: string): boolean {
+    return auth.hasTokenExchange(this, serverName);
   }
 
   /**
@@ -568,79 +449,16 @@ export class McpWrapper implements McpWrapperService {
    * (falling back to `tokenExchange.audience`); an origin with neither throws,
    * fail-closed, instead of minting a token for some other deployment.
    */
-  private _exchangerFor(
-    serverName: string,
-    resolvedUrl: string | undefined,
-  ): TokenExchanger | undefined {
-    const config = this.configs.get(serverName);
-    const tx = config?.tokenExchange;
-    if (config === undefined || tx?.audienceByOrigin === undefined) {
-      return this.tokenExchangers.get(serverName);
-    }
-    if (resolvedUrl === undefined) {
-      throw new Error(
-        `Token exchange for MCP server ${serverName} needs the request-resolved endpoint to pick an audience`,
-      );
-    }
-    const origin = new URL(resolvedUrl).origin;
-    const audience = tx.audienceByOrigin[origin] ?? tx.audience;
-    if (audience === undefined) {
-      throw new Error(
-        `Token exchange for MCP server ${serverName}: no audience configured for origin ${origin} ` +
-          "(tokenExchange.audienceByOrigin has no entry and no fallback audience is set)",
-      );
-    }
-    const key = `${serverName}\u0000${audience}`;
-    const cached = this.audienceExchangers.get(key);
-    if (cached !== undefined) return cached;
-    const built = this.tokenExchangerFactory({
-      ...config,
-      tokenExchange: { ...tx, audience },
-    });
-    if (built === undefined) {
-      throw new Error(
-        `Token exchange for MCP server ${serverName}: no exchanger could be built for audience ${audience}`,
-      );
-    }
-    this.audienceExchangers.set(key, built);
-    return built;
+  _exchangerFor(serverName: string, resolvedUrl: string | undefined): TokenExchanger | undefined {
+    return auth.exchangerFor(this, serverName, resolvedUrl);
   }
 
   forwardsCallerSession(serverName: string): boolean {
-    const config = this.configs.get(serverName);
-    return config !== undefined && config.tokenExchange === undefined;
+    return auth.forwardsCallerSession(this, serverName);
   }
 
-  async targetSubject(
-    serverName: string,
-    subjectToken: string | undefined,
-    requestParams?: Record<string, unknown>,
-  ): Promise<string | undefined> {
-    if (!this._hasTokenExchange(serverName)) return undefined;
-    if (subjectToken === undefined || subjectToken === "") return undefined;
-    if (!this._shouldExchangeSubjectToken(serverName, subjectToken)) return undefined;
-    const config = this.configs.get(serverName);
-    const resolvedUrl =
-      config !== undefined
-        ? this._resolveEndpoint(config, requestParams)
-        : undefined;
-    // Same cached exchange the subsequent callTool uses — no extra IdP round
-    // trip. The payload is only read (not trusted) to mirror the subject the
-    // peer will verify itself; the peer still validates signature and claims.
-    const { bearer } = await this._resolveBearer(
-      serverName,
-      subjectToken,
-      resolvedUrl,
-    );
-    if (bearer === undefined) return undefined;
-    try {
-      const sub = decodeJwt(bearer).sub;
-      return typeof sub === "string" && sub.trim() !== ""
-        ? sub.trim()
-        : undefined;
-    } catch {
-      return undefined;
-    }
+  targetSubject(serverName: string, subjectToken: string | undefined, requestParams?: Record<string, unknown>): Promise<string | undefined> {
+    return auth.targetSubject(this, serverName, subjectToken, requestParams);
   }
 
   /**
@@ -649,7 +467,7 @@ export class McpWrapper implements McpWrapperService {
    * server is (re)established, since a fresh session may advertise a different
    * tool set than the one that produced the cached answer.
    */
-  private _invalidateCapabilities(serverName: string): void {
+  _invalidateCapabilities(serverName: string): void {
     const prefix = `${serverName}\u0000`;
     for (const key of this.capabilityCache.keys()) {
       if (key === serverName || key.startsWith(prefix)) {
@@ -666,28 +484,8 @@ export class McpWrapper implements McpWrapperService {
    * (trailing slashes ignored) are exchanged; tokens from other trusted
    * issuers are passed through unchanged via `forwardAuthToken`.
    */
-  private _shouldExchangeSubjectToken(
-    serverName: string,
-    subjectToken: string,
-  ): boolean {
-    const subjectIssuers =
-      this.configs.get(serverName)?.tokenExchange?.subjectIssuers;
-    if (subjectIssuers === undefined || subjectIssuers.length === 0) {
-      return true;
-    }
-    let iss: unknown;
-    try {
-      iss = decodeJwt(subjectToken).iss;
-    } catch {
-      return false;
-    }
-    if (typeof iss !== "string" || iss.trim() === "") {
-      return false;
-    }
-    const normalisedIss = normaliseIssuerUrl(iss);
-    return subjectIssuers.some(
-      (allowed) => normaliseIssuerUrl(allowed) === normalisedIss,
-    );
+  _shouldExchangeSubjectToken(serverName: string, subjectToken: string): boolean {
+    return auth.shouldExchangeSubjectToken(this, serverName, subjectToken);
   }
 
   /**
@@ -698,28 +496,8 @@ export class McpWrapper implements McpWrapperService {
    * unchanged. A failed exchange throws — fail-closed — so a session is never
    * created with the wrong-audience subject token as a silent fallback.
    */
-  private async _resolveBearer(
-    serverName: string,
-    subjectToken: string | undefined,
-    resolvedUrl?: string,
-  ): Promise<{ bearer: string | undefined; expiresAt?: number }> {
-    if (
-      !this._hasTokenExchange(serverName) ||
-      subjectToken === undefined ||
-      subjectToken === "" ||
-      !this._shouldExchangeSubjectToken(serverName, subjectToken)
-    ) {
-      return { bearer: subjectToken };
-    }
-    const exchanger = this._exchangerFor(serverName, resolvedUrl);
-    if (exchanger === undefined) return { bearer: subjectToken };
-    const result = await exchanger.exchange(subjectToken);
-    if (!result.ok) {
-      throw new Error(
-        `Token exchange for MCP server ${serverName} failed: ${result.detail}`,
-      );
-    }
-    return { bearer: result.token.token, expiresAt: result.token.expiresAt };
+  async _resolveBearer(serverName: string, subjectToken: string | undefined, resolvedUrl?: string): Promise<{ bearer: string | undefined; expiresAt?: number }> {
+    return auth.resolveBearer(this, serverName, subjectToken, resolvedUrl);
   }
 
   /**
@@ -729,30 +507,8 @@ export class McpWrapper implements McpWrapperService {
    * token for that caller is dropped first so the rebuilt session carries a
    * fresh one.
    */
-  private _shouldRecover(
-    serverName: string,
-    err: unknown,
-    subjectToken?: string,
-    resolvedUrl?: string,
-  ): boolean {
-    if (isSessionExpiredError(err) || isConnectionError(err)) return true;
-    let exchanger: TokenExchanger | undefined;
-    try {
-      exchanger = this._exchangerFor(serverName, resolvedUrl);
-    } catch {
-      exchanger = undefined;
-    }
-    if (
-      exchanger !== undefined &&
-      subjectToken !== undefined &&
-      subjectToken !== "" &&
-      this._shouldExchangeSubjectToken(serverName, subjectToken) &&
-      isAuthRejectedError(err)
-    ) {
-      exchanger.invalidate(subjectToken);
-      return true;
-    }
-    return false;
+  _shouldRecover(serverName: string, err: unknown, subjectToken?: string, resolvedUrl?: string): boolean {
+    return auth.shouldRecover(this, serverName, err, subjectToken, resolvedUrl);
   }
 
   /**
@@ -760,40 +516,8 @@ export class McpWrapper implements McpWrapperService {
    * exchanged bearer with 401. Recovery errors are swallowed so the caller
    * sees the original failure; a later call retries the rebuild on its own.
    */
-  private async _recoverAfterAuthRejection(
-    serverName: string,
-    client: Client | undefined,
-    subjectToken: string | undefined,
-    error: unknown,
-    resolvedUrl?: string,
-  ): Promise<void> {
-    let exchanger: TokenExchanger | undefined;
-    try {
-      exchanger = this._exchangerFor(serverName, resolvedUrl);
-    } catch {
-      exchanger = undefined;
-    }
-    if (
-      exchanger === undefined ||
-      client === undefined ||
-      subjectToken === undefined ||
-      subjectToken === "" ||
-      !isAuthRejectedError(error)
-    ) {
-      return;
-    }
-    exchanger.invalidate(subjectToken);
-    try {
-      await this._recoverClient(
-        serverName,
-        client,
-        subjectToken,
-        undefined,
-        resolvedUrl,
-      );
-    } catch {
-      // Intentionally ignored: the original 401 is the relevant failure.
-    }
+  _recoverAfterAuthRejection(serverName: string, client: Client | undefined, subjectToken: string | undefined, error: unknown, resolvedUrl?: string): Promise<void> {
+    return auth.recoverAfterAuthRejection(this, serverName, client, subjectToken, error, resolvedUrl);
   }
 
   /**
@@ -801,12 +525,8 @@ export class McpWrapper implements McpWrapperService {
    * inside the refresh margin. The bearer is fixed for the lifetime of a
    * session, so such a session must be rebuilt (re-exchanging) before use.
    */
-  private _hasStaleBearer(client: Client): boolean {
-    const expiresAt = this.bearerExpiries.get(client);
-    return (
-      expiresAt !== undefined &&
-      expiresAt - EXCHANGE_EXPIRY_MARGIN_MS <= Date.now()
-    );
+  _hasStaleBearer(client: Client): boolean {
+    return auth.hasStaleBearer(this, client);
   }
 
   /**
@@ -818,138 +538,8 @@ export class McpWrapper implements McpWrapperService {
    * uses the static `config.headers` as-is. For a token-exchange server the
    * subject token is first exchanged (see {@link _resolveBearer}).
    */
-  private async _createClient(
-    config: McpServerConfig,
-    authToken?: string,
-    resolvedUrl?: string,
-  ): Promise<Client> {
-    // A `urlTemplate` server has no static endpoint: the concrete URL resolved
-    // for this request replaces `url` on a config copy, so every transport
-    // below (and the stateless 2026 client) sees a plain concrete URL.
-    const endpointUrl = resolvedUrl ?? config.url;
-    if (endpointUrl === undefined) {
-      throw new Error(
-        `MCP server ${config.name} requires a request-resolved URL that is missing here`,
-      );
-    }
-    const configuredProfile =
-      config.profile ?? config.protocolVersion ?? "2025";
-    if (
-      config.profile !== undefined &&
-      config.protocolVersion !== undefined &&
-      config.profile !== config.protocolVersion
-    ) {
-      throw new Error(`Conflicting MCP profiles for ${config.name}`);
-    }
-    // Resolve the actual bearer once, here — the single chokepoint every session
-    // creation (connect, per-caller cold start, recovery) passes through. For a
-    // token-exchange server the subject token is swapped for a token minted for
-    // THIS server's audience; for every other server it is forwarded unchanged.
-    const { bearer, expiresAt: bearerExpiresAt } = await this._resolveBearer(
-      config.name,
-      authToken,
-      resolvedUrl,
-    );
-    // Remember when an exchanged bearer lapses, so the session carrying it is
-    // rebuilt before use instead of failing every call with 401.
-    const trackBearer = (created: Client): Client => {
-      if (bearerExpiresAt !== undefined)
-        this.bearerExpiries.set(created, bearerExpiresAt);
-      return created;
-    };
-    if (configuredProfile === MCP_2026_PROTOCOL_VERSION) {
-      if (config.transport !== "http") {
-        throw new Error(
-          "MCP 2026-07-28 is supported only with the http transport",
-        );
-      }
-      const native = new Stateless2026Client(
-        { ...config, url: endpointUrl },
-        bearer,
-      );
-      await native.connect();
-      return trackBearer(native as unknown as Client);
-    }
-
-    const client = this.clientFactory({ name: "aiperator", version: "1.0.0" });
-
-    let transport:
-      | StdioClientTransport
-      | SSEClientTransport
-      | StreamableHTTPClientTransport;
-
-    // Shared for both HTTP transports: static config headers, with the
-    // per-caller bearer overriding a static Authorization when present.
-    const httpHeaders = (): Record<string, string> => {
-      const headers: Record<string, string> = { ...(config.headers ?? {}) };
-      if (bearer !== undefined) {
-        headers.Authorization = `Bearer ${bearer}`;
-      }
-      return headers;
-    };
-
-    switch (config.transport) {
-      case "http": {
-        const headers = httpHeaders();
-        transport = new StreamableHTTPClientTransport(new URL(endpointUrl), {
-          requestInit:
-            Object.keys(headers).length > 0 ? { headers } : undefined,
-          // All SDK legs (POST JSON-RPC) go through the Egress_Guard.
-          fetch: this.fetchFn,
-        });
-        break;
-      }
-      case "sse": {
-        // The SSE transport needs the headers applied to BOTH legs: the
-        // long-lived GET event stream (`eventSourceInit.fetch`) and the
-        // POST-back channel (`requestInit`). Passing only `requestInit` would
-        // leave the event stream unauthenticated, which is how this previously
-        // silently dropped `config.headers` and `forwardAuthToken` entirely —
-        // an SSE MCP server behind auth could not be reached at all.
-        const headers = httpHeaders();
-        transport = new SSEClientTransport(new URL(endpointUrl), {
-          // POST-back legs of the SDK use this fetch — guarded too.
-          fetch: this.fetchFn,
-          ...(Object.keys(headers).length > 0
-            ? {
-                requestInit: { headers },
-                eventSourceInit: {
-                  // The long-lived GET leg merges auth headers on top of the
-                  // SDK's own and delegates to the guarded fetch.
-                  fetch: (url: string | URL, init?: RequestInit) =>
-                    this.fetchFn(url, {
-                      ...init,
-                      headers: {
-                        ...(init?.headers as Record<string, string>),
-                        ...headers,
-                      },
-                    }),
-                },
-              }
-            : {}),
-        });
-        break;
-      }
-      case "stdio":
-        transport = new StdioClientTransport({ command: endpointUrl });
-        break;
-      default: {
-        const _exhaustive: never = config.transport;
-        throw new Error(`Unsupported transport: ${String(_exhaustive)}`);
-      }
-    }
-
-    try {
-      await client.connect(transport);
-      return trackBearer(client);
-    } catch (error) {
-      try {
-        await client.close();
-      } catch {
-        // Best effort: preserve the original handshake failure.
-      }
-      throw error;
-    }
+  _createClient(config: McpServerConfig, authToken?: string, resolvedUrl?: string): Promise<Client> {
+    return connection.createClient(this, config, authToken, resolvedUrl);
   }
 
   // -------------------------------------------------------------------------
@@ -966,121 +556,8 @@ export class McpWrapper implements McpWrapperService {
    * server is invalidated so the first call after a successful reconnect
    * fetches fresh schemas from the new session.
    */
-  async reconnect(serverName: string): Promise<void> {
-    const config = this._requireConfig(serverName);
-    const oldClient = this.clients.get(serverName);
-
-    // Keep parity with connect(): a reconnect may carry updated auth config.
-    this._installTokenExchanger(config);
-
-    const hasBootstrapAuthorization = Object.entries(config.headers ?? {}).some(
-      ([name, value]) =>
-        name.toLowerCase() === "authorization" && value.trim().length > 0,
-    );
-    if (
-      config.urlTemplate !== undefined ||
-      (config.forwardAuthToken === true && !hasBootstrapAuthorization)
-    ) {
-      // Caller-scoped server without a shared session — same semantics as
-      // connect(): drop any stale shared client and let the next caller
-      // establish its authenticated session on first use.
-      if (oldClient) {
-        try {
-          await oldClient.close();
-        } catch {
-          // intentionally ignored
-        }
-        this.clients.delete(serverName);
-      }
-      this.instructions.delete(serverName);
-      this._invalidateCapabilities(serverName);
-      this.schemaCache.invalidateDiscovery(serverName);
-      return;
-    }
-
-    if (oldClient === undefined) {
-      // No shared client: share the single-flight of the on-demand connect
-      // (_sharedClient) and transport recovery (_recoverClient) instead of
-      // racing a second handshake into the empty slot. Same "first writer
-      // wins" rule as _startSharedConnect/_recoverClient.
-      const key = this._reconnectKey(serverName);
-      const inFlight = this.reconnects.get(key);
-      if (inFlight !== undefined) {
-        await this._bounded(
-          inFlight,
-          `MCP reconnect ${serverName}`,
-          undefined,
-          this._connectTimeoutFor(config),
-        );
-        const current = this.clients.get(serverName);
-        const instr = current?.getInstructions();
-        if (instr !== undefined && instr.trim().length > 0) {
-          this.instructions.set(serverName, instr);
-        } else {
-          this.instructions.delete(serverName);
-        }
-        this._invalidateCapabilities(serverName);
-        this.schemaCache.invalidateDiscovery(serverName);
-        return;
-      }
-      // Registers in the single-flight, records connect failures, sets the
-      // client only into an empty slot and refreshes instructions + caches.
-      await this._startSharedConnect(serverName, config, key);
-      return;
-    }
-
-    const pending = this._createClient(config);
-    let client: Client;
-    try {
-      client = await this._bounded(
-        pending,
-        `MCP reconnect ${serverName}`,
-        undefined,
-        this._connectTimeoutFor(config),
-      );
-    } catch (error) {
-      // Make-before-break: the old session stays in place so tool calls keep
-      // working; the periodic reconnect will try again later.
-      // A late handshake must not leak a live transport past the timeout.
-      void pending.then((lateClient) => lateClient.close()).catch(() => {});
-      throw error;
-    }
-    this._clearConnectFailure(serverName);
-
-    // Re-read the slot after the handshake: a transport recovery or an
-    // on-demand connect may have replaced the old client meanwhile. First
-    // writer wins — keep that client, close ours, and leave the old client to
-    // whoever removed it (the recovery already closed it).
-    const current = this.clients.get(serverName);
-    if (current !== undefined && current !== oldClient) {
-      void client.close().catch(() => {});
-      this._invalidateCapabilities(serverName);
-      this.schemaCache.invalidateDiscovery(serverName);
-      return;
-    }
-
-    // Install the replacement first (no await between the slot check and the
-    // write), then best-effort close the old client while it is still ours.
-    this.clients.set(serverName, client);
-    if (current === oldClient) {
-      try {
-        await oldClient.close();
-      } catch {
-        // intentionally ignored
-      }
-    }
-    this._invalidateCapabilities(serverName);
-
-    // Refresh server-level instructions from the new session's initialize.
-    const instr = client.getInstructions();
-    if (instr !== undefined && instr.trim().length > 0) {
-      this.instructions.set(serverName, instr);
-    } else {
-      this.instructions.delete(serverName);
-    }
-
-    // Force fresh discovery without discarding the accepted compatibility baseline.
-    this.schemaCache.invalidateDiscovery(serverName);
+  reconnect(serverName: string): Promise<void> {
+    return connection.reconnect(this, serverName);
   }
 
   // -------------------------------------------------------------------------
@@ -1100,294 +577,70 @@ export class McpWrapper implements McpWrapperService {
    * resolved from the request metadata — a templated server must never fall
    * back to a default peer.
    */
-  private _resolveEndpoint(
-    config: McpServerConfig,
-    requestParams: Record<string, unknown> | undefined,
-  ): string | undefined {
-    if (config.urlTemplate === undefined) return undefined;
-    return resolveServerUrl(config, requestParams);
+  _resolveEndpoint(config: McpServerConfig, requestParams: Record<string, unknown> | undefined): string | undefined {
+    return connection.resolveEndpoint(this, config, requestParams);
   }
 
-  async listTools(
-    serverName: string,
-    opts?: { authToken?: string; requestParams?: Record<string, unknown> },
-  ): Promise<string[]> {
-    const resolvedUrl = this._resolveEndpoint(
-      this._requireConfig(serverName),
-      opts?.requestParams,
-    );
-    const session = await this._getDiscoverySession(
-      serverName,
-      opts?.authToken,
-      resolvedUrl,
-    );
-    try {
-      const tools = await listAllTools(session.client);
-      return tools.map((tool) => tool.name);
-    } catch (err) {
-      if (this._shouldRecover(serverName, err, session.authToken, resolvedUrl)) {
-        await this._recoverClient(
-          serverName,
-          session.client,
-          session.authToken,
-          undefined,
-          resolvedUrl,
-        );
-      } else {
-        throw err;
-      }
-    } finally {
-      session.release();
-    }
-
-    const recovered = await this._getDiscoverySession(
-      serverName,
-      opts?.authToken,
-      resolvedUrl,
-    );
-    try {
-      return (await listAllTools(recovered.client)).map((tool) => tool.name);
-    } finally {
-      recovered.release();
-    }
+  async listTools(serverName: string, opts?: { authToken?: string; requestParams?: Record<string, unknown> }): Promise<string[]> {
+    return discovery.listTools(this, serverName, opts);
   }
 
-  private async _native2026ClientLease(
-    serverName: string,
-    authToken?: string,
-    resolvedUrl?: string,
-  ): Promise<{ client: Stateless2026Client; release: () => void }> {
-    const config = this._requireConfig(serverName);
-    if (
-      (config.profile ?? config.protocolVersion ?? "2025") !==
-      MCP_2026_PROTOCOL_VERSION
-    ) {
-      throw new Error(
-        `MCP server ${serverName} does not use the 2026-07-28 profile`,
-      );
-    }
-    const lease =
-      config.forwardAuthToken === true &&
-      authToken !== undefined &&
-      authToken !== ""
-        ? await this._acquireTokenClient(serverName, authToken, resolvedUrl)
-        : { client: await this._sharedClient(serverName), release: () => {} };
-    if (!((lease.client as unknown) instanceof Stateless2026Client)) {
-      lease.release();
-      throw new Error(`MCP server ${serverName} has no native 2026 client`);
-    }
-    return {
-      client: lease.client as unknown as Stateless2026Client,
-      release: lease.release,
-    };
+  async _native2026ClientLease(serverName: string, authToken?: string, resolvedUrl?: string): Promise<{ client: Stateless2026Client; release: () => void }> {
+    return discovery.native2026ClientLease(this, serverName, authToken, resolvedUrl);
   }
 
-  async listResources(
-    serverName: string,
-    opts?: { authToken?: string; requestParams?: Record<string, unknown> },
-  ): Promise<{ resources: McpResourceDescriptor[] } & McpCacheMetadata> {
-    const lease = await this._native2026ClientLease(
-      serverName,
-      opts?.authToken,
-      this._resolveEndpoint(this._requireConfig(serverName), opts?.requestParams),
-    );
-    const resources: McpResourceDescriptor[] = [];
-    let cursor: string | undefined;
-    let metadata: McpCacheMetadata = {};
-    try {
-      do {
-        const page = await lease.client.listResources(
-          cursor !== undefined ? { cursor } : {},
-        );
-        resources.push(...page.resources);
-        metadata = {
-          ...metadata,
-          ...(page.ttlMs !== undefined ? { ttlMs: page.ttlMs } : {}),
-          ...(page.cacheScope !== undefined
-            ? { cacheScope: page.cacheScope }
-            : {}),
-        };
-        cursor = page.nextCursor;
-      } while (cursor !== undefined);
-      return { resources, ...metadata };
-    } finally {
-      lease.release();
-    }
+  async listResources(serverName: string, opts?: { authToken?: string; requestParams?: Record<string, unknown> }): Promise<{ resources: McpResourceDescriptor[] } & McpCacheMetadata> {
+    return discovery.listResources(this, serverName, opts);
   }
 
-  async listResourceTemplates(
-    serverName: string,
-    opts?: { authToken?: string; requestParams?: Record<string, unknown> },
-  ): Promise<
+  async listResourceTemplates(serverName: string, opts?: { authToken?: string; requestParams?: Record<string, unknown> }): Promise<
     { resourceTemplates: McpResourceTemplateDescriptor[] } & McpCacheMetadata
   > {
-    const lease = await this._native2026ClientLease(
-      serverName,
-      opts?.authToken,
-      this._resolveEndpoint(this._requireConfig(serverName), opts?.requestParams),
-    );
-    const resourceTemplates: McpResourceTemplateDescriptor[] = [];
-    let cursor: string | undefined;
-    let metadata: McpCacheMetadata = {};
-    try {
-      do {
-        const page = await lease.client.listResourceTemplates(
-          cursor !== undefined ? { cursor } : {},
-        );
-        resourceTemplates.push(...page.resourceTemplates);
-        metadata = {
-          ...metadata,
-          ...(page.ttlMs !== undefined ? { ttlMs: page.ttlMs } : {}),
-          ...(page.cacheScope !== undefined
-            ? { cacheScope: page.cacheScope }
-            : {}),
-        };
-        cursor = page.nextCursor;
-      } while (cursor !== undefined);
-      return { resourceTemplates, ...metadata };
-    } finally {
-      lease.release();
-    }
+    return discovery.listResourceTemplates(this, serverName, opts);
   }
 
-  async readResource(
-    serverName: string,
-    uri: string,
-    opts?: {
+  async readResource(serverName: string, uri: string, opts?: {
       authToken?: string;
       signal?: AbortSignal;
       requestParams?: Record<string, unknown>;
-    },
-  ): Promise<{ contents: unknown[] } & McpCacheMetadata> {
-    const lease = await this._native2026ClientLease(
-      serverName,
-      opts?.authToken,
-      this._resolveEndpoint(this._requireConfig(serverName), opts?.requestParams),
-    );
-    try {
-      return await lease.client.readResource(uri, opts?.signal);
-    } finally {
-      lease.release();
-    }
+    }): Promise<{ contents: unknown[] } & McpCacheMetadata> {
+    return discovery.readResource(this, serverName, uri, opts);
   }
 
-  async listPrompts(
-    serverName: string,
-    opts?: { authToken?: string; requestParams?: Record<string, unknown> },
-  ): Promise<{ prompts: McpPromptDescriptor[] } & McpCacheMetadata> {
-    const lease = await this._native2026ClientLease(
-      serverName,
-      opts?.authToken,
-      this._resolveEndpoint(this._requireConfig(serverName), opts?.requestParams),
-    );
-    const prompts: McpPromptDescriptor[] = [];
-    let cursor: string | undefined;
-    let metadata: McpCacheMetadata = {};
-    try {
-      do {
-        const page = await lease.client.listPrompts(
-          cursor !== undefined ? { cursor } : {},
-        );
-        prompts.push(...page.prompts);
-        metadata = {
-          ...metadata,
-          ...(page.ttlMs !== undefined ? { ttlMs: page.ttlMs } : {}),
-          ...(page.cacheScope !== undefined
-            ? { cacheScope: page.cacheScope }
-            : {}),
-        };
-        cursor = page.nextCursor;
-      } while (cursor !== undefined);
-      return { prompts, ...metadata };
-    } finally {
-      lease.release();
-    }
+  async listPrompts(serverName: string, opts?: { authToken?: string; requestParams?: Record<string, unknown> }): Promise<{ prompts: McpPromptDescriptor[] } & McpCacheMetadata> {
+    return discovery.listPrompts(this, serverName, opts);
   }
 
-  async getPrompt(
-    serverName: string,
-    name: string,
-    args: Record<string, unknown> = {},
-    opts?: {
+  async getPrompt(serverName: string, name: string, args: Record<string, unknown> = {}, opts?: {
       authToken?: string;
       signal?: AbortSignal;
       requestParams?: Record<string, unknown>;
-    },
-  ): Promise<{ description?: string; messages: unknown[] }> {
-    const lease = await this._native2026ClientLease(
-      serverName,
-      opts?.authToken,
-      this._resolveEndpoint(this._requireConfig(serverName), opts?.requestParams),
-    );
-    try {
-      return await lease.client.getPrompt(name, args, opts?.signal);
-    } finally {
-      lease.release();
-    }
+    }): Promise<{ description?: string; messages: unknown[] }> {
+    return discovery.getPrompt(this, serverName, name, args, opts);
   }
 
-  async getTask(
-    serverName: string,
-    taskId: string,
-    opts?: {
+  async getTask(serverName: string, taskId: string, opts?: {
       authToken?: string;
       signal?: AbortSignal;
       requestParams?: Record<string, unknown>;
-    },
-  ): Promise<McpTaskStatus> {
-    const lease = await this._native2026ClientLease(
-      serverName,
-      opts?.authToken,
-      this._resolveEndpoint(this._requireConfig(serverName), opts?.requestParams),
-    );
-    try {
-      return await lease.client.getTask(taskId, opts?.signal);
-    } finally {
-      lease.release();
-    }
+    }): Promise<McpTaskStatus> {
+    return discovery.getTask(this, serverName, taskId, opts);
   }
 
-  async updateTask(
-    serverName: string,
-    taskId: string,
-    input: Record<string, unknown>,
-    opts?: {
+  async updateTask(serverName: string, taskId: string, input: Record<string, unknown>, opts?: {
       authToken?: string;
       signal?: AbortSignal;
       requestParams?: Record<string, unknown>;
-    },
-  ): Promise<McpTaskStatus> {
-    const lease = await this._native2026ClientLease(
-      serverName,
-      opts?.authToken,
-      this._resolveEndpoint(this._requireConfig(serverName), opts?.requestParams),
-    );
-    try {
-      return await lease.client.updateTask(taskId, input, opts?.signal);
-    } finally {
-      lease.release();
-    }
+    }): Promise<McpTaskStatus> {
+    return discovery.updateTask(this, serverName, taskId, input, opts);
   }
 
-  async cancelTask(
-    serverName: string,
-    taskId: string,
-    opts?: {
+  async cancelTask(serverName: string, taskId: string, opts?: {
       authToken?: string;
       signal?: AbortSignal;
       requestParams?: Record<string, unknown>;
-    },
-  ): Promise<McpTaskStatus> {
-    const lease = await this._native2026ClientLease(
-      serverName,
-      opts?.authToken,
-      this._resolveEndpoint(this._requireConfig(serverName), opts?.requestParams),
-    );
-    try {
-      return await lease.client.cancelTask(taskId, opts?.signal);
-    } finally {
-      lease.release();
-    }
+    }): Promise<McpTaskStatus> {
+    return discovery.cancelTask(this, serverName, taskId, opts);
   }
 
   /**
@@ -1395,70 +648,8 @@ export class McpWrapper implements McpWrapperService {
    * discovery call intentionally has neither `_meta` nor an invocation ID, so
    * it cannot recurse into or poison the normal invocation ledger.
    */
-  async getTransactionCapabilities(
-    serverName: string,
-    opts?: { authToken?: string; requestParams?: Record<string, unknown> },
-  ): Promise<CapabilityDocument | undefined> {
-    // Discovery must observe the same MCP session the tool call will use.
-    // A forwardAuthToken peer authenticates the transport per caller, so the
-    // unauthenticated/bootstrap session may legitimately expose a different
-    // tool list (or reject the request outright) than the caller's session.
-    const config = this._requireConfig(serverName);
-    const forwardAuth = config.forwardAuthToken === true;
-    const authToken =
-      forwardAuth && opts?.authToken !== undefined && opts.authToken !== ""
-        ? opts.authToken
-        : undefined;
-    if (forwardAuth && authToken === undefined) {
-      // Caller-scoped peers have no shared identity or bootstrap client. Do not
-      // attempt unauthenticated capability discovery and do not cache this
-      // absence across callers.
-      return undefined;
-    }
-    // A urlTemplate peer resolves its endpoint from the request metadata; a
-    // discovery without that context cannot know which peer to probe.
-    const resolvedUrl = this._resolveEndpoint(config, opts?.requestParams);
-    // Keyed per session identity so one caller's negative result cannot mask
-    // another caller's advertised v1 support.
-    const cacheKey =
-      authToken === undefined
-        ? serverName
-        : `${serverName}\u0000${sessionIdentityHash(authToken, resolvedUrl)}`;
-    const cached = this.capabilityCache.get(cacheKey);
-    if (cached !== undefined && cached.expiresAt > Date.now()) {
-      return cached.value;
-    }
-
-    const lease =
-      authToken !== undefined
-        ? await this._acquireTokenClient(serverName, authToken, resolvedUrl)
-        : { client: await this._sharedClient(serverName), release: () => {} };
-    let value: CapabilityDocument | undefined;
-    try {
-      const tools = await listAllTools(lease.client);
-      const names = new Set(tools.map((tool) => tool.name));
-      const preferred = serverName.toLowerCase().includes("mcpgate")
-        ? ["mcpgate_transaction_capabilities", "transaction_capabilities"]
-        : ["transaction_capabilities", "mcpgate_transaction_capabilities"];
-      const toolName = preferred.find((name) => names.has(name));
-      if (toolName !== undefined) {
-        const result = await lease.client.callTool(
-          { name: toolName, arguments: {} },
-          CallToolResultSchema,
-        );
-        value = parseCapabilityDocument(serverName, result);
-      }
-    } catch {
-      // Discovery is additive. Callers decide whether legacy fallback is legal.
-      value = undefined;
-    } finally {
-      lease.release();
-    }
-    this.capabilityCache.set(cacheKey, {
-      value,
-      expiresAt: Date.now() + this.capabilityTtlMs,
-    });
-    return value;
+  async getTransactionCapabilities(serverName: string, opts?: { authToken?: string; requestParams?: Record<string, unknown> }): Promise<CapabilityDocument | undefined> {
+    return discovery.getTransactionCapabilities(this, serverName, opts);
   }
 
   // -------------------------------------------------------------------------
@@ -1469,161 +660,8 @@ export class McpWrapper implements McpWrapperService {
    * Fetches the tool schema, removes Protected Parameters, computes and stores
    * a SHA-256 checksum of the *original* schema, and returns the filtered schema.
    */
-  async getFilteredToolSchema(
-    serverName: string,
-    toolName: string,
-    opts?: { authToken?: string; requestParams?: Record<string, unknown> },
-  ): Promise<FilteredToolSchema> {
-    const config = this._requireConfig(serverName);
-    const resolvedUrl = this._resolveEndpoint(config, opts?.requestParams);
-    const doFetch = async (): Promise<FilteredToolSchema> => {
-      const session = await this._getDiscoverySession(
-        serverName,
-        opts?.authToken,
-        resolvedUrl,
-      );
-      try {
-        const tool = await this.schemaCache.fetchRawTool(
-          session.client,
-          toolName,
-          serverName,
-          session.schemaScope,
-        );
-        const contract: ToolSchemas = {
-          inputSchema: tool.inputSchema,
-          ...(tool.outputSchema !== undefined
-            ? { outputSchema: tool.outputSchema }
-            : {}),
-        };
-        const checksum = computeSchemaChecksum({
-          ...contract,
-          annotations: tool.annotations,
-        });
-        const storedChecksum = this.schemaCache.getStoredChecksum(
-          serverName,
-          toolName,
-          session.schemaScope,
-        );
-        const previousContract = this.schemaCache.getStoredSchemaContract(
-          serverName,
-          toolName,
-          session.schemaScope,
-        );
-        if (
-          storedChecksum !== undefined &&
-          checksum !== storedChecksum &&
-          previousContract !== undefined
-        ) {
-          const diff = diffToolSchemas(previousContract, contract);
-          if (diff.breaking.length > 0 || diff.unknown.length > 0) {
-            try {
-              this.onSchemaCompatibility?.({
-                serverName,
-                toolName,
-                mode: this.schemaCompatibilityMode,
-                diff,
-              });
-            } catch {
-              // Compatibility observability must not alter schema acceptance.
-            }
-          }
-          if (
-            this.schemaCompatibilityMode === "strict" &&
-            diff.breaking.length > 0
-          ) {
-            // fetchRawTool cached the live candidate; remove it before rejecting
-            // so no later caller can observe a schema that policy did not accept.
-            this.schemaCache.invalidateDiscovery(
-              serverName,
-              session.schemaScope,
-            );
-            throw new Error(
-              `Breaking MCP schema change rejected for ${serverName}/${toolName}: ` +
-                diff.breaking
-                  .map((finding) => `${finding.path} ${finding.message}`)
-                  .join("; "),
-            );
-          }
-        }
-        if (storedChecksum === undefined || checksum !== storedChecksum) {
-          this.schemaCache.storeChecksum(
-            serverName,
-            toolName,
-            checksum,
-            session.schemaScope,
-          );
-          this.schemaCache.storeSchemaContract(
-            serverName,
-            toolName,
-            contract,
-            session.schemaScope,
-          );
-        } else if (previousContract === undefined) {
-          // Migration path for checksum-only cache entries.
-          this.schemaCache.storeSchemaContract(
-            serverName,
-            toolName,
-            contract,
-            session.schemaScope,
-          );
-        }
-
-        const protectedParams = [
-          ...(config.protectedParams ?? [...DEFAULT_PROTECTED_PARAMS]),
-          ...Object.keys(config.injectedParams ?? {}),
-        ];
-        const filteredProperties: Record<string, unknown> = {};
-        for (const [key, value] of Object.entries(
-          tool.inputSchema.properties ?? {},
-        )) {
-          if (!protectedParams.includes(key)) filteredProperties[key] = value;
-        }
-        const filteredRequired = tool.inputSchema.required?.filter(
-          (required) => !protectedParams.includes(required),
-        );
-        return {
-          name: tool.name,
-          description: tool.description,
-          ...(tool.annotations !== undefined
-            ? { annotations: tool.annotations }
-            : {}),
-          inputSchema: {
-            type: tool.inputSchema.type,
-            properties: filteredProperties,
-            ...(filteredRequired !== undefined && filteredRequired.length > 0
-              ? { required: filteredRequired }
-              : {}),
-          },
-        };
-      } finally {
-        session.release();
-      }
-    };
-
-    try {
-      return await doFetch();
-    } catch (err) {
-      if (this._shouldRecover(serverName, err, opts?.authToken, resolvedUrl)) {
-        const session = await this._getDiscoverySession(
-          serverName,
-          opts?.authToken,
-          resolvedUrl,
-        );
-        try {
-          await this._recoverClient(
-            serverName,
-            session.client,
-            session.authToken,
-            undefined,
-            resolvedUrl,
-          );
-        } finally {
-          session.release();
-        }
-        return await doFetch();
-      }
-      throw err;
-    }
+  async getFilteredToolSchema(serverName: string, toolName: string, opts?: { authToken?: string; requestParams?: Record<string, unknown> }): Promise<FilteredToolSchema> {
+    return discovery.getFilteredToolSchema(this, serverName, toolName, opts);
   }
 
   // -------------------------------------------------------------------------
@@ -1636,120 +674,8 @@ export class McpWrapper implements McpWrapperService {
    * rejects breaking drift before mutating any cache state. Unknown findings are
    * observable but never blocking. The boolean return contract is unchanged.
    */
-  async refreshSchemaIfChanged(
-    serverName: string,
-    toolName: string,
-    opts?: { authToken?: string; requestParams?: Record<string, unknown> },
-  ): Promise<boolean> {
-    const session = await this._getDiscoverySession(
-      serverName,
-      opts?.authToken,
-      this._resolveEndpoint(
-        this._requireConfig(serverName),
-        opts?.requestParams,
-      ),
-    );
-    try {
-      // Bypass cache to get the live schema from every tools/list page.
-      const tools = await listAllTools(session.client);
-      const rawTool = tools.find((tool) => tool.name === toolName);
-      if (!rawTool) throw new Error(`Tool not found: ${toolName}`);
-      const { type, properties, required, ...rest } = rawTool.inputSchema;
-      const liveContract: ToolSchemas = {
-        inputSchema: {
-          type,
-          properties: properties as Record<string, object> | undefined,
-          required,
-          ...rest,
-        },
-        ...("outputSchema" in rawTool && rawTool.outputSchema !== undefined
-          ? {
-              outputSchema: rawTool.outputSchema as Readonly<
-                Record<string, unknown>
-              >,
-            }
-          : {}),
-      };
-
-      const newChecksum = computeSchemaChecksum({
-        ...liveContract,
-        annotations: "annotations" in rawTool ? rawTool.annotations : undefined,
-      });
-      const storedChecksum = this.schemaCache.getStoredChecksum(
-        serverName,
-        toolName,
-        session.schemaScope,
-      );
-      const previousContract = this.schemaCache.getStoredSchemaContract(
-        serverName,
-        toolName,
-        session.schemaScope,
-      );
-
-      if (newChecksum === storedChecksum) {
-        // Backward-compatible migration path for a cache seeded before contract
-        // snapshots existed: retain checksum semantics and seed lazily.
-        if (previousContract === undefined) {
-          this.schemaCache.storeSchemaContract(
-            serverName,
-            toolName,
-            liveContract,
-            session.schemaScope,
-          );
-        }
-        return false;
-      }
-
-      if (previousContract !== undefined) {
-        const diff = diffToolSchemas(previousContract, liveContract);
-        if (diff.breaking.length > 0 || diff.unknown.length > 0) {
-          try {
-            this.onSchemaCompatibility?.({
-              serverName,
-              toolName,
-              mode: this.schemaCompatibilityMode,
-              diff,
-            });
-          } catch {
-            // Compatibility observability must not alter schema acceptance.
-          }
-        }
-        if (
-          this.schemaCompatibilityMode === "strict" &&
-          diff.breaking.length > 0
-        ) {
-          throw new Error(
-            `Breaking MCP schema change rejected for ${serverName}/${toolName}: ` +
-              diff.breaking
-                .map((finding) => `${finding.path} ${finding.message}`)
-                .join("; "),
-          );
-        }
-      }
-
-      // invalidateTool deliberately clears all old state; install the accepted
-      // checksum and contract only after compatibility policy succeeds.
-      this.schemaCache.invalidateTool(
-        serverName,
-        toolName,
-        session.schemaScope,
-      );
-      this.schemaCache.storeChecksum(
-        serverName,
-        toolName,
-        newChecksum,
-        session.schemaScope,
-      );
-      this.schemaCache.storeSchemaContract(
-        serverName,
-        toolName,
-        liveContract,
-        session.schemaScope,
-      );
-      return true;
-    } finally {
-      session.release();
-    }
+  async refreshSchemaIfChanged(serverName: string, toolName: string, opts?: { authToken?: string; requestParams?: Record<string, unknown> }): Promise<boolean> {
+    return discovery.refreshSchemaIfChanged(this, serverName, toolName, opts);
   }
 
   /**
@@ -1757,115 +683,12 @@ export class McpWrapper implements McpWrapperService {
    * mirrors `callTool`'s normalization and protected-parameter injection so
    * the action digest stays valid at mcpgate and in the signed transaction.
    */
-  async prepareEvidenceActionContract(
-    serverName: string,
-    toolName: string,
-    args: Record<string, unknown>,
-    ctx: AgentExecutionContext,
-    contract: EvidenceActionContractMeta,
-  ): Promise<{
+  async prepareEvidenceActionContract(serverName: string, toolName: string, args: Record<string, unknown>, ctx: AgentExecutionContext, contract: EvidenceActionContractMeta): Promise<{
     preparedCallId: string;
     args: Record<string, unknown>;
     evidenceContract: EvidenceActionContractMeta;
   }> {
-    const config = this._requireConfig(serverName);
-    const forwardAuth = config.forwardAuthToken === true;
-    const allowAnonymous = config.allowAnonymous === true;
-    if (!ctx.ssoToken && !allowAnonymous) {
-      throw new Error(
-        "Missing required protected parameter value: user_token (ssoToken) is empty in request context",
-      );
-    }
-    // Fail closed before any session work when a urlTemplate endpoint cannot
-    // be resolved from this request's metadata.
-    const resolvedUrl = this._resolveEndpoint(config, ctx.requestParams);
-    const normalizedArgs = nfcNormalizeDeep(args) as Record<string, unknown>;
-    let lease: ClientLease;
-    if (forwardAuth) {
-      const recovery = this.reconnects.get(
-        this._reconnectKey(serverName, ctx.ssoToken, resolvedUrl),
-      );
-      if (recovery !== undefined) await recovery;
-      lease = await this._acquireTokenClient(
-        serverName,
-        ctx.ssoToken,
-        resolvedUrl,
-      );
-    } else {
-      // _sharedClient awaits an in-flight recovery and connects on demand.
-      lease = { client: await this._sharedClient(serverName), release: () => {} };
-    }
-    let rawTool: Awaited<ReturnType<SchemaCache["fetchRawTool"]>> | undefined;
-    try {
-      rawTool = await this.schemaCache.fetchRawTool(
-        lease.client,
-        toolName,
-        serverName,
-        forwardAuth
-          ? sessionIdentityHash(ctx.ssoToken, resolvedUrl)
-          : undefined,
-      );
-    } catch {
-      rawTool = undefined;
-    } finally {
-      lease.release();
-    }
-    const declaredParams =
-      config.injectedParams !== undefined && rawTool !== undefined
-        ? new Set(Object.keys(rawTool.inputSchema.properties ?? {}))
-        : undefined;
-    const protectedKeys = [
-      ...(allowAnonymous
-        ? [...DEFAULT_PROTECTED_PARAMS, ...(config.protectedParams ?? [])]
-        : (config.protectedParams ?? DEFAULT_PROTECTED_PARAMS)),
-      ...Object.keys(config.injectedParams ?? {}),
-    ];
-    const enhancedArgs: Record<string, unknown> = {
-      ...stripProtectedParams(normalizedArgs, protectedKeys),
-    };
-    if (!forwardAuth && !allowAnonymous) {
-      enhancedArgs.user_token = ctx.ssoToken;
-      if (ctx.userEmail !== undefined) enhancedArgs.user_email = ctx.userEmail;
-      if (ctx.clientId !== undefined) enhancedArgs.client_id = ctx.clientId;
-    }
-    if (config.injectedParams !== undefined) {
-      for (const [key, value] of Object.entries(
-        resolveInjectedParams(config.injectedParams, ctx),
-      )) {
-        if (declaredParams === undefined || declaredParams.has(key))
-          enhancedArgs[key] = value;
-      }
-    }
-    const now = Date.now();
-    const callerHash = sha256(ctx.ssoToken);
-    this._sweepPreparedEvidenceCalls(now);
-    this._assertPreparedEvidenceCallCapacity(serverName, callerHash);
-    const preparedCallId = crypto.randomUUID();
-    const preparedArgs = structuredClone(enhancedArgs);
-    const expiresAt = now + this.preparedEvidenceCallTtlMs;
-    const timer = setTimeout(() => {
-      const prepared = this.preparedEvidenceCalls.get(preparedCallId);
-      if (prepared?.expiresAt === expiresAt) {
-        this.preparedEvidenceCalls.delete(preparedCallId);
-      }
-    }, this.preparedEvidenceCallTtlMs);
-    timer.unref?.();
-    this.preparedEvidenceCalls.set(preparedCallId, {
-      serverName,
-      toolName,
-      callerHash,
-      args: preparedArgs,
-      expiresAt,
-      timer,
-    });
-    return {
-      preparedCallId,
-      args: structuredClone(preparedArgs),
-      evidenceContract: bindEvidenceActionContract(
-        contract.contract,
-        enhancedArgs,
-      ),
-    };
+    return evidence.prepareEvidenceActionContract(this, serverName, toolName, args, ctx, contract);
   }
 
   // -------------------------------------------------------------------------
@@ -2221,97 +1044,24 @@ export class McpWrapper implements McpWrapperService {
   // Private helpers
   // -------------------------------------------------------------------------
 
-  private _deletePreparedEvidenceCall(id: string): void {
-    const prepared = this.preparedEvidenceCalls.get(id);
-    if (prepared !== undefined) {
-      clearTimeout(prepared.timer);
-      this.preparedEvidenceCalls.delete(id);
-    }
+  _deletePreparedEvidenceCall(id: string): void {
+    evidence.deletePreparedEvidenceCall(this, id);
   }
 
-  private _sweepPreparedEvidenceCalls(now = Date.now()): void {
-    for (const [id, prepared] of this.preparedEvidenceCalls) {
-      if (prepared.expiresAt <= now) this._deletePreparedEvidenceCall(id);
-    }
+  _sweepPreparedEvidenceCalls(now = Date.now()): void {
+    evidence.sweepPreparedEvidenceCalls(this, now);
   }
 
-  private _assertPreparedEvidenceCallCapacity(
-    serverName: string,
-    callerHash: string,
-  ): void {
-    if (this.preparedEvidenceCalls.size >= this.maxPreparedEvidenceCalls) {
-      throw new Error(
-        "Prepared Evidence-Bound Action Contract capacity exceeded",
-      );
-    }
-    let callerEntries = 0;
-    for (const prepared of this.preparedEvidenceCalls.values()) {
-      if (
-        prepared.serverName === serverName &&
-        prepared.callerHash === callerHash
-      ) {
-        callerEntries += 1;
-      }
-    }
-    if (callerEntries >= this.maxPreparedEvidenceCallsPerCaller) {
-      throw new Error(
-        "Prepared Evidence-Bound Action Contract caller capacity exceeded",
-      );
-    }
+  _assertPreparedEvidenceCallCapacity(serverName: string, callerHash: string): void {
+    evidence.assertPreparedEvidenceCallCapacity(this, serverName, callerHash);
   }
 
-  private _takePreparedEvidenceCall(
-    id: string,
-    serverName: string,
-    toolName: string,
-    ctx: AgentExecutionContext,
-  ): { args: Record<string, unknown> } {
-    const prepared = this.preparedEvidenceCalls.get(id);
-    const callerHash = ctx.ssoToken === undefined ? "" : sha256(ctx.ssoToken);
-    if (prepared === undefined || prepared.expiresAt <= Date.now()) {
-      if (prepared !== undefined) this._deletePreparedEvidenceCall(id);
-      throw new Error(
-        "Invalid or expired prepared Evidence-Bound Action Contract call",
-      );
-    }
-    if (
-      prepared.serverName !== serverName ||
-      prepared.toolName !== toolName ||
-      prepared.callerHash !== callerHash
-    ) {
-      throw new Error(
-        "Invalid or expired prepared Evidence-Bound Action Contract call",
-      );
-    }
-    this._deletePreparedEvidenceCall(id);
-    return { args: prepared.args };
+  _takePreparedEvidenceCall(id: string, serverName: string, toolName: string, ctx: AgentExecutionContext): { args: Record<string, unknown> } {
+    return evidence.takePreparedEvidenceCall(this, id, serverName, toolName, ctx);
   }
 
-  private async _bounded<T>(
-    operation: Promise<T>,
-    label: string,
-    signal?: AbortSignal,
-    timeoutMs: number = this.retryTimeoutMs,
-  ): Promise<T> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let onAbort: (() => void) | undefined;
-    const guard = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`${label} timed out after ${timeoutMs}ms`)),
-        timeoutMs,
-      );
-      if (signal !== undefined) {
-        onAbort = () => reject(new Error(`${label} aborted`));
-        if (signal.aborted) onAbort();
-        else signal.addEventListener("abort", onAbort, { once: true });
-      }
-    });
-    try {
-      return await Promise.race([operation, guard]);
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-      if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
-    }
+  _bounded<T>(operation: Promise<T>, label: string, signal?: AbortSignal, timeoutMs: number = this.retryTimeoutMs): Promise<T> {
+    return connection.bounded(this, operation, label, signal, timeoutMs);
   }
 
   /**
@@ -2319,49 +1069,18 @@ export class McpWrapper implements McpWrapperService {
    * A forward-auth server must never fall back to bootstrap discovery: its tool
    * list and schemas can be caller-specific.
    */
-  private async _getDiscoverySession(
-    serverName: string,
-    authToken?: string,
-    resolvedUrl?: string,
-  ): Promise<{
+  async _getDiscoverySession(serverName: string, authToken?: string, resolvedUrl?: string): Promise<{
     client: Client;
     authToken?: string;
     schemaScope: string;
     release: () => void;
   }> {
-    const config = this._requireConfig(serverName);
-    if (config.forwardAuthToken === true) {
-      if (authToken === undefined || authToken === "") {
-        throw new Error(
-          `Missing required auth token for MCP discovery: ${serverName}`,
-        );
-      }
-      const recovery = this.reconnects.get(
-        this._reconnectKey(serverName, authToken, resolvedUrl),
-      );
-      if (recovery !== undefined) await recovery;
-      const lease = await this._acquireTokenClient(
-        serverName,
-        authToken,
-        resolvedUrl,
-      );
-      return {
-        client: lease.client,
-        authToken,
-        schemaScope: sessionIdentityHash(authToken, resolvedUrl),
-        release: lease.release,
-      };
-    }
-    return {
-      client: await this._sharedClient(serverName),
-      schemaScope: "shared",
-      release: () => {},
-    };
+    return connection.getDiscoverySession(this, serverName, authToken, resolvedUrl);
   }
 
   /** Handshake bound for one server: per-server override, else wrapper default. */
-  private _connectTimeoutFor(config: McpServerConfig): number {
-    return config.connectTimeoutMs ?? this.connectTimeoutMs;
+  _connectTimeoutFor(config: McpServerConfig): number {
+    return connection.connectTimeoutFor(this, config);
   }
 
   /**
@@ -2369,55 +1088,29 @@ export class McpWrapper implements McpWrapperService {
    * Must cover a slow handshake, otherwise a recovery that would succeed is
    * reported as failed to the waiting caller.
    */
-  private _recoveryWaitMs(config: McpServerConfig): number {
-    return Math.max(
-      this.retryTimeoutMs * 2,
-      this._connectTimeoutFor(config) + this.retryTimeoutMs,
-    );
+  _recoveryWaitMs(config: McpServerConfig): number {
+    return connection.recoveryWaitMs(this, config);
   }
 
-  private _hasBootstrapAuthorization(config: McpServerConfig): boolean {
-    return Object.entries(config.headers ?? {}).some(
-      ([name, value]) =>
-        name.toLowerCase() === "authorization" && value.trim().length > 0,
-    );
+  _hasBootstrapAuthorization(config: McpServerConfig): boolean {
+    return connection.hasBootstrapAuthorization(this, config);
   }
 
-  private _recordConnectFailure(serverName: string, error: unknown): void {
-    const previous = this.connectFailures.get(serverName);
-    this.connectFailures.set(serverName, {
-      failedAt: Date.now(),
-      consecutive: (previous?.consecutive ?? 0) + 1,
-      message: error instanceof Error ? error.message : String(error),
-    });
+  _recordConnectFailure(serverName: string, error: unknown): void {
+    connection.recordConnectFailure(this, serverName, error);
   }
 
-  private _clearConnectFailure(serverName: string): void {
-    this.connectFailures.delete(serverName);
+  _clearConnectFailure(serverName: string): void {
+    connection.clearConnectFailure(this, serverName);
   }
 
   /** Remaining backoff (ms) before the next on-demand connect may start. */
-  private _connectBackoffRemaining(serverName: string): number {
-    const failure = this.connectFailures.get(serverName);
-    if (failure === undefined) return 0;
-    const window = Math.min(
-      this.connectBackoffBaseMs * 2 ** Math.min(failure.consecutive - 1, 30),
-      this.connectBackoffMaxMs,
-    );
-    return Math.max(0, failure.failedAt + window - Date.now());
+  _connectBackoffRemaining(serverName: string): number {
+    return connection.connectBackoffRemaining(this, serverName);
   }
 
-  private _unavailableError(serverName: string, cause?: unknown): Error {
-    const lastMessage =
-      cause instanceof Error
-        ? cause.message
-        : (this.connectFailures.get(serverName)?.message ?? "unknown error");
-    const remaining = this._connectBackoffRemaining(serverName);
-    const retry =
-      remaining > 0 ? `retry in ${remaining} ms` : "retrying on next call";
-    return new Error(
-      `MCP server temporarily unavailable: ${serverName} (configured but not connected; last connect attempt failed: ${lastMessage}; ${retry})`,
-    );
+  _unavailableError(serverName: string, cause?: unknown): Error {
+    return connection.unavailableError(this, serverName, cause);
   }
 
   /**
@@ -2430,248 +1123,25 @@ export class McpWrapper implements McpWrapperService {
    * window fail fast with "temporarily unavailable" instead of piling up
    * handshakes against a struggling peer.
    */
-  private async _sharedClient(
-    serverName: string,
-    signal?: AbortSignal,
-  ): Promise<Client> {
-    const config = this._requireConfig(serverName);
-    const existing = this.clients.get(serverName);
-    const key = this._reconnectKey(serverName);
-    let pending = this.reconnects.get(key);
-    if (existing !== undefined && pending === undefined) return existing;
-    if (pending === undefined) {
-      if (
-        config.urlTemplate !== undefined ||
-        (config.forwardAuthToken === true &&
-          !this._hasBootstrapAuthorization(config))
-      ) {
-        throw new Error(
-          `MCP server not found: ${serverName} (caller-scoped server has no shared session)`,
-        );
-      }
-      if (this._connectBackoffRemaining(serverName) > 0) {
-        throw this._unavailableError(serverName);
-      }
-      pending = this._startSharedConnect(serverName, config, key);
-    }
-    try {
-      await this._bounded(
-        pending,
-        `MCP connect ${serverName}`,
-        signal,
-        this._recoveryWaitMs(config),
-      );
-    } catch (error) {
-      const recovered = this.clients.get(serverName);
-      if (recovered !== undefined) return recovered;
-      if (signal?.aborted === true) throw error;
-      throw this._unavailableError(serverName, error);
-    }
-    const client = this.clients.get(serverName);
-    if (client === undefined) throw this._unavailableError(serverName);
-    return client;
+  _sharedClient(serverName: string, signal?: AbortSignal): Promise<Client> {
+    return connection.sharedClient(this, serverName, signal);
   }
 
   /** Starts (and registers) the single-flight on-demand shared connect. */
-  private _startSharedConnect(
-    serverName: string,
-    config: McpServerConfig,
-    key: string,
-  ): Promise<void> {
-    const attempt = (async (): Promise<void> => {
-      const pending = this._createClient(config);
-      let client: Client;
-      try {
-        client = await this._bounded(
-          pending,
-          `MCP connect ${serverName}`,
-          undefined,
-          this._connectTimeoutFor(config),
-        );
-      } catch (error) {
-        void pending.then((lateClient) => lateClient.close()).catch(() => {});
-        this._recordConnectFailure(serverName, error);
-        throw error;
-      }
-      if (this.clients.has(serverName)) {
-        // A concurrent connect()/reconnect() won; keep its client.
-        void client.close().catch(() => {});
-      } else {
-        this.clients.set(serverName, client);
-        const instr = client.getInstructions();
-        if (instr !== undefined && instr.trim().length > 0) {
-          this.instructions.set(serverName, instr);
-        } else {
-          this.instructions.delete(serverName);
-        }
-      }
-      this._clearConnectFailure(serverName);
-      this.schemaCache.invalidateDiscovery(serverName);
-      this._invalidateCapabilities(serverName);
-    })();
-    this.reconnects.set(key, attempt);
-    void attempt.then(
-      () => {
-        if (this.reconnects.get(key) === attempt) this.reconnects.delete(key);
-      },
-      () => {
-        if (this.reconnects.get(key) === attempt) this.reconnects.delete(key);
-      },
-    );
-    return attempt;
+  _startSharedConnect(serverName: string, config: McpServerConfig, key: string): Promise<void> {
+    return connection.startSharedConnect(this, serverName, config, key);
   }
 
-  private _reconnectKey(
-    serverName: string,
-    token?: string,
-    resolvedUrl?: string,
-  ): string {
-    const tokenKey =
-      token === undefined
-        ? "shared"
-        : sessionIdentityHash(token, resolvedUrl);
-    return `${serverName}:${tokenKey}`;
+  _reconnectKey(serverName: string, token?: string, resolvedUrl?: string): string {
+    return connection.reconnectKey(this, serverName, token, resolvedUrl);
   }
 
-  private async _recoverClient(
-    serverName: string,
-    failedClient: Client,
-    token?: string,
-    signal?: AbortSignal,
-    resolvedUrl?: string,
-  ): Promise<void> {
-    const config = this._requireConfig(serverName);
-    const key = this._reconnectKey(serverName, token, resolvedUrl);
-    // Shared session: a failed recovery surfaces in the same "temporarily
-    // unavailable" form as the on-demand connect in _sharedClient (cause kept
-    // in the text), never as the raw handshake error. A caller abort keeps its
-    // original error; token-scoped clients are unchanged.
-    const awaitRecovery = async (recovery: Promise<void>): Promise<void> => {
-      try {
-        await this._bounded(
-          recovery,
-          `MCP reconnect ${serverName}`,
-          signal,
-          this._recoveryWaitMs(config),
-        );
-      } catch (error) {
-        if (token !== undefined || signal?.aborted === true) throw error;
-        throw this._unavailableError(serverName, error);
-      }
-    };
-    const inFlight = this.reconnects.get(key);
-    if (inFlight !== undefined) {
-      await awaitRecovery(inFlight);
-      return;
-    }
-
-    const tokenKey =
-      token === undefined ? undefined : sessionIdentityHash(token, resolvedUrl);
-    const currentEntry =
-      tokenKey === undefined
-        ? undefined
-        : this.tokenClients.get(serverName)?.get(tokenKey);
-    const current =
-      token === undefined ? this.clients.get(serverName) : currentEntry?.client;
-    if (current !== failedClient) return;
-
-    const recovery = (async (): Promise<void> => {
-      // Remove the poisoned generation before close: no new caller may borrow it.
-      if (token === undefined) {
-        this.clients.delete(serverName);
-        try {
-          await this._bounded(
-            Promise.resolve(failedClient.close()),
-            `MCP close ${serverName}`,
-          );
-        } catch {
-          // Best effort. A stuck close must not prevent creating a replacement.
-        }
-      } else if (currentEntry !== undefined && tokenKey !== undefined) {
-        this.tokenClients.get(serverName)?.delete(tokenKey);
-        currentEntry.retireWhenIdle = true;
-        if (currentEntry.leases === 0) {
-          try {
-            await this._bounded(
-              Promise.resolve(failedClient.close()),
-              `MCP close ${serverName}`,
-            );
-          } catch {
-            // Best effort. A stuck close must not prevent creating a replacement.
-          }
-        }
-      }
-
-      const pending = this._createClient(config, token, resolvedUrl);
-      let replacement: Client;
-      try {
-        // Handshake bound, not the per-request retry timeout: a slow but
-        // healthy peer must not lose its shared client to a 5 s request bound.
-        replacement = await this._bounded(
-          pending,
-          `MCP connect ${serverName}`,
-          undefined,
-          this._connectTimeoutFor(config),
-        );
-      } catch (error) {
-        void pending.then((lateClient) => lateClient.close()).catch(() => {});
-        // Shared session: the server stays registered without a client; the
-        // next call reconnects on demand once the backoff window has elapsed.
-        if (token === undefined) this._recordConnectFailure(serverName, error);
-        throw error;
-      }
-
-      if (token === undefined) {
-        this._clearConnectFailure(serverName);
-        if (!this.clients.has(serverName))
-          this.clients.set(serverName, replacement);
-        else void replacement.close().catch(() => {});
-      } else if (tokenKey !== undefined) {
-        let perServer = this.tokenClients.get(serverName);
-        if (perServer === undefined) {
-          perServer = new Map();
-          this.tokenClients.set(serverName, perServer);
-        }
-        if (!perServer.has(tokenKey)) {
-          perServer.set(tokenKey, {
-            client: replacement,
-            lastUsed: Date.now(),
-            leases: 0,
-            retireWhenIdle: false,
-          });
-          this._evictTokenClients(perServer);
-        } else {
-          void replacement.close().catch(() => {});
-        }
-      }
-      const schemaScope =
-        token === undefined
-          ? "shared"
-          : sessionIdentityHash(token, resolvedUrl);
-      this.schemaCache.invalidateDiscovery(serverName, schemaScope);
-      this._invalidateCapabilities(serverName);
-    })();
-    this.reconnects.set(key, recovery);
-    void recovery.then(
-      () => {
-        if (this.reconnects.get(key) === recovery) this.reconnects.delete(key);
-      },
-      () => {
-        if (this.reconnects.get(key) === recovery) this.reconnects.delete(key);
-      },
-    );
-    // The shared recovery is independent of this caller. Its signal only
-    // bounds this caller's wait, so one disconnected request cannot cancel
-    // recovery needed by other concurrent requests.
-    await awaitRecovery(recovery);
+  _recoverClient(serverName: string, failedClient: Client, token?: string, signal?: AbortSignal, resolvedUrl?: string): Promise<void> {
+    return connection.recoverClient(this, serverName, failedClient, token, signal, resolvedUrl);
   }
 
-  private _requireConfig(serverName: string): McpServerConfig {
-    const config = this.configs.get(serverName);
-    if (!config) {
-      throw new Error(`MCP server not found: ${serverName} (not configured)`);
-    }
-    return config;
+  _requireConfig(serverName: string): McpServerConfig {
+    return connection.requireConfig(this, serverName);
   }
 
   /**
@@ -2680,99 +1150,12 @@ export class McpWrapper implements McpWrapperService {
    * Concurrent cold starts share one creation promise. Failed creation promises
    * are removed so a later call can retry.
    */
-  private async _getTokenClient(
-    serverName: string,
-    token: string,
-    resolvedUrl?: string,
-  ): Promise<Client> {
-    const config = this._requireConfig(serverName);
-    const tokenKey = sessionIdentityHash(token, resolvedUrl);
-
-    let perServer = this.tokenClients.get(serverName);
-    if (perServer === undefined) {
-      perServer = new Map();
-      this.tokenClients.set(serverName, perServer);
-    }
-    const existing = perServer.get(tokenKey);
-    if (existing !== undefined && this._hasStaleBearer(existing.client)) {
-      // The session's exchanged bearer has lapsed while the caller's subject
-      // token is still valid: rebuild the session (the exchange cache misses
-      // for a lapsed token, so this mints a fresh one). One attempt only — an
-      // IdP issuing lifetimes below the margin must not cause a rebuild loop.
-      await this._recoverClient(serverName, existing.client, token, undefined, resolvedUrl);
-      const rebuilt = this.tokenClients.get(serverName)?.get(tokenKey);
-      if (rebuilt !== undefined) {
-        rebuilt.lastUsed = Date.now();
-        return rebuilt.client;
-      }
-    } else if (existing !== undefined) {
-      existing.lastUsed = Date.now();
-      return existing.client;
-    }
-
-    let creations = this.tokenClientCreations.get(serverName);
-    if (creations === undefined) {
-      creations = new Map();
-      this.tokenClientCreations.set(serverName, creations);
-    }
-    const inFlight = creations.get(tokenKey);
-    if (inFlight !== undefined) return (await inFlight).client;
-
-    const creation = (async (): Promise<TokenClientEntry> => {
-      const client = await this._createClient(config, token, resolvedUrl);
-      const raced = perServer.get(tokenKey);
-      if (raced !== undefined) {
-        void client.close().catch(() => {});
-        return raced;
-      }
-      const entry: TokenClientEntry = {
-        client,
-        lastUsed: Date.now(),
-        leases: 0,
-        retireWhenIdle: false,
-      };
-      perServer.set(tokenKey, entry);
-      this._evictTokenClients(perServer);
-      return entry;
-    })();
-    creations.set(tokenKey, creation);
-    try {
-      return (await creation).client;
-    } finally {
-      if (creations.get(tokenKey) === creation) creations.delete(tokenKey);
-      if (creations.size === 0) this.tokenClientCreations.delete(serverName);
-    }
+  _getTokenClient(serverName: string, token: string, resolvedUrl?: string): Promise<Client> {
+    return auth.getTokenClient(this, serverName, token, resolvedUrl);
   }
 
-  private async _acquireTokenClient(
-    serverName: string,
-    token: string,
-    resolvedUrl?: string,
-  ): Promise<ClientLease> {
-    const client = await this._getTokenClient(serverName, token, resolvedUrl);
-    const perServer = this.tokenClients.get(serverName);
-    const entry = perServer?.get(sessionIdentityHash(token, resolvedUrl));
-    if (entry === undefined || entry.client !== client) {
-      // Recovery may have replaced the just-created generation. Retry against
-      // the current pool entry rather than leasing an untracked client.
-      return await this._acquireTokenClient(serverName, token, resolvedUrl);
-    }
-    entry.leases += 1;
-    entry.lastUsed = Date.now();
-    let released = false;
-    return {
-      client,
-      release: () => {
-        if (released) return;
-        released = true;
-        entry.leases -= 1;
-        entry.lastUsed = Date.now();
-        if (entry.leases === 0 && entry.retireWhenIdle) {
-          void entry.client.close().catch(() => {});
-        }
-        if (perServer !== undefined) this._evictTokenClients(perServer);
-      },
-    };
+  _acquireTokenClient(serverName: string, token: string, resolvedUrl?: string): Promise<ClientLease> {
+    return auth.acquireTokenClient(this, serverName, token, resolvedUrl);
   }
 
   /**
@@ -2780,17 +1163,8 @@ export class McpWrapper implements McpWrapperService {
    * A leased victim is marked for retirement and closed only by its final
    * release, so the victim choice cannot change while its call is active.
    */
-  private _evictTokenClients(perServer: Map<string, TokenClientEntry>): void {
-    if (perServer.size <= this.maxTokenClientsPerServer) return;
-    const sorted = [...perServer.entries()].sort(
-      (a, b) => a[1].lastUsed - b[1].lastUsed,
-    );
-    const removeCount = perServer.size - this.maxTokenClientsPerServer;
-    for (const [tokenKey, entry] of sorted.slice(0, removeCount)) {
-      perServer.delete(tokenKey);
-      entry.retireWhenIdle = true;
-      if (entry.leases === 0) void entry.client.close().catch(() => {});
-    }
+  _evictTokenClients(perServer: Map<string, TokenClientEntry>): void {
+    auth.evictTokenClients(this, perServer);
   }
 }
 
