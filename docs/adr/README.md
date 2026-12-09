@@ -60,6 +60,7 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0048 | [Tool programs in the sandbox](0048-tool-programs-in-the-sandbox.md) | Proposed  |
 | 0049 | [External agent runtimes under governance](0049-external-agent-runtimes-under-governance.md) | Proposed  |
 | 0050 | [Visual multi-vector retrieval as an opt-in, experimental search surface](0050-visual-multi-vector-retrieval.md) | Accepted  |
+| 0051 | [Cedar as an opt-in decision engine for tool authorization](0051-cedar-as-tool-authorization-engine.md) | Accepted  |
 
 ## Conventions
 

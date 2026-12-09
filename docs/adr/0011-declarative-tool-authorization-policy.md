@@ -130,3 +130,7 @@ already has (see ADR-0006 for the separate, stricter trust boundary that
   I/O, it adds negligible latency to a tool call and needs no separate
   infrastructure — unlike the compliance policy's `approvalRules`, which
   depend on the existing (possibly distributed/Redis-backed) approval gate.
+
+## Update
+
+ADR 0051 adds an opt-in engine (`TOOL_AUTHZ_ENGINE=cedar`) that takes the decisions for the same policy file through Cedar.
