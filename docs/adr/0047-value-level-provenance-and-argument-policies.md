@@ -7,13 +7,14 @@ Date: 2026-12-09
 
 ## Status
 
-Proposed. Depends on [ADR-0032](0032-search-content-trust-labels-execution-taint.md)
+Accepted (2026-12-09). Implemented as tasks T4.2–T4.6 (provenance labels,
+argument rules, agent-harness taint, quarantined extraction, information-flow
+receipt attestation); the shape below is what landed. Depends on [ADR-0032](0032-search-content-trust-labels-execution-taint.md)
 (content-trust labels and the execution taint it raises), on
 [ADR-0011](0011-declarative-tool-authorization-policy.md) (the declarative tool
 authorization this extends additively), and on
 [ADR-0029](0029-verifiable-execution-receipts.md) (the receipt this may attest
-to). Nothing here is implemented yet; this ADR fixes the shape before the
-modules exist.
+to).
 
 ## Context
 

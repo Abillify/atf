@@ -7,10 +7,11 @@ Date: 2026-12-08
 
 ## Status
 
-Proposed. Depends on [ADR-0029](0029-verifiable-execution-receipts.md) (receipt
+Accepted (2026-12-09). Implemented as tasks T3.2–T3.5 (claim decomposition,
+verifier backends, answer-stage modes, receipt attestation); the shape below
+is what landed. Depends on [ADR-0029](0029-verifiable-execution-receipts.md) (receipt
 payload and COSE envelope) and on the structured-output judge plus the
-calibration tooling landed as tasks T2.2/T2.3. Nothing here is implemented yet;
-this ADR fixes the shape before the modules exist.
+calibration tooling landed as tasks T2.2/T2.3.
 
 ## Context
 

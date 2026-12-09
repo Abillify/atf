@@ -7,7 +7,9 @@ Date: 2026-12-08
 
 ## Status
 
-Proposed. Depends on [ADR-0011](0011-declarative-tool-authorization-policy.md)
+Accepted (2026-12-09). Implemented as task T5.2 (the `run_tool_program` tool
+bridge, opt-in per node via `config.codeMode`) and measured by T5.3; the shape
+below is what landed. Depends on [ADR-0011](0011-declarative-tool-authorization-policy.md)
 (declarative tool authorization),
 [ADR-0032](0032-search-content-trust-labels-execution-taint.md) (execution
 taint), [ADR-0029](0029-verifiable-execution-receipts.md) (the receipts every
@@ -16,8 +18,7 @@ tool call feeds), and
 provenance and argument policies — code mode is that ADR's largest consumer,
 and this one is inert without it for consequential tools). It reuses the
 existing assistant sandbox (`apps/runtime/src/sandbox/`), which predates the
-ADR corpus. Nothing here is implemented yet; this ADR fixes the shape before
-the modules exist.
+ADR corpus.
 
 ## Context
 

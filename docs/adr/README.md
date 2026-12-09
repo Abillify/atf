@@ -55,9 +55,9 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0043 | [Exposing flows as A2A agents: agent-card mapping and controls](0043-a2a-agent-endpoint-mapping-flows.md) | Accepted  |
 | 0044 | [MCP elicitation as an additional approval surface](0044-mcp-elicitation-for-approvals.md) | Accepted  |
 | 0045 | [Asymmetric approval tokens in the Gate](0045-asymmetric-approval-tokens-in-the-gate.md) | Accepted  |
-| 0046 | [Verifiable claim-level grounding](0046-verifiable-claim-level-grounding.md) | Proposed  |
-| 0047 | [Value-level provenance and argument policies](0047-value-level-provenance-and-argument-policies.md) | Proposed  |
-| 0048 | [Tool programs in the sandbox](0048-tool-programs-in-the-sandbox.md) | Proposed  |
+| 0046 | [Verifiable claim-level grounding](0046-verifiable-claim-level-grounding.md) | Accepted  |
+| 0047 | [Value-level provenance and argument policies](0047-value-level-provenance-and-argument-policies.md) | Accepted  |
+| 0048 | [Tool programs in the sandbox](0048-tool-programs-in-the-sandbox.md) | Accepted  |
 | 0049 | [External agent runtimes under governance](0049-external-agent-runtimes-under-governance.md) | Proposed  |
 | 0050 | [Visual multi-vector retrieval as an opt-in, experimental search surface](0050-visual-multi-vector-retrieval.md) | Accepted  |
 | 0051 | [Cedar as an opt-in decision engine for tool authorization](0051-cedar-as-tool-authorization-engine.md) | Accepted  |
