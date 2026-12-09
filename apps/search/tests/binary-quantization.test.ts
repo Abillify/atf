@@ -353,5 +353,7 @@ describe("recall of Hamming candidates with exact re-scoring (synthetic)", () =>
 		// a promise about real corpora (see the README for how to read this).
 		expect(recalls[0] as number).toBeGreaterThan(0.2);
 		expect(recalls[3] as number).toBeGreaterThan(0.7);
-	});
+		// CPU-bound: about 1.5 s alone, far longer when the whole workspace test run
+		// shares the machine, so it carries its own timeout.
+	}, 60_000);
 });
