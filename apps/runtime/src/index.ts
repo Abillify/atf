@@ -102,6 +102,8 @@ import { loadModelCatalog, setModelCatalog } from "./config/model-catalog.js";
 import { ExecutionAdmissionService } from "./graph/execution-admission.js";
 import { closeEndpointLoadShared } from "./graph/endpoint-load.js";
 import { adaptiveRoutingRefusal } from "./graph/adaptive-governance.js";
+import { adaptiveRouter } from "./graph/adaptive-router.js";
+import { AdaptivePersistence, PostgresAdaptiveStateStore } from "./graph/adaptive-store.js";
 
 if (import.meta.main) {
   // 0. Bun globals (SQL / RedisClient on globalThis).
@@ -1010,6 +1012,18 @@ if (import.meta.main) {
     executionAdmission,
   });
 
+  // Adaptive routing shares what it learned through Postgres when there is one;
+  // the loop only starts on the first adaptive call.
+  const adaptivePersistence =
+    database !== undefined
+      ? new AdaptivePersistence(
+          adaptiveRouter,
+          new PostgresAdaptiveStateStore(database),
+          logger,
+        )
+      : undefined;
+  adaptivePersistence?.attach();
+
   // Adaptive (learned) model routing is refused in the regulated profiles.
   {
     const refusal = adaptiveRoutingRefusal(config.profile, flowRegistry.list());
@@ -1294,6 +1308,8 @@ if (import.meta.main) {
       // T7.1: release the shared endpoint-load Redis client (no-op when the
       // feature was never configured).
       () => closeEndpointLoadShared(),
+      // Write the last adaptive-routing changes before the database closes.
+      () => adaptivePersistence?.stop(),
       // Flush any batched-but-not-yet-written node_events rows BEFORE closing
       // the database connection, so a shutdown during an open batch window
       // does not silently drop the tail of the audit trail.

@@ -1877,6 +1877,28 @@ export const MIGRATIONS: readonly Migration[] = [
          CHECK (content_logging IN ('full', 'metadata-only'))`,
     ],
   },
+  {
+    version: 59,
+    name: "adaptive routing posteriors (bandit learning state)",
+    statements: [
+      // T14.4: Beta posteriors of the `adaptive` pool strategy, one row per
+      // (pool, request type, member). Holds counts only — no request text, no
+      // user or tenant identifiers — so it is deployment-level operational
+      // state, not tenant data. Replicas add their deltas (alpha = alpha + $n),
+      // which merges concurrent learning instead of overwriting it.
+      `CREATE TABLE IF NOT EXISTS adaptive_routing_cells (
+         pool_key     TEXT NOT NULL,
+         request_type TEXT NOT NULL,
+         member       TEXT NOT NULL,
+         alpha        DOUBLE PRECISION NOT NULL DEFAULT 1 CHECK (alpha >= 1),
+         beta         DOUBLE PRECISION NOT NULL DEFAULT 1 CHECK (beta >= 1),
+         updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+         PRIMARY KEY (pool_key, request_type, member)
+       )`,
+      `CREATE INDEX IF NOT EXISTS adaptive_routing_cells_updated_idx
+         ON adaptive_routing_cells (updated_at DESC)`,
+    ],
+  },
 ];
 export const LATEST_SCHEMA_VERSION: number = MIGRATIONS.reduce(
   (max, m) => Math.max(m.version, max),

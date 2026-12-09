@@ -26,8 +26,9 @@ releases:
   weighted by price via `adaptive.costWeight`) picks the model, with exploration capped by
   `adaptive.maxExploreShare` (default 0.1). The decision and posteriors appear in the node
   diagnostics as `llm_pool_adaptive`. Opt-in per pool; the runtime refuses to start with such a
-  flow under the `regulated` and `regulated-multitenant` profiles. Learning state is in memory
-  per process.
+  flow under the `regulated` and `regulated-multitenant` profiles. With a database the learned
+  counts are shared across replicas (new table `adaptive_routing_cells`, migration 59, counts
+  only); without one the state stays in memory per process.
 
 - **Runtime** (complexity routing for pools): a pool can set `strategy: complexity` and give
   its members a `qualityTier`. A local rule-based classifier rates each request (`simple`,

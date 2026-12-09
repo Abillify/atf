@@ -165,6 +165,24 @@ interface PendingSelection {
   at: number;
 }
 
+/** A change to one cell not yet written to the shared store. */
+export interface CellDelta {
+  poolKey: string;
+  requestType: RequestType;
+  member: string;
+  dAlpha: number;
+  dBeta: number;
+}
+
+/** A cell as persisted. */
+export interface CellRow {
+  poolKey: string;
+  requestType: RequestType;
+  member: string;
+  alpha: number;
+  beta: number;
+}
+
 export interface AdaptiveRouterLimits {
   maxCells: number;
   maxPending: number;
@@ -245,6 +263,10 @@ export class AdaptiveRouter {
   private readonly cells = new Map<string, Cell>();
   private readonly counters = new Map<string, TypeCounter>();
   private readonly pending = new Map<string, PendingSelection[]>();
+  /** Changes since the last flush, by cell key (see `takeDeltas`). */
+  private readonly deltas = new Map<string, { dAlpha: number; dBeta: number }>();
+  /** Called on every `select`; lets a persistence layer start lazily. */
+  onUse: (() => void) | undefined;
   private readonly limits: AdaptiveRouterLimits;
   private readonly now: () => number;
 
@@ -286,6 +308,7 @@ export class AdaptiveRouter {
   /** Chooses the order for one call and remembers it for later rewards. */
   select(input: AdaptiveSelectInput): AdaptiveDecision {
     const { candidates, requestType, poolKey, rng } = input;
+    this.onUse?.();
     const maxExplore = clamp01(
       input.settings?.maxExploreShare ?? DEFAULT_MAX_EXPLORE_SHARE,
     );
@@ -409,15 +432,62 @@ export class AdaptiveRouter {
       const cell = this.cells.get(selection.cellKey);
       if (cell === undefined) continue; // evicted — nothing to update
       const previous = selection.contributions.get(signal.source);
+      let dAlpha = reward;
+      let dBeta = 1 - reward;
       if (previous !== undefined) {
-        cell.alpha = Math.max(1, cell.alpha - previous);
-        cell.beta = Math.max(1, cell.beta - (1 - previous));
+        dAlpha -= previous;
+        dBeta -= 1 - previous;
       }
-      cell.alpha += reward;
-      cell.beta += 1 - reward;
+      cell.alpha = Math.max(1, cell.alpha + dAlpha);
+      cell.beta = Math.max(1, cell.beta + dBeta);
+      this.addDelta(selection.cellKey, dAlpha, dBeta);
       selection.contributions.set(signal.source, reward);
     }
     return list.length;
+  }
+
+  private addDelta(key: string, dAlpha: number, dBeta: number): void {
+    const existing = this.deltas.get(key);
+    if (existing !== undefined) {
+      existing.dAlpha += dAlpha;
+      existing.dBeta += dBeta;
+    } else {
+      this.deltas.set(key, { dAlpha, dBeta });
+    }
+  }
+
+  /** Removes and returns the changes not yet written to the shared store. */
+  takeDeltas(): CellDelta[] {
+    const out: CellDelta[] = [];
+    for (const [key, delta] of this.deltas) {
+      const [poolKey, requestType, member] = key.split("\u0000");
+      if (poolKey === undefined || requestType === undefined || member === undefined) continue;
+      out.push({ poolKey, requestType: requestType as RequestType, member, ...delta });
+    }
+    this.deltas.clear();
+    return out;
+  }
+
+  /** Puts back changes a failed write did not persist. */
+  restoreDeltas(list: readonly CellDelta[]): void {
+    for (const d of list) {
+      this.addDelta(this.cellKey(d.poolKey, d.requestType, d.member), d.dAlpha, d.dBeta);
+    }
+  }
+
+  /**
+   * Replaces local cells with the shared state, keeping this process's
+   * unflushed changes on top. Rows for cells the process does not hold are
+   * added (bounded by `maxCells`).
+   */
+  mergeRemote(rows: readonly CellRow[]): void {
+    for (const row of rows) {
+      const key = this.cellKey(row.poolKey, row.requestType, row.member);
+      const pendingDelta = this.deltas.get(key);
+      const cell = this.cell(key);
+      cell.alpha = Math.max(1, row.alpha + (pendingDelta?.dAlpha ?? 0));
+      cell.beta = Math.max(1, row.beta + (pendingDelta?.dBeta ?? 0));
+    }
   }
 
   /** Test and operator seam: drops all learned state. */
@@ -425,6 +495,7 @@ export class AdaptiveRouter {
     this.cells.clear();
     this.counters.clear();
     this.pending.clear();
+    this.deltas.clear();
   }
 
   /** Number of cells currently held (bounded by `maxCells`). */

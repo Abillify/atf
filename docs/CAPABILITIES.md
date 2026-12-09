@@ -818,8 +818,11 @@ the security value of the control depends on knowing which paths it does not cov
   blocks, attached by execution id; a changed thumb replaces the earlier one. Sampling may only
   deviate from the best-known member on `adaptive.maxExploreShare` (default 0.1) of the calls per
   type. Every decision is in the node diagnostics as `llm_pool_adaptive`, with the posteriors and
-  without request text. State is per process and in memory; a restart starts from the uninformed
-  prior. Sticky is ignored. A flow with an `adaptive` pool stops the runtime from starting under
+  without request text. With a database the learned counts are shared through the
+  `adaptive_routing_cells` table (each process adds its changes, so replicas merge instead of
+  overwriting, and re-reads the shared state every 30 s; it starts on the first adaptive call and
+  a database failure never stops routing). Without a database the state is per process and a
+  restart starts from the uninformed prior. Sticky is ignored. A flow with an `adaptive` pool stops the runtime from starting under
   the `regulated` and `regulated-multitenant` profiles, because the answering model must follow
   from the flow definition there.
 - **Sticky pools for prefix caches.** A pool may set `sticky: execution | conversation`
