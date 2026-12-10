@@ -83,7 +83,10 @@ export function registerRetrieval(
 
 /**
  * Register the request's own text as the trust root: system messages and the
- * user's turns are `trusted`. Called once per run before any node executes.
+ * user's turns are `trusted`. Of a structured message only the text parts
+ * count: an attached file is content the user passed on, not something they
+ * said, so its values stay unknown. Called once per run before any node
+ * executes.
  */
 export function registerRequestInputs(
   registry: ProvenanceRegistry | undefined,
@@ -93,10 +96,22 @@ export function registerRequestInputs(
   for (const message of messages) {
     if (message.role !== "system" && message.role !== "user") continue;
     const label = labelFor("trusted", [message.role]);
-    for (const text of collectStrings(message.content)) {
+    for (const text of spokenTexts(message.content)) {
       registry.register(text, label);
     }
   }
 }
 
-
+/** The text a message states itself: string content, or its text parts. */
+function spokenTexts(content: unknown): string[] {
+  if (typeof content === "string") return [content];
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((part: unknown) => {
+    if (typeof part === "string") return [part];
+    if (part === null || typeof part !== "object") return [];
+    const { type, text } = part as { type?: unknown; text?: unknown };
+    return (type === "text" || type === "input_text") && typeof text === "string"
+      ? [text]
+      : [];
+  });
+}

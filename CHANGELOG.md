@@ -18,6 +18,35 @@ releases:
 
 ## [Unreleased]
 
+### Security
+
+- **Runtime**: tool policies now bind the calls the model makes in an `llm` node. The allow/deny
+  rules and `argumentRules` of `tool-authz.json` and the `approvalRules` of
+  `compliance-policy.yaml` were checked for `tool` nodes and tool programs only, so the same policy
+  protected a tool or not depending on who called it. A denied call reaches neither the tool nor a
+  reviewer; the model is told that a policy forbids it. `get_asset` reads of `inspect_image` and
+  `show_figure` follow the allow/deny rules too. **Behaviour change** for a deployment that has one
+  of these policies and lets an `llm` node call tools; without a policy nothing changes. See
+  [UPGRADE.md](docs/UPGRADE.md).
+- **Runtime**: `policy prove` reported `holds` for invariants on tools of `llm` nodes although the
+  runtime did not enforce them. It does now, and the proof lists which call paths it covers. A
+  proof issued by 0.33.0 or earlier is not valid for tools an `llm` node calls; issue it again.
+- **Runtime**: value provenance no longer calls a value `trusted` because part of it is. One known
+  address next to unknown text or an unknown second address is now `unknown`, an attached file no
+  longer counts as the user's own words, and text longer than 8,192 characters is registered
+  instead of skipped, so an address from a long document is recognised as untrusted. Receipts
+  sealed by 0.33.0 or earlier may attest `trusted` for such arguments.
+
+### Fixed
+
+- **Runtime**: a `tool` node or tool program asked a reviewer to approve a call that the
+  authorization policy or a denying argument rule then refused anyway. Such a call is now refused
+  without asking.
+- **Examples**: the comment in `05-support-assistant.yaml` claimed that its write tool runs without
+  approval. `APPROVAL_REQUIRE_TOOLS` holds it.
+- **Runtime**: after a refused or expired approval the model was told "Tool execution failed"
+  instead of that the action was refused, and could try again.
+
 ## [0.33.0] - 2026-12-09
 
 ### Added

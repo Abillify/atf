@@ -134,3 +134,6 @@ already has (see ADR-0006 for the separate, stricter trust boundary that
 ## Update
 
 ADR 0051 adds an opt-in engine (`TOOL_AUTHZ_ENGINE=cedar`) that takes the decisions for the same policy file through Cedar.
+
+Since 2026-12-10 the policy also decides the calls a model makes in an `llm` node
+([ADR 0047](0047-value-level-provenance-and-argument-policies.md), amendment).

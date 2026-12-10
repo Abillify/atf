@@ -573,8 +573,8 @@ nodes:
 
 **How it works.** Read and write are separate nodes. The read is the model's business; the write
 is a `tool` node, so no model decides anything and `toolArgs` is the complete argument set. The
-platform consults the approval rule when it executes a tool *the flow declares*, which is what
-makes the pause real. `toolContext` attaches evidence to the request — a reviewer looking at a
+platform consults the approval rule before it executes the tool, which is what makes the pause
+real. `toolContext` attaches evidence to the request — a reviewer looking at a
 bare parameter set approves reflexively. `toolSequenceContract` is a contract, not a hint: when
 the message matches `when`, the tools in `sequence` must all have succeeded before the answer is
 accepted.
@@ -585,9 +585,9 @@ accepted.
   (`APPROVAL_REQUIRE_TOOLS`, or centrally in `compliance-policy.yaml`). That is deliberate: a
   reviewer requirement an author could delete by editing a flow file would not be a control.
   `config.requiresApproval` is the flow's own additional claim, never the only gate.
-- A tool the model picks inside an `llm` node's own loop is **not** held by
-  `APPROVAL_REQUIRE_TOOLS`. There the pause comes from the Gate tool's own rule or from an
-  injection-taint finding. When a person has to see a write first, declare it as a `tool` node.
+- The approval rules also hold a tool the model picks inside an `llm` node. A `tool` node is still
+  the better place for a write: its arguments are fixed by the flow, so the reviewer judges what
+  the flow author wrote and not what a model made up.
 - On timeout the call is **rejected**, never executed. Keep `EXECUTION_TIMEOUT_MS` larger than
   `APPROVAL_TIMEOUT_MS`, or the execution dies while the request is still open and a reviewer
   approves a call nobody waits for.

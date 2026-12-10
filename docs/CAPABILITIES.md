@@ -453,7 +453,8 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   `/v1/responses`, or `metadata.ai_generated: "true"` in a JSON body (a stream carries the
   header).
 - **Declarative tool authorization.** Which principal may invoke which tool is policy, not
-  code, and it fails closed by default (`TOOL_AUTHZ_FAIL_CLOSED`). With
+  code, and it fails closed by default (`TOOL_AUTHZ_FAIL_CLOSED`). It binds `tool` nodes, the
+  calls a model makes in an `llm` node and tool programs alike. With
   `TOOL_AUTHZ_ENGINE=cedar` (experimental) the same `tool-authz.json` is translated to Cedar at
   load and Cedar takes every decision; a parity test holds it to the native engine's answers.
   Cedar not loading stops the start; a policy it cannot express exactly (a bound with more than

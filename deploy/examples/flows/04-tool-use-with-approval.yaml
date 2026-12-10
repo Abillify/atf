@@ -8,7 +8,7 @@ description: >-
   declares them. Runtime must run with APPROVAL_GATE_ENABLED=true and APPROVAL_REQUIRE_TOOLS
   covering the write tool, which `compose.yaml` sets.
 metadata:
-  version: 1.1.0
+  version: 1.1.1
 dataClasses:
   - internal
   - personal
@@ -56,11 +56,10 @@ edges:
 # On timeout the call is REJECTED. Silence never becomes an action. Pending approvals appear in
 # Control's reviewer inbox and, for compatible frontends, inline in the chat message.
 #
-# Which call is held matters: the list above binds a tool the flow declares - a `tool` node like
-# `file-ticket`, or an agent-harness delegation. A tool the model picks inside an `llm` node runs
-# inside the model's own loop, where a pause comes from Gate's own approval rule for that tool or
-# from an injection-taint finding instead. Declare the consequential call as a `tool` node when a
-# person has to see it first.
+# The list above holds the call whoever makes it: a `tool` node like `file-ticket`, an
+# agent-harness delegation, or a model that picks the tool inside an `llm` node. A `tool` node is
+# still the better place for a consequential call, because the flow fixes its arguments and the
+# reviewer does not have to judge what a model made up.
 #
 # The same effect can be declared centrally in compliance-policy.yaml via approvalRules, which
 # applies across every entry path including webhook triggers and replay, not only chat.

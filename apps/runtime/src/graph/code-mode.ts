@@ -43,6 +43,7 @@ import { policyRequiresToolApproval } from "../compliance/policy-evaluator.js";
 import {
   argumentPolicyGuardForRuntime,
   enforceArgumentPolicies,
+  policyForbidsCall,
 } from "./provenance/enforce.js";
 import { labelToolResult, registerToolResult } from "./provenance/collect.js";
 import {
@@ -464,7 +465,9 @@ async function runCodeModeProgram(
         runtime.authorizationEnabled !== false &&
         approvalGate !== undefined &&
         (approvalGate.requires(toolRef, node.config) ||
-          policyApproval?.required === true);
+          policyApproval?.required === true) &&
+        // Nobody is asked about a call the policy below refuses anyway.
+        !policyForbidsCall(runtime, toolRef, args);
       if (needsApproval && approvalGate !== undefined) {
         const requestedBy = approvalRequestedBy(runtime.ctx);
         const ownerKey = approvalOwnerKey(runtime.ctx);

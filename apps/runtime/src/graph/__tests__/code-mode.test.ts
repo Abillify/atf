@@ -32,6 +32,7 @@ import { CODE_MODE_MAX_CALLS } from "../../sandbox/tool-program.js";
 import { ExecutionBudgetExceededError } from "../execution-budget.js";
 import type { FlowNode } from "../../types/flow.js";
 import type { ExecRuntime } from "../exec-runtime.js";
+import { createToolAuthzEngine } from "../tool-authz.js";
 import type { McpWrapperService } from "../../mcp/mcp-wrapper.js";
 import type {
   SandboxProgramOutcome,
@@ -411,6 +412,34 @@ describe("bridged calls", () => {
     expect(h.frames()[0]?.ok).toBe(true);
     expect(h.mcpCalls().length).toBe(1);
     h.feed(JSON.stringify({ result: null }));
+    h.finish();
+    await runPromise;
+  });
+
+  test("a call the policy forbids is refused without asking a reviewer", async () => {
+    let asked = 0;
+    const gate = {
+      enabled: true,
+      requires: () => true,
+      request: async () => {
+        asked += 1;
+        return { approved: true };
+      },
+    };
+    const h = makeHarness({
+      runtime: {
+        approvalGate: gate,
+        toolAuthzEngine: createToolAuthzEngine({
+          rules: [{ id: "no-tasks", tool: "crm/create_task", action: "deny" }],
+        }),
+      },
+    });
+    const runPromise = h.run("emit(1);");
+    await h.feed(CALL_FRAME);
+    await h.waitFor(() => h.frames().length === 1, "the refusal frame");
+    expect(String(h.frames()[0]?.error)).toContain("denied by the authorization policy");
+    expect(asked).toBe(0);
+    expect(h.mcpCalls()).toHaveLength(0);
     h.finish();
     await runPromise;
   });

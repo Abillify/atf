@@ -143,6 +143,34 @@ function argumentFlowArg(
   };
 }
 
+/**
+ * True when the loaded policy refuses the call whatever a reviewer says: a
+ * deny decision, or an argument rule whose violation means `deny`. A tool
+ * boundary asks this before it requests an approval, so that nobody is asked
+ * to approve a call that cannot run. It does not replace the checks
+ * themselves, which follow the approval and see a policy changed meanwhile.
+ */
+export function policyForbidsCall(
+  runtime: Pick<
+    import("../exec-runtime.js").ExecRuntime,
+    "authorizationEnabled" | "toolAuthzEngine" | "provenance" | "ctx"
+  >,
+  toolRef: string,
+  args: Record<string, unknown>,
+): boolean {
+  const engine = runtime.toolAuthzEngine;
+  if (runtime.authorizationEnabled === false || engine?.active !== true)
+    return false;
+  if (!engine.evaluate(toolRef, args, runtime.ctx).allowed) return true;
+  return (
+    engine.hasArgumentRules &&
+    runtime.provenance !== undefined &&
+    engine
+      .evaluateArguments(toolRef, args, runtime.ctx, runtime.provenance)
+      .some((v) => v.onViolation === "deny")
+  );
+}
+
 function describeViolations(
   violations: readonly ArgumentViolation[],
 ): string {

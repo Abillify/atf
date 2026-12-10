@@ -6,7 +6,7 @@ description: >-
   whose call pauses until a reviewer approves it. Shows what belongs in the flow and what
   belongs in deployment configuration — and why the split is what makes the pause real.
 metadata:
-  version: 1.0.0
+  version: 1.0.1
 dataClasses:
   - internal
   - personal
@@ -41,8 +41,8 @@ nodes:
 
   # Write path: a `tool` node, so no model decides anything. `toolArgs` is the complete argument
   # set here (on an `llm` node it would be merged over the model's), and the templates resolve when
-  # the node runs. Declaring the write as its own node is what makes it approvable: the platform
-  # consults the approval rule when it executes a tool the flow declares.
+  # the node runs. The approval rule would hold the tool in an `llm` node too; as its own node
+  # the reviewer sees arguments the flow fixed, not ones a model made up.
   - id: file_ticket
     type: tool
     label: File the ticket (needs a person)
@@ -89,8 +89,7 @@ edges:
 #
 # Pitfalls:
 #
-# - A tool the model picks inside an `llm` node's own loop is not held by APPROVAL_REQUIRE_TOOLS.
-#   That pause comes from the Gate tool's own approval rule or from an injection-taint finding. When
-#   a person has to see a write first, declare it as a `tool` node like the one above.
+# - The approval rules also hold a tool the model picks inside an `llm` node. Prefer a `tool` node
+#   like the one above for a write all the same, so that the flow fixes the arguments.
 # - Keep `EXECUTION_TIMEOUT_MS` larger than `APPROVAL_TIMEOUT_MS`, or the execution is killed while
 #   the request is still open and the reviewer approves a call nobody is waiting for any more.

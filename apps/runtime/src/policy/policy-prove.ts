@@ -380,6 +380,7 @@ const ASSUMPTIONS: string[] = [
   "Roles are those named in tool-authorization rules and in approvalRules exemptions, plus a caller without a role.",
   "A tool-authorization rule limited by tenant, user, client or argument values is treated as possibly applying, so both its outcomes count.",
   "Approval is counted as given where a node list, APPROVAL_REQUIRE_TOOLS or an approvalRules entry matches; that the approval gate is configured in the runtime is not checked.",
+  "Policies are enforced for tools called by tool nodes, by the model in llm nodes and by tool programs, with AUTHZ_ENABLED on. Calls the platform makes on its own (retrieval nodes, configured tool context, figure reads) and tools an agent harness runs itself are not covered.",
   "A compliance policy with scopes is evaluated without a tenant, as the runtime evaluates a request whose tenant is unknown.",
   "Local providers are the listed set; whether a provider's endpoint really is local is not checked.",
 ];

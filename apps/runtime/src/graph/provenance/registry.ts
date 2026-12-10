@@ -18,9 +18,14 @@
  * registered value when it normalizes to it, equals one of its entities, or
  * contains one of them.
  *
- * The registry is a bounded heuristic index, not a ledger: entries and value
- * length are capped, oldest entries evict, and a miss means `unknown` —
- * never a silent `trusted`.
+ * The two verdicts are deliberately asymmetric. ONE untrusted hit anywhere in
+ * a value makes it `untrusted`; `trusted` requires that EVERYTHING in the
+ * value is accounted for. A trusted address next to text nobody vouched for
+ * is `unknown` — otherwise quoting one trusted value would launder the rest.
+ *
+ * The registry is a bounded heuristic index, not a ledger: entries are
+ * capped, oldest entries evict, and a miss means `unknown` — never a silent
+ * `trusted`.
  */
 
 import { createHash } from "node:crypto";
@@ -29,10 +34,18 @@ import { join, MAX_LABEL_SOURCES, type ProvenanceLabel } from "./labels.js";
 
 /** Strings shorter than this (after normalization) are never keyed. */
 export const MIN_KEY_LENGTH = 6;
-/** Values longer than this are not registered (a whole document is not a value). */
-export const DEFAULT_MAX_VALUE_LENGTH = 8192;
 /** Maximum registered values; the oldest evicts. */
 export const DEFAULT_MAX_ENTRIES = 2000;
+
+/** Nesting depth up to which the strings of an argument are inspected. */
+const MAX_DEPTH = 6;
+/**
+ * Entity detection runs over windows of this size, so one scan stays cheap
+ * however long the value is. Neighbouring windows overlap, so an entity up to
+ * `SCAN_OVERLAP` characters long always lies whole inside at least one.
+ */
+const SCAN_WINDOW = 8192;
+const SCAN_OVERLAP = 1024;
 
 /**
  * URL pattern for entity indexing. `PiiType` has no URL type (URL
@@ -53,15 +66,32 @@ function keyOf(normalized: string): string {
 
 /** The entities of a string the registry indexes: e-mail, IBAN, phone, URL. */
 export function extractEntities(text: string): string[] {
-  const out: string[] = [];
-  for (const m of findPiiMatches(text, ["email", "iban", "phone"])) {
-    out.push(normalizeValue(m.value));
+  const out = new Set<string>();
+  for (let start = 0; ; start += SCAN_WINDOW - SCAN_OVERLAP) {
+    const window = text.slice(start, start + SCAN_WINDOW);
+    for (const m of findPiiMatches(window, ["email", "iban", "phone"])) {
+      out.add(normalizeValue(m.value));
+    }
+    for (const m of window.matchAll(URL_PATTERN)) {
+      // A full stop after a link belongs to the sentence, not to the URL.
+      out.add(normalizeValue(m[0].replace(/[.!?:]+$/, "")));
+    }
+    if (start + SCAN_WINDOW >= text.length) break;
   }
-  URL_PATTERN.lastIndex = 0;
-  for (const m of text.matchAll(URL_PATTERN)) {
-    out.push(normalizeValue(m[0]));
+  return [...out];
+}
+
+/** Separators and brackets: text that carries no content of its own. */
+const SEPARATORS_ONLY = /^[\s,;|<>()[\]"']*$/;
+
+/** True when nothing but separators is left once the entities are removed. */
+function consistsOf(normalized: string, entities: readonly string[]): boolean {
+  let rest = normalized;
+  // Longest first, so an address inside a URL does not split the URL.
+  for (const entity of [...entities].sort((a, b) => b.length - a.length)) {
+    rest = rest.replaceAll(entity, " ");
   }
-  return out;
+  return SEPARATORS_ONLY.test(rest);
 }
 
 /** Where a value came from, as an argument policy sees it. */
@@ -75,17 +105,16 @@ export interface OriginInfo {
 export interface ProvenanceRegistryLimits {
   /** Maximum registered values (default {@link DEFAULT_MAX_ENTRIES}). */
   maxEntries?: number;
-  /** Values longer than this are not registered (default {@link DEFAULT_MAX_VALUE_LENGTH}). */
-  maxValueLength?: number;
 }
 
 export interface ProvenanceRegistry {
   /** Record the label of one string value and of the entities inside it. */
   register(text: string, label: ProvenanceLabel): void;
   /**
-   * Origin of a candidate string: the worst label among an exact
-   * (normalized) hit and every entity the candidate contains. `unknown` when
-   * the registry knows neither the value nor any of its entities.
+   * Origin of a candidate string. `untrusted` when an exact (normalized) hit
+   * or any entity it contains is untrusted. `trusted` only when the whole
+   * string is accounted for: an exact trusted hit, or nothing but trusted
+   * entities and separators. `unknown` otherwise.
    */
   originOf(candidate: string): OriginInfo;
   /** Number of registered values (entities are indexed within them). */
@@ -97,7 +126,7 @@ export interface ProvenanceRegistry {
  * on a top-level argument also sees a string nested in an object or array.
  */
 export function collectStrings(value: unknown, out: string[] = [], depth = 0): string[] {
-  if (depth > 6) return out;
+  if (depth > MAX_DEPTH) return out;
   if (typeof value === "string") {
     out.push(value);
     return out;
@@ -114,18 +143,52 @@ export function collectStrings(value: unknown, out: string[] = [], depth = 0): s
   return out;
 }
 
-/** Origin of any argument value: worst origin over every string inside it. */
+/** True when `value` nests strings or containers deeper than `MAX_DEPTH`. */
+function exceedsDepth(value: unknown, depth = 0): boolean {
+  if (value === null || (typeof value !== "object" && typeof value !== "string"))
+    return false;
+  if (depth > MAX_DEPTH) return true;
+  if (typeof value === "string") return false;
+  return Object.values(value).some((nested) => exceedsDepth(nested, depth + 1));
+}
+
+/** Every object key inside a JSON-ish value, depth-bounded. */
+function collectKeys(value: unknown, out: string[] = [], depth = 0): string[] {
+  if (depth > MAX_DEPTH || value === null || typeof value !== "object") return out;
+  for (const [key, nested] of Object.entries(value)) {
+    if (!Array.isArray(value)) out.push(key);
+    collectKeys(nested, out, depth + 1);
+  }
+  return out;
+}
+
+/**
+ * Origin of any argument value: the worst origin over everything inside it.
+ * Untrusted beats unknown beats trusted, so a value is `trusted` only when
+ * every non-empty string in it is. Object keys count when they are known to
+ * be untrusted (a key is model-chosen text too); an unknown key is normal.
+ */
 export function originOfArgument(
   registry: ProvenanceRegistry,
   value: unknown,
 ): OriginInfo {
-  let worst: OriginInfo = { origin: "unknown", sources: [] };
+  let trusted: OriginInfo | undefined;
+  // Strings below the depth bound are never looked at, hence never vouched for.
+  let unknown = exceedsDepth(value);
   for (const text of collectStrings(value)) {
+    if (text.trim() === "") continue;
     const info = registry.originOf(text);
     if (info.origin === "untrusted") return info;
-    if (info.origin === "trusted" && worst.origin === "unknown") worst = info;
+    if (info.origin === "unknown") unknown = true;
+    else trusted ??= info;
   }
-  return worst;
+  for (const key of collectKeys(value)) {
+    const info = registry.originOf(key);
+    if (info.origin === "untrusted") return info;
+  }
+  return unknown || trusted === undefined
+    ? { origin: "unknown", sources: [] }
+    : trusted;
 }
 
 /** One registered value: its label and the entity keys it contributed. */
@@ -136,7 +199,6 @@ interface ValueRecord {
 
 class Registry implements ProvenanceRegistry {
   private readonly maxEntries: number;
-  private readonly maxValueLength: number;
   /** Insertion-ordered value key -> record (eviction order). */
   private readonly values = new Map<string, ValueRecord>();
   /** entity key -> the value keys that carry it; dies with its last value. */
@@ -144,7 +206,6 @@ class Registry implements ProvenanceRegistry {
 
   constructor(limits: ProvenanceRegistryLimits = {}) {
     this.maxEntries = limits.maxEntries ?? DEFAULT_MAX_ENTRIES;
-    this.maxValueLength = limits.maxValueLength ?? DEFAULT_MAX_VALUE_LENGTH;
   }
 
   get size(): number {
@@ -154,7 +215,6 @@ class Registry implements ProvenanceRegistry {
   register(text: string, label: ProvenanceLabel): void {
     const normalized = normalizeValue(text);
     if (normalized.length < MIN_KEY_LENGTH) return;
-    if (normalized.length > this.maxValueLength) return;
     const key = keyOf(normalized);
     const existing = this.values.get(key);
     if (existing !== undefined) {
@@ -196,29 +256,39 @@ class Registry implements ProvenanceRegistry {
 
   originOf(candidate: string): OriginInfo {
     const normalized = normalizeValue(candidate);
-    let origin: ValueOrigin = "unknown";
+    let untrusted = false;
     const sources: string[] = [];
     const absorb = (label: ProvenanceLabel): void => {
       for (const s of label.sources) {
         if (sources.length >= MAX_LABEL_SOURCES) break;
         if (!sources.includes(s)) sources.push(s);
       }
-      if (label.trust === "untrusted") origin = "untrusted";
-      else if (origin === "unknown") origin = "trusted";
+      if (label.trust === "untrusted") untrusted = true;
     };
-    if (normalized.length >= MIN_KEY_LENGTH) {
-      const hit = this.values.get(keyOf(normalized));
-      if (hit !== undefined) absorb(hit.label);
-    }
-    for (const entityKey of extractEntities(candidate)) {
+    const hit =
+      normalized.length >= MIN_KEY_LENGTH
+        ? this.values.get(keyOf(normalized))
+        : undefined;
+    if (hit !== undefined) absorb(hit.label);
+    const entities = extractEntities(candidate);
+    let everyEntityKnown = entities.length > 0;
+    for (const entityKey of entities) {
       const carriers = this.entities.get(entityKey);
-      if (carriers === undefined) continue;
+      if (carriers === undefined) {
+        everyEntityKnown = false;
+        continue;
+      }
       for (const valueKey of carriers) {
         const record = this.values.get(valueKey);
         if (record !== undefined) absorb(record.label);
       }
     }
-    return { origin, sources };
+    if (untrusted) return { origin: "untrusted", sources };
+    const accountedFor =
+      hit !== undefined || (everyEntityKnown && consistsOf(normalized, entities));
+    return accountedFor
+      ? { origin: "trusted", sources }
+      : { origin: "unknown", sources: [] };
   }
 }
 

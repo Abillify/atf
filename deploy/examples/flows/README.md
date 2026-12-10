@@ -71,10 +71,9 @@ belongs in the flow. Omit it and no source is privileged.
 deployment configuration (`APPROVAL_REQUIRE_TOOLS`) or centrally in `compliance-policy.yaml`, not
 inside the flow. That is deliberate: a reviewer requirement that a flow author could delete by
 editing a flow file would not be a control. On timeout the action is rejected, never executed.
-The rule binds a tool the flow declares - a `tool` node, or an agent-harness delegation. A tool
-the model picks inside an `llm` node runs in the model's own loop, where a pause comes from an
-approval rule on the Gate tool or from an injection-taint finding instead; `04` shows both shapes
-side by side.
+The rule binds a `tool` node, an agent-harness delegation and a tool the model picks inside an
+`llm` node alike. An approval rule on the Gate tool or an injection-taint finding can pause a call
+as well; `04` shows both shapes side by side.
 
 **Data classes are declared.** `dataClasses` states what a flow processes, which is what data
 residency rules in `compliance-policy.yaml` match against. Classification is declarative rather

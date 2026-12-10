@@ -49,7 +49,7 @@ regardless of risk class.
 
 | Article | Duty | What ATF provides | Evidence | What stays with you |
 | --- | --- | --- | --- | --- |
-| **Art. 9** risk management | Continuous risk process over the lifecycle (applies if high-risk) | Red-team engine with attack registry and posture score per flow; tool authorization (`tool-authz.yaml`) and approvals; guardrails (PII, blocked patterns, tool-egress DLP); taint rule after prompt-injection findings | `GET /admin/compliance/dossier` security-posture section; red-team run history | The risk assessment, residual-risk decision, testing against your intended purpose |
+| **Art. 9** risk management | Continuous risk process over the lifecycle (applies if high-risk) | Red-team engine with attack registry and posture score per flow; tool authorization (`tool-authz.json`) and approvals; guardrails (PII, blocked patterns, tool-egress DLP); taint rule after prompt-injection findings | `GET /admin/compliance/dossier` security-posture section; red-team run history | The risk assessment, residual-risk decision, testing against your intended purpose |
 | **Art. 10** data and data governance (applies if high-risk) | Quality, relevance, bias examination of training/validation data | Retrieval corpora are your data: ingestion with provenance (source digest, revision, collection ACL), erasure by reference/subject, retention settings | Extract job records, Search document metadata, erasure receipts | Choice and curation of the corpus, bias checks; ATF does not train models |
 | **Art. 12** record-keeping (applies if high-risk) | Automatic logging over the lifetime | Hash-chained, append-only audit log with external anchors (`AUDIT_ANCHOR_FILE`); execution debug traces with `flow_version`, `flow_digest`, `subflow_versions`; decision provenance ("explainability card", ADR 0017) | Audit export and chain verification (`/monitoring/audit…`), dossier section "audit trail integrity" | Retention period (Art. 19/26: at least six months for deployers of high-risk systems), off-host anchor storage |
 | **Art. 13** transparency to deployers (applies if high-risk) | Instructions for use, characteristics, limits | This documentation set; per-flow explainability card (why this answer, which model, which sources) | [FLOWS.md](FLOWS.md), ADR 0017, `/monitoring/...` explain endpoints | Instructions for *your* system's use, accuracy figures for *your* purpose |
@@ -139,7 +139,7 @@ you classify as high-risk:
 | `COMPLIANCE_POLICY_REQUIRED=true` | Production refuses to start without a loaded `compliance-policy.yaml`, so residency and data-class rules cannot be silently absent |
 | `EGRESS_ALLOWED_HOSTS` | Restricts guarded outbound calls to the destinations in your record of processing; empty means every public host |
 | `AUDIT_ANCHOR_FILE` + `EVIDENCE_SIGNING_KEY` | Keeps audit anchors across restarts and makes the evidence chain verifiable by third parties |
-| `requiresApproval` on nodes, `tool-authz.yaml` | Human oversight for consequential tools |
+| `requiresApproval` on nodes, `tool-authz.json` | Human oversight for consequential tools |
 | `AI_DISCLOSURE` | Marks successful completions as AI-generated (`header` or `field`); off by default |
 | `JOB_RETENTION_DAYS` (Extract) | Bounds how long page-level model responses are kept |
 
