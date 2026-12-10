@@ -18,6 +18,8 @@ releases:
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-10
+
 ### Added
 
 - **Runtime** (experimental): `config.codeMode.engine: dataflow` runs tool programs in an interpreter
@@ -78,6 +80,8 @@ releases:
 
 ### Fixed
 
+- **Control**: the canvas of the live graph followed the operating system instead of the theme
+  chosen in Control, and stayed dark in light mode.
 - **Runtime**: a red-team attack whose wording scored as harmless was counted as blocked without
   asking the judge; that applied to half of the built-in attacks. The judge now sees every answer,
   and one that nobody judged is `unverified` and left out of the posture score. Scores drop compared
@@ -3194,7 +3198,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/Abillify/atf/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/Abillify/atf/compare/v0.32.5...v0.33.0
 [0.32.5]: https://github.com/Abillify/atf/compare/v0.32.4...v0.32.5
 [0.32.4]: https://github.com/Abillify/atf/compare/v0.32.3...v0.32.4

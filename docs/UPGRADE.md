@@ -703,7 +703,7 @@ Changes since 0.21.0 that need operator attention:
    downstream hints to clients. `mcpServers[].requiredScopes` and
    `mcpServers[].server.allowPrivateAddress` are new.
 
-### 0.33 → next release
+### 0.33 → 0.34
 
 **Tool policies now apply to the model's own tool calls.** Until 0.33 the rules of
 `tool-authz.json` (allow/deny and `argumentRules`) and the `approvalRules` of
