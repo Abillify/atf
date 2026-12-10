@@ -21,11 +21,13 @@ vi.mock("@xyflow/react", () => {
   const ReactFlow = ({
     nodes,
     nodeTypes,
+    forceColorMode,
   }: {
     nodes: NodeItem[];
     nodeTypes?: NodeTypes;
+    forceColorMode?: string;
   }) => (
-    <ul data-testid="react-flow">
+    <ul data-testid="react-flow" data-color-mode={forceColorMode}>
       {nodes.map((n) => {
         const NodeComponent = n.type && nodeTypes?.[n.type];
         if (NodeComponent) {
@@ -63,6 +65,7 @@ vi.mock("@xyflow/react", () => {
 
 // Import AFTER the mock is set up
 import { GraphVisualizer } from "../components/GraphVisualizer";
+import { ThemeProvider } from "../lib/theme/ThemeProvider";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -92,6 +95,17 @@ function makeEvent(
 // ---------------------------------------------------------------------------
 
 describe("GraphVisualizer", () => {
+  test.each(["light", "dark"])("the canvas follows the %s theme of Control", (theme) => {
+    localStorage.setItem("aiperator_theme", theme);
+    render(
+      <ThemeProvider>
+        <GraphVisualizer events={[makeEvent("node-a", "running")]} />
+      </ThemeProvider>,
+    );
+    expect(screen.getByTestId("react-flow").getAttribute("data-color-mode")).toBe(theme);
+    localStorage.removeItem("aiperator_theme");
+  });
+
   // --- Status → indicator (dot), independent of node-type fill colour --------
 
   describe("status indicator (corner dot)", () => {

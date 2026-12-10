@@ -58,6 +58,7 @@ import {
 } from "./graph/graphUtils";
 import type { DebugTrace } from "../types/debug-trace";
 import { translate } from "../lib/i18n";
+import { useColorSchemeOrDefault } from "../lib/theme/ThemeProvider";
 
 // ---------------------------------------------------------------------------
 // Public props — must not change (Req 11.2)
@@ -369,6 +370,7 @@ export function GraphVisualizer({
   const [selectedNodeInternal, setSelectedNodeInternal] =
     useState<NodeState | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("flow");
+  const colorScheme = useColorSchemeOrDefault();
   // Layout derivation (below) is throttled; the "keep selected node in sync"
   // effect further down intentionally uses the RAW `events` so the detail
   // panel for an already-selected node still updates every event, not just on
@@ -780,6 +782,7 @@ export function GraphVisualizer({
           nodesConnectable={false}
           elementsSelectable
           deleteKeyCode={null}
+          forceColorMode={colorScheme}
         >
           <Background gap={20} color="hsl(var(--canvas-dots))" />
           {viewMode === "timeline" && <TimeRuler meta={layoutMeta} />}
