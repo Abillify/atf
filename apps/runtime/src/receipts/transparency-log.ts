@@ -123,6 +123,70 @@ export async function inclusionProof(
   return proof;
 }
 
+/**
+ * RFC 6962 §2.1.2 consistency proof: the hashes that show the tree over the
+ * first `first` leaves to be a prefix of the tree over all `leaves`.
+ */
+export async function consistencyProof(
+  leaves: readonly Uint8Array[],
+  first: number,
+  hashFn: (l: Uint8Array, r: Uint8Array) => Promise<Uint8Array>,
+): Promise<Uint8Array[]> {
+  if (!Number.isInteger(first) || first < 1 || first > leaves.length) {
+    throw new RangeError(`tree size ${first} out of range`);
+  }
+  const sub = async (
+    m: number, lo: number, hi: number, whole: boolean,
+  ): Promise<Uint8Array[]> => {
+    const n = hi - lo;
+    if (m === n) return whole ? [] : [await subtreeRoot(leaves.slice(lo, hi), hashFn)];
+    const k = splitPoint(n);
+    return m <= k
+      ? [...(await sub(m, lo, lo + k, whole)), await subtreeRoot(leaves.slice(lo + k, hi), hashFn)]
+      : [...(await sub(m - k, lo + k, hi, false)), await subtreeRoot(leaves.slice(lo, lo + k), hashFn)];
+  };
+  return sub(first, 0, leaves.length, true);
+}
+
+/** Verifies a consistency proof between two tree heads (RFC 9162 §2.1.4.2). */
+export async function verifyConsistencyProof(
+  first: { treeSize: number; rootHash: Uint8Array },
+  second: { treeSize: number; rootHash: Uint8Array },
+  proof: readonly Uint8Array[],
+  hashFn: (l: Uint8Array, r: Uint8Array) => Promise<Uint8Array>,
+): Promise<boolean> {
+  const m = first.treeSize;
+  const n = second.treeSize;
+  if (!Number.isSafeInteger(m) || !Number.isSafeInteger(n) || m < 1 || n < m) return false;
+  if (m === n) return proof.length === 0 && equalBytes(first.rootHash, second.rootHash);
+  const path = Number.isInteger(Math.log2(m)) ? [first.rootHash, ...proof] : [...proof];
+  let fn = m - 1;
+  let sn = n - 1;
+  const half = (x: number): number => Math.floor(x / 2);
+  while (fn % 2 === 1) {
+    fn = half(fn);
+    sn = half(sn);
+  }
+  const start = path.shift();
+  if (start === undefined) return false;
+  let fr = start;
+  let sr = start;
+  for (const c of path) {
+    if (sn === 0) return false;
+    if (fn % 2 === 1 || fn === sn) {
+      fr = await hashFn(c, fr);
+      sr = await hashFn(c, sr);
+      while (fn % 2 === 0 && fn !== 0) {
+        fn = half(fn);
+        sn = half(sn);
+      }
+    } else sr = await hashFn(sr, c);
+    fn = half(fn);
+    sn = half(sn);
+  }
+  return sn === 0 && equalBytes(fr, first.rootHash) && equalBytes(sr, second.rootHash);
+}
+
 /** Root hash of a (possibly empty) contiguous leaf range. */
 export async function subtreeRoot(
   leaves: readonly Uint8Array[],
@@ -243,6 +307,8 @@ export function hexToBytes(hex: string): Uint8Array {
  * (empty AAD) can never be replayed as a tree head and vice versa.
  */
 const TREE_HEAD_CONTENT_TYPE = "application/atf-merkle-tree-head";
+/** A witness signs under its own marker: its signature is never ATF's. */
+const WITNESS_CONTENT_TYPE = "application/atf-witnessed-tree-head";
 
 export interface MerkleTreeHeadData {
   /** Number of leaves covered. */
@@ -318,6 +384,40 @@ export async function verifySignedTreeHead(
   }
 }
 
+/**
+ * A witness's signature: "I saw this head, and it extends every head of this
+ * log I saw before". The payload is the head as ATF sealed it.
+ */
+export async function witnessTreeHead(
+  head: MerkleTreeHeadData,
+  privateKey: CryptoKey,
+  kid: string,
+): Promise<Uint8Array> {
+  const message = await coseSign1(privateKey, encodeTreeHead(head), {
+    kid,
+    externalAad: new TextEncoder().encode(WITNESS_CONTENT_TYPE),
+  });
+  return cborEncodeSign1(message);
+}
+
+/** Verifies {@link witnessTreeHead}; `undefined` on any failure. */
+export async function verifyWitnessedTreeHead(
+  coseBytes: Uint8Array,
+  publicKeyRaw: Uint8Array,
+): Promise<MerkleTreeHeadData | undefined> {
+  try {
+    const msg = cborDecodeSign1(coseBytes);
+    const ok = await coseSign1Verify(
+      msg,
+      publicKeyRaw,
+      new TextEncoder().encode(WITNESS_CONTENT_TYPE),
+    );
+    return ok ? decodeTreeHead(msg.payload) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Append-only log (in-memory hot path + pluggable durable sink)
 // ---------------------------------------------------------------------------
@@ -379,6 +479,8 @@ export interface TransparencyLog {
    * `latestTreeHead` when the answer must cover the whole deployment.
    */
   refresh?(): Promise<void>;
+  /** Proof that the tree of size `first` is a prefix of the one of size `second`. */
+  consistency(first: number, second: number): Promise<string[] | undefined>;
   /** Inclusion proof for a receipt against a given tree size (default: latest sealed). */
   proofForReceipt(
     receiptId: string,
@@ -534,6 +636,24 @@ export class InMemoryTransparencyLog implements TransparencyLog {
       nodeHashes: proof.map(bytesToHex),
     };
   }
+
+  consistency(first: number, second: number): Promise<string[] | undefined> {
+    return consistencyOf(this.entries, first, second);
+  }
+}
+
+/** {@link TransparencyLog.consistency} over a list of entries. */
+export async function consistencyOf(
+  entries: readonly ReceiptLogEntry[],
+  first: number,
+  second: number,
+): Promise<string[] | undefined> {
+  const valid =
+    Number.isInteger(first) && Number.isInteger(second) &&
+    first >= 1 && second >= first && second <= entries.length;
+  if (!valid) return undefined;
+  const leaves = entries.slice(0, second).map((e) => e.leafHash);
+  return (await consistencyProof(leaves, first, merkleNodeHash)).map(bytesToHex);
 }
 
 // ---------------------------------------------------------------------------

@@ -121,12 +121,12 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createModelsRouter` | — (full paths) | always | GET `/v1/models`<br/>GET `/v1/models/:id` |
 | `createMediaRouter` | — (full paths) | always | GET `/v1/media/:id` |
 | `createChatRouter` | — (full paths) | always | POST `/v1/chat/completions` |
-| `createMessagesRouter` | — (full paths) | always | POST `/v1/messages` |
+| `createMessagesRouter` | — (full paths) | always | POST `/v1/messages`<br/>POST `/v1/messages/count_tokens` |
 | `createResponsesRouter` | — (full paths) | always | POST `/v1/responses`<br/>GET `/v1/responses/:id`<br/>POST `/v1/responses/:id/cancel` |
 | `createJobsRouter` | — (full paths) | `jobStore is set` | GET `/v1/jobs/:id` |
 | `createBatchRouter` | — (full paths) | `batchApiEnabled && deps.storeFactory is set` | POST `/v1/files`<br/>GET `/v1/files/:id`<br/>GET `/v1/files/:id/content`<br/>DELETE `/v1/files/:id`<br/>POST `/v1/batches`<br/>GET `/v1/batches/:id`<br/>POST `/v1/batches/:id/cancel` |
 | `createProxyEndpointsRouter` | — (full paths) | `proxyEndpoints is set && proxyEndpoints.length > 0` | POST `/v1/embeddings`<br/>POST `/v1/images/generations`<br/>POST `/v1/rerank` |
-| `createReceiptsRouter` | — (full paths) | `receiptsEnabled && receiptStore is set` | GET `/v1/receipts`<br/>GET `/v1/receipts/:id`<br/>GET `/v1/receipts/:id/proof` |
+| `createReceiptsRouter` | — (full paths) | `receiptsEnabled && receiptStore is set` | GET `/v1/receipts`<br/>GET `/v1/receipts/:id`<br/>GET `/v1/receipts/:id/proof`<br/>GET `/v1/transparency/:what{head|consistency}` |
 | `createReceiptJwksRouter` | — (full paths) | `receiptsEnabled && receiptStore is set` | GET `/.well-known/atf-receipt-jwks.json` |
 | `createEvidenceJwksRouter` | — (full paths) | `evidenceKey is set || erasureJwksKey is set` | GET `/.well-known/atf-evidence-jwks.json` |
 | `createAtfJwksRouter` | — (full paths) | always | GET `/.well-known/atf-jwks.json` |

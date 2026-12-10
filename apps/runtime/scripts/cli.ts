@@ -91,6 +91,7 @@ import {
 } from "../src/observability/evidence-key.js";
 import type { FlowDefinition } from "../src/types/flow.js";
 import { ToolAuthzPolicySchema } from "../src/graph/tool-authz.js";
+import { collectCalls, suggestPolicy, type RecordedCall } from "../src/policy/policy-suggest.js";
 import { resolvePolicyChain } from "../src/compliance/policy-resolver.js";
 import {
   parseInvariantFile,
@@ -162,6 +163,8 @@ interface ParsedArgs {
   allowRaw: boolean;
   /** judge calibrate: JSON labels file with human vs judge verdicts. */
   labels?: string;
+  /** policy suggest: exported debug traces, a file or a directory. */
+  tracesPath?: string;
   /** policy prove: invariants file. */
   invariants?: string;
   /** policy prove: tool inventory file. */
@@ -225,6 +228,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (a === "--invariants" && i + 1 < args.length) { result.invariants = args[++i] ?? ""; i++; continue; }
     if (a === "--tools" && i + 1 < args.length) { result.toolsFile = args[++i] ?? ""; i++; continue; }
     if (a === "--tool-authz" && i + 1 < args.length) { result.toolAuthzFile = args[++i] ?? ""; i++; continue; }
+    if (a === "--traces" && i + 1 < args.length) { result.tracesPath = args[++i] ?? ""; i++; continue; }
     if (a === "--compliance-policy" && i + 1 < args.length) { result.compliancePolicyFile = args[++i] ?? ""; i++; continue; }
     if (a === "--local-providers" && i + 1 < args.length) { result.localProviders = args[++i] ?? ""; i++; continue; }
     if (a === "--approval-require-tools" && i + 1 < args.length) { result.approvalRequireTools = args[++i] ?? ""; i++; continue; }
@@ -1890,6 +1894,48 @@ function csv(value: string | undefined): string[] {
 }
 
 /**
+ * policy suggest: a tool policy in observe mode from exported debug traces
+ * (JSON, or JSON lines). Exit 0 = written, 2 = usage or input error.
+ */
+function cmdPolicySuggest(args: ParsedArgs): number {
+  if (!args.tracesPath) {
+    console.error(`${fail} Usage: policy suggest --traces <file|dir> [--tools <file>] [--out <file>]`);
+    return 2;
+  }
+  const calls: RecordedCall[] = [];
+  let suggestion: ReturnType<typeof suggestPolicy>;
+  try {
+    const files = fs.statSync(args.tracesPath).isDirectory()
+      ? fs.readdirSync(args.tracesPath).filter((f) => /\.jsonl?$/i.test(f)).map((f) => path.join(args.tracesPath ?? "", f))
+      : [args.tracesPath];
+    for (const file of files) {
+      const text = fs.readFileSync(file, "utf8");
+      const docs = /\.jsonl$/i.test(file) ? text.split("\n").filter((l) => l.trim() !== "") : [text];
+      for (const doc of docs) collectCalls(JSON.parse(doc), calls);
+    }
+    const inventory = args.toolsFile
+      ? parseToolInventory(JSON.parse(fs.readFileSync(args.toolsFile, "utf8")))
+      : [];
+    suggestion = suggestPolicy(calls, inventory);
+  } catch (err) {
+    console.error(`${fail} ${err instanceof Error ? err.message : String(err)}`);
+    return 2;
+  }
+  if (suggestion.seen.length === 0) {
+    console.error(`${fail} No tool calls found in ${args.tracesPath}.`);
+    return 2;
+  }
+  const json = `${JSON.stringify(suggestion.policy, null, 2)}\n`;
+  if (args.out) fs.writeFileSync(args.out, json, "utf8");
+  else process.stdout.write(json);
+  for (const t of suggestion.seen) {
+    console.error(`${ok} ${t.toolRef} — ${t.calls} call(s)${t.args.length > 0 ? `, trusted origin for ${t.args.join(", ")}` : ""}`);
+  }
+  console.error(`${warn} The policy is in observe mode and describes past calls only. Read it, let it run, then check it with "policy prove" and remove "mode".`);
+  return 0;
+}
+
+/**
  * policy prove: check stated invariants over the tools, flows and policies of
  * a deployment (ADR 0051, bounded enumeration). Exit 0 = every invariant
  * holds, 1 = a counterexample was found or a flow could not be analysed,
@@ -2074,6 +2120,7 @@ ${bold("Commands:")}
   ${bold("flows release")} <flowId>          Run a flow's bench file against a server as a release gate (--flows-dir, --base, --baseline; the flow's slo supplies thresholds the bench file omits)
   ${bold("citations impact")}               List past answers whose cited passages changed or disappeared (--since, --base-ref)
   ${bold("bench capture")}                 Turn executions into bench cases for flows release (--execution, --out, --append, --allow-raw)
+  ${bold("policy suggest")}               Suggest a tool policy in observe mode from exported debug traces (--traces, --tools, --out)
   ${bold("policy prove")}                 Check invariants over tools, flows and policies by bounded enumeration (--invariants, --flows-dir, --tools, --signing-key-file, --out)
   ${bold("judge calibrate")}              Score judge verdicts against human labels: Cohen's κ + Spearman ρ (--labels <file>)
 
@@ -2207,8 +2254,10 @@ async function main(): Promise<void> {
       const sub = args.positional.shift();
       if (sub === "prove") {
         exitCode = await cmdPolicyProve(args);
+      } else if (sub === "suggest") {
+        exitCode = cmdPolicySuggest(args);
       } else {
-        console.error(`${fail} Unknown policy subcommand: ${sub ?? "(none)"} — expected "prove"`);
+        console.error(`${fail} Unknown policy subcommand: ${sub ?? "(none)"} — expected "prove" or "suggest"`);
         showHelp();
         exitCode = 1;
       }

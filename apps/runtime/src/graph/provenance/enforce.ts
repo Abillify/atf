@@ -20,6 +20,7 @@
 
 import {
   approvalOwnerKey,
+  approvalRequesterIds,
   type ApprovalRegistry,
   type PendingApproval,
 } from "../approval-gate.js";
@@ -292,6 +293,7 @@ export async function enforceArgumentPolicies(
         ? { requestedBy }
         : {}),
       ...(ownerKey !== undefined ? { ownerKey } : {}),
+      ...approvalRequesterIds(call.ctx),
     },
     guard.notify,
   );

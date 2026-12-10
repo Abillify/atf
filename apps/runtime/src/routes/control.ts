@@ -27,6 +27,12 @@ import type {
   PendingApproval,
   ResolvedApproval,
 } from "../graph/approval-gate.js";
+import {
+  approvalOwnerKey,
+  isSelfApproval,
+  type ApprovalSignature,
+} from "../graph/approval-gate.js";
+import { ApprovalSignatureSchema } from "../security/approval-signature.js";
 import type { ReplayService, ReplayOverrides } from "../graph/replay.js";
 import {
   ReplayContentLoggingError,
@@ -111,6 +117,8 @@ interface ResolveBody {
   approved?: boolean;
   reason?: string;
   by?: string;
+  /** WebAuthn assertion, where approvals must be signed. */
+  signature?: unknown;
 }
 
 interface ReplayBody {
@@ -447,6 +455,29 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
       : null;
   };
 
+  /** Four-eyes: is the verified actor the person whose run opened the approval? */
+  const isOwnRequest = (
+    ctx: {
+      req: {
+        header: (k: string) => string | undefined;
+        query: (k: string) => string | undefined;
+      };
+    },
+    actor: import("../middleware/operator-rbac.js").OperatorIdentity,
+    pending: PendingApproval | undefined,
+  ): boolean => {
+    const bearer =
+      /^Bearer\s+(\S.*)$/i.exec(ctx.req.header("Authorization")?.trim() ?? "")?.[1] ??
+      ctx.req.query("token");
+    const bearerKey = approvalOwnerKey(
+      bearer !== undefined ? { ssoToken: bearer.trim() } : {},
+    );
+    return isSelfApproval(pending, {
+      ...(actor.subjects !== undefined ? { subjects: actor.subjects } : {}),
+      ...(bearerKey !== undefined ? { bearerKey } : {}),
+    });
+  };
+
   const unauthorized = (ctx: import("hono").Context) =>
     ctx.json(
       {
@@ -505,7 +536,12 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
     router.get("/monitoring/approvals", async (ctx) => {
       if (!(await guard(ctx, "monitoring:read"))) return unauthorized(ctx);
       return ctx.json({
-        pending: await approvalGate.listPending(),
+        pending: (await approvalGate.listPending()).map((p) => ({
+          ...p,
+          ...(approvalGate.verifier !== undefined
+            ? { signing: approvalGate.verifier.signing(p) }
+            : {}),
+        })),
         resolved: await approvalGate.listResolved(),
       });
     });
@@ -603,12 +639,23 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
       if (
         approvalRequireDifferentApprover &&
         decision === "approved" &&
-        actor.via === "open"
+        (actor.via === "open" || isOwnRequest(ctx, actor, pending))
       ) {
         return ctx.html(
           approvalShell(
             `<div class="tool">🔒 ${escapeHtml(msg.selfApprovalBlocked)}</div>` +
               `<div class="note">${escapeHtml(msg.selfApprovalBlockedNote)}</div>`,
+            msg,
+          ),
+          403,
+        );
+      }
+      // A link carries no signature. Say so instead of failing later.
+      if (approvalGate.verifier !== undefined && decision === "approved") {
+        return ctx.html(
+          approvalShell(
+            `<div class="tool">🔒 ${escapeHtml(msg.signatureRequired)}</div>` +
+              `<div class="note">${escapeHtml(msg.signatureRequiredNote)}</div>`,
             msg,
           ),
           403,
@@ -786,22 +833,58 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
       if (
         approvalRequireDifferentApprover &&
         body.approved &&
-        actor.via === "open"
+        (actor.via === "open" ||
+          isOwnRequest(
+            ctx,
+            actor,
+            (await approvalGate.listPending()).find((p) => p.id === id),
+          ))
       ) {
         return ctx.json(
           {
             error: {
               message:
                 "self-approval is disabled (APPROVAL_REQUIRE_DIFFERENT_APPROVER): " +
-                "approving requires a verified operator identity; denying stays allowed",
+                "approving requires a verified operator other than the requester; denying stays allowed",
               type: "permission_error",
             },
           },
           403,
         );
       }
+      const { verifier } = approvalGate;
+      let signature: ApprovalSignature | undefined;
+      if (verifier !== undefined && body.approved) {
+        const forbidden = (message: string) =>
+          ctx.json({ error: { message, type: "approval_signature_required" } }, 403);
+        const parsed = ApprovalSignatureSchema.safeParse(body.signature);
+        if (!parsed.success) {
+          return forbidden("This approval needs a signature from an enrolled security key.");
+        }
+        const pending = (await approvalGate.listPending()).find((p) => p.id === id);
+        if (pending !== undefined) {
+          const check = verifier.verify(pending, parsed.data);
+          if (!check.ok) return forbidden(`Approval not accepted: ${check.reason}.`);
+          // A key proves its owner; the session must be the same person's,
+          // and that person must not be the requester.
+          const same = [actor.name, ...(actor.subjects ?? [])].some(
+            (s) => s.toLowerCase() === check.subject.toLowerCase(),
+          );
+          if (actor.via !== "open" && !same) {
+            return forbidden("The security key belongs to another operator.");
+          }
+          if (
+            approvalRequireDifferentApprover &&
+            isSelfApproval(pending, { subjects: [check.subject] })
+          ) {
+            return forbidden("The security key belongs to the requester.");
+          }
+        }
+        signature = parsed.data;
+      }
       const ok = await approvalGate.resolve(id, {
         approved: body.approved,
+        ...(signature !== undefined ? { signature } : {}),
         ...(typeof body.reason === "string" ? { reason: body.reason } : {}),
         // With real RBAC the authenticated operator is authoritative; on the
         // open plane (no RBAC) honour a client-supplied `by`, else fall back to
@@ -838,6 +921,7 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
             details: {
               approved: body.approved,
               ...(body.reason !== undefined ? { reason: body.reason } : {}),
+              ...(signature !== undefined ? { signature: { ...signature } } : {}),
             },
           });
         } catch {

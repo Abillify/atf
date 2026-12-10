@@ -34,6 +34,10 @@ import {
   idempotentApprovalGate,
   type ApprovalRegistry as ApprovalGate,
 } from "../graph/approval-gate.js";
+import {
+  loadApprovalVerifier,
+  signedApprovalGate,
+} from "../security/approval-signature.js";
 import { createDistributedApprovalGate } from "../graph/distributed-approval.js";
 import {
   createGroundednessGate,
@@ -216,6 +220,13 @@ export async function buildGuardrails(
   // One approval per logical call; no re-ask after a denial (N-33).
   if (approvalGate !== undefined) {
     approvalGate = idempotentApprovalGate(approvalGate, logger);
+  }
+  if (approvalGate !== undefined && config.approvalWebauthnFile !== undefined) {
+    approvalGate = signedApprovalGate(
+      approvalGate,
+      loadApprovalVerifier(config.approvalWebauthnFile),
+    );
+    logger.info("Approvals need a WebAuthn signature");
   }
 
   // ── Groundedness gate ─────────────────────────────────────────────────────

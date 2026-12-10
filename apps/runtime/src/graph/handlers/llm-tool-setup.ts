@@ -826,16 +826,21 @@ export async function setupLlmTools(params: {
   // a sandboxed JavaScript program over the bridged tools. Needs a live
   // sandbox, an assistant binding (the program runs in an assistant
   // workspace), and at least one MCP server (otherwise there is nothing to
-  // bridge). Without the config field nothing here runs — flows are unaffected.
+  // bridge). The dataflow engine (ADR 0054) runs in process and needs only
+  // the last of the three. Without the config field nothing here runs — flows are unaffected.
   const codeModeCfg = parseCodeModeConfig(node.config);
   if (codeModeCfg !== undefined) {
     const assistants = runtime.assistants;
     const sandbox = assistants?.sandbox;
     const missing: string[] = [];
-    if (assistants === undefined || assistantSessionBinding === undefined) {
+    const contained = codeModeCfg.engine !== "dataflow";
+    if (
+      contained &&
+      (assistants === undefined || assistantSessionBinding === undefined)
+    ) {
       missing.push("an assistant session binding");
     }
-    if (sandbox === undefined || !sandbox.available) {
+    if (contained && (sandbox === undefined || !sandbox.available)) {
       missing.push("an enabled sandbox with a reachable container runtime");
     }
     if (runtime.mcpWrapper === undefined) {
@@ -850,6 +855,18 @@ export async function setupLlmTools(params: {
           `${missing.join(", ")}. The run_tool_program tool is not exposed for ` +
           "this node.",
       });
+    } else if (!contained) {
+      const codeTools = buildCodeModeTools({
+        runtime,
+        node,
+        engine: "dataflow",
+        allowedTools: codeModeCfg.tools,
+        existingTools: aiTools,
+      });
+      aiTools = { ...(aiTools ?? {}), ...codeTools };
+      if (activeToolKeys !== undefined) {
+        for (const k of Object.keys(codeTools)) activeToolKeys.add(k);
+      }
     } else if (
       assistants !== undefined &&
       sandbox !== undefined &&

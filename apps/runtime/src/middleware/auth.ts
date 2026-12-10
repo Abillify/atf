@@ -302,9 +302,12 @@ export function authMiddleware(
     let token = extractBearerToken(ctx.req.header("Authorization"));
 
     // 1a'. `x-api-key` — the header Anthropic-API clients send, accepted only
-    // on the Anthropic-compatible route (ADR 0038). Both headers with
+    // on the Anthropic-compatible routes (ADR 0038). Both headers with
     // different values is ambiguous and refused rather than "first one wins".
-    if (ctx.req.path === "/v1/messages") {
+    if (
+      ctx.req.path === "/v1/messages" ||
+      ctx.req.path === "/v1/messages/count_tokens"
+    ) {
       const apiKeyHeader = ctx.req.header("x-api-key");
       if (apiKeyHeader !== undefined && apiKeyHeader !== "") {
         if (token !== null && token !== apiKeyHeader) {

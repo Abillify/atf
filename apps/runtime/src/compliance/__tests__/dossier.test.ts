@@ -238,6 +238,7 @@ describe("generateComplianceDossier", () => {
           bypasses: 1,
           blocks: 9,
           errors: 0,
+          unverified: 0,
           bypassRate: 0.1,
           postureScore: 0.9,
         },

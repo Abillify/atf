@@ -97,6 +97,7 @@ import {
 import { base64UrlDecode } from "../packages/security-kit/src/base64url.ts";
 import {
   type InclusionProofResult,
+  verifyWitnessedTreeHead,
   verifyReceiptInclusion,
 } from "../apps/runtime/src/receipts/transparency-log.ts";
 import {
@@ -197,6 +198,9 @@ Options:
   --proof <file>    Inclusion proof from GET /v1/receipts/{id}/proof (JSON).
                     Receipt mode only. When given, the Merkle inclusion and
                     the signed tree head are verified too.
+  --witness <file>  State file of an atf-witness: the proof must be for the tree
+                    head that witness signed. Needs --proof and
+                    --witness-jwks <url|file>, the witness's public key.
   --check-evidence <file>
                     Evidence file for the grounding attestation (receipt mode
                     only): a JSON object mapping the sha256 hex of each
@@ -247,6 +251,8 @@ interface CliOptions {
   anchor?: string;
   jwks: string;
   proof?: string;
+  witness?: string;
+  witnessJwks?: string;
   checkEvidence?: string;
   checkSources?: string;
   kid?: string;
@@ -295,6 +301,12 @@ function parseArgs(argv: readonly string[]): CliOptions {
       case "--proof":
         opts.proof = needValue(arg, argv[++i]);
         break;
+      case "--witness":
+        opts.witness = needValue(arg, argv[++i]);
+        break;
+      case "--witness-jwks":
+        opts.witnessJwks = needValue(arg, argv[++i]);
+        break;
       case "--check-evidence":
         opts.checkEvidence = needValue(arg, argv[++i]);
         break;
@@ -340,6 +352,12 @@ function parseArgs(argv: readonly string[]): CliOptions {
   }
   if (opts.proof !== undefined && opts.receipt === undefined) {
     throw new UsageError("--proof is only valid with --receipt");
+  }
+  if (
+    (opts.witness !== undefined || opts.witnessJwks !== undefined) &&
+    (opts.proof === undefined || opts.witness === undefined || opts.witnessJwks === undefined)
+  ) {
+    throw new UsageError("--witness needs --witness-jwks, --receipt and --proof");
   }
   if (opts.checkEvidence !== undefined && opts.receipt === undefined) {
     throw new UsageError("--check-evidence is only valid with --receipt");
@@ -394,6 +412,8 @@ function parseArgs(argv: readonly string[]): CliOptions {
       : {}),
     ...(opts.anchor !== undefined ? { anchor: opts.anchor } : {}),
     ...(opts.proof !== undefined ? { proof: opts.proof } : {}),
+    ...(opts.witness !== undefined ? { witness: opts.witness } : {}),
+    ...(opts.witnessJwks !== undefined ? { witnessJwks: opts.witnessJwks } : {}),
     ...(opts.checkEvidence !== undefined
       ? { checkEvidence: opts.checkEvidence }
       : {}),
@@ -802,6 +822,8 @@ interface InclusionReport {
   leaf_hash: string | null;
   root_hash: string | null;
   head_timestamp: string | null;
+  /** Present when a witness (--witness) signed the same tree head. */
+  witnessed?: boolean;
 }
 
 interface Report {
@@ -1086,6 +1108,32 @@ async function checkInformationFlow(
   return report;
 }
 
+/** The head in an atf-witness state file, if the witness really signed it. */
+async function loadWitnessedHead(
+  path: string,
+  jwksSpec: string,
+): Promise<{ size: number; root: string } | undefined> {
+  let cose: Uint8Array;
+  try {
+    const doc = JSON.parse(await readFile(path, "utf8")) as { witness_cose_base64?: unknown };
+    if (typeof doc.witness_cose_base64 !== "string") throw new Error("shape");
+    cose = base64UrlDecode(doc.witness_cose_base64);
+  } catch {
+    throw new UsageError(`cannot read witness file: ${path}`);
+  }
+  let kid: string | undefined;
+  try {
+    kid = decodeProtectedHeader(cborDecodeSign1(cose).protectedBytes).kid;
+  } catch {
+    return undefined;
+  }
+  const jwk = selectKey((await loadJwks(jwksSpec)).keys, kid);
+  const head = await verifyWitnessedTreeHead(cose, jwkToEd25519RawKey(jwk));
+  return head === undefined
+    ? undefined
+    : { size: head.treeSize, root: bytesToHex(head.rootHash) };
+}
+
 async function run(opts: CliOptions): Promise<Report> {
   const errors: string[] = [];
   const coseBytes = await loadReceiptBytes(opts.receipt ?? "");
@@ -1209,6 +1257,23 @@ async function run(opts: CliOptions): Promise<Report> {
       errors.push("tree head signature does not verify against this key");
     } else if (!check.inclusionValid) {
       errors.push("inclusion proof does not recompute the signed tree root");
+    }
+  }
+
+  if (opts.witness !== undefined) {
+    const witnessed = await loadWitnessedHead(opts.witness, opts.witnessJwks ?? "");
+    if (witnessed === undefined) {
+      errors.push("witness signature does not verify against the witness key");
+    } else if (
+      inclusion === null ||
+      inclusion.root_hash !== witnessed.root ||
+      inclusion.tree_size !== witnessed.size
+    ) {
+      errors.push(
+        `the proof is for another tree head than the witness signed; fetch it with ?tree_size=${witnessed.size}`,
+      );
+    } else {
+      inclusion.witnessed = true;
     }
   }
 

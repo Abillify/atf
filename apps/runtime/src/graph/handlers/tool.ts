@@ -37,7 +37,7 @@ import {
 } from "../reranker.js";
 import { buildGroundingSections } from "../rag-grounding.js";
 import { toolFailureClassFromContent } from "../message-mapping.js";
-import { approvalOwnerKey, approvalRequestedBy } from "../approval-gate.js";
+import { approvalOwnerKey, approvalRequestedBy, approvalRequesterIds } from "../approval-gate.js";
 import { getPiiContextScope, getPiiToolBoundary } from "../pii-tool-boundary.js";
 import { checkExternalStructured } from "../external-guardrails.js";
 import { policyRequiresToolApproval } from "../../compliance/policy-evaluator.js";
@@ -319,6 +319,7 @@ export function createToolNodeHandler(
                     : {}),
                   ...(requestedBy !== undefined ? { requestedBy } : {}),
                   ...(ownerKey !== undefined ? { ownerKey } : {}),
+                  ...approvalRequesterIds(runtime.ctx),
                   ...(policyApproval?.timeoutMs !== undefined
                     ? { timeoutMs: policyApproval.timeoutMs }
                     : {}),

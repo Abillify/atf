@@ -24,7 +24,7 @@ export interface ApprovalsPanelProps {
   ) => undefined | boolean | DecisionOutcome | Promise<undefined | boolean | DecisionOutcome>;
 }
 
-type DecisionOutcome = { ok: boolean; status?: number };
+type DecisionOutcome = { ok: boolean; status?: number; unsigned?: boolean };
 
 function age(iso: string): string {
   const ms = Date.now() - new Date(iso).getTime();
@@ -53,7 +53,11 @@ function ApprovalCard({
       if (result === false || (outcome !== undefined && !outcome.ok)) {
         setFailure(
           translate(
-            outcome?.status === 403 ? "approvalsPanel.decisionForbidden" : "approvalsPanel.decisionFailed",
+            outcome?.unsigned === true
+              ? "approvalsPanel.signatureMissing"
+              : outcome?.status === 403
+                ? "approvalsPanel.decisionForbidden"
+                : "approvalsPanel.decisionFailed",
           ),
         );
       }

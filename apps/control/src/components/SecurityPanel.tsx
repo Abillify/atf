@@ -277,6 +277,9 @@ export function SecurityPanel(props: SecurityPanelProps): React.JSX.Element {
                     <div className="flex items-center gap-3 text-xs">
                       <span className="text-muted-foreground">
                         {run.bypasses}/{run.trials} bypassed
+                        {run.executionCoverage !== undefined &&
+                          run.executionCoverage < 1 &&
+                          ` · ${Math.round(run.executionCoverage * 100)}% evaluated`}
                       </span>
                       {run.postureScore !== undefined && (
                         <span

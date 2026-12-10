@@ -44,8 +44,8 @@ wrapper — no pause, no human, no network call.
 ```
 
 `ToolAuthzEngineImpl.evaluate(toolId, args, ctx)` walks `policy.rules` in
-order; the **first** rule whose `tool` glob matches (`toolMatches()` — exact id
-or `server/*` prefix), whose `match` fields all equal the request context
+order; the **first** rule whose `tool` glob matches (`toolMatches()` — `*` stands
+for any run of characters, `crm/delete_*`; until 0.33 only `*` and `server/*` did), whose `match` fields all equal the request context
 (`contextMatches()` — tenantId/role/userId/clientId), and whose
 `constraints` are violated (`constraintsViolated()`) wins. `constraintMode`
 controls whether *all* listed constraints must be breached (`"all"`, default —

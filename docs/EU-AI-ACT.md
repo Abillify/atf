@@ -61,7 +61,8 @@ regardless of risk class.
 
 ### Art. 50: what ATF does and does not do
 
-Art. 50 has applied since 2 August 2026. ATF returns model output through its chat-completions and
+Art. 50 has applied since 2 August 2026; for systems already on the market by then, the marking duty
+of Art. 50(2) follows on 2 December 2026 (section 6). ATF returns model output through its chat-completions and
 retrieval APIs unchanged: it does **not** insert a notice or a watermark into the text. What it can do,
 when you ask for it, is flag the response as AI-generated for the systems downstream (below).
 
@@ -151,4 +152,8 @@ you classify as high-risk:
 - Bias and representativeness checks (Art. 10) are not automated.
 - Log retention periods are set by you; the audit log does not expire entries on its own.
 
-Dates and scope follow Regulation (EU) 2024/1689 as published; check the current legislative status (e.g. the Commission's digital omnibus proposal) before relying on them.
+Dates and scope follow Regulation (EU) 2024/1689. The "digital omnibus" moves several deadlines:
+high-risk duties to 2 December 2027 (Annex III) and 2 August 2028 (Annex I), and the marking duty of
+Art. 50(2), for systems that were on the market before 2 August 2026, to 2 December 2026. The rest
+of Art. 50 has applied since 2 August 2026. Check the Official Journal for the text in force before
+relying on these dates.

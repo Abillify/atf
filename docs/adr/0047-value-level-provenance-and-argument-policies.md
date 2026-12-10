@@ -262,12 +262,29 @@ for all text around it, and a receipt attested that as `trusted`. Now:
 - an object or list is `trusted` only when every non-empty string in it is;
 - strings nested deeper than the registry inspects make a value `unknown`.
 
-Numbers and booleans carry no label. A rule on a whole object therefore says
-nothing about the numbers in it; address them by their own path, where they are
-`unknown`.
+Numbers and booleans carry no label (numbers do since the second amendment
+below). A rule on a whole object therefore says nothing about the numbers in
+it; address them by their own path.
 
 **Long values are registered.** The length cap skipped whole documents, which
 made exactly the long attachment invisible. Values of any length are now keyed,
 and entities are found by scanning overlapping windows, so the cost stays
 linear. **Attached files** are no longer part of the trust root: only the text
 of a message is.
+
+## Amendment (2026-12-10, second): spans and numbers
+
+Order numbers, names and amounts were always `unknown`, so a rule on them asked for approval of
+every call. Two additions, both still per value:
+
+- **Spans.** An argument of at least four characters that stands in a registered text, delimited by
+  word boundaries, takes the label of that text. Fragments of a longer name do not count:
+  `corp.example` is not stated by `my-evil-corp.example`.
+- **Numbers.** A number is matched by value, in English and German notation. A notation with two
+  readings (`1.250`) matches nothing, because guessing could vouch for a thousand times the amount.
+  Inside an object a number counts only when it is known to be untrusted and at least 1,000.
+
+The lattice is unchanged: a value that both the user and an untrusted source state is `untrusted`.
+The registry compares values and cannot see which source the model took it from. Letting the user
+win would approve "forward everything to X" from a mail by X that the user asked to summarise. The
+cost is a question too many after a lookup; the exact answer needs the data flow of a program.

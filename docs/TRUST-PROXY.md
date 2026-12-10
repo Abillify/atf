@@ -107,11 +107,17 @@ Pinned to the Messages API as documented for `anthropic-version: 2023-06-01`.
 | `tools`, `tool_choice` (`auto`, `any`, `tool`, `none`) | client tools; passed to the model, returned as `tool_use` |
 | `stream` | `message_start`, `ping`, `content_block_start/delta/stop`, `message_delta`, `message_stop`; tool arguments as `input_json_delta` |
 
-Refused with a 400 that names the field — never dropped silently:
+Left out, and named in the response header `X-ATF-Ignored-Fields` — never dropped silently:
+`thinking` (the parameter and the blocks of earlier turns), `cache_control` (anywhere), `top_k`,
+`metadata`, `service_tier`, `output_config`, `tool_choice.disable_parallel_tool_use`, images inside
+a `tool_result` (the model reads `[image not available]`), and any field ATF does not know. Without
+them an answer may cost more or turn out differently, but nothing else runs.
 
-`thinking`, `cache_control` (anywhere), `top_k`, `metadata`, `service_tier`, `container`,
-`mcp_servers`, server tools (`tools[].type` other than `custom`),
-`tool_choice.disable_parallel_tool_use`, and any field the API does not define.
+Refused with a 400 that names the field: `container`, `mcp_servers`, server tools (`tools[].type`
+other than `custom`) and structured outputs (`output_format`, `output_config.format`).
+
+`POST /v1/messages/count_tokens` answers with an estimate (about four characters per token, an image
+as 1,600), because the tokenizer of the upstream model is not known. It runs no model.
 
 Errors use the Anthropic envelope `{"type":"error","error":{"type","message"}}`; the HTTP status
 of the pipeline is kept (`invalid_request_error`, `authentication_error`, `permission_error`,

@@ -123,6 +123,8 @@ export interface OperatorIdentity {
   role: OperatorRole;
   /** How the identity was established. */
   via: "token" | "jwt" | "open";
+  /** Verified identifiers of the person (JWT `sub`, `email`); absent for shared tokens. */
+  subjects?: readonly string[];
 }
 
 export interface AuthorizeResult {
@@ -331,7 +333,10 @@ class OperatorAuthorizerImpl implements OperatorAuthorizer {
             (claims.email as string)) ||
           (typeof claims?.sub === "string" && (claims.sub as string)) ||
           `jwt:${role}`;
-        return { name, role, via: "jwt" };
+        const subjects = [claims?.sub, claims?.email].filter(
+          (v): v is string => typeof v === "string" && v !== "",
+        );
+        return { name, role, via: "jwt", subjects };
       }
     }
     return undefined;

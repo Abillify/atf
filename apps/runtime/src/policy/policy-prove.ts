@@ -21,6 +21,7 @@
  * Pure: no I/O. The CLI loads the files and signs the result.
  */
 
+import { globMatches } from "../util/glob.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { buildRoPAEntry, DEFAULT_LOCAL_PROVIDERS } from "../compliance/data-flow-map.js";
@@ -328,14 +329,6 @@ function unconditionallyDenied(o: PossibleOutcomes): boolean {
 // Matching helpers
 // ---------------------------------------------------------------------------
 
-function globMatches(pattern: string, subject: string): boolean {
-  const source = pattern
-    .split("*")
-    .map((part) => part.replace(/[.+?^${}()|[\]\\]/gu, "\\$&"))
-    .join(".*");
-  return new RegExp(`^${source}$`, "u").test(subject);
-}
-
 function toolMatchesWhere(tool: ToolInfo, where: z.infer<typeof ToolWhereSchema>): boolean {
   const a = tool.annotations;
   for (const key of ["destructiveHint", "readOnlyHint", "idempotentHint", "openWorldHint"] as const) {
@@ -400,7 +393,7 @@ function addCounterexample(list: Array<Record<string, unknown>>, ce: Record<stri
 }
 
 export function proveInvariants(
-  input: ProofInputs,
+  given: ProofInputs,
   invariants: readonly Invariant[],
   meta: {
     createdAt: string;
@@ -408,6 +401,10 @@ export function proveInvariants(
     digests: { invariants: unknown; flows: unknown; tools: unknown };
   },
 ): PolicyProofReport {
+  // A policy in observe mode refuses nothing, so it proves nothing.
+  const { toolAuthz: stated, ...rest } = given;
+  const input: ProofInputs =
+    stated === undefined || stated.mode === "observe" ? rest : given;
   const roles = rolesOf(input);
   const local = input.localProviders ?? DEFAULT_LOCAL_PROVIDERS;
   const uses = toolUses(input.flows);

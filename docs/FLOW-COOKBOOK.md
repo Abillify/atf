@@ -931,6 +931,13 @@ round trips of document text never enter the window. The harness runs in CI
   a bounded emitted value. A research job that genuinely needs 200 searches is a
   `transform`-plus-`tool` pipeline, not a program.
 
+**When the program may write.** Add `engine: dataflow` (experimental) and `argumentRules` for the
+write tool. The program then runs in the Runtime's own interpreter, without a sandbox or an
+assistant, and each argument is judged by where its value came from: an address from the user's
+message passes, one read from a document needs an approval. Only part of JavaScript is available;
+loops, conditions, functions and the usual string, array and object methods are. See
+[ADR-0054](adr/0054-dataflow-tool-programs.md).
+
 **Reference.** [`llm` — `codeMode`](FLOWS.md#llm-llm) ·
 [ADR-0048](adr/0048-tool-programs-in-the-sandbox.md) ·
 [SECURITY.md](../SECURITY.md) — sandbox threat model

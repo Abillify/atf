@@ -135,18 +135,10 @@ export function cedarString(s: string): string {
   return `${out}"`;
 }
 
-/** A `like` pattern that matches `prefix` literally and anything after it. */
-function likePrefix(prefix: string): string {
-  let out = '"';
-  for (const ch of prefix) {
-    const code = ch.codePointAt(0) ?? 0;
-    if (ch === "*") out += "\\*";
-    else if (ch === "\\") out += "\\\\";
-    else if (ch === '"') out += '\\"';
-    else if (code < 0x20 || code === 0x7f) out += `\\u{${code.toString(16)}}`;
-    else out += ch;
-  }
-  return `${out}*"`;
+/** The same match as `globMatches`: literal text, or `like` with `*` as wildcard. */
+function globCondition(pattern: string): string {
+  if (!pattern.includes("*")) return `context.tool == ${cedarString(pattern)}`;
+  return `context.tool like ${cedarString(pattern)}`;
 }
 
 /** Marker for a present argument whose JSON text is `undefined`. */
@@ -165,10 +157,9 @@ export function jsonKey(value: unknown): string {
 function toolCondition(pattern: string): string {
   if (pattern === "*") return "true";
   if (pattern.endsWith("/*")) {
-    const prefix = pattern.slice(0, -2);
-    return `(context.tool == ${cedarString(prefix)} || context.tool like ${likePrefix(`${prefix}/`)})`;
+    return `(${globCondition(pattern.slice(0, -2))} || ${globCondition(pattern)})`;
   }
-  return `context.tool == ${cedarString(pattern)}`;
+  return globCondition(pattern);
 }
 
 function contextCondition(match: ToolAuthzRule["match"]): string {

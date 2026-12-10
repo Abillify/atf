@@ -65,6 +65,61 @@ describe("useApprovals", () => {
     });
   });
 
+  test("approving a signed request asks for the key; a cancelled key sends nothing", async () => {
+    const pending = [
+      {
+        id: "a",
+        executionId: "e",
+        nodeId: "n",
+        tool: "x/y",
+        args: {},
+        requestedAt: "now",
+        signing: { challenge: "AQID", rpId: "x", credentialIds: ["BAUG"] },
+      },
+    ];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue({ ok: true, status: 200, json: async () => ({ pending }) });
+    vi.stubGlobal("fetch", fetchMock);
+    const bytes = (...b: number[]) => new Uint8Array(b).buffer;
+    const get = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("cancelled"))
+      .mockResolvedValueOnce({
+        rawId: bytes(4, 5, 6),
+        response: {
+          authenticatorData: bytes(1),
+          clientDataJSON: bytes(2),
+          signature: bytes(251, 255),
+        },
+      });
+    vi.stubGlobal("navigator", { ...navigator, credentials: { get } });
+
+    const { result } = renderHook(() =>
+      useApprovals({ baseUrl: "http://x/monitoring/approvals", intervalMs: 100000 }),
+    );
+    await waitFor(() => expect(result.current.pending).toHaveLength(1));
+    const posts = () =>
+      fetchMock.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === "POST");
+
+    expect(await result.current.resolve("a", true)).toEqual({ ok: false, unsigned: true });
+    expect(posts()).toHaveLength(0);
+
+    expect((await result.current.resolve("a", true)).ok).toBe(true);
+    const init = posts()[0]?.[1] as RequestInit | undefined;
+    expect(JSON.parse(String(init?.body)).signature).toEqual({
+      credentialId: "BAUG",
+      authenticatorData: "AQ",
+      clientDataJSON: "Ag",
+      signature: "-_8",
+    });
+    expect(Array.from(get.mock.calls[0]?.[0].publicKey.challenge)).toEqual([1, 2, 3]);
+
+    await result.current.resolve("a", false);
+    expect(get).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
+  });
+
   test("surfaces fetch errors", async () => {
     vi.stubGlobal(
       "fetch",

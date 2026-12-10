@@ -31,7 +31,9 @@ import {
 } from "../middleware/auth.js";
 import {
   chatResponseToMessage,
+  type ChatRequestOut,
   errorEnvelope,
+  estimateInputTokens,
   MessagesRequestError,
   translateMessagesRequest,
 } from "./messages/translate.js";
@@ -88,9 +90,13 @@ export function createMessagesRouter(chat: Hono<AuthContext>): Hono<AuthContext>
         400,
       );
     }
-    let translated: ReturnType<typeof translateMessagesRequest>;
+    let translated: ChatRequestOut;
     try {
-      translated = translateMessagesRequest(body);
+      const result = translateMessagesRequest(body);
+      translated = result.request;
+      if (result.ignored.length > 0) {
+        ctx.header("X-ATF-Ignored-Fields", result.ignored.join(", "));
+      }
     } catch (err) {
       if (err instanceof MessagesRequestError) {
         return ctx.json(errorEnvelope(400, { error: { message: err.message } }), 400);
@@ -175,6 +181,27 @@ export function createMessagesRouter(chat: Hono<AuthContext>): Hono<AuthContext>
         );
       }
     });
+  });
+
+  // Clients ask before they compact a long conversation. Nothing is run, so
+  // nothing is metered; the answer is an estimate (see estimateInputTokens).
+  router.post("/v1/messages/count_tokens", async (ctx) => {
+    try {
+      const body: unknown = await ctx.req.json();
+      const { request } = translateMessagesRequest(
+        // `max_tokens` is not part of a count request.
+        body !== null && typeof body === "object" && !Array.isArray(body)
+          ? { max_tokens: 1, ...body }
+          : body,
+      );
+      return ctx.json({ input_tokens: estimateInputTokens(request) });
+    } catch (err) {
+      const message =
+        err instanceof MessagesRequestError
+          ? err.message
+          : "Request body must be valid JSON.";
+      return ctx.json(errorEnvelope(400, { error: { message } }), 400);
+    }
   });
 
   return router;

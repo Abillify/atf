@@ -63,6 +63,8 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0051 | [Cedar as an opt-in decision engine for tool authorization](0051-cedar-as-tool-authorization-engine.md) | Accepted  |
 | 0052 | [Bitemporal assistant memory as an opt-in consolidation mode](0052-bitemporal-assistant-memory.md) | Accepted  |
 | 0053 | [Attested confidential inference as an optional receipt claim](0053-attested-confidential-inference.md) | Proposed  |
+| 0054 | [Tool programs with a label on every value](0054-dataflow-tool-programs.md) | Accepted  |
+| 0055 | [Approvals signed with a security key](0055-signed-approvals.md) | Accepted  |
 
 ## Conventions
 

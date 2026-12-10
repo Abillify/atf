@@ -25,7 +25,7 @@
  */
 
 import { GATE_CONTENT_TRUST_META_KEY } from "../injection-findings.js";
-import { collectStrings, type ProvenanceRegistry } from "./registry.js";
+import { collectNumbers, collectStrings, type ProvenanceRegistry } from "./registry.js";
 import { labelFor, type ProvenanceLabel } from "./labels.js";
 
 /** True when the MCP result `_meta` carries the Gate's untrusted label. */
@@ -64,6 +64,9 @@ export function registerToolResult(
   if (registry === undefined) return;
   for (const text of collectStrings(content)) {
     registry.register(text, label);
+  }
+  for (const number of collectNumbers(content)) {
+    registry.registerNumber(number, label);
   }
 }
 

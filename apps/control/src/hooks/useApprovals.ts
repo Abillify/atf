@@ -5,6 +5,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import type { PendingApproval, ResolvedApproval } from "../types/control";
 import { backendUrl } from "../lib/backend-url";
+import { signApproval, type ApprovalSignature } from "../lib/approval-signature";
 import { authFetch } from "../lib/auth-fetch";
 import { useDocumentVisibility } from "./useDocumentVisibility";
 
@@ -23,6 +24,8 @@ export interface UseApprovalsOptions {
 export interface ApprovalDecisionResult {
   ok: boolean;
   status?: number;
+  /** The security key was cancelled or not available; nothing was sent. */
+  unsigned?: boolean;
 }
 export interface UseApprovalsResult {
   pending: PendingApproval[];
@@ -68,6 +71,8 @@ export function useApprovals(
 
   const tokenRef = useRef(token);
   tokenRef.current = token;
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: nonce is the refresh trigger; the effect body intentionally does not read it
   useEffect(() => {
@@ -122,11 +127,20 @@ export function useApprovals(
     ): Promise<ApprovalDecisionResult> => {
       const t = tokenRef.current;
       const url = `${base}/${encodeURIComponent(id)}`;
+      const signing = pendingRef.current.find((p) => p.id === id)?.signing;
+      let signature: ApprovalSignature | undefined;
+      if (approved && signing !== undefined) {
+        try {
+          signature = await signApproval(signing);
+        } catch {
+          return { ok: false, unsigned: true };
+        }
+      }
       try {
         const res = await authFetch(url, t, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ approved, ...opts }),
+          body: JSON.stringify({ approved, ...opts, ...(signature ? { signature } : {}) }),
         });
         setNonce((n) => n + 1); // refresh immediately
         return { ok: res.ok, status: res.status };

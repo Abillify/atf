@@ -31,6 +31,7 @@
  * matching is fully unit-testable. No `any` at module boundaries.
  */
 
+import { globMatches } from "../util/glob.js";
 import crypto from "node:crypto";
 import type { Logger } from "../observability/logger.js";
 
@@ -73,15 +74,6 @@ export function toolRequiresApproval(
   return false;
 }
 
-/** `*` matches any run of characters (including none); everything else is literal. */
-function globMatches(pattern: string, subject: string): boolean {
-  const source = pattern
-    .split("*")
-    .map((part) => part.replace(/[.+?^${}()|[\]\\]/gu, "\\$&"))
-    .join(".*");
-  return new RegExp(`^${source}$`, "u").test(subject);
-}
-
 /**
  * Reads a node's `config.requiresApproval` (string[]) into a list of patterns.
  * Returns undefined when not configured.
@@ -122,6 +114,37 @@ export function approvalOwnerKey(ctx: { ssoToken?: string }): string | undefined
   const token = ctx.ssoToken;
   if (token === undefined || token === "") return undefined;
   return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+/**
+ * The identities (subject id, e-mail) of the person whose request opened an
+ * approval, for the four-eyes check. Compared, never displayed. Empty object
+ * for a caller without an identity.
+ */
+export function approvalRequesterIds(ctx: {
+  userEmail?: string;
+  userId?: string;
+}): { requesterIds?: string[] } {
+  const ids = [ctx.userId, ctx.userEmail]
+    .map((id) => id?.trim().toLowerCase())
+    .filter((id): id is string => id !== undefined && id !== "");
+  return ids.length > 0 ? { requesterIds: [...new Set(ids)] } : {};
+}
+
+/**
+ * True when the decider is the person who opened the approval: the same bearer,
+ * or a verified identity among the requester's. An unknown identity on either
+ * side proves nothing and answers false.
+ */
+export function isSelfApproval(
+  pending: Pick<ApprovalRequest, "requesterIds" | "ownerKey"> | undefined,
+  decider: { subjects?: readonly string[]; bearerKey?: string },
+): boolean {
+  if (pending === undefined) return false;
+  if (pending.ownerKey !== undefined && pending.ownerKey === decider.bearerKey)
+    return true;
+  const requester = new Set(pending.requesterIds ?? []);
+  return (decider.subjects ?? []).some((s) => requester.has(s.trim().toLowerCase()));
 }
 
 // ---------------------------------------------------------------------------
@@ -169,6 +192,8 @@ export interface ApprovalRequest {
    * approvals — unlike the operator plane, which sees all.
    */
   ownerKey?: string;
+  /** See {@link approvalRequesterIds}. */
+  requesterIds?: string[];
 }
 
 export interface PendingApproval extends ApprovalRequest {
@@ -176,8 +201,18 @@ export interface PendingApproval extends ApprovalRequest {
   requestedAt: string;
 }
 
+/** A WebAuthn assertion, base64url (see `security/approval-signature.ts`). */
+export interface ApprovalSignature {
+  credentialId: string;
+  authenticatorData: string;
+  clientDataJSON: string;
+  signature: string;
+}
+
 export interface ApprovalDecision {
   approved: boolean;
+  /** Proof of who approved, where signed approvals are required. */
+  signature?: ApprovalSignature;
   /** Optional human-readable reason (shown to the model as the tool result). */
   reason?: string;
   /** Identifier of the reviewer who decided (for the audit trail). */
@@ -194,6 +229,7 @@ export interface ApprovalDecision {
 export interface ResolvedApproval {
   id: string;
   approved: boolean;
+  signature?: ApprovalSignature;
   /** Full tool reference, when known (may be empty on a non-owning replica). */
   tool?: string;
   /** Node that requested the approval — used to map the decision onto a graph node. */
@@ -230,6 +266,8 @@ interface Waiter {
 
 export interface ApprovalRegistry {
   enabled: boolean;
+  /** Present when an approval needs a signature (ADR 0055). */
+  readonly verifier?: import("../security/approval-signature.js").ApprovalVerifier;
   /** Patterns from the global config (used together with per-node lists). */
   readonly globalPatterns: readonly string[];
   /**
@@ -572,6 +610,7 @@ class ApprovalRegistryImpl implements ApprovalRegistry {
       nodeId: pending.nodeId,
       executionId: pending.executionId,
       args: pending.args,
+      ...(decision.signature !== undefined ? { signature: decision.signature } : {}),
       ...(decision.by !== undefined ? { by: decision.by } : {}),
       ...(decision.timedOut === true ? { timedOut: true } : {}),
       requestedAt: pending.requestedAt,

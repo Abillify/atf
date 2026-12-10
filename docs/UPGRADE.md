@@ -725,6 +725,17 @@ Before the update:
    `unknown`, as it always has in a `tool` node.
 4. Issue policy proofs again (`policy prove`). Proofs from 0.33.0 or earlier do not hold for tools
    called by `llm` nodes.
+5. With `MCP_SCHEMA_COMPATIBILITY_MODE=strict`, a tool whose description changed is refused until
+   the new contract is accepted, in the same way as a changed schema.
+6. With `APPROVAL_REQUIRE_DIFFERENT_APPROVER`, operators can no longer approve what they requested
+   themselves. Make sure a second person has an operator identity.
+7. Look for a `*` inside a name in `tool-authz.json` (`crm/delete_*`) and for more than one `*` or one
+   in the middle in `compliance-policy.yaml` (`*/delete_*`, also in model lists and scopes). Such
+   rules never matched and do now: a `deny` starts to refuse, and an `allow` starts to permit. The
+   Runtime logs a warning for a `tool-authz.json` rule that names a tool without its server. Issue
+   policy proofs again if you have such rules.
+8. Expect lower red-team posture scores: attacks that were never judged used to count as blocked.
+   Without a judge model, no score is shown for a run that nobody could judge.
 
 ### Not yet shared between replicas (roadmap)
 

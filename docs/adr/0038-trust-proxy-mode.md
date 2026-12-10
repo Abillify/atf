@@ -194,3 +194,15 @@ explicit env var always beats the profile.
   `mcpServers[].requiredScopes` (imported tools could not require a scope) and
   `mcpServers[].server.allowPrivateAddress` (an MCP server inside the network was unreachable).
   Imported tools now also keep the downstream annotations.
+
+## Amendment (2026-12-10): unknown fields are reported, not refused
+
+The 400 on every field outside the pinned revision made the endpoint unusable for current clients:
+a coding agent sends `cache_control`, `thinking` and `metadata` with each request, and adds fields
+between releases. The rule now separates two kinds of field. One that changes cost or style
+(including any unknown one) is left out and listed in `X-ATF-Ignored-Fields`, so the client and an
+auditor can see it. One that decides what is executed or which shape comes back is still a 400:
+`container`, `mcp_servers`, server tools, structured outputs. The risk taken: an unknown field with
+a safety meaning would be ignored; it is visible in the header only.
+
+`POST /v1/messages/count_tokens` exists and returns an estimate.

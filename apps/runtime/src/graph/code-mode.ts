@@ -38,7 +38,7 @@ import type { ToolSet } from "ai";
 import type { FlowNode } from "../types/flow.js";
 import type { AssistantAutonomy, AssistantScope } from "../assistants/types.js";
 import type { ExecRuntime } from "./exec-runtime.js";
-import { approvalOwnerKey, approvalRequestedBy } from "./approval-gate.js";
+import { approvalOwnerKey, approvalRequestedBy, approvalRequesterIds } from "./approval-gate.js";
 import { policyRequiresToolApproval } from "../compliance/policy-evaluator.js";
 import {
   argumentPolicyGuardForRuntime,
@@ -46,6 +46,10 @@ import {
   policyForbidsCall,
 } from "./provenance/enforce.js";
 import { labelToolResult, registerToolResult } from "./provenance/collect.js";
+import { labelFor, type ProvenanceLabel } from "./provenance/labels.js";
+import type { OriginInfo, ProvenanceRegistry } from "./provenance/registry.js";
+import { runDataflowProgram, type DataflowOutcome } from "./dataflow/interpret.js";
+import { ProgramSyntaxError } from "./dataflow/parse.js";
 import {
   enforceTaintApproval,
   taintGuardForNode,
@@ -75,6 +79,7 @@ import {
   encodeToolsHandshake,
   MAX_FRAME_BYTES,
   parseProgramFrame,
+  toolFunctionNames,
   type ProgramFrame,
 } from "../sandbox/tool-program.js";
 
@@ -93,6 +98,11 @@ export interface CodeModeConfig {
   enabled: true;
   /** Tool refs the program may call, exactly as written (e.g. `crm/create_task`). */
   tools: string[];
+  /**
+   * `sandbox` (default): JavaScript in a container (ADR 0048). `dataflow`: a
+   * subset of JavaScript in process, with an origin on every value (ADR 0054).
+   */
+  engine?: "sandbox" | "dataflow";
 }
 
 /**
@@ -115,7 +125,11 @@ export function parseCodeModeConfig(
     (entry): entry is string => typeof entry === "string" && entry.trim().length > 0,
   );
   if (list.length === 0) return undefined;
-  return { enabled: true, tools: list };
+  return {
+    enabled: true,
+    tools: list,
+    ...(record["engine"] === "dataflow" ? { engine: "dataflow" as const } : {}),
+  };
 }
 
 /** Everything the bridge needs from the engine to build the tool. */
@@ -123,11 +137,14 @@ export interface CodeModeToolHooks {
   runtime: ExecRuntime;
   /** Node carrying `config.codeMode` — approval and diagnostics attribute to it. */
   node: FlowNode;
-  sandbox: SandboxService;
+  /** What runs the program; default `sandbox`. */
+  engine?: CodeModeConfig["engine"];
+  /** Sandbox engine only, like the three fields below. */
+  sandbox?: SandboxService;
   /** Assistant workspace the program runs in. */
-  scope: AssistantScope;
-  autonomy: AssistantAutonomy;
-  assistantActive: boolean;
+  scope?: AssistantScope;
+  autonomy?: AssistantAutonomy;
+  assistantActive?: boolean;
   /** The node's allow-list; membership is checked before the chain. */
   allowedTools: readonly string[];
   /** Existing model tools, used to choose a non-colliding tool key. */
@@ -198,6 +215,12 @@ export function buildCodeModeTools(hooks: CodeModeToolHooks): ToolSet {
       `At most ${CODE_MODE_MAX_CALLS} tool calls per program. ` +
       "Every tool call still goes through the same approvals, authorization and " +
       "guardrails as a direct tool call — a program cannot bypass them. " +
+      (hooks.engine === "dataflow"
+        ? "The program is limited to variables, functions, if, for...of, try/catch, " +
+          "template strings and the usual list, text and Object methods: no classes, " +
+          "regular expressions or imports. Pass values on as they are: one put " +
+          "together from parts may need an approval. "
+        : "") +
       'Input: { language: "javascript", source: "<program body>" }.',
     inputSchema: jsonSchema<{ language: string; source: string }>({
       type: "object",
@@ -248,6 +271,456 @@ interface ProgramRunState {
   runFinished: boolean;
 }
 
+/** What one bridged call came to. */
+export type BridgeAnswer =
+  | { ok: true; content: unknown; label: ProvenanceLabel }
+  | { ok: false; error: string };
+
+/**
+ * The one way from a program to a tool, in the order `graph/handlers/tool.ts`
+ * applies its checks. Both engines of code mode use it. Never throws.
+ */
+export function createToolBridge(deps: {
+  runtime: ExecRuntime;
+  node: FlowNode;
+  mcpWrapper: NonNullable<ExecRuntime["mcpWrapper"]>;
+  allowedSet: ReadonlySet<string>;
+}): (
+  toolRef: string,
+  args: Record<string, unknown>,
+  originAt?: (path: string) => OriginInfo | undefined,
+) => Promise<BridgeAnswer> {
+  const { runtime, node, mcpWrapper, allowedSet } = deps;
+  const refuse = (error: string): BridgeAnswer => ({ ok: false, error });
+  const recordBridge = (outcome: string): void => {
+    runtime.metrics.recordCounter("aiperator_code_mode_bridge_total", { outcome });
+  };
+
+  return async (toolRef, args, originAt): Promise<BridgeAnswer> => {
+    // With the dataflow engine, argument policies see where each value really
+    // came from; everything else about the run stays the same.
+    const policyRuntime =
+      originAt !== undefined && runtime.provenance !== undefined
+        ? withOrigins(runtime, runtime.provenance, originAt)
+        : runtime;
+    // Allow-list BEFORE everything else: a non-member never reaches the
+    // chain, the trace, or the server. The chain is not consulted as a
+    // fallback — membership is the node author's decision, not the model's.
+    if (!allowedSet.has(toolRef)) {
+      recordBridge("not_allowed");
+      runtime.onNodeDiagnostic?.(node.id, {
+        level: "warn",
+        code: "code_mode_tool_not_allowed",
+        message:
+          `A tool program tried to call ${toolRef}, which is not in this node's ` +
+          "config.codeMode.tools allow-list. The call was refused at the bridge.",
+      });
+      return refuse(`"${toolRef}" is not available to this program. Available: ${[...allowedSet].join(", ")}.`);
+    }
+
+    const toolCallId = crypto.randomUUID();
+    const startMs = Date.now();
+    try {
+      await runtime.onToolCall(toolCallId, toolRef, JSON.stringify(args));
+
+      // Human-in-the-loop gate — identical inputs to the tool node handler,
+      // so a consequential tool pauses here exactly as it would there.
+      const approvalGate = runtime.approvalGate;
+      const policyApproval =
+        approvalGate !== undefined
+          ? policyRequiresToolApproval(runtime.compliancePolicy, toolRef, {
+              ...(runtime.flowId !== undefined ? { flowId: runtime.flowId } : {}),
+              ...(runtime.ctx.role !== undefined ? { role: runtime.ctx.role } : {}),
+              ...(runtime.ctx.clientId !== undefined
+                ? { tenantId: runtime.ctx.clientId }
+                : {}),
+            })
+          : undefined;
+      const needsApproval =
+        runtime.authorizationEnabled !== false &&
+        approvalGate !== undefined &&
+        (approvalGate.requires(toolRef, node.config) ||
+          policyApproval?.required === true) &&
+        // Nobody is asked about a call the policy below refuses anyway.
+        !policyForbidsCall(policyRuntime, toolRef, args);
+      if (needsApproval && approvalGate !== undefined) {
+        const requestedBy = approvalRequestedBy(runtime.ctx);
+        const ownerKey = approvalOwnerKey(runtime.ctx);
+        const decision = await approvalGate.request(
+          {
+            executionId: runtime.ctx.executionId,
+            nodeId: node.id,
+            tool: toolRef,
+            args,
+            ...(runtime.ctx.clientId !== undefined
+              ? { tenantId: runtime.ctx.clientId }
+              : {}),
+            ...(requestedBy !== undefined ? { requestedBy } : {}),
+            ...(ownerKey !== undefined ? { ownerKey } : {}),
+            ...approvalRequesterIds(runtime.ctx),
+            ...(policyApproval?.timeoutMs !== undefined
+              ? { timeoutMs: policyApproval.timeoutMs }
+              : {}),
+          },
+          runtime.onApprovalRequired,
+        );
+        runtime.metrics.recordCounter("aiperator_approvals_total", {
+          decision: decision.approved ? "approved" : "denied",
+          tool: toolRef,
+        });
+        if (!decision.approved) {
+          const reason = decision.reason ?? "denied by reviewer";
+          recordBridge("denied");
+          await runtime.onToolError?.(toolCallId, `not approved: ${reason}`, 0);
+          return refuse(`The call to ${toolRef} was not approved: ${reason}. Do not retry it.`);
+        }
+      }
+
+      // Tool authorization policy (machine-level).
+      if (runtime.authorizationEnabled !== false && runtime.toolAuthzEngine?.active) {
+        const decision = runtime.toolAuthzEngine.evaluate(toolRef, args, runtime.ctx);
+        if (!decision.allowed) {
+          recordBridge("denied");
+          await runtime.onToolError?.(
+            toolCallId,
+            `denied by policy rule ${decision.ruleId}`,
+            0,
+          );
+          return refuse(`The call to ${toolRef} was denied by the authorization policy (rule: ${decision.ruleId}). Do not retry it.`);
+        }
+      }
+
+      // Argument policies (ADR-0047).
+      const argumentGuard = argumentPolicyGuardForRuntime(policyRuntime, node.id);
+      if (argumentGuard !== undefined) {
+        const argDecision = await enforceArgumentPolicies(argumentGuard, {
+          toolRef,
+          nodeId: node.id,
+          args,
+          toolCallId,
+          ctx: runtime.ctx,
+        });
+        if (!argDecision.allowed) {
+          recordBridge("denied");
+          await runtime.onToolError?.(toolCallId, `not allowed: ${argDecision.reason}`, 0);
+          return refuse(`The call to ${toolRef} was not allowed: ${argDecision.reason}. Do not retry it.`);
+        }
+      }
+
+      // Taint: after an injection finding, a non-read-only tool needs approval.
+      const taintGuard = taintGuardForNode(runtime, node.id);
+      if (taintGuard?.taint.tainted === true) {
+        const { serverName, bareName } = splitToolRef(toolRef);
+        const annotations = await mcpWrapper
+          .getFilteredToolSchema(serverName, bareName, {
+            authToken: runtime.ctx.ssoToken,
+            requestParams: runtime.ctx.requestParams,
+          })
+          .then((schema) => schema.annotations)
+          .catch(() => undefined);
+        const taintDecision = await enforceTaintApproval(taintGuard, {
+          toolRef,
+          nodeId: node.id,
+          args,
+          annotations,
+          ctx: runtime.ctx,
+        });
+        if (!taintDecision.allowed) {
+          recordBridge("denied");
+          await runtime.onToolError?.(toolCallId, `not approved: ${taintDecision.reason}`, 0);
+          return refuse(`The call to ${toolRef} was not approved: ${taintDecision.reason}. Do not retry it.`);
+        }
+      }
+
+      // Egress DLP on the arguments — same shape as the agent tool path.
+      // `runtime.toolEgressGuardrail` is the guardrail itself (the agent path
+      // wraps it in AgentEgressHooks for its own callback; the runtime field
+      // is unwrapped, as in the tool node handler).
+      let outboundArgs = args;
+      const egress = runtime.toolEgressGuardrail;
+      if (egress !== undefined) {
+        const scrubbed = egress.scrub(args);
+        if (hasFindings(scrubbed.findings)) {
+          runtime.metrics.recordCounter("aiperator_tool_egress_findings_total", {
+            tool: toolRef,
+            mode: egress.mode,
+          });
+          if (egress.mode === "block") {
+            recordBridge("denied");
+            return refuse("The call was blocked because its arguments contained sensitive data " +
+                "(PII or secrets) that may not leave the platform.");
+          }
+          outboundArgs = scrubbed.args;
+        }
+      }
+
+      // External `tool_input` guardrail.
+      const externalInput = await checkExternalStructured(
+        runtime.externalGuardrails,
+        "tool_input",
+        outboundArgs,
+        {
+          ...(runtime.flowId !== undefined ? { flow: runtime.flowId } : {}),
+          ...(runtime.ctx.clientId !== undefined
+            ? { tenant: runtime.ctx.clientId }
+            : {}),
+          metadata: { tool: toolRef, node: node.id },
+        },
+      );
+      if (externalInput.blocked) {
+        recordBridge("denied");
+        return refuse(`The call to ${toolRef} was blocked by an external guardrail provider.`);
+      }
+      outboundArgs = externalInput.value as Record<string, unknown>;
+
+      const contextualized = await enrichToolArguments(
+        mcpWrapper,
+        undefined,
+        toolRef,
+        outboundArgs,
+        runtime.ctx,
+        runtime.signal,
+      );
+      const callArgs = contextualized.args;
+      await runtime.onToolEffectiveArgs?.(
+        toolCallId,
+        toolRef,
+        JSON.stringify(callArgs),
+      );
+      // PII vault (ADR 0036): detokenize only for the wire, same as the tool
+      // handler — the trace above keeps the placeholder form.
+      const piiBoundary = getPiiToolBoundary();
+      const wireCallArgs =
+        piiBoundary !== undefined
+          ? await piiBoundary.detokenizeArgs(
+              toolRef,
+              runtime.ctx.executionId,
+              callArgs,
+            )
+          : callArgs;
+
+      // Per-execution budget: throws at the limit. Inside a program the
+      // honest answer is an error frame, not a crashed run — the program can
+      // still emit what it has.
+      try {
+        runtime.executionBudget?.check("toolCalls");
+        runtime.executionBudget?.check("wallMs");
+        runtime.executionBudget?.addToolCall();
+      } catch (err) {
+        if (isExecutionBudgetExceededError(err)) {
+          recordBridge("budget");
+          return refuse(`The run's ${err.kind} budget is exhausted (${err.used}/${err.limit}). ` +
+              "Call emit(value) with what you have collected.");
+        }
+        throw err;
+      }
+
+      const { serverName, bareName } = splitToolRef(toolRef);
+      const result = await mcpWrapper.callTool(
+        serverName,
+        bareName,
+        wireCallArgs,
+        runtime.ctx,
+        runtime.signal !== undefined
+          ? { signal: runtime.signal, invocationId: toolCallId }
+          : { invocationId: toolCallId },
+      );
+      const execTimeSec = (Date.now() - startMs) / 1000;
+
+      if (result.isError === true) {
+        recordBridge("error");
+        await runtime.onToolError?.(
+          toolCallId,
+          MCP_ERROR_FALLBACK,
+          execTimeSec,
+          undefined,
+        );
+        return refuse(MCP_ERROR_FALLBACK);
+      }
+
+      const groundedContent = await groundToolResult(
+        mcpWrapper,
+        undefined,
+        toolRef,
+        callArgs,
+        result.content,
+        runtime.ctx,
+        runtime.signal,
+      );
+      markTaintFromSearchLabels(runtime, node.id, toolRef, groundedContent);
+      markTaintFromUntrustedSource(
+        runtime,
+        node.id,
+        toolRef,
+        groundedContent,
+        result._meta,
+      );
+      const resultLabel = labelToolResult(
+        toolRef,
+        result._meta,
+        runtime.contentTrustOf,
+      );
+      // The dataflow engine carries the label itself, and registers what the
+      // program hands to the model. Registering the result as well would
+      // distrust values the user stated only because a tool repeated them.
+      if (originAt === undefined) {
+        registerToolResult(runtime.provenance, groundedContent, resultLabel);
+      }
+      const validator = reportingValidator(runtime, node.id);
+      const scannedContent =
+        validator !== undefined
+          ? validator.validate(groundedContent, toolRef).content
+          : groundedContent;
+      const externalOutput = await checkExternalStructured(
+        runtime.externalGuardrails,
+        "tool_output",
+        scannedContent,
+        {
+          ...(runtime.flowId !== undefined ? { flow: runtime.flowId } : {}),
+          ...(runtime.ctx.clientId !== undefined
+            ? { tenant: runtime.ctx.clientId }
+            : {}),
+          metadata: { tool: toolRef, node: node.id },
+        },
+      );
+      if (externalOutput.blocked) {
+        recordBridge("error");
+        await runtime.onToolError?.(
+          toolCallId,
+          "withheld by an external guardrail provider",
+          execTimeSec,
+          undefined,
+        );
+        return refuse(`The result from ${toolRef} was withheld by an external guardrail provider.`);
+      }
+      const piiScope = getPiiContextScope();
+      const safeContent =
+        piiScope !== undefined
+          ? await piiScope.tokenizeValue(runtime.ctx, externalOutput.value)
+          : externalOutput.value;
+      await runtime.onToolResult(toolCallId, safeContent, execTimeSec, {
+        streamDetails: true,
+      });
+      recordBridge("ok");
+      return { ok: true, content: safeContent, label: resultLabel };
+    } catch (err) {
+      // Same anonymization rule as the tool node handler: the program (and
+      // through it the model) gets a generic message; the trace gets the
+      // structural failure class, never the free-text error.
+      recordBridge("error");
+      const failure = toolFailureClass(err);
+      runtime.onNodeDiagnostic?.(node.id, {
+        level: "error",
+        code: "tool_execution_failed",
+        message:
+          "A bridged tool call threw before returning a result. The result is " +
+          "anonymized; this diagnostic carries the structural failure class.",
+        details: { tool: toolRef, tool_call_id: toolCallId, ...failure },
+      });
+      await runtime.onToolError?.(toolCallId, "Tool execution failed.", 0, failure);
+      return refuse("Tool execution failed.");
+    }
+  };
+}
+
+/** The run, with argument origins answered by `originAt`. */
+function withOrigins(
+  runtime: ExecRuntime,
+  registry: ProvenanceRegistry,
+  originAt: (path: string) => OriginInfo | undefined,
+): ExecRuntime {
+  const provenance: ProvenanceRegistry = {
+    register: (text, label) => registry.register(text, label),
+    registerNumber: (value, label) => registry.registerNumber(value, label),
+    originOf: (candidate) => registry.originOf(candidate),
+    originOfNumber: (value) => registry.originOfNumber(value),
+    originAt,
+    get size() {
+      return registry.size;
+    },
+  };
+  return Object.create(runtime, { provenance: { value: provenance } }) as ExecRuntime;
+}
+
+/** One run of the dataflow engine (ADR 0054): in process, no container. */
+async function runDataflowMode(
+  hooks: CodeModeToolHooks,
+  allowedSet: ReadonlySet<string>,
+  source: string,
+): Promise<unknown> {
+  const { runtime, node } = hooks;
+  const mcpWrapper = runtime.mcpWrapper;
+  if (mcpWrapper === undefined) {
+    return { status: "unavailable", message: "No MCP tools are connected on this run." };
+  }
+  const bridge = createToolBridge({ runtime, node, mcpWrapper, allowedSet });
+  const tools = new Map<string, string>();
+  for (const [toolRef, fn] of toolFunctionNames([...allowedSet])) tools.set(fn, toolRef);
+  let calls = 0;
+  let outcome: DataflowOutcome;
+  try {
+    outcome = await runDataflowProgram({
+      source,
+      tools,
+      ...(runtime.provenance !== undefined ? { registry: runtime.provenance } : {}),
+      ...(runtime.signal !== undefined ? { signal: runtime.signal } : {}),
+      call: async ({ toolRef, args, originAt }) => {
+        calls += 1;
+        if (calls > CODE_MODE_MAX_CALLS) {
+          runtime.metrics.recordCounter("aiperator_code_mode_bridge_total", {
+            outcome: "budget",
+          });
+          return {
+            ok: false,
+            error: `The program may make at most ${CODE_MODE_MAX_CALLS} tool calls.`,
+          };
+        }
+        const out = await bridge(toolRef, args, originAt);
+        return out.ok
+          ? { ok: true, content: out.content, label: { origin: out.label.trust, sources: out.label.sources } }
+          : out;
+      },
+    });
+  } catch (err) {
+    if (!(err instanceof ProgramSyntaxError)) throw err;
+    return { status: "program_error", message: err.message };
+  }
+  runtime.onNodeDiagnostic?.(node.id, {
+    level: outcome.error === undefined ? "info" : "warn",
+    code: "code_mode_run_finished",
+    message: "Code-mode program finished (dataflow engine).",
+    details: { engine: "dataflow", failed: outcome.error !== undefined, calls },
+  });
+  // From here on the model knows these texts, so their origin goes on record.
+  const logs: string[] = [];
+  let logChars = 0;
+  const told = [...(outcome.emitted?.texts ?? [])];
+  if (outcome.error !== undefined) told.push(outcome.error);
+  for (const log of outcome.logs) {
+    if (logChars + log.text.length > CODE_MODE_MAX_LOG_CHARS) break;
+    logChars += log.text.length;
+    logs.push(log.text);
+    told.push(log);
+  }
+  for (const { text, label } of told) {
+    if (label.origin !== "untrusted") continue;
+    const untrusted = labelFor("untrusted", label.sources);
+    runtime.provenance?.register(text, untrusted);
+  }
+  const extra = logs.length > 0 ? { logs } : {};
+  if (outcome.error !== undefined) {
+    return { status: "program_error", message: outcome.error.text, ...extra };
+  }
+  if (outcome.emitted === undefined) {
+    return {
+      status: "no_result",
+      message: "The program finished without calling emit(value), so there is no result.",
+      ...extra,
+    };
+  }
+  return { status: "completed", emitted: boundEmitted(outcome.emitted.value), calls, ...extra };
+}
+
 /**
  * One code-mode run: write the generated program, start it, answer its calls
  * through the enforcement chain, and return the bounded result.
@@ -257,7 +730,7 @@ async function runCodeModeProgram(
   allowedSet: Set<string>,
   input: { language: string; source: string },
 ): Promise<unknown> {
-  const { runtime, node, sandbox, scope, autonomy, assistantActive } = hooks;
+  const { runtime, node } = hooks;
 
   if (input.language !== "javascript") {
     return {
@@ -277,6 +750,15 @@ async function runCodeModeProgram(
         `The program is ${bytes} bytes, over the ${MAX_SCRIPT_BYTES} limit. ` +
         "Split the work into smaller programs.",
     };
+  }
+  if (hooks.engine === "dataflow") {
+    return runDataflowMode(hooks, allowedSet, source);
+  }
+  const { sandbox, scope, autonomy, assistantActive } = hooks;
+  if (
+    sandbox === undefined || scope === undefined || autonomy === undefined
+  ) {
+    return { status: "unavailable", message: "Tool programs need a sandbox on this deployment." };
   }
   const mcpWrapper = runtime.mcpWrapper;
   if (mcpWrapper === undefined) {
@@ -410,381 +892,22 @@ async function runCodeModeProgram(
     }
   };
 
-  const recordBridge = (outcome: string): void => {
-    runtime.metrics.recordCounter("aiperator_code_mode_bridge_total", { outcome });
-  };
-
-  /**
-   * One bridged call, in the order `graph/handlers/tool.ts` applies them.
-   * Always answers the frame; never throws to the frame queue.
-   */
+  const bridge = createToolBridge({ runtime, node, mcpWrapper, allowedSet });
+  /** Always answers the frame; never throws to the frame queue. */
   const bridgedCall = async (
     id: number,
     toolRef: string,
     args: Record<string, unknown>,
   ): Promise<void> => {
-    // Allow-list BEFORE everything else: a non-member never reaches the
-    // chain, the trace, or the server. The chain is not consulted as a
-    // fallback — membership is the node author's decision, not the model's.
-    if (!allowedSet.has(toolRef)) {
-      recordBridge("not_allowed");
-      runtime.onNodeDiagnostic?.(node.id, {
-        level: "warn",
-        code: "code_mode_tool_not_allowed",
-        message:
-          `A tool program tried to call ${toolRef}, which is not in this node's ` +
-          "config.codeMode.tools allow-list. The call was refused at the bridge.",
-      });
-      answer(
-        id,
-        false,
-        `"${toolRef}" is not available to this program. Available: ${[...allowedSet].join(", ")}.`,
-      );
-      return;
-    }
-
-    const toolCallId = crypto.randomUUID();
-    const startMs = Date.now();
-    try {
-      await runtime.onToolCall(toolCallId, toolRef, JSON.stringify(args));
-
-      // Human-in-the-loop gate — identical inputs to the tool node handler,
-      // so a consequential tool pauses here exactly as it would there.
-      const approvalGate = runtime.approvalGate;
-      const policyApproval =
-        approvalGate !== undefined
-          ? policyRequiresToolApproval(runtime.compliancePolicy, toolRef, {
-              ...(runtime.flowId !== undefined ? { flowId: runtime.flowId } : {}),
-              ...(runtime.ctx.role !== undefined ? { role: runtime.ctx.role } : {}),
-              ...(runtime.ctx.clientId !== undefined
-                ? { tenantId: runtime.ctx.clientId }
-                : {}),
-            })
-          : undefined;
-      const needsApproval =
-        runtime.authorizationEnabled !== false &&
-        approvalGate !== undefined &&
-        (approvalGate.requires(toolRef, node.config) ||
-          policyApproval?.required === true) &&
-        // Nobody is asked about a call the policy below refuses anyway.
-        !policyForbidsCall(runtime, toolRef, args);
-      if (needsApproval && approvalGate !== undefined) {
-        const requestedBy = approvalRequestedBy(runtime.ctx);
-        const ownerKey = approvalOwnerKey(runtime.ctx);
-        const decision = await approvalGate.request(
-          {
-            executionId: runtime.ctx.executionId,
-            nodeId: node.id,
-            tool: toolRef,
-            args,
-            ...(runtime.ctx.clientId !== undefined
-              ? { tenantId: runtime.ctx.clientId }
-              : {}),
-            ...(requestedBy !== undefined ? { requestedBy } : {}),
-            ...(ownerKey !== undefined ? { ownerKey } : {}),
-            ...(policyApproval?.timeoutMs !== undefined
-              ? { timeoutMs: policyApproval.timeoutMs }
-              : {}),
-          },
-          runtime.onApprovalRequired,
-        );
-        runtime.metrics.recordCounter("aiperator_approvals_total", {
-          decision: decision.approved ? "approved" : "denied",
-          tool: toolRef,
-        });
-        if (!decision.approved) {
-          const reason = decision.reason ?? "denied by reviewer";
-          recordBridge("denied");
-          await runtime.onToolError?.(toolCallId, `not approved: ${reason}`, 0);
-          answer(
-            id,
-            false,
-            `The call to ${toolRef} was not approved: ${reason}. Do not retry it.`,
-          );
-          return;
-        }
-      }
-
-      // Tool authorization policy (machine-level).
-      if (runtime.authorizationEnabled !== false && runtime.toolAuthzEngine?.active) {
-        const decision = runtime.toolAuthzEngine.evaluate(toolRef, args, runtime.ctx);
-        if (!decision.allowed) {
-          recordBridge("denied");
-          await runtime.onToolError?.(
-            toolCallId,
-            `denied by policy rule ${decision.ruleId}`,
-            0,
-          );
-          answer(
-            id,
-            false,
-            `The call to ${toolRef} was denied by the authorization policy (rule: ${decision.ruleId}). Do not retry it.`,
-          );
-          return;
-        }
-      }
-
-      // Argument policies (ADR-0047).
-      const argumentGuard = argumentPolicyGuardForRuntime(runtime, node.id);
-      if (argumentGuard !== undefined) {
-        const argDecision = await enforceArgumentPolicies(argumentGuard, {
-          toolRef,
-          nodeId: node.id,
-          args,
-          toolCallId,
-          ctx: runtime.ctx,
-        });
-        if (!argDecision.allowed) {
-          recordBridge("denied");
-          await runtime.onToolError?.(toolCallId, `not allowed: ${argDecision.reason}`, 0);
-          answer(
-            id,
-            false,
-            `The call to ${toolRef} was not allowed: ${argDecision.reason}. Do not retry it.`,
-          );
-          return;
-        }
-      }
-
-      // Taint: after an injection finding, a non-read-only tool needs approval.
-      const taintGuard = taintGuardForNode(runtime, node.id);
-      if (taintGuard?.taint.tainted === true) {
-        const { serverName, bareName } = splitToolRef(toolRef);
-        const annotations = await mcpWrapper
-          .getFilteredToolSchema(serverName, bareName, {
-            authToken: runtime.ctx.ssoToken,
-            requestParams: runtime.ctx.requestParams,
-          })
-          .then((schema) => schema.annotations)
-          .catch(() => undefined);
-        const taintDecision = await enforceTaintApproval(taintGuard, {
-          toolRef,
-          nodeId: node.id,
-          args,
-          annotations,
-          ctx: runtime.ctx,
-        });
-        if (!taintDecision.allowed) {
-          recordBridge("denied");
-          await runtime.onToolError?.(toolCallId, `not approved: ${taintDecision.reason}`, 0);
-          answer(
-            id,
-            false,
-            `The call to ${toolRef} was not approved: ${taintDecision.reason}. Do not retry it.`,
-          );
-          return;
-        }
-      }
-
-      // Egress DLP on the arguments — same shape as the agent tool path.
-      // `runtime.toolEgressGuardrail` is the guardrail itself (the agent path
-      // wraps it in AgentEgressHooks for its own callback; the runtime field
-      // is unwrapped, as in the tool node handler).
-      let outboundArgs = args;
-      const egress = runtime.toolEgressGuardrail;
-      if (egress !== undefined) {
-        const scrubbed = egress.scrub(args);
-        if (hasFindings(scrubbed.findings)) {
-          runtime.metrics.recordCounter("aiperator_tool_egress_findings_total", {
-            tool: toolRef,
-            mode: egress.mode,
-          });
-          if (egress.mode === "block") {
-            recordBridge("denied");
-            answer(
-              id,
-              false,
-              "The call was blocked because its arguments contained sensitive data " +
-                "(PII or secrets) that may not leave the platform.",
-            );
-            return;
-          }
-          outboundArgs = scrubbed.args;
-        }
-      }
-
-      // External `tool_input` guardrail.
-      const externalInput = await checkExternalStructured(
-        runtime.externalGuardrails,
-        "tool_input",
-        outboundArgs,
-        {
-          ...(runtime.flowId !== undefined ? { flow: runtime.flowId } : {}),
-          ...(runtime.ctx.clientId !== undefined
-            ? { tenant: runtime.ctx.clientId }
-            : {}),
-          metadata: { tool: toolRef, node: node.id },
-        },
-      );
-      if (externalInput.blocked) {
-        recordBridge("denied");
-        answer(
-          id,
-          false,
-          `The call to ${toolRef} was blocked by an external guardrail provider.`,
-        );
-        return;
-      }
-      outboundArgs = externalInput.value as Record<string, unknown>;
-
-      const contextualized = await enrichToolArguments(
-        mcpWrapper,
-        undefined,
-        toolRef,
-        outboundArgs,
-        runtime.ctx,
-        runtime.signal,
-      );
-      const callArgs = contextualized.args;
-      await runtime.onToolEffectiveArgs?.(
-        toolCallId,
-        toolRef,
-        JSON.stringify(callArgs),
-      );
-      // PII vault (ADR 0036): detokenize only for the wire, same as the tool
-      // handler — the trace above keeps the placeholder form.
-      const piiBoundary = getPiiToolBoundary();
-      const wireCallArgs =
-        piiBoundary !== undefined
-          ? await piiBoundary.detokenizeArgs(
-              toolRef,
-              runtime.ctx.executionId,
-              callArgs,
-            )
-          : callArgs;
-
-      // Per-execution budget: throws at the limit. Inside a program the
-      // honest answer is an error frame, not a crashed run — the program can
-      // still emit what it has.
-      try {
-        runtime.executionBudget?.check("toolCalls");
-        runtime.executionBudget?.check("wallMs");
-        runtime.executionBudget?.addToolCall();
-      } catch (err) {
-        if (isExecutionBudgetExceededError(err)) {
-          recordBridge("budget");
-          answer(
-            id,
-            false,
-            `The run's ${err.kind} budget is exhausted (${err.used}/${err.limit}). ` +
-              "Call emit(value) with what you have collected.",
-          );
-          return;
-        }
-        throw err;
-      }
-
-      const { serverName, bareName } = splitToolRef(toolRef);
-      const result = await mcpWrapper.callTool(
-        serverName,
-        bareName,
-        wireCallArgs,
-        runtime.ctx,
-        runtime.signal !== undefined
-          ? { signal: runtime.signal, invocationId: toolCallId }
-          : { invocationId: toolCallId },
-      );
-      const execTimeSec = (Date.now() - startMs) / 1000;
-
-      if (result.isError === true) {
-        recordBridge("error");
-        await runtime.onToolError?.(
-          toolCallId,
-          MCP_ERROR_FALLBACK,
-          execTimeSec,
-          undefined,
-        );
-        answer(id, false, MCP_ERROR_FALLBACK);
-        return;
-      }
-
-      const groundedContent = await groundToolResult(
-        mcpWrapper,
-        undefined,
-        toolRef,
-        callArgs,
-        result.content,
-        runtime.ctx,
-        runtime.signal,
-      );
-      markTaintFromSearchLabels(runtime, node.id, toolRef, groundedContent);
-      markTaintFromUntrustedSource(
-        runtime,
-        node.id,
-        toolRef,
-        groundedContent,
-        result._meta,
-      );
-      registerToolResult(
-        runtime.provenance,
-        groundedContent,
-        labelToolResult(toolRef, result._meta, runtime.contentTrustOf),
-      );
-      const validator = reportingValidator(runtime, node.id);
-      const scannedContent =
-        validator !== undefined
-          ? validator.validate(groundedContent, toolRef).content
-          : groundedContent;
-      const externalOutput = await checkExternalStructured(
-        runtime.externalGuardrails,
-        "tool_output",
-        scannedContent,
-        {
-          ...(runtime.flowId !== undefined ? { flow: runtime.flowId } : {}),
-          ...(runtime.ctx.clientId !== undefined
-            ? { tenant: runtime.ctx.clientId }
-            : {}),
-          metadata: { tool: toolRef, node: node.id },
-        },
-      );
-      if (externalOutput.blocked) {
-        recordBridge("error");
-        await runtime.onToolError?.(
-          toolCallId,
-          "withheld by an external guardrail provider",
-          execTimeSec,
-          undefined,
-        );
-        answer(
-          id,
-          false,
-          `The result from ${toolRef} was withheld by an external guardrail provider.`,
-        );
-        return;
-      }
-      const piiScope = getPiiContextScope();
-      const safeContent =
-        piiScope !== undefined
-          ? await piiScope.tokenizeValue(runtime.ctx, externalOutput.value)
-          : externalOutput.value;
-      await runtime.onToolResult(toolCallId, safeContent, execTimeSec, {
-        streamDetails: true,
-      });
-      recordBridge("ok");
-      answer(id, true, safeContent);
-    } catch (err) {
-      // Same anonymization rule as the tool node handler: the program (and
-      // through it the model) gets a generic message; the trace gets the
-      // structural failure class, never the free-text error.
-      recordBridge("error");
-      const failure = toolFailureClass(err);
-      runtime.onNodeDiagnostic?.(node.id, {
-        level: "error",
-        code: "tool_execution_failed",
-        message:
-          "A bridged tool call threw before returning a result. The result is " +
-          "anonymized; this diagnostic carries the structural failure class.",
-        details: { tool: toolRef, tool_call_id: toolCallId, ...failure },
-      });
-      await runtime.onToolError?.(toolCallId, "Tool execution failed.", 0, failure);
-      answer(id, false, "Tool execution failed.");
-    }
+    const out = await bridge(toolRef, args);
+    if (out.ok) answer(id, true, out.content);
+    else answer(id, false, out.error);
   };
 
   const context: SandboxCallContext = {
     scope,
     autonomy,
-    assistantActive,
+    assistantActive: assistantActive === true,
     // The node opted in via config.codeMode; per-assistant enablement is the
     // sandbox service's own flag, checked there.
     enabledForAssistant: true,

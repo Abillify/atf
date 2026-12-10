@@ -2337,6 +2337,8 @@ export const uiEn = {
     "Monitoring ticket unavailable — refusing token-in-URL over HTTPS",
   "approvalsPanel.decisionFailed":
     "The decision could not be saved. Please try again.",
+  "approvalsPanel.signatureMissing":
+    "Not approved: the security key was cancelled or is not available.",
   "approvalsPanel.decisionForbidden":
     "Your role is not allowed to decide approvals.",
   "controlApi.forbidden": "Your role does not permit this action.",

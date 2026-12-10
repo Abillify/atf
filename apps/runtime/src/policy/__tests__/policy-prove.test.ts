@@ -96,6 +96,12 @@ describe("tool invariants: approval", () => {
     expect(report.results[0]?.status).toBe("holds");
   });
 
+  test("a policy in observe mode proves nothing", () => {
+    const rules = [{ id: "no-mail", tool: "mail/*", action: "deny" }, { id: "no-delete", tool: "crm/delete_case", action: "deny" }];
+    const observed = ToolAuthzPolicySchema.parse({ mode: "observe", defaultAction: "allow", rules });
+    expect(proveInvariants(inputs({ toolAuthz: observed }), [destructiveNeedsApproval], META).results[0]?.status).toBe("violated");
+  });
+
   test("an unconditional deny rule satisfies the requirement; a conditional one does not", () => {
     const deny = ToolAuthzPolicySchema.parse({ defaultAction: "allow", rules: [{ id: "no-mail", tool: "mail/*", action: "deny" }, { id: "no-delete", tool: "crm/delete_case", action: "deny" }] });
     expect(proveInvariants(inputs({ toolAuthz: deny }), [destructiveNeedsApproval], META).results[0]?.status).toBe("holds");

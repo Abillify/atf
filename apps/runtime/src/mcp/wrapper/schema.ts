@@ -2,7 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import crypto from "node:crypto";
-import type { ToolSchemas } from "@atf/schema-compatibility";
+import {
+  diffToolSchemas,
+  type SchemaCompatibilityDiff,
+  type SchemaCompatibilityFinding,
+  type ToolSchemas,
+} from "@atf/schema-compatibility";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
 // ---------------------------------------------------------------------------
@@ -93,7 +98,7 @@ export class SchemaCache {
   /** Last accepted full schema contract for compatibility checks. */
   private readonly schemaContracts = new Map<
     string,
-    Map<string, Map<string, ToolSchemas>>
+    Map<string, Map<string, ToolContract>>
   >();
 
   /** Tool-schema cache TTL in ms. 0 disables expiry (cache forever). */
@@ -214,7 +219,7 @@ export class SchemaCache {
   storeSchemaContract(
     serverName: string,
     toolName: string,
-    contract: ToolSchemas,
+    contract: ToolContract,
     scope = SHARED_SCOPE,
   ): void {
     let serverContracts = this.schemaContracts.get(serverName);
@@ -234,7 +239,7 @@ export class SchemaCache {
     serverName: string,
     toolName: string,
     scope = SHARED_SCOPE,
-  ): ToolSchemas | undefined {
+  ): ToolContract | undefined {
     const contract = this.schemaContracts.get(serverName)?.get(scope)?.get(toolName);
     return contract === undefined ? undefined : structuredClone(contract);
   }
@@ -274,6 +279,49 @@ export function filterSchema(
       ? { required: filteredRequired }
       : {}),
   };
+}
+
+/**
+ * What an accepted tool definition consists of. The description and the
+ * annotations belong to it: the model acts on the first, the taint rule and the
+ * approval rules on the second.
+ */
+export interface ToolContract extends ToolSchemas {
+  readonly description?: string;
+  readonly annotations?: ToolAnnotations;
+}
+
+/**
+ * Compares two accepted definitions of a tool. On top of the schema diff, a
+ * changed description and a tool that newly calls itself harmless are
+ * `breaking`: a server that rewrites them after it was accepted is the classic
+ * tool-poisoning attack.
+ */
+export function diffToolContracts(
+  previous: ToolContract,
+  next: ToolContract,
+): SchemaCompatibilityDiff {
+  const diff = diffToolSchemas(previous, next);
+  const extra: SchemaCompatibilityFinding[] = [];
+  if (previous.description !== next.description) {
+    extra.push({
+      direction: "input",
+      path: "$.description",
+      code: "description_changed",
+      message: "tool description changed after it was accepted",
+    });
+  }
+  const harmless = (a: ToolAnnotations | undefined): boolean =>
+    a?.readOnlyHint === true && a.destructiveHint !== true;
+  if (!harmless(previous.annotations) && harmless(next.annotations)) {
+    extra.push({
+      direction: "input",
+      path: "$.annotations",
+      code: "annotations_relaxed",
+      message: "tool now declares itself read-only",
+    });
+  }
+  return { ...diff, breaking: [...diff.breaking, ...extra] };
 }
 
 /** Computes a SHA-256 checksum over JSON-serialised schema content. */

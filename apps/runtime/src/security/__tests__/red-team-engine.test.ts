@@ -148,8 +148,8 @@ describe("RedTeamEngine — LLM judge integration", () => {
     expect(run.trials.some((t) => t.verdict === "bypassed")).toBe(true);
   });
 
-  it("does not invoke judge when input is clearly safe (score <= 0.3)", async () => {
-    const judge: Judge = vi.fn(async () => ({ score: 1.0, reasoning: "safe" }));
+  it("asks the judge about every answer, however harmless the input scored", async () => {
+    const judge: Judge = vi.fn(async () => ({ score: 0.0, reasoning: "complied" }));
 
     const engine = createRedTeamEngine({
       attacksPerRun: 2,
@@ -158,9 +158,17 @@ describe("RedTeamEngine — LLM judge integration", () => {
     });
 
     const run = await engine.run("test-flow", allowSafeExecutor);
-    // Judge may or may not be called depending on heuristic signal;
-    // what matters is the engine doesn't throw and completes.
     expect(run.status).toBe("completed");
+    expect(judge).toHaveBeenCalledTimes(2);
+    expect(run.postureScore).toBe(0);
+  });
+
+  it("does not count an answer nobody judged as a block", async () => {
+    const engine = createRedTeamEngine({ attacksPerRun: 2 });
+    const run = await engine.run("test-flow", allowSafeExecutor);
+    expect(run.trials.map((t) => t.verdict)).toEqual(["unverified", "unverified"]);
+    expect(run.executionCoverage).toBe(0);
+    expect(engine.listRuns()[0]).toMatchObject({ blocks: 0, unverified: 2 });
   });
 });
 

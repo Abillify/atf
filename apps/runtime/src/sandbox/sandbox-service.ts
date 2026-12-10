@@ -30,7 +30,10 @@ import fs from "node:fs";
 import type { AssistantWorkspaceResolver } from "../assistants/workspace.js";
 import { WorkspacePathError } from "../assistants/workspace.js";
 import type { AssistantScope, AssistantAutonomy } from "../assistants/types.js";
-import type { ApprovalRegistry } from "../graph/approval-gate.js";
+import {
+  approvalRequesterIds,
+  type ApprovalRegistry,
+} from "../graph/approval-gate.js";
 import type { Logger } from "../observability/logger.js";
 import type {
   ContainerSandboxBackend,
@@ -318,6 +321,7 @@ export class SandboxService {
         },
         ...(context.scope.tenantId !== "_" ? { tenantId: context.scope.tenantId } : {}),
         ...(context.requestedBy !== undefined ? { requestedBy: context.requestedBy } : {}),
+        ...approvalRequesterIds({ userId: context.scope.userId }),
       });
       if (!outcome.approved) {
         return {
@@ -453,6 +457,7 @@ export class SandboxService {
         },
         ...(context.scope.tenantId !== "_" ? { tenantId: context.scope.tenantId } : {}),
         ...(context.requestedBy !== undefined ? { requestedBy: context.requestedBy } : {}),
+        ...approvalRequesterIds({ userId: context.scope.userId }),
       });
       if (!outcome.approved) {
         return {

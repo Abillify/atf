@@ -18,6 +18,22 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Runtime** (experimental): `config.codeMode.engine: dataflow` runs tool programs in an interpreter
+  that follows where every value comes from, so argument policies see through reshaped values. Needs
+  no sandbox (ADR 0054).
+- **Runtime, Control** (experimental): `APPROVAL_WEBAUTHN_FILE` makes an approval count only with a
+  signature from an enrolled security key over the call (ADR 0055).
+- **Runtime** (experimental): witnesses for the receipt log. `scripts/atf-witness.ts` checks from
+  outside that the log only grows, `atf-verify --witness` checks a receipt against what it signed.
+  New: `GET /v1/transparency/head`, `GET /v1/transparency/consistency`, `?tree_size=` on receipt
+  proofs.
+- **Runtime** (experimental): `"mode": "observe"` in `tool-authz.json` counts what a policy would
+  refuse without refusing it, and `policy suggest` drafts one from recorded calls.
+- **Runtime**: `scripts/agent-security-bench.ts` measures how far hidden instructions get and what each
+  control costs in usefulness.
+
 ### Security
 
 - **Runtime**: tool policies now bind the calls the model makes in an `llm` node. The allow/deny
@@ -36,8 +52,36 @@ releases:
   longer counts as the user's own words, and text longer than 8,192 characters is registered
   instead of skipped, so an address from a long document is recognised as untrusted. Receipts
   sealed by 0.33.0 or earlier may attest `trusted` for such arguments.
+- **Runtime**: a memory recorded while a run was tainted kept its `untrusted` mark in the store but
+  lost it on recall, so an injected "fact" came back in a later chat as trusted context. Recalling
+  one now taints the run, labels its values `untrusted`, and puts each entry on one line that the
+  prompt calls data. The mark exists only with `MEMORY_CONSOLIDATION=on`.
+- **Runtime**: with `APPROVAL_REQUIRE_DIFFERENT_APPROVER`, operators could approve their own
+  requests on the control plane. The requester is now recognised by bearer token, token subject and
+  e-mail, and gets a 403; denying stays allowed.
+- **Runtime**: MCP drift detection compared input and output schemas only. A changed tool
+  description (the text the model reads) or a relaxed annotation now counts as a breaking change:
+  reported by default, refused with `MCP_SCHEMA_COMPATIBILITY_MODE=strict`.
+- **Runtime**: a `*` inside a tool name did nothing. A `tool-authz.json` rule such as `crm/delete_*`, and
+  a pattern of `compliance-policy.yaml` such as `*/delete_*`, never matched, without any message. They
+  match now, also in `allow` rules; review yours, see [UPGRADE.md](docs/UPGRADE.md).
+- **Runtime**: red-team runs could call real write tools. They now run with side effects suppressed.
+
+### Changed
+
+- **Runtime**: argument policies trace spans and numbers, not only whole values and addresses. An
+  order number, name or amount the user typed is now `trusted`; one from a document is `untrusted`.
+  Both were `unknown` before and needed an approval.
+- **Runtime**: `POST /v1/messages` no longer refuses requests of current clients. `thinking`,
+  `cache_control`, `metadata`, `top_k` and unknown fields are left out and named in the response
+  header `X-ATF-Ignored-Fields`. New: `POST /v1/messages/count_tokens` (an estimate).
 
 ### Fixed
+
+- **Runtime**: a red-team attack whose wording scored as harmless was counted as blocked without
+  asking the judge; that applied to half of the built-in attacks. The judge now sees every answer,
+  and one that nobody judged is `unverified` and left out of the posture score. Scores drop compared
+  with 0.33.0 and are not comparable with it.
 
 - **Runtime**: a `tool` node or tool program asked a reviewer to approve a call that the
   authorization policy or a denying argument rule then refused anyway. Such a call is now refused

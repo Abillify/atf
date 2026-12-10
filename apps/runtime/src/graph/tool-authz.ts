@@ -41,8 +41,8 @@
  *   1. Rules are evaluated in order; the FIRST match wins.
  *   2. A rule matches when ALL specified `match` fields equal the request
  *      context AND all `constraints` pass.
- *   3. `tool` supports `*` as a glob suffix (e.g. `"search/*"`) or an exact
- *      `"server/toolName"` id.
+ *   3. `tool` is a `"server/toolName"` id in which `*` stands for any run of
+ *      characters (`"search/*"`, `"crm/delete_*"`).
  *   4. `constraints` maps argument names to `{ min?, max?, allowedValues? }`.
  *      A numeric argument outside `[min, max]` causes the rule to match.
  *      An argument not in `allowedValues` causes the rule to match.
@@ -63,6 +63,7 @@ import { createHash } from "node:crypto";
 
 import { canonicalizeJson } from "@atf/erasure-contract";
 import { z } from "zod";
+import { globMatches } from "../util/glob.js";
 import type { RequestContext } from "../types/monitoring.js";
 import {
   originOfArgument,
@@ -112,7 +113,7 @@ const ArgumentRuleSchema = z.object({
 
 const RuleSchema = z.object({
   id: z.string(),
-  /** Exact `server/tool` id or glob suffix like `server/*` or `*`. */
+  /** `server/tool` id; `*` stands for any run of characters, e.g. `crm/delete_*`. */
   tool: z.string(),
   /** Subset of request-context fields that must match for this rule to apply. */
   match: MatchSchema.optional(),
@@ -149,6 +150,12 @@ const RuleSchema = z.object({
 export const ToolAuthzPolicySchema = z.object({
   rules: z.array(RuleSchema).default([]),
   defaultAction: z.enum(["allow", "deny"]).default("allow"),
+  /**
+   * `observe` evaluates the whole policy and refuses nothing: what it would
+   * have refused is logged and counted. For trying a policy out on live
+   * traffic. Absent = `enforce`.
+   */
+  mode: z.enum(["enforce", "observe"]).optional(),
 });
 
 export type ToolAuthzRule = z.infer<typeof RuleSchema>;
@@ -228,13 +235,12 @@ function resolveArgAddress(
 // Matching helpers
 // ---------------------------------------------------------------------------
 
+/** `server/*` also matches a tool that is called `server`. */
 export function toolMatches(pattern: string, toolId: string): boolean {
-  if (pattern === "*") return true;
-  if (pattern.endsWith("/*")) {
-    const prefix = pattern.slice(0, -2);
-    return toolId === prefix || toolId.startsWith(`${prefix}/`);
-  }
-  return pattern === toolId;
+  return (
+    globMatches(pattern, toolId) ||
+    (pattern.endsWith("/*") && globMatches(pattern.slice(0, -2), toolId))
+  );
 }
 
 function contextMatches(
@@ -300,6 +306,8 @@ function constraintsViolated(
 // ---------------------------------------------------------------------------
 
 export interface ToolAuthzPolicyDescription {
+  /** Present only when the policy refuses nothing (see the schema). */
+  mode?: "observe";
   active: boolean;
   ruleCount: number;
   defaultAction: "allow" | "deny";
@@ -486,7 +494,7 @@ class ToolAuthzEngineImpl implements ToolAuthzEngine {
         // could come from untrusted content — not a violation, and nothing
         // to attest either.
         if (value === undefined) continue;
-        const info = originOfArgument(registry, value);
+        const info = originOfArgument(registry, value, argRule.arg);
         yield {
           ruleId: rule.id,
           arg: argRule.arg,
@@ -527,6 +535,99 @@ class ToolAuthzEngineImpl implements ToolAuthzEngine {
       allowed: this.policy.defaultAction === "allow",
       ruleId: "default",
     };
+  }
+}
+
+/** What a policy in observe mode would have done; never argument values. */
+export interface ObservedRefusal {
+  toolId: string;
+  ruleId: string;
+  kind: "deny" | "argument";
+  /** The argument, for `argument`. */
+  arg?: string;
+  executionId?: string;
+}
+
+/** How many refusals are remembered so that one call is reported once. */
+const OBSERVED_MEMORY = 5_000;
+
+/** Runs a policy without letting it refuse anything. */
+class ObservingToolAuthzEngine implements ToolAuthzEngine {
+  private readonly reported = new Set<string>();
+  constructor(
+    private readonly inner: ToolAuthzEngine,
+    private readonly onObserved?: (refusal: ObservedRefusal) => void,
+  ) {}
+
+  get active(): boolean {
+    return this.inner.active;
+  }
+  get hasArgumentRules(): boolean {
+    return this.inner.hasArgumentRules;
+  }
+  policyHash(): string {
+    return this.inner.policyHash();
+  }
+  describe(): ToolAuthzPolicyDescription {
+    return { ...this.inner.describe(), mode: "observe" };
+  }
+
+  /** A call is evaluated more than once on its way; it counts once. */
+  private report(args: Record<string, unknown>, refusal: ObservedRefusal): void {
+    const key = createHash("sha256")
+      .update(JSON.stringify([refusal, args]), "utf8")
+      .digest("hex");
+    if (this.reported.has(key)) return;
+    if (this.reported.size >= OBSERVED_MEMORY) this.reported.clear();
+    this.reported.add(key);
+    this.onObserved?.(refusal);
+  }
+
+  evaluate(
+    toolId: string,
+    args: Record<string, unknown>,
+    ctx: RequestContext,
+  ): AuthzDecision {
+    const decision = this.inner.evaluate(toolId, args, ctx);
+    if (decision.allowed) return decision;
+    this.report(args, {
+      toolId,
+      ruleId: decision.ruleId,
+      kind: "deny",
+      executionId: ctx.executionId,
+    });
+    return { allowed: true, ruleId: decision.ruleId };
+  }
+
+  evaluateArguments(
+    toolId: string,
+    args: Record<string, unknown>,
+    ctx: RequestContext,
+    registry: ProvenanceRegistry,
+  ): ArgumentViolation[] {
+    for (const v of this.inner.evaluateArguments(toolId, args, ctx, registry)) {
+      this.report(args, {
+        toolId,
+        ruleId: v.ruleId,
+        kind: "argument",
+        arg: v.arg,
+        executionId: ctx.executionId,
+      });
+    }
+    return [];
+  }
+
+  evaluateArgumentsDetailed(
+    toolId: string,
+    args: Record<string, unknown>,
+    ctx: RequestContext,
+    registry: ProvenanceRegistry,
+  ): ArgumentEvaluation[] {
+    // The origin goes on the receipt as it is; nothing was violated, because
+    // nothing was enforced.
+    return this.inner
+      .evaluateArgumentsDetailed(toolId, args, ctx, registry)
+      .map((e) => ({ ...e, violated: false }));
   }
 }
 
@@ -611,10 +712,23 @@ export interface ToolAuthzFactoryOptions {
    * one; Cedar not loading at all throws, so startup fails.
    */
   engine?: "native" | "cedar";
+  /** Told what a policy in observe mode would have refused. */
+  onObserved?: (refusal: ObservedRefusal) => void;
 }
 
 /** Build the engine for a validated, non-empty policy. */
 function buildEngine(
+  policy: ToolAuthzPolicy,
+  opts: ToolAuthzFactoryOptions,
+): { engine: ToolAuthzEngine; error?: string } {
+  const built = buildEnforcingEngine(policy, opts);
+  // A policy that could not be built denies everything, also in observe mode.
+  return policy.mode === "observe" && built.error === undefined
+    ? { engine: new ObservingToolAuthzEngine(built.engine, opts.onObserved) }
+    : built;
+}
+
+function buildEnforcingEngine(
   policy: ToolAuthzPolicy,
   opts: ToolAuthzFactoryOptions,
 ): { engine: ToolAuthzEngine; error?: string } {

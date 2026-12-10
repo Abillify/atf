@@ -39,6 +39,7 @@ import type { McpWrapperService } from "../mcp/mcp-wrapper.js";
 import type { RequestContext } from "../types/monitoring.js";
 import {
   approvalOwnerKey,
+  approvalRequesterIds,
   approvalRequestedBy,
   type ApprovalDecision,
 } from "./approval-gate.js";
@@ -765,6 +766,7 @@ export async function buildAiTools(
               ...(ctx.clientId !== undefined ? { tenantId: ctx.clientId } : {}),
               ...(requestedBy !== undefined ? { requestedBy } : {}),
               ...(ownerKey !== undefined ? { ownerKey } : {}),
+              ...approvalRequesterIds(ctx),
               ...(policyApproval?.timeoutMs !== undefined
                 ? { timeoutMs: policyApproval.timeoutMs }
                 : {}),
@@ -1076,6 +1078,7 @@ export async function buildAiTools(
                   tool: toolRef,
                   args: outboundArgs,
                   ...(ownerKey !== undefined ? { ownerKey } : {}),
+                  ...approvalRequesterIds(ctx),
                   title: request.title,
                   message: request.message,
                   ...(request.fields !== undefined
