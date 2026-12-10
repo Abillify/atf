@@ -81,6 +81,10 @@ Experimental features may change in a minor release; each change is listed in th
 | Quarantined LLM extraction | `config.quarantine` on a tool-less `llm` node |
 | Trusted-only node context | `config.contextPolicy: "trusted-only"` on an `llm` node |
 | Code mode (tool programs in the sandbox) | `config.codeMode` on an `llm` node |
+| Dataflow engine of code mode | `config.codeMode.engine: dataflow` (ADR 0054) |
+| Signed approvals | `APPROVAL_WEBAUTHN_FILE` (ADR 0055) |
+| Witness of the receipt log | `atf-witness`, `GET /v1/transparency/*`, `atf-verify --witness` |
+| Observe mode and policy suggestion | `mode: "observe"` in `tool-authz.json`, `bun run scripts/cli.ts policy suggest` |
 
 A feature leaves this list when it has proven itself in use; it then becomes
 stable in the minor release that announces it.

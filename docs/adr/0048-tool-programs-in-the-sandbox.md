@@ -208,3 +208,5 @@ code mode, and it is also a security property: the model cannot be made to
   calls.
 - The sandbox image must keep `node`; it already does, and code mode makes
   that a contract rather than an accident.
+- Since 2026-12-10 a second engine runs programs without the container and follows where each value
+  comes from: [ADR-0054](0054-dataflow-tool-programs.md).

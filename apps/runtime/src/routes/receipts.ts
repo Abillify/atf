@@ -7,6 +7,9 @@
  *   GET /v1/receipts?execution_id — all receipts for one execution (Req 15.7)
  *   GET /v1/receipts/:id          — one signed receipt (COSE_Sign1 + payload)
  *   GET /v1/receipts/:id/proof    — Merkle inclusion proof + signed tree head
+ *                                   (`?tree_size=` for an earlier sealed head)
+ *   GET /v1/transparency/head        — latest signed tree head
+ *   GET /v1/transparency/consistency — proof that the log only grew (witnesses)
  *
  * The `/v1/*` routes sit behind the runtime auth middleware; access is
  * tenant-scoped: a receipt is only returned when its `tenant_id` matches the
@@ -190,7 +193,17 @@ export function createReceiptsRouter(deps: ReceiptsRouterDeps): Hono<AuthContext
       );
     }
     let head = transparencyLog.latestTreeHead();
-    if (head === undefined || head.treeSize <= entry.seq) {
+    const wanted = ctx.req.query("tree_size");
+    if (wanted !== undefined) {
+      // The head a witness has signed, rather than the latest one.
+      head = transparencyLog.treeHeads().find((h) => String(h.treeSize) === wanted);
+      if (head === undefined || head.treeSize <= entry.seq) {
+        return ctx.json(
+          error("No sealed tree head of this size covers the receipt.", "not_found_error"),
+          404,
+        );
+      }
+    } else if (head === undefined || head.treeSize <= entry.seq) {
       head = await transparencyLog.sealTreeHead();
     }
     const proof = await transparencyLog.proofForReceipt(receiptId, head.treeSize);
@@ -212,6 +225,43 @@ export function createReceiptsRouter(deps: ReceiptsRouterDeps): Hono<AuthContext
         cose_base64: base64UrlEncode(head.coseBytes),
       },
     });
+  });
+
+  // What a witness needs. Size and root hash of the log, no receipt content.
+  router.get("/v1/transparency/:what{head|consistency}", async (ctx) => {
+    if (principalTenant(ctx.get(AUTH_PRINCIPAL_KEY)) === undefined) {
+      return ctx.json(
+        error("A verified tenant scope is required.", "authentication_error"),
+        401,
+      );
+    }
+    if (transparencyLog === undefined) {
+      return ctx.json(
+        error("The transparency log is not available.", "service_unavailable_error"),
+        503,
+      );
+    }
+    await transparencyLog.refresh?.();
+    if (ctx.req.param("what") === "head") {
+      const head = transparencyLog.latestTreeHead();
+      if (head === undefined) {
+        return ctx.json(error("No tree head has been sealed yet.", "not_found_error"), 404);
+      }
+      return ctx.json({
+        tree_size: head.treeSize,
+        cose_base64: base64UrlEncode(head.coseBytes),
+      });
+    }
+    const first = Number(ctx.req.query("first"));
+    const second = Number(ctx.req.query("second"));
+    const nodes = await transparencyLog.consistency(first, second);
+    if (nodes === undefined) {
+      return ctx.json(
+        error("first and second must be tree sizes of this log, first <= second."),
+        400,
+      );
+    }
+    return ctx.json({ first, second, node_hashes: nodes });
   });
 
   return router;

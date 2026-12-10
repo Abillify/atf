@@ -19,6 +19,15 @@ export interface PendingApproval {
   args: Record<string, unknown>;
   tenantId?: string;
   requestedAt: string;
+  /** Present when approving needs a security key. */
+  signing?: ApprovalSigning;
+}
+
+/** What a security key signs to approve a call (WebAuthn). */
+export interface ApprovalSigning {
+  challenge: string;
+  rpId: string;
+  credentialIds: string[];
 }
 
 /**

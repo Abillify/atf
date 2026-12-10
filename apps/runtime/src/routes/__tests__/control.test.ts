@@ -6,6 +6,7 @@
  * /monitoring/*, sharing the monitoring auth gate.
  */
 
+import { approvalOwnerKey } from "../../graph/approval-gate.js";
 import { describe, test, expect } from "bun:test";
 import { Hono } from "hono";
 import { createControlRouter } from "../control.js";
@@ -1000,6 +1001,63 @@ describe("four-eyes separation (APPROVAL_REQUIRE_DIFFERENT_APPROVER)", () => {
     expect(res.status).toBe(200);
     const outcome = await decision;
     expect(outcome.approved).toBe(true);
+  });
+
+  test("a verified operator cannot approve the run they started themselves", async () => {
+    const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 60_000 });
+    const actor = {
+      name: "Jane@example.org",
+      role: "operator" as const,
+      via: "jwt" as const,
+      subjects: ["sub-jane", "Jane@example.org"],
+    };
+    const a = app({
+      approvalGate: gate,
+      authRequired: true,
+      approvalRequireDifferentApprover: true,
+      approvalLinkConfirm: false,
+      operatorAuth: {
+        rbacEnabled: true,
+        authorize: async () => ({ ok: true, actor }),
+      },
+    });
+    const ask = (requesterIds: string[], ownerKey?: string) =>
+      gate.request({
+        executionId: "e1",
+        nodeId: "n1",
+        tool: "worktime/vacation_create",
+        args: {},
+        requesterIds,
+        ...(ownerKey !== undefined ? { ownerKey } : {}),
+      });
+    const post = (id: string, approved: boolean) =>
+      a.request(`/monitoring/approvals/${id}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer op-token",
+        },
+        body: JSON.stringify({ approved }),
+      });
+
+    const own = ask(["jane@example.org"]);
+    let id = await firstPendingId(gate);
+    expect((await post(id, true)).status).toBe(403);
+    const link = await a.request(`/monitoring/approvals/${id}/decide?decision=approved`);
+    expect(link.status).toBe(403);
+    expect((await post(id, false)).status).toBe(200);
+    expect((await own).approved).toBe(false);
+
+    // Same bearer, no identity in the request.
+    void ask([], approvalOwnerKey({ ssoToken: "op-token" }));
+    id = await firstPendingId(gate);
+    expect((await post(id, true)).status).toBe(403);
+    await post(id, false);
+
+    const other = ask(["john@example.org"]);
+    id = await firstPendingId(gate);
+    expect((await post(id, true)).status).toBe(200);
+    expect((await other).approved).toBe(true);
   });
 
   test("GET decide approve via a capability link is blocked; deny stays allowed", async () => {

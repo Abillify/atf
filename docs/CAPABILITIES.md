@@ -453,7 +453,8 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   `/v1/responses`, or `metadata.ai_generated: "true"` in a JSON body (a stream carries the
   header).
 - **Declarative tool authorization.** Which principal may invoke which tool is policy, not
-  code, and it fails closed by default (`TOOL_AUTHZ_FAIL_CLOSED`). With
+  code, and it fails closed by default (`TOOL_AUTHZ_FAIL_CLOSED`). It binds `tool` nodes, the
+  calls a model makes in an `llm` node and tool programs alike. With
   `TOOL_AUTHZ_ENGINE=cedar` (experimental) the same `tool-authz.json` is translated to Cedar at
   load and Cedar takes every decision; a parity test holds it to the native engine's answers.
   Cedar not loading stops the start; a policy it cannot express exactly (a bound with more than
@@ -483,7 +484,10 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   turn instead of one per call. Every bridged call passes the same approval, authorization,
   taint, egress and guardrail chain as a direct tool call — a program cannot bypass them —
   and only the program's final `emit(value)` reaches the model. The run pins the network off
-  and needs an assistant-bound session (ADR 0048).
+  and needs an assistant-bound session (ADR 0048). With `engine: dataflow` (experimental) the
+  program runs in an interpreter of the Runtime instead, without a container, and every value
+  carries where it came from; argument policies then follow the value itself rather than
+  comparing texts (ADR 0054).
 
 ## Human-in-the-loop approvals
 
@@ -530,8 +534,12 @@ Consequential actions can require a human decision before they execute.
   `APPROVAL_REQUIRE_DIFFERENT_APPROVER` (default `off`, `true` in the regulated profile)
   closes the caller-scoped queue: an approve via `/v1/approvals/mine` — where the
   owner-key match proves the decider is the bearer that triggered the execution — answers
-  403, and on the control plane an approve requires a verified operator identity while the
+  403, and on the control plane an approve requires a verified operator identity other than
+  the requester while the
   open plane and the in-chat capability link keep the fail-closed path (denying).
+- **Signed approvals (experimental).** With `APPROVAL_WEBAUTHN_FILE` an approval counts only with a
+  signature from an enrolled security key over exactly this call; the signature is kept in the
+  audit log. Links, chat and other channels can then only deny (ADR 0055).
 - **Audited.** Every decision, including timeouts, is written to the audit log and counted as
   a metric.
 
@@ -683,7 +691,8 @@ the security value of the control depends on knowing which paths it does not cov
   and the decision the gate reached (`allowed`/`approved`/`denied`/`no_gate`) — argument
   values never appear, only names and hashes — reproducible offline with
   `atf-verify --receipt <file> --jwks <url> --check-sources <file>` (a JSON map of source
-  refs by SHA-256 hex). Rotation notes:
+  refs by SHA-256 hex). A witness outside the deployment (`scripts/atf-witness.ts`, experimental)
+  checks that the log only grows and signs its heads (ADR 0039). Rotation notes:
   `runbooks/key-rotation.md`.
 - **Flow identity in traces.** Debug traces carry `flow_version`, `flow_digest` (a hash of the
   executed flow with includes expanded) and `subflow_versions[]`; CI fails a flow change without
@@ -759,6 +768,10 @@ the security value of the control depends on knowing which paths it does not cov
   policy and the compliance policy, by bounded enumeration, and names a counterexample (tool, flow,
   node, role) when one fails. The report lists its assumptions and can be Ed25519-signed and
   verified offline with `atf-verify --policy-proof <file> --jwks <url|file>`.
+- **Observe first (experimental).** `"mode": "observe"` in `tool-authz.json` evaluates the policy
+  without refusing anything and counts what it would have refused
+  (`aiperator_tool_authz_observed_total`). `bun run scripts/cli.ts policy suggest --traces <file|dir>`
+  drafts such a policy from exported traces.
 - **Bench cases from executions (experimental).** `bun run scripts/cli.ts bench capture` (in `apps/runtime`)
   turns recorded executions (`--execution <id>`, chosen in the Control history) into bench
   cases for `flows release`: the conversation, a `toolCalled` assertion per tool the

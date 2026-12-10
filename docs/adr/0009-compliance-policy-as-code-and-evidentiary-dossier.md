@@ -304,3 +304,11 @@ evaluated and hashed exactly as before (asserted against golden hashes in
   do not resolve `extends` (an inline JSON body has no file context to
   resolve against). File-based policies — the enforcement path — always
   resolve.
+
+## Amendment (2026-12-10): approval rules bind the LLM tool loop
+
+`approvalRules` apply to every call the model makes in an `llm` node, as they do
+to a `tool` node and a tool program. For a time the loop left policy approvals to
+the MCP server alone, so a rule did not hold for a server that does not ask by
+itself. When the server asks as well, the local decision is relayed
+(`APPROVAL_RELAY_LOCAL_DECISION`), so nobody is asked twice.

@@ -573,8 +573,8 @@ nodes:
 
 **How it works.** Read and write are separate nodes. The read is the model's business; the write
 is a `tool` node, so no model decides anything and `toolArgs` is the complete argument set. The
-platform consults the approval rule when it executes a tool *the flow declares*, which is what
-makes the pause real. `toolContext` attaches evidence to the request — a reviewer looking at a
+platform consults the approval rule before it executes the tool, which is what makes the pause
+real. `toolContext` attaches evidence to the request — a reviewer looking at a
 bare parameter set approves reflexively. `toolSequenceContract` is a contract, not a hint: when
 the message matches `when`, the tools in `sequence` must all have succeeded before the answer is
 accepted.
@@ -585,9 +585,9 @@ accepted.
   (`APPROVAL_REQUIRE_TOOLS`, or centrally in `compliance-policy.yaml`). That is deliberate: a
   reviewer requirement an author could delete by editing a flow file would not be a control.
   `config.requiresApproval` is the flow's own additional claim, never the only gate.
-- A tool the model picks inside an `llm` node's own loop is **not** held by
-  `APPROVAL_REQUIRE_TOOLS`. There the pause comes from the Gate tool's own rule or from an
-  injection-taint finding. When a person has to see a write first, declare it as a `tool` node.
+- The approval rules also hold a tool the model picks inside an `llm` node. A `tool` node is still
+  the better place for a write: its arguments are fixed by the flow, so the reviewer judges what
+  the flow author wrote and not what a model made up.
 - On timeout the call is **rejected**, never executed. Keep `EXECUTION_TIMEOUT_MS` larger than
   `APPROVAL_TIMEOUT_MS`, or the execution dies while the request is still open and a reviewer
   approves a call nobody waits for.
@@ -930,6 +930,13 @@ round trips of document text never enter the window. The harness runs in CI
 - **Programs are capped**: 32 bridged calls, a wall-clock limit from the node timeout, and
   a bounded emitted value. A research job that genuinely needs 200 searches is a
   `transform`-plus-`tool` pipeline, not a program.
+
+**When the program may write.** Add `engine: dataflow` (experimental) and `argumentRules` for the
+write tool. The program then runs in the Runtime's own interpreter, without a sandbox or an
+assistant, and each argument is judged by where its value came from: an address from the user's
+message passes, one read from a document needs an approval. Only part of JavaScript is available;
+loops, conditions, functions and the usual string, array and object methods are. See
+[ADR-0054](adr/0054-dataflow-tool-programs.md).
 
 **Reference.** [`llm` — `codeMode`](FLOWS.md#llm-llm) ·
 [ADR-0048](adr/0048-tool-programs-in-the-sandbox.md) ·

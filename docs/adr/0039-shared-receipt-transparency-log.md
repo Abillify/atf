@@ -147,3 +147,15 @@ leaf order.
   longer wires it.
 - Tests: `postgres-transparency-log.pg.test.ts` (three concurrent instances, sequence gaps,
   cross-instance proofs, legacy heads, restart), gated on `TEST_POSTGRES_URL`.
+
+## Amendment (2026-12-10): witnesses
+
+The publication left open above is decided in its simplest form. `GET /v1/transparency/head` and
+`GET /v1/transparency/consistency?first=&second=` give a caller with a tenant the latest signed
+head and an RFC 6962 consistency proof; neither says anything about receipts but their number.
+`scripts/atf-witness.ts`, run by somebody else, keeps the last head, demands that proof for every
+newer one and signs what it accepted. `GET /v1/receipts/{id}/proof?tree_size=` returns the proof for
+such a head, and `atf-verify --witness <state> --witness-jwks <file>` checks it. The witness pulls;
+the Runtime knows nothing of it and needs no configuration. Not solved: witnesses do not compare
+their heads with each other, so a Runtime that shows every witness another log is noticed only when
+two of them do.

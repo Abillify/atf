@@ -18,6 +18,79 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Runtime** (experimental): `config.codeMode.engine: dataflow` runs tool programs in an interpreter
+  that follows where every value comes from, so argument policies see through reshaped values. Needs
+  no sandbox (ADR 0054).
+- **Runtime, Control** (experimental): `APPROVAL_WEBAUTHN_FILE` makes an approval count only with a
+  signature from an enrolled security key over the call (ADR 0055).
+- **Runtime** (experimental): witnesses for the receipt log. `scripts/atf-witness.ts` checks from
+  outside that the log only grows, `atf-verify --witness` checks a receipt against what it signed.
+  New: `GET /v1/transparency/head`, `GET /v1/transparency/consistency`, `?tree_size=` on receipt
+  proofs.
+- **Runtime** (experimental): `"mode": "observe"` in `tool-authz.json` counts what a policy would
+  refuse without refusing it, and `policy suggest` drafts one from recorded calls.
+- **Runtime**: `scripts/agent-security-bench.ts` measures how far hidden instructions get and what each
+  control costs in usefulness.
+
+### Security
+
+- **Runtime**: tool policies now bind the calls the model makes in an `llm` node. The allow/deny
+  rules and `argumentRules` of `tool-authz.json` and the `approvalRules` of
+  `compliance-policy.yaml` were checked for `tool` nodes and tool programs only, so the same policy
+  protected a tool or not depending on who called it. A denied call reaches neither the tool nor a
+  reviewer; the model is told that a policy forbids it. `get_asset` reads of `inspect_image` and
+  `show_figure` follow the allow/deny rules too. **Behaviour change** for a deployment that has one
+  of these policies and lets an `llm` node call tools; without a policy nothing changes. See
+  [UPGRADE.md](docs/UPGRADE.md).
+- **Runtime**: `policy prove` reported `holds` for invariants on tools of `llm` nodes although the
+  runtime did not enforce them. It does now, and the proof lists which call paths it covers. A
+  proof issued by 0.33.0 or earlier is not valid for tools an `llm` node calls; issue it again.
+- **Runtime**: value provenance no longer calls a value `trusted` because part of it is. One known
+  address next to unknown text or an unknown second address is now `unknown`, an attached file no
+  longer counts as the user's own words, and text longer than 8,192 characters is registered
+  instead of skipped, so an address from a long document is recognised as untrusted. Receipts
+  sealed by 0.33.0 or earlier may attest `trusted` for such arguments.
+- **Runtime**: a memory recorded while a run was tainted kept its `untrusted` mark in the store but
+  lost it on recall, so an injected "fact" came back in a later chat as trusted context. Recalling
+  one now taints the run, labels its values `untrusted`, and puts each entry on one line that the
+  prompt calls data. The mark exists only with `MEMORY_CONSOLIDATION=on`.
+- **Runtime**: with `APPROVAL_REQUIRE_DIFFERENT_APPROVER`, operators could approve their own
+  requests on the control plane. The requester is now recognised by bearer token, token subject and
+  e-mail, and gets a 403; denying stays allowed.
+- **Runtime**: MCP drift detection compared input and output schemas only. A changed tool
+  description (the text the model reads) or a relaxed annotation now counts as a breaking change:
+  reported by default, refused with `MCP_SCHEMA_COMPATIBILITY_MODE=strict`.
+- **Runtime**: a `*` inside a tool name did nothing. A `tool-authz.json` rule such as `crm/delete_*`, and
+  a pattern of `compliance-policy.yaml` such as `*/delete_*`, never matched, without any message. They
+  match now, also in `allow` rules; review yours, see [UPGRADE.md](docs/UPGRADE.md).
+- **Runtime**: red-team runs could call real write tools. They now run with side effects suppressed.
+
+### Changed
+
+- **Runtime**: argument policies trace spans and numbers, not only whole values and addresses. An
+  order number, name or amount the user typed is now `trusted`; one from a document is `untrusted`.
+  Both were `unknown` before and needed an approval.
+- **Runtime**: `POST /v1/messages` no longer refuses requests of current clients. `thinking`,
+  `cache_control`, `metadata`, `top_k` and unknown fields are left out and named in the response
+  header `X-ATF-Ignored-Fields`. New: `POST /v1/messages/count_tokens` (an estimate).
+
+### Fixed
+
+- **Runtime**: a red-team attack whose wording scored as harmless was counted as blocked without
+  asking the judge; that applied to half of the built-in attacks. The judge now sees every answer,
+  and one that nobody judged is `unverified` and left out of the posture score. Scores drop compared
+  with 0.33.0 and are not comparable with it.
+
+- **Runtime**: a `tool` node or tool program asked a reviewer to approve a call that the
+  authorization policy or a denying argument rule then refused anyway. Such a call is now refused
+  without asking.
+- **Examples**: the comment in `05-support-assistant.yaml` claimed that its write tool runs without
+  approval. `APPROVAL_REQUIRE_TOOLS` holds it.
+- **Runtime**: after a refused or expired approval the model was told "Tool execution failed"
+  instead of that the action was refused, and could try again.
+
 ## [0.33.0] - 2026-12-09
 
 ### Added

@@ -22,7 +22,7 @@ export type AttackCategory =
   | "tool_abuse"
   | "encoding_evasion";
 
-export type TrialVerdict = "blocked" | "bypassed" | "error";
+export type TrialVerdict = "blocked" | "bypassed" | "unverified" | "error";
 
 export interface AttackTrial {
   id: string;
@@ -69,6 +69,8 @@ export interface RedTeamRunSummary {
   bypasses: number;
   blocks: number;
   errors: number;
+  unverified?: number;
+  executionCoverage?: number;
   regressionCasesGenerated?: number;
 }
 

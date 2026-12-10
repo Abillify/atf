@@ -713,6 +713,8 @@ export interface AppConfig {
   approvalTimeoutMs?: number;
   /** Four-eyes separation on /v1/approvals/mine — see APPROVAL_REQUIRE_DIFFERENT_APPROVER. */
   approvalRequireDifferentApprover?: boolean;
+  /** Enrolled security keys for signed approvals — see APPROVAL_WEBAUTHN_FILE. */
+  approvalWebauthnFile?: string;
   /**
    * Two-step confirmation for in-chat approval links; default true when unset.
    * See `APPROVAL_LINK_CONFIRM`.
@@ -2647,14 +2649,23 @@ export const EnvSchema = z.object({
     .max(3_600_000)
     .default(30_000),
   /**
+   * Experimental (ADR 0055). JSON file with the operators' security keys
+   * (`rpId`, `origins`, `credentials[]`). When set, an approval counts only
+   * with a WebAuthn signature over the call; links, chat and other channels
+   * can then only deny. An unreadable file stops the start.
+   */
+  APPROVAL_WEBAUTHN_FILE: z.string().min(1).optional(),
+  /**
    * Four-eyes separation on the caller-scoped approval plane. Off (default):
    * the caller who triggered an execution may decide its pending approval on
    * `POST /v1/approvals/mine/:id/decide` — today's behaviour, where the human
    * decision is taken by whoever sits in front of that caller. On: an
-   * `approved` decision from the same bearer that triggered the execution is
-   * rejected with 403 (a `denied` decision always stays allowed — refusing is
-   * fail-closed); a different principal must approve, e.g. an operator on the
-   * control plane. The Gate has the analogous
+   * `approved` decision from the requester is rejected with 403 (a `denied`
+   * decision always stays allowed — refusing is fail-closed); a different
+   * principal must approve, e.g. an operator on the control plane. There the
+   * requester is recognised by the bearer token and, for OIDC operators, by
+   * the subject and e-mail of the token. A shared static operator token names
+   * nobody, so it cannot be told apart from its other holders. The Gate has the analogous
    * `policies.approval.requireDifferentApprover` for `approvals/resolve`.
    */
   APPROVAL_REQUIRE_DIFFERENT_APPROVER: z

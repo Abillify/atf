@@ -65,6 +65,8 @@ export function buildAssetFetch(
   ctx: RequestContext,
   assetSource: AssetSourceConfig,
   signal?: AbortSignal,
+  /** Tool-authorization check; a denied read is reported as unavailable. */
+  isAllowed?: (toolRef: string, args: Record<string, unknown>) => boolean,
 ): (
   assetId: string,
   opts: { region?: [number, number, number, number] },
@@ -78,6 +80,9 @@ export function buildAssetFetch(
       args.region = opts.region;
     } else if (assetSource.variant !== undefined) {
       args.variant = assetSource.variant;
+    }
+    if (isAllowed?.(`${assetSource.server}/get_asset`, args) === false) {
+      return undefined;
     }
     let result: Awaited<ReturnType<McpWrapperService["callTool"]>>;
     try {

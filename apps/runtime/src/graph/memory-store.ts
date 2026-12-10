@@ -236,6 +236,8 @@ export interface RecalledMemory {
   score: number;
   kind?: string;
   createdAt?: string;
+  /** Trust of the run that produced the fact (ADR 0052). Absent = not recorded. */
+  sourceTrust?: "trusted" | "untrusted";
 }
 
 export interface RememberOptions {
@@ -436,6 +438,9 @@ class MemoryStoreImpl implements MemoryStore {
           id: c.id,
           text: c.text,
           score: c.score,
+          ...(md.sourceTrust === "trusted" || md.sourceTrust === "untrusted"
+            ? { sourceTrust: md.sourceTrust }
+            : {}),
           ...(typeof md.kind === "string"
             ? { kind: md.kind as string }
             : {}),

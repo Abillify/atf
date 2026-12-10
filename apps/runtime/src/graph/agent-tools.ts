@@ -12,10 +12,13 @@
  *
  * Each tool's `parameters` is the FILTERED schema (protected params removed,
  * Req 7.2) and `execute` calls the MCP wrapper which re-injects protected
- * params from the request context (Req 7.4, 7.5). Two cross-cutting controls
- * wrap every call:
- *   - approval gate — a consequential tool must be human-approved first;
- *   - egress DLP    — outbound model-supplied args are scrubbed/denied for PII.
+ * params from the request context (Req 7.4, 7.5). Cross-cutting controls wrap
+ * every call, in this order:
+ *   - egress DLP        — outbound model-supplied args are scrubbed/denied for PII;
+ *   - tool authorization — the allow/deny policy, so nobody is asked to approve
+ *                          a call the policy forbids anyway;
+ *   - argument policies — where an argument's value came from (ADR-0047);
+ *   - approval gate     — a consequential tool must be human-approved first.
  *
  * No `any` at module boundaries.
  */
@@ -36,6 +39,7 @@ import type { McpWrapperService } from "../mcp/mcp-wrapper.js";
 import type { RequestContext } from "../types/monitoring.js";
 import {
   approvalOwnerKey,
+  approvalRequesterIds,
   approvalRequestedBy,
   type ApprovalDecision,
 } from "./approval-gate.js";
@@ -48,6 +52,12 @@ import {
   type ExternalGuardrailClient,
 } from "./external-guardrails.js";
 import { enforceTaintApproval, type TaintGuard } from "./execution-taint.js";
+import {
+  enforceArgumentPolicies,
+  type ArgumentPolicyGuard,
+} from "./provenance/enforce.js";
+import type { ToolAuthzEngine } from "./tool-authz.js";
+import { policyRequiresToolApproval } from "../compliance/policy-evaluator.js";
 import { createLogger } from "../observability/logger.js";
 import {
   CollectionCapabilityCache,
@@ -263,7 +273,7 @@ export async function buildAiTools(
   approval?: AgentApprovalHooks,
   egress?: AgentEgressHooks,
   toolOutputValidator?: ToolOutputValidator,
-  _compliancePolicy?: AgentCompliancePolicyHooks,
+  compliancePolicy?: AgentCompliancePolicyHooks,
   citations?: AgentCitationHooks,
   /**
    * `signal` is the flow's execution deadline, applied to every tool call the
@@ -329,6 +339,19 @@ export async function buildAiTools(
      * Absent → no taint enforcement.
      */
     taint?: TaintGuard;
+    /**
+     * Tool-authorization policy, evaluated for every call the model makes —
+     * the same engine a `tool` node asks. Absent → no allow/deny policy.
+     */
+    toolAuthz?: ToolAuthzEngine;
+    /** Called when {@link toolAuthz} denied a call. Diagnostics only. */
+    onToolDenied?: (info: {
+      toolCallId: string;
+      toolRef: string;
+      ruleId: string;
+    }) => void;
+    /** Argument policies (ADR-0047). Absent → no origin checks. */
+    argumentPolicy?: ArgumentPolicyGuard;
     /**
      * Called with every successful tool result BEFORE the output validator
      * redacts it, so a Search `injection_risk: "suspected"` label taints the
@@ -492,9 +515,9 @@ export async function buildAiTools(
     // Approval is server-driven for MCP actions first: mcpgate (or any MCP
     // 2026 server) evaluates its own policy and, only when needed, responds
     // with the opaque `input_required` continuation handled below. A tool
-    // that ALSO matches APPROVAL_REQUIRE_TOOLS or the node's
-    // `config.requiresApproval` is confirmed locally before the call as a
-    // second line of defence, so a server that forgets to gate a write tool
+    // that ALSO matches APPROVAL_REQUIRE_TOOLS, the node's
+    // `config.requiresApproval` or an `approvalRules` entry of the compliance
+    // policy is confirmed locally before the call as a second line of defence, so a server that forgets to gate a write tool
     // cannot act unconfirmed. When that server then asks as well, the local
     // decision is relayed once (APPROVAL_RELAY_LOCAL_DECISION, default on)
     // instead of asking the same human twice for the same call.
@@ -645,6 +668,47 @@ export async function buildAiTools(
           }
           outboundArgs = external.value as Record<string, unknown>;
         }
+        // Tool authorization and argument policies — the same checks a `tool`
+        // node and a tool program run. They come after the egress scrub, so
+        // they judge the arguments that would leave the platform, and before
+        // the approvals, so nobody is asked to confirm a forbidden call.
+        if (opts?.toolAuthz?.active === true) {
+          const authz = opts.toolAuthz.evaluate(
+            `${serverName}/${bareName}`,
+            outboundArgs,
+            ctx,
+          );
+          if (!authz.allowed) {
+            opts.onToolDenied?.({
+              toolCallId: toolOptions.toolCallId,
+              toolRef,
+              ruleId: authz.ruleId,
+            });
+            return {
+              isError: true,
+              error: "policy_denied",
+              message:
+                `The call to ${toolRef} was denied by the authorization policy ` +
+                `(rule: ${authz.ruleId}). Do not retry it.`,
+            };
+          }
+        }
+        if (opts?.argumentPolicy !== undefined) {
+          const argDecision = await enforceArgumentPolicies(opts.argumentPolicy, {
+            toolRef,
+            nodeId: node.id,
+            args: outboundArgs,
+            toolCallId: toolOptions.toolCallId,
+            ctx,
+          });
+          if (!argDecision.allowed) {
+            return {
+              isError: true,
+              error: "policy_denied",
+              message: `The call to ${toolRef} was not allowed: ${argDecision.reason.replace(/\.$/, "")}. Do not retry it.`,
+            };
+          }
+        }
         // Injection taint: earlier content in this run was flagged by the
         // injection scan, so a write tool must be confirmed by a human. Read-
         // only tools skip this entirely (no extra latency, no behaviour change).
@@ -672,7 +736,21 @@ export async function buildAiTools(
         // Id of the pending approval a human decided for this call — written
         // to assistant_tool_journal.approval_id (N-29).
         let localApprovalId: string | undefined;
-        if (approval?.gate.requires(toolRef, node.config) === true) {
+        const policyApproval =
+          approval !== undefined
+            ? policyRequiresToolApproval(compliancePolicy?.policy, toolRef, {
+                ...(compliancePolicy?.flowId !== undefined
+                  ? { flowId: compliancePolicy.flowId }
+                  : {}),
+                ...(ctx.role !== undefined ? { role: ctx.role } : {}),
+                ...(ctx.clientId !== undefined ? { tenantId: ctx.clientId } : {}),
+              })
+            : undefined;
+        if (
+          approval !== undefined &&
+          (approval.gate.requires(toolRef, node.config) ||
+            policyApproval?.required === true)
+        ) {
           const ownerKey = approvalOwnerKey(ctx);
           const requestedBy = approvalRequestedBy(ctx);
           const notifyLocal = (p: Parameters<NonNullable<typeof approval.notify>>[0]): void => {
@@ -688,6 +766,10 @@ export async function buildAiTools(
               ...(ctx.clientId !== undefined ? { tenantId: ctx.clientId } : {}),
               ...(requestedBy !== undefined ? { requestedBy } : {}),
               ...(ownerKey !== undefined ? { ownerKey } : {}),
+              ...approvalRequesterIds(ctx),
+              ...(policyApproval?.timeoutMs !== undefined
+                ? { timeoutMs: policyApproval.timeoutMs }
+                : {}),
             },
             notifyLocal,
           );
@@ -996,6 +1078,7 @@ export async function buildAiTools(
                   tool: toolRef,
                   args: outboundArgs,
                   ...(ownerKey !== undefined ? { ownerKey } : {}),
+                  ...approvalRequesterIds(ctx),
                   title: request.title,
                   message: request.message,
                   ...(request.fields !== undefined

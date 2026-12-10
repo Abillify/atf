@@ -37,6 +37,7 @@ import type { Database } from "../db/database.js";
 import { cborDecodeSign1 } from "@atf/security-kit";
 import {
   bytesToHex,
+  consistencyOf,
   decodeTreeHead,
   equalBytes,
   hexToBytes,
@@ -285,5 +286,10 @@ export class PostgresTransparencyLog implements TransparencyLog {
       treeSize: size,
       nodeHashes: proof.map(bytesToHex),
     };
+  }
+
+  async consistency(first: number, second: number): Promise<string[] | undefined> {
+    await this.refresh();
+    return consistencyOf(this.entries, first, second);
   }
 }

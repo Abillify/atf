@@ -179,6 +179,8 @@ function approvalRecord(a: ResolvedApproval): ReceiptApproval {
       execution_id: a.executionId ?? null,
       by: a.by ?? null,
       timed_out: a.timedOut ?? false,
+      // Only where approvals are signed; other receipts hash as before.
+      ...(a.signature !== undefined ? { signature: { ...a.signature } } : {}),
     }),
   };
 }

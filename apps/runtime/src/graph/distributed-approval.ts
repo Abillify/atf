@@ -174,6 +174,7 @@ export class DistributedApprovalRegistry implements ApprovalRegistry {
       id,
       approved: decision.approved,
       ...(mirrored.tool !== undefined ? { tool: mirrored.tool } : {}),
+      ...(decision.signature !== undefined ? { signature: decision.signature } : {}),
       ...(decision.by !== undefined ? { by: decision.by } : {}),
       decidedAt: new Date().toISOString(),
     });

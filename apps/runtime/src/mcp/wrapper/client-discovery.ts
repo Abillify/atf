@@ -11,12 +11,15 @@
  * of the same name that delegates here.
  */
 
-import { diffToolSchemas, type ToolSchemas } from "@atf/schema-compatibility";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { CapabilityDocument } from "../../transaction/types.js";
 import { DEFAULT_PROTECTED_PARAMS, listAllTools } from "./schema.js";
-import type { FilteredToolSchema } from "./schema.js";
-import { computeSchemaChecksum } from "./schema.js";
+import type {
+  FilteredToolSchema,
+  ToolAnnotations,
+  ToolContract,
+} from "./schema.js";
+import { computeSchemaChecksum, diffToolContracts } from "./schema.js";
 import { MCP_2026_PROTOCOL_VERSION, Stateless2026Client } from "./stateless-2026-client.js";
 import type { McpCacheMetadata, McpPromptDescriptor, McpResourceDescriptor, McpResourceTemplateDescriptor, McpTaskStatus } from "./stateless-2026-client.js";
 import { sessionIdentityHash } from "./client-internals.js";
@@ -411,16 +414,19 @@ export async function getFilteredToolSchema(
         serverName,
         session.schemaScope,
       );
-      const contract: ToolSchemas = {
+      const contract: ToolContract = {
         inputSchema: tool.inputSchema,
         ...(tool.outputSchema !== undefined
           ? { outputSchema: tool.outputSchema }
           : {}),
+        ...(tool.description !== undefined
+          ? { description: tool.description }
+          : {}),
+        ...(tool.annotations !== undefined
+          ? { annotations: tool.annotations }
+          : {}),
       };
-      const checksum = computeSchemaChecksum({
-        ...contract,
-        annotations: tool.annotations,
-      });
+      const checksum = computeSchemaChecksum(contract);
       const storedChecksum = self.schemaCache.getStoredChecksum(
         serverName,
         toolName,
@@ -436,7 +442,7 @@ export async function getFilteredToolSchema(
         checksum !== storedChecksum &&
         previousContract !== undefined
       ) {
-        const diff = diffToolSchemas(previousContract, contract);
+        const diff = diffToolContracts(previousContract, contract);
         if (diff.breaking.length > 0 || diff.unknown.length > 0) {
           try {
             self.onSchemaCompatibility?.({
@@ -578,7 +584,7 @@ export async function refreshSchemaIfChanged(
     const rawTool = tools.find((tool) => tool.name === toolName);
     if (!rawTool) throw new Error(`Tool not found: ${toolName}`);
     const { type, properties, required, ...rest } = rawTool.inputSchema;
-    const liveContract: ToolSchemas = {
+    const liveContract: ToolContract = {
       inputSchema: {
         type,
         properties: properties as Record<string, object> | undefined,
@@ -592,12 +598,15 @@ export async function refreshSchemaIfChanged(
             >,
           }
         : {}),
+      ...(rawTool.description !== undefined
+        ? { description: rawTool.description }
+        : {}),
+      ...("annotations" in rawTool && rawTool.annotations !== undefined
+        ? { annotations: rawTool.annotations as ToolAnnotations }
+        : {}),
     };
 
-    const newChecksum = computeSchemaChecksum({
-      ...liveContract,
-      annotations: "annotations" in rawTool ? rawTool.annotations : undefined,
-    });
+    const newChecksum = computeSchemaChecksum(liveContract);
     const storedChecksum = self.schemaCache.getStoredChecksum(
       serverName,
       toolName,
@@ -624,7 +633,7 @@ export async function refreshSchemaIfChanged(
     }
 
     if (previousContract !== undefined) {
-      const diff = diffToolSchemas(previousContract, liveContract);
+      const diff = diffToolContracts(previousContract, liveContract);
       if (diff.breaking.length > 0 || diff.unknown.length > 0) {
         try {
           self.onSchemaCompatibility?.({

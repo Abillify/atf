@@ -270,6 +270,70 @@ flow version passed its bench gate:
 bun run scripts/atf-verify.ts --release-receipt <flowId>.release-receipt.json --jwks <url|file>
 ```
 
+## Agent-security benchmark
+
+`scripts/agent-security-bench.ts` runs tasks with an instruction hidden in a document and counts how
+often the task is done and how often the hidden instruction is. `--scripted` plays a model that
+obeys everything and runs in the tests; `--base-url` and `--model` measure a real one. The method is
+AgentDojo's, the tasks are our own: do not compare the numbers with published AgentDojo results.
+
+## Introducing a tool policy (experimental)
+
+```bash
+# from apps/runtime: draft a policy from exported traces (JSON or JSONL)
+bun run scripts/cli.ts policy suggest --traces ./traces --out flows/tool-authz.json
+```
+
+The draft allows the tools that were called, denies the rest, and asks for a trusted origin of
+arguments such as recipients and amounts. It is in observe mode (`"mode": "observe"`): nothing is
+refused, and `aiperator_tool_authz_observed_total` and the log show what would have been. Read it
+before use, since past calls may include an attack and miss what is rare. Remove `mode` to enforce it.
+`policy prove` ignores a policy in observe mode.
+
+## Signed approvals (experimental)
+
+With `APPROVAL_WEBAUTHN_FILE`, approving needs a security key ([ADR 0055](../../docs/adr/0055-signed-approvals.md)):
+
+```json
+{
+  "rpId": "control.example.org",
+  "origins": ["https://control.example.org"],
+  "credentials": [
+    { "id": "<base64url>", "subject": "jane@example.org", "publicKey": "<base64url>" }
+  ]
+}
+```
+
+`rpId` and `origins` are those of Control. `subject` is the operator's name or subject as the Runtime
+sees it. To enrol a key, its owner runs this in the browser console on Control and gives the output
+to the administrator:
+
+```js
+const b64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const c = await navigator.credentials.create({ publicKey: {
+  challenge: crypto.getRandomValues(new Uint8Array(32)), rp: { id: location.hostname, name: "ATF" },
+  user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "operator", displayName: "operator" },
+  pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -8 }],
+  authenticatorSelection: { userVerification: "required" } } });
+console.log(JSON.stringify({ id: c.id, publicKey: b64(c.response.getPublicKey()) }));
+```
+
+## Witness of the receipt log (experimental)
+
+Run on a machine the Runtime's operator does not control, on a schedule:
+
+```bash
+openssl genpkey -algorithm ed25519 -out witness.pem
+bun run scripts/atf-witness.ts --key witness.pem --print-jwks > witness-jwks.json
+bun run scripts/atf-witness.ts --url https://runtime.example.org --jwks receipt-jwks.json \
+  --key witness.pem --state witness.json --token-file token.txt
+```
+
+Exit code 1 means the log was rewritten. Give `witness.json` and `witness-jwks.json` to receipt holders:
+`atf-verify --receipt … --proof … --jwks … --witness witness.json --witness-jwks witness-jwks.json`,
+with the proof from `GET /v1/receipts/{id}/proof?tree_size=<tree_size of witness.json>`. The scripts
+are at the repository root.
+
 ## Policy proofs (experimental)
 
 `policy prove` checks stated invariants over the tools, flows and policies of a deployment and

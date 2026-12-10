@@ -37,7 +37,7 @@ import {
 } from "../reranker.js";
 import { buildGroundingSections } from "../rag-grounding.js";
 import { toolFailureClassFromContent } from "../message-mapping.js";
-import { approvalOwnerKey, approvalRequestedBy } from "../approval-gate.js";
+import { approvalOwnerKey, approvalRequestedBy, approvalRequesterIds } from "../approval-gate.js";
 import { getPiiContextScope, getPiiToolBoundary } from "../pii-tool-boundary.js";
 import { checkExternalStructured } from "../external-guardrails.js";
 import { policyRequiresToolApproval } from "../../compliance/policy-evaluator.js";
@@ -61,6 +61,7 @@ import { labelToolResult, registerToolResult } from "../provenance/collect.js";
 import {
   argumentPolicyGuardForRuntime,
   enforceArgumentPolicies,
+  policyForbidsCall,
 } from "../provenance/enforce.js";
 
 const DEFAULT_PAGE_SIZE = 200;
@@ -276,6 +277,8 @@ export function createToolNodeHandler(
           // `approvalRules` matches it (ADR-0009) — evaluated only when the
           // gate itself is present, since the policy has no pause/notify/
           // resolve mechanism of its own (see `policyRequiresToolApproval`).
+          // A call the policy forbids anyway is not put to a reviewer; the
+          // checks below refuse it.
           if (page === 0) {
             const approvalGate = runtime.approvalGate;
             const policyApproval =
@@ -300,7 +303,8 @@ export function createToolNodeHandler(
               runtime.authorizationEnabled !== false &&
               approvalGate !== undefined &&
               (approvalGate.requires(toolRef, node.config) ||
-                policyApproval?.required === true);
+                policyApproval?.required === true) &&
+              !policyForbidsCall(runtime, `${serverName}/${bareName}`, args);
             if (needsApproval) {
               const requestedBy = approvalRequestedBy(runtime.ctx);
               const ownerKey = approvalOwnerKey(runtime.ctx);
@@ -315,6 +319,7 @@ export function createToolNodeHandler(
                     : {}),
                   ...(requestedBy !== undefined ? { requestedBy } : {}),
                   ...(ownerKey !== undefined ? { ownerKey } : {}),
+                  ...approvalRequesterIds(runtime.ctx),
                   ...(policyApproval?.timeoutMs !== undefined
                     ? { timeoutMs: policyApproval.timeoutMs }
                     : {}),

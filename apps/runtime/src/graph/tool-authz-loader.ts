@@ -152,6 +152,15 @@ class ToolAuthzLoaderImpl implements ToolAuthzLoader {
       const { engine, error } = createToolAuthzEngineFromJson(raw, {
         failClosed: this.failClosed,
         engine: this.engineKind,
+        onObserved: (refusal) => {
+          this.metrics?.recordCounter("aiperator_tool_authz_observed_total", {
+            rule: refusal.ruleId,
+            kind: refusal.kind,
+          });
+          this.logger?.info("Tool policy (observe mode) would have refused a call", {
+            ...refusal,
+          });
+        },
       });
       if (error !== undefined) {
         // Malformed policy. Fail-closed: if we have no last-known-good policy
@@ -182,6 +191,23 @@ class ToolAuthzLoaderImpl implements ToolAuthzLoader {
       this._hasPolicy = engine.active;
       this._hasValidPolicy = true;
       this._policyStale = false;
+      if (engine.describe().mode === "observe") {
+        this.logger?.warn(
+          "tool-authz.json is in observe mode — its rules are evaluated and nothing is refused",
+          { file: this.filePath },
+        );
+      }
+      // Tools are called `server/tool`, so a bare name is usually a mistake.
+      const bare = engine
+        .describe()
+        .rules.filter((r) => !r.tool.includes("/") && !r.tool.includes("*"))
+        .map((r) => r.id);
+      if (bare.length > 0) {
+        this.logger?.warn(
+          "tool-authz.json has rules whose tool names no server — they match no MCP tool; write server/tool or */tool",
+          { file: this.filePath, rules: bare },
+        );
+      }
       this.logger?.info("Tool authorization policy loaded", {
         file: this.filePath,
         active: this._hasPolicy,

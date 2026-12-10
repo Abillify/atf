@@ -44,8 +44,8 @@ wrapper — no pause, no human, no network call.
 ```
 
 `ToolAuthzEngineImpl.evaluate(toolId, args, ctx)` walks `policy.rules` in
-order; the **first** rule whose `tool` glob matches (`toolMatches()` — exact id
-or `server/*` prefix), whose `match` fields all equal the request context
+order; the **first** rule whose `tool` glob matches (`toolMatches()` — `*` stands
+for any run of characters, `crm/delete_*`; until 0.33 only `*` and `server/*` did), whose `match` fields all equal the request context
 (`contextMatches()` — tenantId/role/userId/clientId), and whose
 `constraints` are violated (`constraintsViolated()`) wins. `constraintMode`
 controls whether *all* listed constraints must be breached (`"all"`, default —
@@ -134,3 +134,6 @@ already has (see ADR-0006 for the separate, stricter trust boundary that
 ## Update
 
 ADR 0051 adds an opt-in engine (`TOOL_AUTHZ_ENGINE=cedar`) that takes the decisions for the same policy file through Cedar.
+
+Since 2026-12-10 the policy also decides the calls a model makes in an `llm` node
+([ADR 0047](0047-value-level-provenance-and-argument-policies.md), amendment).

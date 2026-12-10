@@ -261,15 +261,56 @@ const APPROVAL_TIMED_OUT_TOOL_OUTPUT = Object.freeze({
   }),
 });
 
-/** Engine-owned approval denial envelope (top level only — never nested tool payloads). */
-function approvalDeniedOutputOf(output: unknown): unknown {
+/** A policy forbade the call. Fixed text: rule ids and reasons stay in the trace. */
+const POLICY_DENIED_TOOL_OUTPUT = Object.freeze({
+  isError: true,
+  error: Object.freeze({
+    name: "PolicyDenied",
+    code: "policy_denied",
+    status: "policy_denied",
+    retry: false,
+    message:
+      "A policy of this deployment does not allow this action with these arguments. " +
+      "It was NOT executed. Do not retry it and do not call another tool to achieve " +
+      "the same change. Tell the user briefly that the action is not permitted.",
+  }),
+});
+
+const DENIED_TOOL_OUTPUTS: readonly unknown[] = [
+  APPROVAL_DENIED_TOOL_OUTPUT,
+  APPROVAL_TIMED_OUT_TOOL_OUTPUT,
+  POLICY_DENIED_TOOL_OUTPUT,
+];
+const DENIED_TOOL_OUTPUT_TEXTS = new Set(
+  DENIED_TOOL_OUTPUTS.map((output) => JSON.stringify(output)),
+);
+
+/**
+ * True for one of the fixed denial envelopes, as an object or in the
+ * `{ type: "text", value: <json> }` form a tool hands to the model. The text
+ * must match exactly, so nothing but the engine's own wording gets through
+ * when later steps sanitize the same result again.
+ */
+function isDeniedToolOutput(output: unknown): boolean {
+  if (DENIED_TOOL_OUTPUTS.includes(output)) return true;
+  if (typeof output !== "object" || output === null) return false;
+  const { type, value } = output as { type?: unknown; value?: unknown };
+  return (
+    type === "text" &&
+    typeof value === "string" &&
+    DENIED_TOOL_OUTPUT_TEXTS.has(value)
+  );
+}
+
+/** Engine-owned denial envelope (top level only — never nested tool payloads). */
+function deniedOutputOf(output: unknown): unknown {
   if (typeof output !== "object" || output === null || Array.isArray(output)) {
     return undefined;
   }
   const record = output as Record<string, unknown>;
-  if (record.isError !== true || record.error !== "approval_denied") {
-    return undefined;
-  }
+  if (record.isError !== true) return undefined;
+  if (record.error === "policy_denied") return POLICY_DENIED_TOOL_OUTPUT;
+  if (record.error !== "approval_denied") return undefined;
   return record.timedOut === true
     ? APPROVAL_TIMED_OUT_TOOL_OUTPUT
     : APPROVAL_DENIED_TOOL_OUTPUT;
@@ -281,13 +322,8 @@ function approvalDeniedOutputOf(output: unknown): unknown {
  * endpoints. Successful outputs retain their original identity and content.
  */
 export function sanitizeToolResultOutput(output: unknown): unknown {
-  if (
-    output === APPROVAL_DENIED_TOOL_OUTPUT ||
-    output === APPROVAL_TIMED_OUT_TOOL_OUTPUT
-  ) {
-    return output;
-  }
-  const denied = approvalDeniedOutputOf(output);
+  if (isDeniedToolOutput(output)) return output;
+  const denied = deniedOutputOf(output);
   if (denied !== undefined) return denied;
   const seen = new Set<object>();
   const containsError = (value: unknown, depth: number): boolean => {
@@ -327,19 +363,8 @@ export function sanitizeToolResultOutput(output: unknown): unknown {
  * previously recorded failed calls as `is_error: false` in the debug trace.
  */
 export function isToolErrorOutput(output: unknown): boolean {
-  if (
-    output === SAFE_TOOL_ERROR_OUTPUT ||
-    output === APPROVAL_DENIED_TOOL_OUTPUT ||
-    output === APPROVAL_TIMED_OUT_TOOL_OUTPUT
-  ) {
-    return true;
-  }
   const sanitized = sanitizeToolResultOutput(output);
-  return (
-    sanitized === SAFE_TOOL_ERROR_OUTPUT ||
-    sanitized === APPROVAL_DENIED_TOOL_OUTPUT ||
-    sanitized === APPROVAL_TIMED_OUT_TOOL_OUTPUT
-  );
+  return sanitized === SAFE_TOOL_ERROR_OUTPUT || isDeniedToolOutput(sanitized);
 }
 
 /**
@@ -349,15 +374,15 @@ export function isToolErrorOutput(output: unknown): boolean {
  */
 export function toolErrorMessageFor(output: unknown): string | undefined {
   if (!isToolErrorOutput(output)) return undefined;
-  const sanitized =
-    output === APPROVAL_DENIED_TOOL_OUTPUT || output === APPROVAL_TIMED_OUT_TOOL_OUTPUT
-      ? output
-      : sanitizeToolResultOutput(output);
+  const sanitized = sanitizeToolResultOutput(output);
   if (sanitized === APPROVAL_DENIED_TOOL_OUTPUT) {
     return "ApprovalDenied: the user rejected this action; it was not executed.";
   }
   if (sanitized === APPROVAL_TIMED_OUT_TOOL_OUTPUT) {
     return "ApprovalTimeout: no decision before the deadline; the action was not executed.";
+  }
+  if (sanitized === POLICY_DENIED_TOOL_OUTPUT) {
+    return "PolicyDenied: a policy does not allow this action; it was not executed.";
   }
   return "Tool execution failed.";
 }

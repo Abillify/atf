@@ -24,6 +24,7 @@
  * No `any` at module boundaries.
  */
 
+import { globMatches } from "../util/glob.js";
 import type {
   ApprovalRule,
   CompliancePolicy,
@@ -87,18 +88,11 @@ export interface PolicyEvalResult {
 }
 
 // ---------------------------------------------------------------------------
-// Glob matching (supports trailing "*" only — sufficient for tool patterns)
+// Glob matching
 // ---------------------------------------------------------------------------
 
 export function matchesGlob(pattern: string, value: string): boolean {
-  if (pattern === "*") return true;
-  if (pattern.endsWith("*")) {
-    return value.startsWith(pattern.slice(0, -1));
-  }
-  if (pattern.startsWith("*")) {
-    return value.endsWith(pattern.slice(1));
-  }
-  return pattern === value;
+  return globMatches(pattern, value);
 }
 
 // ---------------------------------------------------------------------------

@@ -84,6 +84,10 @@ export interface ApprovalMessages {
   selfApprovalBlocked: string;
   /** Detail shown when four-eyes separation blocks a self-approval. */
   selfApprovalBlockedNote: string;
+  /** Heading shown when an approval needs a security key. */
+  signatureRequired: string;
+  /** Detail shown when an approval needs a security key. */
+  signatureRequiredNote: string;
   /** Heading shown when a decision took effect but was not audited ({decision}). */
   auditEntryMissing: string;
   /** Detail shown when a decision took effect but was not audited. */
@@ -128,6 +132,10 @@ export const APPROVAL_MESSAGES: Record<ApprovalMessageLocale, ApprovalMessages> 
         "Four-eyes separation is enabled: the person who triggered this " +
         "request cannot approve it. A different principal must decide. " +
         "Denying it here stays possible.",
+      signatureRequired: "Security key required",
+      signatureRequiredNote:
+        "An approval must be signed with a security key. Open the approvals " +
+        "inbox in Control. Denying it here stays possible.",
       auditEntryMissing: "{decision} — audit entry missing",
       auditEntryMissingNote:
         "The decision took effect, but it could not be recorded in the audit " +
@@ -170,6 +178,11 @@ export const APPROVAL_MESSAGES: Record<ApprovalMessageLocale, ApprovalMessages> 
         "Das Vier-Augen-Prinzip ist aktiviert: Wer diese Anfrage ausgelöst " +
         "hat, darf sie nicht genehmigen. Eine andere Person muss " +
         "entscheiden. Ablehnen bleibt hier möglich.",
+      signatureRequired: "Sicherheitsschlüssel erforderlich",
+      signatureRequiredNote:
+        "Eine Freigabe muss mit einem Sicherheitsschlüssel unterschrieben " +
+        "werden. Öffnen Sie dazu die Freigaben in Control. Ablehnen ist hier " +
+        "weiterhin möglich.",
       auditEntryMissing: "{decision} — Audit-Eintrag fehlt",
       auditEntryMissingNote:
         "Die Entscheidung wurde wirksam, konnte aber nicht im Audit-Protokoll " +

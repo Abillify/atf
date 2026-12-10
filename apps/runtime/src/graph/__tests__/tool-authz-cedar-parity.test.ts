@@ -75,6 +75,28 @@ describe("number scaling", () => {
   });
 });
 
+describe("globs", () => {
+  const ids = ["crm", "crm/x", "crm/delete_case", "crm/un_delete_case", "mail/delete_case", 'a"\\b/x', "crmx/y", "c*m/x", ""];
+  test.each(["crm/delete_*", "*/delete_*", "*_case", "c*m/*", "crm/*", 'a"\\b/*', "*", "crm/x", "c**/x", "delete_case"])(
+    "%s",
+    (tool) => {
+      const engines = both({ defaultAction: "allow", rules: [{ id: "r", tool, action: "deny" }] });
+      for (const id of ids) expectSame(engines, id, {}, ctx());
+    },
+  );
+
+  test("a star inside a name matches", () => {
+    const { native, cedar } = both({
+      defaultAction: "allow",
+      rules: [{ id: "r", tool: "crm/delete_*", action: "deny" }],
+    });
+    for (const engine of [native, cedar]) {
+      expect(engine.evaluate("crm/delete_case", {}, ctx()).allowed).toBe(false);
+      expect(engine.evaluate("crm/read_case", {}, ctx()).allowed).toBe(true);
+    }
+  });
+});
+
 describe("hand-written policies", () => {
   const policy: ToolAuthzPolicy = {
     defaultAction: "deny",

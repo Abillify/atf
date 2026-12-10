@@ -113,6 +113,58 @@ async function makeSigned(
   );
 }
 
+describe("what a witness reads", () => {
+  async function setup() {
+    const key = await parseReceiptSigningKey(SEED_B64);
+    const store = new InMemoryReceiptStore();
+    const log = new InMemoryTransparencyLog(key.privateKey, key.kid);
+    for (const id of ["r1", "r2", "r3"]) {
+      const signed = await makeSigned(id, "acme");
+      store.put(signed);
+      await log.append(id, signed.coseBytes);
+      await log.sealTreeHead();
+    }
+    return { key, store, log };
+  }
+
+  it("serves the head and a consistency proof, to callers with a tenant only", async () => {
+    const { store, log } = await setup();
+    const app = appWith(store, log, { tenantId: "other" });
+    const head = (await (await app.request("/v1/transparency/head")).json()) as Record<string, unknown>;
+    expect(head.tree_size).toBe(3);
+    expect(Object.keys(head).sort()).toEqual(["cose_base64", "tree_size"]);
+    const res = await app.request("/v1/transparency/consistency?first=1&second=3");
+    expect(((await res.json()) as { node_hashes: string[] }).node_hashes.length).toBeGreaterThan(0);
+    for (const q of ["first=3&second=1", "first=1&second=9", "first=a&second=2", ""]) {
+      expect((await app.request(`/v1/transparency/consistency?${q}`)).status).toBe(400);
+    }
+    const stranger = appWith(store, log, { verified: false });
+    expect((await stranger.request("/v1/transparency/head")).status).toBe(401);
+    expect((await appWith(store, undefined, { tenantId: "acme" }).request("/v1/transparency/head")).status).toBe(503);
+  });
+
+  it("proves a receipt against the head a witness signed", async () => {
+    const { key, store, log } = await setup();
+    const app = appWith(store, log, { tenantId: "acme" });
+    const res = await app.request("/v1/receipts/r1/proof?tree_size=2");
+    const body = (await res.json()) as {
+      proof: { leaf_index: number; tree_size: number; node_hashes: string[] };
+      tree_head: { cose_base64: string };
+    };
+    expect(body.proof.tree_size).toBe(2);
+    const check = await verifyReceiptInclusion(
+      store.get("r1")?.coseBytes ?? new Uint8Array(),
+      base64UrlDecode(body.tree_head.cose_base64),
+      { leafIndex: body.proof.leaf_index, treeSize: 2, nodeHashes: body.proof.node_hashes },
+      key.publicKeyRaw,
+    );
+    expect(check?.inclusionValid).toBe(true);
+    for (const size of ["1", "7", "x"]) {
+      expect((await app.request(`/v1/receipts/r3/proof?tree_size=${size}`)).status).toBe(404);
+    }
+  });
+});
+
 describe("GET /v1/receipts/:id", () => {
   it("returns 401 when the principal is not verified", async () => {
     const store = new InMemoryReceiptStore();

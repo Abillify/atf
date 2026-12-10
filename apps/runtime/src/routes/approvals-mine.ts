@@ -133,6 +133,12 @@ export function createApprovalsMineRouter(
         403,
       );
     }
+    if (approvalGate.verifier !== undefined && decision === "approved") {
+      return ctx.json(
+        { error: "approving needs a security key; use the approvals inbox in Control" },
+        403,
+      );
+    }
     const ok = await approvalGate.resolve(id, {
       approved: decision === "approved",
       by: pending.requestedBy ?? "chat-user",

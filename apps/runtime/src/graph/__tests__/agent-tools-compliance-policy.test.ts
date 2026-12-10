@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import { describe, expect, it } from "bun:test";
-import { buildAiTools } from "../agent-tools.js";
+import { buildAiTools, type AgentCompliancePolicyHooks } from "../agent-tools.js";
+import type { ApprovalRequest } from "../approval-gate.js";
 import type { McpWrapperService } from "../../mcp/mcp-wrapper.js";
 import type { ToolSet } from "ai";
 import type { FlowNode } from "../../types/flow.js";
@@ -25,55 +26,95 @@ const POLICY: CompliancePolicy = {
   approvalRules: [{ toolPatterns: ["fake/*"] }],
 };
 
-describe("buildAiTools — mcpgate approval authority", () => {
-  // Static patterns (APPROVAL_REQUIRE_TOOLS / requiresApproval) DO gate an
-  // llm node's MCP call locally now — see agent-tools-local-approval.test.ts.
-  // The compliance policy's approvalRules stay a `tool`-node mechanism: for
-  // the agent loop the MCP server remains the authority on policy approvals.
-  it("does not perform a compliance-policy approval before an MCP call", async () => {
-    let calls = 0;
-    const mcp: McpWrapperService = {
-      connect: async () => {},
-      reconnect: async () => {},
-      listTools: async () => ["lookup"],
-      getFilteredToolSchema: async (_server, tool) => ({
-        name: tool,
-        inputSchema: { type: "object", properties: {} },
-      }),
-      refreshSchemaIfChanged: async () => false,
-      callTool: async () => {
-        calls++;
-        return { content: "ok" };
+function mcpCounting(calls: string[]): McpWrapperService {
+  return {
+    connect: async () => {},
+    reconnect: async () => {},
+    listTools: async () => ["lookup"],
+    getFilteredToolSchema: async (_server, tool) => ({
+      name: tool,
+      inputSchema: { type: "object", properties: {} },
+    }),
+    refreshSchemaIfChanged: async () => false,
+    callTool: async (_server: string, tool: string) => {
+      calls.push(tool);
+      return { content: "ok" };
+    },
+    getInstructions: () => undefined,
+  };
+}
+
+/** Run the tool once; returns the MCP calls made and the approvals requested. */
+async function runWith(
+  policy: AgentCompliancePolicyHooks | undefined,
+  ctx: RequestContext = CTX,
+  approved = true,
+) {
+  const calls: string[] = [];
+  const requests: ApprovalRequest[] = [];
+  const approval = {
+    gate: {
+      requires: () => false,
+      request: async (request: ApprovalRequest) => {
+        requests.push(request);
+        return { approved };
       },
-      getInstructions: () => undefined,
+    },
+  } as never;
+  const { tools } = await buildAiTools(
+    NODE,
+    mcpCounting(calls),
+    ctx,
+    approval,
+    undefined,
+    undefined,
+    policy,
+  );
+  return { result: await executeOnlyTool(tools), calls, requests };
+}
+
+// approvalRules used to bind `tool` nodes only, so the same policy protected a
+// tool or not depending on which node type called it.
+describe("buildAiTools — compliance-policy approvalRules", () => {
+  it("asks for approval before the call and passes the rule's timeout", async () => {
+    const r = await runWith({
+      policy: {
+        ...POLICY,
+        approvalRules: [{ toolPatterns: ["fake/*"], timeoutMs: 45_000 }],
+      },
+    });
+    expect(r.requests).toHaveLength(1);
+    expect(r.requests[0]?.tool).toBe("fake/lookup");
+    expect(r.requests[0]?.timeoutMs).toBe(45_000);
+    expect(r.calls).toEqual(["lookup"]);
+  });
+
+  it("does not call the tool when the reviewer refuses", async () => {
+    const r = await runWith({ policy: POLICY }, CTX, false);
+    expect(r.calls).toEqual([]);
+    expect(r.result).toMatchObject({ isError: true, error: "approval_denied" });
+  });
+
+  it("leaves tools no rule matches alone", async () => {
+    const r = await runWith({
+      policy: { ...POLICY, approvalRules: [{ toolPatterns: ["other/*"] }] },
+    });
+    expect(r.requests).toEqual([]);
+    expect(r.calls).toEqual(["lookup"]);
+  });
+
+  it("honours exempt roles and flow scopes", async () => {
+    const policy: CompliancePolicy = {
+      ...POLICY,
+      approvalRules: [{ toolPatterns: ["fake/*"], exemptRoles: ["officer"] }],
     };
-    const approval = {
-      gate: {
-        enabled: true,
-        globalPatterns: [],
-        timeoutMs: 1,
-        requires: () => false,
-        request: async () => {
-          throw new Error("local approval must not be requested");
-        },
-        resolve: () => false,
-        listPending: () => [],
-        listResolved: () => [],
-        getResolved: () => undefined,
-      },
-    } as never;
-
-    const { tools } = await buildAiTools(
-      NODE,
-      mcp,
-      CTX,
-      approval,
-      undefined,
-      undefined,
-      { policy: POLICY, flowId: "f1" },
-    );
-
-    expect(await executeOnlyTool(tools)).toBe("ok");
-    expect(calls).toBe(1);
+    expect(
+      (await runWith({ policy }, { ...CTX, role: "officer" })).requests,
+    ).toEqual([]);
+    const scoped: CompliancePolicy = { ...POLICY, scopes: [{ flow: "support-*" }] };
+    expect((await runWith({ policy: scoped, flowId: "faq" })).requests).toEqual([]);
+    expect(
+      (await runWith({ policy: scoped, flowId: "support-1" })).requests,
+    ).toHaveLength(1);
   });
 });

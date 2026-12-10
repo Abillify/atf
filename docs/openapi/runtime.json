@@ -600,8 +600,54 @@
         "tags": [
           "Inference"
         ],
-        "summary": "Anthropic Messages API (anthropic-version 2023-06-01) over the chat pipeline: flows and PROXY_MODELS pass-through models, JSON or SSE (message_start … message_stop). Authenticates with Authorization: Bearer or x-api-key. Unsupported fields (thinking, cache_control, top_k, metadata, server tools) are a 400 naming the field (ADR 0038)",
+        "summary": "Anthropic Messages API (anthropic-version 2023-06-01) over the chat pipeline: flows and PROXY_MODELS pass-through models, JSON or SSE (message_start … message_stop). Authenticates with Authorization: Bearer or x-api-key. Optimisation fields the gateway cannot honour (thinking, cache_control, top_k, metadata, unknown fields) are left out and named in the X-ATF-Ignored-Fields response header; container, mcp_servers, server tools and structured outputs are a 400 naming the field. POST /v1/messages/count_tokens estimates input tokens (ADR 0038)",
         "operationId": "post__v1_messages",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/messages/count_tokens": {
+      "post": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "Anthropic Messages API (anthropic-version 2023-06-01) over the chat pipeline: flows and PROXY_MODELS pass-through models, JSON or SSE (message_start … message_stop). Authenticates with Authorization: Bearer or x-api-key. Optimisation fields the gateway cannot honour (thinking, cache_control, top_k, metadata, unknown fields) are left out and named in the X-ATF-Ignored-Fields response header; container, mcp_servers, server tools and structured outputs are a 400 naming the field. POST /v1/messages/count_tokens estimates input tokens (ADR 0038)",
+        "operationId": "post__v1_messages_count_tokens",
         "requestBody": {
           "required": true,
           "content": {
@@ -1408,6 +1454,53 @@
         "parameters": [
           {
             "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "receiptsEnabled && receiptStore !== undefined"
+      }
+    },
+    "/v1/transparency/{what}": {
+      "get": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "Inference-plane endpoint",
+        "operationId": "get__v1_transparency_what_",
+        "parameters": [
+          {
+            "name": "what",
             "in": "path",
             "required": true,
             "schema": {

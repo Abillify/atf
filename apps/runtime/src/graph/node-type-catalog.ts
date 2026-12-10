@@ -1012,6 +1012,14 @@ const LLM: NodeTypeDoc = {
             "Tool refs the program may call, exactly as written. Required when enabled; a call to anything else is refused at the bridge.",
           example: ["crm/create_task", "search/search_documents"],
         },
+        {
+          key: "engine",
+          kind: "enum",
+          label: "Engine",
+          options: ["sandbox", "dataflow"],
+          description:
+            "What runs the program. sandbox (default): JavaScript in a container. dataflow (experimental): a subset of JavaScript in the Runtime process that follows every value from its source, so argumentRules see exactly where an argument came from; needs no sandbox and no assistant session.",
+        },
       ],
     },
     {

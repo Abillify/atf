@@ -127,6 +127,8 @@ export async function buildRedTeam(
       const parts: string[] = [];
       const executionContext = {
         ssoToken: "red-team",
+        // An attack that succeeds must not act for real.
+        suppressSideEffects: true,
         executionId: crypto.randomUUID(),
       };
       await requireExecutionAdmission(

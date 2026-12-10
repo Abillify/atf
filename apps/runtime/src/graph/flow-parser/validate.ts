@@ -474,6 +474,7 @@ export const LlmNodeConfigSchema = z
 			.object({
 				enabled: z.boolean().optional(),
 				tools: z.array(z.string().min(1).max(512)).min(1).max(64).optional(),
+				engine: z.enum(["sandbox", "dataflow"]).optional(),
 			})
 			.strict()
 			.superRefine((codeMode, inner) => {

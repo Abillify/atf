@@ -251,7 +251,7 @@ const META_RULES: Array<
     prefix: "/v1/messages",
     tag: "Inference",
     summary:
-      "Anthropic Messages API (anthropic-version 2023-06-01) over the chat pipeline: flows and PROXY_MODELS pass-through models, JSON or SSE (message_start … message_stop). Authenticates with Authorization: Bearer or x-api-key. Unsupported fields (thinking, cache_control, top_k, metadata, server tools) are a 400 naming the field (ADR 0038)",
+      "Anthropic Messages API (anthropic-version 2023-06-01) over the chat pipeline: flows and PROXY_MODELS pass-through models, JSON or SSE (message_start … message_stop). Authenticates with Authorization: Bearer or x-api-key. Optimisation fields the gateway cannot honour (thinking, cache_control, top_k, metadata, unknown fields) are left out and named in the X-ATF-Ignored-Fields response header; container, mcp_servers, server tools and structured outputs are a 400 naming the field. POST /v1/messages/count_tokens estimates input tokens (ADR 0038)",
     auth: "bearer",
   },
   {

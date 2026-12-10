@@ -124,7 +124,7 @@ function post(body: unknown, headers: Record<string, string> = {}): Request {
 
 describe("translateMessagesRequest", () => {
   it("maps system, text, images and tools", () => {
-    const out = translateMessagesRequest({
+    const { request: out } = translateMessagesRequest({
       model: "support",
       max_tokens: 100,
       system: [{ type: "text", text: "Be brief." }],
@@ -156,7 +156,7 @@ describe("translateMessagesRequest", () => {
   });
 
   it("maps a tool round trip: tool_use → tool_calls, tool_result → tool message", () => {
-    const out = translateMessagesRequest({
+    const { request: out } = translateMessagesRequest({
       model: "support",
       max_tokens: 50,
       messages: [
@@ -195,39 +195,90 @@ describe("translateMessagesRequest", () => {
     ]);
   });
 
+  const base = {
+    model: "support",
+    max_tokens: 10,
+    messages: [{ role: "user", content: "hi" }],
+  };
+
   it.each([
-    [{ thinking: { type: "enabled", budget_tokens: 1000 } }, "thinking"],
+    [{ thinking: { type: "adaptive" } }, "thinking"],
     [{ service_tier: "auto" }, "service_tier"],
     [{ top_k: 5 }, "top_k"],
     [{ metadata: { user_id: "u1" } }, "metadata"],
+    [{ output_config: { effort: "low" } }, "output_config"],
     [{ unknown_field: 1 }, "unknown_field"],
-  ])("refuses %p naming the field", (extra, field) => {
-    expect(() =>
-      translateMessagesRequest({
-        model: "support",
-        max_tokens: 10,
-        messages: [{ role: "user", content: "hi" }],
-        ...extra,
-      }),
-    ).toThrow(new RegExp(String(field)));
+    [{ "evil\r\nx: y": 1 }, "unknown_field"],
+    [
+      { system: [{ type: "text", text: "s", cache_control: { type: "ephemeral" } }] },
+      "cache_control",
+    ],
+  ])("leaves out %p and says so", (extra, field) => {
+    expect(translateMessagesRequest({ ...base, ...extra }).ignored).toEqual([field]);
   });
 
-  it("refuses cache_control anywhere, and a missing max_tokens", () => {
-    expect(() =>
-      translateMessagesRequest({
-        model: "support",
-        max_tokens: 10,
-        messages: [
-          {
-            role: "user",
-            content: [{ type: "text", text: "hi", cache_control: { type: "ephemeral" } }],
-          },
-        ],
+  it.each([
+    [{ mcp_servers: [] }, "mcp_servers"],
+    [{ container: "c" }, "container"],
+    [{ output_format: {} }, "output_format"],
+    [{ output_config: { format: {} } }, "output_config"],
+    [{ tools: [{ type: "web_search_20250305", name: "web_search" }] }, "server tools"],
+    [{ max_tokens: undefined }, "max_tokens"],
+  ])("refuses %p naming the field", (extra, field) => {
+    expect(() => translateMessagesRequest({ ...base, ...extra })).toThrow(
+      MessagesRequestError,
+    );
+    expect(() => translateMessagesRequest({ ...base, ...extra })).toThrow(
+      new RegExp(String(field)),
+    );
+  });
+
+  it("accepts the history of a thinking agent with a screenshot", () => {
+    const out = translateMessagesRequest({
+      ...base,
+      messages: [
+        { role: "user", content: "look" },
+        {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "hm", signature: "x" },
+            { type: "tool_use", id: "t1", name: "shot", input: {} },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "t1",
+              content: [{ type: "image", source: {} }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(out.ignored).toEqual(["thinking", "tool_result.image"]);
+    expect(out.request.messages).toHaveLength(3);
+    expect(JSON.stringify(out.request)).not.toContain('"hm"');
+    expect(out.request.messages[2]).toMatchObject({ content: "[image not available]" });
+  });
+});
+
+describe("POST /v1/messages/count_tokens", () => {
+  it("estimates without running the flow", async () => {
+    const seen: Seen = {};
+    const res = await app(registry(), engine(seen)).fetch(
+      new Request("http://localhost/v1/messages/count_tokens", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "support",
+          messages: [{ role: "user", content: "x".repeat(400) }],
+        }),
       }),
-    ).toThrow(/cache_control/);
-    expect(() =>
-      translateMessagesRequest({ model: "support", messages: [{ role: "user", content: "hi" }] }),
-    ).toThrow(MessagesRequestError);
+    );
+    expect(await res.json()).toEqual({ input_tokens: 100 });
+    expect(seen.flowId).toBeUndefined();
   });
 });
 
@@ -248,20 +299,33 @@ describe("POST /v1/messages", () => {
     expect(seen.flowId).toBe("support");
   });
 
+  it("names left-out fields in a response header", async () => {
+    const res = await app(registry(), engine({})).fetch(
+      post({
+        model: "support",
+        max_tokens: 64,
+        messages: [{ role: "user", content: "hi" }],
+        thinking: { type: "adaptive" },
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-atf-ignored-fields")).toBe("thinking");
+  });
+
   it("returns 400 in the Anthropic error envelope for unsupported fields", async () => {
     const res = await app(registry(), engine({})).fetch(
       post({
         model: "support",
         max_tokens: 64,
         messages: [{ role: "user", content: "hi" }],
-        thinking: { type: "enabled", budget_tokens: 1024 },
+        mcp_servers: [],
       }),
     );
     expect(res.status).toBe(400);
     const body = (await res.json()) as { type: string; error: { type: string; message: string } };
     expect(body.type).toBe("error");
     expect(body.error.type).toBe("invalid_request_error");
-    expect(body.error.message).toContain("thinking");
+    expect(body.error.message).toContain("mcp_servers");
   });
 
   it("maps a 404 of the pipeline to not_found_error", async () => {

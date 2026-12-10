@@ -77,8 +77,10 @@ export interface AgentCitationHooks {
 }
 
 /**
- * Legacy flow-policy wiring retained for call-site compatibility. MCP actions
- * no longer consult this policy locally: approval authority is mcpgate only.
+ * Compliance-policy wiring passed to {@link buildAiTools}: a tool matching the
+ * policy's `approvalRules` (ADR-0009) is confirmed through the local approval
+ * gate before the call, exactly as in a `tool` node. Callers omit it when
+ * authorization is switched off.
  */
 export interface AgentCompliancePolicyHooks {
   policy: CompliancePolicy;

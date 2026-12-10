@@ -703,6 +703,40 @@ Changes since 0.21.0 that need operator attention:
    downstream hints to clients. `mcpServers[].requiredScopes` and
    `mcpServers[].server.allowPrivateAddress` are new.
 
+### 0.33 → next release
+
+**Tool policies now apply to the model's own tool calls.** Until 0.33 the rules of
+`tool-authz.json` (allow/deny and `argumentRules`) and the `approvalRules` of
+`compliance-policy.yaml` were checked when a `tool` node or a tool program called a tool, but not
+when the model called one in an `llm` node. They are now checked in all three places. A deployment
+without these policies is not affected.
+
+Before the update:
+
+1. With `defaultAction: "deny"` in `tool-authz.json`, make sure every tool that a flow's `llm`
+   nodes use has an `allow` rule. A missing rule now blocks the call. Note that a rule with
+   `constraints` applies only when a constraint is *violated*: an `allow` rule with a `max`
+   matches the calls above the maximum, so a limit is written as a `deny` rule.
+2. With `approvalRules`, expect approval requests from chats that ran through before. Check
+   `exemptRoles`, the timeout, and that reviewers watch the inbox; `EXECUTION_TIMEOUT_MS` must be
+   longer than the approval timeout. `approvalRules` still need `APPROVAL_GATE_ENABLED=true`.
+3. With `argumentRules`, expect more values of `unknown` origin: an argument is `trusted` only when
+   everything in it is. An argument the flow fixes with `toolArgs` has no origin and counts as
+   `unknown`, as it always has in a `tool` node.
+4. Issue policy proofs again (`policy prove`). Proofs from 0.33.0 or earlier do not hold for tools
+   called by `llm` nodes.
+5. With `MCP_SCHEMA_COMPATIBILITY_MODE=strict`, a tool whose description changed is refused until
+   the new contract is accepted, in the same way as a changed schema.
+6. With `APPROVAL_REQUIRE_DIFFERENT_APPROVER`, operators can no longer approve what they requested
+   themselves. Make sure a second person has an operator identity.
+7. Look for a `*` inside a name in `tool-authz.json` (`crm/delete_*`) and for more than one `*` or one
+   in the middle in `compliance-policy.yaml` (`*/delete_*`, also in model lists and scopes). Such
+   rules never matched and do now: a `deny` starts to refuse, and an `allow` starts to permit. The
+   Runtime logs a warning for a `tool-authz.json` rule that names a tool without its server. Issue
+   policy proofs again if you have such rules.
+8. Expect lower red-team posture scores: attacks that were never judged used to count as blocked.
+   Without a judge model, no score is shown for a run that nobody could judge.
+
 ### Not yet shared between replicas (roadmap)
 
 These are known single-process behaviours, not defects of a correct single-replica

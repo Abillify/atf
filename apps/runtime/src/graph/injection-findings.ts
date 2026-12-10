@@ -156,6 +156,27 @@ export function markTaintFromRetrieval(
   });
   runtime.metrics?.recordCounter("aiperator_untrusted_source_total", { source: "retrieval" });
 }
+/**
+ * A recalled long-term memory that was captured in a tainted run taints the run
+ * that recalls it. Independent of `TAINT_MODE`: the capturing run had already
+ * crossed its own threshold, and forgetting that would launder the content.
+ */
+export function markTaintFromMemory(
+  runtime: Pick<ExecRuntime, "onNodeDiagnostic" | "metrics" | "taint">,
+  nodeId: string,
+  untrustedCount: number,
+): void {
+  if (untrustedCount === 0) return;
+  runtime.taint?.mark("memory");
+  runtime.onNodeDiagnostic?.(nodeId, {
+    level: "warn",
+    code: "untrusted_memory",
+    message:
+      `${untrustedCount} recalled memory entr${untrustedCount === 1 ? "y was" : "ies were"} captured in a run ` +
+      `that had read untrusted content; the run is tainted and write tools now require approval.`,
+  });
+  runtime.metrics?.recordCounter("aiperator_untrusted_source_total", { source: "memory" });
+}
 /** How deep the label scan walks a tool payload before giving up. */
 const MAX_LABEL_SCAN_DEPTH = 12;
 

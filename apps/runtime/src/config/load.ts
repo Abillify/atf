@@ -500,6 +500,7 @@ export function loadConfig(): AppConfig {
     approvalRequireTools: env.APPROVAL_REQUIRE_TOOLS,
     approvalTimeoutMs: env.APPROVAL_TIMEOUT_MS,
     approvalRequireDifferentApprover: env.APPROVAL_REQUIRE_DIFFERENT_APPROVER,
+    approvalWebauthnFile: env.APPROVAL_WEBAUTHN_FILE,
     approvalLinkConfirm: env.APPROVAL_LINK_CONFIRM,
     approvalRelayLocalDecision: env.APPROVAL_RELAY_LOCAL_DECISION,
     approvalBaseUrl: env.APPROVAL_BASE_URL,

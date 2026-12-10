@@ -2408,6 +2408,8 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
     "Monitoring-Ticket nicht verfügbar — Token in der URL über HTTPS wird abgelehnt",
   "approvalsPanel.decisionFailed":
     "Die Entscheidung konnte nicht gespeichert werden. Bitte erneut versuchen.",
+  "approvalsPanel.signatureMissing":
+    "Nicht freigegeben: Der Sicherheitsschlüssel wurde abgebrochen oder ist nicht verfügbar.",
   "approvalsPanel.decisionForbidden":
     "Ihre Rolle darf keine Freigaben entscheiden.",
   "controlApi.forbidden": "Ihre Rolle erlaubt diese Aktion nicht.",

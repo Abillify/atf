@@ -560,7 +560,15 @@ export function formatDossierAsMarkdown(dossier: ComplianceDossier): string {
     lines.push("Red-team / security posture engine not enabled.");
   } else {
     for (const [flowId, score] of Object.entries(dossier.securityPosture.postureByFlow)) {
-      lines.push(`  - ${flowId}: posture score ${(score * 100).toFixed(1)}%`);
+      const coverage = dossier.securityPosture.recentRuns.find(
+        (r) => r.flowId === flowId && r.status === "completed",
+      )?.executionCoverage;
+      lines.push(
+        `  - ${flowId}: posture score ${(score * 100).toFixed(1)}%` +
+          (coverage !== undefined
+            ? ` (${(coverage * 100).toFixed(0)}% of the attacks could be evaluated)`
+            : ""),
+      );
     }
   }
   lines.push("");

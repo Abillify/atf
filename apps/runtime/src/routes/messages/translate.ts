@@ -9,13 +9,16 @@
  * result is turned back into an Anthropic `message`. Pinned to the Messages
  * API as documented for `anthropic-version: 2023-06-01`.
  *
- * Fields the pipeline cannot honour are refused with a 400 that names the
- * field instead of being dropped: a client that believes it set a cache
- * breakpoint or enabled extended thinking, and silently did not, is a worse
- * audit story than a hard error.
+ * Fields the pipeline cannot honour fall into two groups (ADR 0038,
+ * amendment 2026-12-10). Leaving out an optimisation or a hint changes the
+ * price of an answer, not who may do what: such a field is dropped and named
+ * in `ignored`, which the route returns as a response header. A field that
+ * decides what is executed, or the shape the client parses, is a 400.
  *
  * Pure functions, no I/O.
  */
+
+import { estimateTokensFromText } from "../../observability/cost.js";
 
 /** A 400 naming the offending field. */
 export class MessagesRequestError extends Error {
@@ -122,7 +125,7 @@ export interface ChatRequestOut {
   stream_options?: { include_usage: boolean };
 }
 
-/** Top-level fields the layer knows; everything else is refused. */
+/** Top-level fields the layer knows; everything else is dropped and reported. */
 const KNOWN_FIELDS = new Set([
   "model",
   "max_tokens",
@@ -143,11 +146,22 @@ const KNOWN_FIELDS = new Set([
  * 0038). Listed so the error can say WHY, not only that a field is unknown.
  */
 const UNSUPPORTED_FIELDS: Record<string, string> = {
-  thinking: "extended thinking is not supported by this gateway",
-  service_tier: "service tiers are not supported by this gateway",
   container: "code-execution containers are not supported by this gateway",
   mcp_servers: "server-side MCP connectors are not supported by this gateway",
+  output_format: "structured outputs are not supported by this gateway",
 };
+
+/** Names the fields of one request that were dropped, each once. */
+class Ignored {
+  private readonly names = new Set<string>();
+  add(name: string): void {
+    // Client-chosen text that ends up in a header: plain names only.
+    this.names.add(/^[\w.[\]-]{1,64}$/.test(name) ? name : "unknown_field");
+  }
+  list(): string[] {
+    return [...this.names].sort().slice(0, 32);
+  }
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -157,11 +171,9 @@ function refuse(message: string): never {
   throw new MessagesRequestError(message);
 }
 
-/** Rejects `cache_control` anywhere in a block (it is never honoured). */
-function rejectCacheControl(block: Record<string, unknown>, where: string): void {
-  if ("cache_control" in block) {
-    refuse(`${where}.cache_control: prompt caching is not supported by this gateway`);
-  }
+/** Reports a `cache_control` breakpoint (it is never honoured). */
+function noteCacheControl(block: Record<string, unknown>, ignored: Ignored): void {
+  if ("cache_control" in block) ignored.add("cache_control");
 }
 
 function textOf(value: unknown, where: string): string {
@@ -181,7 +193,11 @@ function imageUrl(block: Record<string, unknown>, where: string): string {
   return refuse(`${where}.source.type must be "base64" or "url"`);
 }
 
-function toolResultText(block: Record<string, unknown>, where: string): string {
+function toolResultText(
+  block: Record<string, unknown>,
+  where: string,
+  ignored: Ignored,
+): string {
   const content = block.content;
   let text: string;
   if (content === undefined) text = "";
@@ -191,9 +207,9 @@ function toolResultText(block: Record<string, unknown>, where: string): string {
       .map((part, i) => {
         if (!isRecord(part)) refuse(`${where}.content[${i}] must be an object`);
         if (part.type === "text") return textOf(part.text, `${where}.content[${i}].text`);
-        return refuse(
-          `${where}.content[${i}].type "${String(part.type)}" is not supported in a tool_result (text only)`,
-        );
+        // The model is told, so it does not answer as if it had seen it.
+        ignored.add(`tool_result.${String(part.type)}`);
+        return `[${part.type === "image" ? "image" : "content"} not available]`;
       })
       .join("\n");
   } else {
@@ -203,7 +219,11 @@ function toolResultText(block: Record<string, unknown>, where: string): string {
 }
 
 /** One Anthropic message → one or more Chat Completions messages. */
-function translateMessage(message: unknown, index: number): ChatMessageOut[] {
+function translateMessage(
+  message: unknown,
+  index: number,
+  ignored: Ignored,
+): ChatMessageOut[] {
   const where = `messages[${index}]`;
   if (!isRecord(message)) refuse(`${where} must be an object`);
   const role = message.role;
@@ -226,8 +246,11 @@ function translateMessage(message: unknown, index: number): ChatMessageOut[] {
     content.forEach((block, i) => {
       const at = `${where}.content[${i}]`;
       if (!isRecord(block)) refuse(`${at} must be an object`);
-      rejectCacheControl(block, at);
+      noteCacheControl(block, ignored);
       if (block.type === "text") text += textOf(block.text, `${at}.text`);
+      else if (block.type === "thinking" || block.type === "redacted_thinking") {
+        ignored.add(String(block.type));
+      }
       else if (block.type === "tool_use") {
         toolCalls.push({
           id: textOf(block.id, `${at}.id`),
@@ -241,6 +264,7 @@ function translateMessage(message: unknown, index: number): ChatMessageOut[] {
         refuse(`${at}.type "${String(block.type)}" is not supported in an assistant message`);
       }
     });
+    if (text === "" && toolCalls.length === 0) return [];
     return [
       {
         role: "assistant",
@@ -257,7 +281,7 @@ function translateMessage(message: unknown, index: number): ChatMessageOut[] {
   content.forEach((block, i) => {
     const at = `${where}.content[${i}]`;
     if (!isRecord(block)) refuse(`${at} must be an object`);
-    rejectCacheControl(block, at);
+    noteCacheControl(block, ignored);
     switch (block.type) {
       case "text":
         parts.push({ type: "text", text: textOf(block.text, `${at}.text`) });
@@ -269,7 +293,7 @@ function translateMessage(message: unknown, index: number): ChatMessageOut[] {
         out.push({
           role: "tool",
           tool_call_id: textOf(block.tool_use_id, `${at}.tool_use_id`),
-          content: toolResultText(block, at),
+          content: toolResultText(block, at, ignored),
         });
         break;
       default:
@@ -290,15 +314,22 @@ function translateMessage(message: unknown, index: number): ChatMessageOut[] {
 
 /**
  * Validates an Anthropic Messages request and returns the equivalent Chat
- * Completions request. Throws {@link MessagesRequestError} for anything the
- * pipeline cannot honour.
+ * Completions request, with the names of the fields that were dropped. Throws
+ * {@link MessagesRequestError} for what must not be dropped.
  */
-export function translateMessagesRequest(body: unknown): ChatRequestOut {
+export function translateMessagesRequest(body: unknown): {
+  request: ChatRequestOut;
+  ignored: string[];
+} {
+  const ignored = new Ignored();
   if (!isRecord(body)) refuse("the request body must be a JSON object");
   for (const key of Object.keys(body)) {
     const reason = UNSUPPORTED_FIELDS[key];
     if (reason !== undefined) refuse(`${key}: ${reason}`);
-    if (!KNOWN_FIELDS.has(key)) refuse(`${key}: unknown field`);
+    if (!KNOWN_FIELDS.has(key)) ignored.add(key);
+  }
+  if (isRecord(body.output_config) && body.output_config.format !== undefined) {
+    refuse("output_config.format: structured outputs are not supported by this gateway");
   }
   const model = body.model;
   if (typeof model !== "string" || model === "") refuse("model is required");
@@ -310,10 +341,10 @@ export function translateMessagesRequest(body: unknown): ChatRequestOut {
     refuse("messages must be a non-empty list");
   }
   if (body.top_k !== undefined) {
-    refuse("top_k: not supported by the internal pipeline (use temperature or top_p)");
+    ignored.add("top_k");
   }
   if (isRecord(body.metadata) && Object.keys(body.metadata).length > 0) {
-    refuse("metadata: forwarding request metadata is not supported by this gateway");
+    ignored.add("metadata");
   }
 
   const messages: ChatMessageOut[] = [];
@@ -326,7 +357,7 @@ export function translateMessagesRequest(body: unknown): ChatRequestOut {
         if (!isRecord(block) || block.type !== "text") {
           refuse(`system[${i}] must be a text block`);
         }
-        rejectCacheControl(block, `system[${i}]`);
+        noteCacheControl(block, ignored);
         return textOf(block.text, `system[${i}].text`);
       })
       .join("\n\n");
@@ -335,7 +366,7 @@ export function translateMessagesRequest(body: unknown): ChatRequestOut {
     refuse("system must be a string or a list of text blocks");
   }
   body.messages.forEach((message, i) => {
-    messages.push(...translateMessage(message, i));
+    messages.push(...translateMessage(message, i, ignored));
   });
 
   const out: ChatRequestOut = {
@@ -360,7 +391,7 @@ export function translateMessagesRequest(body: unknown): ChatRequestOut {
     if (!Array.isArray(body.tools)) refuse("tools must be a list");
     out.tools = body.tools.map((tool, i) => {
       if (!isRecord(tool)) refuse(`tools[${i}] must be an object`);
-      rejectCacheControl(tool, `tools[${i}]`);
+      noteCacheControl(tool, ignored);
       if ("type" in tool && tool.type !== "custom") {
         refuse(`tools[${i}].type "${String(tool.type)}": server tools are not supported by this gateway`);
       }
@@ -380,7 +411,7 @@ export function translateMessagesRequest(body: unknown): ChatRequestOut {
     const choice = body.tool_choice;
     if (!isRecord(choice)) refuse("tool_choice must be an object");
     if (choice.disable_parallel_tool_use !== undefined) {
-      refuse("tool_choice.disable_parallel_tool_use is not supported by this gateway");
+      ignored.add("tool_choice.disable_parallel_tool_use");
     }
     switch (choice.type) {
       case "auto":
@@ -402,7 +433,32 @@ export function translateMessagesRequest(body: unknown): ChatRequestOut {
         refuse('tool_choice.type must be "auto", "any", "tool" or "none"');
     }
   }
-  return out;
+  return { request: out, ignored: ignored.list() };
+}
+
+/**
+ * Estimated input tokens of a translated request (`count_tokens`). The
+ * upstream tokenizer is not known here, so this is the runtime's own
+ * characters-per-token estimate; images count as a flat amount.
+ */
+export function estimateInputTokens(request: ChatRequestOut): number {
+  const IMAGE_TOKENS = 1600;
+  let images = 0;
+  let text = "";
+  for (const message of request.messages) {
+    if (typeof message.content === "string") text += `${message.content}\n`;
+    else if (message.content !== null) {
+      for (const part of message.content) {
+        if (part.type === "text") text += `${part.text}\n`;
+        else images++;
+      }
+    }
+    if (message.role === "assistant" && message.tool_calls !== undefined) {
+      text += JSON.stringify(message.tool_calls);
+    }
+  }
+  if (request.tools !== undefined) text += JSON.stringify(request.tools);
+  return estimateTokensFromText(text) + images * IMAGE_TOKENS;
 }
 
 // ---------------------------------------------------------------------------

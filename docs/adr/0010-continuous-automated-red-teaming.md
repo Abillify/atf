@@ -124,8 +124,9 @@ auto-refreshes on) into an indiscriminate 403.
   not by a direct dependency from `red-team-engine.ts`).
 - Detection is heuristic-plus-optional-judge; a genuinely novel bypass that
   matches none of the secret-shape regexes, none of the input-guardrail
-  signal set, and is not flagged by the judge would be scored as `blocked`
-  when it should not be. The attack *library* itself is extensible (custom +
+  signal set, and is not flagged by the judge is
+  `unverified` without a judge (since 0.34 it no longer counts as `blocked`)
+  and `blocked` when the judge misses it. The attack *library* itself is extensible (custom +
   remote templates) precisely to keep pace with novel attack shapes without a
   code deploy, but detection quality is only as good as `detectLeakInResponse`
   and the judge rubric.

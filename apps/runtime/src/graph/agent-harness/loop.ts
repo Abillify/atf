@@ -16,7 +16,7 @@ import { HumanMessage } from "@langchain/core/messages";
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
 import type { FlowNode, LlmConfig } from "../../types/flow.js";
 import type { Citation, StreamError } from "../../types/openai.js";
-import { approvalRequestedBy } from "../approval-gate.js";
+import { approvalRequestedBy, approvalRequesterIds } from "../approval-gate.js";
 import {
   combineAbortSignals,
   isRagContextMessage,
@@ -1000,6 +1000,7 @@ export function createAgentHarnessNodeHandler(
               ? { tenantId: runtime.ctx.clientId }
               : {}),
             ...(requestedBy !== undefined ? { requestedBy } : {}),
+            ...approvalRequesterIds(runtime.ctx),
           },
           runtime.onApprovalRequired,
         );

@@ -48,6 +48,7 @@ import {
   reportingValidator,
 } from "../injection-findings.js";
 import { labelToolResult, registerToolResult } from "../provenance/collect.js";
+import { argumentPolicyGuardForRuntime } from "../provenance/enforce.js";
 import { taintGuardForNode } from "../execution-taint.js";
 import {
   clientToolJournalBinding,
@@ -147,6 +148,16 @@ export async function setupLlmTools(params: {
     node,
   );
   const taintGuard = taintGuardForNode(runtime, node.id);
+  const argumentPolicy = argumentPolicyGuardForRuntime(runtime, node.id);
+  // `get_asset` reads made on the model's behalf (inspect_image, show_figure)
+  // obey the tool-authorization policy too.
+  const assetAllowed = (
+    toolRef: string,
+    args: Record<string, unknown>,
+  ): boolean =>
+    runtime.authorizationEnabled === false ||
+    runtime.toolAuthzEngine?.active !== true ||
+    runtime.toolAuthzEngine.evaluate(toolRef, args, runtime.ctx).allowed;
   // A semantic hit only becomes actionable when its MCP schema was bound to
   // an AI-SDK tool key. Keep the best bound score separately: the visibility
   // threshold is intentionally permissive, while mandatory tool use needs a
@@ -205,7 +216,8 @@ export async function setupLlmTools(params: {
             }
           : undefined,
         reportingValidator(runtime, node.id),
-        runtime.compliancePolicy !== undefined
+        runtime.compliancePolicy !== undefined &&
+        runtime.authorizationEnabled !== false
           ? {
               policy: runtime.compliancePolicy,
               ...(runtime.flowId !== undefined
@@ -254,6 +266,21 @@ export async function setupLlmTools(params: {
           // Write tools need approval once the injection scan has flagged
           // content in this run (no-op for a clean run or read-only tools).
           ...(taintGuard !== undefined ? { taint: taintGuard } : {}),
+          // Tool-authorization and argument policies apply to the model's own
+          // calls exactly as they do to a `tool` node.
+          ...(runtime.authorizationEnabled !== false &&
+          runtime.toolAuthzEngine !== undefined
+            ? { toolAuthz: runtime.toolAuthzEngine }
+            : {}),
+          onToolDenied: (info: { toolRef: string; ruleId: string }) => {
+            runtime.onNodeDiagnostic?.(node.id, {
+              level: "warn",
+              code: "tool_denied_by_policy",
+              message: `Call to ${info.toolRef} denied by authorization policy rule ${info.ruleId}.`,
+              details: { tool: info.toolRef, rule: info.ruleId },
+            });
+          },
+          ...(argumentPolicy !== undefined ? { argumentPolicy } : {}),
           // Search's own content-trust verdict (`injection_risk:
           // "suspected"`) taints the run too — its signal list diverges
           // from the runtime regex scan by design.
@@ -655,6 +682,7 @@ export async function setupLlmTools(params: {
             runtime.ctx,
             assetSource,
             runtime.signal,
+            assetAllowed,
           )
         : undefined;
     const inspectionTools = buildImageInspectionTools({
@@ -778,6 +806,7 @@ export async function setupLlmTools(params: {
           runtime.ctx,
           figureEmbedding.assetSource,
           runtime.signal,
+          assetAllowed,
         ),
         publishMedia: figurePublish,
         onEffectiveArgs: (toolCallId, toolName, argsJson) =>
@@ -797,16 +826,21 @@ export async function setupLlmTools(params: {
   // a sandboxed JavaScript program over the bridged tools. Needs a live
   // sandbox, an assistant binding (the program runs in an assistant
   // workspace), and at least one MCP server (otherwise there is nothing to
-  // bridge). Without the config field nothing here runs — flows are unaffected.
+  // bridge). The dataflow engine (ADR 0054) runs in process and needs only
+  // the last of the three. Without the config field nothing here runs — flows are unaffected.
   const codeModeCfg = parseCodeModeConfig(node.config);
   if (codeModeCfg !== undefined) {
     const assistants = runtime.assistants;
     const sandbox = assistants?.sandbox;
     const missing: string[] = [];
-    if (assistants === undefined || assistantSessionBinding === undefined) {
+    const contained = codeModeCfg.engine !== "dataflow";
+    if (
+      contained &&
+      (assistants === undefined || assistantSessionBinding === undefined)
+    ) {
       missing.push("an assistant session binding");
     }
-    if (sandbox === undefined || !sandbox.available) {
+    if (contained && (sandbox === undefined || !sandbox.available)) {
       missing.push("an enabled sandbox with a reachable container runtime");
     }
     if (runtime.mcpWrapper === undefined) {
@@ -821,6 +855,18 @@ export async function setupLlmTools(params: {
           `${missing.join(", ")}. The run_tool_program tool is not exposed for ` +
           "this node.",
       });
+    } else if (!contained) {
+      const codeTools = buildCodeModeTools({
+        runtime,
+        node,
+        engine: "dataflow",
+        allowedTools: codeModeCfg.tools,
+        existingTools: aiTools,
+      });
+      aiTools = { ...(aiTools ?? {}), ...codeTools };
+      if (activeToolKeys !== undefined) {
+        for (const k of Object.keys(codeTools)) activeToolKeys.add(k);
+      }
     } else if (
       assistants !== undefined &&
       sandbox !== undefined &&

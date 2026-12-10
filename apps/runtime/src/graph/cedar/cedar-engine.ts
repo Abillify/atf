@@ -248,7 +248,7 @@ class CedarToolAuthzEngine implements ToolAuthzEngine {
     for (const address of this.addresses) {
       const value = resolveArgAddress(args, address);
       if (value === undefined) continue;
-      const info = originOfArgument(registry, value);
+      const info = originOfArgument(registry, value, address);
       argOrigin[address] = info.origin;
       originByAddress.set(address, info.origin);
       sourcesByAddress.set(address, info.sources);

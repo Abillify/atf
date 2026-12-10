@@ -21,6 +21,7 @@
  * Pure: no I/O. The CLI loads the files and signs the result.
  */
 
+import { globMatches } from "../util/glob.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { buildRoPAEntry, DEFAULT_LOCAL_PROVIDERS } from "../compliance/data-flow-map.js";
@@ -328,14 +329,6 @@ function unconditionallyDenied(o: PossibleOutcomes): boolean {
 // Matching helpers
 // ---------------------------------------------------------------------------
 
-function globMatches(pattern: string, subject: string): boolean {
-  const source = pattern
-    .split("*")
-    .map((part) => part.replace(/[.+?^${}()|[\]\\]/gu, "\\$&"))
-    .join(".*");
-  return new RegExp(`^${source}$`, "u").test(subject);
-}
-
 function toolMatchesWhere(tool: ToolInfo, where: z.infer<typeof ToolWhereSchema>): boolean {
   const a = tool.annotations;
   for (const key of ["destructiveHint", "readOnlyHint", "idempotentHint", "openWorldHint"] as const) {
@@ -380,6 +373,7 @@ const ASSUMPTIONS: string[] = [
   "Roles are those named in tool-authorization rules and in approvalRules exemptions, plus a caller without a role.",
   "A tool-authorization rule limited by tenant, user, client or argument values is treated as possibly applying, so both its outcomes count.",
   "Approval is counted as given where a node list, APPROVAL_REQUIRE_TOOLS or an approvalRules entry matches; that the approval gate is configured in the runtime is not checked.",
+  "Policies are enforced for tools called by tool nodes, by the model in llm nodes and by tool programs, with AUTHZ_ENABLED on. Calls the platform makes on its own (retrieval nodes, configured tool context, figure reads) and tools an agent harness runs itself are not covered.",
   "A compliance policy with scopes is evaluated without a tenant, as the runtime evaluates a request whose tenant is unknown.",
   "Local providers are the listed set; whether a provider's endpoint really is local is not checked.",
 ];
@@ -399,7 +393,7 @@ function addCounterexample(list: Array<Record<string, unknown>>, ce: Record<stri
 }
 
 export function proveInvariants(
-  input: ProofInputs,
+  given: ProofInputs,
   invariants: readonly Invariant[],
   meta: {
     createdAt: string;
@@ -407,6 +401,10 @@ export function proveInvariants(
     digests: { invariants: unknown; flows: unknown; tools: unknown };
   },
 ): PolicyProofReport {
+  // A policy in observe mode refuses nothing, so it proves nothing.
+  const { toolAuthz: stated, ...rest } = given;
+  const input: ProofInputs =
+    stated === undefined || stated.mode === "observe" ? rest : given;
   const roles = rolesOf(input);
   const local = input.localProviders ?? DEFAULT_LOCAL_PROVIDERS;
   const uses = toolUses(input.flows);

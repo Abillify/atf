@@ -18,6 +18,7 @@
 
 import {
   approvalOwnerKey,
+  approvalRequesterIds,
   type ApprovalRegistry,
   type PendingApproval,
 } from "./approval-gate.js";
@@ -177,6 +178,7 @@ export async function enforceTaintApproval(
       // never shows this approval, and an embedded chat that polls it can only
       // watch it time out.
       ...(ownerKey !== undefined ? { ownerKey } : {}),
+      ...approvalRequesterIds(call.ctx),
     },
     guard.notify,
   );

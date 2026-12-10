@@ -49,7 +49,7 @@ regardless of risk class.
 
 | Article | Duty | What ATF provides | Evidence | What stays with you |
 | --- | --- | --- | --- | --- |
-| **Art. 9** risk management | Continuous risk process over the lifecycle (applies if high-risk) | Red-team engine with attack registry and posture score per flow; tool authorization (`tool-authz.yaml`) and approvals; guardrails (PII, blocked patterns, tool-egress DLP); taint rule after prompt-injection findings | `GET /admin/compliance/dossier` security-posture section; red-team run history | The risk assessment, residual-risk decision, testing against your intended purpose |
+| **Art. 9** risk management | Continuous risk process over the lifecycle (applies if high-risk) | Red-team engine with attack registry and posture score per flow; tool authorization (`tool-authz.json`) and approvals; guardrails (PII, blocked patterns, tool-egress DLP); taint rule after prompt-injection findings | `GET /admin/compliance/dossier` security-posture section; red-team run history | The risk assessment, residual-risk decision, testing against your intended purpose |
 | **Art. 10** data and data governance (applies if high-risk) | Quality, relevance, bias examination of training/validation data | Retrieval corpora are your data: ingestion with provenance (source digest, revision, collection ACL), erasure by reference/subject, retention settings | Extract job records, Search document metadata, erasure receipts | Choice and curation of the corpus, bias checks; ATF does not train models |
 | **Art. 12** record-keeping (applies if high-risk) | Automatic logging over the lifetime | Hash-chained, append-only audit log with external anchors (`AUDIT_ANCHOR_FILE`); execution debug traces with `flow_version`, `flow_digest`, `subflow_versions`; decision provenance ("explainability card", ADR 0017) | Audit export and chain verification (`/monitoring/audit…`), dossier section "audit trail integrity" | Retention period (Art. 19/26: at least six months for deployers of high-risk systems), off-host anchor storage |
 | **Art. 13** transparency to deployers (applies if high-risk) | Instructions for use, characteristics, limits | This documentation set; per-flow explainability card (why this answer, which model, which sources) | [FLOWS.md](FLOWS.md), ADR 0017, `/monitoring/...` explain endpoints | Instructions for *your* system's use, accuracy figures for *your* purpose |
@@ -61,7 +61,8 @@ regardless of risk class.
 
 ### Art. 50: what ATF does and does not do
 
-Art. 50 has applied since 2 August 2026. ATF returns model output through its chat-completions and
+Art. 50 has applied since 2 August 2026; for systems already on the market by then, the marking duty
+of Art. 50(2) follows on 2 December 2026 (section 6). ATF returns model output through its chat-completions and
 retrieval APIs unchanged: it does **not** insert a notice or a watermark into the text. What it can do,
 when you ask for it, is flag the response as AI-generated for the systems downstream (below).
 
@@ -139,7 +140,7 @@ you classify as high-risk:
 | `COMPLIANCE_POLICY_REQUIRED=true` | Production refuses to start without a loaded `compliance-policy.yaml`, so residency and data-class rules cannot be silently absent |
 | `EGRESS_ALLOWED_HOSTS` | Restricts guarded outbound calls to the destinations in your record of processing; empty means every public host |
 | `AUDIT_ANCHOR_FILE` + `EVIDENCE_SIGNING_KEY` | Keeps audit anchors across restarts and makes the evidence chain verifiable by third parties |
-| `requiresApproval` on nodes, `tool-authz.yaml` | Human oversight for consequential tools |
+| `requiresApproval` on nodes, `tool-authz.json` | Human oversight for consequential tools |
 | `AI_DISCLOSURE` | Marks successful completions as AI-generated (`header` or `field`); off by default |
 | `JOB_RETENTION_DAYS` (Extract) | Bounds how long page-level model responses are kept |
 
@@ -151,4 +152,8 @@ you classify as high-risk:
 - Bias and representativeness checks (Art. 10) are not automated.
 - Log retention periods are set by you; the audit log does not expire entries on its own.
 
-Dates and scope follow Regulation (EU) 2024/1689 as published; check the current legislative status (e.g. the Commission's digital omnibus proposal) before relying on them.
+Dates and scope follow Regulation (EU) 2024/1689. The "digital omnibus" moves several deadlines:
+high-risk duties to 2 December 2027 (Annex III) and 2 August 2028 (Annex I), and the marking duty of
+Art. 50(2), for systems that were on the market before 2 August 2026, to 2 December 2026. The rest
+of Art. 50 has applied since 2 August 2026. Check the Official Journal for the text in force before
+relying on these dates.
