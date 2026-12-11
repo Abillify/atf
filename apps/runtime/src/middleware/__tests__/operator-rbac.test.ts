@@ -273,6 +273,43 @@ describe("OIDC / SSO group→role mapping", () => {
     );
   });
 
+  it("reads comma-separated claim paths (Authentik groups + Cognito cognito:groups)", async () => {
+    // A deployment behind two IdPs: Authentik tokens carry `groups`, Cognito id-tokens carry
+    // `cognito:groups` — OPERATOR_GROUPS_CLAIM="groups,cognito:groups" must
+    // resolve roles from whichever claim the token actually has.
+    const opts = {
+      authRequired: true,
+      groupsClaim: "groups, cognito:groups",
+      roleMap: { SuperUsers: "admin", Management: "operator" },
+    } as const satisfies Partial<Parameters<typeof createOperatorAuthorizer>[0]>;
+    const cognito = createOperatorAuthorizer({
+      ...opts,
+      jwtVerifier: oidcVerifier({
+        sub: "cog-1",
+        "cognito:groups": ["Management"],
+      }),
+    });
+    const r1 = await cognito.authorize(bearer(JWT), undefined, "approvals:write");
+    expect(r1.ok).toBe(true);
+    expect(r1.actor?.role).toBe("operator");
+
+    const authentik = createOperatorAuthorizer({
+      ...opts,
+      jwtVerifier: oidcVerifier({ sub: "ak-1", groups: ["SuperUsers"] }),
+    });
+    const r2 = await authentik.authorize(bearer(JWT), undefined, "flows:write");
+    expect(r2.ok).toBe(true);
+    expect(r2.actor?.role).toBe("admin");
+
+    // Neither claim present -> no role.
+    const none = createOperatorAuthorizer({
+      ...opts,
+      jwtVerifier: oidcVerifier({ sub: "x-1" }),
+    });
+    const r3 = await none.authorize(bearer(JWT), undefined, "monitoring:read");
+    expect(r3.ok).toBe(false);
+  });
+
   it("denies when no group maps to a role", async () => {
     const a = createOperatorAuthorizer({
       authRequired: true,

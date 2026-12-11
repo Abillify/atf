@@ -72,6 +72,54 @@ import type { setupLlmTools } from "./llm-tool-setup.js";
 type ToolSetupResult = Awaited<ReturnType<typeof setupLlmTools>>;
 
 /**
+ * Language names for the common ISO primary subtags, keyed lowercase. Falls
+ * back to the raw subtag for anything not listed, so an unusual locale still
+ * yields a concrete instruction ("in `cy`") rather than nothing.
+ */
+const LANGUAGE_NAMES: Record<string, string> = {
+  de: "German (Deutsch)",
+  en: "English",
+  fr: "French (français)",
+  es: "Spanish (español)",
+  it: "Italian (italiano)",
+  nl: "Dutch (Nederlands)",
+  pl: "Polish (polski)",
+  pt: "Portuguese (português)",
+  ru: "Russian (русский)",
+  tr: "Turkish (Türkçe)",
+  ar: "Arabic (العربية)",
+  zh: "Chinese (中文)",
+  ja: "Japanese (日本語)",
+  ko: "Korean (한국어)",
+};
+
+/**
+ * Build the per-request answer-language instruction from `ctx.language` (an
+ * ISO locale such as "de", "de-AT", "en-US"). Returns "" when no language is
+ * declared or it is not an ISO 639 code, so requests without a locale are
+ * byte-identical to before.
+ *
+ * The instruction is deliberately terse and placed on the newest user turn
+ * (volatile guidance), not the system prompt: it is per-request, and changing
+ * message 0 would re-prefill the whole conversation cache.
+ */
+export function answerLanguageGuidance(language: string | undefined): string {
+  const raw = language?.trim();
+  if (raw === undefined || raw === "") return "";
+  const primary = raw.toLowerCase().split(/[-_]/)[0] ?? "";
+  // The value is client-controlled and goes into the prompt: accept an ISO 639
+  // primary subtag only, never free text.
+  if (!/^[a-z]{2,3}$/.test(primary)) return "";
+  const name = LANGUAGE_NAMES[primary] ?? primary;
+  return (
+    `[Sprache / Language] Antworte ausschließlich auf ${name}, unabhängig ` +
+    `von der Sprache sonstiger Textteile in diesem Gespräch. Reply only in ` +
+    `${name}, regardless of the language of any other text in this ` +
+    "conversation."
+  );
+}
+
+/**
  * Assembles the prompt (system prompt + conversation history) sent to the
  * model for one `llm` node execution.
  */
@@ -619,8 +667,20 @@ export async function buildLlmMessages(params: {
     state.context,
     buildClassificationNamespaces(state.turns),
   );
+  // Answer-language guidance. A language the client declared in the body
+  // (metadata.language / metadata.locale) was previously read only for routing
+  // (`whenLanguage`) and monitoring — the model itself never saw it, so an
+  // English "what can you do?" produced an English answer even when the client
+  // declared `de`. Accept-Language alone does not count: it describes the
+  // browser, not the conversation. Attached to the volatile (per-request)
+  // block rather than the system prompt so the cacheable prefix stays
+  // byte-stable across turns with different languages.
+  const languageGuidance = answerLanguageGuidance(
+    state.context.languageDeclared === true ? state.context.language : undefined,
+  );
   const volatileGuidance = [
     turnContextText ?? "",
+    languageGuidance,
     (instructionsNote + unavailableNote).trim(),
   ]
     .filter((part) => part !== "")

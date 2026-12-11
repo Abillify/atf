@@ -244,7 +244,7 @@ Source of truth: `apps/runtime/src/config/schema.ts`.
 | `OIDC_SESSION_SECRET` | string | no | — | SECRET (≥ 32 characters). Signs the operator SSO state and refresh-session cookies; rotating it ends all dashboard sessions. |
 | `OIDC_SESSION_TTL_SECONDS` | number | no | `3600` | Lifetime of the operator session token minted after SSO login (60–86400 s). |
 | `OPERATOR_DEFAULT_ROLE` | enum | no | — | one of `viewer`, `operator`, `admin` |
-| `OPERATOR_GROUPS_CLAIM` | string | no | — | — |
+| `OPERATOR_GROUPS_CLAIM` | string | no | — | Comma-separated claim paths, e.g. "groups,cognito:groups" (Authentik + Cognito). |
 | `OPERATOR_ROLE_CLAIM` | string | no | `role` | JWT claim that carries the operator role (`viewer`, `operator`, `admin`) for the operator plane. |
 | `OPERATOR_ROLE_MAP` | JSON | no | — | one of `viewer`, `operator`, `admin` |
 | `OPERATOR_TOKENS` | JSON | no | — | one of `viewer`, `operator`, `admin` |
@@ -1242,7 +1242,7 @@ Generated from apps/gate/src/config/schema.ts by bun run config-reference. Keys 
 | `server.sessions.sweepIntervalMs` | number | `60000` | How often the idle sweep runs. Default: 60 s. |
 | `server.ssePath` | string | `"/sse"` | — |
 | `server.trustProxy` | boolean \| number | `1` | Value for Express' `trust proxy` setting (Req 6.12). Determines how the real client IP is derived from `X-Forwarded-For`, which the per-IP rate limiter keys on. - `false` / `0`: trust no proxy — direct exposure, `req.ip` is the socket address (spoofable `X-Forwarded-For` headers are ignored). - `1` (default): trust exactly one proxy hop, as before this was configurable. - `N`: trust the N outermost hops when behind a chain of N proxies. - `true`: trust all hops — only safe when every upstream is trusted; express-rate-limit warns about the permissive setting. Env override: `TRUST_PROXY` (same contract as the search app). |
-| `server.version` | string | `"0.36.1"` | — |
+| `server.version` | string | `"0.37.0"` | — |
 | `skills` | array | — | — |
 | `skills[].description` | string | `""` | — |
 | `skills[].instructions` | string | — | — |

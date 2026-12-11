@@ -3531,7 +3531,8 @@ export const EnvSchema = z.object({
     }),
   /** JWT claim that carries the operator role (`viewer`, `operator`, `admin`) for the operator plane. */
   OPERATOR_ROLE_CLAIM: z.string().min(1).max(128).default("role"),
-  OPERATOR_GROUPS_CLAIM: z.string().min(1).max(128).optional(),
+  /** Comma-separated claim paths, e.g. "groups,cognito:groups" (Authentik + Cognito). */
+  OPERATOR_GROUPS_CLAIM: z.string().min(1).max(256).optional(),
   OPERATOR_ROLE_MAP: z
     .string()
     .optional()

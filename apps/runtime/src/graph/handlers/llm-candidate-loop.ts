@@ -6,9 +6,10 @@
  * Extracted verbatim from `llm.ts` (task 18.1, Req 13.6) — behaviour is
  * unchanged.
  */
-import { stepCountIs, streamText } from "ai";
+import { NoSuchToolError, stepCountIs, streamText } from "ai";
 import { executionBudgetErrorOf } from "../execution-budget.js";
 import type { ModelMessage, ToolSet } from "ai";
+import { repairToolName } from "../tool-call-repair.js";
 import type { FlowNode, LlmConfig } from "../../types/flow.js";
 import type { AgentState } from "../graph-engine.js";
 import {
@@ -375,6 +376,28 @@ export async function runCandidateLoop(
       // Nested LLM requests from tool executions must not count as steps of
       // this attempt nor report connect-retries on this node.
       streamParams.tools = isolateToolsFromLlmTransportScope(aiTools);
+      // Repair hallucinated tool names deterministically (see
+      // tool-call-repair.ts). Without this hook a garbled prefix
+      // (`crmx__get_record` for `crm__get_record`) becomes an
+      // invalid tool-call: the SDK never executes it and never answers it,
+      // the step dies with AI_MissingToolResultsError, and every retry
+      // repeats the same typo until the candidate chain is exhausted. Only
+      // NoSuchToolError is repaired — InvalidToolInputError is left to the
+      // SDK's existing handling (input repair would change model intent).
+      streamParams.repairToolCall = async ({ toolCall, tools, error }) => {
+        if (!NoSuchToolError.isInstance(error)) return null;
+        const repaired = repairToolName(
+          error.toolName,
+          Object.keys(tools as ToolSet),
+        );
+        if (repaired === undefined) return null;
+        return {
+          type: "tool-call",
+          toolCallId: toolCall.toolCallId,
+          toolName: repaired,
+          input: toolCall.input,
+        };
+      };
       // A node may raise its tool-step budget above the global default via
       // `config.maxToolSteps` — needed for agentic flows (for example, a
       // coverage controller) that systematically read many documents in one
