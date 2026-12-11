@@ -1,0 +1,90 @@
+{
+  "label": "docs-dense",
+  "generated_at": "2026-12-11T07:31:06.324Z",
+  "fixture": {
+    "version": "1.0.0+v0.34.0",
+    "path": "scripts/eval/docs-set/corpus/fixture.json"
+  },
+  "k": 10,
+  "questions": {
+    "total": 64,
+    "abstain": 16,
+    "answerable": 48
+  },
+  "no_scores": false,
+  "grid": [
+    {
+      "threshold": 0.4,
+      "abstentionPrecision": 0,
+      "abstentionRecall": 0,
+      "falseAnswerRate": 1,
+      "falseAbstentionRate": 0,
+      "abstained": 0
+    },
+    {
+      "threshold": 0.45,
+      "abstentionPrecision": 1,
+      "abstentionRecall": 0.125,
+      "falseAnswerRate": 0.875,
+      "falseAbstentionRate": 0,
+      "abstained": 2
+    },
+    {
+      "threshold": 0.5,
+      "abstentionPrecision": 0.777777777778,
+      "abstentionRecall": 0.4375,
+      "falseAnswerRate": 0.5625,
+      "falseAbstentionRate": 0.041666666667,
+      "abstained": 9
+    },
+    {
+      "threshold": 0.52,
+      "abstentionPrecision": 0.714285714286,
+      "abstentionRecall": 0.625,
+      "falseAnswerRate": 0.375,
+      "falseAbstentionRate": 0.083333333333,
+      "abstained": 14
+    },
+    {
+      "threshold": 0.54,
+      "abstentionPrecision": 0.590909090909,
+      "abstentionRecall": 0.8125,
+      "falseAnswerRate": 0.1875,
+      "falseAbstentionRate": 0.1875,
+      "abstained": 22
+    },
+    {
+      "threshold": 0.56,
+      "abstentionPrecision": 0.428571428571,
+      "abstentionRecall": 0.9375,
+      "falseAnswerRate": 0.0625,
+      "falseAbstentionRate": 0.416666666667,
+      "abstained": 35
+    },
+    {
+      "threshold": 0.58,
+      "abstentionPrecision": 0.365853658537,
+      "abstentionRecall": 0.9375,
+      "falseAnswerRate": 0.0625,
+      "falseAbstentionRate": 0.541666666667,
+      "abstained": 41
+    },
+    {
+      "threshold": 0.6,
+      "abstentionPrecision": 0.3,
+      "abstentionRecall": 0.9375,
+      "falseAnswerRate": 0.0625,
+      "falseAbstentionRate": 0.729166666667,
+      "abstained": 50
+    },
+    {
+      "threshold": 0.65,
+      "abstentionPrecision": 0.253968253968,
+      "abstentionRecall": 1,
+      "falseAnswerRate": 0,
+      "falseAbstentionRate": 0.979166666667,
+      "abstained": 63
+    }
+  ],
+  "conformal": null
+}

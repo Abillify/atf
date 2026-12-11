@@ -1,0 +1,6 @@
+servers:
+  - name: vectorsearch
+    url: http://127.0.0.1:33012/mcp/v2026
+    transport: http
+    profile: "2026-07-28"
+    allowAnonymous: true

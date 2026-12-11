@@ -126,6 +126,22 @@ describe("bpmnRecall", () => {
 		expect(r.nodeRecall).toBeCloseTo(2 / 3, 12);
 	});
 
+	test("an edge is recovered by the labels of its ends", () => {
+		const r = bpmnRecall(expectedNodes, expectedEdges, {
+			nodes: [
+				{ id: "n1", label: "START" },
+				{ id: "n2", label: "Prüfung" },
+				{ id: "n3", label: "Ende" },
+			],
+			edges: [
+				{ from: "n1", to: "n2" },
+				{ from: "n3", to: "n2" }, // reversed
+			],
+		});
+		expect(r.nodeRecall).toBe(1);
+		expect(r.recoveredEdges).toBe(1);
+	});
+
 	test("edge recall is direction-sensitive", () => {
 		const r = bpmnRecall([], expectedEdges, {
 			nodes: [],

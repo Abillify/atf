@@ -165,8 +165,8 @@ export interface BpmnRecall {
  * A node is "recovered" when the produced process contains a node whose
  * normalised id or label matches the expected node's id or label — a diagram may
  * be recognised by either, so matching on either is the fair test. An edge is
- * recovered when the produced process contains an edge whose normalised
- * (from, to) pair matches, direction included: A→B and B→A are different edges.
+ * recovered when the produced process contains an edge between the same two
+ * nodes, by id or by label, direction included: A→B and B→A are different edges.
  *
  * Edges reference nodes by id, so the expected edges must use the expected
  * nodes' ids. Empty expected sets recall fully (1) — there is nothing to miss.
@@ -184,12 +184,29 @@ export function bpmnRecall(
 		if (id !== "") producedNodeKeys.add(`id:${id}`);
 		if (label !== "") producedNodeKeys.add(`label:${label}`);
 	}
-	const producedEdgeKeys = new Set<string>();
-	for (const edge of produced.edges) {
-		producedEdgeKeys.add(
-			`${normaliseCell(edge.from)}\u0000${normaliseCell(edge.to)}`,
+	// An edge names its ends by node id. Nobody can read an id off a drawing, so
+	// edges are compared by the labels of their ends as well.
+	const edgeKeys = (
+		edges: readonly BpmnEdge[],
+		nodes: readonly BpmnNode[],
+	): string[][] => {
+		const labels = new Map(
+			nodes.map((n) => [normaliseCell(n.id ?? ""), normaliseCell(n.label ?? "")]),
 		);
-	}
+		return edges.map((edge) => {
+			const from = normaliseCell(edge.from);
+			const to = normaliseCell(edge.to);
+			const keys = [`id:${from}\u0000${to}`];
+			const fromLabel = labels.get(from) ?? "";
+			const toLabel = labels.get(to) ?? "";
+			if (fromLabel !== "" && toLabel !== "")
+				keys.push(`label:${fromLabel}\u0000${toLabel}`);
+			return keys;
+		});
+	};
+	const producedEdgeKeys = new Set(
+		edgeKeys(produced.edges, produced.nodes).flat(),
+	);
 
 	let recoveredNodes = 0;
 	for (const node of expectedNodes) {
@@ -202,9 +219,8 @@ export function bpmnRecall(
 	}
 
 	let recoveredEdges = 0;
-	for (const edge of expectedEdges) {
-		const key = `${normaliseCell(edge.from)}\u0000${normaliseCell(edge.to)}`;
-		if (producedEdgeKeys.has(key)) recoveredEdges++;
+	for (const keys of edgeKeys(expectedEdges, expectedNodes)) {
+		if (keys.some((key) => producedEdgeKeys.has(key))) recoveredEdges++;
 	}
 
 	return {

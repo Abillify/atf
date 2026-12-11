@@ -1,0 +1,31 @@
+{
+	"label": "c256",
+	"generated_at": "2026-12-11T08:03:58.126Z",
+	"fixture": "1.4.0",
+	"model": "load",
+	"concurrency": 256,
+	"score": {
+		"asked": 2880,
+		"failed": 2730,
+		"answeredRate": 1,
+		"rightSourceRate": 0,
+		"uncitedRate": 1,
+		"declinedRate": 0
+	},
+	"load": {
+		"seconds": 0.6592092079999999,
+		"perSecond": 227.5453652340366,
+		"totalMs": {
+			"p50": 438.38266699999997,
+			"p95": 656.85325,
+			"p99": 658.074292
+		},
+		"firstTokenMs": {
+			"p50": 331.02445800000004,
+			"p95": 549.7257500000001
+		},
+		"errors": {
+			"HTTP 503 {\"error\":{\"message\":\"Server is at capacity. Please retry shortly.\",\"type\":\"overloaded_error\"}}": 2730
+		}
+	}
+}

@@ -1,0 +1,390 @@
+{
+	"version": "1.0.0",
+	"corpusRevision": "v0.34.0",
+	"questions": [
+		{
+			"id": "docs-001",
+			"language": "de",
+			"question": "Was passiert mit dem Dienst, wenn die Zwischenspeicher-Datenbank ausfällt?",
+			"file": "docs/runbooks/redis-outage.md"
+		},
+		{
+			"id": "docs-002",
+			"language": "en",
+			"question": "Why can an author's if-condition in a workflow not run arbitrary JavaScript?",
+			"file": "docs/adr/0003-safe-condition-evaluator.md"
+		},
+		{
+			"id": "docs-003",
+			"language": "de",
+			"question": "Wie wird verhindert, dass ein Kunde die Daten eines anderen Kunden sieht?",
+			"file": "docs/adr/0005-tenant-data-isolation.md"
+		},
+		{
+			"id": "docs-004",
+			"language": "en",
+			"question": "Can third-party extensions crash or spy on the main process?",
+			"file": "docs/adr/0006-plugin-trust-boundary-and-isolation.md"
+		},
+		{
+			"id": "docs-005",
+			"language": "de",
+			"question": "Wie bleiben Namen und Adressen vor dem Sprachmodell verborgen und stehen trotzdem in der Antwort?",
+			"file": "docs/adr/0007-reversible-pii-vault-decorator.md"
+		},
+		{
+			"id": "docs-006",
+			"language": "en",
+			"question": "What happens to people's details on a scanned picture before a model sees it?",
+			"file": "docs/adr/0016-multimodal-pii-vault.md"
+		},
+		{
+			"id": "docs-007",
+			"language": "de",
+			"question": "Werden die eigenen Schutzmaßnahmen regelmäßig automatisch angegriffen?",
+			"file": "docs/adr/0010-continuous-automated-red-teaming.md"
+		},
+		{
+			"id": "docs-008",
+			"language": "en",
+			"question": "How does a workflow improve its own prompts without a bad version reaching all users?",
+			"file": "docs/adr/0012-self-optimizing-flow-loop-canary-gated-promotion.md"
+		},
+		{
+			"id": "docs-009",
+			"language": "de",
+			"question": "Warum landet das Anmeldetoken eines Operators nicht im Browser-JavaScript?",
+			"file": "docs/adr/0013-oidc-backend-driven-session-authentication.md"
+		},
+		{
+			"id": "docs-010",
+			"language": "en",
+			"question": "Where can I see why the assistant gave this particular answer?",
+			"file": "docs/adr/0017-decision-provenance-explainability-card.md"
+		},
+		{
+			"id": "docs-011",
+			"language": "de",
+			"question": "Wie schätzt das System, ob das Geld bis Monatsende reicht, und den Klima-Fußabdruck?",
+			"file": "docs/adr/0018-finops-forecasting-and-co2-accounting.md"
+		},
+		{
+			"id": "docs-012",
+			"language": "en",
+			"question": "How do I pull the plug on one misbehaving agent everywhere at once?",
+			"file": "docs/adr/0019-agent-identity-broker-and-revocation-console.md"
+		},
+		{
+			"id": "docs-013",
+			"language": "de",
+			"question": "Kann ein Prüfer ohne Zugang zu unserem System nachrechnen, ob die Nachweise echt sind?",
+			"file": "docs/adr/0030-asymmetric-evidence-chain-ed25519.md"
+		},
+		{
+			"id": "docs-014",
+			"language": "en",
+			"question": "A long job was running when the server died. What happens to it?",
+			"file": "docs/adr/0023-durable-agent-runtime.md"
+		},
+		{
+			"id": "docs-015",
+			"language": "de",
+			"question": "Jemand verlangt, dass alles über ihn verschwindet, in allen Diensten. Wie läuft das?",
+			"file": "docs/adr/0025-cross-service-erasure.md"
+		},
+		{
+			"id": "docs-016",
+			"language": "en",
+			"question": "How would we notice that an administrator edited old log entries?",
+			"file": "docs/adr/0026-audit-hash-chain-and-signed-anchors.md"
+		},
+		{
+			"id": "docs-017",
+			"language": "de",
+			"question": "Wie schützt sich die Bedienoberfläche gegen eingeschleuste Skripte?",
+			"file": "docs/adr/0027-csp-nonce-operator-plane.md"
+		},
+		{
+			"id": "docs-018",
+			"language": "en",
+			"question": "What contains the damage when a malicious PDF exploits the office converter?",
+			"file": "docs/adr/0028-converter-isolation-sidecar.md"
+		},
+		{
+			"id": "docs-019",
+			"language": "de",
+			"question": "Beim Start mehrerer Instanzen: Warum zählt jede ihre eigenen Anfragen, und wie ändere ich das?",
+			"file": "docs/adr/0031-shared-rate-limit-backends-replicas.md"
+		},
+		{
+			"id": "docs-020",
+			"language": "en",
+			"question": "If a web page found by the assistant contains hidden commands, which actions get blocked afterwards?",
+			"file": "docs/adr/0032-search-content-trust-labels-execution-taint.md"
+		},
+		{
+			"id": "docs-021",
+			"language": "de",
+			"question": "Warum werden große Dokumente nicht mehr Block für Block abgearbeitet?",
+			"file": "docs/adr/0033-extract-throughput-continuous-refill-job-lanes-derived-pdf-cache.md"
+		},
+		{
+			"id": "docs-022",
+			"language": "en",
+			"question": "Same workflow exists as a file and was edited in the web editor. Which one wins?",
+			"file": "docs/adr/0034-online-db-flows-shadow-file-flows-visibly.md"
+		},
+		{
+			"id": "docs-023",
+			"language": "de",
+			"question": "Können wir unsere vorhandenen Chat-Programme anschließen, ohne sie umzubauen?",
+			"file": "docs/TRUST-PROXY.md"
+		},
+		{
+			"id": "docs-024",
+			"language": "en",
+			"question": "Do we need to sync every employee from the directory into the product?",
+			"file": "docs/adr/0042-provisioning-oidc-claims-before-scim.md"
+		},
+		{
+			"id": "docs-025",
+			"language": "de",
+			"question": "Wie können fremde Agenten unsere Abläufe aufrufen?",
+			"file": "docs/adr/0043-a2a-agent-endpoint-mapping-flows.md"
+		},
+		{
+			"id": "docs-026",
+			"language": "en",
+			"question": "How is each single sentence of an answer checked against its sources?",
+			"file": "docs/adr/0046-verifiable-claim-level-grounding.md"
+		},
+		{
+			"id": "docs-027",
+			"language": "de",
+			"question": "Ein Empfänger stammt aus einem fremden Dokument. Woran erkennt die Richtlinie das?",
+			"file": "docs/adr/0047-value-level-provenance-and-argument-policies.md"
+		},
+		{
+			"id": "docs-028",
+			"language": "en",
+			"question": "How does the model save tokens by scripting several tool calls at once?",
+			"file": "docs/adr/0048-tool-programs-in-the-sandbox.md"
+		},
+		{
+			"id": "docs-029",
+			"language": "de",
+			"question": "Wie findet man Seiten anhand ihres Aussehens statt ihres Textes?",
+			"file": "docs/adr/0050-visual-multi-vector-retrieval.md"
+		},
+		{
+			"id": "docs-030",
+			"language": "en",
+			"question": "The user moved from Berlin to Munich. How does the assistant keep both facts straight over time?",
+			"file": "docs/adr/0052-bitemporal-assistant-memory.md"
+		},
+		{
+			"id": "docs-031",
+			"language": "de",
+			"question": "Wie lässt sich beweisen, dass das Modell in einer geschützten Hardware-Umgebung lief?",
+			"file": "docs/adr/0053-attested-confidential-inference.md"
+		},
+		{
+			"id": "docs-032",
+			"language": "en",
+			"question": "Must a person touch a hardware key before something dangerous is executed?",
+			"file": "docs/adr/0055-signed-approvals.md"
+		},
+		{
+			"id": "docs-033",
+			"language": "de",
+			"question": "Was muss ich tun, um nach einem Plattenausfall wieder arbeitsfähig zu sein?",
+			"file": "docs/runbooks/backup-restore.md"
+		},
+		{
+			"id": "docs-034",
+			"language": "en",
+			"question": "The private key used to sign things may have leaked. What now?",
+			"file": "docs/runbooks/key-rotation.md"
+		},
+		{
+			"id": "docs-035",
+			"language": "de",
+			"question": "Wir bekommen mehr Nutzer. Wie betreibe ich mehrere Kopien der Dienste?",
+			"file": "docs/runbooks/scaling.md"
+		},
+		{
+			"id": "docs-036",
+			"language": "en",
+			"question": "A document was changed. Which past answers relied on it?",
+			"file": "docs/runbooks/citation-impact.md"
+		},
+		{
+			"id": "docs-037",
+			"language": "de",
+			"question": "Es ist drei Uhr nachts und nichts geht mehr: Wer macht was?",
+			"file": "docs/runbooks/incident.md"
+		},
+		{
+			"id": "docs-038",
+			"language": "en",
+			"question": "What will running this cost us per thousand pages?",
+			"file": "docs/OPERATIONS-TCO.md"
+		},
+		{
+			"id": "docs-039",
+			"language": "de",
+			"question": "Welche Schnittstellen bleiben garantiert unverändert?",
+			"file": "docs/STABILITY.md"
+		},
+		{
+			"id": "docs-040",
+			"language": "en",
+			"question": "Which container components have restrictive terms of use?",
+			"file": "docs/IMAGE-LICENSES.md"
+		},
+		{
+			"id": "docs-041",
+			"language": "de",
+			"question": "Vorlage für die Datenschutz-Folgenabschätzung",
+			"file": "docs/DSFA-VORLAGE.md"
+		},
+		{
+			"id": "docs-042",
+			"language": "en",
+			"question": "Is our bank covered by the European financial resilience rules when using this?",
+			"file": "docs/compliance/dora.md"
+		},
+		{
+			"id": "docs-043",
+			"language": "de",
+			"question": "Muss ich als Betreiber kennzeichnen, dass ein Text von einer Maschine stammt?",
+			"file": "docs/EU-AI-ACT.md"
+		},
+		{
+			"id": "docs-044",
+			"language": "en",
+			"question": "Which colours and button sizes should a new admin screen use?",
+			"file": "docs/UI-STYLE-GUIDE.md"
+		},
+		{
+			"id": "docs-045",
+			"language": "de",
+			"question": "Ich will heute meinen ersten Assistenten bauen. Wo fange ich an?",
+			"file": "docs/tutorials/first-assistant.md"
+		},
+		{
+			"id": "docs-046",
+			"language": "en",
+			"question": "How long is each kind of stored data kept before it is deleted?",
+			"file": "docs/METRICS-AND-RETENTION.md"
+		},
+		{
+			"id": "docs-047",
+			"language": "de",
+			"question": "Warum kann man in der Trefferliste nicht beliebig weit blättern?",
+			"file": "docs/adr/search/0002-score-keyset-pagination.md"
+		},
+		{
+			"id": "docs-048",
+			"language": "en",
+			"question": "Why does the service refuse to start with an insecure setup?",
+			"file": "docs/adr/gate/0001-production-readiness-gate-and-hardened-defaults.md"
+		},
+		{
+			"id": "docs-049",
+			"language": "de",
+			"question": "Wie hoch ist der Preis einer Enterprise-Lizenz pro Nutzer?",
+			"abstain": true
+		},
+		{
+			"id": "docs-050",
+			"language": "en",
+			"question": "Which phone number do I call for 24/7 support?",
+			"abstain": true
+		},
+		{
+			"id": "docs-051",
+			"language": "de",
+			"question": "Wie binde ich SAP R/3 über IDoc an?",
+			"abstain": true
+		},
+		{
+			"id": "docs-052",
+			"language": "en",
+			"question": "How do I fine-tune the embedding model on our documents?",
+			"abstain": true
+		},
+		{
+			"id": "docs-053",
+			"language": "de",
+			"question": "Wann kommt die iPhone-App?",
+			"abstain": true
+		},
+		{
+			"id": "docs-054",
+			"language": "en",
+			"question": "What is the average customer satisfaction score of the product?",
+			"abstain": true
+		},
+		{
+			"id": "docs-055",
+			"language": "de",
+			"question": "Wie trainiere ich ein eigenes Sprachmodell mit LoRA?",
+			"abstain": true
+		},
+		{
+			"id": "docs-056",
+			"language": "en",
+			"question": "Does the product hold a SOC 2 Type II certificate, and who was the auditor?",
+			"abstain": true
+		},
+		{
+			"id": "docs-057",
+			"language": "de",
+			"question": "Wie viele Mitarbeiter hat der Hersteller?",
+			"abstain": true
+		},
+		{
+			"id": "docs-058",
+			"language": "en",
+			"question": "How do I deploy the database on Oracle 19c?",
+			"abstain": true
+		},
+		{
+			"id": "docs-059",
+			"language": "de",
+			"question": "Wie richte ich die Spracherkennung für Telefonanrufe ein?",
+			"abstain": true
+		},
+		{
+			"id": "docs-060",
+			"language": "en",
+			"question": "What discount applies to non-profit organisations?",
+			"abstain": true
+		},
+		{
+			"id": "docs-061",
+			"language": "de",
+			"question": "Welche Kältemittel sind im Serverraum erlaubt?",
+			"abstain": true
+		},
+		{
+			"id": "docs-062",
+			"language": "en",
+			"question": "How do I export invoices to QuickBooks?",
+			"abstain": true
+		},
+		{
+			"id": "docs-063",
+			"language": "de",
+			"question": "In welcher Stadt findet die nächste Anwenderkonferenz statt?",
+			"abstain": true
+		},
+		{
+			"id": "docs-064",
+			"language": "en",
+			"question": "Which GPU has the best price for training?",
+			"abstain": true
+		}
+	]
+}

@@ -202,7 +202,7 @@ describe("parseProduced", () => {
 		expect([...pages.keys()]).toEqual([1]);
 		const page = pages.get(1);
 		expect(page?.text).toBe("2 Betrieb\nText eins.\na\nb");
-		expect(page?.headings).toEqual([{ level: 1, text: "Betrieb" }]);
+		expect(page?.headings).toEqual([{ level: 1, text: "2 Betrieb" }]);
 		expect(page?.tables).toEqual([{ headerRows: [["H"]], rows: [[{ text: "x", colspan: 2 }]] }]);
 	});
 
@@ -364,4 +364,10 @@ describe("running against a set of your own", () => {
 			await rm(dir, { recursive: true, force: true });
 		}
 	});
+});
+
+test("a dot after a heading's number makes no difference", () => {
+	const options = { matchLevel: true };
+	expect(headingF1([{ level: 1, text: "2. Betrieb" }], [{ level: 1, text: "2 Betrieb" }], options).f1).toBe(1);
+	expect(headingF1([{ level: 1, text: "2.1 Start" }], [{ level: 1, text: "2.2 Start" }], options).f1).toBe(0);
 });

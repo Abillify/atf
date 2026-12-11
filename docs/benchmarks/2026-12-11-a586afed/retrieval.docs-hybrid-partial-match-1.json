@@ -1,0 +1,166 @@
+{
+  "label": "docs-hybrid-partial-match-1",
+  "pending": false,
+  "generated_at": "2026-12-11T07:31:14.529Z",
+  "fixture": {
+    "version": "1.0.0+v0.34.0",
+    "path": "scripts/eval/docs-set/corpus/fixture.json",
+    "documents": 99,
+    "questions": 64
+  },
+  "parameters": {
+    "collection": "docs",
+    "base_url": "http://127.0.0.1:33012",
+    "cutoffs": [
+      1,
+      5,
+      10
+    ],
+    "mode": "live",
+    "endpoint": "v1"
+  },
+  "latency": {
+    "p50_ms": 32.1,
+    "p95_ms": 44.6,
+    "samples": 64
+  },
+  "metrics": {
+    "page": {
+      "1": {
+        "recallAtK": 0.291666666667,
+        "mrr": 0.291666666667,
+        "ndcgAtK": 0.291666666667,
+        "evaluatedQueries": 48,
+        "skippedQueries": 16
+      },
+      "5": {
+        "recallAtK": 0.604166666667,
+        "mrr": 0.415625,
+        "ndcgAtK": 0.462887570411,
+        "evaluatedQueries": 48,
+        "skippedQueries": 16
+      },
+      "10": {
+        "recallAtK": 0.6875,
+        "mrr": 0.426471560847,
+        "ndcgAtK": 0.489546640045,
+        "evaluatedQueries": 48,
+        "skippedQueries": 16
+      }
+    },
+    "figure": {
+      "1": {
+        "recallAtK": 0,
+        "mrr": 0,
+        "ndcgAtK": 0,
+        "evaluatedQueries": 0,
+        "skippedQueries": 64
+      },
+      "5": {
+        "recallAtK": 0,
+        "mrr": 0,
+        "ndcgAtK": 0,
+        "evaluatedQueries": 0,
+        "skippedQueries": 64
+      },
+      "10": {
+        "recallAtK": 0,
+        "mrr": 0,
+        "ndcgAtK": 0,
+        "evaluatedQueries": 0,
+        "skippedQueries": 64
+      }
+    },
+    "mrr": {
+      "1": 0.291666666667,
+      "5": 0.415625,
+      "10": 0.426471560847
+    },
+    "figure_hit_rate": {
+      "1": {
+        "rate": 0,
+        "figureQuestions": 0,
+        "hits": 0
+      },
+      "5": {
+        "rate": 0,
+        "figureQuestions": 0,
+        "hits": 0
+      },
+      "10": {
+        "rate": 0,
+        "figureQuestions": 0,
+        "hits": 0
+      }
+    },
+    "abstention": {
+      "1": {
+        "abstainQuestions": 16,
+        "answerableQuestions": 48,
+        "abstained": 0,
+        "correctAbstentions": 0,
+        "abstentionPrecision": 0,
+        "abstentionRecall": 0,
+        "falseAnswerRate": 1,
+        "falseAbstentionRate": 0
+      },
+      "5": {
+        "abstainQuestions": 16,
+        "answerableQuestions": 48,
+        "abstained": 0,
+        "correctAbstentions": 0,
+        "abstentionPrecision": 0,
+        "abstentionRecall": 0,
+        "falseAnswerRate": 1,
+        "falseAbstentionRate": 0
+      },
+      "10": {
+        "abstainQuestions": 16,
+        "answerableQuestions": 48,
+        "abstained": 0,
+        "correctAbstentions": 0,
+        "abstentionPrecision": 0,
+        "abstentionRecall": 0,
+        "falseAnswerRate": 1,
+        "falseAbstentionRate": 0
+      }
+    }
+  },
+  "abstention_min_score": null,
+  "extraction": {
+    "tableCell": {
+      "accuracy": 0,
+      "cases": 0,
+      "expectedCells": 0,
+      "matchedCells": 0
+    },
+    "label": {
+      "coverage": 0,
+      "cases": 0,
+      "expectedLabels": 0,
+      "coveredLabels": 0
+    },
+    "bpmn": {
+      "nodeRecall": 0,
+      "edgeRecall": 0,
+      "cases": 0,
+      "expectedNodes": 0,
+      "recoveredNodes": 0,
+      "expectedEdges": 0,
+      "recoveredEdges": 0
+    },
+    "pending": false
+  },
+  "coverage": {
+    "by_kind": {
+      "docx": 64
+    },
+    "abstain_questions": 16,
+    "page_questions": 48,
+    "figure_questions": 0,
+    "cell_questions": 0,
+    "table_annotations": 0,
+    "label_annotations": 0,
+    "bpmn_annotations": 0
+  }
+}

@@ -138,8 +138,10 @@ export function headingF1(
 	produced: readonly Heading[],
 	options: { matchLevel: boolean },
 ): PrecisionRecall {
+	// "2. Betrieb" and "2 Betrieb" are the same heading: the contract keeps the
+	// number without the dot.
 	const key = (heading: Heading): string =>
-		`${options.matchLevel ? `${heading.level}\u0000` : ""}${normaliseText(heading.text).toLowerCase()}`;
+		`${options.matchLevel ? `${heading.level}\u0000` : ""}${normaliseText(heading.text).toLowerCase().replace(/^(\d+(?:\.\d+)*)\.\s/, "$1 ")}`;
 	const available = new Map<string, number>();
 	for (const heading of produced) available.set(key(heading), (available.get(key(heading)) ?? 0) + 1);
 	let truePositives = 0;

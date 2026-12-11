@@ -1,0 +1,169 @@
+{
+  "label": "golden-hybrid",
+  "pending": false,
+  "generated_at": "2026-12-11T07:31:05.815Z",
+  "fixture": {
+    "version": "1.4.0",
+    "path": "scripts/eval/golden-set/golden-set.v1.json",
+    "documents": 4,
+    "questions": 144
+  },
+  "parameters": {
+    "collection": "golden",
+    "base_url": "http://127.0.0.1:33012",
+    "cutoffs": [
+      1,
+      5,
+      10
+    ],
+    "mode": "live",
+    "endpoint": "v1"
+  },
+  "latency": {
+    "p50_ms": 26.3,
+    "p95_ms": 32.4,
+    "samples": 144
+  },
+  "metrics": {
+    "page": {
+      "1": {
+        "recallAtK": 0.383333333333,
+        "mrr": 0.383333333333,
+        "ndcgAtK": 0.383333333333,
+        "evaluatedQueries": 120,
+        "skippedQueries": 24
+      },
+      "5": {
+        "recallAtK": 0.925,
+        "mrr": 0.592916666667,
+        "ndcgAtK": 0.676062056445,
+        "evaluatedQueries": 120,
+        "skippedQueries": 24
+      },
+      "10": {
+        "recallAtK": 0.95,
+        "mrr": 0.596884920635,
+        "ndcgAtK": 0.684776620675,
+        "evaluatedQueries": 120,
+        "skippedQueries": 24
+      }
+    },
+    "figure": {
+      "1": {
+        "recallAtK": 0.782051282051,
+        "mrr": 0.782051282051,
+        "ndcgAtK": 0.782051282051,
+        "evaluatedQueries": 78,
+        "skippedQueries": 66
+      },
+      "5": {
+        "recallAtK": 1,
+        "mrr": 0.87905982906,
+        "ndcgAtK": 0.90994605655,
+        "evaluatedQueries": 78,
+        "skippedQueries": 66
+      },
+      "10": {
+        "recallAtK": 1,
+        "mrr": 0.87905982906,
+        "ndcgAtK": 0.90994605655,
+        "evaluatedQueries": 78,
+        "skippedQueries": 66
+      }
+    },
+    "mrr": {
+      "1": 0.891666666667,
+      "5": 0.933333333333,
+      "10": 0.933333333333
+    },
+    "figure_hit_rate": {
+      "1": {
+        "rate": 0.782051282051,
+        "figureQuestions": 78,
+        "hits": 61
+      },
+      "5": {
+        "rate": 1,
+        "figureQuestions": 78,
+        "hits": 78
+      },
+      "10": {
+        "rate": 1,
+        "figureQuestions": 78,
+        "hits": 78
+      }
+    },
+    "abstention": {
+      "1": {
+        "abstainQuestions": 24,
+        "answerableQuestions": 120,
+        "abstained": 0,
+        "correctAbstentions": 0,
+        "abstentionPrecision": 0,
+        "abstentionRecall": 0,
+        "falseAnswerRate": 1,
+        "falseAbstentionRate": 0
+      },
+      "5": {
+        "abstainQuestions": 24,
+        "answerableQuestions": 120,
+        "abstained": 0,
+        "correctAbstentions": 0,
+        "abstentionPrecision": 0,
+        "abstentionRecall": 0,
+        "falseAnswerRate": 1,
+        "falseAbstentionRate": 0
+      },
+      "10": {
+        "abstainQuestions": 24,
+        "answerableQuestions": 120,
+        "abstained": 0,
+        "correctAbstentions": 0,
+        "abstentionPrecision": 0,
+        "abstentionRecall": 0,
+        "falseAnswerRate": 1,
+        "falseAbstentionRate": 0
+      }
+    }
+  },
+  "abstention_min_score": null,
+  "extraction": {
+    "tableCell": {
+      "accuracy": 0,
+      "cases": 22,
+      "expectedCells": 112,
+      "matchedCells": 0
+    },
+    "label": {
+      "coverage": 0,
+      "cases": 28,
+      "expectedLabels": 84,
+      "coveredLabels": 0
+    },
+    "bpmn": {
+      "nodeRecall": 0,
+      "edgeRecall": 0,
+      "cases": 20,
+      "expectedNodes": 80,
+      "recoveredNodes": 0,
+      "expectedEdges": 60,
+      "recoveredEdges": 0
+    },
+    "pending": true
+  },
+  "coverage": {
+    "by_kind": {
+      "docx": 46,
+      "bpmn": 36,
+      "ui_mask": 36,
+      "plan": 26
+    },
+    "abstain_questions": 24,
+    "page_questions": 120,
+    "figure_questions": 78,
+    "cell_questions": 22,
+    "table_annotations": 22,
+    "label_annotations": 28,
+    "bpmn_annotations": 20
+  }
+}
