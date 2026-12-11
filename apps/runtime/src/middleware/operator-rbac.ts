@@ -17,7 +17,8 @@
  *   1. A static token→role map (`OPERATOR_TOKENS`) — exact token match.
  *   2. A JWT role claim (`OPERATOR_ROLE_CLAIM`, default "role") whose value is
  *      one of viewer|operator|admin — requires JWT verification to be trustworthy.
- *   3. An OIDC groups/role claim (`OPERATOR_GROUPS_CLAIM`) resolved through
+ *   3. An OIDC groups/role claim (`OPERATOR_GROUPS_CLAIM`, comma-separated
+ *      paths like "groups,cognito:groups" are all read) resolved through
  *      `OPERATOR_ROLE_MAP`, or — as a last resort — a fallback `OPERATOR_DEFAULT_ROLE`
  *      granted to any verified token with no mappable role (the "public IdP" case).
  *
@@ -117,6 +118,27 @@ function readClaimValues(
   return [];
 }
 
+/**
+ * Reads a comma-separated list of claim paths (e.g.
+ * `"groups,cognito:groups"`) and concatenates the values of every non-empty
+ * path. A single path behaves exactly like {@link readClaimValues}. Needed
+ * because different IdPs spell the same concept differently: Authentik issues
+ * `groups`, Cognito issues `cognito:groups` — one deployment fronting both
+ * must read both without dropping either.
+ */
+function readClaimPaths(
+  claims: Record<string, unknown> | null,
+  spec: string,
+): string[] {
+  const out: string[] = [];
+  for (const path of spec.split(",")) {
+    const trimmed = path.trim();
+    if (trimmed === "") continue;
+    out.push(...readClaimValues(claims, trimmed));
+  }
+  return out;
+}
+
 export interface OperatorIdentity {
   /** Display name for audit (token label, JWT subject/email, or a fallback). */
   name: string;
@@ -169,6 +191,8 @@ export interface OperatorAuthorizerOptions {
    * OIDC/SSO group/role claim (dot-path supported, e.g. "realm_access.roles"),
    * carrying the IdP's group or role names as a string or string[]. Read in
    * addition to {@link roleClaim} and resolved through {@link roleMap}.
+   * Comma-separated paths (e.g. "groups,cognito:groups") are all read, so one
+   * deployment can accept tokens from IdPs that spell the claim differently.
    */
   groupsClaim?: string;
   /**
@@ -246,9 +270,9 @@ export function resolveOperatorRoleFromClaims(
 ): OperatorRole | undefined {
   const roleMap = new Map(Object.entries(opts.roleMap ?? {}));
   const candidates = [
-    ...readClaimValues(claims, opts.roleClaim ?? "role"),
+    ...readClaimPaths(claims, opts.roleClaim ?? "role"),
     ...(opts.groupsClaim !== undefined
-      ? readClaimValues(claims, opts.groupsClaim)
+      ? readClaimPaths(claims, opts.groupsClaim)
       : []),
   ];
   const matched: OperatorRole[] = [];

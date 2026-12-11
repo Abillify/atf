@@ -244,7 +244,7 @@ Source of truth: `apps/runtime/src/config/schema.ts`.
 | `OIDC_SESSION_SECRET` | string | no | — | SECRET (≥ 32 characters). Signs the operator SSO state and refresh-session cookies; rotating it ends all dashboard sessions. |
 | `OIDC_SESSION_TTL_SECONDS` | number | no | `3600` | Lifetime of the operator session token minted after SSO login (60–86400 s). |
 | `OPERATOR_DEFAULT_ROLE` | enum | no | — | one of `viewer`, `operator`, `admin` |
-| `OPERATOR_GROUPS_CLAIM` | string | no | — | — |
+| `OPERATOR_GROUPS_CLAIM` | string | no | — | Comma-separated claim paths, e.g. "groups,cognito:groups" (Authentik + Cognito). |
 | `OPERATOR_ROLE_CLAIM` | string | no | `role` | JWT claim that carries the operator role (`viewer`, `operator`, `admin`) for the operator plane. |
 | `OPERATOR_ROLE_MAP` | JSON | no | — | one of `viewer`, `operator`, `admin` |
 | `OPERATOR_TOKENS` | JSON | no | — | one of `viewer`, `operator`, `admin` |
