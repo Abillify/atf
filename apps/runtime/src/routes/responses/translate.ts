@@ -396,7 +396,7 @@ export function jobRecordToResponses(
       : done;
   }
   const status: ResponsesResponse["status"] =
-    job.status === "running"
+    job.status === "running" || job.status === "waiting_approval"
       ? "in_progress"
       : job.status === "failed"
         ? "failed"

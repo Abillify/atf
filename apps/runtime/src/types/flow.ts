@@ -517,6 +517,7 @@ export interface FlowNode {
     | "retrieval"
     | "memory"
     | "agent-harness"
+    | "plan"
     | "transform"
     | "trigger"
     | "assistant-context"

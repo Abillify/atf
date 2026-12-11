@@ -289,6 +289,12 @@ export interface AgentExecutionContext {
   /** Client session/socket id (Open WebUI `metadata.session_id`; a fresh UUID when absent). */
   sessionId?: string;
   /**
+   * Hash of the caller's verified identity (issuer, tenant, subject). Unlike
+   * the bearer hash it survives a token refresh; unlike `userId` it never
+   * comes from a client header. Absent without a verified token.
+   */
+  approvalSubject?: string;
+  /**
    * Session id cryptographically bound to the authenticated bearer (JWT `sid`
    * or `session_id`). Unlike `sessionId`, this value is safe for signed
    * transaction envelopes and authorization checks.

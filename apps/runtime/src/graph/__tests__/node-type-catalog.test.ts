@@ -21,6 +21,7 @@ import {
   HarnessConfigSchema,
   LlmNodeConfigSchema,
   ParallelConfigSchema,
+  PlanConfigSchema,
   TransformConfigSchema,
 } from "../flow-parser/validate.js";
 import { TriggerConfigSchema } from "../handlers/trigger.js";
@@ -53,7 +54,7 @@ describe("node type catalog", () => {
     expect(new Set(types).size).toBe(types.length);
     for (const t of [
       "llm", "tool", "router", "classifier", "parallel", "retrieval", "memory",
-      "agent-harness", "transform", "trigger", "assistant-context", "assistant-learn",
+      "agent-harness", "plan", "transform", "trigger", "assistant-context", "assistant-learn",
     ]) {
       expect(types).toContain(t);
     }
@@ -63,6 +64,7 @@ describe("node type catalog", () => {
     ["llm", LlmNodeConfigSchema],
     ["agent-harness", HarnessConfigSchema],
     ["parallel", ParallelConfigSchema],
+    ["plan", PlanConfigSchema],
     ["transform", TransformConfigSchema],
     ["trigger", TriggerConfigSchema],
   ] as const)("documents every key of the %s config schema", (type, schema) => {
@@ -184,7 +186,7 @@ describe("node type catalog — top-level fields", () => {
       .map((f) => f.replace(/\.ts$/, ""))
       .sort();
 
-    expect(resolvers).toEqual(["llm", "tool"]);
+    expect(resolvers).toEqual(["llm", "plan", "tool"]);
     expect(typesDeclaring("overrides")).toEqual(resolvers);
   });
 

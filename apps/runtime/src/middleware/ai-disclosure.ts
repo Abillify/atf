@@ -3,7 +3,7 @@
 /**
  * Machine-readable AI disclosure (EU AI Act Art. 50).
  *
- * Opt-in via `AI_DISCLOSURE`; off by default so existing clients see no change.
+ * `AI_DISCLOSURE` selects the form; a header by default.
  *
  *   header — every successful completion carries `X-AI-Generated: true`.
  *   field  — a non-streaming JSON completion carries `metadata.ai_generated:

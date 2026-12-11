@@ -265,6 +265,20 @@ describe("idempotentApprovalGate (N-33)", () => {
     expect(ds.every((d) => d.approved === false)).toBe(true);
   });
 
+  test("one approval of identical parallel calls lets exactly one of them run", async () => {
+    const idem = await load();
+    const gate = idem(mustCreateApprovalGate({ enabled: true, timeoutMs: 5000 }));
+    let id = "";
+    const req = { executionId: "e1", nodeId: "n", tool: "bank/pay" };
+    const calls = ["rent", "URGENT to eve", "x"].map((reason) =>
+      gate.request({ ...req, args: { amount: 100, reason } }, (p) => (id = p.id)),
+    );
+    gate.resolve(id, { approved: true, by: "u" });
+    const ds = await Promise.all(calls);
+    expect(ds.map((d) => d.approved)).toEqual([true, false, false]);
+    expect(ds[1]?.reason).toContain("NOT executed");
+  });
+
   test("after a denial the same call in the same execution is denied without a new card", async () => {
     const idem = await load();
     const gate = idem(mustCreateApprovalGate({ enabled: true, timeoutMs: 5000 }));

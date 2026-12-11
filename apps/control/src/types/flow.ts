@@ -15,6 +15,7 @@ export type NodeType =
   | "retrieval"
   | "memory"
   | "agent-harness"
+  | "plan"
   | "transform"
   | "trigger"
   | "assistant-context"

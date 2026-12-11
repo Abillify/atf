@@ -136,6 +136,8 @@ export function nodeTypeColor(type: NodeVisualType | undefined): string {
       return "bg-node-tool border-node-tool-border";
     case "agent-harness":
       return "bg-node-agent-harness border-node-agent-harness-border";
+    case "plan":
+      return "bg-node-agent-harness border-node-agent-harness-border";
     case "transform":
       return "bg-node-transform border-node-transform-border";
     case "trigger":
@@ -167,6 +169,8 @@ function nodePaletteKey(type: NodeVisualType | undefined): keyof NodePalette {
     case "tool":
       return "tool";
     case "agent-harness":
+      return "agentHarness";
+    case "plan":
       return "agentHarness";
     case "transform":
       return "transform";

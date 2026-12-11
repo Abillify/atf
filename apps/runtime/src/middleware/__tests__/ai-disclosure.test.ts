@@ -39,7 +39,7 @@ const post = (app: Hono, body: Record<string, unknown>) =>
     body: JSON.stringify(body),
   });
 
-describe("AI_DISCLOSURE=off (default)", () => {
+describe("AI_DISCLOSURE=off", () => {
   test("adds nothing", async () => {
     const res = await post(appFor("off"), {});
     expect(res.headers.get(AI_GENERATED_HEADER)).toBeNull();
@@ -113,11 +113,11 @@ describe("AI_DISCLOSURE on the responses routes", () => {
 });
 
 describe("AI_DISCLOSURE configuration", () => {
-  test("defaults to off and accepts header and field", () => {
+  test("defaults to header and accepts header and field", () => {
     const saved = process.env.AI_DISCLOSURE;
     try {
       delete process.env.AI_DISCLOSURE;
-      expect(loadConfig().aiDisclosure).toBe("off");
+      expect(loadConfig().aiDisclosure).toBe("header");
       process.env.AI_DISCLOSURE = "header";
       expect(loadConfig().aiDisclosure).toBe("header");
       process.env.AI_DISCLOSURE = "field";

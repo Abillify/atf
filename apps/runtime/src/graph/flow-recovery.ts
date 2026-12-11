@@ -44,6 +44,10 @@ import type { FlowDefinition } from "../types/flow.js";
 export interface GlobalJobRecovery {
   maxAttempts: number;
   leaseMs: number;
+  /** Attests the persisted authorization context. */
+  contextSecret?: string;
+  /** Journal of durable runs (ADR 0056), when the deployment keeps one. */
+  durable?: import("../durable/durable-jobs.js").DurableJobs;
 }
 
 /** What an async job should be created with. `undefined` = no recovery. */
@@ -82,7 +86,7 @@ export function resolveFlowRecovery(
       ? Math.min(declared.maxAttempts, global.maxAttempts)
       : global.maxAttempts;
 
-  return { maxAttempts: Math.max(1, capped), leaseMs: global.leaseMs };
+  return { ...global, maxAttempts: Math.max(1, capped) };
 }
 
 /**

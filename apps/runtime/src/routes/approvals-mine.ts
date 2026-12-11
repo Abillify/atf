@@ -10,7 +10,8 @@
  * in-flight `/v1/chat/completions` request while a tool call awaits human
  * review — has neither. It DOES hold the same user bearer that opened the
  * chat request, and every pending approval now carries `ownerKey` =
- * SHA-256 of that bearer (see approval-gate.ts).
+ * SHA-256 of that bearer (see approval-gate.ts). A verified token also
+ * matches by subject, so a refresh does not orphan a pending approval.
  *
  * These routes live under `/v1/*`, so the standard auth middleware has
  * already validated the caller; we hash the caller's bearer (TOKEN_KEY) and
@@ -21,10 +22,11 @@
  *   GET  /v1/approvals/mine            — pending approvals owned by the caller
  *   POST /v1/approvals/mine/:id/decide — body { decision: "approved"|"denied" }
  */
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import crypto from "node:crypto";
-import type { ApprovalRegistry } from "../graph/approval-gate.js";
-import { TOKEN_KEY } from "../middleware/auth.js";
+import { approvalSubjectFields } from "../graph/approval-gate.js";
+import type { ApprovalRegistry, PendingApproval } from "../graph/approval-gate.js";
+import { AUTH_PRINCIPAL_KEY, TOKEN_KEY } from "../middleware/auth.js";
 import type { AuthContext } from "../middleware/auth.js";
 import type { AuditLog } from "../observability/audit-log.js";
 import {
@@ -56,6 +58,20 @@ function ownerKeyOf(token: string | undefined): string | undefined {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
+/** The same verified person under a refreshed token. */
+function ownsBySubject(
+  ctx: Context<AuthContext>,
+  pending: PendingApproval,
+): boolean {
+  const principal = ctx.get(AUTH_PRINCIPAL_KEY);
+  if (pending.ownerSubject === undefined || principal?.verified !== true)
+    return false;
+  return (
+    approvalSubjectFields(principal.claims, principal.tenantId)
+      .approvalSubject === pending.ownerSubject
+  );
+}
+
 export function createApprovalsMineRouter(
   deps: ApprovalsMineRouterDeps,
 ): Hono<AuthContext> {
@@ -72,7 +88,7 @@ export function createApprovalsMineRouter(
       return ctx.json({ error: "unauthenticated" }, 401);
     }
     const pending = (await approvalGate.listPending()).filter(
-      (p) => p.ownerKey === key,
+      (p) => p.ownerKey === key || ownsBySubject(ctx, p),
     );
     return ctx.json({
       pending: pending.map((p) => ({
@@ -115,7 +131,7 @@ export function createApprovalsMineRouter(
     }
     const id = ctx.req.param("id");
     const pending = (await approvalGate.listPending()).find(
-      (p) => p.id === id && p.ownerKey === key,
+      (p) => p.id === id && (p.ownerKey === key || ownsBySubject(ctx, p)),
     );
     if (pending === undefined) {
       return ctx.json({ error: "not found" }, 404);

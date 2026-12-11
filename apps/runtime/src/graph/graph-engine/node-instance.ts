@@ -111,6 +111,10 @@ export function bindRuntimeToInstance(
     const progress = runtime.onProgress;
     bound.onProgress = (id, value) => progress(keyOf(id), value);
   }
+  if (runtime.onResearchCoverage !== undefined) {
+    const research = runtime.onResearchCoverage;
+    bound.onResearchCoverage = (id, value) => research(keyOf(id), value);
+  }
   if (runtime.onGroundedness !== undefined) {
     const groundedness = runtime.onGroundedness;
     bound.onGroundedness = (id, report) =>

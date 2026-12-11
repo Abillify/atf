@@ -429,6 +429,11 @@ export interface ExecRuntime {
     nodeId: string,
     progress: import("./agent-harness/progress-event.js").HarnessProgress,
   ) => void;
+  /** What a coverage-queue research did with every document, once it ends. */
+  onResearchCoverage?: (
+    nodeId: string,
+    coverage: import("./agent-harness/research-coverage.js").ResearchCoverage,
+  ) => void;
   /**
    * Annotates a node's open trace span with OpenTelemetry GenAI semantic
    * convention attributes (`gen_ai.*`) so traces are understood by GenAI-aware
@@ -669,6 +674,14 @@ export interface ExecRuntime {
    * fields); absent → no value tracking, no behaviour change.
    */
   provenance?: import("./provenance/registry.js").ProvenanceRegistry;
+  /**
+   * What the user wrote in this request, turn by turn: without assistant turns,
+   * attachments or anything the run added. The only conversation text a `plan`
+   * node shows its model (ADR 0058).
+   */
+  userTexts?: readonly string[];
+  /** A `plan` node has run: every later `llm` node works without tools. */
+  planRan?: boolean;
   /**
    * How retrieved chunks are handed to the model: `spotlight` wraps them in a
    * delimited untrusted-data block, `legacy` keeps the plain `[n] text` list.

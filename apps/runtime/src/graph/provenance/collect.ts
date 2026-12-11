@@ -105,6 +105,16 @@ export function registerRequestInputs(
   }
 }
 
+/** What the user wrote, one entry per turn that has any text. */
+export function userTexts(
+  messages: ReadonlyArray<{ role: string; content: unknown }>,
+): string[] {
+  return messages
+    .filter((message) => message.role === "user")
+    .map((message) => spokenTexts(message.content).join("\n").trim())
+    .filter((text) => text !== "");
+}
+
 /** The text a message states itself: string content, or its text parts. */
 function spokenTexts(content: unknown): string[] {
   if (typeof content === "string") return [content];

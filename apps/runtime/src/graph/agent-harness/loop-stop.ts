@@ -27,6 +27,7 @@ import type {
   CoverageQueueConfig,
 } from "./coverage.js";
 import { coverageCompletionStatus } from "./coverage.js";
+import { researchCoverage } from "./research-coverage.js";
 import {
   assembleResult,
   collapseDuplicateLines,
@@ -88,7 +89,16 @@ export const createStopHelper =
       prog.verificationRounds = getVerificationRounds();
       prog.verified = getVerified();
     }
-    if (coverageLedger !== undefined) prog.coverage = coverageLedger;
+    if (coverageLedger !== undefined) {
+      prog.coverage = coverageLedger;
+      runtime.onResearchCoverage?.(
+        node.id,
+        researchCoverage(coverageLedger, coverageConfig, {
+          reason,
+          verified: prog.verified,
+        }),
+      );
+    }
 
     const assembled = assembleResult(prog.tasks);
     const statusNote = `[${prog.statusMessage}]`;

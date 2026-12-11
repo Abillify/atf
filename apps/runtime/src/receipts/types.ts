@@ -31,7 +31,9 @@ export type DecisionReceiptKind =
    * request served without a flow. Same payload shape, so a verifier needs no
    * new logic — only the `flow_id` marker `proxy/<endpoint>` is new.
    */
-  | "proxy_endpoint";
+  | "proxy_endpoint"
+  /** One session of an external agent (ADR 0049): no flow, `flow_id` is `agent/<profile>`. */
+  | "agent_session";
 
 /** SHA-256 hex digests over the policy artifacts in force at execution time. */
 export interface ReceiptPolicyHashes {
@@ -216,6 +218,23 @@ export interface ReceiptInformationFlowEntry {
   args: ReceiptInformationFlowArg[];
 }
 
+/** One research: how many documents, what became of them, and was it all. */
+export interface ReceiptResearch {
+  node_id: string;
+  source_tool: string;
+  listed: number;
+  used: number;
+  excluded: number;
+  open: number;
+  complete: boolean;
+  stop_reason: string;
+  /**
+   * SHA-256 over the canonical JSON of the document list (`ResearchDocument[]`
+   * in `graph/agent-harness/research-coverage.ts`); "" when there is none.
+   */
+  documents_hash: string;
+}
+
 /**
  * The complete Decision_Receipt payload. Every field is CBOR-encodable
  * (strings, numbers, booleans, null, arrays, string-keyed maps). `undefined`
@@ -262,6 +281,17 @@ export interface DecisionReceiptPayload {
    * only its own call's entry (or `null` when its call was not evaluated).
    */
   information_flow: ReceiptInformationFlowEntry[] | null;
+  /**
+   * What a coverage-queue research did with the documents it was given. Only
+   * on receipts of executions that ran one.
+   */
+  research?: ReceiptResearch[];
+  /**
+   * `hmac-sha256` when the content hashes, approvers and evidence sources are
+   * salted commitments (`commitments.ts`). Absent on receipts issued before
+   * 0.35, whose hashes are plain SHA-256.
+   */
+  commitment?: string;
 }
 
 /** A receipt after signing: payload plus the COSE_Sign1 wire form. */

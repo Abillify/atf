@@ -9,10 +9,12 @@
  */
 
 import { Hono } from "hono";
+import type { MlDsaPublicJwk } from "../receipts/scitt.js";
 import type { ReceiptSigningKey } from "../receipts/signing-key.js";
 
 export function createReceiptJwksRouter(
   signingKey: ReceiptSigningKey,
+  pqKey?: { kid: string; jwk: MlDsaPublicJwk },
 ): Hono {
   const router = new Hono();
   router.get("/.well-known/atf-receipt-jwks.json", (ctx) => {
@@ -26,6 +28,7 @@ export function createReceiptJwksRouter(
             use: "sig",
             ext: true,
           },
+          ...(pqKey !== undefined ? [{ ...pqKey.jwk, kid: pqKey.kid, use: "sig" }] : []),
         ],
       },
       200,

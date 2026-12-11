@@ -185,6 +185,39 @@ function describeViolations(
   return parts.join("; ");
 }
 
+/** What the reviewer is told about argument-policy violations. */
+function argumentNotice(
+  violations: readonly ArgumentViolation[],
+  toolRef: string,
+): { title: string; message: string } {
+  return {
+    title: "Confirm action: argument value came from untrusted content",
+    message:
+      `An argument policy of rule ${violations[0]?.ruleId ?? "unknown"} requires a ` +
+      `trusted value and found ${describeViolations(violations)}. ` +
+      `Confirm that "${toolRef}" with these arguments is really what the user asked for.`,
+  };
+}
+
+/** The notice {@link enforceArgumentPolicies} would show for this call, if any. */
+export function argumentApprovalNotice(
+  guard: ArgumentPolicyGuard | undefined,
+  toolRef: string,
+  args: Record<string, unknown>,
+  ctx: Pick<RequestContext, "executionId">,
+): { title: string; message: string } | undefined {
+  if (guard === undefined) return undefined;
+  const violations = guard.engine.evaluateArguments(
+    toolRef,
+    args,
+    ctx as RequestContext,
+    guard.registry,
+  );
+  return violations.length === 0
+    ? undefined
+    : argumentNotice(violations, toolRef);
+}
+
 /**
  * Apply the argument policies of the loaded rule set to one tool call.
  * Returns `allowed: true` when no rule gates an argument the call carries.
@@ -274,18 +307,13 @@ export async function enforceArgumentPolicies(
   const requestedBy =
     call.ctx.userName ?? call.ctx.userEmail ?? call.ctx.userId;
   const ownerKey = approvalOwnerKey(call.ctx);
-  const first = violations[0];
   const decision = await guard.gate.request(
     {
       executionId: call.ctx.executionId,
       nodeId: call.nodeId,
       tool: call.toolRef,
       args: call.args,
-      title: "Confirm action: argument value came from untrusted content",
-      message:
-        `An argument policy of rule ${first?.ruleId ?? "unknown"} requires a ` +
-        `trusted value and found ${describeViolations(violations)}. ` +
-        `Confirm that "${call.toolRef}" with these arguments is really what the user asked for.`,
+      ...argumentNotice(violations, call.toolRef),
       ...(call.ctx.clientId !== undefined
         ? { tenantId: call.ctx.clientId }
         : {}),

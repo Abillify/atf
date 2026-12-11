@@ -39,6 +39,7 @@ export {
   cborEncodeSign1,
   cborDecodeSign1,
   decodeProtectedHeader,
+  encodeSigStructure,
   ed25519RawKeyToJwk,
   jwkToEd25519RawKey,
   type CoseSign1,

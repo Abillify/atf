@@ -16,6 +16,8 @@ import {
   signTreeHead,
   splitPoint,
   subtreeRoot,
+  MerkleTree,
+  consistencyProof,
   verifyInclusionProof,
   verifySignedTreeHead,
   verifyReceiptInclusion,
@@ -531,5 +533,30 @@ describe("verifyReceiptInclusion (offline end-to-end)", () => {
       publicKeyRaw,
     );
     expect(check).toBeUndefined();
+  });
+});
+
+describe("MerkleTree", () => {
+  test("agrees with the plain RFC 6962 definition at every size", async () => {
+    const tree = new MerkleTree();
+    const leaves: Uint8Array[] = [];
+    for (let i = 0; i < 40; i++) {
+      const leaf = await merkleLeafHash(new Uint8Array([i]));
+      leaves.push(leaf);
+      await tree.append(leaf);
+    }
+    for (let size = 1; size <= leaves.length; size++) {
+      const prefix = leaves.slice(0, size);
+      expect(await tree.root(size)).toEqual(await subtreeRoot(prefix, merkleNodeHash));
+      for (let i = 0; i < size; i++) {
+        expect(await tree.inclusion(i, size)).toEqual(
+          await inclusionProof(prefix, i, merkleNodeHash),
+        );
+        expect(await tree.consistency(i + 1, size)).toEqual(
+          (await consistencyProof(prefix, i + 1, merkleNodeHash)).map(bytesToHex),
+        );
+      }
+    }
+    expect(await tree.consistency(1, 41)).toBeUndefined();
   });
 });

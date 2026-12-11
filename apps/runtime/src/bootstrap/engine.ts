@@ -53,6 +53,7 @@ import {
 import { ProviderKeyPool } from "../graph/provider-key-pool.js";
 import { createEmbeddingProvider, createLlmProvider } from "../graph/llm-factory.js";
 import { AiSdkEmbedder, FallbackEmbedder } from "../graph/semantic-cache.js";
+import { journaledModel } from "../durable/journaled-model.js";
 import { createCheckpointer } from "../graph/checkpointer.js";
 import { createRedisThreadLock } from "../graph/thread-lock.js";
 import { createConcurrencyLimiterFromFactory } from "../graph/distributed-semaphore.js";
@@ -171,7 +172,7 @@ export async function buildEngine(
   // ── Provider key pool ──────────────────────────────────────────────────────
   const providerKeyPool = new ProviderKeyPool(config.providerKeys ?? {});
   const byokEnabled = config.byokEnabled === true;
-  const llmProviderFactory: LlmProviderFactory | undefined =
+  let llmProviderFactory: LlmProviderFactory | undefined =
     providerKeyPool.active || byokEnabled
       ? (llmConfig, appConfig, resolution) => {
           const provider = llmConfig.provider;
@@ -194,6 +195,11 @@ export async function buildEngine(
           return createLlmProvider(llmConfig, appConfig);
         }
       : undefined;
+  if (config.durableRunsEnabled === true) {
+    const create = llmProviderFactory ?? createLlmProvider;
+    llmProviderFactory = (llmConfig, appConfig, resolution) =>
+      journaledModel(create(llmConfig, appConfig, resolution));
+  }
   if (providerKeyPool.active) {
     logger.info("Provider key pool enabled", {
       providers: Object.keys(config.providerKeys ?? {}),

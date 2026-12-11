@@ -58,6 +58,9 @@ import { createStudioTestRegistry } from "./graph/flow-registry-studio.js";
 import { createAbManager, type AbManager } from "./graph/flow-ab.js";
 import { createToolAuthzLoader } from "./graph/tool-authz-loader.js";
 import { loadCedar } from "./graph/cedar/cedar-engine.js";
+import { loadAgentProfiles } from "./external-agents/config.js";
+import { buildContentTrustLookup } from "./graph/graph-engine/handler-factories.js";
+import { AgentSessions } from "./external-agents/session.js";
 import { createFlowMcpServer } from "./mcp/flow-mcp-server.js";
 import { initRuntimeEgress } from "./security/egress.js";
 // ── Bootstrap modules ─────────────────────────────────────────────────────
@@ -70,8 +73,16 @@ import {
   setPiiContextScope,
   setPiiToolBoundary,
 } from "./graph/pii-tool-boundary.js";
-import { withDecisionReceipts } from "./receipts/receipts-engine-decorator.js";
+import { issueTraceReceipts, withDecisionReceipts } from "./receipts/receipts-engine-decorator.js";
+import { DurableJobs } from "./durable/durable-jobs.js";
+import { journaledTools } from "./durable/journaled-tools.js";
+import { PostgresDurableRunStore } from "./durable/run-store.js";
+import {
+  InMemoryReceiptSaltStore,
+  PostgresReceiptSaltStore,
+} from "./receipts/commitments.js";
 import { InMemoryReceiptStore } from "./receipts/receipt-store.js";
+import { parsePqSigningKey } from "./receipts/scitt.js";
 import { parseReceiptSigningKey } from "./receipts/signing-key.js";
 import {
   InMemoryTransparencyLog,
@@ -526,11 +537,24 @@ if (import.meta.main) {
   } = buildOperatorAuthentication(config, logger);
 
   // 10. Guardrails
+  if (
+    config.durableRunsEnabled === true &&
+    (database === undefined || jobStore === undefined || config.jobRecoveryEnabled !== true)
+  ) {
+    throw new Error(
+      "DURABLE_RUNS_ENABLED needs DATABASE_URL, JOBS_ENABLED=true and JOB_RECOVERY_ENABLED=true",
+    );
+  }
+  const durableStore =
+    config.durableRunsEnabled === true && database !== undefined
+      ? new PostgresDurableRunStore(database)
+      : undefined;
   const guardrails = await buildGuardrails(
     config,
     logger,
     guardrailPolicy,
     embedder,
+    durableStore,
   );
   const {
     inputGuardrail,
@@ -589,7 +613,7 @@ if (import.meta.main) {
     logger,
     database,
     flowRegistry,
-    mcpWrapper,
+    durableStore !== undefined ? journaledTools(mcpWrapper) : mcpWrapper,
     knownToolIds,
     toolGroupSummarizer,
     metrics,
@@ -823,6 +847,10 @@ if (import.meta.main) {
     );
   }
   const receiptStore = new InMemoryReceiptStore();
+  const receiptSaltStore =
+    database !== undefined
+      ? new PostgresReceiptSaltStore(database)
+      : new InMemoryReceiptSaltStore();
   // RFC-6962 transparency log (Req 15.3): the in-memory tree answers
   // inclusion proofs; with a database the Postgres sink mirrors every append
   // and sealed tree head into the append-only `receipt_log` tables.
@@ -830,6 +858,10 @@ if (import.meta.main) {
     config.decisionReceiptsEnabled === true &&
     config.receiptSigningKey !== undefined
       ? await parseReceiptSigningKey(config.receiptSigningKey)
+      : undefined;
+  const receiptPqKey =
+    receiptSigningKey !== undefined && config.receiptPqSigningKey !== undefined
+      ? await parsePqSigningKey(config.receiptPqSigningKey)
       : undefined;
   // With a database the log is shared between replicas (ADR 0039): leaf
   // order comes from `receipt_log`, appended under an advisory lock, so every
@@ -864,21 +896,24 @@ if (import.meta.main) {
         )
       : undefined;
   treeHeadSealer?.start();
-  const receiptEngine =
+  const receiptDeps =
     receiptSigningKey !== undefined
-      ? withDecisionReceipts(rawGraphEngine, {
+      ? {
           debugTraceStore,
           receiptStore,
           signingKey: receiptSigningKey,
           logger: logger.child({ component: "decision-receipts" }),
           getToolAuthzHash: () => toolAuthzLoader.engine.policyHash(),
           getCompliancePolicy: () => compliancePolicyLoaderRef?.policy,
-          getFlowDefinition: (id) => flowRegistry.get(id),
+          getFlowDefinition: (id: string) => flowRegistry.get(id),
           ...(piiVault !== undefined ? { vault: piiVault } : {}),
           ...(approvalGate !== undefined ? { approvalGate } : {}),
           transparencyLog,
-        })
-      : rawGraphEngine;
+          saltStore: receiptSaltStore,
+        }
+      : undefined;
+  const receiptEngine =
+    receiptDeps !== undefined ? withDecisionReceipts(rawGraphEngine, receiptDeps) : rawGraphEngine;
 
   const graphEngine =
     piiVault !== undefined
@@ -1124,7 +1159,41 @@ if (import.meta.main) {
   // All HTTP routers are registered by two focused bootstrap modules, mounted
   // in the original single-file order: inference plane first, management
   // plane second (see bootstrap/routes-inference.ts / routes-management.ts).
+  const contentTrustOf = buildContentTrustLookup(config.mcpServers);
+  const agentSessions =
+    config.externalAgentsFile !== undefined
+      ? new AgentSessions({
+          profiles: loadAgentProfiles(config.externalAgentsFile),
+          mcpWrapper,
+          logger: logger.child({ component: "external-agents" }),
+          metrics,
+          auditLog,
+          ...(approvalGate !== undefined ? { approvalGate } : {}),
+          ...(toolEgressGuardrail !== undefined ? { egress: toolEgressGuardrail } : {}),
+          ...(toolOutputValidator !== undefined ? { validator: toolOutputValidator } : {}),
+          ...(externalGuardrails !== undefined ? { externalGuardrails } : {}),
+          getToolAuthz: () => toolAuthzLoader.engine,
+          getCompliancePolicy: () => compliancePolicyLoaderRef?.policy,
+          isBlocked: () => compliancePolicyLoaderRef?.enforcementBlocked ?? false,
+          authorizationEnabled: config.authzEnabled ?? true,
+          ...(config.taintMode === "on-untrusted-source" ? { taintMode: config.taintMode } : {}),
+          contentTrustOf,
+          ...(receiptDeps !== undefined
+            ? {
+                issueReceipt: (trace, ctx, receiptId) =>
+                  issueTraceReceipts(
+                    trace,
+                    trace.flow_id ?? "",
+                    { ...ctx, decisionReceiptId: receiptId },
+                    receiptDeps,
+                    "agent_session",
+                  ),
+              }
+            : {}),
+        })
+      : undefined;
   await registerInferenceRoutes({
+    ...(agentSessions !== undefined ? { agentSessions } : {}),
     app,
     config,
     logger,
@@ -1166,12 +1235,17 @@ if (import.meta.main) {
     getCompliancePolicy: () => compliancePolicyLoaderRef?.policy,
     isCompliancePolicyBlocked: () =>
       compliancePolicyLoaderRef?.enforcementBlocked ?? false,
+    ...(durableStore !== undefined
+      ? { durableJobs: new DurableJobs(durableStore, logger) }
+      : {}),
     // Decision_Receipts (Req 15.4): receipt lookup, inclusion proofs, JWKS.
     ...(receiptSigningKey !== undefined
       ? {
           receiptStore,
+          receiptSaltStore,
           ...(transparencyLog !== undefined ? { transparencyLog } : {}),
           receiptSigningKey,
+          ...(receiptPqKey !== undefined ? { receiptPqKey } : {}),
         }
       : {}),
     // Governed proxy endpoints (T14.14) tokenize outbound text with the vault.

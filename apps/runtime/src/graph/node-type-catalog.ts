@@ -1989,6 +1989,54 @@ const AGENT_HARNESS: NodeTypeDoc = {
   ],
 };
 
+const PLAN: NodeTypeDoc = {
+  type: "plan",
+  title: "Plan",
+  summary: "Writes all tool work down as one program before any of it is read.",
+  description: [
+    "The model sees the user's own messages and the signatures of `tools`, and writes one program that does the job. The program then runs step by step with every call going through the usual approvals, policies and guardrails. Because the model decides before anything is read, a text hidden in a document or a tool result cannot change which calls are made.",
+    "Inside the program, `extract({ text, fields })` lets a second model without tools read a text and return named values. The next `llm` node writes the answer; it must not have tools, and the flow does not load if it does.",
+  ].join("\n\n"),
+  whenToUse: [
+    "The flow reads content from outside (mail, web pages, uploads) and can also act (send, pay, change).",
+    "The job can be planned from the request alone. For open-ended research use an `agent-harness`.",
+  ],
+  topLevel: [
+    { key: "tools", usage: "required", description: "The tools the program may call, each by its full ref; wildcards are not allowed." },
+    { key: "llm", usage: "recommended", description: "The model that writes the program and reads texts for it. Writing programs needs a capable one." },
+    { key: "systemPrompt", usage: "optional", description: "Guidance for writing the program, for instance what a tool's result looks like. Only `{{vars.…}}` placeholders are allowed: the others could bring in text the run has read." },
+    { key: "overrides", usage: "optional", description: "Conditional variants of `llm`, `tools` and `systemPrompt`." },
+    { key: "label", usage: "optional", description: "Human-readable name shown on the canvas, in lists and as the default progress text. Purely cosmetic — edges, templates and references address the node by its `id`." },
+  ],
+  config: [
+    {
+      key: "maxAttempts",
+      kind: "number",
+      label: "Attempts",
+      integer: true,
+      min: 1,
+      max: 5,
+      default: 3,
+      description: "How often the model may write the program again after an error. Only while nothing but read-only tools has been called, and the model learns no more of the error than is safe.",
+    },
+  ],
+  examples: [
+    {
+      title: "Process a mail without obeying it",
+      yaml: `- id: work
+  type: plan
+  tools: [mail/read, calendar/create]
+- id: answer
+  type: llm
+  systemPrompt: Tell the user briefly what was done.`,
+    },
+  ],
+  notes: [
+    "Only what the user typed in this conversation is planned from: assistant turns, attachments and retrieved passages are left out.",
+    "Combine it with argument policies: they ask before a value from a document is used where it matters, such as a recipient or an amount.",
+  ],
+};
+
 const TRANSFORM: NodeTypeDoc = {
   type: "transform",
   title: "Transform",
@@ -2099,6 +2147,7 @@ export const NODE_TYPE_CATALOG: NodeTypeDoc[] = [
   RETRIEVAL,
   MEMORY,
   AGENT_HARNESS,
+  PLAN,
   TRANSFORM,
   TRIGGER,
   ASSISTANT_CONTEXT,

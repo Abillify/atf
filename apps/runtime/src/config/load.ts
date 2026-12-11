@@ -79,6 +79,7 @@ export const RUNTIME_SECRET_VARS = [
   "AUDIT_FORWARD_TOKEN",
   "ERASURE_RECEIPT_SIGNING_KEY",
   "RECEIPT_SIGNING_KEY",
+  "RECEIPT_PQ_SIGNING_KEY",
   "EVIDENCE_BUNDLE_SECRET",
   "EVIDENCE_SIGNING_KEY",
   "JWT_SECRET",
@@ -322,6 +323,9 @@ export function loadConfig(): AppConfig {
     ...(env.RECEIPT_SIGNING_KEY !== undefined
       ? { receiptSigningKey: env.RECEIPT_SIGNING_KEY }
       : {}),
+    ...(env.RECEIPT_PQ_SIGNING_KEY !== undefined
+      ? { receiptPqSigningKey: env.RECEIPT_PQ_SIGNING_KEY }
+      : {}),
     evidenceBundleSecret: env.EVIDENCE_BUNDLE_SECRET,
     ...(env.EVIDENCE_SIGNING_KEY !== undefined
       ? { evidenceSigningKey: env.EVIDENCE_SIGNING_KEY }
@@ -333,6 +337,7 @@ export function loadConfig(): AppConfig {
     co2GridCarbonIntensity: env.CO2_GRID_CARBON_INTENSITY,
     finopsBaselineModel: env.FINOPS_BASELINE_MODEL,
     batchApiEnabled: env.BATCH_API_ENABLED,
+    externalAgentsFile: env.EXTERNAL_AGENTS_FILE,
     a2aEnabled: env.A2A_ENABLED,
     alertSinks: env.ALERT_SINKS,
     co2EnergyFactors: env.CO2_ENERGY_FACTORS,
@@ -590,6 +595,8 @@ export function loadConfig(): AppConfig {
     jobRecoveryMaxAttempts: env.JOB_RECOVERY_MAX_ATTEMPTS,
     jobRecoveryLeaseMs: env.JOB_RECOVERY_LEASE_MS,
     jobRecoverySweepIntervalMs: env.JOB_RECOVERY_SWEEP_INTERVAL_MS,
+    durableRunsEnabled: env.DURABLE_RUNS_ENABLED,
+    durableApprovalTtlMs: env.DURABLE_APPROVAL_TTL_MS,
     ragEnabled: env.RAG_ENABLED,
     ragMaxDocuments: env.RAG_MAX_DOCUMENTS,
     clientToolsEnabled: env.CLIENT_TOOLS_ENABLED,

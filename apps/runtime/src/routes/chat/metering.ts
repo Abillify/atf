@@ -10,6 +10,9 @@
  *
  */
 
+import type { DurableJobs } from "../../durable/durable-jobs.js";
+import type { DurableRun } from "../../durable/durable-run.js";
+import type { GlobalJobRecovery } from "../../graph/flow-recovery.js";
 import { isStudioTestModel } from "../../graph/flow-registry-studio.js";
 import type { Context } from "hono";
 import {
@@ -170,6 +173,7 @@ export interface ChatRouterOptions {
     maxAttempts: number;
     leaseMs: number;
     contextSecret?: string;
+    durable?: DurableJobs;
   };
   /** Existing transaction HMAC secret used to attest persisted authorization context. */
   executionContextSecret?: string;
@@ -1232,7 +1236,9 @@ async function runJobAttempt(opts: {
   runtimeGuardrailOverride?: FlowGuardrailOverride;
   onUsage?: (usage: TokenUsage) => void;
   leaseMs?: number;
-}): Promise<{ responseText: string; hadError: boolean }> {
+  /** Keep a journal (ADR 0056); `resuming` when an earlier attempt began one. */
+  durable?: { jobs: DurableJobs; resuming: boolean };
+}): Promise<{ responseText: string; hadError: boolean; suspended?: boolean }> {
   const {
     jobId,
     jobStore,
@@ -1245,7 +1251,27 @@ async function runJobAttempt(opts: {
     runtimeGuardrailOverride,
     onUsage,
     leaseMs,
+    durable,
   } = opts;
+
+  // Aborts the attempt: a cancel, or a durable run that waits for a person.
+  const cancelController = new AbortController();
+  let run: DurableRun | undefined;
+  if (durable !== undefined) {
+    try {
+      run = await durable.jobs.open(jobId, requestCtx, durable.resuming, () =>
+        cancelController.abort(new Error("waiting for approval")),
+      );
+    } catch {
+      /* handled below: without its journal a job does not run */
+    }
+    if (run === undefined) {
+      const error =
+        "The journal of this job is unavailable. It was not run, so that nothing happens twice.";
+      await jobStore.fail(jobId, error);
+      return { responseText: error, hadError: true };
+    }
+  }
 
   await jobStore.markRunning(jobId, leaseMs);
   // Renews the lease well before it expires (a third of the lease window,
@@ -1290,7 +1316,6 @@ async function runJobAttempt(opts: {
   // on another replica cannot reach this controller — there the store-level
   // `cancelled` state plus the lifecycle guards settle the matter (see
   // `job-cancellation.ts`).
-  const cancelController = new AbortController();
   const unregisterCancel = registerJobAbortController(jobId, cancelController);
   requestCtx.abortSignal = combineAbortSignals(
     requestCtx.abortSignal,
@@ -1301,7 +1326,7 @@ async function runJobAttempt(opts: {
   let jobError = false;
   let jobUsage: TokenUsage | undefined;
   try {
-    await graphEngine.executeFlow(
+    const execute = () => graphEngine.executeFlow(
       flowToRun,
       messages,
       requestCtx,
@@ -1320,6 +1345,7 @@ async function runJobAttempt(opts: {
       monitoring,
       runtimeGuardrailOverride,
     );
+    await (run !== undefined ? run.execute(execute) : execute());
   } catch (err) {
     jobError = true;
     content.push(`[Error: ${err instanceof Error ? err.message : String(err)}]`);
@@ -1332,6 +1358,16 @@ async function runJobAttempt(opts: {
   // The harness is done publishing — persist the last snapshot before the
   // job settles so `GET /v1/jobs/:id` shows where the run actually ended.
   await progressThrottle.flush();
+
+  if (run?.suspended === true && durable !== undefined) {
+    // First the job, then the run: whoever continues it finds it waiting.
+    if (await jobStore.suspend(jobId)) {
+      await durable.jobs.suspend(jobId, requestCtx);
+    } else {
+      await durable.jobs.close(jobId); // cancelled meanwhile
+    }
+    return { responseText: "", hadError: false, suspended: true };
+  }
 
   const responseText = content.join("");
   const result: ChatCompletionResponse = {
@@ -1353,6 +1389,9 @@ async function runJobAttempt(opts: {
   } else {
     await jobStore.complete(jobId, result);
   }
+  await durable?.jobs.close(jobId).catch(() => {
+    /* the sweeper removes what is left */
+  });
   return { responseText, hadError: jobError };
 }
 
@@ -1379,7 +1418,7 @@ export async function dispatchAsyncJob(opts: {
   finalize: (responseText: string, hadError: boolean) => Promise<void>;
   setRunUsage: (usage: TokenUsage) => void;
   /** Durable Agent Runtime opt-in. Omit to keep the pre-existing (non-recoverable) behaviour. */
-  jobRecovery?: { maxAttempts: number; leaseMs: number; contextSecret?: string };
+  jobRecovery?: GlobalJobRecovery;
 }): Promise<Response> {
   const {
     ctx,
@@ -1403,7 +1442,15 @@ export async function dispatchAsyncJob(opts: {
   );
   const verifiedContext = createVerifiedExecutionContext(requestCtx, jobRecovery?.contextSecret);
   const recoveryContextAvailable = !contextRequiresAttestation(requestCtx) || verifiedContext !== undefined;
+  // A tenant without content logging keeps no journal either.
+  const durable =
+    recoveryContextAvailable && !isMetadataOnlyContentLogging(requestCtx.contentLogging)
+      ? jobRecovery?.durable
+      : undefined;
   const routingContext = {
+    ...(requestCtx.contentLogging !== undefined
+      ? { contentLogging: requestCtx.contentLogging }
+      : {}),
     ...(requestCtx.userName !== undefined ? { userName: requestCtx.userName } : {}),
     ...(requestCtx.chatId !== undefined ? { chatId: requestCtx.chatId } : {}),
     ...(requestCtx.sessionId !== undefined ? { sessionId: requestCtx.sessionId } : {}),
@@ -1427,6 +1474,7 @@ export async function dispatchAsyncJob(opts: {
                   ...(verifiedContext !== undefined ? { verifiedContext } : {}),
                   ...(Object.keys(routingContext).length > 0 ? { routingContext } : {}),
                 },
+                ...(durable !== undefined ? { durable: true } : {}),
               }
             : {}),
         }
@@ -1437,7 +1485,7 @@ export async function dispatchAsyncJob(opts: {
   // this attempt be orphaned by a crash) goes through `runJobAttempt`
   // directly via a separate `JobRetryRunner`, not through this function.
   void (async (): Promise<void> => {
-    const { responseText, hadError } = await runJobAttempt({
+    const { responseText, hadError, suspended } = await runJobAttempt({
       jobId,
       jobStore,
       graphEngine,
@@ -1449,7 +1497,9 @@ export async function dispatchAsyncJob(opts: {
       ...(runtimeGuardrailOverride !== undefined ? { runtimeGuardrailOverride } : {}),
       onUsage: setRunUsage,
       ...(jobRecovery !== undefined ? { leaseMs: jobRecovery.leaseMs } : {}),
+      ...(durable !== undefined ? { durable: { jobs: durable, resuming: false } } : {}),
     });
+    if (suspended === true) return;
     try {
       await finalize(responseText, hadError);
     } catch {
@@ -1498,6 +1548,7 @@ export function createJobRetryRunner(deps: {
   leaseMs: number;
   contextSecret?: string;
   executionIdPrefix?: string;
+  durable?: DurableJobs;
 }): (job: import("../../graph/job-store.js").JobRecord) => Promise<void> {
   return async (job): Promise<void> => {
     const payload = job.resumePayload;
@@ -1517,7 +1568,7 @@ export function createJobRetryRunner(deps: {
     }
     const routing = payload.routingContext;
     const requestCtx: RequestContext = {
-      ssoToken: "",
+      ssoToken: deps.durable?.takeToken(job.id) ?? "",
       executionId: `${deps.executionIdPrefix ?? "job-retry"}-${crypto.randomUUID()}`,
       ...(verified?.claims !== undefined ? { claims: verified.claims } : {}),
       ...(verified?.clientId !== undefined ? { clientId: verified.clientId } : {}),
@@ -1531,6 +1582,9 @@ export function createJobRetryRunner(deps: {
       ...(typeof routing?.messageId === "string" ? { messageId: routing.messageId } : {}),
       ...(typeof routing?.language === "string" ? { language: routing.language } : {}),
       ...(typeof routing?.plan === "string" ? { plan: routing.plan } : {}),
+      ...(routing?.contentLogging !== undefined
+        ? { contentLogging: routing.contentLogging }
+        : {}),
       ...(routing?.requestParams !== null && typeof routing?.requestParams === "object" && !Array.isArray(routing.requestParams)
         ? { requestParams: routing.requestParams }
         : {}),
@@ -1544,7 +1598,17 @@ export function createJobRetryRunner(deps: {
       );
       return;
     }
+    if (job.durable === true && deps.durable === undefined) {
+      await deps.jobStore.fail(
+        job.id,
+        "This job keeps a journal, but DURABLE_RUNS_ENABLED is off. It was not run again.",
+      );
+      return;
+    }
     await runJobAttempt({
+      ...(job.durable === true && deps.durable !== undefined
+        ? { durable: { jobs: deps.durable, resuming: true } }
+        : {}),
       jobId: job.id,
       jobStore: deps.jobStore,
       graphEngine: deps.graphEngine,

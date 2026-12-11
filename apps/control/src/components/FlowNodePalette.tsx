@@ -82,6 +82,11 @@ function nodeCatalog(): PaletteEntry[] {
     description: translate("flowNodePalette.node.agentHarnessDescription"),
   },
   {
+    type: "plan",
+    label: translate("flowNodePalette.node.plan"),
+    description: translate("flowNodePalette.node.planDescription"),
+  },
+  {
     type: "transform",
     label: translate("flowNodePalette.node.transform"),
     description: translate("flowNodePalette.node.transformDescription"),

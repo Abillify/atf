@@ -27,7 +27,7 @@ import type { RequestContext } from "../../types/monitoring.js";
 import type { Logger } from "../../observability/logger.js";
 import type { ReceiptSigningKey } from "../signing-key.js";
 import { InMemoryReceiptStore } from "../receipt-store.js";
-import { withDecisionReceipts } from "../receipts-engine-decorator.js";
+import { issueTraceReceipts, withDecisionReceipts } from "../receipts-engine-decorator.js";
 import type { DecisionReceiptDeps } from "../receipts-engine-decorator.js";
 
 const EXECUTION_ID = "11111111-2222-3333-4444-555555555555";
@@ -329,5 +329,17 @@ describe("withDecisionReceipts (Req 15.1)", () => {
       available: 1,
       queueLimit: 1,
     });
+  });
+});
+
+describe("issueTraceReceipts", () => {
+  test("names the parent after its kind and keeps one tool_call receipt per action", async () => {
+    const { deps } = makeDeps({ signingKey: await makeSigningKey() });
+    await issueTraceReceipts(makeTrace() as never, "agent/coder", makeCtx({ decisionReceiptId: "parent" }), deps, "agent_session");
+    const parent = deps.receiptStore.get("parent");
+    expect(parent?.payload.kind).toBe("agent_session");
+    const kinds = deps.receiptStore.byExecution(EXECUTION_ID).map((r) => r.payload.kind);
+    expect(kinds.filter((k) => k === "agent_session")).toHaveLength(1);
+    expect(kinds.filter((k) => k === "tool_call").length).toBeGreaterThan(0);
   });
 });

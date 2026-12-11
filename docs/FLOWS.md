@@ -20,6 +20,7 @@ Examples and a walkthrough: [`deploy/examples/flows/`](../deploy/examples/flows/
   - [`retrieval` — Retrieval](#retrieval-retrieval)
   - [`memory` — Memory](#memory-memory)
   - [`agent-harness` — Agent harness](#agent-harness-agent-harness)
+  - [`plan` — Plan](#plan-plan)
   - [`transform` — Transform](#transform-transform)
   - [`trigger` — Trigger](#trigger-trigger)
   - [`assistant-context` — Assistant context](#assistant-context-assistant-context)
@@ -171,6 +172,7 @@ These `config` keys apply to every node type.
 | [`retrieval`](#retrieval-retrieval) | RAG: embeds the query and injects the top-K chunks of one collection. |
 | [`memory`](#memory-memory) | Recalls long-term memories of the user/tenant for personalisation. |
 | [`agent-harness`](#agent-harness-agent-harness) | Planner/worker loop that delegates tasks to other nodes within budgets. |
+| [`plan`](#plan-plan) | Writes all tool work down as one program before any of it is read. |
 | [`transform`](#transform-transform) | Deterministic lookup/regex rules that add fields to `classification`. |
 | [`trigger`](#trigger-trigger) | Declares how the flow starts without a chat request (webhook or schedule). |
 | [`assistant-context`](#assistant-context-assistant-context) | Loads a personal assistant's identity, skills, inbox and credentials. |
@@ -685,6 +687,51 @@ Results either stay the delegated answers (`resultMode: delegated`, harness is t
 
 - The verifier is referenced only via `verification.target`; the Studio draws that link dashed.
 - `systemPrompt` steers the planner only. A plannerless harness (`config.plannerless: true`) never reads it — the wording of the actual work belongs on the `allowlist` nodes.
+
+### `plan` — Plan
+
+Writes all tool work down as one program before any of it is read.
+
+The model sees the user's own messages and the signatures of `tools`, and writes one program that does the job. The program then runs step by step with every call going through the usual approvals, policies and guardrails. Because the model decides before anything is read, a text hidden in a document or a tool result cannot change which calls are made.
+
+Inside the program, `extract({ text, fields })` lets a second model without tools read a text and return named values. The next `llm` node writes the answer; it must not have tools, and the flow does not load if it does.
+
+**When to use**
+
+- The flow reads content from outside (mail, web pages, uploads) and can also act (send, pay, change).
+- The job can be planned from the request alone. For open-ended research use an `agent-harness`.
+
+**Node fields**
+
+| Field | Use | Meaning for this type |
+| --- | --- | --- |
+| `tools` | required | The tools the program may call, each by its full ref; wildcards are not allowed. |
+| `llm` | recommended | The model that writes the program and reads texts for it. Writing programs needs a capable one. |
+| `systemPrompt` | optional | Guidance for writing the program, for instance what a tool's result looks like. Only `{{vars.…}}` placeholders are allowed: the others could bring in text the run has read. |
+| `overrides` | optional | Conditional variants of `llm`, `tools` and `systemPrompt`. |
+| `label` | optional | Human-readable name shown on the canvas, in lists and as the default progress text. Purely cosmetic — edges, templates and references address the node by its `id`. |
+
+**Settings (`config`)**
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `maxAttempts` | integer 1–5 | `3` | How often the model may write the program again after an error. Only while nothing but read-only tools has been called, and the model learns no more of the error than is safe. |
+
+**Example: Process a mail without obeying it**
+
+```yaml
+- id: work
+  type: plan
+  tools: [mail/read, calendar/create]
+- id: answer
+  type: llm
+  systemPrompt: Tell the user briefly what was done.
+```
+
+**Notes**
+
+- Only what the user typed in this conversation is planned from: assistant turns, attachments and retrieved passages are left out.
+- Combine it with argument policies: they ask before a value from a document is used where it matters, such as a recipient or an amount.
 
 ### `transform` — Transform
 

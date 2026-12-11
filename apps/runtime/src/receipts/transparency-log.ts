@@ -205,6 +205,100 @@ export async function subtreeRoot(
 }
 
 /**
+ * RFC 6962 tree that keeps the hash of every complete subtree, so a root or a
+ * proof costs O(log n) hashes instead of a walk over all leaves. `levels[k][i]`
+ * is the root of the leaves `[i·2^k, (i+1)·2^k)`; memory is about two hashes
+ * per leaf.
+ */
+export class MerkleTree {
+  private readonly levels: Uint8Array[][] = [[]];
+
+  get size(): number {
+    return this.leafHashes.length;
+  }
+
+  private get leafHashes(): Uint8Array[] {
+    return this.levels[0] as Uint8Array[];
+  }
+
+  /** Calls must not overlap: the caller serialises appends. */
+  async append(leafHash: Uint8Array): Promise<void> {
+    // Hash first, then publish, so a reader never meets a half-added leaf.
+    const added = [leafHash];
+    let hash = leafHash;
+    for (
+      let k = 0, index = this.size;
+      index % 2 === 1;
+      k += 1, index = (index - 1) / 2
+    ) {
+      hash = await merkleNodeHash(this.levels[k]?.[index - 1] as Uint8Array, hash);
+      added.push(hash);
+    }
+    added.forEach((h, k) => {
+      const level = this.levels[k];
+      if (level === undefined) this.levels[k] = [h];
+      else level.push(h);
+    });
+  }
+
+  /** Root of the leaves `[lo, hi)`, a range RFC 6962 splits off. */
+  private async range(lo: number, hi: number): Promise<Uint8Array> {
+    const n = hi - lo;
+    const k = Math.log2(n);
+    if (Number.isInteger(k) && lo % n === 0) {
+      const complete = this.levels[k]?.[lo / n];
+      if (complete !== undefined) return complete;
+    }
+    const mid = lo + splitPoint(n);
+    return merkleNodeHash(await this.range(lo, mid), await this.range(mid, hi));
+  }
+
+  async root(size: number = this.size): Promise<Uint8Array> {
+    if (!Number.isInteger(size) || size < 0 || size > this.size) {
+      throw new RangeError(`tree size ${size} out of range`);
+    }
+    // RFC 6962 leaves the empty tree undefined; use H(0x00) as a stable
+    // sentinel so sealed heads of an empty log still verify.
+    return size === 0 ? merkleLeafHash(new Uint8Array(0)) : this.range(0, size);
+  }
+
+  /** {@link inclusionProof} for the tree over the first `size` leaves. */
+  async inclusion(index: number, size: number): Promise<Uint8Array[]> {
+    const proof: Uint8Array[] = [];
+    let lo = 0;
+    let hi = size;
+    while (hi - lo > 1) {
+      const mid = lo + splitPoint(hi - lo);
+      if (index < mid) {
+        proof.push(await this.range(mid, hi));
+        hi = mid;
+      } else {
+        proof.push(await this.range(lo, mid));
+        lo = mid;
+      }
+    }
+    return proof.reverse();
+  }
+
+  /** {@link consistencyProof} as hex; undefined for sizes the tree never had. */
+  async consistency(first: number, second: number): Promise<string[] | undefined> {
+    const valid =
+      Number.isInteger(first) && Number.isInteger(second) &&
+      first >= 1 && second >= first && second <= this.size;
+    if (!valid) return undefined;
+    const sub = async (m: number, lo: number, hi: number, whole: boolean): Promise<Uint8Array[]> => {
+      const n = hi - lo;
+      if (m === n) return whole ? [] : [await this.range(lo, hi)];
+      const k = splitPoint(n);
+      return m <= k
+        ? [...(await sub(m, lo, lo + k, whole)), await this.range(lo + k, hi)]
+        : [...(await sub(m - k, lo + k, hi, false)), await this.range(lo, lo + k)];
+    };
+    return (await sub(first, 0, second, true)).map(bytesToHex);
+  }
+}
+
+/**
  * Verify an inclusion proof: recompute the root from `leaf`, `index` and the
  * proof path, and compare against `root`. `treeSize` bounds the walk exactly
  * like RFC 6962 §2.1.1 (the proof path alone is ambiguous without it).
@@ -219,13 +313,24 @@ export async function verifyInclusionProof(
   proof: readonly Uint8Array[],
   hashFn: (l: Uint8Array, r: Uint8Array) => Promise<Uint8Array>,
 ): Promise<boolean> {
-  if (treeSize <= 0 || index < 0 || index >= treeSize) return false;
+  const computed = await rootFromInclusionProof(leaf, index, treeSize, proof, hashFn);
+  return computed !== undefined && equalBytes(computed, root);
+}
+
+/** The root an inclusion proof leads to; undefined when it fits no tree. */
+export async function rootFromInclusionProof(
+  leaf: Uint8Array,
+  index: number,
+  treeSize: number,
+  proof: readonly Uint8Array[],
+  hashFn: (l: Uint8Array, r: Uint8Array) => Promise<Uint8Array>,
+): Promise<Uint8Array | undefined> {
+  if (!Number.isSafeInteger(treeSize) || !Number.isSafeInteger(index)) return undefined;
+  if (treeSize <= 0 || index < 0 || index >= treeSize) return undefined;
   const result = await recomputeRoot(leaf, index, treeSize, proof, 0, hashFn);
-  if (result === undefined) return false;
   // Every proof element must be consumed exactly once — extra or missing
   // hashes mean the proof does not match this (index, treeSize) pair.
-  if (result.used !== proof.length) return false;
-  return equalBytes(result.hash, root);
+  return result?.used === proof.length ? result.hash : undefined;
 }
 
 /**
@@ -433,6 +538,9 @@ export interface ReceiptLogEntry {
   appendedAt: string;
 }
 
+/** Where a receipt sits in the log, without its bytes. */
+export type ReceiptLogPosition = Omit<ReceiptLogEntry, "coseBytes">;
+
 export interface SignedTreeHead {
   treeSize: number;
   /** COSE_Sign1 over encodeTreeHead(...). */
@@ -461,9 +569,11 @@ export interface InclusionProofResult {
 
 export interface TransparencyLog {
   /** Append a receipt; returns its leaf entry. Idempotent per receipt id. */
-  append(receiptId: string, coseBytes: Uint8Array): Promise<ReceiptLogEntry>;
+  append(receiptId: string, coseBytes: Uint8Array): Promise<ReceiptLogPosition>;
   size(): number;
-  entryByReceiptId(receiptId: string): ReceiptLogEntry | undefined;
+  entryByReceiptId(receiptId: string): ReceiptLogPosition | undefined;
+  /** The logged receipt itself. */
+  receiptBytes(receiptId: string): Promise<Uint8Array | undefined>;
   /** Current (unsigned) tree head. */
   currentHead(): Promise<MerkleTreeHeadData>;
   /** Sign the current head and remember it as an audit anchor. */
@@ -489,15 +599,16 @@ export interface TransparencyLog {
 }
 
 /**
- * In-memory RFC-6962 append-only log. Every append recomputes the root
- * lazily (cached until the next append); sealed heads are kept for proof
+ * In-memory RFC-6962 append-only log. Sealed heads are kept for proof
  * verification against historical tree sizes.
  */
 export class InMemoryTransparencyLog implements TransparencyLog {
   private readonly entries: ReceiptLogEntry[] = [];
   private readonly byReceiptId = new Map<string, ReceiptLogEntry>();
   private readonly heads: SignedTreeHead[] = [];
-  private cachedRoot: Uint8Array | undefined;
+  private readonly tree = new MerkleTree();
+  /** Serialises appends: a leaf must be in the tree before the next starts. */
+  private appending: Promise<unknown> = Promise.resolve();
   private readonly sink: ReceiptLogSink | undefined;
   private readonly privateKey: CryptoKey;
   private readonly kid: string;
@@ -512,7 +623,13 @@ export class InMemoryTransparencyLog implements TransparencyLog {
     this.sink = sink;
   }
 
-  async append(
+  append(receiptId: string, coseBytes: Uint8Array): Promise<ReceiptLogEntry> {
+    const run = this.appending.then(() => this.appendNow(receiptId, coseBytes));
+    this.appending = run.catch(() => {});
+    return run;
+  }
+
+  private async appendNow(
     receiptId: string,
     coseBytes: Uint8Array,
   ): Promise<ReceiptLogEntry> {
@@ -526,9 +643,9 @@ export class InMemoryTransparencyLog implements TransparencyLog {
       leafHash,
       appendedAt: new Date().toISOString(),
     };
+    await this.tree.append(leafHash);
     this.entries.push(entry);
     this.byReceiptId.set(receiptId, entry);
-    this.cachedRoot = undefined;
     if (this.sink !== undefined) await this.sink.append(entry);
     return entry;
   }
@@ -559,10 +676,10 @@ export class InMemoryTransparencyLog implements TransparencyLog {
         leafHash: await merkleLeafHash(row.coseBytes),
         appendedAt: "",
       };
+      await this.tree.append(entry.leafHash);
       this.entries.push(entry);
       this.byReceiptId.set(row.receiptId, entry);
     }
-    this.cachedRoot = undefined;
     return this.entries.length;
   }
 
@@ -575,29 +692,16 @@ export class InMemoryTransparencyLog implements TransparencyLog {
   }
 
   async currentHead(): Promise<MerkleTreeHeadData> {
+    const treeSize = this.entries.length;
     return {
-      treeSize: this.entries.length,
-      rootHash: await this.rootHash(),
+      treeSize,
+      rootHash: await this.tree.root(treeSize),
       timestamp: new Date().toISOString(),
     };
   }
 
-  private async rootHash(): Promise<Uint8Array> {
-    if (this.entries.length === 0) {
-      // RFC 6962 leaves the empty tree undefined; use H(0x00) as a stable
-      // sentinel so sealed heads of an empty log still verify.
-      if (this.cachedRoot === undefined) {
-        this.cachedRoot = await merkleLeafHash(new Uint8Array(0));
-      }
-      return this.cachedRoot;
-    }
-    if (this.cachedRoot === undefined) {
-      this.cachedRoot = await subtreeRoot(
-        this.entries.map((e) => e.leafHash),
-        merkleNodeHash,
-      );
-    }
-    return this.cachedRoot;
+  async receiptBytes(receiptId: string): Promise<Uint8Array | undefined> {
+    return this.byReceiptId.get(receiptId)?.coseBytes;
   }
 
   async sealTreeHead(): Promise<SignedTreeHead> {
@@ -628,8 +732,7 @@ export class InMemoryTransparencyLog implements TransparencyLog {
     if (entry === undefined) return undefined;
     const size = treeSize ?? this.latestTreeHead()?.treeSize ?? this.entries.length;
     if (size <= entry.seq || size > this.entries.length) return undefined;
-    const leaves = this.entries.slice(0, size).map((e) => e.leafHash);
-    const proof = await inclusionProof(leaves, entry.seq, merkleNodeHash);
+    const proof = await this.tree.inclusion(entry.seq, size);
     return {
       leafIndex: entry.seq,
       treeSize: size,
@@ -638,22 +741,8 @@ export class InMemoryTransparencyLog implements TransparencyLog {
   }
 
   consistency(first: number, second: number): Promise<string[] | undefined> {
-    return consistencyOf(this.entries, first, second);
+    return this.tree.consistency(first, second);
   }
-}
-
-/** {@link TransparencyLog.consistency} over a list of entries. */
-export async function consistencyOf(
-  entries: readonly ReceiptLogEntry[],
-  first: number,
-  second: number,
-): Promise<string[] | undefined> {
-  const valid =
-    Number.isInteger(first) && Number.isInteger(second) &&
-    first >= 1 && second >= first && second <= entries.length;
-  if (!valid) return undefined;
-  const leaves = entries.slice(0, second).map((e) => e.leafHash);
-  return (await consistencyProof(leaves, first, merkleNodeHash)).map(bytesToHex);
 }
 
 // ---------------------------------------------------------------------------

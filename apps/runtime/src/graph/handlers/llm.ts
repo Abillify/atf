@@ -342,7 +342,22 @@ export function createLlmNodeHandler(
       imageInspectionEnabled,
       imageInspectionToolName,
       imageEditToolName,
-    } = await setupLlmTools({ runtime, node, state, resolved });
+    } = await (async () => {
+      // After a `plan` node (ADR 0058) whoever reads what the tools returned
+      // must not be able to act on it — also not with tools the request, the
+      // assistant or a node setting would add.
+      if (runtime.planRan !== true)
+        return setupLlmTools({ runtime, node, state, resolved });
+      const none = await setupLlmTools({
+        runtime, node, state, resolved: { ...resolved, tools: [] },
+      });
+      return {
+        ...none,
+        aiTools: undefined,
+        activeToolKeys: undefined,
+        imageInspectionEnabled: false,
+      };
+    })();
 
     const effectiveParams = filterLlmParameters(
       llmConfig.parameters as Record<string, unknown> | undefined,

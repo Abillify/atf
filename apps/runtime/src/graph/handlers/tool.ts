@@ -18,6 +18,7 @@ import type { ToolResultEntry } from "../../types/monitoring.js";
 import type { StreamError } from "../../types/openai.js";
 import {
   enforceTaintApproval,
+  taintApprovalNotice,
   taintGuardForNode,
 } from "../execution-taint.js";
 import {
@@ -37,6 +38,7 @@ import {
 } from "../reranker.js";
 import { buildGroundingSections } from "../rag-grounding.js";
 import { toolFailureClassFromContent } from "../message-mapping.js";
+import { approvalForCall } from "../call-approval.js";
 import { approvalOwnerKey, approvalRequestedBy, approvalRequesterIds } from "../approval-gate.js";
 import { getPiiContextScope, getPiiToolBoundary } from "../pii-tool-boundary.js";
 import { checkExternalStructured } from "../external-guardrails.js";
@@ -60,6 +62,7 @@ import {
 import { labelToolResult, registerToolResult } from "../provenance/collect.js";
 import {
   argumentPolicyGuardForRuntime,
+  argumentApprovalNotice,
   enforceArgumentPolicies,
   policyForbidsCall,
 } from "../provenance/enforce.js";
@@ -299,6 +302,31 @@ export function createToolNodeHandler(
                     },
                   )
                 : undefined;
+            // One call gets one card, with every reason a human is asked for.
+            const argumentGuard = argumentPolicyGuardForRuntime(
+              runtime,
+              node.id,
+            );
+            const taintGuard = taintGuardForNode(runtime, node.id);
+            const toolAnnotations = () =>
+              runtime.mcpWrapper
+                ?.getFilteredToolSchema(serverName, bareName, {
+                  authToken: runtime.ctx.ssoToken,
+                  requestParams: runtime.ctx.requestParams,
+                })
+                .then((schema) => schema.annotations)
+                .catch(() => undefined);
+            const annotations =
+              taintGuard?.taint.tainted === true
+                ? await toolAnnotations()
+                : undefined;
+            const callApproval = approvalForCall(
+              () => [
+                argumentApprovalNotice(argumentGuard, toolRef, args, runtime.ctx),
+                taintApprovalNotice(taintGuard, toolRef, annotations),
+              ],
+              policyApproval?.timeoutMs,
+            );
             const needsApproval =
               runtime.authorizationEnabled !== false &&
               approvalGate !== undefined &&
@@ -308,7 +336,7 @@ export function createToolNodeHandler(
             if (needsApproval) {
               const requestedBy = approvalRequestedBy(runtime.ctx);
               const ownerKey = approvalOwnerKey(runtime.ctx);
-              const decision = await approvalGate.request(
+              const decision = await callApproval.gate(approvalGate).request(
                 {
                   executionId: runtime.ctx.executionId,
                   nodeId: node.id,
@@ -381,13 +409,9 @@ export function createToolNodeHandler(
             // argument's VALUE comes from a trusted origin. Inert unless the
             // loaded policy uses `argumentRules` and this execution carries
             // the provenance registry that implies.
-            const argumentGuard = argumentPolicyGuardForRuntime(
-              runtime,
-              node.id,
-            );
             if (argumentGuard !== undefined) {
               const argDecision = await enforceArgumentPolicies(
-                argumentGuard,
+                callApproval.guard(argumentGuard),
                 {
                   toolRef,
                   nodeId: node.id,
@@ -418,20 +442,13 @@ export function createToolNodeHandler(
 
             // Taint: after an injection finding earlier in this run, a tool
             // that is not declared read-only needs human approval.
-            const taintGuard = taintGuardForNode(runtime, node.id);
             if (taintGuard?.taint.tainted === true) {
-              const annotations = await runtime.mcpWrapper
-                .getFilteredToolSchema(serverName, bareName, {
-                  authToken: runtime.ctx.ssoToken,
-                  requestParams: runtime.ctx.requestParams,
-                })
-                .then((schema) => schema.annotations)
-                .catch(() => undefined);
-              const taintDecision = await enforceTaintApproval(taintGuard, {
+              const taintDecision = await enforceTaintApproval(
+                callApproval.guard(taintGuard), {
                 toolRef,
                 nodeId: node.id,
                 args,
-                annotations,
+                annotations: annotations ?? (await toolAnnotations()),
                 ctx: runtime.ctx,
               });
               if (!taintDecision.allowed) {

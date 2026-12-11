@@ -41,7 +41,7 @@ export interface AutoEvalOptions {
 }
 
 /** Human-readable reason labels for the judge prompt. */
-const REASON_LABEL: Record<FeedbackReason, string> = {
+export const REASON_LABEL: Record<FeedbackReason, string> = {
   wrong_data: "wrong or invented data/numbers",
   incomplete: "incomplete answer",
   wrong_action: "wrong action or tool",

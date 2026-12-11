@@ -86,6 +86,8 @@ import {
 export type JobStatus =
   | "queued"
   | "running"
+  /** A durable run that waits for a person (ADR 0056); see {@link JobStore.suspend}. */
+  | "waiting_approval"
   | "completed"
   | "failed"
   /** Terminal state reached via {@link JobStore.cancel}; never overwritten. */
@@ -111,6 +113,7 @@ export interface JobResumePayload {
     language?: string;
     plan?: string;
     requestParams?: Record<string, unknown>;
+    contentLogging?: "full" | "metadata-only";
   };
 }
 
@@ -143,6 +146,8 @@ export interface JobRecord {
   leaseExpiresAt?: string;
   /** Present when the job was submitted with retry enabled (`maxAttempts > 1`). */
   resumePayload?: JobResumePayload;
+  /** The job keeps a journal and must not start over without it. */
+  durable?: boolean;
   /**
    * Latest agent-harness progress snapshot, written at most every 2 s while
    * the job runs. Present once the harness has emitted its first progress
@@ -222,6 +227,10 @@ export function createProgressWriteThrottle(opts: {
   };
 }
 
+function isCancellable(status: JobStatus): boolean {
+  return status === "queued" || status === "running" || status === "waiting_approval";
+}
+
 export interface JobStore {
   /** Creates a queued job and returns its record. */
   create(input: {
@@ -232,6 +241,7 @@ export interface JobStore {
     maxAttempts?: number;
     /** Required when `maxAttempts > 1` — the retry has nothing to re-run without it. */
     resumePayload?: JobResumePayload;
+    durable?: boolean;
   }): JobRecord | Promise<JobRecord>;
   /**
    * Marks a job running and starts its lease. `leaseMs` bounds how long the
@@ -263,6 +273,13 @@ export interface JobStore {
    * {@link fail} instead.
    */
   requeueForRetry(id: string): JobRecord | undefined | Promise<JobRecord | undefined>;
+  /**
+   * Parks a `running` job as `waiting_approval`: no lease, so it is not
+   * mistaken for a crash. {@link resume} queues it again, without using up an
+   * attempt. Both return false when the job is in another state.
+   */
+  suspend(id: string): boolean | Promise<boolean>;
+  resume(id: string): JobRecord | undefined | Promise<JobRecord | undefined>;
   /** Stores a successful result and marks the job completed. */
   complete(id: string, result: ChatCompletionResponse): void | Promise<void>;
   /** Marks a job failed with an error message. */
@@ -335,6 +352,7 @@ export class InMemoryJobStore implements JobStore {
     owner?: string;
     maxAttempts?: number;
     resumePayload?: JobResumePayload;
+    durable?: boolean;
   }): JobRecord {
     const ts = this.nowIso();
     const rec: JobRecord = {
@@ -349,6 +367,7 @@ export class InMemoryJobStore implements JobStore {
       ...(input.resumePayload !== undefined
         ? { resumePayload: input.resumePayload }
         : {}),
+      ...(input.durable === true ? { durable: true } : {}),
     };
     this.jobs.set(input.id, rec);
     this.prune();
@@ -402,6 +421,23 @@ export class InMemoryJobStore implements JobStore {
     return j;
   }
 
+  suspend(id: string): boolean {
+    const j = this.jobs.get(id);
+    if (j?.status !== "running") return false;
+    j.status = "waiting_approval";
+    j.updatedAt = this.nowIso();
+    delete j.leaseExpiresAt;
+    return true;
+  }
+
+  resume(id: string): JobRecord | undefined {
+    const j = this.jobs.get(id);
+    if (j?.status !== "waiting_approval") return undefined;
+    j.status = "queued";
+    j.updatedAt = this.nowIso();
+    return j;
+  }
+
   complete(id: string, result: ChatCompletionResponse): void {
     const j = this.jobs.get(id);
     if (j === undefined) return;
@@ -427,7 +463,7 @@ export class InMemoryJobStore implements JobStore {
   cancel(id: string): boolean {
     const j = this.jobs.get(id);
     if (j === undefined) return false;
-    if (j.status !== "queued" && j.status !== "running") return false;
+    if (!isCancellable(j.status)) return false;
     j.status = "cancelled";
     j.updatedAt = this.nowIso();
     delete j.leaseExpiresAt;
@@ -504,6 +540,7 @@ export class RedisJobStore implements JobStore {
     owner?: string;
     maxAttempts?: number;
     resumePayload?: JobResumePayload;
+    durable?: boolean;
   }): Promise<JobRecord> {
     const ts = new Date().toISOString();
     const rec: JobRecord = {
@@ -518,6 +555,7 @@ export class RedisJobStore implements JobStore {
       ...(input.resumePayload !== undefined
         ? { resumePayload: input.resumePayload }
         : {}),
+      ...(input.durable === true ? { durable: true } : {}),
     };
     try {
       await this.client.send("SET", [
@@ -688,6 +726,32 @@ export class RedisJobStore implements JobStore {
     }
   }
 
+  /** Moves a job from one state to another; undefined when it is not in `from`. */
+  private async move(
+    id: string,
+    from: JobStatus,
+    to: JobStatus,
+  ): Promise<JobRecord | undefined> {
+    let moved: JobRecord | undefined;
+    await this.mutate(id, (r) => {
+      if (r.status !== from) return;
+      r.status = to;
+      delete r.leaseExpiresAt;
+      moved = r;
+    });
+    return moved;
+  }
+
+  async suspend(id: string): Promise<boolean> {
+    const moved = await this.move(id, "running", "waiting_approval");
+    await this.removeFromRunningIndex(id);
+    return moved !== undefined;
+  }
+
+  resume(id: string): Promise<JobRecord | undefined> {
+    return this.move(id, "waiting_approval", "queued");
+  }
+
   async complete(id: string, result: ChatCompletionResponse): Promise<void> {
     await this.mutate(
       id,
@@ -717,7 +781,7 @@ export class RedisJobStore implements JobStore {
   async cancel(id: string): Promise<boolean> {
     const rec = await this.get(id);
     if (rec === undefined) return false;
-    if (rec.status !== "queued" && rec.status !== "running") return false;
+    if (!isCancellable(rec.status)) return false;
     await this.mutate(id, (r) => {
       r.status = "cancelled";
       delete r.leaseExpiresAt;

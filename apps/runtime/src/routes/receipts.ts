@@ -8,6 +8,7 @@
  *   GET /v1/receipts/:id          — one signed receipt (COSE_Sign1 + payload)
  *   GET /v1/receipts/:id/proof    — Merkle inclusion proof + signed tree head
  *                                   (`?tree_size=` for an earlier sealed head)
+ *   GET /v1/receipts/:id/scitt    — the receipt as RFC 9943 Transparent Statement
  *   GET /v1/transparency/head        — latest signed tree head
  *   GET /v1/transparency/consistency — proof that the log only grew (witnesses)
  *
@@ -21,12 +22,19 @@
  */
 
 import { Hono } from "hono";
-import { base64UrlEncode } from "@atf/security-kit";
+import { base64UrlEncode, cborDecodeSign1 } from "@atf/security-kit";
 import type { AuthContext, AuthPrincipal } from "../middleware/auth.js";
 import { AUTH_PRINCIPAL_KEY } from "../middleware/auth.js";
+import { STATEMENT_MEDIA_TYPE, transparentStatement, type LogSigner } from "../receipts/scitt.js";
 import { decodeReceiptPayload } from "../receipts/receipt-builder.js";
+import type { ReceiptSaltStore } from "../receipts/commitments.js";
 import type { ReceiptStore } from "../receipts/receipt-store.js";
-import type { TransparencyLog } from "../receipts/transparency-log.js";
+import {
+  decodeTreeHead,
+  type InclusionProofResult,
+  type SignedTreeHead,
+  type TransparencyLog,
+} from "../receipts/transparency-log.js";
 import type { SignedDecisionReceipt } from "../receipts/types.js";
 
 // ---------------------------------------------------------------------------
@@ -46,10 +54,37 @@ function principalTenant(
   return tenant !== undefined && tenant !== "" ? tenant : undefined;
 }
 
+/** A sealed tree head that covers the receipt, and its proof against it. */
+async function proven(
+  log: TransparencyLog,
+  receiptId: string,
+  wanted: string | undefined,
+): Promise<{ head: SignedTreeHead; proof: InclusionProofResult } | { missing: string }> {
+  const entry = log.entryByReceiptId(receiptId);
+  // The receipt is live in this replica's store but was never appended to
+  // the log (append failed at issuance) — no honest proof exists.
+  if (entry === undefined) return { missing: "This receipt is not part of the transparency log." };
+  let head = log.latestTreeHead();
+  if (wanted !== undefined) {
+    // The head a witness has signed, rather than the latest one.
+    head = log.treeHeads().find((h) => String(h.treeSize) === wanted);
+    if (head === undefined || head.treeSize <= entry.seq)
+      return { missing: "No sealed tree head of this size covers the receipt." };
+  } else if (head === undefined || head.treeSize <= entry.seq) {
+    head = await log.sealTreeHead();
+  }
+  const proof = await log.proofForReceipt(receiptId, head.treeSize);
+  return proof === undefined ? { missing: "No inclusion proof available yet." } : { head, proof };
+}
+
 export interface ReceiptsRouterDeps {
   receiptStore: ReceiptStore;
   /** Absent when the transparency log is unavailable — proofs return 503. */
   transparencyLog?: TransparencyLog;
+  /** Salts of the receipts' commitments; erased independently of them. */
+  saltStore?: ReceiptSaltStore;
+  /** What the log signs its root with, for `/scitt`. */
+  logSigners?: readonly LogSigner[];
 }
 
 /**
@@ -59,7 +94,13 @@ export interface ReceiptsRouterDeps {
  */
 export function createReceiptsRouter(deps: ReceiptsRouterDeps): Hono<AuthContext> {
   const router = new Hono<AuthContext>();
-  const { receiptStore, transparencyLog } = deps;
+  const { receiptStore, transparencyLog, saltStore, logSigners = [] } = deps;
+
+  /** Present until retention or an erasure request removed it. */
+  async function disclosureOf(executionId: string) {
+    const disclosure = await saltStore?.get(executionId).catch(() => undefined);
+    return disclosure === undefined ? {} : { disclosure };
+  }
 
   /**
    * Resolve one receipt: the bounded in-memory store first, then the
@@ -68,14 +109,17 @@ export function createReceiptsRouter(deps: ReceiptsRouterDeps): Hono<AuthContext
    * replica restarted (Req 15.4). The caller applies the same tenant check
    * to both sources.
    */
-  function resolveReceipt(receiptId: string): SignedDecisionReceipt | undefined {
+  async function resolveReceipt(
+    receiptId: string,
+  ): Promise<SignedDecisionReceipt | undefined> {
     const live = receiptStore.get(receiptId);
     if (live !== undefined) return live;
-    const entry = transparencyLog?.entryByReceiptId(receiptId);
-    if (entry === undefined) return undefined;
-    const payload = decodeReceiptPayload(entry.coseBytes);
+    if (transparencyLog?.entryByReceiptId(receiptId) === undefined) return undefined;
+    const coseBytes = await transparencyLog.receiptBytes(receiptId);
+    if (coseBytes === undefined) return undefined;
+    const payload = decodeReceiptPayload(coseBytes);
     if (payload === undefined || payload.receipt_id !== receiptId) return undefined;
-    return { payload, coseBytes: entry.coseBytes };
+    return { payload, coseBytes };
   }
 
   /**
@@ -88,7 +132,7 @@ export function createReceiptsRouter(deps: ReceiptsRouterDeps): Hono<AuthContext
   async function resolveShared(
     receiptId: string,
   ): Promise<SignedDecisionReceipt | undefined> {
-    const local = resolveReceipt(receiptId);
+    const local = await resolveReceipt(receiptId);
     if (local !== undefined || transparencyLog?.refresh === undefined) return local;
     try {
       await transparencyLog.refresh();
@@ -100,7 +144,7 @@ export function createReceiptsRouter(deps: ReceiptsRouterDeps): Hono<AuthContext
 
   // Collection view for the trace viewer (Req 15.7): every receipt issued for
   // one execution, parent receipt first. Tenant-scoped like the single-read.
-  router.get("/v1/receipts", (ctx) => {
+  router.get("/v1/receipts", async (ctx) => {
     const tenant = principalTenant(ctx.get(AUTH_PRINCIPAL_KEY));
     if (tenant === undefined) {
       return ctx.json(
@@ -127,7 +171,11 @@ export function createReceiptsRouter(deps: ReceiptsRouterDeps): Hono<AuthContext
         cose_base64: base64UrlEncode(r.coseBytes),
         payload: r.payload,
       }));
-    return ctx.json({ execution_id: executionId, receipts });
+    return ctx.json({
+      execution_id: executionId,
+      receipts,
+      ...(receipts.length > 0 ? await disclosureOf(executionId) : {}),
+    });
   });
 
   router.get("/v1/receipts/:id", async (ctx) => {
@@ -149,13 +197,14 @@ export function createReceiptsRouter(deps: ReceiptsRouterDeps): Hono<AuthContext
       receipt_id: receipt.payload.receipt_id,
       cose_base64: base64UrlEncode(receipt.coseBytes),
       payload: receipt.payload,
+      ...(await disclosureOf(receipt.payload.execution_id)),
     });
   });
 
   // RFC-6962 inclusion proof for one receipt, anchored at a signed tree head.
   // When no sealed head covers the entry yet, seal the current tree on demand
   // so the proof is always verifiable offline against the JWKS key.
-  router.get("/v1/receipts/:id/proof", async (ctx) => {
+  router.get("/v1/receipts/:id/:form{proof|scitt}", async (ctx) => {
     const tenant = principalTenant(ctx.get(AUTH_PRINCIPAL_KEY));
     if (tenant === undefined) {
       return ctx.json(
@@ -170,7 +219,8 @@ export function createReceiptsRouter(deps: ReceiptsRouterDeps): Hono<AuthContext
     if (receipt === undefined || receipt.payload.tenant_id !== tenant) {
       return ctx.json(error("Receipt not found.", "not_found_error"), 404);
     }
-    if (transparencyLog === undefined) {
+    const scitt = ctx.req.param("form") === "scitt";
+    if (transparencyLog === undefined || (scitt && logSigners.length === 0)) {
       return ctx.json(
         error(
           "The transparency log is not available on this replica.",
@@ -179,42 +229,27 @@ export function createReceiptsRouter(deps: ReceiptsRouterDeps): Hono<AuthContext
         503,
       );
     }
-    const receiptId = receipt.payload.receipt_id;
-    const entry = transparencyLog.entryByReceiptId(receiptId);
-    if (entry === undefined) {
-      // The receipt is live in this replica's store but was never appended to
-      // the log (append failed at issuance) — no honest proof exists.
-      return ctx.json(
-        error(
-          "This receipt is not part of the transparency log.",
-          "not_found_error",
-        ),
-        404,
-      );
+    const found = await proven(
+      transparencyLog,
+      receipt.payload.receipt_id,
+      ctx.req.query("tree_size"),
+    );
+    if ("missing" in found) {
+      return ctx.json(error(found.missing, "not_found_error"), 404);
     }
-    let head = transparencyLog.latestTreeHead();
-    const wanted = ctx.req.query("tree_size");
-    if (wanted !== undefined) {
-      // The head a witness has signed, rather than the latest one.
-      head = transparencyLog.treeHeads().find((h) => String(h.treeSize) === wanted);
-      if (head === undefined || head.treeSize <= entry.seq) {
-        return ctx.json(
-          error("No sealed tree head of this size covers the receipt.", "not_found_error"),
-          404,
-        );
-      }
-    } else if (head === undefined || head.treeSize <= entry.seq) {
-      head = await transparencyLog.sealTreeHead();
-    }
-    const proof = await transparencyLog.proofForReceipt(receiptId, head.treeSize);
-    if (proof === undefined) {
-      return ctx.json(
-        error("No inclusion proof available yet.", "not_found_error"),
-        404,
+    const { head, proof } = found;
+    if (scitt) {
+      const statement = await transparentStatement(
+        receipt.coseBytes,
+        receipt.payload.execution_id,
+        decodeTreeHead(cborDecodeSign1(head.coseBytes).payload).rootHash,
+        proof,
+        logSigners,
       );
+      return ctx.body(statement.slice(), 200, { "Content-Type": STATEMENT_MEDIA_TYPE });
     }
     return ctx.json({
-      receipt_id: receiptId,
+      receipt_id: receipt.payload.receipt_id,
       proof: {
         leaf_index: proof.leafIndex,
         tree_size: proof.treeSize,

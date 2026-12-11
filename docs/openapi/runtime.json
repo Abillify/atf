@@ -18,6 +18,9 @@
       "name": "Admin"
     },
     {
+      "name": "Agent sessions"
+    },
+    {
       "name": "Assistants"
     },
     {
@@ -1219,6 +1222,237 @@
         "x-enabled-when": "config.batchApiEnabled === true && deps.storeFactory !== undefined"
       }
     },
+    "/v1/agent-sessions": {
+      "post": {
+        "tags": [
+          "Agent sessions"
+        ],
+        "summary": "Sessions of external agents (EXTERNAL_AGENTS_FILE, experimental); a session belongs to whoever opened it",
+        "operationId": "post__v1_agent_sessions",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "agentSessions !== undefined"
+      },
+      "get": {
+        "tags": [
+          "Agent sessions"
+        ],
+        "summary": "Sessions of external agents (EXTERNAL_AGENTS_FILE, experimental); a session belongs to whoever opened it",
+        "operationId": "get__v1_agent_sessions",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "agentSessions !== undefined"
+      }
+    },
+    "/v1/agent-sessions/{id}": {
+      "get": {
+        "tags": [
+          "Agent sessions"
+        ],
+        "summary": "Sessions of external agents (EXTERNAL_AGENTS_FILE, experimental); a session belongs to whoever opened it",
+        "operationId": "get__v1_agent_sessions_id_",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "agentSessions !== undefined"
+      },
+      "delete": {
+        "tags": [
+          "Agent sessions"
+        ],
+        "summary": "Sessions of external agents (EXTERNAL_AGENTS_FILE, experimental); a session belongs to whoever opened it",
+        "operationId": "delete__v1_agent_sessions_id_",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "agentSessions !== undefined"
+      }
+    },
+    "/v1/agent-sessions/{id}/mcp": {
+      "post": {
+        "tags": [
+          "Agent sessions"
+        ],
+        "summary": "Sessions of external agents (EXTERNAL_AGENTS_FILE, experimental); a session belongs to whoever opened it",
+        "operationId": "post__v1_agent_sessions_id_mcp",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "agentSessions !== undefined"
+      }
+    },
     "/v1/embeddings": {
       "post": {
         "tags": [
@@ -1444,16 +1678,24 @@
         "x-enabled-when": "receiptsEnabled && receiptStore !== undefined"
       }
     },
-    "/v1/receipts/{id}/proof": {
+    "/v1/receipts/{id}/{form}": {
       "get": {
         "tags": [
           "Security"
         ],
         "summary": "Decision receipts: signed receipt and Merkle inclusion proof",
-        "operationId": "get__v1_receipts_id_proof",
+        "operationId": "get__v1_receipts_id_form_",
         "parameters": [
           {
             "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "form",
             "in": "path",
             "required": true,
             "schema": {

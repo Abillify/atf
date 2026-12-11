@@ -20,12 +20,9 @@
  *      request auto-resolves to *deny* (fail-closed: a consequential action is
  *      never taken on silence).
  *
- * The registry is in-process (per replica). A run that is awaiting approval is
- * pinned to the replica that opened its stream, which is the natural ownership
- * for a synchronous HTTP/SSE request — the same Promise that the stream awaits
- * is the one a reviewer resolves. Cross-replica resolution would require the
- * durable-checkpoint interrupt/resume path and is out of scope here; this slice
- * delivers the guarantee for the common single-stream case.
+ * The registry is in-process (per replica): the Promise a run awaits lives on
+ * the replica that opened its stream. `distributed-approval.ts` lets a reviewer
+ * decide on any replica.
  *
  * The decision logic ({@link toolRequiresApproval}) is pure and exported, so
  * matching is fully unit-testable. No `any` at module boundaries.
@@ -124,11 +121,36 @@ export function approvalOwnerKey(ctx: { ssoToken?: string }): string | undefined
 export function approvalRequesterIds(ctx: {
   userEmail?: string;
   userId?: string;
-}): { requesterIds?: string[] } {
+  approvalSubject?: string;
+}): { requesterIds?: string[]; ownerSubject?: string } {
   const ids = [ctx.userId, ctx.userEmail]
     .map((id) => id?.trim().toLowerCase())
     .filter((id): id is string => id !== undefined && id !== "");
-  return ids.length > 0 ? { requesterIds: [...new Set(ids)] } : {};
+  return {
+    ...(ids.length > 0 ? { requesterIds: [...new Set(ids)] } : {}),
+    ...(ctx.approvalSubject !== undefined
+      ? { ownerSubject: ctx.approvalSubject }
+      : {}),
+  };
+}
+
+/**
+ * Hash of a verified identity, or nothing when the token names no subject.
+ * Only call it with claims the auth middleware has verified.
+ */
+export function approvalSubjectFields(
+  claims: Record<string, unknown> | null | undefined,
+  tenantId: string | undefined,
+): { approvalSubject?: string } {
+  const sub = claims?.sub;
+  if (typeof sub !== "string" || sub === "") return {};
+  const iss = typeof claims?.iss === "string" ? claims.iss : "";
+  return {
+    approvalSubject: crypto
+      .createHash("sha256")
+      .update(JSON.stringify([iss, tenantId ?? "", sub]))
+      .digest("hex"),
+  };
 }
 
 /**
@@ -152,6 +174,8 @@ export function isSelfApproval(
 // ---------------------------------------------------------------------------
 
 export interface ApprovalRequest {
+  /** Id to use, when the approval already has one (durable runs). */
+  id?: string;
   /** Execution this approval belongs to. */
   executionId: string;
   /** Node that wants to call the tool. */
@@ -192,6 +216,8 @@ export interface ApprovalRequest {
    * approvals — unlike the operator plane, which sees all.
    */
   ownerKey?: string;
+  /** Verified identity of the requester, hashed ({@link approvalSubjectFields}). */
+  ownerSubject?: string;
   /** See {@link approvalRequesterIds}. */
   requesterIds?: string[];
 }
@@ -387,12 +413,16 @@ const DENIAL_MEMORY_CAP = 2000;
  * Makes approvals idempotent per logical call — (executionId, tool, args),
  * where free-text rationale args (`reason`, …) do not count.
  *
+ * One approval lets exactly one call run. Only a denial is shared.
+ *
  * N-33: after a denial the model emitted the same write call three times in
  * one step; each became its own pending approval, so a user who had just said
  * "no" got three fresh cards and could approve exactly what they rejected.
  *
- *  - An identical call while one is pending joins that approval (one card,
- *    one decision for all of them; `notify` is not called again).
+ *  - An identical call while one is pending waits for that decision without a
+ *    card of its own. It never runs: a denial applies to it too, and an
+ *    approval covers only the call the reviewer saw (its rationale args may
+ *    differ from the joined call's).
  *  - An identical call after a human denial/timeout in the same execution is
  *    denied at once, without asking again.
  *
@@ -446,7 +476,16 @@ export function idempotentApprovalGate(
           tool: req.tool,
           executionId: req.executionId,
         });
-        return joined;
+        return joined.then((decision) =>
+          decision.approved
+            ? {
+                approved: false,
+                reason:
+                  "An identical call in this run was approved and runs once. This duplicate was NOT executed; use the result of the other call.",
+                ...(decision.by !== undefined ? { by: decision.by } : {}),
+              }
+            : decision,
+        );
       }
       const p = gate.request(req, notify).then((decision) => {
         inFlight.delete(key);
@@ -502,7 +541,7 @@ class ApprovalRegistryImpl implements ApprovalRegistry {
     req: ApprovalRequest,
     notify?: ApprovalListener,
   ): Promise<ApprovalDecision> {
-    const id = crypto.randomUUID();
+    const id = req.id ?? crypto.randomUUID();
     const effectiveTimeoutMs = req.timeoutMs ?? this.timeoutMs;
     const requestedMs = Date.now();
     // The gate auto-denies at requestedAt + effectiveTimeoutMs. Expose that as

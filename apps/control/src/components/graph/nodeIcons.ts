@@ -15,6 +15,7 @@ import {
   GitFork,
   GraduationCap,
   IdCard,
+  ListChecks,
   type LucideIcon,
   Shuffle,
   Split,
@@ -42,6 +43,8 @@ export function nodeTypeIcon(type: NodeVisualType | undefined): LucideIcon {
       return Database;
     case "agent-harness":
       return Bot;
+    case "plan":
+      return ListChecks;
     case "transform":
       return Shuffle;
     case "trigger":

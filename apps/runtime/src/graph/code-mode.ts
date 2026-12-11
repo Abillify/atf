@@ -38,20 +38,23 @@ import type { ToolSet } from "ai";
 import type { FlowNode } from "../types/flow.js";
 import type { AssistantAutonomy, AssistantScope } from "../assistants/types.js";
 import type { ExecRuntime } from "./exec-runtime.js";
+import { approvalForCall } from "./call-approval.js";
 import { approvalOwnerKey, approvalRequestedBy, approvalRequesterIds } from "./approval-gate.js";
 import { policyRequiresToolApproval } from "../compliance/policy-evaluator.js";
 import {
   argumentPolicyGuardForRuntime,
+  argumentApprovalNotice,
   enforceArgumentPolicies,
   policyForbidsCall,
 } from "./provenance/enforce.js";
 import { labelToolResult, registerToolResult } from "./provenance/collect.js";
 import { labelFor, type ProvenanceLabel } from "./provenance/labels.js";
 import type { OriginInfo, ProvenanceRegistry } from "./provenance/registry.js";
-import { runDataflowProgram, type DataflowOutcome } from "./dataflow/interpret.js";
+import { runDataflowProgram, type DataflowAnswer, type DataflowOutcome } from "./dataflow/interpret.js";
 import { ProgramSyntaxError } from "./dataflow/parse.js";
 import {
   enforceTaintApproval,
+  taintApprovalNotice,
   taintGuardForNode,
 } from "./execution-taint.js";
 import { enrichToolArguments, groundToolResult } from "./tool-context.js";
@@ -292,6 +295,16 @@ export function createToolBridge(deps: {
 ) => Promise<BridgeAnswer> {
   const { runtime, node, mcpWrapper, allowedSet } = deps;
   const refuse = (error: string): BridgeAnswer => ({ ok: false, error });
+  const toolAnnotations = async (toolRef: string) => {
+    const { serverName, bareName } = splitToolRef(toolRef);
+    return mcpWrapper
+      .getFilteredToolSchema(serverName, bareName, {
+        authToken: runtime.ctx.ssoToken,
+        requestParams: runtime.ctx.requestParams,
+      })
+      .then((schema) => schema.annotations)
+      .catch(() => undefined);
+  };
   const recordBridge = (outcome: string): void => {
     runtime.metrics.recordCounter("aiperator_code_mode_bridge_total", { outcome });
   };
@@ -336,6 +349,21 @@ export function createToolBridge(deps: {
                 : {}),
             })
           : undefined;
+      // One call gets one card, with every reason a human is asked for.
+      const argumentGuard =
+        argumentPolicyGuardForRuntime(policyRuntime, node.id);
+      const taintGuard = taintGuardForNode(runtime, node.id);
+      const annotations =
+        taintGuard?.taint.tainted === true
+          ? await toolAnnotations(toolRef)
+          : undefined;
+      const callApproval = approvalForCall(
+        () => [
+          argumentApprovalNotice(argumentGuard, toolRef, args, runtime.ctx),
+          taintApprovalNotice(taintGuard, toolRef, annotations),
+        ],
+        policyApproval?.timeoutMs,
+      );
       const needsApproval =
         runtime.authorizationEnabled !== false &&
         approvalGate !== undefined &&
@@ -346,7 +374,7 @@ export function createToolBridge(deps: {
       if (needsApproval && approvalGate !== undefined) {
         const requestedBy = approvalRequestedBy(runtime.ctx);
         const ownerKey = approvalOwnerKey(runtime.ctx);
-        const decision = await approvalGate.request(
+        const decision = await callApproval.gate(approvalGate).request(
           {
             executionId: runtime.ctx.executionId,
             nodeId: node.id,
@@ -391,9 +419,9 @@ export function createToolBridge(deps: {
       }
 
       // Argument policies (ADR-0047).
-      const argumentGuard = argumentPolicyGuardForRuntime(policyRuntime, node.id);
       if (argumentGuard !== undefined) {
-        const argDecision = await enforceArgumentPolicies(argumentGuard, {
+        const argDecision = await enforceArgumentPolicies(
+          callApproval.guard(argumentGuard), {
           toolRef,
           nodeId: node.id,
           args,
@@ -408,21 +436,13 @@ export function createToolBridge(deps: {
       }
 
       // Taint: after an injection finding, a non-read-only tool needs approval.
-      const taintGuard = taintGuardForNode(runtime, node.id);
       if (taintGuard?.taint.tainted === true) {
-        const { serverName, bareName } = splitToolRef(toolRef);
-        const annotations = await mcpWrapper
-          .getFilteredToolSchema(serverName, bareName, {
-            authToken: runtime.ctx.ssoToken,
-            requestParams: runtime.ctx.requestParams,
-          })
-          .then((schema) => schema.annotations)
-          .catch(() => undefined);
-        const taintDecision = await enforceTaintApproval(taintGuard, {
+        const taintDecision = await enforceTaintApproval(
+          callApproval.guard(taintGuard), {
           toolRef,
           nodeId: node.id,
           args,
-          annotations,
+          annotations: annotations ?? (await toolAnnotations(toolRef)),
           ctx: runtime.ctx,
         });
         if (!taintDecision.allowed) {
@@ -642,20 +662,47 @@ function withOrigins(
   return Object.create(runtime, { provenance: { value: provenance } }) as ExecRuntime;
 }
 
+/** A function of the host a program may call besides its tools. */
+export type ProgramFunction = (args: Record<string, unknown>) => Promise<DataflowAnswer>;
+
+/** What became of a dataflow program. */
+export interface DataflowRun {
+  /** For the model that gets to read the outcome. */
+  result: { status: string; message?: string; emitted?: string; calls?: number; logs?: string[] };
+  /** Tool calls in order, refused ones included. */
+  calls: { tool: string; ok: boolean }[];
+  /**
+   * The error, when it consists of nothing but our own words: a mistake in the
+   * program, as opposed to a text a tool or a document had a part in.
+   */
+  programError?: string;
+}
+
 /** One run of the dataflow engine (ADR 0054): in process, no container. */
-async function runDataflowMode(
-  hooks: CodeModeToolHooks,
+export async function runDataflow(
+  hooks: Pick<CodeModeToolHooks, "runtime" | "node">,
   allowedSet: ReadonlySet<string>,
   source: string,
-): Promise<unknown> {
+  functions: ReadonlyMap<string, ProgramFunction> = new Map(),
+): Promise<DataflowRun> {
   const { runtime, node } = hooks;
   const mcpWrapper = runtime.mcpWrapper;
   if (mcpWrapper === undefined) {
-    return { status: "unavailable", message: "No MCP tools are connected on this run." };
+    return {
+      result: { status: "unavailable", message: "No MCP tools are connected on this run." },
+      calls: [],
+    };
   }
   const bridge = createToolBridge({ runtime, node, mcpWrapper, allowedSet });
   const tools = new Map<string, string>();
   for (const [toolRef, fn] of toolFunctionNames([...allowedSet])) tools.set(fn, toolRef);
+  const own = new Map<string, ProgramFunction>();
+  for (const [name, run] of functions) {
+    // No tool ref contains a colon in front: the two cannot be mixed up.
+    own.set(`:${name}`, run);
+    tools.set(name, `:${name}`);
+  }
+  const made: DataflowRun["calls"] = [];
   let calls = 0;
   let outcome: DataflowOutcome;
   try {
@@ -675,7 +722,10 @@ async function runDataflowMode(
             error: `The program may make at most ${CODE_MODE_MAX_CALLS} tool calls.`,
           };
         }
+        const run = own.get(toolRef);
+        if (run !== undefined) return run(args);
         const out = await bridge(toolRef, args, originAt);
+        made.push({ tool: toolRef, ok: out.ok });
         return out.ok
           ? { ok: true, content: out.content, label: { origin: out.label.trust, sources: out.label.sources } }
           : out;
@@ -683,7 +733,11 @@ async function runDataflowMode(
     });
   } catch (err) {
     if (!(err instanceof ProgramSyntaxError)) throw err;
-    return { status: "program_error", message: err.message };
+    return {
+      result: { status: "program_error", message: err.message },
+      calls: made,
+      programError: err.message,
+    };
   }
   runtime.onNodeDiagnostic?.(node.id, {
     level: outcome.error === undefined ? "info" : "warn",
@@ -709,16 +763,24 @@ async function runDataflowMode(
   }
   const extra = logs.length > 0 ? { logs } : {};
   if (outcome.error !== undefined) {
-    return { status: "program_error", message: outcome.error.text, ...extra };
-  }
-  if (outcome.emitted === undefined) {
     return {
-      status: "no_result",
-      message: "The program finished without calling emit(value), so there is no result.",
-      ...extra,
+      result: { status: "program_error", message: outcome.error.text, ...extra },
+      calls: made,
+      ...(outcome.error.label.origin === "trusted" ? { programError: outcome.error.text } : {}),
     };
   }
-  return { status: "completed", emitted: boundEmitted(outcome.emitted.value), calls, ...extra };
+  if (outcome.emitted === undefined) {
+    const message = "The program finished without calling emit(value), so there is no result.";
+    return {
+      result: { status: "no_result", message, ...extra },
+      calls: made,
+      programError: message,
+    };
+  }
+  return {
+    result: { status: "completed", emitted: boundEmitted(outcome.emitted.value), calls, ...extra },
+    calls: made,
+  };
 }
 
 /**
@@ -752,7 +814,7 @@ async function runCodeModeProgram(
     };
   }
   if (hooks.engine === "dataflow") {
-    return runDataflowMode(hooks, allowedSet, source);
+    return (await runDataflow(hooks, allowedSet, source)).result;
   }
   const { sandbox, scope, autonomy, assistantActive } = hooks;
   if (

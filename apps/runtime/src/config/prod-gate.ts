@@ -597,6 +597,15 @@ export function checkProductionReadiness(
     else warnings.push(msg);
   }
 
+  // ADR 0049: ATF governs the actions of an external agent, not where it runs.
+  // The regulated presets promise more than that, in every environment.
+  if (regulatedPreset && config.externalAgentsFile !== undefined) {
+    fatal.push(
+      `${presetPrefix}EXTERNAL_AGENTS_FILE is set. Sessions of external agents are not ` +
+        "available under a regulated preset. Unset it or use another profile.",
+    );
+  }
+
   // Egress_Guard: an empty EGRESS_ALLOWED_HOSTS means "any public host". The
   // guard still blocks private and metadata ranges, but a flow, tool or MCP
   // server can reach every public destination — which is not what a record of

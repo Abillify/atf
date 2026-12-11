@@ -38,6 +38,8 @@ import { parseFlowFile, resolveConfigFile } from "../src/util/parse-flow-file.js
 import { validateFlow } from "../src/graph/flow-validator.js";
 import { lintFlow, type LintOptions } from "../src/graph/flow-lint.js";
 import { validateFlowSource } from "../src/graph/flow-parser/validate.js";
+import { verdictOf, type UserVerdict } from "../src/eval/auto-eval.js";
+import type { ExecutionFeedback } from "../src/feedback/execution-feedback.js";
 import {
   resolveFlowIncludes,
   resolveRawFlowVariables,
@@ -54,11 +56,13 @@ import {
   BENCH_DIR_NAME,
   BENCH_FILE_SUFFIX,
   loadBenchFile,
+  unreadyCases,
   type BenchFile,
 } from "../src/eval/bench-contract.js";
 import {
   appendCapturedCases,
   captureBenchCase,
+  capturedExecutions,
   renderBenchFile,
   type CapturedBenchCase,
 } from "../src/eval/bench-capture.js";
@@ -157,6 +161,8 @@ interface ParsedArgs {
   baseRef?: string;
   /** bench capture: execution ids to capture (repeatable). */
   executions: string[];
+  /** bench capture: capture the answers of this flow that users rated down. */
+  rejectedFlow?: string;
   /** bench capture: append to an existing bench file instead of failing. */
   append: boolean;
   /** bench capture: allow personal data in the captured input. */
@@ -222,6 +228,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (a === "--since" && i + 1 < args.length) { result.since = args[++i] ?? ""; i++; continue; }
     if (a === "--base-ref" && i + 1 < args.length) { result.baseRef = args[++i] ?? ""; i++; continue; }
     if (a === "--execution" && i + 1 < args.length) { result.executions.push(args[++i] ?? ""); i++; continue; }
+    if (a === "--rejected" && i + 1 < args.length) { result.rejectedFlow = args[++i] ?? ""; i++; continue; }
     if (a === "--append") { result.append = true; i++; continue; }
     if (a === "--allow-raw") { result.allowRaw = true; i++; continue; }
     if (a === "--labels" && i + 1 < args.length) { result.labels = args[++i] ?? ""; i++; continue; }
@@ -1219,8 +1226,9 @@ async function cmdCitationsImpact(args: ParsedArgs): Promise<number> {
  * contract BEFORE anything is written.
  */
 async function cmdBenchCapture(args: ParsedArgs): Promise<number> {
-  if (args.executions.length === 0) {
-    console.error(`${fail} bench capture requires at least one --execution <id>: bench capture --execution <id> --out <file>`);
+  const { rejectedFlow } = args;
+  if ((args.executions.length === 0) === (rejectedFlow === undefined)) {
+    console.error(`${fail} bench capture requires either --execution <id> (repeatable) or --rejected <flowId>, and --out <file>`);
     return 1;
   }
   if (!args.out) {
@@ -1228,8 +1236,33 @@ async function cmdBenchCapture(args: ParsedArgs): Promise<number> {
     return 1;
   }
 
+  // Answers users rated down, with what they said about them.
+  const verdicts = new Map<string, UserVerdict>();
+  if (rejectedFlow !== undefined) {
+    const query = new URLSearchParams({ flowId: rejectedFlow, limit: "1000" });
+    if (args.since) query.set("since", args.since);
+    const url = `${args.server}/optimizer/feedback?${query}`;
+    const { status, data } = await api("GET", url, args.token);
+    const entries = (data as { feedback?: ExecutionFeedback[] } | null)?.feedback;
+    if (status !== 200 || !Array.isArray(entries)) {
+      console.error(`${fail} Could not load the ratings from ${url} (HTTP ${status})`);
+      return 1;
+    }
+    const known = fs.existsSync(args.out)
+      ? capturedExecutions(fs.readFileSync(args.out, "utf8"))
+      : new Set<string>();
+    for (const id of new Set(entries.map((e) => e.executionId))) {
+      const verdict = verdictOf(entries.filter((e) => e.executionId === id));
+      if (verdict?.rating === "down" && !known.has(id)) verdicts.set(id, verdict);
+    }
+    if (verdicts.size === 0) {
+      console.log(`${ok} No new rejected answers for flow ${bold(rejectedFlow)}`);
+      return 0;
+    }
+  }
+
   const traces: DebugTrace[] = [];
-  for (const executionId of args.executions) {
+  for (const executionId of [...args.executions, ...verdicts.keys()]) {
     const url = `${args.server}/monitoring/debug/${encodeURIComponent(executionId)}`;
     const { status, data } = await api("GET", url, args.token);
     if (status !== 200) {
@@ -1238,6 +1271,11 @@ async function cmdBenchCapture(args: ParsedArgs): Promise<number> {
         (data as { error?: { message?: string } }).error?.message
           ? `: ${(data as { error: { message?: string } }).error.message}`
           : "";
+      // A trace lives shorter than a rating.
+      if (status === 404 && verdicts.has(executionId)) {
+        console.error(`${warn} Skipped ${executionId}: its trace is gone`);
+        continue;
+      }
       console.error(`${fail} Could not load execution ${executionId} from ${url} (HTTP ${status})${message}`);
       return 1;
     }
@@ -1256,13 +1294,25 @@ async function cmdBenchCapture(args: ParsedArgs): Promise<number> {
       console.error(`${fail} Executions span multiple flows (${JSON.stringify(flow)} and ${JSON.stringify(trace.flow_id)}) — one bench file holds one flow's cases.`);
       return 1;
     }
-    const result = captureBenchCase(trace, { allowRaw: args.allowRaw });
+    const rejected = verdicts.get(trace.execution_id);
+    const result = captureBenchCase(trace, {
+      allowRaw: args.allowRaw,
+      ...(rejected !== undefined ? { rejected } : {}),
+    });
+    if (!result.ok && rejected !== undefined) {
+      console.error(`${warn} Skipped ${result.error}`);
+      continue;
+    }
     if (!result.ok) {
       console.error(`${fail} ${result.error}`);
       return 1;
     }
     for (const warning of result.warnings) console.error(`${warn} ${warning}`);
     captured.push(result.captured);
+  }
+  if (captured.length === 0) {
+    console.error(`${fail} Nothing could be captured.`);
+    return 1;
   }
   const flowId = flow ?? "";
 
@@ -1686,6 +1736,12 @@ async function cmdFlowsRelease(args: ParsedArgs): Promise<number> {
     bench = loadBenchFile(benchPath);
   } catch (err) {
     console.error(`${fail} ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+  const unready = unreadyCases(bench);
+  if (unready.length > 0) {
+    console.error(`${fail} ${benchPath}: ${unready.length} case(s) are not ready to gate a release:`);
+    for (const reason of unready) console.error(`    ${reason}`);
     return 1;
   }
   if (bench.flow !== flowId) {
@@ -2119,7 +2175,7 @@ ${bold("Commands:")}
   ${bold("verify-bundle")} <bundle.json>      Verify a signed Evidence Bundle offline (--jwks Ed25519 / --secret legacy HMAC)
   ${bold("flows release")} <flowId>          Run a flow's bench file against a server as a release gate (--flows-dir, --base, --baseline; the flow's slo supplies thresholds the bench file omits)
   ${bold("citations impact")}               List past answers whose cited passages changed or disappeared (--since, --base-ref)
-  ${bold("bench capture")}                 Turn executions into bench cases for flows release (--execution, --out, --append, --allow-raw)
+  ${bold("bench capture")}                 Turn executions into bench cases for flows release (--execution or --rejected, --out, --append, --allow-raw)
   ${bold("policy suggest")}               Suggest a tool policy in observe mode from exported debug traces (--traces, --tools, --out)
   ${bold("policy prove")}                 Check invariants over tools, flows and policies by bounded enumeration (--invariants, --flows-dir, --tools, --signing-key-file, --out)
   ${bold("judge calibrate")}              Score judge verdicts against human labels: Cohen's κ + Spearman ρ (--labels <file>)
@@ -2141,6 +2197,7 @@ ${bold("Options:")}
   --since <90d|RFC3339>             Start of the citation impact window (citations impact; default: 90d)
   --base-ref <ref>                  Restrict the citation impact to one document (citations impact)
   --execution <id>                  Execution to capture, repeatable (bench capture)
+  --rejected <flowId>               Capture the answers users rated down (bench capture; --since <timestamp>); they block a release until reviewed
   --append                          Add captured cases to an existing bench file (bench capture; without it an existing file is refused)
   --allow-raw                       Keep personal data in captured inputs (bench capture; refused without it)
   --invariants <file>               Invariants to check (policy prove)
