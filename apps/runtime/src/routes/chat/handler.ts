@@ -757,10 +757,21 @@ export function buildRequestContext(opts: {
   // every deployment. Consequently `allowLanguages` in flows/access.yaml is a
   // routing convenience, NOT a security boundary — it is client-controlled by
   // construction. Do not use it as the only constraint on a sensitive flow.
-  const language =
-    (typeof metadata.language === "string"
+  // `metadata.locale` is the ISO-locale spelling some clients send;
+  // `metadata.language` is the ATF-native key. Both feed `ctx.language`, which
+  // routing (`whenLanguage`) reads. Only a language the client declared in the
+  // body sets `languageDeclared` and so the answer-language prompt guidance:
+  // a browser's Accept-Language says nothing about the language a user writes
+  // in, and forcing it would answer a German question in English.
+  const declaredLanguage =
+    (typeof metadata.language === "string" && metadata.language.trim() !== ""
       ? metadata.language
       : undefined) ??
+    (typeof metadata.locale === "string" && metadata.locale.trim() !== ""
+      ? metadata.locale
+      : undefined);
+  const language =
+    declaredLanguage ??
     (opts.acceptLanguage
       ? opts.acceptLanguage.split(",")[0]?.split(";")[0]?.trim()
       : undefined);
@@ -861,6 +872,7 @@ export function buildRequestContext(opts: {
     role,
     groups,
     language,
+    ...(declaredLanguage !== undefined ? { languageDeclared: true } : {}),
     plan,
     requestParams:
       Object.keys(requestParams).length > 0 ? requestParams : undefined,

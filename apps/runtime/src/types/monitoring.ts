@@ -333,9 +333,17 @@ export interface AgentExecutionContext {
   requestParams?: Record<string, unknown>;
   /**
    * Preferred language / locale string, e.g. "de", "en-US".
-   * Extracted from requestParams["language"] or Accept-Language header.
+   * Extracted from metadata.language, metadata.locale or the Accept-Language
+   * header, in that order.
    */
   language?: string;
+  /**
+   * True when {@link language} was declared in the request body
+   * (metadata.language / metadata.locale) rather than taken from
+   * Accept-Language. Only a declared language makes the LLM node instruct the
+   * model to answer in it.
+   */
+  languageDeclared?: boolean;
   /**
    * User-tier or subscription plan, e.g. "free", "pro", "enterprise".
    * Extracted from requestParams["plan"] or a JWT claim.
