@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "ATF External Guardrail API",
-    "version": "0.34.0",
+    "version": "0.35.0",
     "description": "Protocol contract that an external guardrail provider must implement to be reachable from the ATF runtime via GUARDRAIL_PROVIDERS. The runtime is the client: for every configured direction (input, output, tool_input, tool_output) it POSTs one JSON check request to the provider URL and expects one JSON verdict. Calls go through the protected egress HTTP client with a per-provider timeout; on timeout, transport error or invalid response the provider's failMode decides (open = allow, closed = block). This fragment documents the contract only — it is not served by any ATF service and is not part of the openapi:check compatibility gates."
   },
   "servers": [

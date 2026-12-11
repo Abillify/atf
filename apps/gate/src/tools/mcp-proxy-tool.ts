@@ -280,7 +280,7 @@ export class McpProxyToolExecutor implements ToolExecutor {
       },
     });
     const client = new Client(
-      { name: "mcpgate-proxy", version: "0.34.0" },
+      { name: "mcpgate-proxy", version: "0.35.0" },
       { capabilities: {} },
     );
 
