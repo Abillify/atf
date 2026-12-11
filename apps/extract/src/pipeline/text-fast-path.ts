@@ -157,6 +157,39 @@ function headingLevel(numbering: string): number {
   return Math.min(9, Math.max(1, depth));
 }
 
+/** A heading is at least this much larger than the body text of its page. */
+const HEADING_SIZE_RATIO = 1.1;
+
+/** The line height most of the page's text is set in. */
+function bodyLineHeight(analysis: PageAnalysis): number {
+  const lines = [...analysis.lines].sort((a, b) => a.height - b.height);
+  const total = lines.reduce((n, l) => n + l.text.length, 0);
+  let seen = 0;
+  for (const line of lines) {
+    seen += line.text.length;
+    if (seen >= total / 2) return line.height;
+  }
+  return 0;
+}
+
+/**
+ * A heading without a (full) number, told by its size. The level is a guess
+ * from how much larger it is: one page does not show the document's outline.
+ */
+function headingBySize(
+  analyzed: AnalyzedBlock,
+  bodyHeight: number,
+): { level: number; numbering?: string; text: string } | null {
+  if (bodyHeight <= 0 || analyzed.lines.length > 3) return null;
+  const ratio = Math.min(...analyzed.lines.map((l) => l.height)) / bodyHeight;
+  const text = analyzed.text.replace(/\s+/g, " ").trim();
+  if (ratio < HEADING_SIZE_RATIO || !/\p{L}/u.test(text)) return null;
+  const numbering = /^(\d+(?:\.\d+)*)\.?\s+\S/.exec(text)?.[1];
+  return numbering !== undefined
+    ? { level: headingLevel(numbering), numbering, text: stripNumbering(text, numbering) }
+    : { level: ratio >= 1.7 ? 1 : ratio >= 1.25 ? 2 : 3, text };
+}
+
 /** Is this analyzed line a heading candidate (starts with a numbering prefix)? */
 function headingFor(
   line: AnalyzedLine,
@@ -186,6 +219,8 @@ function headingFor(
  * Mapping, per analyzed block:
  *   - a block whose single line is a numbered heading → a `heading` block with
  *     the numbering and the implied level;
+ *   - a block of up to three lines set larger than the body → a `heading`
+ *     block, its level guessed from the size;
  *   - a block whose lines all start with a list marker (and there is more than
  *     one such line) → a `list` block, ordered when the markers are numeric;
  *   - otherwise → a `paragraph` block carrying the block's text verbatim.
@@ -198,10 +233,11 @@ export function buildTextFastPathBlocks(analysis: PageAnalysis, page: number): B
   const blocks: Block[] = [];
   let ordinal = 0;
 
+  const bodyHeight = bodyLineHeight(analysis);
   for (const analyzed of analysis.blocks) {
     ordinal += 1;
     const id = `p${page}-b${ordinal}`;
-    const built = blockFor(analyzed, analysis.headingCandidates, page, id);
+    const built = blockFor(analyzed, analysis.headingCandidates, bodyHeight, page, id);
     if (built !== null) blocks.push(built);
   }
 
@@ -212,6 +248,7 @@ export function buildTextFastPathBlocks(analysis: PageAnalysis, page: number): B
 function blockFor(
   analyzed: AnalyzedBlock,
   headingCandidates: readonly HeadingCandidate[],
+  bodyHeight: number,
   page: number,
   id: string,
 ): Block | null {
@@ -239,6 +276,12 @@ function blockFor(
         };
       }
     }
+  }
+
+  // ── heading: set larger than the body text ───────────────────────────────
+  const bySize = headingBySize(analyzed, bodyHeight);
+  if (bySize !== null) {
+    return { id, page, type: "heading", source: "text-layer", bbox: analyzed.bbox, ...bySize };
   }
 
   // ── list: every line starts with a marker and there is more than one ─────
@@ -378,6 +421,30 @@ const MIN_TABULAR_LINES = 3;
 const FIGURE_CAPTION = /^\s*(?:abbildung|abb\.|bild|grafik|figure|fig\.|diagramm)\s*\d+/imu;
 const TABLE_CAPTION = /^\s*(?:tabelle|tab\.|table)\s*\d+/imu;
 
+/** Horizontal gap (normalised page width) between two cells of their own. */
+const CELL_GAP = 0.01;
+/** A list marker standing alone, with its item's text as a line of its own. */
+const BARE_MARKER = /^\s*(?:[-•·*–▪◦o]|\(?[\p{L}\p{N}]{1,3}[.)])\s*$/u;
+
+/** How many lines have another line beside them: rows of a table, or columns. */
+function rowsOfSeparateLines(analysis: PageAnalysis): number {
+  const lines = analysis.lines.filter((l) => !BARE_MARKER.test(l.text));
+  let rows = 0;
+  let lastRowY = Number.NEGATIVE_INFINITY;
+  for (const line of [...lines].sort((a, b) => a.bbox[1] - b.bbox[1])) {
+    if (line.bbox[1] < lastRowY) continue;
+    const beside = lines.some(
+      (other) =>
+        other.bbox[0] - line.bbox[2] > CELL_GAP &&
+        Math.abs(other.bbox[1] - line.bbox[1]) < line.height / 2,
+    );
+    if (!beside) continue;
+    rows += 1;
+    lastRowY = line.bbox[1] + line.height / 2;
+  }
+  return rows;
+}
+
 /** Table/figure candidates the fast path must not swallow. */
 export interface FastPathCandidates {
   /** Column-aligned lines or a table caption: a table vision must structure. */
@@ -394,6 +461,9 @@ export interface FastPathCandidates {
  *   - a *text* table (a table whose cells are real text, so its ink lies inside
  *     the text blocks): several lines whose words are separated by wide
  *     column gaps, or a `Tabelle n` caption;
+ *   - a table poppler took apart: it usually makes every cell a block of its
+ *     own, so the columns show as lines next to each other, not as gaps inside
+ *     one line;
  *   - a figure announced by its caption (`Abbildung n`), whose graphic may be
  *     too faint for the ink gate.
  *
@@ -412,7 +482,10 @@ export function detectFastPathCandidates(analysis: PageAnalysis, rawText: string
     if (gaps >= 2) tabularLines += 1;
   }
   return {
-    table: tabularLines >= MIN_TABULAR_LINES || TABLE_CAPTION.test(rawText),
+    table:
+      tabularLines >= MIN_TABULAR_LINES ||
+      rowsOfSeparateLines(analysis) >= MIN_TABULAR_LINES ||
+      TABLE_CAPTION.test(rawText),
     figure: FIGURE_CAPTION.test(rawText),
   };
 }
