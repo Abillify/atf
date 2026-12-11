@@ -46,6 +46,19 @@ describe("createGuardrailPolicy", () => {
     expect(policy.resolve("my-flow")).toBeUndefined();
   });
 
+  it("resolves the script-drift section, per flow and by wildcard", () => {
+    const llm = { provider: "awseu", model: "haiku" };
+    writePolicy({
+      rules: [
+        { flow: "special-flow", scriptDrift: { enabled: true, llm } },
+        { flow: "*", scriptDrift: { enabled: false } },
+      ],
+    });
+    const policy = createGuardrailPolicy(tmpDir);
+    expect(policy.resolve("special-flow")?.scriptDrift).toEqual({ enabled: true, llm });
+    expect(policy.resolve("other")?.scriptDrift).toEqual({ enabled: false });
+  });
+
   it("returns exact-match rule over wildcard", () => {
     writePolicy({
       rules: [

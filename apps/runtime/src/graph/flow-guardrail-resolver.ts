@@ -25,6 +25,7 @@
  */
 
 import type { Logger } from "../observability/logger.js";
+import type { ScriptDriftConfig } from "./script-drift.js";
 import {
   createOutputGuardrail,
   createToolEgressGuardrail,
@@ -46,6 +47,8 @@ import type {
 export interface FlowGuardrailOverride {
   output?: OutputGuardrail | null;
   egress?: ToolEgressGuardrail | null;
+  /** Script-drift guard; has no global default. */
+  scriptDrift?: ScriptDriftConfig;
 }
 
 export interface FlowGuardrailResolver {
@@ -125,6 +128,11 @@ class FlowGuardrailResolverImpl implements FlowGuardrailResolver {
               mergeConfig(policyOverride.egress, this.defaults.egress),
               this.logger,
             ) ?? null);
+    }
+
+    if (policyOverride.scriptDrift !== undefined) {
+      touched = true;
+      result.scriptDrift = policyOverride.scriptDrift;
     }
 
     return touched ? result : undefined;

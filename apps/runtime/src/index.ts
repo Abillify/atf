@@ -633,6 +633,7 @@ if (import.meta.main) {
       ragEmbedder,
       reranker,
       outputGuardrail,
+      scriptDriftFor: (flowId) => guardrailPolicy.resolve(flowId)?.scriptDrift,
       toolEgressGuardrail,
       approvalGate,
       groundednessGate,

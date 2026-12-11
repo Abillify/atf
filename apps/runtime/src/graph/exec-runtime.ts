@@ -546,6 +546,8 @@ export interface ExecRuntime {
   approvalGate?: ApprovalRegistry;
   /** Optional egress DLP guardrail applied to outbound tool-call arguments. */
   toolEgressGuardrail?: ToolEgressGuardrail;
+  /** Replaces CJK fragments in answers of another language (per-flow policy). */
+  scriptDrift?: import("./script-drift.js").ScriptDriftConfig;
   /**
    * Surfaces a pending approval to the client (SSE `approval_required` chunk).
    * Synchronous so it can be used as the gate's notify listener; the engine

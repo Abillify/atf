@@ -193,6 +193,8 @@ export interface GraphEngineOptions {
   semanticCache?: SemanticCache;
   globalLimiter?: DistributedConcurrencyLimiter;
   outputGuardrail?: OutputGuardrail;
+  /** Script-drift policy of a flow, for runs without a guardrail override. */
+  scriptDriftFor?: (flowId: string) => import("../script-drift.js").ScriptDriftConfig | undefined;
   approvalGate?: ApprovalRegistry;
   groundednessGate?: GroundednessGate;
   embedder?: Embedder;
@@ -276,6 +278,9 @@ class GraphEngineServiceImpl implements GraphEngineService {
   private readonly globalLimiter: DistributedConcurrencyLimiter | undefined;
   /** Optional output guardrail (PII redaction + blocklist) applied to streamed text. */
   private readonly outputGuardrail: OutputGuardrail | undefined;
+  private readonly scriptDriftFor:
+    | ((flowId: string) => import("../script-drift.js").ScriptDriftConfig | undefined)
+    | undefined;
   /** Optional human-in-the-loop approval gate for consequential tool calls. */
   private readonly approvalGate: ApprovalRegistry | undefined;
   /** Optional groundedness/citation gate (anti-hallucination). */
@@ -364,6 +369,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       semanticCache,
       globalLimiter,
       outputGuardrail,
+      scriptDriftFor,
       approvalGate,
       groundednessGate,
       embedder,
@@ -396,6 +402,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
     this.semanticCache = semanticCache;
     this.globalLimiter = globalLimiter;
     this.outputGuardrail = outputGuardrail;
+    this.scriptDriftFor = scriptDriftFor;
     this.approvalGate = approvalGate;
     this.groundednessGate = groundednessGate;
     this.embedder = embedder;
@@ -889,6 +896,11 @@ class GraphEngineServiceImpl implements GraphEngineService {
       guardrailOverride !== undefined && "output" in guardrailOverride
         ? (guardrailOverride.output ?? undefined)
         : this.outputGuardrail;
+    // Assistants, MCP and schedules pass no override, but their answers reach
+    // people too, so the flow's own policy applies. Versions share one rule.
+    const scriptDrift =
+      guardrailOverride?.scriptDrift ??
+      this.scriptDriftFor?.(flowId.split("@")[0] ?? flowId);
     // Same precedence for the egress DLP guardrail (outbound tool-call args).
     const effectiveEgressGuardrail =
       guardrailOverride !== undefined && "egress" in guardrailOverride
@@ -1337,6 +1349,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       ...(this.modelQuality !== undefined
         ? { modelQuality: this.modelQuality }
         : {}),
+      ...(scriptDrift !== undefined ? { scriptDrift } : {}),
       ...(effectiveEgressGuardrail !== undefined
         ? { toolEgressGuardrail: effectiveEgressGuardrail }
         : {}),

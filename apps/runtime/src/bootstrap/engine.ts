@@ -130,6 +130,7 @@ export async function buildEngine(
     ragEmbedder,
     reranker,
     outputGuardrail,
+    scriptDriftFor,
     toolEgressGuardrail,
     approvalGate,
     groundednessGate,
@@ -153,6 +154,7 @@ export async function buildEngine(
     ragEmbedder: Embedder | undefined;
     reranker: Reranker | undefined;
     outputGuardrail: OutputGuardrail | undefined;
+    scriptDriftFor?: import("../graph/graph-engine/handler-factories.js").GraphEngineOptions["scriptDriftFor"];
     toolEgressGuardrail: ToolEgressGuardrail | undefined;
     approvalGate: ApprovalGate | undefined;
     groundednessGate: GroundednessGate | undefined;
@@ -338,6 +340,7 @@ export async function buildEngine(
     semanticCache,
     globalLimiter,
     outputGuardrail,
+    ...(scriptDriftFor !== undefined ? { scriptDriftFor } : {}),
     approvalGate,
     groundednessGate,
     embedder: ragEmbedder,
