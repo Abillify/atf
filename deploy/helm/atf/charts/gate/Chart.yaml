@@ -2,8 +2,8 @@ apiVersion: v2
 name: gate
 description: ATF Gate - MCP/HTTP tool gateway.
 type: application
-version: 0.36.1
-appVersion: "0.36.1"
+version: 0.37.0
+appVersion: "0.37.0"
 dependencies:
   - name: atf-common
-    version: 0.36.1
+    version: 0.37.0

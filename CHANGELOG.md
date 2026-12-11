@@ -18,6 +18,23 @@ releases:
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-11
+
+### Added
+
+- **Runtime**: `OPERATOR_GROUPS_CLAIM` (and `OPERATOR_ROLE_CLAIM`) accept several claim paths separated
+  by commas, for example `groups,cognito:groups`, so one deployment can accept tokens from IdPs that
+  name the group claim differently.
+
+### Fixed
+
+- **Runtime**: a tool call whose name the model garbled (a wrong prefix, a typo) is mapped to the one
+  tool it unambiguously means. Before, the call was dropped, the step failed and every retry repeated
+  the typo. Ambiguous names still fail as before.
+- **Runtime**: a language the client declares in `metadata.language` or `metadata.locale` reaches the
+  model, which is told to answer in it. `metadata.locale` was ignored before. `Accept-Language` alone
+  still only routes and does not set the answer language.
+
 ## [0.36.1] - 2026-12-11
 
 ### Fixed
@@ -3268,7 +3285,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.36.1...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/Abillify/atf/compare/v0.36.1...v0.37.0
 [0.36.1]: https://github.com/Abillify/atf/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/Abillify/atf/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/Abillify/atf/compare/v0.34.0...v0.35.0
