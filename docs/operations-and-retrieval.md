@@ -100,6 +100,7 @@ at a time and measure the effect with the retrieval harness in
 | Chunk lower bound | `minChunkTokens` (batch worker) | 350 | Smaller gives more precise but less self-contained units; larger gives more context per unit and coarser hits |
 | Chunk upper bound | `maxChunkTokens` (batch worker) | 500 | Caps chunks and table row groups; also the budget the contextual header fraction is measured against |
 | Dense RRF weight | `RRF_WEIGHT_DENSE` | 1.0 | Higher lets semantic similarity dominate the fusion |
+| Full-text weight of partial matches | `RRF_FTS_PARTIAL_MATCH` | 0.5 | Higher helps a search for one rare word among others, lower helps questions in other words than the text |
 | Full-text RRF weight | `RRF_WEIGHT_FTS` | 1.0 | Higher lets lexical overlap dominate |
 | Identifier RRF weight | `RRF_WEIGHT_IDENTIFIER` | 1.0 | Higher pulls units containing an exact code such as `WE-01/A` further up; the list only joins when the query carries an identifier. All three at 1.0 is the unweighted ranking |
 | Candidate multiplier | `RERANK_CANDIDATE_MULTIPLIER` | 4 | Candidate pool is `limit × multiplier` before rerank, diversification and collapse fill the window; higher buys recall headroom for more compute |

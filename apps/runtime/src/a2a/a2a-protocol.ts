@@ -151,6 +151,7 @@ export function buildAgentCard(
 export type JobLikeStatus =
   | "queued"
   | "running"
+  | "waiting_approval"
   | "completed"
   | "failed"
   | "cancelled";
@@ -242,12 +243,13 @@ export function jobToTask(
     case "queued":
       return { id: job.id, contextId, status: status("TASK_STATE_SUBMITTED") };
     case "running":
+    case "waiting_approval":
       return {
         id: job.id,
         contextId,
         status: status(
           "TASK_STATE_WORKING",
-          waitingForApproval ? "Waiting for a human approval." : undefined,
+          waitingForApproval || job.status === "waiting_approval" ? "Waiting for a human approval." : undefined,
         ),
       };
     case "completed":

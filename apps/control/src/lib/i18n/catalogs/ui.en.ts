@@ -804,6 +804,9 @@ export const uiEn = {
     "Routing-only — evaluates outgoing edge conditions",
   "flowNodePalette.node.tool": "Tool",
   "flowNodePalette.node.toolDescription": "Deterministic MCP tool invocation",
+  "flowNodePalette.node.plan": "Plan",
+  "flowNodePalette.node.planDescription":
+    "Plans all tool work before reading anything",
   "flowNodePalette.node.transform": "Transform",
   "flowNodePalette.node.transformDescription":
     "Deterministic derive/extract rules on the flow state",

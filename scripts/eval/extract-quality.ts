@@ -252,9 +252,11 @@ export function parseProduced(ndjson: string): Map<number, ProducedPage> {
 			if (!isRecord(block)) continue;
 			if (block.type === "heading" && typeof block.text === "string") {
 				const level = typeof block.level === "number" ? block.level : 1;
-				page.headings.push({ level, text: block.text });
+				// The contract keeps the number apart from the text; on the page it is one heading.
 				const numbering = typeof block.numbering === "string" && block.numbering !== "" ? `${block.numbering} ` : "";
-				lines.push(numbering === "" || block.text.startsWith(numbering.trim()) ? block.text : `${numbering}${block.text}`);
+				const text = numbering === "" || block.text.startsWith(numbering.trim()) ? block.text : `${numbering}${block.text}`;
+				page.headings.push({ level, text });
+				lines.push(text);
 			} else if ((block.type === "paragraph" || block.type === "footnote" || block.type === "code") && typeof block.text === "string") {
 				lines.push(block.text);
 			} else if (block.type === "list" && Array.isArray(block.items)) {

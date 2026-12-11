@@ -115,6 +115,30 @@ export function taintGuardForNode(
   };
 }
 
+/** What the reviewer is told about the taint. */
+function taintNotice(
+  sources: readonly string[],
+  toolRef: string,
+): { title: string; message: string } {
+  return {
+    title: "Confirm action after suspected prompt injection",
+    message:
+      `Content from ${sources.join(", ")} looked like a prompt injection. ` +
+      `Confirm that "${toolRef}" is really what the user asked for.`,
+  };
+}
+
+/** The notice {@link enforceTaintApproval} would show for this call, if any. */
+export function taintApprovalNotice(
+  guard: TaintGuard | undefined,
+  toolRef: string,
+  annotations: TaintToolAnnotations | undefined,
+): { title: string; message: string } | undefined {
+  if (guard?.taint.tainted !== true || isReadOnlyTool(annotations))
+    return undefined;
+  return taintNotice(guard.taint.sources, toolRef);
+}
+
 export type TaintDecision =
   | { allowed: true }
   | { allowed: false; reason: string };
@@ -164,10 +188,7 @@ export async function enforceTaintApproval(
       nodeId: call.nodeId,
       tool: call.toolRef,
       args: call.args,
-      title: "Confirm action after suspected prompt injection",
-      message:
-        `Content from ${sources.join(", ")} looked like a prompt injection. ` +
-        `Confirm that "${call.toolRef}" is really what the user asked for.`,
+      ...taintNotice(sources, call.toolRef),
       ...(call.ctx.clientId !== undefined
         ? { tenantId: call.ctx.clientId }
         : {}),

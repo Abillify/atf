@@ -33,8 +33,8 @@ Runtime executes AI workflows defined as declarative graphs and exposes OpenAI-c
 endpoints for chat completions, Responses and model listing, plus the Anthropic Messages API
 (`POST /v1/messages`). Compatibility is limited to the
 documented routes and fields; clients that rely on other OpenAI API surfaces may need
-adaptation. Embeddings are not one of them: the Runtime computes embeddings internally for
-retrieval and caches (`EMBEDDING_MODEL`) but does not offer `POST /v1/embeddings`.
+adaptation. Embeddings, image generation and reranking are offered only as
+[governed proxy endpoints](#orchestration-and-model-access) (`PROXY_ENDPOINTS`, off by default).
 
 - **Flows as files.** Workflows are YAML documents validated against
   `apps/runtime/schemas/flow.schema.json` and loaded from `FLOWS_DIR`. Changes are picked up
@@ -53,7 +53,7 @@ retrieval and caches (`EMBEDDING_MODEL`) but does not offer `POST /v1/embeddings
   evaluated when the flow loads, in dependency order; cycles, unknown constants and calculation
   errors are validation errors. Variables supplied with a request are literals and are never
   evaluated.
-- **Node types.** Twelve built-ins: `llm` (streaming call with an optional agent tool loop),
+- **Node types.** Thirteen built-ins: `llm` (streaming call with an optional agent tool loop),
   `tool` (deterministic MCP calls), `router` (edge evaluation without a model), `classifier`
   (structured JSON output that routing conditions can read), `parallel` (conditional
   fan-out and merge), `retrieval` (embed, fetch top-K, inject as grounding context and
@@ -66,7 +66,8 @@ retrieval and caches (`EMBEDDING_MODEL`) but does not offer `POST /v1/embeddings
   lookup tables in the YAML, with no model call), `trigger` (declarative boundary marker for
   webhook- or schedule-started flows; a no-op at execution time), `assistant-context`
   (resolves the per-user assistant and injects its identity, skill index and credential state
-  before the answering `llm` node), and `assistant-learn` (terminal bookkeeping node that
+  before the answering `llm` node), `plan` (experimental: its model writes the whole tool program
+  from the user's request alone, before it has seen any data, ADR 0058), and `assistant-learn` (terminal bookkeeping node that
   records the turn, settles skill canaries, and never fails the turn). Any other node type
   string is resolved through the plugin node-handler registry.
 - **Conditional edges.** Edges carry conditions evaluated by a safe expression evaluator
@@ -79,8 +80,8 @@ retrieval and caches (`EMBEDDING_MODEL`) but does not offer `POST /v1/embeddings
 - **Streaming and multimodality.** Token streaming over SSE, image and file inputs, and vision
   models. Image generation is available only when an `llm` node declares a `config.mediaTools`
   generation tool (or a configured provider returns native generated media); generated files
-  are served through Runtime's transient media route. There is no standalone `/images` API
-  *exposed by Runtime* — but a `mediaTools` entry with `mode: image-generation` or
+  are served through Runtime's transient media route. Runtime itself exposes
+  `POST /v1/images/generations` only as a governed proxy endpoint (below). A `mediaTools` entry with `mode: image-generation` or
   `image-edit` *consumes* the OpenAI-compatible images API of an upstream image server
   (`/images/generations`, `/images/edits`), which is how a dedicated generator such as mflux
   (via an LLM gateway) is reached; `mode: chat`, the default, keeps using the chat API.
@@ -129,8 +130,9 @@ retrieval and caches (`EMBEDDING_MODEL`) but does not offer `POST /v1/embeddings
   built-in pass-through flow (`__proxy__.<n>`) under every engine control — guardrails, the PII
   vault, budgets, admission, receipts — and the client's own tools are passed through. Real flows
   always win over a mapping. `POST /v1/messages` serves Anthropic-API clients (`x-api-key`
-  accepted there) over the same pipeline and refuses fields it cannot honour (`thinking`,
-  `cache_control`, …) with a 400. Preset `ATF_PRESET=trust-proxy`. See
+  accepted there) over the same pipeline and names the fields it leaves out
+  (`thinking`, `cache_control`, …) in the response header `X-ATF-Ignored-Fields`; a field that
+  would change what runs (`mcp_servers`, `container`, …) is refused with a 400. Preset `ATF_PRESET=trust-proxy`. See
   [TRUST-PROXY.md](TRUST-PROXY.md).
 - **Governed proxy endpoints (experimental).** Trust-proxy mode governs chat. The same
   governance can be extended to the three remaining single-call endpoints a deployment
@@ -319,8 +321,8 @@ vector database is required.
 - **Visual page retrieval (experimental).** With `VISUAL_EMBED_URL` pointing at a ColPali-style
   embedding service, `POST /v2/visual/pages` indexes page images and `POST /v2/visual/search`
   ranks them by late interaction: candidates from a pooled vector (pgvector), then exact MaxSim
-  over the stored patch vectors. Off by default; no such service ships with ATF, there is no
-  per-row ACL, and erasure does not cover these tables yet (ADR 0050).
+  over the stored patch vectors. Off by default; no such service ships with ATF. Pages follow the
+  tenant, collection and row ACL and are covered by erasure (ADR 0050).
 - **Embedding drift protection.** `EMBED_MODEL_REVISION` and `EMBED_EXPECTED_DIMENSION` make
   an unsafe in-place embedding model change fail fast rather than silently degrade relevance.
 - **Bounded query cost.** `SEARCH_MAX_QUERY_CHARS` (default 400) cuts longer queries at the
@@ -346,6 +348,10 @@ vector database is required.
 
 Gate is an MCP gateway that turns declarative configuration into governed tools.
 
+- **Sessions for external agents (experimental).** `POST /v1/agent-sessions` gives a coding agent an
+  MCP endpoint with the tools its profile in `EXTERNAL_AGENTS_FILE` allows. Its calls pass the same
+  policies and approvals as a flow's, file changes are applied only after a person approved the
+  diff, and the session ends with a receipt. ATF does not confine the agent itself (ADR 0049).
 - **Tools from configuration.** A YAML description becomes a validated MCP tool. No code is
   required to expose a query or an action.
 - **Database coverage.** Knex supports PostgreSQL, MySQL, SQLite, SQL Server, and Oracle
@@ -448,7 +454,7 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   without limit. `GET /v1/me/memory` and `DELETE /v1/me/memory/{id}` let the user see (closed
   versions included) and remove their own facts; subject erasure removes every version. With the
   mode off, nothing is written or read differently.
-- **AI disclosure.** `AI_DISCLOSURE=header|field` (default `off`) marks successful
+- **AI disclosure.** `AI_DISCLOSURE=off|header|field` (default `header`) marks successful
   completions as AI-generated: `X-AI-Generated: true` on `/v1/chat/completions` and
   `/v1/responses`, or `metadata.ai_generated: "true"` in a JSON body (a stream carries the
   header).
@@ -497,6 +503,12 @@ Consequential actions can require a human decision before they execute.
   wildcard and glob patterns such as every write tool of a given system (`crm/*`,
   `crm/update_*`) (`APPROVAL_GATE_ENABLED`, `APPROVAL_REQUIRE_TOOLS`). They apply to `tool`
   nodes and to the MCP tools an `llm` node calls.
+- **One question per call.** When several rules ask for the same call, the reviewer sees one request
+  with all reasons. The approval lets exactly that call run, once.
+- **Approvals that outlast a restart (experimental).** With `DURABLE_RUNS_ENABLED`, an async job of
+  a flow with `recovery.retry` releases its slot while it waits, for up to
+  `DURABLE_APPROVAL_TTL_MS` (24 h). After an approval or a crash it continues from a journal: model
+  calls are not paid for twice and a write is never repeated (ADR 0056).
 - **Server-driven and local approval together.** An MCP 2026 server can ask for approval
   itself (`input_required`); a tool that also matches the local patterns is confirmed before
   the call, so a server that forgets to gate a write tool cannot act unconfirmed. When both
@@ -619,6 +631,15 @@ the security value of the control depends on knowing which paths it does not cov
 
 ## Compliance and evidence
 
+- **Erasable receipts.** Hashes and names in a decision receipt are salted. The salt lives outside
+  the receipt and is deleted by retention and erasure: the receipt stays valid, but nothing personal
+  can be guessed from it any more. `GET /v1/receipts/:id` returns the salt while it exists.
+- **Receipts in IETF formats.** `GET /v1/receipts/:id/scitt` returns a receipt with its log proof as
+  a Transparent Statement (RFC 9943). With `RECEIPT_PQ_SIGNING_KEY` (experimental) the log is also
+  signed with ML-DSA-65, which protects every receipt in it, old ones included (ADR 0059).
+- **Proof of research.** A coverage-queue research records which documents were used, excluded or
+  left open, from observed tool calls rather than the model's word. The counts and a hash of the
+  list are sealed in the receipt (ADR 0057).
 - **Policy as code, with an explicit activation boundary.** A valid
   `compliance-policy.yaml` in `FLOWS_DIR` can declare model allow/block rules, provider/data
   rules, approval requirements, retention, and audit rules. An unreadable or schema-invalid file
@@ -777,7 +798,9 @@ the security value of the control depends on knowing which paths it does not cov
   cases for `flows release`: the conversation, a `toolCalled` assertion per tool the
   execution called, its finish reason, and token/latency caps with headroom over what was
   observed. Inputs containing personal data abort the capture unless `--allow-raw` is given;
-  the result is validated against the bench contract before it is written. Bench files are
+  the result is validated against the bench contract before it is written. With `--rejected
+  <flowId>` it captures the answers users rated down instead; such a case blocks `flows release`
+  until somebody has written an assertion the rejected answer fails. Bench files are
   committed expectations like any other code under review.
 - **Extract quality eval.** `bun run eval:extract-quality` scores Extract output against a
   golden set — character error rate, Heading-F1 (text and strict with level) and table TEDS

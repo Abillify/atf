@@ -61,6 +61,33 @@ JSON map of question id → `{ table?, text?, process? }`. Without it the metric
 report as pending (0, with the expected-item counts still shown), the same way
 the retrieval baseline ships as a pending skeleton.
 
+## A harder set: ATF's own documentation (`docs-set/`)
+
+The golden set writes every question word for word into the page that answers it. It tells a working
+retriever from a broken one, but not a good one from a mediocre one. The docs set asks 64 questions
+about ATF's documentation at a fixed tag in other words, half of them in German against English
+text; 16 have no answer there. A page is a whole file. Recall is far lower than on the golden set,
+so use this set to compare settings.
+
+```bash
+bun run scripts/eval/docs-set/build.ts      # writes the git-ignored corpus/
+bun run scripts/eval/ingest-corpus.ts --corpus scripts/eval/docs-set/corpus --collection docs
+bun run eval:retrieval -- --fixture scripts/eval/docs-set/corpus/fixture.json --collection docs
+```
+
+## Whole answers and load (`answers.ts`)
+
+Asks a running Runtime the questions and scores the replies without a judge model: was the question
+answered or declined as it should be, and is the right document cited? The flow has to reply
+`NO_ANSWER` when it cannot answer; `docs-set/flows/docs-answers.yaml` does.
+
+```bash
+bun run eval:answers -- --fixture scripts/eval/docs-set/corpus/fixture.json --model docs-answers
+```
+
+`--concurrency` and `--repeat` turn it into a load test: requests per second, latency, time to the
+first token and errors. Switch the Runtime's rate limit off first, otherwise you measure that.
+
 ## Extraction quality: CER, Heading-F1, TEDS (`extract-quality.ts`)
 
 The retrieval metrics above tell you whether the right page comes back. This
@@ -119,6 +146,22 @@ The metrics are pure functions in `extract-quality-metrics.ts`
 (`extract-quality.test.ts`); the figure labels, BPMN graph and table-cell
 accuracy of `extraction-metrics.ts` remain the measures for figures and
 diagrams.
+
+### A set for measuring a vision model (`extract-set/`)
+
+`build.ts` makes 35 pages whose content is known, each as a digital PDF and as an imitated scan.
+`run.ts` sends them through a running Extract, which needs a database but no Search:
+
+```bash
+bun run scripts/eval/extract-set/build.ts --law <bdsg.pdf>   # from gesetze-im-internet.de; optional
+bun run scripts/eval/extract-set/run.ts --token <token> --database-url <Extract's database> \
+  --out reports/extract-set/model-a
+bun run eval:extract-quality -- --set scripts/eval/extract-set/out/scan \
+  --produced reports/extract-set/model-a/scan
+```
+
+The pages are clean, so the set shows defects of the pipeline and differences between models, not how
+well your own documents will do. `build.ts` needs Chrome, poppler and ImageMagick.
 
 ## German morphology set
 

@@ -178,6 +178,21 @@ describe("rerankResultsWithStatus and the budget", () => {
 		const out = await rerankResultsWithStatus(failing(), "q", [hit("a", 1), hit("b", 1)], logger);
 		expect(out.fallbackReason).toBe("failed");
 	});
+
+	it("short-circuits an empty candidate list without calling the reranker", async () => {
+		// A zero-hit search must not reach the reranker and must not log the
+		// misleading "Reranking produced no scores" warning: an empty list is
+		// not a reranker failure.
+		const never = scorer(() => 0.5);
+		const out = await rerankResultsWithStatus(never.client, "q", [], logger);
+		expect(never.calls.length).toBe(0);
+		expect(out.applied).toBe(false);
+		expect(out.complete).toBe(true);
+		expect(out.scoredCount).toBe(0);
+		expect(out.inputCount).toBe(0);
+		expect(out.fallbackReason).toBeNull();
+		expect(out.results).toEqual([]);
+	});
 });
 
 function pgWith(results: SearchResult[]): PostgresClient {

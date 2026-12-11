@@ -9,9 +9,10 @@
  * unchanged.
  */
 
+import type { PoolClient } from "pg";
 import type { AccessScope } from "./access-scope.js";
 import { AppError, buildUpsertSqlParts, collectionTableName, ensureCollectionConfigTable, ensureCollectionDDL, loadCollectionMeta, pushExtraParams, validateFtsLanguage, type CollectionMeta } from "./collection-ddl.js";
-import { deleteDocumentCascade } from "./revision-store.js";
+import { deleteDocumentCascade, visualPagesExist } from "./revision-store.js";
 import { createHash, createHmac } from "node:crypto";
 import { v4 as uuidv4 } from "uuid";
 import {
@@ -82,6 +83,39 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
     let onDocumentsDeleted:
       | ((collection: string, rootRefs: string[]) => void)
       | undefined;
+
+  /** Those of `refs` under which rows remain that `scope` may not read. */
+  async function hiddenRoots(
+    client: PoolClient,
+    table: string,
+    collection: string,
+    scope: AccessScope,
+    tenantId: string,
+    refs: string[],
+  ): Promise<string[]> {
+    const hidden = new Set<string>();
+    for (const ref of refs) {
+      const unit = `(base_ref = $1 OR reference = $1 OR chunk->>'parent_ref' = $1)`;
+      const access = scopedWhere(scope, [ref, tenantId]);
+      const rows = await client.query(
+        `SELECT 1 FROM "${table}" WHERE tenant_id = $2 AND ${unit}
+           AND id NOT IN (SELECT id FROM "${table}" WHERE ${unit}${access.sql}) LIMIT 1`,
+        access.params,
+      );
+      if (rows.rows.length > 0) hidden.add(ref);
+    }
+    if (await visualPagesExist(client)) {
+      const access = scopedWhere(scope, [refs, tenantId, collection]);
+      const rows = await client.query<{ reference: string }>(
+        `SELECT DISTINCT reference FROM vs_visual_pages
+          WHERE tenant_id = $2 AND collection = $3 AND reference = ANY($1::text[])
+            AND id NOT IN (SELECT id FROM vs_visual_pages WHERE TRUE${access.sql})`,
+        access.params,
+      );
+      for (const row of rows.rows) hidden.add(row.reference);
+    }
+    return [...hidden];
+  }
 
   return {
     async ensurePgvectorVersion(): Promise<boolean | null> {
@@ -521,7 +555,7 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
             access.params,
           );
           const deleted = result.rowCount ?? 0;
-          const rootRefs = [...new Set(result.rows.map((row) => row.root_ref))];
+          let rootRefs = [...new Set(result.rows.map((row) => row.root_ref))];
           const deletedUnitIds = [
             ...new Set(
               result.rows
@@ -535,6 +569,13 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
             // behaviour, now part of the cascade).
             const named = normalizeReference(reference);
             if (!rootRefs.includes(named)) rootRefs.push(named);
+          }
+          // The cascade itself carries no row ACL. A document that still holds
+          // rows this caller may not read is therefore left out of it: naming
+          // the reference of someone else's document must not delete it.
+          if (!scope.service && !scope.authorizationBypass && !scope.operator && rootRefs.length > 0) {
+            const hidden = new Set(await hiddenRoots(client, table, collection, scope, tenantId, rootRefs));
+            rootRefs = rootRefs.filter((ref) => !hidden.has(ref));
           }
           if (rootRefs.length > 0) {
             await deleteDocumentCascade(client, {

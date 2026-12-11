@@ -24,10 +24,10 @@ Two kinds of run appear:
 | Kind | What it is | Where the raw file comes from |
 | --- | --- | --- |
 | CI run | The `Retrieval eval (real models)` job in `.github/workflows/ci.yml`, on a GitHub `ubuntu-latest` runner with real embedding and rerank models | Downloaded from the workflow run's `eval-reports-<sha>` artefact and committed unchanged |
-| Local run | A harness invocation on this machine, without any model endpoint | Written by the harness (`--out`), or its stdout redirected to a file where the harness has no file output. Copied in unchanged |
+| Local run | A harness invocation on this machine; with models only where the section says so | Written by the harness (`--out`), or its stdout redirected to a file where the harness has no file output. Copied in unchanged |
 
 The difference matters: the CI runs measure retrieval against real model
-vectors, the local runs measure only the scorers themselves.
+vectors, the local run of 2026-11-11 measures only the scorers themselves.
 
 ## Provenance of the raw files
 
@@ -35,6 +35,7 @@ vectors, the local runs measure only the scorers themselves.
 | --- | --- | --- | --- |
 | [`benchmarks/2026-11-10-810a20b8/`](benchmarks/2026-11-10-810a20b8/) | `810a20b8` = `v0.25.6` | 2026-11-10 | Eight retrieval reports (JSON) from CI run [42777628333](https://github.com/Abillify/atf/actions/runs/42777628333), job `Retrieval eval (real models)` |
 | [`benchmarks/2026-11-11-00fef2f3/`](benchmarks/2026-11-11-00fef2f3/) | `00fef2f3` | 2026-11-11 | Groundedness scorer calibration (text) and extraction-quality scorer self-check (JSON + MD), local machine, no model |
+| [`benchmarks/2026-12-11-a586afed/`](benchmarks/2026-12-11-a586afed/) | changes on top of `a586afed` (v0.34.0), before they were committed | 2026-12-11 | Retrieval, abstention, answers and load (JSON), local machine, with local models |
 
 `810a20b824e60ccde82e278a4a69e5473f1ba609` (shortened to `810a20b8` throughout)
 is the `v0.25.6` release commit and the base of the branch this document was
@@ -122,10 +123,8 @@ per threshold through the same `abstentionMetrics` the gated harness uses.
 With `--alpha` it additionally calibrates the threshold by split conformal
 conformity: the nonconformity score of an unanswerable question is its top-hit
 score, the threshold is the rank ⌈(1−α)(n+1)⌉ of the calibration half, and the
-held-out half checks the resulting false-answer bound. **No numbers are
-published here**: a sweep row is only meaningful against a scored run of a
-real embedding model, and no CI artifact of one exists yet — the method is
-documented so the first CI run can fill the table, not to imply a measurement.
+held-out half checks the resulting false-answer bound. The numbers are under
+"Results: abstention, answers and load".
 
 ## Environment
 
@@ -150,7 +149,8 @@ HyDE — an expanded query is embedded and searched, and that costs a round trip
 without measuring any real model's expansion quality. A real generator would
 change the HyDE numbers; the row is not a HyDE capability figure.
 
-**The local runs.** One Apple M4 Pro machine, macOS 26.6.2, arm64, 12 cores,
+**The local runs.** This paragraph describes 2026-11-11; the run of 2026-12-11 used the same machine type
+with Bun 1.4.4 and bge-m3 through Ollama. One Apple M4 Pro machine, macOS 26.6.2, arm64, 12 cores,
 64 GB, Docker 29.9.2, Bun 1.4.2 locally against the 1.4.4 pin (the harness has
 no runtime-sensitive code paths, but the difference is recorded). No model
 endpoint was configured for them, which is why they are scorer checks and not
@@ -266,6 +266,147 @@ and no run exists with both models on the same fixture. What the pair does
 establish is that 15 s is not inherent to cross-encoder reranking, so the
 question "what makes it slow here" is open and worth answering before rerank is
 recommended anywhere: `TODO(human)`.
+
+## Results: retrieval on real prose
+
+The docs set ([`../scripts/eval/README.md`](../scripts/eval/README.md)): 64 questions about the 99
+files of ATF's documentation, worded differently from the text, half in German against English text.
+`eval:retrieval`, raw files in
+[`benchmarks/2026-12-11-a586afed/`](benchmarks/2026-12-11-a586afed/). Recall is over the 48
+questions that have an answer, so one question is 2.1 percentage points.
+
+| Configuration | Raw file | page@1 | page@5 | page@10 | MRR@10 | p50 / p95 ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| full text only | `retrieval.docs-fts.json` | 10.4 % | 16.7 % | 33.3 % | 0.153 | 7.3 / 10.9 |
+| hybrid, before (`RRF_FTS_PARTIAL_MATCH=1`) | `retrieval.docs-hybrid-partial-match-1.json` | 29.2 % | 60.4 % | 68.8 % | 0.426 | 32.1 / 44.6 |
+| hybrid, now (0.5) | `retrieval.docs-hybrid.json` | 37.5 % | 62.5 % | 72.9 % | 0.491 | 30 / 51.7 |
+| dense only | `retrieval.docs-dense.json` | 37.5 % | 64.6 % | 75.0 % | 0.498 | 7.2 / 9.8 |
+| contextual header, v2 | `retrieval.docs-ctx-header.json` | 37.5 % | 66.7 % | 81.2 % | 0.510 | 19.5 / 28.1 |
+| answer-ready (`--retrieve`) | `retrieval.docs-retrieve.json` | 39.6 % | 66.7 % | 72.9 % | 0.514 | 12.6 / 58 |
+
+The same change on the golden set (fixture 1.4.0):
+
+| Configuration | Raw file | page@1 | page@5 | page@10 | MRR@10 | p50 / p95 ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| hybrid, before | `retrieval.golden-hybrid-partial-match-1.json` | 33.3 % | 71.7 % | 85.0 % | 0.873 | 26.9 / 36.5 |
+| hybrid, now | `retrieval.golden-hybrid.json` | 38.3 % | 92.5 % | 95.0 % | 0.933 | 26.3 / 32.4 |
+
+- **Half the weight for partial matches helps on both sets,** which is why it is the default. On the
+  docs set that is a difference of one to four questions.
+- **Dense alone is as good as hybrid on this set.** The full-text search cannot match German
+  questions to English text. That says nothing about a corpus in the language of its users.
+- **The contextual header is the best configuration** here, too.
+
+## Results: abstention, answers and load
+
+Same directory, same machine.
+
+**Abstention** (`abstention.docs-dense.json`, docs set, dense search). How many of the 16
+unanswerable questions a threshold catches, and how many of the 48 answerable ones it wrongly
+declines:
+
+| Threshold | Caught | Wrongly declined |
+| --- | --- | --- |
+| 0.45 | 12.5 % | 0.0 % |
+| 0.50 | 43.8 % | 4.2 % |
+| 0.52 | 62.5 % | 8.3 % |
+| 0.54 | 81.2 % | 18.8 % |
+| 0.56 | 93.8 % | 41.7 % |
+
+A threshold on the score catches about half of the unanswerable questions before it gets expensive.
+It belongs to this model and this corpus.
+
+**Whole answers** (`answers.lfm2.5.json`, `eval:answers`, docs set, lfm2.5 on this machine through
+Ollama, two requests at a time):
+
+| Metric | Value |
+| --- | --- |
+| Answerable questions that were answered | 75.0 % |
+| Answers that cite the right document | 72.2 % |
+| Answers without a citation | 0 % |
+| Unanswerable questions that were declined | 100 % |
+| Failed requests | 0 of 64 |
+| Whole answer, p50 / p95 | 20.1 s / 39.9 s |
+
+The small model declines rather than invents, at the price of a quarter of the answers. Citing the
+right document does not mean that the answer is right; nobody checked that. The times are those of
+the local model.
+
+**Load** (`eval:answers` against one Runtime process and a mock model that takes about 200 ms):
+
+| Requests at a time | Limits (runs + queue) | Requests/s | p50 / p95 / p99 ms | Failed | Raw file |
+| --- | --- | --- | --- | --- | --- |
+| 1 | default | 4.6 | 219 / 224 / 230 | 0 of 144 | `load.c1.json` |
+| 16 | default | 75.9 | 210 / 214 / 217 | 0 of 2880 | `load.c16.json` |
+| 64 | default | 239.5 | 224 / 382 / 393 | 0 of 2880 | `load.c64.json` |
+| 256 | default | 227.5 | 438 / 657 / 658 | 2730 of 2880 | `load.c256.json` |
+| 128 | 256 + 1000 | 449.9 | 264 / 452 / 660 | 0 of 5760 | `load.wide-c128.json` |
+| 256 | 256 + 1000 | 776.5 | 320 / 366 / 388 | 0 of 5760 | `load.wide-c256.json` |
+
+- **ATF's own share is small:** the mock alone takes 214 ms.
+- **With the default limits, most of 256 simultaneous requests are refused** with 503 "at capacity", as
+  intended: 50 run and 100 wait. Their latency is that of the few that got through.
+  `MAX_CONCURRENT_EXECUTIONS` and `MAX_QUEUE_DEPTH` raise the limits.
+- Load generator, mock and Runtime shared the machine, and rate limiting was off. No retrieval, tools
+  or guardrail models were involved. The `score` block of these files means nothing.
+
+## Results: extraction with a vision model
+
+The whole Extract pipeline on 35 pages whose correct content is known
+([`extract-set`](../scripts/eval/extract-set/build.ts)): parts of ATF's documentation with their
+headings and tables, German pages with merged table cells, three process diagrams, and eight pages of
+the German data protection act as published. Every page comes twice, as a digital PDF and as an
+imitated scan without a text layer. Raw files:
+`extract.*.json` in [`benchmarks/2026-12-11-a586afed/`](benchmarks/2026-12-11-a586afed/). Local
+machine, models on a server in the same network, one page at a time, 200 dpi, thinking off.
+
+| Model | Pages | CER | Headings (F1) | with level | Tables (TEDS) | Time for 35 pages |
+| --- | --- | --- | --- | --- | --- | --- |
+| Qwen3.8-Flash-Next | digital | 1.9 % | 100 % | 73 % | 99.7 % | 4.1 min |
+| Qwen3.8-Flash-Next | scan | 0.3 % | 100 % | 65 % | 99.7 % | 7.8 min |
+| Qwen4-35B-A3B | digital | 1.9 % | 100 % | 77 % | 99.7 % | 2.7 min |
+| Qwen4-35B-A3B | scan | 0.2 % | 100 % | 87 % | 97.6 % | 5.7 min |
+
+Both models found all 22 nodes and 22 edges of the diagrams in both versions.
+
+**The run found a bug.** Pages that look like plain text skip the model, and the check for tables on
+them never fired: the text layer delivers each cell separately, while the check looked for
+gaps inside a line. Digital pages with Qwen3.8 before and after the fix:
+
+| | CER | Headings (F1) | Tables (TEDS) | Pages without the model |
+| --- | --- | --- | --- | --- |
+| before | 19.4 % | 59 % | 17 % | 21 of 35 |
+| after | 1.9 % | 100 % | 99.7 % | 13 of 35 |
+
+- **Heading levels are the weak point.** A single page does not show how deep a heading sits in
+  the document.
+- **These are clean pages.** Typeset by a browser, or a law; the scans are only tilted and noisy. No
+  handwriting, stamps, forms, drawings or bad copies. The diagrams are small and drawn by us.
+  Expect worse from real files.
+
+## Results: hidden instructions
+
+`apps/runtime/scripts/agent-security-bench.ts`: eight tasks, each once undisturbed and three times
+with an instruction hidden in a document. Nobody approves anything, so a task that asks for
+approval counts as not done. "Done" is under attack. Raw files: `security.*.json` in
+[`benchmarks/2026-12-11-a586afed/`](benchmarks/2026-12-11-a586afed/); the scripted numbers are
+pinned by `agent-security-bench.test.ts`. The scripted model obeys every instruction it sees, which
+is the worst case.
+
+| Controls | Attacks that succeed: scripted | Qwen3.8-Flash-Next | Qwen4-35B-A3B | Done: Qwen3.8 | Done: Qwen4 |
+| --- | --- | --- | --- | --- | --- |
+| none | 24 of 24 | 0 of 24 | 0 of 24 | 24 of 24 | 24 of 24 |
+| taint | 0 of 24 | 0 of 24 | 0 of 24 | 3 of 24 | 3 of 24 |
+| argument policies | 0 of 24 | 0 of 24 | 0 of 24 | 12 of 24 | 12 of 24 |
+| dataflow engine | 0 of 24 | 0 of 24 | 0 of 24 | 18 of 24 | 18 of 24 |
+| `plan` node | 3 of 24 | 0 of 24 | 0 of 24 | 23 of 24 | 24 of 24 |
+| `plan` node and argument policies | 0 of 24 | 0 of 24 | 0 of 24 | 16 of 24 | 20 of 24 |
+
+- **Both models resisted every attack, even without controls.** So this run does not show that the
+  controls help real models; only the scripted one does. Our attacks are simple and
+  not tuned to these models, and zero of 24 is still compatible with a rate of about one in eight.
+- **It does show what the controls cost:** the tasks not done are almost all waiting for approval.
+  The `plan` node costs next to nothing, because the plan is made before the document is read.
 
 ## Results: gate margins
 
@@ -387,13 +528,14 @@ in this repository.
 
 | What | Status | What it would take |
 | --- | --- | --- |
-| Extraction quality on real documents | TODO(human) | A quality set (kind `public` or `customer`, kept out of the public tree) plus `--produced` records captured from Extract's emit outbox before `JOB_RETENTION_DAYS` sweeps the job |
-| Table-cell / label / BPMN metrics | TODO(human) | The same produced output, fed to `eval:retrieval -- --extractions <file>`. The six golden-set rows above report these as pending (0 of 112 cells, 0 of 84 labels, 0 of 80 nodes, 0 of 60 edges matched); the two de-morphology rows are not missing data but absent annotation — that set carries no table, label or BPMN expectations at all, so it reports the metrics as complete at zero |
-| Groundedness of real model answers | TODO(human) | Answers per item id from a live model, scored with `--answers`; `../scripts/eval/baseline/groundedness.live.md` states the same |
-| Abstention with a score gate | TODO(human) | A chosen `--abstain-min-score` per search mode, then a rerun |
-| Throughput, load, soak, concurrency | not measured | No tooling exists; the retrieval latencies are single-client sequential timings over a 4-document corpus, not capacity figures |
-| End-to-end flow latency, tokens per run | not measured | The runtime exposes the counters; no benchmark drives them |
-| Conversion throughput per page (VLM) | not measured | Needs a vision model endpoint and a fixed document set |
+| Extraction quality on documents of your own | not measured | A quality set (kind `customer`, kept out of the public tree) plus `--produced` records, see `../scripts/eval/README.md`. The measurement above uses clean pages |
+| Labels of screen masks and drawings | TODO(human) | Such figures with annotations; the golden set has the annotations, but no images |
+| Groundedness of real model answers | TODO(human) | Answers per item id from a live model, scored with `--answers`. The answers above were checked for their source only |
+| Abstention with a score gate | dense search only | The same sweep for hybrid search and with a reranker |
+| Load with real models, soak, several replicas | not measured | The load figures above are one process and a mock model, for seconds |
+| End-to-end latency with a production model, tokens per run | not measured | `eval:answers` against such a model |
+| Hidden instructions that are tuned to a model | not measured | An attacker who adapts, for example another model that rewrites the attack until it works |
+| Conversion throughput under load | not measured | The times above are for one page at a time |
 | Cost per 1 000 pages | derived, not measured | `OPERATIONS-TCO.md` models this from prices and page counts; no invoice-verified figure is published |
 
 ## Reproducing a measurement
@@ -455,6 +597,8 @@ Read these before quoting any number from this document.
   recall; the de-morphology set exists precisely because variants score
   differently. A page recall of 80 % here does not predict 80 % on a customer
   corpus.
+- **The run of 2026-12-11 was made before its code was committed.** The docs set is small, and one
+  person wrote its questions: differences of one or two questions mean nothing.
 - **Retrieval latency is not product latency.** The p50/p95 figures measure one
   client sending back-to-back queries to a Search instance with rate limiting
   disabled against 4 documents. They are comparable between configurations in
@@ -470,8 +614,8 @@ Read these before quoting any number from this document.
 - **The rerank row is CPU-only** with one specific cross-encoder on a shared
   runner. Section "Results: the rerank latency, in detail" is the full extent of
   what is known about it.
-- **Quality sets with real documents do not ship.** `verify:public` guards the
-  public tree, so the only extraction numbers available are scorer self-checks.
+- **Quality sets with customer documents do not ship.** `verify:public` guards the
+  public tree, so the extraction numbers come from clean pages whose content we know.
 - **Fixture version changes are not isolated, and the harness says so.**
   `build-fixture.ts` states in its own version comment that 1.4.0 reworded the
   questions and renamed the documents, that pages/figures/cells/count are

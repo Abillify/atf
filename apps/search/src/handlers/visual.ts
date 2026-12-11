@@ -9,12 +9,22 @@
  *   DELETE /v2/visual/documents/:ref   remove a document's pages (write)
  *
  * Mounted only when VISUAL_EMBED_URL is set. Sits behind the same auth,
- * scope, tenant and collection-ACL chain as /ingest; pages are scoped by
- * tenant and collection, with no per-row ACL.
+ * scope, tenant and collection-ACL chain as /ingest. Pages carry a row ACL,
+ * written under the same rule as an ingested document (`aclForMutation`,
+ * X-Allowed-Users / X-Allowed-Groups) and checked on search, overwrite and
+ * delete.
  */
 
 import type { RequestHandler } from "express";
-import { accessScopeForRequest } from "../access-scope.js";
+import {
+  AccessDeniedError,
+  accessScopeForRequest,
+  aclForMutation,
+  type AccessScope,
+} from "../access-scope.js";
+import type { CollectionAcl } from "../collection-access.js";
+import { readHeader } from "../header-utils.js";
+import { normalizeReference } from "../pg-helpers.js";
 import type { VisualEmbedClient } from "../visual/visual-embed-client.js";
 import { searchVisualPages, type VisualStore } from "../visual/visual-store.js";
 
@@ -33,6 +43,30 @@ function collectionOf(res: Parameters<RequestHandler>[1]): string {
   return String((res.locals as { resolvedCollection?: string }).resolvedCollection ?? "documents");
 }
 
+/** The caller's scope; every visual route needs a tenant. */
+function scopeOf(req: Parameters<RequestHandler>[0]): AccessScope {
+  const scope = accessScopeForRequest(req);
+  if (!scope.tenantId?.trim()) throw new AccessDeniedError("A tenant is required", "TENANT_REQUIRED");
+  return scope;
+}
+
+function aclHeader(req: Parameters<RequestHandler>[0], name: string): string[] {
+  return (readHeader(req, name) ?? "").split(",").map((v) => v.trim()).filter(Boolean);
+}
+
+/** Access denials answer 403; everything else goes to the error handler. */
+function fail(
+  err: unknown,
+  res: Parameters<RequestHandler>[1],
+  next: Parameters<RequestHandler>[2],
+): void {
+  if (err instanceof AccessDeniedError) {
+    res.status(403).json({ error: err.message, code: err.code });
+    return;
+  }
+  next(err);
+}
+
 export function createVisualHandlers(deps: VisualHandlerDeps): {
   indexPage: RequestHandler;
   search: RequestHandler;
@@ -40,6 +74,7 @@ export function createVisualHandlers(deps: VisualHandlerDeps): {
 } {
   const indexPage: RequestHandler = async (req, res, next) => {
     try {
+      const scope = scopeOf(req);
       const body = (req.body ?? {}) as Record<string, unknown>;
       const reference = body["reference"];
       const page = body["page"];
@@ -66,23 +101,33 @@ export function createVisualHandlers(deps: VisualHandlerDeps): {
         res.status(400).json({ error: "image_base64 is not valid base64" });
         return;
       }
+      const storedReference = normalizeReference(reference);
+      // Resolved before the model call: a caller without a usable ACL costs nothing.
+      const acl = aclForMutation(
+        scope,
+        (res.locals as { collectionAcl?: CollectionAcl }).collectionAcl,
+        undefined,
+        { users: aclHeader(req, "x-allowed-users"), groups: aclHeader(req, "x-allowed-groups") },
+      );
       const emb = await deps.embed.embedPage(bytes, mime);
       if (!emb.ok) {
         res.status(502).json({ error: emb.error.message, code: emb.error.code });
         return;
       }
-      await deps.store.upsertPage(
+      const written = await deps.store.upsertPage(
         {
-          tenantId: accessScopeForRequest(req).tenantId ?? "",
+          scope,
           collection: collectionOf(res),
-          reference,
+          reference: storedReference,
           page,
         },
         emb.result.patches,
+        acl,
       );
-      res.status(200).json({ status: "ok", reference, page, patches: emb.result.patches.length });
+      if (!written) throw new AccessDeniedError("The page is not accessible to the caller");
+      res.status(200).json({ status: "ok", reference: storedReference, page, patches: emb.result.patches.length });
     } catch (err) {
-      next(err);
+      fail(err, res, next);
     }
   };
 
@@ -100,7 +145,7 @@ export function createVisualHandlers(deps: VisualHandlerDeps): {
         return;
       }
       const result = await searchVisualPages(deps, {
-        tenantId: accessScopeForRequest(req).tenantId ?? "",
+        scope: scopeOf(req),
         collection: collectionOf(res),
         query,
         limit: rawLimit,
@@ -112,7 +157,7 @@ export function createVisualHandlers(deps: VisualHandlerDeps): {
       }
       res.status(200).json({ results: result.hits, candidates: result.candidates });
     } catch (err) {
-      next(err);
+      fail(err, res, next);
     }
   };
 
@@ -124,13 +169,13 @@ export function createVisualHandlers(deps: VisualHandlerDeps): {
         return;
       }
       const deleted = await deps.store.deleteDocument(
-        accessScopeForRequest(req).tenantId ?? "",
+        scopeOf(req),
         collectionOf(res),
-        reference,
+        normalizeReference(reference),
       );
       res.status(200).json({ status: "ok", deleted });
     } catch (err) {
-      next(err);
+      fail(err, res, next);
     }
   };
 

@@ -19,11 +19,15 @@
  *      information_flow attestation is reproduced by a source ref supplied
  *      in a local JSON file (sha256 hex -> ref). Receipts issued before the
  *      information_flow field, or without one, carry nothing to check.
+ *   5. when the receipt attests a research, that the list of documents in
+ *      the receipt file ("disclosure") is the list that was sealed.
  *
  * Inputs are the files a holder downloads from the Runtime:
  *
  *   GET /v1/receipts/{id}         -> receipt file (JSON with "cose_base64",
  *                                    or raw COSE_Sign1 bytes)
+ *   GET /v1/receipts/{id}/scitt   -> receipt file, as a Transparent Statement
+ *                                    of RFC 9943; holds the proof as well
  *   GET /v1/receipts/{id}/proof   -> proof file (JSON with "proof" and
  *                                    "tree_head")
  *   GET /.well-known/atf-receipt-jwks.json -> JWKS (URL or saved file)
@@ -83,6 +87,7 @@
  */
 
 import { readFile } from "node:fs/promises";
+import { canonicalJson } from "../packages/canonical-json/src/index.ts";
 import {
   COSE_ALG_EDDSA,
   cborDecodeSign1,
@@ -100,6 +105,15 @@ import {
   verifyWitnessedTreeHead,
   verifyReceiptInclusion,
 } from "../apps/runtime/src/receipts/transparency-log.ts";
+import {
+  type LogReceiptCheck,
+  openStatement,
+  verifyLogReceipt,
+} from "../apps/runtime/src/receipts/scitt.ts";
+import {
+  RECEIPT_COMMITMENT,
+  receiptCommitment,
+} from "../apps/runtime/src/receipts/commitments.ts";
 import {
   type SignedEvidenceBundle,
   verifyEvidenceBundle,
@@ -156,7 +170,10 @@ Usage:
 
 Modes (exactly one is required):
   --receipt <file>  Decision_Receipt: JSON response from GET /v1/receipts/{id}
-                    ({"cose_base64": ...}) or raw COSE_Sign1 bytes.
+                    ({"cose_base64": ...}) or raw COSE_Sign1 bytes, or the
+                    Transparent Statement (RFC 9943) from
+                    GET /v1/receipts/{id}/scitt, which holds its inclusion
+                    proof.
   --bundle <file>   Signed Evidence Bundle JSON (the envelope with "bundle",
                     "contentHash", "signature" and "kid") as downloaded from
                     the Runtime.
@@ -429,7 +446,15 @@ function parseArgs(argv: readonly string[]): CliOptions {
  * GET /v1/receipts/{id} ({"cose_base64": ...}, also nested under
  * {"receipt": {...}}) or a file containing the raw COSE bytes.
  */
-async function loadReceiptBytes(path: string): Promise<Uint8Array> {
+async function loadReceipt(
+  path: string,
+): Promise<{
+  coseBytes: Uint8Array;
+  salt?: string;
+  /** Of a Transparent Statement (RFC 9943): proof that the log holds it. */
+  logReceipts?: Uint8Array[];
+  research?: Record<string, unknown>;
+}> {
   let raw: Uint8Array;
   try {
     raw = new Uint8Array(await readFile(path));
@@ -452,9 +477,19 @@ async function loadReceiptBytes(path: string): Promise<Uint8Array> {
     if (typeof b64 !== "string") {
       throw new UsageError(`receipt file has no "cose_base64" field: ${path}`);
     }
-    return base64UrlDecode(b64);
+    const disclosure = (top.disclosure ?? nested.disclosure ?? {}) as Record<
+      string,
+      unknown
+    >;
+    return {
+      coseBytes: base64UrlDecode(b64),
+      ...(typeof disclosure.salt === "string" ? { salt: disclosure.salt } : {}),
+      ...(disclosure.research !== null && typeof disclosure.research === "object"
+        ? { research: disclosure.research as Record<string, unknown> }
+        : {}),
+    };
   }
-  return raw;
+  return openStatement(raw) ?? { coseBytes: raw };
 }
 
 /**
@@ -832,12 +867,27 @@ interface Report {
   kid: string | null;
   signature_valid: boolean;
   inclusion: InclusionReport | null;
+  /** Of a Transparent Statement: one entry per signature of the log. */
+  log_receipts?: LogReceiptCheck[];
   /** Present only with --check-evidence (grounding attestation, T3.5). */
   grounding: GroundingReport | null;
   /** Present only with --check-sources (information flow, T4.6). */
   information_flow: InformationFlowReport | null;
+  /** Present when the receipt attests a research. */
+  research?: ResearchReport[];
   summary: Record<string, string>;
   errors: string[];
+}
+
+interface ResearchReport {
+  node_id: string;
+  listed: number;
+  used: number;
+  excluded: number;
+  open: number;
+  complete: boolean;
+  /** The document list next to the receipt against the sealed hash. */
+  documents: "matches" | "changed" | "not_disclosed";
 }
 
 interface GroundingReport {
@@ -899,6 +949,60 @@ function asList(v: CborValue | undefined): CborValue[] | undefined {
 }
 
 /**
+ * How this receipt seals a content: plain SHA-256, or (since 0.35) a salted
+ * commitment, whose salt the Runtime discloses next to the receipt until it
+ * is erased.
+ */
+function contentSeal(
+  fields: Record<string, CborValue> | undefined,
+  salt: string | undefined,
+): (text: string) => string {
+  if (fields?.commitment === undefined) return sha256Hex;
+  if (fields.commitment !== RECEIPT_COMMITMENT)
+    throw new UsageError("the receipt uses an unknown commitment scheme");
+  if (salt === undefined)
+    throw new UsageError(
+      "the receipt's hashes are salted and the receipt file discloses no salt; " +
+        "it may have been erased, then the contents can no longer be checked",
+    );
+  return (text) => receiptCommitment(salt, sha256Hex(text));
+}
+
+/**
+ * A research attestation: counts as sealed, and whether the list of documents
+ * the receipt file discloses is the one that was sealed.
+ */
+function checkResearch(
+  fields: Record<string, CborValue> | undefined,
+  disclosed: Record<string, unknown> | undefined,
+  salt: string | undefined,
+): ResearchReport[] | undefined {
+  const list = fields !== undefined ? asList(fields.research) : undefined;
+  return list?.flatMap((entry) => {
+    const m = asMap(entry);
+    if (m === undefined) return [];
+    const nodeId = String(m.node_id);
+    const documents = disclosed?.[nodeId];
+    return [
+      {
+        node_id: nodeId,
+        listed: Number(m.listed),
+        used: Number(m.used),
+        excluded: Number(m.excluded),
+        open: Number(m.open),
+        complete: m.complete === true,
+        documents:
+          documents === undefined || salt === undefined
+            ? ("not_disclosed" as const)
+            : contentSeal(fields, salt)(canonicalJson(documents)) === m.documents_hash
+              ? ("matches" as const)
+              : ("changed" as const),
+      },
+    ];
+  });
+}
+
+/**
  * `--check-evidence`: reproduce every `evidence_hash` of the receipt's
  * grounding attestation (T3.5) from a local evidence file mapping the sha256
  * hex of each passage text to that text. The signature already proves the
@@ -911,8 +1015,10 @@ function asList(v: CborValue | undefined): CborValue[] | undefined {
 async function checkGrounding(
   fields: Record<string, CborValue> | undefined,
   evidencePath: string,
+  salt: string | undefined,
 ): Promise<GroundingReport> {
   const errors: string[] = [];
+  const sealed = contentSeal(fields, salt);
   let evidence: Record<string, string>;
   {
     let text: string;
@@ -972,14 +1078,15 @@ async function checkGrounding(
     else if (verdict === "unverifiable") report.unverifiable++;
     const hash = claim.evidence_hash;
     if (hash === null || typeof hash !== "string") continue;
-    const passage = evidence[hash];
+    const passage =
+      evidence[hash] ?? Object.values(evidence).find((t) => sealed(t) === hash);
     if (passage === undefined) {
       errors.push(
         `evidence file has no passage for sealed hash ${hash.slice(0, 16)}...`,
       );
       continue;
     }
-    if (sha256Hex(passage) !== hash) {
+    if (sealed(passage) !== hash) {
       errors.push(
         `passage for ${hash.slice(0, 16)}... does not hash to the sealed evidence_hash`,
       );
@@ -1004,8 +1111,10 @@ async function checkGrounding(
 async function checkInformationFlow(
   fields: Record<string, CborValue> | undefined,
   sourcesPath: string,
+  salt: string | undefined,
 ): Promise<InformationFlowReport> {
   const errors: string[] = [];
+  const sealed = contentSeal(fields, salt);
   let sources: Record<string, string>;
   {
     let text: string;
@@ -1087,14 +1196,15 @@ async function checkInformationFlow(
           continue;
         }
         report.sources_checked++;
-        const ref = sources[hash];
+        const ref =
+          sources[hash] ?? Object.values(sources).find((t) => sealed(t) === hash);
         if (ref === undefined) {
           errors.push(
             `source file has no ref for sealed hash ${hash.slice(0, 16)}...`,
           );
           continue;
         }
-        if (sha256Hex(ref) !== hash) {
+        if (sealed(ref) !== hash) {
           errors.push(
             `source ref for ${hash.slice(0, 16)}... does not hash to the sealed sources_hash`,
           );
@@ -1136,7 +1246,9 @@ async function loadWitnessedHead(
 
 async function run(opts: CliOptions): Promise<Report> {
   const errors: string[] = [];
-  const coseBytes = await loadReceiptBytes(opts.receipt ?? "");
+  const { coseBytes, salt, logReceipts = [], research: documents } = await loadReceipt(
+    opts.receipt ?? "",
+  );
 
   let message: ReturnType<typeof cborDecodeSign1>;
   try {
@@ -1260,6 +1372,14 @@ async function run(opts: CliOptions): Promise<Report> {
     }
   }
 
+  const checks = await Promise.all(
+    logReceipts.map((r) =>
+      verifyLogReceipt(r, coseBytes, (k) => jwks.keys.find((key) => key.kid === k)),
+    ),
+  );
+  for (const c of checks)
+    if (!c.valid) errors.push(`log receipt (${c.alg}): ${c.error}`);
+
   if (opts.witness !== undefined) {
     const witnessed = await loadWitnessedHead(opts.witness, opts.witnessJwks ?? "");
     if (witnessed === undefined) {
@@ -1277,15 +1397,20 @@ async function run(opts: CliOptions): Promise<Report> {
     }
   }
 
+  const research = checkResearch(fields, documents, salt);
+  for (const r of research ?? [])
+    if (r.documents === "changed")
+      errors.push(`the document list of research "${r.node_id}" is not the sealed one`);
+
   let grounding: GroundingReport | null = null;
   if (opts.checkEvidence !== undefined) {
-    grounding = await checkGrounding(fields, opts.checkEvidence);
+    grounding = await checkGrounding(fields, opts.checkEvidence, salt);
     for (const e of grounding.errors) errors.push(e);
   }
 
   let informationFlow: InformationFlowReport | null = null;
   if (opts.checkSources !== undefined) {
-    informationFlow = await checkInformationFlow(fields, opts.checkSources);
+    informationFlow = await checkInformationFlow(fields, opts.checkSources, salt);
     for (const e of informationFlow.errors) errors.push(e);
   }
 
@@ -1295,8 +1420,10 @@ async function run(opts: CliOptions): Promise<Report> {
     kid: kid ?? null,
     signature_valid: signatureValid,
     inclusion,
+    ...(checks.length > 0 ? { log_receipts: checks } : {}),
     grounding,
     information_flow: informationFlow,
+    ...(research !== undefined ? { research } : {}),
     summary,
     errors,
   };
@@ -2042,6 +2169,14 @@ function printText(report: Report, opts: CliOptions): void {
       console.log(line("head time:", inc.head_timestamp));
     }
   }
+  for (const r of report.log_receipts ?? []) {
+    console.log(
+      line(
+        "log receipt:",
+        r.valid ? `VALID (${r.alg}, leaf ${r.leafIndex} in tree ${r.treeSize})` : `INVALID (${r.alg})`,
+      ),
+    );
+  }
   if (report.grounding !== null) {
     const g = report.grounding;
     console.log(
@@ -2079,6 +2214,16 @@ function printText(report: Report, opts: CliOptions): void {
           : "-",
       ),
     );
+  }
+  for (const r of report.research ?? []) {
+    console.log(
+      line(
+        "research:",
+        `${r.complete ? "COMPLETE" : "INCOMPLETE"}: ${r.listed} documents, ` +
+          `${r.used} used, ${r.excluded} excluded, ${r.open} open`,
+      ),
+    );
+    console.log(line("documents:", r.documents));
   }
   if (report.errors.length > 0) {
     console.log("");

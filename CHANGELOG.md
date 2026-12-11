@@ -18,6 +18,55 @@ releases:
 
 ## [Unreleased]
 
+Before updating, read [docs/UPGRADE.md](docs/UPGRADE.md), "0.34 → 0.35".
+
+### Added
+
+- **Runtime** (experimental): durable runs. With `DURABLE_RUNS_ENABLED` an async job continues after
+  a crash where it stopped, never repeats a write, and can wait a day for an approval (ADR 0056).
+- **Runtime** (experimental): the node type `plan`. The model plans all tool calls from the user's
+  request, before it has read any data, so a text in a document cannot cause one (ADR 0058).
+- **Runtime** (experimental): `/v1/agent-sessions` lets external agents work under ATF's policies,
+  approvals and receipts (`EXTERNAL_AGENTS_FILE`, ADR 0049).
+- **Runtime** (experimental): a coverage-queue research proves in its receipt which documents it
+  looked at (ADR 0057).
+- **Runtime**: `GET /v1/receipts/{id}/scitt` returns receipts in the IETF format (RFC 9943).
+  Experimental: a post-quantum signature of the receipt log, `RECEIPT_PQ_SIGNING_KEY` (ADR 0059).
+- **Runtime**: `bench capture --rejected` turns answers that users rated down into test cases, which
+  block `flows release` until somebody has reviewed them.
+- **Search** (experimental): visual pages follow the row ACL and are covered by erasure (ADR 0050).
+- **Evaluation**: a retrieval set of real prose and `eval:answers` for whole answers and load.
+  First published numbers for load, abstention and answers in
+  [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
+### Changed
+
+- **Runtime**: `AI_DISCLOSURE` defaults to `header`.
+- **Search**: a chunk with only some words of the query gets half the full-text weight
+  (`RRF_FTS_PARTIAL_MATCH`, 1 for the old ranking).
+- **Runtime**: the hashes in new decision receipts are salted, and the salt can be erased. Their
+  signed header follows RFC 9943.
+- **Runtime**: the receipt log appends in groups and no longer reads the whole log again.
+- **Runtime**: several rules that ask for an approval of the same call ask once.
+
+### Fixed
+
+- **Extract**: digital PDF pages with tables skipped the vision model by mistake; their tables came out
+  as loose paragraphs and most headings without a number as text. Documents extracted before have
+  to be extracted again to benefit.
+- **Runtime**: an approval could let more than the approved call run. It now lets exactly one
+  identical call run.
+- **Runtime**: `/mcp` never answered MCP clients over HTTP.
+- **Runtime**: `/v1/responses` repeated crashed jobs of flows that had not opted in.
+- **Runtime**: a model that repeated its memory block in another language got it past the guard and to
+  the user.
+- **Runtime**: no second, equally failing Rocket.Chat message into a room the bot is not in.
+- **Search**: a search without hits no longer warns about missing rerank scores.
+
+### Security
+
+- **Search**: deleting by reference also removed rows that the caller's row ACL hides.
+
 ## [0.34.0] - 2026-12-10
 
 ### Added

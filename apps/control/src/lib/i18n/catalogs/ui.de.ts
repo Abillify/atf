@@ -827,6 +827,9 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
     "Nur Routing — wertet die Bedingungen ausgehender Kanten aus",
   "flowNodePalette.node.tool": "Tool",
   "flowNodePalette.node.toolDescription": "Deterministischer MCP-Tool-Aufruf",
+  "flowNodePalette.node.plan": "Plan",
+  "flowNodePalette.node.planDescription":
+    "Plant alle Tool-Aufrufe, bevor etwas gelesen wird",
   "flowNodePalette.node.transform": "Transform",
   "flowNodePalette.node.transformDescription":
     "Deterministische Ableitungs-/Extraktionsregeln auf dem Flow-Zustand",

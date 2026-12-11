@@ -1899,6 +1899,62 @@ export const MIGRATIONS: readonly Migration[] = [
          ON adaptive_routing_cells (updated_at DESC)`,
     ],
   },
+  {
+    version: 60,
+    name: "receipt_salts — erasable salts of Decision_Receipt commitments",
+    statements: [
+      // receipt_log is append-only evidence. What would make a receipt
+      // personal (the salt of its hashes, the names behind its commitments)
+      // lives here instead, where retention and erasure delete it.
+      `CREATE TABLE IF NOT EXISTS receipt_salts (
+         execution_id TEXT PRIMARY KEY,
+         tenant_id    TEXT,
+         subjects     JSONB NOT NULL,
+         disclosure   JSONB NOT NULL,
+         created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+       )`,
+      `CREATE INDEX IF NOT EXISTS receipt_salts_created_idx
+         ON receipt_salts (created_at)`,
+      `CREATE INDEX IF NOT EXISTS receipt_salts_tenant_idx
+         ON receipt_salts (tenant_id)`,
+    ],
+  },
+  {
+    version: 61,
+    name: "durable runs — step journal and approvals of async jobs (ADR 0056)",
+    statements: [
+      // Lives only as long as the job: deleted when it settles.
+      `CREATE TABLE IF NOT EXISTS durable_runs (
+         run_id     TEXT PRIMARY KEY,
+         tenant_id  TEXT,
+         user_id    TEXT,
+         suspended  BOOLEAN NOT NULL DEFAULT FALSE,
+         idle_since TIMESTAMPTZ NOT NULL DEFAULT now(),
+         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+       )`,
+      `CREATE INDEX IF NOT EXISTS durable_runs_suspended_idx
+         ON durable_runs (idle_since) WHERE suspended`,
+      `CREATE TABLE IF NOT EXISTS durable_steps (
+         run_id   TEXT NOT NULL REFERENCES durable_runs (run_id) ON DELETE CASCADE,
+         seq      BIGSERIAL,
+         step_key TEXT NOT NULL,
+         label    TEXT NOT NULL,
+         result   TEXT,
+         PRIMARY KEY (run_id, step_key)
+       )`,
+      `CREATE TABLE IF NOT EXISTS durable_approvals (
+         run_id      TEXT NOT NULL REFERENCES durable_runs (run_id) ON DELETE CASCADE,
+         step_key    TEXT NOT NULL,
+         approval_id TEXT NOT NULL UNIQUE,
+         pending     TEXT NOT NULL,
+         decision    TEXT,
+         expires_at  TIMESTAMPTZ,
+         PRIMARY KEY (run_id, step_key)
+       )`,
+      `CREATE INDEX IF NOT EXISTS durable_approvals_open_idx
+         ON durable_approvals (expires_at) WHERE decision IS NULL`,
+    ],
+  },
 ];
 export const LATEST_SCHEMA_VERSION: number = MIGRATIONS.reduce(
   (max, m) => Math.max(m.version, max),

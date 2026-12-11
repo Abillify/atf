@@ -1,0 +1,29 @@
+{
+	"label": "c1",
+	"generated_at": "2026-12-11T08:03:07.406Z",
+	"fixture": "1.4.0",
+	"model": "load",
+	"concurrency": 1,
+	"score": {
+		"asked": 144,
+		"failed": 0,
+		"answeredRate": 1,
+		"rightSourceRate": 0,
+		"uncitedRate": 1,
+		"declinedRate": 0
+	},
+	"load": {
+		"seconds": 31.613902500000002,
+		"perSecond": 4.554958059986425,
+		"totalMs": {
+			"p50": 218.8362079999988,
+			"p95": 224.1656669999993,
+			"p99": 229.66804200000024
+		},
+		"firstTokenMs": {
+			"p50": 105.52004099999976,
+			"p95": 109.44779199999903
+		},
+		"errors": {}
+	}
+}

@@ -64,6 +64,7 @@ const COLLECTION_SCOPED_TABLES: ReadonlyArray<string> = [
   "vs_identifiers",
   "vs_ingest_stats",
   "vs_search_stats",
+  "vs_visual_pages",
 ];
 
 export function createCollectionsMethods(ctx: PgFactoryCtx) {

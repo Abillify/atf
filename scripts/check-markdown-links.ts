@@ -38,6 +38,8 @@ const SKIP_DIRS = new Set([
   ".scratch",
   ".turbo",
   ".cache",
+  // scripts/eval/docs-set/corpus: git-ignored copies of docs/, links and all.
+  "corpus",
 ]);
 
 type Finding = { file: string; line: number; link: string; why: string };

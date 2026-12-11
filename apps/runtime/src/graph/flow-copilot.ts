@@ -92,7 +92,7 @@ const NODE_ITEM_SCHEMA: JSONSchema7 = {
     type: {
       type: "string",
       description:
-        "Node type: llm, tool, router, classifier, parallel, retrieval, memory, agent-harness, transform, trigger, assistant-context or assistant-learn. Leave unchanged (repeat the existing value) on update.",
+        "Node type: llm, tool, router, classifier, parallel, retrieval, memory, agent-harness, plan, transform, trigger, assistant-context or assistant-learn. Leave unchanged (repeat the existing value) on update.",
     },
     label: { type: "string", description: "Display label, or empty string for no change / none." },
     provider: {

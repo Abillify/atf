@@ -25,6 +25,7 @@ import type { AppConfig } from "../../config/index.js";
 import type { FlowNode } from "../../types/flow.js";
 import type { ToolResultEntry } from "../../types/monitoring.js";
 import { createAgentHarnessNodeHandler } from "../agent-harness.js";
+import type { ResearchCoverage } from "../agent-harness/research-coverage.js";
 import { nodeInstanceOf } from "../graph-engine/node-instance.js";
 import type {
   AgentState,
@@ -114,6 +115,7 @@ interface LaneRun {
   /** Highest number of worker delegations observed in flight at once. */
   maxInFlight: number;
   approvalRequests: number;
+  research?: ResearchCoverage;
 }
 
 async function runLanes(options: {
@@ -126,6 +128,7 @@ async function runLanes(options: {
   let inFlight = 0;
   let maxInFlight = 0;
   let approvalRequests = 0;
+  let research: ResearchCoverage | undefined;
 
   // The plannerless loop never calls the planner; the model fake only keeps
   // `llmProviderFactory` honest.
@@ -159,6 +162,9 @@ async function runLanes(options: {
     onNodeEnd: async () => {},
     onNodeIo: () => {},
     onNodeDiagnostic: () => {},
+    onResearchCoverage: (_id: string, value: ResearchCoverage) => {
+      research = value;
+    },
     metrics: {
       recordRequest: () => {},
       recordNode: () => {},
@@ -272,14 +278,28 @@ async function runLanes(options: {
   const update = (await handler(state, {
     configurable: { runtime },
   } as LangGraphRunnableConfig)) as HarnessUpdate;
-  return { update, trace, maxInFlight, approvalRequests };
+  return { update, trace, maxInFlight, approvalRequests, ...(research !== undefined ? { research } : {}) };
 }
 
 describe("coverage lanes (coverageQueue.lanes)", () => {
   test("lanes: 1 keeps the plannerless coverage loop strictly sequential", async () => {
-    const { update, trace, maxInFlight } = await runLanes({
+    const { update, trace, maxInFlight, research } = await runLanes({
       lanes: 1,
       delayFor: () => 1,
+    });
+
+    expect(research).toMatchObject({
+      listed: DOC_COUNT,
+      used: 0,
+      excluded: DOC_COUNT,
+      open: 0,
+      complete: true,
+    });
+    expect(research?.documents?.[0]).toEqual({
+      ref: "/D1",
+      outcome: "excluded",
+      basis: "summary",
+      reason: "Nicht einschlaegig",
     });
 
     expect(update.harness?.stopReason).toBe("completed");

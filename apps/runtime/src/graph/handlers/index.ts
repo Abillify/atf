@@ -19,6 +19,7 @@ import type {
 import { nodeType as llm } from "./llm.js";
 import { nodeType as classifier } from "./classifier.js";
 import { nodeType as tool } from "./tool.js";
+import { nodeType as plan } from "./plan.js";
 import { nodeType as retrieval } from "./retrieval.js";
 import { nodeType as memory } from "./memory.js";
 import { nodeType as parallel } from "./parallel.js";
@@ -34,6 +35,7 @@ export const builtinNodeTypes: readonly NodeHandlerRegistration[] = [
   llm,
   classifier,
   tool,
+  plan,
   retrieval,
   memory,
   parallel,

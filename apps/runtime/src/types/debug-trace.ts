@@ -463,6 +463,9 @@ export interface DebugNodeTrace {
    * without replaying the reasoning text.
    */
   progress?: HarnessProgress;
+
+  /** On agent-harness nodes with a coverage queue: what became of every document. */
+  research?: import("../graph/agent-harness/research-coverage.js").ResearchCoverage;
 }
 
 /** One immutable execution attempt retained under a canonical node trace. */

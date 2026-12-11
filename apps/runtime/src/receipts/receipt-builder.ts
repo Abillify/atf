@@ -10,8 +10,8 @@
  * the flow definition — and signs it as COSE_Sign1 (Ed25519, WebCrypto) over
  * the deterministic CBOR encoding of the payload.
  *
- * PII constraint (Req 15.6): nothing personal enters the payload. Content is
- * reduced to SHA-256 digests, PII to type/count maps, retrieval to chunk ids.
+ * PII constraint (Req 15.6): nothing personal enters a signed receipt. Content
+ * is reduced to SHA-256 digests (salted before signing, see `commitments.ts`), PII to type/count maps, retrieval to chunk ids.
  * The builder runs INSIDE the engine decorator stack below the PII vault, so
  * the trace it reads still carries vault placeholders, not raw PII.
  *
@@ -32,6 +32,7 @@ import {
   type CborValue,
 } from "@atf/security-kit";
 
+import { statementHeader } from "./scitt.js";
 import type { DebugTrace, DebugToolCall } from "../types/debug-trace.js";
 import type { PiiVaultActionSummary } from "../graph/pii-vault.js";
 import type { ResolvedApproval } from "../graph/approval-gate.js";
@@ -42,6 +43,7 @@ import type {
   ReceiptGrounding,
   ReceiptInformationFlowEntry,
   ReceiptModelUsage,
+  ReceiptResearch,
   ReceiptRetrievalSource,
   ReceiptToolCallRef,
   SignedDecisionReceipt,
@@ -216,6 +218,12 @@ export function cborEncodeReceiptPayload(
     called_at: t.called_at,
   }));
   return cborEncode({
+    ...(payload.commitment !== undefined
+      ? { commitment: payload.commitment }
+      : {}),
+    ...(payload.research !== undefined
+      ? { research: payload.research.map((r) => ({ ...r })) }
+      : {}),
     receipt_id: payload.receipt_id,
     typ: payload.typ,
     version: payload.version,
@@ -427,6 +435,21 @@ function collectGrounding(trace: DebugTrace): ReceiptGrounding | null {
   return grounding;
 }
 
+/** The researches of this execution, as sealed in its receipt. */
+function collectResearch(trace: DebugTrace): ReceiptResearch[] {
+  return trace.nodes.flatMap(({ node_id, research }) => {
+    if (research === undefined) return [];
+    const { documents, ...counts } = research;
+    return [
+      {
+        node_id,
+        ...counts,
+        documents_hash: documents === undefined ? "" : sha256Canonical(documents),
+      },
+    ];
+  });
+}
+
 /** Every tool call observed in the trace, in node order. */
 function allToolCalls(trace: DebugTrace): { nodeId: string; call: DebugToolCall }[] {
   const out: { nodeId: string; call: DebugToolCall }[] = [];
@@ -464,6 +487,8 @@ export function buildReceiptPayloads(
   const parent = basePayload(trace, ctx);
   parent.grounding = collectGrounding(trace);
   parent.information_flow = collectInformationFlow(trace);
+  const research = collectResearch(trace);
+  if (research.length > 0) parent.research = research;
   const calls = allToolCalls(trace);
   parent.tool_calls = calls.map(({ nodeId, call }) =>
     toolCallRef(nodeId, call),
@@ -505,13 +530,20 @@ export function buildReceiptPayloads(
   return out;
 }
 
-/** Sign one payload as COSE_Sign1 (Ed25519) over its CBOR encoding. */
+/**
+ * Sign one payload as COSE_Sign1 (Ed25519) over its CBOR encoding. The
+ * protected header makes it a Signed Statement of RFC 9943 (see `scitt.ts`).
+ */
 export async function signReceiptPayload(
   payload: DecisionReceiptPayload,
   privateKey: CryptoKey,
   kid: string,
 ): Promise<SignedDecisionReceipt> {
   const payloadBytes = cborEncodeReceiptPayload(payload);
-  const message = await coseSign1(privateKey, payloadBytes, { kid });
+  const message = await coseSign1(privateKey, payloadBytes, {
+    kid,
+    kidAsBytes: true,
+    protectedLabels: statementHeader(kid, payload.execution_id),
+  });
   return { payload, coseBytes: cborEncodeSign1(message) };
 }

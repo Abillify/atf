@@ -100,6 +100,10 @@ export function createRunState(init: RunStateInit) {
       string,
       import("../agent-harness/progress-event.js").HarnessProgress
     >();
+    const nodeResearch = new Map<
+      string,
+      import("../agent-harness/research-coverage.js").ResearchCoverage
+    >();
     // Debug trace accumulators
     // -----------------------------------------------------------------------
     const nodeFullPrompts = new Map<string, string>();
@@ -164,6 +168,7 @@ export function createRunState(init: RunStateInit) {
       nodeErrorInfo.delete(nodeId);
       nodeGroundedness.delete(nodeId);
       nodeProgress.delete(nodeId);
+      nodeResearch.delete(nodeId);
       nodeAttemptContexts.delete(nodeId);
     };
 
@@ -189,6 +194,7 @@ export function createRunState(init: RunStateInit) {
     nodeOutputTokens,
     nodeProgress,
     nodePrompts,
+    nodeResearch,
     nodeResponses,
     nodeRoutingDecisions,
     nodeSequence,

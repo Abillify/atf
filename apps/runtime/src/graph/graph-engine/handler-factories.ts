@@ -58,7 +58,7 @@ import type { ToolEgressGuardrail } from "../output-guardrails.js";
 import type { FlowGuardrailOverride } from "../flow-guardrail-resolver.js";
 import { createExecutionTaint } from "../execution-taint.js";
 import { createProvenanceRegistry } from "../provenance/registry.js";
-import { registerRequestInputs } from "../provenance/collect.js";
+import { registerRequestInputs, userTexts } from "../provenance/collect.js";
 import {
   ExecutionBudget,
   executionBudgetErrorOf,
@@ -1194,6 +1194,9 @@ class GraphEngineServiceImpl implements GraphEngineService {
       onProgress: (nodeId, progress) => {
         st.nodeProgress.set(nodeId, progress);
       },
+      onResearchCoverage: (nodeId, coverage) => {
+        st.nodeResearch.set(nodeId, coverage);
+      },
       // Edge data-flow capture: fires at every graph-node entry (compile.ts
       // wrapper). Only wired with a debug store — the Studio canvas reads the
       // resulting `edge_flows` after the run.
@@ -1363,6 +1366,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       // server explicitly marked `contentTrust: "trusted"` counts as trusted;
       // an unknown server is untrusted.
       contentTrustOf: buildContentTrustLookup(this.appConfig.mcpServers),
+      userTexts: userTexts(messages),
       ...(provenanceRegistry !== undefined
         ? { provenance: provenanceRegistry }
         : {}),

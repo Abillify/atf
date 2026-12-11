@@ -60,6 +60,9 @@ import {
   type ExternalGuardrailClient,
 } from "../graph/external-guardrails.js";
 
+import { durableApprovalGate } from "../durable/durable-approvals.js";
+import type { DurableRunStore } from "../durable/run-store.js";
+
 export interface GuardrailsResult {
   inputGuardrail: InputGuardrail | undefined;
   inputGuardrailClassify:
@@ -83,6 +86,7 @@ export async function buildGuardrails(
   logger: Logger,
   guardrailPolicy: GuardrailPolicy,
   sharedEmbedder: Embedder | undefined,
+  durableStore?: DurableRunStore,
 ): Promise<GuardrailsResult> {
   // ── Heuristic input guardrail ─────────────────────────────────────────────
   const inputGuardrail =
@@ -215,6 +219,14 @@ export async function buildGuardrails(
       config.redisUrl,
       approvalTimeoutMs,
       logger,
+    );
+  }
+  // Approvals of durable runs outlive the process (ADR 0056).
+  if (approvalGate !== undefined && durableStore !== undefined) {
+    approvalGate = durableApprovalGate(
+      approvalGate,
+      durableStore,
+      config.durableApprovalTtlMs ?? 86_400_000,
     );
   }
   // One approval per logical call; no re-ask after a denial (N-33).

@@ -337,6 +337,13 @@ const META_RULES: Array<
     auth: "bearer",
   },
   {
+    prefix: "/v1/agent-sessions",
+    tag: "Agent sessions",
+    summary:
+      "Sessions of external agents (EXTERNAL_AGENTS_FILE, experimental); a session belongs to whoever opened it",
+    auth: "bearer",
+  },
+  {
     prefix: "/v1/rerank",
     tag: "Inference",
     summary:

@@ -24,6 +24,7 @@ import type { Classification } from "../src/jobs/page-classifier.js";
 import {
   buildTextFastPathBlocks,
   checkFastPathFidelity,
+  detectFastPathCandidates,
   fastPathEligibility,
   fastPathMarkdown,
 } from "../src/pipeline/text-fast-path.js";
@@ -289,5 +290,62 @@ describe("fastPathMarkdown", () => {
     expect(md).toContain("WE01");
     expect(md).toContain("Position 1");
     expect(md).toContain("Position 2");
+  });
+});
+
+/** A page with the given lines, each a block of its own, as poppler splits a table. */
+function pageOf(lines: AnalyzedLine[]): PageAnalysis {
+  return {
+    page: 1,
+    size: { widthPt: 595, heightPt: 842 },
+    blocks: lines.map((l) => block([l])),
+    lines,
+    words: lines.flatMap((l) => l.words),
+    headingCandidates: [],
+  };
+}
+
+describe("detectFastPathCandidates", () => {
+  const row = (y: number, ...cells: string[]): AnalyzedLine[] =>
+    cells.map((c, i) => line(c, [0.1 + i * 0.3, y, 0.35 + i * 0.3, y + 0.02]));
+
+  it("sees a table whose cells poppler made blocks of their own", () => {
+    const page = pageOf([...row(0.1, "Feld", "Wert"), ...row(0.2, "Name", "Alpha"), ...row(0.3, "Ort", "Bonn")]);
+    expect(detectFastPathCandidates(page, "").table).toBe(true);
+  });
+
+  it("does not take body text or a list with its markers apart for a table", () => {
+    const text = [0.1, 0.13, 0.16, 0.19].map((y) => line("Eine Zeile Fließtext.", [0.1, y, 0.9, y + 0.02]));
+    const list = [0.3, 0.33, 0.36].flatMap((y, i) => [
+      line(`${i + 1}.`, [0.1, y, 0.12, y + 0.02]),
+      line("Ein Punkt", [0.15, y, 0.5, y + 0.02]),
+    ]);
+    expect(detectFastPathCandidates(pageOf([...text, ...list]), "").table).toBe(false);
+  });
+
+  it("does not take a header with two parts for a table", () => {
+    const page = pageOf([...row(0.02, "Handbuch", "Seite 3"), line("Text.", [0.1, 0.1, 0.9, 0.12])]);
+    expect(detectFastPathCandidates(page, "").table).toBe(false);
+  });
+});
+
+describe("headings without a number", () => {
+  const body = [0.2, 0.23, 0.26].map((y) => line("Eine lange Zeile Fließtext auf dieser Seite.", [0.1, y, 0.9, y + 0.02]));
+
+  it("tells them by their size", () => {
+    const page = pageOf([
+      line("Handbuch", [0.1, 0.05, 0.5, 0.09], 0.04),
+      line("2. Betrieb", [0.1, 0.12, 0.5, 0.15], 0.03),
+      ...body,
+    ]);
+    const [first, second, third] = buildTextFastPathBlocks(page, 1);
+    expect(first).toMatchObject({ type: "heading", level: 1, text: "Handbuch" });
+    expect(second).toMatchObject({ type: "heading", level: 1, numbering: "2", text: "Betrieb" });
+    expect(third).toMatchObject({ type: "paragraph" });
+  });
+
+  it("leaves a short line in body size and a large number alone", () => {
+    const page = pageOf([line("Formel:", [0.1, 0.1, 0.3, 0.12]), line("42", [0.1, 0.05, 0.2, 0.09], 0.04), ...body]);
+    expect(buildTextFastPathBlocks(page, 1).every((b) => b.type === "paragraph")).toBe(true);
   });
 });

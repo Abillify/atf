@@ -96,7 +96,11 @@ export function JobsPanel({
     enabled: ready && authOk && jobId !== undefined,
     refetchInterval: (query) => {
       const status = query.state.data?.status;
-      return status === "queued" || status === "running" ? 2000 : false;
+      return status === "queued" || status === "running"
+        ? 2000
+        : status === "waiting_approval"
+          ? 10_000
+          : false;
     },
   });
 

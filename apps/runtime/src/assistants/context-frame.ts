@@ -50,6 +50,16 @@ export const MEMORY_CONTEXT_FRAME =
 const LEGACY_MEMORY_HEADING = "Relevant context remembered from previous interactions";
 
 /**
+ * A dated fact line as the `memory` node renders it: `- (YYYY-MM-DD) ...`.
+ * The frame heading around it is model-translatable (observed:
+ * a model answered a turn with a German rendering of {@link MEMORY_CONTEXT_FRAME},
+ * which the English prefix match could not see), but the payload format is
+ * stable across translations — heading language plus this line shape together
+ * identify an echoed memory block in any language.
+ */
+const DATED_MEMORY_FACT_LINE = /^- \(\d{4}-\d{2}-\d{2}\)/;
+
+/**
  * Headings owned by the injected context. An assistant message that starts with
  * one of them is echoing its own prompt, never answering.
  *
@@ -72,11 +82,28 @@ const ECHOED_CONTEXT_HEADINGS: readonly string[] = [
 ];
 
 function isMemoryEchoBlock(block: string): boolean {
-  const firstLine = block.trimStart().split("\n", 1)[0] ?? "";
-  return firstLine.startsWith("[Remembered user context") || firstLine.startsWith(LEGACY_MEMORY_HEADING);
+  const trimmed = block.trimStart();
+  const firstLine = trimmed.split("\n", 1)[0] ?? "";
+  if (
+    firstLine.startsWith("[Remembered user context") ||
+    firstLine.startsWith(LEGACY_MEMORY_HEADING)
+  ) {
+    return true;
+  }
+  // Translated frame: a bracketed header over the memory node's dated fact
+  // lines. Two or more dated lines are required so a genuine answer that
+  // merely opens with a bracketed label and one dated bullet is never
+  // mistaken for an echo.
+  if (!firstLine.startsWith("[")) return false;
+  const datedLines = trimmed
+    .split("\n")
+    .slice(1)
+    .filter((line) => DATED_MEMORY_FACT_LINE.test(line)).length;
+  return datedLines >= 2;
 }
 
 function isEchoedBlock(block: string): boolean {
+  if (isMemoryEchoBlock(block)) return true;
   const firstLine = block.trimStart().split("\n", 1)[0] ?? "";
   return ECHOED_CONTEXT_HEADINGS.some((heading) =>
     firstLine.startsWith(heading),

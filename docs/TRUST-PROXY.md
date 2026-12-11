@@ -172,5 +172,5 @@ keeping a client's embedding and rerank calls on their existing request shapes.
 ## Limits
 
 - Experimental: field coverage of `/v1/messages` may change in a minor release.
-- No prompt caching, no extended thinking, no `count_tokens` endpoint.
+- No prompt caching and no extended thinking; `count_tokens` is an estimate.
 - The client's own model name is echoed; a substitution is visible only in traces and receipts.

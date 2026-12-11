@@ -384,6 +384,11 @@ export interface AppConfig {
    */
   receiptSigningKey?: string;
   /**
+   * ML-DSA-65 seed (base64, 32 bytes) the transparency log signs its root with
+   * in addition, so its proofs outlast Ed25519 (RFC 9964).
+   */
+  receiptPqSigningKey?: string;
+  /**
    * HMAC secret for signing Verifiable Evidence Bundles
    * (`GET /monitoring/explain/:executionId/bundle`). Falls back to
    * `auditAnchorSecret` when unset — see `routes/explain.ts`.
@@ -417,6 +422,8 @@ export interface AppConfig {
   alertSinks?: import("../alerting/alert-types.js").AlertSinkConfig[];
   /** Mounts the OpenAI-compatible Batch API (`/v1/files`, `/v1/batches`). Experimental. Default off. */
   batchApiEnabled?: boolean;
+  /** Agent profiles for sessions of external agents (ADR 0049). Experimental. Unset: no session routes. */
+  externalAgentsFile?: string;
   /** Mounts the A2A endpoint (`/a2a`, `/.well-known/agent-card.json`). Experimental. Default off. */
   a2aEnabled?: boolean;
   /** Per-provider/model energy-factor overrides (JSON array) for the FinOps CO2 report. */
@@ -901,6 +908,10 @@ export interface AppConfig {
   jobRecoveryMaxAttempts?: number;
   jobRecoveryLeaseMs?: number;
   jobRecoverySweepIntervalMs?: number;
+  /** Journal of async jobs, so a retry does nothing twice (ADR 0056). */
+  durableRunsEnabled?: boolean;
+  /** How long an approval in a durable run may take. */
+  durableApprovalTtlMs?: number;
   ragEnabled?: boolean;
   ragMaxDocuments?: number;
   clientToolsEnabled?: boolean;
@@ -1611,6 +1622,7 @@ export const EnvSchema = z.object({
     .optional()
     .transform((raw): boolean => raw === "true" || raw === "1"),
   RECEIPT_SIGNING_KEY: z.string().min(16).optional(),
+  RECEIPT_PQ_SIGNING_KEY: z.string().min(16).optional(),
   EVIDENCE_BUNDLE_SECRET: z.string().min(16).optional(),
   // Ed25519 evidence key (PEM PKCS#8 or base64 32-byte seed) for the whole
   // evidence chain — audit anchors, Evidence Bundles, Erasure Receipts
@@ -2607,9 +2619,9 @@ export const EnvSchema = z.object({
    * (EU AI Act Art. 50): `header` adds `X-AI-Generated: true` to
    * `/v1/chat/completions` and `/v1/responses`; `field` adds
    * `metadata.ai_generated: "true"` to the JSON body (a streamed response gets
-   * the header, it has no single body). Off by default.
+   * the header, it has no single body). Default: header.
    */
-  AI_DISCLOSURE: z.enum(["off", "header", "field"]).default("off"),
+  AI_DISCLOSURE: z.enum(["off", "header", "field"]).default("header"),
   /** Enable human-in-the-loop approval for tool calls matching APPROVAL_REQUIRE_TOOLS or a node's own list. */
   APPROVAL_GATE_ENABLED: z
     .string()
@@ -3275,6 +3287,22 @@ export const EnvSchema = z.object({
     .min(30_000)
     .max(3_600_000)
     .default(300_000),
+  // Durable runs (ADR 0056): keeps a journal of every async job with recovery,
+  // so a retry repeats the recorded steps instead of doing them again, and an
+  // approval may outlast the process. Needs DATABASE_URL, JOBS_ENABLED and
+  // JOB_RECOVERY_ENABLED.
+  DURABLE_RUNS_ENABLED: z
+    .string()
+    .optional()
+    .transform((raw): boolean => raw === "true" || raw === "1"),
+  // How long an approval inside a durable run stays open. Keep JOBS_TTL_SECONDS
+  // above it: the job has to exist for as long as it waits.
+  DURABLE_APPROVAL_TTL_MS: z.coerce
+    .number()
+    .int()
+    .min(60_000)
+    .max(604_800_000)
+    .default(86_400_000),
   JOB_RECOVERY_SWEEP_INTERVAL_MS: z.coerce
     .number()
     .int()
@@ -3741,6 +3769,7 @@ export const EnvSchema = z.object({
    * loudly instead of silently leaving models unpriced. Unset = no catalog.
    */
   MODEL_CATALOG_FILE: z.string().optional(),
+  EXTERNAL_AGENTS_FILE: z.string().min(1).optional(),
   LLM_PRICING: z
     .string()
     .optional()

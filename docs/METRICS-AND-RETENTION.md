@@ -25,6 +25,8 @@ value; histograms expose `_bucket`, `_count` and `_sum` series per metric.
 | aiperator_node_executions_total | runtime | counter | Total workflow-node executions by flow, node, and status. | — |
 | aiperator_node_errors_total | runtime | counter | Total workflow-node execution errors. | — |
 | aiperator_node_latency_ms | runtime | histogram | Workflow-node latency in milliseconds. | — |
+| aiperator_plan_runs_total | runtime | counter | Runs of `plan` nodes by outcome. | — |
+| aiperator_agent_session_events_total | runtime | counter | Events of external agent sessions. | — |
 | aiperator_llm_calls_total | runtime | counter | Total LLM calls by provider, model, and status. | — |
 | aiperator_llm_errors_total | runtime | counter | Total failed LLM calls by provider and model. | — |
 | aiperator_llm_tokens_total | runtime | counter | LLM prompt, cached-prompt, and completion tokens. | — |
@@ -148,6 +150,9 @@ it.
 | Search statistics | search | `vs_ingest_stats` / `vs_search_stats` tables | 90 days | `STATS_RETENTION_DAYS` (Search) | Yes — tenant scope removes all rows; subject scope only rows whose `query_hash` matches a subject identifier (stats carry no subject column) |
 | Answer citations | runtime | `answer_citations` table (opt-in, `CITATION_INDEX_ENABLED`) | Until swept; no default age | `RETENTION_MAX_AGE_DAYS` (key `answer_citations`), `RETENTION_ENABLED` (Runtime) | Yes — rows of the subject's user ids; a subject without user ids erases the tenant |
 | Semantic cache | runtime | `semantic_cache` table (with `DATABASE_URL`), else process memory | `SEMANTIC_CACHE_TTL_SECONDS` (300 s); expired entries swept every `SEMANTIC_CACHE_PURGE_INTERVAL_SECONDS` (300 s, minimum 30); with a database also by age through `RETENTION_MAX_AGE_DAYS` (key `semantic_cache`) | `SEMANTIC_CACHE_TTL_SECONDS`, `SEMANTIC_CACHE_PURGE_INTERVAL_SECONDS`, `RETENTION_MAX_AGE_DAYS` (Runtime) | Yes — per tenant and user, from every replica; entries written before user scoping are dropped on the first erasure |
+| Receipt salts | runtime | `receipt_salts` table (`DECISION_RECEIPTS_ENABLED`): what makes a receipt's hashes checkable against their content | Until swept; no default age. Afterwards the receipt still verifies, but not against its content | `RETENTION_MAX_AGE_DAYS` (key `receipt_salts`) (Runtime) | Yes — the receipts themselves stay |
+| Journals of durable runs | runtime | `durable_runs`, `durable_steps`, `durable_approvals` tables (opt-in, `DURABLE_RUNS_ENABLED`); model answers and tool results in clear text | Until the job settles or expires | `JOBS_TTL_SECONDS`, `RETENTION_MAX_AGE_DAYS` (key `durable_runs`) (Runtime) | Yes — the job then fails |
+| Visual pages | search | `vs_visual_pages` table (opt-in, `VISUAL_EMBED_URL`) | Until the document is deleted | — | Yes |
 | Runtime audit log | runtime | `audit_log` table | Append-only, never deleted or purged ([adr/0025](adr/0025-cross-service-erasure.md)) | — | No (append-only by design) |
 | Erasure requests | runtime | `erasure_requests` table | Row kept; the `subject` is set to `NULL` once the erasure completes | — | n/a (the request record itself; subject redacted on completion) |
 | Gate audit events | gate | JSONL audit file (`audit.file`) | No expiry — rotation is the operator's job (e.g. `logrotate`) | `audit.enabled`, `audit.file` (Gate) | Rewritten by erasure unless `appendOnly` commits it to retention |

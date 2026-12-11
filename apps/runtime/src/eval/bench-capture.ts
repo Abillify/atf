@@ -21,10 +21,12 @@
  */
 import { Document, isMap, isSeq, parseDocument, type YAMLSeq } from "yaml";
 import { findPiiMatches } from "../graph/output-guardrails.js";
+import { REASON_LABEL, type UserVerdict } from "./auto-eval.js";
 import type { DebugTrace } from "../types/debug-trace.js";
 import {
   BENCH_FILE_VERSION,
   MAX_ASSERTIONS_PER_BENCH_CASE,
+  MAX_REJECTED_ANSWER_CHARS,
   type BenchCase,
   type BenchThresholds,
 } from "./bench-contract.js";
@@ -86,13 +88,36 @@ function messageText(content: string | unknown[]): string {
   return parts.length > 0 ? parts.join("\n") : JSON.stringify(content);
 }
 
+/** What users said was wrong, on one line. */
+function describeVerdict(verdict: UserVerdict): string {
+  return [
+    ...verdict.reasons.map((r) => REASON_LABEL[r]),
+    ...verdict.comments.slice(0, 5).map((c) => `"${c.replace(/\s+/g, " ").slice(0, 600)}"`),
+  ].join("; ");
+}
+
+/** The executions a bench file already has a case for. */
+export function capturedExecutions(yaml: string): Set<string> {
+  const ids = new Set<string>();
+  const seq = caseSequence(parseDocument(yaml));
+  for (const item of seq?.items ?? []) {
+    const id = isMap(item) ? item.get("id") : undefined;
+    if (typeof id === "string") ids.add(id.replace(/^(captured|rejected)-/, ""));
+  }
+  return ids;
+}
+
 /**
  * Build one bench case from one debug trace. Returns a structured error (not
  * a throw) so the CLI can report every execution it refused.
  */
 export function captureBenchCase(
   trace: DebugTrace,
-  opts: { allowRaw?: boolean } = {},
+  opts: {
+    allowRaw?: boolean;
+    /** Users rejected the answer: capture what went wrong, not what it did. */
+    rejected?: UserVerdict;
+  } = {},
 ): CaptureOutcome {
   const warnings: string[] = [];
 
@@ -106,9 +131,14 @@ export function captureBenchCase(
 
   // Personal data check over the captured input, using the runtime's own
   // regex detectors. Kinds are reported sorted for a stable message.
+  const answer = (trace.final_response ?? "").slice(0, MAX_REJECTED_ANSWER_CHARS);
+  const problem = opts.rejected !== undefined ? describeVerdict(opts.rejected) : "";
   const kinds = new Set<string>();
-  for (const m of messages) {
-    for (const match of findPiiMatches(m.content)) kinds.add(match.type);
+  for (const text of [
+    ...messages.map((m) => m.content),
+    ...(opts.rejected !== undefined ? [answer, problem] : []),
+  ]) {
+    for (const match of findPiiMatches(text)) kinds.add(match.type);
   }
   if (kinds.size > 0) {
     const kindList = [...kinds].sort().join(", ");
@@ -130,6 +160,29 @@ export function captureBenchCase(
     for (const d of node.diagnostics ?? []) {
       if (d.level === "error") observedErrors.add(d.code);
     }
+  }
+
+  if (opts.rejected !== undefined) {
+    return {
+      ok: true,
+      captured: {
+        benchCase: {
+          id: `rejected-${trace.execution_id}`,
+          messages,
+          assert: [{ type: "finishReason", equals: "stop" }],
+          rejected: {
+            answer,
+            ...(problem !== "" ? { problem } : {}),
+            toolsCalled: [...tools].sort(),
+            reviewed: false,
+          },
+        },
+        comment:
+          `users rejected the answer of execution ${trace.execution_id}. Say in \`assert\` what a good ` +
+          "answer contains, so that the rejected one fails, then set `reviewed: true`",
+      },
+      warnings,
+    };
   }
 
   const assertions: NonNullable<BenchCase["assert"]> = [];

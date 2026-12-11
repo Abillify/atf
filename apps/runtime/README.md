@@ -203,8 +203,8 @@ other, read `FLOW_PUBLIC_*` environment values, and calculate (`{{= … }}`); se
 [`docs/CAPABILITIES.md`](../../docs/CAPABILITIES.md). A change to either file reloads all flows.
 
 Node types: `llm`, `tool`, `router`, `classifier`, `parallel`, `retrieval`, `memory`,
-`agent-harness`, `transform`, `trigger`, `assistant-context`, and `assistant-learn`. Any other
-type string resolves through the plugin node-handler registry. Edges carry conditions evaluated
+`agent-harness`, `transform`, `trigger`, `plan`, `assistant-context`, and `assistant-learn`. Any
+other type string resolves through the plugin node-handler registry. Edges carry conditions evaluated
 by a safe expression evaluator against run state and classifier output.
 
 An `llm` node can start on a cheap model and escalate once: `config.cascade: { escalateTo:
@@ -243,8 +243,22 @@ checked for personal data: a match aborts the capture unless `--allow-raw` is gi
 (capturing personal data into a committed file is a review decision, not a default).
 The file is validated against the bench contract before it is written, and every case
 carries a `# captured from execution <id> …` comment. Review the expectations, adjust
-anything that reads wrong, commit the bench file like any other code under review, then
-release:
+anything that reads wrong, commit the bench file like any other code under review.
+
+Answers that users rated down become cases, too:
+
+```bash
+bun run scripts/cli.ts bench capture --rejected <flowId> [--since <timestamp>] \
+  --out ./flows/bench/<flowId>.bench.yaml [--append]
+```
+
+Such a case keeps the rejected answer and what users said about it, and `flows release` refuses
+to run until somebody has reviewed it: add an assertion to `assert` that the rejected answer
+would fail, and set `rejected.reviewed` to `true`. A case the rejected answer would still pass
+is refused as well. Executions that are already in the file, whose trace is gone or that contain
+personal data are left out.
+
+Then release:
 
 ```bash
 # from apps/runtime — runs the bench cases against a live server and checks thresholds

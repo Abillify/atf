@@ -64,6 +64,7 @@ export {
 	coseSign1,
 	coseSign1Verify,
 	decodeProtectedHeader,
+  encodeSigStructure,
 	ED25519_PUB_KEY_BYTES,
 	ED25519_SIG_BYTES,
 	type Ed25519PublicJwk,

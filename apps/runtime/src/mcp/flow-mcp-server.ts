@@ -288,6 +288,10 @@ class FlowMcpServerImpl implements FlowMcpServer {
     const mcp = this.createServer(callerToken, principal);
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
+      // With a stream, `handleRequest` returns before the answer exists and the
+      // close below would cut it off: no client would ever get a reply. A JSON
+      // answer is complete when the call returns.
+      enableJsonResponse: true,
     });
     await mcp.server.connect(transport);
     try {

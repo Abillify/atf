@@ -314,7 +314,7 @@ export class SandboxService {
         tool: `sandbox/${request.interpreter}`,
         args: {
           script: request.scriptPath,
-          argumentCount: (request.args ?? []).length,
+          arguments: request.args ?? [],
           network: decision.network,
           ...(request.purpose !== undefined ? { purpose: request.purpose } : {}),
           prompt: decision.approvalPrompt ?? "",

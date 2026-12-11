@@ -22,6 +22,11 @@
  *  - `tenant`: every row of every collection table plus the tenant's rows in
  *    the revision/staging/asset/identity system tables and `vs_search_stats`.
  *
+ * Visual pages (ADR 0050) are covered in every scope and reported as their own
+ * store: by reference, by the subject's `allowed_users` entry or the subject's
+ * documents, and by tenant. A page carries no metadata, so the metadata field
+ * reaches it only through the document of the same reference.
+ *
  * Honest limitations (reported as zeros, never as silent success of a
  * deletion that did not happen):
  *
@@ -65,6 +70,7 @@ import {
   type InvocationLedger,
 } from "../invocation-ledger.js";
 import { readHeader } from "../header-utils.js";
+import { normalizeReference } from "../pg-helpers.js";
 import { emitActivity } from "../activity-emitter.js";
 import { newActivityId } from "./activity-stream.js";
 
@@ -100,6 +106,7 @@ const TENANT_SYSTEM_TABLES: readonly string[] = [
 ];
 
 const STORE_DOCUMENTS = "search.documents";
+const STORE_VISUAL = "search.visual_pages";
 const STORE_STATS = "search.stats";
 const STORE_LEDGER = "search.invocation_ledger";
 
@@ -328,6 +335,68 @@ export function createErasureHandler(
     return false;
   }
 
+  // ── vs_visual_pages ───────────────────────────────────────────────────────
+
+  /**
+   * Erase the pages of the request. Runs BEFORE the documents are deleted: the
+   * subject's documents, which name further pages, are still there to be found.
+   */
+  async function eraseVisualPages(
+    request: ErasureRequest,
+    scope: AccessScope,
+    collections: string[],
+    onlyCollection: string | undefined,
+    dryRun: boolean,
+  ): Promise<ErasureStoreResult> {
+    let erased = 0;
+    const errors: string[] = [];
+    const run = async (where: string, params: unknown[]): Promise<void> => {
+      try {
+        // A collection can hold pages without a text table, so pages are
+        // selected by tenant, not by the list of collections.
+        const bound = [scope.tenantId, ...params];
+        const coll =
+          onlyCollection === undefined ? "" : ` AND collection = $${bound.push(onlyCollection)}`;
+        const from = `FROM vs_visual_pages WHERE tenant_id = $1${where}${coll}`;
+        erased += dryRun
+          ? await countRows(`SELECT 1 ${from}`, bound)
+          : (await postgresClient.queryInvocationLedger(`DELETE ${from}`, bound)).rowCount;
+      } catch (err) {
+        if (!isUndefinedTableError(err)) errors.push(errorMessage(err));
+      }
+    };
+    if (request.scope === "tenant") {
+      // Like the other system tables: the whole tenant, whatever collection.
+      onlyCollection = undefined;
+      await run("", []);
+    } else if (request.scope === "reference") {
+      const refs = (request.references ?? []).flatMap((r) => [r.normalize("NFC"), normalizeReference(r)]);
+      await run(" AND reference = ANY($2::text[])", [refs]);
+    } else {
+      const identifiers = subjectIdentifiers(request);
+      const roots: string[] = [];
+      for (const collection of collections) {
+        try {
+          const found = await postgresClient.queryInvocationLedger(
+            `SELECT DISTINCT COALESCE(chunk->>'parent_ref', base_ref) AS root_ref
+               FROM "${collectionTableName(collection)}"
+              WHERE tenant_id = $1 AND ${subjectPredicate()}`,
+            [scope.tenantId, identifiers, subjectMetadataField],
+          );
+          for (const row of found.rows) roots.push(collection + "\u0001" + String(row["root_ref"]));
+        } catch (err) {
+          errors.push(`${collection}: ${errorMessage(err)}`);
+        }
+      }
+      await run(
+        ` AND (allowed_users && $2::text[]
+              OR collection || E'\\x01' || reference = ANY($3::text[]))`,
+        [identifiers, roots],
+      );
+    }
+    return storeResult(STORE_VISUAL, erased, errors);
+  }
+
   // ── vs_search_stats ───────────────────────────────────────────────────────
 
   async function eraseStats(
@@ -475,7 +544,15 @@ export function createErasureHandler(
       const dryRun = request.dryRun;
       // The erasable data stores; the HTTP status is derived from these. The
       // ledger placeholder below is informational and never fails the call.
-      const dataResults: ErasureStoreResult[] = [];
+      const dataResults: ErasureStoreResult[] = [
+        await eraseVisualPages(
+          request,
+          effectiveScope,
+          collections,
+          readHeader(req, "x-collection") || undefined,
+          dryRun,
+        ),
+      ];
       dataResults.push(
         request.scope === "tenant"
           ? await eraseTenant(effectiveScope, collections, dryRun)

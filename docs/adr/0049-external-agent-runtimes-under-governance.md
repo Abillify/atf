@@ -7,11 +7,13 @@ Date: 2026-12-09
 
 ## Status
 
-Proposed. Depends on [ADR-0011](0011-declarative-tool-authorization-policy.md)
+Accepted (2026-12-11). Experimental: implemented behind `EXTERNAL_AGENTS_FILE`, off by default.
+Depends on [ADR-0011](0011-declarative-tool-authorization-policy.md)
 (declarative tool authorization), [ADR-0029](0029-verifiable-execution-receipts.md)
 (receipts), [ADR-0032](0032-search-content-trust-labels-execution-taint.md)
 (execution taint) and [ADR-0038](0038-trust-proxy-mode.md) (trust-proxy mode).
-Nothing here is implemented; this ADR fixes the shape before any module exists.
+What the implementation covers, and what it leaves out, is under
+[Implementation](#implementation).
 
 ## Context
 
@@ -79,5 +81,37 @@ a client.
   network or real workspace directly voids it; the adapter must verify the sandbox, not assume it.
 - Many runtimes cannot route actions through an external interface at all; support is
   per-runtime and may remain partial.
-- Open questions before acceptance: the action interface (MCP-based or bespoke), session
-  persistence across restarts, and how diffs are presented for approval in Control.
+
+## Implementation
+
+`apps/runtime/src/external-agents/`. The open questions of the proposal are answered as follows.
+
+- **The action interface is MCP.** `POST /v1/agent-sessions` opens a session for a profile of
+  `EXTERNAL_AGENTS_FILE`; the agent connects to `/v1/agent-sessions/{id}/mcp`. No adapter per
+  runtime is needed, because the agents in question speak MCP. The tools of the profile run through
+  the path a flow's own model uses, so egress DLP, tool authorization, argument policies, injection
+  taint, approvals and external guardrails apply unchanged. An action that takes longer than an MCP
+  client waits returns an id; the agent fetches the result with `action_result`.
+- **Diffs are approved as they are.** `workspace_propose` carries whole files and the hash each is
+  based on. The reviewer sees the complete line diff as the arguments of an ordinary approval, so
+  every approval surface works. A change always needs a person, whatever the approval list says.
+  The hashes are checked again before writing. The proposal is written file by file; a disk error
+  in the middle can leave some files written, and the result says which.
+- **Sessions live in the memory of one replica.** A restart ends them without a receipt. Behind
+  several replicas the route needs sticky routing. This keeps the feature small until it has users.
+- **Receipts:** when a session ends, one receipt of kind `agent_session` covers the session, with
+  one linked `tool_call` receipt per action.
+
+Not covered:
+
+- **The sandbox.** ATF does not start the agent and cannot see where it runs. An agent with its own
+  shell or network access can act around the session. Whoever runs it must confine it (decision 2);
+  ATF does not verify that.
+- **Commands.** There is no tool to run one. An agent that needs a build or a test run gets it as an
+  MCP tool of the profile.
+- **A token limit per session.** Model calls go to the chat API under the caller's budget and are
+  not tied to the session. The limits of a session are its actions and its wall time.
+- **Isolated copies.** All sessions of a profile read and change the same workspace; the hash check
+  is what keeps them apart.
+- **What the person asked for.** ATF does not see the agent's conversation, so an argument policy
+  that demands a value from the user always asks a person.

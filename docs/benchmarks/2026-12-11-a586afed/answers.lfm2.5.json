@@ -1,0 +1,29 @@
+{
+	"label": "lfm2.5",
+	"generated_at": "2026-12-11T07:44:08.183Z",
+	"fixture": "1.0.0+v0.34.0",
+	"model": "docs-answers",
+	"concurrency": 2,
+	"score": {
+		"asked": 64,
+		"failed": 0,
+		"answeredRate": 0.75,
+		"rightSourceRate": 0.7222222222222222,
+		"uncitedRate": 0,
+		"declinedRate": 1
+	},
+	"load": {
+		"seconds": 676.5955475000001,
+		"perSecond": 0.09459122253535077,
+		"totalMs": {
+			"p50": 20056.88062499999,
+			"p95": 39909.357458,
+			"p99": 45556.022
+		},
+		"firstTokenMs": {
+			"p50": 19773.029458,
+			"p95": 38821.836832999994
+		},
+		"errors": {}
+	}
+}

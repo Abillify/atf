@@ -25,6 +25,7 @@
 import { Hono } from "hono";
 import type { JSONWebKeySet } from "jose";
 import type { Ed25519EvidenceKey } from "../observability/evidence-key.js";
+import type { MlDsaPublicJwk } from "../receipts/scitt.js";
 import type { ReceiptSigningKey } from "../receipts/signing-key.js";
 
 export type AtfKeyPurpose =
@@ -37,6 +38,7 @@ export interface AtfJwksSources {
   evidenceKey?: Ed25519EvidenceKey | undefined;
   erasureKey?: Ed25519EvidenceKey | undefined;
   receiptKey?: ReceiptSigningKey | undefined;
+  receiptPqKey?: { kid: string; jwk: MlDsaPublicJwk } | undefined;
   /** The transaction key set (see `createTransactionJwksSource`). */
   transactionJwks?: (() => Promise<JSONWebKeySet>) | undefined;
 }
@@ -64,6 +66,10 @@ export function createAtfJwksRouter(sources: AtfJwksSources): Hono {
     if (sources.evidenceKey !== undefined) keys.push(ed25519Entry(sources.evidenceKey, "evidence"));
     if (sources.erasureKey !== undefined) keys.push(ed25519Entry(sources.erasureKey, "erasure-receipt"));
     if (sources.receiptKey !== undefined) keys.push(ed25519Entry(sources.receiptKey, "decision-receipt"));
+    if (sources.receiptPqKey !== undefined) {
+      const { jwk, kid } = sources.receiptPqKey;
+      keys.push({ ...jwk, kid, use: "sig", atf_purpose: "decision-receipt" });
+    }
     if (sources.transactionJwks !== undefined) {
       try {
         const set = await sources.transactionJwks();

@@ -195,6 +195,9 @@ function stripNodeTextFields<T extends DebugNodeTrace | DebugNodeAttempt>(
           },
         }
       : {}),
+    ...(node.research !== undefined
+      ? { research: { ...node.research, documents: undefined } }
+      : {}),
     ...(node.progress !== undefined
       ? {
           progress: {

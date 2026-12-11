@@ -37,18 +37,15 @@ import type { Database } from "../db/database.js";
 import { cborDecodeSign1 } from "@atf/security-kit";
 import {
   bytesToHex,
-  consistencyOf,
   decodeTreeHead,
   equalBytes,
   hexToBytes,
-  inclusionProof,
+  MerkleTree,
   merkleLeafHash,
-  merkleNodeHash,
   signTreeHead,
-  subtreeRoot,
   type InclusionProofResult,
   type MerkleTreeHeadData,
-  type ReceiptLogEntry,
+  type ReceiptLogPosition,
   type SignedTreeHead,
   type TransparencyLog,
 } from "./transparency-log.js";
@@ -56,10 +53,23 @@ import {
 /** Advisory-lock key that serialises appends across replicas. */
 export const RECEIPT_LOG_LOCK_KEY = "atf:receipt_log";
 
+/** Rows read per query while catching up. */
+const LOAD_PAGE = 10_000;
+/** Receipts committed in one transaction at most. */
+const APPEND_BATCH = 100;
+
+interface PendingAppend {
+  receiptId: string;
+  leafHash: Uint8Array;
+  coseBytes: Uint8Array;
+  done: () => void;
+  failed: (err: unknown) => void;
+}
+
 interface LogRow {
   seq: string | number;
   receipt_id: string;
-  cose_bytes: string;
+  leaf_hash: string;
   appended_at: string | Date | null;
 }
 
@@ -70,15 +80,15 @@ interface HeadRow {
 }
 
 export class PostgresTransparencyLog implements TransparencyLog {
-  private readonly entries: ReceiptLogEntry[] = [];
-  private readonly byReceiptId = new Map<string, ReceiptLogEntry>();
+  private readonly byReceiptId = new Map<string, ReceiptLogPosition>();
   private readonly heads: SignedTreeHead[] = [];
   /** Highest `receipt_log.seq` mirrored so far. */
   private lastSeq = 0;
   /** Highest `receipt_tree_heads.id` examined so far. */
   private lastHeadId = 0;
-  /** Root per tree size, so adopting heads and sealing never recompute twice. */
-  private readonly rootBySize = new Map<number, Uint8Array>();
+  private readonly tree = new MerkleTree();
+  private readonly queue: PendingAppend[] = [];
+  private flushing = false;
   /** Serialises refreshes within this process. */
   private refreshing: Promise<void> = Promise.resolve();
 
@@ -107,28 +117,32 @@ export class PostgresTransparencyLog implements TransparencyLog {
   }
 
   private async load(): Promise<void> {
-    const rows = await this.db.query<LogRow>(
-      `SELECT seq, receipt_id, cose_bytes, appended_at
-         FROM receipt_log WHERE seq > $1 ORDER BY seq ASC`,
-      [this.lastSeq],
-    );
-    for (const row of rows) {
-      const seq = Number(row.seq);
-      if (seq > this.lastSeq) this.lastSeq = seq;
-      if (this.byReceiptId.has(row.receipt_id)) continue;
-      const coseBytes = hexToBytes(row.cose_bytes);
-      const entry: ReceiptLogEntry = {
-        seq: this.entries.length,
-        receiptId: row.receipt_id,
-        coseBytes,
-        leafHash: await merkleLeafHash(coseBytes),
-        appendedAt:
-          row.appended_at instanceof Date
-            ? row.appended_at.toISOString()
-            : (row.appended_at ?? ""),
-      };
-      this.entries.push(entry);
-      this.byReceiptId.set(entry.receiptId, entry);
+    // Only positions and leaf hashes are mirrored; the receipts stay in the
+    // table. A tampered `cose_bytes` still shows: it no longer hashes to the
+    // leaf the proof is about.
+    for (;;) {
+      const rows = await this.db.query<LogRow>(
+        `SELECT seq, receipt_id, leaf_hash, appended_at
+           FROM receipt_log WHERE seq > $1 ORDER BY seq ASC LIMIT ${LOAD_PAGE}`,
+        [this.lastSeq],
+      );
+      for (const row of rows) {
+        if (!this.byReceiptId.has(row.receipt_id)) {
+          const entry: ReceiptLogPosition = {
+            seq: this.tree.size,
+            receiptId: row.receipt_id,
+            leafHash: hexToBytes(row.leaf_hash),
+            appendedAt:
+              row.appended_at instanceof Date
+                ? row.appended_at.toISOString()
+                : (row.appended_at ?? ""),
+          };
+          await this.tree.append(entry.leafHash);
+          this.byReceiptId.set(entry.receiptId, entry);
+        }
+        this.lastSeq = Math.max(this.lastSeq, Number(row.seq));
+      }
+      if (rows.length < LOAD_PAGE) break;
     }
 
     const headRows = await this.db.query<HeadRow>(
@@ -154,7 +168,7 @@ export class PostgresTransparencyLog implements TransparencyLog {
    * consumer verifies it anyway; what matters is the ordering it covers.
    */
   private async matchesSharedTree(head: SignedTreeHead): Promise<boolean> {
-    if (head.treeSize < 1 || head.treeSize > this.entries.length) return false;
+    if (head.treeSize < 1 || head.treeSize > this.tree.size) return false;
     let decoded: MerkleTreeHeadData;
     try {
       decoded = decodeTreeHead(cborDecodeSign1(head.coseBytes).payload);
@@ -162,54 +176,19 @@ export class PostgresTransparencyLog implements TransparencyLog {
       return false;
     }
     if (decoded.treeSize !== head.treeSize) return false;
-    return equalBytes(decoded.rootHash, await this.rootAt(head.treeSize));
-  }
-
-  private async rootAt(size: number): Promise<Uint8Array> {
-    const cached = this.rootBySize.get(size);
-    if (cached !== undefined) return cached;
-    const root =
-      size === 0
-        ? await merkleLeafHash(new Uint8Array(0))
-        : await subtreeRoot(
-            this.entries.slice(0, size).map((e) => e.leafHash),
-            merkleNodeHash,
-          );
-    this.rootBySize.set(size, root);
-    return root;
+    return equalBytes(decoded.rootHash, await this.tree.root(head.treeSize));
   }
 
   async append(
     receiptId: string,
     coseBytes: Uint8Array,
-  ): Promise<ReceiptLogEntry> {
+  ): Promise<ReceiptLogPosition> {
     const known = this.byReceiptId.get(receiptId);
     if (known !== undefined) return known;
     const leafHash = await merkleLeafHash(coseBytes);
-    await this.pinned(async (db) => {
-      await db.query("BEGIN");
-      try {
-        // Serialises every receipt append across all replicas until COMMIT,
-        // so rows commit in `seq` order and the mirror's `seq > last` read
-        // never skips one.
-        await db.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
-          RECEIPT_LOG_LOCK_KEY,
-        ]);
-        await db.query(
-          `INSERT INTO receipt_log (receipt_id, leaf_hash, cose_bytes)
-           VALUES ($1, $2, $3)
-           ON CONFLICT (receipt_id) DO NOTHING`,
-          [receiptId, bytesToHex(leafHash), bytesToHex(coseBytes)],
-        );
-        await db.query("COMMIT");
-      } catch (err) {
-        try {
-          await db.query("ROLLBACK");
-        } catch {
-          /* the rollback error must not mask the original error */
-        }
-        throw err;
-      }
+    await new Promise<void>((done, failed) => {
+      this.queue.push({ receiptId, leafHash, coseBytes, done, failed });
+      void this.flush();
     });
     await this.refresh();
     const entry = this.byReceiptId.get(receiptId);
@@ -221,20 +200,87 @@ export class PostgresTransparencyLog implements TransparencyLog {
     return entry;
   }
 
-  size(): number {
-    return this.entries.length;
+  /**
+   * Group commit: receipts that arrive while a transaction runs go into the
+   * next one together, so a busy replica takes the cluster-wide lock once per
+   * batch instead of once per tool call.
+   */
+  private async flush(): Promise<void> {
+    if (this.flushing) return;
+    this.flushing = true;
+    try {
+      while (this.queue.length > 0) {
+        const batch = this.queue.splice(0, APPEND_BATCH);
+        try {
+          await this.commit(batch);
+          for (const item of batch) item.done();
+        } catch (err) {
+          for (const item of batch) item.failed(err);
+        }
+      }
+    } finally {
+      this.flushing = false;
+    }
   }
 
-  entryByReceiptId(receiptId: string): ReceiptLogEntry | undefined {
+  private commit(batch: readonly PendingAppend[]): Promise<void> {
+    return this.pinned(async (db) => {
+      await db.query("BEGIN");
+      try {
+        // Serialises receipt appends across all replicas until COMMIT, so
+        // rows commit in `seq` order and the mirror's `seq > last` read
+        // never skips one.
+        await db.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+          RECEIPT_LOG_LOCK_KEY,
+        ]);
+        const rows = batch.map(
+          (_, i) => `($${i * 3 + 1}, $${i * 3 + 2}, $${i * 3 + 3})`,
+        );
+        await db.query(
+          `INSERT INTO receipt_log (receipt_id, leaf_hash, cose_bytes)
+           VALUES ${rows.join(", ")}
+           ON CONFLICT (receipt_id) DO NOTHING`,
+          batch.flatMap((b) => [
+            b.receiptId,
+            bytesToHex(b.leafHash),
+            bytesToHex(b.coseBytes),
+          ]),
+        );
+        await db.query("COMMIT");
+      } catch (err) {
+        try {
+          await db.query("ROLLBACK");
+        } catch {
+          /* the rollback error must not mask the original error */
+        }
+        throw err;
+      }
+    });
+  }
+
+  async receiptBytes(receiptId: string): Promise<Uint8Array | undefined> {
+    const rows = await this.db.query<{ cose_bytes: string }>(
+      `SELECT cose_bytes FROM receipt_log WHERE receipt_id = $1`,
+      [receiptId],
+    );
+    const row = rows[0];
+    return row === undefined ? undefined : hexToBytes(row.cose_bytes);
+  }
+
+  size(): number {
+    return this.tree.size;
+  }
+
+  entryByReceiptId(receiptId: string): ReceiptLogPosition | undefined {
     return this.byReceiptId.get(receiptId);
   }
 
   async currentHead(): Promise<MerkleTreeHeadData> {
     await this.refresh();
-    const treeSize = this.entries.length;
+    const treeSize = this.tree.size;
     return {
       treeSize,
-      rootHash: await this.rootAt(treeSize),
+      rootHash: await this.tree.root(treeSize),
       timestamp: new Date().toISOString(),
     };
   }
@@ -277,10 +323,9 @@ export class PostgresTransparencyLog implements TransparencyLog {
     const entry = this.byReceiptId.get(receiptId);
     if (entry === undefined) return undefined;
     const size =
-      treeSize ?? this.latestTreeHead()?.treeSize ?? this.entries.length;
-    if (size <= entry.seq || size > this.entries.length) return undefined;
-    const leaves = this.entries.slice(0, size).map((e) => e.leafHash);
-    const proof = await inclusionProof(leaves, entry.seq, merkleNodeHash);
+      treeSize ?? this.latestTreeHead()?.treeSize ?? this.tree.size;
+    if (size <= entry.seq || size > this.tree.size) return undefined;
+    const proof = await this.tree.inclusion(entry.seq, size);
     return {
       leafIndex: entry.seq,
       treeSize: size,
@@ -290,6 +335,6 @@ export class PostgresTransparencyLog implements TransparencyLog {
 
   async consistency(first: number, second: number): Promise<string[] | undefined> {
     await this.refresh();
-    return consistencyOf(this.entries, first, second);
+    return this.tree.consistency(first, second);
   }
 }

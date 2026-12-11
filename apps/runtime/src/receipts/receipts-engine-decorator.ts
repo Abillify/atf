@@ -45,8 +45,15 @@ import {
   COMPLIANCE_NONE_MARKER,
   type ReceiptBuildContext,
 } from "./receipt-builder.js";
+import {
+  commitReceiptPayload,
+  newReceiptSalt,
+  type ReceiptSaltStore,
+} from "./commitments.js";
 import type { ReceiptStore } from "./receipt-store.js";
 import type { ReceiptSigningKey } from "./signing-key.js";
+import type { DebugTrace } from "../types/debug-trace.js";
+import type { DecisionReceiptKind } from "./types.js";
 import type { TransparencyLog } from "./transparency-log.js";
 
 /** Collaborators the decorator consults per execution (all hot-reload safe). */
@@ -74,6 +81,8 @@ export interface DecisionReceiptDeps {
    * are still signed and stored, just not anchored in a Merkle tree.
    */
   transparencyLog?: TransparencyLog;
+  /** Holds the salts that make the receipts checkable, until erasure. */
+  saltStore?: ReceiptSaltStore;
 }
 
 async function resolvedApprovalsFor(
@@ -99,15 +108,38 @@ async function issueReceipts(
   ctx: RequestContext,
   deps: DecisionReceiptDeps,
 ): Promise<void> {
-  const { debugTraceStore, receiptStore, signingKey, logger } = deps;
+  let trace: DebugTrace | undefined;
   try {
-    const trace = debugTraceStore.getTrace(ctx.executionId);
-    if (trace === undefined) {
-      logger.warn("decision receipt skipped: no debug trace for execution", {
-        executionId: ctx.executionId,
-      });
-      return;
-    }
+    trace = deps.debugTraceStore.getTrace(ctx.executionId);
+  } catch (err) {
+    deps.logger.warn("decision receipt issuance failed", {
+      executionId: ctx.executionId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return;
+  }
+  if (trace === undefined) {
+    deps.logger.warn("decision receipt skipped: no debug trace for execution", {
+      executionId: ctx.executionId,
+    });
+    return;
+  }
+  await issueTraceReceipts(trace, engineFlowId, ctx, deps);
+}
+
+/**
+ * The receipts of one finished trace. `kind` renames the parent receipt for a
+ * trace that is not a chat completion. Never throws.
+ */
+export async function issueTraceReceipts(
+  trace: DebugTrace,
+  engineFlowId: string,
+  ctx: RequestContext,
+  deps: Omit<DecisionReceiptDeps, "debugTraceStore">,
+  kind?: DecisionReceiptKind,
+): Promise<void> {
+  const { receiptStore, signingKey, logger } = deps;
+  try {
     const flowDefinition = deps.getFlowDefinition(trace.flow_id ?? engineFlowId);
     const compliancePolicy = deps.getCompliancePolicy();
     const buildCtx: ReceiptBuildContext = {
@@ -131,7 +163,43 @@ async function issueReceipts(
           : undefined,
       approvals: await resolvedApprovalsFor(deps.approvalGate, ctx.executionId),
     };
-    const payloads = buildReceiptPayloads(trace, buildCtx);
+    const salt = newReceiptSalt();
+    const committed = buildReceiptPayloads(trace, buildCtx).map((p, i) =>
+      commitReceiptPayload(i === 0 && kind !== undefined ? { ...p, kind } : p, salt),
+    );
+    const payloads = committed.map((c) => c.payload);
+    const research = Object.fromEntries(
+      trace.nodes.flatMap((n) =>
+        n.research?.documents === undefined ? [] : [[n.node_id, n.research.documents]],
+      ),
+    );
+    await deps.saltStore
+      ?.put({
+        executionId: trace.execution_id,
+        tenantId: ctx.clientId ?? null,
+        subjects: [
+          ...new Set(
+            [
+              ctx.userId,
+              ctx.userEmail,
+              ctx.userName,
+              ...buildCtx.approvals.map((a) => a.by),
+            ].filter((s): s is string => s !== undefined && s !== ""),
+          ),
+        ],
+        disclosure: {
+          salt,
+          names: Object.assign({}, ...committed.map((c) => c.names)),
+          ...(Object.keys(research).length > 0 ? { research } : {}),
+        },
+      })
+      .catch((err: unknown) => {
+        // The receipts are still valid; nobody can check their hashes.
+        logger.warn("decision receipt salt not stored", {
+          executionId: ctx.executionId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
     for (const payload of payloads) {
       const signed = await signReceiptPayload(
         payload,

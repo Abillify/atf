@@ -488,6 +488,7 @@ The v2 variables worth deciding deliberately:
 | `REVISION_BATCH_BODY_LIMIT` | 50mb | Largest NDJSON page batch |
 | `ASSET_STORE_BACKEND` | postgres | `postgres` or `filesystem` |
 | `ASSET_STORE_DIR` | (unset) | Required for `filesystem` |
+| `RRF_FTS_PARTIAL_MATCH` | 0.5 | Share of `RRF_WEIGHT_FTS` for a chunk that has some but not all words of the query; 1 is the behaviour before 0.35.0 |
 | `RRF_WEIGHT_DENSE`, `RRF_WEIGHT_FTS`, `RRF_WEIGHT_IDENTIFIER` | 1.0 | Per-list RRF weights (> 0); the identifier list only joins when the query carries an identifier |
 | `TOKENIZE_ENABLED` | true (false for Bedrock) | Measured chunk token counts via TEI `/tokenize`; otherwise a character heuristic |
 | `TOKENIZE_URL` | derived from `EMBED_URL` | |

@@ -64,7 +64,10 @@ import { createMessagesRouter } from "../routes/messages.js";
 import { createAtfJwksRouter } from "../routes/atf-jwks.js";
 import { createTransactionJwksRouter, createTransactionJwksSource } from "../routes/transaction-jwks.js";
 import type { ReceiptSigningKey } from "../receipts/signing-key.js";
+import type { LogSigner, MlDsaPublicJwk } from "../receipts/scitt.js";
 import type { ReceiptStore } from "../receipts/receipt-store.js";
+import type { AgentSessions } from "../external-agents/session.js";
+import { createAgentSessionsRouter } from "../routes/agent-sessions.js";
 import type { TransparencyLog } from "../receipts/transparency-log.js";
 import type { AssistantsResult } from "./assistants.js";
 import type { CacheResult } from "./cache.js";
@@ -121,8 +124,12 @@ export interface InferenceRouteDeps {
   isCompliancePolicyBlocked?: () => boolean;
   /** Decision_Receipts wiring (Req 15.4) — all three present only when enabled. */
   receiptStore?: ReceiptStore;
+  /** Journal of durable runs (ADR 0056). */
+  durableJobs?: import("../durable/durable-jobs.js").DurableJobs;
+  receiptSaltStore?: import("../receipts/commitments.js").ReceiptSaltStore;
   transparencyLog?: TransparencyLog;
   receiptSigningKey?: ReceiptSigningKey;
+  receiptPqKey?: LogSigner & { jwk: MlDsaPublicJwk };
   /**
    * PII vault (T14.14) — the governed proxy endpoints tokenize outbound text
    * with it when enabled. Present only when PII_VAULT is on.
@@ -135,6 +142,8 @@ export interface InferenceRouteDeps {
    * Erasure Receipts.
    */
   evidenceKey?: Ed25519EvidenceKey;
+  /** Sessions of external agents (ADR 0049); present only with EXTERNAL_AGENTS_FILE. */
+  agentSessions?: AgentSessions;
 }
 
 /**
@@ -183,8 +192,11 @@ export async function registerInferenceRoutes(
     flowDispatcher,
     getCompliancePolicy,
     receiptStore,
+    receiptSaltStore,
+    durableJobs,
     transparencyLog,
     receiptSigningKey,
+    receiptPqKey,
     piiVault,
     evidenceKey,
   } = deps;
@@ -265,7 +277,7 @@ export async function registerInferenceRoutes(
   // Requires a job store — recovery has nothing to recover without one.
   const executionContextSecret = process.env.AGENT_TRANSACTION_SECRET;
   const jobRecoveryOptions:
-    | { maxAttempts: number; leaseMs: number; contextSecret?: string }
+    | import("../graph/flow-recovery.js").GlobalJobRecovery
     | undefined =
     jobStore !== undefined && config.jobRecoveryEnabled === true
       ? {
@@ -275,6 +287,7 @@ export async function registerInferenceRoutes(
           executionContextSecret.length > 0
             ? { contextSecret: executionContextSecret }
             : {}),
+          ...(durableJobs !== undefined ? { durable: durableJobs } : {}),
         }
       : undefined;
   // Shared option set for the OpenAI-compatible inference endpoints. Both the
@@ -363,7 +376,7 @@ export async function registerInferenceRoutes(
     ...(receiptsEnabled ? { decisionReceiptsEnabled: true } : {}),
   };
 
-  // Art. 50 AI Act: opt-in machine-readable marker on successful completions.
+  // Art. 50 AI Act: machine-readable marker on successful completions.
   if (config.aiDisclosure !== undefined && config.aiDisclosure !== "off") {
     const disclosure = aiDisclosureMiddleware(config.aiDisclosure);
     app.use("/v1/chat/completions", disclosure);
@@ -424,6 +437,21 @@ export async function registerInferenceRoutes(
     logger.info("Batch API enabled at /v1/files and /v1/batches (experimental)");
   }
 
+  // Sessions of external agents (ADR 0049, experimental).
+  const { agentSessions } = deps;
+  if (agentSessions !== undefined) {
+    app.route(
+      "/",
+      createAgentSessionsRouter({
+        sessions: agentSessions,
+        flowAuthorizer,
+        ...(config.flowScopeClaims !== undefined ? { flowScopeClaims: config.flowScopeClaims } : {}),
+        authorizationEnabled: config.authzEnabled ?? true,
+      }),
+    );
+    logger.info("External agent sessions enabled at /v1/agent-sessions (experimental)");
+  }
+
   // Governed proxy endpoints (T14.14, decision D7): `POST /v1/embeddings`,
   // `/v1/images/generations` and `/v1/rerank`. Absent unless PROXY_ENDPOINTS
   // names at least one endpoint, so a default deployment does not expose them
@@ -466,9 +494,18 @@ export async function registerInferenceRoutes(
       createReceiptsRouter({
         receiptStore,
         ...(transparencyLog !== undefined ? { transparencyLog } : {}),
+        ...(receiptSaltStore !== undefined ? { saltStore: receiptSaltStore } : {}),
+        logSigners: [
+          {
+            alg: "EdDSA",
+            privateKey: receiptSigningKey.privateKey,
+            kid: receiptSigningKey.kid,
+          },
+          ...(receiptPqKey !== undefined ? [receiptPqKey] : []),
+        ],
       }),
     );
-    app.route("/", createReceiptJwksRouter(receiptSigningKey));
+    app.route("/", createReceiptJwksRouter(receiptSigningKey, receiptPqKey));
     logger.info("Decision receipts API enabled at /v1/receipts/:id");
   }
 
@@ -498,6 +535,7 @@ export async function registerInferenceRoutes(
       evidenceKey,
       erasureKey: erasureJwksKey,
       receiptKey: receiptsEnabled && receiptStore !== undefined ? receiptSigningKey : undefined,
+      receiptPqKey: receiptsEnabled && receiptStore !== undefined ? receiptPqKey : undefined,
       transactionJwks: createTransactionJwksSource(),
     }),
   );
@@ -513,23 +551,31 @@ export async function registerInferenceRoutes(
     const { createJobRecoverySweeper } =
       await import("../graph/job-recovery-sweeper.js");
     const { createJobRetryRunner } = await import("../routes/chat/metering.js");
+    const retryJob = createJobRetryRunner({
+      graphEngine,
+      jobStore,
+      admission: executionAdmission,
+      leaseMs: jobRecoveryOptions.leaseMs,
+      ...(jobRecoveryOptions.contextSecret !== undefined
+        ? { contextSecret: jobRecoveryOptions.contextSecret }
+        : {}),
+      ...(durableJobs !== undefined ? { durable: durableJobs } : {}),
+    });
     jobRecoverySweeper = createJobRecoverySweeper(
       { intervalMs: config.jobRecoverySweepIntervalMs ?? 60_000 },
       {
         jobStore,
-        retry: createJobRetryRunner({
-          graphEngine,
-          jobStore,
-          admission: executionAdmission,
-          leaseMs: jobRecoveryOptions.leaseMs,
-          ...(jobRecoveryOptions.contextSecret !== undefined
-            ? { contextSecret: jobRecoveryOptions.contextSecret }
-            : {}),
-        }),
+        retry: retryJob,
         logger,
       },
     );
     jobRecoverySweeper.start();
+    durableJobs?.start({
+      jobStore,
+      run: retryJob,
+      sweepMs: config.jobRecoverySweepIntervalMs ?? 60_000,
+      maxAgeMs: (config.jobsTtlSeconds ?? 3600) * 1000,
+    });
     logger.info(
       "Durable Agent Runtime enabled — async jobs recover from a crash",
       {

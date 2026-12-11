@@ -30,6 +30,11 @@ function tokenMatches(actual: string, expected: string): boolean {
   return crypto.timingSafeEqual(actualDigest, expectedDigest);
 }
 
+function isUndeliverableError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /error-(not-allowed|invalid-room|room-not-found)/i.test(message);
+}
+
 export function createRocketChatRouter(params: {
   channel: RocketChatChannel;
   /** Enables self-service linking for unknown DMs only when a public URL is configured. */
@@ -100,10 +105,19 @@ export function createRocketChatRouter(params: {
             text,
           });
         } catch (error) {
-          params.logger?.warn("Rocket.Chat connect fallback delivery failed", {
-            messageId: parsed.data.message_id,
-            error: error instanceof Error ? error.message : String(error),
-          });
+          if (isUndeliverableError(error)) {
+            params.logger?.debug(
+              "Rocket.Chat message delivery blocked (bot not in room); skipping fallback",
+              {
+                messageId: parsed.data.message_id,
+              },
+            );
+          } else {
+            params.logger?.warn("Rocket.Chat connect fallback delivery failed", {
+              messageId: parsed.data.message_id,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
         }
       };
 
@@ -157,13 +171,22 @@ export function createRocketChatRouter(params: {
         });
         return ctx.json({ accepted: true, connectRequested: true }, 202);
       } catch (error) {
-        params.logger?.warn("Rocket.Chat connect-link creation failed", {
-          messageId: parsed.data.message_id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-        await sendConnectUnavailable(
-          "The connect link could not be created right now. Please try again later.",
-        );
+        if (isUndeliverableError(error)) {
+          params.logger?.debug(
+            "Rocket.Chat message delivery blocked (bot not in room); connect unavailable",
+            {
+              messageId: parsed.data.message_id,
+            },
+          );
+        } else {
+          params.logger?.warn("Rocket.Chat connect-link creation failed", {
+            messageId: parsed.data.message_id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          await sendConnectUnavailable(
+            "The connect link could not be created right now. Please try again later.",
+          );
+        }
       }
       return ctx.json({ accepted: true }, 202);
     }

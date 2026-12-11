@@ -18,6 +18,9 @@
     "pdftotext",
     "pdftoppm",
     "pdfinfo",
+    "magick",
+    "pdfseparate",
+    "pdfunite",
     "openssl"
   ],
   "workspaces": {
@@ -25,7 +28,9 @@
       "entry": [
         "scripts/*.ts",
         "scripts/eval/*.ts",
-        "scripts/eval/golden-set/*.ts"
+        "scripts/eval/golden-set/*.ts",
+        "scripts/eval/docs-set/*.ts",
+        "scripts/eval/extract-set/*.ts"
       ]
     },
     "apps/runtime": {

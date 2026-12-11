@@ -9,6 +9,7 @@
  *
  */
 
+import { approvalSubjectFields } from "../../graph/approval-gate.js";
 import type { ChatCompletionRequest, TokenUsage } from "../../types/openai.js";
 import type { RequestContext } from "../../types/monitoring.js";
 import type { ContentLoggingMode } from "../../types/content-logging.js";
@@ -852,6 +853,9 @@ export function buildRequestContext(opts: {
     chatId,
     sessionId,
     authenticatedSessionId,
+    ...(opts.identityClaimsVerified === true && ssoToken !== ""
+      ? approvalSubjectFields(claims, opts.verifiedTenantId)
+      : {}),
     messageId,
     claims: claims ?? undefined,
     role,

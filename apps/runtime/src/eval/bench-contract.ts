@@ -15,7 +15,7 @@
 import { z } from "zod";
 import { parseFlowFile } from "../util/parse-flow-file.js";
 import { AssertionSchema } from "./assertion-schema.js";
-import type { Assertion } from "./eval-runner.js";
+import { evaluateAssertion, type Assertion } from "./eval-runner.js";
 
 /** Current bench file format version. Bumped only on breaking changes. */
 export const BENCH_FILE_VERSION = 1;
@@ -60,6 +60,9 @@ const BenchClientToolSchema = z
   })
   .strict();
 
+/** Longest rejected answer a bench case keeps. */
+export const MAX_REJECTED_ANSWER_CHARS = 20_000;
+
 const BenchCaseSchema = z
   .object({
     id: z.string().min(1).max(200),
@@ -81,6 +84,22 @@ const BenchCaseSchema = z
       ])
       .optional(),
     assert: z.array(AssertionSchema).max(MAX_ASSERTIONS_PER_BENCH_CASE).optional(),
+    /**
+     * The case stems from an answer users rejected. Blocks a release until
+     * somebody has written an assertion that answer would have failed and set
+     * `reviewed` to true (see {@link unreadyCases}).
+     */
+    rejected: z
+      .object({
+        answer: z.string().max(MAX_REJECTED_ANSWER_CHARS),
+        /** What users said was wrong with it. */
+        problem: z.string().max(4_000).optional(),
+        /** Tools the run called. */
+        toolsCalled: z.array(z.string().max(200)).max(200).optional(),
+        reviewed: z.boolean(),
+      })
+      .strict()
+      .optional(),
   })
   .strict()
   .refine((c) => c.toolChoice === undefined || c.tools !== undefined, {
@@ -133,6 +152,41 @@ export type BenchThresholds = z.infer<typeof BenchThresholdsSchema>;
 export type BenchFile = Omit<z.infer<typeof BenchFileSchema>, "cases"> & {
   cases: BenchCase[];
 };
+
+/** Assertions about what an answer says or does, as opposed to what it costs. */
+const ABOUT_THE_ANSWER: ReadonlySet<Assertion["type"]> = new Set([
+  "contains", "notContains", "equals", "regex", "jsonPath", "toolCalled", "clientToolCalled",
+]);
+
+/**
+ * Why cases that stem from a rejected answer are not ready to gate a release:
+ * nobody has reviewed them, or the rejected answer would pass them, so they
+ * test nothing. Empty when all are.
+ */
+export function unreadyCases(file: BenchFile): string[] {
+  return file.cases.flatMap(({ id, rejected, assert = [] }) => {
+    if (rejected === undefined) return [];
+    if (!rejected.reviewed) {
+      return [
+        `${id}: from an answer users rejected${rejected.problem !== undefined ? ` (${rejected.problem})` : ""}; ` +
+          "add an assertion that answer would fail, then set rejected.reviewed to true",
+      ];
+    }
+    const caught = assert.some(
+      (a) =>
+        ABOUT_THE_ANSWER.has(a.type) &&
+        !evaluateAssertion(a, {
+          text: rejected.answer,
+          latencyMs: 0,
+          cost: 0,
+          toolCalls: rejected.toolsCalled ?? [],
+        }).passed,
+    );
+    return caught
+      ? []
+      : [`${id}: the answer users rejected would pass this case; add an assertion that it fails`];
+  });
+}
 
 /** Formats zod issues as `cases[0].id: <message>` lines joined by `; `. */
 function formatIssues(error: z.ZodError): string {

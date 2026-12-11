@@ -833,6 +833,11 @@ export const TransformConfigSchema = z
 	)
 	.passthrough();
 
+/** Validates the `config` of a `plan` node (ADR 0058). */
+export const PlanConfigSchema = z
+	.object({ maxAttempts: z.number().int().min(1).max(5).optional() })
+	.passthrough();
+
 /**
  * Config schemas for BUILT-IN node types, consulted by the parser even when the
  * handler registry has not been populated.
@@ -842,6 +847,7 @@ const BUILTIN_CONFIG_SCHEMAS: Record<string, z.ZodTypeAny> = {
 	"agent-harness": HarnessConfigSchema,
 	parallel: ParallelConfigSchema,
 	transform: TransformConfigSchema,
+	plan: PlanConfigSchema,
 };
 
 /**
@@ -856,6 +862,7 @@ const BUILTIN_NODE_TYPES: ReadonlySet<string> = new Set([
 	"retrieval",
 	"memory",
 	"agent-harness",
+	"plan",
 	"transform",
 	"trigger",
 	// Per-user assistant nodes. Listed here as well as registered in
@@ -1154,6 +1161,39 @@ export const FlowNodeSchema: z.ZodType<FlowNode> = z
 				path: ["config", "quarantine"],
 				message: "config.quarantine requires a tool-less LLM node",
 			});
+		}
+
+		if (node.type === "plan") {
+			// The program's author must know every tool by name, and so must the
+			// reader of the flow.
+			for (const [path, tools] of [
+				["tools", node.tools ?? []] as const,
+				...(node.overrides ?? []).flatMap((o) =>
+					o.tools !== undefined ? [["overrides", o.tools] as const] : [],
+				),
+			]) {
+				if (tools.length === 0 || tools.some((t) => t.includes("*"))) {
+					ctx.addIssue({
+						code: z.ZodIssueCode.custom,
+						path: [path],
+						message: "a plan node needs a list of tools without wildcards",
+					});
+				}
+			}
+			// These get filled in with what earlier nodes read.
+			for (const prompt of [
+				node.systemPrompt,
+				...(node.overrides ?? []).map((o) => o.systemPrompt),
+			]) {
+				if (prompt !== undefined && /\{\{(?!\s*vars\.)/.test(prompt)) {
+					ctx.addIssue({
+						code: z.ZodIssueCode.custom,
+						path: ["systemPrompt"],
+						message:
+							"the prompt of a plan node may only use {{vars.…}} placeholders: it must not depend on data the run has read",
+					});
+				}
+			}
 		}
 
 		const configSchema =
@@ -1494,6 +1534,58 @@ function findInvalidConditions(
 	return null;
 }
 
+/**
+ * Checks that nothing with tools can run after a `plan` node (ADR 0058): it
+ * would read what the plan's tools returned and could act on it.
+ * Returns what is wrong, or null.
+ */
+function findToolsAfterPlan(flow: FlowDefinition): string | null {
+	const plans = new Set(
+		flow.nodes.filter((n) => n.type === "plan").map((n) => n.id),
+	);
+	if (plans.size === 0) return null;
+	const strings = (v: unknown): string[] =>
+		Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+	const children = (n: FlowNode): string[] =>
+		(n.parallelNodes ?? []).map((c) => (typeof c === "string" ? c : c.node));
+	const workers = (n: FlowNode): string[] =>
+		n.type === "agent-harness" ? strings(n.config?.allowlist) : [];
+	for (const n of flow.nodes) {
+		const inner = [...children(n), ...workers(n)].find((id) => plans.has(id));
+		if (inner !== undefined)
+			return `Plan node "${inner}" cannot run inside "${n.id}": it has to be a step of its own`;
+	}
+	const byId = new Map(flow.nodes.map((n) => [n.id, n]));
+	const next = (n: FlowNode): string[] => [
+		...flow.edges.filter((e) => e.source === n.id).map((e) => e.target),
+		...children(n),
+		...(typeof n.config?.fallbackNodeId === "string"
+			? [n.config.fallbackNodeId]
+			: []),
+	];
+	const seen = new Set<string>();
+	const queue = [...plans].flatMap((id) => {
+		const n = byId.get(id);
+		return n !== undefined ? next(n) : [];
+	});
+	for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+		const n = byId.get(id);
+		if (n === undefined || seen.has(id)) continue;
+		seen.add(id);
+		const codeMode = n.config?.codeMode as { enabled?: unknown } | undefined;
+		if (
+			n.type === "agent-harness" ||
+			(n.type === "llm" &&
+				((n.tools?.length ?? 0) > 0 ||
+					n.overrides?.some((o) => (o.tools?.length ?? 0) > 0) === true ||
+					codeMode?.enabled === true))
+		)
+			return `Node "${id}" runs after a plan node and has tools; only a node without tools may read what the plan's tools returned`;
+		queue.push(...next(n));
+	}
+	return null;
+}
+
 // ---------------------------------------------------------------------------
 // Main Validation Function
 // ---------------------------------------------------------------------------
@@ -1604,6 +1696,15 @@ export function validateFlowDefinition(raw: unknown): ValidationResult {
 					conditions: invalidCond.conditions,
 				},
 			},
+		};
+	}
+
+	// Step 5: nothing with tools after a plan node
+	const afterPlan = findToolsAfterPlan(flow);
+	if (afterPlan !== null) {
+		return {
+			success: false,
+			error: { reason: afterPlan, details: { plan: afterPlan } },
 		};
 	}
 

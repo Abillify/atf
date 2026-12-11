@@ -1,0 +1,29 @@
+id: docs-answers
+name: Docs answers (eval)
+description: Answers from the collection "docs" or says that it cannot.
+metadata:
+  version: 1.0.0
+dataClasses: [public]
+nodes:
+  - id: gather
+    type: parallel
+    label: Gather sources
+    config:
+      ragProfiles:
+        default: docs
+        profiles:
+          docs:
+            - collection: docs
+              limit: 8
+              hybrid: true
+        maxDocuments: 8
+  - id: answer
+    type: llm
+    label: Answer
+    systemPrompt: >-
+      Answer the question in at most three sentences, using only the provided sources, and cite
+      every source you use with its bracketed number such as [1]. If the sources do not contain
+      the answer, reply with exactly NO_ANSWER and nothing else.
+edges:
+  - source: gather
+    target: answer

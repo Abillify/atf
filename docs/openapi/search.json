@@ -3258,7 +3258,7 @@
         ],
         "operationId": "indexVisualPage",
         "summary": "Index one page image (experimental)",
-        "description": "Sends the image to the visual embedding service and stores the page's pooled and patch vectors. Present only when VISUAL_EMBED_URL is set. Access is by collection ACL; there is no row ACL.",
+        "description": "Sends the image to the visual embedding service and stores the page's pooled and patch vectors. Present only when VISUAL_EMBED_URL is set. The page gets a row ACL like an ingested document (`X-Allowed-Users` / `X-Allowed-Groups` from a trusted writer, otherwise the caller).",
         "parameters": [
           {
             "name": "X-Collection",

@@ -53,8 +53,15 @@ export interface CoseSign1 {
 export interface CoseSign1Options {
   /** Key id placed in the protected header (`kid`). */
   readonly kid?: string;
+  /**
+   * Writes `kid` as a byte string, which is what RFC 9052 asks for. Off by
+   * default: the formats that predate it carry a text string.
+   */
+  readonly kidAsBytes?: boolean;
   /** Additional protected header entries (string keys only). */
   readonly extraProtected?: { readonly [key: string]: CborValue };
+  /** Additional protected header entries under registered (integer) labels. */
+  readonly protectedLabels?: readonly (readonly [number, CborValue])[];
   /** Additional application data bound into the signature. */
   readonly externalAad?: Uint8Array;
 }
@@ -124,7 +131,13 @@ function encodeProtectedHeader(options: CoseSign1Options): Uint8Array {
   const entries: (readonly [number | string, CborValue])[] = [
     [COSE_HEADER_ALG, COSE_ALG_EDDSA],
   ];
-  if (options.kid !== undefined) entries.push([COSE_HEADER_KID, options.kid]);
+  if (options.kid !== undefined) {
+    entries.push([
+      COSE_HEADER_KID,
+      options.kidAsBytes === true ? new TextEncoder().encode(options.kid) : options.kid,
+    ]);
+  }
+  entries.push(...(options.protectedLabels ?? []));
   if (options.extraProtected !== undefined) {
     for (const [k, v] of Object.entries(options.extraProtected)) {
       entries.push([k, v]);
@@ -134,7 +147,7 @@ function encodeProtectedHeader(options: CoseSign1Options): Uint8Array {
 }
 
 /** Build the Sig_structure for RFC 9052 §4.4 and encode it. */
-function encodeSigStructure(
+export function encodeSigStructure(
   protectedBytes: Uint8Array,
   externalAad: Uint8Array,
   payload: Uint8Array,
@@ -281,6 +294,7 @@ export function decodeProtectedHeader(
   for (const [k, val] of pairs) {
     if (k === COSE_HEADER_ALG) alg = typeof val === "number" ? val : undefined;
     else if (k === COSE_HEADER_KID && typeof val === "string") kid = val;
+    else if (k === COSE_HEADER_KID && val instanceof Uint8Array) kid = new TextDecoder().decode(val);
     else rest.push([k, val]);
   }
   if (alg === undefined) {

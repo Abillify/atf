@@ -4,6 +4,7 @@
 export type JobStatus =
   | "queued"
   | "running"
+  | "waiting_approval"
   | "completed"
   | "failed"
   | "cancelled";
@@ -39,7 +40,7 @@ export function inspectJobView(value: unknown): JobViewInspection {
     if (typeof job[key] !== "string" || job[key] === "") findings.push(`$.${key}: expected a non-empty string`);
   };
   for (const key of ["id", "model", "created_at", "updated_at"]) stringField(key);
-  if (!(["queued", "running", "completed", "failed", "cancelled"] as unknown[]).includes(job.status)) {
+  if (!(["queued", "running", "waiting_approval", "completed", "failed", "cancelled"] as unknown[]).includes(job.status)) {
     findings.push("$.status: expected a known job status");
   }
   for (const key of ["attempt", "max_attempts"]) {

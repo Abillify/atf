@@ -12,8 +12,10 @@ import {
   base64UrlEncode,
 } from "../packages/security-kit/src/base64url.ts";
 import { parseReceiptSigningKey } from "../apps/runtime/src/receipts/signing-key.ts";
+import { commitReceiptPayload } from "../apps/runtime/src/receipts/commitments.ts";
 import { signReceiptPayload } from "../apps/runtime/src/receipts/receipt-builder.ts";
 import { InMemoryTransparencyLog } from "../apps/runtime/src/receipts/transparency-log.ts";
+import { parsePqSigningKey, transparentStatement } from "../apps/runtime/src/receipts/scitt.ts";
 import type {
   DecisionReceiptPayload,
   ReceiptGrounding,
@@ -202,6 +204,42 @@ describe("atf-verify CLI", () => {
     expect(report.kid).toBe(a.kid);
     expect(report.signature_valid).toBe(true);
     expect(report.summary.flow_id).toBe("flows/test");
+  });
+
+  it("checks the document list of a research against the receipt", async () => {
+    const key = await parseReceiptSigningKey(SEED_B64);
+    const documents = [{ ref: "/a", outcome: "used", basis: "full_text" }];
+    const salt = "ab".repeat(32);
+    const { jwksPath, dir } = await makeArtifacts("r-research");
+    const { payload } = commitReceiptPayload(
+      {
+        ...fixturePayload("r-research"),
+        research: [
+          {
+            node_id: "n", source_tool: "s/list", listed: 1, used: 1, excluded: 0, open: 0,
+            complete: true, stop_reason: "completed",
+            documents_hash: sha256Hex(JSON.stringify(documents.map(({ basis, outcome, ref }) => ({ basis, outcome, ref })))),
+          },
+        ],
+      },
+      salt,
+    );
+    const signed = await signReceiptPayload(payload, key.privateKey, key.kid);
+    const check = async (research: unknown) => {
+      const path = join(dir, "research.json");
+      await writeFile(
+        path,
+        JSON.stringify({
+          cose_base64: base64UrlEncode(signed.coseBytes),
+          disclosure: { salt, names: {}, ...(research !== undefined ? { research } : {}) },
+        }),
+      );
+      const r = await runCli(["--receipt", path, "--jwks", jwksPath, "--json"]);
+      return { exit: r.exit, research: (JSON.parse(r.stdout) as { research: { documents: string }[] }).research };
+    };
+    expect(await check({ n: documents })).toMatchObject({ exit: 0, research: [{ complete: true, documents: "matches" }] });
+    expect(await check(undefined)).toMatchObject({ exit: 0, research: [{ documents: "not_disclosed" }] });
+    expect(await check({ n: [] })).toMatchObject({ exit: 1, research: [{ documents: "changed" }] });
   });
 
   it("verifies receipt + inclusion proof (exit 0)", async () => {
@@ -1777,5 +1815,40 @@ describe("atf-verify --policy-proof", () => {
     const r = await runCli(["--policy-proof", a.proofPath, "--bundle", a.proofPath, "--jwks", a.jwksPath]);
     expect(r.exit).toBe(2);
     expect(r.stderr).toContain("cannot be combined");
+  });
+});
+
+describe("a Transparent Statement (RFC 9943)", () => {
+  it("is verified together with the proofs it holds", async () => {
+    const key = await parseReceiptSigningKey(SEED_B64);
+    const pq = await parsePqSigningKey(Buffer.alloc(32, 9).toString("base64"));
+    const signed = await signReceiptPayload(fixturePayload("r-scitt"), key.privateKey, key.kid);
+    const log = new InMemoryTransparencyLog(key.privateKey, key.kid);
+    await log.append("other", new Uint8Array([1, 2, 3]));
+    await log.append("r-scitt", signed.coseBytes);
+    const { rootHash } = await log.currentHead();
+    const proof = await log.proofForReceipt("r-scitt");
+    if (proof === undefined) throw new Error("fixture: no proof");
+    const write = async (root: Uint8Array): Promise<string> => {
+      const statement = await transparentStatement(signed.coseBytes, "e", root, proof, [
+        { alg: "EdDSA", privateKey: key.privateKey, kid: key.kid },
+        pq,
+      ]);
+      const path = join(await mkdtemp(join(tmpdir(), "atf-verify-")), "receipt.cose");
+      await writeFile(path, statement);
+      return path;
+    };
+    const { dir } = await makeArtifacts("r-scitt");
+    const jwks = join(dir, "both.json");
+    await writeFile(jwks, JSON.stringify({ keys: [key.jwk, { ...pq.jwk, kid: pq.kid, use: "sig" }] }));
+
+    const good = await runCli(["--receipt", await write(rootHash), "--jwks", jwks]);
+    expect(good.stdout).toContain("VALID (EdDSA, leaf 1 in tree 2)");
+    expect(good.stdout).toContain("VALID (ML-DSA-65, leaf 1 in tree 2)");
+    expect(good.exit).toBe(0);
+
+    const bad = await runCli(["--receipt", await write(new Uint8Array(32)), "--jwks", jwks]);
+    expect(bad.stdout).toContain("INVALID (ML-DSA-65)");
+    expect(bad.exit).toBe(1);
   });
 });

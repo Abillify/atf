@@ -1,0 +1,484 @@
+{
+  "label": "ex-before.qwen3.8-flash-next.digital",
+  "set": {
+    "version": "1.0.0+v0.34.0",
+    "kind": "public",
+    "description": "Extract set, digital"
+  },
+  "produced": "digital",
+  "summary": {
+    "cases": 12,
+    "pages": 35,
+    "missingPages": 0,
+    "cer": {
+      "distance": 11563,
+      "length": 59669,
+      "cer": 0.193785718
+    },
+    "headingF1": {
+      "truePositives": 22,
+      "falsePositives": 1,
+      "falseNegatives": 30,
+      "precision": 0.956521739,
+      "recall": 0.423076923,
+      "f1": 0.586666667
+    },
+    "headingF1WithLevel": {
+      "truePositives": 15,
+      "falsePositives": 8,
+      "falseNegatives": 37,
+      "precision": 0.652173913,
+      "recall": 0.288461538,
+      "f1": 0.4
+    },
+    "teds": 0.166666667,
+    "tedsStructure": 0.166666667,
+    "tables": 12,
+    "extraTables": 0
+  },
+  "cases": [
+    {
+      "id": "dsfa-vorlage",
+      "pages": 4,
+      "missingPages": [],
+      "cer": {
+        "distance": 4444,
+        "length": 2296,
+        "cer": 1.93554007
+      },
+      "headings": {
+        "text": {
+          "truePositives": 2,
+          "falsePositives": 0,
+          "falseNegatives": 6,
+          "precision": 1,
+          "recall": 0.25,
+          "f1": 0.4
+        },
+        "withLevel": {
+          "truePositives": 2,
+          "falsePositives": 0,
+          "falseNegatives": 6,
+          "precision": 1,
+          "recall": 0.25,
+          "f1": 0.4
+        }
+      },
+      "tables": {
+        "expected": 4,
+        "teds": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "tedsStructure": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "extra": 0
+      }
+    },
+    {
+      "id": "operations-tco",
+      "pages": 5,
+      "missingPages": [],
+      "cer": {
+        "distance": 2019,
+        "length": 11635,
+        "cer": 0.173528148
+      },
+      "headings": {
+        "text": {
+          "truePositives": 5,
+          "falsePositives": 1,
+          "falseNegatives": 8,
+          "precision": 0.833333333,
+          "recall": 0.384615385,
+          "f1": 0.526315789
+        },
+        "withLevel": {
+          "truePositives": 0,
+          "falsePositives": 6,
+          "falseNegatives": 13,
+          "precision": 0,
+          "recall": 0,
+          "f1": 0
+        }
+      },
+      "tables": {
+        "expected": 3,
+        "teds": [
+          0,
+          0,
+          0
+        ],
+        "tedsStructure": [
+          0,
+          0,
+          0
+        ],
+        "extra": 0
+      }
+    },
+    {
+      "id": "eu-ai-act",
+      "pages": 4,
+      "missingPages": [],
+      "cer": {
+        "distance": 2219,
+        "length": 6282,
+        "cer": 0.353231455
+      },
+      "headings": {
+        "text": {
+          "truePositives": 1,
+          "falsePositives": 0,
+          "falseNegatives": 10,
+          "precision": 1,
+          "recall": 0.090909091,
+          "f1": 0.166666667
+        },
+        "withLevel": {
+          "truePositives": 0,
+          "falsePositives": 1,
+          "falseNegatives": 11,
+          "precision": 0,
+          "recall": 0,
+          "f1": 0
+        }
+      },
+      "tables": {
+        "expected": 2,
+        "teds": [
+          0,
+          0
+        ],
+        "tedsStructure": [
+          0,
+          0
+        ],
+        "extra": 0
+      }
+    },
+    {
+      "id": "backup-restore",
+      "pages": 3,
+      "missingPages": [],
+      "cer": {
+        "distance": 30,
+        "length": 3317,
+        "cer": 0.009044317
+      },
+      "headings": {
+        "text": {
+          "truePositives": 2,
+          "falsePositives": 0,
+          "falseNegatives": 4,
+          "precision": 1,
+          "recall": 0.333333333,
+          "f1": 0.5
+        },
+        "withLevel": {
+          "truePositives": 1,
+          "falsePositives": 1,
+          "falseNegatives": 5,
+          "precision": 0.5,
+          "recall": 0.166666667,
+          "f1": 0.25
+        }
+      },
+      "tables": {
+        "expected": 0,
+        "teds": [],
+        "tedsStructure": [],
+        "extra": 0
+      }
+    },
+    {
+      "id": "stability",
+      "pages": 3,
+      "missingPages": [],
+      "cer": {
+        "distance": 1791,
+        "length": 1361,
+        "cer": 1.315944159
+      },
+      "headings": {
+        "text": {
+          "truePositives": 3,
+          "falsePositives": 0,
+          "falseNegatives": 2,
+          "precision": 1,
+          "recall": 0.6,
+          "f1": 0.75
+        },
+        "withLevel": {
+          "truePositives": 3,
+          "falsePositives": 0,
+          "falseNegatives": 2,
+          "precision": 1,
+          "recall": 0.6,
+          "f1": 0.75
+        }
+      },
+      "tables": {
+        "expected": 1,
+        "teds": [
+          0
+        ],
+        "tedsStructure": [
+          0
+        ],
+        "extra": 0
+      }
+    },
+    {
+      "id": "anforderungen",
+      "pages": 2,
+      "missingPages": [],
+      "cer": {
+        "distance": 0,
+        "length": 476,
+        "cer": 0
+      },
+      "headings": {
+        "text": {
+          "truePositives": 5,
+          "falsePositives": 0,
+          "falseNegatives": 0,
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "withLevel": {
+          "truePositives": 5,
+          "falsePositives": 0,
+          "falseNegatives": 0,
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        }
+      },
+      "tables": null
+    },
+    {
+      "id": "schnittstellen",
+      "pages": 1,
+      "missingPages": [],
+      "cer": {
+        "distance": 0,
+        "length": 79,
+        "cer": 0
+      },
+      "headings": {
+        "text": {
+          "truePositives": 1,
+          "falsePositives": 0,
+          "falseNegatives": 0,
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "withLevel": {
+          "truePositives": 1,
+          "falsePositives": 0,
+          "falseNegatives": 0,
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        }
+      },
+      "tables": {
+        "expected": 1,
+        "teds": [
+          1
+        ],
+        "tedsStructure": [
+          1
+        ],
+        "extra": 0
+      }
+    },
+    {
+      "id": "betriebshandbuch",
+      "pages": 2,
+      "missingPages": [],
+      "cer": {
+        "distance": 0,
+        "length": 195,
+        "cer": 0
+      },
+      "headings": {
+        "text": {
+          "truePositives": 3,
+          "falsePositives": 0,
+          "falseNegatives": 0,
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "withLevel": {
+          "truePositives": 3,
+          "falsePositives": 0,
+          "falseNegatives": 0,
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        }
+      },
+      "tables": {
+        "expected": 1,
+        "teds": [
+          1
+        ],
+        "tedsStructure": [
+          1
+        ],
+        "extra": 0
+      }
+    },
+    {
+      "id": "urlaub",
+      "pages": 1,
+      "missingPages": [],
+      "cer": null,
+      "headings": null,
+      "tables": null
+    },
+    {
+      "id": "rechnung",
+      "pages": 1,
+      "missingPages": [],
+      "cer": null,
+      "headings": null,
+      "tables": null
+    },
+    {
+      "id": "stoerung",
+      "pages": 1,
+      "missingPages": [],
+      "cer": null,
+      "headings": null,
+      "tables": null
+    },
+    {
+      "id": "bdsg",
+      "pages": 8,
+      "missingPages": [],
+      "cer": {
+        "distance": 1060,
+        "length": 34028,
+        "cer": 0.031150817
+      },
+      "headings": null,
+      "tables": null
+    }
+  ],
+  "processDiagrams": [
+    {
+      "id": "dsfa-vorlage",
+      "status": "completed",
+      "seconds": 9.087,
+      "pages": 4
+    },
+    {
+      "id": "operations-tco",
+      "status": "completed",
+      "seconds": 4.029,
+      "pages": 5
+    },
+    {
+      "id": "eu-ai-act",
+      "status": "completed",
+      "seconds": 7.067,
+      "pages": 4
+    },
+    {
+      "id": "backup-restore",
+      "status": "completed",
+      "seconds": 12.138,
+      "pages": 3
+    },
+    {
+      "id": "stability",
+      "status": "completed",
+      "seconds": 14.127,
+      "pages": 3
+    },
+    {
+      "id": "anforderungen",
+      "status": "completed",
+      "seconds": 10.124,
+      "pages": 2
+    },
+    {
+      "id": "schnittstellen",
+      "status": "completed",
+      "seconds": 7.07,
+      "pages": 1
+    },
+    {
+      "id": "betriebshandbuch",
+      "status": "completed",
+      "seconds": 10.094,
+      "pages": 2
+    },
+    {
+      "id": "urlaub",
+      "status": "completed",
+      "seconds": 15.122,
+      "pages": 1,
+      "process": {
+        "nodeRecall": 1,
+        "edgeRecall": 1,
+        "expectedNodes": 6,
+        "recoveredNodes": 6,
+        "expectedEdges": 6,
+        "recoveredEdges": 6
+      },
+      "producedNodes": 6,
+      "producedEdges": 6
+    },
+    {
+      "id": "rechnung",
+      "status": "completed",
+      "seconds": 18.193,
+      "pages": 1,
+      "process": {
+        "nodeRecall": 1,
+        "edgeRecall": 1,
+        "expectedNodes": 8,
+        "recoveredNodes": 8,
+        "expectedEdges": 8,
+        "recoveredEdges": 8
+      },
+      "producedNodes": 8,
+      "producedEdges": 8
+    },
+    {
+      "id": "stoerung",
+      "status": "completed",
+      "seconds": 17.156,
+      "pages": 1,
+      "process": {
+        "nodeRecall": 1,
+        "edgeRecall": 1,
+        "expectedNodes": 8,
+        "recoveredNodes": 8,
+        "expectedEdges": 8,
+        "recoveredEdges": 8
+      },
+      "producedNodes": 8,
+      "producedEdges": 8
+    },
+    {
+      "id": "bdsg",
+      "status": "completed",
+      "seconds": 6.066,
+      "pages": 8
+    }
+  ]
+}

@@ -987,6 +987,14 @@ export function buildFtsQuery(
 export interface HybridRrfOptions {
   weightDense?: number;
   weightFts?: number;
+  /**
+   * Share of `weightFts` that a chunk counts which has some but not all words
+   * of the query (`RRF_FTS_PARTIAL_MATCH`). Full-text rank knows no rarity, so
+   * a question in other words than the text finds chunks by its filler words;
+   * at full weight they displace what the vectors found. No effect on BM25,
+   * which weighs words by rarity itself.
+   */
+  ftsPartialMatch?: number;
   weightIdentifier?: number;
   /**
    * Weight for the SPLADE sparse list (Requirement 4.3, `RRF_WEIGHT_SPARSE`,
@@ -1187,6 +1195,7 @@ export function buildHybridQuery(
   };
   const wDense = weightLit(rrfOptions?.weightDense);
   const wFts = weightLit(rrfOptions?.weightFts);
+  const wPartial = weightLit(rrfOptions?.ftsPartialMatch);
   const wIdent = weightLit(rrfOptions?.weightIdentifier);
   const wSparse = weightLit(rrfOptions?.weightSparse);
 
@@ -1220,7 +1229,13 @@ export function buildHybridQuery(
   // list (dense + fts always; sparse/identifier only when their branch runs).
   const rrfScoreSql = buildRrfScoreSql(rrfK, missingZero, [
     { weight: wDense, rankCol: `v.vrank` },
-    { weight: wFts, rankCol: `t.trank` },
+    {
+      weight:
+        wPartial === "1" || lexicalSql.allTerms === "FALSE"
+          ? wFts
+          : `(${wFts} * CASE WHEN t.tall THEN 1 ELSE ${wPartial} END)`,
+      rankCol: `t.trank`,
+    },
     ...(sparsePh ? [{ weight: wSparse, rankCol: `spr.sprrank` }] : []),
     ...(hasIdent ? [{ weight: wIdent, rankCol: `i.identrank` }] : []),
   ]);
@@ -1357,7 +1372,7 @@ export function buildHybridQuery(
         FROM vec
       ),
       txt_ranked AS (
-        SELECT id, tscore, ROW_NUMBER() OVER (ORDER BY tall DESC, tscore DESC) AS trank
+        SELECT id, tscore, tall, ROW_NUMBER() OVER (ORDER BY tall DESC, tscore DESC) AS trank
         FROM txt
       ),
       rrf AS (

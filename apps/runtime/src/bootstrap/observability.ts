@@ -68,6 +68,8 @@ import {
 import {
   analysisArtifactRetentionTarget,
   executionFeedbackRetentionTarget,
+  receiptSaltRetentionTarget,
+  durableRunRetentionTarget,
   answerCitationsRetentionTarget,
   assistantDataRetentionTarget,
   assistantWorkspaceRetentionTarget,
@@ -469,6 +471,8 @@ export function buildObservability(
         answerCitationsRetentionTarget(database),
         // Migration 55; empty (cheap no-op) until a client sends feedback.
         executionFeedbackRetentionTarget(database),
+        receiptSaltRetentionTarget(database),
+        durableRunRetentionTarget(database),
       );
     }
     if (semanticCache !== undefined) {

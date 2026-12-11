@@ -51,8 +51,14 @@ import {
   checkExternalStructured,
   type ExternalGuardrailClient,
 } from "./external-guardrails.js";
-import { enforceTaintApproval, type TaintGuard } from "./execution-taint.js";
+import { approvalForCall } from "./call-approval.js";
 import {
+  enforceTaintApproval,
+  taintApprovalNotice,
+  type TaintGuard,
+} from "./execution-taint.js";
+import {
+  argumentApprovalNotice,
   enforceArgumentPolicies,
   type ArgumentPolicyGuard,
 } from "./provenance/enforce.js";
@@ -693,8 +699,28 @@ export async function buildAiTools(
             };
           }
         }
+        const policyApproval =
+          approval !== undefined
+            ? policyRequiresToolApproval(compliancePolicy?.policy, toolRef, {
+                ...(compliancePolicy?.flowId !== undefined
+                  ? { flowId: compliancePolicy.flowId }
+                  : {}),
+                ...(ctx.role !== undefined ? { role: ctx.role } : {}),
+                ...(ctx.clientId !== undefined ? { tenantId: ctx.clientId } : {}),
+              })
+            : undefined;
+        // The argument policy, the taint rule and the local list may each want
+        // a human. One call gets one card with all their reasons.
+        const callApproval = approvalForCall(
+          () => [
+            argumentApprovalNotice(opts?.argumentPolicy, toolRef, outboundArgs, ctx),
+            taintApprovalNotice(opts?.taint, toolRef, filtered.annotations),
+          ],
+          policyApproval?.timeoutMs,
+        );
         if (opts?.argumentPolicy !== undefined) {
-          const argDecision = await enforceArgumentPolicies(opts.argumentPolicy, {
+          const argDecision = await enforceArgumentPolicies(
+            callApproval.guard(opts.argumentPolicy), {
             toolRef,
             nodeId: node.id,
             args: outboundArgs,
@@ -713,7 +739,7 @@ export async function buildAiTools(
         // injection scan, so a write tool must be confirmed by a human. Read-
         // only tools skip this entirely (no extra latency, no behaviour change).
         if (opts?.taint?.taint.tainted === true) {
-          const taintDecision = await enforceTaintApproval(opts.taint, {
+          const taintDecision = await enforceTaintApproval(callApproval.guard(opts.taint), {
             toolRef,
             nodeId: node.id,
             args: outboundArgs,
@@ -736,16 +762,6 @@ export async function buildAiTools(
         // Id of the pending approval a human decided for this call — written
         // to assistant_tool_journal.approval_id (N-29).
         let localApprovalId: string | undefined;
-        const policyApproval =
-          approval !== undefined
-            ? policyRequiresToolApproval(compliancePolicy?.policy, toolRef, {
-                ...(compliancePolicy?.flowId !== undefined
-                  ? { flowId: compliancePolicy.flowId }
-                  : {}),
-                ...(ctx.role !== undefined ? { role: ctx.role } : {}),
-                ...(ctx.clientId !== undefined ? { tenantId: ctx.clientId } : {}),
-              })
-            : undefined;
         if (
           approval !== undefined &&
           (approval.gate.requires(toolRef, node.config) ||
@@ -753,11 +769,7 @@ export async function buildAiTools(
         ) {
           const ownerKey = approvalOwnerKey(ctx);
           const requestedBy = approvalRequestedBy(ctx);
-          const notifyLocal = (p: Parameters<NonNullable<typeof approval.notify>>[0]): void => {
-            localApprovalId = p.id;
-            approval.notify?.(p);
-          };
-          const decision = await approval.gate.request(
+          const decision = await callApproval.gate(approval.gate).request(
             {
               executionId: ctx.executionId,
               nodeId: node.id,
@@ -771,8 +783,9 @@ export async function buildAiTools(
                 ? { timeoutMs: policyApproval.timeoutMs }
                 : {}),
             },
-            notifyLocal,
+            approval.notify,
           );
+          localApprovalId = callApproval.approvalId();
           approval.onDecision?.(toolRef, decision.approved);
           if (!decision.approved) {
             return {

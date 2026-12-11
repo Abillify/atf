@@ -89,11 +89,13 @@ async function tempDir(): Promise<string> {
 }
 
 /** Serve one trace per execution id; unknown ids answer 404 like the runtime. */
-function serveTraces(traces: Map<string, FakeTrace>): string {
+function serveTraces(traces: Map<string, FakeTrace>, ratings: unknown[] = []): string {
   const server = Bun.serve({
     port: 0,
     fetch: (req) => {
-      const match = /^\/monitoring\/debug\/(.+)$/.exec(new URL(req.url).pathname);
+      const url = new URL(req.url);
+      if (url.pathname === "/optimizer/feedback") return Response.json({ feedback: ratings });
+      const match = /^\/monitoring\/debug\/(.+)$/.exec(url.pathname);
       const id = match?.[1] !== undefined ? decodeURIComponent(match[1]) : "";
       const trace = traces.get(id);
       if (trace === undefined) {
@@ -358,5 +360,79 @@ describe("cli.ts bench capture", () => {
     expect(yaml).toContain("# manual case");
     const doc = parseYaml(yaml) as { cases: Array<{ id: string }> };
     expect(doc.cases.map((c) => c.id)).toEqual(["manual-1", "captured-exec-2"]);
+  });
+});
+
+describe("cli.ts bench capture --rejected", () => {
+  const down = (executionId: string, comment?: string) => ({
+    executionId, flowId: "my-flow", tenantId: "t", userId: "u", rating: "down",
+    reasons: ["incomplete"], ...(comment !== undefined ? { comment } : {}),
+  });
+  const answered = (id: string, over: object = {}): FakeTrace =>
+    ({ ...fakeTrace(id), final_response: "It fell.", ...over }) as FakeTrace;
+
+  it("captures what users rated down, once, and skips what it cannot use", async () => {
+    const server = serveTraces(
+      new Map([
+        ["e1", answered("e1")],
+        ["e2", answered("e2", { final_response: "Ask jane@example.com" })],
+        ["e4", answered("e4")],
+      ]),
+      [
+        down("e1", "the third quarter\nis missing"),
+        down("e2"),
+        down("e3"),
+        { ...down("e4"), rating: "up", reasons: [] },
+      ],
+    );
+    const out = join(await tempDir(), "my-flow.bench.yaml");
+    const args = ["bench", "capture", "--server", server, "--rejected", "my-flow", "--out", out];
+    const first = await runCli(args);
+    expect(first.exitCode).toBe(0);
+    expect(first.stderr).toContain("Skipped e3: its trace is gone");
+    expect(first.stderr).toContain("e2 contains personal data");
+    const { cases } = parseYaml(await readFile(out, "utf8")) as { cases: Record<string, unknown>[] };
+    expect(cases).toHaveLength(1);
+    expect(cases[0]).toMatchObject({
+      id: "rejected-e1",
+      rejected: {
+        answer: "It fell.",
+        problem: 'incomplete answer; "the third quarter is missing"',
+        toolsCalled: ["search/docs"],
+        reviewed: false,
+      },
+    });
+    const again = await runCli([...args, "--append"]);
+    expect(again.exitCode).toBe(1);
+    expect(again.stdout + again.stderr).toContain("Nothing could be captured");
+  });
+
+  it("blocks a release until it is reviewed", async () => {
+    const server = serveTraces(new Map([["e1", answered("e1")]]), [down("e1")]);
+    const flows = await tempDir();
+    await writeFile(
+      join(flows, "my-flow.yaml"),
+      "id: my-flow\nname: f\nmetadata: { version: 1.0.0 }\nnodes: [{ id: a, type: llm }]\nedges: []\n",
+    );
+    const out = join(flows, "bench", "my-flow.bench.yaml");
+    await runCli(["bench", "capture", "--server", server, "--rejected", "my-flow", "--out", out]);
+    const release = () =>
+      runCli(["flows", "release", "my-flow", "--flows-dir", flows, "--server", "http://127.0.0.1:1"]);
+    const blocked = await release();
+    expect(blocked.exitCode).toBe(1);
+    expect(blocked.stderr).toContain("rejected-e1: from an answer users rejected (incomplete answer)");
+
+    await writeFile(out, (await readFile(out, "utf8")).replace("reviewed: false", "reviewed: true"));
+    expect((await release()).stderr).toContain("the answer users rejected would pass this case");
+
+    await writeFile(
+      out,
+      (await readFile(out, "utf8")).replace(
+        "    assert:\n",
+        "    assert:\n      - type: contains\n        value: third quarter\n",
+      ),
+    );
+    const ready = await release();
+    expect(ready.stderr).not.toContain("not ready");
   });
 });

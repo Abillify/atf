@@ -112,6 +112,7 @@ export function createNodeLifecycle(deps: {
     nodeErrorInfo,
     nodeGroundedness,
     nodeProgress,
+    nodeResearch,
   } = st;
   /**
    * Execution-state keys currently started per node id. A delegation
@@ -593,6 +594,9 @@ export function createNodeLifecycle(deps: {
             : {}),
           ...(nodeProgress.has(stateKey)
             ? { progress: nodeProgress.get(stateKey) }
+            : {}),
+          ...(nodeResearch.has(stateKey)
+            ? { research: nodeResearch.get(stateKey) }
             : {}),
           tool_calls: nodeDebugToolCalls.get(stateKey) ?? [],
           ...(nodeToolSelections.has(stateKey)

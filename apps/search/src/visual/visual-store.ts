@@ -10,10 +10,15 @@
  *   vs_visual_patches  the page's patch vectors as float16 bytes, read only
  *                      for the few candidates that are re-scored with MaxSim
  *                      in the application.
- * Rows are scoped by tenant and collection. The collection's ACL gates access
- * (middleware); there is no per-row ACL on visual pages yet.
+ * Rows are scoped by tenant and collection and carry a row ACL
+ * (`allowed_users` / `allowed_groups`), checked with the same predicate as the
+ * text rows (`buildAccessSql`). Deleting a document, erasing a subject and
+ * dropping or renaming a collection cover these tables too; the patches follow
+ * their page through the foreign key.
  */
 
+import { AccessDeniedError, type AccessScope, type MutationAcl } from "../access-scope.js";
+import { buildAccessSql, SqlParams } from "../query-builder.js";
 import { maxSim, meanPool, packPatches, unpackPatches } from "./visual-math.js";
 import type { VisualEmbedClient } from "./visual-embed-client.js";
 
@@ -23,7 +28,8 @@ export type SqlRunner = (
 ) => Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }>;
 
 export interface VisualPageKey {
-  tenantId: string;
+  /** The tenant comes from the scope, never from the request. */
+  scope: AccessScope;
   collection: string;
   reference: string;
   page: number;
@@ -36,6 +42,12 @@ export interface VisualHit {
   score: number;
   /** Cosine similarity of the pooled vectors that selected this candidate. */
   candidate_score: number;
+}
+
+function requireTenant(scope: AccessScope): string {
+  const tenantId = scope.tenantId?.trim();
+  if (!tenantId) throw new AccessDeniedError("A tenant is required", "TENANT_REQUIRED");
+  return tenantId;
 }
 
 const vectorLiteral = (v: readonly number[]): string => `[${v.join(",")}]`;
@@ -58,9 +70,16 @@ export class VisualStore {
       page        INTEGER NOT NULL,
       pooled      vector(${this.dim}) NOT NULL,
       patch_count INTEGER NOT NULL,
+      allowed_users  TEXT[] NOT NULL DEFAULT '{}',
+      allowed_groups TEXT[] NOT NULL DEFAULT '{}',
       created     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       UNIQUE (tenant_id, collection, reference, page)
     )`);
+    // Tables created before the row ACL existed: their pages keep an empty ACL,
+    // which DOCUMENT_ACL_DEFAULT decides about like for every other row.
+    await this.run(`ALTER TABLE vs_visual_pages
+      ADD COLUMN IF NOT EXISTS allowed_users  TEXT[] NOT NULL DEFAULT '{}',
+      ADD COLUMN IF NOT EXISTS allowed_groups TEXT[] NOT NULL DEFAULT '{}'`);
     await this.run(`CREATE TABLE IF NOT EXISTS vs_visual_patches (
       page_id BIGINT PRIMARY KEY REFERENCES vs_visual_pages(id) ON DELETE CASCADE,
       dim     INTEGER NOT NULL,
@@ -71,57 +90,83 @@ export class VisualStore {
     this.ensured = true;
   }
 
-  async upsertPage(key: VisualPageKey, patches: readonly (readonly number[])[]): Promise<void> {
+  /**
+   * Write one page. Returns false when the page exists and the caller may not
+   * read it: a hidden page is never overwritten.
+   */
+  async upsertPage(
+    key: VisualPageKey,
+    patches: readonly (readonly number[])[],
+    acl: MutationAcl,
+  ): Promise<boolean> {
     await this.ensure();
-    const pooled = meanPool(patches);
+    const p = new SqlParams();
+    const tenant = p.add(requireTenant(key.scope));
+    const values = [
+      tenant,
+      p.add(key.collection),
+      p.add(key.reference),
+      p.add(key.page),
+      `${p.add(vectorLiteral(meanPool(patches)))}::vector`,
+      p.add(patches.length),
+      `${p.add(acl.allowedUsers)}::text[]`,
+      `${p.add(acl.allowedGroups)}::text[]`,
+    ].join(", ");
+    const aclUpdate = acl.preserveExistingOnConflict
+      ? ""
+      : ", allowed_users = EXCLUDED.allowed_users, allowed_groups = EXCLUDED.allowed_groups";
+    const access = buildAccessSql(p, key.scope, "vs_visual_pages");
+    const dim = p.add(this.dim);
+    const data = p.add(packPatches(patches));
     // One statement: the page row and its patches are written together or not at all.
-    await this.run(
+    const res = await this.run(
       `WITH p AS (
-         INSERT INTO vs_visual_pages (tenant_id, collection, reference, page, pooled, patch_count)
-         VALUES ($1, $2, $3, $4, $5::vector, $6)
+         INSERT INTO vs_visual_pages
+           (tenant_id, collection, reference, page, pooled, patch_count, allowed_users, allowed_groups)
+         VALUES (${values})
          ON CONFLICT (tenant_id, collection, reference, page)
-         DO UPDATE SET pooled = EXCLUDED.pooled, patch_count = EXCLUDED.patch_count, created = NOW()
+         DO UPDATE SET pooled = EXCLUDED.pooled, patch_count = EXCLUDED.patch_count, created = NOW()${aclUpdate}
+           WHERE TRUE${access}
          RETURNING id
        )
        INSERT INTO vs_visual_patches (page_id, dim, data)
-       SELECT id, $7, $8 FROM p
+       SELECT id, ${dim}::integer, ${data}::bytea FROM p
        ON CONFLICT (page_id) DO UPDATE SET dim = EXCLUDED.dim, data = EXCLUDED.data`,
-      [
-        key.tenantId,
-        key.collection,
-        key.reference,
-        key.page,
-        vectorLiteral(pooled),
-        patches.length,
-        this.dim,
-        packPatches(patches),
-      ],
+      p.values,
     );
+    return res.rowCount > 0;
   }
 
-  async deleteDocument(tenantId: string, collection: string, reference: string): Promise<number> {
+  /** Remove the pages of a document the caller may read. */
+  async deleteDocument(scope: AccessScope, collection: string, reference: string): Promise<number> {
     await this.ensure();
+    const p = new SqlParams();
+    const where = `collection = ${p.add(collection)} AND reference = ${p.add(reference)}`;
     const res = await this.run(
-      `DELETE FROM vs_visual_pages WHERE tenant_id = $1 AND collection = $2 AND reference = $3`,
-      [tenantId, collection, reference],
+      `DELETE FROM vs_visual_pages WHERE ${where}${buildAccessSql(p, scope)}`,
+      p.values,
     );
     return res.rowCount;
   }
 
   async candidates(
-    tenantId: string,
+    scope: AccessScope,
     collection: string,
     pooledQuery: readonly number[],
     limit: number,
   ): Promise<Array<{ id: string; reference: string; page: number; similarity: number }>> {
     await this.ensure();
+    const p = new SqlParams();
+    const coll = p.add(collection);
+    const vec = `${p.add(vectorLiteral(pooledQuery))}::vector`;
+    const access = buildAccessSql(p, scope);
     const res = await this.run(
-      `SELECT id::text AS id, reference, page, 1 - (pooled <=> $3::vector) AS similarity
+      `SELECT id::text AS id, reference, page, 1 - (pooled <=> ${vec}) AS similarity
          FROM vs_visual_pages
-        WHERE tenant_id = $1 AND collection = $2
-        ORDER BY pooled <=> $3::vector
-        LIMIT $4`,
-      [tenantId, collection, vectorLiteral(pooledQuery), limit],
+        WHERE collection = ${coll}${access}
+        ORDER BY pooled <=> ${vec}
+        LIMIT ${p.add(limit)}`,
+      p.values,
     );
     return res.rows.map((r) => ({
       id: String(r["id"]),
@@ -152,13 +197,13 @@ export type VisualSearchResult =
 /** Candidate search on pooled vectors, then MaxSim re-scoring of the best candidates. */
 export async function searchVisualPages(
   deps: { store: VisualStore; embed: VisualEmbedClient },
-  req: { tenantId: string; collection: string; query: string; limit: number; candidates: number },
+  req: { scope: AccessScope; collection: string; query: string; limit: number; candidates: number },
 ): Promise<VisualSearchResult> {
   const emb = await deps.embed.embedQuery(req.query);
   if (!emb.ok) return { ok: false, error: emb.error };
   const tokens = emb.result.tokens;
   const cands = await deps.store.candidates(
-    req.tenantId,
+    req.scope,
     req.collection,
     meanPool(tokens),
     Math.max(req.candidates, req.limit),

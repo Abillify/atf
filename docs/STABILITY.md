@@ -58,7 +58,7 @@ Experimental features may change in a minor release; each change is listed in th
 | LLM query decomposition in answer-ready retrieval | `retrieve_for_answer` with `decomposition: "llm"` |
 | Citation index and impact report | `CITATION_INDEX_ENABLED`, `GET /monitoring/citation-impact`, `POST /v2/citations/check` |
 | Flow service objectives | the `slo` field of a flow |
-| Bench cases from executions | `bun run scripts/cli.ts bench capture` |
+| Bench cases from executions, also from answers users rejected | `bun run scripts/cli.ts bench capture` |
 | SharePoint source of the Outpost | source type `sharepoint` |
 | Output format of `atf-doctor` | the table and the `--json` document |
 | Trust-proxy mode | `PROXY_MODELS`, `POST /v1/messages`, the `trust-proxy` preset |
@@ -85,9 +85,31 @@ Experimental features may change in a minor release; each change is listed in th
 | Signed approvals | `APPROVAL_WEBAUTHN_FILE` (ADR 0055) |
 | Witness of the receipt log | `atf-witness`, `GET /v1/transparency/*`, `atf-verify --witness` |
 | Observe mode and policy suggestion | `mode: "observe"` in `tool-authz.json`, `bun run scripts/cli.ts policy suggest` |
+| Durable runs | `DURABLE_RUNS_ENABLED`, `DURABLE_APPROVAL_TTL_MS`, job status `waiting_approval` (ADR 0056) |
+| Plan before data | node type `plan` (ADR 0058) |
+| Research proof in receipts | the `research` field of a Decision_Receipt (ADR 0057) |
+| Post-quantum signature of the receipt log | `RECEIPT_PQ_SIGNING_KEY` (ADR 0059) |
+| Sessions of external agents | `EXTERNAL_AGENTS_FILE`, `/v1/agent-sessions` (ADR 0049) |
 
-A feature leaves this list when it has proven itself in use; it then becomes
-stable in the minor release that announces it.
+### How a feature leaves this list
+
+Every row is a promise to decide, not a place to stay.
+
+It becomes **stable** when all of these hold:
+
+1. At least one deployment runs it in production, over two minor releases, without a change
+   to its configuration or output format.
+2. A test covers what it does when the thing it depends on fails.
+3. Its effect is measured and the number is in [BENCHMARKS.md](BENCHMARKS.md), or it has no
+   effect to measure.
+4. It can be erased and limited per tenant like the stable features, where it stores data.
+
+It is **removed** when it has been on this list for four minor releases and nobody runs it. The
+removal is announced one release ahead in [DEPRECATIONS.md](DEPRECATIONS.md).
+
+A new experimental feature is accepted only if it replaces one on this list, or closes a gap a
+deployment has reported. A new environment variable needs a reason why a default, a flow field or
+an existing variable does not do.
 
 ## Pre-1.0 versions
 

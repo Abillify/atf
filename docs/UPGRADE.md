@@ -430,7 +430,7 @@ add none; the rest is configuration and clients. Do these **before** rolling out
 16. **AI disclosure (optional).** `AI_DISCLOSURE=header` adds `X-AI-Generated: true`
     to successful `/v1/chat/completions` and `/v1/responses` responses;
     `field` adds `metadata.ai_generated: "true"` to a non-streaming JSON body (a
-    stream carries the header). Default `off`; see [EU-AI-ACT.md](EU-AI-ACT.md).
+    stream carries the header). Default `off` before 0.35.0, `header` since; see [EU-AI-ACT.md](EU-AI-ACT.md).
 17. **Health shows an open door.** With `AUTHN_MODE=disabled` Runtime
     (`/health`, `/health/ready`), Search and Extract (`/health`) and Gate
     (`/healthz`, `/readyz`) now include `"auth": "disabled"`, and the Runtime
@@ -736,6 +736,35 @@ Before the update:
    policy proofs again if you have such rules.
 8. Expect lower red-team posture scores: attacks that were never judged used to count as blocked.
    Without a judge model, no score is shown for a run that nobody could judge.
+
+### 0.34 → 0.35
+
+Four defaults and formats change:
+
+1. **Responses carry an AI label.** `AI_DISCLOSURE` is now `header`. Set it to `off` if a client
+   cannot cope with an additional response header.
+2. **Full-text matches of single words count half.** A chunk with only some words of the query gets
+   half the full-text weight (`RRF_FTS_PARTIAL_MATCH=0.5`). This improved every set we measured
+   ([BENCHMARKS.md](BENCHMARKS.md)). If you calibrated `abstention_min_score` or a similar
+   threshold on hybrid search, calibrate it again, or set `1` for the old ranking.
+3. **Receipts are salted.** The hashes in new decision receipts are no longer the plain SHA-256 of
+   the content. Whoever compares them needs the `disclosure` that `GET /v1/receipts/{id}` returns
+   next to the receipt. Use `atf-verify` of this release; older receipts stay valid. Decide how long
+   receipts should be checkable against their content, and set the age of `receipt_salts` in
+   `RETENTION_MAX_AGE_DAYS`.
+4. **`/v1/responses` repeats a crashed job only for flows with `recovery.retry`,** as
+   `/v1/chat/completions` already did.
+
+Also check:
+
+- **Approvals.** An approval now lets one identical call run once. Clients that relied on one
+  approval for several calls will be asked again.
+- **Deleting in Search.** Deleting by reference now leaves alone the rows that the caller's row ACL
+  hides. A clean-up job needs an identity that may see everything it deletes.
+- **Extract calls the vision model more often.** Digital pages with tables no longer skip it. On our
+  test pages that meant 22 of 35 pages instead of 14. Check budgets, and extract documents with
+  tables again (a `reparse` is not enough, because those pages have no model answer yet).
+- **Migrations 60 and 61** of the Runtime add tables and change none.
 
 ### Not yet shared between replicas (roadmap)
 

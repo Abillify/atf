@@ -1820,6 +1820,7 @@ async function main(): Promise<void> {
     rrfK: config.rrfK,
     rrfWeightDense: config.rrfWeightDense,
     rrfWeightFts: config.rrfWeightFts,
+    rrfFtsPartialMatch: config.rrfFtsPartialMatch,
     rrfWeightIdentifier: config.rrfWeightIdentifier,
     rrfWeightSparse: config.rrfWeightSparse,
     rrfMissingZero: config.rrfMissingZero,

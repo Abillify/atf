@@ -45,6 +45,8 @@ export const DB_RETENTION_TARGET = {
   autopilotRuns: "autopilot_runs",
   answerCitations: "answer_citations",
   executionFeedback: "execution_feedback",
+  receiptSalts: "receipt_salts",
+  durableRuns: "durable_runs",
 } as const;
 
 /**
@@ -297,6 +299,62 @@ export function costLedgerRetentionTarget(db: Database): RetentionTarget {
       if (clause === undefined) return 0;
       return db.withOperator((op) =>
         deleteCount(op, `DELETE FROM cost_ledger WHERE ${clause.where}`, clause.params),
+      );
+    },
+  };
+}
+
+/**
+ * Salts of the Decision_Receipts. Deleting one makes the hashes and names in
+ * the receipts of that execution meaningless; the receipts themselves stay.
+ * A subject is whoever asked or approved.
+ */
+export function receiptSaltRetentionTarget(db: Database): RetentionTarget {
+  return {
+    name: DB_RETENTION_TARGET.receiptSalts,
+    purgeOlderThan: (cutoffIso) =>
+      db.withOperator((op) =>
+        deleteCount(op, `DELETE FROM receipt_salts WHERE created_at < $1`, [cutoffIso]),
+      ),
+    eraseSubject: async (subject) => {
+      const userIds = subjectUserIds(subject);
+      const params: unknown[] = [];
+      const where: string[] = [];
+      if (userIds.length > 0) {
+        params.push(idList(userIds));
+        where.push(
+          `EXISTS (SELECT 1 FROM jsonb_array_elements_text(subjects) s
+                    WHERE s IN (SELECT jsonb_array_elements_text($1::text::jsonb)))`,
+        );
+      }
+      if (subject.tenantId !== undefined) {
+        params.push(subject.tenantId);
+        where.push(`tenant_id = $${params.length}`);
+      }
+      if (where.length === 0) return 0;
+      return db.withOperator((op) =>
+        deleteCount(op, `DELETE FROM receipt_salts WHERE ${where.join(" AND ")}`, params),
+      );
+    },
+  };
+}
+
+/**
+ * Journals of async jobs in progress. A job whose journal is gone fails
+ * instead of starting over.
+ */
+export function durableRunRetentionTarget(db: Database): RetentionTarget {
+  return {
+    name: DB_RETENTION_TARGET.durableRuns,
+    purgeOlderThan: (cutoffIso) =>
+      db.withOperator((op) =>
+        deleteCount(op, `DELETE FROM durable_runs WHERE created_at < $1`, [cutoffIso]),
+      ),
+    eraseSubject: async (subject) => {
+      const clause = subjectClause(subject, "tenant_id", ["user_id"]);
+      if (clause === undefined) return 0;
+      return db.withOperator((op) =>
+        deleteCount(op, `DELETE FROM durable_runs WHERE ${clause.where}`, clause.params),
       );
     },
   };

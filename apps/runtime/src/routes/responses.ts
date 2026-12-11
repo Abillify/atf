@@ -19,6 +19,7 @@
  * No `any` at module boundaries.
  */
 
+import { resolveFlowRecovery } from "../graph/flow-recovery.js";
 import { isProxyRegistry } from "../graph/flow-registry-proxy.js";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -606,6 +607,7 @@ export function createResponsesRouter(
     // -----------------------------------------------------------------------
     // Step 3.5: Background / async mode
     // -----------------------------------------------------------------------
+    const resolvedJobRecovery = resolveFlowRecovery(jobRecovery, flow);
     const asyncRequested =
       request.background === true ||
       metadata.async === true ||
@@ -625,7 +627,10 @@ export function createResponsesRouter(
         setRunUsage: (u) => {
           runUsage = u;
         },
-        ...(jobRecovery !== undefined ? { jobRecovery } : {}),
+        // Per flow, as in chat.ts: only a flow that declares it is retried.
+        ...(resolvedJobRecovery !== undefined
+          ? { jobRecovery: resolvedJobRecovery }
+          : {}),
       });
     }
 

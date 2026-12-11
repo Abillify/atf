@@ -58,13 +58,17 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0046 | [Verifiable claim-level grounding](0046-verifiable-claim-level-grounding.md) | Accepted  |
 | 0047 | [Value-level provenance and argument policies](0047-value-level-provenance-and-argument-policies.md) | Accepted  |
 | 0048 | [Tool programs in the sandbox](0048-tool-programs-in-the-sandbox.md) | Accepted  |
-| 0049 | [External agent runtimes under governance](0049-external-agent-runtimes-under-governance.md) | Proposed  |
+| 0049 | [External agent runtimes under governance](0049-external-agent-runtimes-under-governance.md) | Accepted  |
 | 0050 | [Visual multi-vector retrieval as an opt-in, experimental search surface](0050-visual-multi-vector-retrieval.md) | Accepted  |
 | 0051 | [Cedar as an opt-in decision engine for tool authorization](0051-cedar-as-tool-authorization-engine.md) | Accepted  |
 | 0052 | [Bitemporal assistant memory as an opt-in consolidation mode](0052-bitemporal-assistant-memory.md) | Accepted  |
 | 0053 | [Attested confidential inference as an optional receipt claim](0053-attested-confidential-inference.md) | Proposed  |
 | 0054 | [Tool programs with a label on every value](0054-dataflow-tool-programs.md) | Accepted  |
 | 0055 | [Approvals signed with a security key](0055-signed-approvals.md) | Accepted  |
+| 0056 | [Durable runs: a journal instead of a second run](0056-durable-runs.md) | Accepted  |
+| 0057 | [Proof of what a research looked at](0057-research-completeness.md) | Accepted  |
+| 0058 | [Plan before data: the `plan` node](0058-plan-before-data.md) | Accepted  |
+| 0059 | [Receipts in the IETF's formats](0059-standard-receipts.md) | Accepted  |
 
 ## Conventions
 

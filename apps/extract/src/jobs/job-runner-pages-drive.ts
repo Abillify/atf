@@ -406,7 +406,7 @@ export function createPagesDrive(env: RunnerEnv, staging:Staging, figures:Figure
       page,
       config.renderDpi,
       config.visionModel,
-      `fastPath:${fastPathEnabled ? fastPathMaxInkRatio : "off"}`,
+      `fastPath-v2:${fastPathEnabled ? fastPathMaxInkRatio : "off"}`,
     ]);
 
     // ── analyzed stage (S2 layout analysis, deterministic checkpoint) ──────
