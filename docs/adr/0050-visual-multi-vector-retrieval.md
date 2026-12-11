@@ -45,10 +45,15 @@ needs a GPU model, which is an operations decision and not this repository's.
 ## Consequences
 
 - No new dependency; the feature is dormant for every existing deployment.
-- Known limits: access is by collection ACL only (no per-row ACL); document erasure
-  (`/v1/erasure`) and collection deletion do not yet cover `vs_visual_pages`, so the feature must
-  not be enabled for data subject to erasure until they do; patch storage grows with patches per
-  page (about 1,000 x 128 x 2 bytes, 256 KB, per page).
+- A page carries a row ACL, written and checked by the rules of a text row: it decides who finds,
+  overwrites and deletes the page. Deleting a document, `/v1/erasure` in all three scopes, and
+  dropping or renaming a collection cover the pages. A page has no metadata, so an erasure by the
+  subject metadata field reaches it only through the document of the same reference.
+- Pages indexed before the row ACL existed have an empty one, which `DOCUMENT_ACL_DEFAULT` decides
+  about. Index them again to give them one.
+- Known limits: the tenant, collection and ACL filters apply after the vector index, so a caller
+  who may read only a small part of the pages can get fewer hits than exist; patch storage grows
+  with patches per page (about 1,000 x 128 x 2 bytes, 256 KB, per page).
 - No quality claim is made: there is no evaluation set and no reference model run. Moving it out
   of experimental needs both.
-- A conformance run against a real ColPali-class service is outstanding.
+- The tests run against a stub that speaks the contract. A conformance run against a real ColPali-class service is outstanding.

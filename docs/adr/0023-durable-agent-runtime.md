@@ -4,7 +4,7 @@ Date: 2026-08-02
 
 ## Status
 
-Accepted
+Accepted. Extended by [ADR-0056](0056-durable-runs.md): a retried job can continue where it stopped.
 
 ## Context
 

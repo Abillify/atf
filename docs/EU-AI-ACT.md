@@ -56,7 +56,7 @@ regardless of risk class.
 | **Art. 14** human oversight (applies if high-risk) | Natural persons can oversee, intervene, override | Human approval for consequential tools (`requiresApproval`, fail-closed on timeout), operator approval queue, separate operator plane, abstention (`MIN_RERANK_SCORE`) | Audit entries for each approval decision | Naming and training the people who oversee; deciding which tools are consequential |
 | **Art. 15** accuracy, robustness, cybersecurity (applies if high-risk) | Declared accuracy, resilience, protection against manipulation | Eval harness with run history per dataset (quotable pass rates); red-team posture score; prod-gates that refuse insecure configuration; STRIDE model ([THREAT-MODEL.md](THREAT-MODEL.md)); prompt-injection defences (data fencing in Extract prompts, `content_trust` in Search results) | Dossier model-quality and security-posture sections | Test sets that represent your use, acceptance thresholds, penetration tests |
 | **Art. 26** deployer duties (applies if high-risk) | Use per instructions, oversight, input-data relevance, monitor, keep logs, inform workers and affected persons | Monitoring, SLO and alerting, audit export, DSAR self-service (`GET/DELETE /v1/me/data`) | Audit report (`GET /admin/compliance-policy/report`) | Informing works councils, workers and affected persons; incident reporting to the provider/authority |
-| **Art. 50** transparency obligations | Tell people they interact with an AI system; mark synthetic content; disclose deep fakes | Opt-in machine-readable marker: `AI_DISCLOSURE=header\|field` flags successful completions as AI-generated (off by default). No notice or watermark in the text itself (see below) | — | Disclosure in the user interface or channel you operate; switching the marker on and keeping it through your own delivery chain where Art. 50(2) applies |
+| **Art. 50** transparency obligations | Tell people they interact with an AI system; mark synthetic content; disclose deep fakes | Machine-readable marker, on by default: `AI_DISCLOSURE=header\|field` flags successful completions as AI-generated. No notice or watermark in the text itself (see below) | — | Disclosure in the user interface or channel you operate; keeping the marker through your own delivery chain where Art. 50(2) applies |
 | **Art. 4** AI literacy | Staff have sufficient AI literacy | — | — | Training of the people operating and using the system |
 
 ### Art. 50: what ATF does and does not do
@@ -76,8 +76,8 @@ when you ask for it, is flag the response as AI-generated for the systems downst
   `X-AI-Generated: true` to every successful `/v1/chat/completions` and `/v1/responses` response;
   `field` adds `metadata.ai_generated: "true"` to a non-streaming JSON body and, because a stream has no
   single body, the header to a streamed response. `/v1/responses/*` is marked like `/v1/responses`, and
-  every successful flow served as an MCP tool carries `_meta["io.atf/ai-generated"]: "true"`. Error responses are not marked, and the default is
-  `off`, so existing clients see no change. This marks the API response, not the content once it is
+  every successful flow served as an MCP tool carries `_meta["io.atf/ai-generated"]: "true"`. Error responses are not marked; the default is
+  `header`, `off` switches it off. This marks the API response, not the content once it is
   copied out: a marker that has to survive in a document, an e-mail or an image is applied at the
   point where the text leaves your system. Whether your use case needs it, and which of the two
   forms, is your assessment, not the product's.
@@ -141,12 +141,12 @@ you classify as high-risk:
 | `EGRESS_ALLOWED_HOSTS` | Restricts guarded outbound calls to the destinations in your record of processing; empty means every public host |
 | `AUDIT_ANCHOR_FILE` + `EVIDENCE_SIGNING_KEY` | Keeps audit anchors across restarts and makes the evidence chain verifiable by third parties |
 | `requiresApproval` on nodes, `tool-authz.json` | Human oversight for consequential tools |
-| `AI_DISCLOSURE` | Marks successful completions as AI-generated (`header` or `field`); off by default |
+| `AI_DISCLOSURE` | Marks successful completions as AI-generated (`header` by default, `field` or `off`) |
 | `JOB_RETENTION_DAYS` (Extract) | Bounds how long page-level model responses are kept |
 
 ## 6. Gaps to plan for
 
-- No Art. 50 notice or watermark in the generated text; the API marker is opt-in (`AI_DISCLOSURE`, section 3).
+- No Art. 50 notice or watermark in the generated text; only the API response carries a marker (`AI_DISCLOSURE`, section 3).
 - No built-in conformity assessment, technical-documentation (Annex IV) generator or EU database
   registration. The dossier covers the evidence part of Annex IV; the descriptive part is yours.
 - Bias and representativeness checks (Art. 10) are not automated.
