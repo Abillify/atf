@@ -6,6 +6,7 @@
 
 import pino from "pino";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { operatorScope, type MutationAcl } from "../src/access-scope.js";
 import { createVisualHandlers } from "../src/handlers/visual.js";
 import {
 	dot,
@@ -26,9 +27,12 @@ import {
 	type SqlRunner,
 } from "../src/visual/visual-store.js";
 
-vi.mock("../src/access-scope.js", () => ({
-	accessScopeForRequest: (req: { tenant?: string }) => ({ tenantId: req.tenant }),
+vi.mock("../src/access-scope.js", async (original) => ({
+	...(await original<typeof import("../src/access-scope.js")>()),
+	accessScopeForRequest: (req: { tenant?: string }) => operatorScope(req.tenant),
 }));
+
+const PUBLIC: MutationAcl = { allowedUsers: [], allowedGroups: [] };
 
 const DIM = 4;
 
@@ -39,9 +43,10 @@ function fakeDb() {
 	const statements: string[] = [];
 	const run: SqlRunner = async (sql, p = []) => {
 		statements.push(sql);
-		if (sql.startsWith("CREATE")) return { rows: [], rowCount: 0 };
+		if (sql.startsWith("CREATE") || sql.startsWith("ALTER")) return { rows: [], rowCount: 0 };
 		if (sql.startsWith("WITH p AS")) {
-			const [tenant, coll, ref, page, pooled, , dim, data] = p as [string, string, string, number, string, number, number, Buffer];
+			const [tenant, coll, ref, page, pooled] = p as [string, string, string, number, string];
+			const [dim, data] = p.slice(-2) as [number, Buffer];
 			const row = pages.find((r) => r.tenant === tenant && r.coll === coll && r.ref === ref && r.page === page);
 			const vec = JSON.parse(pooled) as number[];
 			if (row) Object.assign(row, { pooled: vec, data, dim });
@@ -49,7 +54,7 @@ function fakeDb() {
 			return { rows: [], rowCount: 1 };
 		}
 		if (sql.startsWith("DELETE")) {
-			const [tenant, coll, ref] = p as string[];
+			const [coll, ref, tenant] = p as string[];
 			const before = pages.length;
 			for (let i = pages.length - 1; i >= 0; i--) {
 				const r = pages[i];
@@ -58,7 +63,7 @@ function fakeDb() {
 			return { rows: [], rowCount: before - pages.length };
 		}
 		if (sql.includes("FROM vs_visual_pages")) {
-			const [tenant, coll, q, limit] = p as [string, string, string, number];
+			const [coll, q, tenant, limit] = p as [string, string, string, number];
 			const qv = JSON.parse(q) as number[];
 			const norm = (v: number[]) => Math.sqrt(dot(v, v)) || 1;
 			const rows = pages
@@ -118,9 +123,9 @@ describe("VisualStore and searchVisualPages", () => {
 		const db = fakeDb();
 		const store = new VisualStore(db.run, DIM);
 		// page A: patches match axes 0 and 1; page B: axis 2 only; page C: only axis 3.
-		await store.upsertPage({ tenantId: "t", collection: "c", reference: "A", page: 1 }, [unit(0), unit(1)]);
-		await store.upsertPage({ tenantId: "t", collection: "c", reference: "B", page: 1 }, [unit(2)]);
-		await store.upsertPage({ tenantId: "t", collection: "c", reference: "C", page: 1 }, [unit(3)]);
+		await store.upsertPage({ scope: operatorScope("t"), collection: "c", reference: "A", page: 1 }, [unit(0), unit(1)], PUBLIC);
+		await store.upsertPage({ scope: operatorScope("t"), collection: "c", reference: "B", page: 1 }, [unit(2)], PUBLIC);
+		await store.upsertPage({ scope: operatorScope("t"), collection: "c", reference: "C", page: 1 }, [unit(3)], PUBLIC);
 		return { db, store };
 	}
 
@@ -132,7 +137,7 @@ describe("VisualStore and searchVisualPages", () => {
 	it("ranks by MaxSim, not by the pooled candidate score", async () => {
 		const { store } = await seeded();
 		// Query tokens on axes 0 and 1: page A scores 2 via MaxSim.
-		const res = await searchVisualPages({ store, embed: mockEmbed([unit(0), unit(1)]) }, { tenantId: "t", collection: "c", query: "q", limit: 3, candidates: 3 });
+		const res = await searchVisualPages({ store, embed: mockEmbed([unit(0), unit(1)]) }, { scope: operatorScope("t"), collection: "c", query: "q", limit: 3, candidates: 3 });
 		expect(res.ok).toBe(true);
 		if (!res.ok) return;
 		expect(res.hits[0]).toMatchObject({ reference: "A", page: 1, score: 2 });
@@ -145,9 +150,9 @@ describe("VisualStore and searchVisualPages", () => {
 		const store = new VisualStore(db.run, DIM);
 		// X: one exact patch plus an unrelated one (MaxSim 1, pooled cosine ~0.71);
 		// Y: one partial patch (MaxSim 0.8, pooled cosine 0.8).
-		await store.upsertPage({ tenantId: "t", collection: "c", reference: "X", page: 0 }, [unit(0), unit(3)]);
-		await store.upsertPage({ tenantId: "t", collection: "c", reference: "Y", page: 0 }, [[0.8, 0.6, 0, 0]]);
-		const res = await searchVisualPages({ store, embed: mockEmbed([unit(0)]) }, { tenantId: "t", collection: "c", query: "q", limit: 2, candidates: 2 });
+		await store.upsertPage({ scope: operatorScope("t"), collection: "c", reference: "X", page: 0 }, [unit(0), unit(3)], PUBLIC);
+		await store.upsertPage({ scope: operatorScope("t"), collection: "c", reference: "Y", page: 0 }, [[0.8, 0.6, 0, 0]], PUBLIC);
+		const res = await searchVisualPages({ store, embed: mockEmbed([unit(0)]) }, { scope: operatorScope("t"), collection: "c", query: "q", limit: 2, candidates: 2 });
 		if (!res.ok) throw new Error("expected ok");
 		expect(res.hits.map((h) => h.reference)).toEqual(["X", "Y"]);
 		expect(res.hits[0]?.candidate_score ?? 1).toBeLessThan(res.hits[1]?.candidate_score ?? 0);
@@ -155,7 +160,7 @@ describe("VisualStore and searchVisualPages", () => {
 
 	it("re-scores only the candidate set", async () => {
 		const { store } = await seeded();
-		const res = await searchVisualPages({ store, embed: mockEmbed([unit(0)]) }, { tenantId: "t", collection: "c", query: "q", limit: 1, candidates: 1 });
+		const res = await searchVisualPages({ store, embed: mockEmbed([unit(0)]) }, { scope: operatorScope("t"), collection: "c", query: "q", limit: 1, candidates: 1 });
 		if (!res.ok) throw new Error("expected ok");
 		expect(res.candidates).toBe(1);
 		expect(res.hits.map((h) => h.reference)).toEqual(["A"]);
@@ -164,17 +169,17 @@ describe("VisualStore and searchVisualPages", () => {
 	it("never returns another tenant's or collection's pages", async () => {
 		const { store } = await seeded();
 		const embed = mockEmbed([unit(0)]);
-		const other = await searchVisualPages({ store, embed }, { tenantId: "u", collection: "c", query: "q", limit: 5, candidates: 5 });
-		const otherColl = await searchVisualPages({ store, embed }, { tenantId: "t", collection: "d", query: "q", limit: 5, candidates: 5 });
+		const other = await searchVisualPages({ store, embed }, { scope: operatorScope("u"), collection: "c", query: "q", limit: 5, candidates: 5 });
+		const otherColl = await searchVisualPages({ store, embed }, { scope: operatorScope("t"), collection: "d", query: "q", limit: 5, candidates: 5 });
 		expect(other.ok && other.hits).toEqual([]);
 		expect(otherColl.ok && otherColl.hits).toEqual([]);
 	});
 
 	it("upsert replaces a page and delete removes the document", async () => {
 		const { db, store } = await seeded();
-		await store.upsertPage({ tenantId: "t", collection: "c", reference: "A", page: 1 }, [unit(3)]);
+		await store.upsertPage({ scope: operatorScope("t"), collection: "c", reference: "A", page: 1 }, [unit(3)], PUBLIC);
 		expect(db.pages.filter((r) => r.ref === "A")).toHaveLength(1);
-		expect(await store.deleteDocument("t", "c", "A")).toBe(1);
+		expect(await store.deleteDocument(operatorScope("t"), "c", "A")).toBe(1);
 		expect(db.pages.some((r) => r.ref === "A")).toBe(false);
 	});
 
@@ -182,7 +187,7 @@ describe("VisualStore and searchVisualPages", () => {
 		const { db, store } = await seeded();
 		const orig = db.run;
 		const store2 = new VisualStore(async (sql, p) => (sql.includes("FROM vs_visual_patches") ? { rows: [], rowCount: 0 } : orig(sql, p)), DIM);
-		const res = await searchVisualPages({ store: store2, embed: mockEmbed([unit(0)]) }, { tenantId: "t", collection: "c", query: "q", limit: 5, candidates: 5 });
+		const res = await searchVisualPages({ store: store2, embed: mockEmbed([unit(0)]) }, { scope: operatorScope("t"), collection: "c", query: "q", limit: 5, candidates: 5 });
 		expect(res.ok && res.hits).toEqual([]);
 		void store;
 	});
@@ -193,7 +198,7 @@ describe("VisualStore and searchVisualPages", () => {
 			embedPage: async () => ({ ok: false, error: { code: "VISUAL_EMBED_UNREACHABLE", message: "down" } }),
 			embedQuery: async () => ({ ok: false, error: { code: "VISUAL_EMBED_UNREACHABLE", message: "down" } }),
 		};
-		const res = await searchVisualPages({ store, embed }, { tenantId: "t", collection: "c", query: "q", limit: 5, candidates: 5 });
+		const res = await searchVisualPages({ store, embed }, { scope: operatorScope("t"), collection: "c", query: "q", limit: 5, candidates: 5 });
 		expect(res).toEqual({ ok: false, error: { code: "VISUAL_EMBED_UNREACHABLE", message: "down" } });
 	});
 });
@@ -246,11 +251,11 @@ describe("visual handlers", () => {
 		return new Promise<{ status: number; body: unknown; error?: unknown }>((resolve) => {
 			const out = { status: 200, body: undefined as unknown };
 			const res = {
-				locals: { resolvedCollection: collection },
+				locals: { resolvedCollection: collection, collectionAcl: { allowedUsers: ["owner"], allowedGroups: [] } },
 				status(s: number) { out.status = s; return res; },
 				json(b: unknown) { out.body = b; resolve(out); return res; },
 			};
-			void Promise.resolve(handler({ body: {}, params: {}, ...req } as never, res as never, ((e: unknown) => resolve({ ...out, error: e })) as never));
+			void Promise.resolve(handler({ body: {}, params: {}, headers: {}, ...req } as never, res as never, ((e: unknown) => resolve({ ...out, error: e })) as never));
 		});
 	}
 	const img = Buffer.from("png").toString("base64");
@@ -259,13 +264,13 @@ describe("visual handlers", () => {
 		const { h } = setup();
 		const idx = await call(h.indexPage, { tenant: "t", body: { reference: "doc", page: 0, image_base64: img, mime_type: "image/png" } });
 		expect(idx.status).toBe(200);
-		expect(idx.body).toMatchObject({ status: "ok", reference: "doc", page: 0, patches: 1 });
+		expect(idx.body).toMatchObject({ status: "ok", reference: "/doc", page: 0, patches: 1 });
 		const hit = await call(h.search, { tenant: "t", body: { query: "x" } });
-		expect(hit.body).toMatchObject({ results: [{ reference: "doc", page: 0, score: 1 }] });
+		expect(hit.body).toMatchObject({ results: [{ reference: "/doc", page: 0, score: 1 }] });
 		const miss = await call(h.search, { tenant: "other", body: { query: "x" } });
 		expect(miss.body).toMatchObject({ results: [] });
 		const noTenant = await call(h.search, { body: { query: "x" } });
-		expect(noTenant.body).toMatchObject({ results: [] });
+		expect(noTenant).toMatchObject({ status: 403, body: { code: "TENANT_REQUIRED" } });
 	});
 
 	it.each([
@@ -277,14 +282,14 @@ describe("visual handlers", () => {
 		[{ reference: "d", page: 0, image_base64: "!!!!", mime_type: "image/png" }],
 	])("rejects an invalid page request %#", async (body) => {
 		const { h } = setup();
-		expect((await call(h.indexPage, { body })).status).toBe(400);
+		expect((await call(h.indexPage, { tenant: "t", body })).status).toBe(400);
 	});
 
 	it.each([[{}], [{ query: "  " }], [{ query: "q", limit: 0 }], [{ query: "q", limit: 101 }], [{ query: "q", limit: "5" }]])(
 		"rejects an invalid search request %#",
 		async (body) => {
 			const { h } = setup();
-			expect((await call(h.search, { body })).status).toBe(400);
+			expect((await call(h.search, { tenant: "t", body })).status).toBe(400);
 		},
 	);
 
@@ -305,7 +310,7 @@ describe("visual handlers", () => {
 			embedQuery: async () => ({ ok: false, error: { code: "VISUAL_EMBED_HTTP_ERROR", message: "503" } }),
 		};
 		const h = createVisualHandlers({ store: new VisualStore(db.run, DIM), embed: fail, candidates: 5 });
-		expect((await call(h.search, { body: { query: "q" } })).status).toBe(502);
-		expect((await call(h.indexPage, { body: { reference: "d", page: 0, image_base64: img, mime_type: "image/png" } })).status).toBe(502);
+		expect((await call(h.search, { tenant: "t", body: { query: "q" } })).status).toBe(502);
+		expect((await call(h.indexPage, { tenant: "t", body: { reference: "d", page: 0, image_base64: img, mime_type: "image/png" } })).status).toBe(502);
 	});
 });

@@ -331,7 +331,7 @@ describe("erasure handler — dryRun", () => {
     expect(
       body.results.find((r) => r.store === "search.documents")?.erased,
     ).toBe(7);
-    const countSql = String(pg.queryInvocationLedger.mock.calls[0]?.[0]);
+    const countSql = String(pg.queryInvocationLedger.mock.calls.find((c) => String(c[0]).includes("AS n"))?.[0]);
     expect(countSql).toContain("COUNT(*)");
   });
 });

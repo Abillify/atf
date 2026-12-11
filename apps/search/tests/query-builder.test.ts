@@ -1142,6 +1142,13 @@ describe("buildHybridQuery", () => {
     expect(f).toContain("COALESCE((3 * (1.0 / (60 + i.identrank))), 0)");
   });
 
+  it("counts a chunk with only some of the query's words for less", () => {
+    const f = flat(buildWithOpts({ weightFts: 2, ftsPartialMatch: 0.5 }).sql);
+    expect(f).toContain(
+      "COALESCE(((2 * CASE WHEN t.tall THEN 1 ELSE 0.5 END) * (1.0 / (60 + t.trank))), 0)",
+    );
+  });
+
   // Req 4.3: the sparse list gets its own configurable weight too.
   it("applies RRF_WEIGHT_SPARSE to the sparse reciprocal-rank term", () => {
     const { sql } = buildHybridQuery(

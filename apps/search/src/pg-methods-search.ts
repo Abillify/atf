@@ -35,6 +35,7 @@ export function createSearchMethods(ctx: PgFactoryCtx) {
     rrfK,
     rrfWeightDense,
     rrfWeightFts,
+    rrfFtsPartialMatch,
     rrfWeightIdentifier,
     rrfWeightSparse,
     rrfMissingZero,
@@ -283,6 +284,7 @@ export function createSearchMethods(ctx: PgFactoryCtx) {
                   {
                     weightDense: rrfWeightDense,
                     weightFts: rrfWeightFts,
+                    ftsPartialMatch: rrfFtsPartialMatch,
                     weightIdentifier: rrfWeightIdentifier,
                     weightSparse: rrfWeightSparse,
                     missingZero: rrfMissingZero,

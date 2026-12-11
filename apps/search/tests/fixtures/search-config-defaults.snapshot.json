@@ -132,6 +132,7 @@
   "rrfMissingZero": true,
   "rrfWeightDense": 1,
   "rrfWeightFts": 1,
+  "rrfFtsPartialMatch": 0.5,
   "rrfWeightIdentifier": 1,
   "rrfWeightSparse": 1,
   "semanticChunking": false,

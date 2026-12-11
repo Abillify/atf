@@ -1626,6 +1626,14 @@ async function deleteRevisionRows(
   return deleted;
 }
 
+/** True where the experimental visual retrieval has created its tables. */
+export async function visualPagesExist(client: PoolClient): Promise<boolean> {
+  const res = await client.query<{ t: string | null }>(
+    `SELECT to_regclass('vs_visual_pages')::text AS t`,
+  );
+  return Boolean(res.rows[0]?.t);
+}
+
 /**
  * Remove a document COMPLETELY (task 4.2, Requirements 2.3/2.4): every unit
  * row of every revision (current, superseded, legacy rows without a revision,
@@ -1742,6 +1750,13 @@ export async function deleteDocumentCascade(
     `DELETE FROM vs_document_assets WHERE tenant_id = $1 AND collection = $2 AND document_reference = ANY($3)`,
     [tenantId, collection, refs],
   );
+  // Visual pages (ADR 0050); the table exists only where the feature was used.
+  if (await visualPagesExist(client)) {
+    await client.query(
+      `DELETE FROM vs_visual_pages WHERE tenant_id = $1 AND collection = $2 AND reference = ANY($3::text[])`,
+      [tenantId, collection, refs],
+    );
+  }
   // Identity rows: a deleted document must not linger as a source a re-ingest
   // would call a "duplicate", a group member, a thread reference, or a pointer.
   for (const reference of refs) {

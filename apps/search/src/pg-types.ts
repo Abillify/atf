@@ -97,6 +97,7 @@ export interface PostgresClientConfig {
   /** Per-list RRF weights (task 3.4, Req 12.3; sparse Req 4.3). All default to 1.0. */
   rrfWeightDense?: number;
   rrfWeightFts?: number;
+  rrfFtsPartialMatch?: number;
   rrfWeightIdentifier?: number;
   rrfWeightSparse?: number;
   /**

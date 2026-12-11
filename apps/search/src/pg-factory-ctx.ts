@@ -58,6 +58,7 @@ export interface PgFactoryCtx {
   rrfK: number;
   rrfWeightDense: number;
   rrfWeightFts: number;
+  rrfFtsPartialMatch: number;
   rrfWeightIdentifier: number;
   rrfWeightSparse: number;
   rrfMissingZero: boolean;

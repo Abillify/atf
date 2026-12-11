@@ -412,6 +412,8 @@ export interface Config {
    */
   rrfWeightDense: number; // RRF_WEIGHT_DENSE (default: 1.0)
   rrfWeightFts: number; // RRF_WEIGHT_FTS (default: 1.0)
+  /** Share of it for a chunk that has only some of the query's words. */
+  rrfFtsPartialMatch: number; // RRF_FTS_PARTIAL_MATCH (default: 0.5)
   rrfWeightIdentifier: number; // RRF_WEIGHT_IDENTIFIER (default: 1.0)
   /**
    * Weight of the SPLADE sparse list in the RRF fusion (Requirement 4.3).
@@ -1348,6 +1350,7 @@ export function loadConfig(): Config {
   };
   const rrfWeightDense = parsePosFloatEnv("RRF_WEIGHT_DENSE", 1.0);
   const rrfWeightFts = parsePosFloatEnv("RRF_WEIGHT_FTS", 1.0);
+  const rrfFtsPartialMatch = parsePosFloatEnv("RRF_FTS_PARTIAL_MATCH", 0.5);
   const rrfWeightIdentifier = parsePosFloatEnv("RRF_WEIGHT_IDENTIFIER", 1.0);
   const rrfWeightSparse = parsePosFloatEnv("RRF_WEIGHT_SPARSE", 1.0);
   const rrfMissingZero = parseBoolEnv("RRF_MISSING_ZERO", true);
@@ -1992,6 +1995,7 @@ export function loadConfig(): Config {
     rrfK,
     rrfWeightDense,
     rrfWeightFts,
+    rrfFtsPartialMatch,
     rrfWeightIdentifier,
     rrfWeightSparse,
     rrfMissingZero,
