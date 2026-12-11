@@ -133,7 +133,8 @@ const inline = (s: string): string =>
 
 /** The subset of Markdown the documentation uses; code blocks are left out. */
 export function parseMarkdown(md: string): Block[] {
-	const lines = md.replace(/<!--[\s\S]*?-->/g, "").split("\n");
+	// A space per comment, so that what is left of one cannot form another.
+	const lines = md.split(/<!--[\s\S]*?(?:-->|$)/).join(" ").split("\n");
 	const blocks: Block[] = [];
 	const cells = (line: string): string[] =>
 		line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map(inline);
