@@ -102,6 +102,23 @@ const GuardrailRuleSchema = z.object({
    * which scope the output / egress guardrails, not the vault.
    */
   piiTypes: z.array(z.string()).max(20).optional(),
+  /**
+   * Replaces CJK fragments a model slips into German or English answers (see
+   * script-drift.ts). `llm` picks the model that supplies the replacements; it
+   * receives the affected sentence. Default: the model that wrote the answer.
+   */
+  scriptDrift: z
+    .object({
+      enabled: z.boolean().optional(),
+      llm: z
+        .object({
+          provider: z.string().min(1),
+          model: z.string().min(1),
+          parameters: z.record(z.string(), z.unknown()).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
 });
 
 const GuardrailPolicySchema = z.object({
@@ -120,6 +137,8 @@ export interface GuardrailOverride {
   detectors?: string[];
   /** Per-flow vault PII type subset (ADR-0015). Overrides global PII_VAULT_TYPES. */
   piiTypes?: string[];
+  /** Per-flow script-drift guard. */
+  scriptDrift?: z.infer<typeof GuardrailRuleSchema>["scriptDrift"];
 }
 
 type GuardrailPolicy = z.infer<typeof GuardrailPolicySchema>;
@@ -212,6 +231,7 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
         egress: exact.egress,
         detectors: exact.detectors,
         piiTypes: exact.piiTypes,
+        scriptDrift: exact.scriptDrift,
       };
     const wildcard = this.policy.rules.find((r) => r.flow === "*");
     if (wildcard !== undefined)
@@ -221,6 +241,7 @@ class GuardrailPolicyServiceImpl implements GuardrailPolicyService {
         egress: wildcard.egress,
         detectors: wildcard.detectors,
         piiTypes: wildcard.piiTypes,
+        scriptDrift: wildcard.scriptDrift,
       };
     return undefined;
   }

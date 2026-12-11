@@ -69,6 +69,7 @@ import {
   cooldownStatus,
   isMemberCoolingDown,
 } from "../provider-cooldown.js";
+import { withScriptDriftGuard } from "../script-drift.js";
 import { runAttemptStream } from "./llm-attempt-stream.js";
 import {
   isolateToolsFromLlmTransportScope,
@@ -268,11 +269,16 @@ export async function runCandidateLoop(
 
     let model: ReturnType<typeof runtime.llmProviderFactory>;
     try {
-      model = runtime.llmProviderFactory(candidate, runtime.appConfig, {
-        ...(runtime.ctx.providerKeyOverrides !== undefined
-          ? { providerKeyOverrides: runtime.ctx.providerKeyOverrides }
-          : {}),
-      });
+      model = withScriptDriftGuard(
+        runtime.llmProviderFactory(candidate, runtime.appConfig, {
+          ...(runtime.ctx.providerKeyOverrides !== undefined
+            ? { providerKeyOverrides: runtime.ctx.providerKeyOverrides }
+            : {}),
+        }),
+        runtime,
+        node.id,
+        candidate,
+      );
     } catch {
       st.lastErrMsg = "LLM provider initialization failed.";
       runtime.metrics.recordLlmCall(

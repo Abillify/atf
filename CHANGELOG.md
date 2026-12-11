@@ -18,6 +18,11 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Runtime**: script-drift guard. `scriptDrift: { enabled: true }` in a `guardrails.yaml` rule
+  replaces Chinese, Japanese or Korean fragments a model slips into an answer in another language.
+
 ## [0.35.0] - 2026-12-11
 
 Before updating, read [docs/UPGRADE.md](docs/UPGRADE.md), "0.34 → 0.35".

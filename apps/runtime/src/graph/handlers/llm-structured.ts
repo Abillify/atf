@@ -51,6 +51,7 @@ import {
   applyBedrockPromptCache,
 } from "../message-mapping.js";
 import { getModelCapabilities } from "../model-capabilities.js";
+import { hasCjk } from "../script-drift.js";
 import {
   estimateCost,
   estimateTokensFromText,
@@ -592,6 +593,14 @@ export async function runStructuredLlmOutput(
       // Stream the JSON out as the node's assistant content. On stream=false the
       // engine accumulates onToken output into `choices[0].message.content`,
       // which is exactly what the batch consumer parses.
+      // Structured values are data: drifted script is counted, not rewritten.
+      if (runtime.scriptDrift?.enabled === true && hasCjk(text)) {
+        runtime.metrics.recordCounter("aiperator_script_drift_total", {
+          flow: runtime.flowId ?? "",
+          model: llmConfig.model,
+          outcome: "ignored",
+        });
+      }
       try {
         await runtime.onToken(node.id, text);
       } catch {

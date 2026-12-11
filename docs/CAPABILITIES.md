@@ -415,6 +415,15 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   blocks) counted in `aiperator_external_guardrail_error_total`. Calls use the protected
   egress client; the external output check covers the non-streaming path. Unset = no client,
   behaviour unchanged.
+- **Script-drift guard.** Some multilingual models slip Chinese words into German or English
+  answers. A rule in `guardrails.yaml` with `scriptDrift: { enabled: true }` replaces them before
+  the client, the next tool step or the stored history sees them. Clean text streams without
+  delay; from the first CJK character the stream waits for the end of the sentence, and a model
+  supplies a wording for each fragment (`scriptDrift.llm`, default the model that answered; it
+  receives the sentence, the text before it and the start of the user's message). What cannot be
+  repaired is removed. Code blocks, JSON and tool arguments are left alone, as are quotes from a
+  system prompt or tool result and conversations in which the user writes or asks for Chinese,
+  Japanese or Korean. Counted in `aiperator_script_drift_total`. Off by default.
 - **Flow topic guard.** An individual flow can restrict itself to its own topics with a
   top-level `topicGuard` block: `allow` and `deny` hold example sentences, and the latest
   user message is classified by cosine similarity (threshold default 0.7) — a deny match
