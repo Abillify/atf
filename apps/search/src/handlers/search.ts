@@ -900,6 +900,23 @@ export async function rerankResultsWithStatus(
   results: SearchResult[],
   logger: Logger,
 ): Promise<RerankOutcome> {
+  // Nothing to rerank: an empty candidate list is not a reranker failure.
+  // Without this guard the client short-circuits to `{ ok: true, result: [] }`
+  // and the empty-result branch below logs a misleading
+  // "Reranking produced no scores" warning on every zero-hit search (the MCP
+  // `search` tool has no `minResults` guard, so a query with no matches in one
+  // collection hit this path on every run).
+  if (results.length === 0) {
+    return {
+      results,
+      applied: false,
+      complete: true,
+      partial: false,
+      scoredCount: 0,
+      inputCount: 0,
+      fallbackReason: null,
+    };
+  }
   // Feed the reranker CONTEXT-enriched documents (title, section path, unit
   // type + content, capped at 1024 tokens) rather than raw content, so the
   // cross-encoder scores against the same context a reader would see.
