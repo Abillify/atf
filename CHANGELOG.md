@@ -18,6 +18,16 @@ releases:
 
 ## [Unreleased]
 
+### Fixed
+
+- **Runtime**: the digit detectors of the output guardrail and the PII vault no longer match inside
+  UUIDs. Approval links in chat kept losing digits to `[REDACTED_PHONE]` and did not work.
+- **Runtime**: `/monitoring/events` sends its headers at once, so the live graph in Control shows
+  "connected" without waiting for the first event.
+- **Control**: the compliance page showed every audit chain anchor as invalid. It now shows the
+  verification result of the Runtime, or "no anchor yet".
+- **Control**: an HTML error page is reported as its HTTP status instead of as raw markup.
+
 ## [0.36.0] - 2026-12-11
 
 ### Added

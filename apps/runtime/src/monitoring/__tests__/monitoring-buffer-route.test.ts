@@ -34,3 +34,18 @@ describe("GET /monitoring/events/buffer", () => {
     expect((await router.request("/monitoring/events/buffer?after=0")).status).toBe(400);
   });
 });
+
+describe("GET /monitoring/events", () => {
+  test("opens the stream before the first event", async () => {
+    const abort = new AbortController();
+    const response = await createMonitoringRouter(new MonitoringService("sse")).request("/monitoring/events", {
+      signal: abort.signal,
+    });
+    expect(response.status).toBe(200);
+    const reader = response.body?.getReader();
+    const chunk = await reader?.read();
+    expect(new TextDecoder().decode(chunk?.value)).toBe(": connected\n\n");
+    abort.abort();
+    await reader?.cancel();
+  });
+});

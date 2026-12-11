@@ -184,6 +184,19 @@ describe("control-api", () => {
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   });
 
+  test("an HTML error page becomes the status, not the message", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response("<!DOCTYPE html><html></html>", {
+          status: 404,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+      ),
+    );
+    await expect(json("/api/traces/x")).rejects.toMatchObject({ status: 404, message: "HTTP 404" });
+  });
+
   test("streamSse raises ControlApiError with extracted response detail", async () => {
     vi.stubGlobal(
       "fetch",

@@ -55,6 +55,8 @@ async function errorMessage(response: Response): Promise<string> {
     return fallback;
   }
   if (!body.trim()) return fallback;
+  // An HTML error page (proxy, framework 404) is no message for a person.
+  if ((response.headers.get("content-type") ?? "").includes("text/html")) return fallback;
   try {
     const parsed = JSON.parse(body) as unknown;
     if (parsed && typeof parsed === "object") {

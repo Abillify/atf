@@ -60,7 +60,9 @@ interface SweepEntry { target: string; purged: number; error?: string }
 interface ForgetEntry { target: string; erased: number; error?: string }
 interface AuditAnchor {
   active: boolean; reason?: string;
-  uptoId?: string; signature?: string; createdAt?: string; valid?: boolean;
+  /** Absent until the first anchor of this process. */
+  latest?: { uptoId: number; signature: string; anchoredAt: string };
+  verified?: boolean;
 }
 interface PolicyConfig {
   enabled: boolean; version?: string; description?: string; failClosed?: boolean;
@@ -362,22 +364,26 @@ function AuditAnchorPanel({ token }: { token: string | undefined }) {
       {anchor?.active && (
         <div className="space-y-2 text-sm">
           <div className="flex items-center gap-2">
-            <Badge variant={anchor.valid ? "success" : "destructive"}>
-              {anchor.valid ? translate("compliance.chainValid") : translate("compliance.chainINVALID")}
-            </Badge>
-            {anchor.createdAt && (
+            {anchor.latest === undefined ? (
+              <Badge variant="secondary">{translate("compliance.noAnchorYet")}</Badge>
+            ) : (
+              <Badge variant={anchor.verified === true ? "success" : "destructive"}>
+                {anchor.verified === true ? translate("compliance.chainValid") : translate("compliance.chainINVALID")}
+              </Badge>
+            )}
+            {anchor.latest && (
               <span className="text-xs text-muted-foreground">
-                {translate("compliance.lastAnchorValue", { value: formatDateTime(anchor.createdAt) })}
+                {translate("compliance.lastAnchorValue", { value: formatDateTime(anchor.latest.anchoredAt) })}
               </span>
             )}
           </div>
-          {anchor.uptoId && (
+          {anchor.latest && (
             <p className="text-xs text-muted-foreground">
-              {translate("compliance.anchoredUpToAuditEntry")} <span className="font-mono">{anchor.uptoId}</span>
+              {translate("compliance.anchoredUpToAuditEntry")} <span className="font-mono">{anchor.latest.uptoId}</span>
             </p>
           )}
-          {anchor.signature && (
-            <p className="text-xs text-muted-foreground font-mono break-all">sig: {anchor.signature.slice(0, 64)}…</p>
+          {anchor.latest && (
+            <p className="text-xs text-muted-foreground font-mono break-all">sig: {anchor.latest.signature.slice(0, 64)}…</p>
           )}
         </div>
       )}

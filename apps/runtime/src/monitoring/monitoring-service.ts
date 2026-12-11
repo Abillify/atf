@@ -1131,6 +1131,10 @@ export function createMonitoringRouter(
       return streamSSE(ctx, async (stream) => {
         let active = true;
 
+        // Send the response headers now. Without a first write the client stays
+        // in "connecting" until the first event or heartbeat.
+        await stream.write(": connected\n\n");
+
         // Replay whatever the client missed while it was disconnected (only
         // when it presented a Last-Event-ID; a fresh connection starts live).
         if (

@@ -320,3 +320,28 @@ describe("findPiiMatches", () => {
     expect(findPiiMatches("nothing sensitive here")).toHaveLength(0);
   });
 });
+
+describe("UUIDs", () => {
+  const id = "8f9ba22e-2448-4516-9021-773450139270";
+  const link = `[Approve](https://atf.example/monitoring/approvals/${id}/decide?decision=approved)`;
+
+  it("keeps a UUID whose digit groups look like a phone number", () => {
+    expect(redactText(link, allPii)).toEqual({ text: link, findings: {} });
+    expect(findPiiMatches(link)).toEqual([]);
+  });
+
+  it("keeps it in a stream", () => {
+    const stream = new GuardrailStream(allPii);
+    let out = "";
+    for (const ch of `${link} ${"word ".repeat(80)}`) out += stream.push(ch);
+    out += stream.flush();
+    expect(out).toContain(link);
+  });
+
+  it("still redacts a phone number next to a UUID", () => {
+    const { text, findings } = redactText(`${id} +49 30 1234567 ${id}`, allPii);
+    expect(text).toBe(`${id} [REDACTED_PHONE] ${id}`);
+    expect(findings).toEqual({ phone: 1 });
+    expect(findPiiMatches(`${id} +49 30 1234567`).map((m) => m.value)).toEqual(["+49 30 1234567"]);
+  });
+});
