@@ -18,6 +18,8 @@ releases:
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-11
+
 Before updating, read [docs/UPGRADE.md](docs/UPGRADE.md), "0.34 → 0.35".
 
 ### Added
@@ -3247,7 +3249,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.34.0...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.35.0...HEAD
+[0.35.0]: https://github.com/Abillify/atf/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/Abillify/atf/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/Abillify/atf/compare/v0.32.5...v0.33.0
 [0.32.5]: https://github.com/Abillify/atf/compare/v0.32.4...v0.32.5
