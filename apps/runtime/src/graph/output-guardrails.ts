@@ -222,6 +222,30 @@ function buildDetectors(): Detector[] {
   ];
 }
 
+/**
+ * Identifiers such as approval and execution ids. Their digit groups are no
+ * personal data, and redacting them breaks links (`/approvals/<uuid>/decide`).
+ */
+const UUID_RE =
+  /(?<![0-9A-Za-z-])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9A-Za-z-])/gi;
+
+/** Detectors whose match is mostly digits, so it can occur inside a UUID. */
+const DIGIT_DETECTORS: ReadonlySet<PiiType> = new Set<PiiType>([
+  "deSocialId",
+  "deTaxId",
+  "creditCard",
+  "ssn",
+  "phone",
+]);
+
+/**
+ * Blanks out UUIDs without changing any offset. A digit detector runs on the
+ * result, so it can match neither inside a UUID nor across its edge.
+ */
+function maskUuids(text: string): string {
+  return text.replace(UUID_RE, (m) => "\0".repeat(m.length));
+}
+
 // ---------------------------------------------------------------------------
 // Span-based detection (pure) — used by the reversible PII vault
 // ---------------------------------------------------------------------------
@@ -259,13 +283,15 @@ export function findPiiMatches(
   const overlaps = (start: number, end: number): boolean =>
     occupied.some(([os, oe]) => start < oe && end > os);
 
+  const withoutUuids = maskUuids(text);
   for (const det of buildDetectors()) {
     if (!enabled.has(det.type)) continue;
+    const haystack = DIGIT_DETECTORS.has(det.type) ? withoutUuids : text;
     const flags = det.regex.flags.includes("g")
       ? det.regex.flags
       : `${det.regex.flags}g`;
     const g = new RegExp(det.regex.source, flags);
-    for (const m of text.matchAll(g)) {
+    for (const m of haystack.matchAll(g)) {
       const value = m[0];
       const start = m.index ?? 0;
       const end = start + value.length;
@@ -338,11 +364,16 @@ export function redactText(
     for (const det of buildDetectors()) {
       if (!enabled.has(det.type)) continue;
       let count = 0;
-      out = out.replace(det.regex, (m: string) => {
-        if (det.validate && !det.validate(m)) return m;
+      const haystack = DIGIT_DETECTORS.has(det.type) ? maskUuids(out) : out;
+      let next = "";
+      let last = 0;
+      for (const m of haystack.matchAll(det.regex)) {
+        if (det.validate && !det.validate(m[0])) continue;
+        next += out.slice(last, m.index) + placeholder(det.type, opts.mode);
+        last = m.index + m[0].length;
         count++;
-        return placeholder(det.type, opts.mode);
-      });
+      }
+      out = next + out.slice(last);
       bump(det.type, count);
     }
   }

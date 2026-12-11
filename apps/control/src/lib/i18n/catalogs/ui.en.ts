@@ -276,6 +276,7 @@ export const uiEn = {
     "Every record older than its configured retention window is deleted permanently.",
   "compliance.exportCSV": "↓ Export CSV",
   "compliance.exporting": "Exporting…",
+  "compliance.noAnchorYet": "no anchor yet",
   "compliance.lastAnchorValue": "Last anchor: {value}",
   "compliance.loading": "Loading…",
   "compliance.loadingComplianceDossier": "Loading compliance dossier",

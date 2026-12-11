@@ -282,6 +282,7 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
     "Jeder Datensatz, der älter als sein konfiguriertes Aufbewahrungsfenster ist, wird endgültig gelöscht.",
   "compliance.exportCSV": "↓ CSV exportieren",
   "compliance.exporting": "Wird exportiert…",
+  "compliance.noAnchorYet": "noch kein Anker",
   "compliance.lastAnchorValue": "Letzter Anker: {value}",
   "compliance.loading": "Wird geladen…",
   "compliance.loadingComplianceDossier": "Compliance-Dossier wird geladen",

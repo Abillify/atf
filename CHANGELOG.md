@@ -18,6 +18,18 @@ releases:
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-11
+
+### Fixed
+
+- **Runtime**: the digit detectors of the output guardrail and the PII vault no longer match inside
+  UUIDs. Approval links in chat kept losing digits to `[REDACTED_PHONE]` and did not work.
+- **Runtime**: `/monitoring/events` sends its headers at once, so the live graph in Control shows
+  "connected" without waiting for the first event.
+- **Control**: the compliance page showed every audit chain anchor as invalid. It now shows the
+  verification result of the Runtime, or "no anchor yet".
+- **Control**: an HTML error page is reported as its HTTP status instead of as raw markup.
+
 ## [0.36.0] - 2026-12-11
 
 ### Added
@@ -3256,7 +3268,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.36.1...HEAD
+[0.36.1]: https://github.com/Abillify/atf/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/Abillify/atf/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/Abillify/atf/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/Abillify/atf/compare/v0.33.0...v0.34.0

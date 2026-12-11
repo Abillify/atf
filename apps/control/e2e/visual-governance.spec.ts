@@ -247,10 +247,12 @@ const COMPLIANCE_REPORT = {
 
 const AUDIT_ANCHOR = {
   active: true,
-  uptoId: "18_420",
-  signature: "8f14e45fceea167a5a36dedd4bea2543a0c5d1f9b7e2c3a49586778899aabbcc",
-  createdAt: "2026-05-14T06:00:00.000Z",
-  valid: true,
+  latest: {
+    uptoId: "18_420",
+    signature: "8f14e45fceea167a5a36dedd4bea2543a0c5d1f9b7e2c3a49586778899aabbcc",
+    anchoredAt: "2026-05-14T06:00:00.000Z",
+  },
+  verified: true,
 };
 
 const ROPA = {
