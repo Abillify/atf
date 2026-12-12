@@ -20,7 +20,7 @@ import type { PgFactoryCtx } from "./pg-factory-ctx.js";
 
 export function createDocsMethods(ctx: PgFactoryCtx) {
   const {
-    withClient,
+    withTenantClient,
     getOrLoadCollectionMeta,
     scopedWhere,
     versionedWhere,
@@ -54,7 +54,7 @@ export function createDocsMethods(ctx: PgFactoryCtx) {
       }
       const limit = Math.min(Math.max(options?.limit ?? 100, 1), 1000);
       const offset = Math.max(options?.offset ?? 0, 0);
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const reg = await client.query<{ t: string | null }>(
           `SELECT to_regclass($1) AS t`,
           [`"${table}"`],
@@ -161,7 +161,7 @@ export function createDocsMethods(ctx: PgFactoryCtx) {
       // <= 0 = unlimited (whole sub-tree).
       const rawDepth = options?.depth ?? 1;
       const unlimited = rawDepth <= 0;
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const reg = await client.query<{ t: string | null }>(
           `SELECT to_regclass($1) AS t`,
           [`"${table}"`],
@@ -247,7 +247,7 @@ export function createDocsMethods(ctx: PgFactoryCtx) {
       // Minimum fuzzy score (0..1) for a folder to be considered a match.
       // Default 0.4 keeps typos/partial names in while dropping unrelated ones.
       const threshold = Math.min(Math.max(options?.threshold ?? 0.4, 0), 1);
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const reg = await client.query<{ t: string | null }>(
           `SELECT to_regclass($1) AS t`,
           [`"${table}"`],
@@ -364,7 +364,7 @@ export function createDocsMethods(ctx: PgFactoryCtx) {
         2_000_000,
       );
       const offset = Math.max(options?.offset ?? 0, 0);
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const reg = await client.query<{ t: string | null }>(
           `SELECT to_regclass($1) AS t`,
           [`"${table}"`],
@@ -538,7 +538,7 @@ export function createDocsMethods(ctx: PgFactoryCtx) {
         Math.max(options?.maxChars ?? 200_000, 1_000),
         2_000_000,
       );
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const reg = await client.query<{ t: string | null }>(
           `SELECT to_regclass($1) AS t`,
           [`"${table}"`],
@@ -694,7 +694,7 @@ export function createDocsMethods(ctx: PgFactoryCtx) {
       }
       if (documents.length === 0) return { ok: true, result: {} };
       const splitOfs = [...new Set(documents.map((d) => d.splitOf))];
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const access = versionedWhere(table, collection, scope, [splitOfs], options?.validAt);
         const { rows } = await client.query<{
           base_ref: string;
@@ -757,7 +757,7 @@ export function createDocsMethods(ctx: PgFactoryCtx) {
           },
         };
       }
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const reg = await client.query<{ t: string | null }>(
           `SELECT to_regclass($1) AS t`,
           [`"${table}"`],
@@ -854,7 +854,7 @@ export function createDocsMethods(ctx: PgFactoryCtx) {
       }
       const limit = Math.min(Math.max(options?.limit ?? 100, 1), 1000);
       const offset = Math.max(options?.offset ?? 0, 0);
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const reg = await client.query<{ t: string | null }>(
           `SELECT to_regclass($1) AS t`,
           [`"${table}"`],
@@ -948,7 +948,7 @@ export function createDocsMethods(ctx: PgFactoryCtx) {
           },
         };
       }
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const reg = await client.query<{ t: string | null }>(
           `SELECT to_regclass($1) AS t`,
           [`"${table}"`],
@@ -999,7 +999,7 @@ export function createDocsMethods(ctx: PgFactoryCtx) {
         };
       }
       const ref = normalizeReference(baseRef);
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         // Reassemble the document/chapter text from its chunks in chunk order.
         const access = scopedWhere(scope, [ref]);
         const { rows } = await client.query<{ content: string | null }>(
@@ -1033,7 +1033,7 @@ export function createDocsMethods(ctx: PgFactoryCtx) {
       }
       const ref = normalizeReference(baseRef);
       const cleanSummary = stripNullBytes(summary);
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const meta = await getOrLoadCollectionMeta(client, table);
         // lang comes from validated collection meta (ALLOWED_FTS_LANGUAGES),
         // never user input, so interpolation is safe here.

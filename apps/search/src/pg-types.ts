@@ -864,7 +864,7 @@ export interface PostgresClient {
    */
   lookupRevisionSourceSha256(
     collection: string,
-    tenantId: string,
+    scope: AccessScope,
     revisionId: string,
   ): Promise<PostgresResponse<string | null>>;
 

@@ -719,7 +719,7 @@ export function registerNavigationTools(ctx: NavigationToolContext): void {
           return fail("source_unresolved");
         const sourceResult = await postgresClient.lookupRevisionSourceSha256(
           col,
-          assetScope.tenantId,
+          scope,
           meta.revisionId,
         );
         if (!sourceResult.ok) {

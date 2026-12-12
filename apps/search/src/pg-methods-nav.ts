@@ -23,7 +23,7 @@ import type { PgFactoryCtx } from "./pg-factory-ctx.js";
 
 export function createNavMethods(ctx: PgFactoryCtx) {
   const {
-    withClient,
+    withTenantClient,
   } = ctx;
 
   return {
@@ -67,7 +67,7 @@ export function createNavMethods(ctx: PgFactoryCtx) {
 
       if (mode === "document") {
         const tenantId = scope.tenantId;
-        return withClient(async (client) => {
+        return withTenantClient(scope, async (client) => {
           // The documents to read: the hit's thread in chronological order, or
           // just the hit's document.
           const groups = await resolveDocumentGroups(client, {
@@ -148,7 +148,7 @@ export function createNavMethods(ctx: PgFactoryCtx) {
         ORDER BY ${DOCUMENT_ORDER_SQL}
       `;
 
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const res = await client.query<{
           unit_id: string | null;
           content: string | null;
@@ -179,7 +179,7 @@ export function createNavMethods(ctx: PgFactoryCtx) {
         };
       }
       const tenantId = scope.tenantId;
-      return withClient((client) =>
+      return withTenantClient(scope, (client) =>
         resolveDocumentGroups(client, { tenantId, collection, references }),
       );
     },
@@ -199,7 +199,7 @@ export function createNavMethods(ctx: PgFactoryCtx) {
         };
       }
       const tenantId = scope.tenantId;
-      return withClient((client) =>
+      return withTenantClient(scope, (client) =>
         groupMemberReferences(client, {
           tenantId,
           collection,
@@ -263,7 +263,7 @@ export function createNavMethods(ctx: PgFactoryCtx) {
           AND metadata->>'figure_id' = ANY(${idsPh}::text[])${temporalFilter}${accessSql}
         ORDER BY page_start ASC NULLS FIRST, id ASC
       `;
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const res = await client.query<{
           content: string | null;
           page_start: number | null;
@@ -328,7 +328,7 @@ export function createNavMethods(ctx: PgFactoryCtx) {
         options?.depth != null && options.depth > 0 ? options.depth : null;
       const limit = clampInt(options?.limit, 200, 1, 2000);
       const offset = clampInt(options?.offset, 0, 0, Number.MAX_SAFE_INTEGER);
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const p = new SqlParams();
         const temporalFilter = buildTemporalFilterSql(
           p,
@@ -409,7 +409,7 @@ export function createNavMethods(ctx: PgFactoryCtx) {
       if (!sectionId && (!sectionPath || sectionPath.length === 0)) {
         return { ok: true, result: [] };
       }
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const p = new SqlParams();
         const temporalFilter = buildTemporalFilterSql(
           p,
@@ -460,7 +460,7 @@ export function createNavMethods(ctx: PgFactoryCtx) {
       }
       const ref = normalizeReference(reference);
       const limit = clampInt(options?.limit, NAV_MAX_UNITS, 1, NAV_MAX_UNITS);
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const p = new SqlParams();
         const temporalFilter = buildTemporalFilterSql(
           p,
@@ -511,7 +511,7 @@ export function createNavMethods(ctx: PgFactoryCtx) {
       const start = Math.max(1, Math.min(from, to));
       const end = Math.max(from, to);
       const ref = normalizeReference(reference);
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const p = new SqlParams();
         const temporalFilter = buildTemporalFilterSql(
           p,
@@ -571,7 +571,7 @@ export function createNavMethods(ctx: PgFactoryCtx) {
         return { ok: true, result: { before: [], unit: null, after: [] } };
       const beforeN = clampInt(before, 1, 0, 50);
       const afterN = clampInt(after, 1, 0, 50);
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         // Resolve the target under the visibility gates, and walk its prev/next
         // graph within the same document. Each hop re-checks visibility, so a
         // neighbour the caller cannot see terminates the walk (never leaks).
@@ -667,7 +667,7 @@ export function createNavMethods(ctx: PgFactoryCtx) {
       const ref = normalizeReference(reference);
       const limit = clampInt(options?.limit, 50, 1, 500);
       const offset = clampInt(options?.offset, 0, 0, Number.MAX_SAFE_INTEGER);
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const p = new SqlParams();
         const temporalFilter = buildTemporalFilterSql(
           p,
@@ -758,7 +758,7 @@ export function createNavMethods(ctx: PgFactoryCtx) {
       const id = tableId?.trim();
       if (!id) return { ok: true, result: { units: [], total: 0 } };
       const limit = clampInt(options?.limit, 200, 1, 2000);
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const p = new SqlParams();
         const temporalFilter = buildTemporalFilterSql(
           p,
@@ -807,7 +807,7 @@ export function createNavMethods(ctx: PgFactoryCtx) {
       }
       const id = unitId?.trim();
       if (!id) return { ok: true, result: null };
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const p = new SqlParams();
         const temporalFilter = buildTemporalFilterSql(
           p,
@@ -848,13 +848,13 @@ export function createNavMethods(ctx: PgFactoryCtx) {
 
     async lookupRevisionSourceSha256(
       collection: string,
-      tenantId: string,
+      scope: AccessScope,
       revisionId: string,
     ): Promise<PostgresResponse<string | null>> {
-      const tenant = tenantId.trim();
+      const tenant = scope.tenantId?.trim() ?? "";
       if (tenant === "" || revisionId.trim() === "")
         return { ok: true, result: null };
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         // Only the HEAD of each staged payload is read: `document.begin` is the
         // first record of the NDJSON stream, so a bounded prefix is enough and a
         // multi-MB page batch is never pulled into memory. The join to
@@ -913,7 +913,7 @@ export function createNavMethods(ctx: PgFactoryCtx) {
       if (!norm) return { ok: true, result: { occurrences: [], total: 0 } };
       const limit = clampInt(options?.limit, 50, 1, 500);
       const offset = clampInt(options?.offset, 0, 0, Number.MAX_SAFE_INTEGER);
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         // Join vs_identifiers to the collection table on unit_id, gated by the
         // per-unit visibility predicates so an occurrence surfaces only when its
         // unit is visible to the caller in the current revision.
@@ -1007,7 +1007,7 @@ export function createNavMethods(ctx: PgFactoryCtx) {
         };
       }
       if (chunkIds.length === 0) return { ok: true, result: [] };
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const p = new SqlParams();
         const accessSql = buildAccessSql(p, scope);
         const idsPh = p.add(chunkIds);
@@ -1068,7 +1068,7 @@ export function createNavMethods(ctx: PgFactoryCtx) {
         };
       }
       if (baseRefs.length === 0) return { ok: true, result: [] };
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const p = new SqlParams();
         const temporalFilter = buildTemporalFilterSql(
           p,
@@ -1128,7 +1128,7 @@ export function createNavMethods(ctx: PgFactoryCtx) {
       }
       if (candidates.length === 0) return { ok: true, result: [] };
       const ref = normalizeReference(baseRef);
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const p = new SqlParams();
         const temporalFilter = buildTemporalFilterSql(
           p,
