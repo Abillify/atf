@@ -1000,12 +1000,17 @@ export function createRevisionStore(pool: Pool): RevisionStore {
     },
 
     async reapExpired(now = new Date()): Promise<RevisionStoreResult<{ reaped: number }>> {
-      return withClient(async (client) => {
-        // Only uncommitted, past-TTL revisions WITHOUT an accepted commit are
-        // reaped (Requirement 5.10); committed revisions have their TTL cleared.
-        // Leftover 'aborted' rows (a cascade interrupted by a crash) are
-        // finished here as well, after a grace period so a live abort is not
-        // raced.
+      // Only uncommitted, past-TTL revisions WITHOUT an accepted commit are
+      // reaped (Requirement 5.10); committed revisions have their TTL cleared.
+      // Leftover 'aborted' rows (a cascade interrupted by a crash) are
+      // finished here as well, after a grace period so a live abort is not
+      // raced.
+      //
+      // The candidate scan legitimately spans tenants: it runs in the explicit
+      // operator context (ADR 0061), never via owner exemption. Everything that
+      // WRITES — the per-row claim and the cascade — then runs under the row's
+      // own tenant, so the reaper never holds a cross-tenant write context.
+      const found = await withOperatorClient(async (client) => {
         const candidates = await client.query<{ tenant_id: string; collection: string; revision_id: string }>(
           `SELECT tenant_id, collection, revision_id FROM ${REVISIONS}
             WHERE (status = ANY($1) AND commit_state IS NULL
@@ -1013,29 +1018,32 @@ export function createRevisionStore(pool: Pool): RevisionStore {
                OR (status = 'aborted' AND modified <= $2::timestamptz - $3::interval)`,
           [UNCOMMITTED, now, ABORTED_LEFTOVER_GRACE],
         );
-        let reaped = 0;
-        for (const row of candidates.rows) {
-          // Re-check status + TTL under the row lock: a heartbeat or a commit
-          // that won the race leaves the revision alone.
-          const claimed = await inTransaction(client, async () => {
-            const locked = await lockRevision(client, row.tenant_id, row.collection, row.revision_id, "UPDATE");
-            if (!locked) return false;
-            if (locked.status === "aborted") return true;
-            const expired =
-              UNCOMMITTED.includes(locked.status) &&
-              locked.commit_state === null &&
-              locked.ttl_expires_at !== null &&
-              locked.ttl_expires_at.getTime() <= now.getTime();
-            if (!expired) return false;
-            await markAborted(client, row.tenant_id, row.collection, row.revision_id);
-            return true;
-          });
-          if (!claimed) continue;
-          await deleteRevisionCascade(pool, row.tenant_id, row.collection, row.revision_id);
-          reaped += 1;
-        }
-        return { reaped };
+        return candidates.rows;
       });
+      if (!found.ok) return found;
+      let reaped = 0;
+      for (const row of found.result) {
+        // Re-check status + TTL under the row lock: a heartbeat or a commit
+        // that won the race leaves the revision alone.
+        const claimed = await withTenantClient(row.tenant_id, async (client) => {
+          const locked = await lockRevision(client, row.tenant_id, row.collection, row.revision_id, "UPDATE");
+          if (!locked) return false;
+          if (locked.status === "aborted") return true;
+          const expired =
+            UNCOMMITTED.includes(locked.status) &&
+            locked.commit_state === null &&
+            locked.ttl_expires_at !== null &&
+            locked.ttl_expires_at.getTime() <= now.getTime();
+          if (!expired) return false;
+          await markAborted(client, row.tenant_id, row.collection, row.revision_id);
+          return true;
+        });
+        if (!claimed.ok) return claimed;
+        if (!claimed.result) continue;
+        await deleteRevisionCascade(pool, row.tenant_id, row.collection, row.revision_id);
+        reaped += 1;
+      }
+      return ok({ reaped });
     },
   };
 }
@@ -1874,8 +1882,10 @@ async function deleteRevisionCascade(
   revisionId: string,
 ): Promise<void> {
   const table = await resolveCollectionTable(pool, collection);
+  // The cascade deletes every row the revision wrote — all of them belong to
+  // ONE tenant, so it runs as that tenant, not as operator (ADR 0061).
   await withPoolClient(pool, (client) =>
-    inTransaction(client, async () => {
+    runInTenantTransaction(client, { tenantId }, async () => {
       const params = [tenantId, collection, revisionId];
       // Serialize concurrent cascades of the SAME revision (an abort racing the
       // reaper's leftover sweep): two multi-row DELETEs over the same rows can
