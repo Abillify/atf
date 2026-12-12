@@ -1055,11 +1055,11 @@ export async function finalizeRevision(
   target: FinalizeTarget,
 ): Promise<FinalizeOutcome> {
   const { tenantId, collection, revisionId } = target;
-  const revision = await withPoolClient(pool, (c) => loadRevision(c, tenantId, collection, revisionId));
+  const revision = await withTenantPoolClient(pool, tenantId, (c) => loadRevision(c, tenantId, collection, revisionId));
   if (!revision) return { state: "missing" };
   if (revision.status === "committed") {
     if (revision.commit_state === "cleanup") await cleanupOlderRevisions(pool, revision);
-    const pointer = await withPoolClient(pool, (c) =>
+    const pointer = await withTenantPoolClient(pool, tenantId, (c) =>
       loadPointer(c, tenantId, collection, revision.reference),
     );
     return { state: "committed", isLatest: pointer === revisionId };
@@ -1067,7 +1067,7 @@ export async function finalizeRevision(
   if (revision.status === "aborted" || revision.status === "superseded") return { state: "closed" };
   if (revision.commit_state !== "requested") return { state: "not_requested" };
 
-  const pending = await withPoolClient(pool, (c) => countUnprocessed(c, tenantId, collection, revisionId));
+  const pending = await withTenantPoolClient(pool, tenantId, (c) => countUnprocessed(c, tenantId, collection, revisionId));
   if (pending > 0) return { state: "pending", pendingBatches: pending };
 
   const table = await resolveCollectionTable(pool, collection);
@@ -1075,11 +1075,11 @@ export async function finalizeRevision(
   // Version order: a revision carrying an OLDER version than the document's
   // current one is indexed but never becomes the latest. Decided here (to skip
   // the pre-flip) and again under the pointer lock in phase B.
-  const older = await withPoolClient(pool, (c) => isOlderThanCurrent(c, revision));
+  const older = await withTenantPoolClient(pool, tenantId, (c) => isOlderThanCurrent(c, revision));
 
   // Phase A — pre-flip the new revision's rows (invisible until the pointer moves).
   if (table && !older) {
-    await flipChunked(pool, {
+    await flipChunked(pool, tenantId, {
       table,
       where: `tenant_id = $1 AND revision_id = $2 AND is_latest = FALSE`,
       params: [tenantId, revisionId],
@@ -1088,100 +1088,102 @@ export async function finalizeRevision(
   }
 
   // Phase B — the atomic pointer switch.
-  const switched = await withPoolClient(pool, (client) =>
-    inTransaction(client, async (): Promise<"switched" | "older" | "pending" | "raced"> => {
-      const locked = await lockRevision(client, tenantId, collection, revisionId, "UPDATE");
-      if (!locked || !UNCOMMITTED.includes(locked.status) || locked.commit_state !== "requested") {
-        return "raced";
-      }
-      if ((await countUnprocessed(client, tenantId, collection, revisionId)) > 0) return "pending";
-      await client.query(`SET LOCAL statement_timeout = ${FLIP_STATEMENT_TIMEOUT_MS}`);
-      const prior = await client.query<{ current_revision_id: string }>(
-        `SELECT current_revision_id FROM ${POINTER}
-          WHERE tenant_id = $1 AND collection = $2 AND reference = $3
-          FOR UPDATE`,
-        [tenantId, collection, locked.reference],
-      );
-      const priorRevisionId = prior.rows[0]?.current_revision_id ?? null;
-      const info = parseDocumentInfo(locked.document_info);
-      if (priorRevisionId !== null && priorRevisionId !== revisionId) {
-        const current = await loadRevision(client, tenantId, collection, priorRevisionId);
-        if (current && isOlderVersion(info, parseDocumentInfo(current.document_info))) {
-          // An older version arrived late: keep it (addressable by revision and
-          // through includeAllVersions) but leave the pointer on the newer one.
-          if (table) {
-            await client.query(
-              `UPDATE "${table}" SET is_latest = FALSE, modified = NOW()
-                WHERE tenant_id = $1 AND revision_id = $2 AND is_latest = TRUE`,
-              [tenantId, revisionId],
-            );
-          }
+  const switched = await withTenantPoolClient(
+    pool,
+    tenantId,
+    async (client): Promise<"switched" | "older" | "pending" | "raced"> => {
+    const locked = await lockRevision(client, tenantId, collection, revisionId, "UPDATE");
+    if (!locked || !UNCOMMITTED.includes(locked.status) || locked.commit_state !== "requested") {
+      return "raced";
+    }
+    if ((await countUnprocessed(client, tenantId, collection, revisionId)) > 0) return "pending";
+    await client.query(`SET LOCAL statement_timeout = ${FLIP_STATEMENT_TIMEOUT_MS}`);
+    const prior = await client.query<{ current_revision_id: string }>(
+      `SELECT current_revision_id FROM ${POINTER}
+        WHERE tenant_id = $1 AND collection = $2 AND reference = $3
+        FOR UPDATE`,
+      [tenantId, collection, locked.reference],
+    );
+    const priorRevisionId = prior.rows[0]?.current_revision_id ?? null;
+    const info = parseDocumentInfo(locked.document_info);
+    if (priorRevisionId !== null && priorRevisionId !== revisionId) {
+      const current = await loadRevision(client, tenantId, collection, priorRevisionId);
+      if (current && isOlderVersion(info, parseDocumentInfo(current.document_info))) {
+        // An older version arrived late: keep it (addressable by revision and
+        // through includeAllVersions) but leave the pointer on the newer one.
+        if (table) {
           await client.query(
-            `UPDATE ${REVISIONS}
-                SET status = 'committed', commit_state = 'done', prior_revision_id = NULL,
-                    ttl_expires_at = NULL, modified = NOW()
-              WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3`,
-            [tenantId, collection, revisionId],
+            `UPDATE "${table}" SET is_latest = FALSE, modified = NOW()
+              WHERE tenant_id = $1 AND revision_id = $2 AND is_latest = TRUE`,
+            [tenantId, revisionId],
           );
-          await registerCommittedDocument(client, locked, info);
-          return "older";
         }
-      }
-      await client.query(
-        `INSERT INTO ${POINTER} (tenant_id, collection, reference, current_revision_id)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (tenant_id, collection, reference)
-           DO UPDATE SET current_revision_id = EXCLUDED.current_revision_id, modified = NOW()`,
-        [tenantId, collection, locked.reference, revisionId],
-      );
-      if (table) {
-        // Safety net for rows written after phase A (normally none: no batch is
-        // unprocessed and no new batch is accepted once the intent exists).
         await client.query(
-          `UPDATE "${table}" SET is_latest = TRUE, modified = NOW()
-            WHERE tenant_id = $1 AND revision_id = $2 AND is_latest = FALSE`,
-          [tenantId, revisionId],
+          `UPDATE ${REVISIONS}
+              SET status = 'committed', commit_state = 'done', prior_revision_id = NULL,
+                  ttl_expires_at = NULL, modified = NOW()
+            WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3`,
+          [tenantId, collection, revisionId],
         );
-        // Legacy (v1, revision_id IS NULL) rows of the same document are visible
-        // through is_latest alone, so they must disappear in THIS transaction —
-        // otherwise two versions of the document would be searchable.
-        await client.query(
-          `UPDATE "${table}" SET is_latest = FALSE, modified = NOW()
-            WHERE tenant_id = $1 AND revision_id IS NULL AND is_latest = TRUE
-              AND base_ref = ANY($2::text[])`,
-          [tenantId, referenceVariants(locked.reference)],
-        );
+        await registerCommittedDocument(client, locked, info);
+        return "older";
       }
-      // Only committed revisions are superseded. A revision still staging keeps
-      // going: when it commits, the version order decides whether it replaces
-      // this one — two formats of one document ingested concurrently must not
-      // abort each other.
+    }
+    await client.query(
+      `INSERT INTO ${POINTER} (tenant_id, collection, reference, current_revision_id)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (tenant_id, collection, reference)
+         DO UPDATE SET current_revision_id = EXCLUDED.current_revision_id, modified = NOW()`,
+      [tenantId, collection, locked.reference, revisionId],
+    );
+    if (table) {
+      // Safety net for rows written after phase A (normally none: no batch is
+      // unprocessed and no new batch is accepted once the intent exists).
       await client.query(
-        `UPDATE ${REVISIONS}
-            SET status = 'superseded', modified = NOW()
-          WHERE tenant_id = $1 AND collection = $2 AND reference = $3
-            AND revision_id <> $4 AND status = 'committed'`,
-        [tenantId, collection, locked.reference, revisionId],
+        `UPDATE "${table}" SET is_latest = TRUE, modified = NOW()
+          WHERE tenant_id = $1 AND revision_id = $2 AND is_latest = FALSE`,
+        [tenantId, revisionId],
       );
+      // Legacy (v1, revision_id IS NULL) rows of the same document are visible
+      // through is_latest alone, so they must disappear in THIS transaction —
+      // otherwise two versions of the document would be searchable.
       await client.query(
-        `UPDATE ${REVISIONS}
-            SET status = 'committed', commit_state = 'cleanup', prior_revision_id = $4,
-                ttl_expires_at = NULL, modified = NOW()
-          WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3`,
-        [tenantId, collection, revisionId, priorRevisionId],
+        `UPDATE "${table}" SET is_latest = FALSE, modified = NOW()
+          WHERE tenant_id = $1 AND revision_id IS NULL AND is_latest = TRUE
+            AND base_ref = ANY($2::text[])`,
+        [tenantId, referenceVariants(locked.reference)],
       );
-      await registerCommittedDocument(client, locked, info);
-      return "switched";
-    }),
+    }
+    // Only committed revisions are superseded. A revision still staging keeps
+    // going: when it commits, the version order decides whether it replaces
+    // this one — two formats of one document ingested concurrently must not
+    // abort each other.
+    await client.query(
+      `UPDATE ${REVISIONS}
+          SET status = 'superseded', modified = NOW()
+        WHERE tenant_id = $1 AND collection = $2 AND reference = $3
+          AND revision_id <> $4 AND status = 'committed'`,
+      [tenantId, collection, locked.reference, revisionId],
+    );
+    await client.query(
+      `UPDATE ${REVISIONS}
+          SET status = 'committed', commit_state = 'cleanup', prior_revision_id = $4,
+              ttl_expires_at = NULL, modified = NOW()
+        WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3`,
+      [tenantId, collection, revisionId, priorRevisionId],
+    );
+    await registerCommittedDocument(client, locked, info);
+    return "switched";
+    },
   );
   if (switched === "older") return { state: "committed", isLatest: false };
   if (switched === "pending") {
-    const n = await withPoolClient(pool, (c) => countUnprocessed(c, tenantId, collection, revisionId));
+    const n = await withTenantPoolClient(pool, tenantId, (c) => countUnprocessed(c, tenantId, collection, revisionId));
     return { state: "pending", pendingBatches: n };
   }
   if (switched === "raced") {
     // A concurrent finalizer (or an abort) got there first; report its result.
-    const again = await withPoolClient(pool, (c) => loadRevision(c, tenantId, collection, revisionId));
+    const again = await withTenantPoolClient(pool, tenantId, (c) => loadRevision(c, tenantId, collection, revisionId));
     if (!again) return { state: "missing" };
     if (again.status !== "committed") {
       return again.status === "aborted" || again.status === "superseded"
@@ -1191,9 +1193,9 @@ export async function finalizeRevision(
   }
 
   // Phase C — hide older revisions' rows (already invisible via the pointer).
-  const current = await withPoolClient(pool, (c) => loadRevision(c, tenantId, collection, revisionId));
+  const current = await withTenantPoolClient(pool, tenantId, (c) => loadRevision(c, tenantId, collection, revisionId));
   if (current?.commit_state === "cleanup") await cleanupOlderRevisions(pool, current);
-  const pointer = await withPoolClient(pool, (c) => loadPointer(c, tenantId, collection, revision.reference));
+  const pointer = await withTenantPoolClient(pool, tenantId, (c) => loadPointer(c, tenantId, collection, revision.reference));
   return { state: "committed", isLatest: pointer === revisionId };
 }
 
@@ -1248,17 +1250,23 @@ export async function finalizePendingCommits(
   options: { onlyTenantId?: string; limit?: number } = {},
 ): Promise<number> {
   const limit = options.limit ?? 10;
-  const rows = await pool.query<{ tenant_id: string; collection: string; revision_id: string }>(
-    `SELECT r.tenant_id, r.collection, r.revision_id FROM ${REVISIONS} r
-      WHERE r.commit_state IN ('requested', 'cleanup')
-        AND ($1::text IS NULL OR r.tenant_id = $1)
-        AND NOT EXISTS (
-          SELECT 1 FROM ${BATCHES} b
-           WHERE b.tenant_id = r.tenant_id AND b.collection = r.collection
-             AND b.revision_id = r.revision_id AND b.status <> 'processed')
-      ORDER BY r.modified
-      LIMIT ${Math.max(1, Math.floor(limit))}`,
-    [options.onlyTenantId ?? null],
+  // The candidate scan legitimately spans tenants: explicit operator context
+  // (ADR 0061). Each finalizeRevision below then runs under the row's tenant.
+  const rows = await withPoolClient(pool, (client) =>
+    runInTenantTransaction(client, { operator: true }, () =>
+      client.query<{ tenant_id: string; collection: string; revision_id: string }>(
+        `SELECT r.tenant_id, r.collection, r.revision_id FROM ${REVISIONS} r
+          WHERE r.commit_state IN ('requested', 'cleanup')
+            AND ($1::text IS NULL OR r.tenant_id = $1)
+            AND NOT EXISTS (
+              SELECT 1 FROM ${BATCHES} b
+               WHERE b.tenant_id = r.tenant_id AND b.collection = r.collection
+                 AND b.revision_id = r.revision_id AND b.status <> 'processed')
+          ORDER BY r.modified
+          LIMIT ${Math.max(1, Math.floor(limit))}`,
+        [options.onlyTenantId ?? null],
+      ),
+    ),
   );
   let done = 0;
   for (const row of rows.rows) {
@@ -1277,7 +1285,7 @@ async function cleanupOlderRevisions(pool: Pool, revision: RevisionRowRaw): Prom
   const { tenant_id: tenantId, collection, revision_id: revisionId, reference } = revision;
   const table = await resolveCollectionTable(pool, collection);
   if (table) {
-    await flipChunked(pool, {
+    await flipChunked(pool, tenantId, {
       table,
       where: `tenant_id = $1 AND document_id = $3 AND revision_id IS NOT NULL
               AND revision_id <> $2 AND is_latest = TRUE`,
@@ -1285,10 +1293,12 @@ async function cleanupOlderRevisions(pool: Pool, revision: RevisionRowRaw): Prom
       target: false,
     });
   }
-  await pool.query(
-    `UPDATE ${REVISIONS} SET commit_state = 'done', modified = NOW()
-      WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3 AND commit_state = 'cleanup'`,
-    [tenantId, collection, revisionId],
+  await withTenantPoolClient(pool, tenantId, (client) =>
+    client.query(
+      `UPDATE ${REVISIONS} SET commit_state = 'done', modified = NOW()
+        WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3 AND commit_state = 'cleanup'`,
+      [tenantId, collection, revisionId],
+    ),
   );
 }
 
@@ -1437,24 +1447,37 @@ function assertReference(revision: RevisionRowRaw, requested: string | undefined
   }
 }
 
-/** Run `fn` inside BEGIN/COMMIT on `client`; ROLLBACK and rethrow on error. */
-async function inTransaction<T>(client: PoolClient, fn: () => Promise<T>): Promise<T> {
-  await client.query("BEGIN");
-  try {
-    const result = await fn();
-    await client.query("COMMIT");
-    return result;
-  } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw err;
-  }
-}
-
 /** Borrow a pool client for `fn` and always release it. */
 async function withPoolClient<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
     return await fn(client);
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Borrow a pool client and run `fn` in a transaction carrying the tenant GUC
+ * (ADR 0061). The exported finalize / cleanup helpers run outside the store
+ * factory — the batch worker and the TTL cleaner call them directly with the
+ * raw pool — so they need their own tenant-scoped acquisition. Under FORCE
+ * ROW LEVEL SECURITY a statement without the GUC sees nothing, so even the
+ * read-only probes of a finalize go through here; an empty tenant fails
+ * closed before a connection is taken.
+ */
+async function withTenantPoolClient<T>(
+  pool: Pool,
+  tenantId: string,
+  fn: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  const tid = tenantId.trim();
+  if (!tid) {
+    throw new Error("revision finalize requires a non-empty tenant id");
+  }
+  const client = await pool.connect();
+  try {
+    return await runInTenantTransaction(client, { tenantId: tid }, fn);
   } finally {
     client.release();
   }
@@ -1979,27 +2002,26 @@ async function runFlip(
  */
 async function flipChunked(
   pool: Pool,
+  tenantId: string,
   args: { table: string; where: string; params: unknown[]; target: boolean },
 ): Promise<void> {
   const { table, where, params, target } = args;
   const targetPh = `$${params.length + 1}`;
   // Guard against an unbounded loop if rows keep reappearing.
   for (let guard = 0; guard < 100_000; guard++) {
-    const flipped = await withPoolClient(pool, (client) =>
-      inTransaction(client, async () => {
-        await client.query(`SET LOCAL statement_timeout = ${FLIP_STATEMENT_TIMEOUT_MS}`);
-        const res = await client.query(
-          `UPDATE "${table}" SET is_latest = ${targetPh}, modified = NOW()
-            WHERE id IN (
-              SELECT id FROM "${table}"
-               WHERE ${where}
-               LIMIT ${FLIP_BATCH_ROWS}
-            )`,
-          [...params, target],
-        );
-        return res.rowCount ?? 0;
-      }),
-    );
+    const flipped = await withTenantPoolClient(pool, tenantId, async (client) => {
+      await client.query(`SET LOCAL statement_timeout = ${FLIP_STATEMENT_TIMEOUT_MS}`);
+      const res = await client.query(
+        `UPDATE "${table}" SET is_latest = ${targetPh}, modified = NOW()
+          WHERE id IN (
+            SELECT id FROM "${table}"
+             WHERE ${where}
+             LIMIT ${FLIP_BATCH_ROWS}
+          )`,
+        [...params, target],
+      );
+      return res.rowCount ?? 0;
+    });
     if (flipped === 0) break;
   }
 }
@@ -2024,7 +2046,7 @@ async function flipSegmentVisible(
   const { collection, tenantId, revisionId, pageStart, pageEnd } = args;
   const table = await resolveCollectionTable(pool, collection);
   if (!table) return;
-  await flipChunked(pool, {
+  await flipChunked(pool, tenantId, {
     table,
     where: `tenant_id = $1 AND revision_id = $2 AND is_latest = FALSE
             AND COALESCE(page_start, 1) <= $4 AND COALESCE(page_end, 2147483647) >= $3`,
