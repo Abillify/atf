@@ -67,6 +67,7 @@ import {
   type RecordValidationIssue,
 } from "@atf/extract-contract";
 import { ensureRevisionSchema } from "./revision-schema.js";
+import { runInTenantTransaction } from "./tenant-rls.js";
 import type { RowAcl } from "./access-scope.js";
 import { collectionTableName } from "./collection-ddl.js";
 import {
@@ -375,7 +376,13 @@ export function createRevisionStore(pool: Pool): RevisionStore {
   let schemaReady: Promise<void> | null = null;
   function ensureReady(client: PoolClient): Promise<void> {
     if (!schemaReady) {
-      schemaReady = ensureRevisionSchema(client, { skipIfCurrent: true }).catch((err: unknown) => {
+      // Schema maintenance legitimately spans tenants — the asset backfill
+      // reads every collection's document_assets — so it runs under the
+      // explicit operator context instead of relying on owner exemption,
+      // which FORCE ROW LEVEL SECURITY removes (ADR 0061).
+      schemaReady = runInTenantTransaction(client, { operator: true }, () =>
+        ensureRevisionSchema(client, { skipIfCurrent: true }),
+      ).catch((err: unknown) => {
         schemaReady = null;
         throw err;
       });
@@ -411,6 +418,85 @@ export function createRevisionStore(pool: Pool): RevisionStore {
     }
   }
 
+  /**
+   * Tenant-scoped variant of {@link withClient} (ADR 0061): the operation runs
+   * inside a transaction carrying `app.current_tenant`, so the RLS policy —
+   * not only the tenant_id predicates in the SQL — bounds every statement.
+   * An empty tenant fails closed before a connection is taken. Methods routed
+   * through here must NOT open their own BEGIN/COMMIT: the wrapper transaction
+   * is the single transaction of the operation.
+   */
+  async function withTenantClient<T>(
+    tenantId: string,
+    fn: (client: PoolClient) => Promise<T>,
+  ): Promise<RevisionStoreResult<T>> {
+    const tid = tenantId.trim();
+    if (!tid) {
+      return fail({
+        status: 500,
+        code: "TENANT_REQUIRED",
+        message: "revision operations require a non-empty tenant id",
+      });
+    }
+    let client: PoolClient;
+    try {
+      client = await pool.connect();
+    } catch (cause) {
+      return fail({
+        status: 503,
+        code: "POSTGRES_UNREACHABLE",
+        message: cause instanceof Error ? cause.message : "database unreachable",
+      });
+    }
+    try {
+      await ensureReady(client);
+      return ok(await runInTenantTransaction(client, { tenantId: tid }, fn));
+    } catch (cause) {
+      if (cause instanceof RevisionStoreThrow) return fail(cause.error);
+      return fail({
+        status: 502,
+        code: "POSTGRES_SQL_ERROR",
+        message: cause instanceof Error ? cause.message : "database error",
+      });
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Cross-tenant maintenance path (ADR 0061): one transaction with the
+   * explicit operator GUC. Used by the TTL reaper's candidate scan and its
+   * row claims, which legitimately span tenants; the per-row cascades still
+   * run under the row's own tenant, never as operator.
+   */
+  async function withOperatorClient<T>(
+    fn: (client: PoolClient) => Promise<T>,
+  ): Promise<RevisionStoreResult<T>> {
+    let client: PoolClient;
+    try {
+      client = await pool.connect();
+    } catch (cause) {
+      return fail({
+        status: 503,
+        code: "POSTGRES_UNREACHABLE",
+        message: cause instanceof Error ? cause.message : "database unreachable",
+      });
+    }
+    try {
+      await ensureReady(client);
+      return ok(await runInTenantTransaction(client, { operator: true }, fn));
+    } catch (cause) {
+      if (cause instanceof RevisionStoreThrow) return fail(cause.error);
+      return fail({
+        status: 502,
+        code: "POSTGRES_SQL_ERROR",
+        message: cause instanceof Error ? cause.message : "database error",
+      });
+    } finally {
+      client.release();
+    }
+  }
+
   return {
     async ensureSchema(): Promise<void> {
       const client = await pool.connect();
@@ -423,7 +509,7 @@ export function createRevisionStore(pool: Pool): RevisionStore {
 
     async createRevision(input): Promise<RevisionStoreResult<CreatedRevision>> {
       const { tenantId, collection, reference, idempotencyKey, ttlMs } = input;
-      return withClient(async (client) => {
+      return withTenantClient(tenantId, async (client) => {
         // Idempotency-Key returns the SAME revision on replay (Requirement 5.1).
         // A partial unique index on (tenant, collection, idempotency_key) makes
         // the INSERT race-safe: ON CONFLICT DO NOTHING, then re-select the row
@@ -624,7 +710,7 @@ export function createRevisionStore(pool: Pool): RevisionStore {
 
     async getRevisionState(scope, revisionId): Promise<RevisionStoreResult<RevisionStateResult>> {
       const { tenantId, collection } = scope;
-      return withClient(async (client) => {
+      return withTenantClient(tenantId, async (client) => {
         const revision = await loadRevision(client, tenantId, collection, revisionId);
         if (!revision) throw notFound();
         assertReference(revision, scope.reference);
