@@ -18,6 +18,18 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Search** (ADR 0061): the row-level-security infrastructure for tenant-scoped
+  database access. `withTenantClient(scope, op)` runs a query inside a
+  transaction that sets `app.current_tenant` (or the explicit operator GUC) and
+  fails closed with `TENANT_REQUIRED` for a scope that has neither;
+  `TENANT_RLS_ENABLED` / `TENANT_RLS_REQUIRED` (both default `true`) configure
+  the feature, and startup refuses a superuser or `BYPASSRLS` connection role
+  while `TENANT_RLS_REQUIRED` is on. No query path uses the new client yet —
+  the policy migration lands together with the path conversion, so this change
+  is behaviour-neutral.
+
 ### Docs
 
 - **Docs** (tenant isolation): ADR 0005, the threat model, `ARCHITECTURE.md` and `README.md`

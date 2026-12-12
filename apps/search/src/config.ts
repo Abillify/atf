@@ -654,6 +654,22 @@ export interface Config {
   authzEnforcement: "off" | "required";
   /** Tenant partitioning of all tenant-scoped data operations. */
   tenantIsolationEnabled: boolean;
+  /**
+   * PostgreSQL row level security on tenant-scoped tables (ADR 0061). When
+   * enabled, migrations create an `atf_tenant_isolation` policy (ENABLE +
+   * FORCE) on every tenant-scoped table and every data-path query runs inside
+   * a transaction that sets `app.current_tenant` (or the explicit operator
+   * GUC). Default `true`, mirroring the Runtime's `TENANT_RLS_ENABLED`.
+   */
+  tenantRlsEnabled: boolean; // TENANT_RLS_ENABLED (default: true)
+  /**
+   * Treat a missing or bypassed RLS setup as fatal at startup: the connection
+   * role must be neither superuser nor `BYPASSRLS`, and the production gate
+   * rejects `TENANT_RLS_ENABLED=false` for tenant-isolated deployments.
+   * `false` is an explicit opt-out the production gate rejects for
+   * tenant-isolated production. Default `true`, mirroring the Runtime.
+   */
+  tenantRlsRequired: boolean; // TENANT_RLS_REQUIRED (default: true)
   /** Server-side tenant for single-tenant mode and non-OIDC principals. */
   defaultTenantId: string;
   /** Explicit, server-side permissions for the static service credential. */
@@ -1516,6 +1532,11 @@ export function loadConfig(): Config {
     "TENANT_ISOLATION_ENABLED",
     false,
   );
+  // ADR 0061: RLS is the database half of tenant isolation and on by default,
+  // exactly like the Runtime's SECURE_DEFAULTS. Opting out is only defensible
+  // for single-tenant deployments; the production gate rejects it otherwise.
+  const tenantRlsEnabled = parseBoolEnv("TENANT_RLS_ENABLED", true);
+  const tenantRlsRequired = parseBoolEnv("TENANT_RLS_REQUIRED", true);
   const legacyServiceTenantId =
     optionalString("API_SERVICE_TENANT_ID") ?? undefined;
   const legacyOidcTenantId =
@@ -2033,6 +2054,8 @@ export function loadConfig(): Config {
     authzEnabled,
     authzEnforcement,
     tenantIsolationEnabled,
+    tenantRlsEnabled,
+    tenantRlsRequired,
     defaultTenantId,
     apiServiceScopes,
     apiServiceTenantId,

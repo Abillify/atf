@@ -20,6 +20,10 @@ import { Pool, type PoolClient } from "pg";
 import type { PostgresClient, PostgresClientConfig, PostgresResponse } from "./pg-types.js";
 import { createEngineDetection } from "./pg-engine-detect.js";
 import type { PgFactoryCtx } from "./pg-factory-ctx.js";
+import {
+  runInTenantTransaction,
+  setTenantRlsEnabled,
+} from "./tenant-rls.js";
 import { createCollectionsMethods } from "./pg-methods-collections.js";
 import { createCoreMethods } from "./pg-methods-core.js";
 import { createDocsMethods } from "./pg-methods-docs.js";
@@ -38,6 +42,10 @@ export function createPostgresClient(
   // Req 3.2: resolve DOCUMENT_ACL_DEFAULT once per process so the SQL builder
   // and the row-ACL helper agree on the empty-ACL rule.
   setDocumentAclDefault(config.documentAclDefault ?? "allow");
+  // ADR 0061: resolve the RLS flag once per process (same pattern as the ACL
+  // default above) so the DDL helpers, which run without a Config object,
+  // apply or skip the tenant policies consistently.
+  setTenantRlsEnabled(config.tenantRlsEnabled ?? true);
   const scopedWhere = (
     scope: AccessScope,
     params: unknown[],
@@ -102,6 +110,7 @@ export function createPostgresClient(
     poolMax = 20,
     circuitBreakerGetters = [],
     statementTimeoutMs = 30_000,
+    tenantRlsEnabled = true,
   } = config;
 
   const vecType = halfPrecision ? "halfvec" : "vector";
@@ -151,7 +160,85 @@ export function createPostgresClient(
     effectiveIterativeScan,
   } = createEngineDetection({ pool, logger, hnswIterativeScan });
 
+  /**
+   * Map a thrown error onto the `PostgresResponse` error shape. Shared by
+   * `withClient` and `withTenantClient` so both fail the same way (WS02-T04).
+   */
+  function postgresErrorFor(cause: unknown): PostgresResponse<never> {
+    if (
+      cause instanceof AppError &&
+      cause.code === "INVALID_COLLECTION_NAME"
+    ) {
+      return {
+        ok: false,
+        error: {
+          code: "INVALID_COLLECTION_NAME",
+          message: cause.message,
+          cause,
+        },
+      };
+    }
+    if (cause instanceof AppError && cause.code === "COLLECTION_NOT_FOUND") {
+      return {
+        ok: false,
+        error: {
+          code: "COLLECTION_NOT_FOUND",
+          message: cause.message,
+          cause,
+        },
+      };
+    }
+    if (cause instanceof AppError && cause.code === "COLLECTION_EXISTS") {
+      return {
+        ok: false,
+        error: { code: "COLLECTION_EXISTS", message: cause.message, cause },
+      };
+    }
+    if (
+      cause instanceof AppError &&
+      cause.code === "EMBEDDING_PROVENANCE_MISMATCH"
+    ) {
+      return {
+        ok: false,
+        error: {
+          code: "POSTGRES_INVALID_RESPONSE",
+          message: cause.message,
+          cause,
+        },
+      };
+    }
+    if (cause instanceof AppError && cause.code === "TENANT_REQUIRED") {
+      return {
+        ok: false,
+        error: { code: "POSTGRES_SQL_ERROR", message: cause.message, cause },
+      };
+    }
+    logger.error({ cause }, "PostgreSQL operation failed");
+    return {
+      ok: false,
+      error: {
+        code: "POSTGRES_SQL_ERROR",
+        message:
+          cause instanceof Error ? cause.message : "Unknown database error",
+        cause,
+      },
+    };
+  }
+
   // ── Helper: run an operation with a pooled client ─────────────────────────
+  //
+  // WS02-T06 (ADR 0061) considered moving the statement timeout to
+  // `SET LOCAL` inside a wrapper transaction. Deliberately NOT done here:
+  // ~15 methods (versioned upsert, dropCollection, revision commit, …)
+  // manage their own BEGIN/COMMIT, and an inner COMMIT would commit this
+  // outer wrapper — dropping the tenant GUCs of `withTenantClient`
+  // mid-operation and silently changing every method's commit boundary.
+  // The session-level `SET` is safe as-is: the value is a constant per
+  // process and re-applied on EVERY pool acquisition, so a pooled
+  // connection can never carry a stale or foreign timeout. Tenant data
+  // paths get their transaction (and `SET LOCAL`) via `withTenantClient`;
+  // the inner BEGIN/COMMIT of converted methods is removed as they migrate
+  // (WS02-T15…T21), which is where the timeout becomes transaction-local.
   async function withClient<T>(
     operation: (client: PoolClient) => Promise<T>,
   ): Promise<PostgresResponse<T>> {
@@ -182,62 +269,69 @@ export function createPostgresClient(
       const result = await operation(client);
       return { ok: true, result };
     } catch (cause) {
-      if (
-        cause instanceof AppError &&
-        cause.code === "INVALID_COLLECTION_NAME"
-      ) {
-        return {
-          ok: false,
-          error: {
-            code: "INVALID_COLLECTION_NAME",
-            message: cause.message,
-            cause,
-          },
-        };
-      }
-      if (cause instanceof AppError && cause.code === "COLLECTION_NOT_FOUND") {
-        return {
-          ok: false,
-          error: {
-            code: "COLLECTION_NOT_FOUND",
-            message: cause.message,
-            cause,
-          },
-        };
-      }
-      if (cause instanceof AppError && cause.code === "COLLECTION_EXISTS") {
-        return {
-          ok: false,
-          error: {
-            code: "COLLECTION_EXISTS",
-            message: cause.message,
-            cause,
-          },
-        };
-      }
-      if (
-        cause instanceof AppError &&
-        cause.code === "EMBEDDING_PROVENANCE_MISMATCH"
-      ) {
-        return {
-          ok: false,
-          error: {
-            code: "POSTGRES_INVALID_RESPONSE",
-            message: cause.message,
-            cause,
-          },
-        };
-      }
-      logger.error({ cause }, "PostgreSQL operation failed");
+      return postgresErrorFor(cause);
+    } finally {
+      client.release();
+    }
+  }
+
+  // ── Helper: tenant-scoped transaction (ADR 0061, WS02-T04/T05) ───────────
+  //
+  // BEGIN → SET LOCAL statement_timeout → set_config('app.current_tenant')
+  // (plus the operator GUC for an explicit operator scope) → op → COMMIT,
+  // ROLLBACK on error. Fail closed: a scope without tenant AND without the
+  // operator flag never reaches the database. The application-level tenant
+  // predicates stay in the SQL — RLS is the second line, not a replacement.
+  async function withTenantClient<T>(
+    scope: AccessScope,
+    operation: (client: PoolClient) => Promise<T>,
+  ): Promise<PostgresResponse<T>> {
+    const tenantId = scope.tenantId?.trim();
+    if (!tenantId && !scope.operator) {
       return {
         ok: false,
         error: {
           code: "POSTGRES_SQL_ERROR",
           message:
-            cause instanceof Error ? cause.message : "Unknown database error",
+            "A tenant id or an explicit operator scope is required for " +
+            "database access (ADR 0061).",
+          cause: new AppError(
+            "TENANT_REQUIRED",
+            "Scope without tenantId and without operator flag",
+          ),
+        },
+      };
+    }
+    let client: PoolClient;
+    try {
+      client = await pool.connect();
+    } catch (cause) {
+      logger.error({ cause }, "PostgreSQL connection failed");
+      return {
+        ok: false,
+        error: {
+          code: "POSTGRES_UNREACHABLE",
+          message:
+            cause instanceof Error
+              ? cause.message
+              : "Failed to acquire database connection",
           cause,
         },
       };
+    }
+    try {
+      const result = await runInTenantTransaction(
+        client,
+        {
+          tenantId,
+          operator: scope.operator === true,
+          statementTimeoutMs,
+        },
+        operation,
+      );
+      return { ok: true, result };
+    } catch (cause) {
+      return postgresErrorFor(cause);
     } finally {
       client.release();
     }
@@ -274,6 +368,8 @@ export function createPostgresClient(
     pool,
     logger,
     withClient,
+    withTenantClient,
+    tenantRlsEnabled,
     getOrLoadCollectionMeta,
     scopedWhere,
     versionedWhere,
@@ -309,6 +405,7 @@ export function createPostgresClient(
   };
 
   return {
+    withTenantClient,
     ...createCoreMethods(ctx),
     ...createSearchMethods(ctx),
     ...createNavMethods(ctx),

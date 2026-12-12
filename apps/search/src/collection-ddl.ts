@@ -12,6 +12,7 @@ import type { PoolClient } from "pg";
 import type { SparseVector } from "./sparse-embedding-client.js";
 import { toBinaryString } from "./vector-utils.js";
 import { sparseVectorToPg } from "./sparse-embedding-client.js";
+import { RLS_POLICY_NAME } from "./tenant-rls.js";
 // Circular with revision-schema.ts (which imports withSchemaDdlLock from here).
 // Safe: both modules only reference each other's bindings inside function
 // bodies, never during module evaluation.
@@ -113,6 +114,52 @@ export async function withSchemaDdlLock<T>(
 // ─── Collection name validation ───────────────────────────────────────────────
 
 const COLLECTION_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_]*$/;
+
+/**
+ * Enable the tenant isolation policy (ADR 0061) on one table.
+ *
+ * `FORCE ROW LEVEL SECURITY` is mandatory here: Search creates its own
+ * tables, so its connection role is the OWNER — and a PostgreSQL owner
+ * ignores any policy unless FORCE is set. The policy reads the
+ * transaction-local GUCs that `withTenantClient` sets
+ * (`app.current_tenant`, plus the explicit `app.operator_scope` for
+ * cross-tenant maintenance); with neither set, `current_setting(..., true)`
+ * yields NULL and the table reads empty — fail closed.
+ *
+ * The table name must be a trusted identifier: either a `vc_*` collection
+ * table produced by `collectionTableName()` (validated against
+ * COLLECTION_NAME_RE) or one of the service's own `vs_*` constants. Raw
+ * caller input must never reach this function. Idempotent: DROP POLICY IF
+ * EXISTS + CREATE keeps the definition current across upgrades.
+ */
+export async function enableTenantRls(
+  client: PoolClient,
+  table: string,
+): Promise<void> {
+  const trusted =
+    COLLECTION_NAME_RE.test(table.replace(/^vc_/, "")) ||
+    /^vs_[a-z0-9_]+$/.test(table);
+  if (!trusted) {
+    throw new AppError(
+      "INVALID_COLLECTION_NAME",
+      `Refusing to enable row level security on unvalidated table name`,
+    );
+  }
+  await client.query(`ALTER TABLE "${table}" ENABLE ROW LEVEL SECURITY`);
+  await client.query(`ALTER TABLE "${table}" FORCE ROW LEVEL SECURITY`);
+  await client.query(`DROP POLICY IF EXISTS ${RLS_POLICY_NAME} ON "${table}"`);
+  await client.query(`
+    CREATE POLICY ${RLS_POLICY_NAME} ON "${table}"
+      USING (
+        tenant_id = current_setting('app.current_tenant', true)
+        OR current_setting('app.operator_scope', true) = 'on'
+      )
+      WITH CHECK (
+        tenant_id = current_setting('app.current_tenant', true)
+        OR current_setting('app.operator_scope', true) = 'on'
+      )
+  `);
+}
 
 /**
  * Prefix for user collection tables.

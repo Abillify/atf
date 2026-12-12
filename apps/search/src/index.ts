@@ -68,6 +68,10 @@ import {
 } from "./postgres-client.js";
 import { runMigrations } from "./migrations.js";
 import { registerFtsLanguages } from "./collection-ddl.js";
+import {
+  checkConnectionRlsRole,
+  rlsRoleErrorMessage,
+} from "./tenant-rls.js";
 import { createCircuitBreaker } from "./retry.js";
 import { createIngestHandler } from "./handlers/ingest.js";
 import { createIngestBatchHandler } from "./handlers/ingest-batch.js";
@@ -82,7 +86,7 @@ import { createRevisionStore } from "./revision-store.js";
 import { createRevisionTtlCleaner } from "./revision-ttl-cleaner.js";
 import { createBatchWorker } from "./batch-worker.js";
 import { createTokenCounter } from "./token-counter.js";
-import { Pool as PgPool } from "pg";
+import { Pool as PgPool, type PoolClient } from "pg";
 import { createIngestStreamHandler } from "./handlers/ingest-stream.js";
 import {
   CONVERTIBLE_MIME_TYPES,
@@ -1833,6 +1837,7 @@ async function main(): Promise<void> {
     embeddingModelRevision: config.embedModelRevision,
     poolMax: config.pgPoolMax,
     statementTimeoutMs: config.pgStatementTimeoutMs,
+    tenantRlsEnabled: config.tenantRlsEnabled,
     circuitBreakerGetters,
   });
 
@@ -1847,6 +1852,43 @@ async function main(): Promise<void> {
   } catch (err) {
     logger.error({ err }, "Database not reachable at startup; aborting");
     process.exit(1);
+  }
+
+  // ADR 0061 (WS02-T08): RLS is only real if the connection role cannot
+  // bypass it. A superuser or BYPASSRLS role sees every row regardless of
+  // policy, so with TENANT_RLS_REQUIRED (the default) startup is refused;
+  // without it the deployment opted out deliberately and a warning suffices.
+  if (config.tenantRlsEnabled) {
+    const rolePool = new PgPool({
+      connectionString: config.postgresUrl,
+      max: 1,
+    });
+    let roleClient: PoolClient | undefined;
+    try {
+      roleClient = await rolePool.connect();
+      const flags = await checkConnectionRlsRole(roleClient);
+      const bypasses = !flags.found || flags.superuser || flags.bypassrls;
+      if (bypasses && config.tenantRlsRequired) {
+        logger.error(rlsRoleErrorMessage(flags) + "; aborting startup");
+        process.exit(1);
+      } else if (bypasses) {
+        logger.warn(
+          rlsRoleErrorMessage(flags).replace(
+            "Tenant RLS is required (TENANT_RLS_REQUIRED=true) but",
+            "TENANT_RLS_REQUIRED=false accepts it, but",
+          ),
+        );
+      }
+    } catch (err) {
+      logger.error(
+        { err },
+        "RLS role check failed; aborting startup",
+      );
+      process.exit(1);
+    } finally {
+      roleClient?.release();
+      await rolePool.end();
+    }
   }
 
   // Run schema migrations before the HTTP server accepts any traffic.

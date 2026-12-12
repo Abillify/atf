@@ -10,6 +10,7 @@
  */
 
 import type pino from "pino";
+import type { PoolClient } from "pg";
 import type { AccessScope } from "./access-scope.js";
 import type { CollectionAcl } from "./collection-access.js";
 import type { DocumentGroup } from "./document-identity.js";
@@ -53,6 +54,13 @@ export type HnswIterativeScanMode = "relaxed_order" | "strict_order" | "off";
 export interface PostgresClientConfig {
   connectionString: string;
   logger: pino.Logger;
+  /**
+   * Row level security on tenant-scoped tables (ADR 0061). When true (the
+   * default), migrations and the lazy DDL ensure paths create the
+   * `atf_tenant_isolation` policy (ENABLE + FORCE) on every tenant-scoped
+   * table. Mirrors the `TENANT_RLS_ENABLED` config of the service.
+   */
+  tenantRlsEnabled?: boolean;
   /** HNSW ef_search: controls recall vs latency at query time. Default: 100. */
   efSearch?: number;
   /**
@@ -793,6 +801,19 @@ export interface SearchExecutionPlan {
 }
 
 export interface PostgresClient {
+  /**
+   * Tenant-scoped transaction (ADR 0061). Runs `operation` inside BEGIN +
+   * `set_config('app.current_tenant', …, true)` (plus the operator GUC for
+   * an explicit operator scope) and COMMIT/ROLLBACK. Fail closed: a scope
+   * without tenant id and without the operator flag never reaches the
+   * database. Exposed for maintenance paths and integration tests that must
+   * prove the database enforces isolation on its own.
+   */
+  withTenantClient<T>(
+    scope: AccessScope,
+    operation: (client: PoolClient) => Promise<T>,
+  ): Promise<PostgresResponse<T>>;
+
   upsert(
     point: DocumentPoint,
     collection: string,
