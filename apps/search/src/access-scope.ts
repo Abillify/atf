@@ -92,6 +92,34 @@ export function operatorScope(tenantId?: string): AccessScope {
   };
 }
 
+/**
+ * Single-tenant service scope for a write whose tenant is already known from
+ * validated data rather than a request principal (ADR 0061).
+ *
+ * `upsert`/`batchUpsert` take the tenant from the point(s) they store — the
+ * ingest handlers set `point.tenantId` from the verified principal before
+ * calling them. This factory wraps that tenant in a scope so the write runs
+ * under `app.current_tenant` without a caller-supplied scope. It is NOT an
+ * operator scope: the tenant predicate and the RLS policy stay in force, and
+ * an empty tenant fails closed in `withTenantClient`.
+ */
+export function tenantScope(tenantId: string): AccessScope {
+  const tid = tenantId.trim();
+  return {
+    principal: {
+      userId: undefined,
+      userGroups: undefined,
+      tenantId: tid || undefined,
+      source: "service",
+    },
+    userId: undefined,
+    userGroups: [],
+    tenantId: tid || undefined,
+    scopes: [],
+    service: true,
+  };
+}
+
 export function principalFingerprint(principal: RequestPrincipal): string {
   const groups = [...(principal.userGroups ?? [])].sort();
   const scopes = [...(principal.scopes ?? [])].sort();

@@ -1427,13 +1427,6 @@
       "rule": "lint/style/noNonNullAssertion",
       "severity": "warning",
       "file": "apps/search/src/pg-methods-core.ts",
-      "hash": "9701da9fb1773dd3",
-      "count": 2
-    },
-    {
-      "rule": "lint/style/noNonNullAssertion",
-      "severity": "warning",
-      "file": "apps/search/src/pg-methods-core.ts",
       "hash": "9b6dcbb91b4dd50a",
       "count": 1
     },
