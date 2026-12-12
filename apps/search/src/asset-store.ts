@@ -46,6 +46,7 @@ import { collectionTableName } from "./collection-ddl.js";
 import { normalizeReference } from "./postgres-client.js";
 import { SqlParams, buildAccessSql } from "./query-builder.js";
 import { ensureRevisionSchema } from "./revision-schema.js";
+import { runInTenantTransaction } from "./tenant-rls.js";
 import {
   type AssetVariant,
   generateDerivedVariants,
@@ -287,7 +288,15 @@ export function createAssetStore(pool: Pool, config: AssetStoreConfig): AssetSto
         )
       : postgresBackend;
 
-  async function withClient<T>(
+  /**
+   * Borrow a pool client and run `fn` in a transaction carrying the tenant GUC
+   * (ADR 0061, WS02-T21). Every public method validates the tenant before
+   * calling this, so the GUC always matches the `tenant_id` predicate the
+   * statement carries; under FORCE ROW LEVEL SECURITY a statement without the
+   * GUC sees nothing. There is deliberately no tenant-less variant.
+   */
+  async function withTenantClient<T>(
+    tenantId: string,
     fn: (client: PoolClient) => Promise<T>,
   ): Promise<AssetStoreResult<T>> {
     let client: PoolClient;
@@ -301,7 +310,7 @@ export function createAssetStore(pool: Pool, config: AssetStoreConfig): AssetSto
       });
     }
     try {
-      return ok(await fn(client));
+      return ok(await runInTenantTransaction(client, { tenantId }, fn));
     } catch (cause) {
       if (cause instanceof AssetStoreThrow) return fail(cause.error);
       return fail({
@@ -574,8 +583,12 @@ export function createAssetStore(pool: Pool, config: AssetStoreConfig): AssetSto
       const client = await pool.connect();
       try {
         // vs_assets plus vs_revisions (PUT validates the bound revision), in one
-        // transaction under the shared schema-DDL advisory lock.
-        await ensureRevisionSchema(client, { skipIfCurrent: true });
+        // transaction under the shared schema-DDL advisory lock. Schema DDL is
+        // tenant-neutral maintenance, so it runs under the explicit operator
+        // context (ADR 0061) — never under a tenant GUC.
+        await runInTenantTransaction(client, { operator: true }, () =>
+          ensureRevisionSchema(client, { skipIfCurrent: true }),
+        );
       } finally {
         client.release();
       }
@@ -590,17 +603,11 @@ export function createAssetStore(pool: Pool, config: AssetStoreConfig): AssetSto
       const key: AssetKey = { tenantId, collection, assetId: input.assetId };
       const checksum = createHash("sha256").update(input.data).digest("hex");
 
-      return withClient(async (client) => {
-        await client.query("BEGIN");
-        try {
-          const result = await putLocked(client, input, documentReference, key, checksum);
-          await client.query("COMMIT");
-          return result;
-        } catch (err) {
-          await client.query("ROLLBACK").catch(() => {});
-          throw err;
-        }
-      });
+      // The wrapper transaction is the single transaction: the revision row
+      // stays held FOR SHARE until COMMIT exactly as before.
+      return withTenantClient(tenantId, (client) =>
+        putLocked(client, input, documentReference, key, checksum),
+      );
     },
 
     async get(assetScope, assetId, variant, scope): Promise<AssetStoreResult<GetAssetResult | null>> {
@@ -608,7 +615,7 @@ export function createAssetStore(pool: Pool, config: AssetStoreConfig): AssetSto
       if (!tenantId.trim() || tenantId !== scope.tenantId) {
         return fail({ status: 403, code: "TENANT_REQUIRED", message: "tenant context is required" });
       }
-      return withClient(async (client) => {
+      return withTenantClient(tenantId, async (client) => {
         const p = new SqlParams();
         const assetIdPh = p.add(assetId);
         const collectionPh = p.add(collection);
@@ -654,7 +661,7 @@ export function createAssetStore(pool: Pool, config: AssetStoreConfig): AssetSto
       if (!tenantId.trim() || tenantId !== scope.tenantId) {
         return fail({ status: 403, code: "TENANT_REQUIRED", message: "tenant context is required" });
       }
-      return withClient(async (client) => {
+      return withTenantClient(tenantId, async (client) => {
         const p = new SqlParams();
         const assetIdPh = p.add(assetId);
         const collectionPh = p.add(collection);
@@ -691,7 +698,7 @@ export function createAssetStore(pool: Pool, config: AssetStoreConfig): AssetSto
       if (!tenantId.trim() || tenantId !== scope.tenantId) {
         return fail({ status: 403, code: "TENANT_REQUIRED", message: "tenant context is required" });
       }
-      return withClient(async (client) => {
+      return withTenantClient(tenantId, async (client) => {
         const p = new SqlParams();
         const assetIdPh = p.add(assetId);
         const collectionPh = p.add(collection);
