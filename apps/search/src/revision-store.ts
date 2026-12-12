@@ -390,41 +390,16 @@ export function createRevisionStore(pool: Pool): RevisionStore {
     return schemaReady;
   }
 
-  async function withClient<T>(
-    fn: (client: PoolClient) => Promise<T>,
-  ): Promise<RevisionStoreResult<T>> {
-    let client: PoolClient;
-    try {
-      client = await pool.connect();
-    } catch (cause) {
-      return fail({
-        status: 503,
-        code: "POSTGRES_UNREACHABLE",
-        message: cause instanceof Error ? cause.message : "database unreachable",
-      });
-    }
-    try {
-      await ensureReady(client);
-      return ok(await fn(client));
-    } catch (cause) {
-      if (cause instanceof RevisionStoreThrow) return fail(cause.error);
-      return fail({
-        status: 502,
-        code: "POSTGRES_SQL_ERROR",
-        message: cause instanceof Error ? cause.message : "database error",
-      });
-    } finally {
-      client.release();
-    }
-  }
-
   /**
-   * Tenant-scoped variant of {@link withClient} (ADR 0061): the operation runs
-   * inside a transaction carrying `app.current_tenant`, so the RLS policy —
-   * not only the tenant_id predicates in the SQL — bounds every statement.
-   * An empty tenant fails closed before a connection is taken. Methods routed
-   * through here must NOT open their own BEGIN/COMMIT: the wrapper transaction
-   * is the single transaction of the operation.
+   * Tenant-scoped client acquisition (ADR 0061): the operation runs inside a
+   * transaction carrying `app.current_tenant`, so the RLS policy — not only
+   * the tenant_id predicates in the SQL — bounds every statement. An empty
+   * tenant fails closed before a connection is taken. There is deliberately
+   * no tenant-less variant: every data path of this store belongs to exactly
+   * one tenant, and the cross-tenant maintenance path is
+   * {@link withOperatorClient}. Methods routed through here must NOT open
+   * their own BEGIN/COMMIT: the wrapper transaction is the single transaction
+   * of the operation.
    */
   async function withTenantClient<T>(
     tenantId: string,
@@ -583,7 +558,7 @@ export function createRevisionStore(pool: Pool): RevisionStore {
 
     async stageBatch(input): Promise<RevisionStoreResult<BatchAck>> {
       const { tenantId, collection, revisionId, seq, body, contentDigest, ttlMs } = input;
-      return withClient(async (client) => {
+      return withTenantClient(tenantId, async (client) => {
         const digest = normalizeContentDigest(contentDigest);
         if (digest === null) {
           throw new RevisionStoreThrow({
@@ -609,102 +584,100 @@ export function createRevisionStore(pool: Pool): RevisionStore {
         if (!pre) throw notFound();
         assertReference(pre, input.reference);
 
-        return inTransaction(client, async () => {
-          const revision = await lockRevision(client, tenantId, collection, revisionId, "UPDATE");
-          if (!revision) throw notFound();
+        const revision = await lockRevision(client, tenantId, collection, revisionId, "UPDATE");
+        if (!revision) throw notFound();
 
-          // Same seq already staged? Same digest ⇒ 200 no-op; different ⇒ 409.
-          // Checked before the status gate so an outbox replay after the commit
-          // (lost response) is still acknowledged idempotently.
-          const priorRow = await loadBatch(client, tenantId, collection, revisionId, seq);
-          if (priorRow && revision.status !== "aborted") {
-            return replayAck(seq, digest, priorRow);
-          }
-          if (revision.status === "committed" || revision.status === "aborted" || revision.status === "superseded") {
-            throw new RevisionStoreThrow({
-              status: 409,
-              code: "REVISION_CLOSED",
-              message: `revision is ${revision.status} and no longer accepts batches`,
-            });
-          }
-          if (revision.commit_state !== null) {
-            throw new RevisionStoreThrow({
-              status: 409,
-              code: "REVISION_COMMIT_PENDING",
-              message: "the final commit was already accepted; no further batches are accepted",
-            });
-          }
+        // Same seq already staged? Same digest ⇒ 200 no-op; different ⇒ 409.
+        // Checked before the status gate so an outbox replay after the commit
+        // (lost response) is still acknowledged idempotently.
+        const priorRow = await loadBatch(client, tenantId, collection, revisionId, seq);
+        if (priorRow && revision.status !== "aborted") {
+          return replayAck(seq, digest, priorRow);
+        }
+        if (revision.status === "committed" || revision.status === "aborted" || revision.status === "superseded") {
+          throw new RevisionStoreThrow({
+            status: 409,
+            code: "REVISION_CLOSED",
+            message: `revision is ${revision.status} and no longer accepts batches`,
+          });
+        }
+        if (revision.commit_state !== null) {
+          throw new RevisionStoreThrow({
+            status: 409,
+            code: "REVISION_COMMIT_PENDING",
+            message: "the final commit was already accepted; no further batches are accepted",
+          });
+        }
 
-          // Validate every record via the contract BEFORE staging (Requirement
-          // 5.2 / 3.5). A malformed record rejects the whole batch.
-          const validation = validateBatchBody(body, revision.reference);
-          if (!validation.ok) {
-            throw new RevisionStoreThrow({
-              status: 422,
-              code: "BATCH_VALIDATION_FAILED",
-              message: "batch contains records that violate the v2 contract",
-              issues: validation.issues,
-            });
-          }
+        // Validate every record via the contract BEFORE staging (Requirement
+        // 5.2 / 3.5). A malformed record rejects the whole batch.
+        const validation = validateBatchBody(body, revision.reference);
+        if (!validation.ok) {
+          throw new RevisionStoreThrow({
+            status: 422,
+            code: "BATCH_VALIDATION_FAILED",
+            message: "batch contains records that violate the v2 contract",
+            issues: validation.issues,
+          });
+        }
 
-          // Stage durably (status='received') BEFORE acknowledging (Requirement
-          // 5.3). The referenced asset ids are captured here so the status
-          // report never has to decode payloads (Requirement 5.6, 6.1).
-          // ON CONFLICT DO NOTHING + re-select turns a concurrent PUT of the
-          // same seq into a no-op / 409 instead of a unique-violation 502.
-          const inserted = await client.query(
-            `INSERT INTO ${BATCHES}
-               (tenant_id, collection, revision_id, seq, status, digest,
-                page_start, page_end, payload, asset_ids)
-             VALUES ($1, $2, $3, $4, 'received', $5, $6, $7, $8, $9)
-             ON CONFLICT (tenant_id, collection, revision_id, seq) DO NOTHING
-             RETURNING seq`,
-            [
-              tenantId, collection, revisionId, seq, digest,
-              validation.pages?.from ?? null, validation.pages?.to ?? null, body,
-              validation.assetIds,
-            ],
-          );
-          if ((inserted.rowCount ?? 0) === 0) {
-            const winner = await loadBatch(client, tenantId, collection, revisionId, seq);
-            if (winner) return replayAck(seq, digest, winner);
-            throw new RevisionStoreThrow({
-              status: 409,
-              code: "BATCH_CONFLICT",
-              message: `seq ${seq} could not be staged; retry`,
-            });
-          }
-          // Touch the revision: partial once it holds batches, TTL extended, and
-          // the declared page count / document.end marker recorded for the
-          // final commit's completeness check. document.end's pageCount is
-          // authoritative; document.begin's only fills an unknown count.
-          const ttlExpiresAt = new Date(Date.now() + ttlMs);
-          await client.query(
-            `UPDATE ${REVISIONS}
-                SET status = CASE WHEN status = 'staging' THEN 'partial' ELSE status END,
-                    ttl_expires_at = $4,
-                    page_count = CASE
-                      WHEN $5::int IS NOT NULL THEN $5::int
-                      WHEN page_count IS NULL THEN $6::int
-                      ELSE page_count END,
-                    has_document_end = has_document_end OR $7::boolean,
-                    extract_provenance = COALESCE($8::jsonb, extract_provenance),
-                    document_info = COALESCE($9::jsonb, document_info),
-                    modified = NOW()
-              WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3`,
-            [
-              tenantId, collection, revisionId, ttlExpiresAt,
-              validation.endPageCount ?? null, validation.beginPageCount ?? null,
-              validation.hasDocumentEnd,
-              // document.begin provenance (Req 18.2) for the units of every
-              // batch of this revision; a batch without it keeps the stored one.
-              validation.extractProvenance ? JSON.stringify(validation.extractProvenance) : null,
-              // document.begin version / e-mail / parent, for the final switch.
-              validation.documentInfo ? JSON.stringify(validation.documentInfo) : null,
-            ],
-          );
-          return batchAck(seq, digest, "received", validation.pages?.from ?? null, validation.pages?.to ?? null, false);
-        });
+        // Stage durably (status='received') BEFORE acknowledging (Requirement
+        // 5.3). The referenced asset ids are captured here so the status
+        // report never has to decode payloads (Requirement 5.6, 6.1).
+        // ON CONFLICT DO NOTHING + re-select turns a concurrent PUT of the
+        // same seq into a no-op / 409 instead of a unique-violation 502.
+        const inserted = await client.query(
+          `INSERT INTO ${BATCHES}
+             (tenant_id, collection, revision_id, seq, status, digest,
+              page_start, page_end, payload, asset_ids)
+           VALUES ($1, $2, $3, $4, 'received', $5, $6, $7, $8, $9)
+           ON CONFLICT (tenant_id, collection, revision_id, seq) DO NOTHING
+           RETURNING seq`,
+          [
+            tenantId, collection, revisionId, seq, digest,
+            validation.pages?.from ?? null, validation.pages?.to ?? null, body,
+            validation.assetIds,
+          ],
+        );
+        if ((inserted.rowCount ?? 0) === 0) {
+          const winner = await loadBatch(client, tenantId, collection, revisionId, seq);
+          if (winner) return replayAck(seq, digest, winner);
+          throw new RevisionStoreThrow({
+            status: 409,
+            code: "BATCH_CONFLICT",
+            message: `seq ${seq} could not be staged; retry`,
+          });
+        }
+        // Touch the revision: partial once it holds batches, TTL extended, and
+        // the declared page count / document.end marker recorded for the
+        // final commit's completeness check. document.end's pageCount is
+        // authoritative; document.begin's only fills an unknown count.
+        const ttlExpiresAt = new Date(Date.now() + ttlMs);
+        await client.query(
+          `UPDATE ${REVISIONS}
+              SET status = CASE WHEN status = 'staging' THEN 'partial' ELSE status END,
+                  ttl_expires_at = $4,
+                  page_count = CASE
+                    WHEN $5::int IS NOT NULL THEN $5::int
+                    WHEN page_count IS NULL THEN $6::int
+                    ELSE page_count END,
+                  has_document_end = has_document_end OR $7::boolean,
+                  extract_provenance = COALESCE($8::jsonb, extract_provenance),
+                  document_info = COALESCE($9::jsonb, document_info),
+                  modified = NOW()
+            WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3`,
+          [
+            tenantId, collection, revisionId, ttlExpiresAt,
+            validation.endPageCount ?? null, validation.beginPageCount ?? null,
+            validation.hasDocumentEnd,
+            // document.begin provenance (Req 18.2) for the units of every
+            // batch of this revision; a batch without it keeps the stored one.
+            validation.extractProvenance ? JSON.stringify(validation.extractProvenance) : null,
+            // document.begin version / e-mail / parent, for the final switch.
+            validation.documentInfo ? JSON.stringify(validation.documentInfo) : null,
+          ],
+        );
+        return batchAck(seq, digest, "received", validation.pages?.from ?? null, validation.pages?.to ?? null, false);
       });
     },
 
@@ -754,80 +727,78 @@ export function createRevisionStore(pool: Pool): RevisionStore {
 
     async commitSegment(input): Promise<RevisionStoreResult<CommitResult>> {
       const { tenantId, collection, revisionId, segment } = input;
-      const outcome = await withClient(async (client) =>
-        inTransaction(client, async () => {
-          const revision = await lockRevision(client, tenantId, collection, revisionId, "UPDATE");
-          if (!revision) throw notFound();
-          assertReference(revision, input.reference);
-          if (revision.status === "aborted" || revision.status === "superseded") {
+      const outcome = await withTenantClient(tenantId, async (client) => {
+        const revision = await lockRevision(client, tenantId, collection, revisionId, "UPDATE");
+        if (!revision) throw notFound();
+        assertReference(revision, input.reference);
+        if (revision.status === "aborted" || revision.status === "superseded") {
+          throw new RevisionStoreThrow({
+            status: 409,
+            code: "REVISION_CLOSED",
+            message: `revision is ${revision.status}; segments can no longer be committed`,
+          });
+        }
+        // Idempotent: a segment already committed is a no-op (Requirement 5.9)
+        // — but its visibility flip is re-run below, so a replay heals a flip
+        // that failed the first time.
+        const existing = await client.query<{ page_start: number; page_end: number }>(
+          `SELECT page_start, page_end FROM ${SEGMENTS}
+            WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3 AND seq = $4`,
+          [tenantId, collection, revisionId, segment],
+        );
+        let span: PageRange;
+        const existingRow = existing.rows[0];
+        if (existingRow) {
+          span = { from: existingRow.page_start, to: existingRow.page_end };
+        } else {
+          const accepted = await acceptedPageRanges(client, tenantId, collection, revisionId);
+          // The segment's page span: explicit, else the full accepted span.
+          const candidate = input.pages ?? spanOf(accepted);
+          if (!candidate) {
             throw new RevisionStoreThrow({
               status: 409,
-              code: "REVISION_CLOSED",
-              message: `revision is ${revision.status}; segments can no longer be committed`,
+              code: "SEGMENT_NO_PAGES",
+              message: "no batches have been staged for this segment yet",
+              missingRanges: [],
             });
           }
-          // Idempotent: a segment already committed is a no-op (Requirement 5.9)
-          // — but its visibility flip is re-run below, so a replay heals a flip
-          // that failed the first time.
-          const existing = await client.query<{ page_start: number; page_end: number }>(
-            `SELECT page_start, page_end FROM ${SEGMENTS}
-              WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3 AND seq = $4`,
-            [tenantId, collection, revisionId, segment],
+          const missing = missingRanges(accepted, candidate);
+          if (missing.length > 0) {
+            throw new RevisionStoreThrow({
+              status: 409,
+              code: "SEGMENT_MISSING_BATCHES",
+              message: "segment cannot be committed while batches are missing",
+              missingRanges: missing,
+            });
+          }
+          span = candidate;
+          await client.query(
+            `INSERT INTO ${SEGMENTS}
+               (tenant_id, collection, revision_id, seq, page_start, page_end)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (tenant_id, collection, revision_id, seq) DO NOTHING`,
+            [tenantId, collection, revisionId, segment, span.from, span.to],
           );
-          let span: PageRange;
-          const existingRow = existing.rows[0];
-          if (existingRow) {
-            span = { from: existingRow.page_start, to: existingRow.page_end };
-          } else {
-            const accepted = await acceptedPageRanges(client, tenantId, collection, revisionId);
-            // The segment's page span: explicit, else the full accepted span.
-            const candidate = input.pages ?? spanOf(accepted);
-            if (!candidate) {
-              throw new RevisionStoreThrow({
-                status: 409,
-                code: "SEGMENT_NO_PAGES",
-                message: "no batches have been staged for this segment yet",
-                missingRanges: [],
-              });
-            }
-            const missing = missingRanges(accepted, candidate);
-            if (missing.length > 0) {
-              throw new RevisionStoreThrow({
-                status: 409,
-                code: "SEGMENT_MISSING_BATCHES",
-                message: "segment cannot be committed while batches are missing",
-                missingRanges: missing,
-              });
-            }
-            span = candidate;
-            await client.query(
-              `INSERT INTO ${SEGMENTS}
-                 (tenant_id, collection, revision_id, seq, page_start, page_end)
-               VALUES ($1, $2, $3, $4, $5, $6)
-               ON CONFLICT (tenant_id, collection, revision_id, seq) DO NOTHING`,
-              [tenantId, collection, revisionId, segment, span.from, span.to],
-            );
-          }
-          // Progressive visibility (Requirement 6.4): a committed segment of a
-          // `progressive` revision is searchable immediately — but ONLY once this
-          // revision is the document's pointer target, so a progressive REPLACE
-          // never exposes segments of the new revision while the old one is
-          // current. A brand-new progressive document has no pointer yet: point
-          // it at this revision so its committed segments become the live view.
-          let flip = false;
-          if (revision.visibility === "progressive" && revision.status !== "committed") {
-            await client.query(
-              `INSERT INTO ${POINTER} (tenant_id, collection, reference, current_revision_id)
-               VALUES ($1, $2, $3, $4)
-               ON CONFLICT (tenant_id, collection, reference) DO NOTHING`,
-              [tenantId, collection, revision.reference, revisionId],
-            );
-            const pointer = await loadPointer(client, tenantId, collection, revision.reference);
-            flip = pointer === revisionId;
-          }
-          return { reference: revision.reference, span, flip };
-        }),
-      );
+        }
+        // Progressive visibility (Requirement 6.4): a committed segment of a
+        // `progressive` revision is searchable immediately — but ONLY once this
+        // revision is the document's pointer target, so a progressive REPLACE
+        // never exposes segments of the new revision while the old one is
+        // current. A brand-new progressive document has no pointer yet: point
+        // it at this revision so its committed segments become the live view.
+        let flip = false;
+        if (revision.visibility === "progressive" && revision.status !== "committed") {
+          await client.query(
+            `INSERT INTO ${POINTER} (tenant_id, collection, reference, current_revision_id)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (tenant_id, collection, reference) DO NOTHING`,
+            [tenantId, collection, revision.reference, revisionId],
+          );
+          const pointer = await loadPointer(client, tenantId, collection, revision.reference);
+          flip = pointer === revisionId;
+        }
+        return { reference: revision.reference, span, flip };
+      });
       if (!outcome.ok) return outcome;
       const { reference, span, flip } = outcome.result;
       // The flip runs AFTER the segment row is committed, in bounded chunks with
@@ -851,51 +822,49 @@ export function createRevisionStore(pool: Pool): RevisionStore {
 
     async finalCommit(input): Promise<RevisionStoreResult<FinalCommitResult>> {
       const { tenantId, collection, revisionId } = input;
-      const intent = await withClient(async (client) =>
-        inTransaction(client, async () => {
-          const revision = await lockRevision(client, tenantId, collection, revisionId, "UPDATE");
-          if (!revision) throw notFound();
-          assertReference(revision, input.reference);
-          if (revision.status === "aborted" || revision.status === "superseded") {
-            throw new RevisionStoreThrow({
-              status: 409,
-              code: "REVISION_CLOSED",
-              message: `revision is ${revision.status} and cannot be committed`,
-            });
-          }
-          // Idempotent: a committed revision or an already-accepted intent is a
-          // replay; finalizeRevision below completes whatever is still open.
-          if (revision.status === "committed" || revision.commit_state !== null) {
-            return revision.reference;
-          }
-
-          const accepted = await acceptedPageRanges(client, tenantId, collection, revisionId);
-          const completeness = commitCompleteness({
-            accepted,
-            pageCount: revision.page_count,
-            hasDocumentEnd: revision.has_document_end,
-            firstPage: parseDocumentInfo(revision.document_info).firstPage ?? null,
+      const intent = await withTenantClient(tenantId, async (client) => {
+        const revision = await lockRevision(client, tenantId, collection, revisionId, "UPDATE");
+        if (!revision) throw notFound();
+        assertReference(revision, input.reference);
+        if (revision.status === "aborted" || revision.status === "superseded") {
+          throw new RevisionStoreThrow({
+            status: 409,
+            code: "REVISION_CLOSED",
+            message: `revision is ${revision.status} and cannot be committed`,
           });
-          if (!completeness.ok) {
-            throw new RevisionStoreThrow({
-              status: 409,
-              code: completeness.code,
-              message: completeness.message,
-              missingRanges: completeness.missingRanges,
-            });
-          }
-          // Record the commit INTENT durably. The TTL is cleared so the reaper
-          // never removes an accepted commit that is waiting for the worker.
-          await client.query(
-            `UPDATE ${REVISIONS}
-                SET commit_state = 'requested', commit_requested_at = NOW(),
-                    ttl_expires_at = NULL, modified = NOW()
-              WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3`,
-            [tenantId, collection, revisionId],
-          );
+        }
+        // Idempotent: a committed revision or an already-accepted intent is a
+        // replay; finalizeRevision below completes whatever is still open.
+        if (revision.status === "committed" || revision.commit_state !== null) {
           return revision.reference;
-        }),
-      );
+        }
+
+        const accepted = await acceptedPageRanges(client, tenantId, collection, revisionId);
+        const completeness = commitCompleteness({
+          accepted,
+          pageCount: revision.page_count,
+          hasDocumentEnd: revision.has_document_end,
+          firstPage: parseDocumentInfo(revision.document_info).firstPage ?? null,
+        });
+        if (!completeness.ok) {
+          throw new RevisionStoreThrow({
+            status: 409,
+            code: completeness.code,
+            message: completeness.message,
+            missingRanges: completeness.missingRanges,
+          });
+        }
+        // Record the commit INTENT durably. The TTL is cleared so the reaper
+        // never removes an accepted commit that is waiting for the worker.
+        await client.query(
+          `UPDATE ${REVISIONS}
+              SET commit_state = 'requested', commit_requested_at = NOW(),
+                  ttl_expires_at = NULL, modified = NOW()
+            WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3`,
+          [tenantId, collection, revisionId],
+        );
+        return revision.reference;
+      });
       if (!intent.ok) return intent;
       const reference = intent.result;
 
@@ -934,27 +903,25 @@ export function createRevisionStore(pool: Pool): RevisionStore {
       const { tenantId, collection } = scope;
       // Phase 1 (short, under the row lock): mark the revision aborted so no
       // concurrent stage / commit / worker write proceeds for it.
-      const marked = await withClient(async (client) =>
-        inTransaction(client, async () => {
-          const revision = await lockRevision(client, tenantId, collection, revisionId, "UPDATE");
-          if (!revision) throw notFound();
-          assertReference(revision, scope.reference);
-          if (revision.status === "committed") {
-            throw new RevisionStoreThrow({
-              status: 409,
-              code: "REVISION_COMMITTED",
-              message: "a committed revision cannot be aborted",
-            });
-          }
-          await markAborted(client, tenantId, collection, revisionId);
-          return true;
-        }),
-      );
+      const marked = await withTenantClient(tenantId, async (client) => {
+        const revision = await lockRevision(client, tenantId, collection, revisionId, "UPDATE");
+        if (!revision) throw notFound();
+        assertReference(revision, scope.reference);
+        if (revision.status === "committed") {
+          throw new RevisionStoreThrow({
+            status: 409,
+            code: "REVISION_COMMITTED",
+            message: "a committed revision cannot be aborted",
+          });
+        }
+        await markAborted(client, tenantId, collection, revisionId);
+        return true;
+      });
       if (!marked.ok) return marked;
       // Phase 2: cascade. Separate from phase 1 so it never holds the revision
       // lock while waiting for a worker's batch-row lock (the worker holds the
       // batch row and then asks for FOR SHARE on the revision row).
-      return withClient(async () => {
+      return withTenantClient(tenantId, async () => {
         await deleteRevisionCascade(pool, tenantId, collection, revisionId);
         return { aborted: true };
       });
@@ -962,41 +929,39 @@ export function createRevisionStore(pool: Pool): RevisionStore {
 
     async heartbeat(scope, revisionId, ttlMs): Promise<RevisionStoreResult<{ ttlExpiresAt: string }>> {
       const { tenantId, collection } = scope;
-      return withClient(async (client) =>
-        inTransaction(client, async () => {
-          const revision = await lockRevision(client, tenantId, collection, revisionId, "UPDATE");
-          if (!revision) {
-            throw new RevisionStoreThrow({
-              status: 404,
-              code: "REVISION_NOT_EXTENDABLE",
-              message: "no uncommitted revision to extend",
-            });
-          }
-          assertReference(revision, scope.reference);
-          if (!UNCOMMITTED.includes(revision.status)) {
-            throw new RevisionStoreThrow({
-              status: 404,
-              code: "REVISION_NOT_EXTENDABLE",
-              message: "no uncommitted revision to extend",
-            });
-          }
-          if (revision.commit_state !== null) {
-            throw new RevisionStoreThrow({
-              status: 409,
-              code: "REVISION_COMMIT_PENDING",
-              message: "the final commit was accepted; the revision no longer expires",
-            });
-          }
-          const ttlExpiresAt = new Date(Date.now() + ttlMs);
-          await client.query(
-            `UPDATE ${REVISIONS}
-                SET ttl_expires_at = $4, modified = NOW()
-              WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3`,
-            [tenantId, collection, revisionId, ttlExpiresAt],
-          );
-          return { ttlExpiresAt: ttlExpiresAt.toISOString() };
-        }),
-      );
+      return withTenantClient(tenantId, async (client) => {
+        const revision = await lockRevision(client, tenantId, collection, revisionId, "UPDATE");
+        if (!revision) {
+          throw new RevisionStoreThrow({
+            status: 404,
+            code: "REVISION_NOT_EXTENDABLE",
+            message: "no uncommitted revision to extend",
+          });
+        }
+        assertReference(revision, scope.reference);
+        if (!UNCOMMITTED.includes(revision.status)) {
+          throw new RevisionStoreThrow({
+            status: 404,
+            code: "REVISION_NOT_EXTENDABLE",
+            message: "no uncommitted revision to extend",
+          });
+        }
+        if (revision.commit_state !== null) {
+          throw new RevisionStoreThrow({
+            status: 409,
+            code: "REVISION_COMMIT_PENDING",
+            message: "the final commit was accepted; the revision no longer expires",
+          });
+        }
+        const ttlExpiresAt = new Date(Date.now() + ttlMs);
+        await client.query(
+          `UPDATE ${REVISIONS}
+              SET ttl_expires_at = $4, modified = NOW()
+            WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3`,
+          [tenantId, collection, revisionId, ttlExpiresAt],
+        );
+        return { ttlExpiresAt: ttlExpiresAt.toISOString() };
+      });
     },
 
     async reapExpired(now = new Date()): Promise<RevisionStoreResult<{ reaped: number }>> {
