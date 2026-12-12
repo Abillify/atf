@@ -18,6 +18,16 @@ releases:
 
 ## [Unreleased]
 
+### Docs
+
+- **Docs** (tenant isolation): ADR 0005, the threat model, `ARCHITECTURE.md` and `README.md`
+  described PostgreSQL row-level security as a deployment option for the Runtime. The Runtime has
+  enforced it by default all along (`TENANT_RLS_ENABLED` and `TENANT_RLS_REQUIRED` default `true`,
+  and the production gate rejects an opt-out for tenant-isolated deployments). The wording now
+  matches the code, and the threat model splits the cross-tenant escalation row into a Runtime row
+  (RLS by default, residual: a `BYPASSRLS` role) and a Search row (application scoping only until
+  ADR 0061).
+
 ## [0.37.0] - 2026-12-11
 
 ### Added

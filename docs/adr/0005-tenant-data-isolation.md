@@ -1,12 +1,29 @@
 # 5. Tenant data isolation model
 
 Date: 2026-06-16  
-Updated: 2026-09-02
+Updated: 2026-12-12
 
 ## Status
 
-Accepted — application scoping is implemented; database-enforced RLS is an explicit deployment
-onboarding step and must be verified against the target PostgreSQL instance.
+Accepted. The Runtime enforces PostgreSQL RLS by default: `TENANT_RLS_ENABLED` and
+`TENANT_RLS_REQUIRED` both default to `true` (`apps/runtime/src/config/defaults.ts`,
+`apps/runtime/src/config/schema.ts`), and the production-readiness gate treats an RLS opt-out in a
+tenant-isolated production deployment as fatal (`apps/runtime/src/config/prod-gate.ts`). The
+onboarding steps below are how a deployment provisions the roles and policies that default-on
+enforcement expects; they are no longer an optional hardening step for the Runtime.
+
+Search, Extract and Gate rely on application scoping until ADR 0061 closes the same gap for Search
+(ADR 0061 also records the Extract and Gate findings).
+
+### Update 2026-12-12
+
+Earlier revisions of this ADR described database-enforced RLS as an "explicit deployment onboarding
+step" and a "deployment option". That described the intent when this ADR was written, not the code:
+the Runtime has shipped `tenantRlsEnabled: true` in `SECURE_DEFAULTS` since the initial commit, and
+`TENANT_RLS_REQUIRED` defaults to `true`. The status wording above now matches the implementation.
+The decision itself is unchanged — application scoping stays mandatory, RLS is defense in depth —
+only the characterization of RLS as optional was wrong. See ADR 0061 for extending the same
+database boundary to Search.
 
 ## Context
 
@@ -30,7 +47,7 @@ database RLS is enabled, use a separate privileged connection.
 Application predicates remain mandatory even when RLS is active. A missing predicate is a defect;
 RLS is defense in depth, not permission to remove application scoping.
 
-### Optional defense in depth: PostgreSQL RLS
+### Defense in depth: PostgreSQL RLS (default on in the Runtime)
 
 Runtime contains the reviewed, idempotent RLS DDL in
 `apps/runtime/src/db/rls-onboarding.ts`. The supported operator path is the Runtime CLI, not a

@@ -1037,8 +1037,8 @@ the security value of the control depends on knowing which paths it does not cov
 ## Multi-tenancy and identity
 
 - **Tenant isolation.** Separate tenants with their own keys and configuration, enforced in
-  the database through row-level security when enabled (`TENANT_ISOLATION_ENABLED`,
-  `TENANT_RLS_ENABLED`, `TENANT_RLS_REQUIRED`).
+  the database through row-level security, which the Runtime enables by default
+  (`TENANT_ISOLATION_ENABLED`, `TENANT_RLS_ENABLED`, `TENANT_RLS_REQUIRED`).
 - **BYOK.** Tenants supply their own provider keys, stored encrypted
   (`BYOK_ENABLED`, `BYOK_MODE`, `BYOK_ENCRYPTION_KEY`).
 - **Authentication.** JWT with JWKS verification, multiple issuers, and audience checks; or

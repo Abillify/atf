@@ -313,9 +313,9 @@ setting that governs it.
   measures a candidate against real traffic without ever showing a user a worse answer.
 - **Cost** — objective-driven routing, fallback chains with circuit breakers, three cache
   layers, hard per-tenant budgets, FinOps forecasting with CO2 accounting.
-- **Operations** — application-scoped multi-tenancy with optional PostgreSQL row-level-security
-  hardening, BYOK, OIDC and RBAC, OpenTelemetry and Prometheus, per-execution debug traces, and
-  optional durable execution.
+- **Operations** — application-scoped multi-tenancy with PostgreSQL row-level-security
+  enforced by default in the Runtime, BYOK, OIDC and RBAC, OpenTelemetry and Prometheus,
+  per-execution debug traces, and optional durable execution.
 
 ## Verification
 

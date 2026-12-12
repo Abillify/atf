@@ -531,8 +531,9 @@ audit log, jobs, approvals, tenants, and checkpoints; Search requires PostgreSQL
 documents, chunks, revisions, staged batches, index units, and assets; Extract uses its own
 `extract` schema (`EXTRACT_DATABASE_URL`) for v2 jobs, per-unit stage checkpoints, upload
 sessions, and the emit/asset outbox. Runtime's tenant isolation combines application query
-scoping with optional database row-level security. Enforced RLS requires the guided
-`rls-setup --confirm` onboarding, `TENANT_RLS_ENABLED=true`, a least-privilege application
+scoping with PostgreSQL row-level security, which the Runtime enables by default
+(`TENANT_RLS_ENABLED` / `TENANT_RLS_REQUIRED` default `true`). Provisioning it requires the guided
+`rls-setup --confirm` onboarding, a least-privilege application
 connection, and a separate `DATABASE_OPERATOR_URL` for privileged cross-tenant work.
 
 **Redis** is optional and used only for coordination that must span replicas: pending
