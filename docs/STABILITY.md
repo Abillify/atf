@@ -116,3 +116,14 @@ an existing variable does not do.
 0.x versions are not covered by this contract. Between 0.x releases, anything
 can change; the changelog and the [upgrade notes](UPGRADE.md) describe what to
 do.
+
+The support window for security fixes is narrower than this contract and is
+defined in [SECURITY.md](../SECURITY.md) under
+[ADR 0062](adr/0062-support-period-and-vulnerability-handling.md): before 1.0
+the last two minor releases, 90 days each; from 1.0 a five-year product support
+period fulfilled by the latest release. The upgrade promise behind that model —
+moving to the newest release is free and gated against unannounced breakage
+(every breaking change needs an [UPGRADE.md](UPGRADE.md) section, a
+pre-upgrade check and a release-notes note) — is what makes "fixes ship in the
+newest release" acceptable, and it holds even where this stability contract
+does not.
