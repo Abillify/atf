@@ -29,6 +29,20 @@ releases:
   while `TENANT_RLS_REQUIRED` is on. No query path uses the new client yet —
   the policy migration lands together with the path conversion, so this change
   is behaviour-neutral.
+- **Extract** (ADR 0061): row-level-security enforcement for the `extract`
+  schema. Migration 6 adds `created_by_tenant` to `extract.jobs` and
+  `extract.uploads`, a `tenant_id` to `extract.erasure_ledger` (the ledger
+  primary key becomes `(tenant_id, key)` so two tenants may share a subject
+  key), backfills existing rows to the operator-owned empty tenant, and puts
+  `atf_tenant_isolation` policies (ENABLE + FORCE ROW LEVEL SECURITY) on the
+  four direct tables and the six job-joined stage/outbox tables. Every store
+  call now runs inside a scope — the request's principal tenant for API
+  traffic, an explicit operator scope for the worker, retention sweep and
+  migrations — and fails closed when neither is set. `TENANT_RLS_ENABLED` /
+  `TENANT_RLS_REQUIRED` (both default `true`) configure the feature; startup
+  refuses a superuser or `BYPASSRLS` connection role while `TENANT_RLS_REQUIRED`
+  is on, and `bun run rls:status` / `rls:setup` onboard an existing database.
+  Operator-owned rows (empty tenant) stay invisible to tenant scopes.
 
 ### Docs
 

@@ -360,6 +360,14 @@ services:
       AUTHN_MODE: disabled
       AUTHZ_ENABLED: "false"
       TENANT_ISOLATION_ENABLED: "false"
+      # Same reasoning as the search service above: this quickstart is
+      # single-tenant and connects as the superuser POSTGRES_USER, which
+      # bypasses row level security, so Extract with TENANT_RLS_REQUIRED (the
+      # default) would refuse to start (ADR 0061). A real multi-tenant install
+      # connects with the least-privilege role `rls:setup` creates and keeps
+      # TENANT_RLS_REQUIRED on. See docs/UPGRADE.md "Extract row level
+      # security".
+      TENANT_RLS_REQUIRED: "false"
       CALLBACK_ALLOWED_HOSTS: 127.0.0.1,localhost
     ports:
       - "${ATF_EXTRACT_PORT:-3004}:3000"

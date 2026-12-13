@@ -260,12 +260,14 @@ function envBoolExplicit(value: string | undefined): boolean | undefined {
 }
 
 /**
- * Search row level security posture from the env file alone (ADR 0061). The
- * doctor never connects to the database; the runtime startup check and
- * `bun run rls:status` in apps/search verify enforcement there. Findings the
- * production gate already reports through the probe are not duplicated.
+ * Row level security posture from the env file alone (ADR 0061), for the two
+ * services that enforce it (Search, WS-02; Extract, WS-03). The doctor never
+ * connects to the database; the runtime startup check and `bun run rls:status`
+ * in the service directory verify enforcement there. Findings the production
+ * gate already reports through the probe are not duplicated.
  */
 function tenantRlsChecks(
+  service: Service,
   env: Record<string, string>,
   probe: ProbeReport,
 ): DoctorRow[] {
@@ -279,7 +281,7 @@ function tenantRlsChecks(
       const reported = probeMessages.some((m) => m.includes("TENANT_RLS_ENABLED=false"));
       if (!reported) {
         rows.push({
-          service: "search",
+          service,
           check: "rls",
           status: "fail",
           detail:
@@ -289,7 +291,7 @@ function tenantRlsChecks(
       }
     } else {
       rows.push({
-        service: "search",
+        service,
         check: "rls",
         status: "warn",
         detail:
@@ -299,19 +301,19 @@ function tenantRlsChecks(
     }
   } else if (isolation) {
     rows.push({
-      service: "search",
+      service,
       check: "rls",
       status: "ok",
       detail:
         "row level security on (ADR 0061); the connection role must be neither " +
-        "superuser nor BYPASSRLS — verify with `bun run rls:status` in apps/search",
+        `superuser nor BYPASSRLS — verify with \`bun run rls:status\` in apps/${service}`,
     });
   }
   if (!rlsRequired) {
     const reported = probeMessages.some((m) => m.includes("TENANT_RLS_REQUIRED=false"));
     if (!reported) {
       rows.push({
-        service: "search",
+        service,
         check: "rls",
         status: "warn",
         detail:
@@ -342,8 +344,8 @@ export function parentChecks(
       detail: "authentication disabled — only for isolated networks",
     });
   }
-  if (service === "search") {
-    rows.push(...tenantRlsChecks(env, probe));
+  if (service === "search" || service === "extract") {
+    rows.push(...tenantRlsChecks(service, env, probe));
   }
   try {
     const shadowed = profileShadowWarning(

@@ -863,6 +863,58 @@ tenant-isolated Search database.
 The measured cost of the policy — recall unchanged, latency cost in the filtered
 vector scan — is in [BENCHMARKS.md](BENCHMARKS.md), section “Results: row level
 security”.
+
+### 0.37 → 0.38: Extract row level security
+
+Extract gains the same PostgreSQL row-level security (ADR 0061) on its own
+`extract` schema. It is on by default and needs the same one deliberate
+decision as Search before you upgrade a tenant-isolated Extract database.
+
+- **The connection role must not be a superuser or `BYPASSRLS`.** While
+  `TENANT_RLS_REQUIRED=true` (the default), Extract refuses to start with a role
+  that could ignore the policy. Create a dedicated role that owns (or has DML
+  on) the `extract` schema but is `NOSUPERUSER NOBYPASSRLS`, and point
+  `EXTRACT_DATABASE_URL` at it. In `apps/extract`, `bun run rls:status` reports
+  the current role and whether it can bypass; `bun run rls:setup` (with
+  `--confirm`) applies the policy to an existing database and, with
+  `--create-app-role`, ensures the least-privilege `atf_extract_app` role.
+- **The policy is applied by migration 6, on start.** With `MIGRATE_ON_START`
+  (or the Helm pre-upgrade job / `bun run migrate`) migration 6 adds the
+  `atf_tenant_isolation` policy and `FORCE ROW LEVEL SECURITY` to every
+  tenant-scoped table. `jobs` (`created_by_tenant`), `vision_daily_usage`
+  (`tenant_id`), `uploads` (`created_by_tenant`) and `erasure_ledger`
+  (`tenant_id`) carry a direct policy; the `*_stages`, `docpass_state` and
+  `*_outbox` children inherit their tenant through a join policy on the owning
+  job's `job_id` foreign key, so no column is denormalised onto them. The step
+  also adds `uploads.created_by_tenant`, backfills `erasure_ledger.tenant_id`
+  (legacy rows get the `''` sentinel, permanently unreachable to a real tenant)
+  and swaps that table's primary key to `(tenant_id, key)` so two tenants
+  reusing one erasure key no longer collide. It is idempotent and runs under the
+  schema lock, so replicas serialise safely. `TENANT_RLS_ENABLED` and
+  `TENANT_RLS_REQUIRED` both default to `true`; the production gate rejects
+  `TENANT_RLS_ENABLED=false` together with `TENANT_ISOLATION_ENABLED=true`, and
+  warns when `TENANT_RLS_REQUIRED=false` leaves a `BYPASSRLS` role able to read
+  across tenants.
+- **Turning the flag on later is a script, not a re-migration.** Migration 6
+  applies the policies only when `TENANT_RLS_ENABLED` was on at migration time,
+  and a recorded migration never re-runs. If a database was migrated with the
+  flag off and you enable it afterwards, the schema is already at version 6 but
+  has no policies — run `bun run rls:setup --confirm` in `apps/extract` to apply
+  them (idempotent, same DDL as the migration). `bun run rls:status` confirms
+  the result.
+- **Rolling back is not a flag.** Once migration 6 has run, the policy lives in
+  the database, not in the binary. A client that does not set
+  `app.current_tenant` sees **zero rows**. So `TENANT_RLS_ENABLED=false` does
+  not undo RLS on an already-migrated database, and rolling the software back to
+  a release before 0.38 leaves a binary that never sets the GUC and therefore
+  reads nothing. To run without row level security you must drop the policy per
+  table (`DROP POLICY atf_tenant_isolation ON <table>; ALTER TABLE <table>
+  DISABLE ROW LEVEL SECURITY;`) — which removes tenant isolation at the database
+  layer and is only defensible for a deployment with no tenant separation to
+  protect. Keep a backup taken before the migration
+  ([runbooks/backup-restore.md](runbooks/backup-restore.md)); restoring it is
+  the clean way back.
+
 ## Known upgrade blockers
 
 | Symptom | Cause | Fix |
