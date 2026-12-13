@@ -125,6 +125,71 @@ logging per table. `ensureCollectionTable` applies it to new collections at crea
 | `vs_collection_config` | no | tenant-neutral: a collection is a shared structure, not tenant-owned; per-collection ACLs (`allowed_users`/`allowed_groups`) are the access control here, and every request path reads this table |
 | `vs_migrations` | no | tenant-neutral: schema bookkeeping, no tenant data |
 
+### All five services: store → tenant relation → protection (WS-03 survey)
+
+WS-03 asked the same question of the three services WS-02 did not cover. The table
+below is the complete inventory — every service, the store it owns, how a row is
+attributed to a tenant, and what enforces it.
+
+| Service | Store | Tenant relation | Protection |
+| --- | --- | --- | --- |
+| Runtime | PostgreSQL (`executions`, `node_events`, `cost_ledger`, `checkpoints`, `flows`, `audit_log`, `tenants`, `api_keys`, `billing_usage`, `pii_vault_entries`, `assistant_*`, …) | `tenant_id` column on tenant-scoped tables | RLS, already in force before this ADR — see [ADR 0005](0005-tenant-data-isolation.md); `TENANT_RLS_ENABLED`/`TENANT_RLS_REQUIRED` default `true` there, which is the pattern Search and Extract now follow |
+| Search | PostgreSQL + pgvector (`vs_*` globals, `vc_*` collections) | `tenant_id` column everywhere tenant data lives | this ADR; migration 12 |
+| Extract | PostgreSQL, schema `extract` | see the per-table table below | migration 6 (this ADR) |
+| Gate | Redis + append-only audit files — **no tables of its own** | n/a | see „Gate" below |
+| Control | none — no `CREATE TABLE`, no knex pool, no `pg.Pool` in `apps/control/src` | n/a | nothing to protect; Control holds no tenant data at rest |
+
+#### Extract (schema `extract`)
+
+Extract attributes ownership at job creation: `jobs.created_by_tenant` is written
+from the verified principal (`getPrincipal(req).tenantId`), never from a body field,
+and `apps/extract/src/authorize.ts` answers a cross-tenant read with the same 404 a
+missing job gets, so ownership is not enumerable. That is an application predicate,
+and the survey found where it is missing: `listJobsQuery`/`countJobsQuery` page over
+**every** tenant's jobs and rely on the caller holding `extract.admin` — an operator
+scope by design, but with no tenant filter at all. Under `FORCE ROW LEVEL SECURITY`
+the same query becomes tenant-scoped automatically when the session carries a tenant
+GUC, which is the reason to apply the WS-02 pattern here rather than to add a
+`WHERE` clause that every future caller would have to remember.
+
+| Table | Tenant column | Decision |
+| --- | --- | --- |
+| `jobs` | `created_by_tenant` (nullable, from the principal) | policy on `created_by_tenant`. Rows written before ownership existed are `NULL`: visible to the operator scope only, never to a tenant — the fail-closed reading of „no owner", matching `authorize.ts` |
+| `page_stages`, `figure_stages`, `tile_stages`, `docpass_state`, `emit_outbox`, `asset_outbox` | none; every row has `job_id NOT NULL REFERENCES jobs(id) ON DELETE CASCADE` | join policy: `EXISTS (SELECT 1 FROM extract.jobs j WHERE j.id = <table>.job_id AND <tenant predicate>)`. A denormalised column was rejected: the FK is total and cascading, so the join cannot drift, needs no backfill, and cannot be left behind by a future insert path. Cost is one PK lookup per stage row, inside a transaction that already holds the parent job's lease |
+| `vision_daily_usage` | `tenant_id` (part of the PK) | policy on `tenant_id` |
+| `uploads` | none — the table predates identity, and the erasure handler carries an explicit honesty note that upload sessions cannot be scoped | add `created_by_tenant` (nullable, from the principal at creation) and a policy on it. Sessions are short-lived (TTL-cleaned), so unattributable rows age out; the same column also turns the erasure note into a real tenant filter |
+| `erasure_ledger` | none; key is `erasure:<requestId>` with `requestId` supplied by the caller | tenant data: the fingerprint hashes a payload of subject identifiers and `result` names the rows that were erased. Add `tenant_id`, take it from the scope on insert (`NOT NULL` → a claim without tenant context fails closed), swap the primary key to `(tenant_id, key)` so two tenants reusing a `requestId` cannot collide — the same defect migration 12 fixed for `vs_invocation_ledger`. Legacy rows get the `''` sentinel and stay unreachable to real tenants |
+| `schema_migrations` | none | tenant-neutral: schema bookkeeping, read only by the migrator |
+
+**Who runs under which scope.** The API path sets the tenant GUC from the verified
+principal, so a forgotten predicate is contained by the database. The worker is a
+cross-tenant component by design — it claims jobs from every tenant with
+`FOR UPDATE SKIP LOCKED` and must also drive jobs whose `created_by_tenant` is `NULL`
+— so it runs under the operator scope, exactly like Search's TTL cleaner, stats
+retention and erasure jobs. Migrations, the retention sweep and the upload TTL
+cleaner are operator scope too, each with a comment at the call site. A code path
+that is neither (no principal, no explicit operator scope) fails closed rather than
+defaulting to „see everything".
+
+#### Gate
+
+Gate has no PostgreSQL tables of its own. Verified: no `CREATE TABLE` anywhere in
+`apps/gate/src`, and no knex migration set. Its state is
+
+- pending approvals and session state — Redis (`MemoryPendingApprovalStore` /
+  `RedisPendingApprovalStore`, the webhook replay store, the monitor cluster bridge),
+  keyed by the session/approval id and scoped by the authenticated caller, with a TTL;
+- the audit log — append-only files through `AuditSink`, not a queryable store.
+
+The `gate --> pg` edge in `ARCHITECTURE.md` is **not** Gate-owned data: it is the
+`DatabaseManager`'s named pools for the *customer databases* the SQL tools query on
+behalf of a caller. Those databases belong to the customer, and access is governed by
+the parameter-binding contract with the caller's identity (the tool may only reach the
+connection its configuration grants, and the caller's identity decides which). RLS on
+someone else's database is not ATF's to define, so WS-03-T06 closes Gate with this
+justification and no code change. If Gate ever gains its own tables, they inherit the
+requirement in this ADR.
+
 ## Consequences
 
 - Every data-path query pays a transaction: `BEGIN` + `COMMIT` are two extra round-trips
