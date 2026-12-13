@@ -75,6 +75,7 @@ import {
   ContainerSandboxBackend,
 } from "../sandbox/docker-backend.js";
 import { RunnerSandboxBackend } from "../sandbox/runner-client.js";
+import { WasmSandboxBackend } from "../sandbox/wasm-backend.js";
 import type { SandboxBackend } from "../sandbox/backend.js";
 import {
   resolveOciRuntime,
@@ -404,9 +405,25 @@ export async function buildAssistants(
         );
       }
     }
+    // Code-mode programs (ADR 0064, WS08): with SANDBOX_CODE_MODE=wasm they
+    // run in an in-process Wasm engine — no daemon, no filesystem — so they
+    // stay available even when the container runtime above is not reachable.
+    // Probed like the container backend; a failed probe leaves programs
+    // refused by policy rather than silently falling back to the container.
+    let programBackend: SandboxBackend | undefined;
+    if (config.sandboxCodeMode === "wasm") {
+      const wasm = new WasmSandboxBackend({ logger });
+      if (await wasm.probe()) programBackend = wasm;
+      else
+        logger.warn(
+          "SANDBOX_CODE_MODE=wasm but the Wasm engine did not initialise; " +
+            "code-mode programs stay unavailable.",
+        );
+    }
     sandbox = new SandboxService({
       workspaces,
       ...(usable ? { backend } : {}),
+      ...(programBackend !== undefined ? { programBackend } : {}),
       ...(params.approvals !== undefined ? { approvals: params.approvals } : {}),
       enabled: true,
       network: config.sandboxNetworkEnabled === true ? "egress" : "none",
@@ -425,6 +442,11 @@ export async function buildAssistants(
       logger.info("Assistant code sandbox ready", {
         image: config.sandboxImage ?? "aiperator/sandbox:1",
         network: config.sandboxNetworkEnabled === true ? "egress" : "none",
+        codeMode: programBackend !== undefined ? "wasm" : "container",
+      });
+    } else if (programBackend !== undefined) {
+      logger.info("Assistant code-mode programs ready (Wasm, no container runtime)", {
+        codeMode: "wasm",
       });
     }
   }

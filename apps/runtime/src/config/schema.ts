@@ -1055,6 +1055,13 @@ export interface AppConfig {
   sandboxRunnerSocket?: string;
   /** Shared token for the runner protocol; required in production. */
   sandboxRunnerToken?: string;
+  /**
+   * Where code-mode tool programs run: `container` (the script backend, as
+   * before) or `wasm` (in-process Wasm engine, no filesystem, no daemon).
+   * Defaults to `wasm` in production, `container` elsewhere (decision D-04,
+   * ADR 0064). Script execution always uses the container/runner backend.
+   */
+  sandboxCodeMode?: "container" | "wasm";
   operatorTokens?: OperatorTokenEntry[];
   operatorRoleClaim?: string;
   operatorGroupsClaim?: string;
@@ -3530,6 +3537,13 @@ export const EnvSchema = z.object({
   // Read from a file via the `*_FILE` pattern (ADR 0040). Required in
   // production when the runner mode is active.
   SANDBOX_RUNNER_TOKEN: z.string().min(1).optional(),
+  // Where code-mode tool programs execute (ADR 0064, WS08). `container` runs
+  // them through the same backend as scripts; `wasm` runs them in an
+  // in-process Wasm engine (QuickJS) with no filesystem, no network and no
+  // daemon at all — the default in production, where the Runtime container
+  // holds no daemon access (decision D-04). Script execution (`sandbox_run`)
+  // is not affected: only code mode has the no-filesystem contract.
+  SANDBOX_CODE_MODE: z.enum(["container", "wasm"]).optional(),
   MEMORY_EXTRACTION_MODEL: z
     .string()
     .optional()

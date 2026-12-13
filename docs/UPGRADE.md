@@ -804,6 +804,18 @@ are deliberate fail-closed changes; outside production they remain warnings.
    `deploy/examples/compose.sandbox.yaml`. Outside production
    `SANDBOX_MODE=direct` keeps working unchanged, and the token stays
    optional there because the socket volume is the whole boundary.
+4. **Code mode runs in Wasm in production.** `SANDBOX_CODE_MODE` selects where
+   a code-mode tool program executes: `container` (the historical behaviour) or
+   `wasm`, an in-process QuickJS engine with no container, no daemon and no
+   filesystem (decision D-04, ADR 0064). The default is `wasm` in production and
+   `container` elsewhere. Two consequences to check. First, a Wasm program has
+   no files: it reads nothing from the assistant workspace and writes nothing
+   there, only bridged tool calls and its `emit(value)` — a program that
+   expected a mounted workspace needs `SANDBOX_CODE_MODE=container`. Second, if
+   the engine cannot initialise at startup, code mode reports itself
+   unavailable rather than falling back to a container; set
+   `SANDBOX_CODE_MODE=container` to keep the old behaviour. Plain script runs
+   (`sandbox_run`) are unaffected and always use the container tier.
 
 No table or column changes.
 

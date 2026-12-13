@@ -55,6 +55,22 @@ releases:
   `deploy/examples/compose.sandbox.yaml` and the `sandboxRunner` block of the
   Runtime Helm chart wire the pair; the production images carry the pinned
   Docker CLI the runner spawns.
+- **Runtime** (ADR 0064, WS08): a Wasm backend for code mode.
+  `SANDBOX_CODE_MODE` selects where a code-mode tool program runs: `container`
+  (the historical behaviour) or `wasm`, an in-process QuickJS engine (through
+  `quickjs-emscripten`, MIT) with no container, no daemon and no filesystem.
+  The Wasm path keeps the container path's contract: the same NDJSON frame
+  protocol parsed by the same `parseProgramFrame`, tool calls answered through a
+  host function instead of a pipe, limits taken from `sandbox/policy.ts`
+  (wall-clock deadline via the engine's interrupt handler plus a host timer,
+  heap size, tool-call count, output size), a fresh engine module per run so no
+  global survives between programs, and the same status classification and
+  model-facing summaries (a SIGKILL is 137 here too). Plain script runs
+  (`sandbox_run`) are unaffected and always use the container tier; a
+  non-JavaScript interpreter asked of the Wasm backend answers `runtime-error`
+  so the caller routes it to the container. Both frame parsers — the code-mode
+  program frames and the runner protocol — are covered by property tests
+  showing arbitrary bytes never produce a tool call or an execution request.
 
 ### Changed
 
@@ -76,6 +92,14 @@ releases:
   Runtime container now refuses to start until the runner sidecar is wired and
   a token is provided. Outside production nothing changes; an explicit
   `SANDBOX_MODE=direct` still works there.
+- **Runtime** (sandbox): **breaking** — `SANDBOX_CODE_MODE` defaults to `wasm`
+  in production (decision D-04, ADR 0064; see "0.37 → 0.38" in
+  [docs/UPGRADE.md](docs/UPGRADE.md)). A production deployment that ran code-mode
+  tool programs in a container now runs them in the in-process Wasm engine,
+  which has no filesystem: a program that read or wrote the assistant workspace
+  directly (rather than through bridged tool calls) no longer can. Set
+  `SANDBOX_CODE_MODE=container` to keep the previous behaviour. Outside
+  production the default stays `container`, so nothing changes there.
 
 ### Docs
 

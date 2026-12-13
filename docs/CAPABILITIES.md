@@ -493,6 +493,10 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   a hard security boundary (ADR 0006).
 - **Code sandbox.** Generated or tool-provided code executes in a resource-bounded container
   with network access off by default (`SANDBOX_ENABLED`, `SANDBOX_NETWORK_ENABLED`).
+  `SANDBOX_ISOLATION` raises the tier to `gvisor` or `kata` (the named OCI runtime, probed at
+  startup and required in production); in production the container reaches the daemon only
+  through the runner sidecar over a Unix socket (`SANDBOX_MODE=runner`, ADR 0064), so the
+  Runtime process itself holds no daemon access.
 - **Code mode (tool programs).** An `llm` node with `config.codeMode` gains one extra tool,
   `run_tool_program`: the model writes a short JavaScript program that calls an allow-listed
   set of MCP tools in sequence inside the sandbox, so a multi-step job costs one conversation
@@ -502,7 +506,10 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   and needs an assistant-bound session (ADR 0048). With `engine: dataflow` (experimental) the
   program runs in an interpreter of the Runtime instead, without a container, and every value
   carries where it came from; argument policies then follow the value itself rather than
-  comparing texts (ADR 0054).
+  comparing texts (ADR 0054). With `SANDBOX_CODE_MODE=wasm` (the production default) the
+  program instead runs in a Wasm JavaScript engine (QuickJS) in the Runtime process — no
+  container, no daemon, no filesystem — behind the same frame protocol and the same limits
+  as the container path (ADR 0064).
 
 ## Human-in-the-loop approvals
 

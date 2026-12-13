@@ -144,13 +144,14 @@ Helm examples. The Runtime container in the sidecar configuration mounts the soc
 volume and **no** Docker socket; the runner container mounts the Docker socket and
 the workspace root.
 
-### Wasm tier for code mode (`codeMode.engine: "wasm"`)
+### Wasm tier for code mode (`SANDBOX_CODE_MODE=wasm`)
 
-Code mode gains a third engine value, `wasm`, alongside `sandbox` and `dataflow`
-(ADR 0054). `sandbox/wasm-backend.ts` runs the generated program in a Wasm
-JavaScript interpreter — QuickJS compiled to Wasm, used through the
-`quickjs-emscripten` package (MIT, verified against the registry at implementation
-time; license check per `licenses/README.md` recorded in the implementation commit).
+Code mode gains a Wasm execution backend, selected by the deployment variable
+`SANDBOX_CODE_MODE` (`container | wasm`) rather than a per-node flow key — the
+implementation note below records why. `sandbox/wasm-backend.ts` runs the
+generated program in a Wasm JavaScript interpreter — QuickJS compiled to Wasm,
+used through the `quickjs-emscripten` package (MIT, verified against the
+registry at implementation time; license check per `licenses/README.md`).
 
 - Same frame protocol: the host feeds the handshake to the interpreter's virtual
   stdin and parses every produced line with `parseProgramFrame`, the exact function
@@ -167,11 +168,48 @@ time; license check per `licenses/README.md` recorded in the implementation comm
 - No filesystem, no network, no process access: the interpreter host object exposes
   only the stdin/stdout pipes the prelude uses.
 
-The default code-mode engine stays `sandbox`; `wasm` is opt-in per node. The
-production profile's D-04 posture (code mode in Wasm) is expressed by the flow
-author selecting `engine: "wasm"` — ATF does not rewrite a flow's engine choice,
-because the engine is part of what a reviewed flow says it does. The posture is
-reported in the capabilities surface so an operator can see which nodes run where.
+The default code-mode backend stays `container`; `wasm` is selected per
+deployment with `SANDBOX_CODE_MODE`, whose default is `wasm` in production and
+`container` elsewhere (D-04). The original sketch of this ADR offered `wasm` as
+a fourth `codeMode.engine` value; implementation chose the deployment variable
+instead, for two reasons. First, the engine is decided where the execution
+machinery is decided — the same place `SANDBOX_MODE` and `SANDBOX_ISOLATION`
+live — so an operator sees one knob per boundary rather than one per node plus
+one per deployment. Second, a flow author choosing `wasm` per node would put a
+security-posture decision into a reviewed artefact that a different deployment
+may not even offer: a deployment without the Wasm engine would silently run
+such a node in a container, which is the opposite of fail-closed. With the
+variable, a deployment that cannot initialise the engine reports code mode
+unavailable instead (the startup probe logs it; programs are refused by policy,
+never silently downgraded). The `dataflow` engine of ADR 0054 is untouched and
+remains a per-node choice, because there the value labels are the point, not
+the isolation.
+
+Implementation notes (verified against `quickjs-emscripten` 0.32.0):
+
+- **One fresh Wasm module per run, not one runtime reused.** An out-of-memory
+  error raised inside an async continuation leaves QuickJS's object list
+  non-empty, and freeing that runtime then triggers a hard abort inside the
+  Wasm module. Caught in JavaScript it costs the run, but the module is
+  poisoned for every later run. Instantiating a module per run (~4 ms, the
+  WASM blob itself is cached by the loader) bounds the blast radius of such an
+  abort to the run that caused it.
+- **Host-side deadline, not only the interrupt handler.** The interrupt
+  callback is only consulted while JavaScript executes, so a program parked on
+  a pending promise would never reach it. A host timer marks the run timed out
+  and wakes the pump; the interrupt handler enforces the same deadline while
+  code is actually running.
+- **Status classification follows host flags first.** An OOM raised inside a
+  host callback can surface as an opaque rejection whose text says nothing
+  useful, so `killed` / `timedOut` / engine-fault flags decide the status
+  before any error text is read. The resulting statuses and exit codes are the
+  container contract's (SIGKILL is 137 here too), and the model-facing
+  summaries are the container backend's, so a run that moved to Wasm reads the
+  same to the model.
+- **`cpus`, `pids` and tmpfs limits do not map.** They are container
+  properties; the Wasm tier is in-process and its program has no filesystem at
+  all. Wall clock, heap size, tool-call count and output size carry over from
+  `sandbox/policy.ts` unchanged.
 
 ## Consequences
 

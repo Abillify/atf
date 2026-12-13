@@ -662,6 +662,12 @@ export function loadConfig(): AppConfig {
     sandboxRunnerSocket:
       env.SANDBOX_RUNNER_SOCKET ?? "/run/atf-sandbox/runner.sock",
     sandboxRunnerToken: env.SANDBOX_RUNNER_TOKEN,
+    // Decision D-04 (ADR 0064): code-mode programs run in Wasm in production
+    // — no daemon, no filesystem — while the historical container path stays
+    // the default outside production. An explicit SANDBOX_CODE_MODE always
+    // wins (profiles only fill unset variables; this keeps that rule).
+    sandboxCodeMode:
+      env.SANDBOX_CODE_MODE ?? (appEnv === "production" ? "wasm" : "container"),
     operatorTokens: env.OPERATOR_TOKENS,
     operatorRoleClaim: env.OPERATOR_ROLE_CLAIM,
     operatorGroupsClaim: env.OPERATOR_GROUPS_CLAIM,
