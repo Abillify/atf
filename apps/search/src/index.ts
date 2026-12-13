@@ -1363,7 +1363,7 @@ export function createApp(
   if (config.visualEmbedUrl) {
     const visualHandlers = createVisualHandlers({
       store: new VisualStore(
-        (sql, params) => postgresClient.queryVisualStore(sql, params),
+        (sql, params, scope) => postgresClient.queryVisualStore(sql, params, scope),
         config.visualEmbedDim,
       ),
       embed: createVisualEmbedClient({

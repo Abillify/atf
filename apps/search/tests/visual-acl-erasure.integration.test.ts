@@ -94,7 +94,7 @@ describeIfPg("visual pages: row ACL and erasure (integration)", () => {
 			data BYTEA NOT NULL, checksum TEXT,
 			created TIMESTAMPTZ NOT NULL DEFAULT NOW(), modified TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			PRIMARY KEY (tenant_id, collection, asset_id))`).catch(() => {});
-		store = new VisualStore((sql, params) => pg.queryVisualStore(sql, params), DIM);
+		store = new VisualStore((sql, params, scope) => pg.queryVisualStore(sql, params, scope), DIM);
 		await store.ensure();
 	}, 60_000);
 

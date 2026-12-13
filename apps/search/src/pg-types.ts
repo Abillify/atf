@@ -1471,20 +1471,28 @@ export interface PostgresClient {
    */
   getCircuitBreakerStatuses(): CircuitBreakerStatus[];
 
-  /** Execute the fixed SQL used by PostgresInvocationLedger on this client's pool. */
+  /**
+   * Execute the fixed SQL used by PostgresInvocationLedger (and the erasure
+   * handler's data wipes) on this client's pool, inside a tenant-scoped
+   * transaction (ADR 0061, WS02-T21). The scope must carry a tenant id or the
+   * explicit operator flag; anything else fails closed before the SQL runs.
+   */
   queryInvocationLedger(
     sql: string,
-    params?: readonly unknown[],
+    params: readonly unknown[] | undefined,
+    scope: AccessScope,
   ): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }>;
 
   /**
-   * Run the fixed SQL of the visual page store (T8.3) on this client's pool.
-   * Only called by `VisualStore`, which uses constant statements with bound
-   * parameters.
+   * Run the fixed SQL of the visual page store (T8.3) on this client's pool,
+   * inside a tenant-scoped transaction (ADR 0061, WS02-T21). Only called by
+   * `VisualStore`, which uses constant statements with bound parameters; DDL
+   * runs under the operator scope the store passes explicitly.
    */
   queryVisualStore(
     sql: string,
-    params?: readonly unknown[],
+    params: readonly unknown[] | undefined,
+    scope: AccessScope,
   ): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }>;
 
   close(): Promise<void>;

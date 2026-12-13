@@ -17,14 +17,21 @@
  * their page through the foreign key.
  */
 
-import { AccessDeniedError, type AccessScope, type MutationAcl } from "../access-scope.js";
+import { AccessDeniedError, type AccessScope, operatorScope, type MutationAcl } from "../access-scope.js";
 import { buildAccessSql, SqlParams } from "../query-builder.js";
 import { maxSim, meanPool, packPatches, unpackPatches } from "./visual-math.js";
 import type { VisualEmbedClient } from "./visual-embed-client.js";
 
+/**
+ * Executes one fixed statement of this store inside a tenant-scoped
+ * transaction (ADR 0061, WS02-T21). The scope decides the transaction's tenant
+ * GUC; the SQL keeps its own tenant predicates so both lines hold. DDL runs
+ * under the operator scope, data statements under the caller's scope.
+ */
 export type SqlRunner = (
   sql: string,
-  params?: readonly unknown[],
+  params: readonly unknown[] | undefined,
+  scope: AccessScope,
 ) => Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }>;
 
 export interface VisualPageKey {
@@ -60,8 +67,14 @@ export class VisualStore {
     private readonly dim: number,
   ) {}
 
+  /**
+   * Schema DDL is tenant-neutral and runs under the operator scope: it must
+   * work no matter which tenant's request happens to trigger it first, and it
+   * never touches row data (ADR 0061).
+   */
   async ensure(): Promise<void> {
     if (this.ensured) return;
+    const ddl = operatorScope();
     await this.run(`CREATE TABLE IF NOT EXISTS vs_visual_pages (
       id          BIGSERIAL PRIMARY KEY,
       tenant_id   TEXT NOT NULL,
@@ -74,19 +87,19 @@ export class VisualStore {
       allowed_groups TEXT[] NOT NULL DEFAULT '{}',
       created     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       UNIQUE (tenant_id, collection, reference, page)
-    )`);
+    )`, undefined, ddl);
     // Tables created before the row ACL existed: their pages keep an empty ACL,
     // which DOCUMENT_ACL_DEFAULT decides about like for every other row.
     await this.run(`ALTER TABLE vs_visual_pages
       ADD COLUMN IF NOT EXISTS allowed_users  TEXT[] NOT NULL DEFAULT '{}',
-      ADD COLUMN IF NOT EXISTS allowed_groups TEXT[] NOT NULL DEFAULT '{}'`);
+      ADD COLUMN IF NOT EXISTS allowed_groups TEXT[] NOT NULL DEFAULT '{}'`, undefined, ddl);
     await this.run(`CREATE TABLE IF NOT EXISTS vs_visual_patches (
       page_id BIGINT PRIMARY KEY REFERENCES vs_visual_pages(id) ON DELETE CASCADE,
       dim     INTEGER NOT NULL,
       data    BYTEA NOT NULL
-    )`);
+    )`, undefined, ddl);
     await this.run(`CREATE INDEX IF NOT EXISTS vs_visual_pages_pooled_idx
-      ON vs_visual_pages USING hnsw (pooled vector_cosine_ops)`);
+      ON vs_visual_pages USING hnsw (pooled vector_cosine_ops)`, undefined, ddl);
     this.ensured = true;
   }
 
@@ -133,6 +146,7 @@ export class VisualStore {
        SELECT id, ${dim}::integer, ${data}::bytea FROM p
        ON CONFLICT (page_id) DO UPDATE SET dim = EXCLUDED.dim, data = EXCLUDED.data`,
       p.values,
+      key.scope,
     );
     return res.rowCount > 0;
   }
@@ -145,6 +159,7 @@ export class VisualStore {
     const res = await this.run(
       `DELETE FROM vs_visual_pages WHERE ${where}${buildAccessSql(p, scope)}`,
       p.values,
+      scope,
     );
     return res.rowCount;
   }
@@ -167,6 +182,7 @@ export class VisualStore {
         ORDER BY pooled <=> ${vec}
         LIMIT ${p.add(limit)}`,
       p.values,
+      scope,
     );
     return res.rows.map((r) => ({
       id: String(r["id"]),
@@ -176,12 +192,22 @@ export class VisualStore {
     }));
   }
 
-  async patchesFor(ids: readonly string[]): Promise<Map<string, number[][]>> {
+  /**
+   * Patch vectors for candidate pages. The scope is required, not optional:
+   * once `vs_visual_patches` carries its own tenant column (v12), a read
+   * without the tenant GUC would see nothing — and even before that, passing
+   * the scope keeps every path to tenant data explicit (ADR 0061).
+   */
+  async patchesFor(
+    scope: AccessScope,
+    ids: readonly string[],
+  ): Promise<Map<string, number[][]>> {
     const out = new Map<string, number[][]>();
     if (ids.length === 0) return out;
     const res = await this.run(
       `SELECT page_id::text AS page_id, dim, data FROM vs_visual_patches WHERE page_id = ANY($1::bigint[])`,
       [ids],
+      scope,
     );
     for (const r of res.rows) {
       out.set(String(r["page_id"]), unpackPatches(r["data"] as Buffer, Number(r["dim"])));
@@ -208,7 +234,7 @@ export async function searchVisualPages(
     meanPool(tokens),
     Math.max(req.candidates, req.limit),
   );
-  const patches = await deps.store.patchesFor(cands.map((c) => c.id));
+  const patches = await deps.store.patchesFor(req.scope, cands.map((c) => c.id));
   const hits: VisualHit[] = [];
   for (const c of cands) {
     const p = patches.get(c.id);

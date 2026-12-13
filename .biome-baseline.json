@@ -1279,27 +1279,6 @@
     {
       "rule": "lint/style/noNonNullAssertion",
       "severity": "warning",
-      "file": "apps/search/src/handlers/mcp.ts",
-      "hash": "376088cacb99e45c",
-      "count": 1
-    },
-    {
-      "rule": "lint/style/noNonNullAssertion",
-      "severity": "warning",
-      "file": "apps/search/src/handlers/mcp.ts",
-      "hash": "848a10bc0a86923b",
-      "count": 1
-    },
-    {
-      "rule": "lint/style/noNonNullAssertion",
-      "severity": "warning",
-      "file": "apps/search/src/handlers/mcp.ts",
-      "hash": "da0f475c92a1d44f",
-      "count": 2
-    },
-    {
-      "rule": "lint/style/noNonNullAssertion",
-      "severity": "warning",
       "file": "apps/search/src/handlers/search.ts",
       "hash": "203f1ba93ddd6f21",
       "count": 2

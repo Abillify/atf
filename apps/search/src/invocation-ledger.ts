@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import { createHash } from "node:crypto";
+import { type AccessScope, operatorScope } from "./access-scope.js";
 
 export type InvocationState = "pending" | "running" | "committed" | "failed" | "outcome_unknown" | "compensated";
 
@@ -20,16 +21,25 @@ export type ClaimResult<Result = unknown> =
   | { kind: "in_flight"; record: InvocationRecord<Result> }
   | { kind: "terminal"; record: InvocationRecord<Result> };
 
+/**
+ * Every ledger operation carries the caller's access scope (ADR 0061,
+ * WS02-T21). The Postgres backend runs each statement in a transaction with
+ * that scope's tenant GUC, so ledger rows belong to the tenant that wrote
+ * them; the in-memory and Redis backends keep the parameter for interface
+ * parity because their keys are already one-way hashes of the principal
+ * binding (`principalFingerprint` / the request-scoped erasure id).
+ */
 export interface InvocationLedger {
   readonly durability: "postgres" | "redis" | "single-process";
-  claim(key: string, fingerprint: string): Promise<ClaimResult>;
-  transition(key: string, fingerprint: string, state: InvocationState, result?: unknown): Promise<void>;
+  claim(scope: AccessScope, key: string, fingerprint: string): Promise<ClaimResult>;
+  transition(scope: AccessScope, key: string, fingerprint: string, state: InvocationState, result?: unknown): Promise<void>;
 }
 
 export interface PostgresInvocationExecutor {
   queryInvocationLedger(
     sql: string,
-    params?: readonly unknown[],
+    params: readonly unknown[] | undefined,
+    scope: AccessScope,
   ): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }>;
 }
 
@@ -47,7 +57,10 @@ export class MemoryInvocationLedger implements InvocationLedger {
   readonly durability = "single-process" as const;
   private readonly records = new Map<string, InvocationRecord>();
 
-  async claim(key: string, fingerprint: string): Promise<ClaimResult> {
+  // The scope is unused here by design: this ledger is process-local and its
+  // keys already embed the principal binding. It exists so every backend
+  // shares one scope-carrying interface (ADR 0061).
+  async claim(_scope: AccessScope, key: string, fingerprint: string): Promise<ClaimResult> {
     const existing = this.records.get(key);
     if (!existing) {
       const record: InvocationRecord = { key, fingerprint, state: "pending", updatedAt: new Date().toISOString() };
@@ -60,7 +73,7 @@ export class MemoryInvocationLedger implements InvocationLedger {
     return { kind: "terminal", record: existing };
   }
 
-  async transition(key: string, fingerprint: string, state: InvocationState, result?: unknown): Promise<void> {
+  async transition(_scope: AccessScope, key: string, fingerprint: string, state: InvocationState, result?: unknown): Promise<void> {
     const existing = this.records.get(key);
     if (!existing || existing.fingerprint !== fingerprint) throw new Error("Invocation ledger transition conflict");
     this.records.set(key, { ...existing, state, ...(result === undefined ? {} : { result }), updatedAt: new Date().toISOString() });
@@ -98,7 +111,9 @@ export class RedisInvocationLedger implements InvocationLedger {
   readonly durability = "redis" as const;
   constructor(private readonly redis: RedisEvalClient, private readonly ttlMs = 86_400_000, private readonly prefix = "vectorsearch:invocation:") {}
 
-  async claim(key: string, fingerprint: string): Promise<ClaimResult> {
+  // Scope unused: Redis keys are hashes of the principal binding, see the
+  // interface comment.
+  async claim(_scope: AccessScope, key: string, fingerprint: string): Promise<ClaimResult> {
     const record: InvocationRecord = { key, fingerprint, state: "pending", updatedAt: new Date().toISOString() };
     const raw = await this.redis.eval(CLAIM_SCRIPT, { keys: [this.prefix + key], arguments: [JSON.stringify(record), String(this.ttlMs), fingerprint] });
     if (!Array.isArray(raw) || raw.length !== 2) throw new Error("Invalid Redis invocation-ledger response");
@@ -107,7 +122,7 @@ export class RedisInvocationLedger implements InvocationLedger {
     return { kind, record: stored } as ClaimResult;
   }
 
-  async transition(key: string, fingerprint: string, state: InvocationState, result?: unknown): Promise<void> {
+  async transition(_scope: AccessScope, key: string, fingerprint: string, state: InvocationState, result?: unknown): Promise<void> {
     const record: InvocationRecord = { key, fingerprint, state, ...(result === undefined ? {} : { result }), updatedAt: new Date().toISOString() };
     const changed = await this.redis.eval(TRANSITION_SCRIPT, { keys: [this.prefix + key], arguments: [JSON.stringify(record), fingerprint, String(this.ttlMs)] });
     if (Number(changed) !== 1) throw new Error("Invocation ledger transition conflict");
@@ -126,7 +141,15 @@ export class PostgresInvocationLedger implements InvocationLedger {
     private readonly ttlMs = 86_400_000,
   ) {}
 
+  /**
+   * Schema setup and the opportunistic retention sweep are deliberately
+   * operator-scope (ADR 0061): the DDL is tenant-neutral and the sweep must
+   * bound storage across every tenant. It runs once at startup, before any
+   * request is served, and touches no tenant-authored data beyond deleting
+   * its own expired rows.
+   */
   async initialize(): Promise<void> {
+    const operator = operatorScope();
     await this.postgres.queryInvocationLedger(`
       CREATE TABLE IF NOT EXISTS ${POSTGRES_LEDGER_TABLE} (
         key text PRIMARY KEY,
@@ -136,17 +159,21 @@ export class PostgresInvocationLedger implements InvocationLedger {
         updated_at timestamptz NOT NULL DEFAULT now(),
         expires_at timestamptz NOT NULL
       )
-    `);
+    `, undefined, operator);
     await this.postgres.queryInvocationLedger(
       `CREATE INDEX IF NOT EXISTS vs_invocation_ledger_expires_at_idx ON ${POSTGRES_LEDGER_TABLE} (expires_at)`,
+      undefined,
+      operator,
     );
     // Opportunistic retention keeps storage bounded without another timer or dependency.
     await this.postgres.queryInvocationLedger(
       `DELETE FROM ${POSTGRES_LEDGER_TABLE} WHERE expires_at <= now()`,
+      undefined,
+      operator,
     );
   }
 
-  async claim(key: string, fingerprint: string): Promise<ClaimResult> {
+  async claim(scope: AccessScope, key: string, fingerprint: string): Promise<ClaimResult> {
     const response = await this.postgres.queryInvocationLedger(
       `INSERT INTO ${POSTGRES_LEDGER_TABLE} AS ledger
          (key, fingerprint, state, updated_at, expires_at)
@@ -158,6 +185,7 @@ export class PostgresInvocationLedger implements InvocationLedger {
        WHERE ledger.expires_at <= now()
        RETURNING key, fingerprint, state, result, updated_at, (xmax = 0) AS inserted`,
       [key, fingerprint, this.ttlMs],
+      scope,
     );
 
     let row = response.rows[0];
@@ -167,6 +195,7 @@ export class PostgresInvocationLedger implements InvocationLedger {
         `SELECT key, fingerprint, state, result, updated_at
            FROM ${POSTGRES_LEDGER_TABLE} WHERE key = $1`,
         [key],
+        scope,
       );
       row = existing.rows[0];
       claimed = false;
@@ -181,7 +210,7 @@ export class PostgresInvocationLedger implements InvocationLedger {
     return { kind: "terminal", record };
   }
 
-  async transition(key: string, fingerprint: string, state: InvocationState, result?: unknown): Promise<void> {
+  async transition(scope: AccessScope, key: string, fingerprint: string, state: InvocationState, result?: unknown): Promise<void> {
     const response = await this.postgres.queryInvocationLedger(
       `UPDATE ${POSTGRES_LEDGER_TABLE}
           SET state = $3, result = $4::jsonb, updated_at = now(),
@@ -189,6 +218,7 @@ export class PostgresInvocationLedger implements InvocationLedger {
         WHERE key = $1 AND fingerprint = $2
           AND state IN ('pending', 'running')`,
       [key, fingerprint, state, result === undefined ? null : JSON.stringify(result), this.ttlMs],
+      scope,
     );
     if (response.rowCount !== 1) throw new Error("Invocation ledger transition conflict");
   }

@@ -123,11 +123,19 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
       return checkPgvectorVersion();
     },
 
+    // Both runners below execute fixed statements with bound parameters on
+    // tables that hold tenant data (vs_invocation_ledger, vs_visual_pages,
+    // vs_visual_patches) or are used by the erasure handler for tenant data
+    // wipes. Under ADR 0061 they therefore run inside a tenant-scoped
+    // transaction: the scope must carry a tenant id or the explicit operator
+    // flag, `withTenantClient` fails closed otherwise, and the tenant GUC is
+    // set for the whole statement (WS02-T21).
     async queryInvocationLedger(
       sql: string,
       params: readonly unknown[] = [],
+      scope: AccessScope,
     ): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }> {
-      const response = await withClient(async (client) => {
+      const response = await withTenantClient(scope, async (client) => {
         const result = await client.query(sql, [...params]);
         return {
           rows: result.rows as Array<Record<string, unknown>>,
@@ -144,8 +152,9 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
     async queryVisualStore(
       sql: string,
       params: readonly unknown[] = [],
+      scope: AccessScope,
     ): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }> {
-      const response = await withClient(async (client) => {
+      const response = await withTenantClient(scope, async (client) => {
         const result = await client.query(sql, [...params]);
         return {
           rows: result.rows as Array<Record<string, unknown>>,
