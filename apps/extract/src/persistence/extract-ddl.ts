@@ -28,13 +28,20 @@
  */
 
 import type { Pool, PoolClient } from "pg";
+import { EXTRACT_SCHEMA } from "./schema-name.js";
+import {
+  EXTRACT_RLS_DIRECT_TABLES,
+  EXTRACT_RLS_JOIN_TABLES,
+  extractDirectRlsStatements,
+  extractJoinRlsStatements,
+  isTenantRlsEnabled,
+  setOperatorScope,
+} from "../tenant-rls.js";
 
-/**
- * The schema all extract objects live under. A bare identifier, never derived
- * from user input, so interpolating it into DDL is safe. Changing it is a
- * breaking operational decision, not a per-request value.
- */
-export const EXTRACT_SCHEMA = "extract";
+// Re-exported so every existing `import { EXTRACT_SCHEMA } from
+// "./extract-ddl.js"` keeps working; the definition lives in `schema-name.ts`
+// to keep the DDL → RLS import acyclic (see that file).
+export { EXTRACT_SCHEMA };
 
 /**
  * Current target schema version. Bump by one and append a matching
@@ -42,7 +49,7 @@ export const EXTRACT_SCHEMA = "extract";
  * applies every step whose `toVersion` is greater than the recorded version,
  * in ascending order.
  */
-export const EXTRACT_SCHEMA_VERSION = 5;
+export const EXTRACT_SCHEMA_VERSION = 6;
 
 /**
  * Well-known advisory-lock key for the extract migration runner. Distinct from
@@ -489,6 +496,106 @@ async function addVisionDailyBudget(client: MigrationClient): Promise<void> {
   `);
 }
 
+/** True when a (schema-qualified) relation exists in the current database. */
+async function relationExists(
+  client: MigrationClient,
+  table: string,
+): Promise<boolean> {
+  const res = await client.query(`SELECT to_regclass($1) AS t`, [table]);
+  const row = res.rows[0] as { t: unknown } | undefined;
+  return row != null && row.t != null;
+}
+
+/**
+ * Row level security (ADR 0061, WS-03-T05).
+ *
+ * Two column additions and the policy rollout. The column work always runs
+ * (additive, idempotent); the policies are gated on `isTenantRlsEnabled()` so a
+ * deliberate opt-out leaves the tables unguarded rather than half-guarded,
+ * matching Search's migration 12.
+ *
+ * Ordering within this step matters: the `erasure_ledger` backfill UPDATE runs
+ * BEFORE its policy exists, so it sees every row (the table owner is not yet
+ * subject to FORCE). The policy is created last. Every statement is idempotent
+ * (IF EXISTS / IF NOT EXISTS / NULL-guarded UPDATE / PK-shape check), so a
+ * re-run is a no-op.
+ *
+ * `uploads.created_by_tenant` stays nullable: sessions are short-lived
+ * (TTL-cleaned), so unattributable legacy rows age out rather than needing a
+ * backfill. `erasure_ledger.tenant_id` becomes NOT NULL with the `''` sentinel
+ * for legacy rows — permanently unreachable to real tenants (whose ids are
+ * non-empty), the fail-closed reading of "no owner".
+ */
+async function addRowLevelSecurity(client: MigrationClient): Promise<void> {
+  // ── uploads: ownership column, nullable (legacy sessions age out) ─────────
+  if (await relationExists(client, `${EXTRACT_SCHEMA}.uploads`)) {
+    await client.query(`
+      ALTER TABLE ${EXTRACT_SCHEMA}.uploads
+        ADD COLUMN IF NOT EXISTS created_by_tenant TEXT
+    `);
+  }
+
+  // ── erasure_ledger: tenant column + tenant-scoped primary key ─────────────
+  // The idempotency key is `erasure:<requestId>` with a caller-supplied
+  // requestId; two tenants reusing one would collide on the old (key) PK — one
+  // would win the other's row. The PK becomes (tenant_id, key), the same defect
+  // migration 12 fixed for vs_invocation_ledger.
+  if (await relationExists(client, `${EXTRACT_SCHEMA}.erasure_ledger`)) {
+    await client.query(`
+      ALTER TABLE ${EXTRACT_SCHEMA}.erasure_ledger
+        ADD COLUMN IF NOT EXISTS tenant_id TEXT
+    `);
+    await client.query(`
+      UPDATE ${EXTRACT_SCHEMA}.erasure_ledger
+         SET tenant_id = ''
+       WHERE tenant_id IS NULL
+    `);
+    await client.query(
+      `ALTER TABLE ${EXTRACT_SCHEMA}.erasure_ledger
+         ALTER COLUMN tenant_id SET NOT NULL`,
+    );
+    // Swap the primary key only while it is still the single-column one.
+    const pk = await client.query(
+      `SELECT c.conname, COUNT(*)::integer AS cols
+         FROM pg_constraint c
+        WHERE c.conrelid = '${EXTRACT_SCHEMA}.erasure_ledger'::regclass
+          AND c.contype = 'p'
+        GROUP BY c.conname`,
+    );
+    const existing = pk.rows[0] as
+      | { conname: string; cols: number }
+      | undefined;
+    if (existing && existing.cols !== 2) {
+      await client.query(
+        `ALTER TABLE ${EXTRACT_SCHEMA}.erasure_ledger
+           DROP CONSTRAINT "${existing.conname}"`,
+      );
+      await client.query(`
+        ALTER TABLE ${EXTRACT_SCHEMA}.erasure_ledger
+          ADD PRIMARY KEY (tenant_id, key)
+      `);
+    }
+  }
+
+  if (!isTenantRlsEnabled()) return;
+
+  // ── Direct policies on the tables that carry their own tenant column ──────
+  for (const table of Object.keys(EXTRACT_RLS_DIRECT_TABLES)) {
+    if (!(await relationExists(client, table))) continue;
+    for (const statement of extractDirectRlsStatements(table)) {
+      await client.query(statement);
+    }
+  }
+
+  // ── Join policies on the job-child tables (tenant inherited via job_id) ───
+  for (const table of EXTRACT_RLS_JOIN_TABLES) {
+    if (!(await relationExists(client, table))) continue;
+    for (const statement of extractJoinRlsStatements(table)) {
+      await client.query(statement);
+    }
+  }
+}
+
 export const EXTRACT_MIGRATIONS: ExtractMigrationStep[] = [
   {
     toVersion: 1,
@@ -518,6 +625,12 @@ export const EXTRACT_MIGRATIONS: ExtractMigrationStep[] = [
     description:
       "Vision daily budget: vision_daily_usage (task 7.7, requirement 5.8)",
     up: addVisionDailyBudget,
+  },
+  {
+    toVersion: 6,
+    description:
+      "Row level security: tenant column on uploads/erasure_ledger, isolation policy on jobs, the *_stages/docpass_state/*_outbox children (join policy) and vision_daily_usage (ADR 0061)",
+    up: addRowLevelSecurity,
   },
 ];
 
@@ -589,6 +702,14 @@ export async function applyPendingMigrations(
     const started = Date.now();
     await client.query("BEGIN");
     try {
+      // Migrations are a maintenance path, not a tenant path: once the
+      // isolation policies exist (migration 6), a step that reads or writes
+      // tenant-owned rows — a backfill, a reindex, a repair — would otherwise
+      // see nothing at all. The scope is transaction-local (`set_config(...,
+      // true)`), so it is dropped at COMMIT and the pooled client never
+      // carries it back to a request. Same reasoning as Search's migration
+      // runner (ADR 0061).
+      await setOperatorScope(client);
       await step.up(client);
       await recordExtractMigration(
         client,
