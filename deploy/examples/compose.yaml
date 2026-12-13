@@ -271,6 +271,14 @@ services:
       TENANT_ISOLATION_ENABLED: "false"
       ACL_REQUIRE_IDENTITY: "false"
       TRANSACTION_ENFORCEMENT: off
+      # The quickstart is single-tenant and connects as the container's
+      # POSTGRES_USER, which is a superuser — a role that bypasses every RLS
+      # policy. ADR 0061 makes Search refuse startup in that combination while
+      # TENANT_RLS_REQUIRED is on (its default), so the quickstart opts out
+      # deliberately, exactly as the refusal message suggests. Production
+      # tenant-isolated deployments keep the default and use the least-
+      # privilege role from rls-setup instead.
+      TENANT_RLS_REQUIRED: "false"
       # Mounts POST /ingest-file, which uploads a binary document to Extract and
       # starts a v2 job there (needs EXTRACT_DATABASE_URL on the extract side).
       CONVERTER_URL: http://extract:3000
