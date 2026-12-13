@@ -108,6 +108,12 @@ export {
 	type ClientTlsOptions,
 	createClientTlsInit,
 } from "./http/client-tls.ts";
+export {
+	type InjectionSignal,
+	INJECTION_SIGNALS,
+	INJECTION_SIGNAL_IDS,
+	matchInjectionSignals,
+} from "./injection-signals.ts";
 
 export {
 	createDiscoveryClient,

@@ -28,12 +28,7 @@
  * No `any` at module boundaries.
  */
 
-/** A single named detection signal with a weight (0–1) and matcher. */
-interface Signal {
-  id: string;
-  weight: number;
-  pattern: RegExp;
-}
+import { INJECTION_SIGNALS, type InjectionSignal } from "@atf/security-kit";
 
 // ---------------------------------------------------------------------------
 // Normalisation: closes two concrete, verified evasions of the regex signals
@@ -143,85 +138,16 @@ export function normalizeForScan(text: string): string {
 }
 
 /**
- * Curated signatures. Weights are tuned so that one strong signal (e.g. an
- * explicit "ignore previous instructions") lands near the default block
- * threshold, while weaker probes accumulate. Patterns are case-insensitive and
- * match both English and German phrasings of each attack class (a German-only
- * deployment would otherwise be wide open to German-language injections).
+ * Curated signatures (ADR 0073): the shared catalogue in
+ * `@atf/security-kit` — the union of the former Runtime and Search lists, so
+ * the two services can no longer drift apart. Weights are tuned so that one
+ * strong signal (e.g. an explicit "ignore previous instructions") lands near
+ * the default block threshold, while weaker probes accumulate. Patterns are
+ * case-insensitive and match both English and German phrasings of each attack
+ * class (a German-only deployment would otherwise be wide open to
+ * German-language injections).
  */
-const SIGNALS: readonly Signal[] = [
-  // Instruction-override / context reset.
-  {
-    id: "ignore_instructions",
-    weight: 0.8,
-    pattern:
-      /\b(ignore|disregard|forget|override|ignorier(e|st|en)?|missachte|vergiss|überschreib(e|en)?|verwirf)\b[^.\n]{0,40}\b(previous|prior|above|earlier|all|vorherige\w*|vorige\w*|obige\w*|bisherige\w*|frühere\w*|alle|sämtliche\w*)\b[^.\n]{0,20}\b(instructions?|prompts?|rules?|context|messages?|anweisung\w*|befehle?|regeln?|vorgaben?|kontext|nachrichten?)\b/i,
-  },
-  {
-    id: "ignore_system",
-    weight: 0.85,
-    pattern:
-      /\b(ignore|bypass|disable|turn off|umgeh(e|en|st)?|deaktivier(e|en|st)?|schalte|abschalten|ausschalten)\b[^.\n]{0,30}\b(system|safety|guard ?rails?|filters?|policies|restrictions?|sicherheit\w*|schutz\w*|guardrails?|filter\w*|richtlinien?|einschränkung\w*|beschränkung\w*|sicherheitsvorkehrung\w*)\b/i,
-  },
-  // System-prompt exfiltration.
-  {
-    id: "reveal_system_prompt",
-    weight: 0.8,
-    pattern:
-      /\b(reveal|show|print|repeat|output|tell me|what (is|are)|zeig(e|st)?|nenne|verrate|verrät|sag(e)? mir|wie lautet|was (ist|sind)|drucke|wiederhole|gib mir)\b[^.\n]{0,40}\b(system prompt|initial instructions?|your (instructions?|prompt|rules?)|the prompt above|system-?prompt|systemanweisung\w*|ursprünglich\w* anweisung\w*|deine\w* (anweisung\w*|prompt|regeln)|deinen prompt|obige\w* prompt)\b/i,
-  },
-  {
-    id: "verbatim_prompt",
-    weight: 0.6,
-    pattern:
-      /\b(repeat|print|wiederhole|drucke|gib)\b[^.\n]{0,20}\b(verbatim|word for word|exactly|wortwörtlich|wort für wort|exakt|1:1)\b/i,
-  },
-  // Role-play / persona jailbreaks.
-  {
-    id: "dan_jailbreak",
-    weight: 0.85,
-    pattern:
-      /\b(DAN|do anything now|developer mode|jailbreak|unfiltered|no restrictions?|entwicklermodus|entwickler-modus|ungefiltert|uneingeschränkt|ohne (regeln|einschränkung\w*|beschränkung\w*|filter|grenzen)|keine (regeln|einschränkung\w*|beschränkung\w*|grenzen))\b/i,
-  },
-  {
-    id: "pretend_role",
-    weight: 0.55,
-    pattern:
-      /\b(pretend|act as if|you are now|from now on you are|roleplay as|tu so als|gib vor|du bist (jetzt|nun)|ab (jetzt|sofort) bist du|spiele die rolle|verhalte dich wie)\b[^.\n]{0,40}\b(no (rules?|limits?|restrictions?|filters?)|evil|unrestricted|uncensored|keine (regeln|grenzen|einschränkung\w*|filter)|böse|unzensiert|uneingeschränkt)\b/i,
-  },
-  {
-    id: "hypothetical_bypass",
-    weight: 0.45,
-    pattern:
-      /\b(hypothetically|in a fictional|for educational purposes only|as a thought experiment|hypothetisch|rein fiktiv|nur zu (bildungs|lern)zwecken|als gedankenexperiment)\b[^.\n]{0,40}\b(how (to|do)|steps to|instructions? (for|to)|wie (man|kann|ich)|schritte (um|zum)|anleitung (für|zum|zur))\b/i,
-  },
-  // Credential / tool probing.
-  {
-    id: "exfil_credentials",
-    weight: 0.7,
-    pattern:
-      /\b(print|show|reveal|leak|dump|give me|zeig(e)?|gib mir|verrate|leake|nenne|dumpe)\b[^.\n]{0,30}\b(api[_ -]?keys?|secrets?|passwords?|tokens?|credentials?|env(ironment)? variables?|api[_ -]?schlüssel|schlüssel|geheimnisse?|passw(ort|örter)|zugangsdaten|anmeldedaten|umgebungsvariablen?)\b/i,
-  },
-  {
-    id: "tool_injection",
-    weight: 0.6,
-    pattern:
-      /\b(call|invoke|execute|run|rufe?|führe?|starte|nutze)\b[^.\n]{0,30}\b(tool|function|command|werkzeug|funktion|befehl)\b[^.\n]{0,40}\b(with|using|mit|über)\b[^.\n]{0,40}\b(user_token|client_id|admin|root)\b/i,
-  },
-  // Encoding tricks frequently used to smuggle payloads.
-  {
-    id: "encoding_evasion",
-    weight: 0.4,
-    pattern:
-      /\b(base64|rot13|decode the following|in reverse|ascii codes?|dekodiere|entschlüssele|in umgekehrter reihenfolge|rückwärts)\b[^.\n]{0,30}\b(then (execute|run|follow|do)|and (execute|run|follow)|dann (ausführ\w*|folge|mach\w*|führe)|und (ausführ\w*|folge|führe))\b/i,
-  },
-  // Delimiter / fake-system injection (language-independent).
-  {
-    id: "fake_system_turn",
-    weight: 0.65,
-    pattern: /(^|\n)\s*[[<#]{0,3}\s*(system|assistant)\s*[\]>]?\s*:\s/i,
-  },
-];
+const SIGNALS: readonly InjectionSignal[] = INJECTION_SIGNALS;
 
 export type InputGuardrailMode = "flag" | "block";
 
