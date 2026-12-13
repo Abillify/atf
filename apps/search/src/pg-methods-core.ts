@@ -10,7 +10,7 @@
  */
 
 import type { PoolClient } from "pg";
-import { type AccessScope, tenantScope } from "./access-scope.js";
+import { type AccessScope, operatorScope, tenantScope } from "./access-scope.js";
 import { AppError, buildUpsertSqlParts, collectionTableName, ensureCollectionConfigTable, ensureCollectionDDL, loadCollectionMeta, pushExtraParams, validateFtsLanguage, type CollectionMeta } from "./collection-ddl.js";
 import { deleteDocumentCascade, visualPagesExist } from "./revision-store.js";
 import { createHash, createHmac } from "node:crypto";
@@ -282,7 +282,14 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
       };
 
       const p = (async (): Promise<PostgresResponse<void>> => {
-        const result = await withClient(async (client) => {
+        // Schema DDL that can touch rows: `ensureCollectionDDL` recomputes the
+        // `ts_search` column of an EXISTING collection when its FTS language
+        // changed (Requirement 2.6) — an `UPDATE` over every tenant's rows. Under
+        // FORCE ROW LEVEL SECURITY that statement sees nothing without a scope,
+        // so the migration would silently no-op. It runs under the explicit
+        // operator context (ADR 0061), exactly like `setCollectionFtsLanguage`;
+        // `ensureCollectionDDL` joins this transaction instead of opening its own.
+        const result = await withTenantClient(operatorScope(), async (client) => {
           // The first collection has no metadata table yet. Initialize it before
           // reading its row; ensureCollectionDDL is idempotent and repeats this
           // setup inside its own DDL path.
