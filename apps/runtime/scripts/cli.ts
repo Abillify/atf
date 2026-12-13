@@ -34,6 +34,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { generateKeyPairSync } from "node:crypto";
 import { parseFlowFile, resolveConfigFile } from "../src/util/parse-flow-file.js";
 import { validateFlow } from "../src/graph/flow-validator.js";
 import { lintFlow, type LintOptions } from "../src/graph/flow-lint.js";
@@ -169,6 +170,8 @@ interface ParsedArgs {
   allowRaw: boolean;
   /** judge calibrate: JSON labels file with human vs judge verdicts. */
   labels?: string;
+  /** keys generate: which key to produce (currently: transaction). */
+  purpose?: string;
   /** policy suggest: exported debug traces, a file or a directory. */
   tracesPath?: string;
   /** policy prove: invariants file. */
@@ -232,6 +235,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (a === "--append") { result.append = true; i++; continue; }
     if (a === "--allow-raw") { result.allowRaw = true; i++; continue; }
     if (a === "--labels" && i + 1 < args.length) { result.labels = args[++i] ?? ""; i++; continue; }
+    if (a === "--purpose" && i + 1 < args.length) { result.purpose = args[++i] ?? ""; i++; continue; }
     if (a === "--invariants" && i + 1 < args.length) { result.invariants = args[++i] ?? ""; i++; continue; }
     if (a === "--tools" && i + 1 < args.length) { result.toolsFile = args[++i] ?? ""; i++; continue; }
     if (a === "--tool-authz" && i + 1 < args.length) { result.toolAuthzFile = args[++i] ?? ""; i++; continue; }
@@ -2153,6 +2157,67 @@ async function cmdJudgeCalibrate(args: ParsedArgs): Promise<number> {
 }
 
 // ---------------------------------------------------------------------------
+// keys generate
+// ---------------------------------------------------------------------------
+
+/**
+ * `keys generate --purpose transaction` (ADR 0063): produce the PKCS8 PEM
+ * signing key the production profile requires for asymmetric transaction
+ * tokens. The private key goes to stdout (pipe it into a file) or to
+ * `--out <file>` with mode 0600; it is never echoed to stderr or logs.
+ */
+function cmdKeysGenerate(args: ParsedArgs): number {
+  const sub = args.positional.shift();
+  if (sub !== "generate") {
+    console.error(`${fail} Unknown keys subcommand: ${sub ?? "(none)"} — expected "generate"`);
+    return 1;
+  }
+  if (args.purpose !== "transaction") {
+    console.error(
+      `${fail} keys generate requires --purpose transaction (got ${args.purpose ? `--purpose ${args.purpose}` : "no --purpose"}).`,
+    );
+    return 2;
+  }
+  const { privateKey } = generateKeyPairSync("ed25519", {
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  if (args.out) {
+    const outPath = path.resolve(args.out);
+    if (fs.existsSync(outPath)) {
+      console.error(
+        `${fail} Refusing to overwrite the existing key file ${outPath}.`,
+      );
+      return 2;
+    }
+    try {
+      // Open with 0600 from the start so the key is never world-readable,
+      // even between write and chmod.
+      fs.writeFileSync(outPath, privateKey, { mode: 0o600 });
+    } catch (err) {
+      console.error(
+        `${fail} Failed to write ${outPath}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return 2;
+    }
+    console.error(
+      `${ok} Ed25519 PKCS8 key written to ${outPath} (mode 0600). Set ` +
+        "TRANSACTION_SIGNING_KEY_FILE to this path (or TRANSACTION_SIGNING_KEY " +
+        "to the PEM) and TRANSACTION_SIGNING_ALG=EdDSA; see " +
+        "docs/runbooks/transaction-token-rotation.md.",
+    );
+    return 0;
+  }
+  process.stdout.write(privateKey);
+  console.error(
+    `${ok} Generated an Ed25519 PKCS8 key on stdout. Store it with mode 0600, ` +
+      "set TRANSACTION_SIGNING_KEY (or TRANSACTION_SIGNING_KEY_FILE) and " +
+      "TRANSACTION_SIGNING_ALG=EdDSA; see docs/runbooks/transaction-token-rotation.md.",
+  );
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
 // Help
 // ---------------------------------------------------------------------------
 
@@ -2179,6 +2244,7 @@ ${bold("Commands:")}
   ${bold("policy suggest")}               Suggest a tool policy in observe mode from exported debug traces (--traces, --tools, --out)
   ${bold("policy prove")}                 Check invariants over tools, flows and policies by bounded enumeration (--invariants, --flows-dir, --tools, --signing-key-file, --out)
   ${bold("judge calibrate")}              Score judge verdicts against human labels: Cohen's κ + Spearman ρ (--labels <file>)
+  ${bold("keys generate")}                Generate a signing key (--purpose transaction: Ed25519 PKCS8 PEM for TRANSACTION_SIGNING_KEY)
 
 ${bold("Options:")}
   --server <url>                    Backend base URL (default: AIPERATOR_SERVER env or http://localhost:3000)
@@ -2230,6 +2296,7 @@ ${bold("Examples:")}
   bun run scripts/cli.ts citations impact --base-ref doc-42 --out citation-impact.json
   bun run scripts/cli.ts bench capture --execution 0f2a... --out flows/bench/my-flow.bench.yaml
   bun run scripts/cli.ts bench capture --execution 0f2a... --execution 7c9b... --out flows/bench/my-flow.bench.yaml --append
+  bun run scripts/cli.ts keys generate --purpose transaction --out transaction-signing-key.pem
 `);
 }
 
@@ -2331,6 +2398,9 @@ async function main(): Promise<void> {
       }
       break;
     }
+    case "keys":
+      exitCode = cmdKeysGenerate(args);
+      break;
     default:
       console.error(`${fail} Unknown command: ${args.command}`);
       showHelp();
