@@ -33,27 +33,49 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
 
       - id: guard
-        name: Enforce exact SHA, main ancestry, package version, and successful CI
+        name: Enforce exact SHA, branch ancestry, package version, and successful CI
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-list -n 1 "$GITHUB_REF_NAME")" = "$GITHUB_SHA"
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
           version="$(bun -e 'console.log((await Bun.file("package.json").json()).version)')"
           test "$GITHUB_REF_NAME" = "v$version"
+
+          # A release is tagged either on main, or on the maintenance branch
+          # release/X.Y whose minor matches the tag (ADR 0062: pre-1.0 minors
+          # and designated LTS minors get patch releases from their branch).
+          # The ancestry and CI checks then run against that branch instead of
+          # main — nothing else in this workflow changes for a maintenance
+          # release, and a 0.37.x fix cannot hide behind release/0.36. main is
+          # preferred: a SHA that is on main is a main release, even if some
+          # maintenance branch also descends from it.
+          minor="$(printf '%s' "$version" | cut -d. -f1,2)"
+          ci_branch="main"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            for ref in $(git for-each-ref --format='%(refname)' "refs/remotes/origin/release/$minor"); do
+              if git merge-base --is-ancestor "$GITHUB_SHA" "$ref"; then
+                ci_branch="release/$minor"
+              fi
+            done
+            if [ "$ci_branch" != "release/$minor" ]; then
+              echo "$GITHUB_SHA is on neither origin/main nor origin/release/$minor." >&2
+              exit 1
+            fi
+            echo "Maintenance release: $GITHUB_SHA is on origin/$ci_branch"
+          fi
 
           ci_ok=false
           for attempt in $(seq 1 30); do
             if test "$(gh api --method GET \
               "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-              -f branch=main -f event=push -f per_page=100 \
+              -f branch="$ci_branch" -f event=push -f per_page=100 \
               --jq ".workflow_runs | any(.head_sha == \"$GITHUB_SHA\" and .status == \"completed\" and .conclusion == \"success\")")" = true; then
               ci_ok=true
               break
             fi
-            echo "Waiting for successful CI push run for $GITHUB_SHA (attempt $attempt/30)"
+            echo "Waiting for successful CI push run for $GITHUB_SHA on $ci_branch (attempt $attempt/30)"
             sleep 20
           done
           test "$ci_ok" = true
