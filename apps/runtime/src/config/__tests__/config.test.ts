@@ -57,6 +57,9 @@ beforeEach(() => {
   delete process.env.TLS_CERT_FILE;
   delete process.env.TLS_KEY_FILE;
   delete process.env.TLS_CLIENT_CA_FILE;
+  delete process.env.TLS_CLIENT_CERT_FILE;
+  delete process.env.TLS_CLIENT_KEY_FILE;
+  delete process.env.TLS_CA_FILE;
   // Keep configuration tests independent of the repository's flows/mcp.yaml.
   // The loader uses ./flows by default, which is intentionally populated in
   // production and would otherwise add real MCP servers to these env tests.
@@ -1461,6 +1464,59 @@ describe("server TLS (WS16-T02, ADR 0070)", () => {
     });
     expect(stderrOutput.join("")).toContain(
       "TLS_CERT_FILE and TLS_KEY_FILE must be set together",
+    );
+  });
+});
+
+// WS16-T04 (ADR 0070): client TLS for the Runtime's own outbound calls —
+// TLS_CLIENT_CERT_FILE + TLS_CLIENT_KEY_FILE present a client certificate
+// (mTLS SVID) to Gate/Search, TLS_CA_FILE trusts a private CA on top of the
+// platform roots. A half-configured client certificate must fail startup.
+describe("client TLS for egress (WS16-T04, ADR 0070)", () => {
+  test("clientTls is null without any client TLS variables", () => {
+    expect(loadConfig().clientTls).toBeNull();
+  });
+
+  test("treats empty client TLS values as unset", () => {
+    process.env.TLS_CLIENT_CERT_FILE = "";
+    process.env.TLS_CLIENT_KEY_FILE = "  ";
+    process.env.TLS_CA_FILE = "";
+    expect(loadConfig().clientTls).toBeNull();
+  });
+
+  test("reads client cert, key and CA into the clientTls config", () => {
+    const config = expectConfigSuccess({
+      TLS_CLIENT_CERT_FILE: "/run/secrets/svid.pem",
+      TLS_CLIENT_KEY_FILE: "/run/secrets/svid-key.pem",
+      TLS_CA_FILE: "/etc/tls/workload-ca.pem",
+    });
+    expect(config.clientTls).toEqual({
+      clientCertFile: "/run/secrets/svid.pem",
+      clientKeyFile: "/run/secrets/svid-key.pem",
+      caCertFile: "/etc/tls/workload-ca.pem",
+    });
+  });
+
+  test("TLS_CA_FILE alone is valid (private CA, no client certificate)", () => {
+    const config = expectConfigSuccess({ TLS_CA_FILE: "/etc/tls/workload-ca.pem" });
+    expect(config.clientTls).toEqual({ caCertFile: "/etc/tls/workload-ca.pem" });
+  });
+
+  test("refuses TLS_CLIENT_CERT_FILE without TLS_CLIENT_KEY_FILE", () => {
+    const { stderrOutput } = expectConfigFailure({
+      TLS_CLIENT_CERT_FILE: "/run/secrets/svid.pem",
+    });
+    expect(stderrOutput.join("")).toContain(
+      "TLS_CLIENT_CERT_FILE and TLS_CLIENT_KEY_FILE must be set together",
+    );
+  });
+
+  test("refuses TLS_CLIENT_KEY_FILE without TLS_CLIENT_CERT_FILE", () => {
+    const { stderrOutput } = expectConfigFailure({
+      TLS_CLIENT_KEY_FILE: "/run/secrets/svid-key.pem",
+    });
+    expect(stderrOutput.join("")).toContain(
+      "TLS_CLIENT_CERT_FILE and TLS_CLIENT_KEY_FILE must be set together",
     );
   });
 });

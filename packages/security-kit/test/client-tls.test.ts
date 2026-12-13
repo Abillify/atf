@@ -15,8 +15,13 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import nodeTls from "node:tls";
 import { afterAll, describe, expect, test } from "bun:test";
-import { ClientTlsConfigError, createClientTlsInit } from "../src/index.js";
+import {
+	ClientTlsConfigError,
+	createClientTlsInit,
+	readClientTlsConnect,
+} from "../src/index.js";
 
 describe("createClientTlsInit (unit)", () => {
   test("returns undefined when nothing is configured", () => {
@@ -37,6 +42,38 @@ describe("createClientTlsInit (unit)", () => {
   test("an unreadable client certificate raises ClientTlsConfigError", () => {
     expect(() =>
       createClientTlsInit({ clientCertFile: "/nonexistent/client.pem" }),
+    ).toThrow(ClientTlsConfigError);
+  });
+});
+
+// WS16-T04 (ADR 0070): the node:https-shaped reader behind createClientTlsInit
+// and the Runtime Egress_Guard's agents.
+describe("readClientTlsConnect (unit)", () => {
+  test("returns undefined when nothing is configured", () => {
+    expect(readClientTlsConnect(null)).toBeUndefined();
+    expect(readClientTlsConnect(undefined)).toBeUndefined();
+    expect(readClientTlsConnect({})).toBeUndefined();
+  });
+
+  test("ca keeps the bundled roots and appends the custom CA", () => {
+    const dirRead = mkdtempSync(join(tmpdir(), "atf-client-tls-read-"));
+    try {
+      const caPath = join(dirRead, "ca.pem");
+      writeFileSync(caPath, "-----BEGIN CERTIFICATE-----\ncustom\n");
+      const connect = readClientTlsConnect({ caCertFile: caPath });
+      const cas = connect?.ca ?? [];
+      expect(cas.length).toBeGreaterThan(nodeTls.rootCertificates.length);
+      expect(cas[cas.length - 1]).toContain("custom");
+      expect(connect?.cert).toBeUndefined();
+      expect(connect?.key).toBeUndefined();
+    } finally {
+      rmSync(dirRead, { recursive: true, force: true });
+    }
+  });
+
+  test("an unreadable client key raises ClientTlsConfigError", () => {
+    expect(() =>
+      readClientTlsConnect({ clientKeyFile: "/nonexistent/key.pem" }),
     ).toThrow(ClientTlsConfigError);
   });
 });

@@ -812,6 +812,12 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
     "SECRET. Private key (PEM) of the HTTPS listener; with TLS_CERT_FILE switches the server to TLS",
   TLS_CLIENT_CA_FILE:
     "CA bundle (PEM) for verifying client certificates (mTLS) on the HTTPS listener",
+  TLS_CLIENT_CERT_FILE:
+    "Client certificate (PEM) the Runtime presents to its outbound HTTPS calls (mTLS toward Gate/Search, typically a workload-identity SVID); with TLS_CLIENT_KEY_FILE",
+  TLS_CLIENT_KEY_FILE:
+    "SECRET. Private key (PEM) for TLS_CLIENT_CERT_FILE; with it the Runtime's outbound HTTPS calls present a client certificate",
+  TLS_CA_FILE:
+    "Additional CA bundle (PEM) the Runtime trusts for its outbound HTTPS calls (private CA for Gate/Search); platform root certificates stay trusted, verification is never disabled",
   TRUST_PROXY:
     "Trust `X-Forwarded-*` from a reverse proxy (client IP for rate limits, HTTPS detection for Secure cookies). Default `false`; enable only behind a proxy that sets them",
   RATE_LIMIT: "Requests per minute per client IP; `0` disables. Default 120",

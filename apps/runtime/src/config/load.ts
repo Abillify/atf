@@ -200,6 +200,30 @@ export function loadConfig(): AppConfig {
         }
       : null;
 
+  // Client TLS for outbound calls (ADR 0070, WS16-T04): a lone client cert or
+  // key is a misconfiguration; TLS_CA_FILE alone is valid (private CA, no
+  // client certificate).
+  if (
+    (env.TLS_CLIENT_CERT_FILE === undefined) !==
+    (env.TLS_CLIENT_KEY_FILE === undefined)
+  ) {
+    process.stderr.write(
+      `[Config] TLS_CLIENT_CERT_FILE and TLS_CLIENT_KEY_FILE must be set together\n`,
+    );
+    process.exit(1);
+  }
+  const clientTls =
+    env.TLS_CLIENT_CERT_FILE !== undefined &&
+    env.TLS_CLIENT_KEY_FILE !== undefined
+      ? {
+          clientCertFile: env.TLS_CLIENT_CERT_FILE,
+          clientKeyFile: env.TLS_CLIENT_KEY_FILE,
+          ...(env.TLS_CA_FILE !== undefined ? { caCertFile: env.TLS_CA_FILE } : {}),
+        }
+      : env.TLS_CA_FILE !== undefined
+        ? { caCertFile: env.TLS_CA_FILE }
+        : null;
+
   // Publish the named endpoints BEFORE anything resolves a provider reference,
   // then verify every reference actually resolves. Provider names are validated
   // here (not in EnvSchema) because their valid set is PROVIDERS in this same
@@ -286,6 +310,7 @@ export function loadConfig(): AppConfig {
     ...(profile !== undefined ? { profile } : {}),
     port: env.PORT,
     tls: serverTls,
+    clientTls,
     flowsDir: env.FLOWS_DIR,
     ...(env.PLUGINS_DIR !== undefined ? { pluginsDir: env.PLUGINS_DIR } : {}),
     ...(env.PLUGINS_ALLOWLIST !== undefined

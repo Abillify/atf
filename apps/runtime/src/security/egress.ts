@@ -49,10 +49,13 @@ import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import {
 	type CidrRange,
+	type ClientTlsConnect,
+	type ClientTlsOptions,
 	isAddressInCidr,
 	isAlwaysForbiddenAddress,
 	isForbiddenAddress as kitIsForbiddenAddress,
 	partitionAllowlistEntries,
+	readClientTlsConnect,
 } from "@atf/security-kit";
 
 const METADATA_HOSTS = new Set([
@@ -94,6 +97,15 @@ export interface RuntimeEgressOptions {
 	allowLoopback?: boolean;
 	/** Default redirect policy when the caller does not set `init.redirect`. */
 	redirect?: "follow" | "manual" | "error";
+	/**
+	 * Client TLS for outbound HTTPS (ADR 0070, WS16-T04): a client
+	 * certificate (typically a workload-identity SVID) presented to every
+	 * server that requests one, and/or an additional private CA to trust.
+	 * The platform root certificates stay trusted alongside `caCertFile`;
+	 * verification is never disabled. Read once at construction — an
+	 * unreadable file fails startup, not the first request.
+	 */
+	clientTls?: ClientTlsOptions | null;
 }
 
 export interface RuntimeEgress {
@@ -166,6 +178,11 @@ export function createRuntimeEgress(
 	const timeoutMs = options.timeoutMs ?? 0;
 	const allowLoopback = options.allowLoopback ?? false;
 	const defaultRedirect = options.redirect ?? "follow";
+	// Client TLS (ADR 0070, WS16-T04): read once so a missing file fails at
+	// startup (composition root) instead of on the first outbound request.
+	const clientConnect: ClientTlsConnect | undefined = readClientTlsConnect(
+		options.clientTls,
+	);
 
 	const validate = (url: URL): string | null => {
 		const blocked = checkUrl(url.toString(), allowedHosts);
@@ -203,16 +220,34 @@ export function createRuntimeEgress(
 		allowedPrivateCidrs.some((range) => isAddressInCidr(address, range));
 
 	// Created once per egress instance on first use; only requests that opt out
-	// of keep-alive use them. Keep-alive requests pass no agent (global default).
+	// of keep-alive use them. Keep-alive requests pass no agent (global
+	// default) — unless client TLS is configured, in which case they need a
+	// dedicated keep-alive agent carrying the client certificate
+	// (ADR 0070, WS16-T04). `{ ...undefined }` spreads to nothing, so without
+	// client TLS the agents stay exactly as before.
 	let noKeepAliveAgents: { http: HttpAgent; https: HttpsAgent } | undefined;
 	const noKeepAliveAgent = (protocol: string): HttpAgent | HttpsAgent => {
 		noKeepAliveAgents ??= {
 			http: new HttpAgent({ keepAlive: false }),
-			https: new HttpsAgent({ keepAlive: false }),
+			https: new HttpsAgent({ keepAlive: false, ...clientConnect }),
 		};
 		return protocol === "https:"
 			? noKeepAliveAgents.https
 			: noKeepAliveAgents.http;
+	};
+	let keepAliveHttpsAgent: HttpsAgent | undefined;
+	/** The agent for one request, or `undefined` for the global default. */
+	const agentFor = (
+		protocol: string,
+		keepAlive: boolean,
+	): HttpAgent | HttpsAgent | undefined => {
+		if (!keepAlive) return noKeepAliveAgent(protocol);
+		if (protocol !== "https:" || clientConnect === undefined) return undefined;
+		keepAliveHttpsAgent ??= new HttpsAgent({
+			keepAlive: true,
+			...clientConnect,
+		});
+		return keepAliveHttpsAgent;
 	};
 
 	const singleRequest = (
@@ -247,7 +282,8 @@ export function createRuntimeEgress(
 					method,
 					headers: requestHeaders,
 					signal,
-					...(keepAlive ? {} : { agent: noKeepAliveAgent(url.protocol) }),
+					// `undefined` keeps the global default agent (plain keep-alive).
+					agent: agentFor(url.protocol, keepAlive),
 					lookup: async (
 						_hostname: string,
 						lookupOptions: { all?: boolean },

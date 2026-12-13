@@ -105,8 +105,10 @@ export {
 } from "./headers.ts";
 export {
 	ClientTlsConfigError,
+	type ClientTlsConnect,
 	type ClientTlsOptions,
 	createClientTlsInit,
+	readClientTlsConnect,
 } from "./http/client-tls.ts";
 
 export {

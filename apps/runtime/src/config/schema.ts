@@ -27,7 +27,7 @@ import {
 } from "./proxy-endpoints.js";
 import { z } from "zod";
 import { AlertSinksSchema } from "../alerting/alert-types.js";
-import type { OperationalProfile, ServerTlsConfig } from "@atf/security-kit";
+import type { ClientTlsOptions, OperationalProfile, ServerTlsConfig } from "@atf/security-kit";
 import type { ProviderKeys } from "../graph/provider-key-pool.js";
 import {
   DEFAULT_APPROVAL_MESSAGE_LOCALE,
@@ -293,6 +293,14 @@ export interface AppConfig {
    * Search and Extract.
    */
   tls?: ServerTlsConfig | null;
+  /**
+   * Optional client TLS for the Runtime's own outbound calls (ADR 0070,
+   * WS16-T04): `TLS_CLIENT_CERT_FILE` + `TLS_CLIENT_KEY_FILE` present a client
+   * certificate (mTLS) to Gate/Search, `TLS_CA_FILE` trusts a private CA for
+   * those servers. `null`/unset keeps the platform default trust store with no
+   * client certificate. Paths only, never secret pointers (ADR 0040).
+   */
+  clientTls?: ClientTlsOptions | null;
   flowsDir: string;
   pluginsDir?: string;
   pluginsAllowlist?: string[];
@@ -1381,6 +1389,30 @@ export const EnvSchema = z.object({
       raw !== undefined && raw.trim().length > 0 ? raw : undefined,
     ),
   TLS_CLIENT_CA_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
+  // Client TLS for the Runtime's own outbound calls (ADR 0070, WS16-T04):
+  // TLS_CLIENT_CERT_FILE + TLS_CLIENT_KEY_FILE present a client certificate
+  // (mTLS, typically a workload-identity SVID) to Gate/Search and the other
+  // guarded egress targets; TLS_CA_FILE additionally trusts a private CA for
+  // those servers on top of the platform roots. Pairing is enforced in
+  // load.ts. Path values, never secret pointers (ADR 0040).
+  TLS_CLIENT_CERT_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
+  TLS_CLIENT_KEY_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
+  TLS_CA_FILE: z
     .string()
     .optional()
     .transform((raw): string | undefined =>

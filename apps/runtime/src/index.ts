@@ -138,6 +138,9 @@ if (import.meta.main) {
     maxResponseBytes: config.egressMaxResponseBytes,
     timeoutMs: config.egressTimeoutMs,
     allowLoopback: (config.appEnv ?? "development") !== "production",
+    // Client mTLS toward Gate/Search & co (ADR 0070, WS16-T04). Unset keeps
+    // the platform default trust store with no client certificate.
+    clientTls: config.clientTls ?? null,
   });
 
   // 2. Logger + tracer

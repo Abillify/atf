@@ -44,6 +44,48 @@ function readPem(filePath: string, label: string): string {
 }
 
 /**
+ * The TLS material behind {@link ClientTlsOptions}, read once into the shape
+ * `node:https` agents and `connect` options take. `ca` is a `string[]` (the
+ * custom CA plus the bundled roots), `cert`/`key` are PEM strings.
+ */
+export interface ClientTlsConnect {
+  ca?: string[];
+  cert?: string;
+  key?: string;
+}
+
+/**
+ * Read the configured client TLS files into a `connect` object for
+ * `node:https` agents (the transport the Runtime Egress_Guard uses) or
+ * undici. Returns `undefined` when no option is set, so callers keep the
+ * platform default trust store and can spread the result unconditionally.
+ *
+ * `ca` replaces the default trust store, so the bundled roots are added back
+ * explicitly to keep public CAs working (mirrors outpost-core). SPIFFE SVIDs
+ * work through ordinary chain trust via `caCertFile`; URI SAN validation is
+ * performed by the TLS stack and cannot be disabled here.
+ *
+ * @throws {ClientTlsConfigError} when a configured PEM file cannot be read.
+ */
+export function readClientTlsConnect(
+  options: ClientTlsOptions | null | undefined,
+): ClientTlsConnect | undefined {
+  const caPath = options?.caCertFile;
+  const certPath = options?.clientCertFile;
+  const keyPath = options?.clientKeyFile;
+  if (!nonEmpty(caPath) && !nonEmpty(certPath) && !nonEmpty(keyPath)) {
+    return undefined;
+  }
+  const connect: ClientTlsConnect = {};
+  if (nonEmpty(caPath)) {
+    connect.ca = [...nodeTls.rootCertificates, readPem(caPath, "CA certificate")];
+  }
+  if (nonEmpty(certPath)) connect.cert = readPem(certPath, "client certificate");
+  if (nonEmpty(keyPath)) connect.key = readPem(keyPath, "client key");
+  return connect;
+}
+
+/**
  * Build a `RequestInit` fragment that enables custom TLS trust / mTLS for
  * `fetch()` on both Bun and Node.
  *
@@ -55,28 +97,8 @@ function readPem(filePath: string, label: string): string {
 export function createClientTlsInit(
   options: ClientTlsOptions | null | undefined,
 ): RequestInit | undefined {
-  const caPath = options?.caCertFile;
-  const certPath = options?.clientCertFile;
-  const keyPath = options?.clientKeyFile;
-  if (!nonEmpty(caPath) && !nonEmpty(certPath) && !nonEmpty(keyPath)) {
-    return undefined;
-  }
-
-  // `ca` replaces the default trust store, so the bundled roots are added
-  // back explicitly to keep public CAs working (mirrors outpost-core).
-  const ca = nonEmpty(caPath)
-    ? [...nodeTls.rootCertificates, readPem(caPath, "CA certificate")]
-    : undefined;
-  const cert = nonEmpty(certPath)
-    ? readPem(certPath, "client certificate")
-    : undefined;
-  const key = nonEmpty(keyPath) ? readPem(keyPath, "client key") : undefined;
-
-  const connect: { ca?: string[]; cert?: string; key?: string } = {};
-  if (ca !== undefined) connect.ca = ca;
-  if (cert !== undefined) connect.cert = cert;
-  if (key !== undefined) connect.key = key;
-
+  const connect = readClientTlsConnect(options);
+  if (connect === undefined) return undefined;
   // The cast is needed because neither extension is part of the standard
   // `RequestInit` type.
   return {
