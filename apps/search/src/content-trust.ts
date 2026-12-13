@@ -43,6 +43,29 @@ export function assessInjectionRisk(text: string | null | undefined): InjectionA
   return { risk: signals.length > 0 ? "suspected" : "none", signals };
 }
 
+/**
+ * Regex hint OR-ed with the stored ingest-time classifier score (ADR 0073,
+ * Decision 5): `suspected` when the query-time regex matches **or** the
+ * stored `injection_score` is at or above `threshold`. A `null`/`undefined`
+ * score means "not classified" and never fires; a `null`/`undefined`
+ * threshold disables the score leg (behaviour identical to
+ * {@link assessInjectionRisk}).
+ */
+export function assessInjectionRiskWithScore(
+  text: string | null | undefined,
+  injectionScore: number | null | undefined,
+  threshold: number | null | undefined,
+): InjectionAssessment {
+  const base = assessInjectionRisk(text);
+  if (base.risk === "suspected") return base;
+  const scoreFires =
+    threshold != null &&
+    typeof injectionScore === "number" &&
+    Number.isFinite(injectionScore) &&
+    injectionScore >= threshold;
+  return scoreFires ? { risk: "suspected", signals: base.signals } : base;
+}
+
 /** Per-hit labels, spread into a result object. */
 export function trustLabels(text: string | null | undefined): {
   content_trust: typeof CONTENT_TRUST;
@@ -51,6 +74,28 @@ export function trustLabels(text: string | null | undefined): {
   return {
     content_trust: CONTENT_TRUST,
     injection_risk: assessInjectionRisk(text).risk,
+  };
+}
+
+/**
+ * Per-hit labels for search hits that carry the stored classifier score:
+ * `injection_risk` ORs the score in, and the score itself is echoed as
+ * `injection_score` (`null` when absent) so consumers can apply their own
+ * threshold (ADR 0073, Decision 5).
+ */
+export function trustLabelsWithScore(
+  text: string | null | undefined,
+  injectionScore: number | null | undefined,
+  threshold: number | null | undefined,
+): {
+  content_trust: typeof CONTENT_TRUST;
+  injection_risk: InjectionRisk;
+  injection_score: number | null;
+} {
+  return {
+    content_trust: CONTENT_TRUST,
+    injection_risk: assessInjectionRiskWithScore(text, injectionScore, threshold).risk,
+    injection_score: injectionScore ?? null,
   };
 }
 
@@ -67,6 +112,23 @@ export function aggregateTrustLabels(
     content_trust: CONTENT_TRUST,
     injection_risk: risks.includes("suspected") ? "suspected" : "none",
   };
+}
+
+/**
+ * Response-level labels from per-hit texts and stored scores: the worst hit
+ * decides, where a hit is suspected on the regex OR a score at or above
+ * `threshold` (ADR 0073, Decision 5).
+ */
+export function responseTrustLabelsWithScores(
+  texts: ReadonlyArray<string | null | undefined>,
+  scores: ReadonlyArray<number | null | undefined>,
+  threshold: number | null | undefined,
+): ReturnType<typeof aggregateTrustLabels> {
+  return aggregateTrustLabels(
+    texts.map((text, i) =>
+      assessInjectionRiskWithScore(text, scores[i], threshold).risk,
+    ),
+  );
 }
 
 /** Response-level labels computed straight from the returned texts. */

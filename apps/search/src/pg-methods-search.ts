@@ -409,6 +409,11 @@ export function createSearchMethods(ctx: PgFactoryCtx) {
             modified: row.modified as Date,
             valid_from: (row.valid_from as Date | null) ?? null,
             effective_valid_from: row.effective_valid_from as Date,
+            // ADR 0073: always present, null when the unit was never scored.
+            injection_score:
+              row.injection_score != null
+                ? parseFloat(row.injection_score)
+                : null,
             ...(typeof row.revision_id === "string" && row.revision_id !== ""
               ? { revision_id: row.revision_id as string }
               : {}),

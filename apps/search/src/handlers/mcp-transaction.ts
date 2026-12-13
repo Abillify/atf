@@ -20,7 +20,10 @@ import { parseRfc3339DateTime } from "../rfc3339.js";
 import { canonicalActionContractHash, enforceRetrievalBudget, getTransactionContext, stableHash, transactionCorrelation } from "../transaction-context.js";
 import { clampQuery, DEFAULT_MAX_QUERY_CHARS } from "../query-limits.js";
 import { rerankResultsWithStatus } from "./search.js";
-import { aggregateTrustLabels, trustLabels } from "../content-trust.js";
+import {
+  aggregateTrustLabels,
+  trustLabelsWithScore,
+} from "../content-trust.js";
 import { signEvidencePack } from "../evidence-signing.js";
 import type { McpToolContext } from "./mcp-tool-ctx.js";
 
@@ -39,6 +42,7 @@ export function registerTransactionTools(opts: McpToolContext): void {
     candidateMultiplier = 4,
     maxQueryChars = DEFAULT_MAX_QUERY_CHARS,
     evidenceSigningKey = null,
+    injectionScoreThreshold = null,
     authorize,
     emitQueryActivity,
   } = opts;
@@ -110,7 +114,8 @@ export function registerTransactionTools(opts: McpToolContext): void {
         const chunk = hit.chunk?.chunk_index ?? 0;
         const version = typeof hit.metadata?.["version"] === "string" ? hit.metadata["version"] : hit.modified.toISOString();
         const contentHash = stableHash(hit.content);
-        return { evidenceId: stableHash(`${col}\n${hit.reference}\n${chunk}\n${version}\n${contentHash}\n${hit.effective_valid_from.toISOString()}`), collection: col, reference: hit.reference, chunk, version, score: hit.score, content: hit.content, ...trustLabels(hit.content), contentHash, queryHash, retrievedAt, valid_from: hit.valid_from?.toISOString() ?? null, effective_valid_from: hit.effective_valid_from.toISOString(), temporal_mode: { include_all_versions: include_all_versions ?? false, valid_at: parseRfc3339DateTime(valid_at) ?? null }, evidence: hit.evidence, asset_url: hit.asset_url, invocationId: transaction?.invocationId, executionId: transaction?.executionId, traceId: transaction?.trace.traceId };
+        // ADR 0073: the stored ingest-time score ORs with the query-time regex.
+        return { evidenceId: stableHash(`${col}\n${hit.reference}\n${chunk}\n${version}\n${contentHash}\n${hit.effective_valid_from.toISOString()}`), collection: col, reference: hit.reference, chunk, version, score: hit.score, content: hit.content, ...trustLabelsWithScore(hit.content, hit.injection_score, injectionScoreThreshold), contentHash, queryHash, retrievedAt, valid_from: hit.valid_from?.toISOString() ?? null, effective_valid_from: hit.effective_valid_from.toISOString(), temporal_mode: { include_all_versions: include_all_versions ?? false, valid_at: parseRfc3339DateTime(valid_at) ?? null }, evidence: hit.evidence, asset_url: hit.asset_url, invocationId: transaction?.invocationId, executionId: transaction?.executionId, traceId: transaction?.trace.traceId };
       });
       emitQueryActivity({ tool: "retrieve_evidence", summary: `${evidence.length} evidence items from ${col}`, status: "ok", startTime, detail: { collection: col, count: evidence.length, queryHash, evidenceIds: evidence.map((item) => item.evidenceId) } });
       return { content: [{ type: "text", text: JSON.stringify({ evidence, count: evidence.length, ...aggregateTrustLabels(evidence.map((item) => item.injection_risk)), queryHash, retrievedAt, ...(transaction ? { actionContractHash: canonicalActionContractHash(transaction) } : {}), ...transactionCorrelation() }) }] };

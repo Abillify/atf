@@ -746,6 +746,7 @@ export function createApp(
       minRerankScore: config.minRerankScore,
       maxQueryChars: config.maxQueryChars,
       groupMaxChunksPerDocument: config.groupMaxChunksPerDocument,
+      injectionScoreThreshold: config.injectionScoreThreshold,
     },
   );
   // Token counter used by the full multi-level unit builder to size
@@ -776,6 +777,7 @@ export function createApp(
       minRerankScore: config.minRerankScore,
       maxQueryChars: config.maxQueryChars,
       groupMaxChunksPerDocument: config.groupMaxChunksPerDocument,
+      injectionScoreThreshold: config.injectionScoreThreshold,
     },
   );
   const retrieveV2Handler = createRetrieveV2Handler(
@@ -791,6 +793,7 @@ export function createApp(
       tokenCounter: unitTokenCounter,
       decomposeClient,
       maxQueryChars: config.maxQueryChars,
+      injectionScoreThreshold: config.injectionScoreThreshold,
     },
   );
   const deleteHandler = createDeleteHandler(postgresClient, logger);
@@ -1011,6 +1014,7 @@ export function createApp(
     hybridSearchDefault: config.hybridSearch,
     candidateMultiplier: config.rerankCandidateMultiplier,
     minRerankScore: config.minRerankScore,
+    injectionScoreThreshold: config.injectionScoreThreshold,
     maxQueryChars: config.maxQueryChars,
     groupMaxChunksPerDocument: config.groupMaxChunksPerDocument,
     mcpPrettyJson: config.mcpPrettyJson,

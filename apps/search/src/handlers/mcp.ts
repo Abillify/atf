@@ -192,6 +192,12 @@ export interface McpHandlerOptions {
    */
   minRerankScore?: number | null;
   /**
+   * INJECTION_SCORE_THRESHOLD (ADR 0073): a stored `injection_score` at or
+   * above this value raises `injection_risk` to `suspected` like a query-time
+   * regex match. null / undefined = disabled (regex-only, previous behavior).
+   */
+  injectionScoreThreshold?: number | null;
+  /**
    * SEARCH_MAX_QUERY_CHARS: over-long query texts are cut at the last space
    * before this limit (query-limits.ts); the tools report `query_truncated`.
    */

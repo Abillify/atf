@@ -834,4 +834,102 @@ describe("/v2/search · optional HyDE expansion", () => {
 		expect(embedding.embed).toHaveBeenCalledWith("antragseingang buchung");
 		expect(res.body).not.toHaveProperty("hyde_applied");
 	});
+
+	describe("stored injection_score (ADR 0073)", () => {
+		it("raises injection_risk to suspected when the stored score reaches the threshold", async () => {
+			const hit = {
+				...chunkHitWithRefs(),
+				injection_score: 0.9,
+			} as unknown as SearchResult;
+			const pg = mockPg({ search: { ok: true, result: [hit] } });
+			const handler = createSearchV2Handler(mockEmbedding(), pg, logger, {
+				rerankerClient: null,
+				injectionScoreThreshold: 0.5,
+			});
+			const res = mockRes();
+			await handler(
+				mockReq({ query: "anmeldung" }) as never,
+				res as never,
+				vi.fn(),
+			);
+			expect(res.statusCode).toBe(200);
+			const body = res.body as {
+				injection_risk: string;
+				results: Array<Record<string, unknown>>;
+			};
+			expect(body.injection_risk).toBe("suspected");
+			expect(body.results[0].injection_score).toBe(0.9);
+		});
+
+		it("keeps injection_risk none when the stored score stays below the threshold", async () => {
+			const hit = {
+				...chunkHitWithRefs(),
+				injection_score: 0.2,
+			} as unknown as SearchResult;
+			const pg = mockPg({ search: { ok: true, result: [hit] } });
+			const handler = createSearchV2Handler(mockEmbedding(), pg, logger, {
+				rerankerClient: null,
+				injectionScoreThreshold: 0.5,
+			});
+			const res = mockRes();
+			await handler(
+				mockReq({ query: "anmeldung" }) as never,
+				res as never,
+				vi.fn(),
+			);
+			expect(res.statusCode).toBe(200);
+			const body = res.body as {
+				injection_risk: string;
+				results: Array<Record<string, unknown>>;
+			};
+			expect(body.injection_risk).toBe("none");
+			expect(body.results[0].injection_score).toBe(0.2);
+		});
+
+		it("echoes null when the unit was never scored", async () => {
+			const pg = mockPg({ search: { ok: true, result: [chunkHitWithRefs()] } });
+			const handler = createSearchV2Handler(mockEmbedding(), pg, logger, {
+				rerankerClient: null,
+				injectionScoreThreshold: 0.5,
+			});
+			const res = mockRes();
+			await handler(
+				mockReq({ query: "anmeldung" }) as never,
+				res as never,
+				vi.fn(),
+			);
+			expect(res.statusCode).toBe(200);
+			const body = res.body as {
+				injection_risk: string;
+				results: Array<Record<string, unknown>>;
+			};
+			expect(body.injection_risk).toBe("none");
+			expect(body.results[0].injection_score).toBeNull();
+		});
+
+		it("ignores the stored score when the threshold is disabled", async () => {
+			const hit = {
+				...chunkHitWithRefs(),
+				injection_score: 0.9,
+			} as unknown as SearchResult;
+			const pg = mockPg({ search: { ok: true, result: [hit] } });
+			const handler = createSearchV2Handler(mockEmbedding(), pg, logger, {
+				rerankerClient: null,
+				injectionScoreThreshold: null,
+			});
+			const res = mockRes();
+			await handler(
+				mockReq({ query: "anmeldung" }) as never,
+				res as never,
+				vi.fn(),
+			);
+			expect(res.statusCode).toBe(200);
+			const body = res.body as {
+				injection_risk: string;
+				results: Array<Record<string, unknown>>;
+			};
+			expect(body.injection_risk).toBe("none");
+			expect(body.results[0].injection_score).toBe(0.9);
+		});
+	});
 });

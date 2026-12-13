@@ -176,6 +176,12 @@ const searchResultSchema = {
       nullable: true,
       description: "Relative authenticated URL for the original figure image.",
     },
+    injection_score: {
+      type: "number",
+      nullable: true,
+      description:
+        "Ingest-time injection-classifier score (0–1), null when the unit was never scored. A score at or above INJECTION_SCORE_THRESHOLD raises injection_risk to suspected like a query-time regex match.",
+    },
     created: { type: "string", format: "date-time" },
     modified: { type: "string", format: "date-time" },
     valid_from: { type: ["string", "null"], format: "date-time", description: "Explicit business-validity start, or null for legacy rows." },
@@ -688,7 +694,7 @@ export function buildOpenApiSpec(serverUrl: string) {
                         type: "string",
                         enum: ["none", "suspected"],
                         description:
-                          "Heuristic hint: `suspected` when any hit contains well-known prompt-override phrasing. `none` does not mean safe.",
+                          "Heuristic hint: `suspected` when any hit contains well-known prompt-override phrasing or its stored injection_score is at or above INJECTION_SCORE_THRESHOLD. `none` does not mean safe.",
                       },
                       abstention: {
                         $ref: "#/components/schemas/Abstention",
@@ -3449,6 +3455,12 @@ export function buildOpenApiSpec(serverUrl: string) {
                               },
                             },
                             content: { type: "string" },
+                            injection_score: {
+                              type: "number",
+                              nullable: true,
+                              description:
+                                "Ingest-time injection-classifier score (0–1), null when the unit was never scored. A score at or above INJECTION_SCORE_THRESHOLD raises injection_risk to suspected like a query-time regex match.",
+                            },
                             expanded: {
                               type: "object",
                               properties: {
@@ -3540,7 +3552,7 @@ export function buildOpenApiSpec(serverUrl: string) {
                         type: "string",
                         enum: ["none", "suspected"],
                         description:
-                          "Heuristic hint: `suspected` when any hit contains well-known prompt-override phrasing. `none` does not mean safe.",
+                          "Heuristic hint: `suspected` when any hit contains well-known prompt-override phrasing or its stored injection_score is at or above INJECTION_SCORE_THRESHOLD. `none` does not mean safe.",
                       },
                       abstention: {
                         $ref: "#/components/schemas/Abstention",

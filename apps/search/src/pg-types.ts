@@ -346,6 +346,13 @@ export interface SearchResult {
   /** Committed page range of a partial revision, e.g. "1–2750" (Requirement 6.4). */
   pages_available?: string;
   /**
+   * Ingest-time injection-classifier score for this unit (ADR 0073), in [0, 1].
+   * `null` when the classifier never scored the unit (disabled at ingest and no
+   * backfill). Query time treats `injection_score >= INJECTION_SCORE_THRESHOLD`
+   * like a regex hit for the `injection_risk` hint.
+   */
+  injection_score?: number | null;
+  /**
    * The group the hit's document belongs to (e-mail thread, attachment parent),
    * resolved when results are grouped by document or expanded to the document.
    */
