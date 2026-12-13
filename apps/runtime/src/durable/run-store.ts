@@ -4,7 +4,11 @@
 /** Where durable runs (ADR 0056) keep their journal. */
 
 import type { Database } from "../db/database.js";
-import type { ApprovalDecision, PendingApproval } from "../graph/approval-gate.js";
+import type {
+  ApprovalDecision,
+  PendingApproval,
+} from "../graph/approval-gate.js";
+import type { ApprovalVote } from "../graph/approver-quorum.js";
 
 export interface JournalStep {
   /** `<kind>:<hash of the input>:<occurrence>` */
@@ -26,7 +30,10 @@ export interface DurableRunStore {
   }): Promise<boolean>;
   steps(runId: string): Promise<JournalStep[]>;
   /** False when the step was already started, by this or another attempt. */
-  startStep(runId: string, step: { key: string; label: string }): Promise<boolean>;
+  startStep(
+    runId: string,
+    step: { key: string; label: string },
+  ): Promise<boolean>;
   finishStep(runId: string, step: Required<JournalStep>): Promise<void>;
   dropStep(runId: string, key: string): Promise<void>;
 
@@ -43,6 +50,21 @@ export interface DurableRunStore {
     nowMs: number,
   ): Promise<PendingApproval | undefined>;
   openApprovals(nowMs: number): Promise<PendingApproval[]>;
+  /** The stored question by id, open or settled; undefined when unknown. */
+  getApproval(id: string): Promise<PendingApproval | undefined>;
+  /**
+   * Atomically records one quorum vote on the open approval (ADR 0060).
+   * Returns the pending with the vote appended, or undefined when the
+   * approval is settled or expired — a vote never lands on a settled row.
+   * Callers evaluate the quorum on the returned pending, so concurrent
+   * votes from several replicas are all persisted and counted exactly once
+   * per principal by the pure quorum logic.
+   */
+  appendApprovalVote(
+    id: string,
+    vote: ApprovalVote,
+    nowMs: number,
+  ): Promise<PendingApproval | undefined>;
 
   /** The run waits for a person and holds no resources meanwhile. */
   suspend(runId: string): Promise<void>;
@@ -64,12 +86,17 @@ const EXPIRED: ApprovalDecision = {
 };
 
 function expired(pending: PendingApproval, nowMs: number): boolean {
-  return pending.expiresAt !== undefined && Date.parse(pending.expiresAt) <= nowMs;
+  return (
+    pending.expiresAt !== undefined && Date.parse(pending.expiresAt) <= nowMs
+  );
 }
 
 interface MemoryRun {
   steps: Map<string, JournalStep>;
-  approvals: Map<string, { pending: PendingApproval; decision?: ApprovalDecision }>;
+  approvals: Map<
+    string,
+    { pending: PendingApproval; decision?: ApprovalDecision }
+  >;
   suspended: boolean;
   idleSince: number;
   createdAt: number;
@@ -100,7 +127,10 @@ export class InMemoryDurableRunStore implements DurableRunStore {
   async steps(runId: string): Promise<JournalStep[]> {
     return [...this.run(runId).steps.values()].map((s) => ({ ...s }));
   }
-  async startStep(runId: string, step: { key: string; label: string }): Promise<boolean> {
+  async startStep(
+    runId: string,
+    step: { key: string; label: string },
+  ): Promise<boolean> {
     const { steps } = this.run(runId);
     if (steps.has(step.key)) return false;
     steps.set(step.key, { ...step });
@@ -139,6 +169,33 @@ export class InMemoryDurableRunStore implements DurableRunStore {
         .map((a) => a.pending),
     );
   }
+  async getApproval(id: string): Promise<PendingApproval | undefined> {
+    for (const run of this.runs.values()) {
+      for (const a of run.approvals.values()) {
+        if (a.pending.id === id) return a.pending;
+      }
+    }
+    return undefined;
+  }
+  async appendApprovalVote(
+    id: string,
+    vote: ApprovalVote,
+    nowMs: number,
+  ): Promise<PendingApproval | undefined> {
+    for (const run of this.runs.values()) {
+      for (const a of run.approvals.values()) {
+        if (a.pending.id !== id) continue;
+        if (a.decision !== undefined || expired(a.pending, nowMs))
+          return undefined;
+        a.pending = {
+          ...a.pending,
+          decisions: [...(a.pending.decisions ?? []), vote],
+        };
+        return a.pending;
+      }
+    }
+    return undefined;
+  }
   async suspend(runId: string): Promise<void> {
     const run = this.run(runId);
     run.suspended = true;
@@ -166,7 +223,8 @@ export class InMemoryDurableRunStore implements DurableRunStore {
     this.runs.delete(runId);
   }
   async purge(beforeMs: number): Promise<void> {
-    for (const [id, run] of this.runs) if (run.createdAt < beforeMs) this.runs.delete(id);
+    for (const [id, run] of this.runs)
+      if (run.createdAt < beforeMs) this.runs.delete(id);
   }
 }
 
@@ -191,7 +249,11 @@ export class PostgresDurableRunStore implements DurableRunStore {
   }
 
   async steps(runId: string): Promise<JournalStep[]> {
-    const rows = await this.db.query<{ step_key: string; label: string; result: string | null }>(
+    const rows = await this.db.query<{
+      step_key: string;
+      label: string;
+      result: string | null;
+    }>(
       `SELECT step_key, label, result FROM durable_steps WHERE run_id = $1 ORDER BY seq`,
       [runId],
     );
@@ -202,7 +264,10 @@ export class PostgresDurableRunStore implements DurableRunStore {
     }));
   }
 
-  async startStep(runId: string, step: { key: string; label: string }): Promise<boolean> {
+  async startStep(
+    runId: string,
+    step: { key: string; label: string },
+  ): Promise<boolean> {
     const rows = await this.db.query(
       `INSERT INTO durable_steps (run_id, step_key, label) VALUES ($1, $2, $3)
        ON CONFLICT (run_id, step_key) DO NOTHING RETURNING 1`,
@@ -231,9 +296,18 @@ export class PostgresDurableRunStore implements DurableRunStore {
       `INSERT INTO durable_approvals (run_id, step_key, approval_id, pending, expires_at)
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (run_id, step_key) DO NOTHING`,
-      [runId, key, pending.id, JSON.stringify(pending), pending.expiresAt ?? null],
+      [
+        runId,
+        key,
+        pending.id,
+        JSON.stringify(pending),
+        pending.expiresAt ?? null,
+      ],
     );
-    const rows = await this.db.query<{ pending: string; decision: string | null }>(
+    const rows = await this.db.query<{
+      pending: string;
+      decision: string | null;
+    }>(
       `SELECT pending, decision FROM durable_approvals WHERE run_id = $1 AND step_key = $2`,
       [runId, key],
     );
@@ -241,7 +315,10 @@ export class PostgresDurableRunStore implements DurableRunStore {
     if (row === undefined) throw new Error(`durable run ${runId} is gone`);
     const known = JSON.parse(row.pending) as PendingApproval;
     if (row.decision !== null)
-      return { pending: known, decision: JSON.parse(row.decision) as ApprovalDecision };
+      return {
+        pending: known,
+        decision: JSON.parse(row.decision) as ApprovalDecision,
+      };
     return expired(known, Date.now())
       ? { pending: known, decision: EXPIRED }
       : { pending: known };
@@ -257,9 +334,10 @@ export class PostgresDurableRunStore implements DurableRunStore {
     );
     const row = rows[0];
     if (row === undefined) return undefined;
-    await this.db.query(`UPDATE durable_runs SET idle_since = now() WHERE run_id = $1`, [
-      row.run_id,
-    ]);
+    await this.db.query(
+      `UPDATE durable_runs SET idle_since = now() WHERE run_id = $1`,
+      [row.run_id],
+    );
     return JSON.parse(row.pending) as PendingApproval;
   }
 
@@ -271,6 +349,42 @@ export class PostgresDurableRunStore implements DurableRunStore {
       [new Date(nowMs).toISOString()],
     );
     return rows.map((r) => JSON.parse(r.pending) as PendingApproval);
+  }
+
+  async getApproval(id: string): Promise<PendingApproval | undefined> {
+    const rows = await this.db.query<{ pending: string }>(
+      `SELECT pending FROM durable_approvals WHERE approval_id = $1`,
+      [id],
+    );
+    const row = rows[0];
+    return row === undefined
+      ? undefined
+      : (JSON.parse(row.pending) as PendingApproval);
+  }
+
+  async appendApprovalVote(
+    id: string,
+    vote: ApprovalVote,
+    nowMs: number,
+  ): Promise<PendingApproval | undefined> {
+    // One statement, so concurrent voters on any replica each append to the
+    // row the previous one wrote — no read-modify-write race. The vote is
+    // counted per principal by the pure quorum logic, never twice here.
+    const rows = await this.db.query<{ pending: string }>(
+      `UPDATE durable_approvals
+          SET pending = jsonb_set(
+                pending::jsonb, '{decisions}',
+                coalesce(pending::jsonb -> 'decisions', '[]'::jsonb) || $2::jsonb
+              )::text
+        WHERE approval_id = $1 AND decision IS NULL
+          AND (expires_at IS NULL OR expires_at > $3)
+        RETURNING pending`,
+      [id, JSON.stringify(vote), new Date(nowMs).toISOString()],
+    );
+    const row = rows[0];
+    return row === undefined
+      ? undefined
+      : (JSON.parse(row.pending) as PendingApproval);
   }
 
   async suspend(runId: string): Promise<void> {

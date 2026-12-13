@@ -14,6 +14,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { ApprovalDecision, ApprovalRegistry } from "./approval-gate.js";
+import { forwardQuorum } from "./approval-gate.js";
 
 export interface ApprovalNotice {
   title: string;
@@ -54,6 +55,7 @@ export function approvalForCall(
       return gate.timeoutMs;
     },
     ...(gate.verifier !== undefined ? { verifier: gate.verifier } : {}),
+    ...forwardQuorum(gate),
     requires: (toolRef, nodeConfig) => gate.requires(toolRef, nodeConfig),
     async request(req, notify) {
       if (
@@ -87,7 +89,13 @@ export function approvalForCall(
         },
       );
       if (decision.approved) {
-        granted = { tool: req.tool, args, decision, shown: new Set(all.keys()), id };
+        granted = {
+          tool: req.tool,
+          args,
+          decision,
+          shown: new Set(all.keys()),
+          id,
+        };
       }
       return decision;
     },

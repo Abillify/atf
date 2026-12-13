@@ -12,12 +12,16 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import type {
+  ApprovalDecision,
+  ApprovalGateConfig,
+  ApprovalRegistry,
+} from "../approval-gate.js";
 import { createApprovalGate } from "../approval-gate.js";
-import type { ApprovalGateConfig, ApprovalRegistry } from "../approval-gate.js";
 import {
-  DistributedApprovalRegistry,
   type ApprovalRedis,
   type ApprovalRedisCommand,
+  DistributedApprovalRegistry,
 } from "../distributed-approval.js";
 
 /** `createApprovalGate` for a config known to enable the gate (never undefined). */
@@ -49,6 +53,33 @@ class FakeRedisBus {
         if (cmd === "GET") return this.store.get(key) ?? null;
         if (cmd === "DEL") return this.store.delete(key) ? 1 : 0;
         if (cmd === "EXISTS") return this.store.has(key) ? 1 : 0;
+        if (cmd === "EVAL") {
+          // Emulates APPEND_VOTE_SCRIPT: args = [script, numKeys, key,
+          // expectedVotes, voteJson]. Appends only when the recorded vote
+          // count still matches the caller's expectation (the Lua guard), so
+          // concurrent voters never overwrite each other.
+          const evalKey = args[2];
+          if (evalKey === undefined)
+            throw new Error("EVAL fake: expected a key argument");
+          if (Number(args[1] ?? "1") !== 1)
+            throw new Error("EVAL fake: expected exactly one key");
+          const raw = this.store.get(evalKey);
+          if (raw === undefined) return [0, ""];
+          let parsed: { decisions?: unknown };
+          try {
+            parsed = JSON.parse(raw) as { decisions?: unknown };
+          } catch {
+            return [0, ""];
+          }
+          const cur = Array.isArray(parsed.decisions) ? parsed.decisions : [];
+          if (cur.length !== Number(args[3])) return [2, ""];
+          const updated = {
+            ...parsed,
+            decisions: [...cur, JSON.parse(args[4] ?? "null")],
+          };
+          this.store.set(evalKey, JSON.stringify(updated));
+          return [1, JSON.stringify(updated)];
+        }
         if (cmd === "SCAN") {
           // args: [cursor, "MATCH", pattern, "COUNT", n] — return all in one pass.
           const prefix = (args[2] ?? "*").replace(/\*$/, "");
@@ -240,5 +271,191 @@ describe("DistributedApprovalRegistry", () => {
       throw new Error("expected a first pending approval");
     await registry.resolve(firstListed.id, { approved: true, by: "alice" });
     await pending;
+  });
+
+  // --- Two-replica quorum over the shared mirror (ADR 0060, WS05-T13) ------
+
+  /** Request a `{min:2}` approval on replica A and wait for its mirror. */
+  async function requestMinTwoOnA(
+    a: DistributedApprovalRegistry,
+    bus: FakeRedisBus,
+  ): Promise<{ id: string; decision: Promise<ApprovalDecision> }> {
+    const decision = a.request({
+      executionId: "exec-q",
+      nodeId: "n1",
+      tool: "mcp/transfer",
+      args: {},
+      ownerSubject: "req-1",
+      requesterIds: ["req-1"],
+      tenantId: "t1",
+      rule: { approvers: { min: 2 }, scopes: [] },
+    });
+    for (let i = 0; i < 50; i++) {
+      const key = [...bus.store.keys()].find((k) =>
+        k.startsWith("aiperator:approval:pending"),
+      );
+      if (key !== undefined)
+        return { id: key.split(":").pop() as string, decision };
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    throw new Error("mirror entry never appeared");
+  }
+
+  it("counts votes cast on different replicas and settles the waiter on the owner", async () => {
+    const bus = new FakeRedisBus();
+    const a = makeReplica(bus);
+    const b = makeReplica(bus);
+    await a.start();
+    await b.start();
+    const { id, decision } = await requestMinTwoOnA(a, bus);
+
+    // First approval on replica B: recorded, not yet settled.
+    const first = await b.submitDecision(id, {
+      approved: true,
+      subject: "v1",
+      tenant: "t1",
+      by: "vera",
+    });
+    expect(first.status).toBe("recorded");
+    if (first.status !== "recorded") return;
+    expect(first.received).toBe(1);
+    expect(first.needed).toBe(2);
+
+    // Second approval on replica A (the owner): settles the waiter there.
+    const second = await a.submitDecision(id, {
+      approved: true,
+      subject: "v2",
+      tenant: "t1",
+      by: "nils",
+    });
+    expect(second.status).toBe("settled");
+    if (second.status !== "settled") return;
+    expect(second.approved).toBe(true);
+    expect(second.received).toBe(2);
+
+    const settled = await decision;
+    expect(settled.approved).toBe(true);
+    // The owner's receipt carries every vote of the cluster (T17 evidence).
+    const record = await a.getResolved(id);
+    expect(record?.decisions?.map((v) => v.subject)).toEqual(["v1", "v2"]);
+    expect((await a.listPending()).length).toBe(0);
+  });
+
+  it("settles the owner's waiter via broadcast when the last vote hits another replica", async () => {
+    const bus = new FakeRedisBus();
+    const a = makeReplica(bus);
+    const b = makeReplica(bus);
+    await a.start();
+    await b.start();
+    const { id, decision } = await requestMinTwoOnA(a, bus);
+
+    expect(
+      (
+        await a.submitDecision(id, {
+          approved: true,
+          subject: "v1",
+          tenant: "t1",
+        })
+      ).status,
+    ).toBe("recorded");
+    const second = await b.submitDecision(id, {
+      approved: true,
+      subject: "v2",
+      tenant: "t1",
+    });
+    expect(second.status).toBe("settled");
+    // The waiter parked on A resolved through the broadcast, which carried
+    // both votes into the owner's evidence.
+    const settled = await decision;
+    expect(settled.approved).toBe(true);
+    const record = await a.getResolved(id);
+    expect(record?.decisions?.map((v) => v.subject)).toEqual(["v1", "v2"]);
+  });
+
+  it("rejects a second vote from the same principal with 409 across replicas", async () => {
+    const bus = new FakeRedisBus();
+    const a = makeReplica(bus);
+    const b = makeReplica(bus);
+    await a.start();
+    await b.start();
+    const { id, decision } = await requestMinTwoOnA(a, bus);
+
+    expect(
+      (
+        await a.submitDecision(id, {
+          approved: true,
+          subject: "v1",
+          tenant: "t1",
+        })
+      ).status,
+    ).toBe("recorded");
+    const dup = await b.submitDecision(id, {
+      approved: true,
+      subject: "v1",
+      tenant: "t1",
+    });
+    expect(dup.status).toBe("rejected");
+    if (dup.status !== "rejected") return;
+    expect(dup.httpStatus).toBe(409);
+    expect(dup.code).toBe("duplicate_vote");
+
+    // Clean up the still-pending approval so the promise settles.
+    await b.submitDecision(id, { approved: true, subject: "v2", tenant: "t1" });
+    expect((await decision).approved).toBe(true);
+  });
+
+  it("a denial on any replica ends the approval immediately", async () => {
+    const bus = new FakeRedisBus();
+    const a = makeReplica(bus);
+    const b = makeReplica(bus);
+    await a.start();
+    await b.start();
+    const { id, decision } = await requestMinTwoOnA(a, bus);
+
+    expect(
+      (
+        await a.submitDecision(id, {
+          approved: true,
+          subject: "v1",
+          tenant: "t1",
+        })
+      ).status,
+    ).toBe("recorded");
+    const denied = await b.submitDecision(id, {
+      approved: false,
+      reason: "Betrag unplausibel",
+      subject: "v9",
+      tenant: "t1",
+    });
+    expect(denied.status).toBe("settled");
+    if (denied.status !== "settled") return;
+    expect(denied.approved).toBe(false);
+
+    const settled = await decision;
+    expect(settled.approved).toBe(false);
+    expect(settled.reason).toBe("Betrag unplausibel");
+  });
+
+  it("the requester cannot approve their own {min:2} request on any replica", async () => {
+    const bus = new FakeRedisBus();
+    const a = makeReplica(bus);
+    const b = makeReplica(bus);
+    await a.start();
+    await b.start();
+    const { id, decision } = await requestMinTwoOnA(a, bus);
+
+    const self = await b.submitDecision(id, {
+      approved: true,
+      subject: "req-1",
+      tenant: "t1",
+    });
+    expect(self.status).toBe("rejected");
+    if (self.status !== "rejected") return;
+    expect(self.httpStatus).toBe(403);
+    expect(self.code).toBe("self_not_allowed");
+
+    await b.submitDecision(id, { approved: true, subject: "v1", tenant: "t1" });
+    await b.submitDecision(id, { approved: true, subject: "v2", tenant: "t1" });
+    expect((await decision).approved).toBe(true);
   });
 });

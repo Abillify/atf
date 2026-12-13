@@ -34,6 +34,7 @@ import {
   idempotentApprovalGate,
   type ApprovalRegistry as ApprovalGate,
 } from "../graph/approval-gate.js";
+import { serviceDefaultApproverRule } from "../graph/approver-rule.js";
 import {
   loadApprovalVerifier,
   signedApprovalGate,
@@ -203,6 +204,12 @@ export async function buildGuardrails(
 
   // ── Approval gate ─────────────────────────────────────────────────────────
   const approvalTimeoutMs = config.approvalTimeoutMs ?? 30_000;
+  // The global four-eyes switch becomes the service default rule (ADR 0060
+  // point 2): tools without a per-tool `approvers` rule behave exactly as
+  // before, per-tool rules override it (strictest wins).
+  const approvalServiceDefaultRule = serviceDefaultApproverRule(
+    config.approvalRequireDifferentApprover === true,
+  );
   let approvalGate: ApprovalGate | undefined = createApprovalGate(
     {
       enabled: config.approvalGateEnabled ?? false,
@@ -210,6 +217,7 @@ export async function buildGuardrails(
         ? { requireApprovalTools: config.approvalRequireTools }
         : {}),
       timeoutMs: approvalTimeoutMs,
+      serviceDefaultRule: approvalServiceDefaultRule,
     },
     logger,
   );
@@ -227,6 +235,7 @@ export async function buildGuardrails(
       approvalGate,
       durableStore,
       config.durableApprovalTtlMs ?? 86_400_000,
+      approvalServiceDefaultRule,
     );
   }
   // One approval per logical call; no re-ask after a denial (N-33).
