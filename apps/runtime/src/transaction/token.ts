@@ -42,7 +42,10 @@ export interface TransactionTokenConfig {
   audience: string;
   /** HMAC secret — required for HS256, unused for asymmetric algorithms. */
   secret?: string;
-  /** Signing algorithm; defaults to HS256 (backward compatible). */
+  /**
+   * Signing algorithm; defaults to EdDSA when a signing key is configured,
+   * HS256 for the legacy secret-only configuration (ADR 0063).
+   */
   alg?: TransactionSigningAlg;
   /** PKCS8 PEM private key — required for ES256/EdDSA (TRANSACTION_SIGNING_KEY). */
   signingKeyPem?: string;
@@ -57,9 +60,16 @@ function ttl(value = DEFAULT_TTL_SECONDS): number {
   return value;
 }
 
-/** Resolve the configured algorithm, defaulting to HS256. */
-function algOf(config: { alg?: TransactionSigningAlg }): TransactionSigningAlg {
-  return config.alg ?? "HS256";
+/**
+ * Resolve the configured algorithm. Without an explicit `alg`, a configured
+ * PKCS8 signing key selects EdDSA (ADR 0063); HS256 remains the fallback only
+ * for the legacy secret-only configuration.
+ */
+function algOf(config: {
+  alg?: TransactionSigningAlg;
+  signingKeyPem?: string;
+}): TransactionSigningAlg {
+  return config.alg ?? (config.signingKeyPem ? "EdDSA" : "HS256");
 }
 
 /** Import a PKCS8 PEM private key for the given asymmetric algorithm. */
@@ -245,13 +255,17 @@ export class TransactionTokenValidator {
   }
 }
 export function transactionTokenConfigFromEnv(env: Record<string, string | undefined> = process.env): TransactionTokenConfig | undefined {
-  const algRaw = env.TRANSACTION_SIGNING_ALG ?? "HS256";
+  const signingKeyPem = env.TRANSACTION_SIGNING_KEY;
+  const secret = env.AGENT_TRANSACTION_SECRET;
+  // A configured signing key without an explicit algorithm selects EdDSA
+  // (ADR 0063); HS256 stays the implicit algorithm of the legacy
+  // secret-only configuration.
+  const algRaw =
+    env.TRANSACTION_SIGNING_ALG ?? (signingKeyPem ? "EdDSA" : "HS256");
   if (!isTransactionSigningAlg(algRaw))
     throw new Error(
       "Invalid TRANSACTION_SIGNING_ALG (must be HS256, ES256, or EdDSA)",
     );
-  const signingKeyPem = env.TRANSACTION_SIGNING_KEY;
-  const secret = env.AGENT_TRANSACTION_SECRET;
   // HS256 keeps the legacy gate: no secret, no transaction tokens.
   // Asymmetric modes key off TRANSACTION_SIGNING_KEY instead.
   if (algRaw === "HS256") {

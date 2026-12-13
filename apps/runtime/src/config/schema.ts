@@ -1041,8 +1041,9 @@ export interface AppConfig {
   apiKeyPepper?: string;
   /**
    * Transaction-token signing algorithm (`TRANSACTION_SIGNING_ALG`, Req 7.11).
-   * Defaults to HS256; ES256/EdDSA sign with the PKCS8 PEM in
-   * `transactionSigningKey` and publish the public key under
+   * Defaults to EdDSA when `transactionSigningKey` is set, HS256 for the
+   * legacy secret-only configuration (ADR 0063); ES256/EdDSA sign with the
+   * PKCS8 PEM in `transactionSigningKey` and publish the public key under
    * `/.well-known/atf-transaction-jwks.json` so verifiers (Gate) never need
    * the shared secret.
    */

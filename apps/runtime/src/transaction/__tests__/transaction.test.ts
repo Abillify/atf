@@ -122,6 +122,36 @@ describe("asymmetric transaction tokens (Req 7.11)", () => {
       }),
     ).toMatchObject({ alg: "HS256" });
   });
+  test("fromEnv: signing key without explicit alg selects EdDSA (ADR 0063)", () => {
+    const cfg = transactionTokenConfigFromEnv({
+      TRANSACTION_SIGNING_KEY: pemFor("EdDSA"),
+    });
+    expect(cfg?.alg).toBe("EdDSA");
+    expect(cfg?.signingKeyPem).toContain("BEGIN PRIVATE KEY");
+  });
+  test("fromEnv: explicit HS256 still wins over a configured key", () => {
+    const cfg = transactionTokenConfigFromEnv({
+      TRANSACTION_SIGNING_ALG: "HS256",
+      TRANSACTION_SIGNING_KEY: pemFor("EdDSA"),
+      AGENT_TRANSACTION_SECRET: "x".repeat(32),
+    });
+    expect(cfg?.alg).toBe("HS256");
+  });
+  test("issuer without explicit alg signs EdDSA when a key is configured (ADR 0063)", async () => {
+    const pem = pemFor("EdDSA");
+    const issuer = new TransactionTokenIssuer(
+      { issuer: "aiperator", audience: "peer", signingKeyPem: pem },
+      () => NOW,
+    );
+    expect(issuer.alg).toBe("EdDSA");
+    const token = await issuer.issue(envelope);
+    expect(decodeProtectedHeader(token).alg).toBe("EdDSA");
+    const value = await new TransactionTokenValidator(
+      { issuer: "aiperator", audience: "peer", signingKeyPem: pem },
+      () => NOW,
+    ).validate(token);
+    expect(value).toMatchObject({ version: "v1", invocationId: "inv-1" });
+  });
   test("fromEnv: invalid TRANSACTION_SIGNING_ALG throws", () => {
     expect(() =>
       transactionTokenConfigFromEnv({ TRANSACTION_SIGNING_ALG: "RS512" }),
