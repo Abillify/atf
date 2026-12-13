@@ -758,6 +758,10 @@ function render(sections: Section[]): string {
 // ---------------------------------------------------------------------------
 
 const CURATED_DESCRIPTIONS: Record<string, string> = {
+  // The sandbox runner sidecar reads its own env (runner-main.ts, ADR 0064),
+  // outside the Runtime's schema.ts — so the reference documents it here.
+  SANDBOX_RUNNER_WORKSPACE_ROOT:
+    "SECURITY (runner sidecar): absolute root the runner accepts script paths under; every workspace it serves must live inside it. Required; the runner refuses to start without it or when the path does not exist",
   VISUAL_EMBED_TOKEN:
     "Bearer token sent to the visual embedding service of the experimental visual page retrieval; unset sends no Authorization header",
   // Shared access control (Search, Extract)

@@ -417,6 +417,48 @@ export function checkProductionReadiness(
     }
   }
 
+  // Sandbox execution path (ADR 0064, decision D-08, WS08-T11).
+  //
+  // `SANDBOX_MODE=direct` means the Runtime process talks to the container
+  // daemon through a socket it mounts itself. That is exactly the blast
+  // radius this ADR removes: a Runtime compromise would hand an attacker
+  // the daemon, i.e. the host. In production the daemon may only be reached
+  // through the runner sidecar, which holds the daemon while the Runtime
+  // holds the secrets — neither process holds both. The default is already
+  // `runner` in production (load.ts); this gate catches the explicit
+  // override, which is a development setting and never a production choice.
+  if (
+    isProd &&
+    config.sandboxEnabled === true &&
+    config.sandboxMode === "direct"
+  ) {
+    fatal.push(
+      "SANDBOX_ENABLED=true with SANDBOX_MODE=direct: the Runtime would " +
+        "mount the container daemon directly, so a Runtime compromise " +
+        "becomes a host compromise. Run the sandbox runner sidecar and set " +
+        "SANDBOX_MODE=runner with SANDBOX_RUNNER_SOCKET (and " +
+        "SANDBOX_RUNNER_TOKEN_FILE) pointing at it — see ADR 0064.",
+    );
+  }
+  // The token is the second boundary behind the shared socket volume
+  // (pod containers share a filesystem user, so the file mode alone is not
+  // a boundary there). Production without it would silently downgrade to
+  // socket-only, which is the development stance.
+  if (
+    isProd &&
+    config.sandboxEnabled === true &&
+    config.sandboxMode === "runner" &&
+    (config.sandboxRunnerToken === undefined ||
+      config.sandboxRunnerToken.trim().length === 0)
+  ) {
+    fatal.push(
+      "SANDBOX_MODE=runner without SANDBOX_RUNNER_TOKEN: on a shared " +
+        "socket volume the file mode is not a security boundary between " +
+        "pod containers. Provide SANDBOX_RUNNER_TOKEN_FILE (ADR 0040) with " +
+        "the same secret the runner is configured with.",
+    );
+  }
+
   // Trusted identity headers — only sound behind a header-stripping proxy.
   if (config.trustedIdentityHeaders === true) {
     const msg =

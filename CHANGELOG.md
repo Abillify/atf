@@ -40,6 +40,21 @@ releases:
   hosts sandboxed scripts may reach when `SANDBOX_NETWORK_ENABLED` is on; the
   list reaches the script as environment only — enforcement belongs to an
   egress proxy or network policy outside the container.
+- **Runtime** (ADR 0064, decision D-08): the sandbox runner sidecar. The
+  sandbox reaches the container daemon through a second entry point of the
+  Runtime image (`src/sandbox/runner-main.ts`) that serves a line protocol over
+  a Unix socket; the Runtime container mounts that socket volume and **no**
+  daemon socket. `SANDBOX_MODE` selects `direct` (a mounted daemon socket, the
+  historical behaviour, development only) or `runner` (the sidecar);
+  `SANDBOX_RUNNER_SOCKET` and `SANDBOX_RUNNER_TOKEN` configure the connection,
+  and the runner re-validates every request — workspace inside its configured
+  root, script inside the workspace, interpreter from the allowlist, limits
+  within its own maxima — before a container starts. The code-mode tool tunnel
+  (JSON frames in both directions) rides the same connection, so a tool call
+  crosses the socket exactly like a program frame, validated on both ends.
+  `deploy/examples/compose.sandbox.yaml` and the `sandboxRunner` block of the
+  Runtime Helm chart wire the pair; the production images carry the pinned
+  Docker CLI the runner spawns.
 
 ### Changed
 
@@ -53,6 +68,14 @@ releases:
   production — previously that combination put sandboxed scripts on the
   default bridge with unrestricted egress. Outside production both stay
   warnings, and an explicit `SANDBOX_ISOLATION` always wins over the default.
+- **Runtime** (sandbox): **breaking** — in production, an enabled sandbox now
+  requires `SANDBOX_MODE=runner` and a non-empty `SANDBOX_RUNNER_TOKEN`
+  (decision D-08, ADR 0064; see "0.37 → 0.38" in [docs/UPGRADE.md](docs/UPGRADE.md)).
+  `SANDBOX_MODE` defaults to `runner` in production and `direct` elsewhere, so
+  a production install that previously mounted the daemon socket into the
+  Runtime container now refuses to start until the runner sidecar is wired and
+  a token is provided. Outside production nothing changes; an explicit
+  `SANDBOX_MODE=direct` still works there.
 
 ### Docs
 

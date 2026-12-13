@@ -100,6 +100,7 @@ export const RUNTIME_SECRET_VARS = [
   "TRANSACTION_SIGNING_KEY",
   "AGENT_TRANSACTION_SECRET",
   "GITOPS_WEBHOOK_SECRET",
+  "SANDBOX_RUNNER_TOKEN",
 ] as const;
 
 /**
@@ -651,6 +652,16 @@ export function loadConfig(): AppConfig {
       (appEnv === "production" ? "gvisor" : "container"),
     sandboxOciRuntime: env.SANDBOX_OCI_RUNTIME,
     sandboxNetworkAllowlist: env.SANDBOX_NETWORK_ALLOWLIST,
+    // Decision D-08 (ADR 0064): production never holds a container daemon
+    // directly — scripts go through the runner sidecar. Outside production
+    // the historical direct mode stays so local development needs no
+    // sidecar. An explicit SANDBOX_MODE always wins (profiles only fill
+    // unset variables; this keeps that rule for the mode as well).
+    sandboxMode:
+      env.SANDBOX_MODE ?? (appEnv === "production" ? "runner" : "direct"),
+    sandboxRunnerSocket:
+      env.SANDBOX_RUNNER_SOCKET ?? "/run/atf-sandbox/runner.sock",
+    sandboxRunnerToken: env.SANDBOX_RUNNER_TOKEN,
     operatorTokens: env.OPERATOR_TOKENS,
     operatorRoleClaim: env.OPERATOR_ROLE_CLAIM,
     operatorGroupsClaim: env.OPERATOR_GROUPS_CLAIM,

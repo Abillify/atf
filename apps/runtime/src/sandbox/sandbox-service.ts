@@ -35,11 +35,8 @@ import {
   type ApprovalRegistry,
 } from "../graph/approval-gate.js";
 import type { Logger } from "../observability/logger.js";
-import type {
-  ContainerSandboxBackend,
-  SandboxRpcHandle,
-  SandboxRunResult,
-} from "./docker-backend.js";
+import type { SandboxRpcHandle, SandboxRunResult } from "./docker-backend.js";
+import type { SandboxBackend } from "./backend.js";
 import {
   decideSandboxExecution,
   type SandboxExecutionRequest,
@@ -89,7 +86,12 @@ export interface ScriptWriteResult {
 
 export interface SandboxServiceOptions {
   workspaces: AssistantWorkspaceResolver;
-  backend?: ContainerSandboxBackend;
+  /**
+   * Execution backend: the direct container backend or the runner-sidecar
+   * client (`SANDBOX_MODE`, ADR 0064). The service only ever sees the
+   * interface, so the two are interchangeable.
+   */
+  backend?: SandboxBackend;
   approvals?: ApprovalRegistry;
   /** Deployment-level switch. */
   enabled: boolean;

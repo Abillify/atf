@@ -73,6 +73,10 @@ import {
 import type { ReviewGateInput } from "../assistants/review-gating.js";
 import {
   ContainerSandboxBackend,
+} from "../sandbox/docker-backend.js";
+import { RunnerSandboxBackend } from "../sandbox/runner-client.js";
+import type { SandboxBackend } from "../sandbox/backend.js";
+import {
   resolveOciRuntime,
 } from "../sandbox/docker-backend.js";
 import { SandboxService } from "../sandbox/sandbox-service.js";
@@ -321,21 +325,34 @@ export async function buildAssistants(
   // -- Sandbox -------------------------------------------------------------
   let sandbox: SandboxService | undefined;
   if (config.sandboxEnabled === true) {
-    const backend = new ContainerSandboxBackend({
-      binary: config.sandboxRuntime ?? "docker",
-      image: config.sandboxImage ?? "aiperator/sandbox:1",
-      user: config.sandboxUser ?? "1000:1000",
-      ...(config.sandboxIsolation !== undefined
-        ? { isolation: config.sandboxIsolation }
-        : {}),
-      ...(config.sandboxOciRuntime !== undefined
-        ? { ociRuntime: config.sandboxOciRuntime }
-        : {}),
-      ...(config.sandboxNetworkAllowlist !== undefined
-        ? { networkAllowlist: config.sandboxNetworkAllowlist }
-        : {}),
-      logger,
-    });
+    // Decision D-08 (ADR 0064): in `runner` mode the Runtime never touches a
+    // container daemon itself — requests go over the runner sidecar socket,
+    // and the isolation settings below are honoured there. `direct` keeps
+    // the historical in-process backend for development.
+    const backend: SandboxBackend =
+      config.sandboxMode === "runner"
+        ? new RunnerSandboxBackend({
+            socketPath: config.sandboxRunnerSocket ?? "/run/atf-sandbox/runner.sock",
+            ...(config.sandboxRunnerToken !== undefined
+              ? { token: config.sandboxRunnerToken }
+              : {}),
+            logger,
+          })
+        : new ContainerSandboxBackend({
+            binary: config.sandboxRuntime ?? "docker",
+            image: config.sandboxImage ?? "aiperator/sandbox:1",
+            user: config.sandboxUser ?? "1000:1000",
+            ...(config.sandboxIsolation !== undefined
+              ? { isolation: config.sandboxIsolation }
+              : {}),
+            ...(config.sandboxOciRuntime !== undefined
+              ? { ociRuntime: config.sandboxOciRuntime }
+              : {}),
+            ...(config.sandboxNetworkAllowlist !== undefined
+              ? { networkAllowlist: config.sandboxNetworkAllowlist }
+              : {}),
+            logger,
+          });
     // Probed once. A failed probe yields a sandbox with no backend, so the policy
     // refuses with a diagnosable reason instead of every run failing at spawn.
     const usable = await backend.probe();

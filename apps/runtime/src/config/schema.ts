@@ -1044,6 +1044,17 @@ export interface AppConfig {
    * as environment only.
    */
   sandboxNetworkAllowlist?: string;
+  /**
+   * How the sandbox backend reaches a container daemon: `direct` (mounted
+   * docker socket, development only) or `runner` (sidecar over a Unix
+   * socket, the only production option — decision D-08, ADR 0064).
+   * Defaults to `runner` in production, `direct` elsewhere.
+   */
+  sandboxMode?: "direct" | "runner";
+  /** Unix socket of the runner sidecar; used with `sandboxMode=runner`. */
+  sandboxRunnerSocket?: string;
+  /** Shared token for the runner protocol; required in production. */
+  sandboxRunnerToken?: string;
   operatorTokens?: OperatorTokenEntry[];
   operatorRoleClaim?: string;
   operatorGroupsClaim?: string;
@@ -3506,6 +3517,19 @@ export const EnvSchema = z.object({
   // (egress proxy or network policy). Required in production before network
   // access is granted at all (ADR 0064).
   SANDBOX_NETWORK_ALLOWLIST: z.string().min(1).optional(),
+  // Where the container daemon is reached from (ADR 0064, decision D-08).
+  // `direct` talks to the daemon through a mounted socket — never allowed in
+  // production (the prod gate refuses it). `runner` talks to the runner
+  // sidecar over a Unix socket instead, so the Runtime container itself
+  // holds no daemon access. The default is applied in load.ts because it
+  // depends on the operational profile.
+  SANDBOX_MODE: z.enum(["direct", "runner"]).optional(),
+  // Unix socket of the runner sidecar. Only used with `SANDBOX_MODE=runner`.
+  SANDBOX_RUNNER_SOCKET: z.string().min(1).optional(),
+  // Shared secret presented as the first frame on every runner connection.
+  // Read from a file via the `*_FILE` pattern (ADR 0040). Required in
+  // production when the runner mode is active.
+  SANDBOX_RUNNER_TOKEN: z.string().min(1).optional(),
   MEMORY_EXTRACTION_MODEL: z
     .string()
     .optional()

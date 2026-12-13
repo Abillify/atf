@@ -788,6 +788,22 @@ are deliberate fail-closed changes; outside production they remain warnings.
    **and** enforce the list outside the container (egress proxy or Kubernetes
    NetworkPolicy — the Runtime only passes the list to the script as
    environment), or set `SANDBOX_NETWORK_ENABLED=false`.
+3. **The sandbox runs through a runner sidecar in production.** An enabled
+   sandbox in production now requires `SANDBOX_MODE=runner` (the default there)
+   and a non-empty `SANDBOX_RUNNER_TOKEN` — the Runtime container no longer
+   talks to the container daemon itself (decision D-08, ADR 0064). A
+   production install that mounted `/var/run/docker.sock` into the Runtime
+   container refuses to start until: the sidecar runs (second entry point of
+   the same image — `bun run src/sandbox/runner-main.ts` — with the daemon
+   socket and the assistant workspace mounted, `SANDBOX_RUNNER_WORKSPACE_ROOT`
+   set); the Runtime gets the shared socket volume and
+   `SANDBOX_RUNNER_TOKEN` (or `SANDBOX_RUNNER_TOKEN_FILE`, ADR 0040); and the
+   daemon socket is **removed** from the Runtime container. The Helm chart
+   does the wiring with `runtime.sandboxRunner.enabled=true` plus
+   `runtime.sandboxRunner.tokenSecret`; the quickstart ships
+   `deploy/examples/compose.sandbox.yaml`. Outside production
+   `SANDBOX_MODE=direct` keeps working unchanged, and the token stays
+   optional there because the socket volume is the whole boundary.
 
 No table or column changes.
 

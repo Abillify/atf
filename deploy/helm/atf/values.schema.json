@@ -262,6 +262,65 @@
         "global": { "description": "Injected by Helm into subchart values.", "type": "object" },
         "atf-common": { "description": "Injected by Helm for the library subchart dependency.", "type": "object" },
         "flowsConfigMap": { "type": "string" },
+        "sandboxRunner": {
+          "description": "Sandbox runner sidecar (ADR 0064, decision D-08): a second container in the Runtime pod that owns the container daemon socket; the Runtime container talks to it over a Unix socket and never sees the daemon.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "dockerSocketPath", "workspace", "socket", "tokenSecret", "config", "securityContext", "resources"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "dockerSocketPath": {
+              "description": "Host path of the container daemon socket the runner mounts.",
+              "type": "string",
+              "minLength": 1
+            },
+            "workspace": {
+              "description": "Assistant workspace as a node-readable hostPath, mounted at the same path in both containers (docker-out-of-docker path identity).",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["hostPath", "mountPath"],
+              "properties": {
+                "hostPath": { "type": "string", "pattern": "^/" },
+                "mountPath": { "type": "string", "pattern": "^/" }
+              }
+            },
+            "socket": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sizeLimit"],
+              "properties": {
+                "sizeLimit": { "$ref": "#/definitions/quantity" }
+              }
+            },
+            "tokenSecret": {
+              "description": "Existing Secret providing SANDBOX_RUNNER_TOKEN; required in production whenever the sandbox is enabled.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "key"],
+              "properties": {
+                "name": { "type": "string" },
+                "key": { "type": "string", "minLength": 1 }
+              }
+            },
+            "config": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["isolation", "ociRuntime", "image", "user", "networkAllowlist"],
+              "properties": {
+                "isolation": { "type": "string", "enum": ["", "container", "gvisor", "kata"] },
+                "ociRuntime": { "type": "string" },
+                "image": { "type": "string" },
+                "user": { "type": "string" },
+                "networkAllowlist": { "type": "string" }
+              }
+            },
+            "securityContext": {
+              "description": "Key-by-key overlay on the chart's container security context for the sidecar (e.g. runAsGroup for the daemon socket group).",
+              "type": "object"
+            },
+            "resources": { "$ref": "#/definitions/resources" }
+          }
+        },
         "config": {
           "type": "object",
           "additionalProperties": false,
