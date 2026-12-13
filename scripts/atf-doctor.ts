@@ -242,6 +242,87 @@ export async function runProbe(
   };
 }
 
+/** Env values accepted as true/false by the services' boolean parsers. */
+const ENV_TRUE = new Set(["true", "1", "yes", "on"]);
+const ENV_FALSE = new Set(["false", "0", "no", "off"]);
+
+/**
+ * Parse an env value the way `parseBoolEnv` does, but report an unparseable
+ * value as "unset" instead of throwing: the probe's config load fails on it
+ * and is reported there.
+ */
+function envBoolExplicit(value: string | undefined): boolean | undefined {
+  const v = value?.trim().toLowerCase();
+  if (v === undefined || v === "") return undefined;
+  if (ENV_TRUE.has(v)) return true;
+  if (ENV_FALSE.has(v)) return false;
+  return undefined;
+}
+
+/**
+ * Search row level security posture from the env file alone (ADR 0061). The
+ * doctor never connects to the database; the runtime startup check and
+ * `bun run rls:status` in apps/search verify enforcement there. Findings the
+ * production gate already reports through the probe are not duplicated.
+ */
+function tenantRlsChecks(
+  env: Record<string, string>,
+  probe: ProbeReport,
+): DoctorRow[] {
+  const rows: DoctorRow[] = [];
+  const probeMessages = [...probe.fatal, ...probe.warnings];
+  const isolation = envBoolExplicit(env.TENANT_ISOLATION_ENABLED) ?? false;
+  const rlsEnabled = envBoolExplicit(env.TENANT_RLS_ENABLED) ?? true;
+  const rlsRequired = envBoolExplicit(env.TENANT_RLS_REQUIRED) ?? true;
+  if (!rlsEnabled) {
+    if (isolation) {
+      const reported = probeMessages.some((m) => m.includes("TENANT_RLS_ENABLED=false"));
+      if (!reported) {
+        rows.push({
+          service: "search",
+          check: "rls",
+          status: "fail",
+          detail:
+            "TENANT_RLS_ENABLED=false with TENANT_ISOLATION_ENABLED=true — tenant " +
+            "separation relies on row level security (ADR 0061); enable TENANT_RLS_ENABLED",
+        });
+      }
+    } else {
+      rows.push({
+        service: "search",
+        check: "rls",
+        status: "warn",
+        detail:
+          "TENANT_RLS_ENABLED=false — defensible only for single-tenant " +
+          "deployments; every query must filter tenant_id itself",
+      });
+    }
+  } else if (isolation) {
+    rows.push({
+      service: "search",
+      check: "rls",
+      status: "ok",
+      detail:
+        "row level security on (ADR 0061); the connection role must be neither " +
+        "superuser nor BYPASSRLS — verify with `bun run rls:status` in apps/search",
+    });
+  }
+  if (!rlsRequired) {
+    const reported = probeMessages.some((m) => m.includes("TENANT_RLS_REQUIRED=false"));
+    if (!reported) {
+      rows.push({
+        service: "search",
+        check: "rls",
+        status: "warn",
+        detail:
+          "TENANT_RLS_REQUIRED=false — a superuser or BYPASSRLS connection role " +
+          "silently bypasses every RLS policy; keep it true outside development",
+      });
+    }
+  }
+  return rows;
+}
+
 /**
  * Checks the parent runs on the env file itself, for every service. The
  * profile-shadow warning is only added when the probe did not already report
@@ -260,6 +341,9 @@ export function parentChecks(
       status: "warn",
       detail: "authentication disabled — only for isolated networks",
     });
+  }
+  if (service === "search") {
+    rows.push(...tenantRlsChecks(env, probe));
   }
   try {
     const shadowed = profileShadowWarning(

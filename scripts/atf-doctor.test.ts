@@ -161,6 +161,71 @@ describe("parentChecks", () => {
     const rows = parentChecks("runtime", { APP_ENV: "production", ATF_PROFILE: "staging" }, probe);
     expect(rows.filter((r) => r.check === "profile")).toHaveLength(0);
   });
+
+  it("flags TENANT_RLS_ENABLED=false with isolation as fail for search", () => {
+    const rows = parentChecks(
+      "search",
+      { TENANT_ISOLATION_ENABLED: "true", TENANT_RLS_ENABLED: "false" },
+      cleanProbe,
+    );
+    const rlsRows = rows.filter((r) => r.check === "rls");
+    expect(rlsRows).toHaveLength(1);
+    expect(rlsRows[0]?.status).toBe("fail");
+    expect(rlsRows[0]?.detail).toContain("TENANT_RLS_ENABLED=false");
+  });
+
+  it("does not duplicate an RLS fail the production gate already reported", () => {
+    const probe = {
+      ...cleanProbe,
+      fatal: [
+        "TENANT_RLS_ENABLED=false with TENANT_ISOLATION_ENABLED=true — tenant separation relies on row level security.",
+      ],
+    };
+    const rows = parentChecks(
+      "search",
+      { TENANT_ISOLATION_ENABLED: "true", TENANT_RLS_ENABLED: "false" },
+      probe,
+    );
+    expect(rows.filter((r) => r.check === "rls")).toHaveLength(0);
+  });
+
+  it("warns on RLS disabled without isolation (single-tenant opt-out)", () => {
+    const rows = parentChecks("search", { TENANT_RLS_ENABLED: "false" }, cleanProbe);
+    const rlsRows = rows.filter((r) => r.check === "rls");
+    expect(rlsRows).toHaveLength(1);
+    expect(rlsRows[0]?.status).toBe("warn");
+    expect(rlsRows[0]?.detail).toContain("single-tenant");
+  });
+
+  it("reports an ok row when RLS is on with isolation", () => {
+    const rows = parentChecks("search", { TENANT_ISOLATION_ENABLED: "true" }, cleanProbe);
+    const rlsRows = rows.filter((r) => r.check === "rls");
+    expect(rlsRows).toHaveLength(1);
+    expect(rlsRows[0]?.status).toBe("ok");
+    expect(rlsRows[0]?.detail).toContain("rls:status");
+  });
+
+  it("warns on TENANT_RLS_REQUIRED=false and skips it when the gate reported it", () => {
+    const rows = parentChecks("search", { TENANT_RLS_REQUIRED: "false" }, cleanProbe);
+    const rlsRows = rows.filter((r) => r.check === "rls");
+    expect(rlsRows).toHaveLength(1);
+    expect(rlsRows[0]?.status).toBe("warn");
+    expect(rlsRows[0]?.detail).toContain("TENANT_RLS_REQUIRED=false");
+
+    const probe = {
+      ...cleanProbe,
+      warnings: ["TENANT_RLS_REQUIRED=false — a superuser or BYPASSRLS connection role."],
+    };
+    const deduped = parentChecks("search", { TENANT_RLS_REQUIRED: "false" }, probe);
+    expect(deduped.filter((r) => r.check === "rls")).toHaveLength(0);
+  });
+
+  it("stays silent on default RLS settings and for other services", () => {
+    expect(parentChecks("search", {}, cleanProbe)).toHaveLength(0);
+    expect(
+      parentChecks("runtime", { TENANT_ISOLATION_ENABLED: "true", TENANT_RLS_ENABLED: "false" }, cleanProbe),
+    ).toHaveLength(0);
+  });
 });
 
 describe("buildRows", () => {
