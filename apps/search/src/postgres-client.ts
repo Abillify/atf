@@ -286,8 +286,10 @@ export function createPostgresClient(
     scope: AccessScope,
     operation: (client: PoolClient) => Promise<T>,
   ): Promise<PostgresResponse<T>> {
-    const tenantId = scope.tenantId?.trim();
-    if (!tenantId && !scope.operator) {
+    // Null-safe on purpose: a missing scope (undefined at runtime) must fail
+    // closed with TENANT_REQUIRED, not surface as a TypeError.
+    const tenantId = scope?.tenantId?.trim();
+    if (!tenantId && scope?.operator !== true) {
       return {
         ok: false,
         error: {

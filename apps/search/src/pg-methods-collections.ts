@@ -373,7 +373,12 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
           outline: false,
           pages: false,
         };
+        // The statement runs inside the tenant transaction, so a 42703 would
+        // abort it and poison the fallback query (25P02). The SAVEPOINT keeps
+        // the "no v2 columns" answer recoverable, as it was before the
+        // transaction wrapper (ADR 0061).
         try {
+          await client.query("SAVEPOINT stats_capabilities");
           const { rows } = await client.query<{
             chunks: string;
             docs: string;
@@ -387,6 +392,7 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
                FROM "${table}" WHERE ${where}${access.sql}`,
             access.params,
           );
+          await client.query("RELEASE SAVEPOINT stats_capabilities");
           const c = rows[0];
           chunks = c?.chunks ?? "0";
           docs = c?.docs ?? "0";
@@ -398,6 +404,9 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
             pages: parseInt(c?.paged ?? "0", 10) > 0,
           };
         } catch (err) {
+          await client
+            .query("ROLLBACK TO SAVEPOINT stats_capabilities")
+            .catch(() => {});
           if ((err as { code?: string }).code !== "42703") throw err;
           const { rows } = await client.query<{
             chunks: string;
