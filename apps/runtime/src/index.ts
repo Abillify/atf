@@ -22,7 +22,7 @@
  */
 
 import { getFlowLoadFailures } from "./graph/flow-parser/validate.js";
-import { loadConfig, checkCompliancePolicyRequirement, checkProductionReadiness } from "./config/index.js";
+import { loadConfig, checkApprovalRuleFindings, checkCompliancePolicyRequirement, checkProductionReadiness } from "./config/index.js";
 import { buildOperatorAuthentication } from "./bootstrap/operator-auth.js";
 import { createFlowParserService } from "./graph/flow-parser.js";
 import {
@@ -57,6 +57,10 @@ import {
 import { createStudioTestRegistry } from "./graph/flow-registry-studio.js";
 import { createAbManager, type AbManager } from "./graph/flow-ab.js";
 import { createToolAuthzLoader } from "./graph/tool-authz-loader.js";
+import {
+  buildApprovalRuleScanInput,
+  scanApprovalRules,
+} from "./graph/approval-rule-scan.js";
 import { loadCedar } from "./graph/cedar/cedar-engine.js";
 import { loadAgentProfiles } from "./external-agents/config.js";
 import { buildContentTrustLookup } from "./graph/graph-engine/handler-factories.js";
@@ -523,10 +527,47 @@ if (import.meta.main) {
   }
 
   // 8. MCP
-  const { mcpWrapper, knownToolIds, toolGroupSummarizer } = await buildMcp(
-    config,
-    logger,
-  );
+  const { mcpWrapper, knownToolIds, toolGroupSummarizer, toolInventory } =
+    await buildMcp(config, logger);
+
+  // 8b. Approver-rule production scan (ADR 0060 Punkt 8, WS05-T14/T27/T28).
+  // Needs the loaded flows and the discovered tool inventory, so it runs
+  // here — after the parser and MCP — rather than in the config-only gate.
+  // A finding marked fatal (load error: `{min:n}` without a gate or shared
+  // store in production, unsatisfiable scope; or the tainted-write finding
+  // under APPROVAL_ENFORCEMENT_LEVEL=strict) aborts the start like any other
+  // readiness failure.
+  {
+    const authzDescription = toolAuthzLoader.engine.active
+      ? toolAuthzLoader.engine.describe()
+      : undefined;
+    const findings = scanApprovalRules(
+      buildApprovalRuleScanInput({
+        config,
+        flows: flowRegistry.list(),
+        toolAuthzRules: (authzDescription?.rules ?? [])
+          .filter((r) => r.approval !== undefined)
+          .map((r) => ({
+            ruleId: r.id,
+            tool: r.tool,
+            approval: r.approval,
+          })),
+        toolInventory,
+      }),
+    );
+    const ruleReadiness = checkApprovalRuleFindings(findings);
+    for (const w of ruleReadiness.warnings)
+      logger.warn(`Readiness warning: ${w}`);
+    if (ruleReadiness.fatal.length > 0) {
+      for (const f of ruleReadiness.fatal)
+        logger.error(`Readiness failure: ${f}`);
+      logger.error(
+        "Refusing to start: the approver rules of the loaded flows cannot be " +
+          "enforced in this deployment (see the failures above).",
+      );
+      process.exit(1);
+    }
+  }
 
   // 9. JWT + operator auth
   const {

@@ -585,6 +585,10 @@ export class McpWrapper implements McpWrapperService {
     return discovery.listTools(this, serverName, opts);
   }
 
+  async listToolInfos(serverName: string, opts?: { authToken?: string; requestParams?: Record<string, unknown> }): Promise<Array<{ name: string; annotations?: ToolAnnotations }>> {
+    return discovery.listToolInfos(this, serverName, opts);
+  }
+
   async _native2026ClientLease(serverName: string, authToken?: string, resolvedUrl?: string): Promise<{ client: Stateless2026Client; release: () => void }> {
     return discovery.native2026ClientLease(this, serverName, authToken, resolvedUrl);
   }

@@ -720,6 +720,8 @@ export interface AppConfig {
   approvalTimeoutMs?: number;
   /** Four-eyes separation on /v1/approvals/mine — see APPROVAL_REQUIRE_DIFFERENT_APPROVER. */
   approvalRequireDifferentApprover?: boolean;
+  /** Grading of the approver-rule prod-gate finding — see APPROVAL_ENFORCEMENT_LEVEL (ADR 0060 Punkt 8). */
+  approvalEnforcementLevel?: "warn" | "strict";
   /** Enrolled security keys for signed approvals — see APPROVAL_WEBAUTHN_FILE. */
   approvalWebauthnFile?: string;
   /**
@@ -2667,6 +2669,15 @@ export const EnvSchema = z.object({
    * can then only deny. An unreadable file stops the start.
    */
   APPROVAL_WEBAUTHN_FILE: z.string().min(1).optional(),
+  /**
+   * How the production gate grades its approver-rule finding (ADR 0060
+   * Punkt 8): `warn` (default) logs when a tool that is not declared
+   * read-only, reachable from tainted input, requires only `self`; `strict`
+   * makes the same finding fatal in production, so the deployment refuses to
+   * start. The Gate has the analogous `enforcementLevel` on its approval
+   * policy.
+   */
+  APPROVAL_ENFORCEMENT_LEVEL: z.enum(["warn", "strict"]).default("warn"),
   /**
    * Four-eyes separation on the caller-scoped approval plane. Off (default):
    * the caller who triggered an execution may decide its pending approval on
