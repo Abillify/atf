@@ -91,9 +91,10 @@ describe("EdDSA transaction tokens across Runtime, Gate and Search", () => {
         keys: Array<Record<string, unknown>>;
       };
       expect(set.keys).toHaveLength(1);
-      expect(set.keys[0]).toMatchObject({ kty: "OKP", crv: "Ed25519", alg: "EdDSA", use: "sig" });
-      expect(set.keys[0]).not.toHaveProperty("d");
-      expect(typeof set.keys[0]!.kid).toBe("string");
+      const [jwk] = set.keys;
+      expect(jwk).toMatchObject({ kty: "OKP", crv: "Ed25519", alg: "EdDSA", use: "sig" });
+      expect(jwk).not.toHaveProperty("d");
+      expect(typeof jwk?.kid).toBe("string");
     } finally {
       stop();
     }
@@ -159,7 +160,7 @@ describe("EdDSA transaction tokens across Runtime, Gate and Search", () => {
         },
       });
       expect(result.isError).toBe(true);
-      expect(result.content[0]!.text).toContain("'HS256' is not allowed");
+      expect(result.content[0]?.text).toContain("'HS256' is not allowed");
       expect(
         (result.structuredContent as { error: { code: string } }).error.code,
       ).toBe("TRANSACTION_TOKEN_INVALID");
@@ -278,8 +279,8 @@ describe("EdDSA transaction tokens across Runtime, Gate and Search", () => {
         source: "jwt" as const,
       };
       const token = await issueEnvelope(eddsaIssuer, "invocation-search-tamper");
-      const [head, payload, signature] = token.split(".");
-      const tampered = `${head}.${payload}.${signature!.slice(0, -4)}AAAA`;
+      // The last four characters belong to the base64url signature segment.
+      const tampered = `${token.slice(0, -4)}AAAA`;
       const tamperedError = await verifyTransactionToken(
         tampered,
         config,
