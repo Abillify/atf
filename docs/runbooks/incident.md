@@ -13,7 +13,11 @@ but has no database. Preserve both early.
 - **IC (Incident Commander)**: one named person, owns severity and comms.
 - **Ops**: executes containment/recovery steps below.
 - **Compliance**: DSFA/DPIA obligations, 72 h GDPR notification clock (start it
-  at *awareness*, not confirmation).
+  at *awareness*, not confirmation). If the incident or an actively exploited
+  ATF vulnerability triggers the Cyber Resilience Act (Art. 14), the separate
+  24 h/72 h manufacturer reporting runs in
+  [vulnerability-reporting.md](vulnerability-reporting.md) — different clock,
+  different recipient, same IC.
 
 ## Severity
 
@@ -129,3 +133,7 @@ recovery.
    registry) and, if a control failed, a regression test — never only a doc.
 5. If personal data was exposed: complete the DSFA-relevant assessment
    (`docs/DSFA-VORLAGE.md` annex) and the 72 h notification if required.
+6. If a product vulnerability or a product-affecting incident was reported
+   under the CRA: link the SRP notification IDs in the incident record and
+   track the final-report deadline
+   ([vulnerability-reporting.md](vulnerability-reporting.md)).
