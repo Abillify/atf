@@ -34,6 +34,8 @@ function cfg(over: Partial<Config> = {}): Config {
     authnMode: "oidc",
     authzEnabled: true,
     tenantIsolationEnabled: true,
+    tenantRlsEnabled: true,
+    tenantRlsRequired: true,
     defaultTenantId: "default",
     aclRequireIdentity: true,
     aclRequireIdentityWaiver: "",
@@ -66,6 +68,51 @@ function cfg(over: Partial<Config> = {}): Config {
 
 const fatals = (c: Config) => checkProductionReadiness(c, "production").fatal;
 const warns = (c: Config) => checkProductionReadiness(c, "production").warnings;
+
+describe("row level security (WS02-T28)", () => {
+  it("is fatal in production when tenant isolation is on but RLS is off", () => {
+    const c = cfg({ tenantIsolationEnabled: true, tenantRlsEnabled: false });
+    expect(
+      fatals(c).some((m) => m.includes("TENANT_RLS_ENABLED=false")),
+    ).toBe(true);
+  });
+
+  it("warns (not fatal) outside production for the same finding", () => {
+    const c = cfg({ tenantIsolationEnabled: true, tenantRlsEnabled: false });
+    const dev = checkProductionReadiness(c, "development");
+    expect(dev.fatal).toEqual([]);
+    expect(
+      dev.warnings.some((m) => m.includes("TENANT_RLS_ENABLED=false")),
+    ).toBe(true);
+  });
+
+  it("stays silent when RLS is off and tenant isolation is off too", () => {
+    const c = cfg({ tenantIsolationEnabled: false, tenantRlsEnabled: false });
+    expect(
+      fatals(c).some((m) => m.includes("TENANT_RLS_ENABLED=false")),
+    ).toBe(false);
+  });
+
+  it("is fatal when the startup role requirement is disabled while RLS is on", () => {
+    const c = cfg({ tenantRlsEnabled: true, tenantRlsRequired: false });
+    expect(
+      fatals(c).some((m) => m.includes("TENANT_RLS_REQUIRED=false")),
+    ).toBe(true);
+  });
+
+  it("warns outside production for a disabled role requirement", () => {
+    const c = cfg({ tenantRlsEnabled: true, tenantRlsRequired: false });
+    const dev = checkProductionReadiness(c, "development");
+    expect(dev.fatal).toEqual([]);
+    expect(
+      dev.warnings.some((m) => m.includes("TENANT_RLS_REQUIRED=false")),
+    ).toBe(true);
+  });
+
+  it("accepts RLS enabled with the requirement on (the default)", () => {
+    expect(checkProductionReadiness(cfg(), "production").fatal).toEqual([]);
+  });
+});
 
 describe("isAuthDisabled", () => {
   it("is true only when every credential mechanism is unset", () => {
