@@ -158,7 +158,15 @@ export function createPostgresClient(
     detectBm25Engine,
     checkPgvectorVersion,
     effectiveIterativeScan,
-  } = createEngineDetection({ pool, logger, hnswIterativeScan });
+  } = createEngineDetection({
+    pool,
+    logger,
+    hnswIterativeScan,
+    // WS02-T26: with RLS on, a pgvector without iterative_scan filters the
+    // tenant policy after the index scan (recall risk for small tenants);
+    // the version gate warns about it at startup.
+    tenantRlsEnabled,
+  });
 
   /**
    * Map a thrown error onto the `PostgresResponse` error shape. Shared by

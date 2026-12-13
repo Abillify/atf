@@ -328,6 +328,59 @@ describe("pgvector version gate (Req 4.2)", () => {
 		await postgres.close();
 	});
 
+	it("warns about the RLS post-filter recall risk when RLS is on and pgvector < 0.8 (WS02-T26)", async () => {
+		installFakePg({ extversion: "0.7.4" });
+		const records: Array<{ msg: string }> = [];
+		const logger = pino(
+			{ level: "warn" },
+			{ write: (line) => records.push(JSON.parse(line)) },
+		);
+		// tenantRlsEnabled defaults to true — no override needed.
+		const postgres = client({ logger });
+		await expect(postgres.ensurePgvectorVersion()).resolves.toBe(false);
+		expect(
+			records.some((r) =>
+				r.msg.includes(
+					"RLS filters after the index scan; recall may drop for small tenants",
+				),
+			),
+		).toBe(true);
+		await postgres.close();
+	});
+
+	it("stays silent about the RLS recall risk when RLS is disabled (WS02-T26)", async () => {
+		installFakePg({ extversion: "0.7.4" });
+		const records: Array<{ msg: string }> = [];
+		const logger = pino(
+			{ level: "warn" },
+			{ write: (line) => records.push(JSON.parse(line)) },
+		);
+		const postgres = client({ logger, tenantRlsEnabled: false });
+		await expect(postgres.ensurePgvectorVersion()).resolves.toBe(false);
+		// The generic < 0.8 warning still fires — only the RLS-specific one
+		// must be absent.
+		expect(
+			records.some((r) => r.msg.includes("pgvector < 0.8")),
+		).toBe(true);
+		expect(
+			records.some((r) => r.msg.includes("recall may drop for small tenants")),
+		).toBe(false);
+		await postgres.close();
+	});
+
+	it("does not warn about RLS recall on a current pgvector (WS02-T26)", async () => {
+		installFakePg({ extversion: "0.8.6" });
+		const records: Array<{ msg: string }> = [];
+		const logger = pino(
+			{ level: "warn" },
+			{ write: (line) => records.push(JSON.parse(line)) },
+		);
+		const postgres = client({ logger });
+		await expect(postgres.ensurePgvectorVersion()).resolves.toBe(true);
+		expect(records).toHaveLength(0);
+		await postgres.close();
+	});
+
 	it("ensurePgvectorVersion reports the verdict and caches it", async () => {
 		installFakePg({ extversion: "0.8.6" });
 		const postgres = client();
