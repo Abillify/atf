@@ -113,20 +113,53 @@ describe("compoundPartsForQuery", () => {
 });
 
 describe("loadLexicon", () => {
-  it("queries ts_stat and collects the words", async () => {
-    const pool = {
-      query: vi.fn(async () => ({
-        rows: [{ word: "arbeitsplatz" }, { word: "revision" }],
-      })),
-    };
+  it("queries ts_stat under operator scope and collects the words", async () => {
+    const calls: Array<{ sql: string; params?: unknown[] }> = [];
+    const query = vi.fn(async (sql: string, params?: unknown[]) => {
+      calls.push({ sql, params });
+      if (sql.includes("ts_stat")) {
+        return { rows: [{ word: "arbeitsplatz" }, { word: "revision" }] };
+      }
+      return { rows: [] };
+    });
+    const release = vi.fn();
+    const pool = { query, connect: async () => ({ query, release }) };
     const words = await loadLexicon(
       pool as unknown as Parameters<typeof loadLexicon>[0],
       "vc_docs",
     );
     expect(words).toEqual(new Set(["arbeitsplatz", "revision"]));
-    const sql = pool.query.mock.calls[0][0] as string;
+    const sql = calls.find((c) => c.sql.includes("ts_stat"))?.sql ?? "";
     expect(sql).toContain('ts_stat(\'SELECT ts_search FROM "vc_docs"\')');
     expect(sql).toContain("ndoc >= 2");
+    // ts_stat reads through the RLS policy (ADR 0061): the build must run in
+    // a transaction whose GUC sets operator_scope=on — without it the lexicon
+    // would be empty once policies are enforced.
+    const idx = calls.findIndex((c) => c.sql.includes("ts_stat"));
+    const setIdx = calls.findIndex(
+      (c, i) => i < idx && c.sql.includes("app.operator_scope") && c.params?.[1] === "on",
+    );
+    expect(setIdx).toBeGreaterThanOrEqual(0);
+    expect(calls.slice(0, setIdx).some((c) => c.sql === "BEGIN")).toBe(true);
+    expect(calls.slice(idx).some((c) => c.sql === "COMMIT")).toBe(true);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases the connection when the build fails", async () => {
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("ts_stat")) throw new Error("boom");
+      return { rows: [] };
+    });
+    const release = vi.fn();
+    const pool = { query, connect: async () => ({ query, release }) };
+    await expect(
+      loadLexicon(pool as unknown as Parameters<typeof loadLexicon>[0], "vc_docs"),
+    ).rejects.toThrow("boom");
+    expect(release).toHaveBeenCalledTimes(1);
+    // The failed transaction is rolled back, never committed.
+    const sqls = query.mock.calls.map((c: unknown[]) => c[0] as string);
+    expect(sqls).toContain("ROLLBACK");
+    expect(sqls).not.toContain("COMMIT");
   });
 });
 
@@ -136,9 +169,15 @@ describe("createFtsLexiconCache", () => {
   });
 
   function fakePool(words: string[]) {
-    return {
-      query: vi.fn(async () => ({ rows: words.map((word) => ({ word })) })),
-    };
+    const query = vi.fn(async () => ({ rows: words.map((word) => ({ word })) }));
+    return { query, connect: async () => ({ query, release: vi.fn() }) };
+  }
+
+  /** Builds are transactions now — count only the lexicon query itself. */
+  function lexiconCalls(pool: { query: { mock: { calls: unknown[][] } } }): number {
+    return pool.query.mock.calls.filter((c) =>
+      String(c[0]).includes("ts_stat"),
+    ).length;
   }
 
   function fakeLogger() {
@@ -155,11 +194,11 @@ describe("createFtsLexiconCache", () => {
       fakeLogger(),
     );
     expect(cache.get("vc_docs")).toBeUndefined();
-    expect(pool.query).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(lexiconCalls(pool)).toBe(1));
     await vi.waitFor(() => expect(cache.get("vc_docs")).toBeDefined());
     expect(cache.get("vc_docs")).toEqual(new Set(["arbeitsplatz"]));
     // A second get() is a cache hit and must not re-query.
-    expect(pool.query).toHaveBeenCalledTimes(1);
+    expect(lexiconCalls(pool)).toBe(1);
   });
 
   it("deduplicates concurrent builds for the same table", async () => {
@@ -171,17 +210,17 @@ describe("createFtsLexiconCache", () => {
     );
     expect(cache.get("vc_docs")).toBeUndefined();
     expect(cache.get("vc_docs")).toBeUndefined();
-    expect(pool.query).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(lexiconCalls(pool)).toBe(1));
   });
 
   it("disables a table for the cooldown after a failed build", async () => {
     vi.useFakeTimers();
     const logger = fakeLogger();
-    const pool = {
-      query: vi.fn(async () => {
-        throw new Error("boom");
-      }),
-    };
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("ts_stat")) throw new Error("boom");
+      return { rows: [] };
+    });
+    const pool = { query, connect: async () => ({ query, release: vi.fn() }) };
     const cache = createFtsLexiconCache(
       pool as unknown as Parameters<typeof createFtsLexiconCache>[0],
       logger,
@@ -190,11 +229,11 @@ describe("createFtsLexiconCache", () => {
     await vi.waitFor(() => expect(logger.warn).toHaveBeenCalledTimes(1));
     // During the cooldown no new build starts.
     expect(cache.get("vc_docs")).toBeUndefined();
-    expect(pool.query).toHaveBeenCalledTimes(1);
+    expect(lexiconCalls(pool)).toBe(1);
     // After the cooldown the build is retried.
     vi.advanceTimersByTime(LEXICON_FAILURE_COOLDOWN_MS + 1);
     expect(cache.get("vc_docs")).toBeUndefined();
-    expect(pool.query).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(lexiconCalls(pool)).toBe(2));
   });
 
   it("expires an entry after the TTL", async () => {
@@ -206,10 +245,10 @@ describe("createFtsLexiconCache", () => {
     );
     cache.get("vc_docs");
     await vi.waitFor(() => expect(cache.get("vc_docs")).toBeDefined());
-    expect(pool.query).toHaveBeenCalledTimes(1);
+    expect(lexiconCalls(pool)).toBe(1);
     vi.advanceTimersByTime(LEXICON_TTL_MS + 1);
     expect(cache.get("vc_docs")).toBeUndefined();
-    expect(pool.query).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(lexiconCalls(pool)).toBe(2));
   });
 });
 

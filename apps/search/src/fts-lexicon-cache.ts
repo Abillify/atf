@@ -19,6 +19,7 @@
 
 import type { Pool } from "pg";
 import type pino from "pino";
+import { runInTenantTransaction } from "./tenant-rls.js";
 
 /** How long a built lexicon stays valid. */
 export const LEXICON_TTL_MS = 3_600_000;
@@ -60,22 +61,39 @@ interface FailureEntry {
  * Build the lexicon for one collection table. `table` is the internal
  * `vc_*` table name produced by `collectionTableName()` (validated against
  * the collection-name pattern), never raw user input.
+ *
+ * The build runs in a transaction with the operator GUC set (ADR 0061):
+ * `ts_stat` reads the table through the RLS policy, so without a scope it
+ * would see zero rows once policies are enforced. The lexicon cache is keyed
+ * by table name and shared by every tenant of the collection, so a
+ * tenant-scoped build would freeze whichever tenant happened to build first
+ * as everyone's vocabulary; the operator scope keeps the documented
+ * semantics — the *collection's* own vocabulary, independent of who asked.
+ * The result is a set of FTS lexemes used only as compound-split anchors,
+ * never attributed to a tenant or exposed as content.
  */
 export async function loadLexicon(
   pool: Pool,
   table: string,
 ): Promise<Set<string>> {
-  const res = await pool.query(
-    `SELECT word FROM ts_stat('SELECT ts_search FROM "${table}"')
-       WHERE ndoc >= ${LEXICON_MIN_NDOC}
-       ORDER BY ndoc DESC
-       LIMIT ${LEXICON_MAX_WORDS}`,
-  );
-  const words = new Set<string>();
-  for (const row of res.rows as Array<{ word: string }>) {
-    words.add(row.word);
+  const client = await pool.connect();
+  try {
+    const res = await runInTenantTransaction(client, { operator: true }, (tx) =>
+      tx.query(
+        `SELECT word FROM ts_stat('SELECT ts_search FROM "${table}"')
+           WHERE ndoc >= ${LEXICON_MIN_NDOC}
+           ORDER BY ndoc DESC
+           LIMIT ${LEXICON_MAX_WORDS}`,
+      ),
+    );
+    const words = new Set<string>();
+    for (const row of (res as { rows: Array<{ word: string }> }).rows) {
+      words.add(row.word);
+    }
+    return words;
+  } finally {
+    client.release();
   }
-  return words;
 }
 
 /** Create the per-client lexicon cache (see FtsLexiconCache). */

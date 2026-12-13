@@ -36,7 +36,7 @@
  */
 
 import { createHash } from "node:crypto";
-import type { Pool, PoolClient } from "pg";
+import type { Pool, PoolClient, QueryResult } from "pg";
 import {
   compareDocumentVersions,
   documentKeyOf,
@@ -49,6 +49,7 @@ import {
   type SourceStatus,
 } from "@atf/extract-contract";
 import { rowAclAllows, type AccessScope, type RowAcl } from "./access-scope.js";
+import { runInTenantTransaction } from "./tenant-rls.js";
 import {
   VS_DOCUMENT_GROUPS_TABLE,
   VS_DOCUMENT_REVISIONS_TABLE,
@@ -232,18 +233,6 @@ async function lockIdentity(client: PoolClient, tenantId: string, collection: st
   ]);
 }
 
-async function inTransaction<T>(client: PoolClient, fn: () => Promise<T>): Promise<T> {
-  await client.query("BEGIN");
-  try {
-    const result = await fn();
-    await client.query("COMMIT");
-    return result;
-  } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw err;
-  }
-}
-
 /**
  * Resolve the canonical reference for a document key: the reference of the
  * earliest live source with that key, else an indexed v2 document (revision
@@ -298,7 +287,14 @@ export async function identifySource(
 ): Promise<IdentifyResponse> {
   const client = await pool.connect();
   try {
-    return await inTransaction(client, async () => {
+    // The claim is written to `vs_document_sources`, a tenant table under
+    // FORCE RLS (ADR 0061): the whole identify runs in one transaction with
+    // `app.current_tenant` set to the input tenant, so the RLS policy — not
+    // only the `tenant_id` predicates — guards every read and write here.
+    return await runInTenantTransaction(
+      client,
+      { tenantId: input.tenantId },
+      async (client) => {
       await lockIdentity(client, input.tenantId, input.collection);
       const { tenantId, collection, sourceId } = input;
 
@@ -380,7 +376,8 @@ export async function identifySource(
         canonicalReference,
         ...(duplicate ? { duplicateOf: duplicate } : {}),
       };
-    });
+      },
+    );
   } finally {
     client.release();
   }
@@ -492,14 +489,24 @@ export async function listDocumentSources(
   pool: Pool,
   args: { tenantId: string; collection: string; reference: string; scope: AccessScope },
 ): Promise<DocumentSource[]> {
-  const res = await pool.query<SourceRowRaw>(
-    `SELECT s.* FROM ${SOURCES} s
-      WHERE s.tenant_id = $1 AND s.collection = $2
-        AND (s.reference = $3 OR s.duplicate_of->>'reference' = $3)
-        AND s.status IN ('indexed', 'duplicate', 'pending')
-      ORDER BY s.created ASC`,
-    [args.tenantId, args.collection, args.reference],
-  );
+  const client = await pool.connect();
+  let res: QueryResult<SourceRowRaw>;
+  try {
+    // Same RLS reasoning as `identifySource`: read under the tenant GUC so
+    // the policy filters rows the application predicate might otherwise miss.
+    res = await runInTenantTransaction(client, { tenantId: args.tenantId }, (tx) =>
+      tx.query<SourceRowRaw>(
+        `SELECT s.* FROM ${SOURCES} s
+          WHERE s.tenant_id = $1 AND s.collection = $2
+            AND (s.reference = $3 OR s.duplicate_of->>'reference' = $3)
+            AND s.status IN ('indexed', 'duplicate', 'pending')
+          ORDER BY s.created ASC`,
+        [args.tenantId, args.collection, args.reference],
+      ),
+    );
+  } finally {
+    client.release();
+  }
   // A source is listed only to whom its document is readable.
   const readable = res.rows.filter((row) =>
     rowAclAllows(args.scope, { allowedUsers: row.allowed_users, allowedGroups: row.allowed_groups }),
