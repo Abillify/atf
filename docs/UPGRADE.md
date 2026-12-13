@@ -822,7 +822,47 @@ binary from the release (`atf-verify --bundle <bundle.json> --jwks <url|file>`;
 in a source checkout: `bun run scripts/atf-verify.ts`). The
 `apps/runtime` alternative `bun run scripts/cli.ts verify-bundle <bundle.json>
 --jwks <url|file>` remains available.
+### 0.37 → 0.38: Search row level security
 
+Search gains PostgreSQL row-level security for tenant-scoped access (ADR 0061).
+It is on by default and needs one deliberate decision before you upgrade a
+tenant-isolated Search database.
+
+- **The connection role must not be a superuser or `BYPASSRLS`.** While
+  `TENANT_RLS_REQUIRED=true` (the default), Search refuses to start with a role
+  that could ignore the policy — a superuser or a role with `BYPASSRLS`. Create a
+  dedicated role that owns (or has DML on) the Search schema but is
+  `NOSUPERUSER NOBYPASSRLS`, and point `POSTGRES_URL` at it. `bun run rls:status`
+  reports the current role and whether it can bypass; `bun run rls:setup` (with
+  `--confirm`) applies the policy to an existing database.
+- **The policy is applied by migration 12, on start.** With `MIGRATE_ON_START`
+  (or the Helm pre-upgrade job / `bun run migrate`) migration 12 adds the
+  `atf_tenant_isolation` policy and `FORCE ROW LEVEL SECURITY` to every
+  tenant-scoped `vs_*` table and every registered `vc_*` collection table, and
+  backfills the tenant column where a table lacked one. It is idempotent and runs
+  under the schema lock, so replicas serialise safely. `TENANT_RLS_ENABLED` and
+  `TENANT_RLS_REQUIRED` both default to `true`; the production gate rejects
+  `TENANT_RLS_ENABLED=false` together with `TENANT_ISOLATION_ENABLED=true`, and
+  warns when `TENANT_RLS_REQUIRED=false` leaves a `BYPASSRLS` role able to read
+  across tenants.
+- **Rolling back is not a flag.** Once migration 12 has run, the policy lives in
+  the database, not in the binary. A client that does not set `app.current_tenant`
+  sees **zero rows** — verified: the same table returns 0 rows without the GUC and
+  its full count with it. So `TENANT_RLS_ENABLED=false` does not undo RLS on an
+  already-migrated database (the current binary still sets the GUCs, and the
+  policy stays), and rolling the software back to a release before 0.38 leaves a
+  binary that never sets the GUC and therefore reads nothing. To run without row
+  level security you must drop the policy per table
+  (`DROP POLICY atf_tenant_isolation ON <table>; ALTER TABLE <table> DISABLE ROW
+  LEVEL SECURITY;`) — which removes tenant isolation at the database layer and is
+  therefore only defensible for a deployment that has no tenant separation to
+  protect. Keep a backup taken before the migration (see
+  [runbooks/backup-restore.md](runbooks/backup-restore.md)); restoring it is the
+  clean way back.
+
+The measured cost of the policy — recall unchanged, latency cost in the filtered
+vector scan — is in [BENCHMARKS.md](BENCHMARKS.md), section “Results: row level
+security”.
 ## Known upgrade blockers
 
 | Symptom | Cause | Fix |
