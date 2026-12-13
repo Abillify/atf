@@ -289,3 +289,48 @@ export function transactionTokenConfigFromEnv(env: Record<string, string | undef
     ...(mode ? { enforcement: mode } : {}),
   };
 }
+
+/**
+ * Stable marker identifying the HS256 migration finding across the Runtime
+ * production gate, `atf-doctor` and their tests (ADR 0063). The finding
+ * message always contains it; consumers match on it instead of the full text.
+ */
+export const TRANSACTION_HS256_FINDING_MARKER =
+  "Transaction tokens are signed with HS256";
+
+/**
+ * The HS256 → EdDSA migration finding for an environment (ADR 0063): fatal in
+ * the production profile since 0.38, a deprecation warning elsewhere. Shared
+ * by the Runtime production gate and `atf-doctor` so both show the identical
+ * message. Returns `undefined` when transaction tokens are unconfigured or
+ * already asymmetric; throws when the algorithm configuration itself is
+ * invalid — the caller reports that separately.
+ */
+export function transactionHs256Finding(
+  env: Record<string, string | undefined>,
+  isProduction: boolean,
+): { status: "fail" | "warn"; message: string } | undefined {
+  const config = transactionTokenConfigFromEnv(env);
+  if (config === undefined || (config.alg ?? "HS256") !== "HS256")
+    return undefined;
+  const message =
+    `${TRANSACTION_HS256_FINDING_MARKER} — every verifier must hold the ` +
+    "shared AGENT_TRANSACTION_SECRET, so a leak anywhere can mint valid tokens. " +
+    "Set TRANSACTION_SIGNING_ALG=EdDSA (or ES256) with a PKCS8 key in " +
+    "TRANSACTION_SIGNING_KEY or TRANSACTION_SIGNING_KEY_FILE " +
+    "(`bun run scripts/cli.ts keys generate --purpose transaction`): the runtime " +
+    "then publishes the public key under /.well-known/atf-transaction-jwks.json " +
+    "and verifiers (Gate: MCPGATE_TRANSACTION_JWKS_URI) never need the secret. " +
+    "Step-by-step migration: docs/runbooks/transaction-token-rotation.md.";
+  return isProduction
+    ? {
+        status: "fail",
+        message: `HS256 transaction tokens are not supported in production since 0.38. ${message}`,
+      }
+    : {
+        status: "warn",
+        message:
+          `${message} HS256 transaction tokens are deprecated outside production ` +
+          "and will be removed in 1.0.0.",
+      };
+}

@@ -9,7 +9,7 @@
 
 import { profileShadowWarning, resolveOperationalProfile } from "@atf/security-kit";
 import type { AppConfig } from "./schema.js";
-import { transactionTokenConfigFromEnv } from "../transaction/token.js";
+import { transactionHs256Finding } from "../transaction/token.js";
 
 // ---------------------------------------------------------------------------
 // ClusterStateContext
@@ -473,29 +473,12 @@ export function checkProductionReadiness(
   // public key via /.well-known/atf-transaction-jwks.json. Since 0.38 HS256
   // is fatal in the production profile (no warning-only release, per the
   // secure-defaults decision); outside production it stays supported with a
-  // warning and is deprecated for removal at 1.0.
+  // warning and is deprecated for removal at 1.0. The message is shared with
+  // `atf-doctor` via transactionHs256Finding() so both report identically.
   try {
-    const txConfig = transactionTokenConfigFromEnv(env);
-    if (txConfig !== undefined && (txConfig.alg ?? "HS256") === "HS256") {
-      const message =
-        "Transaction tokens are signed with HS256 — every verifier must hold the " +
-        "shared AGENT_TRANSACTION_SECRET, so a leak anywhere can mint valid tokens. " +
-        "Set TRANSACTION_SIGNING_ALG=EdDSA (or ES256) with a PKCS8 key in " +
-        "TRANSACTION_SIGNING_KEY or TRANSACTION_SIGNING_KEY_FILE " +
-        "(`bun run scripts/cli.ts keys generate --purpose transaction`): the runtime " +
-        "then publishes the public key under /.well-known/atf-transaction-jwks.json " +
-        "and verifiers (Gate: MCPGATE_TRANSACTION_JWKS_URI) never need the secret. " +
-        "Step-by-step migration: docs/runbooks/transaction-token-rotation.md.";
-      if (isProd) {
-        fatal.push(
-          `HS256 transaction tokens are not supported in production since 0.38. ${message}`,
-        );
-      } else {
-        warnings.push(
-          `${message} HS256 transaction tokens are deprecated outside production ` +
-            "and will be removed in 1.0.0.",
-        );
-      }
+    const finding = transactionHs256Finding(env, isProd);
+    if (finding !== undefined) {
+      (finding.status === "fail" ? fatal : warnings).push(finding.message);
     }
   } catch (error) {
     fatal.push(
