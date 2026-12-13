@@ -18,6 +18,7 @@
  */
 
 import { AccessDeniedError, type AccessScope, operatorScope, type MutationAcl } from "../access-scope.js";
+import { isTenantRlsEnabled, tenantRlsStatements } from "../tenant-rls.js";
 import { buildAccessSql, SqlParams } from "../query-builder.js";
 import { maxSim, meanPool, packPatches, unpackPatches } from "./visual-math.js";
 import type { VisualEmbedClient } from "./visual-embed-client.js";
@@ -94,12 +95,33 @@ export class VisualStore {
       ADD COLUMN IF NOT EXISTS allowed_users  TEXT[] NOT NULL DEFAULT '{}',
       ADD COLUMN IF NOT EXISTS allowed_groups TEXT[] NOT NULL DEFAULT '{}'`, undefined, ddl);
     await this.run(`CREATE TABLE IF NOT EXISTS vs_visual_patches (
-      page_id BIGINT PRIMARY KEY REFERENCES vs_visual_pages(id) ON DELETE CASCADE,
-      dim     INTEGER NOT NULL,
-      data    BYTEA NOT NULL
+      page_id   BIGINT PRIMARY KEY REFERENCES vs_visual_pages(id) ON DELETE CASCADE,
+      tenant_id TEXT NOT NULL,
+      dim       INTEGER NOT NULL,
+      data      BYTEA NOT NULL
     )`, undefined, ddl);
+    // Tables created before the patches carried their own tenant column (the
+    // v12 migration backfills existing rows from the owning page; a fresh
+    // table is empty and gets the constraint directly).
+    await this.run(`ALTER TABLE vs_visual_patches ADD COLUMN IF NOT EXISTS tenant_id TEXT`, undefined, ddl);
+    await this.run(`
+      UPDATE vs_visual_patches p SET tenant_id = v.tenant_id
+        FROM vs_visual_pages v
+       WHERE p.page_id = v.id AND p.tenant_id IS NULL`, undefined, ddl);
+    await this.run(`ALTER TABLE vs_visual_patches ALTER COLUMN tenant_id SET NOT NULL`, undefined, ddl);
     await this.run(`CREATE INDEX IF NOT EXISTS vs_visual_pages_pooled_idx
       ON vs_visual_pages USING hnsw (pooled vector_cosine_ops)`, undefined, ddl);
+    // ADR 0061 / WS02-T11: the lazy ensure applies the tenant isolation policy
+    // too, so a store created outside the migration track is covered. The
+    // patches table carries its own tenant column (backfilled from the page),
+    // so the policy protects the MaxSim reads independently of the FK.
+    if (isTenantRlsEnabled()) {
+      for (const table of ["vs_visual_pages", "vs_visual_patches"]) {
+        for (const statement of tenantRlsStatements(table)) {
+          await this.run(statement, undefined, ddl);
+        }
+      }
+    }
     this.ensured = true;
   }
 
@@ -142,8 +164,8 @@ export class VisualStore {
            WHERE TRUE${access}
          RETURNING id
        )
-       INSERT INTO vs_visual_patches (page_id, dim, data)
-       SELECT id, ${dim}::integer, ${data}::bytea FROM p
+       INSERT INTO vs_visual_patches (tenant_id, page_id, dim, data)
+       SELECT ${tenant}, id, ${dim}::integer, ${data}::bytea FROM p
        ON CONFLICT (page_id) DO UPDATE SET dim = EXCLUDED.dim, data = EXCLUDED.data`,
       p.values,
       key.scope,
@@ -194,9 +216,10 @@ export class VisualStore {
 
   /**
    * Patch vectors for candidate pages. The scope is required, not optional:
-   * once `vs_visual_patches` carries its own tenant column (v12), a read
-   * without the tenant GUC would see nothing — and even before that, passing
-   * the scope keeps every path to tenant data explicit (ADR 0061).
+   * `vs_visual_patches` carries its own tenant column and isolation policy
+   * (v12), so a read without the tenant GUC sees nothing — the candidate ids
+   * already came from a policy-filtered page query, and the tenant predicate
+   * keeps the second hop explicit too (ADR 0061).
    */
   async patchesFor(
     scope: AccessScope,

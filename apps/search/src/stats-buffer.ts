@@ -120,7 +120,14 @@ export function createStatsBuffer(
 
   async function ensureStatsTablesOnce(client: PoolClient): Promise<void> {
     if (statsTablesReady) return;
-    await ensureStatsTables(client);
+    // ADR 0061: the ensure's tenant backfill (UPDATE / DELETE unmapped) touches
+    // rows across every tenant; once the v12 isolation policy is in force,
+    // FORCE ROW LEVEL SECURITY hides them from the owner without the operator
+    // GUC. This still runs on its OWN transaction — separate from the flush
+    // transaction below — so a failed INSERT never rolls back the DDL.
+    await runInTenantTransaction(client, { operator: true }, (tx) =>
+      ensureStatsTables(tx),
+    );
     statsTablesReady = true;
   }
 

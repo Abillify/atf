@@ -51,6 +51,37 @@ export const RLS_GLOBAL_TENANT_TABLES: readonly string[] = [
 /** Name of the isolation policy created on every tenant-scoped table. */
 export const RLS_POLICY_NAME = "atf_tenant_isolation";
 
+/**
+ * The four statements that (re-)create the isolation policy on one table,
+ * as data so every DDL path — `enableTenantRls` (PoolClient), the lazy
+ * VisualStore ensure and the invocation-ledger initialize (both behind their
+ * own scope-carrying SQL runner) — applies the exact same definition.
+ *
+ * `FORCE ROW LEVEL SECURITY` is mandatory: Search owns its tables and an
+ * owner ignores any policy without it. `DROP POLICY IF EXISTS` + `CREATE`
+ * keeps the definition current across upgrades (idempotent).
+ *
+ * The caller must pass a trusted table name (a `vs_*` constant or a
+ * validated `vc_*` collection table) — it is interpolated, because
+ * PostgreSQL has no parameter place for identifiers.
+ */
+export function tenantRlsStatements(table: string): string[] {
+  return [
+    `ALTER TABLE "${table}" ENABLE ROW LEVEL SECURITY`,
+    `ALTER TABLE "${table}" FORCE ROW LEVEL SECURITY`,
+    `DROP POLICY IF EXISTS ${RLS_POLICY_NAME} ON "${table}"`,
+    `CREATE POLICY ${RLS_POLICY_NAME} ON "${table}"
+      USING (
+        tenant_id = current_setting('app.current_tenant', true)
+        OR current_setting('app.operator_scope', true) = 'on'
+      )
+      WITH CHECK (
+        tenant_id = current_setting('app.current_tenant', true)
+        OR current_setting('app.operator_scope', true) = 'on'
+      )`,
+  ];
+}
+
 let tenantRlsEnabled = true;
 
 /**

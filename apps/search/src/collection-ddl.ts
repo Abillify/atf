@@ -12,7 +12,10 @@ import type { PoolClient } from "pg";
 import type { SparseVector } from "./sparse-embedding-client.js";
 import { toBinaryString } from "./vector-utils.js";
 import { sparseVectorToPg } from "./sparse-embedding-client.js";
-import { RLS_POLICY_NAME } from "./tenant-rls.js";
+import {
+  isTenantRlsEnabled,
+  tenantRlsStatements,
+} from "./tenant-rls.js";
 // Circular with revision-schema.ts (which imports withSchemaDdlLock from here).
 // Safe: both modules only reference each other's bindings inside function
 // bodies, never during module evaluation.
@@ -145,20 +148,9 @@ export async function enableTenantRls(
       `Refusing to enable row level security on unvalidated table name`,
     );
   }
-  await client.query(`ALTER TABLE "${table}" ENABLE ROW LEVEL SECURITY`);
-  await client.query(`ALTER TABLE "${table}" FORCE ROW LEVEL SECURITY`);
-  await client.query(`DROP POLICY IF EXISTS ${RLS_POLICY_NAME} ON "${table}"`);
-  await client.query(`
-    CREATE POLICY ${RLS_POLICY_NAME} ON "${table}"
-      USING (
-        tenant_id = current_setting('app.current_tenant', true)
-        OR current_setting('app.operator_scope', true) = 'on'
-      )
-      WITH CHECK (
-        tenant_id = current_setting('app.current_tenant', true)
-        OR current_setting('app.operator_scope', true) = 'on'
-      )
-  `);
+  for (const statement of tenantRlsStatements(table)) {
+    await client.query(statement);
+  }
 }
 
 /**
@@ -428,6 +420,13 @@ async function ensureStatsTablesLocked(client: PoolClient): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_vs_search_stats_tenant_ts
       ON vs_search_stats(tenant_id, timestamp DESC)
   `);
+  // ADR 0061: the lazy ensure applies the isolation policy too, so a database
+  // whose stats tables were created outside the migration track (or predate
+  // it) is covered without waiting for the next startup migration.
+  if (isTenantRlsEnabled()) {
+    await enableTenantRls(client, "vs_ingest_stats");
+    await enableTenantRls(client, "vs_search_stats");
+  }
 }
 
 // ─── Identifier index table DDL ───────────────
@@ -491,6 +490,11 @@ async function ensureIdentifiersTableLocked(client: PoolClient): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_vs_identifiers_unit
       ON vs_identifiers(tenant_id, collection, unit_id)
   `);
+  // ADR 0061: the lazy ensure applies the isolation policy too (the batch
+  // worker runs this under the explicit operator scope).
+  if (isTenantRlsEnabled()) {
+    await enableTenantRls(client, "vs_identifiers");
+  }
 }
 
 // ─── Collection config table DDL ──────────────────────────────────────────────
@@ -869,6 +873,17 @@ export async function ensureCollectionDDL(
     `);
 
     await client.query(`ALTER TABLE "${table}" ALTER COLUMN tenant_id DROP DEFAULT`);
+
+    // ADR 0061 / WS02-T13: every collection table carries the tenant isolation
+    // policy from creation on. Idempotent (DROP + CREATE), so tables created
+    // before this change pick it up on their next ensure; the v12 global
+    // migration applies it to all registered collections at startup. Runs in
+    // this transaction under the schema-DDL lock; the caller
+    // (`ensureCollection`) holds the explicit operator scope, so the FTS
+    // recompute below keeps seeing every row.
+    if (isTenantRlsEnabled()) {
+      await enableTenantRls(client, table);
+    }
 
     await client.query(`
       CREATE UNIQUE INDEX IF NOT EXISTS "${table}_tenant_reference_key"

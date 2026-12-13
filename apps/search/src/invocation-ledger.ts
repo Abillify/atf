@@ -3,6 +3,7 @@
 
 import { createHash } from "node:crypto";
 import { type AccessScope, operatorScope } from "./access-scope.js";
+import { isTenantRlsEnabled, tenantRlsStatements } from "./tenant-rls.js";
 
 export type InvocationState = "pending" | "running" | "committed" | "failed" | "outcome_unknown" | "compensated";
 
@@ -150,14 +151,22 @@ export class PostgresInvocationLedger implements InvocationLedger {
    */
   async initialize(): Promise<void> {
     const operator = operatorScope();
+    // ADR 0061 / WS02-T11: the primary key is (tenant_id, key). The erasure
+    // key (`erasure:<requestId>`) is not tenant-scoped, so with the old
+    // single-column PK two tenants could collide on one row — the v12
+    // migration converts existing tables; a fresh one is created in its final
+    // shape. The sweep below stays operator-scope: it bounds storage across
+    // every tenant and deletes only its own expired rows.
     await this.postgres.queryInvocationLedger(`
       CREATE TABLE IF NOT EXISTS ${POSTGRES_LEDGER_TABLE} (
-        key text PRIMARY KEY,
+        tenant_id text NOT NULL,
+        key text NOT NULL,
         fingerprint text NOT NULL,
         state text NOT NULL CHECK (state IN ('pending','running','committed','failed','outcome_unknown','compensated')),
         result jsonb,
         updated_at timestamptz NOT NULL DEFAULT now(),
-        expires_at timestamptz NOT NULL
+        expires_at timestamptz NOT NULL,
+        PRIMARY KEY (tenant_id, key)
       )
     `, undefined, operator);
     await this.postgres.queryInvocationLedger(
@@ -165,6 +174,11 @@ export class PostgresInvocationLedger implements InvocationLedger {
       undefined,
       operator,
     );
+    if (isTenantRlsEnabled()) {
+      for (const statement of tenantRlsStatements(POSTGRES_LEDGER_TABLE)) {
+        await this.postgres.queryInvocationLedger(statement, undefined, operator);
+      }
+    }
     // Opportunistic retention keeps storage bounded without another timer or dependency.
     await this.postgres.queryInvocationLedger(
       `DELETE FROM ${POSTGRES_LEDGER_TABLE} WHERE expires_at <= now()`,
@@ -174,17 +188,20 @@ export class PostgresInvocationLedger implements InvocationLedger {
   }
 
   async claim(scope: AccessScope, key: string, fingerprint: string): Promise<ClaimResult> {
+    // The tenant comes from the scope's transaction GUC context, never from
+    // the request payload (ADR 0061). `withTenantClient` guarantees a tenant
+    // or the operator scope; the '' sentinel matches the migrated legacy rows.
     const response = await this.postgres.queryInvocationLedger(
       `INSERT INTO ${POSTGRES_LEDGER_TABLE} AS ledger
-         (key, fingerprint, state, updated_at, expires_at)
-       VALUES ($1, $2, 'pending', now(), now() + ($3 * interval '1 millisecond'))
-       ON CONFLICT (key) DO UPDATE SET
+         (tenant_id, key, fingerprint, state, updated_at, expires_at)
+       VALUES ($4, $1, $2, 'pending', now(), now() + ($3 * interval '1 millisecond'))
+       ON CONFLICT (tenant_id, key) DO UPDATE SET
          fingerprint = EXCLUDED.fingerprint,
          state = 'pending', result = NULL,
          updated_at = now(), expires_at = EXCLUDED.expires_at
        WHERE ledger.expires_at <= now()
        RETURNING key, fingerprint, state, result, updated_at, (xmax = 0) AS inserted`,
-      [key, fingerprint, this.ttlMs],
+      [key, fingerprint, this.ttlMs, scope.tenantId ?? ""],
       scope,
     );
 
@@ -193,8 +210,9 @@ export class PostgresInvocationLedger implements InvocationLedger {
     if (!row) {
       const existing = await this.postgres.queryInvocationLedger(
         `SELECT key, fingerprint, state, result, updated_at
-           FROM ${POSTGRES_LEDGER_TABLE} WHERE key = $1`,
-        [key],
+           FROM ${POSTGRES_LEDGER_TABLE}
+          WHERE tenant_id = $2 AND key = $1`,
+        [key, scope.tenantId ?? ""],
         scope,
       );
       row = existing.rows[0];
@@ -215,9 +233,9 @@ export class PostgresInvocationLedger implements InvocationLedger {
       `UPDATE ${POSTGRES_LEDGER_TABLE}
           SET state = $3, result = $4::jsonb, updated_at = now(),
               expires_at = now() + ($5 * interval '1 millisecond')
-        WHERE key = $1 AND fingerprint = $2
+        WHERE tenant_id = $6 AND key = $1 AND fingerprint = $2
           AND state IN ('pending', 'running')`,
-      [key, fingerprint, state, result === undefined ? null : JSON.stringify(result), this.ttlMs],
+      [key, fingerprint, state, result === undefined ? null : JSON.stringify(result), this.ttlMs, scope.tenantId ?? ""],
       scope,
     );
     if (response.rowCount !== 1) throw new Error("Invocation ledger transition conflict");

@@ -34,9 +34,14 @@ describe("InvocationLedger", () => {
   it("initializes and classifies durable PostgreSQL claims", async () => {
     const calls: Array<{ sql: string; params?: readonly unknown[]; scope?: { tenantId?: string; operator?: boolean } }> = [];
     const responses = [
-      { rows: [], rowCount: 0 },
-      { rows: [], rowCount: 0 },
-      { rows: [], rowCount: 2 },
+      { rows: [], rowCount: 0 }, // CREATE TABLE
+      { rows: [], rowCount: 0 }, // CREATE INDEX
+      // ADR 0061/WS02-T11: the four tenant-isolation policy statements.
+      { rows: [], rowCount: 0 }, // ENABLE ROW LEVEL SECURITY
+      { rows: [], rowCount: 0 }, // FORCE ROW LEVEL SECURITY
+      { rows: [], rowCount: 0 }, // DROP POLICY IF EXISTS
+      { rows: [], rowCount: 0 }, // CREATE POLICY
+      { rows: [], rowCount: 2 }, // retention sweep
       { rows: [{ key: "key", fingerprint: "fp", state: "pending", result: null, updated_at: new Date(), inserted: true }], rowCount: 1 },
       { rows: [], rowCount: 0 },
       { rows: [{ key: "key", fingerprint: "fp", state: "committed", result: { value: 42 }, updated_at: new Date() }], rowCount: 1 },
@@ -53,15 +58,24 @@ describe("InvocationLedger", () => {
     await expect(ledger.claim(SCOPE, "key", "fp")).resolves.toMatchObject({ kind: "claimed" });
     await expect(ledger.claim(SCOPE, "key", "fp")).resolves.toMatchObject({ kind: "replay", record: { result: { value: 42 } } });
     expect(calls[0].sql).toContain("CREATE TABLE IF NOT EXISTS vs_invocation_ledger");
-    expect(calls[2].sql).toContain("expires_at <= now()");
-    expect(calls[3].sql).toContain("ON CONFLICT (key) DO UPDATE");
+    // WS02-T11: the fresh table is created with the tenant-scoped PK directly.
+    expect(calls[0].sql).toContain("PRIMARY KEY (tenant_id, key)");
+    expect(calls[2].sql).toContain("ENABLE ROW LEVEL SECURITY");
+    expect(calls[3].sql).toContain("FORCE ROW LEVEL SECURITY");
+    expect(calls[4].sql).toContain("DROP POLICY IF EXISTS atf_tenant_isolation");
+    expect(calls[5].sql).toContain("CREATE POLICY atf_tenant_isolation");
+    expect(calls[6].sql).toContain("expires_at <= now()");
+    expect(calls[7].sql).toContain("ON CONFLICT (tenant_id, key) DO UPDATE");
     // ADR 0061/WS02-T21: DDL and the retention sweep run under the explicit
     // operator scope; claims carry the caller's tenant.
     expect(calls[0].scope?.operator).toBe(true);
     expect(calls[0].scope?.tenantId).toBeUndefined();
     expect(calls[2].scope?.operator).toBe(true);
-    expect(calls[3].scope?.tenantId).toBe("acme");
-    expect(calls[3].scope?.operator).toBeUndefined();
+    expect(calls[6].scope?.operator).toBe(true);
+    expect(calls[7].scope?.tenantId).toBe("acme");
+    expect(calls[7].scope?.operator).toBeUndefined();
+    // WS02-T11: the claim writes the scope's tenant into the row.
+    expect(calls[7].params?.[3]).toBe("acme");
   });
 
   it("uses fingerprint/state compare-and-transition and fails on conflicts", async () => {
