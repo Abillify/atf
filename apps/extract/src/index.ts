@@ -59,6 +59,7 @@ import express, {
   type Response,
   type Router,
 } from "express";
+import { Pool as PgPool, type PoolClient } from "pg";
 import pino, { type Logger } from "pino";
 import pinoHttp from "pino-http";
 import {
@@ -107,6 +108,13 @@ import { createJobWorker, type JobWorker } from "./jobs/worker.js";
 import { createJwtVerifier } from "./jwt-verifier.js";
 import { createOidcProvider, type OidcProvider } from "./oidc.js";
 import { buildOpenApiSpec } from "./openapi.js";
+import { getPrincipal } from "./request-principal.js";
+import {
+  checkConnectionRlsRole,
+  rlsRoleErrorMessage,
+  runWithDbScope,
+  setTenantRlsEnabled,
+} from "./tenant-rls.js";
 import { createExtractStore, type ExtractStore } from "./persistence/index.js";
 import { createExtractor, type Extractor } from "./pipeline/extract.js";
 import {
@@ -492,13 +500,51 @@ export function createApp(
   // Composed into the auth middleware rather than added per route: a route added
   // later cannot forget it.
   const requireIdentity = createRequireIdentityMiddleware(false);
+
+  // ── Request database scope (ADR 0061) ───────────────────────────────────
+  // Every authenticated request runs its database work under the tenant the
+  // caller was authenticated AS. This is the third isolation layer: the
+  // `atf_tenant_isolation` policies match `app.current_tenant`, so a predicate
+  // the application forgets to write no longer returns another tenant's row —
+  // it returns nothing.
+  //
+  // It is established here rather than at the individual route mounts because
+  // `authMiddleware` and `uiPrincipal` are the only two places a principal is
+  // attached: wrapping those two covers every route that reaches the store,
+  // and a route added later cannot accidentally skip it. `runWithDbScope`
+  // carries the scope across the `await` boundaries of the handler chain.
+  //
+  // The scope is the PRINCIPAL's tenant, never a caller-supplied one, and
+  // never an operator scope: no API credential — not `extract.admin`, not
+  // `extract.erasure` — widens the database view past its own tenant, matching
+  // Search, where even the admin endpoints read through the request scope.
+  // Cross-tenant access belongs to the operator paths (worker, retention,
+  // migrations), which establish the scope themselves.
+  const withRequestScope: RequestHandler = (req, _res, next) => {
+    // An authenticated principal always carries a tenant when isolation is on
+    // (`createAuthMiddleware` answers 403 otherwise) and the configured
+    // default tenant when it is off. The empty string is therefore only
+    // reachable on a path that never authenticated; it matches no policy row,
+    // so a missing scope fails closed rather than fail broad.
+    const tenantId = getPrincipal(req).tenantId ?? "";
+    runWithDbScope({ tenantId }, () => {
+      next();
+    });
+  };
+
   const authMiddleware: RequestHandler = (req, res, next) => {
     baseAuth(req, res, (err?: unknown) => {
       if (err !== undefined) {
         next(err);
         return;
       }
-      requireIdentity(req, res, next);
+      requireIdentity(req, res, (err2?: unknown) => {
+        if (err2 !== undefined) {
+          next(err2);
+          return;
+        }
+        withRequestScope(req, res, next);
+      });
     });
   };
 
@@ -509,11 +555,24 @@ export function createApp(
       mode: config.authnMode,
     },
   );
-  const uiPrincipal = createUiPrincipalMiddleware(oidcProvider, {
+  const baseUiPrincipal = createUiPrincipalMiddleware(oidcProvider, {
     ...config.uiBff,
     authnMode: config.authnMode,
     authzEnabled: config.authzEnabled,
   });
+  // The console reaches the same store as the API, so it gets the same
+  // database scope — the session's configured tenant. An operator browsing
+  // the console sees their own tenant's jobs and nothing else; there is no
+  // cross-tenant view behind the browser session.
+  const uiPrincipal: RequestHandler = (req, res, next) => {
+    baseUiPrincipal(req, res, (err?: unknown) => {
+      if (err !== undefined) {
+        next(err);
+        return;
+      }
+      withRequestScope(req, res, next);
+    });
+  };
   const uiMutationGuard = createUiMutationGuard(resolveBaseUrl);
   const requireUiOperator = createRequireUiOperatorMiddleware(
     config.uiBff.operatorGroup,
@@ -598,6 +657,13 @@ export function createApp(
   // test), preserving the "database is optional" guarantee for v1-only
   // deployments. The source store is a plain filesystem volume and always
   // available, but is only reached through the upload routes.
+  //
+  // The process-wide RLS flag is set here, before the store is built: the
+  // store's lazy migration (step 6) reads it to decide whether to apply the
+  // isolation policies, and every store query reads it to decide whether a
+  // scope is mandatory. `?? true` keeps a hand-built config without the field
+  // on the hardened default rather than silently skipping policies.
+  setTenantRlsEnabled(config.tenantRlsEnabled ?? true);
   let worker: JobWorker | null = null;
   // Hoisted so the browser BFF (`/ui/jobs`) can reuse the exact same router as
   // the machine API (`/v2/jobs`): the job overview UI fetches
@@ -1555,6 +1621,87 @@ async function main(): Promise<void> {
       "LibreOffice version could not be read; the pipeline stand carries no converter identity",
     );
   }
+  // ── RLS connection-role check (ADR 0061, WS03-T05) ────────────────────────
+  // RLS is only real if the connection role cannot bypass it: a superuser or
+  // BYPASSRLS role sees every row regardless of policy, so the isolation the
+  // policies promise would be decorative. Only meaningful when a database is
+  // configured and RLS is on. With TENANT_RLS_REQUIRED (the default) an
+  // unverifiable posture — a bypassing role, or a role that cannot be resolved
+  // — is fatal; without it the deployment opted out deliberately and a warning
+  // suffices. The store is lazy and Extract has no separate readiness wait, so
+  // the connect itself gets a bounded retry to survive the Docker Compose race
+  // where the app starts before Postgres is ready (same budget Search's
+  // waitForDatabase uses).
+  if (config.database !== null && config.tenantRlsEnabled) {
+    const rolePool = new PgPool({
+      connectionString: config.database.url,
+      max: 1,
+    });
+    const deadline = Date.now() + 60_000;
+    let attempt = 0;
+    let flags: Awaited<ReturnType<typeof checkConnectionRlsRole>> | null = null;
+    let connectError: unknown = null;
+    while (flags === null) {
+      let roleClient: PoolClient | undefined;
+      try {
+        roleClient = await rolePool.connect();
+        flags = await checkConnectionRlsRole(roleClient);
+        connectError = null;
+      } catch (err) {
+        connectError = err;
+        flags = null;
+      } finally {
+        roleClient?.release();
+      }
+      if (flags !== null) break;
+      attempt++;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      const delay = Math.min(500 * 2 ** (attempt - 1), 10_000, remaining);
+      logger.warn(
+        { attempt, delayMs: Math.round(delay) },
+        "RLS role check: database not ready, retrying…",
+      );
+      await new Promise((r) => setTimeout(r, delay));
+    }
+    try {
+      if (flags === null) {
+        // The database never became reachable within the budget. With RLS
+        // required this is fail-closed: the posture cannot be verified.
+        if (config.tenantRlsRequired) {
+          logger.error(
+            { err: connectError },
+            "RLS role check could not reach the database; aborting startup " +
+              "(TENANT_RLS_REQUIRED=true refuses an unverifiable posture)",
+          );
+          await rolePool.end().catch(() => undefined);
+          process.exit(1);
+        }
+        logger.warn(
+          { err: connectError },
+          "RLS role check could not reach the database; continuing because " +
+            "TENANT_RLS_REQUIRED=false",
+        );
+      } else {
+        const bypasses = !flags.found || flags.superuser || flags.bypassrls;
+        if (bypasses && config.tenantRlsRequired) {
+          logger.error(rlsRoleErrorMessage(flags) + "; aborting startup");
+          await rolePool.end().catch(() => undefined);
+          process.exit(1);
+        } else if (bypasses) {
+          logger.warn(
+            rlsRoleErrorMessage(flags).replace(
+              "Tenant RLS is required (TENANT_RLS_REQUIRED=true) but",
+              "TENANT_RLS_REQUIRED=false accepts it, but",
+            ),
+          );
+        }
+      }
+    } finally {
+      await rolePool.end().catch(() => undefined);
+    }
+  }
+
   const { app, cleanup, tracer } = createApp(config, {
     logger,
     startWorker: true,
