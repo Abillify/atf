@@ -225,6 +225,9 @@ describe("transition: both formats verify while both are configured", () => {
       ttlMs: 300_000,
     });
     expect(inflight.split(".").length).toBe(2);
+    expect(
+      await before.verifyApproval(inflight, ctx, "approved_orders", { id: 7 }, undefined, false),
+    ).toBe(true);
     const after = policyFor({ secret: SECRET, signingKey: KEY_A });
     expect(
       await after.verifyApproval(inflight, ctx, "approved_orders", { id: 7 }, undefined, false),
