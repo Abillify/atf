@@ -38,6 +38,7 @@ bun run check:workspace-counts   # package and app counts stated in the docs are
 bun run check:raw-fetch          # outbound HTTP goes through the guarded clients
 bun run check:jsonb-casts        # Runtime SQL casts stringified JSONB through ::text::jsonb
 bun run check:flow-versions      # a changed flow (or a file it depends on) raised metadata.version
+bun run check:breaking-changes   # every **Breaking** CHANGELOG entry has a docs/UPGRADE.md section (ADR 0062)
 bun run coverage:security        # every security-relevant path has a test that names it
 bun run knip                     # no unused files, exports or dependencies
 bun run lint:baseline            # Biome findings have not grown past the baseline

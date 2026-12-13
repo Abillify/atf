@@ -82,6 +82,12 @@ jobs:
           FLOW_VERSION_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
         run: bun run check:flow-versions
 
+      # ADR 0062: every **Breaking** CHANGELOG entry needs a matching section in
+      # docs/UPGRADE.md — the support model ships fixes in the newest release, so an
+      # undocumented breaking change breaks the promise, not just the deployment.
+      - name: Breaking changes have an upgrade section
+        run: bun run check:breaking-changes
+
       - name: SPDX headers
         run: bun run verify:spdx
       # The product version is repeated in badge URLs, prose, a Zod default and two

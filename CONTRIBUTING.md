@@ -76,6 +76,7 @@ bun run check:workspace-counts
 bun run check:raw-fetch
 bun run check:jsonb-casts
 bun run check:flow-versions     # changed flows raised metadata.version
+bun run check:breaking-changes  # **Breaking** CHANGELOG entries have an UPGRADE.md section
 bun run coverage:security
 bun run knip
 bun run lint:baseline           # Biome findings have not grown past the baseline

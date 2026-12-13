@@ -70,6 +70,7 @@ const CI_GATES: Step[] = [
 	{ name: "check:raw-fetch", cmd: ["bun", "run", "check:raw-fetch"] },
 	{ name: "check:jsonb-casts", cmd: ["bun", "run", "check:jsonb-casts"] },
 	{ name: "check:flow-versions", cmd: ["bun", "run", "check:flow-versions"] },
+	{ name: "check:breaking-changes", cmd: ["bun", "run", "check:breaking-changes"] },
 	{ name: "coverage:security", cmd: ["bun", "run", "coverage:security"] },
 	{ name: "knip", cmd: ["bun", "run", "knip"] },
 	{ name: "lint:baseline", cmd: ["bun", "run", "lint:baseline"] },
