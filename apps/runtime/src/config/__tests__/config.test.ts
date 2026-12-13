@@ -1391,3 +1391,16 @@ describe("TAINT_AGENT_HARNESS (ADR 0063)", () => {
     expect(stderrOutput.join("")).toContain("TAINT_AGENT_HARNESS");
   });
 });
+
+describe("APPROVAL_LINK_CONFIRM (WS04-T12, ADR 0063)", () => {
+  test("defaults to true so a link prefetch cannot approve", () => {
+    // The two-step confirmation page is the secure default in every profile;
+    // only an explicit false restores the one-click decision flow.
+    delete process.env.APPROVAL_LINK_CONFIRM;
+    expect(loadConfig().approvalLinkConfirm).toBe(true);
+    process.env.APPROVAL_LINK_CONFIRM = "false";
+    expect(loadConfig().approvalLinkConfirm).toBe(false);
+    process.env.APPROVAL_LINK_CONFIRM = "true";
+    expect(loadConfig().approvalLinkConfirm).toBe(true);
+  });
+});
