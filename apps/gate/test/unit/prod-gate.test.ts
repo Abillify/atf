@@ -1262,6 +1262,96 @@ describe("approver separation gate", () => {
   });
 });
 
+describe("approval-token signing gate (ADR 0063, D-02)", () => {
+  const approvalPolicies = {
+    defaultEffect: "allow",
+    rules: [{ effect: "approval", match: { tool: "orders_delete" } }],
+    approval: { secret: "a".repeat(32) },
+  };
+  const hmacFinding = (messages: string[]): boolean =>
+    messages.some((message) =>
+      message.includes("policies.approval.signingKey is unset"),
+    );
+
+  test("is fatal in production while approval rules exist and no signing key is set", () => {
+    const report = checkProductionReadiness(
+      goodConfig({ policies: approvalPolicies }),
+      "production",
+      {},
+    );
+    expect(hmacFinding(report.fatal)).toBe(true);
+    expect(
+      report.fatal.some((message) =>
+        message.includes("not supported in production since 0.38"),
+      ),
+    ).toBe(true);
+  });
+
+  test("is fatal when defaultEffect itself is approval", () => {
+    const report = checkProductionReadiness(
+      goodConfig({
+        policies: { defaultEffect: "approval", rules: [], approval: {} },
+      }),
+      "production",
+      {},
+    );
+    expect(hmacFinding(report.fatal)).toBe(true);
+  });
+
+  test("the MCPGATE_APPROVAL_SIGNING_KEY environment satisfies the gate", () => {
+    const report = checkProductionReadiness(
+      goodConfig({ policies: approvalPolicies }),
+      "production",
+      { MCPGATE_APPROVAL_SIGNING_KEY: "-----BEGIN PRIVATE KEY-----\nfake\n" },
+    );
+    expect(hmacFinding(report.fatal)).toBe(false);
+    expect(hmacFinding(report.warnings)).toBe(false);
+  });
+
+  test("a configured signingKey in the policy satisfies the gate", () => {
+    const report = checkProductionReadiness(
+      goodConfig({
+        policies: {
+          ...approvalPolicies,
+          approval: { secret: "a".repeat(32), signingKey: "k".repeat(64) },
+        },
+      }),
+      "production",
+      {},
+    );
+    expect(hmacFinding(report.fatal)).toBe(false);
+  });
+
+  test("warns outside production and names the 1.0.0 removal", () => {
+    const report = checkProductionReadiness(
+      goodConfig({ policies: approvalPolicies }),
+      "development",
+      {},
+    );
+    expect(hmacFinding(report.fatal)).toBe(false);
+    expect(
+      report.warnings.some(
+        (message) =>
+          hmacFinding([message]) &&
+          message.includes("deprecated outside production") &&
+          message.includes("removed in 1.0.0"),
+      ),
+    ).toBe(true);
+  });
+
+  test("stays silent when no approval rule exists", () => {
+    const report = checkProductionReadiness(
+      goodConfig({
+        policies: { defaultEffect: "allow", rules: [], approval: {} },
+      }),
+      "production",
+      {},
+    );
+    expect(hmacFinding(report.fatal)).toBe(false);
+    expect(hmacFinding(report.warnings)).toBe(false);
+  });
+});
+
 describe("pending-approval replica gate", () => {
   const savedReplicas = process.env.MCPGATE_REPLICAS;
   const savedTransactionRedis = process.env.MCPGATE_TRANSACTION_REDIS_URL;

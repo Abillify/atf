@@ -547,6 +547,41 @@ export function checkProductionReadiness(
       warnings.push(separationMessage);
     }
   }
+  // ── Approval-token signing (ADR 0063, decision D-02) ───────────────
+  // HMAC approval tokens put the minting capability in every holder of the
+  // shared secret — the same symmetric-minting risk as HS256 transaction
+  // tokens. From 0.38 an Ed25519 signing key is required in production
+  // wherever approval rules exist; HMAC verification stays available while
+  // `secret` is configured, so in-flight approvals survive the switch.
+  const approvalRulesExist =
+    config.policies.defaultEffect === "approval" ||
+    config.policies.rules.some((rule) => rule.effect === "approval");
+  const approvalSigningKeySet =
+    (config.policies.approval.signingKey ?? "").trim() !== "" ||
+    (env.MCPGATE_APPROVAL_SIGNING_KEY ?? "").trim() !== "";
+  if (approvalRulesExist && !approvalSigningKeySet) {
+    const approvalMessage =
+      "policies.approval.signingKey is unset while approval rules exist: " +
+      "approval tokens are HMAC-signed, so every holder of " +
+      "policies.approval.secret / MCPGATE_APPROVAL_SECRET can forge one. Set " +
+      "an Ed25519 PKCS#8 key in policies.approval.signingKey or " +
+      "MCPGATE_APPROVAL_SIGNING_KEY (or its *_FILE pointer): the Gate then " +
+      "mints EdDSA tokens and publishes the public key at " +
+      "/.well-known/atf-approval-jwks.json. HMAC tokens keep verifying while " +
+      "the secret stays configured, so in-flight approvals survive the " +
+      "switch. Step-by-step migration: docs/runbooks/approval-token-rotation.md.";
+    if (isProd) {
+      fatal.push(
+        `HMAC approval tokens are not supported in production since 0.38. ${approvalMessage}`,
+      );
+    } else {
+      warnings.push(
+        approvalMessage +
+          " HMAC approval tokens are deprecated outside production and will " +
+          "be removed in 1.0.0.",
+      );
+    }
+  }
   // ── Rate limiting ─────────────────────────────────────────────────
   if (
     config.server.rateLimit.enabled &&
