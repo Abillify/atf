@@ -1100,6 +1100,17 @@ jobs:
       - name: Assert exact checkout
         run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
 
+      # ADR 0062: the scans run against the curated VEX document, so a finding
+      # the product has provably ruled out (with a recorded justification) does
+      # not fail or noise the gate. generate-vex.ts has no dependencies beyond
+      # the Bun runtime, so no install step is needed here.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Build the release VEX document
+        run: bun run vex -- --output atf-vex.json
+
       - name: Build image
         run: >-
           docker build --platform linux/amd64
@@ -1121,7 +1132,7 @@ jobs:
 
       - name: Scan image (fail on critical CVEs)
         run: >-
-          trivy image --scanners vuln --severity CRITICAL
+          trivy image --scanners vuln --severity CRITICAL --vex atf-vex.json
           --exit-code 1 --ignore-unfixed --slow --timeout 20m
           atf-scan-${{ matrix.service }}:latest
 
@@ -1129,7 +1140,7 @@ jobs:
       # visible, deduplicated and trackable in code scanning.
       - name: Scan image (HIGH findings as SARIF, non-blocking)
         run: >-
-          trivy image --scanners vuln --severity HIGH
+          trivy image --scanners vuln --severity HIGH --vex atf-vex.json
           --format sarif --output trivy-${{ matrix.service }}.sarif
           --exit-code 0 --ignore-unfixed --slow --timeout 20m
           atf-scan-${{ matrix.service }}:latest
