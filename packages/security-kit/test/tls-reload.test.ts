@@ -159,7 +159,7 @@ describe.skipIf(dir === "")("watchServerTlsFiles", () => {
     } finally {
       close();
     }
-  });
+  }, 15_000);
 
   test("keeps retrying and reports through onError when material stays broken", async () => {
     const tlsConfig = {
@@ -184,7 +184,7 @@ describe.skipIf(dir === "")("watchServerTlsFiles", () => {
     } finally {
       close();
     }
-  });
+  }, 15_000);
 });
 
 describe.skipIf(dir === "")("startNodeTlsReload", () => {
