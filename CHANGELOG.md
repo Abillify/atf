@@ -18,6 +18,66 @@ releases:
 
 ## [Unreleased]
 
+> **Before you upgrade (0.38):** this release hardens the security defaults
+> ([ADR 0063](docs/adr/0063-secure-defaults-for-1-0.md)). Two configurations
+> that start fine on 0.37 refuse to start in the **production** operational
+> profile, and three defaults change behaviour without a config edit. Read
+> [docs/UPGRADE.md](docs/UPGRADE.md#037-038-secure-defaults-action-required-before-upgrading)
+> first, and run `bun run atf-doctor --service runtime --env-file <file>` (and
+> `--service gate --config-dir <dir> --env-file <file>`) to see every fatal
+> against your current configuration while 0.37 is still running.
+
+### Changed
+
+- **Runtime** (transaction tokens, ADR 0063): **breaking** — `HS256`
+  transaction tokens are removed in the production profile: with
+  `TRANSACTION_SIGNING_ALG=HS256` (explicit or implicit via
+  `AGENT_TRANSACTION_SECRET`), a production Runtime refuses to start, and no
+  value restores the old behaviour there; the `staging` profile warns instead,
+  time-boxed until 1.0.0. With `TRANSACTION_SIGNING_KEY` set and the algorithm
+  unset, tokens are now minted `EdDSA` and published under
+  `/.well-known/atf-transaction-jwks.json`. Switch the Gate and Search
+  verifiers to the JWKS first, then the Runtime —
+  [runbook](docs/runbooks/transaction-token-rotation.md). `atf-doctor` reports
+  the finding before the upgrade.
+- **Gate** (approval tokens, ADR 0063): **breaking** — a production Gate with
+  approval rules and no `approval.signingKey` (`MCPGATE_APPROVAL_SIGNING_KEY[_FILE]`)
+  refuses to start; as above, no value restores HMAC-only operation in
+  production and `staging` warns time-boxed until 1.0.0. While
+  `MCPGATE_APPROVAL_SECRET` stays configured, tokens minted before the switch
+  still verify, so in-flight approvals survive the rotation —
+  [runbook](docs/runbooks/approval-token-rotation.md).
+- **Runtime** (memory, ADR 0063): **breaking** — `MEMORY_CAPTURE_ON_TAINT`
+  defaults to `skip` in every profile: a tainted execution no longer writes to
+  durable memory (auto-capture and `assistant-learn` preference writes are
+  suppressed, with a `memory_capture_skipped_taint` diagnostic, a metric and
+  an info log instead). `MEMORY_CAPTURE_ON_TAINT=allow` restores the old
+  behaviour.
+- **Runtime** (taint, ADR 0063): **breaking** — in the production operational
+  profile, unset `TAINT_MODE` now resolves to `on-untrusted-source` (taint
+  starts at any untrusted source, not only after an injection finding) and
+  unset `TAINT_AGENT_HARNESS` to `on` (a tainted run's delegations to
+  write-capable harness workers need approval). Expect more approval prompts
+  in production flows that read external content. Outside production the
+  historical defaults (`on-finding` / `off`) stand; an explicit value always
+  wins, and the production readiness report warns on an explicit downgrade.
+
+### Added
+
+- **Runtime**: `scripts/cli.ts keys generate --purpose transaction` writes a
+  fresh Ed25519 PKCS#8 key (file mode 0600, never logged) so the HS256 → EdDSA
+  switch is one documented step.
+- **Runtime / Gate**: `atf-doctor` gained a named transaction-token-algorithm
+  check and reports the Gate's missing-`approval.signingKey` fatal through its
+  production-gate probe, so both 0.38 production fatals show against an env
+  file without starting the service.
+
+### Docs
+
+- **Docs** (ADR 0063): `docs/UPGRADE.md` opens with the 0.37 → 0.38 secure-defaults
+  migration guide; `docs/DEPRECATIONS.md` lists HS256 transaction tokens and
+  HMAC approval tokens (removed in production in 0.38.0, elsewhere at 1.0.0).
+
 ### Added
 
 - **Search** (ADR 0061): the row-level-security infrastructure for tenant-scoped
