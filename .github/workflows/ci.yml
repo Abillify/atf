@@ -1170,6 +1170,101 @@ jobs:
           --output image-licenses-smoke.cdx.json --slow --timeout 20m
           atf-scan-${{ matrix.service }}:latest
 
+  # ADR 0062 / WS06-T15: OSV scan over the committed lockfiles. The binary is
+  # pinned by version and checksum like Trivy and gitleaks, because the
+  # repository's Actions allow-list admits neither an osv-scanner installer
+  # action nor unpinned downloads. bun.lock is parsed natively by osv-scanner
+  # 2.x (verified with 2.7.1), so no SBOM round-trip is needed. CRITICAL
+  # findings block; everything else is uploaded as SARIF for code scanning.
+  # osv-scanner has no severity-gate flag (2.7.1 exits 1 for any finding), so
+  # the gate parses the JSON report and fails only on CRITICAL. RustSec
+  # advisories frequently carry no CVSS severity; for the Tauri lockfile the
+  # hard gate stays `cargo audit` in the outpost job, and the OSV view of
+  # those advisories surfaces through the SARIF upload.
+  osv-scan:
+    name: OSV scan (lockfiles)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Upload of findings to code scanning; upload-sarif also needs
+      # actions: read in private repositories.
+      actions: read
+      security-events: write
+    env:
+      OSV_SCANNER_VERSION: 2.7.1
+      OSV_SCANNER_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Assert exact checkout
+        run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+
+      - name: Install osv-scanner (pinned by checksum)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o osv-scanner \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  osv-scanner" | sha256sum -c -
+          chmod +x osv-scanner
+          sudo install osv-scanner /usr/local/bin/osv-scanner
+          osv-scanner --version
+
+      - name: Scan bun.lock and Cargo.lock (JSON)
+        # Exit code 1 means "vulnerabilities found", which the CRITICAL gate
+        # below triages; other exit codes are real failures and must stop.
+        run: |
+          set -euo pipefail
+          set +e
+          osv-scanner scan source \
+            --lockfile bun.lock \
+            --lockfile apps/outpost-desktop/src-tauri/Cargo.lock \
+            --format json --output-file osv.json
+          exit_code=$?
+          set -e
+          if [ "$exit_code" -ne 0 ] && [ "$exit_code" -ne 1 ]; then exit "$exit_code"; fi
+          test -s osv.json
+
+      - name: Fail on CRITICAL findings
+        run: |
+          set -euo pipefail
+          criticals=$(jq '[.results[]?.packages[]? as $p | $p.vulnerabilities[]? | select(((.database_specific.severity // "") | ascii_upcase) == "CRITICAL") | {name: $p.package.name, version: $p.package.version, id: .id}] | unique_by(.name + .id)' osv.json)
+          count=$(jq 'length' <<< "$criticals")
+          if [ "$count" -ne 0 ]; then
+            echo "::error::osv-scanner found ${count} CRITICAL vulnerability/advisory pair(s) in the lockfiles:"
+            jq -r '.[] | "  \(.name)@\(.version) \(.id)"' <<< "$criticals"
+            echo "Remediation per docs/adr/0062-support-period-and-vulnerability-handling.md: upgrade the affected dependency (bun update / cargo update), or file a security advisory with an explicit triage decision."
+            exit 1
+          fi
+          echo "No CRITICAL findings. Total findings (see the SARIF upload): $(jq '[.results[]?.packages[]?.vulnerabilities[]?] | length' osv.json)"
+
+      - name: Scan again as SARIF (non-blocking detail report)
+        run: |
+          set -euo pipefail
+          set +e
+          osv-scanner scan source \
+            --lockfile bun.lock \
+            --lockfile apps/outpost-desktop/src-tauri/Cargo.lock \
+            --format sarif --output-file osv.sarif
+          exit_code=$?
+          set -e
+          if [ "$exit_code" -ne 0 ] && [ "$exit_code" -ne 1 ]; then exit "$exit_code"; fi
+          test -s osv.sarif
+
+      - name: Upload OSV findings to code scanning
+        # A pull request from a fork gets a read-only token and cannot upload.
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        # Non-blocking by design: without code scanning enabled for the
+        # repository the upload API rejects the file; the CRITICAL gate above
+        # stays the hard gate.
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: osv.sarif
+          category: osv-scanner-lockfiles
+
   # Requirement 13.3: SAST over the TypeScript workspaces and the Rust
   # Tauri core. Both run build-mode none (the only mode CodeQL supports for
   # Rust); the Rust extractor still runs the crates' build scripts through
