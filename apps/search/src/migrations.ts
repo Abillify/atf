@@ -745,6 +745,22 @@ export const COLLECTION_MIGRATIONS: CollectionMigrationStep[] = [
       `);
     },
   },
+  {
+    toVersion: 16,
+    description:
+      "Add the ingest-time injection classifier score column (ADR 0073)",
+    up: async (client, table) => {
+      // Nullable REAL, additive: existing rows simply carry NULL ("not
+      // classified") and the classifier/backfill CLI fills them when
+      // configured. Shared with ensureUnitColumns so new and migrated tables
+      // stay identical. A column addition does not change row visibility, so
+      // the tenant policies (ADR 0061) need no change.
+      await client.query(`
+        ALTER TABLE "${table}"
+          ADD COLUMN IF NOT EXISTS injection_score REAL
+      `);
+    },
+  },
 ];
 
 // ─── Runner ───────────────────────────────────────────────────────────────────

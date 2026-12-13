@@ -352,6 +352,28 @@ export interface Config {
   /** Max parallel requests to the summary server. Default: 4. */
   summaryMaxConcurrency: number; // SUMMARY_MAX_CONCURRENCY (default: 4)
 
+  // ── Ingest-time injection classifier (ADR 0073) ──────────────────────────
+  /**
+   * Base URL of an OpenAI-compatible chat-completions server used to score
+   * every ingested chunk for prompt-injection content. Empty = classifier off
+   * (the default): ingest never calls an LLM and `injection_score` stays NULL.
+   */
+  injectionClassifierUrl: string | null; // INJECTION_CLASSIFIER_URL (default: empty = off)
+  /** Model name sent to the classifier endpoint. Empty = off. */
+  injectionClassifierModel: string; // INJECTION_CLASSIFIER_MODEL (default: "")
+  /** Optional Bearer token for the classifier endpoint. null = no header. */
+  injectionClassifierApiKey: string | null; // INJECTION_CLASSIFIER_API_KEY (default: empty)
+  /** Per-call classifier timeout in ms. 0 = disabled. Default: 5 000. */
+  injectionClassifierTimeoutMs: number; // INJECTION_CLASSIFIER_TIMEOUT_MS (default: 5000, 0 = disabled)
+  /** Classifier calls in flight inside one worker tick. Default: 2. */
+  injectionClassifierConcurrency: number; // INJECTION_CLASSIFIER_CONCURRENCY (default: 2)
+  /**
+   * Stored `injection_score` at or above which a chunk counts as suspected in
+   * the query-time `injection_risk` hint (OR-ed with the regex catalogue).
+   * Default: 0.5.
+   */
+  injectionScoreThreshold: number; // INJECTION_SCORE_THRESHOLD (default: 0.5)
+
   // ── SPLADE sparse vectors ────────────────────────────────────────────────
   /** URL of the SPLADE embedding server. Default: EMBED_URL. */
   sparseUrl: string; // SPARSE_URL (default: EMBED_URL)
@@ -1351,6 +1373,34 @@ export function loadConfig(): Config {
   // very slow local models or long chapter summaries; otherwise raise the value.
   const summaryTimeoutMs = parseNonNegIntEnv("SUMMARY_TIMEOUT_MS", 120_000);
   const summaryMaxConcurrency = parseIntEnv("SUMMARY_MAX_CONCURRENCY", 4);
+  // Ingest-time injection classifier (ADR 0073). Off unless both a URL and a
+  // model are configured, so a default deployment never spends LLM tokens on
+  // ingest. The threshold is inclusive on both ends: 0 flags every scored
+  // chunk, 1 only a maximal score.
+  const injectionClassifierUrl = optionalString("INJECTION_CLASSIFIER_URL");
+  const injectionClassifierModel =
+    optionalString("INJECTION_CLASSIFIER_MODEL") ?? "";
+  const injectionClassifierApiKey = optionalString(
+    "INJECTION_CLASSIFIER_API_KEY",
+  );
+  const injectionClassifierTimeoutMs = parseNonNegIntEnv(
+    "INJECTION_CLASSIFIER_TIMEOUT_MS",
+    5_000,
+  );
+  const injectionClassifierConcurrency = parseIntEnv(
+    "INJECTION_CLASSIFIER_CONCURRENCY",
+    2,
+  );
+  const injectionScoreThreshold = (() => {
+    const defaultVal = 0.5;
+    const raw = process.env["INJECTION_SCORE_THRESHOLD"];
+    if (raw === undefined || raw.trim() === "") return defaultVal;
+    const parsed = parseFloat(raw);
+    if (Number.isNaN(parsed) || parsed < 0 || parsed > 1) {
+      throw new Error("INJECTION_SCORE_THRESHOLD must be a float in [0, 1]");
+    }
+    return parsed;
+  })();
   const sparseVocabSize = parseIntEnv("SPARSE_VOCAB_SIZE", 30522);
   const rrfK = parseIntEnv("RRF_K", 60);
   // Per-list RRF weights (task 3.4, Requirement 12.3). Positive floats; default
@@ -2003,6 +2053,12 @@ export function loadConfig(): Config {
     summaryToken,
     summaryTimeoutMs,
     summaryMaxConcurrency,
+    injectionClassifierUrl,
+    injectionClassifierModel,
+    injectionClassifierApiKey,
+    injectionClassifierTimeoutMs,
+    injectionClassifierConcurrency,
+    injectionScoreThreshold,
     sparseUrl,
     sparseModel,
     sparseApiKey,

@@ -47,6 +47,7 @@
 
 import { mapWithConcurrency } from "./concurrency.js";
 import { randomUUID } from "node:crypto";
+import type { InjectionClassifierClient } from "./injection-classifier-client.js";
 import type { Pool, PoolClient } from "pg";
 import type { Logger } from "pino";
 import {
@@ -217,6 +218,19 @@ export interface BatchWorkerOptions {
    */
   onlyTenantId?: string;
   /**
+   * Ingest-time injection classifier (ADR 0073). When provided, every unit of
+   * a batch is scored next to embedding and the verdict is stored in the
+   * `injection_score` column. Fail-open: a classifier failure stores the unit
+   * with a NULL score and a warning, never a failed batch. Omitted = the
+   * column is never written by ingest (stays NULL / preserved).
+   */
+  injectionClassifier?: InjectionClassifierClient | null;
+  /**
+   * Classifier calls in flight inside one worker tick
+   * (INJECTION_CLASSIFIER_CONCURRENCY). Default: 2.
+   */
+  injectionClassifierConcurrency?: number;
+  /**
    * Observer called once after every tick (loop or direct `tick()` call) with
    * its outcome and wall-clock duration in ms — the hook the service uses for
    * the batch metrics (Requirement 18.1). Purely observational: a throwing or
@@ -272,6 +286,11 @@ export function createBatchWorker(
   const summaryClient = options.summaryClient;
   const contextualChunkLlm = options.contextualChunkLlm ?? false;
   const ftsContextualHeader = options.ftsContextualHeader ?? false;
+  const injectionClassifier = options.injectionClassifier ?? null;
+  const injectionClassifierConcurrency = Math.max(
+    1,
+    options.injectionClassifierConcurrency ?? 2,
+  );
   const logger = options.logger;
 
   /**
@@ -598,8 +617,52 @@ export function createBatchWorker(
     // store persisted when the batch holding it was staged.
     provenance ??= await loadExtractProvenance(client, batch);
 
+    // Ingest-time injection classification (ADR 0073). Runs after the
+    // visibility check so a skipped batch never pays for classifier calls.
+    // Fail-open: a classifier failure stores the unit with a NULL score and a
+    // warning — the batch is never deferred because of the classifier, and the
+    // query-time regex hint still applies. The result aligns index-wise with
+    // `units`. Placed after the embedding round-trips so the (possibly slow,
+    // low-concurrency) classifier never delays the embed path it runs beside.
+    let injectionScores: (number | null)[] = units.map(() => null);
+    if (injectionClassifier) {
+      injectionScores = await mapWithConcurrency(
+        units,
+        injectionClassifierConcurrency,
+        async (unit) => {
+          try {
+            const verdict = await injectionClassifier.classify(unit.content);
+            if (verdict.ok) return verdict.result.score;
+            logger?.warn(
+              {
+                unitId: unit.unitId,
+                revisionId: batch.revision_id,
+                seq: batch.seq,
+                code: verdict.error.code,
+              },
+              "Injection classifier failed; storing the unit with a NULL score",
+            );
+            return null;
+          } catch (cause) {
+            // classify() never throws by contract; belt and braces, because
+            // mapWithConcurrency rejects the whole mapping on a throw.
+            logger?.warn(
+              {
+                unitId: unit.unitId,
+                revisionId: batch.revision_id,
+                seq: batch.seq,
+                cause: String(cause),
+              },
+              "Injection classifier threw; storing the unit with a NULL score",
+            );
+            return null;
+          }
+        },
+      );
+    }
+
     const lang = await loadFtsLanguage(client, table);
-    for (const [unit, vector] of zip(units, vectors)) {
+    for (const [i, [unit, vector]] of zip(units, vectors).entries()) {
       await upsertUnit(
         client,
         table,
@@ -612,6 +675,7 @@ export function createBatchWorker(
         acl,
         provenance,
         ftsContextualHeader,
+        injectionScores[i] ?? null,
       );
     }
 
@@ -1049,6 +1113,7 @@ async function upsertUnit(
   acl: { allowedUsers: string[]; allowedGroups: string[]; info?: DocumentInfo },
   provenance?: ExtractProvenance,
   ftsContextualHeader = false,
+  injectionScore: number | null = null,
 ): Promise<void> {
   const info = acl.info ?? {};
   const reference = `${batch.reference}#unit:${unit.unitId}`;
@@ -1081,19 +1146,20 @@ async function upsertUnit(
       ? prepareFtsContent(headerParts.join("\n"))
       : "";
   const tsSearchSql = ftsHeader
-    ? `setweight(to_tsvector('${lang}', $30), 'D') || to_tsvector('${lang}', $4)`
+    ? `setweight(to_tsvector('${lang}', $31), 'D') || to_tsvector('${lang}', $4)`
     : `to_tsvector('${lang}', $4)`;
-  // The header rides on $30 and is appended ONLY when the SQL references it:
+  // The header rides on $31 and is appended ONLY when the SQL references it:
   // Postgres rejects a bind whose parameter count exceeds the statement's.
+  // injection_score ($30) is always present — NULL means "not classified".
   const sql = `INSERT INTO "${table}"
        (tenant_id, reference, base_ref, is_latest, content, vector, ts_search, ts_ident,
         metadata, unit_id, unit_type, revision_id, section_id, section_path,
         page_start, page_end, figure_kind, document_id,
         parent_unit_id, prev_unit_id, next_unit_id, block_ids, figure_refs, table_id,
-        allowed_users, allowed_groups, title, tags, link, source)
+        allowed_users, allowed_groups, title, tags, link, source, injection_score)
      VALUES ($1, $2, $3, $23, $4, $5::${vecType}, ${tsSearchSql}, to_tsvector('simple', $22),
              $6::jsonb, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-             $16, $17, $18, $19, $20, $21, $24, $25, $26, $27::text[], $28, $29)
+             $16, $17, $18, $19, $20, $21, $24, $25, $26, $27::text[], $28, $29, $30)
      ON CONFLICT (tenant_id, unit_id) WHERE unit_id IS NOT NULL DO UPDATE SET
        reference      = EXCLUDED.reference,
        base_ref       = EXCLUDED.base_ref,
@@ -1123,6 +1189,7 @@ async function upsertUnit(
        tags           = EXCLUDED.tags,
        link           = EXCLUDED.link,
        source         = EXCLUDED.source,
+       injection_score = COALESCE(EXCLUDED.injection_score, "${table}".injection_score),
        modified       = NOW()`;
   const params: unknown[] = [
       batch.tenant_id,
@@ -1154,8 +1221,15 @@ async function upsertUnit(
       info.tags ?? [],
       info.link ?? null,
       info.sourceLabel ?? null,
+      // $30: ingest-time injection score (ADR 0073); NULL = not classified.
+      // The DO UPDATE COALESCEs it, so a reprocess without a fresh verdict
+      // (classifier off or failing) preserves the previously stored score
+      // rather than erasing it — NULL means "no new information", never
+      // "forget the old one". A row's first-ever classification is the only
+      // path that writes a score over a NULL.
+      injectionScore,
   ];
-  // $30: contextual header for ts_search, appended only when the SQL references it
+  // $31: contextual header for ts_search, appended only when the SQL references it
   if (ftsHeader) params.push(ftsHeader);
   await client.query(sql, params);
 }

@@ -85,6 +85,7 @@ import { createCitationsCheckHandler } from "./handlers/citations-check-v2.js";
 import { createRevisionStore } from "./revision-store.js";
 import { createRevisionTtlCleaner } from "./revision-ttl-cleaner.js";
 import { createBatchWorker } from "./batch-worker.js";
+import { createInjectionClassifierClient } from "./injection-classifier-client.js";
 import { createTokenCounter } from "./token-counter.js";
 import { Pool as PgPool, type PoolClient } from "pg";
 import { createIngestStreamHandler } from "./handlers/ingest-stream.js";
@@ -156,6 +157,7 @@ interface PrebuiltBreakers {
   sparseBreaker: CircuitBreaker | null;
   hydeBreaker: CircuitBreaker | null;
   summaryBreaker: CircuitBreaker | null;
+  injectionClassifierBreaker?: CircuitBreaker | null;
 }
 
 /**
@@ -292,6 +294,18 @@ export function createApp(
       ? breakers.summaryBreaker
       : config.summaryModel
         ? createCircuitBreaker({ name: "summary" })
+        : null;
+  // Ingest-time injection classifier (ADR 0073): configured only when both a
+  // URL and a model are set, so a default deployment never calls an LLM on
+  // ingest and the breaker stays null (no status endpoint registered).
+  const injectionClassifierConfigured =
+    config.injectionClassifierUrl !== null &&
+    config.injectionClassifierModel !== "";
+  const injectionClassifierBreaker =
+    breakers !== undefined
+      ? (breakers.injectionClassifierBreaker ?? null)
+      : injectionClassifierConfigured
+        ? createCircuitBreaker({ name: "injection-classifier" })
         : null;
 
   // ── Request-ID store — AsyncLocalStorage gives each async context its own
@@ -578,6 +592,20 @@ export function createApp(
           circuitBreaker: summaryBreaker,
           inputTokenCost: config.summaryInputTokenCost,
           outputTokenCost: config.summaryOutputTokenCost,
+        })
+      : null;
+
+  // Ingest-time injection classifier (ADR 0073). Off by default; when
+  // configured the batch worker scores every unit fail-open beside embedding.
+  const injectionClassifier =
+    injectionClassifierConfigured && injectionClassifierBreaker
+      ? createInjectionClassifierClient({
+          baseUrl: config.injectionClassifierUrl as string,
+          model: config.injectionClassifierModel,
+          apiKey: config.injectionClassifierApiKey,
+          logger,
+          timeoutMs: config.injectionClassifierTimeoutMs,
+          circuitBreaker: injectionClassifierBreaker,
         })
       : null;
 
@@ -922,6 +950,10 @@ export function createApp(
     ...(summaryClient ? { summaryClient } : {}),
     contextualChunkLlm: config.contextualChunkLlm,
     ftsContextualHeader: config.ftsContextualHeader === "on",
+    // Ingest-time injection scoring (ADR 0073): null when unconfigured, so
+    // ingest behaves exactly as before and injection_score stays NULL.
+    ...(injectionClassifier ? { injectionClassifier } : {}),
+    injectionClassifierConcurrency: config.injectionClassifierConcurrency,
     // Late Chunking (extract contract 2.5): deployment-level fallback for v2
     // revisions that carry no blend factor of their own (the writer's
     // x-late-chunking-alpha or document.begin's lateChunkingAlpha always win).
@@ -1790,6 +1822,12 @@ async function main(): Promise<void> {
   const summaryBreaker = config.summaryModel
     ? createCircuitBreaker({ name: "summary" })
     : null;
+  // Ingest-time injection classifier (ADR 0073): configured only when both a
+  // URL and a model are set; its breaker shows up in /health like the others.
+  const injectionClassifierBreaker =
+    config.injectionClassifierUrl && config.injectionClassifierModel
+      ? createCircuitBreaker({ name: "injection-classifier" })
+      : null;
 
   const circuitBreakerGetters = [
     embeddingBreaker,
@@ -1799,6 +1837,7 @@ async function main(): Promise<void> {
     sparseBreaker,
     hydeBreaker,
     summaryBreaker,
+    injectionClassifierBreaker,
   ]
     .filter((b): b is NonNullable<typeof b> => b !== null)
     .map((b) => () => ({
@@ -2005,6 +2044,7 @@ async function main(): Promise<void> {
       sparseBreaker,
       hydeBreaker,
       summaryBreaker,
+      injectionClassifierBreaker,
     },
     invocationLedger,
   );

@@ -631,7 +631,7 @@ export async function saveCollectionMeta(
 
 // ─── Collection table DDL ─────────────────────────────────────────────────────
 
-export const CURRENT_SCHEMA_VERSION = 15;
+export const CURRENT_SCHEMA_VERSION = 16;
 
 /**
  * Add the v2 index-unit columns and their indexes to a per-collection table.
@@ -667,6 +667,13 @@ export const CURRENT_SCHEMA_VERSION = 15;
  * (`ts_de` when the collection's `fts_language='german'`); `ts_ident` is
  * additive and nullable, so a legacy/v1 row (which carries none) searches
  * exactly as before. It gets its own GIN index for `@@` matching.
+ *
+ * Schema 16 (ADR 0073) adds `injection_score`: the ingest-time injection
+ * classifier's verdict in [0, 1], or NULL when the chunk was never classified
+ * (classifier off, classifier error, or a row predating the column). It is a
+ * plain nullable REAL — adding it changes no row visibility, so the ADR 0061
+ * tenant policies apply to it unchanged. No index: the column is read with
+ * every hit row the query already returns, never filtered on its own.
  */
 export async function ensureUnitColumns(
   client: PoolClient,
@@ -693,7 +700,8 @@ async function ensureUnitColumnsLocked(client: PoolClient, table: string): Promi
       ADD COLUMN IF NOT EXISTS block_ids      TEXT[],
       ADD COLUMN IF NOT EXISTS figure_refs    TEXT[],
       ADD COLUMN IF NOT EXISTS table_id       TEXT,
-      ADD COLUMN IF NOT EXISTS ts_ident       tsvector
+      ADD COLUMN IF NOT EXISTS ts_ident       tsvector,
+      ADD COLUMN IF NOT EXISTS injection_score REAL
   `);
   // Identifier FTS vector (task 3.4, Requirement 12.1). GIN index for `@@`.
   await client.query(`
