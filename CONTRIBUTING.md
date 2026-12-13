@@ -141,6 +141,28 @@ representative, and covered contributor identities before contributing. Pull-req
 `git interpret-trailers` to validate the exact versioned trailer on every commit introduced by
 the PR; configure that Hygiene check as a required branch-protection status.
 
+## Backports and maintenance branches
+
+Support windows — which versions get fixes at all — are in
+[SECURITY.md](SECURITY.md) and [ADR 0062](docs/adr/0062-support-period-and-vulnerability-handling.md).
+The default fix target is always `main`; a fix ships to customers by upgrading to the newest
+release. A `release/X.Y` maintenance branch gets a change only when all of these hold:
+
+- It is a **security fix** (a fix for a report accepted under `SECURITY.md`, or a dependency
+  bump closing an exploited or critical finding), or release metadata for the patch release
+  itself. Features, refactors and cleanups are never backported, however small.
+- The branch is still inside its support window per `SECURITY.md`.
+- The change reaches `main` first (or simultaneously), so a maintenance fix can never be the
+  only place a fix exists.
+
+Mechanics: cherry-pick from `main` (`git cherry-pick -x <sha>` keeps the original commit
+identifiers in the message), open a pull request against `release/X.Y`, and let the same CI
+gates run on that branch. Resolve conflicts by re-applying the intent, not by hand-editing
+the result blind; if the cherry-pick is not clean and the conflict is not obvious, close the
+backport and re-submit a minimal fix for the branch instead. A patch release is tagged from
+the maintenance branch like any release (`vX.Y.Z` with the branch's `package.json` version);
+the release workflow checks ancestry and green CI against the tagged branch.
+
 ## Code expectations
 
 - Keep changes focused. One concern per pull request.
