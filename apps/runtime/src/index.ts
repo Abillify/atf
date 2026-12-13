@@ -1341,14 +1341,39 @@ if (import.meta.main) {
     for (const f of complianceReadiness.fatal) logger.error(`Readiness failure: ${f}`);
     process.exit(1);
   }
-  // 14. HTTP Server
+  // 14. HTTP Server — plain HTTP by default; TLS_CERT_FILE + TLS_KEY_FILE
+  // switch the listener to HTTPS, TLS_CLIENT_CA_FILE additionally requires
+  // client certificates (mTLS, ADR 0070). The PEM content is read once at
+  // startup; rotation reload is handled by the identity watcher (T03).
   const server = Bun.serve({
     port: config.port,
     fetch: app.fetch,
     idleTimeout: 0,
+    ...(config.tls !== null && config.tls !== undefined
+      ? {
+          tls: {
+            cert: Bun.file(config.tls.certFile),
+            key: Bun.file(config.tls.keyFile),
+            ...(config.tls.clientCaFile !== null &&
+            config.tls.clientCaFile !== undefined
+              ? {
+                  ca: Bun.file(config.tls.clientCaFile),
+                  requestCert: true,
+                  rejectUnauthorized: true,
+                }
+              : {}),
+          },
+        }
+      : {}),
   });
   logger.info("Server listening", {
     port: config.port,
+    tls: config.tls !== null && config.tls !== undefined,
+    mtls:
+      config.tls !== null &&
+      config.tls !== undefined &&
+      config.tls.clientCaFile !== null &&
+      config.tls.clientCaFile !== undefined,
     monitoringTransport: config.monitoringTransport,
     flows: flowRegistry.list().map((f) => f.id),
     jwtVerification: jwtVerifier.enabled,

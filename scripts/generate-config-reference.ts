@@ -806,6 +806,8 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
     "Groups allowed to use the web UI; empty allows any user that passed the e-mail checks",
   UI_SCOPES: "Scopes granted to web UI sessions",
   UI_TENANT_ID: "Tenant of web UI sessions. Default DEFAULT_TENANT_ID",
+  TLS_CERT_FILE:
+    "Certificate chain (PEM) of the HTTPS listener; with TLS_KEY_FILE switches the server to TLS",
   TLS_KEY_FILE:
     "SECRET. Private key (PEM) of the HTTPS listener; with TLS_CERT_FILE switches the server to TLS",
   TLS_CLIENT_CA_FILE:

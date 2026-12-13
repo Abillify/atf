@@ -27,7 +27,7 @@ import {
 } from "./proxy-endpoints.js";
 import { z } from "zod";
 import { AlertSinksSchema } from "../alerting/alert-types.js";
-import type { OperationalProfile } from "@atf/security-kit";
+import type { OperationalProfile, ServerTlsConfig } from "@atf/security-kit";
 import type { ProviderKeys } from "../graph/provider-key-pool.js";
 import {
   DEFAULT_APPROVAL_MESSAGE_LOCALE,
@@ -286,6 +286,13 @@ export interface AppConfig {
   /** The applied configuration preset name (see `src/config/profiles.ts`), if any. */
   profile?: string;
   port: number;
+  /**
+   * Optional server TLS (ADR 0070): `TLS_CERT_FILE` + `TLS_KEY_FILE` serve
+   * HTTPS directly, `TLS_CLIENT_CA_FILE` additionally requires client
+   * certificates (mTLS). `null`/unset keeps plain HTTP, same contract as
+   * Search and Extract.
+   */
+  tls?: ServerTlsConfig | null;
   flowsDir: string;
   pluginsDir?: string;
   pluginsAllowlist?: string[];
@@ -1356,6 +1363,29 @@ export const EnvSchema = z.object({
    */
   PROFILE: z.string().optional(),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  // Server TLS (ADR 0070, opt-in — same variable contract as Search/Extract):
+  // TLS_CERT_FILE + TLS_KEY_FILE switch the Bun.serve listener to HTTPS;
+  // TLS_CLIENT_CA_FILE additionally requires client certificates chained to
+  // that CA (mTLS). Pairing is enforced in load.ts because Zod cannot express
+  // it per variable. Path values, never secret pointers (ADR 0040).
+  TLS_CERT_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
+  TLS_KEY_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
+  TLS_CLIENT_CA_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
   FLOWS_DIR: z.string().default("./flows"),
   PLUGINS_DIR: z.string().optional(),
   /** Comma-separated node-type plugins that may be loaded from PLUGINS_DIR (`*` allows all). */

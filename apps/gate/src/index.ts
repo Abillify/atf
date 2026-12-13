@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import { watch, type FSWatcher } from "node:fs";
+import { createServerWithOptionalTls } from "@atf/security-kit";
 import { deprecatedEnvWarnings, loadConfigAsync } from "./config/loader.ts";
 import { checkProductionReadiness } from "./config/prod-gate.ts";
 import { buildApp } from "./app.ts";
@@ -216,9 +217,14 @@ async function main() {
     );
   }
 
-  const server = handle.app.listen(config.server.port, config.server.host, () => {
+  // Optional TLS/mTLS listener (ADR 0070): plain HTTP when server.tls is unset,
+  // same contract as Search/Extract. Certificate files are read once at startup;
+  // changing them requires a restart (the config hot-reload covers tools only).
+  const server = createServerWithOptionalTls(handle.app, config.server.tls ?? null);
+  server.listen(config.server.port, config.server.host, () => {
     logger.info(
-      `listening on http://${config.server.host}:${config.server.port}` +
+      `listening on ${config.server.tls !== undefined ? "https" : "http"}://${config.server.host}:${config.server.port}` +
+        (config.server.tls?.clientCaFile !== undefined ? " (mTLS)" : "") +
         ` · MCP at ${config.server.mcpPath} (Streamable HTTP) and ${config.server.ssePath} (SSE)` +
         ` · monitor at / (pid=${process.pid}, uptime=${uptimeS()}s)`,
     );

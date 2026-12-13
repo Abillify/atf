@@ -181,6 +181,25 @@ export function loadConfig(): AppConfig {
 
   const env = result.data;
 
+  // Server TLS pairing (ADR 0070, same contract as Search/Extract): a lone
+  // cert or key is a misconfiguration, not a half-enabled listener.
+  if ((env.TLS_CERT_FILE === undefined) !== (env.TLS_KEY_FILE === undefined)) {
+    process.stderr.write(
+      `[Config] TLS_CERT_FILE and TLS_KEY_FILE must be set together\n`,
+    );
+    process.exit(1);
+  }
+  const serverTls =
+    env.TLS_CERT_FILE !== undefined && env.TLS_KEY_FILE !== undefined
+      ? {
+          certFile: env.TLS_CERT_FILE,
+          keyFile: env.TLS_KEY_FILE,
+          ...(env.TLS_CLIENT_CA_FILE !== undefined
+            ? { clientCaFile: env.TLS_CLIENT_CA_FILE }
+            : {}),
+        }
+      : null;
+
   // Publish the named endpoints BEFORE anything resolves a provider reference,
   // then verify every reference actually resolves. Provider names are validated
   // here (not in EnvSchema) because their valid set is PROVIDERS in this same
@@ -266,6 +285,7 @@ export function loadConfig(): AppConfig {
   return {
     ...(profile !== undefined ? { profile } : {}),
     port: env.PORT,
+    tls: serverTls,
     flowsDir: env.FLOWS_DIR,
     ...(env.PLUGINS_DIR !== undefined ? { pluginsDir: env.PLUGINS_DIR } : {}),
     ...(env.PLUGINS_ALLOWLIST !== undefined

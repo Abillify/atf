@@ -221,6 +221,94 @@ describe("trust proxy config (Req 6.12)", () => {
   });
 });
 
+// WS16-T02 (ADR 0070): server TLS env contract, same variables and pairing
+// rule as Search/Extract. Env overrides YAML; a half-configured listener fails
+// the load instead of silently serving plain HTTP.
+describe("server TLS config (WS16-T02)", () => {
+  const tlsEnv = ["TLS_CERT_FILE", "TLS_KEY_FILE", "TLS_CLIENT_CA_FILE"] as const;
+  afterEach(() => {
+    for (const name of tlsEnv) delete process.env[name];
+  });
+
+  it("leaves tls unset without env or YAML (plain HTTP default)", () => {
+    const dir = makeConfigDir();
+    writeFileSync(join(dir, "config.yaml"), BASE);
+    expect(loadConfig(dir).config.server.tls).toBeUndefined();
+  });
+
+  it("enables tls from TLS_CERT_FILE + TLS_KEY_FILE", () => {
+    const dir = makeConfigDir();
+    writeFileSync(join(dir, "config.yaml"), BASE);
+    process.env.TLS_CERT_FILE = "/etc/tls/server.crt";
+    process.env.TLS_KEY_FILE = "/etc/tls/server.key";
+    expect(loadConfig(dir).config.server.tls).toEqual({
+      certFile: "/etc/tls/server.crt",
+      keyFile: "/etc/tls/server.key",
+    });
+  });
+
+  it("reads a full tls block from YAML alone", () => {
+    const dir = makeConfigDir();
+    writeFileSync(
+      join(dir, "config.yaml"),
+      "server:\n" +
+        "  port: 3000\n" +
+        "  tls:\n" +
+        "    certFile: /etc/tls/server.crt\n" +
+        "    keyFile: /etc/tls/server.key\n" +
+        "    clientCaFile: /etc/tls/client-ca.pem\n" +
+        BASE.slice(BASE.indexOf("auth:")),
+    );
+    expect(loadConfig(dir).config.server.tls).toEqual({
+      certFile: "/etc/tls/server.crt",
+      keyFile: "/etc/tls/server.key",
+      clientCaFile: "/etc/tls/client-ca.pem",
+    });
+  });
+
+  it("lets TLS_CLIENT_CA_FILE complete a YAML cert/key pair (mTLS)", () => {
+    const dir = makeConfigDir();
+    writeFileSync(
+      join(dir, "config.yaml"),
+      "server:\n" +
+        "  port: 3000\n" +
+        "  tls:\n" +
+        "    certFile: /etc/tls/server.crt\n" +
+        "    keyFile: /etc/tls/server.key\n" +
+        BASE.slice(BASE.indexOf("auth:")),
+    );
+    process.env.TLS_CLIENT_CA_FILE = "/etc/tls/client-ca.pem";
+    expect(loadConfig(dir).config.server.tls?.clientCaFile).toBe("/etc/tls/client-ca.pem");
+  });
+
+  it("rejects TLS_CERT_FILE without TLS_KEY_FILE", () => {
+    const dir = makeConfigDir();
+    writeFileSync(join(dir, "config.yaml"), BASE);
+    process.env.TLS_CERT_FILE = "/etc/tls/server.crt";
+    expect(() => loadConfig(dir)).toThrow(
+      /TLS_CERT_FILE and TLS_KEY_FILE must be set together/,
+    );
+  });
+
+  it("rejects TLS_KEY_FILE without TLS_CERT_FILE", () => {
+    const dir = makeConfigDir();
+    writeFileSync(join(dir, "config.yaml"), BASE);
+    process.env.TLS_KEY_FILE = "/etc/tls/server.key";
+    expect(() => loadConfig(dir)).toThrow(
+      /TLS_CERT_FILE and TLS_KEY_FILE must be set together/,
+    );
+  });
+
+  it("rejects a lone TLS_CLIENT_CA_FILE", () => {
+    const dir = makeConfigDir();
+    writeFileSync(join(dir, "config.yaml"), BASE);
+    process.env.TLS_CLIENT_CA_FILE = "/etc/tls/client-ca.pem";
+    expect(() => loadConfig(dir)).toThrow(
+      /TLS_CERT_FILE and TLS_KEY_FILE must be set together/,
+    );
+  });
+});
+
 describe("tenant SQL validation config", () => {
   it("defaults semantic SQL validation to report", () => {
     const dir = makeConfigDir();

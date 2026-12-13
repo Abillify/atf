@@ -325,6 +325,50 @@ function applyTrustProxyFromEnv(merged: Record<string, unknown>): void {
   server.trustProxy = value;
 }
 
+/**
+ * Server TLS env contract (ADR 0070): `TLS_CERT_FILE` + `TLS_KEY_FILE` switch
+ * the listener to HTTPS, `TLS_CLIENT_CA_FILE` additionally requires client
+ * certificates (mTLS) — same variables and pairing rule as Search/Extract.
+ * A lone cert or key fails the load; empty/unset leaves the YAML value alone.
+ */
+function applyServerTlsFromEnv(merged: Record<string, unknown>): void {
+  const envCert = process.env.TLS_CERT_FILE?.trim();
+  const envKey = process.env.TLS_KEY_FILE?.trim();
+  const envClientCa = process.env.TLS_CLIENT_CA_FILE?.trim();
+  if ((envCert === undefined || envCert === "") !== (envKey === undefined || envKey === "")) {
+    throw new Error("TLS_CERT_FILE and TLS_KEY_FILE must be set together");
+  }
+  if (
+    envCert === undefined &&
+    envKey === undefined &&
+    (envClientCa === undefined || envClientCa === "")
+  ) {
+    return;
+  }
+  const server =
+    merged.server && typeof merged.server === "object" && !Array.isArray(merged.server)
+      ? (merged.server as Record<string, unknown>)
+      : {};
+  if (merged.server !== server) merged.server = server;
+  const existing =
+    server.tls && typeof server.tls === "object" && !Array.isArray(server.tls)
+      ? (server.tls as Record<string, unknown>)
+      : {};
+  const tls = {
+    ...existing,
+    ...(envCert ? { certFile: envCert } : {}),
+    ...(envKey ? { keyFile: envKey } : {}),
+    ...(envClientCa ? { clientCaFile: envClientCa } : {}),
+  };
+  // Pairing holds on the effective (env-overridden YAML) values, so a client
+  // CA supplied via env can complete a cert/key pair set in YAML — and a lone
+  // CA fails loudly instead of surfacing as an opaque schema error.
+  if (tls.certFile === undefined || tls.keyFile === undefined) {
+    throw new Error("TLS_CERT_FILE and TLS_KEY_FILE must be set together");
+  }
+  server.tls = tls;
+}
+
 function applySchemaCompatibilityFromEnv(merged: Record<string, unknown>): void {
   const mode = process.env.MCP_SCHEMA_COMPATIBILITY_MODE?.trim();
   if (mode === undefined) return;
@@ -425,6 +469,7 @@ function buildMerged(dir: string): Record<string, unknown> {
   applySchemaCompatibilityFromEnv(merged);
   applyAdditionalOidcIssuerFromEnv(merged);
   applyTrustProxyFromEnv(merged);
+  applyServerTlsFromEnv(merged);
 
   // Tools may be inlined in config or split across tools/*.yaml files.
   const fileTools = loadToolFiles(dir);

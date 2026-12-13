@@ -54,6 +54,9 @@ beforeEach(() => {
   delete process.env.TRANSACTION_SIGNING_KEY;
   delete process.env.INPUT_GUARDRAIL_MODEL_FAIL_MODE;
   delete process.env.INPUT_GUARDRAIL_MAX_CHARS;
+  delete process.env.TLS_CERT_FILE;
+  delete process.env.TLS_KEY_FILE;
+  delete process.env.TLS_CLIENT_CA_FILE;
   // Keep configuration tests independent of the repository's flows/mcp.yaml.
   // The loader uses ./flows by default, which is intentionally populated in
   // production and would otherwise add real MCP servers to these env tests.
@@ -1402,5 +1405,62 @@ describe("APPROVAL_LINK_CONFIRM (WS04-T12, ADR 0063)", () => {
     expect(loadConfig().approvalLinkConfirm).toBe(false);
     process.env.APPROVAL_LINK_CONFIRM = "true";
     expect(loadConfig().approvalLinkConfirm).toBe(true);
+  });
+});
+
+// WS16-T02 (ADR 0070): opt-in server TLS with the same variable contract as
+// Search/Extract — cert+key switch the listener to HTTPS, the client CA
+// additionally requires mTLS. A half-configured listener must fail startup.
+describe("server TLS (WS16-T02, ADR 0070)", () => {
+  test("tls is null without any TLS variables (plain HTTP default)", () => {
+    expect(loadConfig().tls).toBeNull();
+  });
+
+  test("treats empty TLS values as unset", () => {
+    process.env.TLS_CERT_FILE = "";
+    process.env.TLS_KEY_FILE = "  ";
+    expect(loadConfig().tls).toBeNull();
+  });
+
+  test("reads cert and key into the tls config", () => {
+    const config = expectConfigSuccess({
+      TLS_CERT_FILE: "/etc/tls/server.crt",
+      TLS_KEY_FILE: "/etc/tls/server.key",
+    });
+    expect(config.tls).toEqual({
+      certFile: "/etc/tls/server.crt",
+      keyFile: "/etc/tls/server.key",
+    });
+  });
+
+  test("reads TLS_CLIENT_CA_FILE for mTLS client verification", () => {
+    const config = expectConfigSuccess({
+      TLS_CERT_FILE: "/etc/tls/server.crt",
+      TLS_KEY_FILE: "/etc/tls/server.key",
+      TLS_CLIENT_CA_FILE: "/etc/tls/client-ca.pem",
+    });
+    expect(config.tls).toEqual({
+      certFile: "/etc/tls/server.crt",
+      keyFile: "/etc/tls/server.key",
+      clientCaFile: "/etc/tls/client-ca.pem",
+    });
+  });
+
+  test("refuses TLS_CERT_FILE without TLS_KEY_FILE", () => {
+    const { stderrOutput } = expectConfigFailure({
+      TLS_CERT_FILE: "/etc/tls/server.crt",
+    });
+    expect(stderrOutput.join("")).toContain(
+      "TLS_CERT_FILE and TLS_KEY_FILE must be set together",
+    );
+  });
+
+  test("refuses TLS_KEY_FILE without TLS_CERT_FILE", () => {
+    const { stderrOutput } = expectConfigFailure({
+      TLS_KEY_FILE: "/etc/tls/server.key",
+    });
+    expect(stderrOutput.join("")).toContain(
+      "TLS_CERT_FILE and TLS_KEY_FILE must be set together",
+    );
   });
 });
