@@ -77,6 +77,7 @@ import {
   type StoredUnitFacts,
 } from "./reembed-decision.js";
 import { blendVectors } from "./vector-utils.js";
+import { runInTenantTransaction } from "./tenant-rls.js";
 import {
   applyContextualHeaders,
   DEFAULT_CONTEXT_HEADER_MAX_FRACTION,
@@ -635,6 +636,27 @@ export function createBatchWorker(
   }
 
   /**
+   * Borrow a pooled connection and run `op` in ONE transaction under an
+   * explicit ADR 0061 context (`{ tenantId }` for a tenant's own data,
+   * `{ operator: true }` for a deliberately cross-tenant maintenance step).
+   * The transaction is committed on success and rolled back on error; the
+   * connection is always released. This is the worker's only way to reach the
+   * database — there is no GUC-less path, so a missing context cannot silently
+   * read or write zero rows once FORCE ROW LEVEL SECURITY is on.
+   */
+  async function withPoolTx<T>(
+    ctx: { tenantId?: string; operator?: boolean },
+    op: (client: PoolClient) => Promise<T>,
+  ): Promise<T> {
+    const client = await pool.connect();
+    try {
+      return await runInTenantTransaction(client, ctx, op);
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
    * The shared identifier table is a GLOBAL migration (v6), but a worker may run
    * against a database where it has not been applied yet (or a test that only
    * ensured the collection/revision schema). Ensure it ONCE per worker, outside
@@ -646,8 +668,12 @@ export function createBatchWorker(
   async function ensureIdentifiersOnce(): Promise<void> {
     if (!identifiersReady) {
       identifiersReady = (async () => {
-        const client = await pool.connect();
-        try {
+        // The shared identifier table is a tenant table under FORCE RLS, but
+        // this step is pure DDL plus a catalog probe (to_regclass) — it reads
+        // and writes no tenant rows. It still runs under an explicit operator
+        // context so the maintenance path is greppable and never depends on
+        // owner exemption (ADR 0061).
+        await withPoolTx({ operator: true }, async (client) => {
           // Catalog check first: the idempotent DDL still takes table locks,
           // so skip it entirely when the table and its indexes exist.
           const present = await client.query<{ ok: boolean | null }>(
@@ -656,9 +682,7 @@ export function createBatchWorker(
                 AND to_regclass('idx_vs_identifiers_unit') IS NOT NULL AS ok`,
           );
           if (present.rows[0]?.ok !== true) await ensureIdentifiersTable(client);
-        } finally {
-          client.release();
-        }
+        });
       })().catch((err: unknown) => {
         identifiersReady = null;
         throw err;
@@ -677,9 +701,14 @@ export function createBatchWorker(
    * expired is claimable again.
    */
   async function claimBatch(client: PoolClient, now: Date): Promise<ClaimedBatchRow | null> {
-    await client.query("BEGIN");
-    try {
-      const claim = await client.query<Omit<ClaimedBatchRow, "lease_token">>(
+    // The claim is a dispatch scan: when onlyTenantId is null it spans every
+    // tenant, so it runs under an explicit operator context (ADR 0061). The
+    // SKIP LOCKED semantics and the optional onlyTenantId SQL filter are
+    // unchanged — the operator scope only makes the cross-tenant scan visible
+    // once FORCE ROW LEVEL SECURITY removes owner exemption; the per-batch
+    // processing that follows always runs under the batch's own tenant.
+    return runInTenantTransaction(client, { operator: true }, async (tx) => {
+      const claim = await tx.query<Omit<ClaimedBatchRow, "lease_token">>(
         `SELECT b.tenant_id, b.collection, b.revision_id, b.seq, r.reference,
                 b.payload, b.page_start, b.page_end, r.late_chunking_alpha
            FROM ${BATCHES} b
@@ -697,24 +726,17 @@ export function createBatchWorker(
         [now, onlyTenantId ?? null],
       );
       const row = claim.rows[0];
-      if (!row) {
-        await client.query("ROLLBACK");
-        return null;
-      }
+      if (!row) return null;
       const leaseToken = randomUUID();
-      await client.query(
+      await tx.query(
         `UPDATE ${BATCHES}
             SET status = 'processing', lease_token = $5, next_attempt_at = $6,
                 attempts = attempts + 1, modified = NOW()
           WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3 AND seq = $4`,
         [row.tenant_id, row.collection, row.revision_id, row.seq, leaseToken, new Date(now.getTime() + leaseMs)],
       );
-      await client.query("COMMIT");
       return { ...row, lease_token: leaseToken };
-    } catch (err) {
-      await client.query("ROLLBACK").catch(() => {});
-      throw err;
-    }
+    });
   }
 
   /** Complete an accepted final commit this batch may have unblocked. */
@@ -767,37 +789,41 @@ export function createBatchWorker(
       if (!batch) {
         outcome = { kind: "idle" };
       } else {
-        await client.query("BEGIN");
+        // Local non-null alias: the processing transaction below crosses a
+        // closure boundary, where TypeScript cannot keep the narrowing of the
+        // outer `let` alive.
+        const claimed = batch;
+        // One transaction per batch, always under the tenant of the batch
+        // itself — never the operator scope used for the claim above (ADR 0061).
         try {
-          // Fence on the lease: a batch reclaimed by another worker after our
-          // lease expired (or deleted by an abort) must not be written by us.
-          const fenced = await client.query<{ lease_token: string | null; status: string }>(
-            `SELECT lease_token, status FROM ${BATCHES}
-              WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3 AND seq = $4
-              FOR UPDATE`,
-            [batch.tenant_id, batch.collection, batch.revision_id, batch.seq],
-          );
-          const current = fenced.rows[0];
-          if (current?.status !== "processing" || current.lease_token !== batch.lease_token) {
-            throw new SkipBatch("lease lost");
-          }
-          outcome = await processClaimed(client, batch);
-          await client.query("COMMIT");
+          outcome = await runInTenantTransaction(client, { tenantId: claimed.tenant_id }, async (tx) => {
+            // Fence on the lease: a batch reclaimed by another worker after our
+            // lease expired (or deleted by an abort) must not be written by us.
+            const fenced = await tx.query<{ lease_token: string | null; status: string }>(
+              `SELECT lease_token, status FROM ${BATCHES}
+                WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3 AND seq = $4
+                FOR UPDATE`,
+              [claimed.tenant_id, claimed.collection, claimed.revision_id, claimed.seq],
+            );
+            const current = fenced.rows[0];
+            if (current?.status !== "processing" || current.lease_token !== claimed.lease_token) {
+              throw new SkipBatch("lease lost");
+            }
+            return processClaimed(tx, claimed);
+          });
         } catch (cause) {
-          await client.query("ROLLBACK").catch(() => {});
           if (cause instanceof SkipBatch) {
-            outcome = { kind: "skipped", revisionId: batch.revision_id, seq: batch.seq, reason: cause.message };
+            outcome = { kind: "skipped", revisionId: claimed.revision_id, seq: claimed.seq, reason: cause.message };
           } else {
             // Everything (units + status) is rolled back. Return the batch to
             // 'received' with a backoff so it is retried later (Req 5.4).
             const reason = cause instanceof Error ? cause.message : String(cause);
-            await deferBatch(pool, batch, new Date(now.getTime() + backoffMs), logger);
-            outcome = { kind: "deferred", revisionId: batch.revision_id, seq: batch.seq, reason };
+            await deferBatch(pool, claimed, new Date(now.getTime() + backoffMs), logger);
+            outcome = { kind: "deferred", revisionId: claimed.revision_id, seq: claimed.seq, reason };
           }
         }
       }
     } catch (cause) {
-      await client.query("ROLLBACK").catch(() => {});
       outcome = { kind: "error", message: cause instanceof Error ? cause.message : String(cause) };
     } finally {
       client.release();
@@ -1308,13 +1334,23 @@ async function deferBatch(
   logger?: Logger,
 ): Promise<void> {
   try {
-    await pool.query(
-      `UPDATE ${BATCHES}
-          SET status = 'received', next_attempt_at = $5, lease_token = NULL, modified = NOW()
-        WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3 AND seq = $4
-          AND lease_token = $6`,
-      [batch.tenant_id, batch.collection, batch.revision_id, batch.seq, nextAttemptAt, batch.lease_token],
-    );
+    const client = await pool.connect();
+    try {
+      // Same tenant context as the processing transaction it replaces — the
+      // deferral UPDATE targets a tenant row and must not rely on owner
+      // exemption (ADR 0061). Still fenced on this worker's lease token.
+      await runInTenantTransaction(client, { tenantId: batch.tenant_id }, (tx) =>
+        tx.query(
+          `UPDATE ${BATCHES}
+              SET status = 'received', next_attempt_at = $5, lease_token = NULL, modified = NOW()
+            WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3 AND seq = $4
+              AND lease_token = $6`,
+          [batch.tenant_id, batch.collection, batch.revision_id, batch.seq, nextAttemptAt, batch.lease_token],
+        ),
+      );
+    } finally {
+      client.release();
+    }
   } catch (err) {
     logger?.error(
       { err, revisionId: batch.revision_id, seq: batch.seq },
