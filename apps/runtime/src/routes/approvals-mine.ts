@@ -24,8 +24,13 @@
  */
 import { Hono, type Context } from "hono";
 import crypto from "node:crypto";
-import { approvalSubjectFields } from "../graph/approval-gate.js";
+import {
+  approvalRequesterOf,
+  approvalSubjectFields,
+  effectiveRuleOf,
+} from "../graph/approval-gate.js";
 import type { ApprovalRegistry, PendingApproval } from "../graph/approval-gate.js";
+import { quorumSummary } from "../graph/approver-quorum.js";
 import { AUTH_PRINCIPAL_KEY, TOKEN_KEY } from "../middleware/auth.js";
 import type { AuthContext } from "../middleware/auth.js";
 import type { AuditLog } from "../observability/audit-log.js";
@@ -72,6 +77,48 @@ function ownsBySubject(
   );
 }
 
+/**
+ * The decider identity a vote carries (ADR 0060 point 4): built ONLY from
+ * claims the auth middleware verified — never from the request body. An
+ * unverified caller contributes nothing, which the quorum logic treats as
+ * "proves nothing": self-checks fall back to the bearer match the route
+ * already made, and `other`/scope rules refuse the vote.
+ */
+function verifiedDecider(ctx: Context<AuthContext>): {
+  subject?: string;
+  ids?: string[];
+  tenant?: string;
+  scopes?: string[];
+  service?: boolean;
+} {
+  const principal = ctx.get(AUTH_PRINCIPAL_KEY);
+  if (principal?.verified !== true) return {};
+  const claims = principal.claims;
+  const subject = approvalSubjectFields(claims, principal.tenantId)
+    .approvalSubject;
+  const ids = [claims?.sub, claims?.email]
+    .map((id) =>
+      typeof id === "string" ? id.trim().toLowerCase() : undefined,
+    )
+    .filter((id): id is string => id !== undefined && id !== "");
+  const groups = claims?.groups;
+  const scopes =
+    typeof groups === "string"
+      ? [groups]
+      : Array.isArray(groups)
+        ? groups.filter((g): g is string => typeof g === "string")
+        : [];
+  return {
+    ...(subject !== undefined ? { subject } : {}),
+    ...(ids.length > 0 ? { ids: [...new Set(ids)] } : {}),
+    ...(principal.tenantId !== undefined ? { tenant: principal.tenantId } : {}),
+    ...(scopes.length > 0 ? { scopes } : {}),
+    // A managed API key (`aip-…`) is a service identity: it may deny (relayed
+    // refusals are fail-closed) but never counts as a human approver.
+    ...(principal.method === "api_key" ? { service: true } : {}),
+  };
+}
+
 export function createApprovalsMineRouter(
   deps: ApprovalsMineRouterDeps,
 ): Hono<AuthContext> {
@@ -91,16 +138,33 @@ export function createApprovalsMineRouter(
       (p) => p.ownerKey === key || ownsBySubject(ctx, p),
     );
     return ctx.json({
-      pending: pending.map((p) => ({
-        id: p.id,
-        tool: p.tool,
-        args: p.args,
-        ...(p.title !== undefined ? { title: p.title } : {}),
-        ...(p.message !== undefined ? { message: p.message } : {}),
-        ...(p.fields !== undefined ? { fields: p.fields } : {}),
-        ...(p.expiresAt !== undefined ? { expiresAt: p.expiresAt } : {}),
-        requestedAt: p.requestedAt,
-      })),
+      pending: pending.map((p) => {
+        // Effective rule + quorum progress, so a `min:2` approval renders as
+        // "1 of 2" in the chat widget instead of looking already settled
+        // (ADR 0060, WS05-T15).
+        const rule = effectiveRuleOf(
+          p.rule,
+          approvalGate.serviceDefaultRule ?? { approvers: "self" },
+        );
+        const { needed, received } = quorumSummary(
+          rule,
+          approvalRequesterOf(p),
+          p.decisions ?? [],
+        );
+        return {
+          id: p.id,
+          tool: p.tool,
+          args: p.args,
+          ...(p.title !== undefined ? { title: p.title } : {}),
+          ...(p.message !== undefined ? { message: p.message } : {}),
+          ...(p.fields !== undefined ? { fields: p.fields } : {}),
+          ...(p.expiresAt !== undefined ? { expiresAt: p.expiresAt } : {}),
+          requestedAt: p.requestedAt,
+          required: { approvers: rule.approvers, scopes: rule.scopes },
+          needed,
+          received,
+        };
+      }),
       timeoutMs: approvalGate.timeoutMs,
       // Server clock, so clients can correct their countdown for clock skew.
       now: new Date().toISOString(),
@@ -155,12 +219,20 @@ export function createApprovalsMineRouter(
         403,
       );
     }
-    const ok = await approvalGate.resolve(id, {
+    // Admit the vote under the pending approval's effective rule (ADR 0060):
+    // the quorum logic refuses ineligible identities (403), duplicate votes
+    // (409), and reports a partial quorum as `recorded` — the first denial
+    // settles, an approval needs every required approver.
+    const outcome = await approvalGate.submitDecision(id, {
       approved: decision === "approved",
       by: pending.requestedBy ?? "chat-user",
+      ...verifiedDecider(ctx),
     });
-    if (!ok) {
-      // Settled between the list and the resolve (timeout / operator decided).
+    if (outcome.status === "rejected") {
+      return ctx.json({ error: outcome.message, code: outcome.code }, outcome.httpStatus);
+    }
+    if (outcome.status === "unknown") {
+      // Settled between the list and the decision (timeout / operator decided).
       return ctx.json({ error: "already resolved" }, 409);
     }
     // Regulierte Aktion (Req 1.4): only report success once the decision is
@@ -179,13 +251,29 @@ export function createApprovalsMineRouter(
             tool: pending.tool,
             executionId: pending.executionId,
             ...(pending.tenantId !== undefined ? { tenantId: pending.tenantId } : {}),
+            // Evidence (ADR 0060 point 7): the rule this vote counted under
+            // and the quorum state after it.
+            ...(pending.rule !== undefined ? { rule: pending.rule } : {}),
+            ...(pending.ruleSources !== undefined
+              ? { ruleSources: pending.ruleSources }
+              : {}),
+            status: outcome.status,
+            received: outcome.received,
+            needed: outcome.needed,
           },
         });
       } catch {
         return ctx.json(AUDIT_UNAVAILABLE_BODY, AUDIT_UNAVAILABLE_STATUS);
       }
     }
-    return ctx.json({ ok: true, id, decision });
+    return ctx.json({
+      ok: true,
+      id,
+      decision,
+      status: outcome.status,
+      received: outcome.received,
+      needed: outcome.needed,
+    });
   });
 
   return router;

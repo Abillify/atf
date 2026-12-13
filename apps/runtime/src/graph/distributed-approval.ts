@@ -39,6 +39,7 @@ import type {
   ApprovalDecision,
   ApprovalDecisionOutcome,
   ApprovalListener,
+  ApprovalProgressListener,
   ApprovalRegistry,
   ApprovalRequest,
   PendingApproval,
@@ -50,6 +51,7 @@ import {
   voteFromDecision,
 } from "./approval-gate.js";
 import { type ApprovalVote, acceptVote } from "./approver-quorum.js";
+import type { ApproverRule } from "./approver-rule.js";
 
 // ---------------------------------------------------------------------------
 // Redis client surface
@@ -115,8 +117,19 @@ return {1, encoded}`;
 export class DistributedApprovalRegistry implements ApprovalRegistry {
   readonly enabled: boolean;
   readonly globalPatterns: readonly string[];
+  readonly serviceDefaultRule?: ApproverRule;
   readonly timeoutMs: number;
   private subscribed = false;
+  /**
+   * Progress hook (WS05-T16). Kept here in addition to the local registry:
+   * votes admitted through the Redis mirror settle into the mirror, and
+   * `syncVotes` updates the owner's record silently — so the partial-quorum
+   * notification fires here, on the replica that admitted the vote. On a
+   * single-replica deployment (or when this replica owns the stream) that is
+   * the replica holding the SSE connection; elsewhere the listener simply has
+   * no stream for the execution and does nothing.
+   */
+  private progressListener: ApprovalProgressListener | undefined;
 
   constructor(
     private readonly local: ApprovalRegistry,
@@ -126,6 +139,7 @@ export class DistributedApprovalRegistry implements ApprovalRegistry {
   ) {
     this.enabled = local.enabled;
     this.globalPatterns = local.globalPatterns;
+    this.serviceDefaultRule = local.serviceDefaultRule;
     this.timeoutMs = local.timeoutMs;
   }
 
@@ -286,11 +300,15 @@ export class DistributedApprovalRegistry implements ApprovalRegistry {
       // Keep this replica's own pending record in step with the mirror when
       // it owns the waiter, so its countdown evidence shows the vote too.
       this.local.syncVotes?.(id, appended.decisions ?? []);
-      return {
-        status: "recorded",
-        received: outcome.received,
-        needed: outcome.needed,
-      };
+      const summary = { received: outcome.received, needed: outcome.needed };
+      if (this.progressListener !== undefined) {
+        try {
+          this.progressListener(appended, summary);
+        } catch {
+          /* a listener must never break the decision path */
+        }
+      }
+      return { status: "recorded", ...summary };
     }
     const approved = outcome.state === "approved";
     const votes = appended.decisions ?? [];
@@ -343,6 +361,16 @@ export class DistributedApprovalRegistry implements ApprovalRegistry {
       received: outcome.received,
       needed: outcome.needed,
     };
+  }
+
+  /**
+   * Registers the partial-quorum hook (WS05-T16) both here (for votes
+   * admitted through the Redis mirror) and on the local registry (for the
+   * fail-soft local path). Exactly one of the two fires per vote.
+   */
+  setProgressListener(listener: ApprovalProgressListener): void {
+    this.progressListener = listener;
+    this.local.setProgressListener?.(listener);
   }
 
   async listPending(): Promise<PendingApproval[]> {

@@ -43,6 +43,10 @@ import {
   approvalRequestedBy,
   type ApprovalDecision,
 } from "./approval-gate.js";
+import {
+  normalizeNodeApprovalEntries,
+  resolveEffectiveRule,
+} from "./approver-rule.js";
 import { applyStickyArgs, resolveForcedToolArgs } from "./tool-args-merge.js";
 import { getPiiContextScope, getPiiToolBoundary } from "./pii-tool-boundary.js";
 import { hasFindings } from "./output-guardrails.js";
@@ -769,6 +773,20 @@ export async function buildAiTools(
         ) {
           const ownerKey = approvalOwnerKey(ctx);
           const requestedBy = approvalRequestedBy(ctx);
+          // Effective approver rule (ADR 0060) — same inputs as the tool node
+          // handler, so an agent-loop call is decided under the same rule.
+          const effective = resolveEffectiveRule(toolRef, {
+            nodeEntries: normalizeNodeApprovalEntries(
+              node.config?.requiresApproval,
+            ),
+            globalPatterns: approval.gate.globalPatterns,
+            toolAuthzRules:
+              opts?.toolAuthz?.active === true
+                ? opts.toolAuthz.approvalRules(toolRef, outboundArgs, ctx)
+                : [],
+            serviceDefault:
+              approval.gate.serviceDefaultRule ?? { approvers: "self" },
+          });
           const decision = await callApproval.gate(approval.gate).request(
             {
               executionId: ctx.executionId,
@@ -782,6 +800,8 @@ export async function buildAiTools(
               ...(policyApproval?.timeoutMs !== undefined
                 ? { timeoutMs: policyApproval.timeoutMs }
                 : {}),
+              rule: effective.rule,
+              ruleSources: effective.sources,
             },
             approval.notify,
           );

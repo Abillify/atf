@@ -421,6 +421,14 @@ export interface ApprovalRegistry {
   /** Patterns from the global config (used together with per-node lists). */
   readonly globalPatterns: readonly string[];
   /**
+   * The service-level default approver rule (ADR 0060 point 2): what
+   * {@link request} falls back to when a caller passes no resolved rule.
+   * Exposed so request sites resolve their effective rule against the SAME
+   * default the gate applies — otherwise a `min:2` service default would be
+   * invisible to `resolveEffectiveRule` and the recorded rule sources.
+   */
+  readonly serviceDefaultRule?: ApproverRule;
+  /**
    * Auto-deny timeout in milliseconds. Exposed so a UI (e.g. the in-chat
    * approval widget) can render an accurate countdown that ends exactly when
    * the gate fail-closes the pending request.
@@ -577,6 +585,9 @@ export function sideEffectFreeApprovalGate(
     get globalPatterns() {
       return gate.globalPatterns;
     },
+    get serviceDefaultRule() {
+      return gate.serviceDefaultRule;
+    },
     get timeoutMs() {
       return gate.timeoutMs;
     },
@@ -673,6 +684,9 @@ export function idempotentApprovalGate(
     get globalPatterns() {
       return gate.globalPatterns;
     },
+    get serviceDefaultRule() {
+      return gate.serviceDefaultRule;
+    },
     get timeoutMs() {
       return gate.timeoutMs;
     },
@@ -758,7 +772,7 @@ class ApprovalRegistryImpl implements ApprovalRegistry {
     readonly timeoutMs: number,
     private readonly logger?: Logger,
     /** Default rule for a call whose caller resolved none (ADR 0060 point 2). */
-    private readonly serviceDefaultRule: ApproverRule = serviceDefaultApproverRule(
+    readonly serviceDefaultRule: ApproverRule = serviceDefaultApproverRule(
       false,
     ),
   ) {}

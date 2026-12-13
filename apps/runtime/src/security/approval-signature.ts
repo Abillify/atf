@@ -228,6 +228,9 @@ export function signedApprovalGate(
     get globalPatterns() {
       return gate.globalPatterns;
     },
+    get serviceDefaultRule() {
+      return gate.serviceDefaultRule;
+    },
     get timeoutMs() {
       return gate.timeoutMs;
     },

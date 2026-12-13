@@ -361,6 +361,59 @@ export interface ChatCompletionChunk {
    * filter, ignored by clients that don't understand it.
    */
   sources?: CitationSource[];
+  /**
+   * A tool call is waiting for human approval (human-in-the-loop gate).
+   * Non-standard OpenAI field, like {@link ChatCompletionChunk.sources}.
+   * `required`/`needed`/`received` name the effective approver rule and the
+   * quorum state at request time (ADR 0060); they are absent when the
+   * deployment has no per-tool rules.
+   */
+  approval_required?: ApprovalRequiredEvent;
+  /**
+   * A partial quorum changed while the approval is still pending
+   * ("1 of 2", ADR 0060 Consequences). Sent on the stream of the execution
+   * that owns the approval; non-standard, like
+   * {@link ChatCompletionChunk.approval_required}.
+   */
+  approval_progress?: ApprovalProgressEvent;
+}
+
+/** The approver rule an approval is decided under, as surfaced on SSE. */
+export interface ApprovalRequiredRule {
+  /** `self` | `other` | `{ min: n }` — who may satisfy the approval. */
+  approvers: "self" | "other" | { min: number };
+  /** Authority strings every approver must hold (required together). */
+  scopes: string[];
+}
+
+/** Payload of the `approval_required` SSE chunk. */
+export interface ApprovalRequiredEvent {
+  id: string;
+  execution_id: string;
+  node_id: string;
+  tool: string;
+  args: Record<string, unknown>;
+  tenant_id?: string;
+  requested_at: string;
+  /** Effective approver rule, when the deployment resolves one. */
+  required?: ApprovalRequiredRule;
+  /** Approvals the rule needs in total. */
+  needed?: number;
+  /** Distinct eligible approvals recorded so far (0 at request time). */
+  received?: number;
+}
+
+/** Payload of the `approval_progress` SSE chunk (partial quorum, ADR 0060). */
+export interface ApprovalProgressEvent {
+  id: string;
+  execution_id: string;
+  node_id: string;
+  tool: string;
+  /** Approvals the rule needs in total. */
+  needed: number;
+  /** Distinct eligible approvals recorded so far (>= 1, < needed). */
+  received: number;
+  updated_at: string;
 }
 
 // ---------------------------------------------------------------------------

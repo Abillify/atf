@@ -35,6 +35,7 @@ import {
   type ApprovalRegistry as ApprovalGate,
 } from "../graph/approval-gate.js";
 import { serviceDefaultApproverRule } from "../graph/approver-rule.js";
+import { approvalProgressBus } from "../graph/approval-progress-bus.js";
 import {
   loadApprovalVerifier,
   signedApprovalGate,
@@ -249,6 +250,15 @@ export async function buildGuardrails(
     );
     logger.info("Approvals need a WebAuthn signature");
   }
+  // Partial quorums ("1 of 2", ADR 0060) reach the SSE stream of the
+  // execution that owns the approval through the progress bus (WS05-T16).
+  // Set once on the fully wrapped gate; every wrapper forwards the hook.
+  // Where no stream is open for the execution (batch trigger, another
+  // replica admitted the vote), the bus drops the event — inboxes and the
+  // pending list still show the counts.
+  approvalGate?.setProgressListener?.(
+    (pending, summary) => approvalProgressBus.emit(pending, summary),
+  );
 
   // ── Groundedness gate ─────────────────────────────────────────────────────
   let groundednessLlm: import("ai").LanguageModel | undefined;

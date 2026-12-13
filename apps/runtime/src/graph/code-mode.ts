@@ -40,6 +40,10 @@ import type { AssistantAutonomy, AssistantScope } from "../assistants/types.js";
 import type { ExecRuntime } from "./exec-runtime.js";
 import { approvalForCall } from "./call-approval.js";
 import { approvalOwnerKey, approvalRequestedBy, approvalRequesterIds } from "./approval-gate.js";
+import {
+  normalizeNodeApprovalEntries,
+  resolveEffectiveRule,
+} from "./approver-rule.js";
 import { policyRequiresToolApproval } from "../compliance/policy-evaluator.js";
 import {
   argumentPolicyGuardForRuntime,
@@ -374,6 +378,25 @@ export function createToolBridge(deps: {
       if (needsApproval && approvalGate !== undefined) {
         const requestedBy = approvalRequestedBy(runtime.ctx);
         const ownerKey = approvalOwnerKey(runtime.ctx);
+        // Effective approver rule (ADR 0060) — same inputs as the tool node
+        // handler, so a code-mode call is decided under the same rule.
+        const effective = resolveEffectiveRule(toolRef, {
+          nodeEntries: normalizeNodeApprovalEntries(
+            node.config?.requiresApproval,
+          ),
+          globalPatterns: approvalGate.globalPatterns,
+          toolAuthzRules:
+            runtime.authorizationEnabled !== false &&
+            runtime.toolAuthzEngine?.active
+              ? runtime.toolAuthzEngine.approvalRules(
+                  toolRef,
+                  args,
+                  runtime.ctx,
+                )
+              : [],
+          serviceDefault:
+            approvalGate.serviceDefaultRule ?? { approvers: "self" },
+        });
         const decision = await callApproval.gate(approvalGate).request(
           {
             executionId: runtime.ctx.executionId,
@@ -389,6 +412,8 @@ export function createToolBridge(deps: {
             ...(policyApproval?.timeoutMs !== undefined
               ? { timeoutMs: policyApproval.timeoutMs }
               : {}),
+            rule: effective.rule,
+            ruleSources: effective.sources,
           },
           runtime.onApprovalRequired,
         );

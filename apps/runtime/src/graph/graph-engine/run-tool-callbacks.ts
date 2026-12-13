@@ -32,7 +32,12 @@ import {
   signApprovalLinkToken,
 } from "../approval-link.js";
 import { approvalMessages } from "../approval-messages.js";
-import type { PendingApproval } from "../approval-gate.js";
+import {
+  approvalRequesterOf,
+  effectiveRuleOf,
+  type PendingApproval,
+} from "../approval-gate.js";
+import { quorumSummary } from "../approver-quorum.js";
 import { makeToolCallChunk } from "../exec-runtime.js";
 import type { ExecRuntime } from "../exec-runtime.js";
 import { estimateCost } from "../../observability/cost.js";
@@ -920,6 +925,18 @@ export function createToolCallbacks(deps: {
             `>\n` +
             `> [✅ ${msg.approve}](${approveUrl}) | [🚫 ${msg.deny}](${denyUrl})\n\n`;
 
+      // The effective rule + quorum state belong on the event so a client
+      // can render "1 of 2" from the first chunk (ADR 0060). Same derivation
+      // as the control-plane list and `/mine`.
+      const serviceDefault =
+        getRuntime().approvalGate?.serviceDefaultRule ??
+        ({ approvers: "self" } as const);
+      const rule = effectiveRuleOf(pending.rule, serviceDefault);
+      const { needed, received } = quorumSummary(
+        rule,
+        approvalRequesterOf(pending),
+        pending.decisions ?? [],
+      );
       void (async () => {
         try {
           await getRuntime().onToken(
@@ -945,8 +962,11 @@ export function createToolCallbacks(deps: {
               ? { tenant_id: pending.tenantId }
               : {}),
             requested_at: pending.requestedAt,
+            required: { approvers: rule.approvers, scopes: rule.scopes },
+            needed,
+            received,
           },
-        } as ChatCompletionChunk);
+        });
       })();
     };
 

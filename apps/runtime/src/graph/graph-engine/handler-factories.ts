@@ -67,6 +67,7 @@ import {
   sideEffectFreeApprovalGate,
   type ApprovalRegistry,
 } from "../approval-gate.js";
+import { approvalProgressBus } from "../approval-progress-bus.js";
 import type { GroundednessGate } from "../groundedness.js";
 import type { DistributedConcurrencyLimiter } from "../distributed-semaphore.js";
 import type { GlobalSlot } from "../distributed-semaphore.js";
@@ -1434,6 +1435,36 @@ class GraphEngineServiceImpl implements GraphEngineService {
     // not as an error (N-31).
     let flowClientAborted = false;
 
+    // SSE approval_progress fan-out (WS05-T16): a partial quorum under a
+    // per-tool rule ("1 of 2") moves while this execution waits, and the
+    // vote arrives through a different request than this stream. The gate's
+    // process-wide progress listener routes through the bus to the emitter
+    // owning the executionId. Released in the finally below, like every
+    // other per-execution resource.
+    const unregisterApprovalProgress = approvalProgressBus.register(
+      executionId,
+      (pending, summary) => {
+        void onChunk({
+          id: crypto.randomUUID(),
+          object: "chat.completion.chunk",
+          created: Math.floor(Date.now() / 1000),
+          model,
+          choices: [{ index: 0, delta: {}, finish_reason: null }],
+          approval_progress: {
+            id: pending.id,
+            execution_id: pending.executionId,
+            node_id: pending.nodeId,
+            tool: pending.tool,
+            needed: summary.needed,
+            received: summary.received,
+            updated_at: new Date().toISOString(),
+          },
+        }).catch(() => {
+          /* client disconnected — progress is best-effort, see the bus */
+        });
+      },
+    );
+
     try {
       // --- Threaded-history contract (see graph-engine/history-contract.ts) ---
       //
@@ -1856,6 +1887,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
     } finally {
       // Only clear a timer we own; `executeFlow` clears the one it created.
       if (timer !== undefined) clearTimeout(timer);
+      unregisterApprovalProgress();
       await threadHandle?.release();
       for (const toolCallId of [...toolNodes.keys()]) {
         emitToolNodeEnd(toolCallId, 0);

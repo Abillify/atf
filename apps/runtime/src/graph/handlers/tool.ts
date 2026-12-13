@@ -40,6 +40,10 @@ import { buildGroundingSections } from "../rag-grounding.js";
 import { toolFailureClassFromContent } from "../message-mapping.js";
 import { approvalForCall } from "../call-approval.js";
 import { approvalOwnerKey, approvalRequestedBy, approvalRequesterIds } from "../approval-gate.js";
+import {
+  normalizeNodeApprovalEntries,
+  resolveEffectiveRule,
+} from "../approver-rule.js";
 import { getPiiContextScope, getPiiToolBoundary } from "../pii-tool-boundary.js";
 import { checkExternalStructured } from "../external-guardrails.js";
 import { policyRequiresToolApproval } from "../../compliance/policy-evaluator.js";
@@ -336,6 +340,29 @@ export function createToolNodeHandler(
             if (needsApproval) {
               const requestedBy = approvalRequestedBy(runtime.ctx);
               const ownerKey = approvalOwnerKey(runtime.ctx);
+              // Effective approver rule (ADR 0060): strictest of every
+              // declaration matching this call — node entries, the global
+              // list, and tool-authz `approval` rules — over the service
+              // default. Recorded on the pending approval so the reviewer
+              // sees WHO must decide, not only THAT someone must.
+              const toolFullId = `${serverName}/${bareName}`;
+              const effective = resolveEffectiveRule(toolRef, {
+                nodeEntries: normalizeNodeApprovalEntries(
+                  node.config?.requiresApproval,
+                ),
+                globalPatterns: approvalGate.globalPatterns,
+                toolAuthzRules:
+                  runtime.authorizationEnabled !== false &&
+                  runtime.toolAuthzEngine?.active
+                    ? runtime.toolAuthzEngine.approvalRules(
+                        toolFullId,
+                        args,
+                        runtime.ctx,
+                      )
+                    : [],
+                serviceDefault:
+                  approvalGate.serviceDefaultRule ?? { approvers: "self" },
+              });
               const decision = await callApproval.gate(approvalGate).request(
                 {
                   executionId: runtime.ctx.executionId,
@@ -351,6 +378,8 @@ export function createToolNodeHandler(
                   ...(policyApproval?.timeoutMs !== undefined
                     ? { timeoutMs: policyApproval.timeoutMs }
                     : {}),
+                  rule: effective.rule,
+                  ruleSources: effective.sources,
                 },
                 runtime.onApprovalRequired,
               );

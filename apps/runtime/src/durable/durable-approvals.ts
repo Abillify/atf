@@ -48,6 +48,9 @@ export function durableApprovalGate(
     get globalPatterns() {
       return gate.globalPatterns;
     },
+    get serviceDefaultRule() {
+      return gate.serviceDefaultRule;
+    },
     get timeoutMs() {
       return gate.timeoutMs;
     },

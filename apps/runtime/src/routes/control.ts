@@ -29,9 +29,12 @@ import type {
 } from "../graph/approval-gate.js";
 import {
   approvalOwnerKey,
+  approvalRequesterOf,
+  effectiveRuleOf,
   isSelfApproval,
   type ApprovalSignature,
 } from "../graph/approval-gate.js";
+import { quorumSummary } from "../graph/approver-quorum.js";
 import { ApprovalSignatureSchema } from "../security/approval-signature.js";
 import type { ReplayService, ReplayOverrides } from "../graph/replay.js";
 import {
@@ -333,6 +336,8 @@ function renderApprovalWidget(
   timeoutMs: number,
   msg: ApprovalMessages,
   linkToken?: string,
+  /** Multi-approver progress; rendered only when more than one vote is needed. */
+  quorum?: { needed: number; received: number },
 ): string {
   // Already resolved (or resolved meanwhile): show only the chosen button.
   if (pending === undefined) return renderResolvedState(resolved, msg);
@@ -391,6 +396,17 @@ function renderApprovalWidget(
       `</div>` +
       message +
       `<div class="args">${argSummary}</div>` +
+      // Under a multi-approver rule the reviewer sees how many of the
+      // required votes already counted — a single click no longer looks
+      // final when it is only "1 of 2" (ADR 0060).
+      (quorum !== undefined && quorum.needed > 1
+        ? `<div class="note">${escapeHtml(
+            formatMessage(msg.quorumProgress, {
+              received: String(quorum.received),
+              needed: String(quorum.needed),
+            }),
+          )}</div>`
+        : "") +
       `<div class="row">` +
       `<a class="btn approve" href="decide?decision=approved${decideTokenQuery}" rel="nofollow">✅ ${escapeHtml(msg.approve)}</a>` +
       `<a class="btn deny" href="decide?decision=denied${decideTokenQuery}" rel="nofollow">🚫 ${escapeHtml(msg.deny)}</a>` +
@@ -535,13 +551,29 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
   if (approvalGate !== undefined) {
     router.get("/monitoring/approvals", async (ctx) => {
       if (!(await guard(ctx, "monitoring:read"))) return unauthorized(ctx);
+      // Every pending entry carries the rule it is decided under and the
+      // current quorum progress, so the dashboard can show "1 of 2" instead
+      // of implying a single click settles the request (ADR 0060).
+      const serviceDefault =
+        approvalGate.serviceDefaultRule ?? { approvers: "self" as const };
       return ctx.json({
-        pending: (await approvalGate.listPending()).map((p) => ({
-          ...p,
-          ...(approvalGate.verifier !== undefined
-            ? { signing: approvalGate.verifier.signing(p) }
-            : {}),
-        })),
+        pending: (await approvalGate.listPending()).map((p) => {
+          const rule = effectiveRuleOf(p.rule, serviceDefault);
+          const { needed, received } = quorumSummary(
+            rule,
+            approvalRequesterOf(p),
+            p.decisions ?? [],
+          );
+          return {
+            ...p,
+            required: { approvers: rule.approvers, scopes: rule.scopes },
+            needed,
+            received,
+            ...(approvalGate.verifier !== undefined
+              ? { signing: approvalGate.verifier.signing(p) }
+              : {}),
+          };
+        }),
         resolved: await approvalGate.listResolved(),
       });
     });
@@ -580,6 +612,18 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
       }
       const resolved =
         pending === undefined ? await approvalGate.getResolved(id) : undefined;
+      const widgetRule = effectiveRuleOf(
+        pending?.rule,
+        approvalGate.serviceDefaultRule ?? { approvers: "self" as const },
+      );
+      const widgetQuorum =
+        pending === undefined
+          ? undefined
+          : quorumSummary(
+              widgetRule,
+              approvalRequesterOf(pending),
+              pending.decisions ?? [],
+            );
       return ctx.html(
         renderApprovalWidget(
           pending,
@@ -587,6 +631,7 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
           approvalGate.timeoutMs,
           msg,
           ctx.req.query("token"),
+          widgetQuorum,
         ),
       );
     });
@@ -610,8 +655,13 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
       let actor:
         | import("../middleware/operator-rbac.js").OperatorIdentity
         | null;
+      // True when the caller acts through the per-approval capability link
+      // rather than an operator credential — the quorum rule treats such a
+      // vote as link-scoped (it satisfies only `self`, ADR 0060).
+      let viaCapabilityLink = false;
       if (approvalLinkAuthorized(ctx, id)) {
         actor = { name: "approval-link", role: "operator", via: "open" };
+        viaCapabilityLink = true;
       } else {
         actor = await guard(ctx, "approvals:write");
         if (!actor) return unauthorized(ctx);
@@ -738,8 +788,45 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
           ? (ctx.req.query("by") ?? pending?.requestedBy ?? actor.name)
           : actor.name;
       const approved = decision === "approved";
-      const ok = await approvalGate.resolve(id, { approved, by });
-      if (!ok) {
+      // Admit the vote under the pending approval's effective rule (ADR 0060):
+      // the quorum logic refuses ineligible identities (403), duplicate votes
+      // (409) and reports a partial quorum as `recorded` — a deny settles
+      // immediately (fail-closed), an approve needs every required approver.
+      // A capability-link vote is marked as such: it satisfies only `self`.
+      const outcome = await approvalGate.submitDecision(id, {
+        approved,
+        by,
+        ...(actor.subjects !== undefined
+          ? {
+              ids: actor.subjects
+                .map((s) => s.trim().toLowerCase())
+                .filter((s) => s !== ""),
+            }
+          : {}),
+        ...(actor.scopes !== undefined && actor.scopes.length > 0
+          ? { scopes: [...actor.scopes] }
+          : {}),
+        ...(viaCapabilityLink ? { capabilityLink: true } : {}),
+      });
+      if (outcome.status === "rejected") {
+        // A stricter rule than the link can satisfy is the case this plane
+        // must explain in its own words: the reviewer has to sign in in
+        // Control instead of clicking the one-click link.
+        const signIn = outcome.code === "sign_in_required";
+        return ctx.html(
+          approvalShell(
+            `<div class="tool">🔒 ${escapeHtml(
+              signIn ? msg.signInRequired : msg.voteRejected,
+            )}</div>` +
+              `<div class="note">${escapeHtml(
+                signIn ? msg.signInRequiredNote : outcome.message,
+              )}</div>`,
+            msg,
+          ),
+          outcome.httpStatus,
+        );
+      }
+      if (outcome.status === "unknown") {
         // Already resolved (or expired): re-render the retained final state so
         // a double-click / reload still shows just the decision that was taken.
         const prior = await approvalGate.getResolved(id);
@@ -764,6 +851,17 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
               // The identity the request was actually authenticated as, kept
               // alongside (possibly different from) the reviewer name above.
               authenticatedAs: actor.name,
+              // Evidence (ADR 0060 point 7): the rule this vote counted under
+              // and the quorum state after it.
+              ...(pending?.rule !== undefined
+                ? { rule: pending.rule }
+                : {}),
+              ...(pending?.ruleSources !== undefined
+                ? { ruleSources: pending.ruleSources }
+                : {}),
+              status: outcome.status,
+              received: outcome.received,
+              needed: outcome.needed,
             },
           });
         } catch {
@@ -782,6 +880,22 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
             AUDIT_UNAVAILABLE_STATUS,
           );
         }
+      }
+      // Partial quorum: the vote counts but the request stays pending and
+      // denied until every required approver has decided (ADR 0060).
+      if (outcome.status === "recorded") {
+        return ctx.html(
+          approvalShell(
+            `<div class="tool">⏳ ${escapeHtml(msg.voteRecorded)}</div>` +
+              `<div class="note">${escapeHtml(
+                formatMessage(msg.voteRecordedNote, {
+                  received: String(outcome.received),
+                  needed: String(outcome.needed),
+                }),
+              )}</div>`,
+            msg,
+          ),
+        );
       }
       return ctx.html(
         renderResolvedState(
@@ -854,6 +968,10 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
       }
       const { verifier } = approvalGate;
       let signature: ApprovalSignature | undefined;
+      // The verified key holder, when a security key decided the vote — used
+      // as the voter's subject so the quorum sees the key owner, not the
+      // (possibly spoofed) `by`/session name.
+      let signatureSubject: string | undefined;
       if (verifier !== undefined && body.approved) {
         const forbidden = (message: string) =>
           ctx.json({ error: { message, type: "approval_signature_required" } }, 403);
@@ -879,13 +997,41 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
           ) {
             return forbidden("The security key belongs to the requester.");
           }
+          signatureSubject = check.subject;
         }
         signature = parsed.data;
       }
-      const ok = await approvalGate.resolve(id, {
+      // The rule this vote counts under lives on the pending record, which a
+      // settling vote consumes — read it now so the audit entry can still name
+      // it after the decision settles (ADR 0060 point 7).
+      const pendingBefore = (await approvalGate.listPending()).find(
+        (p) => p.id === id,
+      );
+      // Admit the vote under the pending approval's effective rule (ADR 0060):
+      // the quorum logic refuses ineligible identities (403), duplicate votes
+      // (409) and reports a partial quorum as `recorded` — a denial settles
+      // immediately (fail-closed), an approval needs every required approver.
+      // The verified identity travels with the vote: `ids`/`scopes` come only
+      // from cryptographically verified claims (operator-rbac), never from the
+      // request body. Where a security key decided, its verified subject is
+      // the voter's subject — the key holder, not whatever `by` claimed.
+      const outcome = await approvalGate.submitDecision(id, {
         approved: body.approved,
         ...(signature !== undefined ? { signature } : {}),
         ...(typeof body.reason === "string" ? { reason: body.reason } : {}),
+        ...(signatureSubject !== undefined
+          ? { subject: signatureSubject }
+          : {}),
+        ...(actor.subjects !== undefined
+          ? {
+              ids: actor.subjects
+                .map((s) => s.trim().toLowerCase())
+                .filter((s) => s !== ""),
+            }
+          : {}),
+        ...(actor.scopes !== undefined && actor.scopes.length > 0
+          ? { scopes: [...actor.scopes] }
+          : {}),
         // With real RBAC the authenticated operator is authoritative; on the
         // open plane (no RBAC) honour a client-supplied `by`, else fall back to
         // the user who triggered the request (known from the pending record)
@@ -898,7 +1044,19 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
                   ?.requestedBy ?? actor.name)
             : actor.name,
       });
-      if (!ok) {
+      if (outcome.status === "rejected") {
+        return ctx.json(
+          {
+            error: {
+              message: outcome.message,
+              type: "permission_error",
+              code: outcome.code,
+            },
+          },
+          outcome.httpStatus,
+        );
+      }
+      if (outcome.status === "unknown") {
         return ctx.json(
           {
             error: {
@@ -922,13 +1080,31 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
               approved: body.approved,
               ...(body.reason !== undefined ? { reason: body.reason } : {}),
               ...(signature !== undefined ? { signature: { ...signature } } : {}),
+              // Evidence (ADR 0060 point 7): the rule this vote counted under
+              // and the quorum state after it. A settling vote consumes the
+              // pending record, so the rule is read from `pendingBefore`.
+              ...(pendingBefore?.rule !== undefined
+                ? { rule: pendingBefore.rule }
+                : {}),
+              ...(pendingBefore?.ruleSources !== undefined
+                ? { ruleSources: pendingBefore.ruleSources }
+                : {}),
+              status: outcome.status,
+              received: outcome.received,
+              needed: outcome.needed,
             },
           });
         } catch {
           return ctx.json(AUDIT_UNAVAILABLE_BODY, AUDIT_UNAVAILABLE_STATUS);
         }
       }
-      return ctx.json({ id, approved: body.approved, status: "resolved" });
+      return ctx.json({
+        id,
+        approved: outcome.status === "settled" ? outcome.approved : false,
+        status: outcome.status === "settled" ? "resolved" : "recorded",
+        received: outcome.received,
+        needed: outcome.needed,
+      });
     });
   }
 
