@@ -7,7 +7,16 @@ Date: 2026-12-12
 
 ## Status
 
-Proposed
+Accepted. Implemented in Search: migration 12 applies the `atf_tenant_isolation`
+policy and `FORCE ROW LEVEL SECURITY` to every tenant-scoped `vs_*` table and every
+registered `vc_*` collection table; `TENANT_RLS_ENABLED` and `TENANT_RLS_REQUIRED`
+default to `true`; startup and the production gate refuse a superuser or `BYPASSRLS`
+role. Recall and latency were measured on the golden set with a 99 %/1 % tenant split
+before acceptance: recall is unchanged within float-ordering noise (page recall@10
+95.0 %/94.2 % with and without RLS), and the cost is latency in the SQL statements
+(p50 46.6 ms vs 7.3 ms for the large tenant, 85.1 ms vs 5.0 ms for the small one,
+where the filtered ANN scan dominates). The numbers, the A/B/A toggle proof and the
+limits are in [BENCHMARKS.md](../BENCHMARKS.md) ("Results: row level security").
 
 ## Context
 
