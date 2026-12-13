@@ -213,6 +213,16 @@ export function checkProductionReadiness(
       "TAINT_WRITE_TOOLS_REQUIRE_APPROVAL=false: after the injection scan flags retrieved or tool text, write tools still run without human approval.",
     );
   }
+  if (isProd && config.taintMode === "on-finding") {
+    warnings.push(
+      "TAINT_MODE=on-finding: taint starts only after an injection finding; since 0.38 the production default is on-untrusted-source, which taints the run as soon as untrusted content reaches the model.",
+    );
+  }
+  if (isProd && config.taintAgentHarness === "off") {
+    warnings.push(
+      "TAINT_AGENT_HARNESS=off: a tainted run can still delegate to harness worker nodes with write tools; since 0.38 the production default is on.",
+    );
+  }
   if (isProd && config.retrievalContextMode === "legacy") {
     warnings.push(
       "RETRIEVAL_CONTEXT_MODE=legacy: retrieved chunks are handed to the model as a plain list, not as a delimited untrusted-data block.",

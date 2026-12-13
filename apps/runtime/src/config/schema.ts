@@ -696,17 +696,22 @@ export interface AppConfig {
   /** Write tools need approval after an injection finding; unset = on in production. */
   taintWriteToolsRequireApproval?: boolean;
   /**
-   * When an execution becomes tainted: `on-finding` (default) after the
-   * injection scan flags content, `on-untrusted-source` as soon as content
-   * labelled `content_trust: "untrusted"` (Search results, Gate tool output)
-   * or a retrieved chunk reaches the model. The latter implies the approval
-   * rule for write tools even when TAINT_WRITE_TOOLS_REQUIRE_APPROVAL is unset.
+   * When an execution becomes tainted: `on-finding` after the injection scan
+   * flags content, `on-untrusted-source` as soon as content labelled
+   * `content_trust: "untrusted"` (Search results, Gate tool output) or a
+   * retrieved chunk reaches the model. The latter implies the approval rule
+   * for write tools even when TAINT_WRITE_TOOLS_REQUIRE_APPROVAL is unset.
+   * Resolved by `loadConfig`: `on-untrusted-source` in the production
+   * operational profile (ADR 0063), `on-finding` elsewhere — always set on a
+   * loaded config.
    */
   taintMode?: "on-finding" | "on-untrusted-source";
   /**
    * Harness taint enforcement (ADR-0047 §6): `on` routes every agent-harness
    * delegation through the taint approval rule while the run is tainted,
-   * unless the target node's tools are all `readOnlyHint`. Default `off`.
+   * unless the target node's tools are all `readOnlyHint`. Resolved by
+   * `loadConfig`: `on` in the production operational profile (ADR 0063),
+   * `off` elsewhere — always set on a loaded config.
    */
   taintAgentHarness?: "off" | "on";
   /**
@@ -2595,27 +2600,26 @@ export const EnvSchema = z.object({
         : raw === "true" || raw === "1",
     ),
   /**
-   * When the taint rule starts: `on-finding` (default) — after the injection
-   * scan flags retrieved or tool text; `on-untrusted-source` — as soon as
-   * content that is labelled untrusted (Search `content_trust`, Gate
+   * When the taint rule starts: `on-finding` — after the injection scan flags
+   * retrieved or tool text; `on-untrusted-source` — as soon as content that is
+   * labelled untrusted (Search `content_trust`, Gate
    * `_meta["io.atf/content-trust"]`) or a retrieved chunk reaches the model, so
    * write tools need approval after ANY read of external content, not only
-   * after a finding. Read-only tools stay unaffected. Opt-in: it adds approval
-   * prompts to flows that read and then write.
+   * after a finding. Read-only tools stay unaffected. Unset =
+   * `on-untrusted-source` in the production operational profile (ADR 0063),
+   * `on-finding` elsewhere; an explicit value always wins.
    */
-  TAINT_MODE: z
-    .enum(["on-finding", "on-untrusted-source"])
-    .default("on-finding"),
+  TAINT_MODE: z.enum(["on-finding", "on-untrusted-source"]).optional(),
   /**
    * Apply the taint rule to the agent harness's own delegation decision
    * (ADR-0047 §6): while the execution is tainted, delegating to a worker node
    * that declares a tool without `readOnlyHint` needs an approval, same as a
-   * write tool call. `off` (default) keeps the previous behaviour; `on` closes
-   * the documented gap for flows whose harness workers can write. Opt-in
-   * because a `readOnlyHint` is a self-report and production harness flows
-   * pair a tainted planner with read-only search workers by design.
+   * write tool call. `off` keeps the previous behaviour; `on` closes the
+   * documented gap for flows whose harness workers can write. Unset = `on` in
+   * the production operational profile (ADR 0063), `off` elsewhere; an
+   * explicit value always wins.
    */
-  TAINT_AGENT_HARNESS: z.enum(["off", "on"]).default("off"),
+  TAINT_AGENT_HARNESS: z.enum(["off", "on"]).optional(),
   /**
    * Marks successful completions as AI-generated for downstream systems
    * (EU AI Act Art. 50): `header` adds `X-AI-Generated: true` to

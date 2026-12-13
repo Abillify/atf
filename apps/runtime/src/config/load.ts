@@ -498,8 +498,15 @@ export function loadConfig(): AppConfig {
     toolOutputValidatorThreshold: env.TOOL_OUTPUT_VALIDATOR_THRESHOLD,
     retrievalContextMode: env.RETRIEVAL_CONTEXT_MODE,
     taintWriteToolsRequireApproval: env.TAINT_WRITE_TOOLS_REQUIRE_APPROVAL,
-    taintMode: env.TAINT_MODE,
-    taintAgentHarness: env.TAINT_AGENT_HARNESS,
+    // ADR 0063 (WS-04): unset taint controls are strict in the production
+    // operational profile — taint starts at any untrusted source and the
+    // agent harness enforces the taint rule. Outside production the
+    // historical defaults (on-finding / off) keep existing flows unchanged.
+    taintMode:
+      env.TAINT_MODE ??
+      (appEnv === "production" ? "on-untrusted-source" : "on-finding"),
+    taintAgentHarness:
+      env.TAINT_AGENT_HARNESS ?? (appEnv === "production" ? "on" : "off"),
     aiDisclosure: env.AI_DISCLOSURE,
     approvalGateEnabled: env.APPROVAL_GATE_ENABLED,
     approvalRequireTools: env.APPROVAL_REQUIRE_TOOLS,

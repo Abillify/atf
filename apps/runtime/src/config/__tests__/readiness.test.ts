@@ -74,6 +74,22 @@ describe("checkProductionReadiness", () => {
     expect(unset.warnings.some((w) => w.includes("TAINT_WRITE_TOOLS") || w.includes("RETRIEVAL_CONTEXT_MODE"))).toBe(false);
   });
 
+  test("warns on an explicit opt-out of the 0.38 taint defaults, not on the defaults", () => {
+    // ADR 0063: production resolves unset to on-untrusted-source / on, so a
+    // loaded production config must stay clean; only an explicit downgrade
+    // warns.
+    const unset = checkProductionReadiness(productionConfig());
+    expect(
+      unset.warnings.some(
+        (w) => w.includes("TAINT_MODE=on-finding") || w.includes("TAINT_AGENT_HARNESS=off"),
+      ),
+    ).toBe(false);
+    const modeOff = checkProductionReadiness(productionConfig({ taintMode: "on-finding" }));
+    expect(modeOff.warnings.some((w) => w.includes("TAINT_MODE=on-finding"))).toBe(true);
+    const harnessOff = checkProductionReadiness(productionConfig({ taintAgentHarness: "off" }));
+    expect(harnessOff.warnings.some((w) => w.includes("TAINT_AGENT_HARNESS=off"))).toBe(true);
+  });
+
   test("warns when the indirect-injection scan is switched off in production", () => {
     const off = checkProductionReadiness(productionConfig({ toolOutputValidatorEnabled: false }));
     expect(off.warnings.some((w) => w.includes("TOOL_OUTPUT_VALIDATOR_ENABLED=false"))).toBe(true);

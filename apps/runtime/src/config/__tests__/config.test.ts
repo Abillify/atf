@@ -1369,3 +1369,25 @@ describe("MEMORY_CAPTURE_ON_TAINT (ADR 0063, D-07)", () => {
     expect(stderrOutput.join("")).toContain("MEMORY_CAPTURE_ON_TAINT");
   });
 });
+
+describe("TAINT_AGENT_HARNESS (ADR 0063)", () => {
+  test("defaults to on in production, off elsewhere; explicit values win", () => {
+    delete process.env.TAINT_AGENT_HARNESS;
+    delete process.env.ATF_PROFILE;
+    process.env.APP_ENV = "development";
+    expect(loadConfig().taintAgentHarness).toBe("off");
+    process.env.APP_ENV = "production";
+    expect(loadConfig().taintAgentHarness).toBe("on");
+    process.env.TAINT_AGENT_HARNESS = "off";
+    expect(loadConfig().taintAgentHarness).toBe("off");
+    process.env.APP_ENV = "development";
+    process.env.TAINT_AGENT_HARNESS = "on";
+    expect(loadConfig().taintAgentHarness).toBe("on");
+  });
+
+  test("rejects an unknown value", () => {
+    process.env.TAINT_AGENT_HARNESS = "maybe";
+    const { stderrOutput } = expectConfigFailure();
+    expect(stderrOutput.join("")).toContain("TAINT_AGENT_HARNESS");
+  });
+});
