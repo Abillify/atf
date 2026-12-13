@@ -71,6 +71,7 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0059 | [Receipts in the IETF's formats](0059-standard-receipts.md) | Accepted  |
 | 0060 | [Who approves: an approver rule per tool](0060-approver-rule-per-tool.md) | Proposed  |
 | 0061 | [Row level security in Search](0061-row-level-security-in-search.md) | Proposed  |
+| 0062 | [Support period and vulnerability handling](0062-support-period-and-vulnerability-handling.md) | Proposed  |
 
 ## Conventions
 
