@@ -40,6 +40,7 @@ import {
   resolveOperationalProfile,
   withMaskedChildBindings,
   createServerWithOptionalTls,
+  startNodeTlsReload,
 } from "@atf/security-kit";
 import {
   createTracer,
@@ -1562,10 +1563,19 @@ async function main(): Promise<void> {
   });
 
   // Optional TLS/mTLS listener (Req 11.8): plain HTTP when config.tls is null.
-  const server: Server | HttpsServer = createServerWithOptionalTls(
+  // When set, the certificate files are also watched: a validated rotation
+  // swaps the listener gracefully (ADR 0070 (b)).
+  let server: Server | HttpsServer = createServerWithOptionalTls(
     app,
     config.tls,
   );
+  // A conversion legitimately runs for many minutes, so the default header and
+  // request timeouts would kill work in progress. The queue and MAX_PAGES are
+  // what bound resource use here, not the socket timeout.
+  server.requestTimeout = 0;
+  server.headersTimeout = 120_000;
+  server.keepAliveTimeout = 75_000;
+  let tlsReload: (() => void) | undefined;
   server.listen(config.port, () => {
     logger.info(
       {
@@ -1578,14 +1588,30 @@ async function main(): Promise<void> {
       },
       `extract listening on port ${config.port}${config.tls !== null ? " (TLS)" : ""}`,
     );
+    if (config.tls !== null) {
+      tlsReload = startNodeTlsReload({
+        app,
+        tls: config.tls,
+        address: { port: config.port },
+        getServer: () => server,
+        setServer: (next) => {
+          server = next;
+        },
+        // The swapped server is fresh and needs the long conversion timeouts.
+        configure: (next) => {
+          next.requestTimeout = 0;
+          next.headersTimeout = 120_000;
+          next.keepAliveTimeout = 75_000;
+        },
+        onReloaded: () => logger.info("TLS certificate reloaded"),
+        onError: (err) =>
+          logger.error(
+            { err },
+            "TLS certificate reload failed, keeping the previous certificate",
+          ),
+      });
+    }
   });
-
-  // A conversion legitimately runs for many minutes, so the default header and
-  // request timeouts would kill work in progress. The queue and MAX_PAGES are
-  // what bound resource use here, not the socket timeout.
-  server.requestTimeout = 0;
-  server.headersTimeout = 120_000;
-  server.keepAliveTimeout = 75_000;
 
   let shuttingDown = false;
   const shutdown = (signal: string) => (): void => {
@@ -1593,6 +1619,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     logger.info({ signal }, "Shutting down gracefully");
     cleanup();
+    tlsReload?.();
     server.close(() => {
       logger.info("All in-flight requests completed");
       void (async () => {

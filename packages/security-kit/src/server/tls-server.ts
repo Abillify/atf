@@ -23,7 +23,7 @@ import * as http from "node:http";
 import * as https from "node:https";
 
 /** Request listener shape accepted by both `http` and `https` servers. */
-type RequestListener = (
+export type RequestListener = (
   req: http.IncomingMessage,
   res: http.ServerResponse,
 ) => void;
@@ -67,6 +67,53 @@ function readPem(path: string, label: string): string {
 }
 
 /**
+ * The PEM content behind a `ServerTlsConfig`, read once. Kept separate from
+ * the file paths so a reload can validate new content before any listener
+ * sees it (ADR 0070 (b)).
+ */
+export interface ServerTlsMaterial {
+  cert: string;
+  key: string;
+  clientCa?: string;
+}
+
+/** Read the PEM files behind `tls`. Throws `TlsServerConfigError` on unreadable files. */
+export function readServerTlsMaterial(tls: ServerTlsConfig): ServerTlsMaterial {
+  const cert = readPem(tls.certFile, "TLS certificate");
+  const key = readPem(tls.keyFile, "TLS private key");
+  const clientCa =
+    tls.clientCaFile !== null && tls.clientCaFile !== undefined
+      ? readPem(tls.clientCaFile, "TLS client CA")
+      : undefined;
+  return clientCa === undefined ? { cert, key } : { cert, key, clientCa };
+}
+
+/**
+ * Build an `https.Server` from already-read material. mTLS is on when the
+ * material carries a client CA: the client must present a certificate
+ * chaining to it, handshakes without one are rejected.
+ */
+export function createServerFromTlsMaterial(
+  app: RequestListener,
+  material: ServerTlsMaterial,
+): https.Server {
+  return https.createServer(
+    {
+      cert: material.cert,
+      key: material.key,
+      ...(material.clientCa !== undefined
+        ? {
+            ca: material.clientCa,
+            requestCert: true,
+            rejectUnauthorized: true,
+          }
+        : {}),
+    },
+    app,
+  );
+}
+
+/**
  * Create the HTTP(S) server for `app`: a plain `http.Server` when `tls` is
  * `null`, an `https.Server` otherwise. The returned server supports the same
  * `listen`/`close`/timeout properties either way, so call sites stay uniform.
@@ -76,26 +123,5 @@ export function createServerWithOptionalTls(
   tls: ServerTlsConfig | null,
 ): http.Server | https.Server {
   if (tls === null) return http.createServer(app);
-  const cert = readPem(tls.certFile, "TLS certificate");
-  const key = readPem(tls.keyFile, "TLS private key");
-  const clientCa =
-    tls.clientCaFile !== null && tls.clientCaFile !== undefined
-      ? readPem(tls.clientCaFile, "TLS client CA")
-      : undefined;
-  return https.createServer(
-    {
-      cert,
-      key,
-      ...(clientCa !== undefined
-        ? {
-            // mTLS: the client must present a certificate chaining to the
-            // configured CA; handshakes without one are rejected.
-            ca: clientCa,
-            requestCert: true,
-            rejectUnauthorized: true,
-          }
-        : {}),
-    },
-    app,
-  );
+  return createServerFromTlsMaterial(app, readServerTlsMaterial(tls));
 }

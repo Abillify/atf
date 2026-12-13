@@ -63,6 +63,7 @@ import { buildContentTrustLookup } from "./graph/graph-engine/handler-factories.
 import { AgentSessions } from "./external-agents/session.js";
 import { createFlowMcpServer } from "./mcp/flow-mcp-server.js";
 import { initRuntimeEgress } from "./security/egress.js";
+import { startRuntimeTlsListener } from "./server/tls-listener.js";
 // ── Bootstrap modules ─────────────────────────────────────────────────────
 import { buildPersistence } from "./bootstrap/persistence.js";
 import { withPiiVault } from "./graph/pii-vault-engine.js";
@@ -1343,28 +1344,21 @@ if (import.meta.main) {
   }
   // 14. HTTP Server — plain HTTP by default; TLS_CERT_FILE + TLS_KEY_FILE
   // switch the listener to HTTPS, TLS_CLIENT_CA_FILE additionally requires
-  // client certificates (mTLS, ADR 0070). The PEM content is read once at
-  // startup; rotation reload is handled by the identity watcher (T03).
-  const server = Bun.serve({
+  // client certificates (mTLS, ADR 0070). Bun.serve reads its TLS material
+  // once and has no setSecureContext, so the listener swaps the whole server
+  // when the certificate files change (ADR 0070 (b), WS16-T03).
+  const listener = startRuntimeTlsListener({
     port: config.port,
     fetch: app.fetch,
     idleTimeout: 0,
-    ...(config.tls !== null && config.tls !== undefined
-      ? {
-          tls: {
-            cert: Bun.file(config.tls.certFile),
-            key: Bun.file(config.tls.keyFile),
-            ...(config.tls.clientCaFile !== null &&
-            config.tls.clientCaFile !== undefined
-              ? {
-                  ca: Bun.file(config.tls.clientCaFile),
-                  requestCert: true,
-                  rejectUnauthorized: true,
-                }
-              : {}),
-          },
-        }
-      : {}),
+    tls: config.tls ?? null,
+    onReloaded: () => logger.info("TLS certificate reloaded"),
+    onReloadError: (error) =>
+      logger.error(
+        `TLS certificate reload failed, keeping the previous certificate: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      ),
   });
   logger.info("Server listening", {
     port: config.port,
@@ -1470,7 +1464,7 @@ if (import.meta.main) {
         /* ignore */
       }
     }
-    server.stop(true);
+    listener.stop(true);
     logger.info("Shutdown complete");
     process.exit(0);
   };

@@ -2,7 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import { watch, type FSWatcher } from "node:fs";
-import { createServerWithOptionalTls } from "@atf/security-kit";
+import {
+  createServerWithOptionalTls,
+  startNodeTlsReload,
+} from "@atf/security-kit";
 import { deprecatedEnvWarnings, loadConfigAsync } from "./config/loader.ts";
 import { checkProductionReadiness } from "./config/prod-gate.ts";
 import { buildApp } from "./app.ts";
@@ -218,10 +221,29 @@ async function main() {
   }
 
   // Optional TLS/mTLS listener (ADR 0070): plain HTTP when server.tls is unset,
-  // same contract as Search/Extract. Certificate files are read once at startup;
-  // changing them requires a restart (the config hot-reload covers tools only).
-  const server = createServerWithOptionalTls(handle.app, config.server.tls ?? null);
+  // same contract as Search/Extract. When set, the certificate files are also
+  // watched: a validated rotation swaps the listener gracefully (ADR 0070 (b)).
+  let server = createServerWithOptionalTls(handle.app, config.server.tls ?? null);
+  let tlsReload: (() => void) | undefined;
   server.listen(config.server.port, config.server.host, () => {
+    if (config.server.tls !== undefined) {
+      tlsReload = startNodeTlsReload({
+        app: handle.app,
+        tls: config.server.tls,
+        address: { port: config.server.port, host: config.server.host },
+        getServer: () => server,
+        setServer: (next) => {
+          server = next;
+        },
+        onReloaded: () => logger.info("TLS certificate reloaded"),
+        onError: (err) =>
+          logger.error(
+            `TLS certificate reload failed, keeping the previous certificate: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          ),
+      });
+    }
     logger.info(
       `listening on ${config.server.tls !== undefined ? "https" : "http"}://${config.server.host}:${config.server.port}` +
         (config.server.tls?.clientCaFile !== undefined ? " (mTLS)" : "") +
@@ -275,6 +297,7 @@ async function main() {
     // Stop accepting new connections, let in-flight requests finish, then
     // tear down database/MQTT pools and flush the audit log.
     watcher?.close();
+    tlsReload?.();
     server.close();
     await handle.drain(10_000);
     await handle.shutdown();

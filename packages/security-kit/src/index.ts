@@ -196,8 +196,19 @@ export {
 	type RedisEvalClient,
 } from "./rate-limit/redis.ts";
 export {
+	createServerFromTlsMaterial,
 	createServerWithOptionalTls,
+	readServerTlsMaterial,
+	type RequestListener,
 	type ServerTlsConfig,
+	type ServerTlsMaterial,
 	TlsServerConfigError,
 } from "./server/tls-server.ts";
+export {
+	startNodeTlsReload,
+	validateServerTlsMaterial,
+	watchServerTlsFiles,
+	type NodeTlsReloadOptions,
+	type TlsFileWatchOptions,
+} from "./server/tls-reload.ts";
 export { trimTrailingSlashes } from "./url-trim.ts";

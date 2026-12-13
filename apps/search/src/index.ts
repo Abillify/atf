@@ -16,6 +16,7 @@ import {
   resolveOperationalProfile,
   withMaskedChildBindings,
   createServerWithOptionalTls,
+  startNodeTlsReload,
   trimTrailingSlashes,
 } from "@atf/security-kit";
 import {
@@ -2021,14 +2022,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // Optional TLS/mTLS listener (Req 11.8): plain HTTP when config.tls is null.
-  const server = createServerWithOptionalTls(app, config.tls);
-  server.listen(config.port, () => {
-    logger.info(
-      `vectorsearch listening on port ${config.port}${config.tls !== null ? " (TLS)" : ""}`,
-    );
-  });
-
   // Enforce a server-level request timeout to prevent slow or stalled
   // connections (e.g. a hanging embedding server) from exhausting the pool.
   // The timeout covers the entire request lifecycle, not just the body read.
@@ -2037,12 +2030,45 @@ async function main(): Promise<void> {
   // so that requests to slow local models are never cut off.
   const requestTimeoutMs =
     config.fetchTimeoutMs > 0 ? config.fetchTimeoutMs * 2 + 5_000 : 0;
+  // Optional TLS/mTLS listener (Req 11.8): plain HTTP when config.tls is null.
+  // When set, the certificate files are also watched: a validated rotation
+  // swaps the listener gracefully (ADR 0070 (b)).
+  let server = createServerWithOptionalTls(app, config.tls);
   server.requestTimeout = requestTimeoutMs;
+  let tlsReload: (() => void) | undefined;
+  server.listen(config.port, () => {
+    logger.info(
+      `vectorsearch listening on port ${config.port}${config.tls !== null ? " (TLS)" : ""}`,
+    );
+    if (config.tls !== null) {
+      tlsReload = startNodeTlsReload({
+        app,
+        tls: config.tls,
+        address: { port: config.port },
+        getServer: () => server,
+        setServer: (next) => {
+          server = next;
+        },
+        // The swapped server is fresh and needs the socket timeouts again.
+        configure: (next) => {
+          next.requestTimeout = requestTimeoutMs;
+        },
+        onReloaded: () => logger.info("TLS certificate reloaded"),
+        onError: (err) =>
+          logger.error(
+            { err },
+            "TLS certificate reload failed, keeping the previous certificate",
+          ),
+      });
+    }
+  });
+
   logger.debug({ requestTimeoutMs }, "Server request timeout configured");
 
   const shutdown = (signal: string) => async () => {
     logger.info(`${signal} received, shutting down gracefully…`);
     cleanup();
+    tlsReload?.();
     server.close(async () => {
       try {
         await postgresClient.close();
