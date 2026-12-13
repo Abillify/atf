@@ -71,6 +71,7 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0059 | [Receipts in the IETF's formats](0059-standard-receipts.md) | Accepted  |
 | 0060 | [Who approves: an approver rule per tool](0060-approver-rule-per-tool.md) | Proposed  |
 | 0061 | [Row level security in Search](0061-row-level-security-in-search.md) | Accepted — implemented in migration 12, on by default; recall unchanged and latency measured in BENCHMARKS.md |
+| 0073 | [Ingest-time injection classification](0073-ingest-time-injection-classification.md) | Proposed |
 
 ## Conventions
 
