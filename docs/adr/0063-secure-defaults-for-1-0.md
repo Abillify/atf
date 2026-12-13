@@ -56,7 +56,7 @@ Two constraints shape the schedule:
 | `monitoring.tenantScope` / `includeToolContent` | Gate | `session` / `false` | — | No change (verified safe) | No |
 | `defaultEffect` (approval ruleset) | Gate | `allow` | Tools not covered by a rule execute without approval | No change in 0.38: flipping this changes the authorization model, not just a default; it needs its own design (tracked outside WS-04) | No |
 | `TRANSACTION_ENFORCEMENT` | Search | `off` | Transaction tokens optional | No schema change; production gate already fatals unless `required` | No |
-| `documentAclDefault` | Search | `allow` | Documents readable without an ACL entry | No schema change; production gate already fatals unless `deny` | No |
+| `documentAclDefault` | Search | `allow` | Documents readable without an ACL entry | No schema change; the production gate warns unless `deny` (deliberate deployment decision, `apps/search/src/prod-gate.ts`) | No |
 
 ### Schedule (per decision D-02)
 
