@@ -19,8 +19,6 @@
  * flag once before any table is created or queried.
  */
 
-import type { PoolClient } from "pg";
-
 /**
  * Global (system) tables that carry a `tenant_id` column and therefore need
  * the `atf_tenant_isolation` policy. Per-collection `vc_*` tables are handled
@@ -197,13 +195,13 @@ export interface RlsRoleFlags {
  * must be treated as a failure by callers that require RLS — fail closed.
  */
 export async function checkConnectionRlsRole(
-  client: Pick<PoolClient, "query">,
+  client: TenantTxClient,
 ): Promise<RlsRoleFlags> {
-  const res = await client.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
+  const res = (await client.query(
     `SELECT r.rolsuper, r.rolbypassrls
        FROM pg_roles r
       WHERE r.rolname = current_user`,
-  );
+  )) as { rows: Array<{ rolsuper: boolean; rolbypassrls: boolean }> };
   const row = res.rows[0];
   if (!row) return { found: false, superuser: false, bypassrls: false };
   return {
