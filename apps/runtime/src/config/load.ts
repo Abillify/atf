@@ -642,6 +642,15 @@ export function loadConfig(): AppConfig {
     sandboxMemoryMb: env.SANDBOX_MEMORY_MB,
     sandboxCpus: env.SANDBOX_CPUS,
     sandboxNetworkEnabled: env.SANDBOX_NETWORK_ENABLED,
+    // Decision D-04 (ADR 0064): production defaults to the strongest widely
+    // available tier; elsewhere the historical runc behaviour stays. An
+    // explicit SANDBOX_ISOLATION always wins — the profiles layer only fills
+    // unset variables, and this keeps that rule for the tier as well.
+    sandboxIsolation:
+      env.SANDBOX_ISOLATION ??
+      (appEnv === "production" ? "gvisor" : "container"),
+    sandboxOciRuntime: env.SANDBOX_OCI_RUNTIME,
+    sandboxNetworkAllowlist: env.SANDBOX_NETWORK_ALLOWLIST,
     operatorTokens: env.OPERATOR_TOKENS,
     operatorRoleClaim: env.OPERATOR_ROLE_CLAIM,
     operatorGroupsClaim: env.OPERATOR_GROUPS_CLAIM,

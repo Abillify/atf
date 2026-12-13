@@ -1026,6 +1026,24 @@ export interface AppConfig {
    * workspace it was given to analyse.
    */
   sandboxNetworkEnabled?: boolean;
+  /**
+   * Isolation tier for sandboxed scripts: plain `container` (runc), `gvisor`
+   * or `kata`. Defaults to `gvisor` in production, `container` elsewhere
+   * (decision D-04, ADR 0064).
+   */
+  sandboxIsolation?: "container" | "gvisor" | "kata";
+  /**
+   * OCI runtime name override for `gvisor`/`kata`, for runtimes registered
+   * under a non-default name. Ignored under `container`.
+   */
+  sandboxOciRuntime?: string;
+  /**
+   * Hosts sandboxed scripts may reach when network is enabled. In production
+   * network access requires a non-empty allowlist (ADR 0064); enforcement is
+   * external (egress proxy / network policy), the list reaches the sandbox
+   * as environment only.
+   */
+  sandboxNetworkAllowlist?: string;
   operatorTokens?: OperatorTokenEntry[];
   operatorRoleClaim?: string;
   operatorGroupsClaim?: string;
@@ -3470,6 +3488,24 @@ export const EnvSchema = z.object({
     .string()
     .optional()
     .transform((raw): boolean => raw === "true" || raw === "1"),
+  // Isolation tier for sandboxed scripts (ADR 0064). `container` is the
+  // historical runc-backed behaviour; `gvisor` and `kata` run the same
+  // hardening flags under a stronger OCI runtime. The default is applied in
+  // load.ts, not here, because it depends on the operational profile.
+  SANDBOX_ISOLATION: z.enum(["container", "gvisor", "kata"]).optional(),
+  // Advanced override of the OCI runtime name passed to the container
+  // backend, for deployments where the runtime is registered under a
+  // non-default name. Only meaningful with `gvisor` or `kata`.
+  SANDBOX_OCI_RUNTIME: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)
+    .optional(),
+  // Comma-separated hosts sandboxed scripts may reach when
+  // SANDBOX_NETWORK_ENABLED is true. The list is handed to the sandbox as
+  // environment only; enforcement lives outside the container backend
+  // (egress proxy or network policy). Required in production before network
+  // access is granted at all (ADR 0064).
+  SANDBOX_NETWORK_ALLOWLIST: z.string().min(1).optional(),
   MEMORY_EXTRACTION_MODEL: z
     .string()
     .optional()

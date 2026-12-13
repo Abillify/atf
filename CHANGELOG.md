@@ -29,6 +29,30 @@ releases:
   while `TENANT_RLS_REQUIRED` is on. No query path uses the new client yet —
   the policy migration lands together with the path conversion, so this change
   is behaviour-neutral.
+- **Runtime** (ADR 0064): sandbox isolation tiers. `SANDBOX_ISOLATION` selects
+  `container` (the daemon default, the historical behaviour), `gvisor` or
+  `kata`; the latter two run the existing hardening flags under the named OCI
+  runtime (`runsc` / `kata-runtime`, overridable with `SANDBOX_OCI_RUNTIME`).
+  At startup the Runtime asks the daemon which runtimes are registered
+  (`docker info --format '{{json .Runtimes}}'`, podman equivalent): production
+  refuses to start when the configured tier's runtime is missing or the daemon
+  cannot answer, elsewhere it warns. `SANDBOX_NETWORK_ALLOWLIST` names the
+  hosts sandboxed scripts may reach when `SANDBOX_NETWORK_ENABLED` is on; the
+  list reaches the script as environment only — enforcement belongs to an
+  egress proxy or network policy outside the container.
+
+### Changed
+
+- **Runtime** (sandbox): **breaking** — two production defaults tighten
+  (decision D-04, ADR 0064; see "0.37 → 0.38" in
+  [docs/UPGRADE.md](docs/UPGRADE.md)). First, `SANDBOX_ISOLATION` defaults to
+  `gvisor` in production (elsewhere `container`), so a production deployment
+  whose daemon has no `runsc` registered now refuses to start instead of
+  running scripts under runc. Second, `SANDBOX_ENABLED` with
+  `SANDBOX_NETWORK_ENABLED` and no `SANDBOX_NETWORK_ALLOWLIST` is fatal in
+  production — previously that combination put sandboxed scripts on the
+  default bridge with unrestricted egress. Outside production both stay
+  warnings, and an explicit `SANDBOX_ISOLATION` always wins over the default.
 
 ### Docs
 

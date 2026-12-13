@@ -766,6 +766,31 @@ Also check:
   tables again (a `reparse` is not enough, because those pages have no model answer yet).
 - **Migrations 60 and 61** of the Runtime add tables and change none.
 
+### 0.37 → 0.38
+
+Two sandbox defaults tighten in production (decision D-04, ADR 0064). Both
+are deliberate fail-closed changes; outside production they remain warnings.
+
+1. **`SANDBOX_ISOLATION` defaults to `gvisor` in production.** A production
+   deployment with `SANDBOX_ENABLED=true` now requires the `runsc` OCI runtime
+   to be registered with its container daemon, checked at startup
+   (`docker info --format '{{json .Runtimes}}'`). If gVisor is not installed,
+   the Runtime refuses to start. Options: install and register `runsc`
+   (recommended), register it under a different name and point
+   `SANDBOX_OCI_RUNTIME` at it, use `kata` with `kata-runtime`, or set
+   `SANDBOX_ISOLATION=container` consciously to keep the previous runc
+   behaviour.
+2. **Sandbox network needs an allowlist in production.**
+   `SANDBOX_ENABLED=true` with `SANDBOX_NETWORK_ENABLED=true` and no
+   `SANDBOX_NETWORK_ALLOWLIST` is fatal — previously that combination attached
+   sandboxed scripts to the default bridge with unrestricted egress. Set
+   `SANDBOX_NETWORK_ALLOWLIST` to the comma-separated hosts scripts may reach
+   **and** enforce the list outside the container (egress proxy or Kubernetes
+   NetworkPolicy — the Runtime only passes the list to the script as
+   environment), or set `SANDBOX_NETWORK_ENABLED=false`.
+
+No table or column changes.
+
 ### Not yet shared between replicas (roadmap)
 
 These are known single-process behaviours, not defects of a correct single-replica

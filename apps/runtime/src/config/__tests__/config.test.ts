@@ -1347,3 +1347,46 @@ describe("COMPLIANCE_POLICY_REQUIRED", () => {
     expect(loadConfig().compliancePolicyRequired).toBe(false);
   });
 });
+
+describe("SANDBOX_ISOLATION / SANDBOX_OCI_RUNTIME / SANDBOX_NETWORK_ALLOWLIST", () => {
+  test("defaults follow the operational profile (decision D-04)", () => {
+    delete process.env.SANDBOX_ISOLATION;
+    process.env.APP_ENV = "development";
+    expect(loadConfig().sandboxIsolation).toBe("container");
+    process.env.APP_ENV = "production";
+    expect(loadConfig().sandboxIsolation).toBe("gvisor");
+  });
+
+  test("an explicit tier wins over the profile default", () => {
+    process.env.APP_ENV = "production";
+    process.env.SANDBOX_ISOLATION = "container";
+    expect(loadConfig().sandboxIsolation).toBe("container");
+    process.env.SANDBOX_ISOLATION = "kata";
+    expect(loadConfig().sandboxIsolation).toBe("kata");
+  });
+
+  test("an unknown tier is rejected", () => {
+    const { stderrOutput } = expectConfigFailure({ SANDBOX_ISOLATION: "firecracker" });
+    expect(stderrOutput.join("")).toContain("SANDBOX_ISOLATION");
+  });
+
+  test("the runtime override passes through and is name-shaped", () => {
+    process.env.SANDBOX_OCI_RUNTIME = "runsc-systrap";
+    expect(loadConfig().sandboxOciRuntime).toBe("runsc-systrap");
+    const { stderrOutput } = expectConfigFailure({
+      SANDBOX_OCI_RUNTIME: "runsc --debug /tmp/x",
+    });
+    expect(stderrOutput.join("")).toContain("SANDBOX_OCI_RUNTIME");
+  });
+
+  test("the allowlist passes through and must not be blank", () => {
+    process.env.SANDBOX_NETWORK_ALLOWLIST = "api.example.com,cdn.example.test";
+    expect(loadConfig().sandboxNetworkAllowlist).toBe(
+      "api.example.com,cdn.example.test",
+    );
+    const { stderrOutput } = expectConfigFailure({
+      SANDBOX_NETWORK_ALLOWLIST: "",
+    });
+    expect(stderrOutput.join("")).toContain("SANDBOX_NETWORK_ALLOWLIST");
+  });
+});

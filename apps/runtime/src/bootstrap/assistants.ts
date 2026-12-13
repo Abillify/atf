@@ -71,7 +71,10 @@ import {
   createTokenEndpointResolver,
 } from "../assistants/token-minter.js";
 import type { ReviewGateInput } from "../assistants/review-gating.js";
-import { ContainerSandboxBackend } from "../sandbox/docker-backend.js";
+import {
+  ContainerSandboxBackend,
+  resolveOciRuntime,
+} from "../sandbox/docker-backend.js";
 import { SandboxService } from "../sandbox/sandbox-service.js";
 import type { AssistantScope, TurnTrigger } from "../assistants/types.js";
 import {
@@ -322,6 +325,15 @@ export async function buildAssistants(
       binary: config.sandboxRuntime ?? "docker",
       image: config.sandboxImage ?? "aiperator/sandbox:1",
       user: config.sandboxUser ?? "1000:1000",
+      ...(config.sandboxIsolation !== undefined
+        ? { isolation: config.sandboxIsolation }
+        : {}),
+      ...(config.sandboxOciRuntime !== undefined
+        ? { ociRuntime: config.sandboxOciRuntime }
+        : {}),
+      ...(config.sandboxNetworkAllowlist !== undefined
+        ? { networkAllowlist: config.sandboxNetworkAllowlist }
+        : {}),
       logger,
     });
     // Probed once. A failed probe yields a sandbox with no backend, so the policy
@@ -332,6 +344,48 @@ export async function buildAssistants(
         "Sandbox is enabled but the container runtime is not reachable; script execution stays unavailable.",
         { runtime: config.sandboxRuntime ?? "docker" },
       );
+    }
+    // Isolation-tier probe (ADR 0064, WS08-T03): when the tier names a
+    // specific OCI runtime, the daemon must actually have it registered.
+    // Production refuses to start without it — silently running gVisor-tier
+    // work under runc would be a downgrade nobody chose. Elsewhere, or when
+    // the daemon cannot answer the question at all, it is a loud warning.
+    const requiredRuntime = resolveOciRuntime(
+      config.sandboxIsolation,
+      config.sandboxOciRuntime,
+    );
+    if (usable && requiredRuntime !== undefined) {
+      const runtimes = await backend.probeRuntimes();
+      const present = runtimes?.has(requiredRuntime);
+      if (present === true) {
+        logger.info("Sandbox OCI runtime confirmed", {
+          runtime: requiredRuntime,
+          isolation: config.sandboxIsolation ?? "container",
+        });
+      } else {
+        const msg =
+          `Sandbox isolation requires the OCI runtime "${requiredRuntime}" ` +
+          (runtimes === undefined
+            ? `but ${config.sandboxRuntime ?? "docker"} did not report its runtime list. `
+            : `but it is not registered with ${config.sandboxRuntime ?? "docker"} ` +
+              `(registered: ${[...runtimes].sort().join(", ") || "none"}). `) +
+          "Install and register the runtime, point SANDBOX_OCI_RUNTIME at its " +
+          "registered name, or set SANDBOX_ISOLATION=container consciously.";
+        if (config.appEnv === "production") {
+          // Fail closed: an unknown answer is not a confirmed one.
+          logger.error(
+            "Refusing to start: the configured sandbox isolation cannot be honoured.",
+            { runtime: requiredRuntime },
+          );
+          throw new Error(msg);
+        }
+        logger.warn(
+          `Sandbox isolation "${config.sandboxIsolation}" cannot be honoured; ` +
+            "runs proceed under the daemon default. " +
+            msg,
+          { runtime: requiredRuntime },
+        );
+      }
     }
     sandbox = new SandboxService({
       workspaces,
