@@ -28,9 +28,13 @@
  * matching is fully unit-testable. No `any` at module boundaries.
  */
 
-import { globMatches } from "../util/glob.js";
 import crypto from "node:crypto";
 import type { Logger } from "../observability/logger.js";
+import {
+  approvalPatternMatches,
+  normalizeNodeApprovalEntries,
+  nodeEntryPatterns,
+} from "./approver-rule.js";
 
 // ---------------------------------------------------------------------------
 // Decision logic (pure)
@@ -51,36 +55,22 @@ export function toolRequiresApproval(
 ): boolean {
   const patterns = [...(nodeList ?? []), ...(globalList ?? [])];
   if (patterns.length === 0) return false;
-
-  const parts = toolRef.split("/");
-  const serverName = parts.length >= 2 ? (parts[0] ?? "") : "";
-  const bareName = parts.length >= 2 ? parts.slice(1).join("/") : toolRef;
-
-  for (const raw of patterns) {
-    const p = raw.trim();
-    if (p === "") continue;
-    if (p === "*") return true;
-    if (p === toolRef) return true;
-    if (p === bareName) return true;
-    if (serverName !== "" && p === `${serverName}/*`) return true;
-    if (p.includes("*")) {
-      const subject = p.includes("/") ? toolRef : bareName;
-      if (globMatches(p, subject)) return true;
-    }
-  }
-  return false;
+  return patterns.some((p) => approvalPatternMatches(toolRef, p));
 }
 
 /**
- * Reads a node's `config.requiresApproval` (string[]) into a list of patterns.
- * Returns undefined when not configured.
+ * Reads a node's `config.requiresApproval` into a list of patterns. Accepts
+ * the classic string form and the per-tool rule form `{ tool, approval }`
+ * (ADR 0060) — both gate the tool the same way, the object form additionally
+ * carries who approves (see `approver-rule.ts`). Returns undefined when not
+ * configured.
  */
 export function nodeApprovalList(
   config: Record<string, unknown> | undefined,
 ): string[] | undefined {
-  const raw = config?.requiresApproval;
-  if (!Array.isArray(raw)) return undefined;
-  const list = raw.filter((x): x is string => typeof x === "string");
+  const entries = normalizeNodeApprovalEntries(config?.requiresApproval);
+  if (entries === undefined) return undefined;
+  const list = nodeEntryPatterns(entries);
   return list.length > 0 ? list : undefined;
 }
 

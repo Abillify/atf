@@ -323,3 +323,97 @@ describe("native stays the default", () => {
     expect(engine.constructor.name).not.toMatch(/Cedar/);
   });
 });
+
+describe("approver rules (ADR 0060, T06)", () => {
+  function expectSameApproverRules(
+    engines: { native: ToolAuthzEngine; cedar: ToolAuthzEngine },
+    tool: string,
+    args: Record<string, unknown>,
+    c: RequestContext,
+  ): void {
+    expect(engines.cedar.approvalRules(tool, args, c)).toEqual(
+      engines.native.approvalRules(tool, args, c),
+    );
+  }
+
+  test("every matching rule contributes, regardless of action and order", () => {
+    const engines = both({
+      defaultAction: "allow",
+      rules: [
+        { id: "b", tool: "billing/*", action: "deny", approval: { approvers: { min: 3 } } },
+        { id: "a", tool: "billing/refund", action: "allow", approval: { approvers: "self" } },
+        { id: "c", tool: "billing/refund", action: "allow" },
+      ],
+    });
+    // The deny of b decides the call (first match), but the approver-rule
+    // collection sees a and b both: the effective rule is the strictest,
+    // resolved by the caller — a later stricter rule is never hidden.
+    for (const engine of [engines.native, engines.cedar]) {
+      expect(engine.evaluate("billing/refund", {}, ctx()).allowed).toBe(false);
+    }
+    expectSameApproverRules(engines, "billing/refund", {}, ctx());
+    expect(engines.native.approvalRules("billing/refund", {}, ctx())).toEqual([
+      { ruleId: "b", rule: { approvers: { min: 3 } } },
+      { ruleId: "a", rule: { approvers: "self" } },
+    ]);
+    expectSameApproverRules(engines, "billing/other", {}, ctx());
+    expect(engines.native.approvalRules("billing/other", {}, ctx())).toEqual([
+      { ruleId: "b", rule: { approvers: { min: 3 } } },
+    ]);
+    expectSameApproverRules(engines, "crm/read", {}, ctx());
+    expect(engines.native.approvalRules("crm/read", {}, ctx())).toEqual([]);
+  });
+
+  test("context match and constraints gate the approver rule too", () => {
+    const engines = both({
+      defaultAction: "allow",
+      rules: [
+        {
+          id: "big",
+          tool: "billing/refund",
+          match: { role: "operator" },
+          constraints: { amount: { max: 100 } },
+          action: "allow",
+          approval: { approvers: "other", scope: "payments" },
+        },
+      ],
+    });
+    // The rule fires (and carries its approver rule) only when role matches
+    // AND the amount breaches the bound — same reading as the deny cascade.
+    expectSameApproverRules(engines, "billing/refund", { amount: 50 }, ctx({ role: "operator" }));
+    expect(engines.native.approvalRules("billing/refund", { amount: 50 }, ctx({ role: "operator" }))).toEqual([]);
+    expectSameApproverRules(engines, "billing/refund", { amount: 500 }, ctx({ role: "operator" }));
+    expect(engines.native.approvalRules("billing/refund", { amount: 500 }, ctx({ role: "operator" }))).toEqual([
+      { ruleId: "big", rule: { approvers: "other", scope: "payments" } },
+    ]);
+    expectSameApproverRules(engines, "billing/refund", { amount: 500 }, ctx({ role: "viewer" }));
+    expect(engines.native.approvalRules("billing/refund", { amount: 500 }, ctx({ role: "viewer" }))).toEqual([]);
+  });
+
+  test("a policy without approval fields costs nothing and returns nothing", () => {
+    const engines = both({ defaultAction: "allow", rules: [{ id: "r", tool: "*", action: "allow" }] });
+    expectSameApproverRules(engines, "any/tool", {}, ctx());
+    expect(engines.native.approvalRules("any/tool", {}, ctx())).toEqual([]);
+  });
+
+  test("the approver rule travels in the Cedar annotation of the decision policy", () => {
+    const p = ToolAuthzPolicySchema.parse({
+      rules: [{ id: "r", tool: "billing/refund", action: "allow", approval: { approvers: { min: 2 }, scope: "p" } }],
+    });
+    const text = toCedarText(p);
+    expect(loadCedar().checkParsePolicySet({ staticPolicies: text }).type).toBe("success");
+    expect(text).toContain('@atf_approval("{\\"approvers\\":{\\"min\\":2},\\"scope\\":\\"p\\"}")');
+  });
+
+  test("observe mode keeps approver rules (they are not a refusal)", () => {
+    const policy = ToolAuthzPolicySchema.parse({
+      mode: "observe",
+      rules: [{ id: "r", tool: "t", action: "deny", approval: { approvers: "other" } }],
+    });
+    const engine = createToolAuthzEngine(policy);
+    expect(engine.evaluate("t", {}, ctx()).allowed).toBe(true);
+    expect(engine.approvalRules("t", {}, ctx())).toEqual([
+      { ruleId: "r", rule: { approvers: "other" } },
+    ]);
+  });
+});

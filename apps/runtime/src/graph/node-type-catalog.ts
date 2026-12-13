@@ -111,8 +111,8 @@ export const COMMON_CONFIG_FIELDS: ConfigField[] = [
     kind: "tool-list",
     label: "Tools requiring approval",
     description:
-      "Tool refs or patterns (`server/tool`, `server/*`, bare name, or a `*` glob such as `erp/update_*`) that must be approved by a human before this node may call them. The call pauses, an approval request appears in Approvals / the client stream, and it is denied automatically when nobody answers in time (fail-closed). Applies to `llm` agent loops and `tool` nodes; an MCP server that asks for approval of the same call itself gets the local decision relayed once (`APPROVAL_RELAY_LOCAL_DECISION`).",
-    example: ["taiga/task_create", "parking/*"],
+      "Tool refs or patterns (`server/tool`, `server/*`, bare name, or a `*` glob such as `erp/update_*`) that must be approved by a human before this node may call them. The call pauses, an approval request appears in Approvals / the client stream, and it is denied automatically when nobody answers in time (fail-closed). Each entry may also be an object `{ tool, approval }` naming WHO approves: `approvers: \"self\"` (the requester may confirm), `\"other\"` (one principal besides the requester) or `{ min: n }` (n distinct approvers, 2–5), with an optional `scope` an approver must hold. When several declarations match (this list, the global tool list, a tool-authorization rule, the service default `APPROVAL_REQUIRE_DIFFERENT_APPROVER`), the strictest wins and all scopes are required together (ADR 0060). Applies to `llm` agent loops and `tool` nodes; an MCP server that asks for approval of the same call itself gets the local decision relayed once (`APPROVAL_RELAY_LOCAL_DECISION`).",
+    example: ["taiga/task_create", { tool: "parking/settle", approval: { approvers: { min: 2 }, scope: "payments" } }],
   },
   {
     key: "progress",
