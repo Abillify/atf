@@ -1347,3 +1347,25 @@ describe("COMPLIANCE_POLICY_REQUIRED", () => {
     expect(loadConfig().compliancePolicyRequired).toBe(false);
   });
 });
+
+describe("MEMORY_CAPTURE_ON_TAINT (ADR 0063, D-07)", () => {
+  test("defaults to skip in every operational profile", () => {
+    delete process.env.MEMORY_CAPTURE_ON_TAINT;
+    for (const appEnv of ["development", "staging", "production"]) {
+      process.env.APP_ENV = appEnv;
+      expect(loadConfig().memoryCaptureOnTaint).toBe("skip");
+    }
+  });
+
+  test("allow remains explicitly settable", () => {
+    process.env.MEMORY_CAPTURE_ON_TAINT = "allow";
+    process.env.APP_ENV = "production";
+    expect(loadConfig().memoryCaptureOnTaint).toBe("allow");
+  });
+
+  test("rejects an unknown value", () => {
+    process.env.MEMORY_CAPTURE_ON_TAINT = "maybe";
+    const { stderrOutput } = expectConfigFailure();
+    expect(stderrOutput.join("")).toContain("MEMORY_CAPTURE_ON_TAINT");
+  });
+});

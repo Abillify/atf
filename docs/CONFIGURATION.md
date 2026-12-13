@@ -218,7 +218,7 @@ Source of truth: `apps/runtime/src/config/schema.ts`.
 | `MEDIA_BASE_URL` | string | no | — | — |
 | `MEDIA_REQUIRE_AUTH` | boolean | no | — | N-27: require the normal API auth for `GET /v1/media/:id` instead of the unguessable-id capability. Turn on where all consumers fetch media through an authenticated backend (e.g. a chat proxy in front of an embedded widget). Leave off for Open WebUI, whose `<img>` tags load media without a bearer. |
 | `MEMORY_AUTO_CAPTURE` | boolean | no | — | — |
-| `MEMORY_CAPTURE_ON_TAINT` | enum | no | `allow` | one of `allow`, `skip`; Durable-memory behaviour for runs whose execution taint fired: `allow` (default, historical) stores extracted facts/preferences anyway, `skip` suppresses automatic memory writes on tainted runs. (`memoryCaptureOnTaint`) |
+| `MEMORY_CAPTURE_ON_TAINT` | enum | no | `skip` | one of `allow`, `skip`; Durable-memory behaviour for runs whose execution taint fired: `skip` (default since 0.38, ADR 0063) suppresses automatic memory writes on tainted runs, `allow` restores the historical behaviour of storing extracted facts/preferences any… (`memoryCaptureOnTaint`) |
 | `MEMORY_CONSOLIDATION` | string | no | — | Bitemporal memory (ADR 0052): `off` (default) or `on` — facts carry validity and provenance, a corrected fact is superseded rather than kept next to the old one, and recall returns only facts valid now. |
 | `MEMORY_ENABLED` | boolean | no | — | — |
 | `MEMORY_EXTRACTION_MODEL` | JSON | no | — | — |

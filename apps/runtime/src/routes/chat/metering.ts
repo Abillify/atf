@@ -148,9 +148,10 @@ export interface ChatRouterOptions {
   memoryExtractor?: MemoryExtract;
   /**
    * Durable-memory behaviour when the run's execution taint fired (untrusted
-   * content reached the model). `allow` (default) keeps the historical
-   * behaviour; `skip` suppresses automatic memory writes for tainted runs
-   * (MEMORY_CAPTURE_ON_TAINT). Without a taint record nothing changes.
+   * content reached the model). `skip` (default since 0.38, ADR 0063)
+   * suppresses automatic memory writes for tainted runs; `allow` restores the
+   * historical behaviour (MEMORY_CAPTURE_ON_TAINT). Without a taint record
+   * nothing changes.
    */
   memoryCaptureOnTaint?: "allow" | "skip";
   /**
@@ -853,7 +854,7 @@ export interface FinalizeOpts {
   memoryStore?: MemoryStore;
   memoryAutoCapture: boolean;
   memoryExtractor?: MemoryExtract;
-  /** See ChatRouterOptions.memoryCaptureOnTaint — defaults to `allow`. */
+  /** See ChatRouterOptions.memoryCaptureOnTaint — defaults to `skip` (ADR 0063). */
   memoryCaptureOnTaint?: "allow" | "skip";
   /** See ChatRouterOptions.debugTraceStore — optional diagnostic sink. */
   debugTraceStore?: DebugTraceStore;
@@ -897,7 +898,7 @@ export function createFinalize(
     memoryStore,
     memoryAutoCapture,
     memoryExtractor,
-    memoryCaptureOnTaint = "allow",
+    memoryCaptureOnTaint = "skip",
     debugTraceStore,
     metrics,
     idempotencyStore,

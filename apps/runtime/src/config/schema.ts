@@ -935,9 +935,10 @@ export interface AppConfig {
   memoryTopK?: number;
   memoryAutoCapture?: boolean;
   /**
-   * Durable-memory behaviour for runs whose execution taint fired: `allow`
-   * (default, historical) stores extracted facts/preferences anyway, `skip`
-   * suppresses automatic memory writes on tainted runs. Absent means `allow`.
+   * Durable-memory behaviour for runs whose execution taint fired: `skip`
+   * (default since 0.38, ADR 0063) suppresses automatic memory writes on
+   * tainted runs, `allow` restores the historical behaviour of storing
+   * extracted facts/preferences anyway. Absent means `skip`.
    */
   memoryCaptureOnTaint?: "allow" | "skip";
   /** `on` turns on bitemporal memory consolidation (ADR 0052); `undefined` is the historical behaviour. */
@@ -3380,15 +3381,16 @@ export const EnvSchema = z.object({
     .optional()
     .transform((raw): boolean => raw === "true" || raw === "1"),
   // What durable memory capture does when untrusted (injection-tainted)
-  // content reached the model during the run. `allow` (default) keeps the
-  // historical behaviour and stores facts regardless of the taint; `skip`
-  // suppresses every automatic write for a tainted run so a prompt injection
-  // cannot persist itself into long-term memory. Only meaningful when a taint
-  // record exists (taint tracking on); without one the behaviour is `allow`
-  // either way. See docs/THREAT-MODEL.md (memory poisoning).
+  // content reached the model during the run. `skip` (default since 0.38,
+  // ADR 0063) suppresses every automatic write for a tainted run so a prompt
+  // injection cannot persist itself into long-term memory; `allow` restores
+  // the historical behaviour and stores facts regardless of the taint. Only
+  // meaningful when a taint record exists (taint tracking on); without one
+  // nothing is suppressed either way. See docs/THREAT-MODEL.md (memory
+  // poisoning) and docs/UPGRADE.md (0.38).
   MEMORY_CAPTURE_ON_TAINT: z
     .enum(["allow", "skip"])
-    .default("allow"),
+    .default("skip"),
   /** Bitemporal memory (ADR 0052): `off` (default) or `on` — facts carry validity and provenance, a corrected fact is superseded rather than kept next to the old one, and recall returns only facts valid now. */
   MEMORY_CONSOLIDATION: z
     .string()
