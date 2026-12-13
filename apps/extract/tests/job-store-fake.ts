@@ -1150,12 +1150,17 @@ export function createFakeJobStore(): FakeJobStore {
         n,
       }));
     },
-    async claimErasure(key, fingerprint) {
+    // The ledger is keyed by `${tenantId}|${key}`, mirroring the real
+    // `(tenant_id, key)` primary key (ADR 0061): two tenants erasing the same
+    // requestId get independent rows. The record's `key` field stays the bare
+    // erasure key, matching the real query's RETURNING list.
+    async claimErasure(tenantId, key, fingerprint) {
       trip("claimErasure");
-      const existing = erasureLedger.get(key);
+      const ledgerKey = `${tenantId}|${key}`;
+      const existing = erasureLedger.get(ledgerKey);
       if (existing === undefined || existing.expiresAtMs <= clock) {
         // INSERT / expired-row takeover — the claim wins.
-        erasureLedger.set(key, {
+        erasureLedger.set(ledgerKey, {
           fingerprint,
           state: "pending",
           expiresAtMs: clock + ERASURE_TTL_MS,
@@ -1181,9 +1186,9 @@ export function createFakeJobStore(): FakeJobStore {
       }
       return { kind: "terminal", record: ledgerRecord(key, existing) };
     },
-    async transitionErasure(key, fingerprint, state, result) {
+    async transitionErasure(tenantId, key, fingerprint, state, result) {
       trip("transitionErasure");
-      const existing = erasureLedger.get(key);
+      const existing = erasureLedger.get(`${tenantId}|${key}`);
       if (
         existing === undefined ||
         existing.fingerprint !== fingerprint ||
@@ -1211,8 +1216,14 @@ export function createFakeJobStore(): FakeJobStore {
       }));
     },
     peekErasureLedger(key) {
-      const row = erasureLedger.get(key);
-      return row === undefined ? undefined : ledgerRecord(key, row);
+      // The map is keyed `${tenantId}|${key}`; tests assert against the bare
+      // key, so match on the key part (the erasure key never contains `|`).
+      for (const [composite, row] of erasureLedger) {
+        if (composite.slice(composite.indexOf("|") + 1) === key) {
+          return ledgerRecord(key, row);
+        }
+      }
+      return undefined;
     },
     peekVisionDailyUsage(tenantId, day) {
       return visionDailyUsage.get(`${tenantId}|${day}`) ?? 0;
