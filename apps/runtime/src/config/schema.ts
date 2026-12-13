@@ -1394,6 +1394,16 @@ export const EnvSchema = z.object({
     .transform((raw): string | undefined =>
       raw !== undefined && raw.trim().length > 0 ? raw : undefined,
     ),
+  // Accepted so the variable is inventory-visible, but the Runtime refuses it
+  // at startup (load.ts): Bun.serve exposes no peer-certificate API to request
+  // handlers, so a SPIFFE URI-SAN allowlist (ADR 0070 (d)) cannot be enforced
+  // on this listener — Gate/Search/Extract cover the enforcing side.
+  TLS_ALLOWED_SPIFFE_IDS: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
   // Client TLS for the Runtime's own outbound calls (ADR 0070, WS16-T04):
   // TLS_CLIENT_CERT_FILE + TLS_CLIENT_KEY_FILE present a client certificate
   // (mTLS, typically a workload-identity SVID) to Gate/Search and the other

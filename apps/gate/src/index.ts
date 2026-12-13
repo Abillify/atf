@@ -223,7 +223,11 @@ async function main() {
   // Optional TLS/mTLS listener (ADR 0070): plain HTTP when server.tls is unset,
   // same contract as Search/Extract. When set, the certificate files are also
   // watched: a validated rotation swaps the listener gracefully (ADR 0070 (b)).
-  let server = createServerWithOptionalTls(handle.app, config.server.tls ?? null);
+  let server = createServerWithOptionalTls(
+    handle.app,
+    config.server.tls ?? null,
+    config.server.tls?.allowedSpiffeIds,
+  );
   let tlsReload: (() => void) | undefined;
   server.listen(config.server.port, config.server.host, () => {
     if (config.server.tls !== undefined) {
@@ -231,6 +235,7 @@ async function main() {
         app: handle.app,
         tls: config.server.tls,
         address: { port: config.server.port, host: config.server.host },
+        allowedSpiffeIds: config.server.tls.allowedSpiffeIds,
         getServer: () => server,
         setServer: (next) => {
           server = next;
@@ -246,7 +251,11 @@ async function main() {
     }
     logger.info(
       `listening on ${config.server.tls !== undefined ? "https" : "http"}://${config.server.host}:${config.server.port}` +
-        (config.server.tls?.clientCaFile !== undefined ? " (mTLS)" : "") +
+        (config.server.tls?.clientCaFile !== undefined
+          ? config.server.tls.allowedSpiffeIds !== undefined
+            ? " (mTLS+SPIFFE)"
+            : " (mTLS)"
+          : "") +
         ` · MCP at ${config.server.mcpPath} (Streamable HTTP) and ${config.server.ssePath} (SSE)` +
         ` · monitor at / (pid=${process.pid}, uptime=${uptimeS()}s)`,
     );

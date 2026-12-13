@@ -213,4 +213,14 @@ export {
 	type NodeTlsReloadOptions,
 	type TlsFileWatchOptions,
 } from "./server/tls-reload.ts";
+export {
+	SpiffeMtlsServer,
+	type TlsListenerHandle,
+} from "./server/spiffe-server.ts";
+export {
+	parseAllowedSpiffeIds,
+	peerMatchesSpiffeAllowlist,
+	peerSpiffeIds,
+	type PeerIdentitySocket,
+} from "./server/spiffe.ts";
 export { trimTrailingSlashes } from "./url-trim.ts";

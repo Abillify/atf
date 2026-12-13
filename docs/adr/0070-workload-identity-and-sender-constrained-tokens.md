@@ -115,6 +115,22 @@ chain trust. This is deliberately a prefix allowlist, not a SPIFFE parser —
 operators who do not use SPIFFE can put any URI SAN they control in the list,
 and operators who do not set it keep chain-trust-only behaviour.
 
+Implementation note (WS16-T05): the enforcing listener is
+`SpiffeMtlsServer` in `@atf/security-kit`. It exists because Bun's `node:https`
+server does not surface the peer certificate to request handlers (only
+`socket.authorized`), while raw `node:tls` servers do — under Bun and Node
+alike. The composite therefore terminates TLS with `tls.createServer`
+(`requestCert`/`rejectUnauthorized` from the mTLS material) and feeds the
+decrypted socket to a plain `http` facade, where the handler reads
+`getPeerCertificate()`/`getPeerX509Certificate()` and applies the allowlist
+before the application runs; a miss answers 401. The Runtime is deliberately
+excluded: its `Bun.serve` listener exposes no peer-certificate API at all, so
+setting `TLS_ALLOWED_SPIFFE_IDS` there aborts startup instead of implying a
+control that could never fire. The prefix match is a plain string prefix, so
+`…/sa/atf-gate` also admits `…/sa/atf-gate-evil`; exact SPIFFE paths per entry
+avoid that, and an empty list never locks the listener shut (chain trust alone,
+as before).
+
 ## Consequences
 
 - The Gate can run `MCPGATE_ENV=production` without a proxy: native TLS

@@ -60,6 +60,7 @@ beforeEach(() => {
   delete process.env.TLS_CLIENT_CERT_FILE;
   delete process.env.TLS_CLIENT_KEY_FILE;
   delete process.env.TLS_CA_FILE;
+  delete process.env.TLS_ALLOWED_SPIFFE_IDS;
   // Keep configuration tests independent of the repository's flows/mcp.yaml.
   // The loader uses ./flows by default, which is intentionally populated in
   // production and would otherwise add real MCP servers to these env tests.
@@ -1465,6 +1466,36 @@ describe("server TLS (WS16-T02, ADR 0070)", () => {
     expect(stderrOutput.join("")).toContain(
       "TLS_CERT_FILE and TLS_KEY_FILE must be set together",
     );
+  });
+
+  // WS16-T05 (ADR 0070 (d)): the Runtime listener (Bun.serve) cannot expose
+  // client-certificate identities, so a SPIFFE allowlist could never be
+  // enforced here. Configuring it must fail startup rather than imply a
+  // control that is silently inactive.
+  test("refuses TLS_ALLOWED_SPIFFE_IDS (not enforceable on Bun.serve)", () => {
+    const { stderrOutput } = expectConfigFailure({
+      TLS_CERT_FILE: "/etc/tls/server.crt",
+      TLS_KEY_FILE: "/etc/tls/server.key",
+      TLS_CLIENT_CA_FILE: "/etc/tls/client-ca.pem",
+      TLS_ALLOWED_SPIFFE_IDS: "spiffe://trust.example/ns/prod/sa/atf-gate",
+    });
+    expect(stderrOutput.join("")).toContain(
+      "TLS_ALLOWED_SPIFFE_IDS is not supported on the Runtime",
+    );
+  });
+
+  test("refuses TLS_ALLOWED_SPIFFE_IDS even without any other TLS variable", () => {
+    const { stderrOutput } = expectConfigFailure({
+      TLS_ALLOWED_SPIFFE_IDS: "spiffe://trust.example/ns/prod/sa/atf-gate",
+    });
+    expect(stderrOutput.join("")).toContain(
+      "TLS_ALLOWED_SPIFFE_IDS is not supported on the Runtime",
+    );
+  });
+
+  test("treats an empty TLS_ALLOWED_SPIFFE_IDS as unset", () => {
+    process.env.TLS_ALLOWED_SPIFFE_IDS = "   ";
+    expect(loadConfig().tls).toBeNull();
   });
 });
 

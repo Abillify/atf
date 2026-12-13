@@ -200,6 +200,18 @@ export function loadConfig(): AppConfig {
         }
       : null;
 
+  // SPIFFE URI-SAN allowlist (ADR 0070 (d)) is deliberately unsupported here:
+  // Bun.serve — the Runtime's listener — exposes no peer-certificate API to
+  // request handlers, so the allowlist could be configured but never enforced.
+  // Refusing it at startup keeps operators from believing a control is active
+  // that is not (fail closed). Gate/Search/Extract enforce it natively.
+  if (env.TLS_ALLOWED_SPIFFE_IDS !== undefined) {
+    process.stderr.write(
+      `[Config] TLS_ALLOWED_SPIFFE_IDS is not supported on the Runtime: its Bun.serve listener cannot expose client-certificate identities, so the allowlist could never be enforced. Remove the variable, or move the workload behind Gate/Search/Extract, which do enforce it.\n`,
+    );
+    process.exit(1);
+  }
+
   // Client TLS for outbound calls (ADR 0070, WS16-T04): a lone client cert or
   // key is a misconfiguration; TLS_CA_FILE alone is valid (private CA, no
   // client certificate).

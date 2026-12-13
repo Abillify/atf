@@ -21,8 +21,6 @@
 
 import { randomBytes, createPrivateKey, sign, verify, X509Certificate } from "node:crypto";
 import { watch, type FSWatcher } from "node:fs";
-import type { Server } from "node:http";
-import type { Server as HttpsServer } from "node:https";
 import { basename, dirname } from "node:path";
 import {
   createServerFromTlsMaterial,
@@ -32,6 +30,7 @@ import {
   type ServerTlsMaterial,
   TlsServerConfigError,
 } from "./tls-server.ts";
+import type { TlsListenerHandle } from "./spiffe-server.ts";
 
 /**
  * Parse and cross-check TLS material before it reaches a listener: the
@@ -195,12 +194,17 @@ export interface NodeTlsReloadOptions {
   tls: ServerTlsConfig;
   /** The address the service listens on; the swapped server binds it again. */
   address: { port: number; host?: string };
+  /**
+   * SPIFFE URI-prefix allowlist (ADR 0070 (d)); a swap rebuilds the same
+   * listener kind — composite server when set, plain HTTPS when not.
+   */
+  allowedSpiffeIds?: readonly string[];
   /** Current server, so a swap can close it and callers keep one handle. */
-  getServer: () => Server | HttpsServer;
+  getServer: () => TlsListenerHandle;
   /** Receives the new server before it starts listening. */
-  setServer: (server: Server | HttpsServer) => void;
+  setServer: (server: TlsListenerHandle) => void;
   /** Re-applies per-service socket timeouts to the new server. */
-  configure?: (server: Server | HttpsServer) => void;
+  configure?: (server: TlsListenerHandle) => void;
   onReloaded?: () => void;
   onError?: (error: unknown) => void;
 }
@@ -216,7 +220,11 @@ export function startNodeTlsReload(options: NodeTlsReloadOptions): () => void {
   let queue: Promise<void> = Promise.resolve();
   const swap = async (material: ServerTlsMaterial): Promise<void> => {
     const old = options.getServer();
-    const next = createServerFromTlsMaterial(options.app, material);
+    const next = createServerFromTlsMaterial(
+      options.app,
+      material,
+      options.allowedSpiffeIds,
+    );
     options.configure?.(next);
     // Graceful: stop accepting new connections on the old server;
     // established ones finish there. The listening socket is released

@@ -14,7 +14,7 @@ import {
 } from "./schema.ts";
 import { expandOpenApiImports } from "./openapi.ts";
 import { expandMcpServerImports } from "./mcp-import.ts";
-import { materializeSecrets, resolveSecret } from "@atf/security-kit";
+import { materializeSecrets, parseAllowedSpiffeIds, resolveSecret } from "@atf/security-kit";
 import {
   hasTopLevelSqlKeywords,
   TOP_LEVEL_ROW_LIMIT_KEYWORDS,
@@ -329,19 +329,23 @@ function applyTrustProxyFromEnv(merged: Record<string, unknown>): void {
  * Server TLS env contract (ADR 0070): `TLS_CERT_FILE` + `TLS_KEY_FILE` switch
  * the listener to HTTPS, `TLS_CLIENT_CA_FILE` additionally requires client
  * certificates (mTLS) — same variables and pairing rule as Search/Extract.
- * A lone cert or key fails the load; empty/unset leaves the YAML value alone.
+ * `TLS_ALLOWED_SPIFFE_IDS` (ADR 0070 (d)) adds a SPIFFE URI-SAN allowlist on
+ * top of mTLS and requires a client CA. A lone cert or key fails the load;
+ * empty/unset leaves the YAML value alone.
  */
 function applyServerTlsFromEnv(merged: Record<string, unknown>): void {
   const envCert = process.env.TLS_CERT_FILE?.trim();
   const envKey = process.env.TLS_KEY_FILE?.trim();
   const envClientCa = process.env.TLS_CLIENT_CA_FILE?.trim();
+  const envAllowedSpiffeIds = parseAllowedSpiffeIds(process.env.TLS_ALLOWED_SPIFFE_IDS);
   if ((envCert === undefined || envCert === "") !== (envKey === undefined || envKey === "")) {
     throw new Error("TLS_CERT_FILE and TLS_KEY_FILE must be set together");
   }
   if (
     envCert === undefined &&
     envKey === undefined &&
-    (envClientCa === undefined || envClientCa === "")
+    (envClientCa === undefined || envClientCa === "") &&
+    envAllowedSpiffeIds === undefined
   ) {
     return;
   }
@@ -359,12 +363,24 @@ function applyServerTlsFromEnv(merged: Record<string, unknown>): void {
     ...(envCert ? { certFile: envCert } : {}),
     ...(envKey ? { keyFile: envKey } : {}),
     ...(envClientCa ? { clientCaFile: envClientCa } : {}),
+    ...(envAllowedSpiffeIds !== undefined
+      ? { allowedSpiffeIds: envAllowedSpiffeIds }
+      : {}),
   };
   // Pairing holds on the effective (env-overridden YAML) values, so a client
   // CA supplied via env can complete a cert/key pair set in YAML — and a lone
   // CA fails loudly instead of surfacing as an opaque schema error.
   if (tls.certFile === undefined || tls.keyFile === undefined) {
     throw new Error("TLS_CERT_FILE and TLS_KEY_FILE must be set together");
+  }
+  // A SPIFFE allowlist is meaningless without client-certificate verification:
+  // fail at load rather than let the listener start without enforcing it.
+  if (
+    Array.isArray(tls.allowedSpiffeIds) &&
+    tls.allowedSpiffeIds.length > 0 &&
+    tls.clientCaFile === undefined
+  ) {
+    throw new Error("TLS_ALLOWED_SPIFFE_IDS requires TLS_CLIENT_CA_FILE");
   }
   server.tls = tls;
 }

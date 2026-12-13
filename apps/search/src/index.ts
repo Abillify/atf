@@ -2033,18 +2033,31 @@ async function main(): Promise<void> {
   // Optional TLS/mTLS listener (Req 11.8): plain HTTP when config.tls is null.
   // When set, the certificate files are also watched: a validated rotation
   // swaps the listener gracefully (ADR 0070 (b)).
-  let server = createServerWithOptionalTls(app, config.tls);
+  let server = createServerWithOptionalTls(
+    app,
+    config.tls,
+    config.tlsAllowedSpiffeIds ?? undefined,
+  );
   server.requestTimeout = requestTimeoutMs;
   let tlsReload: (() => void) | undefined;
   server.listen(config.port, () => {
     logger.info(
-      `vectorsearch listening on port ${config.port}${config.tls !== null ? " (TLS)" : ""}`,
+      `vectorsearch listening on port ${config.port}${
+        config.tls !== null
+          ? config.tlsAllowedSpiffeIds !== null
+            ? " (TLS+mTLS+SPIFFE)"
+            : config.tls.clientCaFile !== null && config.tls.clientCaFile !== undefined
+              ? " (TLS+mTLS)"
+              : " (TLS)"
+          : ""
+      }`,
     );
     if (config.tls !== null) {
       tlsReload = startNodeTlsReload({
         app,
         tls: config.tls,
         address: { port: config.port },
+        allowedSpiffeIds: config.tlsAllowedSpiffeIds ?? undefined,
         getServer: () => server,
         setServer: (next) => {
           server = next;

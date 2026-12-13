@@ -3,6 +3,7 @@
 
 import {
   materializeSecrets,
+  parseAllowedSpiffeIds,
   resolveOperationalProfile,
   type OperationalProfile,
   type ServerTlsConfig,
@@ -91,6 +92,11 @@ export interface Config {
    * when set, `clientCaFile` additionally enables mTLS client verification.
    */
   tls: ServerTlsConfig | null; // TLS_CERT_FILE + TLS_KEY_FILE (+ TLS_CLIENT_CA_FILE)
+  /**
+   * SPIFFE URI-SAN allowlist on top of mTLS (ADR 0070 (d)); `null` keeps
+   * chain-trust-only behaviour. Requires `tls` with a `clientCaFile`.
+   */
+  tlsAllowedSpiffeIds: string[] | null; // TLS_ALLOWED_SPIFFE_IDS
   port: number; // PORT (default: 3000)
   logLevel: string; // LOG_LEVEL (default: "info")
   /**
@@ -1259,6 +1265,16 @@ export function loadConfig(): Config {
           clientCaFile: optionalString("TLS_CLIENT_CA_FILE"),
         }
       : null;
+  // SPIFFE URI-SAN allowlist (ADR 0070 (d)): only meaningful on top of mTLS,
+  // so it requires a client CA. Empty/unset keeps chain-trust-only behaviour.
+  const tlsAllowedSpiffeIds =
+    parseAllowedSpiffeIds(process.env["TLS_ALLOWED_SPIFFE_IDS"]) ?? null;
+  if (
+    tlsAllowedSpiffeIds !== null &&
+    (tls === null || tls.clientCaFile === null || tls.clientCaFile === undefined)
+  ) {
+    throw new Error("TLS_ALLOWED_SPIFFE_IDS requires TLS_CLIENT_CA_FILE");
+  }
 
   const logLevel = process.env["LOG_LEVEL"] || "info";
   const tracingEnabled = parseBoolEnv("TRACING_ENABLED", false);
@@ -1927,6 +1943,7 @@ export function loadConfig(): Config {
     apiToken,
     apiTokenNext,
     tls,
+    tlsAllowedSpiffeIds,
     port,
     logLevel,
     tracingEnabled,

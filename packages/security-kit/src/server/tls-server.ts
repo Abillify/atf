@@ -21,6 +21,7 @@
 import { readFileSync } from "node:fs";
 import * as http from "node:http";
 import * as https from "node:https";
+import { SpiffeMtlsServer, type TlsListenerHandle } from "./spiffe-server.ts";
 
 /** Request listener shape accepted by both `http` and `https` servers. */
 export type RequestListener = (
@@ -89,14 +90,32 @@ export function readServerTlsMaterial(tls: ServerTlsConfig): ServerTlsMaterial {
 }
 
 /**
- * Build an `https.Server` from already-read material. mTLS is on when the
+ * Build a TLS listener from already-read material. mTLS is on when the
  * material carries a client CA: the client must present a certificate
  * chaining to it, handshakes without one are rejected.
+ *
+ * With `allowedSpiffeIds` (ADR 0070 (d)) the listener additionally requires
+ * every verified peer certificate to carry a URI SAN matching one of the
+ * prefixes, checked at the HTTP layer with 401 — which needs the
+ * {@link SpiffeMtlsServer} composite, because Bun's `node:https` server does
+ * not expose peer certificates to request handlers. Without the allowlist the
+ * plain `https.Server` is used, exactly as before.
  */
 export function createServerFromTlsMaterial(
   app: RequestListener,
   material: ServerTlsMaterial,
-): https.Server {
+  allowedSpiffeIds?: readonly string[],
+): TlsListenerHandle {
+  if (allowedSpiffeIds !== undefined && allowedSpiffeIds.length > 0) {
+    if (material.clientCa === undefined) {
+      throw new TlsServerConfigError(
+        "TLS_ALLOWED_SPIFFE_IDS requires TLS_CLIENT_CA_FILE: without a client " +
+          "CA the server does not request client certificates, so no SPIFFE " +
+          "identity can be read",
+      );
+    }
+    return new SpiffeMtlsServer(app, material, allowedSpiffeIds);
+  }
   return https.createServer(
     {
       cert: material.cert,
@@ -115,13 +134,21 @@ export function createServerFromTlsMaterial(
 
 /**
  * Create the HTTP(S) server for `app`: a plain `http.Server` when `tls` is
- * `null`, an `https.Server` otherwise. The returned server supports the same
- * `listen`/`close`/timeout properties either way, so call sites stay uniform.
+ * `null`, an `https.Server` otherwise — or a {@link SpiffeMtlsServer} when
+ * `allowedSpiffeIds` is set (requires mTLS; a lone allowlist without TLS is
+ * ignored, the config layer rejects that combination). The returned server
+ * supports the same `listen`/`close`/timeout properties either way, so call
+ * sites stay uniform.
  */
 export function createServerWithOptionalTls(
   app: RequestListener,
   tls: ServerTlsConfig | null,
-): http.Server | https.Server {
+  allowedSpiffeIds?: readonly string[],
+): TlsListenerHandle {
   if (tls === null) return http.createServer(app);
-  return createServerFromTlsMaterial(app, readServerTlsMaterial(tls));
+  return createServerFromTlsMaterial(
+    app,
+    readServerTlsMaterial(tls),
+    allowedSpiffeIds,
+  );
 }
