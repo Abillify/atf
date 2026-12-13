@@ -271,6 +271,15 @@ services:
       TENANT_ISOLATION_ENABLED: "false"
       ACL_REQUIRE_IDENTITY: "false"
       TRANSACTION_ENFORCEMENT: off
+      # This quickstart is single-tenant (TENANT_ISOLATION_ENABLED=false) and
+      # connects as POSTGRES_USER, which is a PostgreSQL superuser. A superuser
+      # bypasses row level security, so with TENANT_RLS_REQUIRED (the default)
+      # Search refuses to start against it (ADR 0061). Opting out here is the
+      # documented path for a single-tenant deployment; a real multi-tenant
+      # install connects with the least-privilege role `rls:setup` creates and
+      # keeps TENANT_RLS_REQUIRED on. See docs/UPGRADE.md "Search row level
+      # security".
+      TENANT_RLS_REQUIRED: "false"
       # Mounts POST /ingest-file, which uploads a binary document to Extract and
       # starts a v2 job there (needs EXTRACT_DATABASE_URL on the extract side).
       CONVERTER_URL: http://extract:3000
