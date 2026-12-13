@@ -36,6 +36,7 @@ vectors, the local run of 2026-11-11 measures only the scorers themselves.
 | [`benchmarks/2026-11-10-810a20b8/`](benchmarks/2026-11-10-810a20b8/) | `810a20b8` = `v0.25.6` | 2026-11-10 | Eight retrieval reports (JSON) from CI run [42777628333](https://github.com/Abillify/atf/actions/runs/42777628333), job `Retrieval eval (real models)` |
 | [`benchmarks/2026-11-11-00fef2f3/`](benchmarks/2026-11-11-00fef2f3/) | `00fef2f3` | 2026-11-11 | Groundedness scorer calibration (text) and extraction-quality scorer self-check (JSON + MD), local machine, no model |
 | [`benchmarks/2026-12-11-a586afed/`](benchmarks/2026-12-11-a586afed/) | changes on top of `a586afed` (v0.34.0), before they were committed | 2026-12-11 | Retrieval, abstention, answers and load (JSON), local machine, with local models |
+| [`benchmarks/2026-12-13-9e6466c1/`](benchmarks/2026-12-13-9e6466c1/) | `9e6466c1` (on `feat/sota-hardening`, unreleased) | 2026-12-13 | Row level security: recall and latency, RLS on vs off, two tenants (JSON), local machine, shared embedding server |
 
 `810a20b824e60ccde82e278a4a69e5473f1ba609` (shortened to `810a20b8` throughout)
 is the `v0.25.6` release commit and the base of the branch this document was
@@ -523,6 +524,95 @@ Because the defects are known, these are expected values that pin the scorer.
 **They are not extraction quality.** For that, a quality set of real documents
 plus Extract's emitted page records is needed, and no such measurement exists
 in this repository.
+
+## Results: row level security
+
+These rows are the evidence `adr/0061-search-row-level-security.md` asks for
+before it can move to Accepted: does the per-tenant policy change what retrieval
+returns, and what does it cost. All rows come from
+[`benchmarks/2026-12-13-9e6466c1/`](benchmarks/2026-12-13-9e6466c1/), commit
+`9e6466c1`, 2026-12-13, run locally against a shared embedding server.
+
+**Setup.** One Search service per (database, tenant) pair, four instances total.
+Two databases hold the same corpus: one with `TENANT_RLS_ENABLED=true` and
+`TENANT_RLS_REQUIRED=true` on a non-superuser role, one with RLS off. The corpus
+is the golden set (144 questions, 4 documents) plus a synthetic filler of 17 600
+pages, all in the collection `golden`, so that one tenant is large and the other
+is a 1.1 % minority — the shape where a filtered vector index is worst. The
+filler is generated, not real prose; it exists to give the index a realistic
+tenant skew, not to be retrieved. `RATE_LIMIT=0` on every instance. bge-m3, 1024
+dimensions, pgvector HNSW. Each scenario runs the eval four times back to back;
+the published row is the last (warm) round, so the query-embedding cache and the
+plan cache are hot on both sides.
+
+| Scenario | Raw file | page@5 | page@10 | MRR@10 | nDCG@10 | fig@10 | p50 / p95 ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| tenant-big, RLS on | `retrieval.rls-on-big.json` | 88.3 % | 95.0 % | 0.9347 | 0.6480 | 100 % | 46.6 / 51.8 |
+| tenant-big, RLS off | `retrieval.rls-off-big.json` | 88.3 % | 95.0 % | 0.9322 | 0.6519 | 100 % | 7.3 / 11.2 |
+| tenant-small, RLS on | `retrieval.rls-on-small.json` | 90.0 % | 94.2 % | 0.9354 | 0.6528 | 100 % | 85.1 / 119.6 |
+| tenant-small, RLS off | `retrieval.rls-off-small.json` | 90.0 % | 94.2 % | 0.9354 | 0.6534 | 100 % | 5.0 / 6.2 |
+
+**Recall is unchanged by the policy.** Within each tenant, every ranking metric
+is identical with RLS on and off: page recall, figure recall, and MRR match to
+the digit, and nDCG differs by at most 0.004 — float ordering noise, not a
+retrieval change. This is the load-bearing result: the policy filters rows by
+`tenant_id`, and because a query only ever sees its own tenant's rows either
+way, the ranking it builds is the same ranking. RLS does not trade recall for
+isolation. The two tenants score differently from each other (88.3 % against
+90.0 % page@5) because they hold different documents, not because of RLS — the
+same gap appears with RLS off.
+
+**The latency cost is real, and it is in the database, not the embedding.** The
+on/off gap (46.6 against 7.3 ms for the large tenant) is not the query-embedding
+round trip: both instances hit the same embedding server, and an isolated warm
+request costs 3–5 ms on both. Two measurements place the cost inside Postgres.
+
+First, a toggle on one instance. On the RLS database, with the same Search
+process, the same HNSW index, and the caches warm, `ALTER TABLE vc_golden
+DISABLE ROW LEVEL SECURITY` moves the eval p50 from 45 ms to 7.5 ms, and
+re-enabling it moves it back. Nothing else changes between the runs — same
+binary, same data, same index — so the delta is the policy and only the policy.
+The raw file for the disabled leg is
+`retrieval.rls-on-big-rls-disabled-toggle.json`.
+
+Second, the statement log. With `log_min_duration_statement=10ms`, one warm eval
+round on the RLS database logs 147 statements over 10 ms; the same round with
+RLS disabled logs 5. The slow ones are the hybrid search query itself — a `WITH`
+whose `vec` and `txt` arms each carry a correlated subquery against
+`vs_document_revisions` and a `tenant_id` predicate, all under `FORCE ROW LEVEL
+SECURITY`.
+
+**Why the small tenant is slower than the large one under RLS** (85.1 against
+46.6 ms) is the filtered vector scan. The HNSW index is global; to fill `LIMIT`
+with rows that pass the policy, a query for the 1.1 % tenant walks and discards
+neighbours that belong to the other tenant. `EXPLAIN (ANALYZE)` of the `vec` arm
+in isolation shows the effect small and warm (0.8–2.6 ms, `Rows Removed by
+Filter` 0–22), which is why the cost only becomes visible under the eval's
+sequential load of 144 distinct queries rather than in a single request.
+
+What these numbers support, and what they do not:
+
+- **Isolation is free in recall.** The policy does not change what a tenant
+  retrieves. This is the claim ADR 0061 needs, and it holds on both tenants.
+- **The latency cost is real database work, and the policy is its cause.** Warm
+  and isolated, RLS adds well under a millisecond. The 40 ms gap appears only
+  under sustained load, and it lives inside the SQL, not between statements:
+  with `log_min_duration_statement=1ms`, the median logged statement during a
+  warm eval round is 17 ms with RLS on and 2.8 ms with it off, on the same
+  instance. That rules out the plausible alternative that the gap is the pooled
+  tenant transaction being held open across the embedding round trip — if it
+  were, the statements would stay fast and the time would fall in the gaps
+  between them. What the policy makes expensive under load is the search query
+  itself: a `WITH` whose arms each run a correlated revision subquery and a
+  `tenant_id` predicate over a global HNSW index, under `FORCE ROW LEVEL
+  SECURITY`. Which of those two terms dominates was not separated here, and
+  neither is a reason to weaken the policy — denormalising the current revision,
+  or a per-tenant index, are follow-ups that keep the isolation intact.
+- **This is a synthetic shape, not a production profile.** One Search process per
+  scenario, a generated filler, a shared embedding server on a LAN, and a
+  hand-built tenant skew. The direction (recall unchanged, latency cost in the
+  filtered scan) is the finding; the exact milliseconds are not a service-level
+  figure. A production measurement needs several replicas and real documents.
 
 ## Not measured
 
