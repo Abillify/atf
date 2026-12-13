@@ -30,6 +30,7 @@ import type { Logger } from "pino";
 import type { JobStatus } from "@atf/extract-contract/v2";
 import type { ExtractStore } from "../persistence/index.js";
 import type { JobRow } from "../persistence/types.js";
+import { runWithDbScope, type DbScope } from "../tenant-rls.js";
 import { createLeaseGuard, LeaseLostError, type LeaseGuard } from "./lease.js";
 import { assertTransition, isTerminal } from "./state-machine.js";
 import {
@@ -38,6 +39,13 @@ import {
   type ResumeDecision,
 } from "./snapshot.js";
 import { DEFAULT_BACKOFF, backoffMs, type BackoffPolicy } from "./stage-runner.js";
+
+/**
+ * The cross-tenant operator scope the worker loop runs under (ADR 0061). The
+ * worker claims jobs for every tenant, so it must not carry a tenant GUC; the
+ * `atf_tenant_isolation` policy admits it through the operator arm instead.
+ */
+const OPERATOR_SCOPE: DbScope = { operator: true };
 
 /** Tunables for the worker loop. */
 export interface WorkerConfig {
@@ -396,6 +404,15 @@ export function createJobWorker(deps: JobWorkerDeps): JobWorker {
   }
 
   async function tick(): Promise<boolean> {
+    // The worker is a cross-tenant maintenance path (ADR 0061): it claims the
+    // next job regardless of owner, so it runs under the explicit operator
+    // scope rather than a tenant GUC. Every store call below — and the lane
+    // promises and heartbeat timers it starts — inherits this scope through
+    // AsyncLocalStorage.
+    return runWithDbScope(OPERATOR_SCOPE, tickInner);
+  }
+
+  async function tickInner(): Promise<boolean> {
     const job = await store.claimNextJob(
       workerId,
       config.leaseSeconds,
@@ -483,7 +500,9 @@ export function createJobWorker(deps: JobWorkerDeps): JobWorker {
     start() {
       if (running) return;
       running = true;
-      loopPromise = loop();
+      // The whole loop — claim, lanes, heartbeats — runs under the operator
+      // scope (ADR 0061): the worker legitimately spans tenants.
+      loopPromise = runWithDbScope(OPERATOR_SCOPE, loop);
     },
     async stop() {
       if (!running) return;
