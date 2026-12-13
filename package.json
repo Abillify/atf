@@ -28,6 +28,8 @@
 		"verify:spdx": "bun run scripts/apply-spdx-headers.ts --check",
 		"supply-chain": "bun run scripts/generate-supply-chain.ts",
 		"supply-chain:check": "bun run scripts/generate-supply-chain.ts --check",
+		"vex": "bun run scripts/generate-vex.ts",
+		"vex:check": "bun run scripts/generate-vex.ts --check",
 		"supply-chain:images": "bun run scripts/generate-image-supply-chain.ts",
 		"config-reference": "bun run scripts/generate-config-reference.ts",
 		"config-reference:check": "bun run scripts/generate-config-reference.ts --check",

@@ -81,6 +81,7 @@ describe("QUICK_GATES", () => {
 			"flow-reference:check",
 			"route-reference:check",
 			"check:links",
+			"vex:check",
 			"lint:baseline",
 			"typecheck",
 			"test",

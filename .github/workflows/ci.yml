@@ -172,6 +172,9 @@ jobs:
           bun run atf-verify:typecheck
           bun test ./scripts/check-flow-versions.test.ts
           bun test ./scripts/bun-lock-identities.test.ts
+          # ADR 0062: the curated VEX statements must stay valid OpenVEX 0.2.0.
+          bun run vex:check
+          bun test ./scripts/generate-vex.test.ts
           # Smoke test of the standalone binary the release workflow ships.
           bun run atf-verify:build
           ./dist/bin/atf-verify --help >/dev/null
