@@ -81,6 +81,15 @@ export interface AuditAnchorService {
    * of anchors that gained a stamp.
    */
   restampPending(): Promise<number>;
+  /**
+   * Register a listener for every anchor this service writes (WS13-T09: the
+   * composition root logs anchors into the receipt transparency log, where
+   * the witness and the sealed tree heads cover them — ADR 0068 (b)).
+   * Listeners never run inside the anchoring transaction and a throwing
+   * listener is logged, not propagated: anchoring must not depend on the
+   * transparency log.
+   */
+  onAnchored(listener: (anchor: AuditChainAnchor) => void | Promise<void>): void;
   /** Starts the periodic anchoring timer (idempotent). */
   start(): void;
   /** Stops the periodic timer. */
@@ -134,6 +143,8 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
    */
   private pending: AuditChainAnchor[] = [];
   private static readonly MAX_PENDING = 32;
+  /** Listeners for written anchors (WS13-T09 transparency-log mirroring). */
+  private readonly anchoredListeners: ((anchor: AuditChainAnchor) => void | Promise<void>)[] = [];
 
   constructor(
     private readonly auditLog: AuditLog,
@@ -209,6 +220,18 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
           ? { timestamps: anchor.timestamps.length }
           : {}),
       });
+      // WS13-T09: mirror the anchor into the transparency log (listener wired
+      // by the composition root). Failures are logged, never propagated —
+      // anchoring must not depend on the log, and the log is additive.
+      for (const listener of this.anchoredListeners) {
+        try {
+          await listener(anchor);
+        } catch (err) {
+          this.logger?.warn("Audit anchor listener failed (anchor kept)", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
       return anchor;
     } catch (err) {
       this.logger?.warn("Audit anchoring failed", {
@@ -224,6 +247,10 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
     if (this.pending.length > AuditAnchorServiceImpl.MAX_PENDING) {
       this.pending.shift();
     }
+  }
+
+  onAnchored(listener: (anchor: AuditChainAnchor) => void | Promise<void>): void {
+    this.anchoredListeners.push(listener);
   }
 
   async restampPending(): Promise<number> {

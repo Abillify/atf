@@ -527,6 +527,103 @@ export async function verifyWitnessedTreeHead(
 }
 
 // ---------------------------------------------------------------------------
+// Audit-chain anchor entries (ADR 0068 (b), WS13-T09)
+// ---------------------------------------------------------------------------
+
+/**
+ * Reserved id namespace for audit-chain anchors logged as leaves of this
+ * tree (ADR 0068 (b)). Receipt ids never collide with it, and the receipt
+ * API resolves only non-prefixed ids, so anchor entries stay invisible to
+ * receipt consumers while the witness, the sealed heads and the consistency
+ * proofs cover them exactly like receipts.
+ */
+export const AUDIT_ANCHOR_ID_PREFIX = "audit-anchor:";
+/** Domain separation: an anchor leaf can never verify as a tree head. */
+const AUDIT_ANCHOR_CONTENT_TYPE = "application/atf-audit-chain-anchor";
+
+/** The signed content of an anchor entry — the audit anchor's identity. */
+export interface AuditAnchorLeafData {
+  /** Id of the last audit record the anchor covers. */
+  uptoId: number;
+  /** Chain-tip hash (hex) at anchor time. */
+  tipHash: string;
+  /** ISO-8601 timestamp when the anchor was produced. */
+  anchoredAt: string;
+}
+
+/** Whether a log id belongs to the reserved anchor namespace. */
+export function isAuditAnchorEntry(id: string): boolean {
+  return id.startsWith(AUDIT_ANCHOR_ID_PREFIX);
+}
+
+/** The reserved log id for the anchor over audit record `uptoId`. */
+export function auditAnchorEntryId(uptoId: number): string {
+  return `${AUDIT_ANCHOR_ID_PREFIX}${uptoId}`;
+}
+
+/** Canonical CBOR encoding of an anchor leaf: {uptoId, tipHash, anchoredAt}. */
+export function encodeAuditAnchorLeaf(leaf: AuditAnchorLeafData): Uint8Array {
+  return cborEncode({
+    uptoId: leaf.uptoId,
+    tipHash: leaf.tipHash,
+    anchoredAt: leaf.anchoredAt,
+  });
+}
+
+export function decodeAuditAnchorLeaf(payload: Uint8Array): AuditAnchorLeafData {
+  const v = cborDecode(payload);
+  if (typeof v !== "object" || v === null || Array.isArray(v)) {
+    throw new RangeError("anchor leaf payload is not a map");
+  }
+  const uptoId = (v as Record<string, unknown>).uptoId;
+  const tipHash = (v as Record<string, unknown>).tipHash;
+  const anchoredAt = (v as Record<string, unknown>).anchoredAt;
+  if (
+    typeof uptoId !== "number" ||
+    typeof tipHash !== "string" ||
+    typeof anchoredAt !== "string"
+  ) {
+    throw new RangeError("malformed anchor leaf payload");
+  }
+  return { uptoId, tipHash, anchoredAt };
+}
+
+/**
+ * Sign an anchor leaf as COSE_Sign1 (externalAad = anchor content type, so
+ * neither a receipt nor a tree-head signature can be replayed as an anchor
+ * entry and vice versa).
+ */
+export async function signAuditAnchorLeaf(
+  leaf: AuditAnchorLeafData,
+  privateKey: CryptoKey,
+  kid: string,
+): Promise<Uint8Array> {
+  const message = await coseSign1(privateKey, encodeAuditAnchorLeaf(leaf), {
+    kid,
+    externalAad: new TextEncoder().encode(AUDIT_ANCHOR_CONTENT_TYPE),
+  });
+  return cborEncodeSign1(message);
+}
+
+/** Verifies {@link signAuditAnchorLeaf}; `undefined` on any failure. */
+export async function verifyAuditAnchorLeaf(
+  coseBytes: Uint8Array,
+  publicKeyRaw: Uint8Array,
+): Promise<AuditAnchorLeafData | undefined> {
+  try {
+    const msg = cborDecodeSign1(coseBytes);
+    const ok = await coseSign1Verify(
+      msg,
+      publicKeyRaw,
+      new TextEncoder().encode(AUDIT_ANCHOR_CONTENT_TYPE),
+    );
+    return ok ? decodeAuditAnchorLeaf(msg.payload) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Append-only log (in-memory hot path + pluggable durable sink)
 // ---------------------------------------------------------------------------
 
@@ -641,6 +738,14 @@ export interface InclusionProofResult {
 export interface TransparencyLog {
   /** Append a receipt; returns its leaf entry. Idempotent per receipt id. */
   append(receiptId: string, coseBytes: Uint8Array): Promise<ReceiptLogPosition>;
+  /**
+   * Log an audit-chain anchor as a leaf (ADR 0068 (b), WS13-T09): signed
+   * with this log's key under the anchor content type and keyed under the
+   * reserved id `audit-anchor:<uptoId>`. Idempotent per anchor.
+   */
+  appendAuditAnchor(leaf: AuditAnchorLeafData): Promise<ReceiptLogPosition>;
+  /** How many logged entries are audit anchors (0 = receipts-only tree). */
+  anchorCount(): number;
   size(): number;
   entryByReceiptId(receiptId: string): ReceiptLogPosition | undefined;
   /** The logged receipt itself. */
@@ -704,6 +809,17 @@ export class InMemoryTransparencyLog implements TransparencyLog {
     return run;
   }
 
+  appendAuditAnchor(leaf: AuditAnchorLeafData): Promise<ReceiptLogEntry> {
+    const run = this.appending.then(async () =>
+      this.appendNow(
+        auditAnchorEntryId(leaf.uptoId),
+        await signAuditAnchorLeaf(leaf, this.privateKey, this.kid),
+      ),
+    );
+    this.appending = run.catch(() => {});
+    return run;
+  }
+
   private async appendNow(
     receiptId: string,
     coseBytes: Uint8Array,
@@ -760,6 +876,12 @@ export class InMemoryTransparencyLog implements TransparencyLog {
 
   size(): number {
     return this.entries.length;
+  }
+
+  anchorCount(): number {
+    let n = 0;
+    for (const entry of this.entries) if (isAuditAnchorEntry(entry.receiptId)) n += 1;
+    return n;
   }
 
   entryByReceiptId(receiptId: string): ReceiptLogEntry | undefined {

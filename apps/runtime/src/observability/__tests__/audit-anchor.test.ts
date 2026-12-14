@@ -17,6 +17,7 @@ import {
 } from "../audit-log.js";
 import { parseEvidenceSigningKey } from "../evidence-key.js";
 import type { TsaStamper } from "../audit-timestamp.js";
+import type { Logger } from "../logger.js";
 
 /** base64-encoded 32-byte Ed25519 seed for the evidence-key tests. */
 const SEED_B64 = Buffer.from(
@@ -246,5 +247,59 @@ describe("audit anchor TSA stamping (WS13-T06a/T06b)", () => {
     const anchor = await svc.anchorNow();
     expect(anchor?.timestamps).toBeUndefined();
     expect(await svc.restampPending()).toBe(0);
+  });
+});
+
+describe("audit anchor listeners (WS13-T09)", () => {
+  it("notifies listeners once per written anchor", async () => {
+    const log = new InMemoryAuditLog();
+    log.record({ actor: "a", action: "x" });
+    const svc = mustCreateAuditAnchorService(log, { secret: SECRET });
+    const seen: number[] = [];
+    svc.onAnchored((anchor) => {
+      seen.push(anchor.uptoId);
+    });
+    const anchor = await svc.anchorNow();
+    if (anchor === undefined) throw new Error("expected an anchor");
+    expect(seen).toEqual([anchor.uptoId]);
+    // An empty chain produces no anchor and no notification.
+    const empty = mustCreateAuditAnchorService(new InMemoryAuditLog(), {
+      secret: SECRET,
+    });
+    empty.onAnchored(() => {
+      throw new Error("must not be called");
+    });
+    expect(await empty.anchorNow()).toBeUndefined();
+  });
+
+  it("a throwing listener neither fails anchoring nor skips the others", async () => {
+    const log = new InMemoryAuditLog();
+    log.record({ actor: "a", action: "x" });
+    const warnings: unknown[] = [];
+    const logger: Logger = {
+      debug: () => {},
+      info: () => {},
+      warn: (msg: string, fields?: unknown) => {
+        warnings.push([msg, fields]);
+      },
+      error: () => {},
+      child: () => logger,
+    };
+    // Re-create with the logger so the failure is observable.
+    const svc2 = mustCreateAuditAnchorService(log, { secret: SECRET, logger });
+    const seen: string[] = [];
+    svc2.onAnchored(() => {
+      throw new Error("listener exploded");
+    });
+    svc2.onAnchored(async (anchor) => {
+      seen.push(`async:${anchor.uptoId}`);
+    });
+    const anchor = await svc2.anchorNow();
+    expect(anchor).toBeDefined();
+    expect(seen).toEqual([`async:${anchor?.uptoId}`]);
+    expect(warnings.length).toBe(1);
+    expect((warnings[0] as [string, unknown])[0]).toContain("listener failed");
+    // The anchor is still the service's latest and still verifies.
+    expect((await svc2.verifyLatest()).verified).toBe(true);
   });
 });

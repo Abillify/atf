@@ -31,6 +31,7 @@ import type { ReceiptSaltStore } from "../receipts/commitments.js";
 import type { ReceiptStore } from "../receipts/receipt-store.js";
 import {
   decodeTreeHead,
+  isAuditAnchorEntry,
   type InclusionProofResult,
   type SignedTreeHead,
   type TransparencyLog,
@@ -58,11 +59,14 @@ function principalTenant(
  * The wire form of a sealed head. `timestamps` appears only when the head
  * carries RFC 3161 tokens (ADR 0068, WS13-T08) — without `TSA_URLS` the
  * response is byte-identical to an untimestamped deployment (D-03).
+ * `anchor_count` appears only once the tree actually contains audit-anchor
+ * entries (WS13-T09), so a receipts-only tree answers exactly as before.
  */
-function jsonTreeHead(head: SignedTreeHead) {
+function jsonTreeHead(head: SignedTreeHead, anchorCount = 0) {
   return {
     tree_size: head.treeSize,
     cose_base64: base64UrlEncode(head.coseBytes),
+    ...(anchorCount > 0 ? { anchor_count: anchorCount } : {}),
     ...(head.timestamps !== undefined
       ? {
           timestamps: head.timestamps.map((t) => ({
@@ -133,6 +137,9 @@ export function createReceiptsRouter(deps: ReceiptsRouterDeps): Hono<AuthContext
   async function resolveReceipt(
     receiptId: string,
   ): Promise<SignedDecisionReceipt | undefined> {
+    // Audit-chain anchor entries (ADR 0068 (b)) live in the same log under a
+    // reserved id namespace; the receipt API resolves only plain ids.
+    if (isAuditAnchorEntry(receiptId)) return undefined;
     const live = receiptStore.get(receiptId);
     if (live !== undefined) return live;
     if (transparencyLog?.entryByReceiptId(receiptId) === undefined) return undefined;
@@ -276,7 +283,7 @@ export function createReceiptsRouter(deps: ReceiptsRouterDeps): Hono<AuthContext
         tree_size: proof.treeSize,
         node_hashes: proof.nodeHashes,
       },
-      tree_head: jsonTreeHead(head),
+      tree_head: jsonTreeHead(head, transparencyLog.anchorCount()),
     });
   });
 
@@ -300,7 +307,7 @@ export function createReceiptsRouter(deps: ReceiptsRouterDeps): Hono<AuthContext
       if (head === undefined) {
         return ctx.json(error("No tree head has been sealed yet.", "not_found_error"), 404);
       }
-      return ctx.json(jsonTreeHead(head));
+      return ctx.json(jsonTreeHead(head, transparencyLog.anchorCount()));
     }
     const first = Number(ctx.req.query("first"));
     const second = Number(ctx.req.query("second"));

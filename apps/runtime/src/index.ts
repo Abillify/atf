@@ -925,6 +925,33 @@ if (import.meta.main) {
         )
       : undefined;
   treeHeadSealer?.start();
+  // Audit anchors become transparency-log entries (ADR 0068 (b), WS13-T09):
+  // the witness, the sealed heads and the consistency proofs then cover both
+  // artifact kinds. Mirroring is additive — a failed append never affects
+  // anchoring — and idempotent per anchor, so the catch-up below cannot
+  // duplicate. Without a transparency log (no receipt key) nothing changes.
+  if (transparencyLog !== undefined && auditAnchor !== undefined) {
+    const log = transparencyLog;
+    auditAnchor.onAnchored(async (anchor) => {
+      await log.appendAuditAnchor({
+        uptoId: anchor.uptoId,
+        tipHash: anchor.tipHash,
+        anchoredAt: anchor.anchoredAt,
+      });
+    });
+    const lastAnchor = auditAnchor.status().latest;
+    if (lastAnchor !== undefined) {
+      void log
+        .appendAuditAnchor({
+          uptoId: lastAnchor.uptoId,
+          tipHash: lastAnchor.tipHash,
+          anchoredAt: lastAnchor.anchoredAt,
+        })
+        .catch(() => {
+          // The next anchor retries; anchoring itself is unaffected.
+        });
+    }
+  }
   const receiptDeps =
     receiptSigningKey !== undefined
       ? {

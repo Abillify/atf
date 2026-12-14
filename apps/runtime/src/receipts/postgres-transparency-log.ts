@@ -40,11 +40,15 @@ import {
   decodeTreeHead,
   equalBytes,
   hexToBytes,
+  isAuditAnchorEntry,
+  auditAnchorEntryId,
   MerkleTree,
   merkleLeafHash,
   parseHeadTimestamps,
+  signAuditAnchorLeaf,
   signTreeHead,
   stampSealedHead,
+  type AuditAnchorLeafData,
   type InclusionProofResult,
   type MerkleTreeHeadData,
   type ReceiptLogPosition,
@@ -87,6 +91,8 @@ interface HeadRow {
 export class PostgresTransparencyLog implements TransparencyLog {
   private readonly byReceiptId = new Map<string, ReceiptLogPosition>();
   private readonly heads: SignedTreeHead[] = [];
+  /** Logged entries in the anchor id namespace (ADR 0068 (b)). */
+  private anchors = 0;
   /** Highest `receipt_log.seq` mirrored so far. */
   private lastSeq = 0;
   /** Highest `receipt_tree_heads.id` examined so far. */
@@ -146,6 +152,7 @@ export class PostgresTransparencyLog implements TransparencyLog {
           };
           await this.tree.append(entry.leafHash);
           this.byReceiptId.set(entry.receiptId, entry);
+          if (isAuditAnchorEntry(entry.receiptId)) this.anchors += 1;
         }
         this.lastSeq = Math.max(this.lastSeq, Number(row.seq));
       }
@@ -207,6 +214,15 @@ export class PostgresTransparencyLog implements TransparencyLog {
       );
     }
     return entry;
+  }
+
+  /**
+   * Audit anchors share the receipt append path (ADR 0068 (b)): same lock,
+   * same table, reserved `audit-anchor:` id — no schema change.
+   */
+  async appendAuditAnchor(leaf: AuditAnchorLeafData): Promise<ReceiptLogPosition> {
+    const coseBytes = await signAuditAnchorLeaf(leaf, this.privateKey, this.kid);
+    return this.append(auditAnchorEntryId(leaf.uptoId), coseBytes);
   }
 
   /**
@@ -278,6 +294,10 @@ export class PostgresTransparencyLog implements TransparencyLog {
 
   size(): number {
     return this.tree.size;
+  }
+
+  anchorCount(): number {
+    return this.anchors;
   }
 
   entryByReceiptId(receiptId: string): ReceiptLogPosition | undefined {
