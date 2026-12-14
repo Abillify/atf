@@ -126,7 +126,7 @@ describe("GET /admin/flows/:id/aibom", () => {
     expect(res.status).toBe(200);
     const doc = (await res.json()) as Record<string, unknown>;
     const signature = doc["signature"] as { algorithm: string; keyId: string; value: string };
-    expect(signature.algorithm).toBe("EdDSA");
+    expect(signature.algorithm).toBe("Ed25519");
     expect(signature.keyId).toBe(key!.kid);
     expect(verifyFlowAibomSignature(doc, key!.publicKeyRaw)).toBe(true);
     // A different key must not verify.

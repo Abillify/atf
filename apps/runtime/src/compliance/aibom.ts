@@ -562,10 +562,15 @@ const ExternalReferenceSchema = z
   })
   .strict();
 
-/** Signature member: JSF shape over Ed25519 (same key as evidence bundles). */
+/**
+ * Signature member: JSF shape over Ed25519 (same key as evidence bundles).
+ * JSF requires the explicit Ed* algorithm name — unlike JWA/JWS it does not
+ * allow the generic "EdDSA" — so the official CycloneDX 1.6 schema (which
+ * embeds jsf-0.82) only accepts "Ed25519" here.
+ */
 export const AibomSignatureSchema = z
   .object({
-    algorithm: z.literal("EdDSA"),
+    algorithm: z.literal("Ed25519"),
     keyId: z.string().min(1).optional(),
     value: z.string().min(1),
   })
@@ -638,7 +643,7 @@ export function signFlowAibom(
   return {
     ...doc,
     signature: {
-      algorithm: "EdDSA",
+      algorithm: "Ed25519",
       keyId: key.kid,
       value: signEvidenceBytes(key, aibomSigningBytes(doc)),
     },

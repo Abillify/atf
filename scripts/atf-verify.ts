@@ -2274,7 +2274,9 @@ async function runAibom(opts: CliOptions): Promise<AibomVerifyReport> {
   if (signature === undefined) {
     errors.push("AI-BOM is not signed");
   } else {
-    if (signature.algorithm !== undefined && signature.algorithm !== "EdDSA") {
+    // JSF (the shape CycloneDX 1.6 mandates for `signature`) uses the explicit
+    // Ed* name, not the generic JWA "EdDSA".
+    if (signature.algorithm !== undefined && signature.algorithm !== "Ed25519") {
       errors.push(`unsupported signature algorithm: ${String(signature.algorithm)}`);
     }
     const signingBytes = Buffer.from(aibomSigningBytes(doc), "utf8");
@@ -2369,7 +2371,7 @@ async function runAibom(opts: CliOptions): Promise<AibomVerifyReport> {
     receipt_digest: receiptDigest,
     digest_match: digestMatch,
     algorithm:
-      typeof signature?.algorithm === "string" ? signature.algorithm : "EdDSA",
+      typeof signature?.algorithm === "string" ? signature.algorithm : "Ed25519",
     kid: kid ?? null,
     signature_valid: signatureValid,
     verifier: opts.jwks,

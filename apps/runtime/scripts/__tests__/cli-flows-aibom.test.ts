@@ -104,7 +104,7 @@ describe("cli flows aibom", () => {
     const doc = JSON.parse(readFileSync(outFile, "utf8")) as Record<string, unknown>;
     expect(FlowAibomSchema.safeParse(doc).success).toBe(true);
     const signature = doc["signature"] as { algorithm: string; value: string };
-    expect(signature.algorithm).toBe("EdDSA");
+    expect(signature.algorithm).toBe("Ed25519");
     const key = parseEvidenceSigningKey(readFileSync(keyFile, "utf8").trim());
     expect(verifyFlowAibomSignature(doc, key!.publicKeyRaw)).toBe(true);
     expect(aibomContentDigest(doc)).toMatch(/^sha256:[0-9a-f]{64}$/);

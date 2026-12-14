@@ -76,7 +76,8 @@ dependency, which is the pattern to follow.
 5. **Signed with the evidence key, as a separate artifact.** The BOM document is
    signed the way the flow-release receipt is: Ed25519 over the canonical JSON
    (`canonicalizeForBundleHash`) of the document without its `signature` member,
-   recorded in the CycloneDX top-level `signature` (JSF shape, `alg=EdDSA`, `kid`).
+   recorded in the CycloneDX top-level `signature` (JSF shape, `alg=Ed25519` —
+   JSF requires the explicit Ed* name, not the generic `EdDSA` — plus `keyId`).
    It is *not* embedded in the decision receipt and *not* part of the product
    SBOM: the product SBOM describes the platform build and changes per build; the
    AI-BOM describes one flow revision and changes per flow, policy or provider

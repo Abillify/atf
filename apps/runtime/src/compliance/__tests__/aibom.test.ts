@@ -358,7 +358,7 @@ describe("signing (ADR-0069 decision 5)", () => {
       verifyFlowAibomSignature(
         {
           ...buildFlowAibom({ flow: sampleFlow(), timestamp: TS }),
-          signature: { algorithm: "EdDSA", value: "!!not base64url!!" },
+          signature: { algorithm: "Ed25519", value: "!!not base64url!!" },
         },
         key.publicKeyRaw,
       ),
