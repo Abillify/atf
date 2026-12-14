@@ -67,6 +67,12 @@ releases:
   matches the code, and the threat model splits the cross-tenant escalation row into a Runtime row
   (RLS by default, residual: a `BYPASSRLS` role) and a Search row (application scoping only until
   ADR 0061).
+- **Compatibility** (ADR 0066): `docs/COMPATIBILITY.md` is generated from the services' own
+  health-report constants and the contract packages' versions (`bun run compat-reference`),
+  stating the product window (same major, at most two minors; same minor before 1.0.0), the
+  wire version of every cross-service contract with its accept lists, and a pairwise verdict
+  per service pair. `bun run compat-reference:check` fails CI when the file is stale, so the
+  matrix cannot drift from the constants that decide compatibility at runtime.
 
 ## [0.37.0] - 2026-12-11
 
