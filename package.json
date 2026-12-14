@@ -33,6 +33,8 @@
 		"supply-chain:images": "bun run scripts/generate-image-supply-chain.ts",
 		"config-reference": "bun run scripts/generate-config-reference.ts",
 		"config-reference:check": "bun run scripts/generate-config-reference.ts --check",
+		"manifest-schema": "bun run packages/deployment-manifest/scripts/generate-schema.ts",
+		"manifest-schema:check": "bun run packages/deployment-manifest/scripts/generate-schema.ts --check",
 		"eval:fixture": "bun run scripts/eval/golden-set/build-fixture.ts",
 		"eval:retrieval": "bun run scripts/eval/retrieval.ts",
 		"eval:retrieval:de": "bun run scripts/eval/retrieval.ts --fixture scripts/eval/golden-set/de-morphology.v1.json",

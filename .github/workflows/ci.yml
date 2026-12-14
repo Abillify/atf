@@ -114,6 +114,12 @@ jobs:
       - name: Configuration reference is current
         run: bun run config-reference:check
 
+      # ADR 0065: packages/deployment-manifest/schema.json is generated from the
+      # Zod manifest schema; a stale copy would let editors validate atf.yaml
+      # against a shape the generator no longer accepts.
+      - name: Deployment manifest schema is current
+        run: bun run manifest-schema:check
+
       - name: Configuration essentials match the reference
         run: bun run check:config-essentials
 

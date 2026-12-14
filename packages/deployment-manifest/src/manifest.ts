@@ -48,7 +48,7 @@ const presetSchema = z.enum([
  */
 const secretRefSchema = z
   .string()
-  .refine((v) => /^file:\S/.test(v) || /^env:[A-Z_][A-Z0-9_]*$/.test(v), {
+  .regex(/^(file:\S+|env:[A-Z_][A-Z0-9_]*)$/, {
     message:
       'secret must be a reference: "file:/path" or "env:VAR_NAME" (never a literal value)',
   });

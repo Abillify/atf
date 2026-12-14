@@ -10,7 +10,9 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "build": "bun build ./src/index.ts --outdir ./dist --target bun"
+    "build": "bun build ./src/index.ts --outdir ./dist --target bun",
+    "schema": "bun run scripts/generate-schema.ts",
+    "schema:check": "bun run scripts/generate-schema.ts --check"
   },
   "dependencies": {"zod": "4.6.7"},
   "devDependencies": {"@types/bun": "1.4.4", "typescript": "7.0.2"}
