@@ -124,11 +124,11 @@ describe("formatSummary", () => {
   it("lists files and surfaces overrides", () => {
     const dir = tempDir();
     try {
-      const withOverride = `${MANIFEST}\noverrides:\n  runtime:\n    RETRIEVAL_CACHE_TTL_MS: "60000"\n`;
+      const withOverride = `${MANIFEST}\noverrides:\n  runtime:\n    EMBEDDING_CACHE_TTL_SECONDS: "600"\n`;
       const deployment = renderToFilesystem(withOverride, dir);
       const summary = formatSummary(deployment);
       expect(summary).toContain("runtime.env");
-      expect(summary).toContain("runtime.RETRIEVAL_CACHE_TTL_MS");
+      expect(summary).toContain("runtime.EMBEDDING_CACHE_TTL_SECONDS");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

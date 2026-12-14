@@ -192,6 +192,11 @@ jobs:
           # ADR 0066: the compatibility matrix generator (fail-closed rules,
           # deterministic output) is tested alongside the other generators.
           bun run compat-reference:test
+          # ADR 0065: the atf-config compiler (deterministic render, validation
+          # before write) plus the mapping-completeness test asserting every
+          # generated variable exists in the owning service's reference section.
+          bun run atf-config:test
+          bun test ./scripts/atf-config-mapping.test.ts
           # Smoke test of the standalone binary the release workflow ships.
           bun run atf-verify:build
           ./dist/bin/atf-verify --help >/dev/null
