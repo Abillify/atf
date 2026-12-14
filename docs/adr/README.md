@@ -72,6 +72,7 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0060 | [Who approves: an approver rule per tool](0060-approver-rule-per-tool.md) | Proposed  |
 | 0061 | [Row level security in Search](0061-row-level-security-in-search.md) | Proposed  |
 | 0062 | [Support period and vulnerability handling](0062-support-period-and-vulnerability-handling.md) | Proposed  |
+| 0066 | [Service compatibility window](0066-service-compatibility-window.md) | Accepted  |
 
 ## Conventions
 
