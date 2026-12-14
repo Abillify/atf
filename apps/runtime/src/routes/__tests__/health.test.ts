@@ -12,6 +12,7 @@ import {
   type RedisProbeClient,
   type ReadinessResponse,
 } from "../health.js";
+import { SERVICE_CONTRACTS, SERVICE_VERSION } from "../../service-info.js";
 import type { FlowRegistry } from "../../graph/flow-parser.js";
 import type { Database } from "../../db/database.js";
 
@@ -101,6 +102,27 @@ describe("GET /health", () => {
     const app = buildApp(createHealthRouter(makeFlowRegistry([])));
     const res = await app.request("/health");
     expect(res.status).toBe(200);
+  });
+
+  it("reports the product version and the contract wire versions (ADR 0066)", async () => {
+    const app = buildApp(createHealthRouter());
+    const res = await app.request("/health");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      version: string;
+      contracts: readonly { name: string; version: string; accepted?: readonly string[] }[];
+    };
+    expect(body.version).toBe(SERVICE_VERSION);
+    expect(body.contracts).toEqual(SERVICE_CONTRACTS);
+    // Version identifiers only — the unauthenticated probe must not carry
+    // anything beyond name/version (and the accept list where declared).
+    for (const contract of body.contracts) {
+      expect(Object.keys(contract).sort()).toEqual(
+        contract.accepted === undefined
+          ? ["name", "version"]
+          : ["accepted", "name", "version"],
+      );
+    }
   });
 });
 

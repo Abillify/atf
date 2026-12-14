@@ -30,6 +30,7 @@
 import { Hono } from "hono";
 import type { FlowRegistry } from "../graph/flow-parser.js";
 import type { Database } from "../db/database.js";
+import { SERVICE_CONTRACTS, SERVICE_VERSION } from "../service-info.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -264,9 +265,17 @@ export function createHealthRouter(
 
   // -------------------------------------------------------------------------
   // GET /health — legacy endpoint, always 200 (backward compatible)
+  //
+  // Carries the version identity of this build (ADR 0066): the product
+  // version plus the wire versions of every cross-service contract this
+  // service speaks. Identifiers only — the endpoint is unauthenticated.
   // -------------------------------------------------------------------------
   router.get("/health", (ctx) => {
-    const body: Record<string, unknown> = { status: "ok" };
+    const body: Record<string, unknown> = {
+      status: "ok",
+      version: SERVICE_VERSION,
+      contracts: SERVICE_CONTRACTS,
+    };
     if (options?.authDisabled === true) body.auth = "disabled";
     if (flowRegistry !== undefined) {
       const flows = flowRegistry.list();

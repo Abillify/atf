@@ -16,6 +16,8 @@ import { z } from "zod";
 
 /** Contract identity, for logging and diagnostics. */
 export const ERASURE_CONTRACT_ID = "atf-erasure/1.0.0" as const;
+/** Canonical wire name of this contract (ADR 0066 decision 2). */
+export const ERASURE_CONTRACT_NAME = "atf-erasure" as const;
 export const ERASURE_CONTRACT_VERSION = "1.0.0" as const;
 
 /**

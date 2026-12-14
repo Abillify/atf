@@ -3,6 +3,8 @@
 
 import { z } from "zod";
 
+/** Canonical wire name of this contract (ADR 0066 decision 2). */
+export const TRANSACTION_CONTRACT_NAME = "atf-transaction" as const;
 export const TRANSACTION_CONTRACT_VERSION = "1.0.0" as const;
 export const TransactionV1Schema = z.object({
   version: z.literal(TRANSACTION_CONTRACT_VERSION),

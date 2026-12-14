@@ -43,6 +43,15 @@ releases:
   upgrades, and links the Article 14 reporting runbook (24 h / 72 h / 14 d via
   ENISA's Single Reporting Platform). **Draft pending legal review** — see ADR
   0062's open question.
+- **Compatibility** (ADR 0066): every service now publishes its version identity
+  on its health probe — the product `version` plus the wire `version` of each
+  cross-service contract it speaks (`contracts`, name/version and an `accepted`
+  list where the contract package declares one). Runtime `/health`, Search
+  `/health`, Extract `/health` (the legacy `contract` field stays) and Gate
+  `/healthz` all carry it, so a mixed-version deployment can be inspected
+  without a config dump. The shared classification lives in
+  `@atf/contract-adapter` (`isWithinProductWindow`, `isWireCompatible`,
+  `classifyPeer`).
 
 ### Docs
 

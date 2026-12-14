@@ -4,6 +4,13 @@
 import { z } from "zod";
 
 /**
+ * Canonical wire name of this contract (ADR 0066 decision 2). The name is
+ * stable across versions; {@link SUPPORTED_IDENTITY_PRINCIPAL_CONTRACT_VERSIONS}
+ * carries the versions a peer still accepts.
+ */
+export const IDENTITY_PRINCIPAL_CONTRACT_NAME = "atf-identity-principal" as const;
+
+/**
  * Current identity-principal contract version.
  *
  * 1.1.0 adds the optional {@link ActorSchema} `actor` field (RFC 8693 `act`

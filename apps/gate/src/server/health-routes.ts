@@ -3,6 +3,7 @@
 
 import type { Express } from "express";
 import { logger } from "../logger.ts";
+import { SERVICE_CONTRACTS, SERVICE_VERSION } from "../service-info.ts";
 
 interface HealthDatabase {
   names(): string[];
@@ -29,7 +30,17 @@ export function installHealthRoutes(
   },
 ): void {
   const authField = dependencies.authDisabled === true ? { auth: "disabled" } : {};
-  app.get("/healthz", (_req, res) => res.json({ status: "ok", ...authField }));
+  // Version identity (ADR 0066): the unauthenticated probe carries the product
+  // version plus the wire versions of every cross-service contract this service
+  // speaks — identifiers only, never anything derived from request state.
+  app.get("/healthz", (_req, res) =>
+    res.json({
+      status: "ok",
+      ...authField,
+      version: SERVICE_VERSION,
+      contracts: SERVICE_CONTRACTS,
+    }),
+  );
   app.get("/readyz", async (_req, res) => {
     const databases = dependencies.db.names();
     const timeoutMs = 2_000;

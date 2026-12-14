@@ -41,6 +41,7 @@ import type { WorkQueue } from "../queue.js";
 import type { VisionClient } from "../vision/client.js";
 import type { SearchClient } from "../search-client.js";
 import { formatByMimeType, supportedMimeTypes } from "../formats.js";
+import { SERVICE_CONTRACTS, SERVICE_VERSION } from "../service-info.js";
 
 /** Binaries do not appear at runtime; a failed probe stays true for a while. */
 const BINARY_TTL_MS = 300_000;
@@ -236,6 +237,10 @@ export function createHealthHandler(deps: HealthHandlerDeps): RequestHandler {
       res.status(healthy ? 200 : 503).json({
         status: healthy ? "ok" : "unhealthy",
         ...(deps.authDisabled === true ? { auth: "disabled" } : {}),
+        // Version identity (ADR 0066). The legacy `contract` field below is
+        // the v1 contract id and stays for existing integrations.
+        version: SERVICE_VERSION,
+        contracts: SERVICE_CONTRACTS,
         contract: EXTRACT_CONTRACT_ID,
         uptime_seconds: Math.round(process.uptime()),
         queue: queue.state(),
