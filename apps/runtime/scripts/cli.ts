@@ -95,6 +95,8 @@ import {
 } from "../src/observability/evidence-key.js";
 import type { FlowDefinition } from "../src/types/flow.js";
 import { ToolAuthzPolicySchema } from "../src/graph/tool-authz.js";
+import { loadCedar } from "../src/graph/cedar/cedar-engine.js";
+import { buildCedarExport, writeCedarExport } from "../src/graph/cedar/cedar-export.js";
 import { collectCalls, suggestPolicy, type RecordedCall } from "../src/policy/policy-suggest.js";
 import { resolvePolicyChain } from "../src/compliance/policy-resolver.js";
 import {
@@ -177,6 +179,8 @@ interface ParsedArgs {
   toolsFile?: string;
   /** policy prove: tool-authorization policy (default `<flows-dir>/tool-authz.json`). */
   toolAuthzFile?: string;
+  /** policy export: directory to write the Cedar analysis bundle to. */
+  cedarExportDir?: string;
   /** policy prove: compliance policy (default `<flows-dir>/compliance-policy.*`). */
   compliancePolicyFile?: string;
   /** policy prove: providers that count as local. */
@@ -235,6 +239,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (a === "--invariants" && i + 1 < args.length) { result.invariants = args[++i] ?? ""; i++; continue; }
     if (a === "--tools" && i + 1 < args.length) { result.toolsFile = args[++i] ?? ""; i++; continue; }
     if (a === "--tool-authz" && i + 1 < args.length) { result.toolAuthzFile = args[++i] ?? ""; i++; continue; }
+    if (a === "--cedar" && i + 1 < args.length) { result.cedarExportDir = args[++i] ?? ""; i++; continue; }
     if (a === "--traces" && i + 1 < args.length) { result.tracesPath = args[++i] ?? ""; i++; continue; }
     if (a === "--compliance-policy" && i + 1 < args.length) { result.compliancePolicyFile = args[++i] ?? ""; i++; continue; }
     if (a === "--local-providers" && i + 1 < args.length) { result.localProviders = args[++i] ?? ""; i++; continue; }
@@ -2112,6 +2117,46 @@ async function cmdPolicyProve(args: ParsedArgs): Promise<number> {
   return report.verdict === "holds" ? 0 : 1;
 }
 
+/**
+ * policy export --cedar: write the tool-authorization policy as a Cedar
+ * analysis bundle (policy sets + schema, ADR 0067) for the symbolic checker.
+ * Exit 0 = written, 2 = usage or input error.
+ */
+function cmdPolicyExport(args: ParsedArgs): number {
+  const usage = (message: string): number => {
+    console.error(`${fail} ${message}`);
+    return 2;
+  };
+  const dir = args.cedarExportDir;
+  if (dir === undefined || dir === "") {
+    return usage('Usage: policy export --cedar <dir> [--tool-authz <file>] [--json]');
+  }
+  const authzFile = args.toolAuthzFile ?? path.join(args.flowsDir ?? "flows", "tool-authz.json");
+  let toolAuthz: ReturnType<typeof ToolAuthzPolicySchema.parse>;
+  try {
+    const text = fs.readFileSync(authzFile, "utf8");
+    toolAuthz = ToolAuthzPolicySchema.parse(JSON.parse(text));
+  } catch (err) {
+    return usage(`Cannot read the tool-authorization policy ${authzFile}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  let document: ReturnType<typeof buildCedarExport>;
+  try {
+    document = buildCedarExport(toolAuthz, loadCedar());
+  } catch (err) {
+    return usage(`The policy cannot be exported: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const written = writeCedarExport(dir, document);
+  if (args.json) {
+    console.log(JSON.stringify({ ...document, written }, null, 2));
+  } else {
+    for (const file of written) console.log(`${ok} ${file}`);
+    console.log(
+      `${ok} ${bold("policy export")} — ${document.sets.length} policy set(s), ${document.arguments.length} argument(s), Cedar SDK ${document.cedar.sdk}`,
+    );
+  }
+  return 0;
+}
+
 // ---------------------------------------------------------------------------
 // judge calibrate
 // ---------------------------------------------------------------------------
@@ -2178,6 +2223,7 @@ ${bold("Commands:")}
   ${bold("bench capture")}                 Turn executions into bench cases for flows release (--execution or --rejected, --out, --append, --allow-raw)
   ${bold("policy suggest")}               Suggest a tool policy in observe mode from exported debug traces (--traces, --tools, --out)
   ${bold("policy prove")}                 Check invariants over tools, flows and policies by bounded enumeration (--invariants, --flows-dir, --tools, --signing-key-file, --out)
+  ${bold("policy export --cedar")}        Write the tool policy as a Cedar bundle (policy sets + schema) for symbolic verification (--tool-authz)
   ${bold("judge calibrate")}              Score judge verdicts against human labels: Cohen's κ + Spearman ρ (--labels <file>)
 
 ${bold("Options:")}
@@ -2203,6 +2249,7 @@ ${bold("Options:")}
   --invariants <file>               Invariants to check (policy prove)
   --tools <file>                    Tool inventory with annotations, e.g. saved tools/list results (policy prove)
   --tool-authz <file>, --compliance-policy <file>  Policies to check; default: tool-authz.json and compliance-policy.* in --flows-dir (policy prove)
+  --cedar <dir>                       Output directory for the Cedar analysis bundle (policy export --cedar)
   --local-providers <a,b>           Providers that count as local, default ollama (policy prove)
   --approval-require-tools <a,b>    The runtime's APPROVAL_REQUIRE_TOOLS (policy prove)
   --json                            Output raw JSON
@@ -2313,8 +2360,10 @@ async function main(): Promise<void> {
         exitCode = await cmdPolicyProve(args);
       } else if (sub === "suggest") {
         exitCode = cmdPolicySuggest(args);
+      } else if (sub === "export") {
+        exitCode = cmdPolicyExport(args);
       } else {
-        console.error(`${fail} Unknown policy subcommand: ${sub ?? "(none)"} — expected "prove" or "suggest"`);
+        console.error(`${fail} Unknown policy subcommand: ${sub ?? "(none)"} — expected "prove", "suggest" or "export"`);
         showHelp();
         exitCode = 1;
       }
