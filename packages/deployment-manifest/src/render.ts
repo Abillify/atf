@@ -391,5 +391,8 @@ export function formatEnvFile(env: RenderedEnv): string {
     .sort()
     .map((name) => `${name}=${formatEnvValue(env.vars[name] ?? "")}`);
   const sections = [header, commentLines, varLines].filter((s) => s.length > 0);
-  return `${sections.join("\n\n")}\n`;
+  // Join line-by-line inside a section, blank line between sections. A plain
+  // `sections.join` would stringify each line array with commas and collapse
+  // the file into one line — every variable must sit on its own line.
+  return `${sections.map((s) => s.join("\n")).join("\n\n")}\n`;
 }

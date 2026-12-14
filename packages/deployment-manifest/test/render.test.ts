@@ -164,6 +164,25 @@ describe("renderDeployment", () => {
     expect(names).toEqual([...names].sort());
   });
 
+  test("every variable sits on its own line and round-trips through a KEY=VALUE parser", () => {
+    // Regression: joining the sections themselves (instead of their lines)
+    // collapsed the whole file into one comma-separated line, which a dotenv
+    // parser reads as a single bogus variable.
+    const env = byFile.get("runtime.env") ?? deployment.env[0];
+    const text = formatEnvFile(env);
+    const varLines = text.split("\n").filter((l) => /^[A-Z0-9_]+=/.test(l));
+    expect(varLines).toHaveLength(Object.keys(env.vars).length);
+    for (const line of varLines) {
+      const name = line.slice(0, line.indexOf("="));
+      expect(env.vars[name]).toBeDefined();
+    }
+    // The header comment and the variables are separate lines.
+    expect(text.split("\n")[0]).toBe(
+      "# Generated from atf.yaml by atf-config — do not edit; regenerate instead.",
+    );
+    expect(text).toContain("\nATF_PROFILE=production\n");
+  });
+
   test("a gate YAML fragment is rendered for oauth + proxy + isolation", () => {
     const fragment = deployment.gateFragments.find((f) => f.gateName === "crm");
     expect(fragment?.yaml).toContain("mode: oauth");
