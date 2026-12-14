@@ -21,6 +21,9 @@
         "build": "bun build ./src/index.ts ./src/browser.ts --outdir ./dist --target bun"
     },
     "dependencies": {
+        "@peculiar/asn1-cms": "3.1.0",
+        "@peculiar/asn1-schema": "3.1.0",
+        "@peculiar/asn1-x509": "3.1.0",
         "jose": "6.2.19",
         "undici": "8.12.4"
     },
