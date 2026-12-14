@@ -144,6 +144,12 @@ export interface InferenceRouteDeps {
   evidenceKey?: Ed25519EvidenceKey;
   /** Sessions of external agents (ADR 0049); present only with EXTERNAL_AGENTS_FILE. */
   agentSessions?: AgentSessions;
+  /**
+   * Latest peer version state for `/health/ready` (ADR 0066 decision 4).
+   * Present only when PEER_HEALTH_URLS is configured; the composition root
+   * owns the checker and its lifecycle.
+   */
+  peerVersions?: () => { status: "ok" | "warn" | "fail"; summary: string };
 }
 
 /**
@@ -252,6 +258,9 @@ export async function registerInferenceRoutes(
       },
       // An instance without authentication says so on /health.
       authDisabled: config.authnMode === "disabled",
+      // ADR 0066 decision 4: peer version compatibility (contract-incompatible
+      // peers flip readiness; unreachable/outside-window stay informational).
+      ...(deps.peerVersions !== undefined ? { peerVersions: deps.peerVersions } : {}),
     }),
   );
   // Req 7.11: public JWKS for asymmetrically signed transaction tokens

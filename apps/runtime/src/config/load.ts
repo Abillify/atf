@@ -654,6 +654,9 @@ export function loadConfig(): AppConfig {
     gitopsEnabled: env.GITOPS_ENABLED,
     gitopsWebhookSecret: env.GITOPS_WEBHOOK_SECRET,
     gitopsBranch: env.GITOPS_BRANCH,
+    peerHealthUrls: env.PEER_HEALTH_URLS,
+    peerCheckIntervalMs: env.PEER_CHECK_INTERVAL_MS,
+    peerProbeTimeoutMs: env.PEER_PROBE_TIMEOUT_MS,
   };
 }
 

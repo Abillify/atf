@@ -1052,6 +1052,15 @@ export interface AppConfig {
   gitopsEnabled?: boolean;
   gitopsWebhookSecret?: string;
   gitopsBranch?: string;
+  /**
+   * Peer health endpoints checked for version compatibility (ADR 0066).
+   * Comma-separated URLs; each must serve the `{ version, contracts }` shape.
+   */
+  peerHealthUrls?: string[];
+  /** Interval (ms) between peer version probe rounds (`PEER_CHECK_INTERVAL_MS`). */
+  peerCheckIntervalMs?: number;
+  /** Per-peer probe timeout (ms) (`PEER_PROBE_TIMEOUT_MS`). */
+  peerProbeTimeoutMs?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -3832,4 +3841,33 @@ export const EnvSchema = z.object({
       }
       return result.data;
     }),
+  // ADR 0066: peer health endpoints the Runtime probes for version
+  // compatibility at startup and on an interval. Comma-separated URLs, each
+  // serving the `{ version, contracts }` report. Empty (default) disables the
+  // check. With EGRESS_ALLOWED_HOSTS active, the peer hosts must be listed
+  // there like every other destination.
+  PEER_HEALTH_URLS: z
+    .string()
+    .optional()
+    .transform((raw): string[] => {
+      if (raw === undefined || raw.trim() === "") return [];
+      return raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+    }),
+  /** Interval (ms) between peer version probe rounds (ADR 0066). Default 300000. */
+  PEER_CHECK_INTERVAL_MS: z.coerce
+    .number()
+    .int()
+    .min(5000)
+    .max(3_600_000)
+    .default(300_000),
+  /** Per-peer probe timeout in ms (ADR 0066). Default 2000. */
+  PEER_PROBE_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(100)
+    .max(10000)
+    .default(2_000),
 });

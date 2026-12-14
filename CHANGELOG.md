@@ -73,6 +73,14 @@ releases:
   wire version of every cross-service contract with its accept lists, and a pairwise verdict
   per service pair. `bun run compat-reference:check` fails CI when the file is stale, so the
   matrix cannot drift from the constants that decide compatibility at runtime.
+- **Runtime** (ADR 0066): `PEER_HEALTH_URLS` turns on the peer version check. The Runtime probes
+  each configured peer's health endpoint at startup and every `PEER_CHECK_INTERVAL_MS`
+  (per-probe timeout `PEER_PROBE_TIMEOUT_MS`), and applies the same window and wire rules as
+  `docs/COMPATIBILITY.md`. A peer outside the product window or unreachable logs once per state
+  change and shows up as a `peer_versions` posture check at `warn`; a peer speaking an
+  incompatible contract wire version fails the posture check and takes the replica out of
+  rotation through `/health/ready` (`peer_versions: unavailable`). Unreachable peers never
+  affect readiness on their own.
 
 ## [0.37.0] - 2026-12-11
 

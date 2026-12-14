@@ -182,6 +182,11 @@ export interface ManagementRouteDeps {
    * budget is shared across replicas instead of one counter per process.
    */
   rateLimitStore?: RateLimitStore;
+  /**
+   * Latest peer version state for the posture report (ADR 0066 decision 4).
+   * Present only when PEER_HEALTH_URLS is configured.
+   */
+  peerVersions?: () => { status: "ok" | "warn" | "fail"; details: readonly string[] };
 }
 
 export interface ManagementRoutesResult {
@@ -1229,6 +1234,9 @@ export async function registerManagementRoutes(
         operatorAuth,
         policyLoaded: () => compliancePolicyLoader.hasPolicy,
         flowLoadFailures: () => getFlowLoadFailures().length,
+        ...(deps.peerVersions !== undefined
+          ? { peerVersions: deps.peerVersions }
+          : {}),
       }),
     );
     logger.info("Governance posture report enabled at GET /monitoring/posture");

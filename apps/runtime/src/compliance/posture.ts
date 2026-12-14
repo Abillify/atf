@@ -68,6 +68,12 @@ export interface PostureContext {
   now?: Date;
   /** Environment for the production gate (default `process.env`; tests). */
   env?: Record<string, string | undefined>;
+  /**
+   * Latest peer version check state (ADR 0066 decision 4), read from the
+   * Runtime's peer checker. Absent when no peers are configured
+   * (`PEER_HEALTH_URLS` empty) — then no `peer_versions` check is reported.
+   */
+  peerVersions?: { status: "ok" | "warn" | "fail"; details: readonly string[] };
 }
 
 function worst(a: PostureStatus, b: PostureStatus): PostureStatus {
@@ -80,7 +86,8 @@ function worst(a: PostureStatus, b: PostureStatus): PostureStatus {
  *
  * Checks (in order): evidence key, anchors, egress, taint, disclosure,
  * policy, receipts, shared state, flow load, audit pseudonym pepper, PII
- * vault, approval gate, authentication mode, replicas.
+ * vault, approval gate, authentication mode, replicas, peer versions
+ * (ADR 0066, present only when `ctx.peerVersions` is provided).
  */
 export function buildPostureReport(
   config: AppConfig,
@@ -375,6 +382,24 @@ export function buildPostureReport(
       area: "replicas",
       status: "fail",
       message: `REPLICAS=${replicas} without REDIS_URL — rate limits, semaphores and caches diverge across replicas.`,
+    });
+  }
+
+  // ── Peer versions (ADR 0066) ─────────────────────────────────────────────
+  // Present only when peers are configured; the checker itself is a runtime
+  // fact injected through the context, like the flow-load ledger above.
+  if (ctx.peerVersions !== undefined) {
+    const peerStatus = ctx.peerVersions.status;
+    checks.push({
+      id: "peer_versions",
+      area: "compatibility",
+      status: peerStatus,
+      message:
+        peerStatus === "ok"
+          ? "All configured peers (PEER_HEALTH_URLS) are within the product window and speak compatible contract wire versions (ADR 0066)."
+          : peerStatus === "warn"
+            ? `Peer version check (ADR 0066): ${ctx.peerVersions.details.join("; ") || "the first probe has not completed yet"} — supported, but verify before the next release.`
+            : `Peer version check (ADR 0066): ${ctx.peerVersions.details.join("; ")} — a peer speaks a contract wire version this instance cannot; the replica is not ready.`,
     });
   }
 
