@@ -20,6 +20,15 @@ releases:
 
 ### Added
 
+- **Runtime** (ADR 0060, WS05-T25): a durable assistant run that waits on a tool
+  approval now posts an approval notification into the Rocket.Chat room it came
+  from. The notification is keyed by approval id, so a partial quorum ("1 of 2")
+  edits the same message instead of spamming, and it carries the effective
+  approver rule: under `self` the one-click approve/deny links decide, under
+  `other` or `{min: n}` the notification explains that approving needs a sign-in
+  in Control while the deny link stays usable (a capability link satisfies `self`
+  only). The `approval_progress` SSE event gained the effective rule, and
+  `approval_required` carries the decide URLs when `APPROVAL_BASE_URL` is set.
 - **Search** (ADR 0061): the row-level-security infrastructure for tenant-scoped
   database access. `withTenantClient(scope, op)` runs a query inside a
   transaction that sets `app.current_tenant` (or the explicit operator GUC) and

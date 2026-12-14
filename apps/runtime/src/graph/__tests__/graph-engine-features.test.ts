@@ -317,6 +317,9 @@ describe("approval gate (deterministic tool node)", () => {
     expect(at(progress, 0).received).toBe(1);
     expect(at(progress, 0).needed).toBe(2);
     expect(at(progress, 0).id).toBe(at(required, 0).id);
+    // WS05-T25: the effective rule rides on the progress event too, so
+    // durable channels (Rocket.Chat) can apply the T10 link semantics.
+    expect(at(progress, 0).required?.approvers).toEqual({ min: 2 });
   });
 });
 

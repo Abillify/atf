@@ -64,6 +64,7 @@ import {
   executionBudgetErrorOf,
 } from "../execution-budget.js";
 import {
+  effectiveRuleOf,
   sideEffectFreeApprovalGate,
   type ApprovalRegistry,
 } from "../approval-gate.js";
@@ -1446,6 +1447,14 @@ class GraphEngineServiceImpl implements GraphEngineService {
     const unregisterApprovalProgress = approvalProgressBus.register(
       executionId,
       (pending, summary) => {
+        // The effective rule rides along (WS05-T25) so durable channels
+        // (Rocket.Chat) can tell a one-click link apart from a sign-in-only
+        // notification — a capability link only satisfies `self` (T10).
+        // Same derivation as the `approval_required` chunk.
+        const rule = effectiveRuleOf(
+          pending.rule,
+          this.approvalGate?.serviceDefaultRule ?? { approvers: "self" },
+        );
         void onChunk({
           id: crypto.randomUUID(),
           object: "chat.completion.chunk",
@@ -1460,6 +1469,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
             needed: summary.needed,
             received: summary.received,
             updated_at: new Date().toISOString(),
+            required: { approvers: rule.approvers, scopes: rule.scopes },
           },
         }).catch(() => {
           /* client disconnected — progress is best-effort, see the bus */

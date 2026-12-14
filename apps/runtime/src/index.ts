@@ -980,6 +980,11 @@ if (import.meta.main) {
             contentLoggingResolver: createContentLoggingResolver(tenantStore),
           }
         : {}),
+      // WS05-T25: the Rocket.Chat approval notification uses the same
+      // message catalog (language) as the in-chat approval widget.
+      ...(config.approvalMessageLocale !== undefined
+        ? { approvalMessageLocale: config.approvalMessageLocale }
+        : {}),
       logger,
     });
   }

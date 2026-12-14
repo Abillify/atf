@@ -401,6 +401,15 @@ export interface ApprovalRequiredEvent {
   needed?: number;
   /** Distinct eligible approvals recorded so far (0 at request time). */
   received?: number;
+  /**
+   * Absolute one-click decide URLs (WS05-T25), present only when
+   * `APPROVAL_BASE_URL` is configured. A capability-link token inside them
+   * satisfies `self` only (ADR 0060, T10) — consumers must not offer the
+   * approve link as a working path under a stricter rule.
+   */
+  approve_url?: string;
+  /** See {@link ApprovalRequiredEvent.approve_url} (deny always works). */
+  deny_url?: string;
 }
 
 /** Payload of the `approval_progress` SSE chunk (partial quorum, ADR 0060). */
@@ -414,6 +423,15 @@ export interface ApprovalProgressEvent {
   /** Distinct eligible approvals recorded so far (>= 1, < needed). */
   received: number;
   updated_at: string;
+  /**
+   * Effective approver rule the progress is measured against (ADR 0060).
+   * Durable channels (Rocket.Chat, WS05-T25) need it to pick the right
+   * decide path: the one-click capability link satisfies `self` only, so a
+   * stricter rule must point at sign-in instead of offering the link.
+   * Absent on events produced before this field existed — consumers treat
+   * absent as "rule unknown" and fall back to the sign-in wording.
+   */
+  required?: ApprovalRequiredRule;
 }
 
 // ---------------------------------------------------------------------------
