@@ -1,8 +1,8 @@
 # Architecture
 
 ATF is a Bun workspace monorepo containing seven independently deployable applications and
-twelve shared packages — seven versioned contract packages plus `security-kit`, `observability`,
-`outpost-core`, `canonical-json` and `mcp-2026`. The applications communicate over documented HTTP and MCP interfaces
+thirteen shared packages — seven versioned contract packages plus `security-kit`, `observability`,
+`outpost-core`, `canonical-json`, `mcp-2026` and `deployment-manifest`. The applications communicate over documented HTTP and MCP interfaces
 only. None imports another's source, and none reads another's private configuration. Five
 applications form the server footprint (Runtime, Control, Search, Gate, Extract); the two
 Outpost applications run on the customer side and reach the platform through Extract's API.
@@ -310,8 +310,8 @@ another (ADR 0035). Gate and Search verify it with the shared `@atf/security-kit
 ## Shared packages
 
 `packages/` holds the messages that cross service boundaries, each as a versioned package
-with Zod validation and its own tests, plus five shared implementation packages
-(`security-kit`, `observability`, `outpost-core`, `canonical-json`, `mcp-2026`).
+with Zod validation and its own tests, plus six shared implementation packages
+(`security-kit`, `observability`, `outpost-core`, `canonical-json`, `mcp-2026`, `deployment-manifest`).
 
 | Package | Package version | Wire constant | Contract |
 | --- | --- | --- | --- |
@@ -337,7 +337,11 @@ it replaced, because these bytes back signed receipts, audit chains, and cache k
 `@atf/mcp-2026` (1.0.0, the shared MCP 2026-07-28 stateless-HTTP core — header validation,
 offset pagination, result envelopes, request-metadata merge, and deadline signals — used by
 the Gate server, the Search server, and the Runtime client so the three endpoints speak
-exactly one dialect).
+exactly one dialect), and
+`@atf/deployment-manifest` (0.1.0, the `atf.yaml` deployment manifest — schema, cross-service
+consistency rules, and the deterministic generator that compiles one declared deployment into
+the Runtime/Search/Extract env files, Gate env + config fragments, and Helm/Compose projections;
+the environment stays the runtime interface, the manifest is the declared source — ADR 0065).
 
 `integration/system` exercises their combined lifecycle without external infrastructure, which
 is what makes a contract break visible in CI rather than at deployment time.

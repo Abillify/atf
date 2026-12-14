@@ -20,6 +20,17 @@ releases:
 
 ### Added
 
+- **Deployment manifest** (ADR 0065): the new `@atf/deployment-manifest` package
+  (0.1.0) makes `atf.yaml` the declared configuration source for a deployment.
+  One manifest describes profile, preset, tenancy, identity, services, TLS,
+  signing keys, model providers and an `overrides` escape hatch, and compiles
+  deterministically into the Runtime/Search/Extract env files, per-Gate env and
+  config fragments, and Helm/Compose projections. Secrets stay references
+  (`file:` → `*_FILE` pointers, `env:` → read from the real environment, never
+  rendered); cross-service consistency (multi-tenancy vs. RLS overrides, native
+  TLS key pairs, Gate audiences) is checked in one pass before anything is
+  written. The environment remains the runtime interface — services read the
+  same variables, they are now generated from one source instead of hand-kept.
 - **Search** (ADR 0061): the row-level-security infrastructure for tenant-scoped
   database access. `withTenantClient(scope, op)` runs a query inside a
   transaction that sets `app.current_tenant` (or the explicit operator GUC) and
