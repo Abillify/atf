@@ -157,10 +157,11 @@ Behavioral rules, all downstream of the D-03 guardrail:
 
 ### Post-quantum (T12)
 
-Anchor entries in the transparency log inherit whatever signs the tree heads:
-with `RECEIPT_PQ_SIGNING_KEY` set, the head is hybrid Ed25519 + ML-DSA-65
-(ADR 0059), so anchors stored as log entries get post-quantum coverage through
-the log without a new knob. The RFC 3161 token itself is deliberately **not**
+Anchor entries in the transparency log inherit whatever signs the log root:
+with `RECEIPT_PQ_SIGNING_KEY` set, the Signed Statement over the root carries
+both an Ed25519 and an ML-DSA-65 signature (ADR 0059), so anchors stored as
+log entries get post-quantum coverage through the log without a new knob.
+The RFC 3161 token itself is deliberately **not**
 given a PQ option: its signature algorithm is the TSA's choice, not ATF's, and
 ATF must not pretend to upgrade a third party's signature. The hybrid option
 for ATF's own signatures therefore stays the single existing
