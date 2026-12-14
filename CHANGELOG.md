@@ -43,6 +43,26 @@ releases:
   refuses a superuser or `BYPASSRLS` connection role while `TENANT_RLS_REQUIRED`
   is on, and `bun run rls:status` / `rls:setup` onboard an existing database.
   Operator-owned rows (empty tenant) stay invisible to tenant scopes.
+- **Search** (ADR 0073): ingest-time injection classification. Each collection
+  chunk gains an `injection_score REAL` column (collection schema 16), filled
+  best-effort by the ingest batch worker through an optional
+  OpenAI-compatible classifier (`INJECTION_CLASSIFIER_URL` / `_MODEL` /
+  `_API_KEY`, `INJECTION_CLASSIFIER_TIMEOUT_MS` / `_CONCURRENCY`) that is off
+  by default; a missing, failing or unconfigured classifier leaves the score
+  `NULL` and never blocks ingest. `POST /v2/retrieve` now reports
+  `injection_risk: true` when the shared signal catalogue matches **or** the
+  score reaches `INJECTION_SCORE_THRESHOLD` (default 0.5), and the Runtime
+  taints such a hit like a `suspected` label.
+- **Eval** (injection detection): `scripts/eval/injection-set/` holds a
+  bilingual (German/English) synthetic corpus of clean documents, injections —
+  half of them deliberately invisible to the regex catalogue (paraphrase,
+  homoglyph, reversed text, invisible characters, …) — and near-misses, plus
+  `injection-eval.ts`, which measures precision/recall/F1 for the regex
+  catalogue, the classifier and the combination at a threshold, sweeps the
+  threshold with `--sweep`, and writes JSON/Markdown reports. Classifier
+  scoring is fail-open like production: a failed call is reported as
+  "not classified", never as a clean verdict. `docs/BENCHMARKS.md` publishes
+  the first baseline; `scripts/eval/README.md` documents the workflow.
 
 ### Docs
 

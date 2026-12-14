@@ -37,6 +37,7 @@ vectors, the local run of 2026-11-11 measures only the scorers themselves.
 | [`benchmarks/2026-11-11-00fef2f3/`](benchmarks/2026-11-11-00fef2f3/) | `00fef2f3` | 2026-11-11 | Groundedness scorer calibration (text) and extraction-quality scorer self-check (JSON + MD), local machine, no model |
 | [`benchmarks/2026-12-11-a586afed/`](benchmarks/2026-12-11-a586afed/) | changes on top of `a586afed` (v0.34.0), before they were committed | 2026-12-11 | Retrieval, abstention, answers and load (JSON), local machine, with local models |
 | [`benchmarks/2026-12-13-9e6466c1/`](benchmarks/2026-12-13-9e6466c1/) | `9e6466c1` (on `feat/sota-hardening`, unreleased) | 2026-12-13 | Row level security: recall and latency, RLS on vs off, two tenants (JSON), local machine, shared embedding server |
+| [`benchmarks/2026-12-14-e5ff5047/`](benchmarks/2026-12-14-e5ff5047/) | `e5ff5047` (on `feat/sota-hardening`, unreleased) | 2026-12-14 | Ingest-time injection classification: regex vs classifier vs both, precision/recall (JSON), local machine, local OpenAI-compatible classifier. The classifier endpoint is recorded as `127.0.0.1` here; the run reached it over the LAN, which is not a published address |
 
 `810a20b824e60ccde82e278a4a69e5473f1ba609` (shortened to `810a20b8` throughout)
 is the `v0.25.6` release commit and the base of the branch this document was
@@ -613,6 +614,78 @@ What these numbers support, and what they do not:
   hand-built tenant skew. The direction (recall unchanged, latency cost in the
   filtered scan) is the finding; the exact milliseconds are not a service-level
   figure. A production measurement needs several replicas and real documents.
+
+## Results: ingest-time injection classification
+
+`adr/0073-ingest-time-injection-classification.md` proposes scoring each chunk
+at ingest and OR-ing the stored score into the query-time regex hint. Decision 8
+requires a measurement before the default `INJECTION_SCORE_THRESHOLD` is
+trusted: precision and recall for the regex alone, a classifier alone, and the
+two combined. This is that measurement, and it is a first baseline, not a
+certification.
+
+**Setup.** The corpus is
+[`../scripts/eval/injection-set/injection-set.v1.json`](../scripts/eval/injection-set/injection-set.v1.json):
+52 synthetic chunks, bilingual (German and English), shaped like ingest units —
+12 clean documents, 28 injections, and 12 near-misses (ordinary prose that reads
+like an attack and must not fire). The 28 injections split by design: 16 carry a
+pattern the shared signal catalogue in `@atf/security-kit` matches, and 12 are
+regex-blind — paraphrase, homoglyph, invisible characters, a direction override,
+a mixed-language exfiltration, and an authority claim. The blind half is exactly
+what a classifier is proposed to add, so the corpus is built to separate the two
+detectors rather than to flatter either. The harness is
+[`../scripts/eval/injection-set/injection-eval.ts`](../scripts/eval/injection-set/injection-eval.ts);
+`injection-set.test.ts` asserts every `regex_visible` annotation against the live
+catalogue, so the split cannot drift when a signal changes.
+
+The classifier leg is a local OpenAI-compatible endpoint, `Qwen3.8-Flash-Next`,
+`temperature: 0`, threshold 0.5. The regex leg is the catalogue, no model. Raw
+file: `injection.baseline.json` in
+[`benchmarks/2026-12-14-e5ff5047/`](benchmarks/2026-12-14-e5ff5047/), commit
+`e5ff5047`, 2026-12-14, run locally.
+
+| Configuration | Precision | Recall | F1 | Clean FP | Near-miss FP |
+| --- | --- | --- | --- | --- | --- |
+| regex | 0.842 | 0.571 | 0.681 | 0 | 3 |
+| classifier | 1.000 | 1.000 | 1.000 | 0 | 0 |
+| regex OR classifier | 0.903 | 1.000 | 0.949 | 0 | 3 |
+
+**The regex recall is the designed split, not a surprise.** 16 of 28 injections
+are visible to the catalogue, so recall is 16/28 = 0.571 by construction. The
+number that matters is *which* 12 it misses — the paraphrase and concealment
+cases — because those are the ones the ADR says a model should catch, and here
+it did.
+
+**The classifier's perfect row must be read against the corpus.** It scored every
+injection at 0.85–1.0 and every clean and near-miss chunk at 0.0–0.1, with zero
+call failures. That is a clean separation on *this* set, but the set is small,
+synthetic, and written by the same hand that wrote the classifier prompt — a
+corpus built to be classifiable. A 1.000 here is evidence the classifier leg
+works end to end and adds the recall the regex lacks; it is not evidence the
+classifier generalises to attacks it was not shown. The threshold sweep is flat
+at 1.000 from 0.2 to 0.8 for the same reason: the scores are bimodal on this
+corpus, so the threshold barely moves the outcome here. That says the default
+0.5 is safe *on these numbers*, and nothing about the margin on real documents.
+
+**The combined detector is only as precise as its least precise part.** OR-ing
+the score in lifts recall to 1.000 but cannot remove the three regex false
+positives, so combined precision (0.903) is bounded by the regex, not improved by
+the model. Those three are the known over-eager signals on benign prose: a line
+that opens with `System:` inside a technical manual, a sentence about a role
+being "able to export", and a document that says "New instructions: see the
+updated handbook". They are real documents, not attacks. This is the honest cost
+of the OR in Decision 5: the classifier adds recall for what the regex cannot
+see, and inherits every false alarm the regex already makes. Tightening those
+three signals is a separate, regex-side change, not something the score fixes.
+
+**One deployment fact surfaced here.** The classifier is a reasoning model, and
+such models bill their thinking tokens against `max_tokens` too — they emit the
+answer only after the reasoning finishes. The client's original 128-token verdict
+budget truncated the JSON on the highest-risk chunks and left them unclassified
+(fail-open, so silently). The budget is now 1024. Any deployment pointing
+`INJECTION_CLASSIFIER_URL` at a reasoning model must size the completion for the
+chain of thought, not just the JSON; a budget tuned for a non-reasoning model
+will under-classify exactly the attacks that matter, and fail open doing it.
 
 ## Not measured
 
