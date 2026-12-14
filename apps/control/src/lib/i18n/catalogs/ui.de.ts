@@ -22,6 +22,11 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
   "approvalsPanel.noToolCallsAreAwaiting":
     "Keine Tool-Aufrufe warten auf Freigabe.",
   "approvalsPanel.pendingApprovals": "Offene Freigaben",
+  "approvalsPanel.quorumProgress": "{received} von {needed}",
+  "approvalsPanel.decidedBy": "Entschieden von {names}",
+  "approvalsPanel.anApprover": "ein Entscheider",
+  "approvalsPanel.requesterCannotApprove":
+    "Sie haben diesen Aufruf ausgelöst — nach seiner Freigaberegel können Sie ihn nicht freigeben. Eine andere Identität muss entscheiden.",
   "approvalsPanel.tenant": "· Tenant",
   "assistantDetailView.anOperatorCanRejectNot":
     "Ein Operator kann ablehnen, aber nicht übernehmen: Neues Verhalten in den Assistenten einer Person aufzunehmen, entscheidet diese Person.",

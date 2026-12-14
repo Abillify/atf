@@ -5,10 +5,36 @@
 import type React from "react";
 import { useState } from "react";
 import { Inbox } from "lucide-react";
-import type { PendingApproval } from "../types/control";
+import type { ApprovalDecision, PendingApproval } from "../types/control";
 import { Badge, Button, EmptyState } from "../lib/ui";
-import { RequireRole } from "../lib/auth";
+import { RequireRole, useAuth } from "../lib/auth";
+import { decodeJwtSubjectClaims } from "../lib/jwt-claims";
 import { translate } from "../lib/i18n";
+
+/**
+ * Whether the viewer is the requester of this call and therefore barred from
+ * approving it (ADR 0060 four-eyes). Only `other`/`{min:n}` rules exclude the
+ * requester; `self` lets them approve. The viewer's identity is the lowercased
+ * `sub`/`email` of their token — the same space the backend matches
+ * `requesterIds` against. This is a UI hint only: the backend answers 403 for
+ * a self-approval regardless, so an unknown identity never wrongly disables.
+ */
+function requesterCannotApprove(
+  item: PendingApproval,
+  token: string | undefined,
+): boolean {
+  const approvers = item.required?.approvers;
+  if (approvers === undefined || approvers === "self") return false;
+  const ids = item.requesterIds;
+  if (ids === undefined || ids.length === 0 || token === undefined) return false;
+  const { sub, email } = decodeJwtSubjectClaims(token);
+  return (sub !== null && ids.includes(sub)) || (email !== null && ids.includes(email));
+}
+
+/** A short label for one recorded vote, for the "decided by" list. */
+function deciderLabel(d: ApprovalDecision): string {
+  return d.by ?? translate("approvalsPanel.anApprover");
+}
 
 export interface ApprovalsPanelProps {
   pending: PendingApproval[];
@@ -43,6 +69,16 @@ function ApprovalCard({
 }): React.JSX.Element {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const { token } = useAuth();
+  // The requester may not approve their own call under `other`/`{min:n}`;
+  // deny stays available so they can withdraw their own request.
+  const lockedOut = requesterCannotApprove(item, token);
+  // A multi-approver rule shows its progress; a single-approver rule (or a
+  // backend that predates per-tool rules) shows nothing extra.
+  const needed = item.needed ?? 1;
+  const received = item.received ?? 0;
+  const showQuorum = needed > 1;
+  const decisions = item.decisions ?? [];
 
   const act = async (approved: boolean): Promise<void> => {
     setBusy(true);
@@ -78,20 +114,37 @@ function ApprovalCard({
               {item.tool}
             </span>
           </div>
-          <div className="mt-1 text-xs text-muted-foreground">
-            node <span className="font-mono">{item.nodeId}</span>
-            {item.tenantId ? (
-              <>
-                {translate("approvalsPanel.tenant")}
-                {/* The catalog value ends with the word, not a space: without
-                    this separator the label and the id collide on screen. */}
-                {" "}
-                <span className="font-mono">{item.tenantId}</span>
-              </>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <span>
+              node <span className="font-mono">{item.nodeId}</span>
+              {item.tenantId ? (
+                <>
+                  {translate("approvalsPanel.tenant")}
+                  {/* The catalog value ends with the word, not a space: without
+                      this separator the label and the id collide on screen. */}
+                  {" "}
+                  <span className="font-mono">{item.tenantId}</span>
+                </>
+              ) : null}
+              {" · "}
+              {age(item.requestedAt)}
+            </span>
+            {showQuorum ? (
+              <Badge variant="outline">
+                {translate("approvalsPanel.quorumProgress", {
+                  received,
+                  needed,
+                })}
+              </Badge>
             ) : null}
-            {" · "}
-            {age(item.requestedAt)}
           </div>
+          {decisions.length > 0 ? (
+            <div className="mt-1 text-xs text-muted-foreground">
+              {translate("approvalsPanel.decidedBy", {
+                names: decisions.map(deciderLabel).join(", "),
+              })}
+            </div>
+          ) : null}
         </div>
         {/* Deciding needs `approvals:write`, which starts at operator. */}
         <RequireRole
@@ -102,23 +155,30 @@ function ApprovalCard({
             </span>
           }
         >
-          <div className="flex shrink-0 gap-2">
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={busy}
-              onClick={() => void act(true)}
-            >
-              {translate("approvalsPanel.approve")}
-            </Button>
-            <Button
-              variant="destructive"
-              size="sm"
-              disabled={busy}
-              onClick={() => void act(false)}
-            >
-              {translate("approvalsPanel.deny")}
-            </Button>
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            <div className="flex gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={busy || lockedOut}
+                onClick={() => void act(true)}
+              >
+                {translate("approvalsPanel.approve")}
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                disabled={busy}
+                onClick={() => void act(false)}
+              >
+                {translate("approvalsPanel.deny")}
+              </Button>
+            </div>
+            {lockedOut ? (
+              <span className="max-w-56 text-right text-xs text-muted-foreground">
+                {translate("approvalsPanel.requesterCannotApprove")}
+              </span>
+            ) : null}
           </div>
         </RequireRole>
       </div>

@@ -21,6 +21,11 @@ export const uiEn = {
   "approvalsPanel.noToolCallsAreAwaiting":
     "No tool calls are awaiting approval.",
   "approvalsPanel.pendingApprovals": "Pending approvals",
+  "approvalsPanel.quorumProgress": "{received} of {needed}",
+  "approvalsPanel.decidedBy": "Decided by {names}",
+  "approvalsPanel.anApprover": "an approver",
+  "approvalsPanel.requesterCannotApprove":
+    "You triggered this call — under its approval rule you cannot approve it. A different identity must decide.",
   "approvalsPanel.tenant": "· tenant",
   "assistantDetailView.anOperatorCanRejectNot":
     "An operator can reject, not apply: approving new behaviour into someone's assistant is that person's decision.",

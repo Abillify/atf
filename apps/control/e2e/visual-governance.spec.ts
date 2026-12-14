@@ -60,7 +60,12 @@ function staticJson(page: Page, pattern: string, body: unknown): Promise<void> {
 // Fixtures
 // -------------------------------------------------------------------------
 
-/** Two requests a reviewer has to decide, one of them already overdue. */
+/**
+ * Two requests a reviewer has to decide, one of them already overdue. The
+ * first carries a `{min: 2}` rule with one vote recorded (the inbox shows
+ * "1 of 2" and who decided); the second is an `other` rule requested by the
+ * signed-in test operator, so Approve is disabled for them (ADR 0060).
+ */
 const PENDING_APPROVALS = {
   pending: [
     {
@@ -75,6 +80,17 @@ const PENDING_APPROVALS = {
       },
       tenantId: TENANT,
       requestedAt: "2026-05-14T09:48:00.000Z",
+      required: { approvers: { min: 2 }, scopes: [] },
+      needed: 2,
+      received: 1,
+      decisions: [
+        {
+          by: "maria@example.org",
+          via: "control",
+          decision: "approved",
+          at: "2026-05-14T09:52:00.000Z",
+        },
+      ],
     },
     {
       id: "appr-2",
@@ -84,6 +100,12 @@ const PENDING_APPROVALS = {
       args: { booking_id: "B-100", reason: "customer request" },
       tenantId: "tenant-example-2",
       requestedAt: "2026-05-14T09:59:30.000Z",
+      required: { approvers: "other", scopes: [] },
+      needed: 1,
+      received: 0,
+      // Matches the TEST_TOKEN email in helpers/mock-backend.ts — the viewer
+      // triggered this call and cannot approve it.
+      requesterIds: ["op@example.com"],
     },
   ],
   resolved: [],

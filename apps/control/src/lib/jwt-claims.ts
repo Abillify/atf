@@ -45,3 +45,36 @@ export function decodeJwtClaims(token: string): JwtClaims {
     return empty;
   }
 }
+
+/**
+ * The identity claims the four-eyes UI lockout needs (ADR 0060): `sub` and
+ * `email`, lowercased — the same identifier space the backend matches a
+ * requester against (`requesterIds`, built from the verified subject and
+ * email). Decoding is display/UX only; the backend stays authoritative and
+ * answers 403 for a self-approval attempt regardless of what the UI shows.
+ */
+export interface JwtSubjectClaims {
+  sub: string | null;
+  email: string | null;
+}
+
+export function decodeJwtSubjectClaims(token: string): JwtSubjectClaims {
+  const parts = token.split(".");
+  const empty: JwtSubjectClaims = { sub: null, email: null };
+  if (parts.length !== 3) return empty;
+  const payloadB64 = parts[1];
+  if (payloadB64 === undefined) return empty;
+  try {
+    const payload = JSON.parse(base64UrlDecodeToString(payloadB64)) as {
+      sub?: unknown;
+      email?: unknown;
+    };
+    return {
+      sub: typeof payload.sub === "string" ? payload.sub.toLowerCase() : null,
+      email:
+        typeof payload.email === "string" ? payload.email.toLowerCase() : null,
+    };
+  } catch {
+    return empty;
+  }
+}
