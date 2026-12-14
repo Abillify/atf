@@ -840,8 +840,8 @@ export async function setupLlmTools(params: {
     ) {
       missing.push("an assistant session binding");
     }
-    if (contained && (sandbox === undefined || !sandbox.available)) {
-      missing.push("an enabled sandbox with a reachable container runtime");
+    if (contained && (sandbox === undefined || !sandbox.programAvailable)) {
+      missing.push("an enabled sandbox (container runtime or the Wasm engine)");
     }
     if (runtime.mcpWrapper === undefined) {
       missing.push("a configured MCP server");

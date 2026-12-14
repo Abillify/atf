@@ -75,6 +75,7 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0061 | [Row level security in Search](0061-row-level-security-in-search.md) | Proposed  |
 | 0063 | [Secure defaults for 1.0](0063-secure-defaults-for-1-0.md) | Proposed  |
 | 0070 | [Workload identity and sender-constrained transaction tokens](0070-workload-identity-and-sender-constrained-tokens.md) | Proposed  |
+| 0064 | [Sandbox isolation tiers and a runner sidecar](0064-sandbox-isolation-tiers-and-runner-sidecar.md) | Proposed  |
 
 ## Conventions
 

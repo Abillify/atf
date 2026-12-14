@@ -1047,6 +1047,42 @@ export interface AppConfig {
    * workspace it was given to analyse.
    */
   sandboxNetworkEnabled?: boolean;
+  /**
+   * Isolation tier for sandboxed scripts: plain `container` (runc), `gvisor`
+   * or `kata`. Defaults to `gvisor` in production, `container` elsewhere
+   * (decision D-04, ADR 0064).
+   */
+  sandboxIsolation?: "container" | "gvisor" | "kata";
+  /**
+   * OCI runtime name override for `gvisor`/`kata`, for runtimes registered
+   * under a non-default name. Ignored under `container`.
+   */
+  sandboxOciRuntime?: string;
+  /**
+   * Hosts sandboxed scripts may reach when network is enabled. In production
+   * network access requires a non-empty allowlist (ADR 0064); enforcement is
+   * external (egress proxy / network policy), the list reaches the sandbox
+   * as environment only.
+   */
+  sandboxNetworkAllowlist?: string;
+  /**
+   * How the sandbox backend reaches a container daemon: `direct` (mounted
+   * docker socket, development only) or `runner` (sidecar over a Unix
+   * socket, the only production option — decision D-08, ADR 0064).
+   * Defaults to `runner` in production, `direct` elsewhere.
+   */
+  sandboxMode?: "direct" | "runner";
+  /** Unix socket of the runner sidecar; used with `sandboxMode=runner`. */
+  sandboxRunnerSocket?: string;
+  /** Shared token for the runner protocol; required in production. */
+  sandboxRunnerToken?: string;
+  /**
+   * Where code-mode tool programs run: `container` (the script backend, as
+   * before) or `wasm` (in-process Wasm engine, no filesystem, no daemon).
+   * Defaults to `wasm` in production, `container` elsewhere (decision D-04,
+   * ADR 0064). Script execution always uses the container/runner backend.
+   */
+  sandboxCodeMode?: "container" | "wasm";
   operatorTokens?: OperatorTokenEntry[];
   operatorRoleClaim?: string;
   operatorGroupsClaim?: string;
@@ -3549,6 +3585,44 @@ export const EnvSchema = z.object({
     .string()
     .optional()
     .transform((raw): boolean => raw === "true" || raw === "1"),
+  // Isolation tier for sandboxed scripts (ADR 0064). `container` is the
+  // historical runc-backed behaviour; `gvisor` and `kata` run the same
+  // hardening flags under a stronger OCI runtime. The default is applied in
+  // load.ts, not here, because it depends on the operational profile.
+  SANDBOX_ISOLATION: z.enum(["container", "gvisor", "kata"]).optional(),
+  // Advanced override of the OCI runtime name passed to the container
+  // backend, for deployments where the runtime is registered under a
+  // non-default name. Only meaningful with `gvisor` or `kata`.
+  SANDBOX_OCI_RUNTIME: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)
+    .optional(),
+  // Comma-separated hosts sandboxed scripts may reach when
+  // SANDBOX_NETWORK_ENABLED is true. The list is handed to the sandbox as
+  // environment only; enforcement lives outside the container backend
+  // (egress proxy or network policy). Required in production before network
+  // access is granted at all (ADR 0064).
+  SANDBOX_NETWORK_ALLOWLIST: z.string().min(1).optional(),
+  // Where the container daemon is reached from (ADR 0064, decision D-08).
+  // `direct` talks to the daemon through a mounted socket — never allowed in
+  // production (the prod gate refuses it). `runner` talks to the runner
+  // sidecar over a Unix socket instead, so the Runtime container itself
+  // holds no daemon access. The default is applied in load.ts because it
+  // depends on the operational profile.
+  SANDBOX_MODE: z.enum(["direct", "runner"]).optional(),
+  // Unix socket of the runner sidecar. Only used with `SANDBOX_MODE=runner`.
+  SANDBOX_RUNNER_SOCKET: z.string().min(1).optional(),
+  // Shared secret presented as the first frame on every runner connection.
+  // Read from a file via the `*_FILE` pattern (ADR 0040). Required in
+  // production when the runner mode is active.
+  SANDBOX_RUNNER_TOKEN: z.string().min(1).optional(),
+  // Where code-mode tool programs execute (ADR 0064, WS08). `container` runs
+  // them through the same backend as scripts; `wasm` runs them in an
+  // in-process Wasm engine (QuickJS) with no filesystem, no network and no
+  // daemon at all — the default in production, where the Runtime container
+  // holds no daemon access (decision D-04). Script execution (`sandbox_run`)
+  // is not affected: only code mode has the no-filesystem contract.
+  SANDBOX_CODE_MODE: z.enum(["container", "wasm"]).optional(),
   MEMORY_EXTRACTION_MODEL: z
     .string()
     .optional()

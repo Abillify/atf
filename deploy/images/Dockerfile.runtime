@@ -42,6 +42,15 @@ COPY --from=deps --chown=65532:65532 /repo/package.json /repo/bun.lock /app/
 COPY --from=deps --chown=65532:65532 /repo/node_modules /app/node_modules
 COPY --from=deps --chown=65532:65532 /repo/packages /app/packages
 COPY --from=deps --chown=65532:65532 /repo/apps/runtime /app/apps/runtime
+# The sandbox runner sidecar (ADR 0064, WS08-T10) reuses this image with a
+# different command and spawns the container daemon's CLI per script run, so
+# the CLI ships here. It is a static musl binary (Apache-2.0, pinned by
+# digest like the base images), which runs on the distroless glibc base
+# unchanged. The Runtime process itself never executes it — only the runner
+# entry point does, and only when SANDBOX_MODE=runner wires a daemon socket
+# into the sidecar (decision D-08).
+COPY --from=docker:28.5.2-cli-alpine3.22@sha256:625d9431a9f54c5a2bc90f24f0e1c3d55b1349fd857dd85035f98c2c9acbdd4d \
+    /usr/local/bin/docker /usr/local/bin/docker
 USER 65532:65532
 EXPOSE 3000
 # The entry file is invoked directly, not through the `start` package.json
@@ -49,3 +58,16 @@ EXPOSE 3000
 # not ship. Import resolution still walks up to the hoisted /app/node_modules.
 WORKDIR /app/apps/runtime
 ENTRYPOINT ["/usr/local/bin/bun", "run", "src/index.ts"]
+#
+# Second entry point (ADR 0064, WS08-T10): the sandbox runner sidecar. Same
+# image, different command — the shape the Extract converter uses:
+#
+#   command: ["/usr/local/bin/bun", "run", "src/sandbox/runner-main.ts"]
+#
+# The sidecar mounts the container daemon's socket and the assistant
+# workspace volume; the Runtime container it serves mounts the runner's Unix
+# socket volume and the workspace volume, and NO daemon socket (decision
+# D-08). See deploy/examples/compose.sandbox.yaml and the `sandboxRunner`
+# block of the Runtime Helm chart for the wiring. The runner parses only its
+# own SANDBOX_* environment (see runner-main.ts) — it needs no flows, no
+# database and no provider keys.

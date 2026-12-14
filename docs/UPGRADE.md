@@ -832,6 +832,59 @@ Also check:
   tables again (a `reparse` is not enough, because those pages have no model answer yet).
 - **Migrations 60 and 61** of the Runtime add tables and change none.
 
+### 0.37 → 0.38
+
+Two sandbox defaults tighten in production (decision D-04, ADR 0064). Both
+are deliberate fail-closed changes; outside production they remain warnings.
+
+1. **`SANDBOX_ISOLATION` defaults to `gvisor` in production.** A production
+   deployment with `SANDBOX_ENABLED=true` now requires the `runsc` OCI runtime
+   to be registered with its container daemon, checked at startup
+   (`docker info --format '{{json .Runtimes}}'`). If gVisor is not installed,
+   the Runtime refuses to start. Options: install and register `runsc`
+   (recommended), register it under a different name and point
+   `SANDBOX_OCI_RUNTIME` at it, use `kata` with `kata-runtime`, or set
+   `SANDBOX_ISOLATION=container` consciously to keep the previous runc
+   behaviour.
+2. **Sandbox network needs an allowlist in production.**
+   `SANDBOX_ENABLED=true` with `SANDBOX_NETWORK_ENABLED=true` and no
+   `SANDBOX_NETWORK_ALLOWLIST` is fatal — previously that combination attached
+   sandboxed scripts to the default bridge with unrestricted egress. Set
+   `SANDBOX_NETWORK_ALLOWLIST` to the comma-separated hosts scripts may reach
+   **and** enforce the list outside the container (egress proxy or Kubernetes
+   NetworkPolicy — the Runtime only passes the list to the script as
+   environment), or set `SANDBOX_NETWORK_ENABLED=false`.
+3. **The sandbox runs through a runner sidecar in production.** An enabled
+   sandbox in production now requires `SANDBOX_MODE=runner` (the default there)
+   and a non-empty `SANDBOX_RUNNER_TOKEN` — the Runtime container no longer
+   talks to the container daemon itself (decision D-08, ADR 0064). A
+   production install that mounted `/var/run/docker.sock` into the Runtime
+   container refuses to start until: the sidecar runs (second entry point of
+   the same image — `bun run src/sandbox/runner-main.ts` — with the daemon
+   socket and the assistant workspace mounted, `SANDBOX_RUNNER_WORKSPACE_ROOT`
+   set); the Runtime gets the shared socket volume and
+   `SANDBOX_RUNNER_TOKEN` (or `SANDBOX_RUNNER_TOKEN_FILE`, ADR 0040); and the
+   daemon socket is **removed** from the Runtime container. The Helm chart
+   does the wiring with `runtime.sandboxRunner.enabled=true` plus
+   `runtime.sandboxRunner.tokenSecret`; the quickstart ships
+   `deploy/examples/compose.sandbox.yaml`. Outside production
+   `SANDBOX_MODE=direct` keeps working unchanged, and the token stays
+   optional there because the socket volume is the whole boundary.
+4. **Code mode runs in Wasm in production.** `SANDBOX_CODE_MODE` selects where
+   a code-mode tool program executes: `container` (the historical behaviour) or
+   `wasm`, an in-process QuickJS engine with no container, no daemon and no
+   filesystem (decision D-04, ADR 0064). The default is `wasm` in production and
+   `container` elsewhere. Two consequences to check. First, a Wasm program has
+   no files: it reads nothing from the assistant workspace and writes nothing
+   there, only bridged tool calls and its `emit(value)` — a program that
+   expected a mounted workspace needs `SANDBOX_CODE_MODE=container`. Second, if
+   the engine cannot initialise at startup, code mode reports itself
+   unavailable rather than falling back to a container; set
+   `SANDBOX_CODE_MODE=container` to keep the old behaviour. Plain script runs
+   (`sandbox_run`) are unaffected and always use the container tier.
+
+No table or column changes.
+
 ### Not yet shared between replicas (roadmap)
 
 These are known single-process behaviours, not defects of a correct single-replica

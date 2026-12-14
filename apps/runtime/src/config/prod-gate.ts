@@ -398,6 +398,80 @@ export function checkProductionReadiness(
     else warnings.push(pluginMsg);
   }
 
+  // Assistant code sandbox egress (ADR 0064, WS08-T04).
+  //
+  // `SANDBOX_NETWORK_ENABLED=true` puts the container on the default bridge,
+  // which — with no allowlist — is unrestricted outbound access from a
+  // container that holds a user's workspace. Outside production that is a
+  // development convenience worth having; in production it is exfiltration
+  // surface, so it is fatal unless the operator named the hosts scripts may
+  // reach. Enforcement of the list itself lives outside the container (egress
+  // proxy or network policy); the gate guarantees production never runs the
+  // unbounded variant.
+  if (config.sandboxEnabled === true && config.sandboxNetworkEnabled === true) {
+    const allowlist = config.sandboxNetworkAllowlist?.trim() ?? "";
+    if (allowlist.length === 0) {
+      const msg =
+        "SANDBOX_ENABLED=true with SANDBOX_NETWORK_ENABLED=true and no " +
+        "SANDBOX_NETWORK_ALLOWLIST: sandboxed scripts get the default bridge " +
+        "network, i.e. unrestricted egress from a container that mounts a " +
+        "user's workspace. Set SANDBOX_NETWORK_ALLOWLIST to the comma-separated " +
+        "hosts scripts may reach and enforce it in an egress proxy or network " +
+        "policy, or set SANDBOX_NETWORK_ENABLED=false.";
+      if (isProd) fatal.push(msg);
+      else warnings.push(msg);
+    } else if (isProd) {
+      warnings.push(
+        "SANDBOX_NETWORK_ALLOWLIST is configured, but the container backend " +
+          "cannot enforce it — the list reaches the script as environment only. " +
+          "Verify an egress proxy or Kubernetes NetworkPolicy actually restricts " +
+          "sandbox traffic to those hosts.",
+      );
+    }
+  }
+
+  // Sandbox execution path (ADR 0064, decision D-08, WS08-T11).
+  //
+  // `SANDBOX_MODE=direct` means the Runtime process talks to the container
+  // daemon through a socket it mounts itself. That is exactly the blast
+  // radius this ADR removes: a Runtime compromise would hand an attacker
+  // the daemon, i.e. the host. In production the daemon may only be reached
+  // through the runner sidecar, which holds the daemon while the Runtime
+  // holds the secrets — neither process holds both. The default is already
+  // `runner` in production (load.ts); this gate catches the explicit
+  // override, which is a development setting and never a production choice.
+  if (
+    isProd &&
+    config.sandboxEnabled === true &&
+    config.sandboxMode === "direct"
+  ) {
+    fatal.push(
+      "SANDBOX_ENABLED=true with SANDBOX_MODE=direct: the Runtime would " +
+        "mount the container daemon directly, so a Runtime compromise " +
+        "becomes a host compromise. Run the sandbox runner sidecar and set " +
+        "SANDBOX_MODE=runner with SANDBOX_RUNNER_SOCKET (and " +
+        "SANDBOX_RUNNER_TOKEN_FILE) pointing at it — see ADR 0064.",
+    );
+  }
+  // The token is the second boundary behind the shared socket volume
+  // (pod containers share a filesystem user, so the file mode alone is not
+  // a boundary there). Production without it would silently downgrade to
+  // socket-only, which is the development stance.
+  if (
+    isProd &&
+    config.sandboxEnabled === true &&
+    config.sandboxMode === "runner" &&
+    (config.sandboxRunnerToken === undefined ||
+      config.sandboxRunnerToken.trim().length === 0)
+  ) {
+    fatal.push(
+      "SANDBOX_MODE=runner without SANDBOX_RUNNER_TOKEN: on a shared " +
+        "socket volume the file mode is not a security boundary between " +
+        "pod containers. Provide SANDBOX_RUNNER_TOKEN_FILE (ADR 0040) with " +
+        "the same secret the runner is configured with.",
+    );
+  }
+
   // Trusted identity headers — only sound behind a header-stripping proxy.
   if (config.trustedIdentityHeaders === true) {
     const msg =

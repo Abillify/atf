@@ -1626,3 +1626,138 @@ describe("COMPLIANCE_POLICY_REQUIRED in the readiness gate", () => {
     expect(checkCompliancePolicyRequirement({ appEnv: "production", compliancePolicyRequired: true }, true)).toEqual({ fatal: [], warnings: [] });
   });
 });
+
+describe("sandbox egress in the readiness gate (ADR 0064, WS08-T04)", () => {
+  test("production with network on and no allowlist is fatal", () => {
+    const r = checkProductionReadiness(
+      productionConfig({ sandboxEnabled: true, sandboxNetworkEnabled: true }),
+    );
+    expect(
+      r.fatal.some((f) => f.includes("SANDBOX_NETWORK_ALLOWLIST")),
+    ).toBe(true);
+  });
+
+  test("production with an allowlist is a warning, not fatal", () => {
+    const r = checkProductionReadiness(
+      productionConfig({
+        sandboxEnabled: true,
+        sandboxNetworkEnabled: true,
+        sandboxNetworkAllowlist: "api.example.com",
+      }),
+    );
+    expect(r.fatal.some((f) => f.includes("SANDBOX_NETWORK_ALLOWLIST"))).toBe(
+      false,
+    );
+    expect(
+      r.warnings.some((w) => w.includes("SANDBOX_NETWORK_ALLOWLIST")),
+    ).toBe(true);
+  });
+
+  test("a blank allowlist does not count as configured", () => {
+    const r = checkProductionReadiness(
+      productionConfig({
+        sandboxEnabled: true,
+        sandboxNetworkEnabled: true,
+        sandboxNetworkAllowlist: "   ",
+      }),
+    );
+    expect(
+      r.fatal.some((f) => f.includes("SANDBOX_NETWORK_ALLOWLIST")),
+    ).toBe(true);
+  });
+
+  test("outside production the same configuration is a warning", () => {
+    const r = checkProductionReadiness(
+      baseConfig({
+        appEnv: "development",
+        sandboxEnabled: true,
+        sandboxNetworkEnabled: true,
+      }),
+    );
+    expect(r.fatal.some((f) => f.includes("SANDBOX_NETWORK_ALLOWLIST"))).toBe(
+      false,
+    );
+    expect(
+      r.warnings.some((w) => w.includes("SANDBOX_NETWORK_ALLOWLIST")),
+    ).toBe(true);
+  });
+
+  test("network off reports nothing", () => {
+    const r = checkProductionReadiness(
+      productionConfig({ sandboxEnabled: true, sandboxNetworkEnabled: false }),
+    );
+    expect(
+      [...r.fatal, ...r.warnings].some((m) =>
+        m.includes("SANDBOX_NETWORK_ALLOWLIST"),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("sandbox execution path in the readiness gate (ADR 0064, WS08-T11)", () => {
+  test("production with the sandbox on and direct mode is fatal", () => {
+    // D-08: the Runtime must never hold the container daemon in production.
+    const r = checkProductionReadiness(
+      productionConfig({
+        sandboxEnabled: true,
+        sandboxMode: "direct",
+        sandboxRunnerToken: "tok",
+      }),
+    );
+    expect(r.fatal.some((f) => f.includes("SANDBOX_MODE=direct"))).toBe(true);
+  });
+
+  test("production runner mode with a token is clean", () => {
+    const r = checkProductionReadiness(
+      productionConfig({
+        sandboxEnabled: true,
+        sandboxMode: "runner",
+        sandboxRunnerToken: "tok",
+      }),
+    );
+    expect(
+      [...r.fatal, ...r.warnings].some((m) => m.includes("SANDBOX_MODE")),
+    ).toBe(false);
+    expect(
+      [...r.fatal, ...r.warnings].some((m) =>
+        m.includes("SANDBOX_RUNNER_TOKEN"),
+      ),
+    ).toBe(false);
+  });
+
+  test("production runner mode without a token is fatal", () => {
+    // On a shared socket volume the file mode is not a boundary; the token is
+    // the only authentication the runner protocol has.
+    const r = checkProductionReadiness(
+      productionConfig({ sandboxEnabled: true, sandboxMode: "runner" }),
+    );
+    expect(r.fatal.some((f) => f.includes("SANDBOX_RUNNER_TOKEN"))).toBe(true);
+  });
+
+  test("a blank runner token does not count as configured", () => {
+    const r = checkProductionReadiness(
+      productionConfig({
+        sandboxEnabled: true,
+        sandboxMode: "runner",
+        sandboxRunnerToken: "   ",
+      }),
+    );
+    expect(r.fatal.some((f) => f.includes("SANDBOX_RUNNER_TOKEN"))).toBe(true);
+  });
+
+  test("the sandbox being off reports nothing about the mode", () => {
+    const r = checkProductionReadiness(
+      productionConfig({ sandboxEnabled: false, sandboxMode: "direct" }),
+    );
+    expect(
+      [...r.fatal, ...r.warnings].some((m) => m.includes("SANDBOX_MODE")),
+    ).toBe(false);
+  });
+
+  test("outside production direct mode is not fatal", () => {
+    const r = checkProductionReadiness(
+      baseConfig({ appEnv: "development", sandboxEnabled: true, sandboxMode: "direct" }),
+    );
+    expect(r.fatal.some((f) => f.includes("SANDBOX_MODE=direct"))).toBe(false);
+  });
+});

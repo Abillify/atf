@@ -35,11 +35,8 @@ import {
   type ApprovalRegistry,
 } from "../graph/approval-gate.js";
 import type { Logger } from "../observability/logger.js";
-import type {
-  ContainerSandboxBackend,
-  SandboxRpcHandle,
-  SandboxRunResult,
-} from "./docker-backend.js";
+import type { SandboxRpcHandle, SandboxRunResult } from "./docker-backend.js";
+import type { SandboxBackend } from "./backend.js";
 import {
   decideSandboxExecution,
   type SandboxExecutionRequest,
@@ -89,7 +86,20 @@ export interface ScriptWriteResult {
 
 export interface SandboxServiceOptions {
   workspaces: AssistantWorkspaceResolver;
-  backend?: ContainerSandboxBackend;
+  /**
+   * Execution backend: the direct container backend or the runner-sidecar
+   * client (`SANDBOX_MODE`, ADR 0064). The service only ever sees the
+   * interface, so the two are interchangeable.
+   */
+  backend?: SandboxBackend;
+  /**
+   * Backend for code-mode tool programs (`SANDBOX_CODE_MODE`, ADR 0064).
+   * When set (the Wasm engine in production), programs run there instead of
+   * on `backend`; script execution keeps using `backend`. Falls back to
+   * `backend` when unset, so a deployment without the setting behaves
+   * exactly as before.
+   */
+  programBackend?: SandboxBackend;
   approvals?: ApprovalRegistry;
   /** Deployment-level switch. */
   enabled: boolean;
@@ -123,6 +133,25 @@ export class SandboxService {
   /** True when a container runtime is present and execution is switched on. */
   get available(): boolean {
     return this.options.enabled && this.options.backend !== undefined;
+  }
+
+  /**
+   * The backend code-mode programs run on: the dedicated Wasm backend when
+   * configured, otherwise the script backend (ADR 0064). `undefined` when
+   * neither exists.
+   */
+  private get programBackend(): SandboxBackend | undefined {
+    return this.options.programBackend ?? this.options.backend;
+  }
+
+  /**
+   * True when code-mode programs can run: a program backend (Wasm or
+   * container) is present and the sandbox is switched on. Independent of
+   * {@link available} — with the Wasm backend, programs run even when no
+   * container daemon is reachable.
+   */
+  get programAvailable(): boolean {
+    return this.options.enabled && this.programBackend !== undefined;
   }
 
   /**
@@ -379,7 +408,9 @@ export class SandboxService {
     onLine: (line: string) => void;
   }): Promise<SandboxProgramOutcome> {
     const { context } = params;
-    const backend = this.options.backend;
+    // Programs go to the program backend (Wasm when configured), not
+    // necessarily the script backend — ADR 0064.
+    const backend = this.programBackend;
     const request: SandboxExecutionRequest = {
       interpreter: "node",
       scriptPath: params.relativeScriptPath,
@@ -405,7 +436,7 @@ export class SandboxService {
     if (backend === undefined) {
       return {
         kind: "refused",
-        detail: "No container runtime is available on this deployment.",
+        detail: "No sandbox runtime is available on this deployment.",
       };
     }
 

@@ -396,6 +396,13 @@ Rendering of the common Deployment. Parameters (dict):
   readinessPath    readiness probe path
   extraVolumes     optional additional volume specs (YAML string)
   extraMounts      optional additional volumeMount specs (YAML string)
+  extraEnv         optional additional env entries for the main container,
+                   rendered before .Values.extraEnv so an operator's own
+                   entry of the same name wins (YAML list string)
+  extraContainers  optional additional containers for the pod, rendered after
+                   the main container (YAML string, list items at the
+                   container indentation). Used by the Runtime's sandbox
+                   runner sidecar (ADR 0064); no other chart passes it.
 
 Beyond these chart-internal mounts, every service also renders its own
 .Values.extraVolumes / .Values.extraVolumeMounts (YAML strings), which is how
@@ -498,6 +505,9 @@ spec:
               containerPort: {{ $ctx.Values.containerPort }}
           env:
             {{- include "atf.defaultEnv" $root | trim | nindent 12 }}
+            {{- with .extraEnv }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with $ctx.Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -582,6 +592,9 @@ spec:
       # the SVID files exist.
       {{- include "atf.spiffeHelperContainer" (dict "ctx" $ctx "spiffe" $tls.spiffe) | nindent 8 }}
       {{- end }}{{- end }}
+        {{- with .extraContainers }}
+        {{- . | nindent 8 }}
+        {{- end }}
       volumes:
         {{- include "atf.volumes" $ctx | nindent 8 }}
         {{- if $tls }}{{- if $tls.spiffe }}

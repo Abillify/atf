@@ -1551,3 +1551,98 @@ describe("client TLS for egress (WS16-T04, ADR 0070)", () => {
     );
   });
 });
+
+describe("SANDBOX_ISOLATION / SANDBOX_OCI_RUNTIME / SANDBOX_NETWORK_ALLOWLIST", () => {
+  test("defaults follow the operational profile (decision D-04)", () => {
+    delete process.env.SANDBOX_ISOLATION;
+    process.env.APP_ENV = "development";
+    expect(loadConfig().sandboxIsolation).toBe("container");
+    process.env.APP_ENV = "production";
+    expect(loadConfig().sandboxIsolation).toBe("gvisor");
+  });
+
+  test("an explicit tier wins over the profile default", () => {
+    process.env.APP_ENV = "production";
+    process.env.SANDBOX_ISOLATION = "container";
+    expect(loadConfig().sandboxIsolation).toBe("container");
+    process.env.SANDBOX_ISOLATION = "kata";
+    expect(loadConfig().sandboxIsolation).toBe("kata");
+  });
+
+  test("an unknown tier is rejected", () => {
+    const { stderrOutput } = expectConfigFailure({ SANDBOX_ISOLATION: "firecracker" });
+    expect(stderrOutput.join("")).toContain("SANDBOX_ISOLATION");
+  });
+
+  test("the runtime override passes through and is name-shaped", () => {
+    process.env.SANDBOX_OCI_RUNTIME = "runsc-systrap";
+    expect(loadConfig().sandboxOciRuntime).toBe("runsc-systrap");
+    const { stderrOutput } = expectConfigFailure({
+      SANDBOX_OCI_RUNTIME: "runsc --debug /tmp/x",
+    });
+    expect(stderrOutput.join("")).toContain("SANDBOX_OCI_RUNTIME");
+  });
+
+  test("the allowlist passes through and must not be blank", () => {
+    process.env.SANDBOX_NETWORK_ALLOWLIST = "api.example.com,cdn.example.test";
+    expect(loadConfig().sandboxNetworkAllowlist).toBe(
+      "api.example.com,cdn.example.test",
+    );
+    const { stderrOutput } = expectConfigFailure({
+      SANDBOX_NETWORK_ALLOWLIST: "",
+    });
+    expect(stderrOutput.join("")).toContain("SANDBOX_NETWORK_ALLOWLIST");
+  });
+});
+
+describe("SANDBOX_MODE / SANDBOX_RUNNER_SOCKET / SANDBOX_RUNNER_TOKEN", () => {
+  test("the execution mode follows the operational profile (decision D-08)", () => {
+    delete process.env.SANDBOX_MODE;
+    process.env.APP_ENV = "development";
+    expect(loadConfig().sandboxMode).toBe("direct");
+    process.env.APP_ENV = "production";
+    // Production never holds the daemon directly — the sidecar is the path.
+    expect(loadConfig().sandboxMode).toBe("runner");
+  });
+
+  test("an explicit mode wins over the profile default", () => {
+    process.env.APP_ENV = "production";
+    process.env.SANDBOX_MODE = "direct";
+    expect(loadConfig().sandboxMode).toBe("direct");
+    process.env.APP_ENV = "development";
+    process.env.SANDBOX_MODE = "runner";
+    expect(loadConfig().sandboxMode).toBe("runner");
+  });
+
+  test("an unknown mode is rejected", () => {
+    const { stderrOutput } = expectConfigFailure({ SANDBOX_MODE: "daemonless" });
+    expect(stderrOutput.join("")).toContain("SANDBOX_MODE");
+  });
+
+  test("the runner socket has a default and passes an override through", () => {
+    delete process.env.SANDBOX_RUNNER_SOCKET;
+    expect(loadConfig().sandboxRunnerSocket).toBe("/run/atf-sandbox/runner.sock");
+    process.env.SANDBOX_RUNNER_SOCKET = "/srv/atf/runner.sock";
+    expect(loadConfig().sandboxRunnerSocket).toBe("/srv/atf/runner.sock");
+  });
+
+  test("the runner token passes through and is read from a *_FILE (ADR 0040)", () => {
+    delete process.env.SANDBOX_RUNNER_TOKEN;
+    delete process.env.SANDBOX_RUNNER_TOKEN_FILE;
+    expect(loadConfig().sandboxRunnerToken).toBeUndefined();
+    process.env.SANDBOX_RUNNER_TOKEN = "tok";
+    expect(loadConfig().sandboxRunnerToken).toBe("tok");
+    // The *_FILE variant must resolve like every other runtime secret.
+    const dir = mkdtempSync(join(tmpdir(), "atf-runner-token-"));
+    try {
+      delete process.env.SANDBOX_RUNNER_TOKEN;
+      const file = join(dir, "token");
+      writeFileSync(file, "from-file\n");
+      process.env.SANDBOX_RUNNER_TOKEN_FILE = file;
+      expect(loadConfig().sandboxRunnerToken).toBe("from-file");
+    } finally {
+      delete process.env.SANDBOX_RUNNER_TOKEN_FILE;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -151,6 +151,77 @@ releases:
   never reach a healthy stack. The stack is single-tenant
   (`TENANT_ISOLATION_ENABLED=false`), so it now sets `TENANT_RLS_REQUIRED=false`
   the same way the quickstart compose does.
+- **Runtime** (ADR 0064): sandbox isolation tiers. `SANDBOX_ISOLATION` selects
+  `container` (the daemon default, the historical behaviour), `gvisor` or
+  `kata`; the latter two run the existing hardening flags under the named OCI
+  runtime (`runsc` / `kata-runtime`, overridable with `SANDBOX_OCI_RUNTIME`).
+  At startup the Runtime asks the daemon which runtimes are registered
+  (`docker info --format '{{json .Runtimes}}'`, podman equivalent): production
+  refuses to start when the configured tier's runtime is missing or the daemon
+  cannot answer, elsewhere it warns. `SANDBOX_NETWORK_ALLOWLIST` names the
+  hosts sandboxed scripts may reach when `SANDBOX_NETWORK_ENABLED` is on; the
+  list reaches the script as environment only — enforcement belongs to an
+  egress proxy or network policy outside the container.
+- **Runtime** (ADR 0064, decision D-08): the sandbox runner sidecar. The
+  sandbox reaches the container daemon through a second entry point of the
+  Runtime image (`src/sandbox/runner-main.ts`) that serves a line protocol over
+  a Unix socket; the Runtime container mounts that socket volume and **no**
+  daemon socket. `SANDBOX_MODE` selects `direct` (a mounted daemon socket, the
+  historical behaviour, development only) or `runner` (the sidecar);
+  `SANDBOX_RUNNER_SOCKET` and `SANDBOX_RUNNER_TOKEN` configure the connection,
+  and the runner re-validates every request — workspace inside its configured
+  root, script inside the workspace, interpreter from the allowlist, limits
+  within its own maxima — before a container starts. The code-mode tool tunnel
+  (JSON frames in both directions) rides the same connection, so a tool call
+  crosses the socket exactly like a program frame, validated on both ends.
+  `deploy/examples/compose.sandbox.yaml` and the `sandboxRunner` block of the
+  Runtime Helm chart wire the pair; the production images carry the pinned
+  Docker CLI the runner spawns.
+- **Runtime** (ADR 0064, WS08): a Wasm backend for code mode.
+  `SANDBOX_CODE_MODE` selects where a code-mode tool program runs: `container`
+  (the historical behaviour) or `wasm`, an in-process QuickJS engine (through
+  `quickjs-emscripten`, MIT) with no container, no daemon and no filesystem.
+  The Wasm path keeps the container path's contract: the same NDJSON frame
+  protocol parsed by the same `parseProgramFrame`, tool calls answered through a
+  host function instead of a pipe, limits taken from `sandbox/policy.ts`
+  (wall-clock deadline via the engine's interrupt handler plus a host timer,
+  heap size, tool-call count, output size), a fresh engine module per run so no
+  global survives between programs, and the same status classification and
+  model-facing summaries (a SIGKILL is 137 here too). Plain script runs
+  (`sandbox_run`) are unaffected and always use the container tier; a
+  non-JavaScript interpreter asked of the Wasm backend answers `runtime-error`
+  so the caller routes it to the container. Both frame parsers — the code-mode
+  program frames and the runner protocol — are covered by property tests
+  showing arbitrary bytes never produce a tool call or an execution request.
+
+### Changed
+
+- **Runtime** (sandbox): **breaking** — two production defaults tighten
+  (decision D-04, ADR 0064; see "0.37 → 0.38" in
+  [docs/UPGRADE.md](docs/UPGRADE.md)). First, `SANDBOX_ISOLATION` defaults to
+  `gvisor` in production (elsewhere `container`), so a production deployment
+  whose daemon has no `runsc` registered now refuses to start instead of
+  running scripts under runc. Second, `SANDBOX_ENABLED` with
+  `SANDBOX_NETWORK_ENABLED` and no `SANDBOX_NETWORK_ALLOWLIST` is fatal in
+  production — previously that combination put sandboxed scripts on the
+  default bridge with unrestricted egress. Outside production both stay
+  warnings, and an explicit `SANDBOX_ISOLATION` always wins over the default.
+- **Runtime** (sandbox): **breaking** — in production, an enabled sandbox now
+  requires `SANDBOX_MODE=runner` and a non-empty `SANDBOX_RUNNER_TOKEN`
+  (decision D-08, ADR 0064; see "0.37 → 0.38" in [docs/UPGRADE.md](docs/UPGRADE.md)).
+  `SANDBOX_MODE` defaults to `runner` in production and `direct` elsewhere, so
+  a production install that previously mounted the daemon socket into the
+  Runtime container now refuses to start until the runner sidecar is wired and
+  a token is provided. Outside production nothing changes; an explicit
+  `SANDBOX_MODE=direct` still works there.
+- **Runtime** (sandbox): **breaking** — `SANDBOX_CODE_MODE` defaults to `wasm`
+  in production (decision D-04, ADR 0064; see "0.37 → 0.38" in
+  [docs/UPGRADE.md](docs/UPGRADE.md)). A production deployment that ran code-mode
+  tool programs in a container now runs them in the in-process Wasm engine,
+  which has no filesystem: a program that read or wrote the assistant workspace
+  directly (rather than through bridged tool calls) no longer can. Set
+  `SANDBOX_CODE_MODE=container` to keep the previous behaviour. Outside
+  production the default stays `container`, so nothing changes there.
 
 ### Docs
 

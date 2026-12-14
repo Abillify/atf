@@ -100,6 +100,7 @@ export const RUNTIME_SECRET_VARS = [
   "TRANSACTION_SIGNING_KEY",
   "AGENT_TRANSACTION_SECRET",
   "GITOPS_WEBHOOK_SECRET",
+  "SANDBOX_RUNNER_TOKEN",
 ] as const;
 
 /**
@@ -706,6 +707,31 @@ export function loadConfig(): AppConfig {
     sandboxMemoryMb: env.SANDBOX_MEMORY_MB,
     sandboxCpus: env.SANDBOX_CPUS,
     sandboxNetworkEnabled: env.SANDBOX_NETWORK_ENABLED,
+    // Decision D-04 (ADR 0064): production defaults to the strongest widely
+    // available tier; elsewhere the historical runc behaviour stays. An
+    // explicit SANDBOX_ISOLATION always wins — the profiles layer only fills
+    // unset variables, and this keeps that rule for the tier as well.
+    sandboxIsolation:
+      env.SANDBOX_ISOLATION ??
+      (appEnv === "production" ? "gvisor" : "container"),
+    sandboxOciRuntime: env.SANDBOX_OCI_RUNTIME,
+    sandboxNetworkAllowlist: env.SANDBOX_NETWORK_ALLOWLIST,
+    // Decision D-08 (ADR 0064): production never holds a container daemon
+    // directly — scripts go through the runner sidecar. Outside production
+    // the historical direct mode stays so local development needs no
+    // sidecar. An explicit SANDBOX_MODE always wins (profiles only fill
+    // unset variables; this keeps that rule for the mode as well).
+    sandboxMode:
+      env.SANDBOX_MODE ?? (appEnv === "production" ? "runner" : "direct"),
+    sandboxRunnerSocket:
+      env.SANDBOX_RUNNER_SOCKET ?? "/run/atf-sandbox/runner.sock",
+    sandboxRunnerToken: env.SANDBOX_RUNNER_TOKEN,
+    // Decision D-04 (ADR 0064): code-mode programs run in Wasm in production
+    // — no daemon, no filesystem — while the historical container path stays
+    // the default outside production. An explicit SANDBOX_CODE_MODE always
+    // wins (profiles only fill unset variables; this keeps that rule).
+    sandboxCodeMode:
+      env.SANDBOX_CODE_MODE ?? (appEnv === "production" ? "wasm" : "container"),
     operatorTokens: env.OPERATOR_TOKENS,
     operatorRoleClaim: env.OPERATOR_ROLE_CLAIM,
     operatorGroupsClaim: env.OPERATOR_GROUPS_CLAIM,
