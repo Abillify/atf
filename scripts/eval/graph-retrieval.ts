@@ -6,7 +6,8 @@
  * extracted by `graph-extract.ts`. For every golden question the script
  *
  *   1. recognises graph entities in the question text (dictionary match —
- *      deterministic, no per-question LLM cost),
+ *      deterministic, no per-question LLM cost; --seed-kinds restricts which
+ *      entity kinds qualify as seeds),
  *   2. expands them over `proto_relations` with a recursive CTE (depth <= 2),
  *   3. maps reachable entities back to the chunks that mention them, and
  *   4. fuses that leg with a captured hybrid+rerank result list via RRF.
@@ -18,7 +19,8 @@
  * `proto_entities` / `proto_relations` and nothing else.
  *
  *   GRAPH_EVAL_DATABASE_URL=<dsn> bun run scripts/eval/graph-retrieval.ts \
- *     --capture capture.json --golden golden.json [--depth 2] [--out report.json]
+ *     --capture capture.json --golden golden.json [--depth 2] \
+ *     [--seed-kinds all|section|term|document|...] [--out report.json]
  */
 
 import { parseArgs } from "node:util";
@@ -84,6 +86,8 @@ interface GroupMetrics extends ConfigMetrics {
 
 interface FusionReport {
 	depth: number;
+	/** Entity kinds allowed as seeds ("all", or a comma-separated list). */
+	seedKinds: string;
 	capture: ConfigMetrics;
 	fused: ConfigMetrics;
 	byGroup: { capture: GroupMetrics[]; fused: GroupMetrics[] };
@@ -113,16 +117,23 @@ export function questionGroup(id: string): string {
  * Sections are document-local: a section seed only counts for the document
  * whose title the question also mentions (otherwise every process has an
  * "Abschnitt 3" and the leg would fire everywhere).
+ *
+ * `kinds` restricts which entity kinds may become seeds. The measurement
+ * (WS19-T04) showed document and term seeds flood the leg with every chunk
+ * of the referenced document, while section seeds — the explicit
+ * "Dokument X, Abschnitt Y" cross-reference form — are the precise ones.
  */
 export function findSeeds(
 	question: string,
 	entities: readonly ProtoEntityRow[],
 	titleOfBase: ReadonlyMap<string, string>,
+	kinds?: ReadonlySet<string>,
 ): { nameNorm: string; kind: string; scope: string }[] {
 	const haystack = norm(question);
 	const seeds = new Map<string, { nameNorm: string; kind: string; scope: string }>();
 	for (const entity of entities) {
 		if (entity.name_norm.length < 4) continue;
+		if (kinds !== undefined && !kinds.has(entity.kind)) continue;
 		const pattern = new RegExp(
 			`(^|[^a-z0-9])${escapeRegExp(entity.name_norm)}([^a-z0-9]|$)`,
 		);
@@ -368,6 +379,7 @@ async function main(): Promise<void> {
 			capture: { type: "string" },
 			golden: { type: "string" },
 			depth: { type: "string", default: "2" },
+			"seed-kinds": { type: "string", default: "all" },
 			out: { type: "string" },
 		},
 	});
@@ -379,6 +391,16 @@ async function main(): Promise<void> {
 		throw new Error("GRAPH_EVAL_DATABASE_URL is required");
 	}
 	const depth = Math.max(1, Number(values.depth) || 2);
+	const seedKindsArg = values["seed-kinds"] ?? "all";
+	const seedKinds =
+		seedKindsArg === "all"
+			? undefined
+			: new Set(
+					seedKindsArg
+						.split(",")
+						.map((kind) => kind.trim())
+						.filter((kind) => kind.length > 0),
+				);
 
 	const set: GoldenSet = await loadGoldenSet(values.golden);
 	const capture = (await Bun.file(values.capture).json()) as Record<
@@ -418,7 +440,7 @@ async function main(): Promise<void> {
 			const expected = expectedRefs(question, doc.reference, documentsById);
 			const hits = capture[question.id] ?? [];
 			const started = performance.now();
-			const seeds = findSeeds(question.question, entityRows, titleOfBase);
+			const seeds = findSeeds(question.question, entityRows, titleOfBase, seedKinds);
 			const graph = await expandGraph(sql, seeds, depth);
 			const graphMs = performance.now() - started;
 			latencies.push(graphMs);
@@ -457,6 +479,7 @@ async function main(): Promise<void> {
 		const groupOf = (c: EvalCase): string => questionGroup(c.id);
 		const report: FusionReport = {
 			depth,
+			seedKinds: seedKindsArg,
 			capture: configMetrics(captureCases),
 			fused: configMetrics(fusedCases),
 			byGroup: {

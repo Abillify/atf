@@ -198,7 +198,8 @@ async function extractChunk(
 	model: string,
 	apiKey: string | undefined,
 	chunk: ChunkRow,
-): Promise<{ extraction: Extraction; usage: Usage } | undefined> {
+): Promise<{ extraction?: Extraction; usage: Usage }> {
+	const total: Usage = { prompt_tokens: 0, completion_tokens: 0 };
 	const user = `Document: ${chunk.title ?? chunk.base_ref}\n\n${chunk.content}`;
 	for (let attempt = 0; attempt < 2; attempt++) {
 		try {
@@ -222,28 +223,26 @@ async function extractChunk(
 				}),
 			});
 			if (!response.ok) {
-				if (attempt === 1) return undefined;
+				if (attempt === 1) return { usage: total };
 				continue;
 			}
 			const body = (await response.json()) as {
 				choices?: { message?: { content?: string } }[];
 				usage?: Usage;
 			};
+			if (body.usage !== undefined) {
+				total.prompt_tokens += body.usage.prompt_tokens;
+				total.completion_tokens += body.usage.completion_tokens;
+			}
 			const content = body.choices?.[0]?.message?.content;
 			const extraction =
-				content === undefined
-					? undefined
-					: parseExtraction(content);
-			if (extraction === undefined || body.usage === undefined) {
-				if (attempt === 1) return undefined;
-				continue;
-			}
-			return { extraction, usage: body.usage };
+				content === undefined ? undefined : parseExtraction(content);
+			if (extraction !== undefined) return { extraction, usage: total };
 		} catch {
-			if (attempt === 1) return undefined;
+			if (attempt === 1) return { usage: total };
 		}
 	}
-	return undefined;
+	return { usage: total };
 }
 
 async function main(): Promise<void> {
@@ -301,9 +300,14 @@ CREATE INDEX IF NOT EXISTS proto_relations_from_idx
 		await sql.unsafe("DELETE FROM proto_entities");
 
 		const rows = (await sql.unsafe(
-			`SELECT reference, base_ref, title, page_start, page_end, content
+			`SELECT reference, base_ref, title,
+			        (chunk->>'page_start')::int AS page_start,
+			        (chunk->>'page_end')::int AS page_end,
+			        content
 			   FROM vc_multihop
-			  ORDER BY base_ref, page_start NULLS LAST, reference`,
+			  ORDER BY base_ref,
+			           (chunk->>'page_start')::int NULLS LAST,
+			           reference`,
 		)) as unknown as ChunkRow[];
 
 		const titleRows = (await sql.unsafe(
@@ -332,12 +336,14 @@ CREATE INDEX IF NOT EXISTS proto_relations_from_idx
 			for (const [index, result] of results.entries()) {
 				const chunk = batch[index];
 				if (chunk === undefined) continue;
-				if (result === undefined) {
+				// Failed attempts still billed tokens; count them before the
+				// failure check so the cost figure is honest.
+				promptTokens += result.usage.prompt_tokens;
+				completionTokens += result.usage.completion_tokens;
+				if (result.extraction === undefined) {
 					failures++;
 					continue;
 				}
-				promptTokens += result.usage.prompt_tokens;
-				completionTokens += result.usage.completion_tokens;
 				const kindByName = new Map<string, EntityKind>();
 				const seen = new Set<string>();
 				for (const entity of result.extraction.entities) {
@@ -398,7 +404,8 @@ CREATE INDEX IF NOT EXISTS proto_relations_from_idx
 
 		const pageRows = (await sql.unsafe(
 			`SELECT base_ref,
-			        max(coalesce(page_end, page_start, 0)) AS pages
+			        max(coalesce((chunk->>'page_end')::int,
+			                     (chunk->>'page_start')::int, 0)) AS pages
 			   FROM vc_multihop
 			  GROUP BY base_ref`,
 		)) as unknown as { base_ref: string; pages: number }[];
