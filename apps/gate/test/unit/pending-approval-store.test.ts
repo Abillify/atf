@@ -21,8 +21,22 @@ import {
   type PendingApprovalStoreLike,
 } from "../../src/mcp/pending-approval-store.ts";
 import { TaskCapacityError } from "../../src/mcp/tasks.ts";
+import {
+  gateQuorumNeeded,
+  type GateApprovalVote,
+  type GateEffectiveRule,
+} from "../../src/mcp/approver-rule.ts";
 
 type Factory = () => PendingApprovalStoreLike;
+
+const vote = (key: string, decision: "approved" | "denied"): GateApprovalVote => ({
+  key,
+  subject: `subject-${key}`,
+  tenant: "tenant-a",
+  scopes: ["approvals:resolve"],
+  decision,
+  at: new Date().toISOString(),
+});
 
 /** In-memory fake of the `sendCommand` surface the Redis store uses. */
 function fakeRedis(options: { failOn?: string } = {}) {
@@ -106,12 +120,61 @@ function fakeRedis(options: { failOn?: string } = {}) {
         return indexes.has(args[1] ?? "") ? 1 : 0;
       }
       if (name === "EVAL") {
-        // Mini-interpreter for the one script the store ships: it runs the
-        // same steps the Lua script does, in one synchronous block, so the
-        // command log shows what the script executed.
+        // Mini-interpreter for the scripts the store ships: each runs the
+        // same steps its Lua does, in one synchronous block, so the command
+        // log shows what the script executed.
         const script = args[1] ?? "";
+        if (script.includes("PENDING_APPROVAL_DECISION")) {
+          // KEYS[1]=entry, KEYS[2]=claim; ARGV[1]=vote key, ARGV[2]=vote JSON,
+          // ARGV[3]=needed. Mirrors RECORD_DECISION_SCRIPT step by step.
+          const [entryKey, claimKey, voteKey, voteJson, neededRaw] = args.slice(3);
+          if (entryKey === undefined || claimKey === undefined) throw new Error("EVAL needs two keys");
+          const raw = alive(entryKey)?.value;
+          if (raw === undefined) return [0];
+          const entry = JSON.parse(raw) as {
+            status: string;
+            decisions?: { key: string; decision: string }[];
+          };
+          if (entry.status !== "pending") return [1];
+          const decisions = entry.decisions ?? [];
+          if (decisions.some((d) => d.key === voteKey)) return [2];
+          const needed = Number(neededRaw);
+          // Mirrors the script's two-phase fold: an already settled ledger
+          // takes no further votes, otherwise append and fold again.
+          const fold = (rows: { key: string; decision: string }[]) => {
+            const seen: string[] = [];
+            for (const d of rows) {
+              if (d.decision === "denied") return { denied: true, counted: seen };
+              if (!seen.includes(d.key)) seen.push(d.key);
+              if (seen.length >= needed) return { denied: false, counted: seen };
+            }
+            return { denied: false, counted: seen };
+          };
+          const before = fold(decisions);
+          if (before.denied || before.counted.length >= needed) return [1];
+          decisions.push(JSON.parse(voteJson ?? "{}") as { key: string; decision: string });
+          entry.decisions = decisions;
+          const row = values.get(entryKey);
+          const after = fold(decisions);
+          if (after.denied || after.counted.length >= needed) {
+            const ttl = row?.expiresAt === undefined ? -1 : row.expiresAt - now();
+            commands.push(["PTTL", entryKey]);
+            if (!alive(claimKey)) {
+              values.set(claimKey, { value: "1", expiresAt: now() + Math.max(1, ttl) });
+              commands.push(["SET", claimKey, "1", "NX", "PX", String(Math.max(1, ttl))]);
+            } else {
+              commands.push(["SET", claimKey, "1", "NX", "PX", String(Math.max(1, ttl))]);
+              values.set(entryKey, { value: JSON.stringify(entry), expiresAt: row?.expiresAt });
+              commands.push(["SET", entryKey, JSON.stringify(entry), "XX", "KEEPTTL"]);
+              return [3];
+            }
+          }
+          values.set(entryKey, { value: JSON.stringify(entry), expiresAt: row?.expiresAt });
+          commands.push(["SET", entryKey, JSON.stringify(entry), "XX", "KEEPTTL"]);
+          return [4, JSON.stringify(entry)];
+        }
         if (!script.includes("PENDING_APPROVAL_CREATE")) {
-          throw new Error("fake redis only interprets the pending-approval create script");
+          throw new Error("fake redis only interprets the pending-approval scripts");
         }
         const [indexKey, entryKey, cutoff, maxPending, json, entryTtl, createdAt, state, indexTtl] =
           args.slice(3);
@@ -285,6 +348,72 @@ const runContract = (name: string, create: Factory) => {
       expect(await store.take(entry.requestState, "owner-a")).toBeUndefined();
       expect(await store.takeForeign(entry.requestState)).toBeUndefined();
       expect((await store.list("tenant-a", () => true)).approvals).toEqual([]);
+    });
+
+    it("folds votes to approved once the quorum is reached", async () => {
+      const store = create();
+      const rule: GateEffectiveRule = { approvers: { min: 2 }, scopes: [] };
+      const entry = await store.create("owner-a", "tenant-a", "orders.cancel", { id: 7 }, undefined, rule);
+      expect((await store.lookup(entry.requestState))?.rule).toEqual(rule);
+      const first = await store.recordDecision(entry.requestState, vote("p1", "approved"), gateQuorumNeeded(rule.approvers));
+      expect(first.status).toBe("recorded");
+      if (first.status !== "recorded") return;
+      expect(first.outcome).toMatchObject({ state: "pending", needed: 2, received: 1 });
+      const second = await store.recordDecision(entry.requestState, vote("p2", "approved"), gateQuorumNeeded(rule.approvers));
+      expect(second.status).toBe("recorded");
+      if (second.status !== "recorded") return;
+      expect(second.outcome).toMatchObject({ state: "approved", needed: 2, received: 2 });
+      // The settling fold took the resolution claim: no second mint.
+      expect(await store.claim(entry.requestState, entry.expiresAt)).toBe(false);
+      const stored = await store.lookup(entry.requestState);
+      expect(stored?.decisions?.map((d) => d.key)).toEqual(["p1", "p2"]);
+    });
+
+    it("counts a principal only once even across repeated recording", async () => {
+      const store = create();
+      const rule: GateEffectiveRule = { approvers: { min: 2 }, scopes: [] };
+      const entry = await store.create("owner-a", "tenant-a", "orders.cancel", {}, undefined, rule);
+      const needed = gateQuorumNeeded(rule.approvers);
+      expect((await store.recordDecision(entry.requestState, vote("p1", "approved"), needed)).status).toBe("recorded");
+      expect((await store.recordDecision(entry.requestState, vote("p1", "approved"), needed)).status).toBe("duplicate");
+      const third = await store.recordDecision(entry.requestState, vote("p2", "approved"), needed);
+      expect(third.status).toBe("recorded");
+      if (third.status !== "recorded") return;
+      expect(third.outcome).toMatchObject({ state: "approved", received: 2 });
+    });
+
+    it("ends on the first denial (deny-wins)", async () => {
+      const store = create();
+      const rule: GateEffectiveRule = { approvers: { min: 3 }, scopes: [] };
+      const entry = await store.create("owner-a", "tenant-a", "orders.cancel", {}, undefined, rule);
+      const needed = gateQuorumNeeded(rule.approvers);
+      expect((await store.recordDecision(entry.requestState, vote("p1", "approved"), needed)).status).toBe("recorded");
+      const denial = await store.recordDecision(entry.requestState, vote("p2", "denied"), needed);
+      expect(denial.status).toBe("recorded");
+      if (denial.status !== "recorded") return;
+      expect(denial.outcome).toMatchObject({ state: "denied" });
+      // After the fold settled, further votes report the entry as settled.
+      expect((await store.recordDecision(entry.requestState, vote("p3", "approved"), needed)).status).toBe("settled");
+    });
+
+    it("reports not_found, settled and rule-less entries without recording", async () => {
+      const store = create();
+      expect((await store.recordDecision("00000000-0000-4000-8000-000000000000", vote("p1", "approved"), 1)).status).toBe("not_found");
+      const plain = await store.create("owner-a", "tenant-a", "orders.cancel", {});
+      // Defensive: an entry without a rule never takes the fold path.
+      expect((await store.recordDecision(plain.requestState, vote("p1", "approved"), 1)).status).toBe("settled");
+      const ruled = await store.create("owner-a", "tenant-a", "orders.cancel", {}, undefined, { approvers: "other", scopes: [] });
+      await store.markResolved(ruled.requestState, "approved", "token-1");
+      expect((await store.recordDecision(ruled.requestState, vote("p1", "approved"), 1)).status).toBe("settled");
+    });
+
+    it("reports concurrent settlement when the claim is already taken", async () => {
+      const store = create();
+      const rule: GateEffectiveRule = { approvers: "other", scopes: [] };
+      const entry = await store.create("owner-a", "tenant-a", "orders.cancel", {}, undefined, rule);
+      expect(await store.claim(entry.requestState, entry.expiresAt)).toBe(true);
+      const result = await store.recordDecision(entry.requestState, vote("p1", "approved"), 1);
+      expect(result.status).toBe("concurrent");
     });
   });
 };

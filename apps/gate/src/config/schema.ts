@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 import { trimTrailingSlashes } from "@atf/security-kit";
+import { GateApproversSchema } from "../mcp/approver-rule.ts";
 
 import { z } from "zod";
 
@@ -1713,9 +1714,17 @@ const ApprovalFieldSchema = z.object({
   label: z.string().min(1),
   value: z.string(),
 });
+/**
+ * The `approval` block of a policy rule: how the request is presented, and
+ * (ADR 0060, WS05-T19) WHO has to satisfy it. `approvers`/`scope` are the
+ * per-rule approver declaration — absent means the service default derived
+ * from `policies.approval.requireDifferentApprover`. `title`/`message` are
+ * optional; without them the router renders its generic text, so a rule can
+ * declare a quorum without restating the presentation.
+ */
 const ApprovalPresentationSchema = z.object({
-  title: z.string().min(1),
-  message: z.string().min(1),
+  title: z.string().min(1).optional(),
+  message: z.string().min(1).optional(),
   fields: z.array(ApprovalFieldSchema).optional(),
   lookup: z
     .object({
@@ -1723,6 +1732,14 @@ const ApprovalPresentationSchema = z.object({
       arguments: z.record(z.string(), z.unknown()).default({}),
     })
     .optional(),
+  /** Who approves: `self`, `other` or `{ min: n }` (ADR 0060 point 1). */
+  approvers: GateApproversSchema.optional(),
+  /**
+   * Authority string an approver must hold in addition to the service
+   * `approverScope`. Several matching declarations require all their scopes
+   * together (ADR 0060 point 3).
+   */
+  scope: z.string().min(1).optional(),
 });
 export const PolicyRuleSchema = z
   .object({
