@@ -133,6 +133,12 @@ export interface ComplianceRouterDeps {
    * measured DLP effectiveness (detector recall/precision) as evidence.
    */
   piiRecallDatasetPath?: string;
+  /**
+   * Optional path to a (optionally signed) `policy verify-smt` report (ADR 0067).
+   * When set and readable, the dossier embeds the symbolic Cedar invariant
+   * verification as policy evidence; unreadable/unparsable files skip it.
+   */
+  cedarVerifyReportPath?: string;
   /** RoPA residency options: provider→region map and local-provider set. */
   providerRegions?: Record<string, string>;
   localProviders?: readonly string[];
@@ -446,6 +452,27 @@ export function createComplianceRouter(deps: ComplianceRouterDeps): Hono {
       }
     }
 
+    // Symbolic Cedar verification (opt-in, ADR 0067): embed the signed
+    // `policy verify-smt` report verbatim. The signature is NOT re-verified
+    // here — offline verification against the evidence JWKS is the auditor's
+    // step (ADR 0030); the dossier carries the report as produced.
+    let cedarSmtVerification:
+      | import("../compliance/dossier.js").ComplianceDossier["cedarSmtVerification"]
+      | undefined;
+    if (deps.cedarVerifyReportPath !== undefined) {
+      try {
+        const { readFileSync } = await import("node:fs");
+        const { SignedSmtVerifyDocumentSchema } = await import(
+          "../graph/cedar/smt-invariants.js"
+        );
+        cedarSmtVerification = SignedSmtVerifyDocumentSchema.parse(
+          JSON.parse(readFileSync(deps.cedarVerifyReportPath, "utf-8")),
+        );
+      } catch {
+        /* missing/unreadable/foreign report — skip the section gracefully */
+      }
+    }
+
     const dossier = await generateComplianceDossier(
       {
         auditLog: auditLog ?? {
@@ -472,6 +499,9 @@ export function createComplianceRouter(deps: ComplianceRouterDeps): Hono {
           ? { flows: deps.flowRegistry.list() }
           : {}),
         ...(dlpEffectiveness !== undefined ? { dlpEffectiveness } : {}),
+        ...(cedarSmtVerification !== undefined
+          ? { cedarSmtVerification }
+          : {}),
         dataFlowOptions: {
           ...(deps.providerRegions !== undefined
             ? { providerRegions: deps.providerRegions }

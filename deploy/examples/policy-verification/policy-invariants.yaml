@@ -1,0 +1,33 @@
+# Symbolic policy invariants for the example deployment (ADR 0067).
+#
+# Every entry is proven over ALL requests by the symbolic verifier
+# (`tools/cedar-verify`), not just over an enumerated universe. Run it from
+# `apps/runtime` with:
+#
+#   bun run scripts/cli.ts policy verify-smt \
+#     --invariants ../../deploy/examples/policy-verification/policy-invariants.yaml \
+#     --tool-authz ../../deploy/examples/policy-verification/tool-authz.example.json \
+#     --tools ../../deploy/examples/policy-verification/tools.example.json
+#
+# The CI job "Cedar symbolic verification" runs exactly this check. Copy the
+# file next to your own `tool-authz.json` and adapt the tenants and tool
+# patterns to your deployment.
+format: atf-policy-invariants/1
+invariants:
+  # Invariant 1: no tool without `readOnlyHint` is ever permitted — write tools
+  # must sit behind the approval gate (APPROVAL_REQUIRE_TOOLS) or be denied.
+  # Needs the tool inventory (--tools).
+  - id: no-write-without-approval
+    type: no-write-without-approval
+    description: No write tool is permitted without the approval gate.
+  # Invariant 2: a principal of one tenant can never reach a tool another
+  # tenant reaches — the permitted request sets of two tenants are disjoint.
+  # The tenants default to every tenantId/clientId the policy matches on.
+  - id: cross-tenant
+    type: cross-tenant-isolation
+    description: No tenant's tools are reachable by a principal of another tenant.
+  # Invariant 3: a deny rule is never the first match for a request that an
+  # earlier allow rule (or the default) permits — denies cannot be undone.
+  - id: deny-first
+    type: deny-not-overridden
+    description: Deny rules are not overridden by any later rule.

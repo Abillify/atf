@@ -38,6 +38,7 @@ right column.
 | [nis2.md](nis2.md) | NIS2 — EU cybersecurity and incident reporting | law; binds essential and important entities in named sectors, and applies to the operator, not to ATF |
 | [dora.md](dora.md) | DORA — EU digital operational resilience for financial entities | law; ICT risk, testing, incident reporting, third-party risk, information sharing |
 | [bsi-c5.md](bsi-c5.md) | BSI C5 — German catalogue of security requirements | attestation catalogue for cloud providers; recognised in the public sector |
+| [cra.md](cra.md) | Cyber Resilience Act — EU product cybersecurity law | law; addresses the manufacturer of the product itself, unlike the operator-facing frameworks above — draft pending legal review of [ADR 0062](../adr/0062-support-period-and-vulnerability-handling.md) |
 
 Related documents that already exist and are not repeated here:
 [EU-AI-ACT.md](../EU-AI-ACT.md) (obligations of the AI Act, with article numbers verified against

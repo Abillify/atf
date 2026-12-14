@@ -117,6 +117,8 @@ import { closeEndpointLoadShared } from "./graph/endpoint-load.js";
 import { adaptiveRoutingRefusal } from "./graph/adaptive-governance.js";
 import { adaptiveRouter } from "./graph/adaptive-router.js";
 import { startApprovalBacklogWatcher } from "./alerting/approval-backlog-watcher.js";
+import { createPeerVersionsChecker } from "./observability/peer-versions.js";
+import { SERVICE_CONTRACTS, SERVICE_VERSION } from "./service-info.js";
 import { AdaptivePersistence, PostgresAdaptiveStateStore } from "./graph/adaptive-store.js";
 
 if (import.meta.main) {
@@ -1197,8 +1199,33 @@ if (import.meta.main) {
             : {}),
         })
       : undefined;
+  // ADR 0066 decision 4: peer version check. Probes each configured peer's
+  // health endpoint at startup and on an interval (unref'd, timeout-bounded,
+  // through the Egress_Guard). The first probe runs in the background — a peer
+  // that is down must not delay startup; readiness reports the check as
+  // pending until it completes.
+  const peerVersions =
+    (config.peerHealthUrls ?? []).length > 0
+      ? createPeerVersionsChecker({
+          own: { version: SERVICE_VERSION, contracts: SERVICE_CONTRACTS },
+          urls: config.peerHealthUrls ?? [],
+          timeoutMs: config.peerProbeTimeoutMs,
+          intervalMs: config.peerCheckIntervalMs,
+          logger,
+        })
+      : undefined;
+  if (peerVersions !== undefined) {
+    void peerVersions.refresh();
+    peerVersions.start();
+    logger.info("Peer version check enabled (ADR 0066)", {
+      peers: (config.peerHealthUrls ?? []).length,
+      intervalMs: config.peerCheckIntervalMs ?? 300_000,
+    });
+  }
+
   await registerInferenceRoutes({
     ...(agentSessions !== undefined ? { agentSessions } : {}),
+    ...(peerVersions !== undefined ? { peerVersions: () => peerVersions.report() } : {}),
     app,
     config,
     logger,
@@ -1260,6 +1287,9 @@ if (import.meta.main) {
   });
   const { optimizerScheduler, triggerScheduler } =
     await registerManagementRoutes({
+      ...(peerVersions !== undefined
+        ? { peerVersions: () => peerVersions.report() }
+        : {}),
       app,
       config,
       logger,
@@ -1422,6 +1452,8 @@ if (import.meta.main) {
       // Write the last adaptive-routing changes before the database closes.
       () => adaptivePersistence?.stop(),
       () => stopApprovalBacklogWatcher?.(),
+      // ADR 0066: stop the peer version probe interval.
+      () => peerVersions?.stop(),
       // Flush any batched-but-not-yet-written node_events rows BEFORE closing
       // the database connection, so a shutdown during an open batch window
       // does not silently drop the tail of the audit trail.

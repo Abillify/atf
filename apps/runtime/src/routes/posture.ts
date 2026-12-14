@@ -31,6 +31,11 @@ export interface PostureRouterDeps {
   policyLoaded?: () => boolean;
   /** Number of flow files that failed to load at startup (runtime fact). */
   flowLoadFailures?: () => number;
+  /**
+   * Latest peer version check state (ADR 0066). Present only when peers are
+   * configured; the `peer_versions` posture check is reported only then.
+   */
+  peerVersions?: () => { status: "ok" | "warn" | "fail"; details: readonly string[] };
 }
 
 export function createPostureRouter(deps: PostureRouterDeps): Hono {
@@ -51,6 +56,9 @@ export function createPostureRouter(deps: PostureRouterDeps): Hono {
     const report = buildPostureReport(deps.config, {
       compliancePolicyLoaded: deps.policyLoaded?.() ?? false,
       flowLoadFailures: deps.flowLoadFailures?.() ?? 0,
+      ...(deps.peerVersions !== undefined
+        ? { peerVersions: deps.peerVersions() }
+        : {}),
     });
     if (ctx.req.query("format") === "table") {
       return ctx.text(formatPostureReportAsTable(report));

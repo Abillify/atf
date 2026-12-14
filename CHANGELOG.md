@@ -80,6 +80,22 @@ releases:
 
 ### Added
 
+- **Deployment manifest** (ADR 0065): the new `@atf/deployment-manifest` package
+  (0.1.0) makes `atf.yaml` the declared configuration source for a deployment.
+  One manifest describes profile, preset, tenancy, identity, services, TLS,
+  signing keys, model providers and an `overrides` escape hatch, and compiles
+  deterministically into the Runtime/Search/Extract env files, per-Gate env and
+  config fragments, and Helm/Compose projections. Secrets stay references
+  (`file:` → `*_FILE` pointers, `env:` → read from the real environment, never
+  rendered); cross-service consistency (multi-tenancy vs. RLS overrides, native
+  TLS key pairs, Gate audiences) is checked in one pass before anything is
+  written. The environment remains the runtime interface — services read the
+  same variables, they are now generated from one source instead of hand-kept.
+  `bun run atf-doctor --manifest atf.yaml` renders internally and probes every
+  service of the deployment in one run, and
+  [`deploy/examples/atf.yaml`](deploy/examples/atf.yaml) is the declared form
+  of the quickstart stack; [docs/DEPLOYMENT-MANIFEST.md](docs/DEPLOYMENT-MANIFEST.md)
+  is the operator guide.
 - **Search** (ADR 0061): the row-level-security infrastructure for tenant-scoped
   database access. `withTenantClient(scope, op)` runs a query inside a
   transaction that sets `app.current_tenant` (or the explicit operator GUC) and
@@ -222,9 +238,37 @@ releases:
   directly (rather than through bridged tool calls) no longer can. Set
   `SANDBOX_CODE_MODE=container` to keep the previous behaviour. Outside
   production the default stays `container`, so nothing changes there.
+- **Supply chain** (ADR 0062): the CRA package for the release pipeline. Every
+  release now ships an OpenVEX document (`atf-vex-<tag>.json`) generated from the
+  curated statements under `security/vex/` and attested with the release; Trivy
+  image scans consume the same statements, so a justified `not_affected` no longer
+  blocks the build (`bun run vex` / `bun run vex:check`). Releases can be cut from
+  `release/X.Y` maintenance branches, which is how the pre-1.0 support window (the
+  two most recent minors, 90 days each) gets patch releases. CI gained an OSV
+  lockfile scan (`bun.lock`, desktop `Cargo.lock`; CRITICAL blocks), a zizmor audit
+  of the workflow definitions, and an OpenSSF Scorecard workflow publishing SARIF.
+- **Security policy** (ADR 0062, draft): `SECURITY.md` states a five-year product
+  support period from 1.0.0 GA, fulfilled by the latest release with free
+  upgrades, and links the Article 14 reporting runbook (24 h / 72 h / 14 d via
+  ENISA's Single Reporting Platform). **Draft pending legal review** — see ADR
+  0062's open question.
+- **Compatibility** (ADR 0066): every service now publishes its version identity
+  on its health probe — the product `version` plus the wire `version` of each
+  cross-service contract it speaks (`contracts`, name/version and an `accepted`
+  list where the contract package declares one). Runtime `/health`, Search
+  `/health`, Extract `/health` (the legacy `contract` field stays) and Gate
+  `/healthz` all carry it, so a mixed-version deployment can be inspected
+  without a config dump. The shared classification lives in
+  `@atf/contract-adapter` (`isWithinProductWindow`, `isWireCompatible`,
+  `classifyPeer`).
 
 ### Docs
 
+- **Compliance** (ADR 0062): `docs/compliance/cra.md` maps the Cyber Resilience
+  Act onto ATF — Annex I Part I and II, Article 13, Article 14, and the Annex VII
+  technical-documentation structure pointing at the existing artefacts — with the
+  same draft/`TODO(human)` convention as the other compliance pages.
+  `security/advisories/` documents the CSAF 2.0 advisory format.
 - **Docs** (tenant isolation): ADR 0005, the threat model, `ARCHITECTURE.md` and `README.md`
   described PostgreSQL row-level security as a deployment option for the Runtime. The Runtime has
   enforced it by default all along (`TENANT_RLS_ENABLED` and `TENANT_RLS_REQUIRED` default `true`,
@@ -232,6 +276,36 @@ releases:
   matches the code, and the threat model splits the cross-tenant escalation row into a Runtime row
   (RLS by default, residual: a `BYPASSRLS` role) and a Search row (application scoping only until
   ADR 0061).
+- **Compatibility** (ADR 0066): `docs/COMPATIBILITY.md` is generated from the services' own
+  health-report constants and the contract packages' versions (`bun run compat-reference`),
+  stating the product window (same major, at most two minors; same minor before 1.0.0), the
+  wire version of every cross-service contract with its accept lists, and a pairwise verdict
+  per service pair. `bun run compat-reference:check` fails CI when the file is stale, so the
+  matrix cannot drift from the constants that decide compatibility at runtime.
+- **Runtime** (ADR 0066): `PEER_HEALTH_URLS` turns on the peer version check. The Runtime probes
+  each configured peer's health endpoint at startup and every `PEER_CHECK_INTERVAL_MS`
+  (per-probe timeout `PEER_PROBE_TIMEOUT_MS`), and applies the same window and wire rules as
+  `docs/COMPATIBILITY.md`. A peer outside the product window or unreachable logs once per state
+  change and shows up as a `peer_versions` posture check at `warn`; a peer speaking an
+  incompatible contract wire version fails the posture check and takes the replica out of
+  rotation through `/health/ready` (`peer_versions: unavailable`). Unreachable peers never
+  affect readiness on their own.
+- **Symbolic policy verification** (experimental, ADR 0067): `bun run scripts/cli.ts policy
+  verify-smt --invariants <file>` (in `apps/runtime`) proves invariants about the Cedar
+  tool-authorization policy set — cross-tenant isolation, "no write without approval", "a deny
+  rule is never overridden" — for *all* well-formed requests, by compiling the exported decision
+  set to SMT and running a solver. The analysis runs through `tools/cedar-verify`, a thin Rust
+  primitive runner over `cedar-policy-symcc` 0.9.1 (Cedar 4.15.0, the same language version as
+  the WASM engine); the invariant encodings live in TypeScript and are unit-tested against the
+  same translation the engine uses. cvc5 is the reference solver, any interactive SMT-LIB-2
+  process works via `ATF_CEDAR_VERIFY_SOLVER`; every counterexample is re-checked with the Cedar
+  authorizer before it is reported. The `atf-cedar-smt-verify/1` report can be Ed25519-signed
+  (`--signing-key-file`), is referenced from the compliance dossier (`CEDAR_VERIFY_REPORT`) and
+  shown on the Control compliance page. `policy prove` (bounded enumeration) stays and covers
+  flows, nodes and the compliance policy — layers SMT does not see; `tools/cedar-verify/README.md`
+  states the split. Example policies and the invariant file live in
+  `deploy/examples/policy-verification/`; CI gates the tool (fmt, deny, audit, build) and the
+  examples against a checksum-pinned Z3. Dev/CI only — nothing ships to a deployment.
 
 ## [0.37.0] - 2026-12-11
 

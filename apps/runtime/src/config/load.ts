@@ -389,6 +389,9 @@ export function loadConfig(): AppConfig {
       ? { evidenceSigningKey: env.EVIDENCE_SIGNING_KEY }
       : {}),
     piiRecallDataset: env.PII_RECALL_DATASET,
+    ...(env.CEDAR_VERIFY_REPORT !== undefined
+      ? { cedarVerifyReport: env.CEDAR_VERIFY_REPORT }
+      : {}),
     sloAlertWebhookUrl: env.SLO_ALERT_WEBHOOK_URL,
     providerRegions: env.PROVIDER_REGIONS,
     localProviders: env.LOCAL_PROVIDERS,
@@ -744,6 +747,9 @@ export function loadConfig(): AppConfig {
     gitopsEnabled: env.GITOPS_ENABLED,
     gitopsWebhookSecret: env.GITOPS_WEBHOOK_SECRET,
     gitopsBranch: env.GITOPS_BRANCH,
+    peerHealthUrls: env.PEER_HEALTH_URLS,
+    peerCheckIntervalMs: env.PEER_CHECK_INTERVAL_MS,
+    peerProbeTimeoutMs: env.PEER_PROBE_TIMEOUT_MS,
   };
 }
 

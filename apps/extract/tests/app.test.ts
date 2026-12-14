@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import { serializeDocument } from "@atf/extract-contract/v1";
 import { createApp, type AppOverrides } from "../src/index.js";
+import { SERVICE_CONTRACTS, SERVICE_VERSION } from "../src/service-info.js";
 import type { Config } from "../src/config.js";
 import { QueueSaturatedError } from "../src/queue.js";
 import { visionUnavailable } from "../src/errors.js";
@@ -162,6 +163,10 @@ describe("GET /health", () => {
     expect(response.status).toBe(200);
     expect(response.body.status).toBe("ok");
     expect(response.body.contract).toBe("atf-extract/1.1.0");
+    // Version identity (ADR 0066): product version plus the full contract
+    // list — the legacy `contract` field above stays for backward compatibility.
+    expect(response.body.version).toBe(SERVICE_VERSION);
+    expect(response.body.contracts).toEqual(SERVICE_CONTRACTS);
   });
 
   it("reports the queue and the pipeline settings", async () => {

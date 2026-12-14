@@ -9,6 +9,11 @@ updates:
       day: monday
     open-pull-requests-limit: 10
     labels: [dependencies]
+    # Supply-chain hardening (WS06-T16): newly released versions are only
+    # considered after a week, so opportunistic package compromises are
+    # usually taken down before an update PR picks them up.
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "chore(deps)"
       prefix-development: "chore(deps-dev)"
@@ -44,6 +49,8 @@ updates:
       interval: weekly
       day: monday
     labels: [ci]
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "chore(ci)"
 
@@ -55,6 +62,8 @@ updates:
       interval: weekly
       day: monday
     labels: [dependencies]
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "chore(deps)"
   - package-ecosystem: docker
@@ -63,6 +72,8 @@ updates:
       interval: weekly
       day: monday
     labels: [dependencies]
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "chore(deps)"
   - package-ecosystem: docker
@@ -71,6 +82,8 @@ updates:
       interval: weekly
       day: monday
     labels: [dependencies]
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "chore(deps)"
   # The desktop outpost ships Rust crates (Tauri); the SBOM lists them
@@ -81,5 +94,7 @@ updates:
       interval: weekly
       day: monday
     labels: [dependencies]
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "chore(deps)"

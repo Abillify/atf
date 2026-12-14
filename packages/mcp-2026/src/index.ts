@@ -21,6 +21,13 @@
  * every endpoint keeps its byte-identical responses.
  */
 
+/**
+ * Canonical wire name of this contract (ADR 0066 decision 2). The version
+ * ({@link MCP_2026_PROTOCOL_VERSION}) is a date string, not semver — peers
+ * match it exactly.
+ */
+export const MCP_2026_CONTRACT_NAME = "atf-mcp" as const;
+
 /** The protocol version string negotiated on every stateless request. */
 export const MCP_2026_PROTOCOL_VERSION = "2026-07-28";
 

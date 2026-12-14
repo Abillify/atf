@@ -14,6 +14,7 @@ import {
   createLivenessHandler,
   createReadinessHandler,
 } from "../src/handlers/admin.js";
+import { SERVICE_CONTRACTS, SERVICE_VERSION } from "../src/service-info.js";
 import type {
   PostgresClient,
   PostgresResponse,
@@ -86,6 +87,11 @@ describe("GET /health (handler unit test)", () => {
       "ok",
     );
     expect(typeof (res.body as { timestamp: string }).timestamp).toBe("string");
+    // Version identity (ADR 0066): product version plus contract wire versions.
+    expect((res.body as { version: string }).version).toBe(SERVICE_VERSION);
+    expect((res.body as { contracts: unknown }).contracts).toEqual(
+      SERVICE_CONTRACTS,
+    );
   });
 
   it('returns HTTP 503 with { status: "unhealthy" } when DB is unreachable', async () => {

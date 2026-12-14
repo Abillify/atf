@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Elastic-2.0
+# SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
+#
+# Symbolic Cedar verifier for ATF policy invariants (WS-12). Reads an
+# `atf-cedar-verify-job/1` document on stdin and writes an
+# `atf-cedar-verify-report/1` document on stdout. The Cedar SDK is pinned
+# exactly to the version of `@cedar-policy/cedar-wasm` used by the runtime
+# (ADR 0067), so the symbolic semantics and the runtime's concrete
+# decisions are the same Cedar version.
+
+[package]
+name = "cedar-verify"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+description = "Symbolic invariant verifier for ATF Cedar policy sets (SMT via cedar-policy-symcc)"
+license = "Elastic-2.0"
+
+# Standalone workspace: the repository root is a Bun monorepo and must not
+# pick this crate up as a member.
+[workspace]
+
+[dependencies]
+cedar-policy = "=4.15.0"
+cedar-policy-symcc = "=0.9.1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process"] }
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+# Release builds favour a smaller, faster verifier binary; the solver does
+# the heavy lifting, not this driver.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

@@ -23,6 +23,7 @@
 
 export {
 	ERASURE_CONTRACT_ID,
+	ERASURE_CONTRACT_NAME,
 	ERASURE_CONTRACT_VERSION,
 	ErasureRequestSchema,
 	ErasureResponseSchema,

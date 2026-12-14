@@ -126,4 +126,67 @@ describe("DossierPanel", () => {
     render(<DossierPanel />);
     await waitFor(() => expect(screen.getByText("HTTP 500")).toBeInTheDocument());
   });
+
+  test("omits the Cedar verification section when the dossier has none", async () => {
+    mockFetchOnce(baseDossier());
+    render(<DossierPanel />);
+    await waitFor(() => expect(screen.getByText(/Verified —/)).toBeInTheDocument());
+    expect(
+      screen.queryByText("Cedar Policy Verification (symbolic, SMT)"),
+    ).not.toBeInTheDocument();
+  });
+
+  test("renders a signed Cedar verification report with counterexample", async () => {
+    mockFetchOnce(
+      baseDossier({
+        cedarSmtVerification: {
+          format: "atf-cedar-smt-verify/1",
+          solver: "z3 4.15.0",
+          verdict: "violated",
+          results: [
+            { id: "no-write-without-approval", invariant: "no-write-without-approval", status: "holds" },
+            {
+              id: "cross-tenant-isolation",
+              invariant: "cross-tenant-isolation",
+              status: "violated",
+              message: "a request can reach two tenants",
+              counterexample: { context: { tool: "db/write" } },
+            },
+          ],
+          signature: { alg: "EdDSA", kid: "test-kid", value: "sig" },
+        },
+      }),
+    );
+    render(<DossierPanel />);
+    await waitFor(() =>
+      expect(
+        screen.getByText("Cedar Policy Verification (symbolic, SMT)"),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.getByText(/Verdict: violated — 2 invariant check\(s\) with solver z3 4\.15\.0\./)).toBeInTheDocument();
+    expect(screen.getByText("cross-tenant-isolation")).toBeInTheDocument();
+    expect(screen.getByText(/counterexample/)).toBeInTheDocument();
+    expect(screen.getByText(/\"tool\":\"db\/write\"/)).toBeInTheDocument();
+    expect(screen.getByText(/Signed: Ed25519 \(kid test-kid\)/)).toBeInTheDocument();
+  });
+
+  test("hints at signing when the Cedar verification report is unsigned", async () => {
+    mockFetchOnce(
+      baseDossier({
+        cedarSmtVerification: {
+          format: "atf-cedar-smt-verify/1",
+          solver: "z3 4.15.0",
+          verdict: "holds",
+          results: [
+            { id: "deny-not-overridden", invariant: "deny-not-overridden", status: "holds" },
+          ],
+        },
+      }),
+    );
+    render(<DossierPanel />);
+    await waitFor(() =>
+      expect(screen.getByText(/Verdict: holds — 1 invariant check\(s\)/)).toBeInTheDocument(),
+    );
+    expect(screen.getByText(/Unsigned/)).toBeInTheDocument();
+  });
 });

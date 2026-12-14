@@ -285,6 +285,44 @@ describe("generateComplianceDossier", () => {
     expect(dossier.piiVaultPosture.durable).toBe(true);
     expect(dossier.piiVaultPosture.detectors).toEqual(["regex", "ner"]);
   });
+
+  it("embeds a signed Cedar SMT verification report verbatim when supplied", async () => {
+    const auditLog = new InMemoryAuditLog();
+    const retention = new RetentionService([], {});
+    const report = {
+      format: "atf-cedar-verify-report/1" as const,
+      solver: "z3",
+      verdict: "violated" as const,
+      results: [
+        {
+          id: "no-write-without-approval#1",
+          invariant: "no-write-without-approval",
+          status: "violated" as const,
+          counterexample: { decision: "allow" },
+        },
+      ],
+      signature: { alg: "EdDSA" as const, kid: "kid-1", value: "sig-1" },
+    };
+    const dossier = await generateComplianceDossier({
+      auditLog,
+      retention,
+      policy: undefined,
+      cedarSmtVerification: report,
+    });
+    expect(dossier.cedarSmtVerification).toEqual(report);
+    const md = formatDossierAsMarkdown(dossier);
+    expect(md).toContain("## Cedar policy verification (symbolic, SMT)");
+    expect(md).toContain("no-write-without-approval#1");
+    expect(md).toContain("kid kid-1");
+  });
+
+  it("omits the Cedar SMT section when no report was supplied", async () => {
+    const auditLog = new InMemoryAuditLog();
+    const retention = new RetentionService([], {});
+    const dossier = await generateComplianceDossier({ auditLog, retention, policy: undefined });
+    expect(dossier.cedarSmtVerification).toBeUndefined();
+    expect(formatDossierAsMarkdown(dossier)).not.toContain("Cedar policy verification");
+  });
 });
 
 describe("formatDossierAsMarkdown", () => {
@@ -340,5 +378,24 @@ describe("formatDossierAsMarkdown", () => {
     const md = formatDossierAsMarkdown(dossier);
     expect(md).toContain("TAMPER DETECTED");
     expect(md).toContain("#3");
+  });
+
+  it("flags an unsigned Cedar SMT report as not third-party verifiable", async () => {
+    const auditLog = new InMemoryAuditLog();
+    const retention = new RetentionService([], {});
+    const dossier = await generateComplianceDossier({
+      auditLog,
+      retention,
+      policy: undefined,
+      cedarSmtVerification: {
+        format: "atf-cedar-verify-report/1",
+        solver: "z3",
+        verdict: "holds",
+        results: [{ id: "a#1", invariant: "a", status: "holds" }],
+      },
+    });
+    const md = formatDossierAsMarkdown(dossier);
+    expect(md).toContain("Verdict: ✓ holds");
+    expect(md).toContain("Unsigned");
   });
 });

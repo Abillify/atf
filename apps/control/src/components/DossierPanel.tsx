@@ -77,6 +77,23 @@ interface ArchitecturalGuarantee {
   reference: string;
 }
 
+/** Mirrors MaybeSignedSmtVerifyDocument (runtime src/graph/cedar/smt-invariants.ts). */
+interface SmtVerifyResult {
+  id: string;
+  invariant: string;
+  status: "holds" | "violated" | "error";
+  counterexample?: unknown;
+  message?: string;
+}
+
+interface CedarSmtVerification {
+  format: string;
+  solver: string;
+  verdict: "holds" | "violated" | "error";
+  results: SmtVerifyResult[];
+  signature?: { alg: string; kid: string; value: string };
+}
+
 interface ComplianceDossier {
   generatedAt: string;
   windowStart: string;
@@ -108,6 +125,7 @@ interface ComplianceDossier {
     overall: { recall: number; precision: number; f1: number; falseNegatives: number };
     byType: Array<{ type: string; recall: number; precision: number }>;
   };
+  cedarSmtVerification?: CedarSmtVerification;
   architecturalGuarantees: ArchitecturalGuarantee[];
 }
 
@@ -377,6 +395,85 @@ export function DossierPanel(): React.JSX.Element {
                       {t.type}: {(t.recall * 100).toFixed(0)}%
                     </span>
                   ))}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* Cedar symbolic policy verification (ADR 0067) */}
+          {dossier.cedarSmtVerification && (
+            <section>
+              <h3 className="text-xs font-semibold text-muted-foreground mb-1">
+                {translate("dossierPanel.cedarPolicyVerification")}
+              </h3>
+              <div className="rounded border border-border bg-card px-3 py-2 text-xs">
+                <div className="mb-1.5">
+                  <span
+                    className={
+                      dossier.cedarSmtVerification.verdict === "holds"
+                        ? "text-success"
+                        : "text-danger"
+                    }
+                  >
+                    {translate("dossierPanel.cedarVerdictLine", {
+                      verdict: dossier.cedarSmtVerification.verdict,
+                      count: dossier.cedarSmtVerification.results.length,
+                      solver: dossier.cedarSmtVerification.solver,
+                    })}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1">
+                  {dossier.cedarSmtVerification.results.map((r) => (
+                    <div
+                      key={r.id}
+                      className="rounded border border-border bg-muted px-2 py-1.5"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={
+                            r.status === "holds" ? "text-success" : "text-danger"
+                          }
+                        >
+                          {r.status === "holds" ? "✓" : "✗"}
+                        </span>
+                        <span className="font-mono">{r.id}</span>
+                        <span className="text-muted-foreground">
+                          ({r.invariant})
+                        </span>
+                        <span
+                          className={
+                            r.status === "holds" ? "text-success" : "text-danger"
+                          }
+                        >
+                          {r.status}
+                        </span>
+                        {r.message && (
+                          <span className="text-muted-foreground">
+                            — {r.message}
+                          </span>
+                        )}
+                      </div>
+                      {r.counterexample !== undefined && (
+                        <div className="mt-1 text-[10px] text-muted-foreground">
+                          {translate("dossierPanel.counterexample")}:{" "}
+                          <code className="break-all font-mono">
+                            {JSON.stringify(r.counterexample)}
+                          </code>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-1.5 text-[10px] text-muted-foreground">
+                  {dossier.cedarSmtVerification.signature ? (
+                    <span className="text-success">
+                      {translate("dossierPanel.cedarSignedOffline", {
+                        kid: dossier.cedarSmtVerification.signature.kid,
+                      })}
+                    </span>
+                  ) : (
+                    translate("dossierPanel.cedarUnsigned")
+                  )}
                 </div>
               </div>
             </section>

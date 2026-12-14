@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Elastic-2.0
+# SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
+#
+# Configuration for cargo-deny (WS-12, symbolic Cedar verifier).
+# Applies to the standalone Rust workspace in tools/cedar-verify. The same
+# license allow-list as apps/outpost-desktop/src-tauri/deny.toml applies;
+# the Tauri-specific clarifications (ring) and advisories (zip via the
+# updater plugin) do not exist in this dependency tree.
+
+[graph]
+targets = [
+    { triple = "x86_64-unknown-linux-gnu" },
+    { triple = "aarch64-apple-darwin" },
+    { triple = "x86_64-apple-darwin" },
+]
+
+[licenses]
+# Only explicitly approved licenses; unknown or copyleft licenses that
+# are not listed in allow are reported as errors by cargo-deny (default in
+# cargo-deny >= 0.16: unlisted licenses are rejected).
+confidence-threshold = 0.93
+allow = [
+    "Elastic-2.0",
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CC0-1.0",
+    "MPL-2.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[advisories]
+# Treat yanked crates as errors as well.
+yanked = "deny"
+ignore = [
+    # chrono reaches this tool only through cedar-policy-core's `datetime`
+    # feature (Cedar datetime extension values). cedar-policy-symcc 0.9.1
+    # pins cedar-policy =4.15.0 exactly (ADR 0067 version match with
+    # @cedar-policy/cedar-wasm), so no upgrade path exists without breaking
+    # that guarantee; the advisory is "unmaintained", not a vulnerability,
+    # and the verifier only evaluates datetime values from its own jobs.
+    # Revisit when symcc supports a cedar-policy without chrono.
+    { id = "RUSTSEC-2026-0543", reason = "chrono via cedar-policy-core datetime feature; cedar-policy pinned to =4.15.0 by symcc (ADR 0067); unmaintained notice, not a vulnerability" },
+]

@@ -10,7 +10,11 @@ The current lifecycle checks cover:
 - a transaction JWT issued and validated by Runtime, then parsed under the strict producer and
   tolerant Gate consumer contracts;
 - evidence metadata produced by Runtime and accepted with the same hash by Gate;
-- an actual Runtime jobs HTTP response consumed by Control's contract parser.
+- an actual Runtime jobs HTTP response consumed by Control's contract parser;
+- a peer service simulated on loopback reporting an older contract wire version, probed by the
+  Runtime's peer version check through the real Egress_Guard and asserted on `/health/ready`
+  (ADR 0066): an uncovered wire version means `not_ready`, an accepted one or an out-of-window
+  product version or an unreachable peer never does.
 
 Run the workspace directly:
 

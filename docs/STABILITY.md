@@ -66,6 +66,7 @@ Experimental features may change in a minor release; each change is listed in th
 | Batch API | `BATCH_API_ENABLED`, `/v1/files`, `/v1/batches` |
 | Visual page retrieval | `VISUAL_EMBED_URL`, `POST /v2/visual/pages`, `POST /v2/visual/search`, `DELETE /v2/visual/documents/{ref}` (ADR 0050) |
 | Policy proofs | `bun run scripts/cli.ts policy prove`, the `atf.policy-proof` document, `atf-verify --policy-proof` |
+| Symbolic policy verification | `bun run scripts/cli.ts policy verify-smt`, the `atf-cedar-smt-verify/1` document, `CEDAR_VERIFY_REPORT`, `ATF_CEDAR_VERIFY_BIN`, `ATF_CEDAR_VERIFY_SOLVER` (ADR 0067) |
 | Cedar tool-authorization engine | `TOOL_AUTHZ_ENGINE=cedar` (ADR 0051) |
 | Bitemporal memory consolidation | `MEMORY_CONSOLIDATION=on`, `GET /v1/me/memory`, `DELETE /v1/me/memory/{id}` (ADR 0052) |
 | A2A endpoint | `A2A_ENABLED`, `POST /a2a`, `/.well-known/agent-card.json` |
@@ -116,3 +117,14 @@ an existing variable does not do.
 0.x versions are not covered by this contract. Between 0.x releases, anything
 can change; the changelog and the [upgrade notes](UPGRADE.md) describe what to
 do.
+
+The support window for security fixes is narrower than this contract and is
+defined in [SECURITY.md](../SECURITY.md) under
+[ADR 0062](adr/0062-support-period-and-vulnerability-handling.md): before 1.0
+the last two minor releases, 90 days each; from 1.0 a five-year product support
+period fulfilled by the latest release. The upgrade promise behind that model —
+moving to the newest release is free and gated against unannounced breakage
+(every breaking change needs an [UPGRADE.md](UPGRADE.md) section, a
+pre-upgrade check and a release-notes note) — is what makes "fixes ship in the
+newest release" acceptable, and it holds even where this stability contract
+does not.

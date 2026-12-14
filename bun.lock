@@ -167,6 +167,7 @@
         "@ai-sdk/openai": "4.0.130",
         "@ai-sdk/provider": "4.0.40",
         "@atf/canonical-json": "workspace:1.0.1",
+        "@atf/contract-adapter": "workspace:1.0.0",
         "@atf/erasure-contract": "workspace:1.0.1",
         "@atf/evidence-contract": "workspace:1.1.1",
         "@atf/identity-contract": "workspace:1.2.0",
@@ -260,6 +261,17 @@
         "@atf/identity-contract": "workspace:1.2.0",
         "@atf/schema-compatibility": "workspace:1.0.0",
         "@atf/transaction-contract": "workspace:1.2.0",
+      },
+      "devDependencies": {
+        "@types/bun": "1.4.4",
+        "typescript": "7.0.2",
+      },
+    },
+    "packages/deployment-manifest": {
+      "name": "@atf/deployment-manifest",
+      "version": "0.1.0",
+      "dependencies": {
+        "zod": "4.6.7",
       },
       "devDependencies": {
         "@types/bun": "1.4.4",
@@ -428,6 +440,8 @@
     "@atf/contract-adapter": ["@atf/contract-adapter@workspace:packages/contract-adapter"],
 
     "@atf/control": ["@atf/control@workspace:apps/control"],
+
+    "@atf/deployment-manifest": ["@atf/deployment-manifest@workspace:packages/deployment-manifest"],
 
     "@atf/erasure-contract": ["@atf/erasure-contract@workspace:packages/erasure-contract"],
 

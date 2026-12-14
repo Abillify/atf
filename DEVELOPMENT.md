@@ -32,12 +32,15 @@ bun run supply-chain:check       # notices, SBOM, and license policy are current
 bun run config-reference:check   # docs/CONFIGURATION.md matches the sources
 bun run flow-reference:check     # docs/FLOWS.md matches the flow schema
 bun run route-reference:check    # the Runtime route table in ARCHITECTURE.md matches the router tree
+bun run compat-reference:check   # docs/COMPATIBILITY.md matches the services' health-report constants (ADR 0066)
 bun run openapi:check            # docs/openapi/*.json match the servers (breaking changes fail)
 bun run check:links              # relative links in Markdown resolve
 bun run check:workspace-counts   # package and app counts stated in the docs are true
 bun run check:raw-fetch          # outbound HTTP goes through the guarded clients
 bun run check:jsonb-casts        # Runtime SQL casts stringified JSONB through ::text::jsonb
 bun run check:flow-versions      # a changed flow (or a file it depends on) raised metadata.version
+bun run check:breaking-changes   # every **Breaking** CHANGELOG entry has a docs/UPGRADE.md section (ADR 0062)
+bun run vex:check                # curated VEX statements merge into a valid OpenVEX 0.2.0 document (ADR 0062)
 bun run coverage:security        # every security-relevant path has a test that names it
 bun run knip                     # no unused files, exports or dependencies
 bun run lint:baseline            # Biome findings have not grown past the baseline
@@ -66,8 +69,8 @@ bun run preflight                      # == release:preflight -- --quick
 ```
 
 `--quick` runs `verify:spdx`, `verify:version`, `config-reference:check`,
-`flow-reference:check`, `route-reference:check`, `check:links`, `lint:baseline`,
-`typecheck` and `test` — the gates that catch a stale generated file, a version
+`flow-reference:check`, `route-reference:check`, `compat-reference:check`,
+`check:links`, `lint:baseline`, `typecheck` and `test` — the gates that catch a stale generated file, a version
 or header drift, a dead link, lint growth, or a broken build of the sources —
 and skips the rest. What it omits is slow (`build`, `test:contracts`,
 `check:budgets:ci`), platform-specific (`supply-chain:check`), or a release-facing

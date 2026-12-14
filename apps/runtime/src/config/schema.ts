@@ -420,6 +420,12 @@ export interface AppConfig {
   evidenceSigningKey?: string;
   /** Optional path to a labeled PII-recall dataset — cited as DLP effectiveness evidence in the dossier. */
   piiRecallDataset?: string;
+  /**
+   * Optional path to a (optionally signed) `policy verify-smt` report (ADR 0067).
+   * When set and readable, the compliance dossier embeds the symbolic Cedar
+   * invariant verification result as policy evidence.
+   */
+  cedarVerifyReport?: string;
   /** Webhook fired when a flow's cost/quality SLO transitions to breached. */
   sloAlertWebhookUrl?: string;
   /** Provider→region map (JSON) used by the RoPA residency assessment. */
@@ -1110,6 +1116,15 @@ export interface AppConfig {
   gitopsEnabled?: boolean;
   gitopsWebhookSecret?: string;
   gitopsBranch?: string;
+  /**
+   * Peer health endpoints checked for version compatibility (ADR 0066).
+   * Comma-separated URLs; each must serve the `{ version, contracts }` shape.
+   */
+  peerHealthUrls?: string[];
+  /** Interval (ms) between peer version probe rounds (`PEER_CHECK_INTERVAL_MS`). */
+  peerCheckIntervalMs?: number;
+  /** Per-peer probe timeout (ms) (`PEER_PROBE_TIMEOUT_MS`). */
+  peerProbeTimeoutMs?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -1746,6 +1761,9 @@ export const EnvSchema = z.object({
   // verification.
   EVIDENCE_SIGNING_KEY: z.string().min(16).optional(),
   PII_RECALL_DATASET: z.string().optional(),
+  // Path to a (optionally signed) `policy verify-smt` JSON report (ADR 0067).
+  // The compliance dossier embeds it as Cedar policy evidence when readable.
+  CEDAR_VERIFY_REPORT: z.string().optional(),
   SLO_ALERT_WEBHOOK_URL: z.string().url().optional(),
   PROVIDER_REGIONS: z
     .string()
@@ -3985,4 +4003,33 @@ export const EnvSchema = z.object({
       }
       return result.data;
     }),
+  // ADR 0066: peer health endpoints the Runtime probes for version
+  // compatibility at startup and on an interval. Comma-separated URLs, each
+  // serving the `{ version, contracts }` report. Empty (default) disables the
+  // check. With EGRESS_ALLOWED_HOSTS active, the peer hosts must be listed
+  // there like every other destination.
+  PEER_HEALTH_URLS: z
+    .string()
+    .optional()
+    .transform((raw): string[] => {
+      if (raw === undefined || raw.trim() === "") return [];
+      return raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+    }),
+  /** Interval (ms) between peer version probe rounds (ADR 0066). Default 300000. */
+  PEER_CHECK_INTERVAL_MS: z.coerce
+    .number()
+    .int()
+    .min(5000)
+    .max(3_600_000)
+    .default(300_000),
+  /** Per-peer probe timeout in ms (ADR 0066). Default 2000. */
+  PEER_PROBE_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(100)
+    .max(10000)
+    .default(2_000),
 });
