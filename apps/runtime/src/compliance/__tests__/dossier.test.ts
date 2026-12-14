@@ -114,8 +114,53 @@ describe("generateComplianceDossier", () => {
     expect(dossier.auditIntegrity.externallyAnchored).toBe(true);
     expect(dossier.auditIntegrity.tamperEvident).toBe(true);
     expect(dossier.auditIntegrity.anchor?.verified).toBe(true);
+    // Without TSA there are no timestamps keys at all (D-03).
+    expect(Object.keys(dossier.auditIntegrity.anchor ?? {})).not.toInclude("timestamps");
     const md = formatDossierAsMarkdown(dossier);
     expect(md).toContain("Externally anchored");
+    expect(md).not.toContain("Trusted timestamps");
+  });
+
+  it("carries the anchor's RFC 3161 timestamps into the dossier (WS13-T10)", async () => {
+    const auditLog = new InMemoryAuditLog();
+    auditLog.record({ actor: "alice", action: "flows.publish", target: "f" });
+    const retention = new RetentionService([new FakeTarget("snapshots")], {
+      maxAgeDaysByTarget: { snapshots: 30 },
+    });
+    const anchor = createAuditAnchorService(auditLog, {
+      secret: "anchor-secret-1234567890",
+      stamper: {
+        enabled: true,
+        async stamp() {
+          return [
+            {
+              token: "dG9rZW4=",
+              tsaUrl: "https://tsa.example.invalid/t",
+              stampedAt: "2026-03-01T12:00:00.000Z",
+            },
+          ];
+        },
+      },
+    });
+    if (anchor === undefined) throw new Error("expected the anchor service to be enabled");
+    await anchor.anchorNow();
+
+    const dossier = await generateComplianceDossier({
+      auditLog,
+      retention,
+      policy: undefined,
+      auditAnchor: anchor,
+    });
+    expect(dossier.auditIntegrity.anchor?.timestamps).toEqual([
+      {
+        token: "dG9rZW4=",
+        tsaUrl: "https://tsa.example.invalid/t",
+        stampedAt: "2026-03-01T12:00:00.000Z",
+      },
+    ]);
+    const md = formatDossierAsMarkdown(dossier);
+    expect(md).toContain("Trusted timestamps");
+    expect(md).toContain("2026-03-01T12:00:00.000Z");
   });
 
   it("includes the active compliance policy summary and its retention rules", async () => {

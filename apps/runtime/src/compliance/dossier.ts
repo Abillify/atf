@@ -41,7 +41,11 @@
  */
 
 import type { CompliancePolicy } from "./policy-schema.js";
-import type { AuditLog, AuditChainVerification } from "../observability/audit-log.js";
+import type {
+  AnchorTimestamp,
+  AuditLog,
+  AuditChainVerification,
+} from "../observability/audit-log.js";
 import { buildDataFlowMap } from "./data-flow-map.js";
 import type { RetentionService } from "../observability/retention.js";
 import type { EvalRunHistory, EvalRunRecord } from "../eval/eval-run-history.js";
@@ -105,6 +109,14 @@ export interface AuditIntegrityEvidence {
     alg?: "hmac-sha256" | "ed25519";
     /** Key id of an Ed25519 anchor (see /.well-known/atf-evidence-jwks.json). */
     kid?: string;
+    /**
+     * RFC 3161 timestamp tokens carried by the anchor (ADR 0068, WS13-T10),
+     * when TSA stamping is configured. Each token's `stampedAt` is the TSA's
+     * `genTime` — for a restamped anchor (T06b) that is LATER than
+     * `anchoredAt`, and the dossier reports it as such. Absent (not empty)
+     * when no TSA is configured, keeping dossiers byte-identical (D-03).
+     */
+    timestamps?: AnchorTimestamp[];
   };
   /**
    * Overall tamper-evidence assessment. `true` only when the chain is intact
@@ -409,6 +421,9 @@ export async function generateComplianceDossier(
             ...(anchorStatus.latest.kid !== undefined
               ? { kid: anchorStatus.latest.kid }
               : {}),
+            ...(anchorStatus.latest.timestamps !== undefined
+              ? { timestamps: anchorStatus.latest.timestamps }
+              : {}),
           },
         }
       : {}),
@@ -505,6 +520,13 @@ export function formatDossierAsMarkdown(dossier: ComplianceDossier): string {
           : ` Signature: HMAC-SHA256 — verifiable only with the shared secret; ` +
             `set EVIDENCE_SIGNING_KEY for third-party verification.`),
     );
+    if (ai.anchor.timestamps !== undefined && ai.anchor.timestamps.length > 0) {
+      lines.push(
+        `✓ Trusted timestamps — ${ai.anchor.timestamps.length} RFC 3161 token(s) embedded, ` +
+          `issued ${ai.anchor.timestamps.map((t) => t.stampedAt).join(", ")}. ` +
+          `Check them offline with atf-verify --tsa.`,
+      );
+    }
   } else if (ai.anchor !== undefined) {
     lines.push(
       `✗ External anchor present but FAILED verification (record #${ai.anchor.uptoId}) — ` +

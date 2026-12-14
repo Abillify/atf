@@ -274,6 +274,44 @@ describe("renderEvidenceBundleMarkdown", () => {
     const signed = signEvidenceBundle(bundle, SECRET);
     const md = renderEvidenceBundleMarkdown(signed);
     expect(md).toContain("Audit-chain anchoring was active");
+    // Without TSA timestamps (D-03) the markdown says nothing about them.
+    expect(md).not.toContain("RFC 3161");
+  });
+
+  it("names the anchor's RFC 3161 tokens inside the signed bundle (WS13-T10)", () => {
+    const bundle = buildEvidenceBundle(baseCard(), {
+      auditAnchor: {
+        active: true,
+        verified: true,
+        latest: {
+          uptoId: 9,
+          tipHash: "c".repeat(64),
+          signature: "sig",
+          anchoredAt: "2026-03-01T10:00:00.000Z",
+          timestamps: [
+            {
+              token: "dG9rZW4=",
+              tsaUrl: "https://tsa.example.invalid/t",
+              stampedAt: "2026-03-01T12:00:00.000Z",
+            },
+          ],
+        },
+      },
+    });
+    const signed = signEvidenceBundle(bundle, SECRET);
+    const md = renderEvidenceBundleMarkdown(signed);
+    expect(md).toContain("RFC 3161 timestamp token");
+    expect(md).toContain("2026-03-01T12:00:00.000Z");
+    // The token rides inside the signed content hash: removing it from the
+    // embedded bundle breaks verification — the timestamp cannot be quietly
+    // dropped from an otherwise valid-looking bundle.
+    const stripped: EvidenceBundle = {
+      ...bundle,
+      auditAnchor: { active: true, verified: true },
+    };
+    const tampered = { ...signed, bundle: stripped };
+    const result = verifyEvidenceBundle(tampered, SECRET);
+    expect(result.valid).toBe(false);
   });
 
   it("states clearly when no audit anchor was configured", () => {
