@@ -4,5 +4,5 @@
 		"types": ["bun"],
 		"moduleDetection": "force"
 	},
-	"include": ["atf-verify.ts", "atf-verify.test.ts", "atf-witness.ts", "atf-witness.test.ts", "atf-config.ts", "atf-config.test.ts", "atf-config-mapping.test.ts", "check-flow-versions.ts", "check-flow-versions.test.ts"]
+	"include": ["atf-verify.ts", "atf-verify.test.ts", "atf-witness.ts", "atf-witness.test.ts", "atf-config.ts", "atf-config.test.ts", "atf-config-mapping.test.ts", "atf-config-example.test.ts", "check-flow-versions.ts", "check-flow-versions.test.ts"]
 }
