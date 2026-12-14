@@ -64,6 +64,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          # Release workflows must never read build state from the Actions
+          # cache (cache poisoning: ADR 0062 supply-chain hardening).
+          no-cache: true
 
       - id: guard
         name: Enforce exact SHA, main ancestry, package version, and successful CI
@@ -120,9 +124,13 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
+          # Release workflows must never read build state from the Actions
+          # cache (cache poisoning: ADR 0062 supply-chain hardening).
+          no-cache: true
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
       - run: bun install --frozen-lockfile
       - run: bun run --filter @atf/outpost-core typecheck
       - run: bun run --filter @atf/outpost-core test
@@ -209,7 +217,8 @@ jobs:
       - name: Sign image
         env:
           COSIGN_EXPERIMENTAL: "1"
-        run: cosign sign --yes "ghcr.io/abillify/atf-outpost@${{ steps.image.outputs.digest }}"
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: cosign sign --yes "ghcr.io/abillify/atf-outpost@${IMAGE_DIGEST}"
       - name: Attest SLSA build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -254,9 +263,13 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
+          # Release workflows must never read build state from the Actions
+          # cache (cache poisoning: ADR 0062 supply-chain hardening).
+          no-cache: true
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
       - run: bun install --frozen-lockfile
       - run: bun run --filter @atf/outpost build:sea
         env:
@@ -388,10 +401,14 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
+          # Release workflows must never read build state from the Actions
+          # cache (cache poisoning: ADR 0062 supply-chain hardening).
+          no-cache: true
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           architecture: ${{ matrix.arch }}
+          package-manager-cache: false
       # The x64 job runs an x64 Node under Rosetta on the arm64 runner, but
       # bun would otherwise only install the host's arm64 optional
       # dependencies; tsgo (TypeScript 7) and rollup/esbuild then fail to
@@ -549,6 +566,9 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
+          # Release workflows must never read build state from the Actions
+          # cache (cache poisoning: ADR 0062 supply-chain hardening).
+          no-cache: true
       - name: Re-assert release guard
         run: |
           set -euo pipefail
