@@ -23,6 +23,15 @@ function renderWithConfirm() {
   );
 }
 
+/** Same as renderWithConfirm, with the bearer token the authenticated downloads need. */
+function renderWithConfirmAndToken() {
+  return render(
+    <ConfirmProvider>
+      <FlowsTab token="test-token" />
+    </ConfirmProvider>,
+  );
+}
+
 function mockList(onlineEditing: boolean) {
   return vi.fn().mockResolvedValue({
     ok: true,
@@ -110,6 +119,44 @@ describe("FlowsTab", () => {
     // Only the online flow can be deleted
     expect(screen.getAllByText("Delete")).toHaveLength(1);
     expect(screen.getAllByText("Export")).toHaveLength(2);
+    // WS-14: every flow row offers the signed AI-BOM download (ADR-0069)
+    expect(screen.getAllByText("AI-BOM")).toHaveLength(2);
+  });
+
+  test("the AI-BOM button downloads the signed CycloneDX document with the bearer token", async () => {
+    const aibom = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: unknown, init?: RequestInit) =>
+        String(input).includes("/aibom")
+          ? Promise.resolve(
+              new Response(new Blob(['{"bomFormat":"CycloneDX"}']), {
+                headers: { "Content-Type": "application/json" },
+              }),
+            ).then((resp) => {
+              aibom(input, init);
+              return resp;
+            })
+          : mockList(true)(),
+      ),
+    );
+    const createObjectURL = vi.fn().mockReturnValue("blob:aibom");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    renderWithConfirmAndToken();
+    await waitFor(() => expect(screen.getByText("File Flow")).toBeInTheDocument());
+    fireEvent.click(screen.getAllByText("AI-BOM")[0]);
+    await waitFor(() => expect(aibom).toHaveBeenCalledOnce());
+    const [url, init] = aibom.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/admin/flows/file-flow/aibom");
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer test-token");
+    expect(new Headers(init.headers).get("Accept")).toBe("application/json");
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
+    expect(click).toHaveBeenCalled();
+    expect(revokeObjectURL).toHaveBeenCalled();
   });
 
   test("shows the disabled hint and no New-flow button when online editing is off", async () => {
