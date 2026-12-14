@@ -63,6 +63,11 @@ function chunk(
 	} as unknown as ChatCompletionChunk;
 }
 
+/** One chunk as a raw SSE frame, for feeding the translator directly. */
+function chunkFrame(delta: Record<string, unknown>): string {
+	return `data: ${JSON.stringify(chunk(delta))}\n\n`;
+}
+
 function engine(
 	seen: Seen,
 	script?: (send: OnChunk, done: OnDone) => Promise<void>,
@@ -442,24 +447,271 @@ describe("AgUiEventTranslator", () => {
 		expect(events[events.length - 1]?.type).toBe("RUN_ERROR");
 	});
 
-	it("passes heartbeat comments through and ignores non-message events", () => {
+	it("passes heartbeat comments through and maps atf.progress to CUSTOM", () => {
 		const t = new AgUiEventTranslator("t", "r");
 		let out = t.start();
 		out += t.push(": keepalive\n\n");
 		out += t.push('event: atf.progress\ndata: {"phase":"planning"}\n\n');
+		out += t.push('event: atf.other\ndata: {"x":1}\n\n');
 		out += t.push("data: [DONE]\n\n");
 		expect(out).toContain(": keepalive\n\n");
-		expect(out).not.toContain("atf.progress");
-		expect(parseEvents(out).map((e) => e.type)).toEqual([
+		const events = parseEvents(out);
+		expect(events.map((e) => e.type)).toEqual([
 			"RUN_STARTED",
+			"CUSTOM",
 			"RUN_FINISHED",
 		]);
+		expect(events[1]).toMatchObject({
+			name: "atf:progress",
+			value: { phase: "planning" },
+		});
 	});
 
 	it("drops upstream id: lines (replay ids belong to this transport)", () => {
 		const t = new AgUiEventTranslator("t", "r");
 		const out = t.start() + t.push("id: 7\ndata: [DONE]\n\n") + t.end();
 		expect(out).not.toMatch(/^id: /m);
+	});
+
+	it("maps reasoning_content to a REASONING span framed by REASONING_END", () => {
+		const text = feed([
+			chunk({ reasoning_content: "thinking " }),
+			chunk({ reasoning_content: "hard" }),
+			chunk({ content: "answer" }),
+		]);
+		const events = parseEvents(text);
+		expect(events.map((e) => e.type)).toEqual([
+			"RUN_STARTED",
+			"REASONING_START",
+			"REASONING_MESSAGE_START",
+			"REASONING_MESSAGE_CONTENT",
+			"REASONING_MESSAGE_CONTENT",
+			"REASONING_MESSAGE_END",
+			"REASONING_END",
+			"TEXT_MESSAGE_START",
+			"TEXT_MESSAGE_CONTENT",
+			"TEXT_MESSAGE_END",
+			"RUN_FINISHED",
+		]);
+		expect(events[2]).toMatchObject({ role: "reasoning" });
+		// One span per reasoning step: all frames share one messageId.
+		const ids = new Set(
+			events
+				.slice(1, 7)
+				.map((e) => e.messageId)
+				.filter((v) => typeof v === "string"),
+		);
+		expect(ids.size).toBe(1);
+	});
+
+	it("translates a tool-result details block into TOOL_CALL_* + RESULT", () => {
+		const details =
+			'<details type="tool_calls" done="true" id="call_9" name="lookup" arguments="{&quot;q&quot;:&quot;x&quot;}">\n' +
+			"<summary>lookup (12ms)</summary>\nfound 3 rows\n</details>";
+		const text = feed([
+			chunk({ reasoning_content: details }),
+			chunk({ content: "done" }),
+		]);
+		const events = parseEvents(text);
+		expect(events.map((e) => e.type)).toEqual([
+			"RUN_STARTED",
+			"TOOL_CALL_START",
+			"TOOL_CALL_ARGS",
+			"TOOL_CALL_END",
+			"TOOL_CALL_RESULT",
+			"TEXT_MESSAGE_START",
+			"TEXT_MESSAGE_CONTENT",
+			"TEXT_MESSAGE_END",
+			"RUN_FINISHED",
+		]);
+		expect(events[1]).toMatchObject({
+			toolCallId: "call_9",
+			toolCallName: "lookup",
+		});
+		expect(events[2]).toMatchObject({
+			toolCallId: "call_9",
+			delta: '{"q":"x"}',
+		});
+		expect(events[4]).toMatchObject({
+			toolCallId: "call_9",
+			role: "tool",
+			content: "found 3 rows",
+		});
+	});
+
+	it("reassembles a details marker split across fragments", () => {
+		const t = new AgUiEventTranslator("t", "r");
+		let out = t.start();
+		out += t.push(chunkFrame({ reasoning_content: '<details type="tool_' }));
+		out += t.push(
+			chunkFrame({
+				reasoning_content:
+					'calls" done="true" id="c1" name="t" arguments="{}">\n<summary>t (1ms)</summary>ok</details>',
+			}),
+		);
+		out += t.push("data: [DONE]\n\n");
+		out += t.end();
+		const events = parseEvents(out);
+		expect(events.map((e) => e.type)).toEqual([
+			"RUN_STARTED",
+			"TOOL_CALL_START",
+			"TOOL_CALL_ARGS",
+			"TOOL_CALL_END",
+			"TOOL_CALL_RESULT",
+			"RUN_FINISHED",
+		]);
+	});
+
+	it("never drops content: a details block without a close tag flushes as reasoning", () => {
+		const t = new AgUiEventTranslator("t", "r");
+		let out = t.start();
+		out += t.push(
+			chunkFrame({
+				reasoning_content:
+					'<details type="tool_calls" done="true" id="c1" name="t" arguments="{}">',
+			}),
+		);
+		out += t.end();
+		const events = parseEvents(out);
+		const types = events.map((e) => e.type);
+		expect(types).toContain("REASONING_MESSAGE_CONTENT");
+		const content = events.find((e) => e.type === "REASONING_MESSAGE_CONTENT");
+		expect(String(content?.delta)).toContain('<details type="tool_calls"');
+	});
+
+	it("maps delta.tool_calls passthrough to TOOL_CALL_START/ARGS/END", () => {
+		const text = feed([
+			chunk({
+				tool_calls: [
+					{
+						index: 0,
+						id: "call_1",
+						type: "function",
+						function: { name: "weather", arguments: "" },
+					},
+				],
+			}),
+			chunk({
+				tool_calls: [
+					{ index: 0, function: { arguments: '{"city":"Berlin"}' } },
+				],
+			}),
+			chunk({ content: "sunny" }),
+		]);
+		const events = parseEvents(text);
+		expect(events.map((e) => e.type)).toEqual([
+			"RUN_STARTED",
+			"TOOL_CALL_START",
+			"TOOL_CALL_ARGS",
+			"TOOL_CALL_END",
+			"TEXT_MESSAGE_START",
+			"TEXT_MESSAGE_CONTENT",
+			"TEXT_MESSAGE_END",
+			"RUN_FINISHED",
+		]);
+		expect(events[1]).toMatchObject({
+			toolCallId: "call_1",
+			toolCallName: "weather",
+		});
+		expect(events[2]).toMatchObject({
+			toolCallId: "call_1",
+			delta: '{"city":"Berlin"}',
+		});
+	});
+
+	it("maps sources chunks to CUSTOM atf:citations", () => {
+		const sources = [{ index: 0, title: "Doc", url: "https://example.test/a" }];
+		const text = feed([
+			{ id: "c", choices: [], sources },
+			chunk({ content: "x" }),
+		]);
+		const events = parseEvents(text);
+		const custom = events.find((e) => e.type === "CUSTOM");
+		expect(custom).toMatchObject({ name: "atf:citations", value: sources });
+	});
+
+	it("maps approval_progress to CUSTOM atf:approval_progress without deciding", () => {
+		const progress = {
+			id: "apv_1",
+			execution_id: "ex_1",
+			node_id: "n1",
+			tool: "send_mail",
+			needed: 2,
+			received: 1,
+			updated_at: "2026-12-15T10:00:00Z",
+		};
+		const text = feed([
+			{ id: "c", choices: [], approval_progress: progress },
+			chunk({ content: "x" }),
+		]);
+		const events = parseEvents(text);
+		const custom = events.find((e) => e.type === "CUSTOM");
+		expect(custom).toMatchObject({
+			name: "atf:approval_progress",
+			value: progress,
+		});
+		// Progress is informational: the run continues to a normal finish.
+		expect(events[events.length - 1]?.type).toBe("RUN_FINISHED");
+	});
+
+	it("ends the run on approval_required with an interrupt outcome", () => {
+		const required = {
+			id: "apv_7",
+			execution_id: "ex_1",
+			node_id: "n1",
+			tool: "send_mail",
+			args: { to: "ops@example.test" },
+			requested_at: "2026-12-15T10:00:00Z",
+			approve_url: "https://atf.example.test/approvals/apv_7/approve",
+		};
+		const text = feed([
+			chunk({ content: "waiting" }),
+			{ id: "c", choices: [], approval_required: required },
+			chunk({ content: "must not appear" }),
+		]);
+		const events = parseEvents(text);
+		expect(events.map((e) => e.type)).toEqual([
+			"RUN_STARTED",
+			"TEXT_MESSAGE_START",
+			"TEXT_MESSAGE_CONTENT",
+			"TEXT_MESSAGE_END",
+			"TOOL_CALL_START",
+			"TOOL_CALL_ARGS",
+			"TOOL_CALL_END",
+			"STATE_SNAPSHOT",
+			"RUN_FINISHED",
+		]);
+		expect(events[4]).toMatchObject({
+			toolCallId: "apv_7",
+			toolCallName: "send_mail",
+		});
+		expect(events[5]).toMatchObject({
+			toolCallId: "apv_7",
+			delta: '{"to":"ops@example.test"}',
+		});
+		const finished = events[8];
+		expect(finished).toMatchObject({ threadId: "thread-1", runId: "run-1" });
+		const outcome = finished?.outcome as Record<string, unknown>;
+		expect(outcome.type).toBe("interrupt");
+		const interrupts = outcome.interrupts as Record<string, unknown>[];
+		expect(interrupts).toHaveLength(1);
+		expect(interrupts[0]).toMatchObject({
+			id: "apv_7",
+			reason: "tool_call",
+			toolCallId: "apv_7",
+		});
+		expect(JSON.stringify(interrupts[0])).not.toContain("approve_url");
+		expect(JSON.stringify(interrupts[0])).not.toContain("atf.example.test");
+	});
+
+	it("isFinished stops the stream at the terminal event", () => {
+		const t = new AgUiEventTranslator("t", "r");
+		let out = t.start();
+		out += t.push("data: [DONE]\n\n");
+		expect(t.isFinished).toBe(true);
+		out += t.push(chunkFrame({ content: "late" }));
+		expect(out).not.toContain("late");
+		expect(t.end()).toBe("");
 	});
 });
 

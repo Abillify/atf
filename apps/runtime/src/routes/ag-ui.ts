@@ -198,13 +198,19 @@ export function createAgUiRouter(chat: Hono<AuthContext>): Hono<AuthContext> {
 					if (done) break;
 					const out = translator.push(decoder.decode(value, { stream: true }));
 					if (out !== "") await s.write(out);
+					// The 1.0 binding ends the body at the terminal event. Stop
+					// reading there without cancelling the inner stream: an
+					// approval interrupt stays pending on the approval API.
+					if (translator.isFinished) break;
 				}
-				const tail = decoder.decode();
-				if (tail !== "") {
-					const out = translator.push(tail);
-					if (out !== "") await s.write(out);
+				if (!translator.isFinished) {
+					const tail = decoder.decode();
+					if (tail !== "") {
+						const out = translator.push(tail);
+						if (out !== "") await s.write(out);
+					}
+					await s.write(translator.end());
 				}
-				await s.write(translator.end());
 			} catch (err) {
 				const message = err instanceof Error ? err.message : "Stream failed.";
 				await s.write(translator.fail(message, "stream_error")).catch(() => {});
