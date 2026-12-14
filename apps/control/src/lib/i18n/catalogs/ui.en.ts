@@ -431,7 +431,15 @@ export const uiEn = {
   "dossierPanel.architecturalGuarantees": "Architectural Guarantees",
   "dossierPanel.auditTrailIntegrity": "Audit Trail Integrity",
   "dossierPanel.casesCases": "( {cases} cases):",
+  "dossierPanel.cedarPolicyVerification": "Cedar Policy Verification (symbolic, SMT)",
+  "dossierPanel.cedarSignedOffline":
+    "Signed: Ed25519 (kid {kid}) — independently verifiable offline via /.well-known/atf-evidence-jwks.json.",
+  "dossierPanel.cedarUnsigned":
+    "ℹ Unsigned — re-run \"policy verify-smt --signing-key-file <key>\" to sign this evidence.",
+  "dossierPanel.cedarVerdictLine":
+    "Verdict: {verdict} — {count} invariant check(s) with solver {solver}.",
   "dossierPanel.complianceDossier": "📋 Compliance Dossier",
+  "dossierPanel.counterexample": "counterexample",
   "dossierPanel.corpus": "Corpus",
   "dossierPanel.dLPEffectivenessMeasuredPIIRecall":
     "DLP Effectiveness (measured PII recall)",

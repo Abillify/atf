@@ -444,7 +444,15 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
   "dossierPanel.architecturalGuarantees": "Architektonische Garantien",
   "dossierPanel.auditTrailIntegrity": "Integrität des Audit-Trails",
   "dossierPanel.casesCases": "( {cases} Fälle):",
+  "dossierPanel.cedarPolicyVerification": "Cedar-Policy-Verifikation (symbolisch, SMT)",
+  "dossierPanel.cedarSignedOffline":
+    "Signiert: Ed25519 (kid {kid}) — offline unabhängig verifizierbar über /.well-known/atf-evidence-jwks.json.",
+  "dossierPanel.cedarUnsigned":
+    "ℹ Unsigniert — „policy verify-smt --signing-key-file <key>“ erneut ausführen, um diesen Nachweis zu signieren.",
+  "dossierPanel.cedarVerdictLine":
+    "Urteil: {verdict} — {count} Invariantenprüfung(en) mit Solver {solver}.",
   "dossierPanel.complianceDossier": "📋 Compliance-Dossier",
+  "dossierPanel.counterexample": "Gegenbeispiel",
   "dossierPanel.corpus": "Korpus",
   "dossierPanel.dLPEffectivenessMeasuredPIIRecall":
     "DLP-Wirksamkeit (gemessener PII-Recall)",
