@@ -69,7 +69,7 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0057 | [Proof of what a research looked at](0057-research-completeness.md) | Accepted  |
 | 0058 | [Plan before data: the `plan` node](0058-plan-before-data.md) | Accepted  |
 | 0059 | [Receipts in the IETF's formats](0059-standard-receipts.md) | Accepted  |
-| 0060 | [Who approves: an approver rule per tool](0060-approver-rule-per-tool.md) | Proposed  |
+| 0060 | [Who approves: an approver rule per tool](0060-approver-rule-per-tool.md) | Accepted  |
 | 0061 | [Row level security in Search](0061-row-level-security-in-search.md) | Proposed  |
 
 ## Conventions
