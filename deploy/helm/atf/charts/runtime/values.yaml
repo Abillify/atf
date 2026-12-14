@@ -58,6 +58,18 @@ flowsConfigMap: ""
 
 config:
   appEnv: production
+  # Optional direct service TLS: set config.tls.secretName to an existing
+  # kubernetes.io/tls Secret; it is mounted at /etc/atf/tls and
+  # TLS_CERT_FILE/TLS_KEY_FILE are wired, and the HTTP probes switch to HTTPS.
+  # config.tls.spiffe renders a spiffe-helper sidecar instead (SVID files at
+  # /etc/atf/spiffe, hot-reloaded); config.tls.mtls additionally requires
+  # client certificates and moves the probes to same-pod exec probes.
+  # config.tls.allowedSpiffeIds is deliberately refused here - the Runtime
+  # listener cannot expose peer certificates (ADR 0070 (d)). Runtime-to-service
+  # mTLS (TLS_CLIENT_CERT_FILE/TLS_CLIENT_KEY_FILE/TLS_CA_FILE) is egress
+  # configuration and stays operator-managed via extraEnv. See DEPLOYMENT.md.
+  # tls:
+  #   secretName: atf-runtime-tls
 
 # Size limit for the /tmp emptyDir ("" = node default).
 tmpSizeLimit: 1Gi

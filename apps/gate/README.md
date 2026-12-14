@@ -276,6 +276,13 @@ about them (ADR `gate/0001`). Authentication is `disabled` only in the example c
 before any deployment. `MCP_SCHEMA_COMPATIBILITY_MODE=strict` rejects a tool schema mismatch
 instead of logging it.
 
+The gate's `https` requirement on `server.publicUrl` is satisfied by either TLS terminator: a
+proxy in front of the Gate, or the Gate's own listener (`TLS_CERT_FILE` + `TLS_KEY_FILE`, ADR
+0070). With native TLS the Gate runs `MCPGATE_ENV=production` without a proxy — every connection
+it accepts is encrypted — and a stale `http://` public URL is a warning (it advertises the wrong
+scheme in OAuth metadata) instead of a startup failure. Publish the matching `https://` URL; the
+`staging` workaround for the missing listener is gone.
+
 ## Configuration
 
 [`.env.example`](.env.example) covers the process-level environment;

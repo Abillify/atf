@@ -439,14 +439,16 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   Search labels every document-read response (per item and envelope, worst hit wins), the
   Runtime parses the labels into retrieved chunks and taints the execution on a `suspected`
   label, and the Gate marks executed tool results untrusted via MCP
-  `_meta["io.atf/content-trust"]`. With `TAINT_MODE=on-untrusted-source` (default
-  `on-finding`) the result of any MCP server not marked `contentTrust: trusted` taints the
+  `_meta["io.atf/content-trust"]`. With `TAINT_MODE=on-untrusted-source` (the
+  production-profile default since 0.38; `on-finding` elsewhere) the result of any
+  MCP server not marked `contentTrust: trusted` taints the
   execution, so internal curated servers must be labelled explicitly.
 - **Memory capture on tainted runs.** A tainted execution can also be made durable: the
   post-execution memory auto-capture (`MEMORY_AUTO_CAPTURE`) and the `assistant-learn`
   node's explicit preference writes extract text from a run whose answer may have been
-  steered by injected content. `MEMORY_CAPTURE_ON_TAINT` (default `allow` = historical
-  behaviour) governs this; `skip` (set by the `regulated` profiles) suppresses every
+  steered by injected content. `MEMORY_CAPTURE_ON_TAINT` (default `skip` since
+  0.38, ADR 0063; only an explicit `allow` restores the historical behaviour)
+  governs this and suppresses every
   automatic durable memory write when the run's taint fired, recording a
   `memory_capture_skipped_taint` debug-trace diagnostic, the
   `atf_memory_capture_skipped_total{reason="taint"}` metric and an info log instead. The

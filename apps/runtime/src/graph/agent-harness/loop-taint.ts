@@ -12,8 +12,9 @@
  * remaining exposure is the delegation decision itself: a tainted run whose
  * planner points a worker at a node that can write.
  *
- * This module closes that gap behind an explicit opt-in
- * (`TAINT_AGENT_HARNESS=on`, `on` in the `regulated` profile, default `off`):
+ * This module closes that gap behind an explicit switch
+ * (`TAINT_AGENT_HARNESS`; `on` in the production operational profile since 0.38,
+ * ADR 0063, `off` elsewhere, `on` in the `regulated` profile):
  * before every delegation the harness asks the SAME `enforceTaintApproval`
  * rule that guards the tool boundary. The delegation counts as read-only —
  * and therefore stays unaffected, like a `readOnlyHint` tool — when the target

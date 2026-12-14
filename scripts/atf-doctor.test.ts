@@ -15,6 +15,10 @@ import path from "node:path";
 import { gateDoctorChecks } from "../apps/gate/scripts/doctor-probe.ts";
 import { AppConfigSchema } from "../apps/gate/src/config/schema.ts";
 import {
+  TRANSACTION_HS256_FINDING_MARKER,
+  transactionHs256Finding,
+} from "../apps/runtime/src/transaction/token.ts";
+import {
   buildRows,
   exitCodeForRows,
   maskSecrets,
@@ -328,6 +332,103 @@ describe("buildRows", () => {
       ["posture:anchors", "warn"],
       ["posture:taint", "ok"],
     ]);
+  });
+
+  it("names the transaction-token finding its own check instead of prod-gate", () => {
+    const runtimeFinding = transactionHs256Finding(
+      { APP_ENV: "production", AGENT_TRANSACTION_SECRET: "secret-value-long-enough" },
+      true,
+    );
+    expect(runtimeFinding?.status).toBe("fail");
+    const rows = buildRows(
+      "runtime",
+      {
+        service: "runtime",
+        configError: null,
+        fatal: [runtimeFinding?.message ?? ""],
+        warnings: ["A unrelated production-gate warning."],
+        posture: null,
+      },
+      {},
+    );
+    expect(rows.map((r) => [r.check, r.status])).toEqual([
+      ["transaction_token", "fail"],
+      ["prod-gate", "warn"],
+    ]);
+  });
+
+  it("names the Gate shared-secret warning as the transaction-token check", () => {
+    const rows = buildRows(
+      "gate",
+      {
+        service: "gate",
+        configError: null,
+        fatal: [],
+        warnings: [
+          "Transaction tokens are verified with the shared MCPGATE_TRANSACTION_HS256_SECRET: every party holding it can mint tokens.",
+        ],
+        posture: null,
+      },
+      {},
+    );
+    expect(rows.map((r) => [r.check, r.status])).toEqual([
+      ["transaction_token", "warn"],
+    ]);
+  });
+
+  it("names the Search HS256 acceptance warning as the transaction-token check", () => {
+    const rows = buildRows(
+      "search",
+      {
+        service: "search",
+        configError: null,
+        fatal: [],
+        warnings: [
+          "TRANSACTION_ALGORITHMS accepts HS256: every holder of TRANSACTION_HS256_SECRET can mint transaction tokens this service accepts.",
+          "EMBED_URL should be https in production.",
+        ],
+        posture: null,
+      },
+      {},
+    );
+    expect(rows.map((r) => [r.check, r.status])).toEqual([
+      ["transaction_token", "warn"],
+      ["prod-gate", "warn"],
+    ]);
+  });
+
+  it("still reports the transaction-token check when the config load failed", () => {
+    const rows = buildRows(
+      "runtime",
+      {
+        service: "runtime",
+        configError: "POSTGRES_URL is required",
+        fatal: [],
+        warnings: [],
+        posture: null,
+      },
+      { APP_ENV: "production", AGENT_TRANSACTION_SECRET: "secret-value-long-enough" },
+    );
+    expect(rows.map((r) => [r.check, r.status])).toEqual([
+      ["config", "fail"],
+      ["transaction_token", "fail"],
+    ]);
+    expect(rows[1]?.detail).toContain(TRANSACTION_HS256_FINDING_MARKER);
+  });
+
+  it("adds no transaction-token row for a clean runtime config error", () => {
+    const rows = buildRows(
+      "runtime",
+      {
+        service: "runtime",
+        configError: "POSTGRES_URL is required",
+        fatal: [],
+        warnings: [],
+        posture: null,
+      },
+      { APP_ENV: "production", TRANSACTION_SIGNING_KEY: "-----BEGIN PRIVATE KEY-----" },
+    );
+    expect(rows.map((r) => r.check)).toEqual(["config"]);
   });
 });
 

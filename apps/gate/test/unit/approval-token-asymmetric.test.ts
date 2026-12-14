@@ -208,6 +208,38 @@ describe("transition: both formats verify while both are configured", () => {
     expect(await policy.verifyApproval(eddsa, ctx, "approved_orders", { id: 7 }, undefined, false)).toBe(true);
   });
 
+  it("keeps in-flight HMAC approvals redeemable after switching to a signing key", async () => {
+    // The migration window of ADR 0063 / D-02: an approval requested before
+    // the switch carries an HMAC token (minted with the secret only); after
+    // the operator configures `signingKey`, new requests mint EdDSA while
+    // the already-issued HMAC token must stay redeemable until its TTL
+    // expires — as long as the secret remains configured.
+    const before = policyFor({ secret: SECRET });
+    const inflight = await mintApprovalToken({
+      subject: approvalOwner(ctx),
+      tool: "approved_orders",
+      argsFingerprint: approvalArgsFingerprint({ id: 7 }),
+      requestState: "state-inflight",
+      approver: "approver@example.test",
+      secret: SECRET,
+      ttlMs: 300_000,
+    });
+    expect(inflight.split(".").length).toBe(2);
+    expect(
+      await before.verifyApproval(inflight, ctx, "approved_orders", { id: 7 }, undefined, false),
+    ).toBe(true);
+    const after = policyFor({ secret: SECRET, signingKey: KEY_A });
+    expect(
+      await after.verifyApproval(inflight, ctx, "approved_orders", { id: 7 }, undefined, false),
+    ).toBe(true);
+    // New approvals under the switched configuration mint EdDSA.
+    const fresh = await mintEddsa({ requestState: "state-after-switch" });
+    expect(fresh.split(".").length).toBe(3);
+    expect(
+      await after.verifyApproval(fresh, ctx, "approved_orders", { id: 7 }, undefined, false),
+    ).toBe(true);
+  });
+
   it("refuses an EdDSA token when no signing key is configured", async () => {
     const policy = policyFor({ secret: SECRET });
     const token = await mintEddsa({ requestState: "state-no-key" });

@@ -385,6 +385,54 @@ describe("loadConfig", () => {
         clientCaFile: "/etc/tls/client-ca.pem",
       });
     });
+
+    // WS16-T05 (ADR 0070 (d)): SPIFFE URI-SAN allowlist on top of mTLS.
+    it("has tlsAllowedSpiffeIds null by default", () => {
+      expect(loadTestConfig().tlsAllowedSpiffeIds).toBeNull();
+    });
+
+    it("reads TLS_ALLOWED_SPIFFE_IDS as a comma-separated list", () => {
+      const config = loadTestConfig({
+        TLS_CERT_FILE: "/etc/tls/server.crt",
+        TLS_KEY_FILE: "/etc/tls/server.key",
+        TLS_CLIENT_CA_FILE: "/etc/tls/client-ca.pem",
+        TLS_ALLOWED_SPIFFE_IDS:
+          " spiffe://trust.example/ns/prod/sa/atf-gate , spiffe://trust.example/ns/prod/sa/atf-runtime ,",
+      });
+      expect(config.tlsAllowedSpiffeIds).toEqual([
+        "spiffe://trust.example/ns/prod/sa/atf-gate",
+        "spiffe://trust.example/ns/prod/sa/atf-runtime",
+      ]);
+    });
+
+    it("treats a blank TLS_ALLOWED_SPIFFE_IDS as unset", () => {
+      const config = loadTestConfig({
+        TLS_CERT_FILE: "/etc/tls/server.crt",
+        TLS_KEY_FILE: "/etc/tls/server.key",
+        TLS_ALLOWED_SPIFFE_IDS: "  ,  , ",
+      });
+      expect(config.tlsAllowedSpiffeIds).toBeNull();
+    });
+
+    it("refuses TLS_ALLOWED_SPIFFE_IDS without TLS_CLIENT_CA_FILE", () => {
+      expect(() =>
+        loadTestConfig({
+          TLS_CERT_FILE: "/etc/tls/server.crt",
+          TLS_KEY_FILE: "/etc/tls/server.key",
+          TLS_ALLOWED_SPIFFE_IDS:
+            "spiffe://trust.example/ns/prod/sa/atf-gate",
+        }),
+      ).toThrow(/TLS_ALLOWED_SPIFFE_IDS requires TLS_CLIENT_CA_FILE/);
+    });
+
+    it("refuses TLS_ALLOWED_SPIFFE_IDS without TLS at all", () => {
+      expect(() =>
+        loadTestConfig({
+          TLS_ALLOWED_SPIFFE_IDS:
+            "spiffe://trust.example/ns/prod/sa/atf-gate",
+        }),
+      ).toThrow(/TLS_ALLOWED_SPIFFE_IDS requires TLS_CLIENT_CA_FILE/);
+    });
   });
 
   describe("callback allow-list", () => {

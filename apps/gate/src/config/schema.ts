@@ -178,6 +178,26 @@ export const ServerConfigSchema = z.object({
       },
     }),
   /**
+   * Optional TLS/mTLS termination for the Gate listener (ADR 0070, same
+   * contract as Search/Extract/Runtime). Set via `TLS_CERT_FILE` +
+   * `TLS_KEY_FILE` (env or YAML); `TLS_CLIENT_CA_FILE` additionally requests
+   * and verifies client certificates chained to that CA. Unset keeps plain
+   * HTTP. Pairing is enforced by the loader so a half-configured listener
+   * fails at startup instead of silently serving HTTP.
+   * `allowedSpiffeIds` (`TLS_ALLOWED_SPIFFE_IDS`, ADR 0070 (d)) additionally
+   * requires every mTLS client certificate to carry a SPIFFE URI SAN matching
+   * one of the prefixes; it needs `clientCaFile` and never locks the listener
+   * shut when empty.
+   */
+  tls: z
+    .object({
+      certFile: z.string().min(1),
+      keyFile: z.string().min(1),
+      clientCaFile: z.string().min(1).optional(),
+      allowedSpiffeIds: z.array(z.string().min(1)).optional(),
+    })
+    .optional(),
+  /**
    * Restrict the hosts that `http` and `mcp` tools may call outbound. When
    * non-empty, any tool request whose target hostname is not listed is refused
    * before a connection is opened (SSRF guard). Empty (default) allows any host.

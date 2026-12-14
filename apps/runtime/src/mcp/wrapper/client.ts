@@ -39,6 +39,7 @@ import type { McpApprovalInputRequest, McpApprovalResolution, ToolResult } from 
 import { Stateless2026Client } from "./stateless-2026-client.js";
 import type { Logger } from "../../observability/logger.js";
 import { egressFetch } from "../../security/egress.js";
+import { withDpopProof } from "../../transaction/dpop.js";
 import {
   TokenExchanger,
   createTokenEndpointResolver,
@@ -393,7 +394,10 @@ export class McpWrapper implements McpWrapperService {
       );
     }
     this.clientFactory = options.clientFactory ?? defaultClientFactory;
-    this.fetchFn = options.fetchFn ?? egressFetch;
+    // DPoP (ADR 0070 (c), WS16-T08): every outbound POST that presents a
+    // transaction token in its JSON-RPC _meta gains a fresh proof header.
+    // Inactive (plain pass-through) unless the process binds via DPoP.
+    this.fetchFn = withDpopProof(options.fetchFn ?? egressFetch);
     const logger = options.logger;
     this.tokenExchangerFactory =
       options.tokenExchangerFactory ??

@@ -108,8 +108,18 @@ async function runLearn(opts: {
 }
 
 describe("assistant-learn taint gate (MEMORY_CAPTURE_ON_TAINT)", () => {
-	it("allow (default): persists the explicit naming preference", async () => {
+	it("unset (default since 0.38): suppresses the preference on a tainted run", async () => {
 		const r = await runLearn({ tainted: true });
+		expect(r.remembered).toEqual([]);
+		expect(r.diagnostics.map((d) => d.code)).toContain(
+			"memory_capture_skipped_taint",
+		);
+		// Operational turn bookkeeping is NOT memory capture — it must still run.
+		expect(r.turnRecorded).toBe(true);
+	});
+
+	it("explicit allow: persists the explicit naming preference", async () => {
+		const r = await runLearn({ tainted: true, memoryCaptureOnTaint: "allow" });
 		expect(r.remembered).toHaveLength(1);
 		expect(r.remembered[0]).toContain("Charlie");
 		expect(r.diagnostics.map((d) => d.code)).not.toContain(

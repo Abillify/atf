@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 export * from "./types.js";
+export * from "./dpop.js";
 export * from "./token.js";
 export * from "./ledger.js";
 export * from "./recovery.js";

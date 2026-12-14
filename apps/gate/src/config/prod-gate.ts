@@ -343,13 +343,28 @@ export function checkProductionReadiness(
   // monitor session cookies (which carry `Secure` only when the request is
   // recognised as https). An http:// public URL in production means bearer
   // tokens, authorization codes and session cookies travel in cleartext.
+  //
+  // The https requirement is satisfied by either terminator: a proxy in front
+  // (the historical topology) or the Gate's own TLS listener (`server.tls`,
+  // ADR 0070 (a)). With native TLS every connection the process accepts is
+  // already encrypted — cleartext tokens on the wire are impossible — so the
+  // mismatched URL downgrades to a warning: it still breaks OAuth discovery
+  // and confuses clients, but it no longer blocks `MCPGATE_ENV=production`
+  // on a deployment that terminated TLS itself and merely published the
+  // wrong scheme.
 
   if (isProd && config.server.publicUrl?.startsWith("http://")) {
-    fatal.push(
-      `server.publicUrl is plaintext HTTP (${config.server.publicUrl}) — production must terminate ` +
-        "TLS and publish an https:// URL, or bearer tokens, OAuth metadata and monitor session " +
-        "cookies (Secure flag) are exposed on the wire.",
-    );
+    if (config.server.tls !== undefined) {
+      warnings.push(
+        `server.publicUrl is plaintext HTTP (${config.server.publicUrl}) while the listener terminates TLS natively (server.tls) — the https requirement is satisfied by the listener itself, but OAuth metadata and discovery would advertise the wrong scheme. Publish the matching https:// URL.`,
+      );
+    } else {
+      fatal.push(
+        `server.publicUrl is plaintext HTTP (${config.server.publicUrl}) — production must terminate ` +
+          "TLS and publish an https:// URL, or bearer tokens, OAuth metadata and monitor session " +
+          "cookies (Secure flag) are exposed on the wire.",
+      );
+    }
   }
 
   if (isProd && config.monitoring.oidc?.redirectUri.startsWith("http://")) {
@@ -545,6 +560,41 @@ export function checkProductionReadiness(
       );
     } else {
       warnings.push(separationMessage);
+    }
+  }
+  // ── Approval-token signing (ADR 0063, decision D-02) ───────────────
+  // HMAC approval tokens put the minting capability in every holder of the
+  // shared secret — the same symmetric-minting risk as HS256 transaction
+  // tokens. From 0.38 an Ed25519 signing key is required in production
+  // wherever approval rules exist; HMAC verification stays available while
+  // `secret` is configured, so in-flight approvals survive the switch.
+  const approvalRulesExist =
+    config.policies.defaultEffect === "approval" ||
+    config.policies.rules.some((rule) => rule.effect === "approval");
+  const approvalSigningKeySet =
+    (config.policies.approval.signingKey ?? "").trim() !== "" ||
+    (env.MCPGATE_APPROVAL_SIGNING_KEY ?? "").trim() !== "";
+  if (approvalRulesExist && !approvalSigningKeySet) {
+    const approvalMessage =
+      "policies.approval.signingKey is unset while approval rules exist: " +
+      "approval tokens are HMAC-signed, so every holder of " +
+      "policies.approval.secret / MCPGATE_APPROVAL_SECRET can forge one. Set " +
+      "an Ed25519 PKCS#8 key in policies.approval.signingKey or " +
+      "MCPGATE_APPROVAL_SIGNING_KEY (or its *_FILE pointer): the Gate then " +
+      "mints EdDSA tokens and publishes the public key at " +
+      "/.well-known/atf-approval-jwks.json. HMAC tokens keep verifying while " +
+      "the secret stays configured, so in-flight approvals survive the " +
+      "switch. Step-by-step migration: docs/runbooks/approval-token-rotation.md.";
+    if (isProd) {
+      fatal.push(
+        `HMAC approval tokens are not supported in production since 0.38. ${approvalMessage}`,
+      );
+    } else {
+      warnings.push(
+        approvalMessage +
+          " HMAC approval tokens are deprecated outside production and will " +
+          "be removed in 1.0.0.",
+      );
     }
   }
   // ── Rate limiting ─────────────────────────────────────────────────

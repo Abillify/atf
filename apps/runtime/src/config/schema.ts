@@ -27,7 +27,7 @@ import {
 } from "./proxy-endpoints.js";
 import { z } from "zod";
 import { AlertSinksSchema } from "../alerting/alert-types.js";
-import type { OperationalProfile } from "@atf/security-kit";
+import type { ClientTlsOptions, OperationalProfile, ServerTlsConfig } from "@atf/security-kit";
 import type { ProviderKeys } from "../graph/provider-key-pool.js";
 import {
   DEFAULT_APPROVAL_MESSAGE_LOCALE,
@@ -286,6 +286,21 @@ export interface AppConfig {
   /** The applied configuration preset name (see `src/config/profiles.ts`), if any. */
   profile?: string;
   port: number;
+  /**
+   * Optional server TLS (ADR 0070): `TLS_CERT_FILE` + `TLS_KEY_FILE` serve
+   * HTTPS directly, `TLS_CLIENT_CA_FILE` additionally requires client
+   * certificates (mTLS). `null`/unset keeps plain HTTP, same contract as
+   * Search and Extract.
+   */
+  tls?: ServerTlsConfig | null;
+  /**
+   * Optional client TLS for the Runtime's own outbound calls (ADR 0070,
+   * WS16-T04): `TLS_CLIENT_CERT_FILE` + `TLS_CLIENT_KEY_FILE` present a client
+   * certificate (mTLS) to Gate/Search, `TLS_CA_FILE` trusts a private CA for
+   * those servers. `null`/unset keeps the platform default trust store with no
+   * client certificate. Paths only, never secret pointers (ADR 0040).
+   */
+  clientTls?: ClientTlsOptions | null;
   flowsDir: string;
   pluginsDir?: string;
   pluginsAllowlist?: string[];
@@ -696,17 +711,22 @@ export interface AppConfig {
   /** Write tools need approval after an injection finding; unset = on in production. */
   taintWriteToolsRequireApproval?: boolean;
   /**
-   * When an execution becomes tainted: `on-finding` (default) after the
-   * injection scan flags content, `on-untrusted-source` as soon as content
-   * labelled `content_trust: "untrusted"` (Search results, Gate tool output)
-   * or a retrieved chunk reaches the model. The latter implies the approval
-   * rule for write tools even when TAINT_WRITE_TOOLS_REQUIRE_APPROVAL is unset.
+   * When an execution becomes tainted: `on-finding` after the injection scan
+   * flags content, `on-untrusted-source` as soon as content labelled
+   * `content_trust: "untrusted"` (Search results, Gate tool output) or a
+   * retrieved chunk reaches the model. The latter implies the approval rule
+   * for write tools even when TAINT_WRITE_TOOLS_REQUIRE_APPROVAL is unset.
+   * Resolved by `loadConfig`: `on-untrusted-source` in the production
+   * operational profile (ADR 0063), `on-finding` elsewhere — always set on a
+   * loaded config.
    */
   taintMode?: "on-finding" | "on-untrusted-source";
   /**
    * Harness taint enforcement (ADR-0047 §6): `on` routes every agent-harness
    * delegation through the taint approval rule while the run is tainted,
-   * unless the target node's tools are all `readOnlyHint`. Default `off`.
+   * unless the target node's tools are all `readOnlyHint`. Resolved by
+   * `loadConfig`: `on` in the production operational profile (ADR 0063),
+   * `off` elsewhere — always set on a loaded config.
    */
   taintAgentHarness?: "off" | "on";
   /**
@@ -935,9 +955,10 @@ export interface AppConfig {
   memoryTopK?: number;
   memoryAutoCapture?: boolean;
   /**
-   * Durable-memory behaviour for runs whose execution taint fired: `allow`
-   * (default, historical) stores extracted facts/preferences anyway, `skip`
-   * suppresses automatic memory writes on tainted runs. Absent means `allow`.
+   * Durable-memory behaviour for runs whose execution taint fired: `skip`
+   * (default since 0.38, ADR 0063) suppresses automatic memory writes on
+   * tainted runs, `allow` restores the historical behaviour of storing
+   * extracted facts/preferences anyway. Absent means `skip`.
    */
   memoryCaptureOnTaint?: "allow" | "skip";
   /** `on` turns on bitemporal memory consolidation (ADR 0052); `undefined` is the historical behaviour. */
@@ -1041,8 +1062,9 @@ export interface AppConfig {
   apiKeyPepper?: string;
   /**
    * Transaction-token signing algorithm (`TRANSACTION_SIGNING_ALG`, Req 7.11).
-   * Defaults to HS256; ES256/EdDSA sign with the PKCS8 PEM in
-   * `transactionSigningKey` and publish the public key under
+   * Defaults to EdDSA when `transactionSigningKey` is set, HS256 for the
+   * legacy secret-only configuration (ADR 0063); ES256/EdDSA sign with the
+   * PKCS8 PEM in `transactionSigningKey` and publish the public key under
    * `/.well-known/atf-transaction-jwks.json` so verifiers (Gate) never need
    * the shared secret.
    */
@@ -1349,6 +1371,63 @@ export const EnvSchema = z.object({
    */
   PROFILE: z.string().optional(),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  // Server TLS (ADR 0070, opt-in — same variable contract as Search/Extract):
+  // TLS_CERT_FILE + TLS_KEY_FILE switch the Bun.serve listener to HTTPS;
+  // TLS_CLIENT_CA_FILE additionally requires client certificates chained to
+  // that CA (mTLS). Pairing is enforced in load.ts because Zod cannot express
+  // it per variable. Path values, never secret pointers (ADR 0040).
+  TLS_CERT_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
+  TLS_KEY_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
+  TLS_CLIENT_CA_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
+  // Accepted so the variable is inventory-visible, but the Runtime refuses it
+  // at startup (load.ts): Bun.serve exposes no peer-certificate API to request
+  // handlers, so a SPIFFE URI-SAN allowlist (ADR 0070 (d)) cannot be enforced
+  // on this listener — Gate/Search/Extract cover the enforcing side.
+  TLS_ALLOWED_SPIFFE_IDS: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
+  // Client TLS for the Runtime's own outbound calls (ADR 0070, WS16-T04):
+  // TLS_CLIENT_CERT_FILE + TLS_CLIENT_KEY_FILE present a client certificate
+  // (mTLS, typically a workload-identity SVID) to Gate/Search and the other
+  // guarded egress targets; TLS_CA_FILE additionally trusts a private CA for
+  // those servers on top of the platform roots. Pairing is enforced in
+  // load.ts. Path values, never secret pointers (ADR 0040).
+  TLS_CLIENT_CERT_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
+  TLS_CLIENT_KEY_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
+  TLS_CA_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
   FLOWS_DIR: z.string().default("./flows"),
   PLUGINS_DIR: z.string().optional(),
   /** Comma-separated node-type plugins that may be loaded from PLUGINS_DIR (`*` allows all). */
@@ -2593,27 +2672,26 @@ export const EnvSchema = z.object({
         : raw === "true" || raw === "1",
     ),
   /**
-   * When the taint rule starts: `on-finding` (default) — after the injection
-   * scan flags retrieved or tool text; `on-untrusted-source` — as soon as
-   * content that is labelled untrusted (Search `content_trust`, Gate
+   * When the taint rule starts: `on-finding` — after the injection scan flags
+   * retrieved or tool text; `on-untrusted-source` — as soon as content that is
+   * labelled untrusted (Search `content_trust`, Gate
    * `_meta["io.atf/content-trust"]`) or a retrieved chunk reaches the model, so
    * write tools need approval after ANY read of external content, not only
-   * after a finding. Read-only tools stay unaffected. Opt-in: it adds approval
-   * prompts to flows that read and then write.
+   * after a finding. Read-only tools stay unaffected. Unset =
+   * `on-untrusted-source` in the production operational profile (ADR 0063),
+   * `on-finding` elsewhere; an explicit value always wins.
    */
-  TAINT_MODE: z
-    .enum(["on-finding", "on-untrusted-source"])
-    .default("on-finding"),
+  TAINT_MODE: z.enum(["on-finding", "on-untrusted-source"]).optional(),
   /**
    * Apply the taint rule to the agent harness's own delegation decision
    * (ADR-0047 §6): while the execution is tainted, delegating to a worker node
    * that declares a tool without `readOnlyHint` needs an approval, same as a
-   * write tool call. `off` (default) keeps the previous behaviour; `on` closes
-   * the documented gap for flows whose harness workers can write. Opt-in
-   * because a `readOnlyHint` is a self-report and production harness flows
-   * pair a tainted planner with read-only search workers by design.
+   * write tool call. `off` keeps the previous behaviour; `on` closes the
+   * documented gap for flows whose harness workers can write. Unset = `on` in
+   * the production operational profile (ADR 0063), `off` elsewhere; an
+   * explicit value always wins.
    */
-  TAINT_AGENT_HARNESS: z.enum(["off", "on"]).default("off"),
+  TAINT_AGENT_HARNESS: z.enum(["off", "on"]).optional(),
   /**
    * Marks successful completions as AI-generated for downstream systems
    * (EU AI Act Art. 50): `header` adds `X-AI-Generated: true` to
@@ -3379,15 +3457,16 @@ export const EnvSchema = z.object({
     .optional()
     .transform((raw): boolean => raw === "true" || raw === "1"),
   // What durable memory capture does when untrusted (injection-tainted)
-  // content reached the model during the run. `allow` (default) keeps the
-  // historical behaviour and stores facts regardless of the taint; `skip`
-  // suppresses every automatic write for a tainted run so a prompt injection
-  // cannot persist itself into long-term memory. Only meaningful when a taint
-  // record exists (taint tracking on); without one the behaviour is `allow`
-  // either way. See docs/THREAT-MODEL.md (memory poisoning).
+  // content reached the model during the run. `skip` (default since 0.38,
+  // ADR 0063) suppresses every automatic write for a tainted run so a prompt
+  // injection cannot persist itself into long-term memory; `allow` restores
+  // the historical behaviour and stores facts regardless of the taint. Only
+  // meaningful when a taint record exists (taint tracking on); without one
+  // nothing is suppressed either way. See docs/THREAT-MODEL.md (memory
+  // poisoning) and docs/UPGRADE.md (0.38).
   MEMORY_CAPTURE_ON_TAINT: z
     .enum(["allow", "skip"])
-    .default("allow"),
+    .default("skip"),
   /** Bitemporal memory (ADR 0052): `off` (default) or `on` — facts carry validity and provenance, a corrected fact is superseded rather than kept next to the old one, and recall returns only facts valid now. */
   MEMORY_CONSOLIDATION: z
     .string()

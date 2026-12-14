@@ -4,6 +4,7 @@
 import type { McpServerConfig } from "../../config/index.js";
 import type { RawTool } from "./schema.js";
 import { egressFetch } from "../../security/egress.js";
+import { withDpopProof } from "../../transaction/dpop.js";
 import {
   clientRequestMeta,
   MCP_2026_PROTOCOL_VERSION,
@@ -64,8 +65,12 @@ export class Stateless2026Client {
   constructor(
     private readonly config: McpServerConfig,
     private readonly authToken?: string,
-    /** Outbound fetch: the process-wide Egress_Guard by default (SSRF-safe). */
-    private readonly fetchFn: typeof fetch = egressFetch,
+    /**
+     * Outbound fetch: the process-wide Egress_Guard by default (SSRF-safe),
+     * wrapped so transaction-bearing POSTs carry a fresh DPoP proof
+     * (ADR 0070 (c), WS16-T08). Inactive unless the process binds via DPoP.
+     */
+    private readonly fetchFn: typeof fetch = withDpopProof(egressFetch),
   ) {}
 
   async connect(): Promise<void> {

@@ -24,6 +24,15 @@ HMAC — and there is **no fallback between the two key sources**: an EdDSA
 token is refused without a signing key, an HMAC token is refused without the
 secret. Both formats verify while both are configured.
 
+**Mandatory since 0.38:** with the operational profile `production`, a missing
+`policies.approval.signingKey` while approval rules exist is a fatal
+production-gate finding — the Gate refuses to start, because HMAC tokens let
+every holder of `MCPGATE_APPROVAL_SECRET` forge an approval
+([ADR 0063](../adr/0063-secure-defaults-for-1-0.md), decision D-02). Outside
+production the same finding is a startup warning; HMAC tokens are removed at
+1.0.0. Run `bun run atf-doctor --service gate --config-dir <dir> --env-file
+<file>` before the upgrade to see the finding without starting the service.
+
 ## Going asymmetric (HMAC → EdDSA)
 
 1. **Generate the key**: `openssl genpkey -algorithm ed25519 -out approval-signing.pem`
@@ -32,8 +41,11 @@ secret. Both formats verify while both are configured.
    `MCPGATE_APPROVAL_SIGNING_KEY_FILE` (or `policies.approval.signingKey`)
    next to `MCPGATE_APPROVAL_SECRET` and restart the Gate. New approvals mint
    EdDSA tokens; tokens minted before the restart (HMAC, TTL ≤ 300 s) still
-   verify. Check `GET /.well-known/atf-approval-jwks.json` — it must publish
-   exactly one `OKP`/`Ed25519` key.
+   verify — the switch never invalidates in-flight approvals while the secret
+   stays configured. Check the JWKS:
+   `curl -fsS https://<gate>/.well-known/atf-approval-jwks.json` — it must
+   publish exactly one `OKP`/`Ed25519` key with `alg: EdDSA` and a `kid`, and
+   no private material (`d`).
 3. **Drain**: wait at least the approval TTL (`policies.approval.ttlMs`,
    default 300 s) so no in-flight HMAC token remains.
 4. **Remove the HMAC secret**: drop `MCPGATE_APPROVAL_SECRET` and restart.

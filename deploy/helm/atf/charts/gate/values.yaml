@@ -56,6 +56,18 @@ configMap: ""
 
 config:
   env: production
+  # Optional direct service TLS: set config.tls.secretName to an existing
+  # kubernetes.io/tls Secret; it is mounted at /etc/atf/tls and
+  # TLS_CERT_FILE/TLS_KEY_FILE are wired, and the HTTP probes switch to HTTPS.
+  # config.tls.spiffe renders a spiffe-helper sidecar instead (SVID files at
+  # /etc/atf/spiffe, hot-reloaded); config.tls.mtls additionally requires
+  # client certificates (TLS_CLIENT_CA_FILE) and moves the probes to same-pod
+  # exec probes presenting the pod's own SVID - kubelet HTTP(S) probes cannot
+  # present a client certificate. config.tls.allowedSpiffeIds wires the SPIFFE
+  # URI-SAN allowlist (TLS_ALLOWED_SPIFFE_IDS, ADR 0070 (d)) and requires mtls.
+  # See DEPLOYMENT.md.
+  # tls:
+  #   secretName: atf-gate-tls
 
 # Open the NetworkPolicy for ingress from outside the release (direct MCP
 # clients). Keep false when access goes through an ingress controller.

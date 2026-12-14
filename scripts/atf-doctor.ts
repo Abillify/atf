@@ -30,6 +30,10 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { PostureReport } from "../apps/runtime/src/compliance/posture.ts";
 import {
+  TRANSACTION_HS256_FINDING_MARKER,
+  transactionHs256Finding,
+} from "../apps/runtime/src/transaction/token.ts";
+import {
   profileShadowWarning,
   resolveOperationalProfile,
 } from "../packages/security-kit/src/prod-gate/profile.ts";
@@ -361,18 +365,77 @@ export function parentChecks(
   return rows;
 }
 
+/**
+ * Per-service marker identifying the transaction-token algorithm finding among
+ * the production-gate messages (ADR 0063). Such messages get their own
+ * `transaction_token` row instead of the generic `prod-gate` row, so an
+ * operator sees the HS256 break — fatal in the Runtime's production profile
+ * since 0.38 — as a named check before upgrading.
+ */
+const TRANSACTION_TOKEN_MARKERS: Record<Service, string> = {
+  runtime: TRANSACTION_HS256_FINDING_MARKER,
+  gate: "Transaction tokens are verified with the shared",
+  search: "TRANSACTION_ALGORITHMS accepts HS256",
+};
+
+/**
+ * Runtime-only parent check for the transaction-token algorithm (ADR 0063).
+ * The probe reports the identical finding through the production gate, but a
+ * config load failure for an unrelated variable would hide it — and the HS256
+ * production fatal is exactly what an operator must see BEFORE upgrading. The
+ * `NAME_FILE` pointer (ADR 0040) is resolved like `loadConfig` does, so a key
+ * supplied as a file is not misread as a missing key.
+ */
+function transactionTokenRow(
+  env: Record<string, string>,
+  probe: ProbeReport,
+): DoctorRow | undefined {
+  const alreadyReported = [...probe.fatal, ...probe.warnings].some((m) =>
+    m.includes(TRANSACTION_HS256_FINDING_MARKER),
+  );
+  if (alreadyReported) return undefined;
+  try {
+    const resolved: Record<string, string | undefined> = { ...env };
+    const keyFile = env.TRANSACTION_SIGNING_KEY_FILE ?? "";
+    if (keyFile !== "" && (env.TRANSACTION_SIGNING_KEY ?? "") === "") {
+      resolved.TRANSACTION_SIGNING_KEY = readFileSync(keyFile, "utf8");
+    }
+    const isProduction =
+      resolveOperationalProfile(env, SERVICE_PROFILE_VARS.runtime).isProduction;
+    const finding = transactionHs256Finding(resolved, isProduction);
+    if (finding === undefined) return undefined;
+    return {
+      service: "runtime",
+      check: "transaction_token",
+      status: finding.status === "fail" ? "fail" : "warn",
+      detail: finding.message,
+    };
+  } catch {
+    // An invalid algorithm or an unreadable key file is reported by the probe
+    // (config error or its own fatal); the parent stays silent here.
+    return undefined;
+  }
+}
+
 /** Flatten a probe report and the parent checks into table rows. */
 export function buildRows(service: Service, probe: ProbeReport, env: Record<string, string>): DoctorRow[] {
   const rows: DoctorRow[] = [];
   if (probe.configError !== null) {
     rows.push({ service, check: "config", status: "fail", detail: probe.configError });
+    if (service === "runtime") {
+      const txRow = transactionTokenRow(env, probe);
+      if (txRow !== undefined) rows.push(txRow);
+    }
     return rows;
   }
+  const transactionMarker = TRANSACTION_TOKEN_MARKERS[service];
+  const checkFor = (msg: string): string =>
+    msg.includes(transactionMarker) ? "transaction_token" : "prod-gate";
   for (const msg of probe.fatal) {
-    rows.push({ service, check: "prod-gate", status: "fail", detail: msg });
+    rows.push({ service, check: checkFor(msg), status: "fail", detail: msg });
   }
   for (const msg of probe.warnings) {
-    rows.push({ service, check: "prod-gate", status: "warn", detail: msg });
+    rows.push({ service, check: checkFor(msg), status: "warn", detail: msg });
   }
   const posture = probe.posture;
   const flowsUnchecked = probe.flowsDirReadable === false;

@@ -105,8 +105,10 @@ export {
 } from "./headers.ts";
 export {
 	ClientTlsConfigError,
+	type ClientTlsConnect,
 	type ClientTlsOptions,
 	createClientTlsInit,
+	readClientTlsConnect,
 } from "./http/client-tls.ts";
 export {
 	type InjectionSignal,
@@ -202,8 +204,58 @@ export {
 	type RedisEvalClient,
 } from "./rate-limit/redis.ts";
 export {
+	createServerFromTlsMaterial,
 	createServerWithOptionalTls,
+	readServerTlsMaterial,
+	type RequestListener,
 	type ServerTlsConfig,
+	type ServerTlsMaterial,
 	TlsServerConfigError,
 } from "./server/tls-server.ts";
+export {
+	startNodeTlsReload,
+	validateServerTlsMaterial,
+	watchServerTlsFiles,
+	type NodeTlsReloadOptions,
+	type TlsFileWatchOptions,
+} from "./server/tls-reload.ts";
+export {
+	SpiffeMtlsServer,
+	type TlsListenerHandle,
+} from "./server/spiffe-server.ts";
+export {
+	parseAllowedSpiffeIds,
+	peerMatchesSpiffeAllowlist,
+	peerSpiffeIds,
+	type PeerIdentitySocket,
+} from "./server/spiffe.ts";
+export {
+	certificateThumbprintS256,
+	currentPeerCertificateThumbprintS256,
+	peerCertificateThumbprintS256,
+	runWithPeerCertificate,
+	thumbprintsMatch,
+	type PeerCertificateContext,
+} from "./server/peer-certificate.ts";
+export {
+	createLazyRedisDpopReplayCache,
+	createMemoryDpopReplayCache,
+	createRedisDpopReplayCache,
+	currentDpopRequest,
+	DEFAULT_DPOP_ALGORITHMS,
+	DpopVerificationError,
+	dpopAtHash,
+	normalizeDpopHtu,
+	runWithDpopRequest,
+	verifyDpopProof,
+	type DpopRejectionReason,
+	type DpopReplayCache,
+	type DpopReplayCacheWithClose,
+	type DpopRequestContext,
+	type DpopVerifiedProof,
+	type DpopVerifyOptions,
+	type LazyRedisDpopReplayCacheOptions,
+	type RedisDpopReplayCacheOptions,
+	type RedisSetNxClient,
+} from "./server/dpop-verifier.ts";
 export { trimTrailingSlashes } from "./url-trim.ts";

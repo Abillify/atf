@@ -83,6 +83,7 @@ Shared implementation packages: [canonical JSON](../packages/canonical-json/READ
 | [runbooks/redis-outage.md](runbooks/redis-outage.md) | Per-service behaviour, alerting and recovery during a Redis outage |
 | [runbooks/transaction-token-rotation.md](runbooks/transaction-token-rotation.md) | Sequenced transaction-token rotation across Runtime, Gate and Search |
 | [runbooks/approval-token-rotation.md](runbooks/approval-token-rotation.md) | Gate approval-token HMAC→EdDSA migration and signing-key rotation (ADR-0045) |
+| [runbooks/workload-identity.md](runbooks/workload-identity.md) | SPIFFE/mTLS trust domain, SVID and CA rotation, sender-bound tokens, failure modes (ADR-0070) |
 
 ## Architecture decisions
 

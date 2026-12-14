@@ -316,7 +316,7 @@ with Zod validation and its own tests, plus five shared implementation packages
 | Package | Package version | Wire constant | Contract |
 | --- | --- | --- | --- |
 | `@atf/identity-contract` | 1.2.0 | 1.1.0 (accepts 1.0.0) | Verified principal and identity compatibility records |
-| `@atf/transaction-contract` | 1.1.0 | 1.0.0 | Transaction envelope compatibility records |
+| `@atf/transaction-contract` | 1.2.0 | 1.0.0 | Transaction envelope compatibility records |
 | `@atf/evidence-contract` | 1.1.1 | 1.0.0 | Evidence and lineage compatibility records |
 | `@atf/schema-compatibility` | 1.0.0 | — | Deterministic schema-evolution classification |
 | `@atf/contract-adapter` | 1.0.0 | — | Explicit adapters between the contracts above |

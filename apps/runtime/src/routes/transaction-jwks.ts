@@ -15,7 +15,8 @@
  * Gate via `MCPGATE_TRANSACTION_JWKS_URI` — resolve the key without ever
  * holding a shared secret.
  *
- * In HS256 mode (the default) there is no public key to publish, so the
+ * In HS256 mode (the legacy secret-only default) there is no public key to
+ * publish, so the
  * route returns an empty key set `{"keys":[]}` rather than 404 — verifiers
  * can poll it uniformly and fall back to their configured secret.
  *

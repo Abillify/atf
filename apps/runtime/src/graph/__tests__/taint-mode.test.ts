@@ -125,16 +125,30 @@ describe("markTaintFromRetrieval", () => {
 });
 
 describe("TAINT_MODE configuration", () => {
-  test("defaults to on-finding and accepts on-untrusted-source", () => {
-    const saved = process.env.TAINT_MODE;
+  test("defaults to on-untrusted-source in production, on-finding elsewhere", () => {
+    const savedMode = process.env.TAINT_MODE;
+    const savedEnv = process.env.APP_ENV;
+    const savedProfile = process.env.ATF_PROFILE;
     try {
       delete process.env.TAINT_MODE;
+      delete process.env.ATF_PROFILE;
+      process.env.APP_ENV = "development";
       expect(loadConfig().taintMode).toBe("on-finding");
+      process.env.APP_ENV = "production";
+      expect(loadConfig().taintMode).toBe("on-untrusted-source");
+      // An explicit value always wins, in both directions.
+      process.env.TAINT_MODE = "on-finding";
+      expect(loadConfig().taintMode).toBe("on-finding");
+      process.env.APP_ENV = "development";
       process.env.TAINT_MODE = "on-untrusted-source";
       expect(loadConfig().taintMode).toBe("on-untrusted-source");
     } finally {
-      if (saved === undefined) delete process.env.TAINT_MODE;
-      else process.env.TAINT_MODE = saved;
+      if (savedMode === undefined) delete process.env.TAINT_MODE;
+      else process.env.TAINT_MODE = savedMode;
+      if (savedEnv === undefined) delete process.env.APP_ENV;
+      else process.env.APP_ENV = savedEnv;
+      if (savedProfile === undefined) delete process.env.ATF_PROFILE;
+      else process.env.ATF_PROFILE = savedProfile;
     }
   });
 });

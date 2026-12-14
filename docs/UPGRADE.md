@@ -15,6 +15,72 @@ jobs) applies the schema instead. Manual steps exist only for configuration
 and contracts. Before every upgrade, take a backup as described in
 [runbooks/backup-restore.md](runbooks/backup-restore.md).
 
+## 0.37 → 0.38: secure defaults — action required before upgrading
+
+0.38 hardens the security defaults ([ADR 0063](adr/0063-secure-defaults-for-1-0.md)).
+In the **production** operational profile (`ATF_PROFILE=production`, or the
+service variable such as `APP_ENV=production`), two of them refuse to start the
+service, and three defaults change behaviour without a config edit. Development,
+staging and test keep warnings for everything except the memory-capture default.
+
+**Run the preflight first.** `bun run atf-doctor --service runtime --env-file <file>`
+(and `--service gate --config-dir <dir> --env-file <file>`) reports every 0.38
+fatal against your current configuration while 0.37 is still running.
+
+### Transaction tokens: HS256 is fatal in production
+
+A production Runtime refuses to start while transaction tokens are signed with
+`TRANSACTION_SIGNING_ALG=HS256`. **There is no value that restores the old
+behaviour in production.** The only way out is to run the service in the
+`staging` profile, which downgrades the fatal to a startup warning — that is a
+time-boxed migration aid for the 1.0 freeze, not a supportable production
+posture, and HMAC transaction tokens are removed at 1.0.0.
+
+Step by step (details in
+[runbooks/transaction-token-rotation.md](runbooks/transaction-token-rotation.md)):
+
+1. Generate an Ed25519 key: `bun run scripts/cli.ts keys generate --purpose
+   transaction --out transaction-signing-key.pem` (mode 0600, never logged).
+2. Switch the **verifiers first** so the upgrade runs without downtime: point
+   the Gate and Search at the Runtime's
+   `/.well-known/atf-transaction-jwks.json`. Both accept HS256 and EdDSA
+   simultaneously while their current settings stay in place, so this step is
+   safe to deploy before the Runtime changes.
+3. Set `TRANSACTION_SIGNING_KEY` (or `TRANSACTION_SIGNING_KEY_FILE`) on the
+   Runtime and restart. With a signing key present and
+   `TRANSACTION_SIGNING_ALG` unset, tokens are minted `EdDSA`.
+
+### Gate approval tokens: HMAC without a signing key is fatal in production
+
+A production Gate with approval rules and no `approval.signingKey` refuses to
+start. As above, **no value restores the old behaviour in production**; the
+`staging` profile warns instead, time-boxed until 1.0.0, where HMAC approval
+tokens are removed.
+
+Step by step (details in
+[runbooks/approval-token-rotation.md](runbooks/approval-token-rotation.md)):
+
+1. Generate a key: `openssl genpkey -algorithm ed25519 -out approval-signing.pem`.
+2. Configure `MCPGATE_APPROVAL_SIGNING_KEY_FILE` **next to** the existing
+   `MCPGATE_APPROVAL_SECRET` and restart. New approvals mint EdDSA tokens;
+   tokens minted before the restart (HMAC, TTL ≤ 300 s) still verify while the
+   secret stays configured, so in-flight approvals survive the switch.
+3. Once no HMAC token can be in flight anymore, remove the secret.
+
+### Behaviour changes that need no config edit
+
+| Variable | New default | Restores the old behaviour |
+| --- | --- | --- |
+| `MEMORY_CAPTURE_ON_TAINT` | `skip` in every profile: a tainted run writes nothing to durable memory | `MEMORY_CAPTURE_ON_TAINT=allow` |
+| `TAINT_MODE` | `on-untrusted-source` in the production profile: taint starts at any untrusted source, not only after an injection finding | `TAINT_MODE=on-finding` (warns in production) |
+| `TAINT_AGENT_HARNESS` | `on` in the production profile: a tainted run's delegations to write-capable harness workers need approval | `TAINT_AGENT_HARNESS=off` (warns in production) |
+
+Outside the production profile `TAINT_MODE` and `TAINT_AGENT_HARNESS` keep
+their historical values (`on-finding` / `off`). An explicit value always wins;
+the production readiness report warns when either is explicitly downgraded.
+Expect more approval prompts in production flows that read external content:
+that is the point of the change.
+
 ## Generic upgrade procedure
 
 1. Read the release notes of every skipped version (especially the

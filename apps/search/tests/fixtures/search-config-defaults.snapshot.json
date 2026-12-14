@@ -167,6 +167,7 @@
   "tenantRlsEnabled": true,
   "tenantRlsRequired": true,
   "tls": null,
+  "tlsAllowedSpiffeIds": null,
   "tokenizeApiKey": null,
   "tokenizeCacheSize": 2048,
   "tokenizeEnabled": true,
@@ -180,6 +181,7 @@
   "transactionIssuer": "vectorsearch-client",
   "transactionJwksUri": null,
   "transactionMaxTtlSeconds": 900,
+  "transactionRequireBinding": false,
   "transactionSecret": null,
   "trustProxy": false,
   "uiBff": {

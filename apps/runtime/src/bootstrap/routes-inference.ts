@@ -352,8 +352,9 @@ export async function registerInferenceRoutes(
           ...(memoryExtractor !== undefined ? { memoryExtractor } : {}),
         }
       : {}),
-    // Opt-in (default `allow`): suppress durable memory writes on tainted runs.
-    memoryCaptureOnTaint: config.memoryCaptureOnTaint ?? "allow",
+    // Default `skip` since 0.38 (ADR 0063): durable memory writes on tainted
+    // runs are suppressed unless the operator set `allow` explicitly.
+    memoryCaptureOnTaint: config.memoryCaptureOnTaint ?? "skip",
     debugTraceStore,
     ...(abManager?.enabled ? { abManager } : {}),
     captureRequestTokens: config.debugCaptureRequestTokens,

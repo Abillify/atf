@@ -5,6 +5,13 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { canonicalJsonLocaleDrops } from "@atf/canonical-json";
 import {
+  currentDpopRequest,
+  currentPeerCertificateThumbprintS256,
+  type DpopReplayCache,
+  thumbprintsMatch,
+  verifyDpopProof,
+} from "@atf/security-kit";
+import {
   TransactionEnvelopeConsumerV1Schema,
   type TransactionBudget,
   type TransactionEnvelopeConsumerV1,
@@ -318,6 +325,20 @@ export interface TransactionFabricConfig {
   redisPrefix?: string;
   retentionTtlSec?: number;
   memoryMaxEntries?: number;
+  /**
+   * Replay store for DPoP proof identifiers (RFC 9449 §11.1, WS16-T09).
+   * Required as soon as a token carries `cnf.jkt` — without a store the
+   * proof cannot be checked for replay, so verification fails closed.
+   * Wired from the transaction Redis in `app.ts` (WS16-T09/T10).
+   */
+  dpopReplayCache?: DpopReplayCache;
+  /**
+   * `MCPGATE_TRANSACTION_REQUIRE_BINDING` (ADR 0070 (c), WS16-T10): when
+   * true, every transaction token must carry a sender constraint — either
+   * the mTLS `cnf.x5t#S256` or the DPoP `cnf.jkt` confirmation. Plain
+   * bearer envelopes are rejected as token-invalid instead of passing.
+   */
+  requireBinding?: boolean;
 }
 const claimList = (raw: string | undefined, fallback: string[]): string[] =>
   raw === undefined
@@ -368,7 +389,21 @@ export function transactionConfigFromEnv(
   };
   const secret = env.MCPGATE_TRANSACTION_HS256_SECRET;
   const jwksUri = env.MCPGATE_TRANSACTION_JWKS_URI;
+  const requireBinding = ["1", "true"].includes(
+    (env.MCPGATE_TRANSACTION_REQUIRE_BINDING ?? "").trim().toLowerCase(),
+  );
+  if (
+    requireBinding &&
+    enforcement === "off" &&
+    !secret &&
+    !jwksUri
+  ) {
+    throw new Error(
+      "MCPGATE_TRANSACTION_REQUIRE_BINDING=true needs MCPGATE_TRANSACTION_ENFORCEMENT=optional|required with a verification secret or JWKS",
+    );
+  }
   return {
+    requireBinding,
     enforcement,
     secret,
     jwksUri,
@@ -744,6 +779,60 @@ export class TransactionFabric {
       envelope = validateEnvelope(verified.payload);
       if (envelope.exp - envelope.iat > this.config.maxTtlSec)
         throw new Error("Envelope TTL exceeds maximum");
+      // Sender constraint (ADR 0070 (c), WS16-T07): a token bound to an mTLS
+      // client certificate is only valid on the connection presenting that
+      // certificate. The thumbprint comes from the TLS handshake of *this*
+      // request (RFC 8705 §6.5 — forwarded certificate headers are never
+      // trusted), so a stolen token fails here as a token-invalid error.
+      const binding = envelope.cnf?.["x5t#S256"];
+      if (binding !== undefined) {
+        const peerThumbprint = currentPeerCertificateThumbprintS256();
+        if (!thumbprintsMatch(binding, peerThumbprint)) {
+          throw new Error(
+            peerThumbprint === undefined
+              ? "Transaction token is bound to an mTLS client certificate but this connection presented none"
+              : "Transaction token cnf.x5t#S256 does not match the presented client certificate",
+          );
+        }
+      }
+      // DPoP sender constraint (ADR 0070 (c), WS16-T09): a token bound with
+      // `cnf.jkt` must ride a valid DPoP proof on this very request
+      // (RFC 9449 §4.3). The proof, method and URI come from the request
+      // scope (the DPoP middleware); the thumbprint of the proof's embedded
+      // key must equal the binding (§4.3 no. 12).
+      const jktBinding = envelope.cnf?.jkt;
+      // REQUIRE_BINDING (ADR 0070 (c), WS16-T10): with the switch on, a
+      // token without ANY sender constraint is a plain bearer token —
+      // replayable from anywhere — and is refused here rather than passing
+      // the per-binding checks above.
+      if (
+        this.config.requireBinding === true &&
+        binding === undefined &&
+        jktBinding === undefined
+      ) {
+        throw new Error(
+          "Transaction token carries no sender constraint (cnf.x5t#S256 or cnf.jkt) but MCPGATE_TRANSACTION_REQUIRE_BINDING is enabled",
+        );
+      }
+      if (jktBinding !== undefined) {
+        const request = currentDpopRequest();
+        if (request?.method === undefined || request.url === undefined) {
+          throw new Error(
+            "Transaction token is bound to a DPoP key but this request carried no verifiable DPoP proof",
+          );
+        }
+        const verified = await verifyDpopProof(request.header, {
+          htm: request.method,
+          htu: request.url,
+          accessToken: options.token,
+          replayCache: this.config.dpopReplayCache,
+        });
+        if (!thumbprintsMatch(jktBinding, verified.jkt)) {
+          throw new Error(
+            "Transaction token cnf.jkt does not match the DPoP proof key",
+          );
+        }
+      }
       if (options.authContext) assertIdentity(envelope, options.authContext, this.config);
     } catch (cause) {
       return errorResult(

@@ -9,7 +9,10 @@
 
 import { profileShadowWarning, resolveOperationalProfile } from "@atf/security-kit";
 import type { AppConfig } from "./schema.js";
-import { transactionTokenConfigFromEnv } from "../transaction/token.js";
+import {
+  transactionHs256Finding,
+  transactionTokenConfigFromEnv,
+} from "../transaction/token.js";
 
 // ---------------------------------------------------------------------------
 // ClusterStateContext
@@ -211,6 +214,16 @@ export function checkProductionReadiness(
   if (isProd && config.taintWriteToolsRequireApproval === false) {
     warnings.push(
       "TAINT_WRITE_TOOLS_REQUIRE_APPROVAL=false: after the injection scan flags retrieved or tool text, write tools still run without human approval.",
+    );
+  }
+  if (isProd && config.taintMode === "on-finding") {
+    warnings.push(
+      "TAINT_MODE=on-finding: taint starts only after an injection finding; since 0.38 the production default is on-untrusted-source, which taints the run as soon as untrusted content reaches the model.",
+    );
+  }
+  if (isProd && config.taintAgentHarness === "off") {
+    warnings.push(
+      "TAINT_AGENT_HARNESS=off: a tainted run can still delegate to harness worker nodes with write tools; since 0.38 the production default is on.",
     );
   }
   if (isProd && config.retrievalContextMode === "legacy") {
@@ -467,28 +480,51 @@ export function checkProductionReadiness(
     );
   }
 
-  // Transaction-token signing (Req 7.11): HS256 requires every verifier (e.g.
-  // the Gate) to hold the SAME shared secret — a leak anywhere can mint valid
-  // tokens. Asymmetric modes (ES256/EdDSA) publish only the public key via
-  // /.well-known/atf-transaction-jwks.json. Per the design config table,
-  // HS256 in production is a warning, not a blocker (it stays supported).
-  if (isProd) {
-    try {
-      const txConfig = transactionTokenConfigFromEnv(env);
-      if (txConfig !== undefined && (txConfig.alg ?? "HS256") === "HS256") {
-        warnings.push(
-          "Transaction tokens are signed with HS256 — every verifier must hold the " +
-            "shared AGENT_TRANSACTION_SECRET. Prefer TRANSACTION_SIGNING_ALG=ES256 " +
-            "(or EdDSA) with a PKCS8 key in TRANSACTION_SIGNING_KEY: the runtime then " +
-            "publishes the public key under /.well-known/atf-transaction-jwks.json and " +
-            "verifiers (Gate: MCPGATE_TRANSACTION_JWKS_URI) never need the secret.",
-        );
-      }
-    } catch (error) {
-      fatal.push(
-        `Transaction signing configuration is invalid: ${error instanceof Error ? error.message : String(error)}`,
+  // Transaction-token signing (Req 7.11, ADR 0063): HS256 requires every
+  // verifier (e.g. the Gate) to hold the SAME shared secret — a leak anywhere
+  // can mint valid tokens. Asymmetric modes (ES256/EdDSA) publish only the
+  // public key via /.well-known/atf-transaction-jwks.json. Since 0.38 HS256
+  // is fatal in the production profile (no warning-only release, per the
+  // secure-defaults decision); outside production it stays supported with a
+  // warning and is deprecated for removal at 1.0. The message is shared with
+  // `atf-doctor` via transactionHs256Finding() so both report identically.
+  try {
+    const finding = transactionHs256Finding(env, isProd);
+    if (finding !== undefined) {
+      (finding.status === "fail" ? fatal : warnings).push(finding.message);
+    }
+  } catch (error) {
+    fatal.push(
+      `Transaction signing configuration is invalid: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
+  // Sender constraint (ADR 0070 (c), WS16-T10): with tenant isolation on,
+  // transaction tokens cross the boundary between an agent's tools and the
+  // Gate/Search. `TRANSACTION_TOKEN_BINDING=none` deliberately disables the
+  // `cnf` stamping, so a stolen token is replayable from anywhere — in
+  // production that is a conscious trade-off worth a warning. An invalid
+  // binding value already failed loudly above (fatal via the HS256 block,
+  // which parses the same config), so this check stays quiet on errors.
+  try {
+    const txConfig = transactionTokenConfigFromEnv(env);
+    if (
+      isProd &&
+      config.tenantIsolationEnabled === true &&
+      txConfig !== undefined &&
+      txConfig.bindingMode === "none"
+    ) {
+      warnings.push(
+        "TRANSACTION_TOKEN_BINDING=none in production with tenant isolation " +
+          "enabled — issued transaction tokens carry no sender constraint " +
+          "(neither the mTLS `x5t#S256` nor the DPoP `jkt` confirmation), so a " +
+          "stolen token is replayable from any host. Set " +
+          "TRANSACTION_TOKEN_BINDING=mtls (with TLS_CLIENT_CERT_FILE) or dpop " +
+          "so verifiers bind each token to its holder (docs/adr/0070).",
       );
     }
+  } catch {
+    // Invalid transaction configuration is fatal above; no second finding.
   }
 
   // Autopilot governance: the Continuous Safety & Quality Autopilot loop

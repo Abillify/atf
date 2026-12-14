@@ -16,7 +16,12 @@ import {
   resolveOperationalProfile,
   withMaskedChildBindings,
   createServerWithOptionalTls,
+  startNodeTlsReload,
   trimTrailingSlashes,
+  runWithDpopRequest,
+  runWithPeerCertificate,
+  createLazyRedisDpopReplayCache,
+  createMemoryDpopReplayCache,
 } from "@atf/security-kit";
 import {
   createTracer,
@@ -247,6 +252,50 @@ export function createApp(
   );
   app.use(express.json({ limit: config.bodyLimit }));
   app.use(express.urlencoded({ extended: false, limit: config.bodyLimit }));
+
+  // ── Peer-certificate context (ADR 0070 (c), WS16-T07) ──────────────────────
+  // Bind the mTLS client certificate presented on this connection to the
+  // request scope so transaction-token verification can compare it against the
+  // token's `cnf.x5t#S256`. Only this handshake's certificate is read —
+  // forwarded certificate headers are never trusted (RFC 8705 §6.5).
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    // `net.Socket` and the structural `PeerIdentitySocket` share no declared
+    // property (all of its members are optional), so TypeScript needs the
+    // same explicit widening the composite listener uses.
+    runWithPeerCertificate(
+      req.socket as unknown as Parameters<typeof runWithPeerCertificate>[0],
+      () => next(),
+    );
+  });
+
+  // ── DPoP request context (ADR 0070 (c), WS16-T09) ──────────────────────────
+  // Bind the DPoP header plus the method and absolute URI of *this* request to
+  // the request scope so transaction-token verification can check a `cnf.jkt`
+  // binding against it (RFC 9449 §4.3). Forwarded DPoP headers from untrusted
+  // proxies fail the signature check anyway — only the holder of the bound key
+  // can sign a proof for a different URI.
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    runWithDpopRequest(
+      {
+        header: req.headers.dpop,
+        method: req.method,
+        url: `${req.protocol}://${req.host}${req.path}`,
+      },
+      () => next(),
+    );
+  });
+
+  // DPoP proof replay store (RFC 9449 §11.1): Redis-backed when the rate
+  // limiter's Redis is configured so a captured proof cannot be replayed
+  // against another replica, otherwise the expiring in-process cache.
+  const dpopReplayCache =
+    config.rateLimitRedisUrl !== null
+      ? createLazyRedisDpopReplayCache({
+          redisUrl: config.rateLimitRedisUrl,
+          onError: (err) =>
+            logger.warn({ error: String(err) }, "DPoP replay store error"),
+        })
+      : createMemoryDpopReplayCache();
 
   const rateLimiter = createRateLimiter({
     max: config.rateLimit,
@@ -1043,6 +1092,8 @@ export function createApp(
       audience: config.transactionAudience,
       clockToleranceSeconds: config.transactionClockToleranceSeconds,
       maxTtlSeconds: config.transactionMaxTtlSeconds,
+      requireBinding: config.transactionRequireBinding,
+      dpopReplayCache,
     },
     authzEnforcement: config.authzEnforcement,
     ...(invocationLedger !== undefined ? { invocationLedger } : {}),
@@ -2065,14 +2116,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // Optional TLS/mTLS listener (Req 11.8): plain HTTP when config.tls is null.
-  const server = createServerWithOptionalTls(app, config.tls);
-  server.listen(config.port, () => {
-    logger.info(
-      `vectorsearch listening on port ${config.port}${config.tls !== null ? " (TLS)" : ""}`,
-    );
-  });
-
   // Enforce a server-level request timeout to prevent slow or stalled
   // connections (e.g. a hanging embedding server) from exhausting the pool.
   // The timeout covers the entire request lifecycle, not just the body read.
@@ -2081,12 +2124,58 @@ async function main(): Promise<void> {
   // so that requests to slow local models are never cut off.
   const requestTimeoutMs =
     config.fetchTimeoutMs > 0 ? config.fetchTimeoutMs * 2 + 5_000 : 0;
+  // Optional TLS/mTLS listener (Req 11.8): plain HTTP when config.tls is null.
+  // When set, the certificate files are also watched: a validated rotation
+  // swaps the listener gracefully (ADR 0070 (b)).
+  let server = createServerWithOptionalTls(
+    app,
+    config.tls,
+    config.tlsAllowedSpiffeIds ?? undefined,
+  );
   server.requestTimeout = requestTimeoutMs;
+  let tlsReload: (() => void) | undefined;
+  server.listen(config.port, () => {
+    logger.info(
+      `vectorsearch listening on port ${config.port}${
+        config.tls !== null
+          ? config.tlsAllowedSpiffeIds !== null
+            ? " (TLS+mTLS+SPIFFE)"
+            : config.tls.clientCaFile !== null && config.tls.clientCaFile !== undefined
+              ? " (TLS+mTLS)"
+              : " (TLS)"
+          : ""
+      }`,
+    );
+    if (config.tls !== null) {
+      tlsReload = startNodeTlsReload({
+        app,
+        tls: config.tls,
+        address: { port: config.port },
+        allowedSpiffeIds: config.tlsAllowedSpiffeIds ?? undefined,
+        getServer: () => server,
+        setServer: (next) => {
+          server = next;
+        },
+        // The swapped server is fresh and needs the socket timeouts again.
+        configure: (next) => {
+          next.requestTimeout = requestTimeoutMs;
+        },
+        onReloaded: () => logger.info("TLS certificate reloaded"),
+        onError: (err) =>
+          logger.error(
+            { err },
+            "TLS certificate reload failed, keeping the previous certificate",
+          ),
+      });
+    }
+  });
+
   logger.debug({ requestTimeoutMs }, "Server request timeout configured");
 
   const shutdown = (signal: string) => async () => {
     logger.info(`${signal} received, shutting down gracefully…`);
     cleanup();
+    tlsReload?.();
     server.close(async () => {
       try {
         await postgresClient.close();

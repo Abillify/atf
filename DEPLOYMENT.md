@@ -237,15 +237,17 @@ formats and an unreachable Search only `/v1/ingest`, so neither makes
 
 ### Service TLS and mTLS (`TLS_CERT_FILE`, `TLS_CLIENT_CA_FILE`)
 
-Search and Extract serve plain HTTP by default and terminate TLS at the ingress,
-which is the supported topology. For deployments that require transport
-encryption all the way to the service (compliance networks, cross-cluster
-links), both services accept the same knobs:
+All four data-plane services (Runtime, Gate, Search, Extract) serve plain HTTP
+by default and terminate TLS at the ingress, which is the supported topology.
+For deployments that require transport encryption all the way to the service
+(compliance networks, cross-cluster links), every service accepts the same
+knobs:
 
 | Variable | Effect |
 | --- | --- |
 | `TLS_CERT_FILE` / `TLS_KEY_FILE` | PEM material for the listener; both must be set together or startup fails. The service then serves HTTPS directly. |
 | `TLS_CLIENT_CA_FILE` | Optional. When set, the listener requests and **requires** a client certificate chained to this CA — mTLS. |
+| `TLS_ALLOWED_SPIFFE_IDS` | Optional (Gate, Search, Extract; ADR 0070 (d)). With `TLS_CLIENT_CA_FILE`, a verified client certificate must additionally carry a URI SAN under one of these comma-separated SPIFFE prefixes. Refused on the Runtime, whose listener cannot expose peer certificates. |
 
 The client side mirrors this: Search trusts a self-signed Converter via
 `CONVERTER_CA_CERT_FILE`, Extract trusts a self-signed Search via
@@ -253,17 +255,48 @@ The client side mirrors this: Search trusts a self-signed Converter via
 store rather than replacing it, so a bundle containing both a private CA and
 public roots works in one setting.
 
-In the Helm chart, set `search.config.tls.secretName` (and/or
-`extract.config.tls.secretName`) to an existing `kubernetes.io/tls` Secret. The
+**The Gate runs `MCPGATE_ENV=production` without a proxy.** The production
+gate's `https` requirement on `server.publicUrl` is satisfied by either
+terminator: a proxy in front, or the Gate's own TLS listener. With
+`TLS_CERT_FILE`/`TLS_KEY_FILE` set, every connection the process accepts is
+already encrypted, so a stale `http://` public URL is a warning (it advertises
+the wrong scheme in OAuth metadata) instead of the fatal finding it is without
+native TLS — deployments no longer have to run `MCPGATE_ENV=staging` to start
+at all. Publish the matching `https://` URL.
+
+In the Helm chart, set `config.tls.secretName` on a service (for example
+`gate.config.tls.secretName`) to an existing `kubernetes.io/tls` Secret. The
 chart mounts it read-only at `/etc/atf/tls`, wires `TLS_CERT_FILE`/`TLS_KEY_FILE`
 from the mount, and flips the liveness/readiness probes to the `HTTPS` scheme
 (kubelet probes do not verify certificates). With search TLS enabled, also set
 `extract.config.searchTls: true` so the in-cluster `SEARCH_URL` uses `https`.
-`TLS_CLIENT_CA_FILE` (mTLS) is deliberately **not** chart-wired: kubelet HTTP
-probes cannot present a client certificate, so enabling it through the chart
-would fail every probe. Operators who need mTLS between services in Kubernetes
-should manage the client-CA variable and probe trade-offs explicitly (for
-example via a sidecar proxy) rather than through the chart defaults.
+
+For workload identity, set `config.tls.spiffe.image` (repository plus an
+immutable `sha256` digest — the chart deliberately has no tag fallback for the
+identity path). The chart then renders a `spiffe-helper` sidecar per pod
+(ADR 0070 (b)): it fetches the pod's SVID from the SPIRE agent over the node
+socket (`config.tls.spiffe.agentSocketHostPath`, default `/run/spire/sockets`;
+set `""` when the agent is reachable another way) and writes `svid.pem`,
+`svid_key.pem` and `bundle.pem` into a shared `emptyDir` at `/etc/atf/spiffe`,
+renewing them before expiry. The service reads its TLS material from there
+instead of `secretName` and hot-reloads on rotation. With
+`config.tls.mtls: true` the listener additionally requires client
+certificates (`TLS_CLIENT_CA_FILE` = the trust bundle), and the
+liveness/readiness probes become same-pod `exec` probes: kubelet's own
+HTTP(S) probes cannot present a client certificate, so the chart runs the
+probe inside the pod with the pod's own SVID (`bun -e` + `fetch` with the
+helper's files), which keeps mTLS on the probe port too.
+`config.tls.allowedSpiffeIds` wires the SPIFFE URI-SAN allowlist
+(`TLS_ALLOWED_SPIFFE_IDS`, ADR 0070 (d)) and is refused at render time
+without `mtls`, or on the Runtime, whose listener rejects the variable at
+startup. Static (non-SPIFFE) client-CA material stays operator-managed:
+mount the CA via `extraVolumes` and set `TLS_CLIENT_CA_FILE` through
+`extraEnv`, including the probe trade-off (a static CA without the helper
+has no in-pod client certificate for exec probes). Until the helper's first
+write the service crash-loops and restarts against the populated `emptyDir`;
+the pod is not Ready before both containers pass, so no traffic arrives
+early. See `docs/runbooks/workload-identity.md` for the trust-domain
+runbook.
 
 **SPIFFE compatibility.** The implementation does no SPIFFE-specific protocol
 work; it validates ordinary X.509 chains against a configured CA bundle. A SPIFFE
@@ -271,8 +304,10 @@ trust bundle is a PEM CA file and an SVID is a standard X.509 SNI-capable
 certificate, so a SPIFFE-compatible workload can drop its rotated SVID into
 `TLS_CERT_FILE`/`TLS_KEY_FILE` (server) or the client CA/credential knobs and
 the services trust the same trust domain — including with a workload-attested CA
-in `TLS_CLIENT_CA_FILE`. Certificate rotation is a file replacement plus the
-service's standard restart/rollout; there is no in-process watcher.
+in `TLS_CLIENT_CA_FILE`. Certificate rotation is a file replacement: every
+service watches its TLS files and swaps the listener context in place without a
+restart (ADR 0070 (b)); a broken replacement is rejected and the previous
+certificate keeps serving.
 
 ### Service-token rotation (`API_TOKEN_NEXT`)
 

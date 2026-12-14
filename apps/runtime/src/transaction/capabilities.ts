@@ -149,12 +149,17 @@ export async function shouldIssueTransaction(
     fallback,
     opts,
   );
+  const hasSigningKey =
+    env.TRANSACTION_SIGNING_KEY !== undefined &&
+    env.TRANSACTION_SIGNING_KEY !== "";
+  // Mirrors transactionTokenConfigFromEnv: a signing key without an explicit
+  // algorithm selects EdDSA (ADR 0063), so it counts as transaction material.
   const hasSecret =
     (env.AGENT_TRANSACTION_SECRET !== undefined &&
       env.AGENT_TRANSACTION_SECRET !== "") ||
-    ((env.TRANSACTION_SIGNING_ALG ?? "HS256") !== "HS256" &&
-      env.TRANSACTION_SIGNING_KEY !== undefined &&
-      env.TRANSACTION_SIGNING_KEY !== "");
+    ((env.TRANSACTION_SIGNING_ALG ?? (hasSigningKey ? "EdDSA" : "HS256")) !==
+      "HS256" &&
+      hasSigningKey);
 
   if (!negotiation.negotiated) {
     if (

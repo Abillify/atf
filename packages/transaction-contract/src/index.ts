@@ -29,6 +29,16 @@ export const DelegationHopSchema = z.object({
   scopes: z.array(z.string()),
   delegatedAt: z.number(),
 });
+/**
+ * Sender constraint (RFC 7800 `cnf`). `x5t#S256` is the base64url SHA-256 of
+ * the mTLS client certificate the minting workload presents (RFC 8705);
+ * `jkt` is the JWK thumbprint of a DPoP key (RFC 7638, reserved for the DPoP
+ * binding). A token without `cnf` is an ordinary bearer token.
+ */
+export const TransactionConfirmationSchema = z.object({
+  "x5t#S256": z.string().min(1).optional(),
+  jkt: z.string().min(1).optional(),
+});
 const TransactionEnvelopeBaseSchema = z.object({
   version: z.literal(TRANSACTION_ENVELOPE_PROTOCOL_VERSION),
   iss: z.string().min(1),
@@ -50,6 +60,7 @@ const TransactionEnvelopeBaseSchema = z.object({
   dataClassification: z.string().optional(),
   actionContractHash: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
   evidenceContractHash: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+  cnf: TransactionConfirmationSchema.optional(),
   budget: TransactionBudgetSchema,
   delegationChain: z.array(DelegationHopSchema),
 });

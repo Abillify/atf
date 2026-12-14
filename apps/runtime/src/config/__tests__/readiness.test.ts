@@ -74,6 +74,22 @@ describe("checkProductionReadiness", () => {
     expect(unset.warnings.some((w) => w.includes("TAINT_WRITE_TOOLS") || w.includes("RETRIEVAL_CONTEXT_MODE"))).toBe(false);
   });
 
+  test("warns on an explicit opt-out of the 0.38 taint defaults, not on the defaults", () => {
+    // ADR 0063: production resolves unset to on-untrusted-source / on, so a
+    // loaded production config must stay clean; only an explicit downgrade
+    // warns.
+    const unset = checkProductionReadiness(productionConfig());
+    expect(
+      unset.warnings.some(
+        (w) => w.includes("TAINT_MODE=on-finding") || w.includes("TAINT_AGENT_HARNESS=off"),
+      ),
+    ).toBe(false);
+    const modeOff = checkProductionReadiness(productionConfig({ taintMode: "on-finding" }));
+    expect(modeOff.warnings.some((w) => w.includes("TAINT_MODE=on-finding"))).toBe(true);
+    const harnessOff = checkProductionReadiness(productionConfig({ taintAgentHarness: "off" }));
+    expect(harnessOff.warnings.some((w) => w.includes("TAINT_AGENT_HARNESS=off"))).toBe(true);
+  });
+
   test("warns when the indirect-injection scan is switched off in production", () => {
     const off = checkProductionReadiness(productionConfig({ toolOutputValidatorEnabled: false }));
     expect(off.warnings.some((w) => w.includes("TOOL_OUTPUT_VALIDATOR_ENABLED=false"))).toBe(true);
@@ -335,18 +351,38 @@ describe("checkProductionReadiness", () => {
     );
   });
 
-  test("warns in production when transaction tokens sign with HS256 (Req 7.11)", () => {
+  test("HS256 transaction tokens are fatal in production since 0.38 (ADR 0063)", () => {
     const { fatal, warnings } = checkProductionReadiness(
       productionConfig(),
       undefined,
       { AGENT_TRANSACTION_SECRET: "0".repeat(32) },
     );
+    const message = fatal.find((f) => f.includes("HS256")) ?? "";
+    expect(fatal.some((f) => f.includes("not supported in production"))).toBe(
+      true,
+    );
+    // The message must name exactly what to set and where the runbook is.
+    expect(message).toContain("TRANSACTION_SIGNING_ALG=EdDSA");
+    expect(message).toContain("TRANSACTION_SIGNING_KEY");
+    expect(message).toContain("TRANSACTION_SIGNING_KEY_FILE");
+    expect(message).toContain("docs/runbooks/transaction-token-rotation.md");
+    expect(warnings.some((w) => w.includes("signed with HS256"))).toBe(false);
+  });
+
+  test("HS256 transaction tokens only warn outside production (ADR 0063)", () => {
+    const { fatal, warnings } = checkProductionReadiness(
+      baseConfig({ appEnv: "staging" }),
+      undefined,
+      { AGENT_TRANSACTION_SECRET: "0".repeat(32) },
+    );
     expect(fatal).toEqual([]);
-    expect(warnings.some((w) => w.includes("signed with HS256"))).toBe(true);
+    const warning = warnings.find((w) => w.includes("signed with HS256")) ?? "";
+    expect(warning).toContain("deprecated outside production");
+    expect(warning).toContain("removed in 1.0.0");
   });
 
   test("no HS256 warning for asymmetric transaction signing (Req 7.11)", () => {
-    const { warnings } = checkProductionReadiness(
+    const { fatal, warnings } = checkProductionReadiness(
       productionConfig(),
       undefined,
       {
@@ -359,16 +395,90 @@ describe("checkProductionReadiness", () => {
         ].join(" "),
       },
     );
+    expect(fatal.some((f) => f.includes("HS256"))).toBe(false);
     expect(warnings.some((w) => w.includes("signed with HS256"))).toBe(false);
   });
 
   test("no HS256 warning when transaction signing is unconfigured", () => {
-    const { warnings } = checkProductionReadiness(
+    const { fatal, warnings } = checkProductionReadiness(
       productionConfig(),
       undefined,
       {},
     );
+    expect(fatal.some((f) => f.includes("HS256"))).toBe(false);
     expect(warnings.some((w) => w.includes("signed with HS256"))).toBe(false);
+  });
+
+  // Sender constraint (ADR 0070 (c), WS16-T10): `none` in production with
+  // tenant isolation warns; every other combination stays quiet.
+  const asymmetricEnv = {
+    TRANSACTION_SIGNING_ALG: "ES256",
+    // Synthetic PEM, assembled so the public-tree scanner does not flag it.
+    TRANSACTION_SIGNING_KEY: [
+      "-----BEGIN",
+      "PRIVATE KEY-----\nabc\n-----END",
+      "PRIVATE KEY-----",
+    ].join(" "),
+  };
+  test("TRANSACTION_TOKEN_BINDING=none warns in production with tenant isolation", () => {
+    const { fatal, warnings } = checkProductionReadiness(
+      productionConfig(),
+      undefined,
+      { ...asymmetricEnv, TRANSACTION_TOKEN_BINDING: "none" },
+    );
+    expect(fatal).toEqual([]);
+    const warning =
+      warnings.find((w) => w.includes("TRANSACTION_TOKEN_BINDING=none")) ?? "";
+    expect(warning).toContain("no sender constraint");
+    expect(warning).toContain("TRANSACTION_TOKEN_BINDING=mtls");
+    expect(warning).toContain("docs/adr/0070");
+  });
+  test("no binding warning when the mode is implicit or explicit dpop", () => {
+    for (const binding of [undefined, "dpop", "mtls"]) {
+      const { warnings } = checkProductionReadiness(
+        productionConfig(),
+        undefined,
+        {
+          ...asymmetricEnv,
+          ...(binding !== undefined ? { TRANSACTION_TOKEN_BINDING: binding } : {}),
+          ...(binding === "mtls" ? { TLS_CLIENT_CERT_FILE: "/run/secrets/svid.pem" } : {}),
+        },
+      );
+      expect(
+        warnings.some((w) => w.includes("TRANSACTION_TOKEN_BINDING=none")),
+      ).toBe(false);
+    }
+  });
+  test("no binding warning without tenant isolation or outside production", () => {
+    const noIsolation = checkProductionReadiness(
+      productionConfig({ tenantIsolationEnabled: false }),
+      undefined,
+      { ...asymmetricEnv, TRANSACTION_TOKEN_BINDING: "none" },
+    );
+    expect(
+      noIsolation.warnings.some((w) =>
+        w.includes("TRANSACTION_TOKEN_BINDING=none"),
+      ),
+    ).toBe(false);
+    const staging = checkProductionReadiness(
+      baseConfig({ appEnv: "staging" }),
+      undefined,
+      { ...asymmetricEnv, TRANSACTION_TOKEN_BINDING: "none" },
+    );
+    expect(
+      staging.warnings.some((w) =>
+        w.includes("TRANSACTION_TOKEN_BINDING=none"),
+      ),
+    ).toBe(false);
+  });
+  test("an invalid TRANSACTION_TOKEN_BINDING is fatal (fail loudly)", () => {
+    const { fatal } = checkProductionReadiness(productionConfig(), undefined, {
+      ...asymmetricEnv,
+      TRANSACTION_TOKEN_BINDING: "tls",
+    });
+    expect(
+      fatal.some((f) => f.includes("TRANSACTION_TOKEN_BINDING")),
+    ).toBe(true);
   });
 
   test("ES256 without TRANSACTION_SIGNING_KEY is fatal in production (Req 7.11)", () => {
