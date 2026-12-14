@@ -1180,7 +1180,7 @@ jobs:
       # per-language config file. `languages` and `build-mode` are inputs of
       # the init action — the repository-root action is only a failing stub.
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: ${{ matrix.language }}
           build-mode: none
