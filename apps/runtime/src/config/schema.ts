@@ -403,6 +403,19 @@ export interface AppConfig {
    * verify every artefact offline WITHOUT any shared secret.
    */
   evidenceSigningKey?: string;
+  /**
+   * C2PA claim-signing key (PKCS#8 PEM) for Content Credentials on generated
+   * images (ADR 0071). Secret — `C2PA_SIGNING_KEY_FILE` points at a file per
+   * ADR 0040. Must be set together with `c2paSigningCert`; both are validated
+   * against the C2PA certificate profile at startup
+   * (docs/runbooks/c2pa-certificates.md).
+   */
+  c2paSigningKey?: string;
+  /**
+   * C2PA certificate chain (PEM, end-entity first) paired with
+   * `c2paSigningKey`. Public material, not a secret var.
+   */
+  c2paSigningCert?: string;
   /** Optional path to a labeled PII-recall dataset — cited as DLP effectiveness evidence in the dossier. */
   piiRecallDataset?: string;
   /** Webhook fired when a flow's cost/quality SLO transitions to breached. */
@@ -1632,6 +1645,13 @@ export const EnvSchema = z.object({
   // published at /.well-known/atf-evidence-jwks.json for offline third-party
   // verification.
   EVIDENCE_SIGNING_KEY: z.string().min(16).optional(),
+  // C2PA Content Credentials (ADR 0071): claim-signing key plus X.509 chain,
+  // validated against the C2PA certificate profile at startup. Both must be
+  // set together; the key is a secret so C2PA_SIGNING_KEY_FILE works too
+  // (ADR 0040). Recipe for a conformant certificate:
+  // docs/runbooks/c2pa-certificates.md.
+  C2PA_SIGNING_KEY: z.string().min(16).optional(),
+  C2PA_SIGNING_CERT: z.string().min(16).optional(),
   PII_RECALL_DATASET: z.string().optional(),
   SLO_ALERT_WEBHOOK_URL: z.string().url().optional(),
   PROVIDER_REGIONS: z

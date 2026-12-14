@@ -27,6 +27,10 @@ import {
   setProviderRegistry,
 } from "./providers.js";
 import { parseFlowFile, resolveConfigFile } from "../util/parse-flow-file.js";
+import {
+  C2paCredentialError,
+  parseC2paSigningCredentials,
+} from "../compliance/c2pa-credentials.js";
 
 /**
  * Collects every provider reference in the parsed environment by walking the
@@ -82,6 +86,7 @@ export const RUNTIME_SECRET_VARS = [
   "RECEIPT_PQ_SIGNING_KEY",
   "EVIDENCE_BUNDLE_SECRET",
   "EVIDENCE_SIGNING_KEY",
+  "C2PA_SIGNING_KEY",
   "JWT_SECRET",
   "OIDC_CLIENT_SECRET",
   "OIDC_SESSION_SECRET",
@@ -196,6 +201,44 @@ export function loadConfig(): AppConfig {
         `built-in protocols: ${PROVIDER_PROTOCOLS.join(", ")}.\n`,
     );
     process.exit(1);
+  }
+
+  // C2PA Content Credentials (ADR 0071): the key/cert pair is validated
+  // against the C2PA certificate profile here, at startup — a credential no
+  // validator would accept must fail loudly before the first image is signed,
+  // not opaquely inside the sidecar later. The cert is public material, so
+  // only the key is a RUNTIME_SECRET_VARS entry (C2PA_SIGNING_KEY_FILE).
+  if (
+    (env.C2PA_SIGNING_KEY === undefined) !==
+    (env.C2PA_SIGNING_CERT === undefined)
+  ) {
+    const missing =
+      env.C2PA_SIGNING_KEY === undefined
+        ? "C2PA_SIGNING_KEY"
+        : "C2PA_SIGNING_CERT";
+    process.stderr.write(
+      `[Config] C2PA_SIGNING_KEY and C2PA_SIGNING_CERT must be set together: ${missing} is missing. See docs/runbooks/c2pa-certificates.md.\n`,
+    );
+    process.exit(1);
+  }
+  if (env.C2PA_SIGNING_KEY !== undefined && env.C2PA_SIGNING_CERT !== undefined) {
+    try {
+      const credentials = parseC2paSigningCredentials(
+        env.C2PA_SIGNING_KEY,
+        env.C2PA_SIGNING_CERT,
+      );
+      if (credentials.selfSigned) {
+        process.stderr.write(
+          "[Config] C2PA_SIGNING_CERT is self-signed: signed manifests are " +
+            "verifiable but not trusted (no trust anchor). Development only — " +
+            "see docs/runbooks/c2pa-certificates.md.\n",
+        );
+      }
+    } catch (err) {
+      if (!(err instanceof C2paCredentialError)) throw err;
+      process.stderr.write(`[Config] ${err.message}\n`);
+      process.exit(1);
+    }
   }
 
   if (profile !== undefined) {
@@ -329,6 +372,12 @@ export function loadConfig(): AppConfig {
     evidenceBundleSecret: env.EVIDENCE_BUNDLE_SECRET,
     ...(env.EVIDENCE_SIGNING_KEY !== undefined
       ? { evidenceSigningKey: env.EVIDENCE_SIGNING_KEY }
+      : {}),
+    ...(env.C2PA_SIGNING_KEY !== undefined
+      ? { c2paSigningKey: env.C2PA_SIGNING_KEY }
+      : {}),
+    ...(env.C2PA_SIGNING_CERT !== undefined
+      ? { c2paSigningCert: env.C2PA_SIGNING_CERT }
       : {}),
     piiRecallDataset: env.PII_RECALL_DATASET,
     sloAlertWebhookUrl: env.SLO_ALERT_WEBHOOK_URL,
