@@ -10,6 +10,10 @@ Environment-specific stack definitions, operational flows, and customer configur
 
 Use `deploy/examples/README.md`. Its auth-off settings, deterministic mock model, local password, and development servers are intentionally unsafe for production.
 
+## Deployment manifest (`atf.yaml`)
+
+Describe a deployment in one validated file and generate every service's environment from it: [docs/DEPLOYMENT-MANIFEST.md](docs/DEPLOYMENT-MANIFEST.md). The manifest is the declared source (profile, tenancy, identity, services, TLS, key references); the environment files stay the runtime interface, rendered deterministically by `bun run atf-config render` and checked in one pass by `bun run atf-doctor --manifest`.
+
 ## Extract Outpost
 
 The Extract Outpost runs as the non-root `atf-outpost` container. Mount the read-only configuration at `/config/outpost.yaml`, persistent state at `/data` and local sources below `/sources/*`. Its unauthenticated health endpoint defaults to `127.0.0.1:8787`; bind it publicly only behind an authenticated network boundary.

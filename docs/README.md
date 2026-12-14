@@ -9,6 +9,7 @@
 | [CAPABILITIES.md](CAPABILITIES.md) | You want to know whether ATF does a specific thing |
 | [CONFIGURATION.md](CONFIGURATION.md) | You are configuring a deployment. Generated from the schemas |
 | [CONFIGURATION-ESSENTIALS.md](CONFIGURATION-ESSENTIALS.md) | The variables a first production deployment needs per service |
+| [DEPLOYMENT-MANIFEST.md](DEPLOYMENT-MANIFEST.md) | You describe a deployment as one `atf.yaml` and generate the service environments |
 | [FLOWS.md](FLOWS.md) | You are writing or changing a flow. Generated from the flow schema and node type catalog |
 | [tutorials/first-assistant.md](tutorials/first-assistant.md) | You are building your first assistant end to end: your own document retrieved, a tool call held for approval, a signed receipt for the run |
 | [FLOW-COOKBOOK.md](FLOW-COOKBOOK.md) | You know the fields and want the patterns: which settings belong together and what each one prevents |

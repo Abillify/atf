@@ -233,6 +233,12 @@ explains what each step proves.
 
 Example flows in [`deploy/examples/flows/`](deploy/examples/flows/) go from a single node up to
 retrieval, tool use with an approval gate, and a routed multi-step graph.
+
+To describe your own deployment in one validated file instead of per-service
+environment files, use the deployment manifest:
+[`deploy/examples/atf.yaml`](deploy/examples/atf.yaml) renders to every
+service's environment via `bun run atf-config render` — see
+[docs/DEPLOYMENT-MANIFEST.md](docs/DEPLOYMENT-MANIFEST.md).
 [`docs/tutorials/first-assistant.md`](docs/tutorials/first-assistant.md) walks one of them end to
 end on that stack: your own document retrieved into the prompt, a write held for a named approver,
 and the signed receipt for the run verified offline.
