@@ -46,6 +46,7 @@ import {
 } from "./audit-log.js";
 import type { Ed25519EvidenceKey } from "./evidence-key.js";
 import type { Logger } from "./logger.js";
+import type { TsaStamper } from "./audit-timestamp.js";
 
 export interface AuditAnchorStatus {
   /** Whether anchoring is configured/active at all. */
@@ -56,6 +57,13 @@ export interface AuditAnchorStatus {
   verified?: boolean;
   /** Why verification failed, when it did. */
   reason?: "record_not_found" | "hash_mismatch" | "signature_mismatch";
+  /**
+   * Anchors written without a TSA stamp that the restamp job (T06b) still
+   * retries. Only present while TSA stamping is enabled and something is
+   * pending — absent (not zero) keeps status output byte-identical for
+   * deployments without `TSA_URLS`.
+   */
+  pendingTimestamps?: number;
 }
 
 export interface AuditAnchorService {
@@ -65,6 +73,14 @@ export interface AuditAnchorService {
   verifyLatest(): Promise<AuditAnchorStatus>;
   /** Latest anchor + verification snapshot (does not re-verify). */
   status(): AuditAnchorStatus;
+  /**
+   * Retries TSA stamping for anchors written without a stamp (T06b). A
+   * successful restamp proves the LATER time — the token's `genTime`, not the
+   * anchor time — and is appended to the anchor's `timestamps` list. No-op
+   * when TSA stamping is disabled or nothing is pending. Returns the number
+   * of anchors that gained a stamp.
+   */
+  restampPending(): Promise<number>;
   /** Starts the periodic anchoring timer (idempotent). */
   start(): void;
   /** Stops the periodic timer. */
@@ -82,6 +98,20 @@ export interface AuditAnchorServiceOptions {
   /** Optional append-only JSONL file to persist anchors OUTSIDE the DB. */
   filePath?: string;
   logger?: Logger;
+  /**
+   * RFC 3161 stamper (ADR 0068, WS-13). When enabled, every anchor is
+   * stamped at every reachable TSA; failures never block the cadence.
+   * Omitted = no timestamps, behaviour byte-identical to before.
+   */
+  stamper?: TsaStamper;
+  /**
+   * Fail-closed mode (`TSA_REQUIRED`). When true and the stamper produced no
+   * valid token, the anchor is NOT written — the cadence pauses instead of
+   * storing an unstamped anchor. Opt-in; no profile sets it (D-03).
+   */
+  tsaRequired?: boolean;
+  /** Restamp retry interval in ms (T06b). Default 15 min. */
+  restampIntervalMs?: number;
 }
 
 class AuditAnchorServiceImpl implements AuditAnchorService {
@@ -89,10 +119,21 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
   private readonly intervalMs: number;
   private readonly filePath: string | undefined;
   private readonly logger: Logger | undefined;
+  private readonly stamper: TsaStamper | undefined;
+  private readonly tsaRequired: boolean;
   private timer: ReturnType<typeof setInterval> | undefined;
+  private restampTimer: ReturnType<typeof setInterval> | undefined;
+  private readonly restampIntervalMs: number;
   private latest: AuditChainAnchor | undefined;
   private lastVerified: boolean | undefined;
   private lastReason: AuditAnchorStatus["reason"];
+  /**
+   * Anchors written without a stamp, oldest first (T06b). Bounded so a TSA
+   * outage over many intervals cannot grow memory without limit — the oldest
+   * pending anchors are dropped first, the newest stay retryable.
+   */
+  private pending: AuditChainAnchor[] = [];
+  private static readonly MAX_PENDING = 32;
 
   constructor(
     private readonly auditLog: AuditLog,
@@ -102,6 +143,9 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
     this.intervalMs = opts.intervalMs ?? 6 * 60 * 60_000;
     this.filePath = opts.filePath;
     this.logger = opts.logger;
+    this.stamper = opts.stamper;
+    this.tsaRequired = opts.tsaRequired ?? false;
+    this.restampIntervalMs = opts.restampIntervalMs ?? 15 * 60_000;
   }
 
   /** Reads the current chain tip (newest record's id + hash). */
@@ -117,6 +161,28 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
       const tip = await this.tip();
       if (tip === undefined) return undefined; // empty chain — nothing to anchor
       const anchor = signAuditAnchor(tip, this.key);
+      // RFC 3161 stamping (ADR 0068). Only ever runs with a configured
+      // stamper; without TSA_URLS the anchor object is untouched, so anchors
+      // stay byte-identical to an untimestamped deployment (D-03).
+      if (this.stamper?.enabled === true) {
+        const timestamps = await this.stamper.stamp(
+          Buffer.from(tip.hash, "hex"),
+        );
+        if (timestamps.length > 0) {
+          anchor.timestamps = timestamps;
+        } else if (this.tsaRequired) {
+          // Fail-closed mode: no valid stamp → the anchor is NOT written and
+          // the cadence pauses. Opt-in via TSA_REQUIRED; never set by a
+          // profile (D-03).
+          this.logger?.warn(
+            "Audit anchor skipped: TSA_REQUIRED is set but no TSA produced a valid stamp",
+            { uptoId: tip.id },
+          );
+          return undefined;
+        } else {
+          this.enqueuePending(anchor);
+        }
+      }
       this.latest = anchor;
       this.lastVerified = true;
       this.lastReason = undefined;
@@ -139,6 +205,9 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
       this.logger?.info("Audit chain anchored", {
         uptoId: anchor.uptoId,
         anchoredAt: anchor.anchoredAt,
+        ...(anchor.timestamps !== undefined
+          ? { timestamps: anchor.timestamps.length }
+          : {}),
       });
       return anchor;
     } catch (err) {
@@ -147,6 +216,56 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
       });
       return undefined;
     }
+  }
+
+  /** Keeps an unstamped anchor for the restamp job (bounded, oldest dropped). */
+  private enqueuePending(anchor: AuditChainAnchor): void {
+    this.pending.push(anchor);
+    if (this.pending.length > AuditAnchorServiceImpl.MAX_PENDING) {
+      this.pending.shift();
+    }
+  }
+
+  async restampPending(): Promise<number> {
+    if (this.stamper?.enabled !== true || this.pending.length === 0) return 0;
+    let stamped = 0;
+    const stillPending: AuditChainAnchor[] = [];
+    for (const anchor of this.pending) {
+      const timestamps = await this.stamper.stamp(
+        Buffer.from(anchor.tipHash, "hex"),
+      );
+      if (timestamps.length === 0) {
+        stillPending.push(anchor);
+        continue;
+      }
+      // Append, never replace: the stamp proves the LATER time (its genTime),
+      // not the anchor time — verifiers report it as the stamp time.
+      anchor.timestamps = [...(anchor.timestamps ?? []), ...timestamps];
+      stamped += 1;
+      if (this.latest === anchor) this.latest = anchor;
+      if (this.filePath !== undefined) {
+        try {
+          await appendFile(
+            this.filePath,
+            `${JSON.stringify(anchor)}\n`,
+            "utf-8",
+          );
+        } catch (err) {
+          this.logger?.warn("Audit anchor restamp file append failed", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+      this.logger?.info("Audit anchor restamped", {
+        uptoId: anchor.uptoId,
+        anchoredAt: anchor.anchoredAt,
+        // The stamp time is deliberately reported separately from the anchor
+        // time — a restamp proves the later moment (ADR 0068 (d)).
+        stampedAt: timestamps[0]?.stampedAt,
+      });
+    }
+    this.pending = stillPending;
+    return stamped;
   }
 
   async verifyLatest(): Promise<AuditAnchorStatus> {
@@ -193,6 +312,11 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
         ? { verified: this.lastVerified }
         : {}),
       ...(this.lastReason !== undefined ? { reason: this.lastReason } : {}),
+      // Only surfaced while TSA stamping is on and something is pending, so
+      // status output stays byte-identical without TSA_URLS (D-03).
+      ...(this.stamper?.enabled === true && this.pending.length > 0
+        ? { pendingTimestamps: this.pending.length }
+        : {}),
     };
   }
 
@@ -204,12 +328,28 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
     if (typeof this.timer === "object" && "unref" in this.timer) {
       (this.timer as { unref(): void }).unref();
     }
+    // Restamp job (T06b): retries unstamped anchors on a faster cadence than
+    // anchoring, so a TSA that recovers between intervals stamps the pending
+    // anchors without waiting for the next anchor. Only runs with a stamper.
+    if (this.stamper?.enabled === true) {
+      this.restampTimer = setInterval(
+        () => void this.restampPending(),
+        this.restampIntervalMs,
+      );
+      if (typeof this.restampTimer === "object" && "unref" in this.restampTimer) {
+        (this.restampTimer as { unref(): void }).unref();
+      }
+    }
   }
 
   stop(): void {
     if (this.timer !== undefined) {
       clearInterval(this.timer);
       this.timer = undefined;
+    }
+    if (this.restampTimer !== undefined) {
+      clearInterval(this.restampTimer);
+      this.restampTimer = undefined;
     }
   }
 }
@@ -228,6 +368,9 @@ export function createAuditAnchorService(
     intervalMs?: number;
     filePath?: string;
     logger?: Logger;
+    stamper?: TsaStamper;
+    tsaRequired?: boolean;
+    restampIntervalMs?: number;
   },
 ): AuditAnchorService | undefined {
   const key =
@@ -243,5 +386,12 @@ export function createAuditAnchorService(
     ...(opts.intervalMs !== undefined ? { intervalMs: opts.intervalMs } : {}),
     ...(opts.filePath !== undefined ? { filePath: opts.filePath } : {}),
     ...(opts.logger !== undefined ? { logger: opts.logger } : {}),
+    ...(opts.stamper !== undefined ? { stamper: opts.stamper } : {}),
+    ...(opts.tsaRequired !== undefined
+      ? { tsaRequired: opts.tsaRequired }
+      : {}),
+    ...(opts.restampIntervalMs !== undefined
+      ? { restampIntervalMs: opts.restampIntervalMs }
+      : {}),
   });
 }

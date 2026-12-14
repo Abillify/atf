@@ -6,9 +6,17 @@
  */
 
 import { describe, it, expect } from "bun:test";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { createAuditAnchorService } from "../audit-anchor.js";
-import { InMemoryAuditLog, verifyAuditAnchor } from "../audit-log.js";
+import {
+  InMemoryAuditLog,
+  verifyAuditAnchor,
+  type AnchorTimestamp,
+} from "../audit-log.js";
 import { parseEvidenceSigningKey } from "../evidence-key.js";
+import type { TsaStamper } from "../audit-timestamp.js";
 
 /** base64-encoded 32-byte Ed25519 seed for the evidence-key tests. */
 const SEED_B64 = Buffer.from(
@@ -120,5 +128,123 @@ describe("createAuditAnchorService", () => {
     expect(
       createAuditAnchorService(new InMemoryAuditLog(), {}),
     ).toBeUndefined();
+  });
+});
+
+/** Controllable stamper double — the real one is covered by audit-timestamp.test.ts. */
+function fakeStamper(
+  impl: (hash: Uint8Array) => Promise<AnchorTimestamp[]>,
+  enabled = true,
+): TsaStamper {
+  return { enabled, stamp: impl };
+}
+
+function stampAt(genTime: string): AnchorTimestamp {
+  return { token: "dG9rZW4=", tsaUrl: "https://tsa.example.invalid/t", stampedAt: genTime };
+}
+
+describe("audit anchor TSA stamping (WS13-T06a/T06b)", () => {
+  it("writes no timestamps key without a stamper (byte-identical, D-03)", async () => {
+    const log = new InMemoryAuditLog();
+    log.record({ actor: "a", action: "x" });
+    const svc = mustCreateAuditAnchorService(log, { secret: SECRET });
+    const anchor = await svc.anchorNow();
+    if (anchor === undefined) throw new Error("expected an anchor");
+    expect(anchor.timestamps).toBeUndefined();
+    expect(Object.keys(anchor)).not.toInclude("timestamps");
+    expect((await svc.status()).pendingTimestamps).toBeUndefined();
+    expect(await svc.restampPending()).toBe(0);
+  });
+
+  it("attaches verified stamps when the stamper succeeds", async () => {
+    const log = new InMemoryAuditLog();
+    log.record({ actor: "a", action: "x" });
+    let stampedHash: Uint8Array | undefined;
+    const svc = mustCreateAuditAnchorService(log, {
+      secret: SECRET,
+      stamper: fakeStamper(async (hash) => {
+        stampedHash = hash;
+        return [stampAt("2026-12-14T17:20:29.000Z")];
+      }),
+    });
+    const anchor = await svc.anchorNow();
+    if (anchor === undefined) throw new Error("expected an anchor");
+    // The imprint is the chain-tip hash as raw bytes, not the hex string.
+    expect(Buffer.from(stampedHash ?? []).toString("hex")).toBe(anchor.tipHash);
+    expect(anchor.timestamps).toHaveLength(1);
+    expect(anchor.timestamps?.[0]?.stampedAt).toBe("2026-12-14T17:20:29.000Z");
+    // The anchor still verifies against the chain.
+    expect((await svc.verifyLatest()).verified).toBe(true);
+  });
+
+  it("writes the anchor unstamped and marks it pending when the TSA fails", async () => {
+    const log = new InMemoryAuditLog();
+    log.record({ actor: "a", action: "x" });
+    const svc = mustCreateAuditAnchorService(log, {
+      secret: SECRET,
+      stamper: fakeStamper(async () => []),
+    });
+    const anchor = await svc.anchorNow();
+    if (anchor === undefined) throw new Error("expected an unstamped anchor");
+    expect(anchor.timestamps).toBeUndefined();
+    expect(svc.status().pendingTimestamps).toBe(1);
+  });
+
+  it("skips the anchor entirely under TSA_REQUIRED without a valid stamp", async () => {
+    const log = new InMemoryAuditLog();
+    log.record({ actor: "a", action: "x" });
+    const svc = mustCreateAuditAnchorService(log, {
+      secret: SECRET,
+      tsaRequired: true,
+      stamper: fakeStamper(async () => []),
+    });
+    expect(await svc.anchorNow()).toBeUndefined();
+    expect(svc.status().latest).toBeUndefined();
+  });
+
+  it("restampPending appends a later stamp and re-persists the anchor", async () => {
+    const file = path.join(await mkdtemp(path.join(tmpdir(), "atf-anchor-")), "anchors.jsonl");
+    const log = new InMemoryAuditLog();
+    log.record({ actor: "a", action: "x" });
+    let succeed = false;
+    const svc = mustCreateAuditAnchorService(log, {
+      secret: SECRET,
+      filePath: file,
+      stamper: fakeStamper(async () =>
+        succeed ? [stampAt("2026-12-15T09:00:00.000Z")] : [],
+      ),
+    });
+    const anchor = await svc.anchorNow();
+    if (anchor === undefined) throw new Error("expected an unstamped anchor");
+    expect(svc.status().pendingTimestamps).toBe(1);
+    expect(await svc.restampPending()).toBe(0); // TSA still down
+    succeed = true;
+    expect(await svc.restampPending()).toBe(1);
+    expect(anchor.timestamps).toHaveLength(1);
+    // The restamp proves the LATER time (ADR 0068 (d)) — genTime, not anchoredAt.
+    expect(anchor.timestamps?.[0]?.stampedAt).toBe("2026-12-15T09:00:00.000Z");
+    expect(anchor.anchoredAt < "2026-12-15T09:00:00.000Z").toBe(true);
+    expect(svc.status().pendingTimestamps).toBeUndefined();
+    const lines = (await readFile(file, "utf-8")).trim().split("\n");
+    expect(lines).toHaveLength(2);
+    const persisted = JSON.parse(lines[1] ?? "") as { timestamps?: AnchorTimestamp[] };
+    expect(persisted.timestamps?.[0]?.stampedAt).toBe("2026-12-15T09:00:00.000Z");
+  });
+
+  it("ignores a disabled stamper completely", async () => {
+    const log = new InMemoryAuditLog();
+    log.record({ actor: "a", action: "x" });
+    const svc = mustCreateAuditAnchorService(log, {
+      secret: SECRET,
+      stamper: fakeStamper(
+        async () => {
+          throw new Error("must not be called");
+        },
+        false,
+      ),
+    });
+    const anchor = await svc.anchorNow();
+    expect(anchor?.timestamps).toBeUndefined();
+    expect(await svc.restampPending()).toBe(0);
   });
 });

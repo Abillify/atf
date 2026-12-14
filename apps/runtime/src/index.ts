@@ -63,6 +63,7 @@ import { buildContentTrustLookup } from "./graph/graph-engine/handler-factories.
 import { AgentSessions } from "./external-agents/session.js";
 import { createFlowMcpServer } from "./mcp/flow-mcp-server.js";
 import { initRuntimeEgress } from "./security/egress.js";
+import { findTsaEgressViolations } from "./security/tsa-egress.js";
 import { startRuntimeTlsListener } from "./server/tls-listener.js";
 // ── Bootstrap modules ─────────────────────────────────────────────────────
 import { buildPersistence } from "./bootstrap/persistence.js";
@@ -132,9 +133,21 @@ if (import.meta.main) {
   // 1b. Egress_Guard (Req 7.1, 7.2): every outbound HTTP call goes through
   // this guard. Private/loopback targets need an explicit host exception in
   // EGRESS_ALLOW_PRIVATE_HOSTS; loopback exceptions only apply in development.
+  // TSA hosts (ADR 0068, WS-13): the hosts named in TSA_URLS are added to the
+  // allowlist at composition time, so enabling timestamping never requires a
+  // duplicate EGRESS_ALLOWED_HOSTS entry. Unset TSA_URLS changes nothing.
+  const tsaHosts = (config.tsaUrls ?? [])
+    .map((u) => {
+      try {
+        return new URL(u).hostname;
+      } catch {
+        return "";
+      }
+    })
+    .filter((h) => h.length > 0);
   initRuntimeEgress({
     allowedPrivateHosts: config.egressAllowPrivateHosts ?? [],
-    allowedHosts: config.egressAllowedHosts ?? [],
+    allowedHosts: [...(config.egressAllowedHosts ?? []), ...tsaHosts],
     maxResponseBytes: config.egressMaxResponseBytes,
     timeoutMs: config.egressTimeoutMs,
     allowLoopback: (config.appEnv ?? "development") !== "production",
@@ -142,6 +155,11 @@ if (import.meta.main) {
     // the platform default trust store with no client certificate.
     clientTls: config.clientTls ?? null,
   });
+  // Timestamping misconfiguration is visible but never fatal (D-03): anchors
+  // simply stay unstamped when a TSA URL cannot pass the guard.
+  for (const violation of findTsaEgressViolations(config.tsaUrls ?? [])) {
+    console.warn(`[egress] TSA URL will be blocked by the egress guard: ${violation}`);
+  }
 
   // 2. Logger + tracer
   const logger = createLogger(config.logLevel);
