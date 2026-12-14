@@ -142,6 +142,28 @@ request's `htm`/`htu` (query and fragment stripped) and `iat`, and `ath` over
 the token (RFC 9449 §4.2). Retries never resend a proof (§7.3). Verification —
 the §4.3 checks and the `jti` replay cache — is WS16-T09.
 
+Implementation note (WS16-T09): the verifying half is in place, also ahead of
+the `TRANSACTION_TOKEN_BINDING` switch (WS16-T10). `verifyDpopProof` in
+`@atf/security-kit` (`src/server/dpop-verifier.ts`) performs the RFC 9449 §4.3
+checks on the `DPoP` request header: single header, decodable JWS, `typ`
+exactly `dpop+jwt` (§11.5), asymmetric `alg` from an allow-list (EdDSA, ES256),
+public-only `jwk`, signature over the derived key, `htm`/`htu` match against
+the request being served (case-insensitive method, URI compared without query
+or fragment), `iat` inside a freshness window (60 s past, 5 s skew), `ath`
+equal to the SHA-256 of the presented access token, and a non-empty `jti`
+recorded in a replay cache that lives for the proof window (§11.1). The cache
+is Redis (`SET NX PX`, first use wins atomically) when a Redis URL is
+configured — the Gate reuses the transaction Redis, Search the rate-limit
+Redis — and an in-process map otherwise; a missing or failing store rejects
+rather than admits (fail closed). The request facts (header, method, absolute
+URI) reach verification through an AsyncLocalStorage context
+(`runWithDpopRequest`), installed as middleware right after the peer-certificate
+context in both services. The §4.3 no. 12 comparison — proof-key thumbprint
+against the token's `cnf.jkt` — stays with each verifier, mirroring the
+`x5t#S256` split from WS16-T07: the Gate rejects with
+`TRANSACTION_TOKEN_INVALID`, Search with `TRANSACTION_BINDING_MISMATCH` (401).
+A bound token without any proof is rejected the same way.
+
 ### (d) Allowed SPIFFE IDs per peer
 
 `TLS_ALLOWED_SPIFFE_IDS` (comma-separated URI prefixes, e.g.

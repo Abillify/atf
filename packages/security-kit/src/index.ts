@@ -231,4 +231,25 @@ export {
 	thumbprintsMatch,
 	type PeerCertificateContext,
 } from "./server/peer-certificate.ts";
+export {
+	createLazyRedisDpopReplayCache,
+	createMemoryDpopReplayCache,
+	createRedisDpopReplayCache,
+	currentDpopRequest,
+	DEFAULT_DPOP_ALGORITHMS,
+	DpopVerificationError,
+	dpopAtHash,
+	normalizeDpopHtu,
+	runWithDpopRequest,
+	verifyDpopProof,
+	type DpopRejectionReason,
+	type DpopReplayCache,
+	type DpopReplayCacheWithClose,
+	type DpopRequestContext,
+	type DpopVerifiedProof,
+	type DpopVerifyOptions,
+	type LazyRedisDpopReplayCacheOptions,
+	type RedisDpopReplayCacheOptions,
+	type RedisSetNxClient,
+} from "./server/dpop-verifier.ts";
 export { trimTrailingSlashes } from "./url-trim.ts";

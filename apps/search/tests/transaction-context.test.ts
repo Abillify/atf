@@ -2,11 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import { describe, expect, it } from "vitest";
-import { X509Certificate } from "node:crypto";
-import { SignJWT, exportJWK, generateKeyPair, createLocalJWKSet, type JWTVerifyGetKey } from "jose";
+import { createPublicKey, generateKeyPairSync, X509Certificate } from "node:crypto";
+import { calculateJwkThumbprint, importPKCS8, SignJWT, exportJWK, generateKeyPair, createLocalJWKSet, type JWK, type JWTVerifyGetKey } from "jose";
 import {
   certificateThumbprintS256,
+  createMemoryDpopReplayCache,
+  dpopAtHash,
+  runWithDpopRequest,
   runWithPeerCertificate,
+  type DpopReplayCache,
   type PeerIdentitySocket,
 } from "@atf/security-kit";
 import {
@@ -109,6 +113,107 @@ describe("mTLS sender constraint (cnf.x5t#S256)", () => {
   it("leaves an unbound token working without any peer certificate", async () => {
     const now = Math.floor(Date.now() / 1000);
     await expect(verifyTransactionToken(await token(base(now)), config, principal)).resolves.toMatchObject({ legacy: false });
+  });
+});
+
+// ── DPoP sender constraint (ADR 0070 (c), WS16-T09, RFC 9449) ────────────────
+
+const PUBLIC_JWK_MEMBERS = ["kty", "crv", "x", "y", "n", "e"] as const;
+
+function newDpopKey() {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519", {
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const exported = createPublicKey(publicKey).export({ format: "jwk" }) as Record<string, unknown>;
+  const jwk = Object.fromEntries(
+    Object.entries(exported).filter(([member]) => (PUBLIC_JWK_MEMBERS as readonly string[]).includes(member)),
+  );
+  return { privateKey, jwk };
+}
+
+const DPOP_A = newDpopKey();
+const DPOP_B = newDpopKey();
+const DPOP_URL = "https://search.example.com/mcp";
+
+async function dpopProof(
+  accessToken: string,
+  key: { privateKey: string; jwk: Record<string, unknown> } = DPOP_A,
+  overrides: { htu?: string; jti?: string } = {},
+): Promise<string> {
+  const jti = overrides.jti ?? crypto.randomUUID();
+  return new SignJWT({
+    jti,
+    htm: "POST",
+    htu: overrides.htu ?? DPOP_URL,
+    iat: Math.floor(Date.now() / 1000),
+    ath: dpopAtHash(accessToken),
+  })
+    .setProtectedHeader({ typ: "dpop+jwt", alg: "EdDSA", jwk: key.jwk as Parameters<SignJWT["setProtectedHeader"]>[0]["jwk"] })
+    .sign(await importPKCS8(key.privateKey, "EdDSA"));
+}
+
+function dpopConfig(replayCache: DpopReplayCache): TransactionConfig {
+  return { ...config, dpopReplayCache: replayCache };
+}
+
+describe("DPoP sender constraint (cnf.jkt)", () => {
+  it("rejects a bound token when the request carried no DPoP proof", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const jwt = await token({ ...base(now), cnf: { jkt: await calculateJwkThumbprint(DPOP_A.jwk as JWK) } });
+    await expectCode(verifyTransactionToken(jwt, dpopConfig(createMemoryDpopReplayCache()), principal), "TRANSACTION_BINDING_MISMATCH");
+  });
+  it("accepts a bound token with a valid proof on the matching request", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const jwt = await token({ ...base(now), cnf: { jkt: await calculateJwkThumbprint(DPOP_A.jwk as JWK) } });
+    const proof = await dpopProof(jwt);
+    const replayCache = createMemoryDpopReplayCache();
+    const context = await runWithDpopRequest(
+      { header: proof, method: "POST", url: DPOP_URL },
+      () => verifyTransactionToken(jwt, dpopConfig(replayCache), principal),
+    );
+    expect(context.envelope).toMatchObject({ version: "v1" });
+  });
+  it("rejects a proof signed by a different key", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const jwt = await token({ ...base(now), cnf: { jkt: await calculateJwkThumbprint(DPOP_A.jwk as JWK) } });
+    const proof = await dpopProof(jwt, DPOP_B);
+    await expectCode(
+      runWithDpopRequest({ header: proof, method: "POST", url: DPOP_URL }, () =>
+        verifyTransactionToken(jwt, dpopConfig(createMemoryDpopReplayCache()), principal),
+      ),
+      "TRANSACTION_BINDING_MISMATCH",
+    );
+  });
+  it("rejects a proof presented on a different URI", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const jwt = await token({ ...base(now), cnf: { jkt: await calculateJwkThumbprint(DPOP_A.jwk as JWK) } });
+    const proof = await dpopProof(jwt);
+    await expectCode(
+      runWithDpopRequest({ header: proof, method: "POST", url: "https://other.example.com/mcp" }, () =>
+        verifyTransactionToken(jwt, dpopConfig(createMemoryDpopReplayCache()), principal),
+      ),
+      "TRANSACTION_BINDING_MISMATCH",
+    );
+  });
+  it("rejects a replayed proof inside the window (RFC 9449 §11.1)", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const jwt = await token({ ...base(now), cnf: { jkt: await calculateJwkThumbprint(DPOP_A.jwk as JWK) } });
+    const proof = await dpopProof(jwt, DPOP_A, { jti: "search-replayed-jti" });
+    const replayCache = createMemoryDpopReplayCache();
+    await runWithDpopRequest({ header: proof, method: "POST", url: DPOP_URL }, () =>
+      verifyTransactionToken(jwt, dpopConfig(replayCache), principal),
+    );
+    await expectCode(
+      runWithDpopRequest({ header: proof, method: "POST", url: DPOP_URL }, () =>
+        verifyTransactionToken(jwt, dpopConfig(replayCache), principal),
+      ),
+      "TRANSACTION_BINDING_MISMATCH",
+    );
+  });
+  it("leaves an unbound token working without any proof", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    await expect(verifyTransactionToken(await token(base(now)), dpopConfig(createMemoryDpopReplayCache()), principal)).resolves.toMatchObject({ legacy: false });
   });
 });
 

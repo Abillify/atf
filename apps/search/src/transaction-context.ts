@@ -4,8 +4,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import {
+  currentDpopRequest,
   currentPeerCertificateThumbprintS256,
+  type DpopReplayCache,
   thumbprintsMatch,
+  verifyDpopProof,
 } from "@atf/security-kit";
 import { TransactionEnvelopeConsumerV1Schema } from "@atf/transaction-contract";
 import { decodeProtectedHeader, jwtVerify, type JWTVerifyGetKey } from "jose";
@@ -64,8 +67,12 @@ export interface TransactionConfig {
    */
   algorithms?: readonly TransactionAlgorithm[];
   /** Key resolver for the asymmetric algorithms (a remote JWKS); required when one of them is accepted. */
-  jwks?: JWTVerifyGetKey;
-}
+  jwks?: JWTVerifyGetKey;  /**
+   * Replay store for DPoP proof identifiers (RFC 9449 §11.1, WS16-T09).
+   * Required as soon as a token carries `cnf.jkt` — without a store the
+   * proof cannot be checked for replay, so verification fails closed.
+   */
+  dpopReplayCache?: DpopReplayCache;}
 export interface FabricErrorBody {
   code: string; category: "authentication" | "authorization" | "budget" | "deadline" | "validation" | "conflict" | "internal" | "unavailable";
   retryable: boolean; outcome: "denied" | "failed" | "outcome_unknown"; invocationId?: string; traceId?: string;
@@ -203,6 +210,29 @@ export async function verifyTransactionToken(token: string | undefined, config: 
   if (binding !== undefined) {
     const peerThumbprint = currentPeerCertificateThumbprintS256();
     if (!thumbprintsMatch(binding, peerThumbprint)) throw error("TRANSACTION_BINDING_MISMATCH", "authentication", 401, envelope);
+  }
+  // DPoP sender constraint (ADR 0070 (c), WS16-T09): a token bound with
+  // `cnf.jkt` must ride a valid DPoP proof on this very request (RFC 9449
+  // §4.3). Proof, method and URI come from the request scope (the DPoP
+  // middleware in index.ts); the thumbprint of the proof's embedded key must
+  // equal the binding (§4.3 no. 12). An unbound token is unaffected until
+  // REQUIRE_BINDING (WS16-T10).
+  const jktBinding = envelope.cnf?.jkt;
+  if (jktBinding !== undefined) {
+    const request = currentDpopRequest();
+    if (request?.method === undefined || request.url === undefined) throw error("TRANSACTION_BINDING_MISMATCH", "authentication", 401, envelope);
+    try {
+      const verified = await verifyDpopProof(request.header, {
+        htm: request.method,
+        htu: request.url,
+        accessToken: token,
+        replayCache: config.dpopReplayCache,
+      });
+      if (!thumbprintsMatch(jktBinding, verified.jkt)) throw error("TRANSACTION_BINDING_MISMATCH", "authentication", 401, envelope);
+    } catch (err) {
+      if (isTransactionError(err)) throw err;
+      throw error("TRANSACTION_BINDING_MISMATCH", "authentication", 401, envelope);
+    }
   }
   const deadlines = [envelope.trace.deadlineAt === undefined ? undefined : deadlineMs(envelope.trace.deadlineAt), envelope.budget.maxDurationMs === undefined ? undefined : envelope.iat * 1000 + envelope.budget.maxDurationMs].filter((v): v is number => v !== undefined);
   if (deadlines.some((deadline) => now >= deadline)) throw error("TRANSACTION_DEADLINE_EXCEEDED", "deadline", 408, envelope);

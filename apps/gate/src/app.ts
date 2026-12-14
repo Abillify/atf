@@ -37,7 +37,12 @@ import {
   resolveOpenApiServerUrl,
 } from "./openapi.ts";
 import { createHostAllowListMiddleware } from "./server/host-header.ts";
-import { runWithPeerCertificate } from "@atf/security-kit";
+import {
+  createLazyRedisDpopReplayCache,
+  createMemoryDpopReplayCache,
+  runWithDpopRequest,
+  runWithPeerCertificate,
+} from "@atf/security-kit";
 import { resolveRedactOptions } from "./observability/redact.ts";
 import { Metrics } from "./monitor/metrics.ts";
 import { AuditSink } from "./monitor/audit.ts";
@@ -125,8 +130,21 @@ export async function buildApp(
       memoryMaxEntries: transactionConfig.memoryMaxEntries,
     },
   );
+  // DPoP proof replay store (RFC 9449 §11.1, WS16-T09): Redis-backed when a
+  // transaction Redis exists so a captured proof cannot be replayed against
+  // another replica, otherwise the expiring in-process cache (single-replica
+  // only — the same trade-off as the invocation ledger above).
+  const dpopReplayCache =
+    transactionRedisUrl !== undefined
+      ? createLazyRedisDpopReplayCache({
+          redisUrl: transactionRedisUrl,
+          keyPrefix: `${transactionConfig.redisPrefix ?? "mcpgate:transaction:"}dpop:jti:`,
+          onError: (err) =>
+            logger.warn("DPoP replay store error", { error: String(err) }),
+        })
+      : createMemoryDpopReplayCache();
   const transactionFabric = new TransactionFabric(
-    transactionConfig,
+    { ...transactionConfig, dpopReplayCache },
     transactionLedger,
   );
   const hasWebhooks = config.tools.some(
@@ -364,6 +382,24 @@ export async function buildApp(
     );
   });
 
+  // ── DPoP request context (ADR 0070 (c), WS16-T09) ──────────────────────────
+  // Bind the DPoP header plus the method and absolute URI of *this* request to
+  // the request scope so transaction-token verification can check a `cnf.jkt`
+  // binding against it (RFC 9449 §4.3). The URI is rebuilt from the (validated)
+  // Host header — forwarded DPoP headers from untrusted proxies fail the
+  // signature check anyway, since only the holder of the bound key can sign a
+  // proof for a different URI.
+  app.use((req, _res, next) => {
+    runWithDpopRequest(
+      {
+        header: req.headers.dpop,
+        method: req.method,
+        url: `${req.protocol}://${req.host}${req.path}`,
+      },
+      () => next(),
+    );
+  });
+
   // ── CORS ────────────────────────────────────────────────────────────────────
   if (config.server.cors.enabled) {
     const origins = config.server.cors.origins;
@@ -382,6 +418,9 @@ export async function buildApp(
           "Content-Type",
           "Mcp-Session-Id",
           "Accept",
+          // Sender-constrained transaction tokens ride the DPoP header
+          // (ADR 0070 (c), WS16-T09); a browser client must survive preflight.
+          "DPoP",
         ],
       }),
     );

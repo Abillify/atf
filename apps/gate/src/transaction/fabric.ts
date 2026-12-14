@@ -5,8 +5,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { canonicalJsonLocaleDrops } from "@atf/canonical-json";
 import {
+  currentDpopRequest,
   currentPeerCertificateThumbprintS256,
+  type DpopReplayCache,
   thumbprintsMatch,
+  verifyDpopProof,
 } from "@atf/security-kit";
 import {
   TransactionEnvelopeConsumerV1Schema,
@@ -322,6 +325,14 @@ export interface TransactionFabricConfig {
   redisPrefix?: string;
   retentionTtlSec?: number;
   memoryMaxEntries?: number;
+  /**
+   * Replay store for DPoP proof identifiers (RFC 9449 §11.1, WS16-T09).
+   * Required as soon as a token carries `cnf.jkt` — without a store the
+   * proof cannot be checked for replay, so verification fails closed.
+   * Wired from the transaction Redis in `app.ts`; env selection lands with
+   * the binding switch (WS16-T10).
+   */
+  dpopReplayCache?: DpopReplayCache;
 }
 const claimList = (raw: string | undefined, fallback: string[]): string[] =>
   raw === undefined
@@ -763,6 +774,32 @@ export class TransactionFabric {
             peerThumbprint === undefined
               ? "Transaction token is bound to an mTLS client certificate but this connection presented none"
               : "Transaction token cnf.x5t#S256 does not match the presented client certificate",
+          );
+        }
+      }
+      // DPoP sender constraint (ADR 0070 (c), WS16-T09): a token bound with
+      // `cnf.jkt` must ride a valid DPoP proof on this very request
+      // (RFC 9449 §4.3). The proof, method and URI come from the request
+      // scope (the DPoP middleware); the thumbprint of the proof's embedded
+      // key must equal the binding (§4.3 no. 12). An unbound token is
+      // unaffected until REQUIRE_BINDING (WS16-T10).
+      const jktBinding = envelope.cnf?.jkt;
+      if (jktBinding !== undefined) {
+        const request = currentDpopRequest();
+        if (request?.method === undefined || request.url === undefined) {
+          throw new Error(
+            "Transaction token is bound to a DPoP key but this request carried no verifiable DPoP proof",
+          );
+        }
+        const verified = await verifyDpopProof(request.header, {
+          htm: request.method,
+          htu: request.url,
+          accessToken: options.token,
+          replayCache: this.config.dpopReplayCache,
+        });
+        if (!thumbprintsMatch(jktBinding, verified.jkt)) {
+          throw new Error(
+            "Transaction token cnf.jkt does not match the DPoP proof key",
           );
         }
       }

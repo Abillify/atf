@@ -18,7 +18,10 @@ import {
   createServerWithOptionalTls,
   startNodeTlsReload,
   trimTrailingSlashes,
+  runWithDpopRequest,
   runWithPeerCertificate,
+  createLazyRedisDpopReplayCache,
+  createMemoryDpopReplayCache,
 } from "@atf/security-kit";
 import {
   createTracer,
@@ -262,6 +265,35 @@ export function createApp(
       () => next(),
     );
   });
+
+  // ── DPoP request context (ADR 0070 (c), WS16-T09) ──────────────────────────
+  // Bind the DPoP header plus the method and absolute URI of *this* request to
+  // the request scope so transaction-token verification can check a `cnf.jkt`
+  // binding against it (RFC 9449 §4.3). Forwarded DPoP headers from untrusted
+  // proxies fail the signature check anyway — only the holder of the bound key
+  // can sign a proof for a different URI.
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    runWithDpopRequest(
+      {
+        header: req.headers.dpop,
+        method: req.method,
+        url: `${req.protocol}://${req.host}${req.path}`,
+      },
+      () => next(),
+    );
+  });
+
+  // DPoP proof replay store (RFC 9449 §11.1): Redis-backed when the rate
+  // limiter's Redis is configured so a captured proof cannot be replayed
+  // against another replica, otherwise the expiring in-process cache.
+  const dpopReplayCache =
+    config.rateLimitRedisUrl !== null
+      ? createLazyRedisDpopReplayCache({
+          redisUrl: config.rateLimitRedisUrl,
+          onError: (err) =>
+            logger.warn({ error: String(err) }, "DPoP replay store error"),
+        })
+      : createMemoryDpopReplayCache();
 
   const rateLimiter = createRateLimiter({
     max: config.rateLimit,
@@ -1024,6 +1056,7 @@ export function createApp(
       audience: config.transactionAudience,
       clockToleranceSeconds: config.transactionClockToleranceSeconds,
       maxTtlSeconds: config.transactionMaxTtlSeconds,
+      dpopReplayCache,
     },
     authzEnforcement: config.authzEnforcement,
     ...(invocationLedger !== undefined ? { invocationLedger } : {}),
