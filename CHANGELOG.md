@@ -29,9 +29,28 @@ releases:
   while `TENANT_RLS_REQUIRED` is on. No query path uses the new client yet —
   the policy migration lands together with the path conversion, so this change
   is behaviour-neutral.
+- **Supply chain** (ADR 0062): the CRA package for the release pipeline. Every
+  release now ships an OpenVEX document (`atf-vex-<tag>.json`) generated from the
+  curated statements under `security/vex/` and attested with the release; Trivy
+  image scans consume the same statements, so a justified `not_affected` no longer
+  blocks the build (`bun run vex` / `bun run vex:check`). Releases can be cut from
+  `release/X.Y` maintenance branches, which is how the pre-1.0 support window (the
+  two most recent minors, 90 days each) gets patch releases. CI gained an OSV
+  lockfile scan (`bun.lock`, desktop `Cargo.lock`; CRITICAL blocks), a zizmor audit
+  of the workflow definitions, and an OpenSSF Scorecard workflow publishing SARIF.
+- **Security policy** (ADR 0062, draft): `SECURITY.md` states a five-year product
+  support period from 1.0.0 GA, fulfilled by the latest release with free
+  upgrades, and links the Article 14 reporting runbook (24 h / 72 h / 14 d via
+  ENISA's Single Reporting Platform). **Draft pending legal review** — see ADR
+  0062's open question.
 
 ### Docs
 
+- **Compliance** (ADR 0062): `docs/compliance/cra.md` maps the Cyber Resilience
+  Act onto ATF — Annex I Part I and II, Article 13, Article 14, and the Annex VII
+  technical-documentation structure pointing at the existing artefacts — with the
+  same draft/`TODO(human)` convention as the other compliance pages.
+  `security/advisories/` documents the CSAF 2.0 advisory format.
 - **Docs** (tenant isolation): ADR 0005, the threat model, `ARCHITECTURE.md` and `README.md`
   described PostgreSQL row-level security as a deployment option for the Runtime. The Runtime has
   enforced it by default all along (`TENANT_RLS_ENABLED` and `TENANT_RLS_REQUIRED` default `true`,
