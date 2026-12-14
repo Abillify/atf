@@ -255,6 +255,13 @@ const META_RULES: Array<
     auth: "bearer",
   },
   {
+    prefix: "/v1/ag-ui",
+    tag: "Inference",
+    summary:
+      "AG-UI 1.0 protocol endpoint over the chat pipeline: RunAgentInput in, SSE event stream out (RUN_STARTED … TEXT_MESSAGE_* … RUN_FINISHED/RUN_ERROR). The flow or pass-through model is selected via forwardedProps.model; threadId maps to the conversation thread. Approval decisions are never made in-band — they stay with the approval API (ADR 0072)",
+    auth: "bearer",
+  },
+  {
     prefix: "/v1/models",
     tag: "Inference",
     summary: "Model catalog",

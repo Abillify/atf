@@ -690,6 +690,52 @@
         ]
       }
     },
+    "/v1/ag-ui": {
+      "post": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "AG-UI 1.0 protocol endpoint over the chat pipeline: RunAgentInput in, SSE event stream out (RUN_STARTED … TEXT_MESSAGE_* … RUN_FINISHED/RUN_ERROR). The flow or pass-through model is selected via forwardedProps.model; threadId maps to the conversation thread. Approval decisions are never made in-band — they stay with the approval API (ADR 0072)",
+        "operationId": "post__v1_ag_ui",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/v1/responses": {
       "post": {
         "tags": [

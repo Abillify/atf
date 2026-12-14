@@ -20,6 +20,18 @@ releases:
 
 ### Added
 
+- **Runtime** (ADR 0072, WS17-T02): `POST /v1/ag-ui` — the AG-UI 1.0 protocol
+  endpoint for agent frontends. A `RunAgentInput` is translated to the chat
+  pipeline in-process (identical engine, identical auth: the endpoint rides
+  the same `/v1/*` middleware as `/v1/chat/completions`, no copied checks),
+  and the chunk stream is re-emitted as AG-UI events (`RUN_STARTED`,
+  `TEXT_MESSAGE_*`, `RUN_FINISHED` with usage, `RUN_ERROR` in-stream once the
+  run has started; before it, failures stay HTTP status codes). The flow or
+  pass-through model is selected via `forwardedProps.model` (AG-UI carries no
+  model field), `threadId` becomes the conversation thread, and fields the
+  pipeline cannot honour are ignored by name (`X-ATF-Ignored-Fields`) or
+  refused fail-closed (unsupported content parts, `resume` until the
+  interrupt flow lands). Approval decisions never travel in-band.
 - **Gate** (ADR 0044, WS05-T26): MCP elicitation as an additional approval
   surface on the stateful transports, behind `policies.approval.elicitation`
   (default off). When an `effect: approval` call hits a session whose client

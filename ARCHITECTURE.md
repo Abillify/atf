@@ -122,6 +122,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createMediaRouter` | — (full paths) | always | GET `/v1/media/:id` |
 | `createChatRouter` | — (full paths) | always | POST `/v1/chat/completions` |
 | `createMessagesRouter` | — (full paths) | always | POST `/v1/messages`<br/>POST `/v1/messages/count_tokens` |
+| `createAgUiRouter` | — (full paths) | always | POST `/v1/ag-ui` |
 | `createResponsesRouter` | — (full paths) | always | POST `/v1/responses`<br/>GET `/v1/responses/:id`<br/>POST `/v1/responses/:id/cancel` |
 | `createJobsRouter` | — (full paths) | `jobStore is set` | GET `/v1/jobs/:id` |
 | `createBatchRouter` | — (full paths) | `batchApiEnabled && deps.storeFactory is set` | POST `/v1/files`<br/>GET `/v1/files/:id`<br/>GET `/v1/files/:id/content`<br/>DELETE `/v1/files/:id`<br/>POST `/v1/batches`<br/>GET `/v1/batches/:id`<br/>POST `/v1/batches/:id/cancel` |
