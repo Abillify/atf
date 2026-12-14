@@ -760,6 +760,13 @@ export interface Config {
   transactionAudience: string;
   transactionClockToleranceSeconds: number;
   transactionMaxTtlSeconds: number;
+  /**
+   * TRANSACTION_REQUIRE_BINDING (ADR 0070 (c), WS16-T10): when true, every
+   * transaction token must carry a sender constraint — the mTLS
+   * `cnf.x5t#S256` or the DPoP `cnf.jkt` confirmation. Plain bearer
+   * envelopes are refused with a binding mismatch instead of passing.
+   */
+  transactionRequireBinding: boolean; // TRANSACTION_REQUIRE_BINDING (default: false)
 
   /** Stateless MCP 2026-07-28 endpoint path. Default: /mcp/v2026. */
   mcp2026Path: string;
@@ -1621,6 +1628,15 @@ export function loadConfig(): Config {
     900,
     { min: 1 },
   );
+  const transactionRequireBinding = parseBoolEnv(
+    "TRANSACTION_REQUIRE_BINDING",
+    false,
+  );
+  if (transactionRequireBinding && transactionEnforcement === "off") {
+    throw new Error(
+      "TRANSACTION_REQUIRE_BINDING=true requires TRANSACTION_ENFORCEMENT to be optional or required",
+    );
+  }
   const mcp2026Path = optionalString("MCP_2026_PATH") ?? "/mcp/v2026";
   if (!mcp2026Path.startsWith("/") || mcp2026Path === "/mcp") {
     throw new Error(
@@ -2091,6 +2107,7 @@ export function loadConfig(): Config {
     transactionAudience,
     transactionClockToleranceSeconds,
     transactionMaxTtlSeconds,
+    transactionRequireBinding,
     mcp2026Path,
     mcpServiceName,
     mcpServiceVersion,

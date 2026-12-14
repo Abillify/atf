@@ -409,6 +409,78 @@ describe("checkProductionReadiness", () => {
     expect(warnings.some((w) => w.includes("signed with HS256"))).toBe(false);
   });
 
+  // Sender constraint (ADR 0070 (c), WS16-T10): `none` in production with
+  // tenant isolation warns; every other combination stays quiet.
+  const asymmetricEnv = {
+    TRANSACTION_SIGNING_ALG: "ES256",
+    // Synthetic PEM, assembled so the public-tree scanner does not flag it.
+    TRANSACTION_SIGNING_KEY: [
+      "-----BEGIN",
+      "PRIVATE KEY-----\nabc\n-----END",
+      "PRIVATE KEY-----",
+    ].join(" "),
+  };
+  test("TRANSACTION_TOKEN_BINDING=none warns in production with tenant isolation", () => {
+    const { fatal, warnings } = checkProductionReadiness(
+      productionConfig(),
+      undefined,
+      { ...asymmetricEnv, TRANSACTION_TOKEN_BINDING: "none" },
+    );
+    expect(fatal).toEqual([]);
+    const warning =
+      warnings.find((w) => w.includes("TRANSACTION_TOKEN_BINDING=none")) ?? "";
+    expect(warning).toContain("no sender constraint");
+    expect(warning).toContain("TRANSACTION_TOKEN_BINDING=mtls");
+    expect(warning).toContain("docs/adr/0070");
+  });
+  test("no binding warning when the mode is implicit or explicit dpop", () => {
+    for (const binding of [undefined, "dpop", "mtls"]) {
+      const { warnings } = checkProductionReadiness(
+        productionConfig(),
+        undefined,
+        {
+          ...asymmetricEnv,
+          ...(binding !== undefined ? { TRANSACTION_TOKEN_BINDING: binding } : {}),
+          ...(binding === "mtls" ? { TLS_CLIENT_CERT_FILE: "/run/secrets/svid.pem" } : {}),
+        },
+      );
+      expect(
+        warnings.some((w) => w.includes("TRANSACTION_TOKEN_BINDING=none")),
+      ).toBe(false);
+    }
+  });
+  test("no binding warning without tenant isolation or outside production", () => {
+    const noIsolation = checkProductionReadiness(
+      productionConfig({ tenantIsolationEnabled: false }),
+      undefined,
+      { ...asymmetricEnv, TRANSACTION_TOKEN_BINDING: "none" },
+    );
+    expect(
+      noIsolation.warnings.some((w) =>
+        w.includes("TRANSACTION_TOKEN_BINDING=none"),
+      ),
+    ).toBe(false);
+    const staging = checkProductionReadiness(
+      baseConfig({ appEnv: "staging" }),
+      undefined,
+      { ...asymmetricEnv, TRANSACTION_TOKEN_BINDING: "none" },
+    );
+    expect(
+      staging.warnings.some((w) =>
+        w.includes("TRANSACTION_TOKEN_BINDING=none"),
+      ),
+    ).toBe(false);
+  });
+  test("an invalid TRANSACTION_TOKEN_BINDING is fatal (fail loudly)", () => {
+    const { fatal } = checkProductionReadiness(productionConfig(), undefined, {
+      ...asymmetricEnv,
+      TRANSACTION_TOKEN_BINDING: "tls",
+    });
+    expect(
+      fatal.some((f) => f.includes("TRANSACTION_TOKEN_BINDING")),
+    ).toBe(true);
+  });
+
   test("ES256 without TRANSACTION_SIGNING_KEY is fatal in production (Req 7.11)", () => {
     const { fatal } = checkProductionReadiness(productionConfig(), undefined, {
       TRANSACTION_SIGNING_ALG: "ES256",

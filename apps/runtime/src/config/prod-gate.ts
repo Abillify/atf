@@ -9,7 +9,10 @@
 
 import { profileShadowWarning, resolveOperationalProfile } from "@atf/security-kit";
 import type { AppConfig } from "./schema.js";
-import { transactionHs256Finding } from "../transaction/token.js";
+import {
+  transactionHs256Finding,
+  transactionTokenConfigFromEnv,
+} from "../transaction/token.js";
 
 // ---------------------------------------------------------------------------
 // ClusterStateContext
@@ -494,6 +497,34 @@ export function checkProductionReadiness(
     fatal.push(
       `Transaction signing configuration is invalid: ${error instanceof Error ? error.message : String(error)}`,
     );
+  }
+
+  // Sender constraint (ADR 0070 (c), WS16-T10): with tenant isolation on,
+  // transaction tokens cross the boundary between an agent's tools and the
+  // Gate/Search. `TRANSACTION_TOKEN_BINDING=none` deliberately disables the
+  // `cnf` stamping, so a stolen token is replayable from anywhere — in
+  // production that is a conscious trade-off worth a warning. An invalid
+  // binding value already failed loudly above (fatal via the HS256 block,
+  // which parses the same config), so this check stays quiet on errors.
+  try {
+    const txConfig = transactionTokenConfigFromEnv(env);
+    if (
+      isProd &&
+      config.tenantIsolationEnabled === true &&
+      txConfig !== undefined &&
+      txConfig.bindingMode === "none"
+    ) {
+      warnings.push(
+        "TRANSACTION_TOKEN_BINDING=none in production with tenant isolation " +
+          "enabled — issued transaction tokens carry no sender constraint " +
+          "(neither the mTLS `x5t#S256` nor the DPoP `jkt` confirmation), so a " +
+          "stolen token is replayable from any host. Set " +
+          "TRANSACTION_TOKEN_BINDING=mtls (with TLS_CLIENT_CERT_FILE) or dpop " +
+          "so verifiers bind each token to its holder (docs/adr/0070).",
+      );
+    }
+  } catch {
+    // Invalid transaction configuration is fatal above; no second finding.
   }
 
   // Autopilot governance: the Continuous Safety & Quality Autopilot loop

@@ -217,6 +217,33 @@ describe("DPoP sender constraint (cnf.jkt)", () => {
   });
 });
 
+// ── REQUIRE_BINDING (ADR 0070 (c), WS16-T10) ────────────────────────────────────
+
+describe("TRANSACTION_REQUIRE_BINDING", () => {
+  const requireConfig: TransactionConfig = { ...config, requireBinding: true };
+  it("rejects an unbound token when the switch is on", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    await expectCode(verifyTransactionToken(await token(base(now)), requireConfig, principal), "TRANSACTION_BINDING_MISMATCH");
+  });
+  it("still accepts an mTLS-bound token under the switch", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const jwt = await token({ ...base(now), cnf: { "x5t#S256": certificateThumbprintS256(CERT_A_PEM) } });
+    const context = await runWithPeerCertificate(socketPresenting(CERT_A_PEM), () =>
+      verifyTransactionToken(jwt, requireConfig, principal),
+    );
+    expect(context.envelope).toMatchObject({ version: "v1" });
+  });
+  it("still accepts a DPoP-bound token under the switch", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const jwt = await token({ ...base(now), cnf: { jkt: await calculateJwkThumbprint(DPOP_A.jwk as JWK) } });
+    const proof = await dpopProof(jwt);
+    const context = await runWithDpopRequest({ header: proof, method: "POST", url: DPOP_URL }, () =>
+      verifyTransactionToken(jwt, { ...requireConfig, dpopReplayCache: createMemoryDpopReplayCache() }, principal),
+    );
+    expect(context.envelope).toMatchObject({ version: "v1" });
+  });
+});
+
 describe("Agent Transaction Fabric v1", () => {
   it("accepts the shared aiperator v1 claims including jti, invocation binding and epoch-ms deadline", async () => {
     const nowMs = Date.now();

@@ -833,6 +833,8 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
     "Expected issuer of agent transaction tokens. Default `vectorsearch-client`",
   "Search:TRANSACTION_AUDIENCE":
     "Expected audience of agent transaction tokens. Default `vectorsearch`",
+  "Search:TRANSACTION_REQUIRE_BINDING":
+    "SECURITY: `true`/`1` refuses transaction tokens without a sender constraint — every token must carry the mTLS `cnf.x5t#S256` or the DPoP `cnf.jkt` confirmation (ADR 0070). Requires TRANSACTION_ENFORCEMENT; default false",
   "Search:CONVERTER_TOKEN":
     "SECRET. Bearer token Search sends to the document converter (Extract) on `/ingest-file`",
   "Search:CONVERTER_CA_CERT_FILE":
@@ -915,6 +917,8 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
     "Redis for transaction replay protection across replicas; in-memory per replica without it",
   "Gate:MCPGATE_TRANSACTION_REDIS_PREFIX":
     "Key prefix in that Redis. Default `mcpgate:transaction:`",
+  "Gate:MCPGATE_TRANSACTION_REQUIRE_BINDING":
+    "SECURITY: `1`/`true` refuses transaction tokens without a sender constraint — every token must carry the mTLS `cnf.x5t#S256` or the DPoP `cnf.jkt` confirmation (ADR 0070). Needs enforcement and a verification secret or JWKS; default off",
   "Gate:PUBLIC_URL": "Public base URL announced in the OpenAPI document",
   // Outpost (Docker runtime and desktop sidecar)
   "Outpost:OUTPOST_ALLOW_INSECURE_LOCALHOST":
@@ -953,6 +957,8 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
     "Claims copied into transaction tokens as scopes",
   "Runtime:AGENT_TRANSACTION_ENFORCEMENT":
     "Agent transaction protocol per MCP call: `off`, `optional` or `required` (a server that does not advertise it fails the call)",
+  "Runtime:TRANSACTION_TOKEN_BINDING":
+    "SECURITY: sender constraint on minted transaction tokens (ADR 0070): `mtls` binds `cnf.x5t#S256` (needs TLS_CLIENT_CERT_FILE), `dpop` binds `cnf.jkt` of a process-local key pair, `none` mints plain bearer tokens. Unset = implicit: mTLS when TLS_CLIENT_CERT_FILE is set, DPoP otherwise. The production check warns on `none` with tenant isolation",
   "Runtime:ROCKETCHAT_CONNECT_OIDC_ISSUER":
     "Issuer of the Rocket.Chat end-user connect-link login; must equal the assistants' delegation issuer, or the connect flow stays off",
   "Runtime:ROCKETCHAT_CONNECT_OIDC_CLIENT_ID":

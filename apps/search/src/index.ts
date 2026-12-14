@@ -1056,6 +1056,7 @@ export function createApp(
       audience: config.transactionAudience,
       clockToleranceSeconds: config.transactionClockToleranceSeconds,
       maxTtlSeconds: config.transactionMaxTtlSeconds,
+      requireBinding: config.transactionRequireBinding,
       dpopReplayCache,
     },
     authzEnforcement: config.authzEnforcement,

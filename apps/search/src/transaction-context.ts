@@ -72,7 +72,13 @@ export interface TransactionConfig {
    * Required as soon as a token carries `cnf.jkt` — without a store the
    * proof cannot be checked for replay, so verification fails closed.
    */
-  dpopReplayCache?: DpopReplayCache;}
+  dpopReplayCache?: DpopReplayCache;
+  /**
+   * `TRANSACTION_REQUIRE_BINDING` (ADR 0070 (c), WS16-T10): when true, every
+   * token must carry a sender constraint — the mTLS `cnf.x5t#S256` or the
+   * DPoP `cnf.jkt` confirmation. Plain bearer envelopes are refused.
+   */
+  requireBinding?: boolean;}
 export interface FabricErrorBody {
   code: string; category: "authentication" | "authorization" | "budget" | "deadline" | "validation" | "conflict" | "internal" | "unavailable";
   retryable: boolean; outcome: "denied" | "failed" | "outcome_unknown"; invocationId?: string; traceId?: string;
@@ -205,7 +211,6 @@ export async function verifyTransactionToken(token: string | undefined, config: 
   // certificate is only valid on the connection presenting that certificate.
   // The thumbprint comes from this request's TLS handshake (the peer-certificate
   // middleware); forwarded certificate headers are never trusted (RFC 8705 §6.5).
-  // An unbound token is unaffected until REQUIRE_BINDING (WS16-T10).
   const binding = envelope.cnf?.["x5t#S256"];
   if (binding !== undefined) {
     const peerThumbprint = currentPeerCertificateThumbprintS256();
@@ -215,9 +220,18 @@ export async function verifyTransactionToken(token: string | undefined, config: 
   // `cnf.jkt` must ride a valid DPoP proof on this very request (RFC 9449
   // §4.3). Proof, method and URI come from the request scope (the DPoP
   // middleware in index.ts); the thumbprint of the proof's embedded key must
-  // equal the binding (§4.3 no. 12). An unbound token is unaffected until
-  // REQUIRE_BINDING (WS16-T10).
+  // equal the binding (§4.3 no. 12).
   const jktBinding = envelope.cnf?.jkt;
+  // REQUIRE_BINDING (ADR 0070 (c), WS16-T10): with the switch on, a token
+  // without ANY sender constraint is a plain bearer token — replayable from
+  // anywhere — and is refused like a mismatching binding.
+  if (
+    config.requireBinding === true &&
+    binding === undefined &&
+    jktBinding === undefined
+  ) {
+    throw error("TRANSACTION_BINDING_MISMATCH", "authentication", 401, envelope);
+  }
   if (jktBinding !== undefined) {
     const request = currentDpopRequest();
     if (request?.method === undefined || request.url === undefined) throw error("TRANSACTION_BINDING_MISMATCH", "authentication", 401, envelope);

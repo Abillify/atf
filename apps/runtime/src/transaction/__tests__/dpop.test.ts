@@ -13,6 +13,7 @@ import {
   dpopBindingActive,
   getProcessDpopHolder,
   resetProcessDpopHolder,
+  transactionTokenBindingMode,
   withDpopProof,
 } from "../dpop.js";
 import { TransactionTokenIssuer, type UnsignedTransactionEnvelope } from "../token.js";
@@ -98,6 +99,31 @@ describe("dpopBindingActive / process holder", () => {
     expect(
       dpopBindingActive({ AGENT_TRANSACTION_SECRET: "x".repeat(32), TLS_CLIENT_CERT_FILE: "/tmp/client.pem" }),
     ).toBe(false);
+  });
+
+  test("TRANSACTION_TOKEN_BINDING decides the mode explicitly (WS16-T10)", () => {
+    const signing = { AGENT_TRANSACTION_SECRET: "x".repeat(32) };
+    expect(transactionTokenBindingMode({})).toBeUndefined();
+    expect(transactionTokenBindingMode({ TRANSACTION_TOKEN_BINDING: "" })).toBeUndefined();
+    expect(transactionTokenBindingMode({ TRANSACTION_TOKEN_BINDING: " DPOP " })).toBe("dpop");
+    expect(() => transactionTokenBindingMode({ TRANSACTION_TOKEN_BINDING: "tls" })).toThrow(
+      "TRANSACTION_TOKEN_BINDING",
+    );
+    // `none` and `mtls` never activate DPoP, with or without a certificate.
+    expect(dpopBindingActive({ ...signing, TRANSACTION_TOKEN_BINDING: "none" })).toBe(false);
+    expect(
+      dpopBindingActive({ ...signing, TLS_CLIENT_CERT_FILE: "/tmp/c.pem", TRANSACTION_TOKEN_BINDING: "none" }),
+    ).toBe(false);
+    expect(
+      dpopBindingActive({ ...signing, TLS_CLIENT_CERT_FILE: "/tmp/c.pem", TRANSACTION_TOKEN_BINDING: "mtls" }),
+    ).toBe(false);
+    // `dpop` wins over the implicit mTLS precedence — the certificate still
+    // secures the connection, the token binds to the DPoP key.
+    expect(
+      dpopBindingActive({ ...signing, TLS_CLIENT_CERT_FILE: "/tmp/c.pem", TRANSACTION_TOKEN_BINDING: "dpop" }),
+    ).toBe(true);
+    // Without signing material the mode alone never activates DPoP.
+    expect(dpopBindingActive({ TRANSACTION_TOKEN_BINDING: "dpop" })).toBe(false);
   });
 
   test("the process holder is a singleton and resets cleanly", async () => {

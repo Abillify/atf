@@ -175,6 +175,7 @@
   "transactionIssuer": "vectorsearch-client",
   "transactionJwksUri": null,
   "transactionMaxTtlSeconds": 900,
+  "transactionRequireBinding": false,
   "transactionSecret": null,
   "trustProxy": false,
   "uiBff": {

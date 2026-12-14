@@ -107,9 +107,9 @@ test certificates.
   proof key's thumbprint.
 - `none`: today's behaviour, kept as the default only outside production.
 
-`TRANSACTION_TOKEN_REQUIRE_BINDING` (Gate, Search) turns a missing or mismatched
-binding into a 401. In production with tenant isolation, `none`/absent binding
-is a production-gate warning.
+`MCPGATE_TRANSACTION_REQUIRE_BINDING` (Gate) and `TRANSACTION_REQUIRE_BINDING`
+(Search) turn a missing or mismatched binding into a 401. In production with
+tenant isolation, `none` binding is a production-gate warning.
 
 Implementation note (WS16-T07): the `mtls` half is in place ahead of the
 `TRANSACTION_TOKEN_BINDING` switch (WS16-T10) and applies implicitly while the
@@ -120,7 +120,7 @@ already carries an explicit `cnf`. Gate and Search verify a token that *has*
 `cnf["x5t#S256"]` against the certificate presented on the current connection
 and reject any mismatch (Gate: `TRANSACTION_TOKEN_INVALID`; Search:
 `TRANSACTION_BINDING_MISMATCH`, 401). A token *without* `cnf` keeps working
-until `TRANSACTION_TOKEN_REQUIRE_BINDING` makes binding mandatory. The
+until `MCPGATE_TRANSACTION_REQUIRE_BINDING` makes binding mandatory. The
 verifiers read the peer certificate from an `AsyncLocalStorage` installed by a
 transport-boundary middleware in each app (`runWithPeerCertificate` in
 `@atf/security-kit`), never from forwarded headers (RFC 8705 §6.5). This also
@@ -163,6 +163,24 @@ against the token's `cnf.jkt` — stays with each verifier, mirroring the
 `x5t#S256` split from WS16-T07: the Gate rejects with
 `TRANSACTION_TOKEN_INVALID`, Search with `TRANSACTION_BINDING_MISMATCH` (401).
 A bound token without any proof is rejected the same way.
+
+Implementation note (WS16-T10): the `TRANSACTION_TOKEN_BINDING` switch is in
+place. `none`, `mtls` or `dpop` (case-insensitive) decide the sender constraint
+explicitly; unset keeps the implicit rule from WS16-T07/T08 — mTLS when
+`TLS_CLIENT_CERT_FILE` is configured, DPoP when transaction signing is
+configured, plain bearer tokens otherwise. `mtls` requires
+`TLS_CLIENT_CERT_FILE` (a missing certificate fails startup, not the first
+issue); `dpop` stamps `cnf.jkt` even when a client certificate is configured —
+the certificate still secures the connection, it just no longer names the
+holder in the token; `none` mints unbound tokens and suppresses DPoP proofs.
+An invalid value fails startup. On the verifying side,
+`MCPGATE_TRANSACTION_REQUIRE_BINDING` (Gate) and `TRANSACTION_REQUIRE_BINDING`
+(Search) refuse a token that carries neither `cnf.x5t#S256` nor `cnf.jkt`
+(both need enforcement plus a verification secret or JWKS, checked at startup);
+with the flag off, an unbound token keeps working — the flag is what closes
+that gap per deployment. In production with tenant isolation enabled and
+transaction tokens configured, `TRANSACTION_TOKEN_BINDING=none` is a
+production-gate warning.
 
 ### (d) Allowed SPIFFE IDs per peer
 

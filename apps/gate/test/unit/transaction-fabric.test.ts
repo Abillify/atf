@@ -313,6 +313,73 @@ describe("DPoP sender constraint (cnf.jkt)", () => {
   });
 });
 
+// ── REQUIRE_BINDING (ADR 0070 (c), WS16-T10) ────────────────────────────────
+
+describe("MCPGATE_TRANSACTION_REQUIRE_BINDING", () => {
+  it("rejects an unbound token when the switch is on", async () => {
+    const fabric = new TransactionFabric({ ...baseConfig, requireBinding: true });
+    const result = await execute(fabric, await token(envelope()), {});
+    expect(result.structuredContent).toMatchObject({
+      error: { code: "TRANSACTION_TOKEN_INVALID" },
+    });
+    expect(JSON.stringify(result)).toContain("no sender constraint");
+  });
+
+  it("still accepts an mTLS-bound token under the switch", async () => {
+    const fabric = new TransactionFabric({ ...baseConfig, requireBinding: true });
+    const jwt = await token(
+      envelope({ cnf: { "x5t#S256": certificateThumbprintS256(CERT_A_PEM) } }),
+    );
+    const result = await runWithPeerCertificate(
+      socketPresenting(CERT_A_PEM),
+      () => execute(fabric, jwt, {}),
+    );
+    expect(result.isError).toBeFalsy();
+  });
+
+  it("still accepts a DPoP-bound token under the switch", async () => {
+    const fabric = new TransactionFabric({
+      ...baseConfig,
+      requireBinding: true,
+      dpopReplayCache: createMemoryDpopReplayCache(),
+    });
+    const jwt = await token(
+      envelope({ cnf: { jkt: await calculateJwkThumbprint(DPOP_A.jwk as JWK) } }),
+    );
+    const proof = await dpopProof(jwt);
+    const result = await runWithDpopRequest(
+      { header: proof, method: "POST", url: DPOP_URL },
+      () => execute(fabric, jwt, {}),
+    );
+    expect(result.isError).toBeFalsy();
+  });
+
+  it("reads MCPGATE_TRANSACTION_REQUIRE_BINDING from the environment", () => {
+    expect(
+      transactionConfigFromEnv({
+        MCPGATE_TRANSACTION_REQUIRE_BINDING: "1",
+        MCPGATE_TRANSACTION_ENFORCEMENT: "required",
+        MCPGATE_TRANSACTION_HS256_SECRET: secret,
+      }).requireBinding,
+    ).toBe(true);
+    expect(
+      transactionConfigFromEnv({
+        MCPGATE_TRANSACTION_REQUIRE_BINDING: "true",
+        MCPGATE_TRANSACTION_ENFORCEMENT: "optional",
+        MCPGATE_TRANSACTION_HS256_SECRET: secret,
+      }).requireBinding,
+    ).toBe(true);
+    expect(
+      transactionConfigFromEnv({}).requireBinding,
+    ).toBe(false);
+    // Without anything to verify against, requiring binding is a
+    // misconfiguration — it would deny every request.
+    expect(() =>
+      transactionConfigFromEnv({ MCPGATE_TRANSACTION_REQUIRE_BINDING: "1" }),
+    ).toThrow("MCPGATE_TRANSACTION_REQUIRE_BINDING");
+  });
+});
+
 describe("Agent Transaction Fabric v1", () => {
   it("rejects tampered, expired, and wrong-audience tokens", async () => {
     const fabric = new TransactionFabric(baseConfig);

@@ -494,6 +494,20 @@ describe("Config", () => {
       process.env["TRANSACTION_ENFORCEMENT"] = "off";
       expect(loadConfig()).toMatchObject({ transactionAlgorithms: [], transactionJwksUri: null });
     });
+    it("parses TRANSACTION_REQUIRE_BINDING and refuses it while enforcement is off (WS16-T10)", () => {
+      expect(loadConfig().transactionRequireBinding).toBe(false);
+      required();
+      process.env["TRANSACTION_HS256_SECRET"] = "t".repeat(40);
+      process.env["TRANSACTION_REQUIRE_BINDING"] = "true";
+      expect(loadConfig().transactionRequireBinding).toBe(true);
+      process.env["TRANSACTION_REQUIRE_BINDING"] = "yes";
+      expect(loadConfig().transactionRequireBinding).toBe(true);
+      process.env["TRANSACTION_REQUIRE_BINDING"] = "off";
+      expect(loadConfig().transactionRequireBinding).toBe(false);
+      process.env["TRANSACTION_REQUIRE_BINDING"] = "1";
+      process.env["TRANSACTION_ENFORCEMENT"] = "off";
+      expect(() => loadConfig()).toThrow("TRANSACTION_REQUIRE_BINDING=true requires TRANSACTION_ENFORCEMENT");
+    });
   });
   it("loads DEFAULT_TENANT_ID and keeps the legacy OIDC alias compatible", () => {
     process.env["API_OIDC_DEFAULT_TENANT_ID"] = "  tenant-default  ";

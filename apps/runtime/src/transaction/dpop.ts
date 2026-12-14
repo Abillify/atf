@@ -124,16 +124,49 @@ export class DpopHolder {
 }
 
 /**
- * Whether DPoP binding applies to this process: transaction tokens are
- * configured and no mTLS client certificate takes precedence (ADR 0070 (c):
- * `mtls` wins over `dpop`). The explicit `TRANSACTION_TOKEN_BINDING` switch
- * arrives with WS16-T10; until then the mode is implicit, mirroring the
- * implicit mTLS binding of WS16-T07.
+ * Sender-constraint modes for issued transaction tokens (ADR 0070 (c),
+ * WS16-T10): `mtls` binds via the outbound client certificate (`x5t#S256`),
+ * `dpop` via the process-local DPoP key (`jkt`), `none` issues plain bearer
+ * tokens. Unset keeps the implicit precedence of WS16-T07/T08: mTLS when
+ * `TLS_CLIENT_CERT_FILE` is configured, DPoP otherwise.
+ */
+export const TRANSACTION_TOKEN_BINDING_MODES = ["none", "mtls", "dpop"] as const;
+export type TransactionTokenBindingMode =
+  (typeof TRANSACTION_TOKEN_BINDING_MODES)[number];
+
+/**
+ * The configured `TRANSACTION_TOKEN_BINDING` mode, or `undefined` when unset
+ * (implicit precedence). Trimmed and case-insensitive; anything else is a
+ * configuration error rather than a silent fallback — a typo in a security
+ * switch must not quietly change the binding.
+ */
+export function transactionTokenBindingMode(
+  env: Record<string, string | undefined> = process.env,
+): TransactionTokenBindingMode | undefined {
+  const raw = env.TRANSACTION_TOKEN_BINDING?.trim().toLowerCase();
+  if (raw === undefined || raw === "") return undefined;
+  if ((TRANSACTION_TOKEN_BINDING_MODES as readonly string[]).includes(raw)) {
+    return raw as TransactionTokenBindingMode;
+  }
+  throw new Error(
+    "Invalid TRANSACTION_TOKEN_BINDING (must be none, mtls, or dpop)",
+  );
+}
+
+/**
+ * Whether DPoP binding applies to this process. With an explicit
+ * `TRANSACTION_TOKEN_BINDING` (WS16-T10) the mode decides: only `dpop` binds
+ * this way, and it does so even when an mTLS client certificate is configured
+ * (the certificate still secures the connection, the token binds to the DPoP
+ * key). Without the switch, mTLS wins over DPoP (ADR 0070 (c)) and DPoP
+ * applies whenever transaction tokens are configured at all.
  */
 export function dpopBindingActive(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  if (env.TLS_CLIENT_CERT_FILE !== undefined) return false;
+  const mode = transactionTokenBindingMode(env);
+  if (mode !== undefined && mode !== "dpop") return false;
+  if (mode === undefined && env.TLS_CLIENT_CERT_FILE !== undefined) return false;
   return (
     env.AGENT_TRANSACTION_SECRET !== undefined ||
     env.TRANSACTION_SIGNING_KEY !== undefined
