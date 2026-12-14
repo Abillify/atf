@@ -415,6 +415,50 @@ describe("monitoring findings", () => {
     ).toBe(true);
   });
 
+  test("native TLS downgrades a plaintext server.publicUrl to a warning", () => {
+    // ADR 0070 (a) / WS16-T06: with the Gate terminating TLS itself, every
+    // connection it accepts is encrypted, so the cleartext-on-the-wire finding
+    // no longer applies — only the wrong advertised scheme does. This is what
+    // lets MCPGATE_ENV=production run without a proxy in front.
+    const cfg = goodConfig({
+      server: {
+        allowedHosts: ["mcpgate.internal"],
+        metrics: { enabled: true, token: "a".repeat(40) },
+        outbound: { allowedHosts: ["api.example.com"] },
+        publicUrl: "http://mcpgate.internal:7500",
+        tls: { certFile: "/etc/atf/tls/tls.crt", keyFile: "/etc/atf/tls/tls.key" },
+      },
+    });
+    const fatal = fatalsIn(cfg);
+    expect(fatal.some((m) => m.includes("server.publicUrl"))).toBe(false);
+    const warn = checkProductionReadiness(cfg, "production").warnings;
+    expect(
+      warn.some(
+        (m) =>
+          m.includes("server.publicUrl") &&
+          m.includes("terminates TLS natively") &&
+          m.includes("https://"),
+      ),
+    ).toBe(true);
+  });
+
+  test("native TLS with an https server.publicUrl is clean", () => {
+    const cfg = goodConfig({
+      server: {
+        allowedHosts: ["mcpgate.internal"],
+        metrics: { enabled: true, token: "a".repeat(40) },
+        outbound: { allowedHosts: ["api.example.com"] },
+        publicUrl: "https://mcpgate.internal:7500",
+        tls: { certFile: "/etc/atf/tls/tls.crt", keyFile: "/etc/atf/tls/tls.key" },
+      },
+    });
+    const report = checkProductionReadiness(cfg, "production");
+    expect(report.fatal.some((m) => m.includes("server.publicUrl"))).toBe(false);
+    expect(report.warnings.some((m) => m.includes("server.publicUrl"))).toBe(
+      false,
+    );
+  });
+
   test("an empty monitoring.oidc.requiredGroups warns in production", () => {
     const cfg = goodConfig({
       monitoring: {

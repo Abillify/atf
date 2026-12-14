@@ -63,6 +63,14 @@ Runtime passes the material to `Bun.serve` (`tls` option); the Gate builds its
 server through `createServerWithOptionalTls` like the other services. There is
 no "skip verification" switch, matching Search/Extract.
 
+Implementation note (WS16-T06): the Gate's production gate reads the listener
+setting, not the network. With `server.tls` set, every connection the process
+accepts is already encrypted, so a plaintext `server.publicUrl` is a warning
+(wrong scheme in OAuth metadata and discovery) rather than the fatal cleartext
+finding it is without native TLS. The `https` requirement is therefore satisfied
+by either terminator — a proxy in front or the Gate's own listener — and
+`MCPGATE_ENV=production` no longer needs a proxy or the `staging` fallback.
+
 ### (b) SPIFFE SVIDs as files, with hot reload
 
 ATF consumes SVIDs as files from a volume written by the SPIFFE Workload API

@@ -237,21 +237,32 @@ formats and an unreachable Search only `/v1/ingest`, so neither makes
 
 ### Service TLS and mTLS (`TLS_CERT_FILE`, `TLS_CLIENT_CA_FILE`)
 
-Search and Extract serve plain HTTP by default and terminate TLS at the ingress,
-which is the supported topology. For deployments that require transport
-encryption all the way to the service (compliance networks, cross-cluster
-links), both services accept the same knobs:
+All four data-plane services (Runtime, Gate, Search, Extract) serve plain HTTP
+by default and terminate TLS at the ingress, which is the supported topology.
+For deployments that require transport encryption all the way to the service
+(compliance networks, cross-cluster links), every service accepts the same
+knobs:
 
 | Variable | Effect |
 | --- | --- |
 | `TLS_CERT_FILE` / `TLS_KEY_FILE` | PEM material for the listener; both must be set together or startup fails. The service then serves HTTPS directly. |
 | `TLS_CLIENT_CA_FILE` | Optional. When set, the listener requests and **requires** a client certificate chained to this CA — mTLS. |
+| `TLS_ALLOWED_SPIFFE_IDS` | Optional (Gate, Search, Extract; ADR 0070 (d)). With `TLS_CLIENT_CA_FILE`, a verified client certificate must additionally carry a URI SAN under one of these comma-separated SPIFFE prefixes. Refused on the Runtime, whose listener cannot expose peer certificates. |
 
 The client side mirrors this: Search trusts a self-signed Converter via
 `CONVERTER_CA_CERT_FILE`, Extract trusts a self-signed Search via
 `SEARCH_CA_CERT_FILE`. The CA file is concatenated onto the platform trust
 store rather than replacing it, so a bundle containing both a private CA and
 public roots works in one setting.
+
+**The Gate runs `MCPGATE_ENV=production` without a proxy.** The production
+gate's `https` requirement on `server.publicUrl` is satisfied by either
+terminator: a proxy in front, or the Gate's own TLS listener. With
+`TLS_CERT_FILE`/`TLS_KEY_FILE` set, every connection the process accepts is
+already encrypted, so a stale `http://` public URL is a warning (it advertises
+the wrong scheme in OAuth metadata) instead of the fatal finding it is without
+native TLS — deployments no longer have to run `MCPGATE_ENV=staging` to start
+at all. Publish the matching `https://` URL.
 
 In the Helm chart, set `search.config.tls.secretName` (and/or
 `extract.config.tls.secretName`) to an existing `kubernetes.io/tls` Secret. The
@@ -271,8 +282,10 @@ trust bundle is a PEM CA file and an SVID is a standard X.509 SNI-capable
 certificate, so a SPIFFE-compatible workload can drop its rotated SVID into
 `TLS_CERT_FILE`/`TLS_KEY_FILE` (server) or the client CA/credential knobs and
 the services trust the same trust domain — including with a workload-attested CA
-in `TLS_CLIENT_CA_FILE`. Certificate rotation is a file replacement plus the
-service's standard restart/rollout; there is no in-process watcher.
+in `TLS_CLIENT_CA_FILE`. Certificate rotation is a file replacement: every
+service watches its TLS files and swaps the listener context in place without a
+restart (ADR 0070 (b)); a broken replacement is rejected and the previous
+certificate keeps serving.
 
 ### Service-token rotation (`API_TOKEN_NEXT`)
 

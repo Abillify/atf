@@ -343,13 +343,28 @@ export function checkProductionReadiness(
   // monitor session cookies (which carry `Secure` only when the request is
   // recognised as https). An http:// public URL in production means bearer
   // tokens, authorization codes and session cookies travel in cleartext.
+  //
+  // The https requirement is satisfied by either terminator: a proxy in front
+  // (the historical topology) or the Gate's own TLS listener (`server.tls`,
+  // ADR 0070 (a)). With native TLS every connection the process accepts is
+  // already encrypted — cleartext tokens on the wire are impossible — so the
+  // mismatched URL downgrades to a warning: it still breaks OAuth discovery
+  // and confuses clients, but it no longer blocks `MCPGATE_ENV=production`
+  // on a deployment that terminated TLS itself and merely published the
+  // wrong scheme.
 
   if (isProd && config.server.publicUrl?.startsWith("http://")) {
-    fatal.push(
-      `server.publicUrl is plaintext HTTP (${config.server.publicUrl}) — production must terminate ` +
-        "TLS and publish an https:// URL, or bearer tokens, OAuth metadata and monitor session " +
-        "cookies (Secure flag) are exposed on the wire.",
-    );
+    if (config.server.tls !== undefined) {
+      warnings.push(
+        `server.publicUrl is plaintext HTTP (${config.server.publicUrl}) while the listener terminates TLS natively (server.tls) — the https requirement is satisfied by the listener itself, but OAuth metadata and discovery would advertise the wrong scheme. Publish the matching https:// URL.`,
+      );
+    } else {
+      fatal.push(
+        `server.publicUrl is plaintext HTTP (${config.server.publicUrl}) — production must terminate ` +
+          "TLS and publish an https:// URL, or bearer tokens, OAuth metadata and monitor session " +
+          "cookies (Secure flag) are exposed on the wire.",
+      );
+    }
   }
 
   if (isProd && config.monitoring.oidc?.redirectUri.startsWith("http://")) {
