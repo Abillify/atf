@@ -798,6 +798,18 @@ the security value of the control depends on knowing which paths it does not cov
   policy and the compliance policy, by bounded enumeration, and names a counterexample (tool, flow,
   node, role) when one fails. The report lists its assumptions and can be Ed25519-signed and
   verified offline with `atf-verify --policy-proof <file> --jwks <url|file>`.
+- **Symbolic policy verification (experimental).** `bun run scripts/cli.ts policy verify-smt
+  --invariants <file>` (in `apps/runtime`) proves invariants about the Cedar tool-authorization
+  policy set — cross-tenant isolation, "no write without approval", "a deny rule is never
+  overridden" — for **all** well-formed requests, by compiling the exported decision set to SMT
+  and running a solver (cvc5 reference, any SMT-LIB-2 process via `ATF_CEDAR_VERIFY_SOLVER`,
+  ADR 0067). This is the counterpart to `policy prove`, which stays: enumeration covers flows,
+  nodes and the compliance policy — layers SMT does not see — while SMT covers the decision set
+  beyond the enumerated universe. Each invariant names the model it is proved against
+  (`policy-set` or `analysis-model`); every counterexample is re-checked with the Cedar
+  authorizer before it is reported. The `atf-cedar-smt-verify/1` report can be Ed25519-signed
+  and is shown in the compliance dossier; examples live in
+  `deploy/examples/policy-verification/`, the verifier tool in `tools/cedar-verify/`.
 - **Observe first (experimental).** `"mode": "observe"` in `tool-authz.json` evaluates the policy
   without refusing anything and counts what it would have refused
   (`aiperator_tool_authz_observed_total`). `bun run scripts/cli.ts policy suggest --traces <file|dir>`
