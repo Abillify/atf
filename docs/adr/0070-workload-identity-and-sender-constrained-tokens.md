@@ -128,6 +128,20 @@ widened the composite listener rule from (d): *every* mTLS listener — with or
 without `TLS_ALLOWED_SPIFFE_IDS` — is now a `SpiffeMtlsServer`, because Bun's
 plain `node:https` server would hide the peer certificate from the check.
 
+Implementation note (WS16-T08): the producing half of `dpop` is in place, also
+ahead of the `TRANSACTION_TOKEN_BINDING` switch (WS16-T10). The Runtime holds
+one process-local Ed25519 key pair (`DpopHolder` in
+`apps/runtime/src/transaction/dpop.ts`), generated lazily and never persisted,
+and stamps `cnf: { jkt: <RFC 7638 thumbprint> }` into every token — mTLS wins
+when `TLS_CLIENT_CERT_FILE` is set, and an explicit envelope `cnf` wins over
+both. Outbound, a fetch interceptor (`withDpopProof`, applied to the MCP
+wrapper's guarded fetch and the stateless 2026 client) signs one fresh proof
+per request that presents a transaction token in its JSON-RPC `_meta`:
+`typ: dpop+jwt`, `alg: EdDSA`, public-only `jwk`, single-use `jti`, the
+request's `htm`/`htu` (query and fragment stripped) and `iat`, and `ath` over
+the token (RFC 9449 §4.2). Retries never resend a proof (§7.3). Verification —
+the §4.3 checks and the `jti` replay cache — is WS16-T09.
+
 ### (d) Allowed SPIFFE IDs per peer
 
 `TLS_ALLOWED_SPIFFE_IDS` (comma-separated URI prefixes, e.g.

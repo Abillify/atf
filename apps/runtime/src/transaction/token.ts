@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { createPublicKey } from "node:crypto";
 import { certificateThumbprintS256 } from "@atf/security-kit";
+import { getProcessDpopHolder } from "./dpop.js";
 import {
   calculateJwkThumbprint,
   importPKCS8,
@@ -61,6 +62,14 @@ export interface TransactionTokenConfig {
    * RFC 8705). Unset keeps plain bearer tokens.
    */
   clientCertFile?: string;
+  /**
+   * RFC 7638 thumbprint (`jkt`) of the process-local DPoP key pair
+   * (ADR 0070 (c), RFC 9449, WS16-T08). When set — and no mTLS binding
+   * applies — every issued token carries `cnf: { jkt: ... }` and outbound
+   * requests prove possession with a `DPoP` header. Supplied by
+   * `transactionTokenConfigFromEnv` from the process singleton holder.
+   */
+  dpopJkt?: Promise<string>;
 }
 export type UnsignedTransactionEnvelope = Omit<TransactionEnvelope, "version" | "iss" | "aud" | "iat" | "exp" | "jti"> & { jti?: string };
 
@@ -219,15 +228,21 @@ export class TransactionTokenIssuer {
   }
   async issue(input: UnsignedTransactionEnvelope): Promise<string> {
     const issuedAt = Math.floor(this.now() / 1000);
+    // Sender constraint (ADR 0070 (c)): mTLS wins over DPoP, and an explicit
+    // `cnf` on the input wins over both. Verifiers compare the thumbprint
+    // against what they actually see on the connection (RFC 8705) or against
+    // the DPoP proof presented with the token (RFC 9449); a stolen token
+    // stays useless without the certificate or the (ephemeral) DPoP key.
+    const defaultCnf =
+      this.bindingThumbprintS256 !== undefined
+        ? { "x5t#S256": this.bindingThumbprintS256 }
+        : this.config.dpopJkt !== undefined
+          ? { jkt: await this.config.dpopJkt }
+          : undefined;
     const builder = new SignJWT({
       ...input,
-      // Sender constraint (ADR 0070 (c), RFC 8705): the thumbprint of the
-      // client certificate this process presents on its mTLS connections.
-      // Verifiers compare it against the certificate they actually see; a
-      // stolen token stays useless without the certificate. An explicit
-      // `cnf` on the input wins over the configured binding.
-      ...(this.bindingThumbprintS256 !== undefined && input.cnf === undefined
-        ? { cnf: { "x5t#S256": this.bindingThumbprintS256 } }
+      ...(defaultCnf !== undefined && input.cnf === undefined
+        ? { cnf: defaultCnf }
         : {}),
       version: TRANSACTION_PROTOCOL_VERSION,
     })
@@ -333,6 +348,13 @@ export function transactionTokenConfigFromEnv(env: Record<string, string | undef
     ...(env.TLS_CLIENT_CERT_FILE !== undefined
       ? { clientCertFile: env.TLS_CLIENT_CERT_FILE }
       : {}),
+    // DPoP sender constraint (WS16-T08): without an mTLS client certificate,
+    // the process-local ephemeral key pair binds tokens via `cnf.jkt`. The
+    // explicit TRANSACTION_TOKEN_BINDING switch arrives with WS16-T10.
+    ...(() => {
+      const holder = getProcessDpopHolder(env);
+      return holder !== undefined ? { dpopJkt: holder.jkt } : {};
+    })(),
   };
 }
 
