@@ -1105,6 +1105,7 @@ Generated from apps/gate/src/config/schema.ts by bun run config-reference. Keys 
 | `policies.defaultEffect` | "allow" \| "deny" \| "approval" | `"allow"` | — |
 | `policies.rules` | array | — | — |
 | `policies.rules[].approval` | object | — | — |
+| `policies.rules[].approval.approvers` | unknown | — | Who approves: `self`, `other` or `{ min: n }` (ADR 0060 point 1). |
 | `policies.rules[].approval.fields` | array | — | — |
 | `policies.rules[].approval.fields[].label` | string | — | — |
 | `policies.rules[].approval.fields[].name` | string | — | — |
@@ -1113,6 +1114,7 @@ Generated from apps/gate/src/config/schema.ts by bun run config-reference. Keys 
 | `policies.rules[].approval.lookup.arguments` | record | — | — |
 | `policies.rules[].approval.lookup.tool` | string | — | — |
 | `policies.rules[].approval.message` | string | — | — |
+| `policies.rules[].approval.scope` | string | — | Authority string an approver must hold in addition to the service `approverScope`. Several matching declarations require all their scopes together (ADR 0060 point 3). |
 | `policies.rules[].approval.title` | string | — | — |
 | `policies.rules[].effect` | "allow" \| "deny" \| "approval" | — | — |
 | `policies.rules[].match` | object | — | — |
