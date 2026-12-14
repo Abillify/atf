@@ -1,0 +1,59 @@
+id: payment-quorum
+name: Payment Settlement Under a Four-Eyes Quorum
+description: >-
+  A consequential write - settling a payment - gated by a per-tool approver rule the flow
+  itself declares: two different people must approve before the call runs (ADR 0060). Needs
+  the Gate service of this stack, which ships `gate/payment_settle` over the demo payments
+  table (`gate/config.yaml`, `demo/init.sql`). Unlike flow 04, nothing in the deployment
+  names this tool: the rule lives in the flow, and the platform enforces it for the node's
+  call.
+metadata:
+  version: 1.0.0
+dataClasses:
+  - internal
+  - confidential
+
+nodes:
+  - id: settle-payment
+    type: tool
+    label: Settle payment pay-1002 (two people must approve)
+    # The rule form of `config.requiresApproval` (ADR 0060): the entry gates the tool the
+    # same way the plain string form does, and additionally declares WHO may decide.
+    # `approvers: { min: 2 }` is a quorum of two DISTINCT verified principals - each one
+    # counts once, a repeat vote is refused - and any single denial settles the request
+    # as denied immediately (deny-wins). The arguments are fixed by the flow, so the
+    # reviewers judge exactly this write, not something a model made up.
+    tools:
+      - gate/payment_settle
+    config:
+      requiresApproval:
+        - tool: gate/payment_settle
+          approval:
+            approvers:
+              min: 2
+      toolArgs:
+        gate/payment_settle:
+          payment_id: pay-1002
+
+edges: []
+
+# What the rule does and does not need here:
+#
+#   - The quickstart sets APPROVAL_GATE_ENABLED=true, which is all the enforcement needs.
+#     `APPROVAL_REQUIRE_TOOLS` deliberately does NOT name this tool - the flow's own
+#     declaration gates it, which is the point of the example.
+#   - A quorum counts verified identities only. The quickstart's reviewer plane is open
+#     (`MONITORING_AUTH=false`), so an approve there is refused with 403 `sign_in_required`
+#     - an anonymous click cannot be counted as a person - while denying stays allowed.
+#     That refusal is the rule working, not a bug: it is the difference between "someone
+#     clicked" and "two named people agreed".
+#   - To watch the quorum complete, run the Runtime with verified operator identities
+#     (authentication plus monitoring auth on) and approve from two different operator
+#     accounts. Control's inbox shows the partial state ("1 of 2"); the second approve
+#     settles the call and the payment row flips to `settled`.
+#   - Nobody deciding within APPROVAL_TIMEOUT_MS is a denial. Silence never settles a
+#     quorum.
+#
+# The same rule can be declared centrally - on the Gate via `policies.rules[].approval`
+# (`approvers`/`scope`), or in tool-authorization rules - and the strictest matching
+# declaration wins across all sources; see docs/CAPABILITIES.md, "Per-tool approver rules".

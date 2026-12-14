@@ -102,13 +102,14 @@ receipts, and where this stack is deliberately weaker than a production deployme
 
 ## Governed tool use, end to end
 
-The stack registers Gate as an MCP server ([`flows/mcp.yaml`](flows/mcp.yaml)) and gives it two
+The stack registers Gate as an MCP server ([`flows/mcp.yaml`](flows/mcp.yaml)) and gives it three
 tools over the demo database ([`gate/config.yaml`](gate/config.yaml)):
 
 | Tool | Access | What it does |
 | --- | --- | --- |
 | `gate/ticket_lookup` | read | `SELECT` of the caller's own rows in `demo.tickets` |
 | `gate/ticket_create` | write | `INSERT` of one row, after a person approves the call |
+| `gate/payment_settle` | write | `UPDATE` of one open payment of the caller, under a two-person quorum the flow declares itself (flow `10-payment-quorum`) |
 
 Two details make this more than an echo. Both statements take the owner from the verified Gate
 token rather than from the model, and [`demo/init.sql`](demo/init.sql) fills the table for two
@@ -120,7 +121,12 @@ path run with no model credentials while the execution, the filter, the approval
 real.
 
 Flow `tool-use-with-approval` runs the lookup through the model and files the write as a declared
-`tool` node, which is the shape `APPROVAL_REQUIRE_TOOLS` binds. The chat request stays open while
+`tool` node, which is the shape `APPROVAL_REQUIRE_TOOLS` binds. Flow `payment-quorum` goes one
+step further and carries its own approver rule - `requiresApproval: [{ tool, approval: { 
+approvers: { min: 2 } } }]` - so two distinct verified people must approve before the payment
+write runs, whatever the deployment configures; on this stack's open reviewer plane the approve
+is refused with 403 `sign_in_required` (an anonymous click is not a person), which is the rule
+working. See [flows/README.md](flows/README.md). The chat request stays open while
 the write waits, so leave it running and decide from another terminal:
 
 ```bash

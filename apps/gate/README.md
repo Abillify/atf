@@ -222,6 +222,17 @@ resolver must be a different principal of the same tenant with the scope
 Runtime that requests and resolves its own approvals would block itself; turn it on when people
 or a separate service decide.
 
+**Per-tool approver rules (ADR-0060).** A policy rule with `effect: approval` can declare
+`approval.approvers` — `self`, `other`, or `{ min: n }` for a quorum of 2-5 distinct verified
+principals — plus an optional `approval.scope` an approver must hold on top of `approverScope`.
+Without a declaration the service default from `requireDifferentApprover` applies (`self` /
+`other`). When several rules match one call, the strictest `approvers` wins and every matching
+`scope` is required together. A `{ min: n }` request stays pending until n different principals
+approve it — each principal counts once, a repeat vote is refused — and any single denial
+settles it as denied immediately. A rule the caller transmits on the envelope can only tighten,
+never loosen, what the Gate's own rules demand. `min` without a shared approval store (Redis)
+is a fatal startup finding: votes on one replica are not a quorum.
+
 **Finding and reading an approval.** `io.modelcontextprotocol/approvals/list` returns the open
 approvals of the caller's tenant — their own requests, and with `requireDifferentApprover: true`
 every request of the tenant for holders of `approverScope`. It is paginated (`cursor`, at most 50

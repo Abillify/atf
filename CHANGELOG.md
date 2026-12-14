@@ -56,6 +56,15 @@ releases:
 
 ### Docs
 
+- **Docs** (ADR 0060, WS05-T29): per-tool approver rules are now documented where an operator
+  looks — `docs/CAPABILITIES.md` (the WHO-may-decide model: `self` / `other` / `{min: n}` of
+  distinct verified principals plus `scope`, the strictest-wins fold across node, global,
+  tool-authorization and service-default declarations, deny-wins, and the startup-scan findings)
+  and the Gate README (`policies.rules[].approval.approvers`/`scope`). A new example flow
+  `deploy/examples/flows/10-payment-quorum.yaml` settles a payment behind a `{min: 2}` rule the
+  flow declares itself, over a new `gate/payment_settle` tool and a second demo table, and the
+  quickstart docs explain why the open reviewer plane refuses its approve with 403
+  `sign_in_required` — an anonymous click is not a person.
 - **Docs** (tenant isolation): ADR 0005, the threat model, `ARCHITECTURE.md` and `README.md`
   described PostgreSQL row-level security as a deployment option for the Runtime. The Runtime has
   enforced it by default all along (`TENANT_RLS_ENABLED` and `TENANT_RLS_REQUIRED` default `true`,
