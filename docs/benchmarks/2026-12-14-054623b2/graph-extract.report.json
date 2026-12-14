@@ -1,0 +1,10 @@
+{
+  "chunks": 51,
+  "failures": 4,
+  "entities": 271,
+  "relations": 107,
+  "promptTokens": 24351,
+  "completionTokens": 201747,
+  "corpusPages": 0,
+  "tokensPer1000Pages": 0
+}

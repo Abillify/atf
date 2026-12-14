@@ -1,0 +1,643 @@
+{
+  "depth": 2,
+  "seedKinds": "all",
+  "capture": {
+    "recallAt5": 0.786111111111,
+    "recallAt10": 0.866666666667,
+    "mrr": 0.991666666667,
+    "ndcgAt10": 0.808855526569,
+    "fullCoverageAt10": 0.6333333333333333,
+    "hitAt10": 1,
+    "questions": 60
+  },
+  "fused": {
+    "recallAt5": 0.705555555556,
+    "recallAt10": 0.797222222222,
+    "mrr": 0.931111111111,
+    "ndcgAt10": 0.74855459269,
+    "fullCoverageAt10": 0.5166666666666667,
+    "hitAt10": 1,
+    "questions": 60
+  },
+  "byGroup": {
+    "capture": [
+      {
+        "group": "c",
+        "recallAt5": 0.648148148148,
+        "recallAt10": 0.666666666667,
+        "mrr": 0.972222222222,
+        "ndcgAt10": 0.687457379518,
+        "fullCoverageAt10": 0,
+        "hitAt10": 1,
+        "questions": 18
+      },
+      {
+        "group": "g",
+        "recallAt5": 0.895833333333,
+        "recallAt10": 0.958333333333,
+        "mrr": 1,
+        "ndcgAt10": 0.888265532086,
+        "fullCoverageAt10": 0.9166666666666666,
+        "hitAt10": 1,
+        "questions": 24
+      },
+      {
+        "group": "m",
+        "recallAt5": 0.777777777778,
+        "recallAt10": 0.944444444444,
+        "mrr": 1,
+        "ndcgAt10": 0.824373666264,
+        "fullCoverageAt10": 0.8888888888888888,
+        "hitAt10": 1,
+        "questions": 18
+      },
+      {
+        "group": "x",
+        "recallAt5": 0,
+        "recallAt10": 0,
+        "mrr": 0,
+        "ndcgAt10": 0,
+        "fullCoverageAt10": 0,
+        "hitAt10": 0,
+        "questions": 0
+      }
+    ],
+    "fused": [
+      {
+        "group": "c",
+        "recallAt5": 0.62962962963,
+        "recallAt10": 0.62962962963,
+        "mrr": 0.916666666667,
+        "ndcgAt10": 0.658804832845,
+        "fullCoverageAt10": 0,
+        "hitAt10": 1,
+        "questions": 18
+      },
+      {
+        "group": "g",
+        "recallAt5": 0.916666666667,
+        "recallAt10": 1,
+        "mrr": 0.958333333333,
+        "ndcgAt10": 0.893293440086,
+        "fullCoverageAt10": 1,
+        "hitAt10": 1,
+        "questions": 24
+      },
+      {
+        "group": "m",
+        "recallAt5": 0.5,
+        "recallAt10": 0.694444444444,
+        "mrr": 0.909259259259,
+        "ndcgAt10": 0.645319222672,
+        "fullCoverageAt10": 0.3888888888888889,
+        "hitAt10": 1,
+        "questions": 18
+      },
+      {
+        "group": "x",
+        "recallAt5": 0,
+        "recallAt10": 0,
+        "mrr": 0,
+        "ndcgAt10": 0,
+        "fullCoverageAt10": 0,
+        "hitAt10": 0,
+        "questions": 0
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "q-g-001",
+      "group": "g",
+      "seeds": 4,
+      "graphChunks": 15,
+      "newChunks": 12,
+      "graphMs": 3.72
+    },
+    {
+      "id": "q-g-002",
+      "group": "g",
+      "seeds": 4,
+      "graphChunks": 15,
+      "newChunks": 11,
+      "graphMs": 1.03
+    },
+    {
+      "id": "q-g-003",
+      "group": "g",
+      "seeds": 4,
+      "graphChunks": 14,
+      "newChunks": 8,
+      "graphMs": 0.64
+    },
+    {
+      "id": "q-g-004",
+      "group": "g",
+      "seeds": 4,
+      "graphChunks": 14,
+      "newChunks": 8,
+      "graphMs": 0.8
+    },
+    {
+      "id": "q-g-005",
+      "group": "g",
+      "seeds": 4,
+      "graphChunks": 17,
+      "newChunks": 8,
+      "graphMs": 0.73
+    },
+    {
+      "id": "q-g-006",
+      "group": "g",
+      "seeds": 4,
+      "graphChunks": 18,
+      "newChunks": 12,
+      "graphMs": 0.62
+    },
+    {
+      "id": "q-g-007",
+      "group": "g",
+      "seeds": 4,
+      "graphChunks": 24,
+      "newChunks": 15,
+      "graphMs": 0.48
+    },
+    {
+      "id": "q-g-008",
+      "group": "g",
+      "seeds": 4,
+      "graphChunks": 17,
+      "newChunks": 11,
+      "graphMs": 0.48
+    },
+    {
+      "id": "q-g-009",
+      "group": "g",
+      "seeds": 4,
+      "graphChunks": 19,
+      "newChunks": 13,
+      "graphMs": 0.5
+    },
+    {
+      "id": "q-g-010",
+      "group": "g",
+      "seeds": 4,
+      "graphChunks": 19,
+      "newChunks": 14,
+      "graphMs": 0.97
+    },
+    {
+      "id": "q-g-011",
+      "group": "g",
+      "seeds": 4,
+      "graphChunks": 20,
+      "newChunks": 14,
+      "graphMs": 0.65
+    },
+    {
+      "id": "q-g-012",
+      "group": "g",
+      "seeds": 4,
+      "graphChunks": 18,
+      "newChunks": 11,
+      "graphMs": 0.57
+    },
+    {
+      "id": "q-g-013",
+      "group": "g",
+      "seeds": 3,
+      "graphChunks": 17,
+      "newChunks": 11,
+      "graphMs": 1.08
+    },
+    {
+      "id": "q-g-014",
+      "group": "g",
+      "seeds": 3,
+      "graphChunks": 17,
+      "newChunks": 11,
+      "graphMs": 0.68
+    },
+    {
+      "id": "q-g-015",
+      "group": "g",
+      "seeds": 3,
+      "graphChunks": 17,
+      "newChunks": 13,
+      "graphMs": 0.72
+    },
+    {
+      "id": "q-g-016",
+      "group": "g",
+      "seeds": 3,
+      "graphChunks": 16,
+      "newChunks": 11,
+      "graphMs": 0.6
+    },
+    {
+      "id": "q-g-017",
+      "group": "g",
+      "seeds": 5,
+      "graphChunks": 20,
+      "newChunks": 14,
+      "graphMs": 0.97
+    },
+    {
+      "id": "q-g-018",
+      "group": "g",
+      "seeds": 5,
+      "graphChunks": 20,
+      "newChunks": 12,
+      "graphMs": 0.74
+    },
+    {
+      "id": "q-g-019",
+      "group": "g",
+      "seeds": 5,
+      "graphChunks": 22,
+      "newChunks": 13,
+      "graphMs": 0.75
+    },
+    {
+      "id": "q-g-020",
+      "group": "g",
+      "seeds": 5,
+      "graphChunks": 21,
+      "newChunks": 14,
+      "graphMs": 0.59
+    },
+    {
+      "id": "q-g-021",
+      "group": "g",
+      "seeds": 3,
+      "graphChunks": 16,
+      "newChunks": 11,
+      "graphMs": 0.53
+    },
+    {
+      "id": "q-g-022",
+      "group": "g",
+      "seeds": 2,
+      "graphChunks": 15,
+      "newChunks": 13,
+      "graphMs": 1.23
+    },
+    {
+      "id": "q-g-023",
+      "group": "g",
+      "seeds": 3,
+      "graphChunks": 16,
+      "newChunks": 8,
+      "graphMs": 1.18
+    },
+    {
+      "id": "q-g-024",
+      "group": "g",
+      "seeds": 3,
+      "graphChunks": 16,
+      "newChunks": 9,
+      "graphMs": 0.47
+    },
+    {
+      "id": "q-m-025",
+      "group": "m",
+      "seeds": 5,
+      "graphChunks": 19,
+      "newChunks": 14,
+      "graphMs": 0.65
+    },
+    {
+      "id": "q-m-026",
+      "group": "m",
+      "seeds": 6,
+      "graphChunks": 19,
+      "newChunks": 15,
+      "graphMs": 1.02
+    },
+    {
+      "id": "q-m-027",
+      "group": "m",
+      "seeds": 4,
+      "graphChunks": 18,
+      "newChunks": 13,
+      "graphMs": 0.51
+    },
+    {
+      "id": "q-m-028",
+      "group": "m",
+      "seeds": 7,
+      "graphChunks": 24,
+      "newChunks": 17,
+      "graphMs": 1
+    },
+    {
+      "id": "q-m-029",
+      "group": "m",
+      "seeds": 7,
+      "graphChunks": 25,
+      "newChunks": 19,
+      "graphMs": 0.7
+    },
+    {
+      "id": "q-m-030",
+      "group": "m",
+      "seeds": 6,
+      "graphChunks": 25,
+      "newChunks": 17,
+      "graphMs": 0.7
+    },
+    {
+      "id": "q-m-031",
+      "group": "m",
+      "seeds": 6,
+      "graphChunks": 23,
+      "newChunks": 14,
+      "graphMs": 0.6
+    },
+    {
+      "id": "q-m-032",
+      "group": "m",
+      "seeds": 6,
+      "graphChunks": 23,
+      "newChunks": 18,
+      "graphMs": 0.85
+    },
+    {
+      "id": "q-m-033",
+      "group": "m",
+      "seeds": 7,
+      "graphChunks": 23,
+      "newChunks": 15,
+      "graphMs": 0.96
+    },
+    {
+      "id": "q-m-034",
+      "group": "m",
+      "seeds": 5,
+      "graphChunks": 20,
+      "newChunks": 16,
+      "graphMs": 0.75
+    },
+    {
+      "id": "q-m-035",
+      "group": "m",
+      "seeds": 3,
+      "graphChunks": 20,
+      "newChunks": 16,
+      "graphMs": 0.64
+    },
+    {
+      "id": "q-m-036",
+      "group": "m",
+      "seeds": 4,
+      "graphChunks": 20,
+      "newChunks": 15,
+      "graphMs": 0.47
+    },
+    {
+      "id": "q-m-037",
+      "group": "m",
+      "seeds": 7,
+      "graphChunks": 22,
+      "newChunks": 17,
+      "graphMs": 0.75
+    },
+    {
+      "id": "q-m-038",
+      "group": "m",
+      "seeds": 7,
+      "graphChunks": 21,
+      "newChunks": 15,
+      "graphMs": 0.64
+    },
+    {
+      "id": "q-m-039",
+      "group": "m",
+      "seeds": 7,
+      "graphChunks": 20,
+      "newChunks": 14,
+      "graphMs": 0.71
+    },
+    {
+      "id": "q-m-040",
+      "group": "m",
+      "seeds": 6,
+      "graphChunks": 18,
+      "newChunks": 10,
+      "graphMs": 0.77
+    },
+    {
+      "id": "q-m-041",
+      "group": "m",
+      "seeds": 6,
+      "graphChunks": 18,
+      "newChunks": 12,
+      "graphMs": 1.05
+    },
+    {
+      "id": "q-m-042",
+      "group": "m",
+      "seeds": 5,
+      "graphChunks": 19,
+      "newChunks": 13,
+      "graphMs": 0.52
+    },
+    {
+      "id": "q-c-043",
+      "group": "c",
+      "seeds": 8,
+      "graphChunks": 27,
+      "newChunks": 17,
+      "graphMs": 1.06
+    },
+    {
+      "id": "q-c-044",
+      "group": "c",
+      "seeds": 8,
+      "graphChunks": 33,
+      "newChunks": 25,
+      "graphMs": 0.68
+    },
+    {
+      "id": "q-c-045",
+      "group": "c",
+      "seeds": 8,
+      "graphChunks": 28,
+      "newChunks": 21,
+      "graphMs": 0.58
+    },
+    {
+      "id": "q-c-046",
+      "group": "c",
+      "seeds": 8,
+      "graphChunks": 29,
+      "newChunks": 20,
+      "graphMs": 0.72
+    },
+    {
+      "id": "q-c-047",
+      "group": "c",
+      "seeds": 8,
+      "graphChunks": 28,
+      "newChunks": 19,
+      "graphMs": 0.65
+    },
+    {
+      "id": "q-c-048",
+      "group": "c",
+      "seeds": 8,
+      "graphChunks": 31,
+      "newChunks": 21,
+      "graphMs": 0.73
+    },
+    {
+      "id": "q-c-049",
+      "group": "c",
+      "seeds": 7,
+      "graphChunks": 30,
+      "newChunks": 22,
+      "graphMs": 0.52
+    },
+    {
+      "id": "q-c-050",
+      "group": "c",
+      "seeds": 7,
+      "graphChunks": 32,
+      "newChunks": 24,
+      "graphMs": 0.57
+    },
+    {
+      "id": "q-c-051",
+      "group": "c",
+      "seeds": 7,
+      "graphChunks": 30,
+      "newChunks": 22,
+      "graphMs": 0.53
+    },
+    {
+      "id": "q-c-052",
+      "group": "c",
+      "seeds": 8,
+      "graphChunks": 29,
+      "newChunks": 20,
+      "graphMs": 0.54
+    },
+    {
+      "id": "q-c-053",
+      "group": "c",
+      "seeds": 8,
+      "graphChunks": 28,
+      "newChunks": 20,
+      "graphMs": 0.5
+    },
+    {
+      "id": "q-c-054",
+      "group": "c",
+      "seeds": 8,
+      "graphChunks": 28,
+      "newChunks": 20,
+      "graphMs": 0.59
+    },
+    {
+      "id": "q-c-055",
+      "group": "c",
+      "seeds": 8,
+      "graphChunks": 26,
+      "newChunks": 18,
+      "graphMs": 0.68
+    },
+    {
+      "id": "q-c-056",
+      "group": "c",
+      "seeds": 8,
+      "graphChunks": 26,
+      "newChunks": 17,
+      "graphMs": 0.85
+    },
+    {
+      "id": "q-c-057",
+      "group": "c",
+      "seeds": 7,
+      "graphChunks": 23,
+      "newChunks": 15,
+      "graphMs": 0.68
+    },
+    {
+      "id": "q-c-058",
+      "group": "c",
+      "seeds": 7,
+      "graphChunks": 25,
+      "newChunks": 19,
+      "graphMs": 0.56
+    },
+    {
+      "id": "q-c-059",
+      "group": "c",
+      "seeds": 7,
+      "graphChunks": 29,
+      "newChunks": 22,
+      "graphMs": 0.56
+    },
+    {
+      "id": "q-c-060",
+      "group": "c",
+      "seeds": 7,
+      "graphChunks": 24,
+      "newChunks": 17,
+      "graphMs": 0.57
+    },
+    {
+      "id": "q-x-061",
+      "group": "x",
+      "seeds": 0,
+      "graphChunks": 0,
+      "newChunks": 0,
+      "graphMs": 0.04
+    },
+    {
+      "id": "q-x-062",
+      "group": "x",
+      "seeds": 0,
+      "graphChunks": 0,
+      "newChunks": 0,
+      "graphMs": 0.04
+    },
+    {
+      "id": "q-x-063",
+      "group": "x",
+      "seeds": 0,
+      "graphChunks": 0,
+      "newChunks": 0,
+      "graphMs": 0.04
+    },
+    {
+      "id": "q-x-064",
+      "group": "x",
+      "seeds": 0,
+      "graphChunks": 0,
+      "newChunks": 0,
+      "graphMs": 0.05
+    },
+    {
+      "id": "q-x-065",
+      "group": "x",
+      "seeds": 0,
+      "graphChunks": 0,
+      "newChunks": 0,
+      "graphMs": 0.04
+    },
+    {
+      "id": "q-x-066",
+      "group": "x",
+      "seeds": 0,
+      "graphChunks": 0,
+      "newChunks": 0,
+      "graphMs": 0.04
+    }
+  ],
+  "latency": {
+    "p50Ms": 0.65,
+    "p95Ms": 1.08
+  },
+  "avgNewChunks": 13.73
+}

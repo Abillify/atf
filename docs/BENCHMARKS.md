@@ -38,6 +38,7 @@ vectors, the local run of 2026-11-11 measures only the scorers themselves.
 | [`benchmarks/2026-12-11-a586afed/`](benchmarks/2026-12-11-a586afed/) | changes on top of `a586afed` (v0.34.0), before they were committed | 2026-12-11 | Retrieval, abstention, answers and load (JSON), local machine, with local models |
 | [`benchmarks/2026-12-13-9e6466c1/`](benchmarks/2026-12-13-9e6466c1/) | `9e6466c1` (on `feat/sota-hardening`, unreleased) | 2026-12-13 | Row level security: recall and latency, RLS on vs off, two tenants (JSON), local machine, shared embedding server |
 | [`benchmarks/2026-12-14-e5ff5047/`](benchmarks/2026-12-14-e5ff5047/) | `e5ff5047` (on `feat/sota-hardening`, unreleased) | 2026-12-14 | Ingest-time injection classification: regex vs classifier vs both, precision/recall (JSON), local machine, local OpenAI-compatible classifier. The classifier endpoint is recorded as `127.0.0.1` here; the run reached it over the LAN, which is not a published address |
+| [`benchmarks/2026-12-14-054623b2/`](benchmarks/2026-12-14-054623b2/) | `054623b2` (on `feat/sota-hardening`, unreleased) | 2026-12-14 | Multi-hop entity-graph prototype (WS-19): extraction report (tokens, entities, relations) and fusion reports per seed-kind variant (JSON), local machine, local OpenAI-compatible answer model |
 
 `810a20b824e60ccde82e278a4a69e5473f1ba609` (shortened to `810a20b8` throughout)
 is the `v0.25.6` release commit and the base of the branch this document was
@@ -686,6 +687,190 @@ budget truncated the JSON on the highest-risk chunks and left them unclassified
 `INJECTION_CLASSIFIER_URL` at a reasoning model must size the completion for the
 chain of thought, not just the JSON; a budget tuned for a non-reasoning model
 will under-classify exactly the attacks that matter, and fail open doing it.
+
+## Results: multi-hop entity-graph retrieval (prototype)
+
+`ROADMAP.md` WS-19 asks whether an entity/relation index beats hybrid search
+plus rerank on corpora with many cross-references. Decision D-06 fixes the bar
+before measuring: **+5 percentage points Recall@10 and +3 pp answer correctness
+on the multi-hop set, with graph-leg latency p95 under +150 ms**, plus the
+extraction cost per 1 000 pages — Artur can decline even if quality passes. This
+section is the Phase A measurement that decision consumes. Nothing here is in
+product code: the rig lives in `../scripts/eval/graph-extract.ts`,
+`../scripts/eval/graph-retrieval.ts` and `../scripts/eval/graph-answers.ts`, and
+it reads two scratch tables (`proto_entities`, `proto_relations`) that no
+product path writes.
+
+**Setup.** The corpus is the WS19-T01 synthetic set: 8 German process documents,
+66 pages, 51 chunks, with explicit cross-references ("siehe Prozess X,
+Abschnitt 3"), term definitions in a shared glossary document, and 66 questions
+in four groups — `g` (glossary hop), `m` (two documents), `c` (three-document
+chain with no anchor document named in the question), `x` (unanswerable). The
+baseline is the best configuration from WS19-T02, hybrid search with rerank,
+captured per question (`multihop-capture.hybrid-rerank.json` in the run
+directory). Both arms of every comparison below are the *same* captured list;
+the graph leg is added on top and fused by reciprocal-rank fusion (k=60, top 10).
+Raw files: [`benchmarks/2026-12-14-054623b2/`](benchmarks/2026-12-14-054623b2/),
+commit `054623b2`, 2026-12-14, local machine, answer model `Qwen3.8-Flash-Next`
+on a local OpenAI-compatible endpoint recorded here only by name.
+
+**The graph leg is built the cheap way.** Entities and relations are extracted
+once per chunk by one LLM call each, with a JSON schema, and stored. At query
+time a question seeds the graph by dictionary match on the normalised entity
+names — deterministic, no model call, no per-question cost — and a recursive CTE
+expands it to depth 2.
+
+### Retrieval: seed kind decides everything
+
+| Seed kind | R@5 | R@10 | MRR | nDCG@10 | Full@10 | g | m | c |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| none (baseline) | 78.6 % | 86.7 % | 0.992 | 80.9 % | 63.3 % | 95.8 % | 94.4 % | 66.7 % |
+| all kinds | 70.6 % | 79.7 % | 0.931 | 74.9 % | 51.7 % | 100.0 % | 69.4 % | 63.0 % |
+| document | 53.3 % | 78.9 % | 0.770 | 62.8 % | 50.0 % | 93.8 % | 75.0 % | 63.0 % |
+| term | 70.8 % | 85.8 % | 0.878 | 75.9 % | 61.7 % | 100.0 % | 86.1 % | 66.7 % |
+| section + term | 74.7 % | 85.8 % | 0.951 | 79.9 % | 61.7 % | 100.0 % | 86.1 % | 66.7 % |
+| **section** | **76.4 %** | **90.6 %** | 0.969 | **82.0 %** | **73.3 %** | **100.0 %** | 94.4 % | **74.1 %** |
+
+**Naive fusion is worse than no graph at all.** Fusing every seed kind costs 7
+points of Recall@10 (86.7 % → 79.7 %) and 12 points of full coverage. The reason
+is flood, not reachability: a `document` seed matches the referenced document by
+title and pulls in *every* chunk of it, so 13.7 new chunks per question arrive
+with equal footing and push real hits out of the top 10. Across the 18 `c`
+questions the graph contributed 89 chunks for one base document, 81 for another,
+79 for a third. The expected pages were in the graph — 33 of 36 cross-document
+expected pages are reachable at depth 2 — sitting at a mean rank of 30.
+
+**What makes the leg useful is precision of the seed, not size of the graph.**
+Section seeds are the explicit "Dokument X, Abschnitt Y" cross-reference form:
+document-local, few, and exactly the relation a multi-hop question follows.
+Restricting the leg to them cuts the new chunks per question from 13.7 to 2.68
+and turns a 7-point loss into a 3.9-point gain. `term` seeds alone are neutral
+(85.8 %), and adding them to section seeds costs 4.8 points — the glossary terms
+are shared across all eight documents, so they reintroduce the flood. This is
+the finding worth keeping: an entity graph is only as good as the discipline
+about which entities may start a walk.
+
+**Against D-06.** Recall@10 improves by **+3.9 pp** (86.7 % → 90.6 %) — below
+the +5 pp bar. Where it lands is uneven and that is the interesting part: the
+target group `c` gains **+7.4 pp** (66.7 % → 74.1 %), `g` reaches 100 %, `m` is
+unchanged, and full coverage — every expected page of every hop inside the top
+10 — gains **+10.0 pp** (63.3 % → 73.3 %), which is the metric a multi-hop
+question actually needs. Two numbers move the wrong way and are stated as such:
+Recall@5 drops 2.2 pp (78.6 % → 76.4 %) and MRR drops 0.023. The graph leg
+contributes strong candidates that land just outside the top 5 rather than at
+the top, so the deeper cutoff is where the benefit lives.
+
+**Latency is a non-issue.** The graph leg costs p50 0.30 ms and p95 0.62 ms per
+question — one SQL round trip against a local Postgres, far under the +150 ms
+allowance. It is not the constraint on this decision.
+
+### Extraction cost
+
+| Metric | Value |
+| --- | --- |
+| Chunks processed | 51 |
+| Extraction failures | 4 |
+| Entities extracted | 271 |
+| Relations extracted | 107 |
+| Prompt tokens | 24 351 |
+| Completion tokens | 201 747 |
+| Total tokens | 226 098 |
+| Corpus pages | 66 |
+| Tokens per 1 000 pages | ≈ 3.43 M |
+
+**The cost figure is a lower bound.** The run that produced it counted tokens
+only for chunks whose extraction parsed; the four failures and every retried
+attempt billed tokens that were not recorded. The rig now adds usage before the
+failure check, so a re-run reports the honest number — higher, by however much
+the failed attempts cost. Read 3.43 M tokens per 1 000 pages as the floor.
+
+**One provenance gap in this table, stated rather than papered over.** The
+committed `graph-extract.report.json` is the report of the run as it executed,
+and it carries `corpusPages: 0` and `tokensPer1000Pages: 0`: at that commit the
+page count was read from `vc_multihop` page columns that this corpus leaves
+NULL — the real pages live in the `chunk` JSONB. The SELECT is fixed in the
+rig, but the extraction was not run again just to fill the field, so the page
+count above (66) comes from the corpus itself, not from that file, and the
+per-1 000 figure is derived from the two. The token totals are the file's own.
+Every fusion report names its seed set in its own `seedKinds` field.
+
+**Completion dominates, and that is a reasoning-model artifact.** 89 % of the
+tokens are completion, because the extraction model thinks before it emits JSON
+and thinking bills against the same budget. A non-reasoning extraction model, or
+a shorter schema, is where the cost falls. At this ratio the extraction pass is
+not a cheap index build: 3.43 M tokens per 1 000 pages is the same order as
+answering every page once.
+
+### Answer-level A/B
+
+Both arms ask the same 66 questions with the same prompt and the same numbered
+passage shape; only the passages differ (captured list vs. captured list fused
+with the section-seed graph leg). Scored with the shared answer metrics.
+
+| Arm | Answered | Right source | Uncited | Declined | p50 | p95 |
+| --- | --- | --- | --- | --- | --- | --- |
+| capture | 86.7 % | 26.9 % | 0.0 % | 100.0 % | 14.8 s | 74.0 s |
+| fused (section) | 86.7 % | 26.9 % | 0.0 % | 100.0 % | 17.5 s | 64.1 s |
+
+Per group (answered / right source):
+
+| Group | capture | fused (section) |
+| --- | --- | --- |
+| g (n=24) | 91.7 % / 9.1 % | 100.0 % / 0.0 % |
+| m (n=18) | 88.9 % / 62.5 % | 88.9 % / 62.5 % |
+| c (n=18) | 77.8 % / 14.3 % | 66.7 % / 33.3 % |
+| x (n=6) | declined 100 % | declined 100 % |
+
+**The answer-level delta is zero.** Overall both arms answer 86.7 % and cite the
+right source 26.9 % of the time — the graph leg reshuffles *which* questions get
+answered and cited (in `c` it answers two fewer but cites the right source twice
+as often; in `g` it answers two more but cites the primary document never), and
+the reshuffle nets to exactly 0.0 pp on both metrics. Against D-06's +3 pp
+answer-correctness bar, this fails.
+
+**These absolute rates are not comparable to the WS19-T02 flow baseline.** That
+run went through the runtime's `multihop-answers` flow (its own prompt, sources
+plumbed by the flow) and scored 66.7 % answered / 95.0 % right source. This rig
+calls the model directly with a minimal cite-by-number prompt, so it answers more
+(86.7 %) and credits the right source far less (26.9 %): on a multi-hop set whose
+answers often live in the shared glossary, a model that cites the passage it
+actually read cites the glossary, not the question's primary document, and
+`rightSourceRate` only credits the primary. The two runs measure different
+pipelines and the gap is the pipeline, not a regression. What is valid here is the
+*within-rig* delta — same prompt, same model, same scorer, only the passages
+differ — and that delta is 0.0 pp. That is the number D-06's answer-correctness
+criterion consumes.
+
+**The latency columns are end-to-end answer time, not the graph leg.** They are
+dominated by the reasoning model's thinking (seconds), and the fused p95 (64.1 s)
+being *lower* than capture (74.0 s) is noise in thinking length, not a graph
+effect. The graph leg's own cost is the p95 0.62 ms in the retrieval table above.
+
+### Decision (D-06): No-Go
+
+| D-06 criterion | Bar | Measured (best variant) | Result |
+| --- | --- | --- | --- |
+| Recall@10 on the multi-hop set | +5 pp | +3.9 pp (86.7 % → 90.6 %) | **not met** |
+| Answer correctness on the multi-hop set | +3 pp | +0.0 pp (26.9 % → 26.9 %) | **not met** |
+| Graph-leg latency p95 | < +150 ms | +0.62 ms | met |
+| Extraction cost per 1 000 pages | report | ≈ 3.43 M tokens (lower bound) | reported |
+
+Two of three quality gates fail, so WS-19 does not enter the product per D-06;
+ADR 0074 is not written and Phase B (production integration) is cancelled. The
+decision is not close on the answer side: the graph leg changes *which* passages
+reach the model, and on this rig that changes nothing measurable about the
+answers. The retrieval side is closer — the target group `c` gains +7.4 pp and
+full coverage +10.0 pp — but the overall Recall@10 stays below the bar, and a
+gain that only appears on a subgroup cutoff was not what D-06 agreed to buy.
+
+What survives the No-Go is the transferable finding, recorded above: the value
+of a graph leg is decided by seed discipline, not graph size. Naive fusion of
+every matched entity is worse than no graph (−7 pp); restricting the walk to
+explicit section cross-references turns the same graph into +3.9 pp with 5×
+fewer injected chunks. If WS-19 is ever revisited — on a real corpus, with a
+non-reasoning extraction model, or with the seed discipline built into ingest —
+that is the measured starting point, and the 3.43 M tokens per 1 000 pages floor
+is the price to beat.
 
 ## Not measured
 
