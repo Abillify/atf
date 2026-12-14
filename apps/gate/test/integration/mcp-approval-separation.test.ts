@@ -9,6 +9,9 @@
  *  - `policies.approval.requireDifferentApprover` (off by default) is the
  *    separation of duties: the requester can not resolve its own request, and
  *    a different principal of the same tenant needs `approverScope`.
+ *  - Per-rule `approval.approvers` (ADR 0060) replaces the single switch with
+ *    `self` / `other` / `{min: n}` per tool; the strictest of rule, transmitted
+ *    rule and service default wins, and the first denial settles the request.
  */
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { Server } from "node:http";
@@ -35,7 +38,9 @@ function listen(app: Express): Promise<{ server: Server; port: number }> {
 
 const REQUESTER = "sep-requester";
 const APPROVER = "sep-approver";
+const APPROVER2 = "sep-approver-2";
 const NO_SCOPE = "sep-approver-without-scope";
+const BILLING = "sep-billing-approver";
 const OTHER_TENANT = "sep-approver-other-tenant";
 
 const TOOL = {
@@ -47,7 +52,11 @@ const TOOL = {
   inputSchema: { type: "object", properties: { id: { type: "integer" } }, required: [] },
 };
 
-function config(requireDifferentApprover: boolean, signingKey?: string) {
+function config(
+  requireDifferentApprover: boolean,
+  signingKey?: string,
+  options?: { ruleApproval?: Record<string, unknown>; ttlMs?: number },
+) {
   return AppConfigSchema.parse({
     server: { port: 3000 },
     tenantIsolation: { enabled: true, defaultTenantId: "default", claimNames: ["tenant"] },
@@ -71,6 +80,20 @@ function config(requireDifferentApprover: boolean, signingKey?: string) {
           },
           { token: NO_SCOPE, subject: "other", username: "other", scopes: ["tools:read"], claims: { tenant: "acme" } },
           {
+            token: APPROVER2,
+            subject: "approver2",
+            username: "approver2",
+            scopes: ["tools:read", "approvals:resolve"],
+            claims: { tenant: "acme" },
+          },
+          {
+            token: BILLING,
+            subject: "billing-approver",
+            username: "billing",
+            scopes: ["tools:read", "billing:approve"],
+            claims: { tenant: "acme" },
+          },
+          {
             token: OTHER_TENANT,
             subject: "approver",
             username: "approver",
@@ -86,12 +109,18 @@ function config(requireDifferentApprover: boolean, signingKey?: string) {
       defaultEffect: "allow",
       approval: {
         secret: "separation-approval-secret",
-        ttlMs: 300_000,
+        ttlMs: options?.ttlMs ?? 300_000,
         maxPending: 10,
         requireDifferentApprover,
         ...(signingKey !== undefined ? { signingKey } : {}),
       },
-      rules: [{ effect: "approval", match: { tool: "approved_orders" } }],
+      rules: [
+        {
+          effect: "approval",
+          match: { tool: "approved_orders" },
+          ...(options?.ruleApproval !== undefined ? { approval: options.ruleApproval } : {}),
+        },
+      ],
     },
   });
 }
@@ -572,5 +601,248 @@ describe("verifyApproval · self-resolved token through the real resolve path", 
       },
     });
     expect(await policy.verifyApproval(token, viewer, "approved_orders", { id: 7 }, undefined, false)).toBe(false);
+  });
+});
+
+/**
+ * ADR 0060 (WS05-T22): per-tool approver rules through the real router. The
+ * service switch stays off unless a test says otherwise, so every behaviour
+ * below comes from the rule alone — proving the rule replaces the switch
+ * per tool instead of riding on it.
+ */
+async function startRuleApp(options: {
+  ruleApproval?: Record<string, unknown>;
+  requireDifferentApprover?: boolean;
+  ttlMs?: number;
+}) {
+  const handle = await buildApp(
+    config(options.requireDifferentApprover ?? false, undefined, {
+      ...(options.ruleApproval !== undefined ? { ruleApproval: options.ruleApproval } : {}),
+      ...(options.ttlMs !== undefined ? { ttlMs: options.ttlMs } : {}),
+    }),
+    { db: new FakeDb({ main: [{ id: 7 }] }) },
+  );
+  const { server, port } = await listen(handle.app);
+  const rpc = (
+    token: string,
+    method: string,
+    params: Record<string, unknown> = {},
+    meta?: Record<string, unknown>,
+  ) =>
+    fetch(`http://127.0.0.1:${port}/mcp/v2026`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        "MCP-Protocol-Version": "2026-07-28",
+        "Mcp-Method": method,
+        ...(method === "tools/call" && typeof params.name === "string" ? { "Mcp-Name": params.name } : {}),
+        ...(method === "io.modelcontextprotocol/approvals/resolve" && typeof params.requestState === "string"
+          ? { "Mcp-Request-State": params.requestState }
+          : {}),
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method,
+        params,
+        _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", ...(meta ?? {}) },
+      }),
+    });
+  async function requestApproval(meta?: Record<string, unknown>): Promise<string> {
+    const response = await rpc(
+      REQUESTER,
+      "tools/call",
+      { name: "approved_orders", arguments: { id: 7 } },
+      meta,
+    );
+    const body = (await response.json()) as { result: { inputRequests: Array<{ requestState: string }> } };
+    return String(body.result.inputRequests[0]?.requestState);
+  }
+  const resolve = (
+    token: string,
+    requestState: string,
+    decision: "approved" | "denied" = "approved",
+  ) => rpc(token, "io.modelcontextprotocol/approvals/resolve", { requestState, decision });
+  const stop = async () => {
+    server.close();
+    await handle.shutdown();
+  };
+  return { handle, rpc, requestApproval, resolve, stop };
+}
+
+describe("approvals/resolve · per-tool approver rules (ADR 0060)", () => {
+  it("self: the requester confirms its own request even with the service switch off", async () => {
+    const app = await startRuleApp({ ruleApproval: { approvers: "self" } });
+    try {
+      const requestState = await app.requestApproval();
+      const resolved = await app.resolve(REQUESTER, requestState);
+      expect(resolved.status).toBe(200);
+      const { result } = (await resolved.json()) as { result: { decision: string; approvalToken?: string } };
+      expect(result.decision).toBe("approved");
+      expect(typeof result.approvalToken).toBe("string");
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it("other per rule beats the off switch: requester may deny but never approve", async () => {
+    const app = await startRuleApp({ ruleApproval: { approvers: "other" } });
+    try {
+      const own = await app.requestApproval();
+      const refused = await app.resolve(REQUESTER, own);
+      expect(refused.status).toBe(403);
+      expect(JSON.stringify(await refused.json())).toContain("different principal");
+      // The requester keeps its veto: a denial by it settles the request.
+      const denied = await app.resolve(REQUESTER, own, "denied");
+      expect(denied.status).toBe(200);
+      expect(((await denied.json()) as { result: { decision: string } }).result.decision).toBe("denied");
+      // A fresh request is approved by a different principal without any scope.
+      const fresh = await app.requestApproval();
+      const approved = await app.resolve(APPROVER, fresh);
+      expect(approved.status).toBe(200);
+      expect(
+        ((await approved.json()) as { result: { approvalToken?: string } }).result.approvalToken,
+      ).toBeDefined();
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it("{min:2} needs two distinct principals and mints the token only on the settling vote", async () => {
+    const app = await startRuleApp({ ruleApproval: { approvers: { min: 2 } } });
+    try {
+      const requestState = await app.requestApproval();
+      const first = await app.resolve(APPROVER, requestState);
+      expect(first.status).toBe(200);
+      const partial = (await first.json()) as {
+        result: { decision: string; approvalToken?: string; quorum?: { state: string; needed: number; received: number } };
+      };
+      expect(partial.result.approvalToken).toBeUndefined();
+      expect(partial.result.quorum).toEqual({ state: "pending", needed: 2, received: 1 });
+      // One counted vote is one audit record with status pending.
+      const pendingEvents = app.handle.bus
+        .recent()
+        .filter((e) => e.type === "approval_resolved" && e.status === "pending");
+      expect(pendingEvents.length).toBe(1);
+      const second = await app.resolve(APPROVER2, requestState);
+      expect(second.status).toBe(200);
+      const done = (await second.json()) as { result: { approvalToken?: string } };
+      expect(typeof done.result.approvalToken).toBe("string");
+      // The requester spends the quorum token exactly once.
+      const run = (await (
+        await app.rpc(REQUESTER, "tools/call", {
+          name: "approved_orders",
+          arguments: { id: 7 },
+          _meta: { "io.modelcontextprotocol/approvalToken": done.result.approvalToken },
+        })
+      ).json()) as { result: { resultType: string } };
+      expect(run.result.resultType).toBe("complete");
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it("Doppelstimme: the same principal can not vote twice", async () => {
+    const app = await startRuleApp({ ruleApproval: { approvers: { min: 2 } } });
+    try {
+      const requestState = await app.requestApproval();
+      expect((await app.resolve(APPROVER, requestState)).status).toBe(200);
+      const replay = await app.resolve(APPROVER, requestState);
+      expect(replay.status).toBe(404);
+      // The duplicate did not consume the request: the second approver still settles it.
+      expect((await app.resolve(APPROVER2, requestState)).status).toBe(200);
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it("deny-wins: the first eligible denial settles and later votes are gone", async () => {
+    const app = await startRuleApp({ ruleApproval: { approvers: { min: 2 } } });
+    try {
+      const requestState = await app.requestApproval();
+      expect((await app.resolve(APPROVER, requestState)).status).toBe(200);
+      const denied = await app.resolve(APPROVER2, requestState, "denied");
+      expect(denied.status).toBe(200);
+      expect(((await denied.json()) as { result: { decision: string } }).result.decision).toBe("denied");
+      // Even a would-be quorum cannot outvote the denial.
+      expect((await app.resolve(BILLING, requestState)).status).toBe(404);
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it("an expired request can not be resolved (timeout is a denial, fail closed)", async () => {
+    const app = await startRuleApp({ ruleApproval: { approvers: { min: 2 } }, ttlMs: 10 });
+    try {
+      const requestState = await app.requestApproval();
+      await Bun.sleep(30);
+      expect((await app.resolve(APPROVER, requestState)).status).toBe(404);
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it("a rule scope restricts who may approve and who sees the request in the inbox", async () => {
+    const app = await startRuleApp({ ruleApproval: { approvers: "other", scope: "billing:approve" } });
+    try {
+      const requestState = await app.requestApproval();
+      const refused = await app.resolve(APPROVER, requestState);
+      expect(refused.status).toBe(403);
+      expect(JSON.stringify(await refused.json())).toContain("billing:approve");
+      // Visibility follows the same scope, not the service switch (which is off).
+      const listAs = async (token: string) => {
+        const body = (await (await app.rpc(token, "io.modelcontextprotocol/approvals/list", {})).json()) as {
+          result: { approvals: Array<{ requestState: string }> };
+        };
+        return body.result.approvals.some((entry) => entry.requestState === requestState);
+      };
+      expect(await listAs(BILLING)).toBe(true);
+      expect(await listAs(REQUESTER)).toBe(true);
+      expect(await listAs(APPROVER)).toBe(false);
+      const approved = await app.resolve(BILLING, requestState);
+      expect(approved.status).toBe(200);
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it("a rule the Runtime transmits stricter than the Gate's own raises the quorum", async () => {
+    // The Gate rule has no approver declaration (service switch off) — the
+    // transmitted rule from the transaction metadata is what tightens it.
+    const app = await startRuleApp({});
+    try {
+      const meta = {
+        "transaction/requiredApproverRule": JSON.stringify({ approvers: { min: 2 }, scopes: [] }),
+      };
+      const requestState = await app.requestApproval(meta);
+      const first = (await (await app.resolve(APPROVER, requestState)).json()) as {
+        result: { quorum?: { state: string; needed: number; received: number } };
+      };
+      expect(first.result.quorum).toEqual({ state: "pending", needed: 2, received: 1 });
+      const second = (await (await app.resolve(APPROVER2, requestState)).json()) as {
+        result: { approvalToken?: string };
+      };
+      expect(typeof second.result.approvalToken).toBe("string");
+    } finally {
+      await app.stop();
+    }
+  });
+
+  it("a malformed transmitted rule fails closed to the Gate's own rule", async () => {
+    const app = await startRuleApp({});
+    try {
+      // No rule on the Gate, garbage transmitted → legacy self-resolve flow.
+      const requestState = await app.requestApproval({
+        "transaction/requiredApproverRule": "not-json",
+      });
+      const resolved = await app.resolve(REQUESTER, requestState);
+      expect(resolved.status).toBe(200);
+      expect(
+        ((await resolved.json()) as { result: { approvalToken?: string } }).result.approvalToken,
+      ).toBeDefined();
+    } finally {
+      await app.stop();
+    }
   });
 });
