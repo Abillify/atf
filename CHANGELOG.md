@@ -31,6 +31,11 @@ releases:
   TLS key pairs, Gate audiences) is checked in one pass before anything is
   written. The environment remains the runtime interface — services read the
   same variables, they are now generated from one source instead of hand-kept.
+  `bun run atf-doctor --manifest atf.yaml` renders internally and probes every
+  service of the deployment in one run, and
+  [`deploy/examples/atf.yaml`](deploy/examples/atf.yaml) is the declared form
+  of the quickstart stack; [docs/DEPLOYMENT-MANIFEST.md](docs/DEPLOYMENT-MANIFEST.md)
+  is the operator guide.
 - **Search** (ADR 0061): the row-level-security infrastructure for tenant-scoped
   database access. `withTenantClient(scope, op)` runs a query inside a
   transaction that sets `app.current_tenant` (or the explicit operator GUC) and
