@@ -48,6 +48,7 @@ import {
   normalizeNodeApprovalEntries,
   resolveEffectiveRule,
 } from "./approver-rule.js";
+import type { RequiredApproverRule } from "@atf/transaction-contract";
 import { applyStickyArgs, resolveForcedToolArgs } from "./tool-args-merge.js";
 import { getPiiContextScope, getPiiToolBoundary } from "./pii-tool-boundary.js";
 import { hasFindings } from "./output-guardrails.js";
@@ -780,6 +781,10 @@ export async function buildAiTools(
         // Id of the pending approval a human decided for this call — written
         // to assistant_tool_journal.approval_id (N-29).
         let localApprovalId: string | undefined;
+        // The effective approver rule (ADR 0060, WS05-T21): carried onto the
+        // transaction envelope so the Gate demands at least this much
+        // separation for the remote approval of the same call.
+        let requiredApproverRule: RequiredApproverRule | undefined;
         if (
           approval !== undefined &&
           (approval.gate.requires(toolRef, node.config) ||
@@ -807,6 +812,10 @@ export async function buildAiTools(
             toolOptions.toolCallId,
             approverRuleTrace(effective),
           );
+          requiredApproverRule = {
+            approvers: effective.rule.approvers,
+            scopes: effective.rule.scopes,
+          };
           const decision = await callApproval.gate(approval.gate).request(
             {
               executionId: ctx.executionId,
@@ -959,6 +968,9 @@ export async function buildAiTools(
                     mcpWrapper.forwardsCallerSession?.(serverName) ?? true,
                   ...(targetUserId !== undefined
                     ? { userId: targetUserId }
+                    : {}),
+                  ...(requiredApproverRule !== undefined
+                    ? { requiredApproverRule }
                     : {}),
                 },
               )

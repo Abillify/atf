@@ -29,6 +29,23 @@ export const DelegationHopSchema = z.object({
   scopes: z.array(z.string()),
   delegatedAt: z.number(),
 });
+/**
+ * The approver rule a Runtime requires for the approval of the gated action
+ * this envelope belongs to (ADR 0060, WS05-T21). The Gate takes the maximum
+ * of its own matching rule and this transmitted one — a caller can demand
+ * MORE separation, never less. Optional: envelopes without it (every older
+ * issuer, and the base schema strips unknown keys) verify unchanged.
+ */
+export const RequiredApproverRuleSchema = z.object({
+  approvers: z.union([
+    z.literal("self"),
+    z.literal("other"),
+    z.object({ min: z.number().int().min(2).max(5) }).strict(),
+  ]),
+  scopes: z.array(z.string().min(1)).default([]),
+});
+export type RequiredApproverRule = z.infer<typeof RequiredApproverRuleSchema>;
+
 const TransactionEnvelopeBaseSchema = z.object({
   version: z.literal(TRANSACTION_ENVELOPE_PROTOCOL_VERSION),
   iss: z.string().min(1),
@@ -50,6 +67,7 @@ const TransactionEnvelopeBaseSchema = z.object({
   dataClassification: z.string().optional(),
   actionContractHash: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
   evidenceContractHash: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+  requiredApproverRule: RequiredApproverRuleSchema.optional(),
   budget: TransactionBudgetSchema,
   delegationChain: z.array(DelegationHopSchema),
 });

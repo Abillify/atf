@@ -87,6 +87,7 @@ export {
 } from "./client-errors.js";
 export {
   buildTransactionMeta,
+  REQUIRED_APPROVER_RULE_META_KEY,
 } from "./client-support.js";
 
 // ---------------------------------------------------------------------------

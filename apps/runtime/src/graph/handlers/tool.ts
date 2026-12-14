@@ -53,6 +53,7 @@ import {
   getTransactionOrchestrator,
   thrownToolOutcome,
 } from "../../transaction/orchestrator.js";
+import type { RequiredApproverRule } from "@atf/transaction-contract";
 import { shouldIssueTransaction } from "../../transaction/capabilities.js";
 import {
   enrichToolArguments,
@@ -264,6 +265,10 @@ export function createToolNodeHandler(
       let page = 0;
       let fetched = 0;
       let skipTool = false;
+      // The effective approver rule resolved on the first page (ADR 0060,
+      // WS05-T21). Carried onto the transaction envelope so the Gate demands
+      // at least this much separation; set only when this call needs approval.
+      let requiredApproverRule: RequiredApproverRule | undefined;
 
       // Pagination loop: one iteration == one tool call. Approval/authz gates
       // run only on the first page (later pages differ solely by offset).
@@ -371,6 +376,13 @@ export function createToolNodeHandler(
                 toolCallId,
                 approverRuleTrace(effective),
               );
+              // ADR 0060 (WS05-T21): the same rule travels to the Gate on the
+              // transaction envelope, so a remote approval can never demand
+              // less separation than the flow graph did.
+              requiredApproverRule = {
+                approvers: effective.rule.approvers,
+                scopes: effective.rule.scopes,
+              };
               const decision = await callApproval.gate(approvalGate).request(
                 {
                   executionId: runtime.ctx.executionId,
@@ -571,6 +583,9 @@ export function createToolNodeHandler(
                     true,
                   ...(targetUserId !== undefined
                     ? { userId: targetUserId }
+                    : {}),
+                  ...(requiredApproverRule !== undefined
+                    ? { requiredApproverRule }
                     : {}),
                 },
               )

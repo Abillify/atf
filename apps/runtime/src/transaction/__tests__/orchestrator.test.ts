@@ -144,6 +144,30 @@ describe("transaction orchestrator", () => {
     await invocation.complete("committed");
   });
 
+  test("carries the required approver rule onto the envelope and the returned meta (ADR 0060)", async () => {
+    const orchestrator = createTransactionOrchestrator({ env });
+    if (orchestrator === undefined) throw new Error("expected orchestrator");
+    const invocation = await orchestrator.begin(ctx, "records", "records/write", "inv-rule", {
+      requiredApproverRule: { approvers: { min: 2 }, scopes: ["approvals:resolve"] },
+    });
+    const claims = decodeJwt(invocation.transaction?.token ?? "");
+    expect(claims.requiredApproverRule).toEqual({
+      approvers: { min: 2 },
+      scopes: ["approvals:resolve"],
+    });
+    expect(invocation.transaction?.requiredApproverRule).toEqual({
+      approvers: { min: 2 },
+      scopes: ["approvals:resolve"],
+    });
+    await invocation.complete("committed");
+
+    // Without the option the claim is absent, so older envelopes are unchanged.
+    const plain = await orchestrator.begin(ctx, "records", "records/search", "inv-no-rule");
+    expect(decodeJwt(plain.transaction?.token ?? "")).not.toHaveProperty("requiredApproverRule");
+    expect(plain.transaction).not.toHaveProperty("requiredApproverRule");
+    await plain.complete("committed");
+  });
+
   test("copies scopes from only the configured JWT claims", async () => {
     const orchestrator = createTransactionOrchestrator({
       env: { ...env, AGENT_TRANSACTION_SCOPE_CLAIMS: "tools, kb, tools" },
