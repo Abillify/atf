@@ -593,10 +593,14 @@ export function findCedarVerifyBinary(startDir: string = process.cwd()): string 
   if (fromEnv !== undefined && fromEnv !== "") {
     return existsSync(fromEnv) ? fromEnv : undefined;
   }
-  const repoRoot = path.resolve(startDir, "..", "..", "..");
-  for (const profile of ["release", "debug"]) {
-    const candidate = path.join(repoRoot, "tools", "cedar-verify", "target", profile, "cedar-verify");
-    if (existsSync(candidate)) return candidate;
+  let dir = path.resolve(startDir);
+  for (;;) {
+    for (const profile of ["release", "debug"]) {
+      const candidate = path.join(dir, "tools", "cedar-verify", "target", profile, "cedar-verify");
+      if (existsSync(candidate)) return candidate;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
   }
-  return undefined;
 }
