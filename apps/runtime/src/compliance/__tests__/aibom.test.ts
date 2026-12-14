@@ -10,6 +10,7 @@ import { computeFlowDigest } from "../../graph/flow-revision.js";
 import {
   AIBOM_UNRESOLVED,
   aibomContentDigest,
+  aibomSerialNumberFromDigest,
   buildFlowAibom,
   collectFlowCollections,
   extractPromptOriginsFromSource,
@@ -293,6 +294,31 @@ describe("buildFlowAibom", () => {
     expect(JSON.stringify(a)).not.toBe(JSON.stringify(b));
     expect(aibomContentDigest(a)).toBe(aibomContentDigest(b));
     expect(aibomContentDigest(a)).toMatch(/^sha256:[a-f0-9]{64}$/);
+  });
+});
+
+describe("aibomSerialNumberFromDigest", () => {
+  test("is a RFC 4122 UUID derived from the flow digest", () => {
+    const flow = sampleFlow();
+    const serial = aibomSerialNumberFromDigest(computeFlowDigest(flow));
+    expect(serial).toMatch(
+      /^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    // Deterministic per revision, different across revisions.
+    expect(serial).toBe(aibomSerialNumberFromDigest(computeFlowDigest(flow)));
+    const other = structuredClone(flow) as FlowDefinition;
+    other.name = "Other";
+    expect(aibomSerialNumberFromDigest(computeFlowDigest(other))).not.toBe(serial);
+  });
+
+  test("a serial number derived this way satisfies the document schema", () => {
+    const flow = sampleFlow();
+    const doc = buildFlowAibom({
+      flow,
+      timestamp: TS,
+      serialNumber: aibomSerialNumberFromDigest(computeFlowDigest(flow)),
+    });
+    expect(FlowAibomSchema.safeParse(doc).success).toBe(true);
   });
 });
 

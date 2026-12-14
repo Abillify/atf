@@ -14,6 +14,7 @@
  *   test <flowId>         — Run a quick smoke-test against a running server
  *   verify-bundle <file>  — Verify a signed Evidence Bundle offline (no network)
  *   flows release <id>    — Run the flow's bench file against a server as a release gate
+ *   aibom <id>            — Build the CycloneDX 1.6 AI bill of materials of a flow revision
  *   bench capture         — Turn recorded executions into bench cases for flows release
  *
  * Usage:
@@ -93,6 +94,16 @@ import {
   parseEvidenceSigningKey,
   type Ed25519EvidenceKey,
 } from "../src/observability/evidence-key.js";
+import {
+  aibomContentDigest,
+  aibomSerialNumberFromDigest,
+  buildFlowAibom,
+  extractPromptOriginsFromSource,
+  signFlowAibom,
+} from "../src/compliance/aibom.js";
+import { canonicalizeForBundleHash } from "../src/observability/evidence-bundle.js";
+import { COMPLIANCE_NONE_MARKER, sha256Canonical, sha256Hex } from "../src/receipts/receipt-builder.js";
+import { createToolAuthzEngine } from "../src/graph/tool-authz.js";
 import type { FlowDefinition } from "../src/types/flow.js";
 import { ToolAuthzPolicySchema } from "../src/graph/tool-authz.js";
 import { collectCalls, suggestPolicy, type RecordedCall } from "../src/policy/policy-suggest.js";
@@ -155,6 +166,8 @@ interface ParsedArgs {
   signingKeyFile?: string;
   /** flows release: path the release receipt is written to. */
   out?: string;
+  /** flows aibom: release receipt file referenced as eval evidence in the AI-BOM. */
+  releaseReceiptFile?: string;
   /** citations impact: start of the window — RFC 3339 or relative "Nd". */
   since?: string;
   /** citations impact: restrict the report to one document base ref. */
@@ -225,6 +238,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (a === "--baseline" && i + 1 < args.length) { result.baseline = args[++i] ?? ""; i++; continue; }
     if (a === "--signing-key-file" && i + 1 < args.length) { result.signingKeyFile = args[++i] ?? ""; i++; continue; }
     if (a === "--out" && i + 1 < args.length) { result.out = args[++i] ?? ""; i++; continue; }
+    if (a === "--release-receipt" && i + 1 < args.length) { result.releaseReceiptFile = args[++i] ?? ""; i++; continue; }
     if (a === "--since" && i + 1 < args.length) { result.since = args[++i] ?? ""; i++; continue; }
     if (a === "--base-ref" && i + 1 < args.length) { result.baseRef = args[++i] ?? ""; i++; continue; }
     if (a === "--execution" && i + 1 < args.length) { result.executions.push(args[++i] ?? ""); i++; continue; }
@@ -1941,6 +1955,194 @@ async function cmdFlowsRelease(args: ParsedArgs): Promise<number> {
 }
 
 // ---------------------------------------------------------------------------
+// flows aibom
+// ---------------------------------------------------------------------------
+
+/**
+ * `aibom <flowId>` (alias `flows aibom`): build the CycloneDX 1.6 AI bill of
+ * materials (ADR-0069) of the flow revision in the flows directory. The document is
+ * deterministic apart from the generation timestamp; with
+ * `--signing-key-file` it is signed with the Ed25519 evidence key, exactly
+ * like a release receipt. Policy digests come from the flows directory
+ * (tool-authz.json, compliance-policy.*, guardrails.json), the eval evidence
+ * from `--release-receipt` — the facts the admin route cannot reach.
+ */
+async function cmdFlowsAibom(args: ParsedArgs): Promise<number> {
+  const flowId = args.positional[0];
+  if (!flowId) {
+    console.error(`${fail} aibom requires a flow id: aibom <flowId> --flows-dir <dir>`);
+    return 1;
+  }
+  const flowsDir = args.flowsDir;
+  if (!flowsDir) {
+    console.error(`${fail} aibom requires --flows-dir <dir>`);
+    return 1;
+  }
+  // Named-provider flows only validate when the provider registry is
+  // populated — same requirement as `validate` and `flows release`.
+  registerProvidersFromEnv();
+
+  const flowPath = resolveConfigFile(flowsDir, flowId);
+  if (flowPath === null) {
+    console.error(`${fail} Flow file not found for ${flowId} in ${flowsDir}`);
+    return 1;
+  }
+  // Source form (prompt includes still markers) for prompt file origins;
+  // resolved form (what the runtime executes) for the BOM itself.
+  const rawSource = loadFlowFile(flowPath);
+  let flow: FlowDefinition;
+  try {
+    flow = resolveFlowFile(flowPath);
+  } catch (err) {
+    console.error(`${fail} Flow ${flowId} does not resolve: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+  const flowDigest = computeFlowDigest(flow);
+
+  const readJsonFile = (file: string): unknown => {
+    const text = fs.readFileSync(file, "utf8");
+    return /\.ya?ml$/i.test(file) ? (parseFlowFile(file) as unknown) : JSON.parse(text);
+  };
+
+  // Policy digests (WS14-T07): the same sources the runtime loads from the
+  // flows directory. A missing file is an honest `unresolved`, never a guess.
+  let toolAuthz: string | undefined;
+  let approverRules: unknown;
+  const authzFile = path.join(flowsDir, "tool-authz.json");
+  if (fs.existsSync(authzFile)) {
+    try {
+      const policyRaw = readJsonFile(authzFile);
+      toolAuthz = createToolAuthzEngine(policyRaw).policyHash();
+      // Approver rules (ADR 0060) live inside the tool policy as
+      // `rules[].approval`; their identity is the canonical set of rules.
+      const rules = Array.isArray((policyRaw as { rules?: unknown }).rules)
+        ? ((policyRaw as { rules: unknown[] }).rules as Array<{ approval?: unknown }>)
+        : [];
+      const approvals = rules
+        .map((r) => r.approval)
+        .filter((a): a is Record<string, unknown> => a !== null && typeof a === "object");
+      if (approvals.length > 0) {
+        approverRules = [...new Set(approvals.map((a) => canonicalizeForBundleHash(a)))]
+          .sort()
+          .map((c) => JSON.parse(c) as unknown);
+      }
+    } catch (err) {
+      console.error(`${warn} tool-authz.json unreadable, digest stays unresolved: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  let compliance: string;
+  const complianceFile = resolveConfigFile(flowsDir, "compliance-policy");
+  if (complianceFile !== null) {
+    try {
+      compliance = sha256Canonical(resolvePolicyChain(flowsDir, complianceFile).policy);
+    } catch (err) {
+      console.error(`${warn} compliance policy unreadable, marker recorded: ${err instanceof Error ? err.message : String(err)}`);
+      compliance = COMPLIANCE_NONE_MARKER;
+    }
+  } else {
+    compliance = COMPLIANCE_NONE_MARKER;
+  }
+  let guardrails: unknown;
+  const guardrailsFile = path.join(flowsDir, "guardrails.json");
+  if (fs.existsSync(guardrailsFile)) {
+    try {
+      guardrails = readJsonFile(guardrailsFile);
+    } catch (err) {
+      console.error(`${warn} guardrails.json unreadable, digest stays unresolved: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // Deployment-wide embedding facts (ANNAHME WS14-T06): the same env the
+  // server reads, parsed defensively — a malformed value stays unresolved.
+  let embedding: { model?: string; dimension?: number } | undefined;
+  const embRaw = process.env["EMBEDDING_MODEL"];
+  if (embRaw !== undefined && embRaw.trim() !== "") {
+    try {
+      const parsed = JSON.parse(embRaw) as { model?: unknown };
+      if (typeof parsed.model === "string") {
+        embedding = { model: parsed.model };
+      }
+    } catch {
+      /* not JSON — leave unresolved rather than guessing */
+    }
+  }
+  const dimRaw = process.env["EMBEDDING_EXPECTED_DIMENSION"];
+  if (dimRaw !== undefined && dimRaw.trim() !== "") {
+    const dim = Number(dimRaw);
+    if (Number.isFinite(dim)) {
+      embedding = { ...(embedding ?? {}), dimension: dim };
+    }
+  }
+
+  // Eval evidence (WS14-T08): the last release receipt, identified by the
+  // digest of its canonical JSON (identity by hash, ADR-0069 D3).
+  let release: { receiptId: string; benchDigest?: string } | undefined;
+  if (args.releaseReceiptFile !== undefined && args.releaseReceiptFile !== "") {
+    let receiptRaw: unknown;
+    try {
+      receiptRaw = JSON.parse(fs.readFileSync(args.releaseReceiptFile, "utf8"));
+    } catch (err) {
+      console.error(`${fail} Failed to read release receipt ${args.releaseReceiptFile}: ${err instanceof Error ? err.message : String(err)}`);
+      return 1;
+    }
+    const benchDigest = (receiptRaw as { benchDigest?: unknown }).benchDigest;
+    release = {
+      receiptId: sha256Hex(canonicalizeForBundleHash(receiptRaw)),
+      ...(typeof benchDigest === "string" && benchDigest !== ""
+        ? { benchDigest }
+        : {}),
+    };
+  }
+
+  let doc = buildFlowAibom({
+    flow,
+    timestamp: new Date().toISOString(),
+    serialNumber: aibomSerialNumberFromDigest(flowDigest),
+    promptPaths: extractPromptOriginsFromSource(rawSource),
+    ...(embedding !== undefined ? { embedding } : {}),
+    policies: {
+      ...(toolAuthz !== undefined ? { toolAuthz } : {}),
+      compliance,
+      ...(guardrails !== undefined ? { guardrails } : {}),
+      ...(approverRules !== undefined ? { approverRules } : {}),
+    },
+    ...(release !== undefined ? { release } : {}),
+  });
+
+  if (args.signingKeyFile !== undefined && args.signingKeyFile !== "") {
+    let signingKey: Ed25519EvidenceKey | undefined;
+    try {
+      signingKey = parseEvidenceSigningKey(fs.readFileSync(args.signingKeyFile, "utf8").trim());
+    } catch (err) {
+      console.error(`${fail} Failed to read signing key ${args.signingKeyFile}: ${err instanceof Error ? err.message : String(err)}`);
+      return 1;
+    }
+    if (signingKey === undefined) {
+      console.error(`${fail} Signing key file ${args.signingKeyFile} is empty`);
+      return 1;
+    }
+    doc = signFlowAibom(doc, signingKey);
+  }
+
+  const digest = aibomContentDigest(doc);
+  if (args.out !== undefined && args.out !== "") {
+    try {
+      fs.writeFileSync(args.out, `${JSON.stringify(doc, null, 2)}\n`, "utf8");
+    } catch (err) {
+      console.error(`${fail} Failed to write AI-BOM ${args.out}: ${err instanceof Error ? err.message : String(err)}`);
+      return 1;
+    }
+  }
+  if (args.json || args.out === undefined || args.out === "") {
+    console.log(JSON.stringify(doc, null, 2));
+  }
+  if (!args.json) {
+    console.error(`${ok} AI-BOM for ${flowId} (${flowDigest}) · content digest ${digest}${args.out !== undefined && args.out !== "" ? ` · written to ${args.out}` : ""}${doc.signature !== undefined ? " · signed" : ""}`);
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
 // policy prove
 // ---------------------------------------------------------------------------
 
@@ -2174,6 +2376,7 @@ ${bold("Commands:")}
   ${bold("rls-setup")} [--confirm]            Onboard Row-Level Security (dry-run unless --confirm)
   ${bold("verify-bundle")} <bundle.json>      Verify a signed Evidence Bundle offline (--jwks Ed25519 / --secret legacy HMAC)
   ${bold("flows release")} <flowId>          Run a flow's bench file against a server as a release gate (--flows-dir, --base, --baseline; the flow's slo supplies thresholds the bench file omits)
+  ${bold("aibom")} <flowId>                Build the CycloneDX 1.6 AI bill of materials of a flow revision (--flows-dir, --signing-key-file, --release-receipt, --out; also as "flows aibom")
   ${bold("citations impact")}               List past answers whose cited passages changed or disappeared (--since, --base-ref)
   ${bold("bench capture")}                 Turn executions into bench cases for flows release (--execution or --rejected, --out, --append, --allow-raw)
   ${bold("policy suggest")}               Suggest a tool policy in observe mode from exported debug traces (--traces, --tools, --out)
@@ -2189,11 +2392,12 @@ ${bold("Options:")}
   --jwks <url|file>                 JWKS with the Ed25519 evidence key (verify-bundle; e.g. https://host/.well-known/atf-evidence-jwks.json)
   --kid <kid>                       Key id to select from the JWKS (verify-bundle; default: the bundle's kid)
   --secret <value>                  Legacy HMAC signing secret (verify-bundle; default: EVIDENCE_BUNDLE_SECRET/AUDIT_ANCHOR_SECRET env)
-  --flows-dir <dir>                 Directory with the flow and its bench/ file (flows release)
+  --flows-dir <dir>                 Directory with the flow and its bench/ file (flows release / aibom)
   --base <git-ref>                  Fail when the flow changed but metadata.version was not raised vs this ref (flows release)
   --baseline <receipt.json>         Previous release receipt; its pass rate must not be undercut (flows release)
-  --signing-key-file <file>         Ed25519 key file used to sign the release receipt (flows release)
-  --out <file>                      Path to write the release receipt to (flows release) / citation impact report (citations impact)
+  --signing-key-file <file>         Ed25519 key file used to sign the release receipt (flows release) or AI-BOM (aibom)
+  --out <file>                      Path to write the release receipt (flows release) / AI-BOM (aibom) / citation impact report (citations impact) to
+  --release-receipt <file>          Signed release receipt referenced as eval evidence (aibom)
   --since <90d|RFC3339>             Start of the citation impact window (citations impact; default: 90d)
   --base-ref <ref>                  Restrict the citation impact to one document (citations impact)
   --execution <id>                  Execution to capture, repeatable (bench capture)
@@ -2226,6 +2430,7 @@ ${bold("Examples:")}
   bun run scripts/cli.ts verify-bundle bundle.json --secret my-signing-secret
   bun run scripts/cli.ts flows release my-flow --flows-dir flows --server http://localhost:3000
   bun run scripts/cli.ts flows release my-flow --flows-dir flows --base origin/main --baseline release-receipt.json
+  bun run scripts/cli.ts aibom my-flow --flows-dir flows --out my-flow.aibom.json
   bun run scripts/cli.ts citations impact --server https://aiperator.example.com --token sk-... --since 30d
   bun run scripts/cli.ts citations impact --base-ref doc-42 --out citation-impact.json
   bun run scripts/cli.ts bench capture --execution 0f2a... --out flows/bench/my-flow.bench.yaml
@@ -2274,12 +2479,18 @@ async function main(): Promise<void> {
     case "verify-bundle":
       exitCode = await cmdVerifyBundle(args);
       break;
+    case "aibom":
+      // Plan wording is `atf aibom <flow>`; `flows aibom` is the same command.
+      exitCode = await cmdFlowsAibom(args);
+      break;
     case "flows": {
       const sub = args.positional.shift();
       if (sub === "release") {
         exitCode = await cmdFlowsRelease(args);
+      } else if (sub === "aibom") {
+        exitCode = await cmdFlowsAibom(args);
       } else {
-        console.error(`${fail} Unknown flows subcommand: ${sub ?? "(none)"} — expected "release"`);
+        console.error(`${fail} Unknown flows subcommand: ${sub ?? "(none)"} — expected "release" or "aibom"`);
         showHelp();
         exitCode = 1;
       }

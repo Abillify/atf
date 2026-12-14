@@ -918,6 +918,7 @@ export async function registerManagementRoutes(
       auditLog,
       appConfig: config,
       getCompliancePolicy,
+      ...(evidenceKey !== undefined ? { evidenceKey } : {}),
       ...(replayStore !== undefined
         ? {
             simulation: {

@@ -54,6 +54,34 @@ import { sha256Hex } from "../receipts/receipt-builder.js";
 export const AIBOM_UNRESOLVED = "unresolved";
 
 /**
+ * Deterministic `urn:uuid:` serial number derived from a flow digest (its
+ * first 128 bits with RFC 4122 version/variant bits set): re-generating the
+ * AI-BOM of the same flow revision yields the same serial number, while two
+ * revisions differ.
+ */
+export function aibomSerialNumberFromDigest(flowDigest: string): string {
+  const hex = (flowDigest.startsWith("sha256:") ? flowDigest.slice(7) : flowDigest)
+    .toLowerCase()
+    .replace(/[^0-9a-f]/g, "")
+    .padEnd(32, "0")
+    .slice(0, 32);
+  // RFC 4122 variant bits: the high bits of the clock-seq byte become 10xx,
+  // so the byte is (b & 0x3f) | 0x80 — kept as two hex digits, followed by
+  // the original low byte to fill the four-digit clock-seq field.
+  const variantByte = (((parseInt(hex.slice(16, 18), 16) & 0x3f) | 0x80)
+    .toString(16)
+    .padStart(2, "0"));
+  const uuid = [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `5${hex.slice(13, 16)}`, // version 5 (name-derived, like RFC 4122 v5)
+    `${variantByte}${hex.slice(18, 20)}`,
+    hex.slice(20, 32),
+  ].join("-");
+  return `urn:uuid:${uuid}`;
+}
+
+/**
  * The `#[[file:<relPath>]]` prompt-include marker, as resolved by
  * `graph/flow-parser/normalize.ts`. The loaded definition carries the inlined
  * content; the SOURCE form still carries the marker, which is where prompt
