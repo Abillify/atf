@@ -44,6 +44,7 @@ import {
   type ApprovalDecision,
 } from "./approval-gate.js";
 import {
+  approverRuleTrace,
   normalizeNodeApprovalEntries,
   resolveEffectiveRule,
 } from "./approver-rule.js";
@@ -306,6 +307,19 @@ export async function buildAiTools(
       toolRef: string,
       args: Record<string, unknown>,
     ) => void | Promise<void>;
+    /**
+     * Records the effective approver rule (ADR 0060 point 7, WS05-T18) that
+     * gated a local pre-action approval onto the owning debug-trace tool
+     * call. Called right after the rule is resolved, before the gate runs, so
+     * a denial or timeout still shows WHO had to decide. No-op without a
+     * debug store.
+     */
+    onToolApprovalRule?: (
+      toolCallId: string,
+      rule: NonNullable<
+        import("../types/debug-trace.js").DebugToolCall["approval_rule"]
+      >,
+    ) => void;
     executeToolCall?: (
       toolCallId: string,
       toolRef: string,
@@ -787,6 +801,12 @@ export async function buildAiTools(
             serviceDefault:
               approval.gate.serviceDefaultRule ?? { approvers: "self" },
           });
+          // ADR 0060 point 7 (WS05-T18): the agent-loop tool step records the
+          // rule before the gate runs, like the tool node handler.
+          opts?.onToolApprovalRule?.(
+            toolOptions.toolCallId,
+            approverRuleTrace(effective),
+          );
           const decision = await callApproval.gate(approval.gate).request(
             {
               executionId: ctx.executionId,

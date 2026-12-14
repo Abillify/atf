@@ -595,6 +595,30 @@ export interface DebugToolCall {
    * `information_flow` field; the trace is the single plumbing path.
    */
   argument_policy?: import("../receipts/types.js").ReceiptInformationFlowEntry["args"];
+  /**
+   * The effective approver rule (ADR 0060) that gated THIS call, recorded
+   * when the human-in-the-loop gate was consulted for it. `approvers` says
+   * WHO had to decide (`self` / `other` / `{min:n}`), `scopes` the
+   * authorities every contributing declaration required together, and
+   * `sources` each declaration the rule was derived from (node entry, global
+   * list, tool-authz rule, service default) — the same evidence the audit
+   * entry and the receipt carry (ADR 0060 point 7). Absent when the call was
+   * never gated (no approval needed, or the gate is off), so a step that ran
+   * ungated is distinguishable from one gated under the default `self`.
+   */
+  approval_rule?: {
+    approvers: "self" | "other" | { min: number };
+    scopes: string[];
+    sources?: Array<{
+      origin: "node" | "global" | "tool-authz" | "service-default";
+      pattern?: string;
+      ruleId?: string;
+      rule?: {
+        approvers: "self" | "other" | { min: number };
+        scope?: string;
+      };
+    }>;
+  };
   /** Execution wall-clock time in seconds (rounded to 3 decimal places). */
   exec_time_seconds?: number;
   /** ISO-8601 timestamp when the tool call was initiated. */

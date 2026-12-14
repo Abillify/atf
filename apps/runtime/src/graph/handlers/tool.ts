@@ -41,6 +41,7 @@ import { toolFailureClassFromContent } from "../message-mapping.js";
 import { approvalForCall } from "../call-approval.js";
 import { approvalOwnerKey, approvalRequestedBy, approvalRequesterIds } from "../approval-gate.js";
 import {
+  approverRuleTrace,
   normalizeNodeApprovalEntries,
   resolveEffectiveRule,
 } from "../approver-rule.js";
@@ -363,6 +364,13 @@ export function createToolNodeHandler(
                 serviceDefault:
                   approvalGate.serviceDefaultRule ?? { approvers: "self" },
               });
+              // ADR 0060 point 7 (WS05-T18): the tool step records WHO had to
+              // decide before the gate is consulted, so a denial or timeout
+              // still shows the rule that was in force on this call.
+              runtime.onToolApprovalRule?.(
+                toolCallId,
+                approverRuleTrace(effective),
+              );
               const decision = await callApproval.gate(approvalGate).request(
                 {
                   executionId: runtime.ctx.executionId,
