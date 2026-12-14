@@ -70,6 +70,7 @@ bun run supply-chain:check      # third-party notices and SBOM are current
 bun run config-reference:check  # docs/CONFIGURATION.md is regenerated
 bun run flow-reference:check    # docs/FLOWS.md is regenerated
 bun run route-reference:check   # the route table in ARCHITECTURE.md is regenerated
+bun run compat-reference:check  # docs/COMPATIBILITY.md is regenerated from the version constants
 bun run openapi:check           # docs/openapi/*.json match the servers
 bun run check:links
 bun run check:workspace-counts
@@ -162,6 +163,32 @@ the result blind; if the cherry-pick is not clean and the conflict is not obviou
 backport and re-submit a minimal fix for the branch instead. A patch release is tagged from
 the maintenance branch like any release (`vX.Y.Z` with the branch's `package.json` version);
 the release workflow checks ancestry and green CI against the tagged branch.
+
+## Release notes
+
+The release notes of a version are its own `CHANGELOG.md` section — the release workflow
+extracts exactly that section and fails when it is missing or empty. Every version section
+therefore starts with a **Compatible with** block stating the mixed-version window this
+release operates in (ADR 0066), so an operator reading only the release page can decide
+whether a rolling upgrade is safe:
+
+```markdown
+## [0.38.0] - 2026-12-22
+
+### Compatible with
+
+This release runs beside ATF services on `0.36.x`–`0.40.x` (same major, at most two
+minor versions apart; before 1.0.0 only the same minor). Contract wire versions and
+the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md), which is
+generated from the same constants the runtime peer check (`PEER_HEALTH_URLS`) applies.
+Wire changes to a cross-service contract are listed under **Breaking** below and need
+an `docs/UPGRADE.md` section.
+```
+
+Fill the version range from the window rule at release time — it is derived from the tag,
+not copied from the previous release — and mention any deliberate narrowing (a contract
+whose accept list dropped a version) explicitly in the block. `bun run compat-reference`
+regenerates the matrix the block points at.
 
 ## Code expectations
 
