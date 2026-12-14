@@ -97,6 +97,15 @@ import type { FlowDefinition } from "../src/types/flow.js";
 import { ToolAuthzPolicySchema } from "../src/graph/tool-authz.js";
 import { loadCedar } from "../src/graph/cedar/cedar-engine.js";
 import { buildCedarExport, writeCedarExport } from "../src/graph/cedar/cedar-export.js";
+import {
+  buildSmtVerifyJob,
+  findCedarVerifyBinary,
+  interpretSmtReport,
+  parseSmtInvariantsFile,
+  SmtVerifyReportSchema,
+  type SmtVerifyJob,
+  type SmtVerifyReport,
+} from "../src/graph/cedar/smt-invariants.js";
 import { collectCalls, suggestPolicy, type RecordedCall } from "../src/policy/policy-suggest.js";
 import { resolvePolicyChain } from "../src/compliance/policy-resolver.js";
 import {
@@ -181,6 +190,10 @@ interface ParsedArgs {
   toolAuthzFile?: string;
   /** policy export: directory to write the Cedar analysis bundle to. */
   cedarExportDir?: string;
+  /** policy verify-smt: baseline tool-authorization policy (version N) for equivalence invariants. */
+  toolAuthzBaseFile?: string;
+  /** policy verify-smt: write the verifier job JSON here instead of running the verifier. */
+  jobOut?: string;
   /** policy prove: compliance policy (default `<flows-dir>/compliance-policy.*`). */
   compliancePolicyFile?: string;
   /** policy prove: providers that count as local. */
@@ -239,6 +252,8 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (a === "--invariants" && i + 1 < args.length) { result.invariants = args[++i] ?? ""; i++; continue; }
     if (a === "--tools" && i + 1 < args.length) { result.toolsFile = args[++i] ?? ""; i++; continue; }
     if (a === "--tool-authz" && i + 1 < args.length) { result.toolAuthzFile = args[++i] ?? ""; i++; continue; }
+    if (a === "--tool-authz-base" && i + 1 < args.length) { result.toolAuthzBaseFile = args[++i] ?? ""; i++; continue; }
+    if (a === "--job-out" && i + 1 < args.length) { result.jobOut = args[++i] ?? ""; i++; continue; }
     if (a === "--cedar" && i + 1 < args.length) { result.cedarExportDir = args[++i] ?? ""; i++; continue; }
     if (a === "--traces" && i + 1 < args.length) { result.tracesPath = args[++i] ?? ""; i++; continue; }
     if (a === "--compliance-policy" && i + 1 < args.length) { result.compliancePolicyFile = args[++i] ?? ""; i++; continue; }
@@ -2157,6 +2172,123 @@ function cmdPolicyExport(args: ParsedArgs): number {
   return 0;
 }
 
+/**
+ * policy verify-smt: encode the deployment invariants of a
+ * `policy-invariants.yaml` file into symbolic Cedar checks and run them with
+ * `tools/cedar-verify` (ADR 0067). Exit 0 = every invariant holds, 1 = a
+ * counterexample was found or a check errored, 2 = usage or input error
+ * (including a missing verifier binary — `--job-out` writes the job anyway).
+ */
+function cmdPolicyVerifySmt(args: ParsedArgs): number {
+  const usage = (message: string): number => {
+    console.error(`${fail} ${message}`);
+    return 2;
+  };
+  if (args.invariants === undefined || args.invariants === "") {
+    return usage("Usage: policy verify-smt --invariants <file> [--tool-authz <file>] [--tool-authz-base <file>] [--tools <file>] [--approval-require-tools a,b] [--job-out <file>] [--json]");
+  }
+  const readJson = (file: string, what: string): unknown => {
+    let text: string;
+    try {
+      text = fs.readFileSync(file, "utf8");
+    } catch {
+      throw new Error(`cannot read ${what}: ${file}`);
+    }
+    try {
+      return /\.ya?ml$/i.test(file) ? parseFlowFile(file) : JSON.parse(text);
+    } catch (err) {
+      throw new Error(`${what} is not valid: ${file} (${err instanceof Error ? err.message : String(err)})`);
+    }
+  };
+
+  let invariants: ReturnType<typeof parseSmtInvariantsFile>;
+  let toolAuthz: ReturnType<typeof ToolAuthzPolicySchema.parse>;
+  let baseline: ReturnType<typeof ToolAuthzPolicySchema.parse> | undefined;
+  let tools: ReturnType<typeof parseToolInventory> | undefined;
+  try {
+    invariants = parseSmtInvariantsFile(readJson(args.invariants, "invariants file"));
+    const authzFile = args.toolAuthzFile ?? path.join(args.flowsDir ?? "flows", "tool-authz.json");
+    toolAuthz = ToolAuthzPolicySchema.parse(readJson(authzFile, "tool-authorization policy"));
+    if (args.toolAuthzBaseFile !== undefined) {
+      baseline = ToolAuthzPolicySchema.parse(readJson(args.toolAuthzBaseFile, "baseline policy"));
+    }
+    if (args.toolsFile !== undefined) {
+      tools = parseToolInventory(readJson(args.toolsFile, "tool inventory"));
+    }
+  } catch (err) {
+    return usage(err instanceof Error ? err.message : String(err));
+  }
+
+  let job: SmtVerifyJob;
+  let vacuous: ReturnType<typeof buildSmtVerifyJob>["vacuous"];
+  try {
+    const built = buildSmtVerifyJob(
+      {
+        policy: toolAuthz,
+        ...(baseline !== undefined ? { baseline } : {}),
+        ...(tools !== undefined ? { tools } : {}),
+        approvalRequireTools: csv(args.approvalRequireTools),
+      },
+      invariants,
+      loadCedar(),
+    );
+    job = built.job;
+    vacuous = built.vacuous;
+  } catch (err) {
+    return usage(`The invariants cannot be encoded: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  if (args.jobOut !== undefined && args.jobOut !== "") {
+    try {
+      fs.writeFileSync(args.jobOut, `${JSON.stringify(job, null, 2)}\n`, "utf8");
+    } catch (err) {
+      return usage(`Failed to write ${args.jobOut}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    console.error(`${ok} verifier job written to ${args.jobOut} (${job.checks.length} check(s))`);
+    if (args.json) console.log(JSON.stringify(job, null, 2));
+    return 0;
+  }
+
+  const binary = findCedarVerifyBinary();
+  if (binary === undefined) {
+    console.error(`${fail} The symbolic verifier binary was not found. Build it with "cargo build --release" in tools/cedar-verify, or point ATF_CEDAR_VERIFY_BIN at it.`);
+    console.error(dim("The encoded job (every check, ready for the solver) can be written with --job-out <file> for review or CI."));
+    return 2;
+  }
+  const run = Bun.spawnSync({
+    cmd: [binary],
+    stdin: Buffer.from(`${JSON.stringify(job)}\n`, "utf8"),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (run.exitCode !== 0) {
+    const errText = run.stderr.toString().trim();
+    console.error(`${fail} ${binary} exited with ${String(run.exitCode)}${errText !== "" ? `: ${errText}` : ""}`);
+    return 1;
+  }
+  let report: SmtVerifyReport;
+  try {
+    report = SmtVerifyReportSchema.parse(JSON.parse(run.stdout.toString()));
+  } catch (err) {
+    console.error(`${fail} ${binary} did not return a verify report: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+  const outcome = interpretSmtReport(job, report, vacuous);
+  const document = { ...report, verdict: outcome.verdict, results: outcome.results };
+  if (args.json) {
+    console.log(JSON.stringify(document, null, 2));
+  } else {
+    console.log(`${bold("policy verify-smt")} — symbolic checks with solver ${report.solver}\n`);
+    for (const r of outcome.results) {
+      const icon = r.status === "holds" ? ok : fail;
+      console.log(`${icon} ${bold(r.id)} (${r.invariant}): ${r.status}${r.message !== undefined ? ` — ${r.message}` : ""}`);
+      if (r.counterexample !== undefined) console.log(`     ${dim(JSON.stringify(r.counterexample))}`);
+    }
+    console.log(`\n${outcome.verdict === "holds" ? ok : fail} verdict: ${bold(outcome.verdict)}`);
+  }
+  return outcome.verdict === "holds" ? 0 : 1;
+}
+
 // ---------------------------------------------------------------------------
 // judge calibrate
 // ---------------------------------------------------------------------------
@@ -2224,6 +2356,7 @@ ${bold("Commands:")}
   ${bold("policy suggest")}               Suggest a tool policy in observe mode from exported debug traces (--traces, --tools, --out)
   ${bold("policy prove")}                 Check invariants over tools, flows and policies by bounded enumeration (--invariants, --flows-dir, --tools, --signing-key-file, --out)
   ${bold("policy export --cedar")}        Write the tool policy as a Cedar bundle (policy sets + schema) for symbolic verification (--tool-authz)
+  ${bold("policy verify-smt")}            Prove invariants over all requests with the symbolic verifier (--invariants, --tool-authz, --tool-authz-base, --tools, --job-out)
   ${bold("judge calibrate")}              Score judge verdicts against human labels: Cohen's κ + Spearman ρ (--labels <file>)
 
 ${bold("Options:")}
@@ -2250,6 +2383,8 @@ ${bold("Options:")}
   --tools <file>                    Tool inventory with annotations, e.g. saved tools/list results (policy prove)
   --tool-authz <file>, --compliance-policy <file>  Policies to check; default: tool-authz.json and compliance-policy.* in --flows-dir (policy prove)
   --cedar <dir>                       Output directory for the Cedar analysis bundle (policy export --cedar)
+  --tool-authz-base <file>           Baseline policy (version N) for equivalence invariants (policy verify-smt)
+  --job-out <file>                   Write the symbolic verifier job JSON instead of only running it (policy verify-smt)
   --local-providers <a,b>           Providers that count as local, default ollama (policy prove)
   --approval-require-tools <a,b>    The runtime's APPROVAL_REQUIRE_TOOLS (policy prove)
   --json                            Output raw JSON
@@ -2362,8 +2497,10 @@ async function main(): Promise<void> {
         exitCode = cmdPolicySuggest(args);
       } else if (sub === "export") {
         exitCode = cmdPolicyExport(args);
+      } else if (sub === "verify-smt") {
+        exitCode = cmdPolicyVerifySmt(args);
       } else {
-        console.error(`${fail} Unknown policy subcommand: ${sub ?? "(none)"} — expected "prove", "suggest" or "export"`);
+        console.error(`${fail} Unknown policy subcommand: ${sub ?? "(none)"} — expected "prove", "suggest", "export" or "verify-smt"`);
         showHelp();
         exitCode = 1;
       }
