@@ -142,7 +142,10 @@ const OCCURRENCES: Occurrence[] = [
 	},
 	{
 		file: "SECURITY.md",
-		pattern: /Tagged releases, including `v(\d+\.\d+\.\d+)`/g,
+		// The supported-versions table names the current release; ADR 0062
+		// rewrote the table from "Tagged releases, including `vX.Y.Z`" to a
+		// pre-1.0 row that states the latest minor with its full version.
+		pattern: /Latest minor \(currently `(\d+\.\d+\.\d+)`\)/g,
 		label: "SECURITY.md supported-versions table",
 		expected: 1,
 	},
