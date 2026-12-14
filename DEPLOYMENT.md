@@ -264,17 +264,39 @@ the wrong scheme in OAuth metadata) instead of the fatal finding it is without
 native TLS — deployments no longer have to run `MCPGATE_ENV=staging` to start
 at all. Publish the matching `https://` URL.
 
-In the Helm chart, set `search.config.tls.secretName` (and/or
-`extract.config.tls.secretName`) to an existing `kubernetes.io/tls` Secret. The
+In the Helm chart, set `config.tls.secretName` on a service (for example
+`gate.config.tls.secretName`) to an existing `kubernetes.io/tls` Secret. The
 chart mounts it read-only at `/etc/atf/tls`, wires `TLS_CERT_FILE`/`TLS_KEY_FILE`
 from the mount, and flips the liveness/readiness probes to the `HTTPS` scheme
 (kubelet probes do not verify certificates). With search TLS enabled, also set
 `extract.config.searchTls: true` so the in-cluster `SEARCH_URL` uses `https`.
-`TLS_CLIENT_CA_FILE` (mTLS) is deliberately **not** chart-wired: kubelet HTTP
-probes cannot present a client certificate, so enabling it through the chart
-would fail every probe. Operators who need mTLS between services in Kubernetes
-should manage the client-CA variable and probe trade-offs explicitly (for
-example via a sidecar proxy) rather than through the chart defaults.
+
+For workload identity, set `config.tls.spiffe.image` (repository plus an
+immutable `sha256` digest — the chart deliberately has no tag fallback for the
+identity path). The chart then renders a `spiffe-helper` sidecar per pod
+(ADR 0070 (b)): it fetches the pod's SVID from the SPIRE agent over the node
+socket (`config.tls.spiffe.agentSocketHostPath`, default `/run/spire/sockets`;
+set `""` when the agent is reachable another way) and writes `svid.pem`,
+`svid_key.pem` and `bundle.pem` into a shared `emptyDir` at `/etc/atf/spiffe`,
+renewing them before expiry. The service reads its TLS material from there
+instead of `secretName` and hot-reloads on rotation. With
+`config.tls.mtls: true` the listener additionally requires client
+certificates (`TLS_CLIENT_CA_FILE` = the trust bundle), and the
+liveness/readiness probes become same-pod `exec` probes: kubelet's own
+HTTP(S) probes cannot present a client certificate, so the chart runs the
+probe inside the pod with the pod's own SVID (`bun -e` + `fetch` with the
+helper's files), which keeps mTLS on the probe port too.
+`config.tls.allowedSpiffeIds` wires the SPIFFE URI-SAN allowlist
+(`TLS_ALLOWED_SPIFFE_IDS`, ADR 0070 (d)) and is refused at render time
+without `mtls`, or on the Runtime, whose listener rejects the variable at
+startup. Static (non-SPIFFE) client-CA material stays operator-managed:
+mount the CA via `extraVolumes` and set `TLS_CLIENT_CA_FILE` through
+`extraEnv`, including the probe trade-off (a static CA without the helper
+has no in-pod client certificate for exec probes). Until the helper's first
+write the service crash-loops and restarts against the populated `emptyDir`;
+the pod is not Ready before both containers pass, so no traffic arrives
+early. See `docs/runbooks/workload-identity.md` for the trust-domain
+runbook.
 
 **SPIFFE compatibility.** The implementation does no SPIFFE-specific protocol
 work; it validates ordinary X.509 chains against a configured CA bundle. A SPIFFE

@@ -14,13 +14,15 @@
  * Usage:
  *   bun run scripts/gen-tls-fixtures.ts --dir ./tls-fixtures
  *       [--trust-domain trust.example] [--namespace prod]
- *       [--server-sa atf-service] [--client-sa atf-gate,atf-runtime]
+ *       [--server-sa atf-service] [--server-dns gate,search]
+ *       [--client-sa atf-gate,atf-runtime]
  *       [--rogue-sa atf-evil] [--days 1]
  *
  * Output, in `--dir`:
  *   ca.pem / ca-key.pem            the fixture CA (server's TLS_CLIENT_CA_FILE)
  *   server.pem / server-key.pem    server cert, SANs localhost + 127.0.0.1
- *                                  plus its own SPIFFE URI SAN
+ *                                  + every --server-dns name, plus its own
+ *                                  SPIFFE URI SAN
  *   client-<sa>.pem / .key         one client per --client-sa, URI SAN
  *                                  spiffe://<trust-domain>/ns/<ns>/sa/<sa>
  *   rogue.pem / rogue-key.pem      client with the rogue SPIFFE ID (denied)
@@ -44,6 +46,12 @@ export interface GenTlsFixturesOptions {
   namespace?: string;
   /** Workload id of the server certificate. Default `atf-service`. */
   serverSa?: string;
+  /**
+   * Extra DNS SANs on the server certificate — the hostnames clients verify,
+   * for example the Compose service name `gate`. `localhost` and `127.0.0.1`
+   * are always included.
+   */
+  serverDns?: string[];
   /** Workload ids of allowed client certificates. Default `atf-gate`, `atf-runtime`. */
   clientSas?: string[];
   /** Workload id of the deliberately-not-allowed client. Default `atf-evil`. */
@@ -129,6 +137,7 @@ export function generateTlsFixtures(
   const trustDomain = options.trustDomain ?? "trust.example";
   const namespace = options.namespace ?? "prod";
   const serverSa = options.serverSa ?? "atf-service";
+  const serverDns = options.serverDns ?? [];
   const clientSas = options.clientSas ?? ["atf-gate", "atf-runtime"];
   const rogueSa = options.rogueSa ?? "atf-evil";
   const days = options.days ?? 1;
@@ -154,6 +163,7 @@ export function generateTlsFixtures(
   signWith(dir, "server", days, [
     "DNS:localhost",
     "IP:127.0.0.1",
+    ...serverDns.map((dns) => `DNS:${dns}`),
     `URI:${serverSpiffeId}`,
   ]);
 
@@ -223,6 +233,15 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       case "--server-sa":
         out.serverSa = value;
         break;
+      case "--server-dns": {
+        const list = value
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0);
+        if (list.length === 0) return { error: "--server-dns needs at least one name" };
+        out.serverDns = list;
+        break;
+      }
       case "--client-sa":
         out.clientSaList = value;
         break;

@@ -46,3 +46,7 @@ scripts/eval/extract-set/out/
 
 # Helm packaging output
 deploy/helm/**/*.tgz
+
+# Throwaway mTLS fixtures for compose.mtls.yaml (unencrypted keys, generated
+# by scripts/gen-tls-fixtures.ts — must never be committed)
+deploy/examples/tls-fixtures/

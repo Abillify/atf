@@ -193,6 +193,28 @@ docker compose --env-file deploy/examples/.env.example -f deploy/examples/compos
   -f deploy/examples/compose.rag.yaml up -d --wait
 ```
 
+## mTLS between Runtime and Gate
+
+[`compose.mtls.yaml`](compose.mtls.yaml) switches the Gate listener to HTTPS
+with required client certificates and a SPIFFE URI-SAN allowlist
+(ADR 0070 (d)), and makes the Runtime present its client certificate on the
+way out — the `gate` MCP hop runs over https with a workload-bound identity.
+Generate the throwaway fixtures first (they are gitignored; the keys are
+unencrypted and the validity is one day, so regenerate rather than store):
+
+```bash
+bun run scripts/gen-tls-fixtures.ts \
+  --dir deploy/examples/tls-fixtures --server-dns gate
+docker compose --env-file deploy/examples/.env.example -f deploy/examples/compose.yaml \
+  -f deploy/examples/compose.mtls.yaml up -d --wait
+```
+
+The Gate refuses a client whose chain verifies but whose SPIFFE ID is not on
+the allowlist — the `rogue.pem`/`anonymous.pem` fixtures demonstrate exactly
+that. Scope is the Gate and the Runtime→Gate hop; Search, Extract and Control
+stay plain HTTP in this overlay. The Kubernetes path (SPIFFE helper sidecars,
+exec probes under mTLS) is the Helm chart — see `DEPLOYMENT.md`.
+
 ## Stop
 
 Repeat the `-f` flags you started with, otherwise Compose treats the stack as a
