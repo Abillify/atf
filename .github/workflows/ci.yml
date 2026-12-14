@@ -481,6 +481,91 @@ jobs:
           --ignore RUSTSEC-2026-0369
           --ignore RUSTSEC-2026-0429
 
+  # ADR 0067: the symbolic Cedar verifier (tools/cedar-verify) is gated like
+  # the Outpost Rust stack (fmt, cargo-deny, cargo audit) and then proves the
+  # three deployment invariants against the example policies under
+  # deploy/examples/policy-verification. A second step proves that a
+  # deliberately open policy is reported as violated, so the gate cannot
+  # silently go green if the verifier or the solver stops working.
+  cedar-verify:
+    name: Cedar symbolic verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # apt has no z3 of this vintage on the runners; the official x64
+      # glibc-2.39 build runs on ubuntu-24.04. Pinned by checksum like helm.
+      Z3_VERSION: 4.15.0
+      Z3_SHA256: 6376629b4374fb81f4515b03cff71f5242b42c80c72571ce4ec9d090913a23ae
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Assert exact checkout
+        run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile
+
+      - name: Install z3 (pinned by checksum)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/z3.zip \
+            "https://github.com/Z3Prover/z3/releases/download/z3-${Z3_VERSION}/z3-${Z3_VERSION}-x64-glibc-2.39.zip"
+          echo "${Z3_SHA256}  /tmp/z3.zip" | sha256sum --check
+          unzip -q /tmp/z3.zip -d /tmp
+          install -m 0755 "/tmp/z3-${Z3_VERSION}-x64-glibc-2.39/bin/z3" /usr/local/bin/z3
+          z3 --version
+
+      - name: cargo fmt
+        run: cargo fmt --manifest-path tools/cedar-verify/Cargo.toml -- --check
+      # Same pinned tool versions as the Outpost job; the repository's Actions
+      # allow-list only admits GitHub-owned actions, so these come from
+      # crates.io with the committed lockfiles.
+      - name: Install cargo-deny and cargo-audit
+        run: cargo install --locked cargo-deny@0.20.2 cargo-audit@0.22.2
+      - name: cargo deny
+        run: >
+          cargo deny
+          --config tools/cedar-verify/deny.toml
+          --manifest-path tools/cedar-verify/Cargo.toml
+          check
+      - name: cargo audit
+        # The ignored chrono advisory is justified in
+        # tools/cedar-verify/deny.toml (cedar-policy-symcc 0.9.1 pins it);
+        # keep both lists in sync.
+        run: >-
+          cargo audit --file tools/cedar-verify/Cargo.lock
+          --ignore RUSTSEC-2026-0543
+      - name: Build the verifier
+        run: cargo build --release --manifest-path tools/cedar-verify/Cargo.toml
+
+      - name: Example policies hold the invariants
+        working-directory: apps/runtime
+        env:
+          ATF_CEDAR_VERIFY_SOLVER: z3 -in
+        run: |
+          bun run scripts/cli.ts policy verify-smt \
+            --invariants ../../deploy/examples/policy-verification/policy-invariants.yaml \
+            --tool-authz ../../deploy/examples/policy-verification/tool-authz.example.json \
+            --tools ../../deploy/examples/policy-verification/tools.example.json
+
+      - name: An open policy is reported as violated
+        working-directory: apps/runtime
+        env:
+          ATF_CEDAR_VERIFY_SOLVER: z3 -in
+        run: |
+          set -euo pipefail
+          printf '{ "defaultAction": "allow", "rules": [] }\n' > /tmp/open-tool-authz.json
+          if bun run scripts/cli.ts policy verify-smt \
+              --invariants ../../deploy/examples/policy-verification/policy-invariants.yaml \
+              --tool-authz /tmp/open-tool-authz.json \
+              --tools ../../deploy/examples/policy-verification/tools.example.json; then
+            echo "::error::the open policy passed the invariants — the verifier gate is broken"
+            exit 1
+          fi
+
   build:
     name: Build
     runs-on: ubuntu-latest

@@ -1,0 +1,8 @@
+{
+  "defaultAction": "deny",
+  "rules": [
+    { "id": "acme-read", "tool": "search/*", "action": "allow", "match": { "tenantId": "acme" } },
+    { "id": "globex-read", "tool": "search/*", "action": "allow", "match": { "tenantId": "globex" } },
+    { "id": "deny-db-write", "tool": "db/write", "action": "deny" }
+  ]
+}

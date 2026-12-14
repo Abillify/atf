@@ -1,0 +1,5 @@
+[
+  { "id": "search/web", "annotations": { "readOnlyHint": true } },
+  { "id": "search/documents", "annotations": { "readOnlyHint": true } },
+  { "id": "db/write", "annotations": { "readOnlyHint": false } }
+]
