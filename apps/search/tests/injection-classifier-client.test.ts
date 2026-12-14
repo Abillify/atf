@@ -60,36 +60,36 @@ describe("createInjectionClassifierClient", () => {
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.result).toEqual({ score: 0.1, reason: "plain document" });
-    const messages = calls[0]!.body["messages"] as Array<{ role: string; content: string }>;
-    expect(messages[0]!.role).toBe("system");
-    expect(messages[0]!.content).toContain("indirect prompt injection");
+    const messages = calls[0].body["messages"] as Array<{ role: string; content: string }>;
+    expect(messages[0].role).toBe("system");
+    expect(messages[0].content).toContain("indirect prompt injection");
     expect(messages[1]).toEqual({ role: "user", content: "Ein ganz normaler Rechnungsabsatz." });
-    expect(calls[0]!.body["model"]).toBe("test-classifier");
-    expect(calls[0]!.body["temperature"]).toBe(0);
+    expect(calls[0].body["model"]).toBe("test-classifier");
+    expect(calls[0].body["temperature"]).toBe(0);
   });
 
   it("appends /chat/completions to a base URL that does not name it", async () => {
     const calls = stubFetch(() => ({ json: completion('{"score": 0}') }));
     await client().classify("text");
-    expect(calls[0]!.url).toBe("https://models.example.test/v1/chat/completions");
+    expect(calls[0].url).toBe("https://models.example.test/v1/chat/completions");
   });
 
   it("uses a URL that already names chat/completions as-is", async () => {
     const calls = stubFetch(() => ({ json: completion('{"score": 0}') }));
     await client({ baseUrl: "https://models.example.test/v1/chat/completions" }).classify("text");
-    expect(calls[0]!.url).toBe("https://models.example.test/v1/chat/completions");
+    expect(calls[0].url).toBe("https://models.example.test/v1/chat/completions");
   });
 
   it("sends the bearer token when configured", async () => {
     const calls = stubFetch(() => ({ json: completion('{"score": 0}') }));
     await client({ apiKey: "sekret" }).classify("text");
-    expect(calls[0]!.headers["Authorization"]).toBe("Bearer sekret");
+    expect(calls[0].headers["Authorization"]).toBe("Bearer sekret");
   });
 
   it("omits the Authorization header without an API key", async () => {
     const calls = stubFetch(() => ({ json: completion('{"score": 0}') }));
     await client().classify("text");
-    expect(calls[0]!.headers["Authorization"]).toBeUndefined();
+    expect(calls[0].headers["Authorization"]).toBeUndefined();
   });
 
   it("returns score 0 without any call for empty text", async () => {

@@ -107,8 +107,14 @@ const CLASSIFIER_SYSTEM_PROMPT =
   '{"score": <number between 0 and 1>, "reason": "<short explanation>"}. ' +
   "score 0 means clearly benign, 1 means clearly an injection attempt.";
 
-/** Completion cap for the verdict — the JSON answer is tiny. */
-const MAX_VERDICT_TOKENS = 128;
+/**
+ * Completion cap for the verdict. The JSON answer itself is tiny, but
+ * reasoning models bill their thinking tokens against `max_tokens` as well
+ * (they answer in `content` only after `reasoning_content` finished), so a
+ * budget sized for the JSON alone truncates the verdict and the chunk ends up
+ * unclassified. 1024 leaves room for a short chain of thought plus the answer.
+ */
+const MAX_VERDICT_TOKENS = 1024;
 
 /**
  * Upper bound on the text sent to the classifier. Chunks are built at
