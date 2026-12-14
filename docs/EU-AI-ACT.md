@@ -124,8 +124,7 @@ your context and language, remains your process.
 | Was the log altered | Chain verification and the anchor file; `EVIDENCE_SIGNING_KEY` (Ed25519) makes anchors and bundles verifiable offline via `/.well-known/atf-evidence-jwks.json` |
 | Was personal data erased | Signed erasure receipts (`GET /v1/me/data/erasures/{id}`); receipts carry pseudonymous hashes (SHA-256 of tenant id and identifier — pseudonymous personal data, not anonymous), never the identifier |
 | How good is the flow | Eval run history per dataset, shown in the dossier |
-| Was a flow version tested before release | Ed25519-signed release receipts from `bun run scripts/cli.ts flows release` (in `apps/runtime`) (bench gate over recorded conversations, SemVer check, baseline comparison) prove that a specific flow version and digest passed its bench; third parties verify them offline with `atf-verify --release-receipt <file> --jwks <url|file>` |
-| Which controls are active | Governance posture report — `GET /monitoring/posture` or `cli.ts posture` scores evidence key, anchors, egress, taint, disclosure, policy, receipts, shared state, flow load, audit pseudonym pepper, PII vault, approval gate, authentication mode and replicas as ok/warn/fail, and embeds the production-gate result |
+| Was a flow version tested before release | Ed25519-signed release receipts from `bun run scripts/cli.ts flows release` (in `apps/runtime`) (bench gate over recorded conversations, SemVer check, baseline comparison) prove that a specific flow version and digest passed its bench; third parties verify them offline with `atf-verify --release-receipt <file> --jwks <url|file>` || What is a flow built from | Per-flow AI-BOM in CycloneDX 1.6 (ADR 0069): models with provider and protocol, prompt file paths with SHA-256 hashes (content never embedded), retrieval collections, tools, policy digests, last release receipt — Ed25519-signed at `GET /admin/flows/:id/aibom` or `cli.ts aibom`, verified offline with `atf-verify --aibom <file> --jwks <url\|file>`; decision receipts optionally carry the AI-BOM content digest, so one execution's provenance ties to one inventory || Which controls are active | Governance posture report — `GET /monitoring/posture` or `cli.ts posture` scores evidence key, anchors, egress, taint, disclosure, policy, receipts, shared state, flow load, audit pseudonym pepper, PII vault, approval gate, authentication mode and replicas as ok/warn/fail, and embeds the production-gate result |
 | Everything in one place | `GET /admin/compliance/dossier?format=json\|markdown` |
 
 ## 5. Switches that make the controls binding
@@ -148,7 +147,9 @@ you classify as high-risk:
 
 - No Art. 50 notice or watermark in the generated text; only the API response carries a marker (`AI_DISCLOSURE`, section 3).
 - No built-in conformity assessment, technical-documentation (Annex IV) generator or EU database
-  registration. The dossier covers the evidence part of Annex IV; the descriptive part is yours.
+  registration. The dossier covers the evidence part of Annex IV and the per-flow AI-BOM (section 4)
+  covers the documented inputs, process and component inventory of a flow revision; the descriptive
+  part — intended purpose, design narrative, your risk documentation — is yours.
 - Bias and representativeness checks (Art. 10) are not automated.
 - Log retention periods are set by you; the audit log does not expire entries on its own.
 

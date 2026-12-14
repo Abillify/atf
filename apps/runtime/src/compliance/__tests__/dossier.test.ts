@@ -89,6 +89,11 @@ describe("generateComplianceDossier", () => {
     expect(dossier.evalEvidence).toHaveLength(0);
     expect(dossier.securityPosture.enabled).toBe(false);
     expect(dossier.architecturalGuarantees.length).toBeGreaterThan(0);
+    // WS-14: the dossier must point at the per-flow AI-BOM (ADR-0069) so an
+    // auditor tracing Annex IV component-inventory claims lands on the module.
+    expect(
+      dossier.architecturalGuarantees.some((g) => g.reference.includes("0069")),
+    ).toBe(true);
   });
 
   it("reports strong tamper-evidence when an external anchor verifies", async () => {
