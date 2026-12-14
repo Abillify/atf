@@ -350,3 +350,108 @@ describe("idempotentApprovalGate (N-33)", () => {
     await second;
   });
 });
+
+describe("resolved approval evidence (ADR 0060 point 7, WS05-T17)", () => {
+  test("a settled quorum retains rule, requester and EVERY decider with their time", async () => {
+    const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 60_000 });
+    let id = "";
+    const decided = gate.request(
+      {
+        executionId: "e1",
+        nodeId: "n1",
+        tool: "erp/pay",
+        args: {},
+        ownerSubject: "req-subject",
+        requesterIds: ["req@example.org"],
+        tenantId: "t1",
+        rule: { approvers: { min: 2 }, scopes: [] },
+      },
+      (p) => (id = p.id),
+    );
+    const first = await gate.submitDecision(id, {
+      approved: true,
+      by: "ann",
+      subject: "sub-ann",
+      ids: ["ann@example.org"],
+      tenant: "t1",
+    });
+    expect(first.status).toBe("recorded");
+    const second = await gate.submitDecision(id, {
+      approved: true,
+      by: "bob",
+      subject: "sub-bob",
+      ids: ["bob@example.org"],
+      tenant: "t1",
+    });
+    expect(second.status).toBe("settled");
+    expect((await decided).approved).toBe(true);
+
+    const resolved = await gate.getResolved(id);
+    expect(resolved?.rule).toEqual({ approvers: { min: 2 }, scopes: [] });
+    expect(resolved?.requester).toEqual({
+      subject: "req-subject",
+      ids: ["req@example.org"],
+      tenant: "t1",
+    });
+    // The settling vote is evidence too — both deciders, each with its own time.
+    expect(resolved?.decisions?.map((v) => v.by)).toEqual(["ann", "bob"]);
+    expect(resolved?.decisions?.map((v) => v.subject)).toEqual(["sub-ann", "sub-bob"]);
+    for (const vote of resolved?.decisions ?? []) {
+      expect(Date.parse(vote.at)).not.toBeNaN();
+    }
+  });
+
+  test("a plain resolve() synthesises its decision into the evidence", async () => {
+    const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 60_000 });
+    let id = "";
+    const p = gate.request(
+      { executionId: "e", nodeId: "n", tool: "a/b", args: {}, ownerSubject: "req-sub" },
+      (pp) => (id = pp.id),
+    );
+    gate.resolve(id, { approved: true, by: "alice", subject: "sub-alice" });
+    await p;
+    const resolved = await gate.getResolved(id);
+    expect(resolved?.decisions).toHaveLength(1);
+    expect(resolved?.decisions?.[0]?.by).toBe("alice");
+    expect(resolved?.decisions?.[0]?.subject).toBe("sub-alice");
+    expect(resolved?.decisions?.[0]?.decision).toBe("approved");
+    expect(resolved?.requester).toEqual({ subject: "req-sub" });
+  });
+
+  test("a timeout keeps the partial quorum without inventing a vote", async () => {
+    const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 60 });
+    let id = "";
+    const d = gate.request(
+      {
+        executionId: "e",
+        nodeId: "n",
+        tool: "a/b",
+        args: {},
+        rule: { approvers: { min: 2 }, scopes: [] },
+      },
+      (p) => (id = p.id),
+    );
+    const recorded = await gate.submitDecision(id, {
+      approved: true,
+      by: "ann",
+      subject: "sub-ann",
+      tenant: "t1",
+    });
+    expect(recorded.status).toBe("recorded");
+    const decision = await d; // the (short) timeout fires
+    expect(decision.timedOut).toBe(true);
+    const resolved = await gate.getResolved(id);
+    expect(resolved?.timedOut).toBe(true);
+    // Only the real vote is evidence — the auto-deny is not a decider.
+    expect(resolved?.decisions?.map((v) => v.by)).toEqual(["ann"]);
+  });
+
+  test("a timeout with no votes at all records no decisions", async () => {
+    const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 20 });
+    const d = await gate.request({ executionId: "e", nodeId: "n", tool: "a/b", args: {} });
+    expect(d.timedOut).toBe(true);
+    const [resolved] = await gate.listResolved();
+    expect(resolved?.timedOut).toBe(true);
+    expect(resolved?.decisions).toBeUndefined();
+  });
+});

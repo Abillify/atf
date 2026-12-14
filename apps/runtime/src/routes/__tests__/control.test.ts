@@ -1166,7 +1166,8 @@ describe("per-tool approver rules on the control plane (ADR 0060, WS05-T15/T16)"
 
   test("POST records the first operator's approve, the second settles it", async () => {
     const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 60_000 });
-    const a = app({ approvalGate: gate, operatorAuth: twoOperators });
+    const audit = new InMemoryAuditLog();
+    const a = app({ approvalGate: gate, operatorAuth: twoOperators, auditLog: audit });
     const decision = gate.request({
       executionId: "e1",
       nodeId: "n1",
@@ -1212,6 +1213,20 @@ describe("per-tool approver rules on the control plane (ADR 0060, WS05-T15/T16)"
     expect(secondBody.status).toBe("resolved");
     expect(secondBody.approved).toBe(true);
     expect((await decision).approved).toBe(true);
+
+    // Evidence (ADR 0060 point 7): the settling audit entry names the rule
+    // and EVERY decider with their time — not only the operator who settled.
+    const resolve = (await audit.list()).find(
+      (r) => r.action === "approvals.resolve" && r.details?.status === "settled",
+    );
+    expect(resolve).toBeDefined();
+    expect(resolve?.details?.rule).toEqual({ approvers: { min: 2 }, scopes: [] });
+    const decisions = resolve?.details?.decisions as
+      | Array<{ by: string; decision: string; at: string }>
+      | undefined;
+    expect(decisions?.map((d) => d.by)).toEqual(["Ann", "Bob"]);
+    expect(decisions?.map((d) => d.decision)).toEqual(["approved", "approved"]);
+    for (const d of decisions ?? []) expect(Date.parse(d.at)).not.toBeNaN();
   });
 
   test("a capability link cannot satisfy an `other` rule; deny stays allowed", async () => {

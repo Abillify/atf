@@ -74,11 +74,17 @@ export interface ApprovalVote {
 	/** Verified raw identifiers of the decider, lowercased. */
 	readonly ids?: readonly string[];
 	readonly tenant?: string;
+	/** Authority strings the decider held — needed to re-check `scope` later. */
+	readonly scopes?: readonly string[];
 	readonly decision: "approved" | "denied";
 	/** ISO-8601 time of this decision (per-approver time, ADR 0060 point 7). */
 	readonly at: string;
 	/** WebAuthn credential that signed this vote, when signatures are required. */
 	readonly assertion?: { readonly credentialId: string };
+	/** One-click capability link: satisfies `self` only (ADR 0060 point 4). */
+	readonly capabilityLink?: boolean;
+	/** Service identity (relay, integration key): never an approver. */
+	readonly service?: boolean;
 	/** Display name for the audit trail. */
 	readonly by?: string;
 	/** How the decision arrived (chat / control / link / open / system). */

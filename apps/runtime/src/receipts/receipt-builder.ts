@@ -39,6 +39,8 @@ import type { ResolvedApproval } from "../graph/approval-gate.js";
 import type {
   DecisionReceiptPayload,
   ReceiptApproval,
+  ReceiptApprovalRequester,
+  ReceiptApprovalVote,
   ReceiptCost,
   ReceiptGrounding,
   ReceiptInformationFlowEntry,
@@ -167,12 +169,61 @@ function toolCallRef(nodeId: string, call: DebugToolCall): ReceiptToolCallRef {
   };
 }
 
+/**
+ * The requester side of the sealed quorum evidence. `subject` is the verified
+ * digest the runtime recorded; raw `ids` are reduced to SHA-256 (the commit
+ * step salts them further). Tenant stays readable — it is an organisational
+ * id, not a person, and the receipt's top-level `tenant_id` is readable too.
+ */
+function receiptRequester(
+  r: NonNullable<ResolvedApproval["requester"]>,
+): ReceiptApprovalRequester {
+  return {
+    subject: r.subject ?? null,
+    ids: [...(r.ids ?? [])].map(sha256Hex).sort(),
+    tenant: r.tenant ?? null,
+  };
+}
+
+/** One recorded decision, hashed the same way as {@link receiptRequester}. */
+function receiptVote(v: NonNullable<ResolvedApproval["decisions"]>[number]): ReceiptApprovalVote {
+  return {
+    subject: v.subject ?? null,
+    ids: [...(v.ids ?? [])].map(sha256Hex).sort(),
+    tenant: v.tenant ?? null,
+    scopes: [...(v.scopes ?? [])].sort(),
+    decision: v.decision,
+    at: v.at,
+    ...(v.capabilityLink === true ? { capability_link: true as const } : {}),
+    ...(v.service === true ? { service: true as const } : {}),
+    ...(v.assertion !== undefined
+      ? { credential_id: v.assertion.credentialId }
+      : {}),
+  };
+}
+
 function approvalRecord(a: ResolvedApproval): ReceiptApproval {
+  // Quorum evidence (ADR 0060 point 7): the rule, the requester and every
+  // vote, hashed. Present only when the runtime recorded them, so a receipt
+  // from before per-tool rules hashes exactly as it did before.
+  const rule =
+    a.rule === undefined
+      ? undefined
+      : { approvers: a.rule.approvers, scopes: [...a.rule.scopes].sort() };
+  const requester = a.requester === undefined ? undefined : receiptRequester(a.requester);
+  const decisions =
+    a.decisions === undefined || a.decisions.length === 0
+      ? undefined
+      : a.decisions.map(receiptVote);
   return {
     id: a.id,
     approved: a.approved,
     tool: a.tool ?? null,
     approver: a.by ?? null,
+    ...(a.timedOut === true ? { timed_out: true as const } : {}),
+    ...(rule !== undefined ? { rule } : {}),
+    ...(requester !== undefined ? { requester } : {}),
+    ...(decisions !== undefined ? { decisions } : {}),
     evidence_hash: sha256Canonical({
       id: a.id,
       approved: a.approved,
@@ -183,6 +234,11 @@ function approvalRecord(a: ResolvedApproval): ReceiptApproval {
       timed_out: a.timedOut ?? false,
       // Only where approvals are signed; other receipts hash as before.
       ...(a.signature !== undefined ? { signature: { ...a.signature } } : {}),
+      // Sealed quorum evidence joins the hash when present — tampering with
+      // the rule or a vote changes the receipt's signed digest.
+      ...(rule !== undefined ? { rule } : {}),
+      ...(requester !== undefined ? { requester } : {}),
+      ...(decisions !== undefined ? { decisions } : {}),
     }),
   };
 }
@@ -207,6 +263,48 @@ export function cborEncodeReceiptPayload(
     tool: a.tool,
     approver: a.approver,
     evidence_hash: a.evidence_hash,
+    // Sealed quorum evidence (ADR 0060 point 7): encoded only when present,
+    // so pre-quorum payloads keep their exact byte encoding.
+    ...(a.timed_out !== undefined ? { timed_out: true } : {}),
+    ...(a.rule !== undefined
+      ? {
+          rule: {
+            approvers:
+              typeof a.rule.approvers === "object"
+                ? { min: a.rule.approvers.min }
+                : a.rule.approvers,
+            scopes: a.rule.scopes,
+          },
+        }
+      : {}),
+    ...(a.requester !== undefined
+      ? {
+          requester: {
+            subject: a.requester.subject,
+            ids: a.requester.ids,
+            tenant: a.requester.tenant,
+          },
+        }
+      : {}),
+    ...(a.decisions !== undefined
+      ? {
+          decisions: a.decisions.map((v) => ({
+            subject: v.subject,
+            ids: v.ids,
+            tenant: v.tenant,
+            scopes: v.scopes,
+            decision: v.decision,
+            at: v.at,
+            ...(v.capability_link !== undefined
+              ? { capability_link: true }
+              : {}),
+            ...(v.service !== undefined ? { service: true } : {}),
+            ...(v.credential_id !== undefined
+              ? { credential_id: v.credential_id }
+              : {}),
+          })),
+        }
+      : {}),
   }));
   const toolCalls: CborValue[] = payload.tool_calls.map((t) => ({
     id: t.id,

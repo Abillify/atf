@@ -1852,3 +1852,161 @@ describe("a Transparent Statement (RFC 9943)", () => {
     expect(bad.exit).toBe(1);
   });
 });
+
+describe("atf-verify quorum re-check (ADR 0060 point 7, WS05-T17)", () => {
+  // A receipt whose sealed rule + votes the CLI re-evaluates on the salted
+  // commitments. Identities are opaque digests here — the point is that the
+  // relations (one vote per principal, deny-wins) hold without disclosure.
+  async function makeApprovalArtifacts(
+    receiptId: string,
+    approvals: DecisionReceiptPayload["approvals"],
+  ): Promise<{ receiptPath: string; jwksPath: string }> {
+    const key = await parseReceiptSigningKey(SEED_B64);
+    const payload = { ...fixturePayload(receiptId), approvals };
+    const signed = await signReceiptPayload(payload, key.privateKey, key.kid);
+    const dir = await mkdtemp(join(tmpdir(), "atf-verify-quorum-"));
+    const receiptPath = join(dir, "receipt.json");
+    const jwksPath = join(dir, "jwks.json");
+    await writeFile(
+      receiptPath,
+      JSON.stringify({
+        receipt_id: receiptId,
+        cose_base64: base64UrlEncode(signed.coseBytes),
+        payload: {},
+      }),
+    );
+    await writeFile(
+      jwksPath,
+      JSON.stringify({ keys: [{ ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" }] }),
+    );
+    return { receiptPath, jwksPath };
+  }
+
+  const rule = { approvers: { min: 2 } as const, scopes: [] };
+  const requester = { subject: "0".repeat(64), ids: [], tenant: "t1" };
+  const vote = (subject: string, decision: "approved" | "denied") => ({
+    subject,
+    ids: [],
+    tenant: "t1",
+    scopes: [],
+    decision,
+    at: "2026-01-01T00:00:00.000Z",
+  });
+
+  async function run(approvals: DecisionReceiptPayload["approvals"]) {
+    const a = await makeApprovalArtifacts("r-q", approvals);
+    const r = await runCli(["--receipt", a.receiptPath, "--jwks", a.jwksPath, "--json"]);
+    return {
+      exit: r.exit,
+      approvals: (JSON.parse(r.stdout) as { approvals: {
+        valid: boolean;
+        present: boolean;
+        checked: number;
+        satisfied: number;
+        errors: string[];
+      } }).approvals,
+    };
+  }
+
+  it("accepts an approval whose sealed votes settle a min:2 rule", async () => {
+    const { exit, approvals } = await run([
+      {
+        id: "appr-1",
+        approved: true,
+        tool: "erp/pay",
+        approver: "Bob",
+        evidence_hash: "a".repeat(64),
+        rule,
+        requester,
+        decisions: [vote("1".repeat(64), "approved"), vote("2".repeat(64), "approved")],
+      },
+    ]);
+    expect(exit).toBe(0);
+    expect(approvals).toMatchObject({ valid: true, present: true, checked: 1, satisfied: 1 });
+    expect(approvals.errors).toEqual([]);
+  });
+
+  it("rejects an approval recorded as approved on an unsettled quorum", async () => {
+    const { exit, approvals } = await run([
+      {
+        id: "appr-1",
+        approved: true,
+        tool: "erp/pay",
+        approver: "Ann",
+        evidence_hash: "a".repeat(64),
+        rule,
+        requester,
+        decisions: [vote("1".repeat(64), "approved")],
+      },
+    ]);
+    expect(exit).toBe(1);
+    expect(approvals.valid).toBe(false);
+    expect(approvals.errors.join(" ")).toContain("never settle the rule");
+    expect(approvals.errors.join(" ")).toContain("min:2");
+    expect(approvals.errors.join(" ")).toContain("1 of 2");
+  });
+
+  it("rejects an approval recorded as approved whose sealed votes deny it", async () => {
+    const { exit, approvals } = await run([
+      {
+        id: "appr-1",
+        approved: true,
+        tool: "erp/pay",
+        approver: "Bob",
+        evidence_hash: "a".repeat(64),
+        rule,
+        requester,
+        decisions: [
+          vote("1".repeat(64), "approved"),
+          vote("2".repeat(64), "denied"),
+        ],
+      },
+    ]);
+    expect(exit).toBe(1);
+    expect(approvals.valid).toBe(false);
+    expect(approvals.errors.join(" ")).toContain("contain a denial");
+  });
+
+  it("accepts a denial that its sealed votes settle (deny-wins)", async () => {
+    const { exit, approvals } = await run([
+      {
+        id: "appr-1",
+        approved: false,
+        tool: "erp/pay",
+        approver: "Ann",
+        evidence_hash: "a".repeat(64),
+        rule,
+        requester,
+        decisions: [vote("1".repeat(64), "denied")],
+      },
+    ]);
+    expect(exit).toBe(0);
+    expect(approvals).toMatchObject({ valid: true, present: true, checked: 1, satisfied: 1 });
+  });
+
+  it("counts a two-vote principal once so a min:2 quorum stays unsettled", async () => {
+    // Same subject twice: dedup leaves one eligible approval, so the recorded
+    // "approved" outcome is not settled — the double vote is not two people.
+    const { exit, approvals } = await run([
+      {
+        id: "appr-1",
+        approved: true,
+        tool: "erp/pay",
+        approver: "Ann",
+        evidence_hash: "a".repeat(64),
+        rule,
+        requester,
+        decisions: [vote("1".repeat(64), "approved"), vote("1".repeat(64), "approved")],
+      },
+    ]);
+    expect(exit).toBe(1);
+    expect(approvals.valid).toBe(false);
+    expect(approvals.errors.join(" ")).toContain("1 of 2");
+  });
+
+  it("reports no approvals for a receipt that sealed none", async () => {
+    const { exit, approvals } = await run([]);
+    expect(exit).toBe(0);
+    expect(approvals).toEqual({ valid: true, present: false, checked: 0, satisfied: 0, errors: [] });
+  });
+});

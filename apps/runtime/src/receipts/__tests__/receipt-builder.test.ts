@@ -21,6 +21,7 @@ import {
 } from "@atf/security-kit";
 
 import type { DebugTrace } from "../../types/debug-trace.js";
+import type { ResolvedApproval } from "../../graph/approval-gate.js";
 import {
   buildReceiptPayloads,
   cborEncodeReceiptPayload,
@@ -236,6 +237,94 @@ describe("buildReceiptPayloads (Req 15.1, 15.2)", () => {
     expect(payloads[0]?.approvals).toEqual([]);
     expect(payloads[0]?.tool_calls).toEqual([]);
     expect(payloads[0]?.retrieval_sources).toEqual([]);
+  });
+});
+
+describe("sealed quorum evidence (ADR 0060 point 7, WS05-T17)", () => {
+  const quorumApproval = (): ResolvedApproval => ({
+    id: "appr-q",
+    approved: true,
+    tool: "erp/pay",
+    nodeId: "answer",
+    executionId: EXECUTION_ID,
+    by: "Bob",
+    decidedAt: "2026-01-01T10:00:03.000Z",
+    rule: { approvers: { min: 2 }, scopes: ["finance:write"] },
+    requester: {
+      subject: "sub-requester",
+      ids: ["requester@example.org"],
+      tenant: "tenant-a",
+    },
+    decisions: [
+      {
+        subject: "sub-ann",
+        ids: ["ann@example.org"],
+        tenant: "tenant-a",
+        scopes: ["finance:write"],
+        decision: "approved",
+        at: "2026-01-01T10:00:02.000Z",
+        by: "ann",
+      },
+      {
+        subject: "sub-bob",
+        ids: ["bob@example.org"],
+        tenant: "tenant-a",
+        scopes: ["finance:write"],
+        decision: "approved",
+        at: "2026-01-01T10:00:03.000Z",
+        by: "bob",
+      },
+    ],
+  });
+
+  test("the rule is readable, identities are hashed, no raw id leaks", () => {
+    const [parent] = buildReceiptPayloads(makeTrace(), makeCtx({ approvals: [quorumApproval()] }));
+    const appr = parent?.approvals[0];
+    if (appr === undefined) throw new Error("missing approval");
+    // The rule is sealed in readable form so a verifier can re-check the quorum.
+    expect(appr.rule).toEqual({ approvers: { min: 2 }, scopes: ["finance:write"] });
+    // The requester subject is the recorded digest; raw ids become SHA-256, sorted.
+    expect(appr.requester?.subject).toBe("sub-requester");
+    expect(appr.requester?.ids).toEqual([sha256Hex("requester@example.org")]);
+    expect(appr.requester?.tenant).toBe("tenant-a");
+    // Every decider, hashed, with its own decision and time.
+    expect(appr.decisions).toHaveLength(2);
+    expect(appr.decisions?.[0]?.subject).toBe("sub-ann");
+    expect(appr.decisions?.[0]?.ids).toEqual([sha256Hex("ann@example.org")]);
+    expect(appr.decisions?.[0]?.decision).toBe("approved");
+    expect(appr.decisions?.[0]?.at).toBe("2026-01-01T10:00:02.000Z");
+    expect(appr.decisions?.[1]?.subject).toBe("sub-bob");
+    // No raw email survives anywhere in the sealed payload.
+    const json = JSON.stringify(parent);
+    for (const raw of [
+      "requester@example.org",
+      "ann@example.org",
+      "bob@example.org",
+    ]) {
+      expect(json).not.toContain(raw);
+    }
+    expect(appr.evidence_hash).toHaveLength(64);
+  });
+
+  test("tampering with a vote time changes the signed evidence hash", () => {
+    const base = buildReceiptPayloads(makeTrace(), makeCtx({ approvals: [quorumApproval()] }));
+    const tampered = quorumApproval();
+    if (tampered.decisions?.[0] !== undefined) {
+      tampered.decisions[0] = { ...tampered.decisions[0], at: "2026-01-01T11:00:00.000Z" };
+    }
+    const other = buildReceiptPayloads(makeTrace(), makeCtx({ approvals: [tampered] }));
+    expect(base[0]?.approvals[0]?.evidence_hash).not.toBe(
+      other[0]?.approvals[0]?.evidence_hash,
+    );
+  });
+
+  test("a pre-quorum approval seals no rule, requester or decisions", () => {
+    const [parent] = buildReceiptPayloads(makeTrace(), makeCtx());
+    const appr = parent?.approvals[0];
+    if (appr === undefined) throw new Error("missing approval");
+    expect(appr.rule).toBeUndefined();
+    expect(appr.requester).toBeUndefined();
+    expect(appr.decisions).toBeUndefined();
   });
 });
 

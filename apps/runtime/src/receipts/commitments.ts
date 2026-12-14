@@ -49,6 +49,12 @@ export function commitReceiptPayload(
   const names: Record<string, string> = {};
   // "" marks "there was no content"; it stays readable.
   const hash = (h: string): string => (h === "" ? "" : receiptCommitment(salt, h));
+  // Identity digests (approval subjects, hashed ids, credential ids) are
+  // committed WITHOUT registering them in `names`: a disclosure must never
+  // hand back who decided, only what the approver display name already said.
+  // Commitment is deterministic, so equality and dedup — everything the
+  // quorum re-check in `atf-verify` needs — survive it.
+  const commit = (v: string): string => receiptCommitment(salt, v);
   const name = <T extends string | null>(value: T): string | T => {
     if (value === null) return value;
     const c = receiptCommitment(salt, value);
@@ -64,6 +70,30 @@ export function commitReceiptPayload(
         ...a,
         approver: name(a.approver),
         evidence_hash: hash(a.evidence_hash),
+        ...(a.requester !== undefined
+          ? {
+              requester: {
+                subject:
+                  a.requester.subject === null
+                    ? null
+                    : commit(a.requester.subject),
+                ids: a.requester.ids.map(commit),
+                tenant: a.requester.tenant,
+              },
+            }
+          : {}),
+        ...(a.decisions !== undefined
+          ? {
+              decisions: a.decisions.map((v) => ({
+                ...v,
+                subject: v.subject === null ? null : commit(v.subject),
+                ids: v.ids.map(commit),
+                ...(v.credential_id !== undefined
+                  ? { credential_id: commit(v.credential_id) }
+                  : {}),
+              })),
+            }
+          : {}),
       })),
       ...(payload.research !== undefined
         ? {

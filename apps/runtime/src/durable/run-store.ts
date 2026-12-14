@@ -43,11 +43,19 @@ export interface DurableRunStore {
     key: string,
     pending: PendingApproval,
   ): Promise<{ pending: PendingApproval; decision?: ApprovalDecision }>;
-  /** First decision wins. Undefined when no durable approval `id` is open. */
+  /**
+   * First decision wins. Undefined when no durable approval `id` is open.
+   * `finalVote` is the settling vote itself: when given, it is appended to
+   * the stored `pending.decisions` in the same atomic step, so the durable
+   * evidence shows EVERY decider — the receipt built after a restart (or on
+   * another replica) sees the complete quorum, not only the earlier partial
+   * votes (ADR 0060 point 7).
+   */
   decideApproval(
     id: string,
     decision: ApprovalDecision,
     nowMs: number,
+    finalVote?: ApprovalVote,
   ): Promise<PendingApproval | undefined>;
   openApprovals(nowMs: number): Promise<PendingApproval[]>;
   /** The stored question by id, open or settled; undefined when unknown. */
@@ -150,11 +158,22 @@ export class InMemoryDurableRunStore implements DurableRunStore {
       ? { ...known, decision: EXPIRED }
       : known;
   }
-  async decideApproval(id: string, decision: ApprovalDecision, nowMs: number) {
+  async decideApproval(
+    id: string,
+    decision: ApprovalDecision,
+    nowMs: number,
+    finalVote?: ApprovalVote,
+  ) {
     for (const run of this.runs.values()) {
       for (const a of run.approvals.values()) {
         if (a.pending.id !== id || a.decision !== undefined) continue;
         if (expired(a.pending, nowMs)) return undefined;
+        if (finalVote !== undefined) {
+          a.pending = {
+            ...a.pending,
+            decisions: [...(a.pending.decisions ?? []), finalVote],
+          };
+        }
         a.decision = decision;
         run.idleSince = nowMs;
         return a.pending;
@@ -324,14 +343,41 @@ export class PostgresDurableRunStore implements DurableRunStore {
       : { pending: known };
   }
 
-  async decideApproval(id: string, decision: ApprovalDecision, nowMs: number) {
-    const rows = await this.db.query<{ run_id: string; pending: string }>(
-      `UPDATE durable_approvals SET decision = $2
-        WHERE approval_id = $1 AND decision IS NULL
-          AND (expires_at IS NULL OR expires_at > $3)
-        RETURNING run_id, pending`,
-      [id, JSON.stringify(decision), new Date(nowMs).toISOString()],
-    );
+  async decideApproval(
+    id: string,
+    decision: ApprovalDecision,
+    nowMs: number,
+    finalVote?: ApprovalVote,
+  ) {
+    // The settling vote joins the stored evidence in the same statement that
+    // claims the row, so a crash between the two can never lose it.
+    const rows =
+      finalVote === undefined
+        ? await this.db.query<{ run_id: string; pending: string }>(
+            `UPDATE durable_approvals SET decision = $2
+              WHERE approval_id = $1 AND decision IS NULL
+                AND (expires_at IS NULL OR expires_at > $3)
+              RETURNING run_id, pending`,
+            [id, JSON.stringify(decision), new Date(nowMs).toISOString()],
+          )
+        : await this.db.query<{ run_id: string; pending: string }>(
+            `UPDATE durable_approvals
+                SET decision = $2,
+                    pending = jsonb_set(
+                      pending::jsonb, '{decisions}',
+                      coalesce(pending::jsonb -> 'decisions', '[]'::jsonb)
+                        || $4::jsonb
+                    )::text
+              WHERE approval_id = $1 AND decision IS NULL
+                AND (expires_at IS NULL OR expires_at > $3)
+              RETURNING run_id, pending`,
+            [
+              id,
+              JSON.stringify(decision),
+              new Date(nowMs).toISOString(),
+              JSON.stringify(finalVote),
+            ],
+          );
     const row = rows[0];
     if (row === undefined) return undefined;
     await this.db.query(

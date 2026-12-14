@@ -30,6 +30,7 @@ import type {
 import {
   approvalOwnerKey,
   approvalRequesterOf,
+  auditDecisionEvidence,
   effectiveRuleOf,
   isSelfApproval,
   type ApprovalSignature,
@@ -839,6 +840,14 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
       // took effect and only the audit entry is missing — a retry would just
       // show the resolved state.
       if (auditLog !== undefined) {
+        // Every decider with their time (ADR 0060 point 7): a settling vote
+        // consumes the pending record, so the complete list comes from the
+        // retained one; a partial quorum reads it back from the pending.
+        const deciderEvidence =
+          outcome.status === "settled"
+            ? (await approvalGate.getResolved(id))?.decisions
+            : (await approvalGate.listPending()).find((p) => p.id === id)
+                ?.decisions;
         try {
           await auditLog.recordRequired({
             actor: by,
@@ -858,6 +867,9 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
                 : {}),
               ...(pending?.ruleSources !== undefined
                 ? { ruleSources: pending.ruleSources }
+                : {}),
+              ...(deciderEvidence !== undefined
+                ? { decisions: auditDecisionEvidence(deciderEvidence) }
                 : {}),
               status: outcome.status,
               received: outcome.received,
@@ -1070,6 +1082,14 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
       // Regulierte Aktion (Req 1.4): durable audit before reporting the
       // decision as resolved.
       if (auditLog !== undefined) {
+        // Every decider with their time (ADR 0060 point 7): a settling vote
+        // consumes the pending record, so the complete list comes from the
+        // retained one; a partial quorum reads it back from the pending.
+        const deciderEvidence =
+          outcome.status === "settled"
+            ? (await approvalGate.getResolved(id))?.decisions
+            : (await approvalGate.listPending()).find((p) => p.id === id)
+                ?.decisions;
         try {
           await auditLog.recordRequired({
             actor: actor.name,
@@ -1088,6 +1108,9 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
                 : {}),
               ...(pendingBefore?.ruleSources !== undefined
                 ? { ruleSources: pendingBefore.ruleSources }
+                : {}),
+              ...(deciderEvidence !== undefined
+                ? { decisions: auditDecisionEvidence(deciderEvidence) }
                 : {}),
               status: outcome.status,
               received: outcome.received,

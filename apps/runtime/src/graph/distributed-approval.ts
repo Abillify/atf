@@ -354,6 +354,7 @@ export class DistributedApprovalRegistry implements ApprovalRegistry {
         ? { ruleSources: mirrored.ruleSources }
         : {}),
       decisions: votes,
+      requester,
     });
     return {
       status: "settled",

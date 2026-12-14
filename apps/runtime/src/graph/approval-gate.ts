@@ -333,6 +333,21 @@ export function approvalRejectionMessage(code: VoteRejectionCode): string {
 }
 
 /**
+ * Per-approver decision evidence for the audit trail (ADR 0060 point 7):
+ * who decided, how and when. Readable names are fine here — the audit log
+ * is internal, unlike a receipt, which seals hashes.
+ */
+export function auditDecisionEvidence(
+  decisions: readonly ApprovalVote[] | undefined,
+): { by: string; decision: "approved" | "denied"; at: string }[] {
+  return (decisions ?? []).map((v) => ({
+    by: v.by ?? v.subject ?? "unknown",
+    decision: v.decision,
+    at: v.at,
+  }));
+}
+
+/**
  * A decision that has already been made, retained briefly so a UI (e.g. the
  * in-chat approval widget) can re-render the final state after the pending
  * record is gone. Bounded in number; not a durable audit record.
@@ -370,6 +385,13 @@ export interface ResolvedApproval {
   ruleSources?: ApproverRuleSource[];
   /** Every recorded decision with its time (per-approver evidence). */
   decisions?: ApprovalVote[];
+  /**
+   * The requester side of the quorum comparison (verified subject/ids/tenant,
+   * ADR 0060 point 4). Retained so `atf-verify` can re-evaluate the sealed
+   * votes against the sealed rule offline — without the requester, a
+   * self-approval cannot be excluded from the evidence.
+   */
+  requester?: ApprovalRequester;
 }
 
 /** Sink invoked when a new approval is requested (wired to SSE + audit). */
@@ -558,13 +580,31 @@ export function voteFromDecision(
  */
 export function forwardQuorum(
   gate: ApprovalRegistry,
-): Pick<ApprovalRegistry, "submitDecision" | "setProgressListener"> {
+): Pick<
+  ApprovalRegistry,
+  "submitDecision" | "setProgressListener" | "settleWithVotes" | "syncVotes"
+> {
   return {
     submitDecision: (id, decision) => gate.submitDecision(id, decision),
     ...(gate.setProgressListener !== undefined
       ? {
           setProgressListener: (listener: ApprovalProgressListener) =>
             gate.setProgressListener?.(listener),
+        }
+      : {}),
+    ...(gate.settleWithVotes !== undefined
+      ? {
+          settleWithVotes: (
+            id: string,
+            decision: ApprovalDecision,
+            votes: readonly ApprovalVote[],
+          ) => gate.settleWithVotes?.(id, decision, votes) ?? false,
+        }
+      : {}),
+    ...(gate.syncVotes !== undefined
+      ? {
+          syncVotes: (id: string, votes: readonly ApprovalVote[]) =>
+            gate.syncVotes?.(id, votes) ?? false,
         }
       : {}),
   };
@@ -961,6 +1001,10 @@ class ApprovalRegistryImpl implements ApprovalRegistry {
       return { status: "recorded", ...summary };
     }
     const approved = outcome.state === "approved";
+    // The settling vote is evidence too: append it before the settle so the
+    // retained record (and the receipt built from it) shows EVERY decider
+    // with their time, not just the earlier partial-quorum votes.
+    pending.decisions = [...decisions, vote];
     w.resolve({
       approved,
       ...(decision.reason !== undefined ? { reason: decision.reason } : {}),
@@ -1018,11 +1062,18 @@ class ApprovalRegistryImpl implements ApprovalRegistry {
     }
     // Evidence (ADR 0060 point 7): the rule that applied, where it came from,
     // and every decision that was cast with its time — including a timeout,
-    // which keeps the partial quorum that never settled.
+    // which keeps the partial quorum that never settled. A plain (non-quorum)
+    // settle carries its decision only on `decision`, so a single vote is
+    // synthesised from it — except for the timeout auto-deny, where nobody
+    // voted and the `timedOut` flag is the evidence.
+    const recorded = pending.decisions ?? [];
     const allDecisions =
-      pending.decisions !== undefined && pending.decisions.length > 0
-        ? pending.decisions
-        : undefined;
+      recorded.length > 0
+        ? recorded
+        : decision.timedOut === true
+          ? undefined
+          : [voteFromDecision(decision, new Date().toISOString())];
+    const requester = approvalRequesterOf(pending);
     this.resolvedLog.set(pending.id, {
       id: pending.id,
       approved: decision.approved,
@@ -1042,6 +1093,7 @@ class ApprovalRegistryImpl implements ApprovalRegistry {
         ? { ruleSources: pending.ruleSources }
         : {}),
       ...(allDecisions !== undefined ? { decisions: allDecisions } : {}),
+      requester,
     });
   }
 }

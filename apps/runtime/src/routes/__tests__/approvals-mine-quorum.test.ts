@@ -23,6 +23,7 @@ import {
   type ApprovalRequest,
 } from "../../graph/approval-gate.js";
 import { AUTH_PRINCIPAL_KEY, TOKEN_KEY, type AuthContext } from "../../middleware/auth.js";
+import { InMemoryAuditLog } from "../../observability/audit-log.js";
 
 function ownerKey(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
@@ -41,7 +42,7 @@ interface Caller {
   };
 }
 
-function mount() {
+function mount(opts: { auditLog?: InMemoryAuditLog } = {}) {
   const gate = createApprovalGate({ enabled: true, timeoutMs: 60_000 });
   if (gate === undefined) throw new Error("gate disabled");
   const app = new Hono<AuthContext>();
@@ -69,7 +70,13 @@ function mount() {
     }
     await next();
   });
-  app.route("/", createApprovalsMineRouter({ approvalGate: gate }));
+  app.route(
+    "/",
+    createApprovalsMineRouter({
+      approvalGate: gate,
+      ...(opts.auditLog !== undefined ? { auditLog: opts.auditLog } : {}),
+    }),
+  );
   return { app, gate };
 }
 
@@ -159,7 +166,8 @@ describe("/v1/approvals/mine approver rules (ADR 0060)", () => {
   });
 
   test("the first of two approvals is recorded, the second settles", async () => {
-    const { app, gate } = mount();
+    const audit = new InMemoryAuditLog();
+    const { app, gate } = mount({ auditLog: audit });
     const decided = gate.request(minTwo());
     const id = await firstId(gate);
 
@@ -184,6 +192,20 @@ describe("/v1/approvals/mine approver rules (ADR 0060)", () => {
     expect(secondBody.status).toBe("settled");
     expect(secondBody.received).toBe(2);
     expect((await decided).approved).toBe(true);
+
+    // Evidence (ADR 0060 point 7): the settling audit entry carries the rule
+    // and both deciders with their own time.
+    const resolve = (await audit.list()).find(
+      (r) => r.action === "approvals.resolve" && r.details?.status === "settled",
+    );
+    expect(resolve).toBeDefined();
+    expect(resolve?.details?.rule).toEqual({ approvers: { min: 2 }, scopes: [] });
+    const decisions = resolve?.details?.decisions as
+      | Array<{ decision: string; at: string }>
+      | undefined;
+    expect(decisions).toHaveLength(2);
+    expect(decisions?.map((d) => d.decision)).toEqual(["approved", "approved"]);
+    for (const d of decisions ?? []) expect(Date.parse(d.at)).not.toBeNaN();
   });
 
   test("a duplicate vote from the same principal is 409 and counts once", async () => {

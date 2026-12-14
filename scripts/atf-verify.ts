@@ -21,6 +21,13 @@
  *      information_flow field, or without one, carry nothing to check.
  *   5. when the receipt attests a research, that the list of documents in
  *      the receipt file ("disclosure") is the list that was sealed.
+ *   6. when an approval seals its effective approver rule (ADR 0060), that
+ *      the sealed per-approver votes actually satisfy that quorum: the same
+ *      pure evaluation the Runtime applied (deny-wins, one vote per
+ *      principal, requester exclusion, scope) is re-run on the sealed
+ *      evidence. Identities are salted commitments; equality and dedup
+ *      survive them, so the re-check needs no disclosure. Receipts from
+ *      before per-tool rules seal no rule and carry nothing to check.
  *
  * Inputs are the files a holder downloads from the Runtime:
  *
@@ -114,6 +121,12 @@ import {
   RECEIPT_COMMITMENT,
   receiptCommitment,
 } from "../apps/runtime/src/receipts/commitments.ts";
+import {
+  type ApprovalRequester,
+  type ApprovalVote,
+  evaluateQuorum,
+} from "../apps/runtime/src/graph/approver-quorum.ts";
+import type { EffectiveApproverRule } from "../apps/runtime/src/graph/approver-rule.ts";
 import {
   type SignedEvidenceBundle,
   verifyEvidenceBundle,
@@ -875,7 +888,20 @@ interface Report {
   information_flow: InformationFlowReport | null;
   /** Present when the receipt attests a research. */
   research?: ResearchReport[];
+  /** Quorum re-check of sealed approvals (check 6); always reported. */
+  approvals: ApprovalQuorumReport;
   summary: Record<string, string>;
+  errors: string[];
+}
+
+interface ApprovalQuorumReport {
+  valid: boolean;
+  /** Whether any approval sealed its effective rule (else nothing to check). */
+  present: boolean;
+  /** Approvals whose sealed rule was re-evaluated. */
+  checked: number;
+  /** Of those: the sealed votes satisfy the sealed rule. */
+  satisfied: number;
   errors: string[];
 }
 
@@ -1000,6 +1026,131 @@ function checkResearch(
       },
     ];
   });
+}
+
+/**
+ * The approver rule a receipt seals, back into the shape the Runtime's pure
+ * quorum logic takes. `{ min: n }` arrives as a CBOR map.
+ */
+function decodeSealedRule(
+  m: Record<string, CborValue>,
+): EffectiveApproverRule | undefined {
+  const rule = asMap(m.rule);
+  if (rule === undefined) return undefined;
+  const approvers = rule.approvers;
+  if (approvers === "self" || approvers === "other") {
+    return { approvers, scopes: strList(rule.scopes) };
+  }
+  const min = asMap(approvers)?.min;
+  if (typeof min === "number" && Number.isInteger(min) && min >= 2) {
+    return { approvers: { min }, scopes: strList(rule.scopes) };
+  }
+  return undefined;
+}
+
+/** String list of a CBOR value; empty when absent or not a list. */
+function strList(v: CborValue | undefined): string[] {
+  return (
+    asList(v)?.filter((s): s is string => typeof s === "string") ?? []
+  );
+}
+
+/**
+ * Check 6 (ADR 0060, WS05-T17): re-run the quorum on the sealed evidence.
+ *
+ * The Runtime sealed the effective rule, the requester and every vote, with
+ * the identities as salted commitments. Commitment is deterministic, so the
+ * relations the quorum depends on — same principal, one vote per principal,
+ * deny-wins — hold on the sealed values without the disclosure being needed.
+ * A receipt whose sealed votes do not settle its sealed rule is evidence that
+ * the action ran without the approval its own flow demanded.
+ *
+ * Only approvals that sealed a rule are checked: a receipt from before
+ * per-tool rules seals none, and inventing a rule after the fact would fail
+ * receipts the Runtime issued correctly.
+ */
+function checkApprovals(
+  fields: Record<string, CborValue> | undefined,
+): ApprovalQuorumReport {
+  const errors: string[] = [];
+  const report: ApprovalQuorumReport = {
+    valid: true,
+    present: false,
+    checked: 0,
+    satisfied: 0,
+    errors,
+  };
+  const list = fields !== undefined ? asList(fields.approvals) : undefined;
+  if (list === undefined) return report;
+  for (const entry of list) {
+    const m = asMap(entry);
+    if (m === undefined) continue;
+    const rule = decodeSealedRule(m);
+    if (rule === undefined) continue;
+    report.present = true;
+    report.checked += 1;
+    const id = typeof m.id === "string" ? m.id : "?";
+    const requesterMap = asMap(m.requester);
+    const requester: ApprovalRequester = {
+      ...(typeof requesterMap?.subject === "string"
+        ? { subject: requesterMap.subject }
+        : {}),
+      ...(requesterMap !== undefined && strList(requesterMap.ids).length > 0
+        ? { ids: strList(requesterMap.ids) }
+        : {}),
+      ...(typeof requesterMap?.tenant === "string"
+        ? { tenant: requesterMap.tenant }
+        : {}),
+    };
+    const votes: ApprovalVote[] = (asList(m.decisions) ?? []).flatMap((v) => {
+      const vm = asMap(v);
+      const decision = vm?.decision;
+      if (vm === undefined || (decision !== "approved" && decision !== "denied"))
+        return [];
+      const credentialId = vm.credential_id;
+      return [
+        {
+          ...(typeof vm.subject === "string" ? { subject: vm.subject } : {}),
+          ...(strList(vm.ids).length > 0 ? { ids: strList(vm.ids) } : {}),
+          ...(typeof vm.tenant === "string" ? { tenant: vm.tenant } : {}),
+          ...(strList(vm.scopes).length > 0
+            ? { scopes: strList(vm.scopes) }
+            : {}),
+          decision,
+          at: typeof vm.at === "string" ? vm.at : "",
+          ...(vm.capability_link === true ? { capabilityLink: true } : {}),
+          ...(vm.service === true ? { service: true } : {}),
+          ...(typeof credentialId === "string"
+            ? { assertion: { credentialId } }
+            : {}),
+        },
+      ];
+    });
+    const outcome = evaluateQuorum(rule, requester, votes, m.timed_out === true);
+    const approved = m.approved === true;
+    if (outcome.state === "approved" && approved) {
+      report.satisfied += 1;
+      continue;
+    }
+    if (outcome.state === "denied" && !approved) {
+      report.satisfied += 1;
+      continue;
+    }
+    report.valid = false;
+    errors.push(
+      outcome.state === "pending"
+        ? `approval "${id}" was recorded as ${approved ? "approved" : "denied"} but its sealed votes never settle the rule "${approverRuleName(rule)}" (${outcome.received} of ${outcome.needed} eligible approvals)`
+        : `approval "${id}" was recorded as ${approved ? "approved" : "denied"} but its sealed votes ${outcome.state === "denied" ? "contain a denial" : "approve it"}`,
+    );
+  }
+  return report;
+}
+
+/** Human name of a sealed rule, for the failure message. */
+function approverRuleName(rule: EffectiveApproverRule): string {
+  return typeof rule.approvers === "object"
+    ? `min:${rule.approvers.min}`
+    : rule.approvers;
 }
 
 /**
@@ -1262,6 +1413,7 @@ async function run(opts: CliOptions): Promise<Report> {
       inclusion: null,
       grounding: null,
       information_flow: null,
+      approvals: { valid: true, present: false, checked: 0, satisfied: 0, errors: [] },
       summary: {},
       errors: ["receipt is not a valid COSE_Sign1 message"],
     };
@@ -1279,6 +1431,7 @@ async function run(opts: CliOptions): Promise<Report> {
       inclusion: null,
       grounding: null,
       information_flow: null,
+      approvals: { valid: true, present: false, checked: 0, satisfied: 0, errors: [] },
       summary: {},
       errors: ["receipt protected header is invalid"],
     };
@@ -1292,6 +1445,7 @@ async function run(opts: CliOptions): Promise<Report> {
       inclusion: null,
       grounding: null,
       information_flow: null,
+      approvals: { valid: true, present: false, checked: 0, satisfied: 0, errors: [] },
       summary: {},
       errors: [`unsupported COSE alg ${header.alg} (only EdDSA/-8 is supported)`],
     };
@@ -1414,6 +1568,12 @@ async function run(opts: CliOptions): Promise<Report> {
     for (const e of informationFlow.errors) errors.push(e);
   }
 
+  // Check 6: the quorum re-check needs no flag — sealed rule and votes are
+  // in the signed payload, and a receipt whose votes contradict its own
+  // recorded outcome is a verification failure, not an optional extra.
+  const approvals = checkApprovals(fields);
+  for (const e of approvals.errors) errors.push(e);
+
   return {
     valid: errors.length === 0,
     receipt_id: receiptId,
@@ -1424,6 +1584,7 @@ async function run(opts: CliOptions): Promise<Report> {
     grounding,
     information_flow: informationFlow,
     ...(research !== undefined ? { research } : {}),
+    approvals,
     summary,
     errors,
   };
@@ -2224,6 +2385,14 @@ function printText(report: Report, opts: CliOptions): void {
       ),
     );
     console.log(line("documents:", r.documents));
+  }
+  if (report.approvals.present) {
+    console.log(
+      line(
+        "approvals:",
+        `${report.approvals.satisfied}/${report.approvals.checked} quorums satisfied`,
+      ),
+    );
   }
   if (report.errors.length > 0) {
     console.log("");

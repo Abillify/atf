@@ -107,6 +107,7 @@ export function durableApprovalGate(
           ...(pending.decisions !== undefined && pending.decisions.length > 0
             ? { decisions: pending.decisions }
             : {}),
+          requester: approvalRequesterOf(pending),
         });
         return decision;
       }
@@ -200,7 +201,15 @@ export function durableApprovalGate(
                 "A reviewer denied this action. It was NOT executed and must not be retried.",
             }),
       };
-      const durable = await store.decideApproval(id, settled, Date.now());
+      // The settling vote is persisted with the decision in one atomic step,
+      // so the stored evidence holds EVERY decider even for a receipt built
+      // after a restart or on the replica that resumes the run.
+      const durable = await store.decideApproval(
+        id,
+        settled,
+        Date.now(),
+        vote,
+      );
       // Wakes the run if it is still waiting here or on another replica.
       await gate.resolve(id, settled);
       if (durable === undefined) {
@@ -211,6 +220,34 @@ export function durableApprovalGate(
           message: "The approval was settled elsewhere.",
         };
       }
+      // The receipt for THIS attempt is built from the wrapper's record, not
+      // from the inner gate's (whose local pending never saw the remote
+      // votes): rule, every decider and the requester, straight from the row.
+      const oldest = resolved.keys().next().value;
+      if (resolved.size >= RESOLVED_CAP && oldest !== undefined)
+        resolved.delete(oldest);
+      resolved.set(id, {
+        id,
+        approved,
+        tool: durable.tool,
+        nodeId: durable.nodeId,
+        executionId: durable.executionId,
+        args: durable.args,
+        ...(settled.signature !== undefined
+          ? { signature: settled.signature }
+          : {}),
+        ...(settled.by !== undefined ? { by: settled.by } : {}),
+        requestedAt: durable.requestedAt,
+        decidedAt: new Date().toISOString(),
+        ...(durable.rule !== undefined ? { rule: durable.rule } : {}),
+        ...(durable.ruleSources !== undefined
+          ? { ruleSources: durable.ruleSources }
+          : {}),
+        ...(durable.decisions !== undefined && durable.decisions.length > 0
+          ? { decisions: durable.decisions }
+          : {}),
+        requester: approvalRequesterOf(durable),
+      });
       return {
         status: "settled",
         approved,
@@ -233,7 +270,13 @@ export function durableApprovalGate(
       );
     },
     async listResolved() {
-      const own = [...(await gate.listResolved()), ...resolved.values()];
+      // The wrapper's record wins over the inner gate's for the same id: it
+      // carries the full durable evidence (remote votes, requester), while
+      // the inner gate only ever saw what settled through it locally.
+      const inner = (await gate.listResolved()).filter(
+        (r) => !resolved.has(r.id),
+      );
+      const own = [...inner, ...resolved.values()];
       const open = new Set(
         (await store.openApprovals(Date.now())).map((p) => p.id),
       );

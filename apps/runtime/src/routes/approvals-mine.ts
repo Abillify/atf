@@ -27,6 +27,7 @@ import crypto from "node:crypto";
 import {
   approvalRequesterOf,
   approvalSubjectFields,
+  auditDecisionEvidence,
   effectiveRuleOf,
 } from "../graph/approval-gate.js";
 import type { ApprovalRegistry, PendingApproval } from "../graph/approval-gate.js";
@@ -239,6 +240,14 @@ export function createApprovalsMineRouter(
     // durably audited. The approval is already consumed at this point (as on
     // the link plane); a 503 tells the client the trail is missing.
     if (auditLog !== undefined) {
+      // Every decider with their time (ADR 0060 point 7): a settling vote
+      // consumes the pending record, so the complete list comes from the
+      // retained one; a partial quorum reads it back from the pending.
+      const deciderEvidence =
+        outcome.status === "settled"
+          ? (await approvalGate.getResolved(id))?.decisions
+          : (await approvalGate.listPending()).find((p) => p.id === id)
+              ?.decisions;
       try {
         await auditLog.recordRequired({
           actor: pending.requestedBy ?? "chat-user",
@@ -256,6 +265,9 @@ export function createApprovalsMineRouter(
             ...(pending.rule !== undefined ? { rule: pending.rule } : {}),
             ...(pending.ruleSources !== undefined
               ? { ruleSources: pending.ruleSources }
+              : {}),
+            ...(deciderEvidence !== undefined
+              ? { decisions: auditDecisionEvidence(deciderEvidence) }
               : {}),
             status: outcome.status,
             received: outcome.received,
