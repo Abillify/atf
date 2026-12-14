@@ -71,6 +71,17 @@ releases:
   scoring is fail-open like production: a failed call is reported as
   "not classified", never as a clean verdict. `docs/BENCHMARKS.md` publishes
   the first baseline; `scripts/eval/README.md` documents the workflow.
+- **Eval** (multi-hop retrieval, WS-19): `scripts/eval/golden-set/build-multi-hop.ts`
+  generates a synthetic cross-reference corpus (glossary, six process handbooks,
+  responsibility matrix) and the fixture `golden-set/multi-hop.v1.json` — 66
+  questions in four groups: anchored 2-hop lookups (control), unanchored 3-hop
+  pointer chains that only reach the answer by following references, and
+  abstentions. Ground truth for the extra hops uses the new **additive**
+  `crossDocuments` field on a golden-set question; the retrieval harness unions
+  those pages/figures into the expected references, so Recall@k credits every
+  hop. Fixtures without the field are unaffected. The generated corpus is
+  deterministic and gitignored; `scripts/eval/README.md` documents the
+  measurement recipe.
 
 ### Docs
 

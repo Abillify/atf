@@ -96,6 +96,148 @@ describe("parseGoldenSet", () => {
 	});
 });
 
+describe("cross-document expectations (WS-19 multi-hop)", () => {
+	const twoDocs = {
+		version: "1.0.0",
+		documents: [
+			{ id: "d1", reference: "/a/b.docx", kind: "docx", title: "T", pages: 10 },
+			{ id: "d2", reference: "/c/d.pdf", kind: "pdf", title: "G", pages: 4 },
+		],
+		questions: [
+			{
+				id: "q1",
+				document: "d1",
+				question: "Was gilt laut Definition?",
+				expectedPages: [3],
+				crossDocuments: [{ document: "d2", pages: [2] }],
+			},
+		],
+	};
+
+	test("accepts a question that expects pages in another document", () => {
+		const set = parseGoldenSet(twoDocs);
+		expect(set.questions.at(0)?.crossDocuments).toEqual([
+			{ document: "d2", pages: [2] },
+		]);
+	});
+
+	test("accepts a cross-document figure expectation", () => {
+		const set = parseGoldenSet({
+			...twoDocs,
+			questions: [
+				{
+					...twoDocs.questions[0],
+					crossDocuments: [{ document: "d2", figures: ["fig-9"] }],
+				},
+			],
+		});
+		expect(set.questions.at(0)?.crossDocuments?.at(0)?.figures).toEqual(["fig-9"]);
+	});
+
+	test("rejects a cross-document reference without pages or figures", () => {
+		expect(() =>
+			parseGoldenSet({
+				...twoDocs,
+				questions: [
+					{ ...twoDocs.questions[0], crossDocuments: [{ document: "d2" }] },
+				],
+			}),
+		).toThrow(/at least pages or figures/);
+	});
+
+	test("rejects a cross-reference to an unknown document", () => {
+		expect(() =>
+			parseGoldenSet({
+				...twoDocs,
+				questions: [
+					{
+						...twoDocs.questions[0],
+						crossDocuments: [{ document: "nope", pages: [1] }],
+					},
+				],
+			}),
+		).toThrow(/cross-references unknown document "nope"/);
+	});
+
+	test("rejects a cross-reference to the question's own document", () => {
+		expect(() =>
+			parseGoldenSet({
+				...twoDocs,
+				questions: [
+					{
+						...twoDocs.questions[0],
+						crossDocuments: [{ document: "d1", pages: [4] }],
+					},
+				],
+			}),
+		).toThrow(/its own document/);
+	});
+
+	test("rejects a cross-expectation beyond the target document length", () => {
+		expect(() =>
+			parseGoldenSet({
+				...twoDocs,
+				questions: [
+					{
+						...twoDocs.questions[0],
+						crossDocuments: [{ document: "d2", pages: [5] }],
+					},
+				],
+			}),
+		).toThrow(/cross-expects page 5 > document "d2" pages 4/);
+	});
+
+	test("rejects crossDocuments on an abstain question", () => {
+		expect(() =>
+			parseGoldenSet({
+				...twoDocs,
+				questions: [
+					{
+						id: "qa",
+						document: "d1",
+						question: "?",
+						abstain: true,
+						crossDocuments: [{ document: "d2", pages: [1] }],
+					},
+				],
+			}),
+		).toThrow(/abstain but carries cross-document/);
+	});
+
+	test("rejects a crossDocuments entry that is not an object", () => {
+		expect(() =>
+			parseGoldenSet({
+				...twoDocs,
+				questions: [
+					{ ...twoDocs.questions[0], crossDocuments: ["d2"] },
+				],
+			}),
+		).toThrow(/crossDocuments\[0\] must be an object/);
+	});
+
+	test("expandVariantSet carries crossDocuments over to the variant", () => {
+		const base = parseGoldenSet(twoDocs);
+		const expanded = expandVariantSet(
+			{
+				version: "1",
+				baseFixture: "base.json",
+				variants: [
+					{
+						id: "v1",
+						base: "q1",
+						phenomena: ["inflection"],
+						question: "Welche Definition gilt?",
+					},
+				],
+			},
+			base,
+		);
+		expect(expanded.questions.at(0)?.crossDocuments).toEqual([
+			{ document: "d2", pages: [2] },
+		]);
+	});
+});
+
 describe("reference derivation", () => {
 	test("builds page, figure and cell references", () => {
 		expect(pageRef("/a/b.docx", 3)).toBe("/a/b.docx#page=3");

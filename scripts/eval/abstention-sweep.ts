@@ -417,7 +417,7 @@ async function main(): Promise<void> {
 	for (const question of set.questions) {
 		const reference = docByRef.get(question.document);
 		if (reference === undefined) continue; // validated by loadGoldenSet
-		const expected = expectedRefs(question, reference);
+		const expected = expectedRefs(question, reference, docByRef);
 		cases.push({
 			id: question.id,
 			expectedPageRefs: expected.pages,

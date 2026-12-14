@@ -503,15 +503,33 @@ export function toRankedHits(hits: SearchHit[]): RankedHit[] {
 export function expectedRefs(
 	question: GoldenQuestion,
 	docReference: string,
+	documentsById?: ReadonlyMap<string, string>,
 ): {
 	pages: string[];
 	figures: string[];
 } {
 	const base = documentRef(docReference);
-	return {
-		pages: question.expectedPages.map((page) => pageRef(base, page)),
-		figures: question.expectedFigures.map((figure) => figureRef(base, figure)),
-	};
+	const pages = question.expectedPages.map((page) => pageRef(base, page));
+	const figures = question.expectedFigures.map((figure) =>
+		figureRef(base, figure),
+	);
+	// Multi-hop questions (WS-19) add the expected pages/figures of every
+	// other document in their answer chain, resolved through the set's
+	// document ids. A set without cross-document questions never needs the map.
+	for (const cross of question.crossDocuments ?? []) {
+		const crossReference = documentsById?.get(cross.document);
+		if (crossReference === undefined) {
+			throw new Error(
+				`question "${question.id}" cross-references document "${cross.document}", but no document map was provided`,
+			);
+		}
+		const crossBase = documentRef(crossReference);
+		for (const page of cross.pages ?? []) pages.push(pageRef(crossBase, page));
+		for (const figure of cross.figures ?? []) {
+			figures.push(figureRef(crossBase, figure));
+		}
+	}
+	return { pages, figures };
 }
 
 // ─── Search driver ─────────────────────────────────────────────────────────────
@@ -1219,7 +1237,7 @@ async function main(): Promise<void> {
 			if (args.capture || args.shard) captured[question.id] = hits;
 			if (args.shard) shardLatencyMs[question.id] = elapsed;
 		}
-		const expected = expectedRefs(question, reference);
+		const expected = expectedRefs(question, reference, docByRef);
 		cases.push({
 			id: question.id,
 			expectedPageRefs: expected.pages,

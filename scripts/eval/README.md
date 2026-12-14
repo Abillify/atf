@@ -261,6 +261,49 @@ bun run eval:fixture       # writes golden-set/golden-set.v1.json
 
 Bump `VERSION` in `golden-set/build-fixture.ts` on every change to the fixture.
 
+## The multi-hop set (`golden-set/multi-hop.v1.json`, WS-19)
+
+`golden-set/build-multi-hop.ts` generates a second, deliberately harder fixture
+for measuring whether retrieval can follow **cross-document references** — the
+question WS-19 asks before any entity/relation index gets built. Eight synthetic
+documents (one glossary, six process handbooks, one responsibility matrix)
+reference each other in the text („siehe dort", section and term pointers), and
+66 questions come in four shapes:
+
+| Group | Hops | Anchored? | What it probes |
+| --- | --- | --- | --- |
+| `q-g-*` (24) | 2 | yes — the term is named | baseline: hybrid should already do well |
+| `q-m-*` (18) | 2 | yes — the topic is named | same, via the responsibility matrix |
+| `q-c-*` (18) | 3 | **no** — the term is never named | the graph-retrieval signal: only following the pointer chain reaches the answer |
+| `q-x-*` (6) | — | — | abstention on invented terms |
+
+The question text is embedded **verbatim on the primary expected page only**;
+cross-hop pages carry only their own content, so a hop is reachable by
+following the reference, not by lexical leakage. `G`/`M` are the control group
+where plain hybrid retrieval is expected to score well; `C` is where a
+neighbour-expansion leg would have to earn its keep.
+
+Ground truth for the extra hops uses the additive `crossDocuments` field on a
+question (`{ "document": "<id>", "pages": [n] }`), which the harness unions into
+the expected page/figure references, so Recall@k credits every hop of the chain.
+Older fixtures without the field are unaffected.
+
+The corpus is deterministic and gitignored — regenerate both artifacts with:
+
+```bash
+bun run scripts/eval/golden-set/build-multi-hop.ts
+```
+
+Then measure it like any other set (the eval stack, see below):
+
+```bash
+bun run scripts/eval/ingest-corpus.ts \
+  --corpus scripts/eval/golden-set/multi-hop-corpus --collection multihop
+bun run scripts/eval/retrieval.ts \
+  --fixture scripts/eval/golden-set/multi-hop.v1.json --collection multihop \
+  --label multihop-baseline --out scripts/eval/baseline/retrieval-multihop
+```
+
 ## Private goldsets (T2.1)
 
 A goldset annotated on real customer documents must never enter this

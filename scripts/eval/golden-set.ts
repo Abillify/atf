@@ -70,6 +70,24 @@ export interface TableCell {
 }
 
 /**
+ * A page/figure expectation on a SECOND document of a multi-hop answer chain
+ * (WS-19). The question's `document`/`expectedPages` still carry the FINAL
+ * answer location; each entry names another document of the same set whose
+ * pages a good retrieval must also surface — e.g. the glossary page defining
+ * the term the question uses, or the process section that points on to the
+ * answer. Absent for single-document questions, so existing fixtures stay
+ * valid unchanged.
+ */
+export interface ExpectedDocumentRef {
+	/** `id` of a document in the same golden set. */
+	document: string;
+	/** Expected page number(s) (1-based) on that document. */
+	pages?: number[];
+	/** Expected figure id(s) on that document. */
+	figures?: string[];
+}
+
+/**
  * Ground-truth extraction annotations for a question (task T2.10). Where the
  * page/figure/cell references above locate *where* an answer lives (retrieval),
  * these carry the *content* a correct extraction must reproduce, so the
@@ -110,6 +128,13 @@ export interface GoldenQuestion {
 	 * (task T2.10). Absent for questions that only exercise retrieval.
 	 */
 	extraction?: ExtractionAnnotation;
+	/**
+	 * Additional documents a multi-hop answer must connect (WS-19). The
+	 * harness adds their expected pages/figures to the ground truth, so
+	 * Recall@k credits retrieval of every hop, not only the final answer
+	 * page. Absent for single-document questions.
+	 */
+	crossDocuments?: ExpectedDocumentRef[];
 	/**
 	 * True for an unanswerable question: the corpus holds no answer, so the
 	 * expected outcome is "no hit" (abstention). Such a question carries no
@@ -324,6 +349,26 @@ function parseCell(value: unknown, path: string): TableCell {
 	};
 }
 
+function parseExpectedDocumentRef(
+	value: unknown,
+	path: string,
+): ExpectedDocumentRef {
+	if (!isRecord(value)) throw new GoldenSetError(`${path} must be an object`);
+	const ref: ExpectedDocumentRef = {
+		document: requireString(value.document, `${path}.document`),
+	};
+	if (value.pages !== undefined) {
+		ref.pages = optionalIntArray(value.pages, `${path}.pages`);
+	}
+	if (value.figures !== undefined) {
+		ref.figures = optionalStringArray(value.figures, `${path}.figures`);
+	}
+	if (ref.pages === undefined && ref.figures === undefined) {
+		throw new GoldenSetError(`${path} must expect at least pages or figures`);
+	}
+	return ref;
+}
+
 function parseDocument(value: unknown, path: string): GoldenDocument {
 	if (!isRecord(value)) throw new GoldenSetError(`${path} must be an object`);
 	const kind = requireString(value.kind, `${path}.kind`) as GoldenDocumentKind;
@@ -376,6 +421,14 @@ function parseQuestion(value: unknown, path: string): GoldenQuestion {
 		question.extraction = parseExtraction(
 			value.extraction,
 			`${path}.extraction`,
+		);
+	}
+	if (value.crossDocuments !== undefined) {
+		if (!Array.isArray(value.crossDocuments)) {
+			throw new GoldenSetError(`${path}.crossDocuments must be an array`);
+		}
+		question.crossDocuments = value.crossDocuments.map((ref, index) =>
+			parseExpectedDocumentRef(ref, `${path}.crossDocuments[${index}]`),
 		);
 	}
 	if (value.abstain !== undefined) {
@@ -439,11 +492,36 @@ export function parseGoldenSet(value: unknown): GoldenSet {
 				`question "${q.id}" has no expected page, figure or cell`,
 			);
 		}
+		if (q.abstain === true && q.crossDocuments !== undefined) {
+			throw new GoldenSetError(
+				`question "${q.id}" is abstain but carries cross-document expectations`,
+			);
+		}
 		for (const page of q.expectedPages) {
 			if (page > doc.pages) {
 				throw new GoldenSetError(
 					`question "${q.id}" expects page ${page} > document pages ${doc.pages}`,
 				);
+			}
+		}
+		for (const ref of q.crossDocuments ?? []) {
+			const crossDoc = docById.get(ref.document);
+			if (!crossDoc) {
+				throw new GoldenSetError(
+					`question "${q.id}" cross-references unknown document "${ref.document}"`,
+				);
+			}
+			if (ref.document === q.document) {
+				throw new GoldenSetError(
+					`question "${q.id}" cross-references its own document "${ref.document}" — use expectedPages/expectedFigures instead`,
+				);
+			}
+			for (const page of ref.pages ?? []) {
+				if (page > crossDoc.pages) {
+					throw new GoldenSetError(
+						`question "${q.id}" cross-expects page ${page} > document "${ref.document}" pages ${crossDoc.pages}`,
+					);
+				}
 			}
 		}
 		for (const cell of q.expectedCells) {
@@ -545,6 +623,11 @@ export function expandVariantSet(variants: VariantSet, base: GoldenSet): GoldenS
 			expectedPages: source.expectedPages,
 			expectedFigures: source.expectedFigures,
 			expectedCells: source.expectedCells,
+			// A variant re-asks its base question, so a multi-hop chain (WS-19)
+			// carries over unchanged.
+			...(source.crossDocuments !== undefined
+				? { crossDocuments: source.crossDocuments }
+				: {}),
 			...(source.abstain === true ? { abstain: true } : {}),
 		};
 	});
