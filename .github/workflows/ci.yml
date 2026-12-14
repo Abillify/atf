@@ -125,6 +125,13 @@ jobs:
       - name: Runtime route reference is current
         run: bun run route-reference:check
 
+      # ADR 0066: docs/COMPATIBILITY.md is generated from the services' own
+      # health-report constants and the contract packages' versions; a stale
+      # matrix would tell operators a mixed-version deployment is fine when
+      # the runtime rules say otherwise.
+      - name: Compatibility matrix is current
+        run: bun run compat-reference:check
+
       # Req 11.7: the committed OpenAPI baselines under docs/openapi/ are
       # regenerated from the live builders and compared for breaking changes.
       - name: OpenAPI compatibility
@@ -176,6 +183,9 @@ jobs:
           # ADR 0062: the curated VEX statements must stay valid OpenVEX 0.2.0.
           bun run vex:check
           bun test ./scripts/generate-vex.test.ts
+          # ADR 0066: the compatibility matrix generator (fail-closed rules,
+          # deterministic output) is tested alongside the other generators.
+          bun run compat-reference:test
           # Smoke test of the standalone binary the release workflow ships.
           bun run atf-verify:build
           ./dist/bin/atf-verify --help >/dev/null

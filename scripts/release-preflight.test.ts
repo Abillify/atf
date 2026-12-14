@@ -80,6 +80,7 @@ describe("QUICK_GATES", () => {
 			"config-reference:check",
 			"flow-reference:check",
 			"route-reference:check",
+			"compat-reference:check",
 			"check:links",
 			"vex:check",
 			"lint:baseline",
