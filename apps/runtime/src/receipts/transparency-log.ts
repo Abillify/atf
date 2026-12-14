@@ -36,6 +36,9 @@ import {
   cborDecodeSign1,
   type CborValue,
 } from "@atf/security-kit";
+// Type-only: keeps this module free of runtime dependencies on the
+// observability layer, so the offline verifier can keep importing it.
+import type { AnchorTimestamp } from "../observability/audit-log.js";
 
 // ---------------------------------------------------------------------------
 // Hashing primitives (RFC 6962 §2.1)
@@ -545,6 +548,74 @@ export interface SignedTreeHead {
   treeSize: number;
   /** COSE_Sign1 over encodeTreeHead(...). */
   coseBytes: Uint8Array;
+  /**
+   * RFC 3161 tokens over SHA-256 of `coseBytes` (ADR 0068, WS13-T08),
+   * present only with `TSA_URLS` configured and at least one verifying
+   * token. Absent (never empty) otherwise, so an untimestamped deployment
+   * stays byte-identical (D-03). `stampedAt` is the TSA's `genTime` — the
+   * stamp time, never the seal time.
+   */
+  timestamps?: AnchorTimestamp[];
+}
+
+/**
+ * The imprint a tree-head stamp covers: SHA-256 over the signed COSE bytes,
+ * so the token attests the exact artifact a witness or `atf-verify` checks.
+ */
+export async function treeHeadStampHash(coseBytes: Uint8Array): Promise<Uint8Array> {
+  return sha256(coseBytes);
+}
+
+/**
+ * The stamping seam of {@link SignedTreeHead} — the runtime's
+ * `TsaStamper` structurally; tests pass a double. Implementations never
+ * throw: an empty list means "no stamp", which is always acceptable (D-03).
+ */
+export interface TreeHeadStamper {
+  readonly enabled: boolean;
+  stamp(hash: Uint8Array): Promise<AnchorTimestamp[]>;
+}
+
+/**
+ * Stamp a freshly sealed head in place: absent `timestamps` key when no
+ * stamper is wired or stamping yields nothing (D-03 — a missing stamp is
+ * never a sealing failure, and an unstamped head is byte-identical to an
+ * untimestamped deployment).
+ */
+export async function stampSealedHead(
+  sealed: SignedTreeHead,
+  stamper: TreeHeadStamper | undefined,
+): Promise<void> {
+  if (stamper === undefined || !stamper.enabled) return;
+  const timestamps = await stamper.stamp(await treeHeadStampHash(sealed.coseBytes));
+  if (timestamps.length > 0) sealed.timestamps = timestamps;
+}
+
+/**
+ * Read back the `timestamps_json` column (migration 700). Anything that is
+ * not a well-formed array of stamp rows — NULL, a legacy row written before
+ * the column existed, or a tampered value — reads as "no stamps": the COSE
+ * head and its tokens are the artifacts, the column is a convenience copy.
+ */
+export function parseHeadTimestamps(
+  raw: string | null | undefined,
+): AnchorTimestamp[] | undefined {
+  if (raw === null || raw === undefined || raw === "") return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return undefined;
+    const rows = parsed.filter(
+      (r): r is AnchorTimestamp =>
+        typeof r === "object" &&
+        r !== null &&
+        typeof (r as AnchorTimestamp).token === "string" &&
+        typeof (r as AnchorTimestamp).tsaUrl === "string" &&
+        typeof (r as AnchorTimestamp).stampedAt === "string",
+    );
+    return rows.length > 0 ? rows : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Durable sink — implemented by Postgres (`receipt_log`), optional in tests. */
@@ -612,15 +683,19 @@ export class InMemoryTransparencyLog implements TransparencyLog {
   private readonly sink: ReceiptLogSink | undefined;
   private readonly privateKey: CryptoKey;
   private readonly kid: string;
+  /** RFC 3161 stamping of sealed heads (WS13-T08); undefined = off. */
+  private readonly stamper: TreeHeadStamper | undefined;
 
   constructor(
     privateKey: CryptoKey,
     kid: string,
     sink?: ReceiptLogSink,
+    stamper?: TreeHeadStamper,
   ) {
     this.privateKey = privateKey;
     this.kid = kid;
     this.sink = sink;
+    this.stamper = stamper;
   }
 
   append(receiptId: string, coseBytes: Uint8Array): Promise<ReceiptLogEntry> {
@@ -711,6 +786,7 @@ export class InMemoryTransparencyLog implements TransparencyLog {
       treeSize: head.treeSize,
       coseBytes,
     };
+    await stampSealedHead(sealed, this.stamper);
     this.heads.push(sealed);
     if (this.sink !== undefined) await this.sink.saveTreeHead(sealed);
     return sealed;

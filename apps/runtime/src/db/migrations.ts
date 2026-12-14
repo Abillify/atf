@@ -1955,6 +1955,19 @@ export const MIGRATIONS: readonly Migration[] = [
          ON durable_approvals (expires_at) WHERE decision IS NULL`,
     ],
   },
+  {
+    // Lane range 700-799 (WS-13): RFC 3161 timestamps of sealed tree heads
+    // (ADR 0068). Kept next to the head, in the same append-only row — the
+    // immutability trigger of migration 46 already covers the new column.
+    // NULL = unstamped, which includes every head sealed before this
+    // migration and every deployment without TSA_URLS (D-03).
+    version: 700,
+    name: "receipt_tree_heads.timestamps_json — RFC 3161 stamps of sealed heads (ADR 0068)",
+    statements: [
+      `ALTER TABLE receipt_tree_heads
+         ADD COLUMN IF NOT EXISTS timestamps_json TEXT`,
+    ],
+  },
 ];
 export const LATEST_SCHEMA_VERSION: number = MIGRATIONS.reduce(
   (max, m) => Math.max(m.version, max),

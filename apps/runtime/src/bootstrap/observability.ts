@@ -128,6 +128,13 @@ export interface ObservabilityResult {
    * `/.well-known/atf-evidence-jwks.json`.
    */
   evidenceKey: Ed25519EvidenceKey | undefined;
+  /**
+   * RFC 3161 stamper (ADR 0068, WS-13). Always present; `enabled` is false
+   * without `TSA_URLS`, in which case every call is a no-op returning [].
+   * Shared between the audit-anchor service and the receipt tree-head sealer
+   * so one TSA configuration covers both artefact kinds.
+   */
+  tsaStamper: import("../observability/audit-timestamp.js").TsaStamper;
 }
 
 /**
@@ -561,5 +568,8 @@ export function buildObservability(
     auditAnchor,
     auditForwarder,
     evidenceKey,
+    // Shared with the receipt tree-head sealer (WS13-T08): one stamper, both
+    // artefact kinds. Disabled (no-op) without TSA_URLS.
+    tsaStamper,
   };
 }

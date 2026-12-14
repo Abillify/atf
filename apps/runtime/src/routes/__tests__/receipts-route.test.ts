@@ -425,6 +425,46 @@ describe("GET /v1/receipts/:id/proof", () => {
   });
 });
 
+describe("RFC 3161 stamps on the transparency head (WS13-T08)", () => {
+  it("surfaces the head's stamps when the log stamps, and only then", async () => {
+    const key = await parseReceiptSigningKey(SEED_B64);
+    const store = new InMemoryReceiptStore();
+    const log = new InMemoryTransparencyLog(key.privateKey, key.kid, undefined, {
+      enabled: true,
+      async stamp() {
+        return [
+          {
+            token: "bm90LWEtdG9rZW4=",
+            tsaUrl: "https://tsa.invalid",
+            stampedAt: "2026-12-14T17:20:29.000Z",
+          },
+        ];
+      },
+    });
+    const signed = await makeSigned("r1", "acme");
+    store.put(signed);
+    await log.append("r1", signed.coseBytes);
+    await log.sealTreeHead();
+    const app = appWith(store, log, { tenantId: "acme" });
+    const head = (await (await app.request("/v1/transparency/head")).json()) as Record<
+      string,
+      unknown
+    >;
+    expect(head.timestamps).toEqual([
+      {
+        token_base64: "bm90LWEtdG9rZW4=",
+        tsa_url: "https://tsa.invalid",
+        stamped_at: "2026-12-14T17:20:29.000Z",
+      },
+    ]);
+    // The inclusion-proof route carries the same head, stamps included.
+    const proof = (await (await app.request("/v1/receipts/r1/proof")).json()) as {
+      tree_head: Record<string, unknown>;
+    };
+    expect(Array.isArray(proof.tree_head.timestamps)).toBe(true);
+  });
+});
+
 describe("GET /.well-known/atf-receipt-jwks.json", () => {
   it("publishes the signing key with EdDSA metadata and cache header", async () => {
     const key = await parseReceiptSigningKey(SEED_B64);

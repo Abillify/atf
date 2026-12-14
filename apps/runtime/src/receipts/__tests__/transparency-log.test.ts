@@ -13,9 +13,12 @@ import {
   inclusionProof,
   merkleLeafHash,
   merkleNodeHash,
+  parseHeadTimestamps,
   signTreeHead,
   splitPoint,
+  stampSealedHead,
   subtreeRoot,
+  treeHeadStampHash,
   MerkleTree,
   consistencyProof,
   verifyInclusionProof,
@@ -26,7 +29,9 @@ import {
   type ReceiptLogEntry,
   type ReceiptLogSink,
   type SignedTreeHead,
+  type TreeHeadStamper,
 } from "../transparency-log.js";
+import type { AnchorTimestamp } from "../../observability/audit-log.js";
 
 async function leafOf(data: Uint8Array): Promise<Uint8Array> {
   return merkleLeafHash(data);
@@ -558,5 +563,113 @@ describe("MerkleTree", () => {
       }
     }
     expect(await tree.consistency(1, 41)).toBeUndefined();
+  });
+});
+
+describe("RFC 3161 stamping of sealed tree heads (WS13-T08)", () => {
+  async function key(): Promise<CryptoKey> {
+    return (
+      (await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])) as CryptoKeyPair
+    ).privateKey;
+  }
+
+  function fakeStamper(
+    impl: (hash: Uint8Array) => Promise<AnchorTimestamp[]>,
+    enabled = true,
+  ): TreeHeadStamper & { calls: Uint8Array[] } {
+    const calls: Uint8Array[] = [];
+    return {
+      enabled,
+      calls,
+      async stamp(hash: Uint8Array) {
+        calls.push(hash);
+        return impl(hash);
+      },
+    };
+  }
+
+  const stamp = (url: string): AnchorTimestamp => ({
+    token: "bm90LWEtdG9rZW4=",
+    tsaUrl: url,
+    stampedAt: "2026-12-14T17:20:29.000Z",
+  });
+
+  test("without a stamper the sealed head has no timestamps key at all", async () => {
+    const log = new InMemoryTransparencyLog(await key(), "kid");
+    await log.append("r-0", new Uint8Array([1]));
+    const head = await log.sealTreeHead();
+    expect(Object.keys(head)).not.toInclude("timestamps");
+  });
+
+  test("a disabled stamper is never called and changes nothing", async () => {
+    const stamper = fakeStamper(async () => [stamp("https://tsa.invalid")], false);
+    const log = new InMemoryTransparencyLog(await key(), "kid", undefined, stamper);
+    await log.append("r-0", new Uint8Array([1]));
+    const head = await log.sealTreeHead();
+    expect(stamper.calls.length).toBe(0);
+    expect(Object.keys(head)).not.toInclude("timestamps");
+  });
+
+  test("the stamp covers SHA-256 over the signed COSE bytes", async () => {
+    const stamper = fakeStamper(async () => [stamp("https://tsa.invalid")]);
+    const log = new InMemoryTransparencyLog(await key(), "kid", undefined, stamper);
+    await log.append("r-0", new Uint8Array([1]));
+    const head = await log.sealTreeHead();
+    expect(head.timestamps?.length).toBe(1);
+    expect(stamper.calls.length).toBe(1);
+    expect(bytesToHex(stamper.calls[0] ?? new Uint8Array())).toBe(
+      bytesToHex(await treeHeadStampHash(head.coseBytes)),
+    );
+  });
+
+  test("a failing TSA still seals the head, unstamped (D-03)", async () => {
+    const stamper = fakeStamper(async () => []);
+    const log = new InMemoryTransparencyLog(await key(), "kid", undefined, stamper);
+    await log.append("r-0", new Uint8Array([1]));
+    const head = await log.sealTreeHead();
+    expect(stamper.calls.length).toBe(1);
+    expect(Object.keys(head)).not.toInclude("timestamps");
+    // The head is still a valid sealed artifact.
+    expect(head.treeSize).toBe(1);
+  });
+
+  test("stamps survive the durable sink round-trip", async () => {
+    const stamper = fakeStamper(async () => [
+      stamp("https://a.invalid"),
+      stamp("https://b.invalid"),
+    ]);
+    const stored: SignedTreeHead[] = [];
+    const sink: ReceiptLogSink = {
+      async append() {},
+      async saveTreeHead(head) {
+        stored.push(structuredClone(head));
+      },
+    };
+    const log = new InMemoryTransparencyLog(await key(), "kid", sink, stamper);
+    await log.append("r-0", new Uint8Array([1]));
+    const head = await log.sealTreeHead();
+    expect(head.timestamps?.map((t) => t.tsaUrl)).toEqual([
+      "https://a.invalid",
+      "https://b.invalid",
+    ]);
+    expect(stored[0]?.timestamps?.length).toBe(2);
+  });
+
+  test("stampSealedHead is a no-op without an enabled stamper", async () => {
+    const head: SignedTreeHead = { treeSize: 1, coseBytes: new Uint8Array([1]) };
+    await stampSealedHead(head, undefined);
+    expect(Object.keys(head)).not.toInclude("timestamps");
+  });
+
+  test("parseHeadTimestamps tolerates legacy and tampered rows", () => {
+    expect(parseHeadTimestamps(null)).toBeUndefined();
+    expect(parseHeadTimestamps(undefined)).toBeUndefined();
+    expect(parseHeadTimestamps("")).toBeUndefined();
+    expect(parseHeadTimestamps("not json")).toBeUndefined();
+    expect(parseHeadTimestamps('{"token":"x"}')).toBeUndefined();
+    expect(parseHeadTimestamps("[]")).toBeUndefined();
+    expect(
+      parseHeadTimestamps('[{"token":"t","tsaUrl":"u","stampedAt":"s"},{"junk":1}]'),
+    ).toEqual([{ token: "t", tsaUrl: "u", stampedAt: "s" }]);
   });
 });

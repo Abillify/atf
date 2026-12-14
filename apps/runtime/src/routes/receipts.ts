@@ -54,6 +54,27 @@ function principalTenant(
   return tenant !== undefined && tenant !== "" ? tenant : undefined;
 }
 
+/**
+ * The wire form of a sealed head. `timestamps` appears only when the head
+ * carries RFC 3161 tokens (ADR 0068, WS13-T08) — without `TSA_URLS` the
+ * response is byte-identical to an untimestamped deployment (D-03).
+ */
+function jsonTreeHead(head: SignedTreeHead) {
+  return {
+    tree_size: head.treeSize,
+    cose_base64: base64UrlEncode(head.coseBytes),
+    ...(head.timestamps !== undefined
+      ? {
+          timestamps: head.timestamps.map((t) => ({
+            token_base64: t.token,
+            tsa_url: t.tsaUrl,
+            stamped_at: t.stampedAt,
+          })),
+        }
+      : {}),
+  };
+}
+
 /** A sealed tree head that covers the receipt, and its proof against it. */
 async function proven(
   log: TransparencyLog,
@@ -255,10 +276,7 @@ export function createReceiptsRouter(deps: ReceiptsRouterDeps): Hono<AuthContext
         tree_size: proof.treeSize,
         node_hashes: proof.nodeHashes,
       },
-      tree_head: {
-        tree_size: head.treeSize,
-        cose_base64: base64UrlEncode(head.coseBytes),
-      },
+      tree_head: jsonTreeHead(head),
     });
   });
 
@@ -282,10 +300,7 @@ export function createReceiptsRouter(deps: ReceiptsRouterDeps): Hono<AuthContext
       if (head === undefined) {
         return ctx.json(error("No tree head has been sealed yet.", "not_found_error"), 404);
       }
-      return ctx.json({
-        tree_size: head.treeSize,
-        cose_base64: base64UrlEncode(head.coseBytes),
-      });
+      return ctx.json(jsonTreeHead(head));
     }
     const first = Number(ctx.req.query("first"));
     const second = Number(ctx.req.query("second"));

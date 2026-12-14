@@ -42,12 +42,15 @@ import {
   hexToBytes,
   MerkleTree,
   merkleLeafHash,
+  parseHeadTimestamps,
   signTreeHead,
+  stampSealedHead,
   type InclusionProofResult,
   type MerkleTreeHeadData,
   type ReceiptLogPosition,
   type SignedTreeHead,
   type TransparencyLog,
+  type TreeHeadStamper,
 } from "./transparency-log.js";
 
 /** Advisory-lock key that serialises appends across replicas. */
@@ -77,6 +80,8 @@ interface HeadRow {
   id: string | number;
   tree_size: string | number;
   cose_bytes: string;
+  /** JSON array of `AnchorTimestamp` (migration 700); NULL = unstamped. */
+  timestamps_json?: string | null;
 }
 
 export class PostgresTransparencyLog implements TransparencyLog {
@@ -96,6 +101,8 @@ export class PostgresTransparencyLog implements TransparencyLog {
     private readonly db: Database,
     private readonly privateKey: CryptoKey,
     private readonly kid: string,
+    /** RFC 3161 stamping of sealed heads (WS13-T08); undefined = off. */
+    private readonly stamper?: TreeHeadStamper,
   ) {}
 
   /** Runs `cb` on one pinned connection so BEGIN … COMMIT share a session. */
@@ -146,7 +153,7 @@ export class PostgresTransparencyLog implements TransparencyLog {
     }
 
     const headRows = await this.db.query<HeadRow>(
-      `SELECT id, tree_size, cose_bytes
+      `SELECT id, tree_size, cose_bytes, timestamps_json
          FROM receipt_tree_heads WHERE id > $1 ORDER BY id ASC`,
       [this.lastHeadId],
     );
@@ -157,6 +164,8 @@ export class PostgresTransparencyLog implements TransparencyLog {
         treeSize: Number(row.tree_size),
         coseBytes: hexToBytes(row.cose_bytes),
       };
+      const timestamps = parseHeadTimestamps(row.timestamps_json);
+      if (timestamps !== undefined) head.timestamps = timestamps;
       if (await this.matchesSharedTree(head)) this.heads.push(head);
     }
   }
@@ -289,12 +298,20 @@ export class PostgresTransparencyLog implements TransparencyLog {
     const head = await this.currentHead();
     const coseBytes = await signTreeHead(head, this.privateKey, this.kid);
     const sealed: SignedTreeHead = { treeSize: head.treeSize, coseBytes };
+    // Stamped before the INSERT so the tokens are part of the same
+    // append-only row (WS13-T08). A TSA failure never blocks the seal.
+    await stampSealedHead(sealed, this.stamper);
     // Several replicas may seal the same size; the content is identical up to
     // the timestamp, and extra rows are harmless.
     await this.db.query(
-      `INSERT INTO receipt_tree_heads (tree_size, root_hash, cose_bytes)
-       VALUES ($1, $2, $3)`,
-      [head.treeSize, bytesToHex(head.rootHash), bytesToHex(coseBytes)],
+      `INSERT INTO receipt_tree_heads (tree_size, root_hash, cose_bytes, timestamps_json)
+       VALUES ($1, $2, $3, $4)`,
+      [
+        head.treeSize,
+        bytesToHex(head.rootHash),
+        bytesToHex(coseBytes),
+        sealed.timestamps !== undefined ? JSON.stringify(sealed.timestamps) : null,
+      ],
     );
     // Picked up (and verified against the tree) by the next refresh; adding
     // it here as well keeps `latestTreeHead()` current for the caller.

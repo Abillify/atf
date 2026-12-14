@@ -285,6 +285,7 @@ if (import.meta.main) {
     auditAnchor,
     auditForwarder,
     evidenceKey,
+    tsaStamper,
   } = obs;
 
   // 7. Node-type handler plugins (before flow parsing so plugin types are known)
@@ -895,6 +896,9 @@ if (import.meta.main) {
       database,
       receiptSigningKey.privateKey,
       receiptSigningKey.kid,
+      // Sealed heads are RFC 3161 stamped when TSA_URLS is set (WS13-T08);
+      // a disabled stamper leaves every head byte-identical (D-03).
+      tsaStamper,
     );
     await shared.refresh();
     logger.info("Decision-receipt transparency log shared via receipt_log", {
@@ -906,6 +910,8 @@ if (import.meta.main) {
     transparencyLog = new InMemoryTransparencyLog(
       receiptSigningKey.privateKey,
       receiptSigningKey.kid,
+      undefined,
+      tsaStamper,
     );
   }
   // Periodic signed tree heads (Req 15.3): sealed on the audit-anchor
