@@ -112,7 +112,9 @@ function socketPresenting(pem: string): PeerIdentitySocket {
 /** The envelope claims a JWT carries, without verifying it (verification is
  * the verifier's job under test; this only feeds the contract schemas). */
 function decodePayload(jwt: string): Record<string, unknown> {
-  return JSON.parse(Buffer.from(jwt.split(".")[1]!, "base64url").toString("utf8"));
+  const [, payload] = jwt.split(".");
+  if (!payload) throw new Error(`not a JWT: ${jwt.slice(0, 12)}...`);
+  return JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
 }
 
 const issueInput = {
