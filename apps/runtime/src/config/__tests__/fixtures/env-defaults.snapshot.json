@@ -200,7 +200,8 @@
     "toolOutputValidatorThreshold": 0.7,
     "tracingEnabled": false,
     "triggersRequireSignature": true,
-    "trustedIdentityHeaders": false
+    "trustedIdentityHeaders": false,
+    "tsaUrls": []
   },
   "production": {
     "aiDisclosure": "header",
@@ -403,7 +404,8 @@
     "toolOutputValidatorThreshold": 0.7,
     "tracingEnabled": false,
     "triggersRequireSignature": true,
-    "trustedIdentityHeaders": false
+    "trustedIdentityHeaders": false,
+    "tsaUrls": []
   },
   "production-profile": {
     "aiDisclosure": "header",
@@ -606,6 +608,7 @@
     "toolOutputValidatorThreshold": 0.7,
     "tracingEnabled": false,
     "triggersRequireSignature": true,
-    "trustedIdentityHeaders": false
+    "trustedIdentityHeaders": false,
+    "tsaUrls": []
   }
 }

@@ -418,6 +418,31 @@ export interface AppConfig {
    * verify every artefact offline WITHOUT any shared secret.
    */
   evidenceSigningKey?: string;
+  /**
+   * RFC 3161 TSA endpoints (`TSA_URLS`, comma-separated). Empty/unset =
+   * timestamps off — anchoring, witness and bundles then behave exactly as
+   * without the feature (ADR 0068 (d)). When set, every anchor is stamped at
+   * every reachable TSA and each valid token is kept on the anchor.
+   */
+  tsaUrls?: string[];
+  /**
+   * PEM bundle of trusted TSA certificates (`TSA_TRUST_ANCHORS_FILE`).
+   * Tokens are only kept when their chain validates to one of these anchors;
+   * without the file no token can validate, so stamps are skipped (fail
+   * closed) rather than trusted blindly.
+   */
+  tsaTrustAnchorsFile?: string;
+  /** Required token policy OID (`TSA_POLICY_OID`). Unset = any policy. */
+  tsaPolicyOid?: string;
+  /** Per-request TSA timeout in ms (`TSA_TIMEOUT_MS`, default 10000). */
+  tsaTimeoutMs?: number;
+  /**
+   * Fail-closed mode (`TSA_REQUIRED`, default false). When true, anchor
+   * production SKIPS the anchor while no TSA produced a valid stamp — the
+   * cadence pauses instead of writing unstamped anchors. Opt-in: no profile
+   * or prod gate sets it (D-03).
+   */
+  tsaRequired?: boolean;
   /** Optional path to a labeled PII-recall dataset — cited as DLP effectiveness evidence in the dossier. */
   piiRecallDataset?: string;
   /** Webhook fired when a flow's cost/quality SLO transitions to breached. */
@@ -1709,6 +1734,36 @@ export const EnvSchema = z.object({
   // published at /.well-known/atf-evidence-jwks.json for offline third-party
   // verification.
   EVIDENCE_SIGNING_KEY: z.string().min(16).optional(),
+  // RFC 3161 timestamping (ADR 0068, WS-13). Comma-separated TSA endpoints;
+  // empty/unset = feature off and every artefact stays byte-identical to an
+  // untimestamped deployment. Any RFC 3161 TSA works — free, self-operated
+  // or qualified; qualification is a property of the trust anchors, not code.
+  TSA_URLS: z
+    .string()
+    .optional()
+    .transform((raw): string[] => {
+      if (raw === undefined || raw.trim() === "") return [];
+      return raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+    }),
+  // PEM bundle of trusted TSA certificates; tokens whose chain does not
+  // validate to one of these anchors are discarded (fail closed).
+  TSA_TRUST_ANCHORS_FILE: z.string().optional(),
+  // Required token policy OID; unset = the token policy is not constrained.
+  TSA_POLICY_OID: z.string().optional(),
+  TSA_TIMEOUT_MS: z.coerce.number().int().min(1_000).optional(),
+  // Fail-closed mode: skip anchors while no TSA produced a valid stamp.
+  // Default false — D-03: ATF stays fully operable without any TSA.
+  TSA_REQUIRED: z
+    .string()
+    .optional()
+    .transform((raw): boolean | undefined =>
+      raw === undefined || raw.trim() === ""
+        ? undefined
+        : raw === "true" || raw === "1",
+    ),
   PII_RECALL_DATASET: z.string().optional(),
   SLO_ALERT_WEBHOOK_URL: z.string().url().optional(),
   PROVIDER_REGIONS: z

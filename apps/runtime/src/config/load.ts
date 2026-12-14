@@ -387,6 +387,19 @@ export function loadConfig(): AppConfig {
     ...(env.EVIDENCE_SIGNING_KEY !== undefined
       ? { evidenceSigningKey: env.EVIDENCE_SIGNING_KEY }
       : {}),
+    // RFC 3161 timestamping (ADR 0068, WS-13). `tsaUrls` is [] when unset, so
+    // the feature is off and nothing downstream changes (D-03).
+    tsaUrls: env.TSA_URLS,
+    ...(env.TSA_TRUST_ANCHORS_FILE !== undefined
+      ? { tsaTrustAnchorsFile: env.TSA_TRUST_ANCHORS_FILE }
+      : {}),
+    ...(env.TSA_POLICY_OID !== undefined
+      ? { tsaPolicyOid: env.TSA_POLICY_OID }
+      : {}),
+    ...(env.TSA_TIMEOUT_MS !== undefined
+      ? { tsaTimeoutMs: env.TSA_TIMEOUT_MS }
+      : {}),
+    tsaRequired: env.TSA_REQUIRED,
     piiRecallDataset: env.PII_RECALL_DATASET,
     sloAlertWebhookUrl: env.SLO_ALERT_WEBHOOK_URL,
     providerRegions: env.PROVIDER_REGIONS,
