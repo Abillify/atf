@@ -40,6 +40,7 @@ import {
 import {
   TransactionTokenIssuer,
   transactionTokenConfigFromEnv,
+  type UnsignedTransactionEnvelope,
 } from "../../apps/runtime/src/transaction/token.ts";
 import {
   MemoryInvocationLedger,
@@ -117,7 +118,7 @@ function decodePayload(jwt: string): Record<string, unknown> {
   return JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
 }
 
-const issueInput = {
+const issueInput: UnsignedTransactionEnvelope = {
   executionId: "execution-binding-e2e",
   invocationId: "invocation-binding-e2e",
   userId: "user-1",
@@ -126,7 +127,7 @@ const issueInput = {
   budget: { maxToolCalls: 2 },
   delegationChain: [],
   trace: { traceId: "trace-binding-e2e", deadlineAt: Date.now() + 30_000 },
-} as const;
+};
 
 function issueFromEnv(env: Record<string, string>): Promise<string> {
   const config = transactionTokenConfigFromEnv(env);
