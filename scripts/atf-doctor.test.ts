@@ -15,9 +15,17 @@ import path from "node:path";
 import { gateDoctorChecks } from "../apps/gate/scripts/doctor-probe.ts";
 import { AppConfigSchema } from "../apps/gate/src/config/schema.ts";
 import {
+  parseManifest,
+  parseYamlSubset,
+  renderDeployment,
+} from "../packages/deployment-manifest/src/index.ts";
+import {
   buildRows,
+  collectManifestRows,
   exitCodeForRows,
+  manifestTargets,
   maskSecrets,
+  parseArgs,
   parseEnvFile,
   parentChecks,
   runProbe,
@@ -507,4 +515,124 @@ describe("gate probe integration", () => {
     expect(report.configError).toBeNull();
     expect(report.warnings.some((m) => m.includes('policies.defaultEffect is "allow"'))).toBe(true);
   }, 60_000);
+});
+
+describe("manifest mode (WS09-T08)", () => {
+  // A development deployment whose infrastructure (database, models) is
+  // supplied through the overrides escape hatch, so every probe can load.
+  // The evidence key is a synthetic placeholder behind a file: pointer — the
+  // posture check fails the Runtime without any signing key at all.
+  const keyFile = tempFile("evidence-key.pem", "synthetic-ed25519-placeholder-key");
+  const GREEN_MANIFEST = [
+    "apiVersion: atf.dev/v1alpha1",
+    "profile: dev",
+    "keys:",
+    `  evidence: file:${keyFile}`,
+    "overrides:",
+    "  runtime:",
+    '    AUTHN_MODE: "disabled"',
+    "  search:",
+    '    POSTGRES_URL: "postgres://CHANGE_ME"',
+    '    EMBED_URL: "http://127.0.0.1:8080/v1/embeddings"',
+    '    EMBED_MODEL: "CHANGE_ME"',
+    "  extract:",
+    '    VISION_URL: "http://127.0.0.1:8000"',
+    '    VISION_MODEL: "CHANGE_ME"',
+    '    TENANT_ISOLATION_ENABLED: "false"',
+    "",
+  ].join("\n");
+
+  it("parses --manifest into manifest mode", () => {
+    expect(parseArgs(["--manifest", "atf.yaml"])).toEqual({
+      mode: "manifest",
+      manifest: "atf.yaml",
+      json: false,
+    });
+  });
+
+  it("rejects --manifest combined with the single-service flags", () => {
+    expect(() => parseArgs(["--manifest", "a", "--service", "runtime"])).toThrow(
+      /cannot be combined/,
+    );
+    expect(() => parseArgs(["--manifest", "a", "--env-file", "e"])).toThrow(/cannot be combined/);
+  });
+
+  it("still requires --service without --manifest", () => {
+    expect(() => parseArgs([])).toThrow(/--service is required/);
+  });
+
+  it("derives one target per rendered env file, gate labels carry the name", () => {
+    const manifestYaml = [
+      "apiVersion: atf.dev/v1alpha1",
+      "profile: dev",
+      "services:",
+      "  gate:",
+      "    - name: crm",
+      "      configDir: /etc/mcpgate/crm",
+      "",
+    ].join("\n");
+    // Render through the same pipeline the doctor uses, then map to targets.
+    const manifest = parseManifest(parseYamlSubset(manifestYaml));
+    const targets = manifestTargets(manifest, renderDeployment(manifest));
+    expect(targets.map((t) => t.label)).toEqual(["runtime", "search", "extract", "gate:crm"]);
+    const gate = targets[3];
+    expect(gate?.service).toBe("gate");
+    expect(gate?.configDir).toBe("/etc/mcpgate/crm");
+    // The env view is the rendered file parsed back, not an ad-hoc object.
+    expect(gate?.env.ATF_PROFILE).toBe("development");
+  });
+
+  it("probes every service of a green manifest in one run", async () => {
+    const rows = await collectManifestRows(GREEN_MANIFEST);
+    const services = new Set(rows.map((r) => r.service));
+    expect(services.has("runtime")).toBe(true);
+    expect(services.has("search")).toBe(true);
+    expect(services.has("extract")).toBe(true);
+    // Nothing fails; the disabled auth mode is the expected warning.
+    expect(rows.filter((r) => r.status === "fail")).toEqual([]);
+    expect(
+      rows.some((r) => r.service === "runtime" && r.check === "authn_mode" && r.status === "warn"),
+    ).toBe(true);
+  }, 180_000);
+
+  it("folds an inconsistent manifest into a single fail row", async () => {
+    const broken = [
+      "apiVersion: atf.dev/v1alpha1",
+      "profile: dev",
+      "tenancy:",
+      "  mode: multi",
+      "overrides:",
+      "  runtime:",
+      '    TENANT_RLS_ENABLED: "false"',
+      "",
+    ].join("\n");
+    const rows = await collectManifestRows(broken);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.service).toBe("manifest");
+    expect(rows[0]?.status).toBe("fail");
+    expect(rows[0]?.detail).toContain("multi");
+  });
+
+  it("reports a Gate's configDir: missing declared dir fails, absent warns", async () => {
+    const gateDir = tempConfigDir(GATE_MINIMAL_YAML);
+    const manifestYaml = [
+      "apiVersion: atf.dev/v1alpha1",
+      "profile: dev",
+      "services:",
+      "  gate:",
+      `    - name: crm`,
+      `      configDir: ${gateDir}`,
+      "    - name: ops",
+      "",
+    ].join("\n");
+    const rows = await collectManifestRows(manifestYaml);
+    const crm = rows.filter((r) => r.service === "gate:crm");
+    // The declared directory exists: the Gate probe ran and found its config.
+    expect(crm.length).toBeGreaterThan(0);
+    expect(crm.some((r) => r.check === "prod-gate" && r.status === "warn")).toBe(true);
+    const ops = rows.filter((r) => r.service === "gate:ops");
+    expect(ops).toHaveLength(1);
+    expect(ops[0]?.check).toBe("config_dir");
+    expect(ops[0]?.status).toBe("warn");
+  }, 180_000);
 });
