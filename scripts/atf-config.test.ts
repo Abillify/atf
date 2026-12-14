@@ -50,7 +50,27 @@ describe("parseArgs", () => {
     expect(parseArgs(["render", "--manifest", "atf.yaml", "--out", "out/"])).toEqual({
       manifest: "atf.yaml",
       out: "out/",
+      format: "env",
     });
+  });
+
+  it("accepts --format helm and compose", () => {
+    const helm = parseArgs(["render", "--manifest", "a", "--out", "o", "--format", "helm"]);
+    const compose = parseArgs([
+      "render",
+      "--manifest",
+      "a",
+      "--out",
+      "o",
+      "--format",
+      "compose",
+    ]);
+    expect(helm?.format).toBe("helm");
+    expect(compose?.format).toBe("compose");
+  });
+
+  it("rejects an unknown --format", () => {
+    expect(parseArgs(["render", "--manifest", "a", "--out", "o", "--format", "tfvars"])).toBeNull();
   });
 
   it("rejects an unknown command", () => {
@@ -70,13 +90,14 @@ describe("renderToFilesystem", () => {
   it("writes one env file per service plus the gate files", () => {
     const dir = tempDir();
     try {
-      const deployment = renderToFilesystem(MANIFEST, dir);
+      const { deployment, written } = renderToFilesystem(MANIFEST, dir);
       expect(deployment.env.map((e) => e.fileName).sort()).toEqual([
         "extract.env",
         "gate-crm.env",
         "runtime.env",
         "search.env",
       ]);
+      expect(written).toContain("gate-crm.config.yaml");
       const runtime = readFileSync(path.join(dir, "runtime.env"), "utf8");
       expect(runtime).toContain("ATF_PROFILE=production");
       expect(runtime).toContain("EVIDENCE_SIGNING_KEY_FILE=/run/secrets/evidence.pem");
@@ -120,13 +141,41 @@ describe("renderToFilesystem", () => {
   });
 });
 
+describe("renderToFilesystem --format", () => {
+  it("helm writes a values.yaml fragment instead of env files", () => {
+    const dir = tempDir();
+    try {
+      renderToFilesystem(MANIFEST, dir, "helm");
+      const values = readFileSync(path.join(dir, "values.yaml"), "utf8");
+      expect(values).toContain("profile: 'production'");
+      expect(values).toContain("- name: EVIDENCE_SIGNING_KEY_FILE");
+      expect(() => readFileSync(path.join(dir, "runtime.env"), "utf8")).toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("compose writes environment: blocks matching the example service names", () => {
+    const dir = tempDir();
+    try {
+      renderToFilesystem(MANIFEST, dir, "compose");
+      const compose = readFileSync(path.join(dir, "compose-environment.yaml"), "utf8");
+      expect(compose).toContain("runtime:\n    environment:");
+      expect(compose).toContain("gate-crm:\n    environment:");
+      expect(compose).toContain("ATF_PROFILE: production");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("formatSummary", () => {
   it("lists files and surfaces overrides", () => {
     const dir = tempDir();
     try {
       const withOverride = `${MANIFEST}\noverrides:\n  runtime:\n    EMBEDDING_CACHE_TTL_SECONDS: "600"\n`;
-      const deployment = renderToFilesystem(withOverride, dir);
-      const summary = formatSummary(deployment);
+      const result = renderToFilesystem(withOverride, dir);
+      const summary = formatSummary(result);
       expect(summary).toContain("runtime.env");
       expect(summary).toContain("runtime.EMBEDDING_CACHE_TTL_SECONDS");
     } finally {
