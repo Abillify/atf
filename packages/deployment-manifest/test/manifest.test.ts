@@ -81,6 +81,20 @@ describe("validateManifest", () => {
     expect(validateManifest(manifest)).toEqual([]);
   });
 
+  test("multi-tenancy with an RLS-disabling Search override is an issue", () => {
+    // The rule covers both services that enforce RLS, not just the Runtime.
+    const manifest = manifestSchema.parse(
+      minimal({
+        tenancy: { mode: "multi" },
+        overrides: { search: { TENANT_ISOLATION_ENABLED: "false" } },
+      }),
+    );
+    const issues = validateManifest(manifest);
+    expect(issues.some((i) => i.path === "overrides.search" && /Search/.test(i.message))).toBe(
+      true,
+    );
+  });
+
   test("native TLS requires cert and key", () => {
     const manifest = manifestSchema.parse(minimal({ tls: { mode: "native" } }));
     const issues = validateManifest(manifest);
@@ -89,6 +103,34 @@ describe("validateManifest", () => {
       minimal({ tls: { mode: "native", certFile: "/e/c.pem", keyFile: "/e/k.pem" } }),
     );
     expect(validateManifest(fixed)).toEqual([]);
+  });
+
+  test("production accepts every tls.mode the schema allows — there is no 'none'", () => {
+    // ANNAHME (WS09-T09): `profile: production` ⇒ `tls.mode ≠ none` is
+    // enforced by the enum itself; `terminated-by-proxy` relies on the proxy
+    // holding the certificate, which the manifest cannot see. A production
+    // manifest is therefore never rejected for TLS alone — only a `native`
+    // one missing its keypair is (tested above).
+    for (const mode of ["terminated-by-proxy", "native", "spiffe"]) {
+      const doc = minimal({
+        profile: "production",
+        tls: { mode, certFile: "/e/c.pem", keyFile: "/e/k.pem" },
+      });
+      expect(validateManifest(manifestSchema.parse(doc))).toEqual([]);
+    }
+    expect(() =>
+      manifestSchema.parse(minimal({ profile: "production", tls: { mode: "none" } })),
+    ).toThrow();
+  });
+
+  test("a gate audience inside identity.audiences is consistent", () => {
+    const manifest = manifestSchema.parse(
+      minimal({
+        identity: { audiences: { crm: "atf-crm-txn" } },
+        services: { gate: [{ name: "crm", transactionAudience: "atf-crm-txn" }] },
+      }),
+    );
+    expect(validateManifest(manifest)).toEqual([]);
   });
 
   test("a gate audience outside identity.audiences is an issue", () => {

@@ -250,11 +250,13 @@ export function validateManifest(manifest: Manifest): ManifestIssue[] {
     }
   }
 
-  // Production must not run with plaintext service traffic. `native` and
-  // `spiffe` both carry transport security; `terminated-by-proxy` relies on the
-  // proxy and is accepted (the certificate lives outside the manifest, and
-  // there is no `none` mode in the schema — the enum itself is the rule).
-  // A `native` deployment without its certificate/key pair is a hole:
+  // Production must not run with plaintext service traffic. That rule is
+  // enforced by the schema itself: `tls.mode` has no `none` member, so every
+  // manifest — production or not — must pick `terminated-by-proxy`, `native`
+  // or `spiffe`. `terminated-by-proxy` is accepted for production on the
+  // assumption (ANNAHME) that the proxy holds the certificate; the manifest
+  // cannot see it. What the validator *can* check is that a `native`
+  // deployment without its certificate/key pair is a hole:
   if (manifest.tls.mode === "native") {
     if (!manifest.tls.certFile || !manifest.tls.keyFile) {
       issues.push({
