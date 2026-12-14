@@ -246,7 +246,9 @@ export function createJsonSchemaValidator(
         });
       }
       if (isSchema(schema.items)) {
-        instance.forEach((item, i) => validate(schema.items as JsonSchema, item, `${path}[${i}]`, baseUri));
+        instance.forEach((item, i) => {
+          validate(schema.items as JsonSchema, item, `${path}[${i}]`, baseUri);
+        });
       } else if (Array.isArray(schema.items)) {
         instance.forEach((item, i) => {
           const itemSchema = schema.items as JsonSchema[];

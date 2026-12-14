@@ -79,8 +79,9 @@ describe("cli flows aibom", () => {
       components.some((c) => (c["bom-ref"] as string) === "atf:collection:kb-example"),
     ).toBe(true);
     const prompt = components.find((c) => (c["bom-ref"] as string) === "atf:prompt:answer");
+    if (prompt === undefined) throw new Error("the prompt component is missing");
     expect(
-      (prompt!.properties as Array<{ name: string; value: string }>).find(
+      (prompt.properties as Array<{ name: string; value: string }>).find(
         (p) => p.name === "atf:prompt_file",
       )?.value,
     ).toBe("prompts/answer.md");
@@ -106,7 +107,8 @@ describe("cli flows aibom", () => {
     const signature = doc["signature"] as { algorithm: string; value: string };
     expect(signature.algorithm).toBe("Ed25519");
     const key = parseEvidenceSigningKey(readFileSync(keyFile, "utf8").trim());
-    expect(verifyFlowAibomSignature(doc, key!.publicKeyRaw)).toBe(true);
+    if (key === undefined) throw new Error("the test signing key failed to parse");
+    expect(verifyFlowAibomSignature(doc, key.publicKeyRaw)).toBe(true);
     expect(aibomContentDigest(doc)).toMatch(/^sha256:[0-9a-f]{64}$/);
   });
 

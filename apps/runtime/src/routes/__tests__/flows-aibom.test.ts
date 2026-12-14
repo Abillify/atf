@@ -55,7 +55,9 @@ function registryWithSource(
 ): FlowRegistry {
   const source = structuredClone(flow) as unknown as Record<string, unknown>;
   const nodes = source["nodes"] as Array<Record<string, unknown>>;
-  nodes[0]!.systemPrompt = sourceSystemPrompt;
+  const firstNode = nodes[0];
+  if (firstNode === undefined) throw new Error("flow fixture has no nodes");
+  firstNode.systemPrompt = sourceSystemPrompt;
   return {
     get: (id) => (id === flow.id ? flow : undefined),
     list: () => [flow],
@@ -96,7 +98,9 @@ describe("GET /admin/flows/:id/aibom", () => {
     // The flow component carries the digest the receipts reference.
     const metadata = doc["metadata"] as { component: { hashes: Array<{ content: string }> } };
     const bare = computeFlowDigest(flow).slice("sha256:".length);
-    expect(metadata.component.hashes[0]!.content).toBe(bare);
+    const [flowHash] = metadata.component.hashes;
+    if (flowHash === undefined) throw new Error("flow component carries no hashes");
+    expect(flowHash.content).toBe(bare);
   });
 
   test("X-AIBOM-Digest is the stable content digest, independent of the timestamp", async () => {
@@ -108,8 +112,9 @@ describe("GET /admin/flows/:id/aibom", () => {
     const headerSecond = second.headers.get("X-AIBOM-Digest");
     expect(headerFirst).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(headerFirst).toBe(headerSecond);
+    if (headerFirst === null) throw new Error("missing X-AIBOM-Digest header");
     const doc = (await first.json()) as Record<string, unknown>;
-    expect(aibomContentDigest(doc)).toBe(headerFirst!);
+    expect(aibomContentDigest(doc)).toBe(headerFirst);
     // The serial number is derived from the flow digest, so both responses
     // carry the same one even though the generation timestamp may differ.
     const docB = (await second.json()) as Record<string, unknown>;
@@ -117,21 +122,23 @@ describe("GET /admin/flows/:id/aibom", () => {
   });
 
   test("signs with the evidence key when one is configured", async () => {
+    if (key === undefined) throw new Error("the test signing key failed to parse");
     const flow = flowWithPrompt("aibom-signed");
     const a = app({
       fileRegistry: registryWithSource(flow, "You answer briefly."),
-      ...(key !== undefined ? { evidenceKey: key } : {}),
+      evidenceKey: key,
     });
     const res = await a.request("/admin/flows/aibom-signed/aibom");
     expect(res.status).toBe(200);
     const doc = (await res.json()) as Record<string, unknown>;
     const signature = doc["signature"] as { algorithm: string; keyId: string; value: string };
     expect(signature.algorithm).toBe("Ed25519");
-    expect(signature.keyId).toBe(key!.kid);
-    expect(verifyFlowAibomSignature(doc, key!.publicKeyRaw)).toBe(true);
+    expect(signature.keyId).toBe(key.kid);
+    expect(verifyFlowAibomSignature(doc, key.publicKeyRaw)).toBe(true);
     // A different key must not verify.
     const other = parseEvidenceSigningKey(Buffer.from(randomBytes(32)).toString("base64"));
-    expect(verifyFlowAibomSignature(doc, other!.publicKeyRaw)).toBe(false);
+    if (other === undefined) throw new Error("the second signing key failed to parse");
+    expect(verifyFlowAibomSignature(doc, other.publicKeyRaw)).toBe(false);
   });
 
   test("serves an unsigned document when no evidence key is configured", async () => {
@@ -154,9 +161,9 @@ describe("GET /admin/flows/:id/aibom", () => {
     const prompt = doc.components.find(
       (c) => c["bom-ref"] === "atf:prompt:answer",
     );
-    expect(prompt).toBeDefined();
+    if (prompt === undefined) throw new Error("the prompt component is missing");
     expect(
-      prompt!.properties?.find((p) => p.name === "atf:prompt_file")?.value,
+      prompt.properties?.find((p) => p.name === "atf:prompt_file")?.value,
     ).toBe("prompts/answer.md");
   });
 
@@ -168,8 +175,9 @@ describe("GET /admin/flows/:id/aibom", () => {
       components: Array<{ "bom-ref"?: string; properties?: Array<{ name: string; value: string }> }>;
     };
     const prompt = doc.components.find((c) => c["bom-ref"] === "atf:prompt:answer");
+    if (prompt === undefined) throw new Error("the prompt component is missing");
     expect(
-      prompt!.properties?.find((p) => p.name === "atf:prompt_file")?.value,
+      prompt.properties?.find((p) => p.name === "atf:prompt_file")?.value,
     ).toBe("unresolved");
   });
 
@@ -190,11 +198,12 @@ describe("GET /admin/flows/:id/aibom", () => {
     const collection = doc.components.find(
       (c) => c["bom-ref"] === "atf:collection:kb-example",
     );
+    if (collection === undefined) throw new Error("the collection component is missing");
     expect(
-      collection!.properties?.find((p) => p.name === "atf:embedding_model")?.value,
+      collection.properties?.find((p) => p.name === "atf:embedding_model")?.value,
     ).toBe("text-embedding-3-small");
     expect(
-      collection!.properties?.find((p) => p.name === "atf:embedding_dimension")?.value,
+      collection.properties?.find((p) => p.name === "atf:embedding_dimension")?.value,
     ).toBe("1536");
   });
 
