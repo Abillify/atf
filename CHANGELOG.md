@@ -20,6 +20,21 @@ releases:
 
 ### Added
 
+- **Gate** (ADR 0044, WS05-T26): MCP elicitation as an additional approval
+  surface on the stateful transports, behind `policies.approval.elicitation`
+  (default off). When an `effect: approval` call hits a session whose client
+  declared the elicitation form capability, the Gate asks in-session through
+  `elicitation/create`; an accept resolves the same pending approval through
+  the same checks as `approvals/resolve` and executes with a minted one-shot
+  token. It never widens who may approve: under an approver rule other than
+  `self` the elicited answer counts only as the requester's own voice (the
+  approval stays rejected, a denial stays allowed) and the quorum is shown but
+  never satisfied in the session; with `requireDifferentApprover` on, no
+  elicitation is offered at all. Declines, cancels and failures leave the
+  pending approval open for the operator surfaces, and stateless 2026 callers
+  keep the existing protocol. The Runtime MCP client declares the form
+  capability and answers every elicitation with a clean decline so an
+  unattended upstream never blocks the Gate.
 - **Runtime** (ADR 0060, WS05-T25): a durable assistant run that waits on a tool
   approval now posts an approval notification into the Rocket.Chat room it came
   from. The notification is keyed by approval id, so a partial quorum ("1 of 2")

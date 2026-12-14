@@ -12,6 +12,7 @@
  */
 
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -163,6 +164,23 @@ export async function createClient(self: McpWrapper, config: McpServerConfig, au
   }
 
   const client = self.clientFactory({ name: "aiperator", version: "1.0.0" });
+
+  // ADR 0044 (WS05-T26): a stateful server may answer an approval-required
+  // tool call with an `elicitation/create` form (the Gate offers it behind
+  // `policies.approval.elicitation`). The Runtime has no interactive
+  // approval surface on this transport path yet, so the handler answers
+  // every request with a clean decline: the server keeps its pending
+  // approval open for its operator surfaces (approvals/resolve, Control
+  // inbox) instead of blocking on an unanswered request — fail-closed,
+  // upstream never blocks. Mapping an elicitation to a Runtime approval
+  // request (inbox/widget) is a separate integration step.
+  // Guarded because the client factory is injectable and test fakes may
+  // not implement handler registration.
+  if (typeof client.setRequestHandler === "function") {
+    client.setRequestHandler(ElicitRequestSchema, async () => ({
+      action: "decline" as const,
+    }));
+  }
 
   let transport:
     | StdioClientTransport

@@ -21,32 +21,28 @@ import type { GovernanceConfig, ServerConfig } from "../config/schema.ts";
 import type { MonitorBus } from "../monitor/events.ts";
 import type { IdentityRateLimiter } from "../server/identity-rate-limit.ts";
 import type { ToolRegistry } from "../tools/registry.ts";
-import { validateArgs } from "../tools/validate.ts";
 import type { TransactionFabric } from "../transaction/fabric.ts";
 import { McpToolDispatcher, protocolToolResult } from "./server.ts";
 import type { ApprovalConsumptionStore } from "./approval-store.ts";
 import {
   APPROVAL_TOKEN_META_KEY,
-  GovernancePolicy,
   approvalOwner,
   mintApprovalToken,
   type GovernancePolicyRef,
 } from "./governance.ts";
 import { evidenceActionContractHash } from "./evidence-contract.ts";
 import {
-  REQUIRED_APPROVER_RULE_META_KEY,
   admitGateVote,
-  combineGateApproverRules,
   gateQuorumNeeded,
-  parseTransmittedApproverRule,
   type GateApprovalVote,
-  type GateEffectiveRule,
 } from "./approver-rule.ts";
 import {
   MemoryPendingApprovalStore,
   type PendingApproval,
   type PendingApprovalStoreLike,
 } from "./pending-approval-store.ts";
+import { render } from "./approval-presentation.ts";
+import { prepareGateApproval } from "./approval-prepare.ts";
 import { MemoryTaskStore, TaskCapacityError } from "./tasks.ts";
 
 export { MCP_2026_PROTOCOL_VERSION };
@@ -125,30 +121,6 @@ const publicItem = (item: Record<string, unknown>) => {
   return rest;
 };
 const envelope = statelessEnvelope;
-const valueAt = (values: Record<string, unknown>, path: string): unknown => {
-  let current: unknown = values;
-  for (const part of path.split(".")) {
-    if (!current || typeof current !== "object") return undefined;
-    current = (current as Record<string, unknown>)[part];
-  }
-  return current;
-};
-function render(template: string, values: Record<string, unknown>): string {
-  return template.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, key: string) => {
-    const current = valueAt(values, key);
-    return current === undefined || current === null ? "" : String(current);
-  });
-}
-const renderValue = (value: unknown, values: Record<string, unknown>): unknown => {
-  if (typeof value === "string") {
-    const whole = value.match(/^\{\{\s*([\w.-]+)\s*\}\}$/);
-    return whole ? valueAt(values, whole[1]!) : render(value, values);
-  }
-  if (Array.isArray(value)) return value.map((item) => renderValue(item, values));
-  if (value && typeof value === "object")
-    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, renderValue(v, values)]));
-  return value;
-};
 
 function taskOwner(ctx: {
   method: string;
@@ -183,94 +155,22 @@ export function createStateless2026Router(deps: StatelessDeps): Router {
     evidenceContractHash?: string,
     metadata: Record<string, unknown> = {},
   ): Promise<Record<string, unknown>> => {
-    const policy = deps.policyRef
-      ? deps.policyRef.current
-      : deps.policies
-        ? new GovernancePolicy(deps.policies, deps.approvalStore)
-        : undefined;
-    if (!policy) throw new Error("Approval policy is not configured");
-    const rule = policy.matchingRule(ctx, tool, deps.registry.accessOf(tool) ?? "read", args);
-    const presentation = rule?.approval;
-    let lookup: Record<string, unknown> = {};
-    if (presentation?.lookup) {
-      const executor = deps.registry.getReal(presentation.lookup.tool);
-      if (!executor) throw new Error(`Approval lookup tool '${presentation.lookup.tool}' not found`);
-      const missing = deps.registry.requiredScopesOf(presentation.lookup.tool).filter((scope) => !ctx.scopes.includes(scope));
-      if (missing.length) throw new Error("Approval lookup is not authorized");
-      const lookupArgs = renderValue(presentation.lookup.arguments, { args }) as Record<string, unknown>;
-      const validation = validateArgs(executor.definition.inputSchema, lookupArgs);
-      if (!validation.ok) throw new Error("Approval lookup arguments are invalid");
-      // Through the dispatcher so the lookup is subject to policy, rate limit and audit.
-      // The caller's transaction token belongs to the gated action (and must stay
-      // unconsumed for its later execution), so the lookup runs as read-only
-      // approval enrichment outside the TransactionFabric.
-      const lookupResult = await dispatcher.callTool(
-        { name: presentation.lookup.tool, arguments: lookupArgs },
-        undefined,
-        false,
-        true,
-        undefined,
-        true,
-      );
-      if (lookupResult.isError) throw new Error("Approval lookup failed");
-      const rows = (lookupResult.structuredContent as { rows?: unknown[] } | undefined)?.rows;
-      if (rows && rows.length === 0)
-        throw new Error("Approval lookup returned no matching result");
-      lookup = (rows?.[0] as Record<string, unknown> | undefined) ?? lookupResult.structuredContent ?? {};
-    }
-    // ADR 0060 (WS05-T20/T21): the effective approver rule is the strictest
-    // of the matched policy rule's declaration, the rule the caller
-    // transmitted in request metadata, and the service default (the
-    // `requireDifferentApprover` switch). The rule is stored on the pending
-    // entry ONLY when a declaration exists — without one the resolver keeps
-    // the exact pre-ADR-0060 single-resolver flow.
-    const own =
-      rule?.approval?.approvers !== undefined
-        ? {
-            approvers: rule.approval.approvers,
-            ...(rule.approval.scope !== undefined ? { scope: rule.approval.scope } : {}),
-          }
-        : undefined;
-    const transmitted = parseTransmittedApproverRule(metadata[REQUIRED_APPROVER_RULE_META_KEY]);
-    let effectiveRule: GateEffectiveRule | undefined;
-    if (own !== undefined || transmitted !== undefined) {
-      effectiveRule = combineGateApproverRules({
-        own,
-        ...(transmitted !== undefined ? { transmitted } : {}),
-        requireDifferentApprover: deps.policies?.approval.requireDifferentApprover === true,
-        approverScope: deps.policies?.approval.approverScope ?? "approvals:resolve",
-      });
-    }
-    const pending = await pendingStore.create(
-      approvalOwner(ctx),
-      ctx.tenantId,
+    const prepared = await prepareGateApproval(
+      { registry: deps.registry, bus: deps.bus, policies: deps.policies, policyRef: deps.policyRef, approvalStore: deps.approvalStore, pendingStore },
+      dispatcher,
+      ctx,
       tool,
       args,
       evidenceContractHash,
-      effectiveRule,
+      metadata,
     );
-    bus.publish({
-      tenantId: ctx.tenantId,
-      type: "approval_requested",
-      username: ctx.username,
-      subject: ctx.subject,
-      authMethod: ctx.method,
-      tool,
-      status: "pending",
-      meta: { requestState: pending.requestState, expiresAt: new Date(pending.expiresAt).toISOString() },
-    });
-    const values = {
-      args,
-      lookup,
-      auth: { subject: ctx.subject, username: ctx.username, scopes: ctx.scopes, claims: ctx.claims },
-    };
     return {
       type: "approval",
-      requestState: pending.requestState,
-      title: render(presentation?.title ?? `Approve ${tool}`, values),
-      message: render(presentation?.message ?? `Approve execution of '${tool}'?`, values),
-      ...(presentation?.fields ? { fields: renderValue(presentation.fields, values) } : {}),
-      expiresAt: new Date(pending.expiresAt).toISOString(),
+      requestState: prepared.pending.requestState,
+      title: prepared.presentation.title,
+      message: prepared.presentation.message,
+      ...(prepared.presentation.fields !== undefined ? { fields: prepared.presentation.fields } : {}),
+      expiresAt: new Date(prepared.pending.expiresAt).toISOString(),
     };
   };
   const router = Router();

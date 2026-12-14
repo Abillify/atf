@@ -1096,6 +1096,7 @@ Generated from apps/gate/src/config/schema.ts by bun run config-reference. Keys 
 | `policies` | object | — | — |
 | `policies.approval` | object | — | — |
 | `policies.approval.approverScope` | string | `"approvals:resolve"` | Scope a resolver needs when `requireDifferentApprover` is on. |
+| `policies.approval.elicitation` | boolean | `false` | MCP elicitation as an additional approval surface on the stateful transports (ADR 0044, WS05-T26). Off (default): an `effect: approval` call is answered with `APPROVAL_REQUIRED` exactly as before. On: when the session's client declared the elicitation form capability, the Gate first asks in-session through `elicitation/create`; the answer resolves the same pending approval through the same checks as `approvals/resolve`. It never widens who may approve: under a rule other than `self` the elicited answer counts only as the elicited principal's own voice (the requester's approval stays rejected, a denial stays allowed), the quorum is shown but never satisfied in the session, and with `requireDifferentApprover` on no elicitation is offered at all. Stateless 2026 callers keep the existing protocol (ADR 0044 point 6). |
 | `policies.approval.enforcementLevel` | "warn" \| "strict" | — | How the production readiness gate treats a missing separation of duties (`requireDifferentApprover: false` while approval rules exist). `warn` (default, today's behaviour): the gate emits a warning. `strict`: the gate reports it as fatal, so a production deployment without four-eyes separation refuses to start. An absent value behaves exactly like `warn`. |
 | `policies.approval.maxPending` | number | `1000` | — |
 | `policies.approval.requireDifferentApprover` | boolean | `false` | Separation of duties for `approvals/resolve`. Off (default): the caller that asked for an approval resolves it itself — the human decision is taken by the client in front of it (e.g. Runtime's approval queue), and the Gate records WHO resolved it from the verified identity. On: the requester can NOT resolve its own request; a different principal of the same tenant holding `approverScope` must. |
@@ -1105,6 +1106,7 @@ Generated from apps/gate/src/config/schema.ts by bun run config-reference. Keys 
 | `policies.defaultEffect` | "allow" \| "deny" \| "approval" | `"allow"` | — |
 | `policies.rules` | array | — | — |
 | `policies.rules[].approval` | object | — | — |
+| `policies.rules[].approval.approvers` | unknown | — | Who approves: `self`, `other` or `{ min: n }` (ADR 0060 point 1). |
 | `policies.rules[].approval.fields` | array | — | — |
 | `policies.rules[].approval.fields[].label` | string | — | — |
 | `policies.rules[].approval.fields[].name` | string | — | — |
@@ -1113,6 +1115,7 @@ Generated from apps/gate/src/config/schema.ts by bun run config-reference. Keys 
 | `policies.rules[].approval.lookup.arguments` | record | — | — |
 | `policies.rules[].approval.lookup.tool` | string | — | — |
 | `policies.rules[].approval.message` | string | — | — |
+| `policies.rules[].approval.scope` | string | — | Authority string an approver must hold in addition to the service `approverScope`. Several matching declarations require all their scopes together (ADR 0060 point 3). |
 | `policies.rules[].approval.title` | string | — | — |
 | `policies.rules[].effect` | "allow" \| "deny" \| "approval" | — | — |
 | `policies.rules[].match` | object | — | — |

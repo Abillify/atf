@@ -148,14 +148,18 @@ export async function buildApp(
     : undefined;
   // Pending approvals of the 2026 endpoint follow the same rule: Redis-backed
   // when a Redis URL is configured so the request and the resolve may land on
-  // different replicas, otherwise the process-local memory store.
-  const pendingApprovalStore = config.server.mcp2026.enabled
-    ? await createPendingApprovalStore(
-        transactionRedisUrl,
-        config.policies.approval.ttlMs,
-        config.policies.approval.maxPending,
-      )
-    : undefined;
+  // different replicas, otherwise the process-local memory store. The
+  // stateful elicitation path (ADR 0044, WS05-T26) needs the same store: an
+  // unanswered elicitation must stay open for the operator surfaces, so the
+  // store exists whenever the 2026 endpoint or elicitation is enabled.
+  const pendingApprovalStore =
+    config.server.mcp2026.enabled || config.policies.approval.elicitation
+      ? await createPendingApprovalStore(
+          transactionRedisUrl,
+          config.policies.approval.ttlMs,
+          config.policies.approval.maxPending,
+        )
+      : undefined;
   // Governance is compiled exactly once per configuration version (Req 6.3):
   // globs become RegExp, subject/group lists become Sets and the group
   // predicate reads from the configured `oauth.groupClaim` (Req 6.2). The
@@ -485,6 +489,7 @@ export async function buildApp(
     policies: config.policies,
     policyRef,
     ...(approvalStore !== undefined ? { approvalStore } : {}),
+    ...(pendingApprovalStore !== undefined ? { pendingApprovalStore } : {}),
   });
   const streamableRouter = createStreamableRouter({
     serverConfig: config.server,
@@ -498,6 +503,7 @@ export async function buildApp(
     policies: config.policies,
     policyRef,
     ...(approvalStore !== undefined ? { approvalStore } : {}),
+    ...(pendingApprovalStore !== undefined ? { pendingApprovalStore } : {}),
   });
   app.use(sseRouter);
   app.use(streamableRouter);
