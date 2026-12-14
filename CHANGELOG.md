@@ -53,6 +53,14 @@ releases:
   `injection_risk: true` when the shared signal catalogue matches **or** the
   score reaches `INJECTION_SCORE_THRESHOLD` (default 0.5), and the Runtime
   taints such a hit like a `suspected` label.
+  The maintenance CLI `bun run injection:backfill`
+  (`scripts/injection-backfill.ts`) scores chunks that are still `NULL` —
+  stored before the classifier was turned on — collection by collection and
+  tenant by tenant under the operator scope, bounded by
+  `INJECTION_CLASSIFIER_CONCURRENCY`. It is resumable (it only ever selects
+  unclassified rows, and a classifier failure leaves a row `NULL` for the
+  next run) and refuses to run while the classifier is unconfigured;
+  `--dry-run` counts pending rows, `--collection` restricts the run.
 - **Eval** (injection detection): `scripts/eval/injection-set/` holds a
   bilingual (German/English) synthetic corpus of clean documents, injections —
   half of them deliberately invisible to the regex catalogue (paraphrase,

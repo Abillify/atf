@@ -12,6 +12,7 @@
         "rls:status": "bun run scripts/rls.ts status",
         "rls:setup": "bun run scripts/rls.ts setup",
         "fts:language": "bun run scripts/set-fts-language.ts",
+        "injection:backfill": "bun run scripts/injection-backfill.ts",
         "quantization:binary": "bun run scripts/enable-binary-quantization.ts",
         "test": "node node_modules/vitest/vitest.mjs run",
         "typecheck": "tsc --noEmit",
