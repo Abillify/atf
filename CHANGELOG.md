@@ -97,6 +97,22 @@ releases:
   incompatible contract wire version fails the posture check and takes the replica out of
   rotation through `/health/ready` (`peer_versions: unavailable`). Unreachable peers never
   affect readiness on their own.
+- **Symbolic policy verification** (experimental, ADR 0067): `bun run scripts/cli.ts policy
+  verify-smt --invariants <file>` (in `apps/runtime`) proves invariants about the Cedar
+  tool-authorization policy set — cross-tenant isolation, "no write without approval", "a deny
+  rule is never overridden" — for *all* well-formed requests, by compiling the exported decision
+  set to SMT and running a solver. The analysis runs through `tools/cedar-verify`, a thin Rust
+  primitive runner over `cedar-policy-symcc` 0.9.1 (Cedar 4.15.0, the same language version as
+  the WASM engine); the invariant encodings live in TypeScript and are unit-tested against the
+  same translation the engine uses. cvc5 is the reference solver, any interactive SMT-LIB-2
+  process works via `ATF_CEDAR_VERIFY_SOLVER`; every counterexample is re-checked with the Cedar
+  authorizer before it is reported. The `atf-cedar-smt-verify/1` report can be Ed25519-signed
+  (`--signing-key-file`), is referenced from the compliance dossier (`CEDAR_VERIFY_REPORT`) and
+  shown on the Control compliance page. `policy prove` (bounded enumeration) stays and covers
+  flows, nodes and the compliance policy — layers SMT does not see; `tools/cedar-verify/README.md`
+  states the split. Example policies and the invariant file live in
+  `deploy/examples/policy-verification/`; CI gates the tool (fmt, deny, audit, build) and the
+  examples against a checksum-pinned Z3. Dev/CI only — nothing ships to a deployment.
 
 ## [0.37.0] - 2026-12-11
 
