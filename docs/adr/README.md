@@ -74,6 +74,7 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0062 | [Support period and vulnerability handling](0062-support-period-and-vulnerability-handling.md) | Proposed  |
 | 0065 | [Deployment manifest as the declared config source](0065-deployment-manifest-as-config-source.md) | Accepted  |
 | 0066 | [Service compatibility window](0066-service-compatibility-window.md) | Accepted  |
+| 0067 | [Symbolic verification of tool policies](0067-symbolic-verification-of-tool-policies.md) | Accepted  |
 
 ## Conventions
 

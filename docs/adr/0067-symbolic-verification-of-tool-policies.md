@@ -7,7 +7,7 @@ Date: 2026-12-14
 
 ## Status
 
-Proposed.
+Accepted (2026-12-14).
 
 ## Context
 
@@ -85,3 +85,59 @@ annotations, with the runtime layer expressed as an additional Cedar policy
 must state which model each invariant is proved against; a `holds` is a
 theorem about that model, and the model's fidelity to the runtime is covered
 by the existing parity tests (`tool-authz-cedar-parity.test.ts`).
+
+## Decision
+
+1. **A small Rust binary `tools/cedar-verify` in this repository.** There is
+   no official verification CLI (the context rules that out), so the analysis
+   runs through the crate. The binary is a dev/CI tool, never shipped to a
+   deployment. It is its own Cargo workspace member with an exact pin
+   (`cedar-policy = "=4.15.0"`, `cedar-policy-symcc = "=0.9.1"` — the crate
+   itself pins `cedar-policy` exactly, and the 0.x API breaks per minor
+   release), a committed `Cargo.lock`, and the same supply-chain treatment as
+   Outpost Desktop: `deny.toml`, `cargo deny check` and `cargo audit` in CI.
+2. **The binary is a thin primitive runner; the semantics live in TypeScript.**
+   It reads one JSON document on stdin — a schema, one or two named policy
+   sets, and a list of checks, each one primitive: `always-allows`,
+   `always-denies`, `implies`, `equivalent`, `disjoint`, `never-errors` — and
+   writes one JSON report on stdout with `holds` / `counterexample` per check.
+   Encoding an ATF invariant (approval model, tenant pairs, translation
+   disjointness, version diff) into primitives is done by the runtime's
+   `policy verify-smt` command in TypeScript, where it is unit-testable with
+   `bun test` against the same translation the engine uses. The Rust side
+   contains no ATF knowledge and stays reviewable at a few hundred lines.
+3. **Solver: cvc5 1.3.1 is the reference, any SMT-LIB-2 process works.** The
+   binary uses `CVC5`/`cvc5` on `PATH` by default and accepts
+   `ATF_CEDAR_VERIFY_SOLVER` (a command like `z3 -in`) through the crate's
+   `LocalSolver::from_command`. CI downloads the pinned cvc5 release; local
+   runs may use a locally installed solver. **Every counterexample is
+   re-checked** by the binary with `Authorizer::is_authorized` (the same Cedar
+   version) before it is reported; a counterexample the authorizer does not
+   confirm is reported as an error, never as a violation. Solver output is
+   therefore never trusted for a `violated` verdict without a Cedar-side
+   replay.
+4. **Declared universes stay declared.** The tool inventory and the tenant
+   list are finite declared inputs (they are what a deployment exposes); SMT
+   quantifies over principals, client/user/role values, argument values and
+   entity graphs, not over the inventory. Each invariant's report names its
+   model: `policy-set` (pure Cedar, no declared universe) or
+   `analysis-model` (policy set plus the named declared inputs).
+5. **`policy prove` (bounded enumeration) stays.** It covers flows, nodes and
+   the compliance policy — layers SMT does not see. `policy verify-smt`
+   complements it for the Cedar decision set. The docs state the split.
+
+## Consequences
+
+- `tools/cedar-verify` is the first Rust workspace outside
+  `apps/outpost-desktop`; CI gains a job for it (fmt, deny, audit, build,
+  test) modelled on the existing Outpost Rust job.
+- The runtime gains `policy export --cedar <dir>` (policy set + `.cedarschema`
+  as files) and `policy verify-smt` (invariant file → signed report), reusing
+  `cedar-translate.ts` so the analysed set is byte-identical to the decided
+  one.
+- The verification report is signed with the evidence key like `policy prove`
+  and referenced from the compliance dossier, so an audited deployment can
+  show *which* policy set was proven against *which* invariants *when*.
+- A `holds` is a theorem about the exported policy set and the named model;
+  the gap between that model and the running engine is covered by the Cedar
+  parity tests, not by SMT. The report says so in words.
