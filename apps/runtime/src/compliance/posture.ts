@@ -25,6 +25,10 @@
 
 import type { AppConfig } from "../config/schema.js";
 import { checkProductionReadiness } from "../config/prod-gate.js";
+import {
+  dpopBindingActive,
+  transactionTokenBindingMode,
+} from "../transaction/dpop.js";
 
 /** Outcome of one posture check. */
 export type PostureStatus = "ok" | "warn" | "fail";
@@ -80,7 +84,8 @@ function worst(a: PostureStatus, b: PostureStatus): PostureStatus {
  *
  * Checks (in order): evidence key, anchors, egress, taint, disclosure,
  * policy, receipts, shared state, flow load, audit pseudonym pepper, PII
- * vault, approval gate, authentication mode, replicas.
+ * vault, approval gate, authentication mode, replicas, transport (TLS mode
+ * and sender binding).
  */
 export function buildPostureReport(
   config: AppConfig,
@@ -376,6 +381,76 @@ export function buildPostureReport(
       status: "fail",
       message: `REPLICAS=${replicas} without REDIS_URL — rate limits, semaphores and caches diverge across replicas.`,
     });
+  }
+
+  // ── Transport (ADR 0070) ─────────────────────────────────────────────────
+  {
+    const env = ctx.env ?? process.env;
+    const serverTls = config.tls != null;
+    const serverMtls = serverTls && config.tls?.clientCaFile != null;
+    const clientCert = config.clientTls?.clientCertFile != null;
+    let binding: "mtls" | "dpop" | "none";
+    try {
+      // Same precedence as token issuance (WS16-T07/T08/T10): the explicit
+      // switch wins, otherwise a configured client certificate binds via mTLS
+      // and DPoP applies when transaction tokens are configured without one.
+      const mode = transactionTokenBindingMode(env);
+      binding =
+        mode ??
+        (clientCert ? "mtls" : dpopBindingActive(env) ? "dpop" : "none");
+    } catch {
+      // An invalid TRANSACTION_TOKEN_BINDING is a prod-gate fatal; this check
+      // reports the parse error not twice, just the resulting absence of a
+      // sender constraint.
+      binding = "none";
+    }
+    // Same token-configured criterion as the binding helpers: HS256 keys off
+    // the shared secret, asymmetric modes off the PKCS8 signing key.
+    const tokensConfigured =
+      env.AGENT_TRANSACTION_SECRET !== undefined ||
+      env.TRANSACTION_SIGNING_KEY !== undefined;
+    const bindingLabel =
+      binding === "mtls"
+        ? "mTLS `x5t#S256`"
+        : binding === "dpop"
+          ? "DPoP `jkt`"
+          : "none";
+    if (binding !== "none") {
+      checks.push({
+        id: "transport",
+        area: "transport",
+        status: serverTls ? "ok" : "warn",
+        message: serverTls
+          ? `Server TLS is active${serverMtls ? " with client-certificate verification (mTLS)" : ""} and transaction tokens are sender-bound (${bindingLabel}).`
+          : `Transaction tokens are sender-bound (${bindingLabel}) but the listener serves plain HTTP — set TLS_CERT_FILE/TLS_KEY_FILE so the transport itself is encrypted (ADR 0070).`,
+      });
+    } else if (serverTls && !tokensConfigured) {
+      checks.push({
+        id: "transport",
+        area: "transport",
+        status: "ok",
+        message: `Server TLS is active${serverMtls ? " with client-certificate verification (mTLS)" : ""} — no transaction tokens are issued, so there is nothing to sender-bind.`,
+      });
+    } else if (serverTls) {
+      checks.push({
+        id: "transport",
+        area: "transport",
+        status: "warn",
+        message: `Server TLS is active${serverMtls ? " with client-certificate verification (mTLS)" : ""} but transaction tokens carry no sender constraint (TRANSACTION_TOKEN_BINDING=none) — a captured token stays replayable from another host. Set TRANSACTION_TOKEN_BINDING=mtls or dpop (ADR 0070).`,
+      });
+    } else {
+      // ADR 0070 keeps native TLS opt-in (ingress/mesh termination is a valid
+      // deployment), so this is the strongest warning rather than a fail —
+      // matching the prod-gate, which has no TLS fatal either.
+      checks.push({
+        id: "transport",
+        area: "transport",
+        status: "warn",
+        message: tokensConfigured
+          ? "Neither server TLS (TLS_CERT_FILE/TLS_KEY_FILE) nor a sender-bound transaction token is active — requests and tokens travel unencrypted unless a proxy terminates TLS, and a captured token is replayable from any host (ADR 0070)."
+          : "The listener serves plain HTTP (TLS_CERT_FILE/TLS_KEY_FILE unset) — requests travel unencrypted unless a proxy terminates TLS (ADR 0070).",
+      });
+    }
   }
 
   let status: PostureStatus = "ok";

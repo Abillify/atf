@@ -125,3 +125,8 @@ openssl x509 -in /etc/atf/spiffe/svid.pem -noout -text | grep -A1 'Subject Alter
 A rogue client certificate from the same CA (the fixtures generate
 `client-atf-evil.pem`) must get 401 on every route — if it answers 200, the
 allowlist is not active (check `TLS_CLIENT_CA_FILE` and the rendered env).
+
+The Runtime posture report (`GET /monitoring/posture`, or `atf-doctor`) carries
+a `transport` check that summarizes this section: `ok` when the listener has
+server TLS and transaction tokens are sender-bound, `warn` when only one of the
+two is active (ADR 0070 keeps TLS opt-in, so it never fails the preflight).

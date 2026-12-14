@@ -35,6 +35,15 @@ function config(over: Partial<AppConfig> = {}): AppConfig {
     approvalGateEnabled: true,
     authnMode: "token",
     replicas: 1,
+    tls: {
+      certFile: "/etc/atf/tls/svid.pem",
+      keyFile: "/etc/atf/tls/svid_key.pem",
+      clientCaFile: "/etc/atf/tls/bundle.pem",
+    },
+    clientTls: {
+      clientCertFile: "/etc/atf/tls/svid.pem",
+      clientKeyFile: "/etc/atf/tls/svid_key.pem",
+    },
     ...over,
   } as AppConfig;
 }
@@ -57,7 +66,7 @@ describe("buildPostureReport", () => {
   it("reports ok for every control when all are active", () => {
     const report = buildPostureReport(config(), ctx());
     expect(report.status).toBe("ok");
-    expect(report.summary).toEqual({ ok: 14, warn: 0, fail: 0 });
+    expect(report.summary).toEqual({ ok: 15, warn: 0, fail: 0 });
     for (const c of report.checks) expect(c.status).toBe("ok");
     expect(report.generatedAt).toBe("2026-02-01T12:00:00.000Z");
   });
@@ -296,6 +305,54 @@ describe("buildPostureReport", () => {
     });
   });
 
+  describe("transport", () => {
+    it("ok with server TLS and a sender-bound token (mTLS)", () => {
+      const report = buildPostureReport(config(), ctx());
+      expect(check(report, "transport").status).toBe("ok");
+      expect(check(report, "transport").message).toContain("x5t#S256");
+    });
+    it("ok names DPoP when the switch selects it", () => {
+      const report = buildPostureReport(config(), ctx({ env: { TRANSACTION_TOKEN_BINDING: "dpop", TRANSACTION_SIGNING_KEY: "pem" } }));
+      expect(check(report, "transport").status).toBe("ok");
+      expect(check(report, "transport").message).toContain("DPoP `jkt`");
+    });
+    it("warn when tokens are bound but the listener is plain HTTP", () => {
+      const report = buildPostureReport(config({ tls: null }), ctx());
+      expect(check(report, "transport").status).toBe("warn");
+      expect(check(report, "transport").message).toContain("plain HTTP");
+    });
+    it("warn when the listener has TLS but binding is disabled", () => {
+      const report = buildPostureReport(
+        config({ clientTls: null }),
+        ctx({ env: { TRANSACTION_TOKEN_BINDING: "none", AGENT_TRANSACTION_SECRET: "s" } }),
+      );
+      expect(check(report, "transport").status).toBe("warn");
+      expect(check(report, "transport").message).toContain("no sender constraint");
+    });
+    it("ok with server TLS and no transaction tokens to bind", () => {
+      const report = buildPostureReport(
+        config({ clientTls: null }),
+        ctx({ env: { TRANSACTION_TOKEN_BINDING: "none" } }),
+      );
+      expect(check(report, "transport").status).toBe("ok");
+      expect(check(report, "transport").message).toContain("nothing to sender-bind");
+    });
+    it("warn (never fail) when neither TLS nor binding is active, even in production", () => {
+      const report = buildPostureReport(
+        config({ tls: null, clientTls: null }),
+        ctx({ env: { TRANSACTION_TOKEN_BINDING: "none" } }),
+      );
+      expect(check(report, "transport").status).toBe("warn");
+    });
+    it("treats an invalid binding value as unbound without throwing", () => {
+      const report = buildPostureReport(
+        config({ tls: null, clientTls: null }),
+        ctx({ env: { TRANSACTION_TOKEN_BINDING: "bogus" } }),
+      );
+      expect(check(report, "transport").status).toBe("warn");
+    });
+  });
+
   describe("shared_state message", () => {
     it("does not claim that every store is cluster-wide", () => {
       const message = check(buildPostureReport(config(), ctx()), "shared_state").message;
@@ -319,12 +376,12 @@ describe("buildPostureReport", () => {
       );
       expect(report.summary.fail).toBe(1);
       expect(report.summary.warn).toBe(3);
-      expect(report.summary.ok).toBe(10);
+      expect(report.summary.ok).toBe(11);
       expect(report.status).toBe("fail");
     });
     it("is warn when nothing fails but something warns", () => {
       const report = buildPostureReport(config({ auditAnchorFile: undefined }), ctx());
-      expect(report.summary).toEqual({ ok: 13, warn: 1, fail: 0 });
+      expect(report.summary).toEqual({ ok: 14, warn: 1, fail: 0 });
       expect(report.status).toBe("warn");
     });
   });
@@ -337,13 +394,13 @@ describe("formatPostureReportAsTable", () => {
     const lines = table.split("\n");
     expect(lines[0]).toStartWith("OK    evidence_key  ");
     expect(lines[0]).toContain("EVIDENCE_SIGNING_KEY");
-    expect(lines[lines.length - 1]).toBe("14 ok, 0 warn, 0 fail (overall: OK)");
+    expect(lines[lines.length - 1]).toBe("15 ok, 0 warn, 0 fail (overall: OK)");
   });
 
   it("marks failing rows FAIL", () => {
     const report = buildPostureReport(config(), ctx({ flowLoadFailures: 1 }));
     const table = formatPostureReportAsTable(report);
     expect(table).toContain("FAIL  flow_load");
-    expect(table).toContain("13 ok, 0 warn, 1 fail (overall: FAIL)");
+    expect(table).toContain("14 ok, 0 warn, 1 fail (overall: FAIL)");
   });
 });
