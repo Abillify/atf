@@ -15,6 +15,7 @@ import path from "node:path";
 import { gateDoctorChecks } from "../apps/gate/scripts/doctor-probe.ts";
 import { AppConfigSchema } from "../apps/gate/src/config/schema.ts";
 import {
+  formatEnvValue,
   parseManifest,
   parseYamlSubset,
   renderDeployment,
@@ -87,6 +88,24 @@ describe("parseEnvFile", () => {
   it("ignores lines without a valid key", () => {
     const env = parseEnvFile("not a pair\n=nokey\n1BAD=x\nGOOD_KEY=y\n");
     expect(env).toEqual({ GOOD_KEY: "y" });
+  });
+
+  it("undoes the renderer's escapes so quoted JSON round-trips", () => {
+    // formatEnvValue double-quotes a JSON value and escapes the inner quotes;
+    // the manifest doctor feeds the rendered text back through parseEnvFile,
+    // so unescaping wrongly (or not at all) corrupts PROVIDERS and the probe
+    // reports a config error the real env file never has.
+    const json = '[{"name":"quickstart","protocol":"openai","url":"http://model-mock:8080/v1"}]';
+    const line = `PROVIDERS=${formatEnvValue(json)}`;
+    expect(line.startsWith('PROVIDERS="')).toBe(true);
+    const env = parseEnvFile(`${line}\n`);
+    expect(env.PROVIDERS).toBe(json);
+    expect(() => JSON.parse(env.PROVIDERS)).not.toThrow();
+  });
+
+  it("unescapes backslashes inside double quotes but not inside single ones", () => {
+    expect(parseEnvFile('A="a\\\\b"').A).toBe("a\\b");
+    expect(parseEnvFile("A='a\\\\b'").A).toBe("a\\\\b");
   });
 });
 

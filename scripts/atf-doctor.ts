@@ -192,10 +192,12 @@ export function parseEnvFile(text: string): Record<string, string> {
     const key = line.slice(0, eq).trim();
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
     let value = line.slice(eq + 1).trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
-      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
-    ) {
+    if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
+      // Double-quoted values are the renderer's escape form (formatEnvValue
+      // escapes `\\` and `\"`), so undo exactly that here — a JSON value like
+      // PROVIDERS round-trips only when the escaped quotes come back.
+      value = value.slice(1, -1).replace(/\\(["\\])/g, "$1");
+    } else if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) {
       value = value.slice(1, -1);
     }
     env[key] = value;
