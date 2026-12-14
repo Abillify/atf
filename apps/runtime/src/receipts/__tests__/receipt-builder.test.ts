@@ -15,6 +15,7 @@ import { describe, expect, test } from "bun:test";
 import {
   cborDecode,
   cborDecodeSign1,
+  cborEncode,
   type CborValue,
   coseSign1Verify,
   exportEd25519RawPublicKey,
@@ -27,6 +28,7 @@ import {
   cborEncodeReceiptPayload,
   childReceiptId,
   COMPLIANCE_NONE_MARKER,
+  decodeReceiptPayload,
   sha256Canonical,
   sha256Hex,
   signReceiptPayload,
@@ -626,6 +628,67 @@ describe("signReceiptPayload (COSE_Sign1 round-trip, Req 15.3)", () => {
     const ha = sha256Hex(Buffer.from(cborEncodeReceiptPayload(a)).toString("hex"));
     const hb = sha256Hex(Buffer.from(cborEncodeReceiptPayload(b)).toString("hex"));
     expect(ha).toBe(hb);
+  });
+});
+
+describe("AI-BOM binding (ADR-0069 D6, WS14-T10)", () => {
+  const DIGEST = `sha256:${"c".repeat(64)}`;
+
+  test("aibomDigest in the context lands on parent and children", () => {
+    const payloads = buildReceiptPayloads(makeTrace(), makeCtx({ aibomDigest: DIGEST }));
+    expect(payloads.length).toBeGreaterThan(1);
+    for (const p of payloads) {
+      expect(p.aibom_digest).toBe(DIGEST);
+    }
+  });
+
+  test("without aibomDigest the decoded payload carries no key", () => {
+    const plain = buildReceiptPayloads(makeTrace(), makeCtx())[0];
+    if (plain === undefined) throw new Error("missing parent payload");
+    expect("aibom_digest" in plain).toBe(false);
+    // The additive field cannot alter receipts issued without a binding: the
+    // encoding of an unbound payload decodes back without the key. Wrapped
+    // into a minimal COSE_Sign1 (empty headers, empty signature) so the
+    // production decoder is exercised.
+    const mapBytes = cborEncodeReceiptPayload(plain);
+    const sign1 = cborEncode([
+      new Uint8Array(0),
+      {},
+      mapBytes,
+      new Uint8Array(0),
+    ] as CborValue[]);
+    const decoded = decodeReceiptPayload(sign1);
+    expect(decoded).toBeDefined();
+    expect("aibom_digest" in (decoded ?? {})).toBe(false);
+    expect(decoded?.receipt_id).toBe(plain.receipt_id);
+  });
+
+  test("the CBOR encoding carries the key only when bound", () => {
+    const withDigest = buildReceiptPayloads(makeTrace(), makeCtx({ aibomDigest: DIGEST }))[0];
+    const withoutDigest = buildReceiptPayloads(makeTrace(), makeCtx())[0];
+    if (withDigest === undefined || withoutDigest === undefined)
+      throw new Error("missing parent payload");
+    const encodeKeys = (payload: typeof withDigest): string[] => {
+      const decoded = cborDecode(cborEncodeReceiptPayload(payload));
+      if (decoded === null || typeof decoded !== "object" || !(decoded instanceof Object))
+        throw new Error("not a map");
+      return Object.keys(decoded as Record<string, unknown>);
+    };
+    expect(encodeKeys(withDigest)).toContain("aibom_digest");
+    expect(encodeKeys(withoutDigest)).not.toContain("aibom_digest");
+  });
+
+  test("signed round-trip: decodeReceiptPayload returns the bound digest", async () => {
+    const pair = await crypto.subtle.generateKey("Ed25519", true, [
+      "sign",
+      "verify",
+    ]);
+    const [payload] = buildReceiptPayloads(makeTrace(), makeCtx({ aibomDigest: DIGEST }));
+    if (payload === undefined) throw new Error("missing payload");
+    const signed = await signReceiptPayload(payload, pair.privateKey, "kid-1");
+    const decoded = decodeReceiptPayload(signed.coseBytes);
+    expect(decoded?.aibom_digest).toBe(DIGEST);
+    expect(decoded?.receipt_id).toBe(PARENT_RECEIPT_ID);
   });
 });
 

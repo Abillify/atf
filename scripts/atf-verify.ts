@@ -72,6 +72,13 @@
  *                     chain is re-verified offline. With --anchor, anchors
  *                     written by the AUDIT_ANCHOR_FILE writer are verified
  *                     against the Ed25519 key from the JWKS.
+ *   --aibom <file>    Signed flow AI-BOM (CycloneDX 1.6, the body of
+ *                     GET /admin/flows/{id}/aibom): the Ed25519 signature over
+ *                     the canonical JSON document without its "signature"
+ *                     member is verified offline, the document is schema-checked,
+ *                     and its stable content digest (ADR-0069 D6) is reported.
+ *                     With --receipt, the digest is additionally checked against
+ *                     the aibom_digest bound into that receipt.
  *
  * Usage:
  *   atf-verify --receipt <file> --jwks <url|file> [--proof <file>]
@@ -84,6 +91,8 @@
  *   atf-verify --release-receipt <file> --jwks <url|file> [--kid <kid>]
  *              [--json] [--help]
  *   atf-verify --audit-export <file> [--anchor <file>] [--jwks <url|file>]
+ *              [--kid <kid>] [--json] [--help]
+ *   atf-verify --aibom <file> --jwks <url|file> [--receipt <file>]
  *              [--kid <kid>] [--json] [--help]
  *
  * Exit codes: 0 = everything verified, 1 = verification failed,
@@ -164,6 +173,12 @@ import {
   citationImpactSigningBytes,
   type CitationImpactReport,
 } from "../apps/runtime/src/compliance/citation-impact.ts";
+import {
+  aibomContentDigest,
+  aibomSigningBytes,
+  FlowAibomSchema,
+} from "../apps/runtime/src/compliance/aibom.ts";
+import { decodeReceiptPayload } from "../apps/runtime/src/receipts/receipt-builder.ts";
 
 const EXIT_VALID = 0;
 const EXIT_INVALID = 1;
@@ -180,6 +195,7 @@ Usage:
   atf-verify --policy-proof <file> --jwks <url|file> [options]
   atf-verify --audit-export <file> [--anchor <file>] [--jwks <url|file>]
              [options]
+  atf-verify --aibom <file> --jwks <url|file> [--receipt <file>] [options]
 
 Modes (exactly one is required):
   --receipt <file>  Decision_Receipt: JSON response from GET /v1/receipts/{id}
@@ -215,6 +231,15 @@ Modes (exactly one is required):
                     offline; the report lists the line count, the first and
                     last record id and the number of rows that only verify
                     under the legacy hash form.
+  --aibom <file>      Signed flow AI-BOM JSON (CycloneDX 1.6, the body of
+                    GET /admin/flows/{id}/aibom or "atf flows aibom
+                    --signing-key-file"): the Ed25519 signature over the
+                    canonical JSON document without its "signature" member is
+                    verified offline and the document is schema-checked. The
+                    stable content digest (signature- and timestamp-
+                    independent, ADR-0069 D6) is reported; combine with
+                    --receipt to check it against the aibom_digest a Decision_-
+                    Receipt carries. An unsigned AI-BOM is rejected.
 
 Options:
   --jwks <url|file> JWKS used to verify the signature (http(s) URL or local
@@ -267,7 +292,8 @@ type Mode =
   | "release-receipt"
   | "policy-proof"
   | "citation-impact"
-  | "audit-export";
+  | "audit-export"
+  | "aibom";
 
 interface CliOptions {
   mode: Mode;
@@ -278,6 +304,7 @@ interface CliOptions {
   policyProof?: string;
   citationImpact?: string;
   auditExport?: string;
+  aibom?: string;
   anchor?: string;
   jwks: string;
   proof?: string;
@@ -321,6 +348,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
         break;
       case "--audit-export":
         opts.auditExport = needValue(arg, argv[++i]);
+        break;
+      case "--aibom":
+        opts.aibom = needValue(arg, argv[++i]);
         break;
       case "--anchor":
         opts.anchor = needValue(arg, argv[++i]);
@@ -369,15 +399,23 @@ function parseArgs(argv: readonly string[]): CliOptions {
     opts.policyProof !== undefined ? "--policy-proof" : undefined,
     opts.citationImpact !== undefined ? "--citation-impact" : undefined,
     opts.auditExport !== undefined ? "--audit-export" : undefined,
+    opts.aibom !== undefined ? "--aibom" : undefined,
   ].filter((flag): flag is string => flag !== undefined);
-  if (modeFlags.length > 1) {
+  // The AI-BOM mode is the one mode that consumes a second mode flag as
+  // input: --aibom --receipt cross-checks the document against the digest
+  // the receipt binds (ADR-0069 D6). Every other combination stays an error.
+  const aibomPair =
+    opts.aibom !== undefined &&
+    opts.receipt !== undefined &&
+    modeFlags.length === 2;
+  if (modeFlags.length > 1 && !aibomPair) {
     throw new UsageError(
       `${modeFlags.join(" and ")} cannot be combined; choose one mode`,
     );
   }
   if (modeFlags.length === 0) {
     throw new UsageError(
-      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact or --audit-export is required",
+      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export or --aibom is required",
     );
   }
   if (opts.proof !== undefined && opts.receipt === undefined) {
@@ -419,7 +457,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
               ? "citation-impact"
               : opts.auditExport !== undefined
                 ? "audit-export"
-                : "receipt",
+                : opts.aibom !== undefined
+                  ? "aibom"
+                  : "receipt",
     jwks: opts.jwks ?? "",
     json: opts.json === true,
     help: false,
@@ -440,6 +480,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
     ...(opts.auditExport !== undefined
       ? { auditExport: opts.auditExport }
       : {}),
+    ...(opts.aibom !== undefined ? { aibom: opts.aibom } : {}),
     ...(opts.anchor !== undefined ? { anchor: opts.anchor } : {}),
     ...(opts.proof !== undefined ? { proof: opts.proof } : {}),
     ...(opts.witness !== undefined ? { witness: opts.witness } : {}),
@@ -2156,6 +2197,218 @@ function printCitationImpactText(
   console.log(`RESULT: ${report.valid ? "VALID" : "INVALID"}`);
 }
 
+interface AibomVerifyReport {
+  valid: boolean;
+  mode: "aibom";
+  flow_id: string | null;
+  serial_number: string | null;
+  content_digest: string | null;
+  /** The `aibom_digest` a cross-checked receipt binds (ADR-0069 D6). */
+  receipt_digest: string | null;
+  /** Null without --receipt; otherwise whether both digests are equal. */
+  digest_match: boolean | null;
+  algorithm: string | null;
+  kid: string | null;
+  signature_valid: boolean;
+  verifier: string | null;
+  errors: string[];
+}
+
+/**
+ * Load a flow AI-BOM document. Structural problems (unreadable, not JSON,
+ * not an object, malformed signature member) are input errors (exit 2); a
+ * well-formed document may still fail verification (exit 1). An absent
+ * signature is NOT a structural problem — it makes the document invalid.
+ */
+async function loadAibomFile(path: string): Promise<Record<string, unknown>> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch {
+    throw new UsageError(`cannot read AI-BOM file: ${path}`);
+  }
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    throw new UsageError(`AI-BOM file is not valid JSON: ${path}`);
+  }
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) {
+    throw new UsageError(`AI-BOM file is not a document object: ${path}`);
+  }
+  const signature = (doc as Record<string, unknown>).signature;
+  if (signature !== undefined) {
+    if (
+      signature === null ||
+      typeof signature !== "object" ||
+      Array.isArray(signature) ||
+      typeof (signature as Record<string, unknown>).value !== "string"
+    ) {
+      throw new UsageError(`AI-BOM file has a malformed "signature" member: ${path}`);
+    }
+  }
+  return doc as Record<string, unknown>;
+}
+
+async function runAibom(opts: CliOptions): Promise<AibomVerifyReport> {
+  const doc = await loadAibomFile(opts.aibom ?? "");
+  const signature = doc.signature as
+    | { algorithm?: unknown; keyId?: unknown; value?: string }
+    | undefined;
+
+  const jwks = await loadJwks(opts.jwks);
+  const kid = opts.kid ?? (typeof signature?.keyId === "string" ? signature.keyId : undefined);
+  const jwk = selectKey(jwks.keys, kid);
+  let publicKey: ReturnType<typeof createPublicKey>;
+  try {
+    publicKey = createPublicKey({ key: jwk, format: "jwk" });
+  } catch {
+    throw new UsageError(`JWKS key "${jwk.kid ?? "?"}" is not a usable Ed25519 public key`);
+  }
+
+  const errors: string[] = [];
+  // The signature covers the canonical JSON bytes of the document without its
+  // "signature" member, exactly as produced by signFlowAibom(). An unsigned
+  // document is rejected (exit 1), same as the citation-impact mode.
+  let signatureValid = false;
+  if (signature === undefined) {
+    errors.push("AI-BOM is not signed");
+  } else {
+    if (signature.algorithm !== undefined && signature.algorithm !== "EdDSA") {
+      errors.push(`unsupported signature algorithm: ${String(signature.algorithm)}`);
+    }
+    const signingBytes = Buffer.from(aibomSigningBytes(doc), "utf8");
+    try {
+      signatureValid = ed25519Verify(
+        null,
+        signingBytes,
+        publicKey,
+        Buffer.from(signature.value ?? "", "base64url"),
+      );
+    } catch {
+      signatureValid = false;
+    }
+    if (!signatureValid) {
+      errors.push("signature does not verify against this key");
+    }
+  }
+
+  // The document must additionally satisfy the AI-BOM schema, so a document
+  // that verifies but is malformed CycloneDX is still rejected.
+  const parsed = FlowAibomSchema.safeParse(doc);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      const at = issue.path.length > 0 ? ` at ${issue.path.join(".")}` : "";
+      errors.push(`document is not a valid flow AI-BOM${at}: ${issue.message}`);
+    }
+  }
+
+  // Stable content digest (ADR-0069 D6): independent of the signature and the
+  // generation timestamp, so it equals the X-AIBOM-Digest of the same revision.
+  const contentDigest = parsed.success ? aibomContentDigest(doc) : null;
+
+  // Cross-check against a Decision_Receipt (ADR-0069 D6): the receipt must
+  // carry an aibom_digest and it must equal this document's content digest.
+  // The receipt's own COSE signature is verified against the same JWKS first,
+  // so a forged receipt payload cannot fake the match.
+  let receiptDigest: string | null = null;
+  let digestMatch: boolean | null = null;
+  if (opts.receipt !== undefined) {
+    const { coseBytes } = await loadReceipt(opts.receipt);
+    let receiptKid: string | undefined;
+    try {
+      receiptKid = decodeProtectedHeader(cborDecodeSign1(coseBytes).protectedBytes).kid;
+    } catch {
+      receiptKid = undefined;
+    }
+    const receiptJwk = selectKey(jwks.keys, receiptKid);
+    let receiptSignatureValid = false;
+    try {
+      receiptSignatureValid = await coseSign1Verify(
+        cborDecodeSign1(coseBytes),
+        jwkToEd25519RawKey(receiptJwk),
+      );
+    } catch {
+      receiptSignatureValid = false;
+    }
+    if (!receiptSignatureValid) {
+      errors.push("receipt signature does not verify against this key");
+    }
+    const payload = decodeReceiptPayload(coseBytes);
+    if (payload === undefined) {
+      errors.push("receipt payload could not be decoded");
+    } else if (typeof payload.aibom_digest !== "string") {
+      errors.push("receipt carries no aibom_digest (issued without an AI-BOM binding)");
+    } else {
+      receiptDigest = payload.aibom_digest;
+      digestMatch = contentDigest !== null && contentDigest === receiptDigest;
+      if (!digestMatch) {
+        errors.push(
+          `content digest does not match the receipt: AI-BOM ${contentDigest ?? "undeterminable"} != receipt ${receiptDigest}`,
+        );
+      }
+    }
+  }
+
+  // Informational: the flow id the document attests (metadata property).
+  const metadata = (doc.metadata ?? {}) as Record<string, unknown>;
+  const properties = Array.isArray(metadata.properties) ? metadata.properties : [];
+  const flowIdProp = properties.find(
+    (p) => p !== null && typeof p === "object" && (p as { name?: unknown }).name === "atf:flow_id",
+  ) as { value?: unknown } | undefined;
+
+  return {
+    // Every recorded error invalidates: an absent binding or an unverifiable
+    // receipt must not leave the report "valid" just because digest_match
+    // stayed null.
+    valid: signatureValid && parsed.success && errors.length === 0,
+    mode: "aibom",
+    flow_id: typeof flowIdProp?.value === "string" ? flowIdProp.value : null,
+    serial_number: typeof doc.serialNumber === "string" ? doc.serialNumber : null,
+    content_digest: contentDigest,
+    receipt_digest: receiptDigest,
+    digest_match: digestMatch,
+    algorithm:
+      typeof signature?.algorithm === "string" ? signature.algorithm : "EdDSA",
+    kid: kid ?? null,
+    signature_valid: signatureValid,
+    verifier: opts.jwks,
+    errors,
+  };
+}
+
+function printAibomText(report: AibomVerifyReport, opts: CliOptions): void {
+  const line = (label: string, value: string): string =>
+    `  ${label.padEnd(14)}${value}`;
+  console.log("ATF flow AI-BOM verification (offline)");
+  console.log("");
+  console.log(line("aibom:", opts.aibom ?? "-"));
+  console.log(line("flow:", report.flow_id ?? "-"));
+  console.log(line("serial:", report.serial_number ?? "-"));
+  console.log(line("digest:", report.content_digest ?? "-"));
+  if (opts.receipt !== undefined) {
+    console.log(line("receipt:", opts.receipt));
+    console.log(line("receipt digest:", report.receipt_digest ?? "-"));
+    console.log(
+      line(
+        "digest match:",
+        report.digest_match === null ? "-" : report.digest_match ? "YES" : "NO",
+      ),
+    );
+  }
+  console.log(line("algorithm:", report.algorithm ?? "-"));
+  console.log("");
+  console.log(line("jwks:", report.verifier ?? "-"));
+  console.log(line("kid:", report.kid ?? "-"));
+  console.log(line("signature:", report.signature_valid ? "VALID" : "INVALID"));
+  if (report.errors.length > 0) {
+    console.log("");
+    for (const e of report.errors) console.error(`  ! ${e}`);
+  }
+  console.log("");
+  console.log(`RESULT: ${report.valid ? "VALID" : "INVALID"}`);
+}
+
 interface AuditExportReport {
   valid: boolean;
   mode: "audit-export";
@@ -2450,6 +2703,15 @@ async function main(): Promise<number> {
       console.log(JSON.stringify(report, null, 2));
     } else {
       printCitationImpactText(report, opts);
+    }
+    return report.valid ? EXIT_VALID : EXIT_INVALID;
+  }
+  if (opts.mode === "aibom") {
+    const report = await runAibom(opts);
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      printAibomText(report, opts);
     }
     return report.valid ? EXIT_VALID : EXIT_INVALID;
   }

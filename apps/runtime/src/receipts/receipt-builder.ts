@@ -84,6 +84,12 @@ export interface ReceiptBuildContext {
   piiSummary: PiiVaultActionSummary | undefined;
   /** Approvals resolved during this execution. */
   approvals: readonly ResolvedApproval[];
+  /**
+   * Content digest (`sha256:<hex>`, ADR-0069 D6) of the flow AI-BOM in force
+   * at execution time. Optional: absent → the receipt carries no
+   * `aibom_digest` and its bytes are identical to before WS-14.
+   */
+  aibomDigest?: string;
 }
 
 function toNumber(value: number | undefined): number {
@@ -322,6 +328,11 @@ export function cborEncodeReceiptPayload(
     ...(payload.research !== undefined
       ? { research: payload.research.map((r) => ({ ...r })) }
       : {}),
+    // AI-BOM binding (ADR-0069 D6): encoded only when present, so receipts
+    // issued without a binding keep their exact byte encoding.
+    ...(payload.aibom_digest !== undefined
+      ? { aibom_digest: payload.aibom_digest }
+      : {}),
     receipt_id: payload.receipt_id,
     typ: payload.typ,
     version: payload.version,
@@ -486,6 +497,9 @@ function basePayload(
     // Set by buildReceiptPayloads from the trace's per-call argument-policy
     // attestations (T4.6); `null` when no argument policy evaluated a call.
     information_flow: null,
+    // AI-BOM binding (ADR-0069 D6): additive — the key is absent (not null)
+    // when no digest was supplied, keeping pre-WS-14 receipts byte-identical.
+    ...(ctx.aibomDigest !== undefined ? { aibom_digest: ctx.aibomDigest } : {}),
   };
 }
 

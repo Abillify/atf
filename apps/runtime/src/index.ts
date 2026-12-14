@@ -94,6 +94,14 @@ import {
 } from "./receipts/transparency-log.js";
 import { PostgresTransparencyLog } from "./receipts/postgres-transparency-log.js";
 import { createTreeHeadSealer } from "./receipts/tree-head-sealer.js";
+import {
+  aibomContentDigest,
+  aibomSerialNumberFromDigest,
+  buildFlowAibom,
+  extractPromptOriginsFromSource,
+} from "./compliance/aibom.js";
+import { COMPLIANCE_NONE_MARKER, sha256Canonical } from "./receipts/receipt-builder.js";
+import { computeFlowDigest } from "./graph/flow-revision.js";
 import { buildObservability } from "./bootstrap/observability.js";
 import { buildCache } from "./bootstrap/cache.js";
 import { buildMcp } from "./bootstrap/mcp.js";
@@ -938,6 +946,63 @@ if (import.meta.main) {
         )
       : undefined;
   treeHeadSealer?.start();
+  // AI-BOM binding for the receipts (ADR-0069 D6): the content digest of the
+  // AI-BOM of the flow revision in force, so `atf-verify --aibom --receipt`
+  // can check a presented AI-BOM against a receipt. Mirrors the inputs of the
+  // delivery route (`GET /admin/flows/:id/aibom`) so both produce the same
+  // digest for the same revision. Cached per (flow digest, compliance hash) —
+  // the inputs that can change at runtime; the embedding config is fixed at
+  // startup and prompt content changes move the flow digest. Best-effort:
+  // errors degrade to no binding instead of failing receipt issuance.
+  // ANNAHME (WS14-T10): the composite registry (DB-published overrides file)
+  // is the revision the engine executes; the route's draft fallback is the
+  // editor's unpublished state, which the engine never runs.
+  const aibomDigestCache = new Map<string, string>();
+  const getAibomDigest = (flowId: string): string | undefined => {
+    try {
+      const flow = flowRegistry.get(flowId);
+      if (flow === undefined) return undefined;
+      const flowDigest = computeFlowDigest(flow);
+      const policy = compliancePolicyLoaderRef?.policy;
+      const complianceHash =
+        policy === undefined ? COMPLIANCE_NONE_MARKER : sha256Canonical(policy);
+      const cacheKey = `${flowDigest}|${complianceHash}`;
+      const cached = aibomDigestCache.get(cacheKey);
+      if (cached !== undefined) return cached;
+      const sourceDef = fileRegistry.getSource?.(flowId)?.definition;
+      const promptPaths =
+        sourceDef === undefined
+          ? undefined
+          : extractPromptOriginsFromSource(sourceDef);
+      const digest = aibomContentDigest(
+        buildFlowAibom({
+          flow,
+          // Excluded from the content digest (ADR-0069 D6); fixed so a cache
+          // miss rebuilds the same digest.
+          timestamp: "1970-01-01T00:00:00.000Z",
+          serialNumber: aibomSerialNumberFromDigest(flowDigest),
+          ...(promptPaths !== undefined ? { promptPaths } : {}),
+          ...(config.embeddingModel !== undefined
+            ? {
+                embedding: {
+                  model: config.embeddingModel.model,
+                  ...(config.embeddingExpectedDimension !== undefined
+                    ? { dimension: config.embeddingExpectedDimension }
+                    : {}),
+                },
+              }
+            : {}),
+          policies: { compliance: complianceHash },
+        }),
+      );
+      // Revisions churn with every editor publish; keep the cache bounded.
+      if (aibomDigestCache.size > 256) aibomDigestCache.clear();
+      aibomDigestCache.set(cacheKey, digest);
+      return digest;
+    } catch {
+      return undefined;
+    }
+  };
   const receiptDeps =
     receiptSigningKey !== undefined
       ? {
@@ -948,6 +1013,7 @@ if (import.meta.main) {
           getToolAuthzHash: () => toolAuthzLoader.engine.policyHash(),
           getCompliancePolicy: () => compliancePolicyLoaderRef?.policy,
           getFlowDefinition: (id: string) => flowRegistry.get(id),
+          getAibomDigest,
           ...(piiVault !== undefined ? { vault: piiVault } : {}),
           ...(approvalGate !== undefined ? { approvalGate } : {}),
           transparencyLog,

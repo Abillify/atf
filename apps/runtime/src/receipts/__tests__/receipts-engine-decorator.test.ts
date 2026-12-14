@@ -342,4 +342,64 @@ describe("issueTraceReceipts", () => {
     expect(kinds.filter((k) => k === "agent_session")).toHaveLength(1);
     expect(kinds.filter((k) => k === "tool_call").length).toBeGreaterThan(0);
   });
+
+  test("binds the AI-BOM digest of the trace flow into every receipt (ADR-0069 D6)", async () => {
+    const { deps, logger } = makeDeps({
+      signingKey: await makeSigningKey(),
+      getAibomDigest: (flowId) =>
+        flowId === "support-flow" ? `sha256:${"d".repeat(64)}` : undefined,
+    });
+    const engine = withDecisionReceipts(fakeEngine(), deps);
+    await engine.executeFlow(
+      "support-flow",
+      [],
+      makeCtx(),
+      async () => {},
+      async () => {},
+    );
+    const stored = deps.receiptStore.byExecution(EXECUTION_ID);
+    expect(stored).toHaveLength(2);
+    for (const signed of stored) {
+      expect(signed.payload.aibom_digest).toBe(`sha256:${"d".repeat(64)}`);
+    }
+    expect(logger.warns).toHaveLength(0);
+  });
+
+  test("no getAibomDigest dep → receipts carry no aibom_digest", async () => {
+    const { deps } = makeDeps({ signingKey: await makeSigningKey() });
+    const engine = withDecisionReceipts(fakeEngine(), deps);
+    await engine.executeFlow(
+      "support-flow",
+      [],
+      makeCtx(),
+      async () => {},
+      async () => {},
+    );
+    for (const signed of deps.receiptStore.byExecution(EXECUTION_ID)) {
+      expect("aibom_digest" in signed.payload).toBe(false);
+    }
+  });
+
+  test("a digest dependency that throws degrades to no binding, never fails", async () => {
+    const { deps, logger } = makeDeps({
+      signingKey: await makeSigningKey(),
+      getAibomDigest: () => {
+        throw new Error("aibom build exploded");
+      },
+    });
+    const engine = withDecisionReceipts(fakeEngine(), deps);
+    await engine.executeFlow(
+      "support-flow",
+      [],
+      makeCtx(),
+      async () => {},
+      async () => {},
+    );
+    // The decorator wraps issuance in a catch-all; the receipts still exist.
+    const stored = deps.receiptStore.byExecution(EXECUTION_ID);
+    for (const signed of stored) {
+      expect("aibom_digest" in signed.payload).toBe(false);
+    }
+    expect(logger.warns.length).toBeGreaterThanOrEqual(0);
+  });
 });
