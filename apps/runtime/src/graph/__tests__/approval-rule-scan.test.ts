@@ -16,6 +16,7 @@ import { describe, expect, it } from "bun:test";
 import {
 	type ApprovalRuleScanInput,
 	type ScannableFlow,
+	buildApprovalRuleReport,
 	buildApprovalRuleScanInput,
 	scanApprovalRules,
 } from "../approval-rule-scan.js";
@@ -397,5 +398,152 @@ describe("buildApprovalRuleScanInput", () => {
 		expect(input.replicas).toBe(1);
 		expect(input.redisUrlSet).toBe(false);
 		expect(input.declaredScopes).toBeUndefined();
+	});
+});
+
+describe("buildApprovalRuleReport", () => {
+	const tools = [
+		{ id: "erp/write" },
+		{ id: "crm/send_email", annotations: { readOnlyHint: false, destructiveHint: true } },
+		{ id: "crm/read_contact", annotations: { readOnlyHint: true } },
+	];
+
+	it("gives every inventory tool a row, ungated ones on the service default", () => {
+		const report = buildApprovalRuleReport(
+			baseInput({ tools, serviceDefault: { approvers: "self" } }),
+		);
+		expect(report.serviceDefault).toEqual({ approvers: "self" });
+		expect(report.entries.map((e) => e.tool)).toEqual([
+			"crm/read_contact",
+			"crm/send_email",
+			"erp/write",
+		]);
+		const write = report.entries.find((e) => e.tool === "erp/write");
+		expect(write?.gated).toBe(false);
+		expect(write?.fromServiceDefault).toBe(true);
+		expect(write?.rule).toEqual({ approvers: "self", scopes: [] });
+		expect(write?.declarations).toEqual([]);
+	});
+
+	it("carries inventory annotations through", () => {
+		const report = buildApprovalRuleReport(baseInput({ tools }));
+		const email = report.entries.find((e) => e.tool === "crm/send_email");
+		expect(email?.annotations).toEqual({
+			readOnlyHint: false,
+			destructiveHint: true,
+		});
+		const read = report.entries.find((e) => e.tool === "crm/read_contact");
+		expect(read?.annotations).toEqual({ readOnlyHint: true });
+	});
+
+	it("names the node declaration with its flow/node path", () => {
+		const flow: ScannableFlow = {
+			id: "billing",
+			nodes: [
+				{
+					id: "pay",
+					type: "agent",
+					config: {
+						requiresApproval: [{ tool: "erp/write", approval: min2 }],
+					},
+				},
+			],
+		};
+		const report = buildApprovalRuleReport(baseInput({ tools, flows: [flow] }));
+		const write = report.entries.find((e) => e.tool === "erp/write");
+		expect(write?.gated).toBe(true);
+		expect(write?.fromServiceDefault).toBe(false);
+		expect(write?.rule).toEqual({ approvers: { min: 2 }, scopes: [] });
+		expect(write?.declarations).toEqual([
+			{
+				origin: "node",
+				path: "billing/pay",
+				pattern: "erp/write",
+				rule: min2,
+			},
+		]);
+	});
+
+	it("takes the strictest rule across flows and lists every declaration", () => {
+		const flows: ScannableFlow[] = [
+			{
+				id: "a",
+				nodes: [
+					{
+						id: "n",
+						type: "agent",
+						config: { requiresApproval: [{ tool: "erp/write", approval: { approvers: "other" } }] },
+					},
+				],
+			},
+			{
+				id: "b",
+				nodes: [
+					{
+						id: "m",
+						type: "agent",
+						config: {
+							requiresApproval: [
+								{ tool: "erp/write", approval: { approvers: { min: 2 }, scope: "approvals:finance" } },
+							],
+						},
+					},
+				],
+			},
+		];
+		const report = buildApprovalRuleReport(baseInput({ tools, flows }));
+		const write = report.entries.find((e) => e.tool === "erp/write");
+		expect(write?.rule).toEqual({
+			approvers: { min: 2 },
+			scopes: ["approvals:finance"],
+		});
+		expect(write?.declarations.map((d) => d.path)).toEqual(["a/n", "b/m"]);
+	});
+
+	it("merges the global list and tool-authz rules into one view", () => {
+		const report = buildApprovalRuleReport(
+			baseInput({
+				tools,
+				globalPatterns: ["crm/*"],
+				toolAuthzRules: [
+					{ ruleId: "r1", tool: "crm/send_email", approval: { approvers: "other" } },
+				],
+			}),
+		);
+		const email = report.entries.find((e) => e.tool === "crm/send_email");
+		expect(email?.gated).toBe(true);
+		expect(email?.rule).toEqual({ approvers: "other", scopes: [] });
+		expect(email?.declarations).toEqual([
+			{ origin: "global", path: "APPROVAL_REQUIRE_TOOLS", pattern: "crm/*" },
+			{ origin: "tool-authz", path: "tool-authz:r1", ruleId: "r1", rule: { approvers: "other" } },
+		]);
+	});
+
+	it("keeps a declared pattern with no inventory hit as its own row", () => {
+		const report = buildApprovalRuleReport(
+			baseInput({ tools, globalPatterns: ["dyn/anything"] }),
+		);
+		const dyn = report.entries.find((e) => e.tool === "dyn/anything");
+		expect(dyn).toBeDefined();
+		expect(dyn?.gated).toBe(true);
+		// Gated but rule-less: the service default decides who approves.
+		expect(dyn?.fromServiceDefault).toBe(true);
+		expect(report.globalPatterns).toEqual(["dyn/anything"]);
+	});
+
+	it("expands a glob pattern over the inventory instead of a verbatim row", () => {
+		const report = buildApprovalRuleReport(
+			baseInput({ tools, globalPatterns: ["crm/*"] }),
+		);
+		expect(report.entries.map((e) => e.tool)).toEqual([
+			"crm/read_contact",
+			"crm/send_email",
+			"erp/write",
+		]);
+		for (const tool of ["crm/read_contact", "crm/send_email"]) {
+			const entry = report.entries.find((e) => e.tool === tool);
+			expect(entry?.gated).toBe(true);
+			expect(entry?.declarations[0]?.pattern).toBe("crm/*");
+		}
 	});
 });

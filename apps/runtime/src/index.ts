@@ -1326,6 +1326,7 @@ if (import.meta.main) {
       assistantsResult,
       mcpWrapper,
       knownToolIds,
+      toolInventory,
       flowParserService,
       providerKeyPool,
       providerCircuitBreaker: _engineResult.providerCircuitBreaker,
