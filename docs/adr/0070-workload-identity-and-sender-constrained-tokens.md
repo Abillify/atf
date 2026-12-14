@@ -111,6 +111,23 @@ test certificates.
 binding into a 401. In production with tenant isolation, `none`/absent binding
 is a production-gate warning.
 
+Implementation note (WS16-T07): the `mtls` half is in place ahead of the
+`TRANSACTION_TOKEN_BINDING` switch (WS16-T10) and applies implicitly while the
+Runtime has `TLS_CLIENT_CERT_FILE` configured — the issuer computes
+`x5t#S256` once at construction (a broken file fails startup, not each issue)
+and stamps `cnf: { "x5t#S256": ... }` into every token unless the envelope
+already carries an explicit `cnf`. Gate and Search verify a token that *has*
+`cnf["x5t#S256"]` against the certificate presented on the current connection
+and reject any mismatch (Gate: `TRANSACTION_TOKEN_INVALID`; Search:
+`TRANSACTION_BINDING_MISMATCH`, 401). A token *without* `cnf` keeps working
+until `TRANSACTION_TOKEN_REQUIRE_BINDING` makes binding mandatory. The
+verifiers read the peer certificate from an `AsyncLocalStorage` installed by a
+transport-boundary middleware in each app (`runWithPeerCertificate` in
+`@atf/security-kit`), never from forwarded headers (RFC 8705 §6.5). This also
+widened the composite listener rule from (d): *every* mTLS listener — with or
+without `TLS_ALLOWED_SPIFFE_IDS` — is now a `SpiffeMtlsServer`, because Bun's
+plain `node:https` server would hide the peer certificate from the check.
+
 ### (d) Allowed SPIFFE IDs per peer
 
 `TLS_ALLOWED_SPIFFE_IDS` (comma-separated URI prefixes, e.g.

@@ -18,6 +18,7 @@ import {
   createServerWithOptionalTls,
   startNodeTlsReload,
   trimTrailingSlashes,
+  runWithPeerCertificate,
 } from "@atf/security-kit";
 import {
   createTracer,
@@ -246,6 +247,21 @@ export function createApp(
   );
   app.use(express.json({ limit: config.bodyLimit }));
   app.use(express.urlencoded({ extended: false, limit: config.bodyLimit }));
+
+  // ── Peer-certificate context (ADR 0070 (c), WS16-T07) ──────────────────────
+  // Bind the mTLS client certificate presented on this connection to the
+  // request scope so transaction-token verification can compare it against the
+  // token's `cnf.x5t#S256`. Only this handshake's certificate is read —
+  // forwarded certificate headers are never trusted (RFC 8705 §6.5).
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    // `net.Socket` and the structural `PeerIdentitySocket` share no declared
+    // property (all of its members are optional), so TypeScript needs the
+    // same explicit widening the composite listener uses.
+    runWithPeerCertificate(
+      req.socket as unknown as Parameters<typeof runWithPeerCertificate>[0],
+      () => next(),
+    );
+  });
 
   const rateLimiter = createRateLimiter({
     max: config.rateLimit,

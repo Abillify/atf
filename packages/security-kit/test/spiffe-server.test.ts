@@ -20,8 +20,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
+  certificateThumbprintS256,
   createServerWithOptionalTls,
   parseAllowedSpiffeIds,
+  peerCertificateThumbprintS256,
   peerMatchesSpiffeAllowlist,
   peerSpiffeIds,
   SpiffeMtlsServer,
@@ -342,6 +344,41 @@ describe.skipIf(dir === "")("SPIFFE allowlist on the mTLS listener", () => {
       );
     } finally {
       close();
+    }
+  });
+
+  // WS16-T07: every mTLS listener is the composite, even without an allowlist,
+  // because sender-constrained tokens need the peer certificate in the request
+  // handler. Under Bun's plain `node:https` server this read would come back
+  // empty; the composite exposes the real TLSSocket to the handler.
+  test("without an allowlist the handler still reads the peer certificate", async () => {
+    const app: RequestListener = (req, res) => {
+      const thumbprint = peerCertificateThumbprintS256(
+        req.socket as unknown as Parameters<
+          typeof peerCertificateThumbprintS256
+        >[0],
+      );
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end(thumbprint ?? "none");
+    };
+    const server = createServerWithOptionalTls(app, mtlsTls());
+    server.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+    const address = server.address();
+    if (address === null || typeof address === "string") {
+      throw new Error("no port assigned");
+    }
+    const url = `https://localhost:${address.port}`;
+    try {
+      const gateThumbprint = certificateThumbprintS256(
+        readFileSync(paths.gate, "utf8"),
+      );
+      const served = await fetch(url, clientTls(paths.gate, paths.gateKey));
+      expect(served.status).toBe(200);
+      expect(await served.text()).toBe(gateThumbprint);
+    } finally {
+      server.closeAllConnections();
+      server.close();
     }
   });
 

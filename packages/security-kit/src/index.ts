@@ -223,4 +223,12 @@ export {
 	peerSpiffeIds,
 	type PeerIdentitySocket,
 } from "./server/spiffe.ts";
+export {
+	certificateThumbprintS256,
+	currentPeerCertificateThumbprintS256,
+	peerCertificateThumbprintS256,
+	runWithPeerCertificate,
+	thumbprintsMatch,
+	type PeerCertificateContext,
+} from "./server/peer-certificate.ts";
 export { trimTrailingSlashes } from "./url-trim.ts";

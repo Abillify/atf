@@ -3,6 +3,10 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
+import {
+  currentPeerCertificateThumbprintS256,
+  thumbprintsMatch,
+} from "@atf/security-kit";
 import { TransactionEnvelopeConsumerV1Schema } from "@atf/transaction-contract";
 import { decodeProtectedHeader, jwtVerify, type JWTVerifyGetKey } from "jose";
 import * as z from "zod";
@@ -190,6 +194,16 @@ export async function verifyTransactionToken(token: string | undefined, config: 
   if (principal.tenantId === undefined && envelope.tenantId !== undefined) throw error("TENANT_MISMATCH", "authorization", 403, envelope);
   if (principal.userId && envelope.userId !== principal.userId) throw error("TRANSACTION_IDENTITY_MISMATCH", "authorization", 403, envelope);
   if (envelope.groups.some((group) => !principal.userGroups?.includes(group))) throw error("TRANSACTION_IDENTITY_MISMATCH", "authorization", 403, envelope);
+  // Sender constraint (ADR 0070 (c), WS16-T07): a token bound to an mTLS client
+  // certificate is only valid on the connection presenting that certificate.
+  // The thumbprint comes from this request's TLS handshake (the peer-certificate
+  // middleware); forwarded certificate headers are never trusted (RFC 8705 §6.5).
+  // An unbound token is unaffected until REQUIRE_BINDING (WS16-T10).
+  const binding = envelope.cnf?.["x5t#S256"];
+  if (binding !== undefined) {
+    const peerThumbprint = currentPeerCertificateThumbprintS256();
+    if (!thumbprintsMatch(binding, peerThumbprint)) throw error("TRANSACTION_BINDING_MISMATCH", "authentication", 401, envelope);
+  }
   const deadlines = [envelope.trace.deadlineAt === undefined ? undefined : deadlineMs(envelope.trace.deadlineAt), envelope.budget.maxDurationMs === undefined ? undefined : envelope.iat * 1000 + envelope.budget.maxDurationMs].filter((v): v is number => v !== undefined);
   if (deadlines.some((deadline) => now >= deadline)) throw error("TRANSACTION_DEADLINE_EXCEEDED", "deadline", 408, envelope);
   return { envelope, legacy: false };

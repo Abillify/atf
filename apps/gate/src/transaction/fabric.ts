@@ -5,6 +5,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { canonicalJsonLocaleDrops } from "@atf/canonical-json";
 import {
+  currentPeerCertificateThumbprintS256,
+  thumbprintsMatch,
+} from "@atf/security-kit";
+import {
   TransactionEnvelopeConsumerV1Schema,
   type TransactionBudget,
   type TransactionEnvelopeConsumerV1,
@@ -744,6 +748,24 @@ export class TransactionFabric {
       envelope = validateEnvelope(verified.payload);
       if (envelope.exp - envelope.iat > this.config.maxTtlSec)
         throw new Error("Envelope TTL exceeds maximum");
+      // Sender constraint (ADR 0070 (c), WS16-T07): a token bound to an mTLS
+      // client certificate is only valid on the connection presenting that
+      // certificate. The thumbprint comes from the TLS handshake of *this*
+      // request (RFC 8705 §6.5 — forwarded certificate headers are never
+      // trusted), so a stolen token fails here as a token-invalid error. An
+      // unbound token is unaffected until REQUIRE_BINDING (WS16-T10) makes
+      // binding mandatory.
+      const binding = envelope.cnf?.["x5t#S256"];
+      if (binding !== undefined) {
+        const peerThumbprint = currentPeerCertificateThumbprintS256();
+        if (!thumbprintsMatch(binding, peerThumbprint)) {
+          throw new Error(
+            peerThumbprint === undefined
+              ? "Transaction token is bound to an mTLS client certificate but this connection presented none"
+              : "Transaction token cnf.x5t#S256 does not match the presented client certificate",
+          );
+        }
+      }
       if (options.authContext) assertIdentity(envelope, options.authContext, this.config);
     } catch (cause) {
       return errorResult(

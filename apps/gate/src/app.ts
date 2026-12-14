@@ -37,6 +37,7 @@ import {
   resolveOpenApiServerUrl,
 } from "./openapi.ts";
 import { createHostAllowListMiddleware } from "./server/host-header.ts";
+import { runWithPeerCertificate } from "@atf/security-kit";
 import { resolveRedactOptions } from "./observability/redact.ts";
 import { Metrics } from "./monitor/metrics.ts";
 import { AuditSink } from "./monitor/audit.ts";
@@ -345,6 +346,23 @@ export async function buildApp(
   // 400; when an allow-list is configured, hostnames outside it are rejected
   // with 403. IPv6 literals ([::1]:3000) are parsed bracket-aware.
   app.use(createHostAllowListMiddleware(config.server.allowedHosts));
+
+  // ── Peer-certificate context (ADR 0070 (c), WS16-T07) ──────────────────────
+  // Bind the mTLS client certificate presented on this connection to the
+  // request scope so transaction-token verification (TransactionFabric) can
+  // compare it against the token's `cnf.x5t#S256`. Only the certificate from
+  // this TLS handshake is ever read — forwarded certificate headers are not
+  // trusted (RFC 8705 §6.5). Plain HTTP requests carry no certificate and are
+  // unaffected until a binding requirement is configured (WS16-T10).
+  app.use((req, _res, next) => {
+    // `net.Socket` and the structural `PeerIdentitySocket` share no declared
+    // property (all of its members are optional), so TypeScript needs the
+    // same explicit widening the composite listener uses.
+    runWithPeerCertificate(
+      req.socket as unknown as Parameters<typeof runWithPeerCertificate>[0],
+      () => next(),
+    );
+  });
 
   // ── CORS ────────────────────────────────────────────────────────────────────
   if (config.server.cors.enabled) {

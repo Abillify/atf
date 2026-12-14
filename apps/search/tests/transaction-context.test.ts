@@ -2,7 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import { describe, expect, it } from "vitest";
+import { X509Certificate } from "node:crypto";
 import { SignJWT, exportJWK, generateKeyPair, createLocalJWKSet, type JWTVerifyGetKey } from "jose";
+import {
+  certificateThumbprintS256,
+  runWithPeerCertificate,
+  type PeerIdentitySocket,
+} from "@atf/security-kit";
 import {
   enforceRetrievalBudget,
   canonicalActionContractHash,
@@ -27,6 +33,84 @@ async function token(payload: Record<string, unknown>, key = secret, typ: string
 function expectCode(promise: Promise<unknown>, code: string) {
   return expect(promise).rejects.toMatchObject({ body: { code } });
 }
+
+// ── mTLS sender constraint (ADR 0070 (c), WS16-T07, RFC 8705) ────────────────
+
+// Self-signed test certificates (CN=atf-t07-test / CN=atf-t07-other), public
+// material only — the binding needs nothing but the certificate.
+const CERT_A_PEM = `-----BEGIN CERTIFICATE-----
+MIIC7jCCAdagAwIBAgIUKwT/kFGpp9+DykaZol5MZA+CznYwDQYJKoZIhvcNAQEL
+BQAwFzEVMBMGA1UEAwwMYXRmLXQwNy10ZXN0MB4XDTI2MTIxNDA0NTg0OVoXDTM2
+MTIxMTA0NTg0OVowFzEVMBMGA1UEAwwMYXRmLXQwNy10ZXN0MIIBIjANBgkqhkiG
+9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwizvBZfllm0l92scmJxs/DVs8qJMzpTMjcn+
+HQDlk9CWihJR9pd4gpFxzdHSlc22Oywcbm7hoJIFf1AAPebDO/84zVY6SZ+Td0t5
+jAju/yfh8dW7lJqZrIdik2jU2fzmaJfzrQskFb4VNE4dm5VzxUMwl8Jv4/L2jfkx
+1R5Cxe6kbN6luZodz6a+PiTlbo5AVVDoaLy2DJgCizMTTfyAQiTKW25X9V1RcDZ1
+jmttKICsvqYNPGsN3hvM9gu1N6yAFHve2pPbIX6sBp0YSjwYKqqi3O97bs7D31FK
+LTiJi0aSFA5a8c9Spqp0IJw3IOAGtXpNL7bWHn0nLQTnaP+v0wIDAQABozIwMDAd
+BgNVHQ4EFgQU3D8qn6Ip4NmZMNAAWwh1TYnjZsEwDwYDVR0TAQH/BAUwAwEB/zAN
+BgkqhkiG9w0BAQsFAAOCAQEAOshZZq/iMQaJzdGIPby7q5FSrpkxUZaH820/5CQv
+ubxXTPBzyTmJ0+jFSigBU3RFYDIwgJ0kyUzytQGBH8Ra1s6Lv2ufqSOSHaXzfYJf
+4XE/O70vMXJXfOEUD5z09UK0PMCYsdlgiDBGalS//g1RLbMdMkCGanOKmIbFfeD4
+p2VzFsj8+EPdh5YjjxBENPP0/jj1FFhogvTnJruIqujyWIL3ZqS59+xhrA3KO97K
+Hh3XuN0Fx3mEHpSjxa+bMDr4PJugQSKHuMftVfn/gPBcioK/JOiQZZpeGe4Bqjwe
+rGzxxxUHu9uvWk2utbKJp8YZcqO2VLGF1+BQPCAfHLakpg==
+-----END CERTIFICATE-----
+`;
+
+const CERT_B_PEM = `-----BEGIN CERTIFICATE-----
+MIIC8DCCAdigAwIBAgIUWsK4gHT3ZCEUNlPXc8zAEwqo3QowDQYJKoZIhvcNAQEL
+BQAwGDEWMBQGA1UEAwwNYXRmLXQwNy1vdGhlcjAeFw0yNjEyMTQwNTA1MTZaFw0z
+NjEyMTEwNTA1MTZaMBgxFjAUBgNVBAMMDWF0Zi10MDctb3RoZXIwggEiMA0GCSqG
+SIb3DQEBAQUAA4IBDwAwggEKAoIBAQCzAI+ocQUAjH/PGST5J2UpxQHfD7cQz60o
+pB+rGHrqpr2x//o3xCKkq00d0UAy2OMx5kyg7Ec1WBaHmQbRqaHFmkYO726p3tTA
+kvsRzOlbJvZmtlJE23RUyXrZAeYpuCzNLKpros+TffdNgAszhhKbN+faxF6Tj/zB
+4ZnKLawrEZAOp1fGq/SxXJUT34WWzHonSaU1x/gfOv8/Y7LOrM9slAJb2mch8y91
+Tf/huNT2VlkLv6AEdng5g7CJzgbaYEyqy++zKr/5dfE4K7jgZJNSnfHHaZy3v6fg
+llCg0TiMEU8USDk2/gd79K66C3hvl6vs1MuUiFa/MrP62TRri7VtAgMBAAGjMjAw
+MB0GA1UdDgQWBBSZtn4NBehNMfyKYQGM1yW7taOZwzAPBgNVHRMBAf8EBTADAQH/
+MA0GCSqGSIb3DQEBCwUAA4IBAQAo7PgiZsEnYw1+tLgoypQRoyWbKwUXLjvOrpao
+dlgsAKW1jCuHyhdFJwAopnzd/Umw4zKAgdCwnjy4Bw8N8eXM9jK+7gLvbSfm+tVY
+6GTyv0CPWUIPFRjhw+FP5MWBHXnn8o4DwU65J19MwlFplPr41a55Cy4NMVTfzNBF
+0THFVzTGvIF3uNDfxc0HKx4jBvA63FWpkmaZ0rc9/n86P0JGVZNa8iEGkFNacJuf
+DpeMZOazhUUtSAzL/ucb/VPHAy4psjwUlyKiDcIPG31MrG3u4/6tMElUPN4uP6Xo
+rMLufR+bxvVywH/9mxPeexBZNnJITMCLpbQuTSp/9BKpS+2s
+-----END CERTIFICATE-----
+`;
+
+/** Fake connection presenting `pem` as its peer certificate (composite shape). */
+function socketPresenting(pem: string): PeerIdentitySocket {
+  return {
+    getPeerX509Certificate: () => ({ raw: new X509Certificate(pem).raw }),
+  };
+}
+
+describe("mTLS sender constraint (cnf.x5t#S256)", () => {
+  it("rejects a bound token when the connection presented no certificate", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const jwt = await token({ ...base(now), cnf: { "x5t#S256": certificateThumbprintS256(CERT_A_PEM) } });
+    await expectCode(verifyTransactionToken(jwt, config, principal), "TRANSACTION_BINDING_MISMATCH");
+  });
+  it("rejects a bound token presented on a different certificate", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const jwt = await token({ ...base(now), cnf: { "x5t#S256": certificateThumbprintS256(CERT_A_PEM) } });
+    await expectCode(
+      runWithPeerCertificate(socketPresenting(CERT_B_PEM), () => verifyTransactionToken(jwt, config, principal)),
+      "TRANSACTION_BINDING_MISMATCH",
+    );
+  });
+  it("accepts a bound token on the connection presenting that certificate", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const jwt = await token({ ...base(now), cnf: { "x5t#S256": certificateThumbprintS256(CERT_A_PEM) } });
+    const context = await runWithPeerCertificate(socketPresenting(CERT_A_PEM), () => verifyTransactionToken(jwt, config, principal));
+    expect(context.envelope).toMatchObject({ version: "v1" });
+    expect(context.envelope.cnf).toEqual({ "x5t#S256": certificateThumbprintS256(CERT_A_PEM) });
+  });
+  it("leaves an unbound token working without any peer certificate", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    await expect(verifyTransactionToken(await token(base(now)), config, principal)).resolves.toMatchObject({ legacy: false });
+  });
+});
 
 describe("Agent Transaction Fabric v1", () => {
   it("accepts the shared aiperator v1 claims including jti, invocation binding and epoch-ms deadline", async () => {

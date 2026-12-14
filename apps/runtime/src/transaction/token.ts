@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
+import { readFileSync } from "node:fs";
 import { createPublicKey } from "node:crypto";
+import { certificateThumbprintS256 } from "@atf/security-kit";
 import {
   calculateJwkThumbprint,
   importPKCS8,
@@ -51,6 +53,14 @@ export interface TransactionTokenConfig {
   signingKeyPem?: string;
   ttlSeconds?: number;
   enforcement?: EnforcementMode;
+  /**
+   * PEM file of the mTLS client certificate the Runtime presents outbound
+   * (`TLS_CLIENT_CERT_FILE`, WS16-T04). When set, every issued token carries
+   * `cnf: { "x5t#S256": <thumbprint> }` so verifiers can bind the token to
+   * the certificate they actually see on the connection (ADR 0070 (c),
+   * RFC 8705). Unset keeps plain bearer tokens.
+   */
+  clientCertFile?: string;
 }
 export type UnsignedTransactionEnvelope = Omit<TransactionEnvelope, "version" | "iss" | "aud" | "iat" | "exp" | "jti"> & { jti?: string };
 
@@ -156,6 +166,11 @@ export async function transactionPublicJwk(
 export class TransactionTokenIssuer {
   readonly enforcement: EnforcementMode;
   readonly alg: TransactionSigningAlg;
+  /**
+   * `x5t#S256` of the outbound mTLS client certificate, computed once so a
+   * broken file fails at construction (ADR 0070 (c), WS16-T07).
+   */
+  readonly bindingThumbprintS256: string | undefined;
   private imported: Promise<{ key: ImportedKey; kid: string }> | undefined;
   constructor(
     private readonly config: TransactionTokenConfig,
@@ -174,6 +189,23 @@ export class TransactionTokenIssuer {
     }
     this.enforcement = config.enforcement ?? "optional";
     ttl(config.ttlSeconds);
+    if (config.clientCertFile !== undefined) {
+      let pem: string;
+      try {
+        pem = readFileSync(config.clientCertFile, "utf8");
+      } catch (cause) {
+        throw new Error(
+          `Transaction token binding could not read TLS_CLIENT_CERT_FILE (${config.clientCertFile}): ${cause instanceof Error ? cause.message : String(cause)}`,
+        );
+      }
+      try {
+        this.bindingThumbprintS256 = certificateThumbprintS256(pem);
+      } catch (cause) {
+        throw new Error(
+          `TLS_CLIENT_CERT_FILE (${config.clientCertFile}) is not a readable X.509 PEM certificate: ${cause instanceof Error ? cause.message : String(cause)}`,
+        );
+      }
+    }
   }
   /** Import the asymmetric key once and derive its JWK thumbprint as `kid`. */
   private asymmetricKey(): Promise<{ key: ImportedKey; kid: string }> {
@@ -189,6 +221,14 @@ export class TransactionTokenIssuer {
     const issuedAt = Math.floor(this.now() / 1000);
     const builder = new SignJWT({
       ...input,
+      // Sender constraint (ADR 0070 (c), RFC 8705): the thumbprint of the
+      // client certificate this process presents on its mTLS connections.
+      // Verifiers compare it against the certificate they actually see; a
+      // stolen token stays useless without the certificate. An explicit
+      // `cnf` on the input wins over the configured binding.
+      ...(this.bindingThumbprintS256 !== undefined && input.cnf === undefined
+        ? { cnf: { "x5t#S256": this.bindingThumbprintS256 } }
+        : {}),
       version: TRANSACTION_PROTOCOL_VERSION,
     })
       .setIssuer(this.config.issuer)
@@ -287,6 +327,12 @@ export function transactionTokenConfigFromEnv(env: Record<string, string | undef
       ? { ttlSeconds: Number(env.AGENT_TRANSACTION_TTL_SECONDS) }
       : {}),
     ...(mode ? { enforcement: mode } : {}),
+    // mTLS sender constraint (WS16-T07): a configured outbound client
+    // certificate binds every token to it. The pairing with
+    // TLS_CLIENT_KEY_FILE is validated by the config layer (load.ts).
+    ...(env.TLS_CLIENT_CERT_FILE !== undefined
+      ? { clientCertFile: env.TLS_CLIENT_CERT_FILE }
+      : {}),
   };
 }
 

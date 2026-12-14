@@ -19,6 +19,13 @@
  * swap in `startNodeTlsReload` (close old, rebind new on the same port) works
  * unchanged. Chain verification stays at the TLS level (`rejectUnauthorized`);
  * only the SPIFFE-prefix check happens here, at the HTTP layer, with 401.
+ *
+ * The allowlist is optional: with a client CA but no allowlist, this listener
+ * is still the one that exposes the peer certificate to request handlers under
+ * Bun, which sender-constrained transaction tokens (ADR 0070 (c),
+ * `cnf.x5t#S256`) need. mTLS listeners therefore use this class whether or not
+ * `TLS_ALLOWED_SPIFFE_IDS` is set; without the allowlist only the 401 check is
+ * skipped and the certificate stays readable on `req.socket`.
  */
 
 import { EventEmitter } from "node:events";
@@ -43,9 +50,11 @@ export class SpiffeMtlsServer extends EventEmitter {
   constructor(
     app: RequestListener,
     material: ServerTlsMaterial,
-    allowedSpiffeIds: readonly string[],
+    allowedSpiffeIds?: readonly string[],
   ) {
     super();
+    const enforceAllowlist =
+      allowedSpiffeIds !== undefined && allowedSpiffeIds.length > 0;
     // The facade parses HTTP off the terminator's sockets; it never listens.
     this.#facade = http.createServer((req, res) => {
       // Chain trust already succeeded (the terminator rejected unverified
@@ -54,6 +63,7 @@ export class SpiffeMtlsServer extends EventEmitter {
       // is the terminator's TLSSocket (the facade never upgrades on its own);
       // `net.Socket` merely does not declare the peer-certificate methods.
       if (
+        enforceAllowlist &&
         !peerMatchesSpiffeAllowlist(
           req.socket as unknown as Parameters<
             typeof peerMatchesSpiffeAllowlist

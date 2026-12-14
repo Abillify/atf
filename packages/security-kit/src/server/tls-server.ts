@@ -94,12 +94,15 @@ export function readServerTlsMaterial(tls: ServerTlsConfig): ServerTlsMaterial {
  * material carries a client CA: the client must present a certificate
  * chaining to it, handshakes without one are rejected.
  *
- * With `allowedSpiffeIds` (ADR 0070 (d)) the listener additionally requires
- * every verified peer certificate to carry a URI SAN matching one of the
- * prefixes, checked at the HTTP layer with 401 — which needs the
- * {@link SpiffeMtlsServer} composite, because Bun's `node:https` server does
- * not expose peer certificates to request handlers. Without the allowlist the
- * plain `https.Server` is used, exactly as before.
+ * Every mTLS listener is a {@link SpiffeMtlsServer}, and plain TLS (no client
+ * CA) stays a plain `https.Server`. The composite is required for mTLS not
+ * only by `allowedSpiffeIds` (ADR 0070 (d)) — Bun's `node:https` server does
+ * not expose peer certificates to request handlers, so sender-constrained
+ * transaction tokens (ADR 0070 (c), `cnf.x5t#S256`) could not read the client
+ * certificate without it. With `allowedSpiffeIds`, every verified peer must
+ * additionally carry a URI SAN matching one of the prefixes, checked at the
+ * HTTP layer with 401; without it the certificate is merely readable and no
+ * 401 check runs.
  */
 export function createServerFromTlsMaterial(
   app: RequestListener,
@@ -114,22 +117,11 @@ export function createServerFromTlsMaterial(
           "identity can be read",
       );
     }
+  }
+  if (material.clientCa !== undefined) {
     return new SpiffeMtlsServer(app, material, allowedSpiffeIds);
   }
-  return https.createServer(
-    {
-      cert: material.cert,
-      key: material.key,
-      ...(material.clientCa !== undefined
-        ? {
-            ca: material.clientCa,
-            requestCert: true,
-            rejectUnauthorized: true,
-          }
-        : {}),
-    },
-    app,
-  );
+  return https.createServer({ cert: material.cert, key: material.key }, app);
 }
 
 /**

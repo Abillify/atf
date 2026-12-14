@@ -23,13 +23,16 @@
  * The part of a TLS socket this module needs. Both shapes Node exposes are
  * accepted: the legacy `getPeerCertificate()` object with its lower-case
  * `subjectaltname` string and the modern `getPeerX509Certificate()` with
- * `subjectAltName`. A socket that reports neither simply has no identity.
+ * `subjectAltName` (and the DER `raw` the thumbprint binding reads, ADR 0070
+ * (c)). A socket that reports neither simply has no identity.
  */
 export interface PeerIdentitySocket {
   /** Chain verification outcome of the handshake, when the runtime exposes it. */
   readonly authorized?: boolean;
   getPeerCertificate?: (() => Record<string, unknown> | null) | undefined;
-  getPeerX509Certificate?: (() => { subjectAltName?: string } | null) | undefined;
+  getPeerX509Certificate?:
+    | (() => { subjectAltName?: string; raw?: Uint8Array } | null)
+    | undefined;
 }
 
 /**
