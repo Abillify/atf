@@ -142,6 +142,12 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Inbox,
       },
       {
+        href: "/approval-rules",
+        labelKey: "nav.approvalRules",
+        hintKey: "nav.approvalRules.hint",
+        icon: Scale,
+      },
+      {
         href: "/shadow",
         labelKey: "nav.shadow",
         hintKey: "nav.shadow.hint",

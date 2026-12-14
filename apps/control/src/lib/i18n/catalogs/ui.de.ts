@@ -11,6 +11,27 @@ import type { uiEn } from "./ui.en";
  */
 export const uiDe: Record<keyof typeof uiEn, string> = {
   "approvals.loadingApprovals": "Freigaben werden geladen",
+  "approvalRulesPanel.declaredIn": "Festgelegt in",
+  "approvalRulesPanel.destructive": "destruktiv",
+  "approvalRulesPanel.fromServiceDefault": "Dienststandard",
+  "approvalRulesPanel.globalPatterns": "Globale Liste: {patterns}",
+  "approvalRulesPanel.loading": "Freigaberegeln werden geladen…",
+  "approvalRulesPanel.noTools": "Dieser Runtime sind keine Tools bekannt.",
+  "approvalRulesPanel.noToolsDescription":
+    "Verbinden Sie einen MCP-Server oder laden Sie einen Flow, um zu sehen, welche Freigaberegel auf jedes Tool angewendet wird.",
+  "approvalRulesPanel.notAvailable":
+    "Diese Runtime stellt den Freigaberegel-Bericht nicht bereit.",
+  "approvalRulesPanel.notGated": "nicht gesperrt",
+  "approvalRulesPanel.readOnly": "schreibgeschützt",
+  "approvalRulesPanel.rule": "Wirksame Regel",
+  "approvalRulesPanel.ruleMin": "mindestens {min}",
+  "approvalRulesPanel.ruleOther": "andere Person",
+  "approvalRulesPanel.ruleSelf": "eigene Person",
+  "approvalRulesPanel.serviceDefault": "Dienststandard: {rule}",
+  "approvalRulesPanel.tableCaption":
+    "Die Freigaberegel, nach der jeder Tool-Aufruf entschieden wird, und wo sie festgelegt wurde.",
+  "approvalRulesPanel.title": "Wirksame Freigaberegeln",
+  "approvalRulesPanel.tool": "Tool",
   "approvalsPanel.anOperatorDecidesThisRequest":
     "Über diese Anfrage entscheidet ein Operator.",
   "approvalsPanel.approve": "Freigeben",

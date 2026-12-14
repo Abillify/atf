@@ -42,6 +42,8 @@ export const de: Catalog = {
   "nav.history.hint": "Vergangene Ausführungen",
   "nav.approvals": "Freigaben",
   "nav.approvals.hint": "Human-in-the-loop-Posteingang",
+  "nav.approvalRules": "Freigaberegeln",
+  "nav.approvalRules.hint": "Wirksame Entscheider-Regel pro Tool",
   "nav.shadow": "Shadow",
   "nav.shadow.hint": "Shadow-A/B-Qualitätsvergleiche",
   "nav.security": "Sicherheit",

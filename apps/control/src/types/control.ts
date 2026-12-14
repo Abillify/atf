@@ -104,6 +104,55 @@ export interface ResolvedApproval {
   decidedAt: string;
 }
 
+/**
+ * One declaration contributing to a tool's rule, with its location
+ * (ADR 0060 point 7). Mirrors the backend's `ApprovalRuleDeclarationView`.
+ */
+export interface ApprovalRuleDeclaration {
+  /** Which list the declaration came from. */
+  origin: "node" | "global" | "tool-authz" | "service-default";
+  /** Where it was declared: `flow/node`, `tool-authz:<ruleId>`, `APPROVAL_REQUIRE_TOOLS`. */
+  path: string;
+  /** The pattern that matched this tool (absent for a tool-authz rule id). */
+  pattern?: string;
+  /** The tool-authorization rule id, when the source is a policy rule. */
+  ruleId?: string;
+  /** The rule this source contributes; absent for a bare "requires approval". */
+  rule?: RequiredApproverRule;
+}
+
+/**
+ * One row of the effective-rule report: everything an operator needs about
+ * one tool (WS05-T24). Mirrors the backend's `ApprovalRuleToolView`.
+ */
+export interface ApprovalRuleToolView {
+  /** Tool reference, or a declared pattern with no inventory hit. */
+  tool: string;
+  /** True when any declaration gates this tool. */
+  gated: boolean;
+  /** The rule a call of this tool is decided under. */
+  rule: RequiredApproverRule;
+  /** True when no explicit rule matched and the service default applies. */
+  fromServiceDefault: boolean;
+  /** Every declaration gating this tool, in node → global → tool-authz order. */
+  declarations: ApprovalRuleDeclaration[];
+  /** MCP annotations when the tool is known in the inventory. */
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+}
+
+/**
+ * `GET /monitoring/approval-rules` — the effective approver rule per tool
+ * (ADR 0060 point 7, WS05-T24).
+ */
+export interface ApprovalRuleReport {
+  /** The deployment-wide default every ungated call falls back to. */
+  serviceDefault: RequiredApproverRule;
+  /** The global gating list (`APPROVAL_REQUIRE_TOOLS`). */
+  globalPatterns: string[];
+  /** One entry per known tool and per declared pattern, sorted by tool. */
+  entries: ApprovalRuleToolView[];
+}
+
 export interface CanaryStats {
   samples: number;
   errors: number;
