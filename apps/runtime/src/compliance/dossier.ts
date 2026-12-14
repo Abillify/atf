@@ -193,6 +193,14 @@ export interface ComplianceDossier {
    * node providers against the residency policy.
    */
   dataFlowMap?: import("./data-flow-map.js").DataFlowMap;
+  /**
+   * Symbolic Cedar policy verification (ADR 0067) — the signed report of
+   * `policy verify-smt` (invariant verdicts with solver counterexamples),
+   * embedded verbatim when `CEDAR_VERIFY_REPORT` points at one. The signature
+   * (Ed25519 evidence key, ADR 0030) lets an auditor re-verify the report
+   * offline against /.well-known/atf-evidence-jwks.json.
+   */
+  cedarSmtVerification?: import("../graph/cedar/smt-invariants.js").MaybeSignedSmtVerifyDocument;
   architecturalGuarantees: ArchitecturalGuarantee[];
 }
 
@@ -353,6 +361,11 @@ export async function generateComplianceDossier(
     flows?: readonly import("../types/flow.js").FlowDefinition[];
     /** RoPA residency options (provider→region map, local-provider set). */
     dataFlowOptions?: import("./data-flow-map.js").DataFlowMapOptions;
+    /**
+     * Signed symbolic Cedar verification report (`policy verify-smt`,
+     * ADR 0067) — embedded verbatim as policy evidence when supplied.
+     */
+    cedarSmtVerification?: import("../graph/cedar/smt-invariants.js").MaybeSignedSmtVerifyDocument;
   },
   opts: DossierOptions = {},
 ): Promise<ComplianceDossier> {
@@ -454,6 +467,9 @@ export async function generateComplianceDossier(
       : {}),
     ...(deps.flows !== undefined
       ? { dataFlowMap: buildDataFlowMap(deps.flows, policy, Date.now, deps.dataFlowOptions ?? {}) }
+      : {}),
+    ...(deps.cedarSmtVerification !== undefined
+      ? { cedarSmtVerification: deps.cedarSmtVerification }
       : {}),
     architecturalGuarantees: [...ARCHITECTURAL_GUARANTEES],
   };
@@ -626,6 +642,32 @@ export function formatDossierAsMarkdown(dossier: ComplianceDossier): string {
           `${e.dataClasses.join(", ") || "(none)"}; processors: ${procs || "none"}`,
       );
     }
+    lines.push("");
+  }
+
+  if (dossier.cedarSmtVerification !== undefined) {
+    const s = dossier.cedarSmtVerification;
+    lines.push(`## Cedar policy verification (symbolic, SMT)`);
+    lines.push(
+      `Verdict: ${s.verdict === "holds" ? "✓" : "✗"} ${s.verdict} — `
+        + `${s.results.length} invariant check(s) with solver ${s.solver}.`,
+    );
+    for (const r of s.results) {
+      lines.push(
+        `  - ${r.status === "holds" ? "✓" : "✗"} ${r.id} (${r.invariant}): ${r.status}`
+          + (r.message !== undefined ? ` — ${r.message}` : ""),
+      );
+      if (r.counterexample !== undefined) {
+        lines.push(`      counterexample: \`${JSON.stringify(r.counterexample)}\``);
+      }
+    }
+    lines.push(
+      s.signature !== undefined
+        ? `Signed: Ed25519 (kid ${s.signature.kid}) — independently verifiable offline via `
+          + `/.well-known/atf-evidence-jwks.json.`
+        : `ℹ Unsigned — re-run "policy verify-smt --signing-key-file <key>" with `
+          + `EVIDENCE_SIGNING_KEY to make this evidence third-party verifiable.`,
+    );
     lines.push("");
   }
 

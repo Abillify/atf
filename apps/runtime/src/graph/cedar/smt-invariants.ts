@@ -47,6 +47,10 @@ import path from "node:path";
 import { canonicalizeJson } from "@atf/erasure-contract";
 import type * as CedarWasm from "@cedar-policy/cedar-wasm/nodejs";
 import { z } from "zod";
+import {
+  type Ed25519EvidenceKey,
+  signEvidenceBytes,
+} from "../../observability/evidence-key.js";
 import type { ToolInfo } from "../../policy/policy-prove.js";
 import { toolRequiresApproval } from "../approval-gate.js";
 import type { ToolAuthzPolicy, ToolAuthzRule } from "../tool-authz.js";
@@ -581,6 +585,93 @@ export function interpretSmtReport(job: SmtVerifyJob, report: SmtVerifyReport, v
       ? "violated"
       : "holds";
   return { verdict, results };
+}
+
+// ---------------------------------------------------------------------------
+// Signed verify documents (ADR 0067, ADR 0030)
+// ---------------------------------------------------------------------------
+
+/** Signature algorithm of signed verify documents — the evidence-chain key. */
+export const SMT_VERIFY_SIGNATURE_ALG = "EdDSA";
+
+/**
+ * The document `policy verify-smt` produces: the verifier report merged with
+ * the interpreted verdict — the artefact that gets signed and embedded in the
+ * compliance dossier.
+ */
+export interface SmtVerifyDocument {
+  format: typeof SMT_VERIFY_REPORT_FORMAT;
+  solver: string;
+  verdict: SmtVerdict["verdict"];
+  results: SmtCheckResult[];
+}
+
+/** An {@link SmtVerifyDocument} carrying an Ed25519 evidence signature. */
+export interface SignedSmtVerifyDocument extends SmtVerifyDocument {
+  signature: { alg: typeof SMT_VERIFY_SIGNATURE_ALG; kid: string; value: string };
+}
+
+/** A verify document as loaded from disk: the signature may be absent. */
+export type MaybeSignedSmtVerifyDocument = SmtVerifyDocument & {
+  signature?: { alg: string; kid: string; value: string };
+};
+
+export const SignedSmtVerifyDocumentSchema = z
+  .object({
+    format: z.literal(SMT_VERIFY_REPORT_FORMAT),
+    solver: z.string().min(1),
+    verdict: z.enum(["holds", "violated", "error"]),
+    results: z.array(
+      z
+        .object({
+          id: z.string().min(1),
+          invariant: z.string().min(1),
+          status: z.enum(["holds", "violated", "error"]),
+          counterexample: z.unknown().optional(),
+          message: z.string().optional(),
+        })
+        .strict(),
+    ),
+    signature: z
+      .object({
+        alg: z.literal(SMT_VERIFY_SIGNATURE_ALG),
+        kid: z.string().min(1),
+        value: z.string().min(1),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+/**
+ * Canonical bytes covered by the signature: the document without its
+ * `signature` key (same scheme as `policyProofSigningBytes`).
+ */
+export function smtVerifySigningBytes(
+  document: SmtVerifyDocument | SignedSmtVerifyDocument,
+): string {
+  const { signature: _signature, ...unsigned } = document as SignedSmtVerifyDocument;
+  return canonicalizeJson(unsigned);
+}
+
+/**
+ * Sign a verify document with the Ed25519 evidence key (`EVIDENCE_SIGNING_KEY`,
+ * ADR 0030) — the public half is published at
+ * `/.well-known/atf-evidence-jwks.json`, so an auditor can verify the report
+ * offline exactly like an audit anchor or a policy proof.
+ */
+export function signSmtVerifyDocument(
+  document: SmtVerifyDocument,
+  key: Ed25519EvidenceKey,
+): SignedSmtVerifyDocument {
+  return {
+    ...document,
+    signature: {
+      alg: SMT_VERIFY_SIGNATURE_ALG,
+      kid: key.kid,
+      value: signEvidenceBytes(key, smtVerifySigningBytes(document)),
+    },
+  };
 }
 
 /**

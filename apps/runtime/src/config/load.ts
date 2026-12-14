@@ -331,6 +331,9 @@ export function loadConfig(): AppConfig {
       ? { evidenceSigningKey: env.EVIDENCE_SIGNING_KEY }
       : {}),
     piiRecallDataset: env.PII_RECALL_DATASET,
+    ...(env.CEDAR_VERIFY_REPORT !== undefined
+      ? { cedarVerifyReport: env.CEDAR_VERIFY_REPORT }
+      : {}),
     sloAlertWebhookUrl: env.SLO_ALERT_WEBHOOK_URL,
     providerRegions: env.PROVIDER_REGIONS,
     localProviders: env.LOCAL_PROVIDERS,

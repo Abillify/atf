@@ -405,6 +405,12 @@ export interface AppConfig {
   evidenceSigningKey?: string;
   /** Optional path to a labeled PII-recall dataset — cited as DLP effectiveness evidence in the dossier. */
   piiRecallDataset?: string;
+  /**
+   * Optional path to a (optionally signed) `policy verify-smt` report (ADR 0067).
+   * When set and readable, the compliance dossier embeds the symbolic Cedar
+   * invariant verification result as policy evidence.
+   */
+  cedarVerifyReport?: string;
   /** Webhook fired when a flow's cost/quality SLO transitions to breached. */
   sloAlertWebhookUrl?: string;
   /** Provider→region map (JSON) used by the RoPA residency assessment. */
@@ -1640,6 +1646,9 @@ export const EnvSchema = z.object({
   // verification.
   EVIDENCE_SIGNING_KEY: z.string().min(16).optional(),
   PII_RECALL_DATASET: z.string().optional(),
+  // Path to a (optionally signed) `policy verify-smt` JSON report (ADR 0067).
+  // The compliance dossier embeds it as Cedar policy evidence when readable.
+  CEDAR_VERIFY_REPORT: z.string().optional(),
   SLO_ALERT_WEBHOOK_URL: z.string().url().optional(),
   PROVIDER_REGIONS: z
     .string()

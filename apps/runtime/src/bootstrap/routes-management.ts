@@ -806,6 +806,9 @@ export async function registerManagementRoutes(
         ...(config.piiRecallDataset !== undefined
           ? { piiRecallDatasetPath: config.piiRecallDataset }
           : {}),
+        ...(config.cedarVerifyReport !== undefined
+          ? { cedarVerifyReportPath: config.cedarVerifyReport }
+          : {}),
         ...(config.providerRegions !== undefined
           ? { providerRegions: config.providerRegions }
           : {}),

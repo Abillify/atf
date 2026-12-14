@@ -102,7 +102,9 @@ import {
   findCedarVerifyBinary,
   interpretSmtReport,
   parseSmtInvariantsFile,
+  signSmtVerifyDocument,
   SmtVerifyReportSchema,
+  type SmtVerifyDocument,
   type SmtVerifyJob,
   type SmtVerifyReport,
 } from "../src/graph/cedar/smt-invariants.js";
@@ -2185,7 +2187,7 @@ function cmdPolicyVerifySmt(args: ParsedArgs): number {
     return 2;
   };
   if (args.invariants === undefined || args.invariants === "") {
-    return usage("Usage: policy verify-smt --invariants <file> [--tool-authz <file>] [--tool-authz-base <file>] [--tools <file>] [--approval-require-tools a,b] [--job-out <file>] [--json]");
+    return usage("Usage: policy verify-smt --invariants <file> [--tool-authz <file>] [--tool-authz-base <file>] [--tools <file>] [--approval-require-tools a,b] [--job-out <file>] [--signing-key-file <file>] [--out <file>] [--json]");
   }
   const readJson = (file: string, what: string): unknown => {
     let text: string;
@@ -2217,6 +2219,16 @@ function cmdPolicyVerifySmt(args: ParsedArgs): number {
     }
   } catch (err) {
     return usage(err instanceof Error ? err.message : String(err));
+  }
+
+  let signingKey: Ed25519EvidenceKey | undefined;
+  if (args.signingKeyFile !== undefined && args.signingKeyFile !== "") {
+    try {
+      signingKey = parseEvidenceSigningKey(fs.readFileSync(args.signingKeyFile, "utf8").trim());
+    } catch (err) {
+      return usage(`Failed to read signing key ${args.signingKeyFile}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (signingKey === undefined) return usage(`Signing key file ${args.signingKeyFile} is empty`);
   }
 
   let job: SmtVerifyJob;
@@ -2274,7 +2286,22 @@ function cmdPolicyVerifySmt(args: ParsedArgs): number {
     return 1;
   }
   const outcome = interpretSmtReport(job, report, vacuous);
-  const document = { ...report, verdict: outcome.verdict, results: outcome.results };
+  const unsigned: SmtVerifyDocument = { ...report, verdict: outcome.verdict, results: outcome.results };
+  // Sign with the Ed25519 evidence key (ADR 0030) so the report is third-party
+  // verifiable like a policy proof. An "error" verdict means the checks did not
+  // run to completion — that is not evidence, so it is never signed.
+  const document =
+    signingKey !== undefined && outcome.verdict !== "error"
+      ? signSmtVerifyDocument(unsigned, signingKey)
+      : unsigned;
+  if (document !== unsigned || (args.out !== undefined && args.out !== "")) {
+    const outPath = args.out !== undefined && args.out !== "" ? args.out : path.join(process.cwd(), "smt-verify.json");
+    try {
+      fs.writeFileSync(outPath, `${JSON.stringify(document, null, 2)}\n`, "utf8");
+    } catch (err) {
+      return usage(`Failed to write ${outPath}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   if (args.json) {
     console.log(JSON.stringify(document, null, 2));
   } else {
@@ -2284,7 +2311,7 @@ function cmdPolicyVerifySmt(args: ParsedArgs): number {
       console.log(`${icon} ${bold(r.id)} (${r.invariant}): ${r.status}${r.message !== undefined ? ` — ${r.message}` : ""}`);
       if (r.counterexample !== undefined) console.log(`     ${dim(JSON.stringify(r.counterexample))}`);
     }
-    console.log(`\n${outcome.verdict === "holds" ? ok : fail} verdict: ${bold(outcome.verdict)}`);
+    console.log(`\n${outcome.verdict === "holds" ? ok : fail} verdict: ${bold(outcome.verdict)}${"signature" in document ? ` — signed (kid ${document.signature.kid})` : ""}`);
   }
   return outcome.verdict === "holds" ? 0 : 1;
 }

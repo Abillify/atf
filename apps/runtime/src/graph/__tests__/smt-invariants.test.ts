@@ -9,7 +9,12 @@
  * hold without a solver call, and a report that does not match the job must
  * never be read as a pass.
  */
+import { canonicalizeJson } from "@atf/erasure-contract";
 import { describe, expect, test } from "bun:test";
+import {
+  parseEvidenceSigningKey,
+  verifyEvidenceBytes,
+} from "../../observability/evidence-key.js";
 import type { ToolInfo } from "../../policy/policy-prove.js";
 import { loadCedar } from "../cedar/cedar-engine.js";
 import {
@@ -17,12 +22,17 @@ import {
   conjoinCondition,
   interpretSmtReport,
   parseSmtInvariantsFile,
+  signSmtVerifyDocument,
+  smtVerifySigningBytes,
+  SignedSmtVerifyDocumentSchema,
   SMT_INVARIANTS_FORMAT,
   SMT_VERIFY_JOB_FORMAT,
   SmtInvariantError,
   type SmtCheckResult,
   type SmtInvariant,
+  type SmtVerifyDocument,
   type SmtVerifyJob,
+  type SignedSmtVerifyDocument,
 } from "../cedar/smt-invariants.js";
 import { type ToolAuthzPolicy, ToolAuthzPolicySchema } from "../tool-authz.js";
 
@@ -45,6 +55,14 @@ const tools: ToolInfo[] = [
 ];
 
 const inv = (raw: unknown): SmtInvariant[] => parseSmtInvariantsFile(raw);
+
+/** A deterministic Ed25519 evidence key (base64 seed) for signing tests. */
+function makeEvidenceKey() {
+  const seed = Buffer.from(Array.from({ length: 32 }, (_, i) => i + 1)).toString("base64");
+  const key = parseEvidenceSigningKey(seed);
+  if (key === undefined) throw new Error("test key seed must parse");
+  return { key };
+}
 
 function setsValidate(job: { schema: { json: unknown }; sets: Record<string, Record<string, string>> }): void {
   const cedar = loadCedar();
@@ -210,5 +228,55 @@ describe("interpretSmtReport", () => {
     const out = interpretSmtReport(job, { format: "atf-cedar-verify-report/1", solver: "z3", results: [result({ status: "violated" })] }, vacuous);
     expect(out.verdict).toBe("violated");
     expect(out.results.map((r) => r.id)).toEqual(["v#0", "a#1"]);
+  });
+});
+
+describe("signed verify documents (WS12-T06)", () => {
+  const document: SmtVerifyDocument = {
+    format: "atf-cedar-verify-report/1",
+    solver: "z3",
+    verdict: "holds",
+    results: [{ id: "a#1", invariant: "a", status: "holds" }],
+  };
+
+  test("signing round-trips against the public key and records the kid", () => {
+    const { key } = makeEvidenceKey();
+    const signed = signSmtVerifyDocument(document, key);
+    expect(signed.signature.alg).toBe("EdDSA");
+    expect(signed.signature.kid).toBe(key.kid);
+    expect(
+      verifyEvidenceBytes(key.publicKeyRaw, smtVerifySigningBytes(signed), signed.signature.value),
+    ).toBe(true);
+    expect(SignedSmtVerifyDocumentSchema.parse(signed)).toEqual(signed);
+  });
+  test("the signature covers everything but itself: tampering breaks it", () => {
+    const { key } = makeEvidenceKey();
+    const signed = signSmtVerifyDocument(document, key);
+    const tampered: SignedSmtVerifyDocument = { ...signed, verdict: "violated" };
+    expect(
+      verifyEvidenceBytes(key.publicKeyRaw, smtVerifySigningBytes(tampered), signed.signature.value),
+    ).toBe(false);
+  });
+  test("a tampered signature value does not verify", () => {
+    const { key } = makeEvidenceKey();
+    const signed = signSmtVerifyDocument(document, key);
+    const flipped = signed.signature.value.slice(0, -2) + (signed.signature.value.endsWith("A") ? "B" : "A");
+    expect(
+      verifyEvidenceBytes(key.publicKeyRaw, smtVerifySigningBytes(signed), flipped),
+    ).toBe(false);
+  });
+  test("signing bytes are canonical and exclude the signature", () => {
+    const bytes = smtVerifySigningBytes(signSmtVerifyDocument(document, makeEvidenceKey().key));
+    expect(bytes).toBe(canonicalizeJson(document));
+    expect(bytes).not.toContain("signature");
+  });
+  test("an unsigned document parses; a foreign signature alg does not", () => {
+    expect(SignedSmtVerifyDocumentSchema.parse(document).verdict).toBe("holds");
+    expect(() =>
+      SignedSmtVerifyDocumentSchema.parse({ ...document, signature: { alg: "HS256", kid: "k", value: "v" } }),
+    ).toThrow();
+    expect(() =>
+      SignedSmtVerifyDocumentSchema.parse({ ...document, unexpected: true }),
+    ).toThrow();
   });
 });
