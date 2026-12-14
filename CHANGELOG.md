@@ -83,6 +83,15 @@ releases:
   deterministic and gitignored; `scripts/eval/README.md` documents the
   measurement recipe.
 
+### Fixed
+
+- **Eval** (ADR 0061): the eval stack's Search service connects as the
+  superuser `POSTGRES_USER` and set no `TENANT_RLS_*` variable, so the startup
+  role check added for row-level security aborted it and the eval job could
+  never reach a healthy stack. The stack is single-tenant
+  (`TENANT_ISOLATION_ENABLED=false`), so it now sets `TENANT_RLS_REQUIRED=false`
+  the same way the quickstart compose does.
+
 ### Docs
 
 - **Docs** (tenant isolation): ADR 0005, the threat model, `ARCHITECTURE.md` and `README.md`
