@@ -7,7 +7,7 @@ Date: 2026-12-14
 
 ## Status
 
-Proposed. Supports `docs/EU-AI-ACT.md` (Art. 50 Abs. 2 — machine-readable marking
+Accepted. Supports `docs/EU-AI-ACT.md` (Art. 50 Abs. 2 — machine-readable marking
 of AI-generated content) and reuses the isolation shape of
 [ADR-0028](0028-converter-isolation-sidecar.md). Depends on the proxy receipt
 plumbing of `apps/runtime/src/routes/proxy-endpoint-receipt.ts` (approver-rule lineage);

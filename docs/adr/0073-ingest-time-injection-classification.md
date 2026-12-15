@@ -7,14 +7,14 @@ Date: 2026-12-13
 
 ## Status
 
-Proposed. The implementation is in place behind default-off configuration:
+Accepted. The implementation is in place behind default-off configuration:
 Search (collection migration 16, batch-worker scoring, query-time labels),
 `@atf/security-kit` (shared signal catalogue and text normalisation) and the
 Runtime (taint integration tests only; the Runtime gains no score-aware code
 path, see decision 6). Regex versus classifier versus both is measured on a
 synthetic German/English injection corpus in
 [BENCHMARKS.md](../BENCHMARKS.md) ("Results: ingest-time injection
-classification"); acceptance decides whether the default threshold stands.
+classification"); the default threshold of 0.5 stands on those numbers.
 
 ## Context
 

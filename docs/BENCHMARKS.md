@@ -618,8 +618,8 @@ What these numbers support, and what they do not:
 
 ## Results: ingest-time injection classification
 
-`adr/0073-ingest-time-injection-classification.md` proposes scoring each chunk
-at ingest and OR-ing the stored score into the query-time regex hint. Decision 8
+`adr/0073-ingest-time-injection-classification.md` decides to score each chunk
+at ingest and to OR the stored score into the query-time regex hint. Decision 8
 requires a measurement before the default `INJECTION_SCORE_THRESHOLD` is
 trusted: precision and recall for the regex alone, a classifier alone, and the
 two combined. This is that measurement, and it is a first baseline, not a
