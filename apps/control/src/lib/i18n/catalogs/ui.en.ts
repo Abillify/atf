@@ -1518,6 +1518,14 @@ export const uiEn = {
   "posturePanel.statusFail": "fail",
   "posturePanel.loading": "Loading…",
   "posturePanel.noChecks": "The runtime reports no governance checks.",
+  "governancePosture.title": "Governance posture",
+  "governancePosture.loading": "Loading governance posture…",
+  "governancePosture.empty": "The runtime has not reported a posture yet.",
+  "governancePosture.scoreLabel": "Posture score (weighted checks)",
+  "governancePosture.allPassing":
+    "All governance checks pass — nothing to fix right now.",
+  "governancePosture.docLink": "Docs: {check}",
+  "governancePosture.allChecksLink": "All governance checks →",
   "citationImpactPanel.title": "Citation impact",
   "citationImpactPanel.tableCaption":
     "Executions whose answers cite a chunk that changed or was removed",

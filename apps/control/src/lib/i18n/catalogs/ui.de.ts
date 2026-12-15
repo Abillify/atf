@@ -1557,6 +1557,15 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
   "posturePanel.statusFail": "Fehler",
   "posturePanel.loading": "Wird geladen…",
   "posturePanel.noChecks": "Die Runtime meldet keine Governance-Prüfungen.",
+  "governancePosture.title": "Governance-Status",
+  "governancePosture.loading": "Governance-Status wird geladen…",
+  "governancePosture.empty":
+    "Die Runtime hat noch keinen Governance-Status gemeldet.",
+  "governancePosture.scoreLabel": "Posture-Score (gewichtete Prüfungen)",
+  "governancePosture.allPassing":
+    "Alle Governance-Prüfungen sind in Ordnung — nichts zu beheben.",
+  "governancePosture.docLink": "Doku: {check}",
+  "governancePosture.allChecksLink": "Alle Governance-Prüfungen →",
   "citationImpactPanel.title": "Zitationsauswirkung",
   "citationImpactPanel.tableCaption":
     "Ausführungen, deren Antworten einen geänderten oder entfernten Chunk zitieren",

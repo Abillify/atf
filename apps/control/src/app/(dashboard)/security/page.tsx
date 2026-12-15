@@ -10,6 +10,8 @@ import dynamic from "next/dynamic";
 import { useAuth } from "../../../lib/auth/useAuth";
 import { useSecurity } from "../../../hooks/useSecurity";
 import { useFlows } from "../../../hooks/useFlows";
+import { usePosture } from "../../../hooks/usePosture";
+import { GovernancePostureCard } from "../../../components/GovernancePostureCard";
 
 // Heavy panel — loaded client-side only (Req. 12.3).
 const SecurityPanel = dynamic(
@@ -32,8 +34,21 @@ export default function SecurityPage() {
     ...(tokenOpt !== undefined ? { token: tokenOpt } : {}),
   });
 
+  // Governance posture (WS10-T07) — the weighted score + failed checks,
+  // shown above the red-team panel. Different data source on purpose:
+  // /monitoring/posture (config facts), not the red-team run scores.
+  const posture = usePosture({
+    enabled: ready,
+    ...(tokenOpt !== undefined ? { token: tokenOpt } : {}),
+  });
+
   return (
-    <div className="mx-auto w-full max-w-screen-2xl p-4 sm:p-6">
+    <div className="mx-auto w-full max-w-screen-2xl space-y-6 p-4 sm:p-6">
+      <GovernancePostureCard
+        report={posture.report}
+        isLoading={posture.isLoading}
+        error={posture.error}
+      />
       <SecurityPanel
         posture={security.posture}
         runs={security.runs}
