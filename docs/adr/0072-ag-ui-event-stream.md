@@ -7,7 +7,8 @@ Date: 2026-12-15
 
 ## Status
 
-Proposed. Extends [ADR-0008](0008-autopilot-governance-human-approval-and-drift-guard.md),
+Accepted (2026-12-15). Implemented: the AG-UI event stream and resume route below
+are in force. Extends [ADR-0008](0008-autopilot-governance-human-approval-and-drift-guard.md),
 [ADR-0045](0045-asymmetric-approval-tokens-in-the-gate.md),
 [ADR-0055](0055-signed-approvals.md) and [ADR-0060](0060-approver-rule-per-tool.md).
 

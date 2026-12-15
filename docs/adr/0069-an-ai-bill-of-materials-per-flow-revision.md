@@ -7,7 +7,8 @@ Date: 2026-12-14
 
 ## Status
 
-Proposed. Extends [ADR-0009](0009-compliance-policy-as-code-and-evidentiary-dossier.md)
+Accepted (2026-12-15). Implemented: the AI-BOM generator, admin route and CLI
+below are in force. Extends [ADR-0009](0009-compliance-policy-as-code-and-evidentiary-dossier.md)
 and [ADR-0020](0020-verifiable-evidence-bundle.md), and reuses the signed-artifact
 shape of the flow-release receipt (`apps/runtime/src/eval/flow-release.ts`); it
 closes the "no technical-documentation generator" gap recorded in

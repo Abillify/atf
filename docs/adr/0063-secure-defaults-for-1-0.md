@@ -7,7 +7,8 @@ Date: 2026-12-13
 
 ## Status
 
-Proposed
+Accepted (2026-12-15). Implemented: the production-profile defaults below are in
+force.
 
 ## Context
 

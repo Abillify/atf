@@ -72,16 +72,16 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0060 | [Who approves: an approver rule per tool](0060-approver-rule-per-tool.md) | Accepted |
 | 0061 | [Row level security in Search](0061-row-level-security-in-search.md) | Accepted — implemented in migration 12, on by default; recall unchanged and latency measured in BENCHMARKS.md |
 | 0062 | [Support period and vulnerability handling](0062-support-period-and-vulnerability-handling.md) | Proposed |
-| 0063 | [Secure defaults for 1.0](0063-secure-defaults-for-1-0.md) | Proposed |
-| 0064 | [Sandbox isolation tiers and a runner sidecar](0064-sandbox-isolation-tiers-and-runner-sidecar.md) | Proposed |
+| 0063 | [Secure defaults for 1.0](0063-secure-defaults-for-1-0.md) | Accepted — implemented, production-profile defaults in force |
+| 0064 | [Sandbox isolation tiers and a runner sidecar](0064-sandbox-isolation-tiers-and-runner-sidecar.md) | Accepted — implemented, production defaults gvisor / runner / wasm |
 | 0065 | [Deployment manifest as the declared config source](0065-deployment-manifest-as-config-source.md) | Accepted  |
 | 0066 | [Service compatibility window](0066-service-compatibility-window.md) | Accepted  |
 | 0067 | [Symbolic verification of tool policies](0067-symbolic-verification-of-tool-policies.md) | Accepted  |
 | 0068 | [Trusted timestamps (RFC 3161) and one log for all evidence](0068-trusted-timestamps-and-one-log.md) | Proposed |
-| 0069 | [An AI bill of materials per flow revision](0069-an-ai-bill-of-materials-per-flow-revision.md) | Proposed |
-| 0070 | [Workload identity and sender-constrained transaction tokens](0070-workload-identity-and-sender-constrained-tokens.md) | Proposed |
+| 0069 | [An AI bill of materials per flow revision](0069-an-ai-bill-of-materials-per-flow-revision.md) | Accepted — implemented |
+| 0070 | [Workload identity and sender-constrained transaction tokens](0070-workload-identity-and-sender-constrained-tokens.md) | Accepted — implemented, all opt-in |
 | 0071 | [Content credentials for generated images](0071-content-credentials-for-generated-images.md) | Proposed |
-| 0072 | [AG-UI: an open event stream for governed agent frontends](0072-ag-ui-event-stream.md) | Proposed |
+| 0072 | [AG-UI: an open event stream for governed agent frontends](0072-ag-ui-event-stream.md) | Accepted — implemented |
 | 0073 | [Ingest-time injection classification](0073-ingest-time-injection-classification.md) | Proposed |
 
 ## Conventions

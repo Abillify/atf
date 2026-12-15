@@ -7,7 +7,8 @@ Date: 2026-12-13
 
 ## Status
 
-Proposed
+Accepted (2026-12-15). Implemented: the isolation tiers, runner sidecar and Wasm
+code mode below are in force (production defaults `gvisor` / `runner` / `wasm`).
 
 ## Context
 

@@ -7,7 +7,8 @@ Date: 2026-12-13
 
 ## Status
 
-Proposed
+Accepted (2026-12-15). Implemented: the native TLS listener, SPIFFE allowlist and
+sender-constrained tokens below are in force (all opt-in).
 
 ## Context
 
