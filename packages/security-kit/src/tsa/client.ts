@@ -130,7 +130,7 @@ export interface TsaTransportOptions {
  * POSTs a `TimeStampReq` to `url` and returns the parsed `TimeStampResp`.
  * Throws `TsaError` with a stable `reason` on transport, content-type, size,
  * parse, and TSA-side rejection failures. A granted response is NOT
- * cryptographically verified here — that is `verifyTsaToken` (T03).
+ * cryptographically verified here — that is `verifyTsaToken`.
  */
 export async function requestTimestamp(
   url: string,

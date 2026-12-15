@@ -2332,7 +2332,7 @@ interface TsaBundleArtifacts {
 }
 
 /** Sign a bundle whose embedded anchor status carries the given RFC 3161
- * tokens over `tipHash` — the shape a TSA-enabled Runtime writes (T06). */
+ * tokens over `tipHash` — the shape a TSA-enabled Runtime writes. */
 async function makeTsaBundleArtifacts(
   label: string,
   tipHash: string,

@@ -3,7 +3,7 @@
 
 /**
  * the durable-run dispatcher must surface tool approvals in the
- * Rocket.Chat room — including partial quorums — with the T10 link semantics
+ * Rocket.Chat room — including partial quorums — with the capability-link semantics
  * (a one-click link satisfies `self` only). Fakes only; no Postgres, no Redis.
  */
 
@@ -245,7 +245,7 @@ describe("assistant run dispatcher — Rocket.Chat approval notifications", () =
     // The progress chunk carries no URLs; the cached deny link must survive.
     expect(h.approvalTexts[1]?.text).toContain("1 of 2");
     expect(h.approvalTexts[1]?.text).toContain(`[${en.deny}](${DENY_URL})`);
-    // Rule {min:2}: a capability link cannot approve (T10) — no approve link.
+    // Rule {min:2}: a capability link cannot approve — no approve link.
     expect(h.approvalTexts[0]?.text).not.toContain(APPROVE_URL);
     expect(h.approvalTexts[1]?.text).not.toContain(APPROVE_URL);
     expect(h.approvalTexts[1]?.text).toContain(en.signInRequired);

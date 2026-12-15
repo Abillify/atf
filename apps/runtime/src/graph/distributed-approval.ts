@@ -80,7 +80,7 @@ const RESOLVED_TTL_SECONDS = 3600;
 interface ResolveMessage {
   id: string;
   decision: ApprovalDecision;
-  /** Every recorded vote when a quorum settled the approval (ADR 0060 T13). */
+  /** Every recorded vote when a quorum settled the approval (ADR 0060). */
   votes?: ApprovalVote[];
 }
 

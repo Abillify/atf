@@ -141,7 +141,7 @@ per request that presents a transaction token in its JSON-RPC `_meta`:
 `typ: dpop+jwt`, `alg: EdDSA`, public-only `jwk`, single-use `jti`, the
 request's `htm`/`htu` (query and fragment stripped) and `iat`, and `ath` over
 the token (RFC 9449 §4.2). Retries never resend a proof (§7.3). Verification —
-the §4.3 checks and the `jti` replay cache — is ADR 0070.
+the §4.3 checks and the `jti` replay cache — is described in the next note.
 
 Implementation note: the verifying half is in place, also ahead of
 the `TRANSACTION_TOKEN_BINDING` switch. `verifyDpopProof` in
@@ -161,13 +161,13 @@ URI) reach verification through an AsyncLocalStorage context
 (`runWithDpopRequest`), installed as middleware right after the peer-certificate
 context in both services. The §4.3 no. 12 comparison — proof-key thumbprint
 against the token's `cnf.jkt` — stays with each verifier, mirroring the
-`x5t#S256` split from ADR 0070: the Gate rejects with
+`x5t#S256` split of the `mtls` half: the Gate rejects with
 `TRANSACTION_TOKEN_INVALID`, Search with `TRANSACTION_BINDING_MISMATCH` (401).
 A bound token without any proof is rejected the same way.
 
 Implementation note: the `TRANSACTION_TOKEN_BINDING` switch is in
 place. `none`, `mtls` or `dpop` (case-insensitive) decide the sender constraint
-explicitly; unset keeps the implicit rule from ADR 0070 — mTLS when
+explicitly; unset keeps the implicit rule of the two notes above — mTLS when
 `TLS_CLIENT_CERT_FILE` is configured, DPoP when transaction signing is
 configured, plain bearer tokens otherwise. `mtls` requires
 `TLS_CLIENT_CERT_FILE` (a missing certificate fails startup, not the first

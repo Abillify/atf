@@ -718,7 +718,7 @@ export class AgUiEventTranslator {
 	 * (ADR 0072, decision 4): the gated call is surfaced as a synthesized
 	 * tool-call sequence, then the run finishes with
 	 * `outcome: { type: "interrupt" }`. The interrupt id is the approval id,
-	 * so a resume (ADR 0072 T04) or the approval API can reference it; the
+	 * so a resume (ADR 0072) or the approval API can reference it; the
 	 * decide URLs deliberately do NOT travel in events — the decision needs
 	 * the verified identity of the approval API, never an event payload.
 	 */

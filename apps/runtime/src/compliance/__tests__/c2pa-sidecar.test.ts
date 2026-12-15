@@ -8,7 +8,7 @@
  * client's framing, id matching, deadline and failure paths are exercised
  * against a socket, not a mock function. The signing binary itself is
  * covered by `c2pa-sidecar-server.test.ts` with a stub; the reference
- * validator comes in ADR 0071.
+ * validator runs in `c2pa-reference-validator.test.ts`.
  */
 
 import { describe, expect, test } from "bun:test";

@@ -29,7 +29,7 @@ describe("renderApprovalNotification", () => {
     expect(text).toContain(`[${en.approve}](${APPROVE_URL})`);
     expect(text).toContain(`[${en.deny}](${DENY_URL})`);
     expect(text).toContain(en.approvalSelfLinkNote);
-    // T10: under `self` there is no reason to talk about signing in.
+    // Under `self` there is no reason to talk about signing in.
     expect(text).not.toContain(en.signInRequired);
   });
 
@@ -47,7 +47,7 @@ describe("renderApprovalNotification", () => {
     expect(text).not.toContain(en.signInRequired);
   });
 
-  test("rule other: no approve link, sign-in wording, deny stays (T10)", () => {
+  test("rule other: no approve link, sign-in wording, deny stays", () => {
     const text = renderApprovalNotification({
       messages: en,
       tool: "payments/refund",

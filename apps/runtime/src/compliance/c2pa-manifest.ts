@@ -23,7 +23,7 @@
  *   vault/receipt separation. The input type has no prompt field, so a prompt
  *   cannot reach a manifest without a type change here.
  *
- * The shapes here are not guesses: ADR 0071 validates the emitted manifest
+ * The shapes here are not guesses: CI validates the emitted manifest
  * against the pinned `c2patool` reference binary (see
  * `__tests__/c2pa-reference-validator.test.ts`). That is how
  * `claim_generator_info` became an array — the C2PA core spec types it as a

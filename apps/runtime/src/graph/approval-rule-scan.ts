@@ -2,25 +2,25 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Static scan of approver rules over the loaded flows (ADR 0060 point 8,
- * T28). The production gate cannot see flow content, and the
+ * Static scan of approver rules over the loaded flows (ADR 0060 point 8).
+ * The production gate cannot see flow content, and the
  * flow parser cannot see the deployment config — this module is where both
  * meet: it takes the loaded flows, the global approval patterns, the
  * tool-authorization rules and the service default, and reports the
  * configurations that cannot work or are dangerously weak:
  *
  *   - `{min:n}` while the approval gate is disabled → the rule can never be
- *     enforced, so it fails at load (ADR 0060 point 8, T28).
+ *     enforced, so it fails at load (ADR 0060 point 8).
  *   - `{min:n}` with more than one replica and no Redis → the quorum state
- *     cannot be held across replicas (T14). Fatal in production, a warning
+ *     cannot be held across replicas. Fatal in production, a warning
  *     elsewhere, like the other cluster-state findings.
  *   - a `scope` nobody can hold: when the deployment declares its operator
  *     role mapping, a scope outside that mapping is unsatisfiable and fails
- *     at load (T28). Without a declared mapping the check is skipped — it is
+ *     at load. Without a declared mapping the check is skipped — it is
  *     not statically verifiable then (Assumption).
  *   - a tool that is not declared read-only, reachable from tainted input
  *     (the flow has a retrieval node), whose effective rule is only `self` →
- *     the requester could approve their own tainted write (T27). Warning;
+ *     the requester could approve their own tainted write. Warning;
  *     `APPROVAL_ENFORCEMENT_LEVEL=strict` makes it fatal in production.
  *
  * Pure: the caller supplies everything (config fields, loaded flows, policy
@@ -249,7 +249,7 @@ export function scanApprovalRules(
 		}
 	}
 
-	// Tainted-write sweep (T27): a retrieval node puts untrusted content in
+	// Tainted-write sweep: a retrieval node puts untrusted content in
 	// front of every node reachable from it; a gated write tool there whose
 	// effective rule is only `self` lets the requester approve their own
 	// tainted write. Only GATED tools are judged — an ungated tool carries no

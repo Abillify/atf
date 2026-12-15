@@ -10,7 +10,7 @@
  * every string comes from the approval message catalog
  * (`../graph/approval-messages.ts`), same as the in-chat widget.
  *
- * Link semantics follow T10: a one-click decide link carries a capability
+ * Link semantics: a one-click decide link carries a capability
  * token, and a capability token satisfies the rule `self` ONLY. Under `other`
  * or `{ min: n }` the notification therefore must not present the approve
  * link as a working path — it tells the reviewer to sign in in Control
@@ -76,7 +76,7 @@ export function renderApprovalNotification(
     );
   }
   if (ruleIsSelf(input.rule)) {
-    // T10: under `self` the capability link is a complete decision path.
+    // Under `self` the capability link is a complete decision path.
     const links: string[] = [];
     if (input.approveUrl !== undefined)
       links.push(`✅ [${msg.approve}](${input.approveUrl})`);
@@ -87,7 +87,7 @@ export function renderApprovalNotification(
       lines.push("", msg.approvalSelfLinkNote);
     }
   } else {
-    // T10: a link cannot satisfy `other` / `{ min: n }` — approving needs a
+    // A link cannot satisfy `other` / `{ min: n }` — approving needs a
     // verified sign-in in Control. Deny stays possible from the room.
     lines.push("", `🔒 **${msg.signInRequired}**`);
     lines.push("", msg.signInRequiredNote);

@@ -58,7 +58,7 @@ export interface AuditAnchorStatus {
   /** Why verification failed, when it did. */
   reason?: "record_not_found" | "hash_mismatch" | "signature_mismatch";
   /**
-   * Anchors written without a TSA stamp that the restamp job (T06b) still
+   * Anchors written without a TSA stamp that the restamp job still
    * retries. Only present while TSA stamping is enabled and something is
    * pending — absent (not zero) keeps status output byte-identical for
    * deployments without `TSA_URLS`.
@@ -74,7 +74,7 @@ export interface AuditAnchorService {
   /** Latest anchor + verification snapshot (does not re-verify). */
   status(): AuditAnchorStatus;
   /**
-   * Retries TSA stamping for anchors written without a stamp (T06b). A
+   * Retries TSA stamping for anchors written without a stamp. A
    * successful restamp proves the LATER time — the token's `genTime`, not the
    * anchor time — and is appended to the anchor's `timestamps` list. No-op
    * when TSA stamping is disabled or nothing is pending. Returns the number
@@ -119,7 +119,7 @@ export interface AuditAnchorServiceOptions {
    * storing an unstamped anchor. Opt-in; no profile sets it (ADR 0068).
    */
   tsaRequired?: boolean;
-  /** Restamp retry interval in ms (T06b). Default 15 min. */
+  /** Restamp retry interval in ms. Default 15 min. */
   restampIntervalMs?: number;
 }
 
@@ -137,7 +137,7 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
   private lastVerified: boolean | undefined;
   private lastReason: AuditAnchorStatus["reason"];
   /**
-   * Anchors written without a stamp, oldest first (T06b). Bounded so a TSA
+   * Anchors written without a stamp, oldest first. Bounded so a TSA
    * outage over many intervals cannot grow memory without limit — the oldest
    * pending anchors are dropped first, the newest stay retryable.
    */
@@ -355,7 +355,7 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
     if (typeof this.timer === "object" && "unref" in this.timer) {
       (this.timer as { unref(): void }).unref();
     }
-    // Restamp job (T06b): retries unstamped anchors on a faster cadence than
+    // Restamp job: retries unstamped anchors on a faster cadence than
     // anchoring, so a TSA that recovers between intervals stamps the pending
     // anchors without waiting for the next anchor. Only runs with a stamper.
     if (this.stamper?.enabled === true) {

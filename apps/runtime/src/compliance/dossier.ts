@@ -114,7 +114,7 @@ export interface AuditIntegrityEvidence {
     /**
      * RFC 3161 timestamp tokens carried by the anchor (ADR 0068),
      * when TSA stamping is configured. Each token's `stampedAt` is the TSA's
-     * `genTime` — for a restamped anchor (T06b) that is LATER than
+     * `genTime` — for a restamped anchor that is LATER than
      * `anchoredAt`, and the dossier reports it as such. Absent (not empty)
      * when no TSA is configured, keeping dossiers byte-identical (ADR 0068).
      */

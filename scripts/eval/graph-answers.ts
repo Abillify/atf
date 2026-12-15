@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * (T04): answer-level A/B between the captured hybrid+rerank hits and
+ * Answer-level A/B between the captured hybrid+rerank hits and
  * the same list fused with the graph leg. Both arms ask the SAME question with
  * the SAME prompt and the same numbered-context shape — only the passages
  * differ — so the delta measures the retrieval leg, not the flow. Replies are

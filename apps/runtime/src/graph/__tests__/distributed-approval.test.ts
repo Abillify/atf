@@ -335,7 +335,7 @@ describe("DistributedApprovalRegistry", () => {
 
     const settled = await decision;
     expect(settled.approved).toBe(true);
-    // The owner's receipt carries every vote of the cluster (T17 evidence).
+    // The owner's receipt carries every vote of the cluster (quorum evidence).
     const record = await a.getResolved(id);
     expect(record?.decisions?.map((v) => v.subject)).toEqual(["v1", "v2"]);
     expect((await a.listPending()).length).toBe(0);

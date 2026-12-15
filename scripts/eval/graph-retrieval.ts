@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * (T03): prototype "third leg" retrieval over the entity/relation graph
+ * Prototype "third leg" retrieval over the entity/relation graph
  * extracted by `graph-extract.ts`. For every golden question the script
  *
  *   1. recognises graph entities in the question text (dictionary match —

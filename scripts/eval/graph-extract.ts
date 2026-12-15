@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * (T03): prototype LLM extraction of entities and references over the
+ * Prototype LLM extraction of entities and references over the
  * multi-hop eval corpus. This is a measurement rig, not product code: every
  * chunk of `vc_multihop` is sent to an OpenAI-compatible chat gateway, which
  * reports the entities it mentions and the directed references between them.

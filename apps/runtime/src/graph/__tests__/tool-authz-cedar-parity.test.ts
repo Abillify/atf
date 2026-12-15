@@ -324,7 +324,7 @@ describe("native stays the default", () => {
   });
 });
 
-describe("approver rules (ADR 0060, T06)", () => {
+describe("approver rules (ADR 0060)", () => {
   function expectSameApproverRules(
     engines: { native: ToolAuthzEngine; cedar: ToolAuthzEngine },
     tool: string,

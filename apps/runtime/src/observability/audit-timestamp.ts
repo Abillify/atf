@@ -14,7 +14,7 @@
  * Failure policy (ADR 0068): a TSA failure NEVER throws and NEVER blocks the
  * anchor cadence. Failures are reported through `onFailure` (metrics) and a
  * warning log; the anchor is then written without a stamp and the restamp job
- * (T06b) retries later. Without `TSA_URLS` the stamper is disabled and every
+ * retries later. Without `TSA_URLS` the stamper is disabled and every
  * artefact stays byte-identical to an untimestamped deployment.
  *
  * Tokens are only kept after fail-closed verification (`verifyTsaToken`):

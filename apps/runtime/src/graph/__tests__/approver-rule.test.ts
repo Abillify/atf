@@ -141,7 +141,7 @@ describe("approvalPatternMatches", () => {
   });
 });
 
-describe("normalizeNodeApprovalEntries (T05 input)", () => {
+describe("normalizeNodeApprovalEntries (rule input)", () => {
   test("classic string[] parses unchanged", () => {
     expect(normalizeNodeApprovalEntries(["billing/refund", "crm/*"])).toEqual([
       "billing/refund",

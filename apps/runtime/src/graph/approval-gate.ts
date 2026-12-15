@@ -507,7 +507,7 @@ export interface ApprovalRegistry {
   ): boolean | Promise<boolean>;
   /**
    * Mirrors the cluster's recorded votes onto the local pending record
-   * without settling it (ADR 0060 T13): a vote admitted through the Redis
+   * without settling it (ADR 0060): a vote admitted through the Redis
    * mirror must still show up in this replica's countdown evidence. Returns
    * false when this replica does not own the waiter.
    */

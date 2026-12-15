@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Runner server + client end-to-end over a real Unix socket (ADR 0064,
- * T09).
+ * Runner server + client end-to-end over a real Unix socket (ADR 0064).
  *
  * A scripted fake {@link SandboxBackend} stands in for the container backend
  * (no daemon in unit tests), so the assertions cover the parts that carry the

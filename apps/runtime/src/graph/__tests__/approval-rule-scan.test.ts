@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Unit tests for the approver-rule production scan (ADR 0060 point 8,
- * T28). Covers: `{min:n}` without an active gate (load error),
+ * Unit tests for the approver-rule production scan (ADR 0060 point 8).
+ * Covers: `{min:n}` without an active gate (load error),
  * `{min:n}` across replicas without Redis (fatal only in production), a scope
  * the role mapping cannot grant (load error, skipped without a mapping), and
  * the tainted-write finding — warn by default, fatal under

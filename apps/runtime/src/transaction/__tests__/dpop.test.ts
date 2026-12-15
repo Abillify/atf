@@ -292,7 +292,7 @@ describe("issuer stamps cnf.jkt (ADR 0070 (c))", () => {
 
   test("mTLS binding wins over DPoP", async () => {
     // Self-signed test certificate (CN=atf-t07-test), public material only —
-    // the binding needs nothing but the certificate (same fixture as T07).
+    // the binding needs nothing but the certificate (same fixture as the mTLS tests).
     const pem = `-----BEGIN CERTIFICATE-----
 MIIC7jCCAdagAwIBAgIUKwT/kFGpp9+DykaZol5MZA+CznYwDQYJKoZIhvcNAQEL
 BQAwFzEVMBMGA1UEAwwMYXRmLXQwNy10ZXN0MB4XDTI2MTIxNDA0NTg0OVoXDTM2

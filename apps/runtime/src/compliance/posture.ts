@@ -257,7 +257,7 @@ function worst(a: PostureStatus, b: PostureStatus): PostureStatus {
  * egress, taint, disclosure, policy, receipts, shared state, flow load, audit
  * pseudonym pepper, PII vault, approval gate, authentication mode, replicas,
  * transport (TLS mode and sender binding), peer versions (ADR 0066, present
- * only when `ctx.peerVersions` is provided), manifest overrides (* ADR 0065 §5).
+ * only when `ctx.peerVersions` is provided), manifest overrides (ADR 0065 §5).
  *
  * Every check carries its score weight and the report carries the weighted
  * 0–100 score from {@link computePostureScore}.

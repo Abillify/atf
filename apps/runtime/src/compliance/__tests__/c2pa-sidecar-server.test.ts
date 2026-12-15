@@ -7,8 +7,8 @@
  * The real `c2patool` binary is deliberately not required here: the server's
  * job is the contract around the binary (argument shape, scratch-directory
  * hygiene, error mapping, framing), and a stub script proves that contract
- * deterministically. ADR 0071 adds the reference-validator tests against the
- * pinned binary itself.
+ * deterministically. `c2pa-reference-validator.test.ts` runs the reference
+ * validator against the pinned binary itself.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";

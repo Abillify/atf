@@ -28,7 +28,7 @@
  *
  * The caller then compares the returned thumbprint against the token's
  * `cnf.jkt` (§4.3 no. 12) — kept separate so both verifiers (Gate fabric,
- * Search) report their own error codes, mirroring the mTLS path (T07).
+ * Search) report their own error codes, mirroring the mTLS path.
  *
  * Failures are always fail-closed, including a failing replay store: replay
  * protection is a security control, so an unavailable store rejects rather

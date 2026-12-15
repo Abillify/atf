@@ -578,7 +578,7 @@ describe("AgUiEventTranslator", () => {
 		});
 	});
 
-	it("snapshots the first progress frame and patches later ones (T06)", () => {
+	it("snapshots the first progress frame and patches later ones", () => {
 		const t = new AgUiEventTranslator("t", "r");
 		const out =
 			t.start() +
@@ -1010,7 +1010,7 @@ describe("POST /v1/ag-ui", () => {
 		await ok.body?.cancel();
 	});
 
-	it("streams harness progress as STATE_SNAPSHOT/STATE_DELTA (T06)", async () => {
+	it("streams harness progress as STATE_SNAPSHOT/STATE_DELTA", async () => {
 		// End to end through the chat pipeline: the engine emits structured
 		// harness progress on the sink the streaming route registers for the
 		// execution (opt-in via X-ATF-Progress, forwarded as a client header);
@@ -1065,7 +1065,7 @@ describe("POST /v1/ag-ui", () => {
 		]);
 	});
 
-	it("delivers answer text unchanged under contentLogging=metadata-only (T06)", async () => {
+	it("delivers answer text unchanged under contentLogging=metadata-only", async () => {
 		// ADR 0072 decision 6: the mode restricts what monitoring STORES, not
 		// what the authenticated client receives. The AG-UI stream must be
 		// identical to the default-mode stream, including text delivery.

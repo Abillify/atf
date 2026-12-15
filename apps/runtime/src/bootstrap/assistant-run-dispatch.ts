@@ -215,9 +215,9 @@ export function registerAssistantRunDispatcher(
           // a tool approval (or a partial quorum under a per-tool
           // rule, "1 of 2") moves the room out of the dark — the notification
           // is keyed by approval id, so progress edits the same message. The
-          // link path follows T10: under a rule stricter than `self` the
-          // notification asks for a sign-in in Control instead of offering a
-          // one-click approve. Failures never break the run.
+          // link path follows the capability-link rule: under a rule
+          // stricter than `self` the notification asks for a sign-in in
+          // Control instead of offering a one-click approve. Failures never break the run.
           const approvalEvent = chunk.approval_required ?? chunk.approval_progress;
           if (rocketChat !== undefined && approvalEvent !== undefined) {
             try {

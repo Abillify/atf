@@ -404,7 +404,7 @@ export interface ApprovalRequiredEvent {
   /**
    * Absolute one-click decide URLs, present only when
    * `APPROVAL_BASE_URL` is configured. A capability-link token inside them
-   * satisfies `self` only (ADR 0060, T10) — consumers must not offer the
+   * satisfies `self` only (ADR 0060) — consumers must not offer the
    * approve link as a working path under a stricter rule.
    */
   approve_url?: string;

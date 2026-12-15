@@ -1449,7 +1449,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       (pending, summary) => {
         // The effective rule rides along so durable channels
         // (Rocket.Chat) can tell a one-click link apart from a sign-in-only
-        // notification — a capability link only satisfies `self` (T10).
+        // notification — a capability link only satisfies `self`.
         // Same derivation as the `approval_required` chunk.
         const rule = effectiveRuleOf(
           pending.rule,

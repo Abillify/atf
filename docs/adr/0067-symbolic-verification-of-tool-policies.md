@@ -20,7 +20,7 @@ policy machinery on each point. Its own doc comment states the limitation:
 this universe fails" — it says nothing about tenant ids, tool ids or argument
 values outside the enumerated set.
 
-ADR 0067 wants invariants like "no tool without `readOnlyHint` is allowed without
+This ADR wants invariants like "no tool without `readOnlyHint` is allowed without
 approval" proven for **all** well-formed requests. That requires symbolic
 compilation of the Cedar policy set to SMT and a solver.
 
