@@ -56,7 +56,7 @@ regardless of risk class.
 | **Art. 14** human oversight (applies if high-risk) | Natural persons can oversee, intervene, override | Human approval for consequential tools (`requiresApproval`, fail-closed on timeout), operator approval queue, separate operator plane, abstention (`MIN_RERANK_SCORE`) | Audit entries for each approval decision | Naming and training the people who oversee; deciding which tools are consequential |
 | **Art. 15** accuracy, robustness, cybersecurity (applies if high-risk) | Declared accuracy, resilience, protection against manipulation | Eval harness with run history per dataset (quotable pass rates); red-team posture score; prod-gates that refuse insecure configuration; STRIDE model ([THREAT-MODEL.md](THREAT-MODEL.md)); prompt-injection defences (data fencing in Extract prompts, `content_trust` in Search results) | Dossier model-quality and security-posture sections | Test sets that represent your use, acceptance thresholds, penetration tests |
 | **Art. 26** deployer duties (applies if high-risk) | Use per instructions, oversight, input-data relevance, monitor, keep logs, inform workers and affected persons | Monitoring, SLO and alerting, audit export, DSAR self-service (`GET/DELETE /v1/me/data`) | Audit report (`GET /admin/compliance-policy/report`) | Informing works councils, workers and affected persons; incident reporting to the provider/authority |
-| **Art. 50** transparency obligations | Tell people they interact with an AI system; mark synthetic content; disclose deep fakes | Machine-readable marker, on by default: `AI_DISCLOSURE=header\|field` flags successful completions as AI-generated. No notice or watermark in the text itself (see below) | — | Disclosure in the user interface or channel you operate; keeping the marker through your own delivery chain where Art. 50(2) applies |
+| **Art. 50** transparency obligations | Tell people they interact with an AI system; mark synthetic content; disclose deep fakes | Machine-readable marker, on by default: `AI_DISCLOSURE=header\|field` flags successful completions as AI-generated. For generated images: C2PA Content Credentials when `C2PA_MODE` is enabled (see below). No notice or watermark in the text itself, and no invisible watermark in images (see below) | — | Disclosure in the user interface or channel you operate; keeping the marker through your own delivery chain where Art. 50(2) applies |
 | **Art. 4** AI literacy | Staff have sufficient AI literacy | — | — | Training of the people operating and using the system |
 
 ### Art. 50: what ATF does and does not do
@@ -64,7 +64,10 @@ regardless of risk class.
 Art. 50 has applied since 2 August 2026; for systems already on the market by then, the marking duty
 of Art. 50(2) follows on 2 December 2026 (section 6). ATF returns model output through its chat-completions and
 retrieval APIs unchanged: it does **not** insert a notice or a watermark into the text. What it can do,
-when you ask for it, is flag the response as AI-generated for the systems downstream (below).
+when you ask for it, is flag the response as AI-generated for the systems downstream (below). For
+generated images the machine-readable marking is real content credentials, not a marker on the API
+response — but they are opt-in (`C2PA_MODE`, below), and they are provenance metadata, not an
+invisible watermark.
 
 - **Interaction with a person (Art. 50(1))**: the disclosure belongs to the front end or channel that
   talks to the user (Open WebUI, your application, a voicebot). Put it there.
@@ -81,6 +84,21 @@ when you ask for it, is flag the response as AI-generated for the systems downst
   copied out: a marker that has to survive in a document, an e-mail or an image is applied at the
   point where the text leaves your system. Whether your use case needs it, and which of the two
   forms, is your assessment, not the product's.
+- **Generated images (Art. 50(2)): content credentials, no invisible watermark**. With
+  `C2PA_MODE=embed` or `C2PA_MODE=sidecar` (ADR 0071), every image the images proxy endpoint
+  returns carries C2PA Content Credentials: a signed manifest declaring the content
+  `trainedAlgorithmicMedia` (C2PA 2.3), naming the model, and linking the asset to its
+  Decision_Receipt (`io.atf.receipt`). `embed` puts the manifest in the image itself (PNG/JPEG/WebP);
+  `sidecar` ships it as a separate `c2pa_manifest` field, which is also the only option for
+  third-party `url` items — ATF never rewrites those. An enabled deployment never answers
+  unsigned: when signing is unavailable the endpoint answers 503 `C2PA_UNAVAILABLE`. Third parties
+  verify an asset offline with `atf-verify --c2pa <image>` (pinned `c2patool` reference
+  implementation; a tampered image fails with `assertion.dataHash.mismatch`). Two honest limits:
+  C2PA is provenance metadata, **not steganography** — there is no invisible watermark, and a
+  re-encode that strips metadata removes the credentials (the receipt linkage in your audit trail
+  remains). And with `C2PA_MODE=off` (the default) images carry no marking at all — see section 6.
+  Self-signed certificates produce *Valid* but not *Trusted* manifests; trust-list recognition
+  needs a CA-issued credential ([runbooks/c2pa-certificates.md](runbooks/c2pa-certificates.md)).
 
 ### Art. 25: when a deployer can become a provider
 
@@ -141,11 +159,16 @@ you classify as high-risk:
 | `AUDIT_ANCHOR_FILE` + `EVIDENCE_SIGNING_KEY` | Keeps audit anchors across restarts and makes the evidence chain verifiable by third parties |
 | `requiresApproval` on nodes, `tool-authz.json` | Human oversight for consequential tools |
 | `AI_DISCLOSURE` | Marks successful completions as AI-generated (`header` by default, `field` or `off`) |
+| `C2PA_MODE` + `C2PA_SIGNING_KEY` | Marks generated images with C2PA Content Credentials (`embed` or `sidecar`; `off` by default, in which case images carry no marking and the endpoint warns at startup). Requires the C2PA sidecar container and an X.509 signing credential |
 | `JOB_RETENTION_DAYS` (Extract) | Bounds how long page-level model responses are kept |
 
 ## 6. Gaps to plan for
 
 - No Art. 50 notice or watermark in the generated text; only the API response carries a marker (`AI_DISCLOSURE`, section 3).
+- Generated images carry content credentials only with `C2PA_MODE` enabled (`off` by default); the
+  marking is C2PA provenance metadata, not an invisible watermark — a metadata-stripping re-encode
+  removes it, and third-party `url` items can only carry the sidecar field, never an embedded
+  manifest (section 3, ADR 0071).
 - No built-in conformity assessment, technical-documentation (Annex IV) generator or EU database
   registration. The dossier covers the evidence part of Annex IV and the per-flow AI-BOM (section 4)
   covers the documented inputs, process and component inventory of a flow revision; the descriptive
