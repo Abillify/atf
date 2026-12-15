@@ -844,6 +844,7 @@ export function loadConfig(): AppConfig {
     posturePeerUrls: env.POSTURE_PEER_URLS,
     posturePeerIntervalMs: env.POSTURE_PEER_INTERVAL_MS,
     posturePeerProbeTimeoutMs: env.POSTURE_PEER_PROBE_TIMEOUT_MS,
+    postureMinScore: env.POSTURE_MIN_SCORE,
   };
 }
 

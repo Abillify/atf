@@ -12,6 +12,7 @@ import {
   formatPostureReportAsTable,
   formatPostureStartupLine,
   postureCriticalFailures,
+  postureMinScoreViolation,
   type PostureContext,
 } from "../posture.js";
 import type { AppConfig } from "../../config/schema.js";
@@ -719,5 +720,41 @@ describe("postureCriticalFailures / formatPostureStartupLine (WS10-T05)", () => 
     expect(formatPostureStartupLine(report)).toBe(
       `posture score=${report.score} critical_failures=[]`,
     );
+  });
+});
+
+describe("postureMinScoreViolation (WS10-T08)", () => {
+  it("passes when the threshold is unset (empty default)", () => {
+    const report = buildPostureReport(
+      config({ authnMode: "disabled", tls: null }),
+      ctx({ flowLoadFailures: 2 }),
+    );
+    expect(postureMinScoreViolation(report, undefined)).toBeNull();
+  });
+
+  it("passes at exactly the threshold", () => {
+    const report = buildPostureReport(config(), ctx());
+    expect(report.score).toBe(100);
+    expect(postureMinScoreViolation(report, 100)).toBeNull();
+  });
+
+  it("reports the shortfall below the threshold", () => {
+    const report = buildPostureReport(
+      config({ authnMode: "disabled", tls: null }),
+      ctx({ flowLoadFailures: 2 }),
+    );
+    expect(report.score).toBeLessThan(100);
+    const violation = postureMinScoreViolation(report, 100);
+    expect(violation).toBeString();
+    expect(violation).toContain(`posture score ${report.score}`);
+    expect(violation).toContain("POSTURE_MIN_SCORE 100");
+  });
+
+  it("threshold 0 never blocks", () => {
+    const report = buildPostureReport(
+      config({ authnMode: "disabled", tls: null }),
+      ctx({ flowLoadFailures: 2 }),
+    );
+    expect(postureMinScoreViolation(report, 0)).toBeNull();
   });
 });

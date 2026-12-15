@@ -1020,6 +1020,22 @@ export function formatPostureStartupLine(report: PostureReport): string {
 }
 
 /**
+ * Startup-gate decision for `POSTURE_MIN_SCORE` (WS10-T08). Returns the
+ * shortfall message when the report scores below the threshold, or `null`
+ * when the gate passes (including the empty/unset default). The caller
+ * decides fatal vs. warn from the operational profile — keeping this pure
+ * makes both the threshold parsing and the comparison testable.
+ */
+export function postureMinScoreViolation(
+  report: PostureReport,
+  minScore: number | undefined,
+): string | null {
+  if (minScore === undefined) return null;
+  if (report.score >= minScore) return null;
+  return `posture score ${report.score} is below POSTURE_MIN_SCORE ${minScore}`;
+}
+
+/**
  * Renders the report as the `STATUS  ID  MESSAGE` table used by the CLI.
  */
 export function formatPostureReportAsTable(report: PostureReport): string {

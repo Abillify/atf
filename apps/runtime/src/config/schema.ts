@@ -1193,6 +1193,13 @@ export interface AppConfig {
   posturePeerIntervalMs?: number;
   /** Per-peer posture probe timeout in ms (`POSTURE_PEER_PROBE_TIMEOUT_MS`). */
   posturePeerProbeTimeoutMs?: number;
+  /**
+   * Minimum posture score (0–100) required at startup in the production
+   * profile (`POSTURE_MIN_SCORE`, WS10-T08). Empty (default) = the score is
+   * reported but never blocks startup. Below the threshold the Runtime
+   * refuses to start; outside production it only warns.
+   */
+  postureMinScore?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -4206,4 +4213,8 @@ export const EnvSchema = z.object({
     .min(100)
     .max(10000)
     .default(2_000),
+  // WS10-T08: minimum posture score (0-100) required at startup. Empty
+  // (default) = reported but never blocks. In the production profile a lower
+  // score refuses startup; elsewhere it is a warning only.
+  POSTURE_MIN_SCORE: z.coerce.number().int().min(0).max(100).optional(),
 });

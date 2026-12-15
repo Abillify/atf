@@ -135,6 +135,7 @@ import {
   buildPostureReport,
   formatPostureStartupLine,
   postureCriticalFailures,
+  postureMinScoreViolation,
 } from "./compliance/posture.js";
 import { createPeerPostureChecker } from "./observability/peer-posture.js";
 import { createPeerVersionsChecker } from "./observability/peer-versions.js";
@@ -1646,6 +1647,25 @@ if (import.meta.main) {
       status: startupReport.status,
       criticalFailures: postureCriticalFailures(startupReport),
     });
+    // WS10-T08: POSTURE_MIN_SCORE (empty default) turns the score into a
+    // startup gate. Production refuses to start below the threshold — the
+    // same fail-closed posture as the readiness gates above; outside
+    // production the same shortfall is a warning so dev/staging keep booting.
+    const violation = postureMinScoreViolation(
+      startupReport,
+      config.postureMinScore,
+    );
+    if (violation !== null) {
+      if (config.appEnv === "production") {
+        logger.error(
+          `Refusing to start: ${violation}. Fix the failing posture checks ` +
+            `(see GET /monitoring/posture) or lower POSTURE_MIN_SCORE.`,
+          { score: startupReport.score, minScore: config.postureMinScore },
+        );
+        process.exit(1);
+      }
+      logger.warn(`${violation} (warning only outside the production profile)`);
+    }
   }
   // 14. HTTP Server — plain HTTP by default; TLS_CERT_FILE + TLS_KEY_FILE
   // switch the listener to HTTPS, TLS_CLIENT_CA_FILE additionally requires
