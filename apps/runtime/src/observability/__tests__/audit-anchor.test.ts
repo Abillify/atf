@@ -207,13 +207,14 @@ describe("audit anchor TSA stamping (WS13-T06a/T06b)", () => {
     const file = path.join(await mkdtemp(path.join(tmpdir(), "atf-anchor-")), "anchors.jsonl");
     const log = new InMemoryAuditLog();
     log.record({ actor: "a", action: "x" });
+    // The restamp must prove a time AFTER anchoring (ADR 0068 (d)); derive it
+    // from the current clock so the test cannot expire on a fixed calendar day.
+    const laterGenTime = new Date(Date.now() + 3_600_000).toISOString();
     let succeed = false;
     const svc = mustCreateAuditAnchorService(log, {
       secret: SECRET,
       filePath: file,
-      stamper: fakeStamper(async () =>
-        succeed ? [stampAt("2026-12-15T09:00:00.000Z")] : [],
-      ),
+      stamper: fakeStamper(async () => (succeed ? [stampAt(laterGenTime)] : [])),
     });
     const anchor = await svc.anchorNow();
     if (anchor === undefined) throw new Error("expected an unstamped anchor");
@@ -223,13 +224,13 @@ describe("audit anchor TSA stamping (WS13-T06a/T06b)", () => {
     expect(await svc.restampPending()).toBe(1);
     expect(anchor.timestamps).toHaveLength(1);
     // The restamp proves the LATER time (ADR 0068 (d)) — genTime, not anchoredAt.
-    expect(anchor.timestamps?.[0]?.stampedAt).toBe("2026-12-15T09:00:00.000Z");
-    expect(anchor.anchoredAt < "2026-12-15T09:00:00.000Z").toBe(true);
+    expect(anchor.timestamps?.[0]?.stampedAt).toBe(laterGenTime);
+    expect(anchor.anchoredAt < laterGenTime).toBe(true);
     expect(svc.status().pendingTimestamps).toBeUndefined();
     const lines = (await readFile(file, "utf-8")).trim().split("\n");
     expect(lines).toHaveLength(2);
     const persisted = JSON.parse(lines[1] ?? "") as { timestamps?: AnchorTimestamp[] };
-    expect(persisted.timestamps?.[0]?.stampedAt).toBe("2026-12-15T09:00:00.000Z");
+    expect(persisted.timestamps?.[0]?.stampedAt).toBe(laterGenTime);
   });
 
   it("ignores a disabled stamper completely", async () => {
