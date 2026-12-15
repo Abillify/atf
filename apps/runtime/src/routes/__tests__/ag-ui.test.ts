@@ -17,6 +17,11 @@ import type {
 import { approvalProgressBus } from "../../graph/approval-progress-bus.js";
 import type { FlowRegistry } from "../../graph/flow-parser.js";
 import type { GraphEngineService } from "../../graph/graph-engine.js";
+import {
+	createPiiVault,
+	InMemoryPiiVaultStore,
+} from "../../graph/pii-vault.js";
+import { withPiiVault } from "../../graph/pii-vault-engine.js";
 import type { AuthContext } from "../../middleware/auth.js";
 import { authMiddleware, TOKEN_KEY } from "../../middleware/auth.js";
 import { AgUiEventTranslator } from "../../streaming/ag-ui-adapter.js";
@@ -914,6 +919,152 @@ describe("POST /v1/ag-ui", () => {
 		);
 		expect(ok.status).toBe(200);
 		await ok.body?.cancel();
+	});
+});
+
+describe("PII vault placement relative to the AG-UI adapter", () => {
+	// The vault decorates the engine once in bootstrap (`index.ts`), so the
+	// AG-UI adapter consumes the SAME detokenized chunk stream the OpenAI SSE
+	// route does — restoration happens before the adapter, never inside it.
+	// These tests wire the real decorator (and a real in-memory vault) around
+	// the fake engine and assert no placeholder ever reaches an AG-UI event.
+
+	const EMAIL = "jane@example.com";
+
+	/** The AG-UI app backed by `withPiiVault(fakeEngine, realVault)`. The fake
+	 *  engine echoes the (tokenized) prompt back, optionally split at a fixed
+	 *  offset so a placeholder lands across two chunks. */
+	function vaultedApp(
+		capture: { received?: ChatMessage[] },
+		splitAt: number | null = null,
+	): Hono<AuthContext> {
+		const vault = createPiiVault(new InMemoryPiiVaultStore(), {
+			enabled: true,
+		});
+		if (vault === undefined) throw new Error("expected the vault enabled");
+		const inner = {
+			buildGraph: () => {
+				throw new Error("unused");
+			},
+			invalidateCache: () => {},
+			hasCapacity: () => true,
+			getQueueState: () => ({
+				active: 0,
+				waiting: 0,
+				available: 50,
+				queueLimit: 0,
+			}),
+			executeFlow: async (
+				_flowId: string,
+				messages: ChatMessage[],
+				_ctx: RequestContext,
+				onChunk: OnChunk,
+				onDone: OnDone,
+			) => {
+				capture.received = messages;
+				const full = `reply: ${String(messages[0]?.content ?? "")}`;
+				if (splitAt === null) {
+					await onChunk(chunk({ content: full }));
+				} else {
+					await onChunk(chunk({ content: full.slice(0, splitAt) }));
+					await onChunk(chunk({ content: full.slice(splitAt) }));
+				}
+				await onDone({
+					prompt_tokens: 1,
+					completion_tokens: 1,
+					total_tokens: 2,
+				});
+			},
+		} as unknown as GraphEngineService;
+		return app(registry(), withPiiVault(inner, vault));
+	}
+
+	function textOf(events: Record<string, unknown>[]): string {
+		return events
+			.filter((e) => e.type === "TEXT_MESSAGE_CONTENT")
+			.map((e) => String(e.delta ?? ""))
+			.join("");
+	}
+
+	it("delivers restored values in AG-UI frames, never placeholders", async () => {
+		const capture: { received?: ChatMessage[] } = {};
+		const res = await vaultedApp(capture).fetch(
+			post(
+				runInput({
+					messages: [{ role: "user", content: `mail ${EMAIL}` }],
+				}),
+			),
+		);
+		expect(res.status).toBe(200);
+		// Ingress: the raw engine only ever sees the tokenized prompt.
+		const sent = String(capture.received?.[0]?.content ?? "");
+		expect(sent).not.toContain(EMAIL);
+		expect(sent).toMatch(/\[\[PII:[A-Z_]+:[a-f0-9]{16}\]\]/);
+		const events = await eventsOf(res);
+		expect(textOf(events)).toBe(`reply: mail ${EMAIL}`);
+		// No placeholder may appear in ANY event of the stream — including
+		// snapshots, tool frames and the RUN_FINISHED result.
+		expect(JSON.stringify(events)).not.toContain("[[PII:");
+	});
+
+	it("restores a placeholder split across two AG-UI content frames", async () => {
+		const capture: { received?: ChatMessage[] } = {};
+		// "reply: mail " is 12 characters; splitting at 15 cuts through the
+		// `[[PII:` token, so the streaming-safe detokenizer must buffer the
+		// partial token and still restore it before the adapter sees it.
+		const res = await vaultedApp(capture, 15).fetch(
+			post(
+				runInput({
+					messages: [{ role: "user", content: `mail ${EMAIL}` }],
+				}),
+			),
+		);
+		const events = await eventsOf(res);
+		expect(textOf(events)).toBe(`reply: mail ${EMAIL}`);
+		expect(JSON.stringify(events)).not.toContain("[[PII:");
+	});
+
+	it("matches the OpenAI SSE answer for the same vaulted engine", async () => {
+		// One decorated engine behind both routes: the AG-UI text must equal
+		// the OpenAI SSE delta text — the adapter sits after restoration, at
+		// the same position as the OpenAI SSE serializer.
+		const a = vaultedApp({});
+		const aguiRes = await a.fetch(
+			post(
+				runInput({
+					messages: [{ role: "user", content: `mail ${EMAIL}` }],
+				}),
+			),
+		);
+		const aguiText = textOf(await eventsOf(aguiRes));
+		const openaiRes = await a.fetch(
+			new Request("http://localhost/v1/chat/completions", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					model: "support",
+					messages: [{ role: "user", content: `mail ${EMAIL}` }],
+					stream: true,
+				}),
+			}),
+		);
+		expect(openaiRes.status).toBe(200);
+		const openaiText = (await openaiRes.text())
+			.split("\n\n")
+			.flatMap((block) =>
+				block.split("\n").filter((l) => l.startsWith("data:")),
+			)
+			.map((l) => l.slice(5).trimStart())
+			.filter((d) => d !== "" && d !== "[DONE]")
+			.map((d) => {
+				const parsed = JSON.parse(d) as {
+					choices?: { delta?: { content?: string } }[];
+				};
+				return parsed.choices?.[0]?.delta?.content ?? "";
+			})
+			.join("");
+		expect(aguiText).toBe(openaiText);
+		expect(aguiText).toBe(`reply: mail ${EMAIL}`);
 	});
 });
 
