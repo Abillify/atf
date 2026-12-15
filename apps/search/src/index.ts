@@ -1211,8 +1211,13 @@ export function createApp(
   // Runtime so its posture score rates the deployment. Token from
   // POSTURE_SERVICE_TOKEN; unset = endpoint disabled (404), details never
   // leave without auth.
+  // The shared limiter guards this route: it authorizes a static bearer
+  // token, so it is the one health route where brute-forcing the token is
+  // worth throttling. The Runtime polls every 5 min by default, well inside
+  // the general budget.
   app.get(
     "/health/posture",
+    rateLimiter.middleware,
     createPeerPostureHandler({
       service: "search",
       checks: () => searchPostureChecks(config),

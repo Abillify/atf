@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
-import type { Express } from "express";
 import {
   createPeerPostureHandler,
   type PeerPostureCheck,
 } from "@atf/security-kit";
+import type { Express } from "express";
+import rateLimit from "express-rate-limit";
 import { logger } from "../logger.ts";
 import { SERVICE_CONTRACTS, SERVICE_VERSION } from "../service-info.ts";
 
@@ -138,8 +139,23 @@ export function installHealthRoutes(
   // here = endpoint disabled (404); details never leave without auth.
   if (dependencies.posture !== undefined) {
     const posture = dependencies.posture;
+    // The global limiter in app.ts is registered after the health routes (the
+    // probes must stay unlimited), so the authorized posture endpoint gets its
+    // own modest per-IP budget: it verifies a static bearer token, and 30/min
+    // still throttles token guessing hard while the Runtime's default poll
+    // (every 5 min, POSTURE_PEER_INTERVAL_MS) never comes close. Deliberately
+    // independent of server.rateLimit.enabled — the brute-force guard on the
+    // one credentialed probe stays on even when the general limit is off.
+    const postureLimiter = rateLimit({
+      windowMs: 60_000,
+      max: 30,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: { error: "Too many requests" },
+    });
     app.get(
       "/health/posture",
+      postureLimiter,
       createPeerPostureHandler({
         service: "gate",
         checks: posture.checks,
