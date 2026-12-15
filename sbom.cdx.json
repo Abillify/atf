@@ -46,11 +46,11 @@
       },
       {
         "name": "atf:bun-lock:sha256",
-        "value": "0f1e07f32f91fc9000f500ab4fb24eee2cf3d12b31008ade76e9b583ca557f28"
+        "value": "32a76f2ce208e6926d0502e87340905a02e64123b157808e3792097194a27743"
       },
       {
         "name": "atf:cargo-lock:sha256",
-        "value": "1ea42702b317c0b5f73dd2c49f45bc9928b33a1713386322a67731712b8e0d95"
+        "value": "d3854855418718f36fc09fd7f5cff4116c195ba9242a4cdcb230b3de6daa6657"
       }
     ]
   },
@@ -95,16 +95,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40ai-sdk%2Famazon-bedrock@5.0.155",
+      "bom-ref": "pkg:npm/%40ai-sdk%2Famazon-bedrock@5.0.160",
       "group": "@ai-sdk",
       "name": "amazon-bedrock",
-      "version": "5.0.155",
+      "version": "5.0.160",
       "licenses": [
         {
           "expression": "Apache-2.0"
         }
       ],
-      "purl": "pkg:npm/%40ai-sdk%2Famazon-bedrock@5.0.155",
+      "purl": "pkg:npm/%40ai-sdk%2Famazon-bedrock@5.0.160",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -114,16 +114,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40ai-sdk%2Fanthropic@4.0.115",
+      "bom-ref": "pkg:npm/%40ai-sdk%2Fanthropic@4.0.119",
       "group": "@ai-sdk",
       "name": "anthropic",
-      "version": "4.0.115",
+      "version": "4.0.119",
       "licenses": [
         {
           "expression": "Apache-2.0"
         }
       ],
-      "purl": "pkg:npm/%40ai-sdk%2Fanthropic@4.0.115",
+      "purl": "pkg:npm/%40ai-sdk%2Fanthropic@4.0.119",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -133,16 +133,73 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40ai-sdk%2Fazure@4.0.138",
+      "bom-ref": "pkg:npm/%40ai-sdk%2Fazure@4.0.141",
       "group": "@ai-sdk",
       "name": "azure",
+      "version": "4.0.141",
+      "licenses": [
+        {
+          "expression": "Apache-2.0"
+        }
+      ],
+      "purl": "pkg:npm/%40ai-sdk%2Fazure@4.0.141",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40ai-sdk%2Fdeepseek@3.0.97",
+      "group": "@ai-sdk",
+      "name": "deepseek",
+      "version": "3.0.97",
+      "licenses": [
+        {
+          "expression": "Apache-2.0"
+        }
+      ],
+      "purl": "pkg:npm/%40ai-sdk%2Fdeepseek@3.0.97",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40ai-sdk%2Fgateway@4.0.166",
+      "group": "@ai-sdk",
+      "name": "gateway",
+      "version": "4.0.166",
+      "licenses": [
+        {
+          "expression": "Apache-2.0"
+        }
+      ],
+      "purl": "pkg:npm/%40ai-sdk%2Fgateway@4.0.166",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40ai-sdk%2Fgoogle@4.0.138",
+      "group": "@ai-sdk",
+      "name": "google",
       "version": "4.0.138",
       "licenses": [
         {
           "expression": "Apache-2.0"
         }
       ],
-      "purl": "pkg:npm/%40ai-sdk%2Fazure@4.0.138",
+      "purl": "pkg:npm/%40ai-sdk%2Fgoogle@4.0.138",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -152,73 +209,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40ai-sdk%2Fdeepseek@3.0.94",
+      "bom-ref": "pkg:npm/%40ai-sdk%2Fopenai@4.0.133",
       "group": "@ai-sdk",
-      "name": "deepseek",
-      "version": "3.0.94",
-      "licenses": [
-        {
-          "expression": "Apache-2.0"
-        }
-      ],
-      "purl": "pkg:npm/%40ai-sdk%2Fdeepseek@3.0.94",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/%40ai-sdk%2Fgateway@4.0.163",
-      "group": "@ai-sdk",
-      "name": "gateway",
-      "version": "4.0.163",
-      "licenses": [
-        {
-          "expression": "Apache-2.0"
-        }
-      ],
-      "purl": "pkg:npm/%40ai-sdk%2Fgateway@4.0.163",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/%40ai-sdk%2Fgoogle@4.0.133",
-      "group": "@ai-sdk",
-      "name": "google",
+      "name": "openai",
       "version": "4.0.133",
       "licenses": [
         {
           "expression": "Apache-2.0"
         }
       ],
-      "purl": "pkg:npm/%40ai-sdk%2Fgoogle@4.0.133",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/%40ai-sdk%2Fopenai@4.0.130",
-      "group": "@ai-sdk",
-      "name": "openai",
-      "version": "4.0.130",
-      "licenses": [
-        {
-          "expression": "Apache-2.0"
-        }
-      ],
-      "purl": "pkg:npm/%40ai-sdk%2Fopenai@4.0.130",
+      "purl": "pkg:npm/%40ai-sdk%2Fopenai@4.0.133",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -247,16 +247,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40ai-sdk%2Fprovider-utils@5.0.88",
+      "bom-ref": "pkg:npm/%40ai-sdk%2Fprovider-utils@5.0.91",
       "group": "@ai-sdk",
       "name": "provider-utils",
-      "version": "5.0.88",
+      "version": "5.0.91",
       "licenses": [
         {
           "expression": "Apache-2.0"
         }
       ],
-      "purl": "pkg:npm/%40ai-sdk%2Fprovider-utils@5.0.88",
+      "purl": "pkg:npm/%40ai-sdk%2Fprovider-utils@5.0.91",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -285,54 +285,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40asamuzakjp%2Fcss-color@7.1.9",
-      "group": "@asamuzakjp",
-      "name": "css-color",
-      "version": "7.1.9",
-      "licenses": [
-        {
-          "expression": "MIT"
-        }
-      ],
-      "purl": "pkg:npm/%40asamuzakjp%2Fcss-color@7.1.9",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/%40asamuzakjp%2Fdom-selector@10.0.5",
-      "group": "@asamuzakjp",
-      "name": "dom-selector",
-      "version": "10.0.5",
-      "licenses": [
-        {
-          "expression": "MIT"
-        }
-      ],
-      "purl": "pkg:npm/%40asamuzakjp%2Fdom-selector@10.0.5",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/%40aws-sdk%2Fclient-bedrock-agent-runtime@3.1185.0",
+      "bom-ref": "pkg:npm/%40aws-sdk%2Fclient-bedrock-agent-runtime@3.1189.0",
       "group": "@aws-sdk",
       "name": "client-bedrock-agent-runtime",
-      "version": "3.1185.0",
+      "version": "3.1189.0",
       "licenses": [
         {
           "expression": "Apache-2.0"
         }
       ],
-      "purl": "pkg:npm/%40aws-sdk%2Fclient-bedrock-agent-runtime@3.1185.0",
+      "purl": "pkg:npm/%40aws-sdk%2Fclient-bedrock-agent-runtime@3.1189.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -342,16 +304,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40aws-sdk%2Fclient-bedrock-runtime@3.1185.0",
+      "bom-ref": "pkg:npm/%40aws-sdk%2Fclient-bedrock-runtime@3.1189.0",
       "group": "@aws-sdk",
       "name": "client-bedrock-runtime",
-      "version": "3.1185.0",
+      "version": "3.1189.0",
       "licenses": [
         {
           "expression": "Apache-2.0"
         }
       ],
-      "purl": "pkg:npm/%40aws-sdk%2Fclient-bedrock-runtime@3.1185.0",
+      "purl": "pkg:npm/%40aws-sdk%2Fclient-bedrock-runtime@3.1189.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -627,25 +589,6 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40aws-sdk%2Ftoken-providers@3.1185.0",
-      "group": "@aws-sdk",
-      "name": "token-providers",
-      "version": "3.1185.0",
-      "licenses": [
-        {
-          "expression": "Apache-2.0"
-        }
-      ],
-      "purl": "pkg:npm/%40aws-sdk%2Ftoken-providers@3.1185.0",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "bom-ref": "pkg:npm/%40aws-sdk%2Ftoken-providers@3.1188.0",
       "group": "@aws-sdk",
       "name": "token-providers",
@@ -656,6 +599,25 @@
         }
       ],
       "purl": "pkg:npm/%40aws-sdk%2Ftoken-providers@3.1188.0",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40aws-sdk%2Ftoken-providers@3.1189.0",
+      "group": "@aws-sdk",
+      "name": "token-providers",
+      "version": "3.1189.0",
+      "licenses": [
+        {
+          "expression": "Apache-2.0"
+        }
+      ],
+      "purl": "pkg:npm/%40aws-sdk%2Ftoken-providers@3.1189.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -1007,25 +969,6 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40bramus%2Fspecificity@2.4.3",
-      "group": "@bramus",
-      "name": "specificity",
-      "version": "2.4.3",
-      "licenses": [
-        {
-          "expression": "MIT"
-        }
-      ],
-      "purl": "pkg:npm/%40bramus%2Fspecificity@2.4.3",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "bom-ref": "pkg:npm/%40cedar-policy%2Fcedar-wasm@4.15.0",
       "group": "@cedar-policy",
       "name": "cedar-wasm",
@@ -1055,120 +998,6 @@
         }
       ],
       "purl": "pkg:npm/%40cfworker%2Fjson-schema@4.1.6",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/%40csstools%2Fcolor-helpers@6.1.2",
-      "group": "@csstools",
-      "name": "color-helpers",
-      "version": "6.1.2",
-      "licenses": [
-        {
-          "expression": "MIT-0"
-        }
-      ],
-      "purl": "pkg:npm/%40csstools%2Fcolor-helpers@6.1.2",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/%40csstools%2Fcss-calc@3.4.3",
-      "group": "@csstools",
-      "name": "css-calc",
-      "version": "3.4.3",
-      "licenses": [
-        {
-          "expression": "MIT"
-        }
-      ],
-      "purl": "pkg:npm/%40csstools%2Fcss-calc@3.4.3",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/%40csstools%2Fcss-color-parser@4.2.6",
-      "group": "@csstools",
-      "name": "css-color-parser",
-      "version": "4.2.6",
-      "licenses": [
-        {
-          "expression": "MIT"
-        }
-      ],
-      "purl": "pkg:npm/%40csstools%2Fcss-color-parser@4.2.6",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/%40csstools%2Fcss-parser-algorithms@4.0.2",
-      "group": "@csstools",
-      "name": "css-parser-algorithms",
-      "version": "4.0.2",
-      "licenses": [
-        {
-          "expression": "MIT"
-        }
-      ],
-      "purl": "pkg:npm/%40csstools%2Fcss-parser-algorithms@4.0.2",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/%40csstools%2Fcss-syntax-patches-for-csstree@1.1.15",
-      "group": "@csstools",
-      "name": "css-syntax-patches-for-csstree",
-      "version": "1.1.15",
-      "licenses": [
-        {
-          "expression": "MIT-0"
-        }
-      ],
-      "purl": "pkg:npm/%40csstools%2Fcss-syntax-patches-for-csstree@1.1.15",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/%40csstools%2Fcss-tokenizer@4.0.2",
-      "group": "@csstools",
-      "name": "css-tokenizer",
-      "version": "4.0.2",
-      "licenses": [
-        {
-          "expression": "MIT"
-        }
-      ],
-      "purl": "pkg:npm/%40csstools%2Fcss-tokenizer@4.0.2",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -1226,6 +1055,25 @@
         }
       ],
       "purl": "pkg:npm/%40exodus%2Fbytes@1.16.0",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40hono%2Fbun@1.0.2",
+      "group": "@hono",
+      "name": "bun",
+      "version": "1.0.2",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/%40hono%2Fbun@1.0.2",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -1615,16 +1463,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40langchain%2Fcore@1.5.2",
+      "bom-ref": "pkg:npm/%40langchain%2Fcore@1.5.4",
       "group": "@langchain",
       "name": "core",
-      "version": "1.5.2",
+      "version": "1.5.4",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40langchain%2Fcore@1.5.2",
+      "purl": "pkg:npm/%40langchain%2Fcore@1.5.4",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -1634,16 +1482,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40langchain%2Flanggraph@1.7.7",
+      "bom-ref": "pkg:npm/%40langchain%2Flanggraph@1.7.10",
       "group": "@langchain",
       "name": "langgraph",
-      "version": "1.7.7",
+      "version": "1.7.10",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40langchain%2Flanggraph@1.7.7",
+      "purl": "pkg:npm/%40langchain%2Flanggraph@1.7.10",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -1672,16 +1520,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40langchain%2Flanggraph-sdk@1.17.0",
+      "bom-ref": "pkg:npm/%40langchain%2Flanggraph-sdk@1.18.3",
       "group": "@langchain",
       "name": "langgraph-sdk",
-      "version": "1.17.0",
+      "version": "1.18.3",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40langchain%2Flanggraph-sdk@1.17.0",
+      "purl": "pkg:npm/%40langchain%2Flanggraph-sdk@1.18.3",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -1729,16 +1577,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40next%2Fenv@16.5.0",
+      "bom-ref": "pkg:npm/%40next%2Fenv@16.5.1",
       "group": "@next",
       "name": "env",
-      "version": "16.5.0",
+      "version": "16.5.1",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40next%2Fenv@16.5.0",
+      "purl": "pkg:npm/%40next%2Fenv@16.5.1",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -1786,16 +1634,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40next%2Fswc-linux-x64-gnu@16.5.0",
+      "bom-ref": "pkg:npm/%40next%2Fswc-linux-x64-gnu@16.5.1",
       "group": "@next",
       "name": "swc-linux-x64-gnu",
-      "version": "16.5.0",
+      "version": "16.5.1",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40next%2Fswc-linux-x64-gnu@16.5.0",
+      "purl": "pkg:npm/%40next%2Fswc-linux-x64-gnu@16.5.1",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -2090,16 +1938,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40playwright%2Ftest@1.65.2",
+      "bom-ref": "pkg:npm/%40playwright%2Ftest@1.66.0",
       "group": "@playwright",
       "name": "test",
-      "version": "1.65.2",
+      "version": "1.66.0",
       "licenses": [
         {
           "expression": "Apache-2.0"
         }
       ],
-      "purl": "pkg:npm/%40playwright%2Ftest@1.65.2",
+      "purl": "pkg:npm/%40playwright%2Ftest@1.66.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -3021,16 +2869,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40testing-library%2Fuser-event@14.6.14",
+      "bom-ref": "pkg:npm/%40testing-library%2Fuser-event@14.6.15",
       "group": "@testing-library",
       "name": "user-event",
-      "version": "14.6.14",
+      "version": "14.6.15",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40testing-library%2Fuser-event@14.6.14",
+      "purl": "pkg:npm/%40testing-library%2Fuser-event@14.6.15",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -3629,16 +3477,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40types%2Fnode@26.6.11",
+      "bom-ref": "pkg:npm/%40types%2Fnode@26.6.12",
       "group": "@types",
       "name": "node",
-      "version": "26.6.11",
+      "version": "26.6.12",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40types%2Fnode@26.6.11",
+      "purl": "pkg:npm/%40types%2Fnode@26.6.12",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -4212,15 +4060,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/ai@7.1.1",
+      "bom-ref": "pkg:npm/ai@7.1.4",
       "name": "ai",
-      "version": "7.1.1",
+      "version": "7.1.4",
       "licenses": [
         {
           "expression": "Apache-2.0"
         }
       ],
-      "purl": "pkg:npm/ai@7.1.1",
+      "purl": "pkg:npm/ai@7.1.4",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -4968,15 +4816,33 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/bidi-js@1.1.0",
-      "name": "bidi-js",
-      "version": "1.1.0",
+      "bom-ref": "pkg:npm/bcp-47@3.0.1",
+      "name": "bcp-47",
+      "version": "3.0.1",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/bidi-js@1.1.0",
+      "purl": "pkg:npm/bcp-47@3.0.1",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/bcp-47-match@3.0.0",
+      "name": "bcp-47-match",
+      "version": "3.0.0",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/bcp-47-match@3.0.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -6462,24 +6328,6 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/css-tree@3.2.1",
-      "name": "css-tree",
-      "version": "3.2.1",
-      "licenses": [
-        {
-          "expression": "MIT"
-        }
-      ],
-      "purl": "pkg:npm/css-tree@3.2.1",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "bom-ref": "pkg:npm/css.escape@1.5.1",
       "name": "css.escape",
       "version": "1.5.1",
@@ -7686,15 +7534,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/entities@8.1.0",
+      "bom-ref": "pkg:npm/entities@9.0.0",
       "name": "entities",
-      "version": "8.1.0",
+      "version": "9.0.0",
       "licenses": [
         {
           "expression": "BSD-2-Clause"
         }
       ],
-      "purl": "pkg:npm/entities@8.1.0",
+      "purl": "pkg:npm/entities@9.0.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -8190,15 +8038,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/express-rate-limit@8.7.5",
+      "bom-ref": "pkg:npm/express-rate-limit@8.7.6",
       "name": "express-rate-limit",
-      "version": "8.7.5",
+      "version": "8.7.6",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/express-rate-limit@8.7.5",
+      "purl": "pkg:npm/express-rate-limit@8.7.6",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -9198,15 +9046,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/getrandom@0.4.3",
+      "bom-ref": "pkg:cargo/getrandom@0.4.4",
       "name": "getrandom",
-      "version": "0.4.3",
+      "version": "0.4.4",
       "licenses": [
         {
           "expression": "MIT OR Apache-2.0"
         }
       ],
-      "purl": "pkg:cargo/getrandom@0.4.3",
+      "purl": "pkg:cargo/getrandom@0.4.4",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -9711,6 +9559,24 @@
         }
       ],
       "purl": "pkg:npm/hono@4.13.23",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/hono@5.0.1",
+      "name": "hono",
+      "version": "5.0.1",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/hono@5.0.1",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -10404,6 +10270,42 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:npm/is-alphabetical@2.0.1",
+      "name": "is-alphabetical",
+      "version": "2.0.1",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/is-alphabetical@2.0.1",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/is-alphanumerical@2.0.1",
+      "name": "is-alphanumerical",
+      "version": "2.0.1",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/is-alphanumerical@2.0.1",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:npm/is-core-module@2.16.2",
       "name": "is-core-module",
       "version": "2.16.2",
@@ -10413,6 +10315,24 @@
         }
       ],
       "purl": "pkg:npm/is-core-module@2.16.2",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/is-decimal@2.0.1",
+      "name": "is-decimal",
+      "version": "2.0.1",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/is-decimal@2.0.1",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -10890,15 +10810,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/jsdom@30.1.3",
+      "bom-ref": "pkg:npm/jsdom@31.2.0",
       "name": "jsdom",
-      "version": "30.1.3",
+      "version": "31.2.0",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/jsdom@30.1.3",
+      "purl": "pkg:npm/jsdom@31.2.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -11394,15 +11314,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/lru-cache@11.5.3",
+      "bom-ref": "pkg:npm/lru-cache@11.6.0",
       "name": "lru-cache",
-      "version": "11.5.3",
+      "version": "11.6.0",
       "licenses": [
         {
           "expression": "BlueOak-1.0.0"
         }
       ],
-      "purl": "pkg:npm/lru-cache@11.5.3",
+      "purl": "pkg:npm/lru-cache@11.6.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -11583,24 +11503,6 @@
         }
       ],
       "purl": "pkg:npm/math-intrinsics@1.1.0",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/mdn-data@2.27.1",
-      "name": "mdn-data",
-      "version": "2.27.1",
-      "licenses": [
-        {
-          "expression": "CC0-1.0"
-        }
-      ],
-      "purl": "pkg:npm/mdn-data@2.27.1",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -12204,15 +12106,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/next@16.5.0",
+      "bom-ref": "pkg:npm/next@16.5.1",
       "name": "next",
-      "version": "16.5.0",
+      "version": "16.5.1",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/next@16.5.0",
+      "purl": "pkg:npm/next@16.5.1",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -13374,15 +13276,33 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/parse5@8.0.1",
+      "bom-ref": "pkg:npm/parse5@8.1.1",
       "name": "parse5",
-      "version": "8.0.1",
+      "version": "8.1.1",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/parse5@8.0.1",
+      "purl": "pkg:npm/parse5@8.1.1",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/parse5-parser-stream@8.1.1",
+      "name": "parse5-parser-stream",
+      "version": "8.1.1",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/parse5-parser-stream@8.1.1",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -13986,15 +13906,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/playwright@1.65.2",
+      "bom-ref": "pkg:npm/playwright@1.66.0",
       "name": "playwright",
-      "version": "1.65.2",
+      "version": "1.66.0",
       "licenses": [
         {
           "expression": "Apache-2.0"
         }
       ],
-      "purl": "pkg:npm/playwright@1.65.2",
+      "purl": "pkg:npm/playwright@1.66.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -14004,15 +13924,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/playwright-core@1.65.2",
+      "bom-ref": "pkg:npm/playwright-core@1.66.0",
       "name": "playwright-core",
-      "version": "1.65.2",
+      "version": "1.66.0",
       "licenses": [
         {
           "expression": "Apache-2.0"
         }
       ],
-      "purl": "pkg:npm/playwright-core@1.65.2",
+      "purl": "pkg:npm/playwright-core@1.66.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -14112,15 +14032,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/postcss@8.5.34",
+      "bom-ref": "pkg:npm/postcss@8.5.35",
       "name": "postcss",
-      "version": "8.5.34",
+      "version": "8.5.35",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/postcss@8.5.34",
+      "purl": "pkg:npm/postcss@8.5.35",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -14634,15 +14554,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/r-efi@6.0.0",
+      "bom-ref": "pkg:cargo/r-efi@7.2.0",
       "name": "r-efi",
-      "version": "6.0.0",
+      "version": "7.2.0",
       "licenses": [
         {
           "expression": "MIT OR Apache-2.0"
         }
       ],
-      "purl": "pkg:cargo/r-efi@6.0.0",
+      "purl": "pkg:cargo/r-efi@7.2.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -18108,15 +18028,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/tough-cookie@6.0.2",
+      "bom-ref": "pkg:npm/tough-cookie@6.1.1",
       "name": "tough-cookie",
-      "version": "6.0.2",
+      "version": "6.1.1",
       "licenses": [
         {
           "expression": "BSD-3-Clause"
         }
       ],
-      "purl": "pkg:npm/tough-cookie@6.0.2",
+      "purl": "pkg:npm/tough-cookie@6.1.1",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -18531,6 +18451,24 @@
         }
       ],
       "purl": "pkg:npm/undici@8.12.4",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/undici@8.14.1",
+      "name": "undici",
+      "version": "8.14.1",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/undici@8.14.1",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -19359,6 +19297,24 @@
         }
       ],
       "purl": "pkg:npm/whatwg-url@17.3.0",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/whatwg-url@17.3.2",
+      "name": "whatwg-url",
+      "version": "17.3.2",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/whatwg-url@17.3.2",
       "properties": [
         {
           "name": "atf:compliance:classification",

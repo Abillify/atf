@@ -18,6 +18,7 @@ import type { MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
 import { secureHeaders } from "hono/secure-headers";
+import { routePath } from "hono/route";
 import type { AppConfig } from "../config/index.js";
 import type { StoreFactory } from "../db/store/index.js";
 import type { TenantStore } from "../graph/tenant-manager.js";
@@ -120,7 +121,7 @@ export function createHttpMiddleware(
     const requestId = crypto.randomUUID();
     ctx.header("X-Request-Id", requestId);
     const start = Date.now();
-    const routeLabelForSpan = ctx.req.routePath ?? ctx.req.path;
+    const routeLabelForSpan = routePath(ctx) || ctx.req.path;
     const inbound = parseTraceparent(ctx.req.header("traceparent"));
     const serverSpan = tracer.startSpan(
       `${ctx.req.method} ${routeLabelForSpan}`,
@@ -148,7 +149,7 @@ export function createHttpMiddleware(
       .setAttribute("http.status_code", ctx.res.status)
       .setStatus(ctx.res.status >= 500 ? "error" : "ok")
       .end();
-    const routeLabel = ctx.req.routePath ?? ctx.req.path;
+    const routeLabel = routePath(ctx) || ctx.req.path;
     const isInternalRoute =
       routeLabel === "/metrics" ||
       routeLabel.startsWith("/monitoring/") ||
