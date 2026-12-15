@@ -258,4 +258,50 @@ export {
 	type RedisDpopReplayCacheOptions,
 	type RedisSetNxClient,
 } from "./server/dpop-verifier.ts";
+export {
+	buildTimestampRequest,
+	DEFAULT_TSA_MAX_RESPONSE_BYTES,
+	DEFAULT_TSA_TIMEOUT_MS,
+	generateTsaNonce,
+	isGrantedStatus,
+	parseTimestampResponse,
+	requestTimestamp,
+	TSA_CONTENT_TYPE_QUERY,
+	TSA_CONTENT_TYPE_REPLY,
+	TsaError,
+	timestampHash,
+	type BuildRequestOptions,
+	type TsaFailureReason,
+	type TsaFetch,
+	type TsaTransportOptions,
+} from "./tsa/client.ts";
+export {
+	decodePkiFailureInfo,
+	MessageImprint,
+	OID_CT_TSTINFO,
+	OID_EKU_TIME_STAMPING,
+	OID_SHA256,
+	PKI_FAILURE_INFO_BITS,
+	PKI_STATUS,
+	PKIStatusInfo,
+	type PkiStatusValue,
+	TimeStampReq,
+	TimeStampResp,
+} from "./tsa/schema.ts";
+export {
+	findSignedAttr,
+	integerBytesToBigInt,
+	parseTimestampToken,
+	signedAttrsHashBytes,
+	TsaTokenError,
+	type TimestampToken,
+	TSTInfo,
+} from "./tsa/token.ts";
+export {
+	pemToDer,
+	verifyTsaToken,
+	type TsaVerifyOptions,
+	type TsaVerifyReason,
+	type TsaVerifyResult,
+} from "./tsa/verify.ts";
 export { trimTrailingSlashes } from "./url-trim.ts";

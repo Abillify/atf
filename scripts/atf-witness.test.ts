@@ -31,7 +31,11 @@ async function logOf(...receipts: string[]): Promise<InMemoryTransparencyLog> {
 
 function sourceOf(log: InMemoryTransparencyLog): LogSource {
   return {
-    head: async () => ({ cose_base64: base64UrlEncode(must(log.latestTreeHead()).coseBytes) }),
+    // Mirrors the route: anchor_count appears only once anchors are in the tree.
+    head: async () => ({
+      cose_base64: base64UrlEncode(must(log.latestTreeHead()).coseBytes),
+      ...(log.anchorCount() > 0 ? { anchor_count: log.anchorCount() } : {}),
+    }),
     consistency: async (a, b) => ({ node_hashes: (await log.consistency(a, b)) ?? [] }),
   };
 }
@@ -54,6 +58,43 @@ describe("atf-witness", () => {
     for (const r of ["d", "e"]) await log.append(r, new TextEncoder().encode(r));
     await log.sealTreeHead();
     expect((await visit(log, first)).tree_size).toBe(5);
+  });
+
+  it("checks consistency across audit-anchor leaves and records their count (WS13-T09)", async () => {
+    const log = new InMemoryTransparencyLog(signingKey.privateKey, signingKey.kid);
+    await log.append("a", new TextEncoder().encode("a"));
+    await log.sealTreeHead();
+    const before = await visit(log);
+    expect(Object.keys(before)).not.toInclude("anchor_count");
+    // The log grows by an audit-chain anchor and re-seals: the witness sees a
+    // mixed tree and records what kind of entries it accepted.
+    await log.appendAuditAnchor({
+      uptoId: 7,
+      tipHash: "b".repeat(64),
+      anchoredAt: "2026-03-01T10:00:00.000Z",
+    });
+    await log.sealTreeHead();
+    const first = await visit(log, before);
+    expect(first.tree_size).toBe(2);
+    expect(first.anchor_count).toBe(1);
+    // Growth by a plain receipt over the mixed tree is accepted.
+    await log.append("b", new TextEncoder().encode("b"));
+    await log.sealTreeHead();
+    const next = await visit(log, first);
+    expect(next.tree_size).toBe(3);
+    expect(next.anchor_count).toBe(1);
+    // A rewritten history that keeps the size but swaps the anchor leaf for a
+    // receipt leaf is caught by the consistency proof over the mixed tree.
+    const rewritten = new InMemoryTransparencyLog(signingKey.privateKey, signingKey.kid);
+    await rewritten.append("a", new TextEncoder().encode("a"));
+    await rewritten.append("X", new TextEncoder().encode("X"));
+    await rewritten.append("b", new TextEncoder().encode("b"));
+    await rewritten.sealTreeHead();
+    await expect(visit(rewritten, first)).rejects.toThrow("does not extend");
+    // Old state files (written before anchors existed) stay acceptable.
+    const legacy = { ...before };
+    delete legacy.anchor_count;
+    expect((await visit(log, legacy)).anchor_count).toBe(1);
   });
 
   it("refuses a rewritten, shortened or re-signed log", async () => {

@@ -63,6 +63,13 @@ export interface WitnessState {
   /** The witness's signature over the same head. */
   witness_cose_base64: string;
   witness_kid: string;
+  /**
+   * How many of the `tree_size` entries are audit-chain anchors (ADR 0068 (b),
+   * WS13-T09). Consistency covers the mixed tree either way; this records what
+   * kind of growth the witness accepted. Absent for logs without anchors and
+   * for state files written before anchors existed.
+   */
+  anchor_count?: number;
 }
 
 export interface LogSource {
@@ -98,7 +105,10 @@ export async function witnessOnce(params: {
   key: CryptoKey;
   kid: string;
 }): Promise<WitnessState> {
-  const doc = (await params.source.head()) as { cose_base64?: unknown } | null;
+  const doc = (await params.source.head()) as {
+    cose_base64?: unknown;
+    anchor_count?: unknown;
+  } | null;
   if (typeof doc?.cose_base64 !== "string") throw new WitnessError("the log returned no tree head");
   const cose = base64UrlDecode(doc.cose_base64);
   const head = await checkHead(cose, params.keys);
@@ -140,6 +150,11 @@ export async function witnessOnce(params: {
     head_cose_base64: base64UrlEncode(cose),
     witness_cose_base64: base64UrlEncode(await witnessTreeHead(head, params.key, params.kid)),
     witness_kid: params.kid,
+    ...(typeof doc.anchor_count === "number" &&
+    Number.isInteger(doc.anchor_count) &&
+    doc.anchor_count >= 0
+      ? { anchor_count: doc.anchor_count }
+      : {}),
   };
 }
 

@@ -65,19 +65,25 @@
  *                     chain is re-verified offline. With --anchor, anchors
  *                     written by the AUDIT_ANCHOR_FILE writer are verified
  *                     against the Ed25519 key from the JWKS.
+ *   --tsa             With --anchor (audit export), --bundle or --proof
+ *                     (receipt): additionally verify every RFC 3161 timestamp
+ *                     token the artifact carries, offline, against the trust
+ *                     anchors in --tsa-anchors. Fail-closed: every token must
+ *                     verify, and an artifact without tokens fails the check.
+ *                     Without --tsa nothing about the output changes (D-03).
  *
  * Usage:
  *   atf-verify --receipt <file> --jwks <url|file> [--proof <file>]
  *              [--check-evidence <file>] [--check-sources <file>]
+ *              [--tsa --tsa-anchors <file>] [--kid <kid>] [--json] [--help]
+ *   atf-verify --bundle <file> --jwks <url|file] [--tsa --tsa-anchors <file>]
  *              [--kid <kid>] [--json] [--help]
- *   atf-verify --bundle <file> --jwks <url|file> [--kid <kid>] [--json]
- *              [--help]
  *   atf-verify --erasure-receipt <file> --jwks <url|file> [--kid <kid>]
  *              [--json] [--help]
  *   atf-verify --release-receipt <file> --jwks <url|file> [--kid <kid>]
  *              [--json] [--help]
  *   atf-verify --audit-export <file> [--anchor <file>] [--jwks <url|file>]
- *              [--kid <kid>] [--json] [--help]
+ *              [--tsa --tsa-anchors <file>] [--kid <kid>] [--json] [--help]
  *
  * Exit codes: 0 = everything verified, 1 = verification failed,
  * 2 = usage or input error.
@@ -102,6 +108,7 @@ import {
 import { base64UrlDecode } from "../packages/security-kit/src/base64url.ts";
 import {
   type InclusionProofResult,
+  treeHeadStampHash,
   verifyWitnessedTreeHead,
   verifyReceiptInclusion,
 } from "../apps/runtime/src/receipts/transparency-log.ts";
@@ -135,6 +142,7 @@ import {
   verifyAuditAnchor,
   verifyAuditChain,
 } from "../apps/runtime/src/observability/audit-log.ts";
+import { verifyTsaToken } from "../packages/security-kit/src/tsa/verify.ts";
 import {
   type FlowReleaseReceipt,
   FlowReleaseReceiptSchema,
@@ -234,6 +242,21 @@ Options:
                     an information_flow attestation fails this check.
   --kid <kid>       Override the key id selected from the JWKS (default: the
                     kid in the artifact).
+  --tsa             Verify the artifact's RFC 3161 timestamp tokens offline
+                    (ADR 0068). Needs --tsa-anchors, and one of: --anchor
+                    (with --audit-export; the newest anchor's tokens are
+                    checked against its tip hash), --bundle (the embedded
+                    anchor's tokens against its tip hash), or --proof (the
+                    tree head's tokens against SHA-256 of the signed COSE
+                    head). Every token must verify; an artifact without
+                    tokens fails. Off by default — without this flag the
+                    report is unchanged (D-03).
+  --tsa-anchors <file>
+                    PEM bundle of trusted TSA certificates (the same content
+                    as TSA_TRUST_ANCHORS_FILE on the Runtime).
+  --tsa-policy <oid>
+                    Require this exact RFC 3161 policy OID on every token
+                    (default: any policy the anchor chain accepts).
   --json            Emit a machine-readable JSON report instead of text.
   --help            Show this help.
 
@@ -273,6 +296,12 @@ interface CliOptions {
   checkEvidence?: string;
   checkSources?: string;
   kid?: string;
+  /** Verify RFC 3161 tokens offline (WS13-T11). Off by default (D-03). */
+  tsa: boolean;
+  /** PEM bundle of trusted TSA certificates (`--tsa-anchors`). */
+  tsaAnchors?: string;
+  /** Required token policy OID (`--tsa-policy`). */
+  tsaPolicy?: string;
   json: boolean;
   help: boolean;
 }
@@ -333,6 +362,15 @@ function parseArgs(argv: readonly string[]): CliOptions {
       case "--kid":
         opts.kid = needValue(arg, argv[++i]);
         break;
+      case "--tsa":
+        opts.tsa = true;
+        break;
+      case "--tsa-anchors":
+        opts.tsaAnchors = needValue(arg, argv[++i]);
+        break;
+      case "--tsa-policy":
+        opts.tsaPolicy = needValue(arg, argv[++i]);
+        break;
       case "--json":
         opts.json = true;
         break;
@@ -345,7 +383,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
     }
   }
   if (opts.help === true) {
-    return { mode: "receipt", jwks: "", json: false, help: true };
+    return { mode: "receipt", jwks: "", json: false, help: true, tsa: false };
   }
   // Exactly one mode flag is required.
   const modeFlags = [
@@ -385,6 +423,30 @@ function parseArgs(argv: readonly string[]): CliOptions {
   if (opts.anchor !== undefined && opts.auditExport === undefined) {
     throw new UsageError("--anchor is only valid with --audit-export");
   }
+  // RFC 3161 verification (WS13-T11) is opt-in and needs its trust anchors.
+  // It applies to the three artifacts that can carry tokens: an anchored
+  // audit export, a bundle with an embedded anchor, and a receipt proof
+  // (whose sealed tree head may be stamped).
+  if (opts.tsa === true) {
+    if (opts.tsaAnchors === undefined) {
+      throw new UsageError("--tsa needs --tsa-anchors <file>");
+    }
+    const carriesTokens =
+      (opts.auditExport !== undefined && opts.anchor !== undefined) ||
+      opts.bundle !== undefined ||
+      (opts.receipt !== undefined && opts.proof !== undefined);
+    if (!carriesTokens) {
+      throw new UsageError(
+        "--tsa is only valid with --anchor (and --audit-export), --bundle, or --proof (and --receipt)",
+      );
+    }
+  }
+  if (opts.tsa !== true && opts.tsaAnchors !== undefined) {
+    throw new UsageError("--tsa-anchors is only valid with --tsa");
+  }
+  if (opts.tsaPolicy !== undefined && opts.tsa !== true) {
+    throw new UsageError("--tsa-policy is only valid with --tsa");
+  }
   // A chain-only audit export verification needs no key; every other mode
   // (and audit exports with anchors) verifies a signature and needs a JWKS.
   const jwksOptional =
@@ -408,6 +470,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
                 ? "audit-export"
                 : "receipt",
     jwks: opts.jwks ?? "",
+    tsa: opts.tsa === true,
     json: opts.json === true,
     help: false,
     ...(opts.receipt !== undefined ? { receipt: opts.receipt } : {}),
@@ -438,6 +501,8 @@ function parseArgs(argv: readonly string[]): CliOptions {
       ? { checkSources: opts.checkSources }
       : {}),
     ...(opts.kid !== undefined ? { kid: opts.kid } : {}),
+    ...(opts.tsaAnchors !== undefined ? { tsaAnchors: opts.tsaAnchors } : {}),
+    ...(opts.tsaPolicy !== undefined ? { tsaPolicy: opts.tsaPolicy } : {}),
   };
 }
 
@@ -713,6 +778,161 @@ async function loadAnchorFile(path: string): Promise<AuditChainAnchor[]> {
   return anchors;
 }
 
+// ---------------------------------------------------------------------------
+// RFC 3161 timestamp verification (ADR 0068, WS13-T11)
+// ---------------------------------------------------------------------------
+
+interface TsaTokenReport {
+  /** The TSA endpoint the token came from, as stored on the artifact. */
+  tsa_url: string;
+  /** The token's `genTime` — the STAMP time, never the artifact's own time. */
+  stamped_at: string | null;
+  valid: boolean;
+  reason?: string;
+}
+
+interface TsaReport {
+  valid: boolean;
+  tokens: TsaTokenReport[];
+  errors: string[];
+}
+
+function emptyTsaReport(errors: string[]): TsaReport {
+  return { valid: false, tokens: [], errors };
+}
+
+/** Read the trust-anchor PEM bundle (`--tsa-anchors`). */
+async function loadTsaAnchorFile(path: string): Promise<string> {
+  let pem: string;
+  try {
+    pem = await readFile(path, "utf8");
+  } catch {
+    throw new UsageError(`cannot read TSA anchor file: ${path}`);
+  }
+  if (!pem.includes("-----BEGIN CERTIFICATE-----")) {
+    throw new UsageError(`TSA anchor file holds no PEM certificate: ${path}`);
+  }
+  return pem;
+}
+
+function hexToSha256(hex: string): Uint8Array | undefined {
+  if (!/^[\da-fA-F]{64}$/.test(hex)) return undefined;
+  const out = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) {
+    const byte = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+    if (Number.isNaN(byte)) return undefined;
+    out[i] = byte;
+  }
+  return out;
+}
+
+/**
+ * Fail-closed offline verification of the RFC 3161 tokens an artifact carries
+ * (`--tsa`): every token must parse, match `expectedHash` as its message
+ * imprint, carry the timeStamping EKU, chain to one of the `--tsa-anchors`
+ * certificates, and (when `--tsa-policy` is set) use exactly that policy OID.
+ * An artifact WITHOUT tokens fails the check — `--tsa` was explicitly
+ * requested, so "no timestamp" is a finding, not a pass (mirrors
+ * TSA_REQUIRED at the artifact level). Without `--tsa` this never runs and
+ * reports stay byte-identical (D-03).
+ */
+async function verifyTimestampTokens(
+  value: unknown,
+  expectedHash: Uint8Array,
+  opts: CliOptions,
+): Promise<TsaReport> {
+  const entries: readonly unknown[] = Array.isArray(value) ? value : [];
+  // Read the anchors first: a broken --tsa-anchors file is a usage error
+  // (exit 2) even when the artifact turns out to carry no tokens.
+  const pem = await loadTsaAnchorFile(opts.tsaAnchors ?? "");
+  if (entries.length === 0) {
+    return emptyTsaReport([
+      "--tsa was requested but the artifact carries no timestamp tokens",
+    ]);
+  }
+  const errors: string[] = [];
+  const tokens: TsaTokenReport[] = [];
+  for (const entry of entries) {
+    const rec = (entry ?? {}) as Record<string, unknown>;
+    // Anchors store the `AnchorTimestamp` shape ({token, tsaUrl, stampedAt});
+    // the tree-head wire shape uses snake_case ({token_base64, tsa_url,
+    // stamped_at}). Both spellings appear in downloaded artifacts.
+    const token =
+      typeof rec.token === "string"
+        ? rec.token
+        : typeof rec.token_base64 === "string"
+          ? rec.token_base64
+          : undefined;
+    const tsaUrl =
+      typeof rec.tsaUrl === "string"
+        ? rec.tsaUrl
+        : typeof rec.tsa_url === "string"
+          ? rec.tsa_url
+          : "unknown TSA";
+    const stampedAt =
+      typeof rec.stampedAt === "string"
+        ? rec.stampedAt
+        : typeof rec.stamped_at === "string"
+          ? rec.stamped_at
+          : null;
+    if (token === undefined) {
+      tokens.push({
+        tsa_url: tsaUrl,
+        stamped_at: stampedAt,
+        valid: false,
+        reason: "token_malformed",
+      });
+      errors.push("timestamp entry without a token string");
+      continue;
+    }
+    const result = await verifyTsaToken(
+      new Uint8Array(Buffer.from(token, "base64")),
+      {
+        expectedHash,
+        trustAnchors: [pem],
+        ...(opts.tsaPolicy !== undefined
+          ? { policyOid: opts.tsaPolicy }
+          : {}),
+      },
+    );
+    tokens.push({
+      tsa_url: tsaUrl,
+      stamped_at: stampedAt,
+      valid: result.valid,
+      ...(result.valid ? {} : { reason: result.reason ?? "invalid" }),
+    });
+    if (!result.valid) {
+      errors.push(
+        `timestamp token from ${tsaUrl} does not verify (${result.reason ?? "invalid"})`,
+      );
+    }
+  }
+  return { valid: errors.length === 0, tokens, errors };
+}
+
+function printTsaLines(
+  line: (label: string, value: string) => string,
+  tsa: TsaReport,
+): void {
+  console.log(
+    line(
+      "tsa:",
+      tsa.valid
+        ? `VALID (${tsa.tokens.length} token(s))`
+        : "INVALID",
+    ),
+  );
+  for (const t of tsa.tokens) {
+    console.log(
+      line(
+        "  token:",
+        `${t.valid ? "VALID" : `INVALID (${t.reason ?? "?"})`} ${t.tsa_url}` +
+          (t.stamped_at !== null ? ` genTime ${t.stamped_at}` : ""),
+      ),
+    );
+  }
+}
+
 /** The DOM JsonWebKey type has no `kid`; JWKS entries always carry one. */
 type JwkEntry = JsonWebKey & { kid?: string };
 
@@ -810,6 +1030,8 @@ interface ProofFile {
   receipt_id?: string;
   proof: { leaf_index: number; tree_size: number; node_hashes: string[] };
   tree_head: { tree_size: number; cose_base64: string };
+  /** RFC 3161 tokens over the signed tree head, when the head carries them. */
+  tree_head_timestamps?: unknown[];
 }
 
 async function loadProofFile(path: string): Promise<ProofFile> {
@@ -846,6 +1068,9 @@ async function loadProofFile(path: string): Promise<ProofFile> {
       node_hashes: p.node_hashes as string[],
     },
     tree_head: { tree_size: h.tree_size, cose_base64: h.cose_base64 },
+    ...(Array.isArray(h.timestamps)
+      ? { tree_head_timestamps: h.timestamps }
+      : {}),
   };
 }
 
@@ -875,6 +1100,8 @@ interface Report {
   information_flow: InformationFlowReport | null;
   /** Present when the receipt attests a research. */
   research?: ResearchReport[];
+  /** Present only with --tsa: offline RFC 3161 verification (WS13-T11). */
+  tsa?: TsaReport;
   summary: Record<string, string>;
   errors: string[];
 }
@@ -1333,6 +1560,7 @@ async function run(opts: CliOptions): Promise<Report> {
   }
 
   let inclusion: InclusionReport | null = null;
+  let tsa: TsaReport | undefined;
   if (opts.proof !== undefined) {
     const pf = await loadProofFile(opts.proof);
     if (pf.receipt_id !== undefined && receiptId !== null && pf.receipt_id !== receiptId) {
@@ -1369,6 +1597,16 @@ async function run(opts: CliOptions): Promise<Report> {
       errors.push("tree head signature does not verify against this key");
     } else if (!check.inclusionValid) {
       errors.push("inclusion proof does not recompute the signed tree root");
+    }
+    if (opts.tsa === true) {
+      // The stamp covers SHA-256 over the signed COSE head — the same
+      // imprint the Runtime applied when sealing (treeHeadStampHash).
+      tsa = await verifyTimestampTokens(
+        pf.tree_head_timestamps ?? [],
+        await treeHeadStampHash(base64UrlDecode(pf.tree_head.cose_base64)),
+        opts,
+      );
+      for (const e of tsa.errors) errors.push(e);
     }
   }
 
@@ -1424,6 +1662,7 @@ async function run(opts: CliOptions): Promise<Report> {
     grounding,
     information_flow: informationFlow,
     ...(research !== undefined ? { research } : {}),
+    ...(tsa !== undefined ? { tsa } : {}),
     summary,
     errors,
   };
@@ -1439,6 +1678,8 @@ interface BundleReport {
   content_hash_valid: boolean;
   signature_valid: boolean;
   verifier: string | null;
+  /** Present only with --tsa: offline RFC 3161 verification (WS13-T11). */
+  tsa?: TsaReport;
   errors: string[];
 }
 
@@ -1472,9 +1713,30 @@ async function runBundle(opts: CliOptions): Promise<BundleReport> {
     }
   }
 
-  const bundle = signed.bundle as unknown as Record<string, unknown>;
+  const bundle = signed.bundle;
+  let tsa: TsaReport | undefined;
+  if (opts.tsa === true) {
+    // The embedded anchor's tokens cover the anchor's tip hash — the same
+    // imprint the Runtime applied in anchorNow(). The tokens live inside the
+    // signed content hash, so this only makes sense on a bundle whose
+    // signature verified above.
+    const tipHash = bundle.auditAnchor?.latest?.tipHash;
+    const hash = tipHash !== undefined ? hexToSha256(tipHash) : undefined;
+    if (hash === undefined) {
+      tsa = emptyTsaReport([
+        "the bundle carries no embedded audit anchor with a tip hash to check the tokens against",
+      ]);
+    } else {
+      tsa = await verifyTimestampTokens(
+        bundle.auditAnchor?.latest?.timestamps ?? [],
+        hash,
+        opts,
+      );
+    }
+    for (const e of tsa.errors) errors.push(e);
+  }
   return {
-    valid: check.valid,
+    valid: check.valid && (tsa === undefined || tsa.valid),
     mode: "bundle",
     execution_id:
       typeof bundle.executionId === "string" ? bundle.executionId : null,
@@ -1485,6 +1747,7 @@ async function runBundle(opts: CliOptions): Promise<BundleReport> {
     content_hash_valid: contentHashValid,
     signature_valid: signatureValid,
     verifier: opts.jwks,
+    ...(tsa !== undefined ? { tsa } : {}),
     errors,
   };
 }
@@ -2013,6 +2276,8 @@ interface AuditExportReport {
   anchor_upto_id?: number;
   anchor_kid?: string | null;
   verifier: string | null;
+  /** Present only with --tsa: offline RFC 3161 verification (WS13-T11). */
+  tsa?: TsaReport;
   errors: string[];
 }
 
@@ -2072,6 +2337,25 @@ async function runAuditExport(opts: CliOptions): Promise<AuditExportReport> {
     errors.push(`anchor for record ${anchor.uptoId} is invalid (${result.reason ?? "unknown"})`);
     report.valid = false;
   }
+  if (opts.tsa === true) {
+    // The stamp covers the anchor's tip hash — the same imprint the Runtime
+    // applied in anchorNow(): the token proves a third party saw THIS chain
+    // state at the token's genTime, independent of the anchor key.
+    const hash = hexToSha256(anchor.tipHash);
+    if (hash === undefined) {
+      report.tsa = emptyTsaReport([
+        `anchor for record ${anchor.uptoId} has a malformed tip hash`,
+      ]);
+    } else {
+      report.tsa = await verifyTimestampTokens(
+        anchor.timestamps ?? [],
+        hash,
+        opts,
+      );
+    }
+    for (const e of report.tsa.errors) errors.push(e);
+    if (!report.tsa.valid) report.valid = false;
+  }
   return report;
 }
 
@@ -2102,6 +2386,7 @@ function printAuditExportText(
     console.log(line("upto id:", String(report.anchor_upto_id ?? "-")));
     console.log(line("kid:", report.anchor_kid ?? "-"));
   }
+  if (report.tsa !== undefined) printTsaLines(line, report.tsa);
   if (report.errors.length > 0) {
     console.log("");
     for (const e of report.errors) console.error(`  ! ${e}`);
@@ -2126,6 +2411,7 @@ function printBundleText(report: BundleReport, opts: CliOptions): void {
     line("content hash:", report.content_hash_valid ? "VALID" : "INVALID"),
   );
   console.log(line("signature:", report.signature_valid ? "VALID" : "INVALID"));
+  if (report.tsa !== undefined) printTsaLines(line, report.tsa);
   if (report.errors.length > 0) {
     console.log("");
     for (const e of report.errors) console.error(`  ! ${e}`);
@@ -2169,6 +2455,7 @@ function printText(report: Report, opts: CliOptions): void {
       console.log(line("head time:", inc.head_timestamp));
     }
   }
+  if (report.tsa !== undefined) printTsaLines(line, report.tsa);
   for (const r of report.log_receipts ?? []) {
     console.log(
       line(

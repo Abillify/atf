@@ -36,6 +36,9 @@ import {
   cborDecodeSign1,
   type CborValue,
 } from "@atf/security-kit";
+// Type-only: keeps this module free of runtime dependencies on the
+// observability layer, so the offline verifier can keep importing it.
+import type { AnchorTimestamp } from "../observability/audit-log.js";
 
 // ---------------------------------------------------------------------------
 // Hashing primitives (RFC 6962 §2.1)
@@ -524,6 +527,103 @@ export async function verifyWitnessedTreeHead(
 }
 
 // ---------------------------------------------------------------------------
+// Audit-chain anchor entries (ADR 0068 (b), WS13-T09)
+// ---------------------------------------------------------------------------
+
+/**
+ * Reserved id namespace for audit-chain anchors logged as leaves of this
+ * tree (ADR 0068 (b)). Receipt ids never collide with it, and the receipt
+ * API resolves only non-prefixed ids, so anchor entries stay invisible to
+ * receipt consumers while the witness, the sealed heads and the consistency
+ * proofs cover them exactly like receipts.
+ */
+export const AUDIT_ANCHOR_ID_PREFIX = "audit-anchor:";
+/** Domain separation: an anchor leaf can never verify as a tree head. */
+const AUDIT_ANCHOR_CONTENT_TYPE = "application/atf-audit-chain-anchor";
+
+/** The signed content of an anchor entry — the audit anchor's identity. */
+export interface AuditAnchorLeafData {
+  /** Id of the last audit record the anchor covers. */
+  uptoId: number;
+  /** Chain-tip hash (hex) at anchor time. */
+  tipHash: string;
+  /** ISO-8601 timestamp when the anchor was produced. */
+  anchoredAt: string;
+}
+
+/** Whether a log id belongs to the reserved anchor namespace. */
+export function isAuditAnchorEntry(id: string): boolean {
+  return id.startsWith(AUDIT_ANCHOR_ID_PREFIX);
+}
+
+/** The reserved log id for the anchor over audit record `uptoId`. */
+export function auditAnchorEntryId(uptoId: number): string {
+  return `${AUDIT_ANCHOR_ID_PREFIX}${uptoId}`;
+}
+
+/** Canonical CBOR encoding of an anchor leaf: {uptoId, tipHash, anchoredAt}. */
+export function encodeAuditAnchorLeaf(leaf: AuditAnchorLeafData): Uint8Array {
+  return cborEncode({
+    uptoId: leaf.uptoId,
+    tipHash: leaf.tipHash,
+    anchoredAt: leaf.anchoredAt,
+  });
+}
+
+export function decodeAuditAnchorLeaf(payload: Uint8Array): AuditAnchorLeafData {
+  const v = cborDecode(payload);
+  if (typeof v !== "object" || v === null || Array.isArray(v)) {
+    throw new RangeError("anchor leaf payload is not a map");
+  }
+  const uptoId = (v as Record<string, unknown>).uptoId;
+  const tipHash = (v as Record<string, unknown>).tipHash;
+  const anchoredAt = (v as Record<string, unknown>).anchoredAt;
+  if (
+    typeof uptoId !== "number" ||
+    typeof tipHash !== "string" ||
+    typeof anchoredAt !== "string"
+  ) {
+    throw new RangeError("malformed anchor leaf payload");
+  }
+  return { uptoId, tipHash, anchoredAt };
+}
+
+/**
+ * Sign an anchor leaf as COSE_Sign1 (externalAad = anchor content type, so
+ * neither a receipt nor a tree-head signature can be replayed as an anchor
+ * entry and vice versa).
+ */
+export async function signAuditAnchorLeaf(
+  leaf: AuditAnchorLeafData,
+  privateKey: CryptoKey,
+  kid: string,
+): Promise<Uint8Array> {
+  const message = await coseSign1(privateKey, encodeAuditAnchorLeaf(leaf), {
+    kid,
+    externalAad: new TextEncoder().encode(AUDIT_ANCHOR_CONTENT_TYPE),
+  });
+  return cborEncodeSign1(message);
+}
+
+/** Verifies {@link signAuditAnchorLeaf}; `undefined` on any failure. */
+export async function verifyAuditAnchorLeaf(
+  coseBytes: Uint8Array,
+  publicKeyRaw: Uint8Array,
+): Promise<AuditAnchorLeafData | undefined> {
+  try {
+    const msg = cborDecodeSign1(coseBytes);
+    const ok = await coseSign1Verify(
+      msg,
+      publicKeyRaw,
+      new TextEncoder().encode(AUDIT_ANCHOR_CONTENT_TYPE),
+    );
+    return ok ? decodeAuditAnchorLeaf(msg.payload) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Append-only log (in-memory hot path + pluggable durable sink)
 // ---------------------------------------------------------------------------
 
@@ -545,6 +645,74 @@ export interface SignedTreeHead {
   treeSize: number;
   /** COSE_Sign1 over encodeTreeHead(...). */
   coseBytes: Uint8Array;
+  /**
+   * RFC 3161 tokens over SHA-256 of `coseBytes` (ADR 0068, WS13-T08),
+   * present only with `TSA_URLS` configured and at least one verifying
+   * token. Absent (never empty) otherwise, so an untimestamped deployment
+   * stays byte-identical (D-03). `stampedAt` is the TSA's `genTime` — the
+   * stamp time, never the seal time.
+   */
+  timestamps?: AnchorTimestamp[];
+}
+
+/**
+ * The imprint a tree-head stamp covers: SHA-256 over the signed COSE bytes,
+ * so the token attests the exact artifact a witness or `atf-verify` checks.
+ */
+export async function treeHeadStampHash(coseBytes: Uint8Array): Promise<Uint8Array> {
+  return sha256(coseBytes);
+}
+
+/**
+ * The stamping seam of {@link SignedTreeHead} — the runtime's
+ * `TsaStamper` structurally; tests pass a double. Implementations never
+ * throw: an empty list means "no stamp", which is always acceptable (D-03).
+ */
+export interface TreeHeadStamper {
+  readonly enabled: boolean;
+  stamp(hash: Uint8Array): Promise<AnchorTimestamp[]>;
+}
+
+/**
+ * Stamp a freshly sealed head in place: absent `timestamps` key when no
+ * stamper is wired or stamping yields nothing (D-03 — a missing stamp is
+ * never a sealing failure, and an unstamped head is byte-identical to an
+ * untimestamped deployment).
+ */
+export async function stampSealedHead(
+  sealed: SignedTreeHead,
+  stamper: TreeHeadStamper | undefined,
+): Promise<void> {
+  if (stamper === undefined || !stamper.enabled) return;
+  const timestamps = await stamper.stamp(await treeHeadStampHash(sealed.coseBytes));
+  if (timestamps.length > 0) sealed.timestamps = timestamps;
+}
+
+/**
+ * Read back the `timestamps_json` column (migration 700). Anything that is
+ * not a well-formed array of stamp rows — NULL, a legacy row written before
+ * the column existed, or a tampered value — reads as "no stamps": the COSE
+ * head and its tokens are the artifacts, the column is a convenience copy.
+ */
+export function parseHeadTimestamps(
+  raw: string | null | undefined,
+): AnchorTimestamp[] | undefined {
+  if (raw === null || raw === undefined || raw === "") return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return undefined;
+    const rows = parsed.filter(
+      (r): r is AnchorTimestamp =>
+        typeof r === "object" &&
+        r !== null &&
+        typeof (r as AnchorTimestamp).token === "string" &&
+        typeof (r as AnchorTimestamp).tsaUrl === "string" &&
+        typeof (r as AnchorTimestamp).stampedAt === "string",
+    );
+    return rows.length > 0 ? rows : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Durable sink — implemented by Postgres (`receipt_log`), optional in tests. */
@@ -570,6 +738,14 @@ export interface InclusionProofResult {
 export interface TransparencyLog {
   /** Append a receipt; returns its leaf entry. Idempotent per receipt id. */
   append(receiptId: string, coseBytes: Uint8Array): Promise<ReceiptLogPosition>;
+  /**
+   * Log an audit-chain anchor as a leaf (ADR 0068 (b), WS13-T09): signed
+   * with this log's key under the anchor content type and keyed under the
+   * reserved id `audit-anchor:<uptoId>`. Idempotent per anchor.
+   */
+  appendAuditAnchor(leaf: AuditAnchorLeafData): Promise<ReceiptLogPosition>;
+  /** How many logged entries are audit anchors (0 = receipts-only tree). */
+  anchorCount(): number;
   size(): number;
   entryByReceiptId(receiptId: string): ReceiptLogPosition | undefined;
   /** The logged receipt itself. */
@@ -612,19 +788,34 @@ export class InMemoryTransparencyLog implements TransparencyLog {
   private readonly sink: ReceiptLogSink | undefined;
   private readonly privateKey: CryptoKey;
   private readonly kid: string;
+  /** RFC 3161 stamping of sealed heads (WS13-T08); undefined = off. */
+  private readonly stamper: TreeHeadStamper | undefined;
 
   constructor(
     privateKey: CryptoKey,
     kid: string,
     sink?: ReceiptLogSink,
+    stamper?: TreeHeadStamper,
   ) {
     this.privateKey = privateKey;
     this.kid = kid;
     this.sink = sink;
+    this.stamper = stamper;
   }
 
   append(receiptId: string, coseBytes: Uint8Array): Promise<ReceiptLogEntry> {
     const run = this.appending.then(() => this.appendNow(receiptId, coseBytes));
+    this.appending = run.catch(() => {});
+    return run;
+  }
+
+  appendAuditAnchor(leaf: AuditAnchorLeafData): Promise<ReceiptLogEntry> {
+    const run = this.appending.then(async () =>
+      this.appendNow(
+        auditAnchorEntryId(leaf.uptoId),
+        await signAuditAnchorLeaf(leaf, this.privateKey, this.kid),
+      ),
+    );
     this.appending = run.catch(() => {});
     return run;
   }
@@ -687,6 +878,12 @@ export class InMemoryTransparencyLog implements TransparencyLog {
     return this.entries.length;
   }
 
+  anchorCount(): number {
+    let n = 0;
+    for (const entry of this.entries) if (isAuditAnchorEntry(entry.receiptId)) n += 1;
+    return n;
+  }
+
   entryByReceiptId(receiptId: string): ReceiptLogEntry | undefined {
     return this.byReceiptId.get(receiptId);
   }
@@ -711,6 +908,7 @@ export class InMemoryTransparencyLog implements TransparencyLog {
       treeSize: head.treeSize,
       coseBytes,
     };
+    await stampSealedHead(sealed, this.stamper);
     this.heads.push(sealed);
     if (this.sink !== undefined) await this.sink.saveTreeHead(sealed);
     return sealed;

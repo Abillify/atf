@@ -165,6 +165,74 @@ describe("what a witness reads", () => {
   });
 });
 
+describe("audit-anchor entries on the receipt API (WS13-T09)", () => {
+  async function setupWithAnchor() {
+    const key = await parseReceiptSigningKey(SEED_B64);
+    const store = new InMemoryReceiptStore();
+    const log = new InMemoryTransparencyLog(key.privateKey, key.kid);
+    for (const id of ["r1", "r2"]) {
+      const signed = await makeSigned(id, "acme");
+      store.put(signed);
+      await log.append(id, signed.coseBytes);
+    }
+    await log.appendAuditAnchor({
+      uptoId: 7,
+      tipHash: "b".repeat(64),
+      anchoredAt: "2026-03-01T10:00:00.000Z",
+    });
+    await log.sealTreeHead();
+    return { key, store, log };
+  }
+
+  it("the head reports anchor_count once anchors are in the tree", async () => {
+    const { store, log } = await setupWithAnchor();
+    const app = appWith(store, log, { tenantId: "acme" });
+    const head = (await (await app.request("/v1/transparency/head")).json()) as Record<
+      string,
+      unknown
+    >;
+    // The mixed tree is what the head commits to: 2 receipts + 1 anchor.
+    expect(head.tree_size).toBe(3);
+    expect(head.anchor_count).toBe(1);
+  });
+
+  it("anchor ids resolve to 404 on every receipt route", async () => {
+    const { store, log } = await setupWithAnchor();
+    const app = appWith(store, log, { tenantId: "acme" });
+    for (const path of [
+      "/v1/receipts/audit-anchor%3A7",
+      "/v1/receipts/audit-anchor%3A7/proof",
+      "/v1/receipts/audit-anchor%3A7/scitt",
+    ]) {
+      const res = await app.request(path, { headers: { Authorization: "Bearer t" } });
+      expect(res.status).toBe(404);
+    }
+  });
+
+  it("receipts still prove against the mixed tree", async () => {
+    const { key, store, log } = await setupWithAnchor();
+    const app = appWith(store, log, { tenantId: "acme" });
+    const res = await app.request("/v1/receipts/r1/proof");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      proof: { leaf_index: number; tree_size: number; node_hashes: string[] };
+      tree_head: { cose_base64: string };
+    };
+    expect(body.proof.tree_size).toBe(3);
+    const check = await verifyReceiptInclusion(
+      store.get("r1")?.coseBytes ?? new Uint8Array(),
+      base64UrlDecode(body.tree_head.cose_base64),
+      {
+        leafIndex: body.proof.leaf_index,
+        treeSize: body.proof.tree_size,
+        nodeHashes: body.proof.node_hashes,
+      },
+      key.publicKeyRaw,
+    );
+    expect(check?.inclusionValid).toBe(true);
+  });
+});
+
 describe("GET /v1/receipts/:id", () => {
   it("returns 401 when the principal is not verified", async () => {
     const store = new InMemoryReceiptStore();
@@ -422,6 +490,46 @@ describe("GET /v1/receipts/:id/proof", () => {
     expect(check).toBeDefined();
     expect(check?.headSignatureValid).toBe(true);
     expect(check?.inclusionValid).toBe(true);
+  });
+});
+
+describe("RFC 3161 stamps on the transparency head (WS13-T08)", () => {
+  it("surfaces the head's stamps when the log stamps, and only then", async () => {
+    const key = await parseReceiptSigningKey(SEED_B64);
+    const store = new InMemoryReceiptStore();
+    const log = new InMemoryTransparencyLog(key.privateKey, key.kid, undefined, {
+      enabled: true,
+      async stamp() {
+        return [
+          {
+            token: "bm90LWEtdG9rZW4=",
+            tsaUrl: "https://tsa.invalid",
+            stampedAt: "2026-12-14T17:20:29.000Z",
+          },
+        ];
+      },
+    });
+    const signed = await makeSigned("r1", "acme");
+    store.put(signed);
+    await log.append("r1", signed.coseBytes);
+    await log.sealTreeHead();
+    const app = appWith(store, log, { tenantId: "acme" });
+    const head = (await (await app.request("/v1/transparency/head")).json()) as Record<
+      string,
+      unknown
+    >;
+    expect(head.timestamps).toEqual([
+      {
+        token_base64: "bm90LWEtdG9rZW4=",
+        tsa_url: "https://tsa.invalid",
+        stamped_at: "2026-12-14T17:20:29.000Z",
+      },
+    ]);
+    // The inclusion-proof route carries the same head, stamps included.
+    const proof = (await (await app.request("/v1/receipts/r1/proof")).json()) as {
+      tree_head: Record<string, unknown>;
+    };
+    expect(Array.isArray(proof.tree_head.timestamps)).toBe(true);
   });
 });
 

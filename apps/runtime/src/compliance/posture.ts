@@ -62,6 +62,19 @@ export interface PostureReport {
   productionGate: { fatal: string[]; warnings: string[] };
 }
 
+/**
+ * A witness signature the deployment can present (ADR 0068 (c), WS13-T13).
+ * `atf-witness` runs OUTSIDE the Runtime and keeps its state with itself, so
+ * the bootstrap cannot supply these today — this is the seam for an operator
+ * or a later lane to feed verified witness state in.
+ */
+export interface WitnessSignatureFact {
+  /** The witness key id that signed the tree head. */
+  kid: string;
+  /** ISO-8601 time the witness signed. */
+  signedAt: string;
+}
+
 /** Runtime facts the posture report cannot read from the config alone. */
 export interface PostureContext {
   /** Whether a valid `compliance-policy.yaml` is loaded. */
@@ -78,7 +91,26 @@ export interface PostureContext {
    * (`PEER_HEALTH_URLS` empty) — then no `peer_versions` check is reported.
    */
   peerVersions?: { status: "ok" | "warn" | "fail"; details: readonly string[] };
+  /**
+   * Witness signatures the deployment can present (WS13-T13). Absent or
+   * empty = no witness observed from here; the check stays informational.
+   */
+  witnessSignatures?: readonly WitnessSignatureFact[];
+  /**
+   * True when a verified RFC 3161 token exists whose trust anchor is NOT
+   * operated by this deployment (WS13-T13). The Runtime cannot tell whether a
+   * configured anchor is its own — this is the seam for a verifier or a later
+   * lane to report the fact. Absent = not observed.
+   */
+  independentTimestamp?: boolean;
+  /** Anchor interval for the witness freshness window (ms, default 6 h). */
+  anchorIntervalMs?: number;
 }
+
+/** Witness freshness window in anchor intervals (WS13-T13, ANNAHME: N=3). */
+const WITNESS_FRESHNESS_INTERVALS = 3;
+/** Default anchor interval, matching `audit-anchor.ts` (6 h). */
+const DEFAULT_ANCHOR_INTERVAL_MS = 6 * 60 * 60_000;
 
 function worst(a: PostureStatus, b: PostureStatus): PostureStatus {
   const rank: Record<PostureStatus, number> = { ok: 0, warn: 1, fail: 2 };
@@ -88,11 +120,11 @@ function worst(a: PostureStatus, b: PostureStatus): PostureStatus {
 /**
  * Builds the governance posture report for a loaded config.
  *
- * Checks (in order): evidence key, anchors, egress, taint, disclosure,
- * policy, receipts, shared state, flow load, audit pseudonym pepper, PII
- * vault, approval gate, authentication mode, replicas, transport (TLS mode
- * and sender binding), peer versions (ADR 0066, present only when
- * `ctx.peerVersions` is provided).
+ * Checks (in order): evidence key, anchors, timestamps, independent witness,
+ * egress, taint, disclosure, policy, receipts, shared state, flow load, audit
+ * pseudonym pepper, PII vault, approval gate, authentication mode, replicas,
+ * transport (TLS mode and sender binding), peer versions (ADR 0066, present
+ * only when `ctx.peerVersions` is provided).
  */
 export function buildPostureReport(
   config: AppConfig,
@@ -147,6 +179,67 @@ export function buildPostureReport(
       status: "warn",
       message:
         "AUDIT_ANCHOR_FILE is not set — signed audit-chain checkpoints are kept in memory only and lost on restart. External anchoring of the audit chain is not durable.",
+    });
+  }
+
+  // ── Trusted timestamps (ADR 0068 (d), WS13-T13) ─────────────────────────
+  // Informational by design: D-03 keeps ATF fully operable without a TSA, so
+  // this check never warns or fails — it reports what timestamping is set up.
+  {
+    const urls = (config.tsaUrls ?? []).filter((u) => u.trim().length > 0);
+    if (urls.length === 0) {
+      checks.push({
+        id: "timestamps",
+        area: "evidence",
+        status: "ok",
+        message:
+          "No RFC 3161 TSA is configured (TSA_URLS) — anchors and tree heads carry no trusted timestamp. This is a supported configuration; independence from your own operator comes from a witness (see independent_witness).",
+      });
+    } else if (
+      config.tsaTrustAnchorsFile === undefined ||
+      config.tsaTrustAnchorsFile.trim().length === 0
+    ) {
+      checks.push({
+        id: "timestamps",
+        area: "evidence",
+        status: "ok",
+        message: `TSA_URLS lists ${urls.length} endpoint(s) but TSA_TRUST_ANCHORS_FILE is unset — tokens cannot be verified, so stamping is skipped (fail closed) and anchors stay unstamped.`,
+      });
+    } else {
+      checks.push({
+        id: "timestamps",
+        area: "evidence",
+        status: "ok",
+        message: `${urls.length} RFC 3161 TSA(s) configured with a trust-anchor file — every reachable TSA stamps each anchor and tree head, and only tokens that verify against ${config.tsaTrustAnchorsFile} are kept.`,
+      });
+    }
+  }
+
+  // ── Independent witness (ADR 0068 (c), WS13-T13) ────────────────────────
+  // Two equivalent ways to satisfy it: a witness signature younger than N
+  // anchor intervals, or a verified timestamp from a TSA this deployment does
+  // not operate. Info-only (Spur G): it never warns or fails, so a deployment
+  // without a TSA keeps the same overall status as before (D-03) — the score
+  // integration is WS-10's.
+  {
+    const intervalMs = ctx.anchorIntervalMs ?? DEFAULT_ANCHOR_INTERVAL_MS;
+    const windowMs = intervalMs * WITNESS_FRESHNESS_INTERVALS;
+    const nowMs = (ctx.now ?? new Date()).getTime();
+    const fresh = (ctx.witnessSignatures ?? []).filter((w) => {
+      const at = Date.parse(w.signedAt);
+      return Number.isFinite(at) && nowMs - at <= windowMs && nowMs - at >= 0;
+    });
+    const message =
+      fresh.length > 0
+        ? `${fresh.length} witness signature(s) within ${WITNESS_FRESHNESS_INTERVALS} anchor interval(s) — a third party confirms the transparency log (and with it the audit anchors) grew consistently.`
+        : ctx.independentTimestamp === true
+          ? "A verified RFC 3161 timestamp from a trust anchor this deployment does not operate — an outside party fixes the time of the evidence."
+          : "No witness signature within the last three anchor intervals and no timestamp from a foreign trust anchor is visible here. This is informational: run atf-witness yourself, or point TSA_TRUST_ANCHORS_FILE at a TSA you do not operate, to prove the evidence independently of this operator.";
+    checks.push({
+      id: "independent_witness",
+      area: "evidence",
+      status: "ok",
+      message,
     });
   }
 

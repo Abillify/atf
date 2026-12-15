@@ -1,0 +1,3 @@
+# Fixture private keys stay local — the verifier only needs public material.
+# Regenerate everything with: bun run scripts/gen-tsa-fixtures.ts
+*-key.pem

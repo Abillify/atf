@@ -4,20 +4,29 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 
-import { cborDecodeSign1, coseSign1Verify } from "@atf/security-kit";
+import { cborDecodeSign1, cborEncode, coseSign1Verify } from "@atf/security-kit";
 
 import {
+  auditAnchorEntryId,
   bytesToHex,
+  decodeAuditAnchorLeaf,
+  encodeAuditAnchorLeaf,
   equalBytes,
   hexToBytes,
   inclusionProof,
+  isAuditAnchorEntry,
   merkleLeafHash,
   merkleNodeHash,
+  parseHeadTimestamps,
+  signAuditAnchorLeaf,
   signTreeHead,
   splitPoint,
+  stampSealedHead,
   subtreeRoot,
+  treeHeadStampHash,
   MerkleTree,
   consistencyProof,
+  verifyAuditAnchorLeaf,
   verifyInclusionProof,
   verifySignedTreeHead,
   verifyReceiptInclusion,
@@ -26,7 +35,9 @@ import {
   type ReceiptLogEntry,
   type ReceiptLogSink,
   type SignedTreeHead,
+  type TreeHeadStamper,
 } from "../transparency-log.js";
+import type { AnchorTimestamp } from "../../observability/audit-log.js";
 
 async function leafOf(data: Uint8Array): Promise<Uint8Array> {
   return merkleLeafHash(data);
@@ -558,5 +569,255 @@ describe("MerkleTree", () => {
       }
     }
     expect(await tree.consistency(1, 41)).toBeUndefined();
+  });
+});
+
+describe("RFC 3161 stamping of sealed tree heads (WS13-T08)", () => {
+  async function key(): Promise<CryptoKey> {
+    return (
+      (await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])) as CryptoKeyPair
+    ).privateKey;
+  }
+
+  function fakeStamper(
+    impl: (hash: Uint8Array) => Promise<AnchorTimestamp[]>,
+    enabled = true,
+  ): TreeHeadStamper & { calls: Uint8Array[] } {
+    const calls: Uint8Array[] = [];
+    return {
+      enabled,
+      calls,
+      async stamp(hash: Uint8Array) {
+        calls.push(hash);
+        return impl(hash);
+      },
+    };
+  }
+
+  const stamp = (url: string): AnchorTimestamp => ({
+    token: "bm90LWEtdG9rZW4=",
+    tsaUrl: url,
+    stampedAt: "2026-12-14T17:20:29.000Z",
+  });
+
+  test("without a stamper the sealed head has no timestamps key at all", async () => {
+    const log = new InMemoryTransparencyLog(await key(), "kid");
+    await log.append("r-0", new Uint8Array([1]));
+    const head = await log.sealTreeHead();
+    expect(Object.keys(head)).not.toInclude("timestamps");
+  });
+
+  test("a disabled stamper is never called and changes nothing", async () => {
+    const stamper = fakeStamper(async () => [stamp("https://tsa.invalid")], false);
+    const log = new InMemoryTransparencyLog(await key(), "kid", undefined, stamper);
+    await log.append("r-0", new Uint8Array([1]));
+    const head = await log.sealTreeHead();
+    expect(stamper.calls.length).toBe(0);
+    expect(Object.keys(head)).not.toInclude("timestamps");
+  });
+
+  test("the stamp covers SHA-256 over the signed COSE bytes", async () => {
+    const stamper = fakeStamper(async () => [stamp("https://tsa.invalid")]);
+    const log = new InMemoryTransparencyLog(await key(), "kid", undefined, stamper);
+    await log.append("r-0", new Uint8Array([1]));
+    const head = await log.sealTreeHead();
+    expect(head.timestamps?.length).toBe(1);
+    expect(stamper.calls.length).toBe(1);
+    expect(bytesToHex(stamper.calls[0] ?? new Uint8Array())).toBe(
+      bytesToHex(await treeHeadStampHash(head.coseBytes)),
+    );
+  });
+
+  test("a failing TSA still seals the head, unstamped (D-03)", async () => {
+    const stamper = fakeStamper(async () => []);
+    const log = new InMemoryTransparencyLog(await key(), "kid", undefined, stamper);
+    await log.append("r-0", new Uint8Array([1]));
+    const head = await log.sealTreeHead();
+    expect(stamper.calls.length).toBe(1);
+    expect(Object.keys(head)).not.toInclude("timestamps");
+    // The head is still a valid sealed artifact.
+    expect(head.treeSize).toBe(1);
+  });
+
+  test("stamps survive the durable sink round-trip", async () => {
+    const stamper = fakeStamper(async () => [
+      stamp("https://a.invalid"),
+      stamp("https://b.invalid"),
+    ]);
+    const stored: SignedTreeHead[] = [];
+    const sink: ReceiptLogSink = {
+      async append() {},
+      async saveTreeHead(head) {
+        stored.push(structuredClone(head));
+      },
+    };
+    const log = new InMemoryTransparencyLog(await key(), "kid", sink, stamper);
+    await log.append("r-0", new Uint8Array([1]));
+    const head = await log.sealTreeHead();
+    expect(head.timestamps?.map((t) => t.tsaUrl)).toEqual([
+      "https://a.invalid",
+      "https://b.invalid",
+    ]);
+    expect(stored[0]?.timestamps?.length).toBe(2);
+  });
+
+  test("stampSealedHead is a no-op without an enabled stamper", async () => {
+    const head: SignedTreeHead = { treeSize: 1, coseBytes: new Uint8Array([1]) };
+    await stampSealedHead(head, undefined);
+    expect(Object.keys(head)).not.toInclude("timestamps");
+  });
+
+  test("parseHeadTimestamps tolerates legacy and tampered rows", () => {
+    expect(parseHeadTimestamps(null)).toBeUndefined();
+    expect(parseHeadTimestamps(undefined)).toBeUndefined();
+    expect(parseHeadTimestamps("")).toBeUndefined();
+    expect(parseHeadTimestamps("not json")).toBeUndefined();
+    expect(parseHeadTimestamps('{"token":"x"}')).toBeUndefined();
+    expect(parseHeadTimestamps("[]")).toBeUndefined();
+    expect(
+      parseHeadTimestamps('[{"token":"t","tsaUrl":"u","stampedAt":"s"},{"junk":1}]'),
+    ).toEqual([{ token: "t", tsaUrl: "u", stampedAt: "s" }]);
+  });
+});
+
+describe("audit-chain anchor entries (WS13-T09)", () => {
+  async function makeKey(): Promise<{
+    privateKey: CryptoKey;
+    publicKeyRaw: Uint8Array;
+    kid: string;
+  }> {
+    const pair = await crypto.subtle.generateKey("Ed25519", true, [
+      "sign",
+      "verify",
+    ]);
+    const jwk = (await crypto.subtle.exportKey(
+      "jwk",
+      pair.privateKey,
+    )) as JsonWebKey & { x: string };
+    return {
+      privateKey: pair.privateKey,
+      publicKeyRaw: new Uint8Array(Buffer.from(jwk.x, "base64url")),
+      kid: "kid-1",
+    };
+  }
+
+  const leaf = {
+    uptoId: 42,
+    tipHash: "a".repeat(64),
+    anchoredAt: "2026-03-01T10:00:00.000Z",
+  };
+
+  test("sign → verify round-trip returns the anchor data", async () => {
+    const { privateKey, publicKeyRaw, kid } = await makeKey();
+    const cose = await signAuditAnchorLeaf(leaf, privateKey, kid);
+    const verified = await verifyAuditAnchorLeaf(cose, publicKeyRaw);
+    expect(verified).toEqual(leaf);
+  });
+
+  test("wrong key, tampered bytes and garbage never throw", async () => {
+    const a = await makeKey();
+    const b = await makeKey();
+    const cose = await signAuditAnchorLeaf(leaf, a.privateKey, a.kid);
+    expect(await verifyAuditAnchorLeaf(cose, b.publicKeyRaw)).toBeUndefined();
+    const tampered = cose.slice();
+    tampered[tampered.length - 3] = (tampered[tampered.length - 3] as number) ^ 0x01;
+    expect(await verifyAuditAnchorLeaf(tampered, a.publicKeyRaw)).toBeUndefined();
+    expect(await verifyAuditAnchorLeaf(new Uint8Array([1, 2, 3]), a.publicKeyRaw)).toBeUndefined();
+  });
+
+  test("domain separation: anchor, tree head and receipt signatures are not interchangeable", async () => {
+    const { privateKey, publicKeyRaw, kid } = await makeKey();
+    const anchorCose = await signAuditAnchorLeaf(leaf, privateKey, kid);
+    const head: MerkleTreeHeadData = {
+      treeSize: 2,
+      rootHash: new Uint8Array(32).fill(1),
+      timestamp: "2026-03-01T10:00:00.000Z",
+    };
+    const headCose = await signTreeHead(head, privateKey, kid);
+    // Each signature only verifies in its own domain.
+    expect(await verifySignedTreeHead(anchorCose, publicKeyRaw)).toBeUndefined();
+    expect(await verifyAuditAnchorLeaf(headCose, publicKeyRaw)).toBeUndefined();
+    // The receipt domain uses empty externalAad — neither artifact verifies there.
+    expect(await coseSign1Verify(cborDecodeSign1(anchorCose), publicKeyRaw)).toBe(false);
+    expect(await coseSign1Verify(cborDecodeSign1(headCose), publicKeyRaw)).toBe(false);
+  });
+
+  test("encode/decode round-trip and malformed payloads", () => {
+    expect(decodeAuditAnchorLeaf(encodeAuditAnchorLeaf(leaf))).toEqual(leaf);
+    expect(() => decodeAuditAnchorLeaf(cborEncode("not a map"))).toThrow(RangeError);
+    // Non-decodable bytes throw (a CborDecodeError), never a silent value.
+    expect(() => decodeAuditAnchorLeaf(new Uint8Array([0xff]))).toThrow();
+  });
+
+  test("InMemory log: appendAuditAnchor is idempotent and counted", async () => {
+    const { privateKey } = await makeKey();
+    const log = new InMemoryTransparencyLog(privateKey, "kid-1");
+    expect(log.anchorCount()).toBe(0);
+    await log.append("r-0", new TextEncoder().encode("receipt-0"));
+    const first = await log.appendAuditAnchor(leaf);
+    const again = await log.appendAuditAnchor(leaf);
+    expect(again.seq).toBe(first.seq);
+    expect(log.size()).toBe(2);
+    expect(log.anchorCount()).toBe(1);
+    expect(log.entryByReceiptId(auditAnchorEntryId(42))).toBeDefined();
+    expect(isAuditAnchorEntry(auditAnchorEntryId(42))).toBe(true);
+    expect(isAuditAnchorEntry("r-0")).toBe(false);
+    // A second anchor over a different audit range is a new leaf.
+    await log.appendAuditAnchor({ ...leaf, uptoId: 43 });
+    expect(log.anchorCount()).toBe(2);
+    expect(log.size()).toBe(3);
+  });
+
+  test("mixed tree: receipts and anchors get inclusion proofs against the same head", async () => {
+    const { privateKey } = await makeKey();
+    const log = new InMemoryTransparencyLog(privateKey, "kid-1");
+    await log.append("r-0", new TextEncoder().encode("receipt-0"));
+    await log.appendAuditAnchor(leaf);
+    await log.append("r-1", new TextEncoder().encode("receipt-1"));
+    const head = await log.currentHead();
+    expect(head.treeSize).toBe(3);
+    for (const id of ["r-0", auditAnchorEntryId(42), "r-1"]) {
+      const proof = await log.proofForReceipt(id);
+      expect(proof).toBeDefined();
+      if (proof === undefined) throw new Error("missing proof");
+      const entry = log.entryByReceiptId(id);
+      if (entry === undefined) throw new Error("missing entry");
+      const ok = await verifyInclusionProof(
+        head.rootHash,
+        entry.leafHash,
+        proof.leafIndex,
+        proof.treeSize,
+        proof.nodeHashes.map(hexToBytes),
+        merkleNodeHash,
+      );
+      expect(ok).toBe(true);
+    }
+  });
+
+  test("hydrate() restores anchor entries and their count", async () => {
+    const rows: { receiptId: string; coseBytes: Uint8Array }[] = [];
+    const sink: ReceiptLogSink = {
+      async append(entry) {
+        rows.push({ receiptId: entry.receiptId, coseBytes: entry.coseBytes });
+      },
+      async saveTreeHead() {},
+      async loadEntries() {
+        return rows.map((r) => ({ ...r }));
+      },
+    };
+    const { privateKey } = await makeKey();
+    const before = new InMemoryTransparencyLog(privateKey, "kid-1", sink);
+    await before.append("r-0", new TextEncoder().encode("receipt-0"));
+    await before.appendAuditAnchor(leaf);
+    const rootBefore = bytesToHex((await before.currentHead()).rootHash);
+
+    const after = new InMemoryTransparencyLog(privateKey, "kid-1", sink);
+    expect(await after.hydrate()).toBe(2);
+    expect(after.anchorCount()).toBe(1);
+    expect(bytesToHex((await after.currentHead()).rootHash)).toBe(rootBefore);
+    // The replayed append is idempotent against the hydrated log.
+    const again = await after.appendAuditAnchor(leaf);
+    expect(again.seq).toBe(1);
+    expect(after.anchorCount()).toBe(1);
   });
 });

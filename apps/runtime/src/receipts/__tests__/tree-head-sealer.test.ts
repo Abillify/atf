@@ -61,4 +61,36 @@ describe("tree-head sealer (Req 15.3 periodic signed tree heads)", () => {
     await Bun.sleep(20);
     expect(heads.length).toBe(1); // stopped: no further seals
   });
+
+  test("heads sealed by the timer carry the TSA stamps the log applied", async () => {
+    const pair = (await crypto.subtle.generateKey("Ed25519", true, [
+      "sign",
+      "verify",
+    ])) as CryptoKeyPair;
+    const heads: SignedTreeHead[] = [];
+    const sink: ReceiptLogSink = {
+      async append() {},
+      async saveTreeHead(head) {
+        heads.push(head);
+      },
+    };
+    // The stamper lives on the log (WS13-T08): every sealing path — the
+    // timer here and on-demand sealing on the proof route — stamps alike.
+    const log = new InMemoryTransparencyLog(pair.privateKey, "kid-seal", sink, {
+      enabled: true,
+      async stamp() {
+        return [
+          {
+            token: "bm90LWEtdG9rZW4=",
+            tsaUrl: "https://tsa.invalid",
+            stampedAt: "2026-12-14T17:20:29.000Z",
+          },
+        ];
+      },
+    });
+    await log.append("r-0", bytes(0));
+    const sealer = createTreeHeadSealer(log, 60_000);
+    expect(await sealer.sealIfGrown()).toBe(true);
+    expect(heads[0]?.timestamps?.map((t) => t.tsaUrl)).toEqual(["https://tsa.invalid"]);
+  });
 });
