@@ -947,7 +947,11 @@ export function buildPostureReport(
   // weight, warn status) and is named in the message. Unset = the Runtime
   // was not rendered from a manifest (or the manifest had no overrides).
   {
-    const raw = (ctx.env ?? process.env).ATF_MANIFEST_OVERRIDES ?? "";
+    // Read as `env.NAME` (not `(ctx.env ?? process.env).NAME`) so the
+    // config-reference scan sees the variable and lists it in
+    // docs/CONFIGURATION.md.
+    const env = ctx.env ?? process.env;
+    const raw = env.ATF_MANIFEST_OVERRIDES ?? "";
     const keys = raw
       .split(",")
       .map((k) => k.trim())

@@ -767,6 +767,10 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
   // Peer posture endpoint (WS10-T04): shared by Search, Extract and Gate.
   POSTURE_SERVICE_TOKEN:
     "SECRET. Bearer token that protects GET /health/posture (peer posture report, polled by the Runtime for the deployment score). Unset = the endpoint is disabled (404)",
+  // Written by the manifest renderer, read by the posture report (ADR 0065 §5,
+  // WS10-T02) — operators never set it by hand.
+  ATF_MANIFEST_OVERRIDES:
+    "Set by `atf-config render`, not by hand: comma-separated `target.VAR` keys of every `overrides` entry the deployment manifest applied. The posture report turns each recorded key into the visible `manifest_overrides` warning (escape hatch, ADR 0065 §5)",
   // Shared access control (Search, Extract)
   AUTHN_MODE:
     "API authentication: `disabled`, `token` (API_TOKEN), `oidc` (API_OIDC_ISSUERS) or `token_or_oidc`. Inferred from what is configured when unset; a mode without its credentials fails startup",

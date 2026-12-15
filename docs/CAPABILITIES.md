@@ -1213,9 +1213,181 @@ settings are listed in [CONFIGURATION.md](CONFIGURATION.md) under `ROCKETCHAT_*`
 - **Governance posture report.** `GET /monitoring/posture` (and `cli.ts posture`) list
   which governance controls are active — evidence key, anchors, egress, taint,
   disclosure, policy, receipts, shared state, flow load, audit pseudonym pepper,
-  PII vault, approval gate, authentication mode, replicas — as ok/warn/fail, together
-  with the operational profile, the preset and the production-gate result, so the
-  configured control set is provable at a point in time.
+  PII vault, approval gate, authentication mode, replicas, RLS, approver rules,
+  sandbox, token algorithm, transport, peers — as ok/warn/fail, together with the
+  operational profile, the preset, the weighted [governance posture score](#governance-posture-score)
+  and the production-gate result, so the configured control set is provable at a point
+  in time.
+
+### Governance posture score
+
+The posture report is one number with a written reason. Every active check has a
+severity — `critical` (3), `high` (2), `medium` (1), `info` (0) — and every status a
+factor — `ok` = 1, `warn` = 0.5, `fail` = 0. The score is
+
+`100 × Σ(weight × factor) / Σ(weight)`
+
+rounded to an integer over the scored checks. `info` checks never move it: ADR 0068 D-03
+keeps ATF fully operable — and at the maximal score — without a TSA or witness. A report
+with no scored checks is 100; nothing active cannot be missing. Severity ranks the damage
+a missing control does, not how likely the configuration error is, and an id missing from
+the weight table scores as `medium` — a new check is scored conservatively until someone
+ranks it deliberately.
+
+One function (`buildPostureReport`) produces the number everywhere it appears —
+`GET /monitoring/posture`, `cli.ts posture`, the startup log line
+`posture score=NN critical_failures=[…]`, the metrics `atf_posture_score` and
+`atf_posture_check{id,status}`, the Control security tile, and `atf-doctor` — there is no
+second algorithm to drift. `critical_failures` names the checks with severity `critical`
+and status `fail`: tenant isolation, authentication, evidence signatures, taint
+enforcement, flow loading. `POSTURE_MIN_SCORE` (0–100, unset by default) turns the score
+into a gate — below the threshold the Runtime refuses to start in the production profile
+and warns elsewhere. Manifest `overrides` lower the score visibly through the
+`manifest_overrides` check (ADR 0065 §5). The Control security tile links each failing
+check to its section below by id.
+
+#### Check: evidence_key
+
+`EVIDENCE_SIGNING_KEY` (Ed25519) configured → ok: anchors, evidence bundles and erasure
+receipts verify offline via the evidence JWKS. HMAC secret only → warn: third parties
+cannot verify independently. Neither → fail: nothing is signed.
+
+#### Check: anchors
+
+`AUDIT_ANCHOR_FILE` set → ok: signed audit-chain checkpoints persist outside the audit
+database and survive restarts; unset → warn: checkpoints live in memory only.
+
+#### Check: timestamps
+
+Informational (weight 0). Reports the RFC 3161 setup: no `TSA_URLS` (supported —
+independence then comes from a witness), `TSA_URLS` without `TSA_TRUST_ANCHORS_FILE`
+(stamping fails closed), or TSAs with a trust-anchor file (every anchor and tree head is
+stamped with verified tokens).
+
+#### Check: independent_witness
+
+Informational (weight 0). Ok when a witness signature is younger than three anchor
+intervals or a verified timestamp comes from a trust anchor this deployment does not
+operate; otherwise reports how to get one (`scripts/atf-witness.ts`, ADR 0068).
+
+#### Check: egress
+
+`EGRESS_ALLOWED_HOSTS` lists destinations → ok; empty → warn: every public host is a
+permitted guarded destination (private and metadata ranges stay blocked).
+
+#### Check: taint
+
+`TAINT_WRITE_TOOLS_REQUIRE_APPROVAL` active → ok: tainted executions cannot trigger side
+effects unchecked; disabled → fail — write tools run unapproved even when tainted.
+
+#### Check: disclosure
+
+`AI_DISCLOSURE=field|header` → ok: completions carry the machine-readable AI disclosure
+(EU AI Act Art. 50); off → warn.
+
+#### Check: policy
+
+A valid `compliance-policy.yaml` loaded → ok; none loaded with
+`COMPLIANCE_POLICY_REQUIRED=true` → fail; none loaded without the requirement → warn:
+data-class residency and provider rules are not enforced.
+
+#### Check: receipts
+
+`DECISION_RECEIPTS_ENABLED` with `RECEIPT_SIGNING_KEY` → ok; enabled without the key →
+fail (receipts cannot carry a verifiable signature); off → warn.
+
+#### Check: shared_state
+
+`REDIS_URL` or `DATABASE_URL` configured → ok: rate limit, semaphore, approval log,
+history and semantic cache are shared across replicas; neither → warn: they diverge per
+replica.
+
+#### Check: flow_load
+
+All flow files loaded → ok; any failed load → fail: those flows are unavailable and their
+controls inactive.
+
+#### Check: audit_pseudonym_pepper
+
+`AUDIT_PSEUDONYM_PEPPER` set → ok: erasure and policy audit entries carry keyed (HMAC)
+pseudonyms; unset → warn: unkeyed SHA-256 anyone who guesses an identifier can recompute.
+
+#### Check: pii_vault
+
+`PII_VAULT_ENABLED=true` → ok: detected personal data is tokenised before it reaches a
+provider; off → warn: it reaches providers in clear text.
+
+#### Check: approval_gate
+
+`APPROVAL_GATE_ENABLED=true` → ok: tools that require approval wait for a human decision;
+off → warn: none does.
+
+#### Check: auth_mode
+
+`AUTHN_MODE=disabled` → fail in the production profile, warn elsewhere: every caller is
+accepted without authentication. Any configured mode → ok.
+
+#### Check: replicas
+
+`REPLICAS>1` without `REDIS_URL` → fail: rate limits, semaphores and caches diverge;
+with `REDIS_URL` → warn: the media store and the receipts transparency log still exist
+per replica; a single replica → ok.
+
+#### Check: transport
+
+Server TLS (`TLS_CERT_FILE`/`TLS_KEY_FILE`) with sender-bound transaction tokens
+(`TRANSACTION_TOKEN_BINDING=mtls|dpop`) → ok. TLS without sender binding, sender binding
+over plain HTTP, or plain HTTP with no tokens → warn each with the concrete gap (ADR 0070;
+ingress/mesh TLS termination stays a valid deployment, so this never fails).
+
+#### Check: peer_versions
+
+Present only when `PEER_HEALTH_URLS` are configured. Ok when every peer is within the
+product window and speaks compatible contract wire versions; warn while probing or on a
+supported deviation; fail when a peer speaks a wire version this instance cannot (ADR 0066).
+
+#### Check: peer_posture
+
+Present only when `POSTURE_PEER_URLS` are configured. The Runtime polls each peer's
+`GET /health/posture` (Bearer `POSTURE_SERVICE_TOKEN`, no details without auth): all
+peers clean → ok; unreachable, down, or not wired for posture → warn; a peer reporting a
+failing check → fail — its security state is part of this deployment's score (WS-10).
+
+#### Check: rls
+
+Row level security enabled and required (defaults, ADR 0061) → ok;
+`TENANT_RLS_REQUIRED=false` → warn: a superuser connection starts without proving
+enforcement; `TENANT_RLS_ENABLED=false` → fail with tenant isolation on (separation then
+rests on application code alone), warn for a verified single-tenant database.
+
+#### Check: approver_rules
+
+Present once the WS-05 startup scan has run: it judges every declared approver rule
+against this deployment (verifiable approvers, `min>1` without a shared store, …).
+All enforceable → ok; findings to review → warn; a rule that cannot be enforced → fail.
+
+#### Check: sandbox
+
+`SANDBOX_ENABLED=false` → ok: no code-execution surface outside a sandbox (tools
+requiring one are unavailable). Enabled through the runner sidecar → ok (ADR 0064).
+`SANDBOX_MODE=direct` → warn: the Runtime holds the container daemon. Sandbox network
+without `SANDBOX_NETWORK_ALLOWLIST` → warn: unrestricted egress from a container holding
+a user's workspace.
+
+#### Check: token_algorithm
+
+Transaction tokens signed with EdDSA/ES256 (`TRANSACTION_SIGNING_KEY`) → ok: verifiers
+use the published JWKS, no shared secret. Legacy HS256 (`AGENT_TRANSACTION_SECRET`) →
+warn: every verifier must hold the secret. An asymmetric `TRANSACTION_SIGNING_ALG`
+without its key, or an unknown algorithm → fail: issuance would fail (ADR 0063). No
+tokens configured → ok.
+
+#### Check: manifest_overrides
+
+Every `overrides` entry the deployment manifest applied is recorded by the renderer in
+`ATF_MANIFEST_OVERRIDES` (comma-separated `target.VAR` keys) and named here → warn until
+reviewed; unset → ok: every variable comes from a validated default (ADR 0065 §5).
+
 
 ## Operator interface
 

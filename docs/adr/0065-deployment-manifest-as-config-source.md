@@ -91,3 +91,45 @@ a second configuration source the services read at runtime?
 - Fields owned by other workstreams (peer health probing per ADR 0066, posture
   scoring) are adopted as manifest fields where they already have environment
   variables, without inventing new ones.
+
+## Amendment (2026-12-15): the posture score and the visible escape hatch
+
+Decision 5 promised that every manifest `overrides` entry stays visible. WS-10
+implements that visibility as a weighted score over the posture checks, and the
+implementation settled three design questions this ADR records.
+
+**The score is one function, weighted by damage.** `buildPostureReport` is the
+single source of the number: the HTTP route, `cli.ts posture`, the startup log,
+the Prometheus metrics, the Control security tile and `atf-doctor` all read the
+same report — a second scoring implementation would drift from the checks it
+claims to summarise. Each check carries a severity (`critical` 3, `high` 2,
+`medium` 1, `info` 0) and each status a factor (`ok` 1, `warn` 0.5, `fail` 0);
+the score is `100 × Σ(weight × factor) / Σ(weight)`, rounded. Severity ranks
+the damage a missing control does, not the likelihood of misconfiguration, and
+an id absent from the weight table scores `medium` so a new check is
+conservative until ranked deliberately. `info` weight 0 implements ADR 0068
+D-03: a deployment without TSA or witness keeps the maximal score — the
+independence ladder stays an operator choice, never a score penalty.
+
+**`ATF_MANIFEST_OVERRIDES` is how §5 becomes machine-visible.** The renderer
+writes the applied `overrides` keys (`target.VAR`, comma-separated) into the
+Runtime's environment; the posture report turns a non-empty value into the
+`manifest_overrides` check (medium, warn, keys named in the message), so an
+override replaces a validated default *and* lowers the score until reviewed.
+The variable is written by `atf-config render`, never set by hand. One
+consequence for the generated reference: `docs/CONFIGURATION.md` is built by
+scanning source for environment reads, so the posture code reads the variable
+as `env.ATF_MANIFEST_OVERRIDES` — a destructured or computed access would hide
+a real operator-facing variable from the reference.
+
+**The deployment, not just the process, is scored.** A Runtime that alone looks
+hardened says nothing about its Search or Gate, so peers expose
+`GET /health/posture` (Bearer `POSTURE_SERVICE_TOKEN`; without the token the
+route is 404, never unauthenticated detail) and the Runtime polls
+`POSTURE_PEER_URLS` for the `peer_posture` check. An unreachable peer is warn,
+never fail — a peer being down is not this deployment's security failure —
+while a peer reporting a failing check is fail: its state is part of the score.
+`POSTURE_MIN_SCORE` (0–100, unset) closes the loop for operators who want the
+number to bind: below the threshold the Runtime refuses to start in the
+production profile and warns elsewhere, keeping the default deployment
+byte-identical to a pre-score one.
