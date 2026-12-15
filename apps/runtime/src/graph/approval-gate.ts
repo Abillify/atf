@@ -363,6 +363,15 @@ export interface ResolvedApproval {
   /** Execution the approval belonged to — used to scope the decision to one run. */
   executionId?: string;
   /**
+   * Caller-scoping key mirrored from {@link ApprovalRequest.ownerKey} —
+   * SHA-256 of the bearer that triggered the execution. Retained so a
+   * caller-scoped consumer (the AG-UI resume run, ADR 0072 decision 4) can
+   * still recognise a settled approval as its own after the pending record
+   * is gone. Absent where the producing layer did not carry it (distributed
+   * mirrors); such records stay invisible to caller-scoped reads.
+   */
+  ownerKey?: string;
+  /**
    * Arguments the tool was to be called with (credentials are never included).
    * Retained so a dashboard can disambiguate multiple same-tool calls in one
    * node (e.g. eight cancel_booking calls) by matching on the exact args.
@@ -1080,6 +1089,7 @@ class ApprovalRegistryImpl implements ApprovalRegistry {
       tool: pending.tool,
       nodeId: pending.nodeId,
       executionId: pending.executionId,
+      ...(pending.ownerKey !== undefined ? { ownerKey: pending.ownerKey } : {}),
       args: pending.args,
       ...(decision.signature !== undefined
         ? { signature: decision.signature }

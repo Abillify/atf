@@ -45,6 +45,76 @@ export interface AgUiRunInputOut {
 	ignored: string[];
 }
 
+/**
+ * One entry of an AG-UI `resume[]` (ADR 0072, decision 4). The payload is an
+ * UNVERIFIED hint — it never decides the approval; the approval API does,
+ * under verified identity and the ADR 0060 quorum.
+ */
+export interface AgUiResumeEntry {
+	interruptId: string;
+	status: "resolved" | "cancelled";
+	payload?: unknown;
+}
+
+/** A translated resume run: re-attach to a pending approval, no execution. */
+export interface AgUiResumeInputOut {
+	kind: "resume";
+	threadId: string;
+	runId: string;
+	resume: AgUiResumeEntry[];
+	/** Fields the resume path drops, named for `X-ATF-Ignored-Fields`. */
+	ignored: string[];
+}
+
+/** A translated normal run: execute through the chat pipeline. */
+export interface AgUiNormalInputOut {
+	kind: "run";
+	/** The Chat Completions request to run through the unchanged pipeline. */
+	request: ChatCompletionRequest;
+	/** Fields the pipeline drops, named for `X-ATF-Ignored-Fields`. */
+	ignored: string[];
+}
+
+export type AgUiTranslatedInput = AgUiNormalInputOut | AgUiResumeInputOut;
+
+/**
+ * Validates `resume[]` (ADR 0072 decision 4). Fail-closed: a malformed entry
+ * is a 400 naming the field, never a silently ignored continuation hint.
+ */
+function parseResume(value: unknown): AgUiResumeEntry[] {
+	if (!Array.isArray(value) || value.length === 0) {
+		throw new AgUiRequestError("resume must be a non-empty array.");
+	}
+	const seen = new Set<string>();
+	return value.map((item) => {
+		if (!isRecord(item)) {
+			throw new AgUiRequestError("Each resume entry must be an object.");
+		}
+		const interruptId = nonEmptyString(item.interruptId);
+		if (interruptId === undefined) {
+			throw new AgUiRequestError(
+				"Each resume entry needs a non-empty interruptId.",
+			);
+		}
+		if (seen.has(interruptId)) {
+			throw new AgUiRequestError(
+				`Duplicate interruptId "${interruptId}" in resume.`,
+			);
+		}
+		seen.add(interruptId);
+		if (item.status !== "resolved" && item.status !== "cancelled") {
+			throw new AgUiRequestError(
+				'resume status must be "resolved" or "cancelled".',
+			);
+		}
+		return {
+			interruptId,
+			status: item.status,
+			...(item.payload !== undefined ? { payload: item.payload } : {}),
+		};
+	});
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -240,7 +310,7 @@ function translateMessage(message: unknown): ChatMessage | undefined {
  * Completions body. Throws `AgUiRequestError` (→ HTTP 400, before any run
  * starts) for anything the pipeline cannot honour faithfully.
  */
-export function translateRunInput(body: unknown): AgUiRunInputOut {
+export function translateRunInput(body: unknown): AgUiTranslatedInput {
 	if (!isRecord(body)) {
 		throw new AgUiRequestError("Request body must be a JSON object.");
 	}
@@ -253,16 +323,32 @@ export function translateRunInput(body: unknown): AgUiRunInputOut {
 		throw new AgUiRequestError("runId is required and must be non-empty.");
 	}
 	checkProtocolVersion(body.protocolVersion);
-	if (!Array.isArray(body.messages)) {
+	const hasResume = body.resume !== undefined && body.resume !== null;
+	if (!hasResume && !Array.isArray(body.messages)) {
 		throw new AgUiRequestError("messages is required and must be an array.");
 	}
-	// A resume run re-attaches to an interrupted execution; until the interrupt
-	// flow exists (ADR 0072 decision 4), accepting `resume` would silently
-	// start a fresh run the client believes is a continuation.
-	if (body.resume !== undefined && body.resume !== null) {
-		throw new AgUiRequestError(
-			"resume runs are not supported yet; approval decisions go through the approval API (ADR 0072).",
-		);
+	// A resume run (ADR 0072, decision 4) re-attaches to the still-pending
+	// execution behind an approval interrupt instead of starting a new one.
+	// It never decides the approval: the payload is recorded as an unverified
+	// hint and the decision stays with the approval API, where the approver's
+	// identity is verified and the ADR 0060 quorum is enforced.
+	if (hasResume) {
+		const ignored: string[] = [];
+		if (Array.isArray(body.messages) && body.messages.length > 0) {
+			ignored.push("messages");
+		}
+		if (body.state !== undefined && body.state !== null) ignored.push("state");
+		if (body.tools !== undefined && body.tools !== null) ignored.push("tools");
+		if (body.context !== undefined && body.context !== null) {
+			ignored.push("context");
+		}
+		return {
+			kind: "resume",
+			threadId,
+			runId,
+			resume: parseResume(body.resume),
+			ignored,
+		};
 	}
 
 	const ignored: string[] = [];
@@ -309,7 +395,11 @@ export function translateRunInput(body: unknown): AgUiRunInputOut {
 
 	const messages: ChatMessage[] = [];
 	let droppedActivity = 0;
-	for (const message of body.messages) {
+	// The resume branch above returned otherwise; the check at the top of this
+	// function guarantees an array here, but TS cannot narrow through the
+	// `hasResume` flag, so the array test repeats.
+	const messageList = Array.isArray(body.messages) ? body.messages : [];
+	for (const message of messageList) {
 		const translated = translateMessage(message);
 		if (translated === undefined) {
 			droppedActivity += 1;
@@ -332,7 +422,7 @@ export function translateRunInput(body: unknown): AgUiRunInputOut {
 		if (body.tools.length > 0) request.tools = translateTools(body.tools);
 	}
 
-	return { request, ignored };
+	return { kind: "run", request, ignored };
 }
 
 /** OpenAI-shaped error body for pre-run refusals (binding: HTTP status). */

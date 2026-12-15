@@ -9,6 +9,12 @@
  */
 import { describe, expect, it } from "bun:test";
 import { Hono } from "hono";
+import type {
+	ApprovalRegistry,
+	PendingApproval,
+	ResolvedApproval,
+} from "../../graph/approval-gate.js";
+import { approvalProgressBus } from "../../graph/approval-progress-bus.js";
 import type { FlowRegistry } from "../../graph/flow-parser.js";
 import type { GraphEngineService } from "../../graph/graph-engine.js";
 import type { AuthContext } from "../../middleware/auth.js";
@@ -17,12 +23,14 @@ import { AgUiEventTranslator } from "../../streaming/ag-ui-adapter.js";
 import type { FlowDefinition } from "../../types/flow.js";
 import type { RequestContext } from "../../types/monitoring.js";
 import type { ChatCompletionChunk, ChatMessage } from "../../types/openai.js";
+import type { AgUiNormalInputOut } from "../ag-ui/translate.js";
 import {
 	AgUiRequestError,
 	agUiErrorEnvelope,
 	translateRunInput,
 } from "../ag-ui/translate.js";
 import { createAgUiRouter } from "../ag-ui.js";
+import { ownerKeyOf } from "../approvals-mine.js";
 import { createChatRouter } from "../chat.js";
 
 const FLOW: FlowDefinition = {
@@ -113,6 +121,7 @@ function app(
 	reg: FlowRegistry,
 	eng: GraphEngineService,
 	withAuth = false,
+	approvalGate?: ApprovalRegistry,
 ): Hono<AuthContext> {
 	const a = new Hono<AuthContext>();
 	if (withAuth) {
@@ -125,7 +134,10 @@ function app(
 	}
 	const chat = createChatRouter(reg, eng);
 	a.route("/", chat);
-	a.route("/", createAgUiRouter(chat));
+	a.route(
+		"/",
+		createAgUiRouter(chat, approvalGate !== undefined ? { approvalGate } : {}),
+	);
 	return a;
 }
 
@@ -135,6 +147,13 @@ function post(body: unknown, headers: Record<string, string> = {}): Request {
 		headers: { "content-type": "application/json", ...headers },
 		body: JSON.stringify(body),
 	});
+}
+
+/** Narrow a translated input to the normal (executing) run. */
+function runOf(body: Record<string, unknown>): AgUiNormalInputOut {
+	const out = translateRunInput(body);
+	if (out.kind !== "run") throw new Error("expected a normal run");
+	return out;
 }
 
 /** Minimal valid RunAgentInput for the fake flow. */
@@ -170,9 +189,35 @@ function parseEvents(text: string): Record<string, unknown>[] {
 	return out;
 }
 
+/**
+ * Read the stream incrementally until one event matches `until`, then
+ * disconnect (exercising the abort path). For streams that would otherwise
+ * keep observing until the gate deadline.
+ */
+async function eventsUntil(
+	res: Response,
+	until: (event: Record<string, unknown>) => boolean,
+): Promise<Record<string, unknown>[]> {
+	const reader = res.body?.getReader();
+	if (reader === undefined) throw new Error("expected a stream body");
+	const decoder = new TextDecoder();
+	let text = "";
+	for (;;) {
+		const { value, done } = await reader.read();
+		if (done) break;
+		text += decoder.decode(value, { stream: true });
+		const events = parseEvents(text);
+		if (events.some(until)) {
+			await reader.cancel();
+			return events;
+		}
+	}
+	return parseEvents(text);
+}
+
 describe("translateRunInput", () => {
 	it("maps threadId, runId, model and messages", () => {
-		const { request, ignored } = translateRunInput(runInput());
+		const { request, ignored } = runOf(runInput());
 		expect(request.model).toBe("support");
 		expect(request.stream).toBe(true);
 		expect(request.metadata?.conversation_id).toBe("thread-1");
@@ -232,16 +277,68 @@ describe("translateRunInput", () => {
 		).toThrow("MAJOR.MINOR");
 	});
 
-	it("refuses resume runs until the interrupt flow exists", () => {
+	it("translates a resume run without executing (ADR 0072 decision 4)", () => {
+		const out = translateRunInput(
+			runInput({
+				resume: [
+					{
+						interruptId: "ap-1",
+						status: "resolved",
+						payload: { approved: true },
+					},
+				],
+				messages: [{ role: "user", content: "ignored" }],
+				tools: [{ name: "x" }],
+				state: { a: 1 },
+				context: [{ description: "d", value: "v" }],
+			}),
+		);
+		expect(out.kind).toBe("resume");
+		if (out.kind !== "resume") return;
+		expect(out.threadId).toBe("thread-1");
+		expect(out.runId).toBe("run-1");
+		expect(out.resume).toEqual([
+			{ interruptId: "ap-1", status: "resolved", payload: { approved: true } },
+		]);
+		expect(out.ignored).toEqual(["messages", "state", "tools", "context"]);
+	});
+
+	it("refuses malformed resume entries fail-closed", () => {
+		expect(() => translateRunInput(runInput({ resume: [] }))).toThrow(
+			"non-empty array",
+		);
+		expect(() =>
+			translateRunInput(runInput({ resume: [{ status: "resolved" }] })),
+		).toThrow("interruptId");
 		expect(() =>
 			translateRunInput(
-				runInput({ resume: [{ interruptId: "i", status: "resolved" }] }),
+				runInput({ resume: [{ interruptId: "i", status: "yep" }] }),
 			),
-		).toThrow("resume runs are not supported yet");
+		).toThrow("resolved");
+		expect(() =>
+			translateRunInput(
+				runInput({
+					resume: [
+						{ interruptId: "i", status: "resolved" },
+						{ interruptId: "i", status: "cancelled" },
+					],
+				}),
+			),
+		).toThrow("Duplicate");
+	});
+
+	it("a resume run needs no messages array", () => {
+		const body = runInput({
+			resume: [{ interruptId: "i", status: "cancelled" }],
+		});
+		delete body.messages;
+		const out = translateRunInput(body);
+		expect(out.kind).toBe("resume");
+		expect(out.ignored).toEqual([]);
 	});
 
 	it("maps developer to system and strips activity messages", () => {
-		const { request, ignored } = translateRunInput(
+		const { request, ignored } = runOf(
 			runInput({
 				messages: [
 					{ role: "developer", content: "Be brief." },
@@ -258,7 +355,7 @@ describe("translateRunInput", () => {
 	});
 
 	it("maps assistant toolCalls and tool results", () => {
-		const { request } = translateRunInput(
+		const { request } = runOf(
 			runInput({
 				messages: [
 					{ role: "user", content: "weather?" },
@@ -304,7 +401,7 @@ describe("translateRunInput", () => {
 	});
 
 	it("maps text and image content parts; refuses the rest fail-closed", () => {
-		const { request } = translateRunInput(
+		const { request } = runOf(
 			runInput({
 				messages: [
 					{
@@ -339,7 +436,7 @@ describe("translateRunInput", () => {
 	});
 
 	it("carries variables, context and extra forwardedProps; ignores state", () => {
-		const { request, ignored } = translateRunInput(
+		const { request, ignored } = runOf(
 			runInput({
 				forwardedProps: {
 					model: "support",
@@ -359,7 +456,7 @@ describe("translateRunInput", () => {
 	});
 
 	it("maps frontend tools to OpenAI function tools", () => {
-		const { request } = translateRunInput(
+		const { request } = runOf(
 			runInput({
 				tools: [
 					{
@@ -817,6 +914,276 @@ describe("POST /v1/ag-ui", () => {
 		);
 		expect(ok.status).toBe(200);
 		await ok.body?.cancel();
+	});
+});
+
+/**
+ * A caller-scoped approval registry stub for resume runs. Only the reads the
+ * resume route performs are implemented; every deciding method is a spy that
+ * must never be called (ADR 0072 decision 4).
+ */
+interface FakeGate {
+	gate: ApprovalRegistry;
+	calls: { submitDecision: number; resolve: number };
+}
+
+function fakeGate(
+	pendings: PendingApproval[],
+	resolved: Map<string, ResolvedApproval>,
+	timeoutMs = 200,
+): FakeGate {
+	const calls = { submitDecision: 0, resolve: 0 };
+	const gate: ApprovalRegistry = {
+		enabled: true,
+		globalPatterns: [],
+		timeoutMs,
+		requires: () => true,
+		request: async () => {
+			throw new Error("unused");
+		},
+		resolve: () => {
+			calls.resolve++;
+			return false;
+		},
+		submitDecision: async () => {
+			calls.submitDecision++;
+			return { status: "unknown" };
+		},
+		listPending: () => pendings,
+		listResolved: () => [...resolved.values()],
+		getResolved: (id) => resolved.get(id),
+	};
+	return { gate, calls };
+}
+
+function pendingApproval(
+	overrides: Partial<PendingApproval> = {},
+): PendingApproval {
+	return {
+		id: "ap-1",
+		executionId: "exec-1",
+		nodeId: "n1",
+		tool: "crm/cancel_booking",
+		args: { booking_id: "B-1" },
+		requestedAt: new Date().toISOString(),
+		ownerKey: ownerKeyOf("header.payload.sig"),
+		...overrides,
+	};
+}
+
+function resumeBody(interruptId: string, payload: unknown = undefined) {
+	return runInput({
+		resume: [
+			{
+				interruptId,
+				status: "resolved",
+				...(payload === undefined ? {} : { payload }),
+			},
+		],
+	});
+}
+
+describe("POST /v1/ag-ui resume runs (ADR 0072 decision 4)", () => {
+	it("refuses resume runs with 409 when the approval gate is disabled", async () => {
+		const res = await app(registry(), engine({})).fetch(
+			post(resumeBody("ap-1")),
+		);
+		expect(res.status).toBe(409);
+		const body = (await res.json()) as { error: { message: string } };
+		expect(body.error.message).toContain("approval gate");
+	});
+
+	it("streams the pending state and finishes without deciding", async () => {
+		const p = pendingApproval();
+		const { gate, calls } = fakeGate([p], new Map());
+		const seen: Seen = {};
+		const res = await app(registry(), engine(seen), false, gate).fetch(
+			post(resumeBody("ap-1", { approved: true, note: "ok" })),
+		);
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toContain("text/event-stream");
+		// A still-pending approval keeps the stream observing until the gate's
+		// own deadline; read the first snapshot and disconnect (which also
+		// exercises the abort path). The RUN_FINISHED path is covered by the
+		// settled tests below.
+		const events = await eventsUntil(res, (e) => e.type === "STATE_SNAPSHOT");
+		expect(events.map((e) => e.type)).toEqual([
+			"RUN_STARTED",
+			"STATE_SNAPSHOT",
+		]);
+		expect(events[1]).toMatchObject({
+			type: "STATE_SNAPSHOT",
+			snapshot: {
+				atf: {
+					resume: [
+						{
+							interrupt_id: "ap-1",
+							status: "pending",
+							tool: "crm/cancel_booking",
+							args: { booking_id: "B-1" },
+							quorum: { needed: 1, received: 0 },
+						},
+					],
+				},
+			},
+		});
+		// The run never touched the execution pipeline, and the payload that
+		// looks like a decision decided nothing (ADR 0072 decision 4).
+		expect(seen.flowId).toBeUndefined();
+		expect(calls.submitDecision).toBe(0);
+		expect(calls.resolve).toBe(0);
+	});
+
+	it("reports a settled approval and ends the stream", async () => {
+		const resolved = new Map<string, ResolvedApproval>([
+			[
+				"ap-9",
+				{
+					id: "ap-9",
+					approved: true,
+					tool: "crm/cancel_booking",
+					ownerKey: ownerKeyOf("header.payload.sig"),
+					requestedAt: "2026-12-15T10:00:00.000Z",
+					decidedAt: "2026-12-15T10:00:05.000Z",
+				},
+			],
+		]);
+		const { gate, calls } = fakeGate([], resolved);
+		const res = await app(registry(), engine({}), false, gate).fetch(
+			post(resumeBody("ap-9")),
+		);
+		expect(res.status).toBe(200);
+		const events = await eventsOf(res);
+		expect(events.map((e) => e.type)).toEqual([
+			"RUN_STARTED",
+			"STATE_SNAPSHOT",
+			"RUN_FINISHED",
+		]);
+		expect(events[1]).toMatchObject({
+			snapshot: {
+				atf: {
+					resume: [
+						{
+							interrupt_id: "ap-9",
+							status: "approved",
+							decided_at: "2026-12-15T10:00:05.000Z",
+						},
+					],
+				},
+			},
+		});
+		expect(calls.submitDecision).toBe(0);
+	});
+
+	it("re-observes a pending approval until the approval API settles it", async () => {
+		const p = pendingApproval();
+		const pendings = [p];
+		const resolved = new Map<string, ResolvedApproval>();
+		const { gate, calls } = fakeGate(pendings, resolved, 50);
+		// Settle through the resolved log only — the resume stream must notice
+		// by polling, exactly as a decision made on the approval API would.
+		const settle = setTimeout(() => {
+			pendings.length = 0;
+			resolved.set("ap-1", {
+				id: "ap-1",
+				approved: false,
+				timedOut: true,
+				ownerKey: ownerKeyOf("header.payload.sig"),
+				decidedAt: "2026-12-15T10:01:00.000Z",
+			});
+		}, 60);
+		const res = await app(registry(), engine({}), false, gate).fetch(
+			post(resumeBody("ap-1")),
+		);
+		const events = await eventsOf(res);
+		clearTimeout(settle);
+		const snapshots = events.filter((e) => e.type === "STATE_SNAPSHOT");
+		expect(snapshots.length).toBeGreaterThan(1);
+		expect(snapshots[0]).toMatchObject({
+			snapshot: { atf: { resume: [{ status: "pending" }] } },
+		});
+		expect(snapshots[snapshots.length - 1]).toMatchObject({
+			snapshot: {
+				atf: {
+					resume: [
+						{
+							interrupt_id: "ap-1",
+							status: "denied",
+							timed_out: true,
+						},
+					],
+				},
+			},
+		});
+		expect(events[events.length - 1].type).toBe("RUN_FINISHED");
+		expect(calls.submitDecision).toBe(0);
+	});
+
+	it("pushes partial-quorum progress from the approval progress bus", async () => {
+		const p = pendingApproval({
+			rule: { approvers: { min: 2 }, scopes: [] },
+			ownerSubject: "subject:requester",
+		});
+		const { gate } = fakeGate([p], new Map(), 400);
+		const res = await app(registry(), engine({}), false, gate).fetch(
+			post(resumeBody("ap-1")),
+		);
+		// Consume until the first snapshot: the emitter is registered before
+		// that write, so the vote admitted afterwards cannot be missed.
+		const reader = res.body?.getReader();
+		if (reader === undefined) throw new Error("expected a stream body");
+		const decoder = new TextDecoder();
+		let text = "";
+		for (;;) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			text += decoder.decode(value, { stream: true });
+			if (text.includes("STATE_SNAPSHOT")) break;
+		}
+		// A vote admitted elsewhere for this execution must reach this stream.
+		approvalProgressBus.emit(p, { received: 1, needed: 2 });
+		for (;;) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			text += decoder.decode(value, { stream: true });
+			if (text.includes("atf:approval_progress")) {
+				await reader.cancel();
+				break;
+			}
+		}
+		const events = parseEvents(text);
+		const progress = events.filter(
+			(e) => e.type === "CUSTOM" && e.name === "atf:approval_progress",
+		);
+		expect(progress.length).toBe(1);
+		expect(progress[0]?.value).toEqual({
+			id: "ap-1",
+			received: 1,
+			needed: 2,
+		});
+	});
+
+	it("answers 404 identically for unknown and foreign approvals", async () => {
+		const foreign = pendingApproval({
+			id: "ap-other",
+			ownerKey: ownerKeyOf("someone.elses.token"),
+		});
+		const { gate } = fakeGate([foreign], new Map());
+		const testApp = app(registry(), engine({}), false, gate);
+		const unknown = await testApp.fetch(post(resumeBody("ap-nope")));
+		const other = await testApp.fetch(post(resumeBody("ap-other")));
+		expect(unknown.status).toBe(404);
+		expect(other.status).toBe(404);
+		// One indistinguishable answer: the resume path cannot probe.
+		expect(await unknown.json()).toEqual(await other.json());
+	});
+
+	it("requires authentication before observing anything", async () => {
+		const { gate } = fakeGate([pendingApproval()], new Map());
+		const res = await app(registry(), engine({}), true, gate).fetch(
+			post(resumeBody("ap-1")),
+		);
+		expect(res.status).toBe(401);
 	});
 });
 

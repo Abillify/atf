@@ -19,14 +19,38 @@
  * they established is handed to the inner request unchanged (middleware reuse,
  * not duplication — ADR 0072, decision 1).
  *
+ * A resume run (`resume: [{ interruptId, status, payload }]`, ADR 0072
+ * decision 4) does NOT execute anything: the route looks the interrupt up on
+ * the approval registry — scoped to the verified caller exactly like
+ * `/v1/approvals/mine` — records the payload as an unverified hint, and
+ * streams the approval's state until the approval API settles it. It never
+ * calls `submitDecision`/`resolve`: an SSE body carries no verified identity,
+ * so only the approval API (or a capability link) decides, under the ADR 0060
+ * quorum. Continuation chunks (the tool result, the final answer) stay on the
+ * original run's stream — the resume stream observes and reports, it does not
+ * take over the execution.
+ *
  * Per the 1.0 binding: errors before the run starts are plain HTTP status
  * codes; once the stream is open, failures are `RUN_ERROR` events inside it.
  *
  * No `any` at module boundaries.
  */
 
+import type { Context } from "hono";
 import { Hono } from "hono";
 import { stream } from "hono/streaming";
+import type {
+	ApprovalRegistry,
+	PendingApproval,
+	ResolvedApproval,
+} from "../graph/approval-gate.js";
+import {
+	approvalRequesterOf,
+	approvalSubjectFields,
+	effectiveRuleOf,
+} from "../graph/approval-gate.js";
+import { approvalProgressBus } from "../graph/approval-progress-bus.js";
+import { quorumSummary } from "../graph/approver-quorum.js";
 import type { AuthContext } from "../middleware/auth.js";
 import {
 	API_KEY_IDENTITY_KEY,
@@ -35,13 +59,16 @@ import {
 	TOKEN_KEY,
 	TRACE_CONTEXT_KEY,
 } from "../middleware/auth.js";
+import type { Logger } from "../observability/logger.js";
 import { AgUiEventTranslator } from "../streaming/ag-ui-adapter.js";
 import {
 	AgUiRequestError,
-	type AgUiRunInputOut,
+	type AgUiResumeInputOut,
+	type AgUiTranslatedInput,
 	agUiErrorEnvelope,
 	translateRunInput,
 } from "./ag-ui/translate.js";
+import { ownerKeyOf, ownsBySubject } from "./approvals-mine.js";
 
 /** The request variables the inner chat request must see unchanged. */
 type ForwardedVars = Partial<AuthContext["Variables"]>;
@@ -55,12 +82,115 @@ const FORWARDED_RESPONSE_HEADERS = [
 	"idempotent-replayed",
 ];
 
+export interface AgUiRouterDeps {
+	/**
+	 * The approval registry behind the approval API. A resume run observes it
+	 * (pending / resolved state, partial quorums) but never decides through
+	 * it — decisions stay on the approval routes with verified identity
+	 * (ADR 0072, decision 4). Absent ≡ resume runs refuse with 409.
+	 */
+	approvalGate?: ApprovalRegistry;
+	/** Server log for the unverified-hint record (payload shape, not content). */
+	logger?: Logger;
+}
+
+/** How long a resume stream keeps observing a pending approval, past the
+ * gate's own auto-deny deadline. The gate fail-closes at `timeoutMs`; the
+ * extra window covers a settle racing the poll. */
+const RESUME_OBSERVE_SLACK_MS = 5_000;
+/** Poll interval for settlement (progress arrives via the bus; the settle of
+ * a single-approver approval fires no bus event, so polling is required). */
+const RESUME_POLL_MS = 250;
+
+/** One validated resume entry paired with the approval it refers to. */
+interface ResumeTarget {
+	entry: AgUiResumeInputOut["resume"][number];
+	pending?: PendingApproval;
+	resolved?: ResolvedApproval;
+	/**
+	 * The approval settled outside this caller's visibility (resolved-record
+	 * cap, or a replica whose mirror did not carry the owner key). Reported
+	 * as `unknown` — the state is not guessed.
+	 */
+	gone?: boolean;
+}
+
+/** Caller-scoped match of a settled approval (mirrors the pending match:
+ * same bearer, or the same verified person under a refreshed token). A
+ * resolved record without `ownerKey`/`requester` (a distributed mirror that
+ * did not carry them) stays invisible — fail-closed. */
+function resolvedOwnedBy(
+	ctx: Context<AuthContext>,
+	key: string,
+	resolved: ResolvedApproval,
+): boolean {
+	if (resolved.ownerKey !== undefined && resolved.ownerKey === key) return true;
+	const principal = ctx.get(AUTH_PRINCIPAL_KEY);
+	const requesterSubject = resolved.requester?.subject;
+	if (principal?.verified !== true || requesterSubject === undefined) {
+		return false;
+	}
+	return (
+		approvalSubjectFields(principal.claims, principal.tenantId)
+			.approvalSubject === requesterSubject
+	);
+}
+
+/** The operational approval state a resume stream reports (STATE_SNAPSHOT).
+ * Mirrors what `/v1/approvals/mine` shows the owner — nothing more. */
+function resumeSnapshot(targets: ResumeTarget[]): Record<string, unknown> {
+	return {
+		atf: {
+			resume: targets.map((t) => {
+				if (t.pending !== undefined) {
+					const p = t.pending;
+					const rule = effectiveRuleOf(p.rule, { approvers: "self" as const });
+					const { needed, received } = quorumSummary(
+						rule,
+						approvalRequesterOf(p),
+						p.decisions ?? [],
+					);
+					return {
+						interrupt_id: p.id,
+						status: "pending",
+						tool: p.tool,
+						args: p.args,
+						requested_at: p.requestedAt,
+						quorum: { needed, received },
+					};
+				}
+				if (t.gone === true) {
+					return {
+						interrupt_id: t.entry.interruptId,
+						status: "unknown",
+					};
+				}
+				const r = t.resolved;
+				return {
+					interrupt_id: r?.id ?? t.entry.interruptId,
+					status: r?.approved === true ? "approved" : "denied",
+					...(r?.tool !== undefined ? { tool: r.tool } : {}),
+					...(r?.requestedAt !== undefined
+						? { requested_at: r.requestedAt }
+						: {}),
+					decided_at: r?.decidedAt ?? new Date().toISOString(),
+					...(r?.timedOut === true ? { timed_out: true } : {}),
+				};
+			}),
+		},
+	};
+}
+
 /**
  * Builds the router. `chat` is the mounted chat router; it is invoked
  * in-process for every request, exactly like the Anthropic Messages layer
- * (ADR 0038) does.
+ * (ADR 0038) does. Resume runs bypass it entirely (ADR 0072, decision 4).
  */
-export function createAgUiRouter(chat: Hono<AuthContext>): Hono<AuthContext> {
+export function createAgUiRouter(
+	chat: Hono<AuthContext>,
+	deps: AgUiRouterDeps = {},
+): Hono<AuthContext> {
+	const { approvalGate, logger } = deps;
 	// Inner app: restores the outer request's verified identity, then lets the
 	// chat router handle the translated request.
 	const inner = new Hono<AuthContext & { Bindings: { vars: ForwardedVars } }>();
@@ -95,7 +225,7 @@ export function createAgUiRouter(chat: Hono<AuthContext>): Hono<AuthContext> {
 				400,
 			);
 		}
-		let translated: AgUiRunInputOut;
+		let translated: AgUiTranslatedInput;
 		try {
 			translated = translateRunInput(body);
 		} catch (err) {
@@ -106,6 +236,9 @@ export function createAgUiRouter(chat: Hono<AuthContext>): Hono<AuthContext> {
 		}
 		if (translated.ignored.length > 0) {
 			ctx.header("X-ATF-Ignored-Fields", translated.ignored.join(", "));
+		}
+		if (translated.kind === "resume") {
+			return resumeRun(ctx, translated, approvalGate, logger);
 		}
 
 		// Same headers as the client sent (identity headers, idempotency keys,
@@ -221,6 +354,209 @@ export function createAgUiRouter(chat: Hono<AuthContext>): Hono<AuthContext> {
 	});
 
 	return router;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Handles a resume run (ADR 0072, decision 4). Refusals happen before the
+ * stream opens (plain HTTP status, per the binding); once open, the stream
+ * reports the approval's state until the approval API settles it — and never
+ * decides anything itself.
+ */
+async function resumeRun(
+	ctx: Context<AuthContext>,
+	input: AgUiResumeInputOut,
+	approvalGate: ApprovalRegistry | undefined,
+	logger: Logger | undefined,
+): Promise<Response> {
+	// Pre-run refusals stay plain HTTP status codes (1.0 binding).
+	if (approvalGate === undefined) {
+		return ctx.json(
+			agUiErrorEnvelope(
+				409,
+				"Resume runs need the approval gate; it is disabled on this server.",
+			),
+			409,
+		);
+	}
+	const key = ownerKeyOf(ctx.get(TOKEN_KEY));
+	if (key === undefined) {
+		return ctx.json(agUiErrorEnvelope(401, "unauthenticated"), 401);
+	}
+	const pendingAll = await approvalGate.listPending();
+	const targets: ResumeTarget[] = [];
+	for (const entry of input.resume) {
+		// Caller-scoped exactly like /v1/approvals/mine: same bearer, or the
+		// same verified person under a refreshed token.
+		const pending = pendingAll.find(
+			(p) =>
+				p.id === entry.interruptId &&
+				(p.ownerKey === key || ownsBySubject(ctx, p)),
+		);
+		if (pending !== undefined) {
+			targets.push({ entry, pending });
+			continue;
+		}
+		const resolved = await approvalGate.getResolved(entry.interruptId);
+		if (resolved !== undefined && resolvedOwnedBy(ctx, key, resolved)) {
+			targets.push({ entry, resolved });
+			continue;
+		}
+		// Unknown id or another caller's approval: one indistinguishable 404,
+		// so the resume path cannot probe for approvals it does not own.
+		return ctx.json(agUiErrorEnvelope(404, "not found"), 404);
+	}
+
+	// The resume payload is an UNVERIFIED hint (ADR 0072 decision 4): it is
+	// recorded next to the trace id in the server log and never forwarded to
+	// the gate. Only its shape is logged — a resume body must not smuggle
+	// prompt or document content into logs the content-logging mode governs.
+	for (const target of targets) {
+		logger?.info("AG-UI resume hint recorded (unverified, decides nothing)", {
+			traceId: ctx.get(TRACE_CONTEXT_KEY)?.traceId,
+			threadId: input.threadId,
+			runId: input.runId,
+			interruptId: target.entry.interruptId,
+			hintStatus: target.entry.status,
+			hintPayloadKeys: isRecord(target.entry.payload)
+				? Object.keys(target.entry.payload).sort()
+				: typeof target.entry.payload,
+			approvalState:
+				target.pending !== undefined
+					? "pending"
+					: target.resolved?.approved === true
+						? "approved"
+						: "denied",
+		});
+	}
+
+	ctx.header("Content-Type", "text/event-stream");
+	ctx.header("Cache-Control", "no-cache");
+	return stream(ctx, async (s) => {
+		const translator = new AgUiEventTranslator(input.threadId, input.runId);
+		// Progress events arrive synchronously from the VOTING request (a
+		// different request than this stream) through the approval progress
+		// bus. They are queued here so every write to this stream happens in
+		// this loop's order — concurrent writers would interleave frames.
+		const queue: string[] = [];
+		let wake: (() => void) | undefined;
+		const notify = (): void => {
+			const w = wake;
+			wake = undefined;
+			w?.();
+		};
+		const unregisters: Array<() => void> = [];
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const drain = async (): Promise<void> => {
+			while (queue.length > 0) {
+				const event = queue.shift();
+				if (event !== undefined) await s.write(event);
+			}
+		};
+		try {
+			await s.write(translator.start());
+			// Observe partial quorums (ADR 0060 "1 of 2") on the still-pending
+			// executions. The bus only fires for partial quorums; a single
+			// approver settles without any event, hence the poll below.
+			const executionIds = [
+				...new Set(
+					targets
+						.filter((t) => t.pending !== undefined)
+						.map((t) => (t.pending as PendingApproval).executionId),
+				),
+			];
+			for (const executionId of executionIds) {
+				unregisters.push(
+					approvalProgressBus.register(executionId, (pending, summary) => {
+						queue.push(
+							translator.customEvent("atf:approval_progress", {
+								id: pending.id,
+								received: summary.received,
+								needed: summary.needed,
+							}),
+						);
+						notify();
+					}),
+				);
+			}
+			s.onAbort(() => {
+				for (const unregister of unregisters) unregister();
+				if (timer !== undefined) clearTimeout(timer);
+			});
+			// The gate fail-closes (auto-denies) at requestedAt + timeoutMs;
+			// observing past that + slack only covers a settle racing the poll.
+			const deadline =
+				Date.now() + approvalGate.timeoutMs + RESUME_OBSERVE_SLACK_MS;
+			for (;;) {
+				const allSettled = await refreshTargets(
+					approvalGate,
+					ctx,
+					key,
+					targets,
+				);
+				await drain();
+				await s.write(translator.stateSnapshot(resumeSnapshot(targets)));
+				if (allSettled) break;
+				if (Date.now() >= deadline) break;
+				await new Promise<void>((resolve) => {
+					wake = resolve;
+					timer = setTimeout(resolve, RESUME_POLL_MS);
+				});
+				timer = undefined;
+			}
+			// The stream ends; a still-pending approval stays pending on the
+			// approval API. Ending the observation never decides anything.
+			await drain();
+			await s.write(translator.finish());
+		} catch (err) {
+			const message =
+				err instanceof Error ? err.message : "Resume stream failed.";
+			await s.write(translator.fail(message, "resume_error")).catch(() => {});
+		} finally {
+			for (const unregister of unregisters) unregister();
+			if (timer !== undefined) clearTimeout(timer);
+		}
+	});
+}
+
+/**
+ * Re-reads every still-pending target: still pending (record refreshed in
+ * place, so quorum counts update), settled (the retained resolved record
+ * replaces it, still caller-scoped), or gone (a resolved record this caller
+ * cannot see — reported as unknown, never guessed). Returns true when no
+ * target is pending anymore.
+ */
+async function refreshTargets(
+	approvalGate: ApprovalRegistry,
+	ctx: Context<AuthContext>,
+	key: string,
+	targets: ResumeTarget[],
+): Promise<boolean> {
+	let allSettled = true;
+	for (const target of targets) {
+		if (target.pending === undefined) continue;
+		const pending = (await approvalGate.listPending()).find(
+			(p) => p.id === target.pending?.id,
+		);
+		if (pending !== undefined) {
+			target.pending = pending;
+			allSettled = false;
+			continue;
+		}
+		target.pending = undefined;
+		const resolved = await approvalGate.getResolved(target.entry.interruptId);
+		if (resolved !== undefined && resolvedOwnedBy(ctx, key, resolved)) {
+			target.resolved = resolved;
+		} else {
+			// Settled somewhere this caller cannot observe (cap eviction,
+			// another replica without a mirrored owner). Honest unknown.
+			target.gone = true;
+		}
+	}
+	return allSettled;
 }
 
 /** Best-effort message extraction from the pipeline's error body. */

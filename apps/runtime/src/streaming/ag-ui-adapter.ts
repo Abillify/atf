@@ -207,6 +207,34 @@ export class AgUiEventTranslator {
 		);
 	}
 
+	/**
+	 * A `STATE_SNAPSHOT` carrying run state. The resume run of ADR 0072
+	 * decision 4 uses this to report the approval state it re-attached to;
+	 * the run is opened first so the sequence stays valid.
+	 */
+	stateSnapshot(snapshot: Record<string, unknown>): string {
+		if (this.finished) return "";
+		return this.start() + frame({ type: "STATE_SNAPSHOT", snapshot });
+	}
+
+	/**
+	 * A `CUSTOM` event. ATF extras with no standard AG-UI event travel under
+	 * the `atf:` name prefix (ADR 0072, decision 2); the resume run reports
+	 * partial-quorum progress this way.
+	 */
+	customEvent(name: string, value: unknown): string {
+		if (this.finished) return "";
+		return this.start() + frame({ type: "CUSTOM", name, value });
+	}
+
+	/**
+	 * A clean `RUN_FINISHED` for a run that ends without a chat stream — the
+	 * resume run reports state, then finishes (ADR 0072, decision 4).
+	 */
+	finish(): string {
+		return this.succeed();
+	}
+
 	private closeText(): string {
 		if (this.openTextId === undefined) return "";
 		const messageId = this.openTextId;

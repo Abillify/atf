@@ -145,6 +145,12 @@ export interface InferenceRouteDeps {
   evidenceKey?: Ed25519EvidenceKey;
   /** Sessions of external agents (ADR 0049); present only with EXTERNAL_AGENTS_FILE. */
   agentSessions?: AgentSessions;
+  /**
+   * Approval registry behind the approval API. The AG-UI resume run observes
+   * it (never decides through it — ADR 0072 decision 4); absent ≡ resume runs
+   * refuse with 409.
+   */
+  approvalGate?: GuardrailsResult["approvalGate"];
 }
 
 /**
@@ -200,6 +206,7 @@ export async function registerInferenceRoutes(
     receiptPqKey,
     piiVault,
     evidenceKey,
+    approvalGate,
   } = deps;
   // Decision_Receipts (Req 15.4): routes + public JWKS only exist when the
   // feature is fully wired (store, log, and signing key all present).
@@ -405,8 +412,15 @@ export async function registerInferenceRoutes(
   // AG-UI protocol (`POST /v1/ag-ui`, ADR 0072) — a translation layer that
   // hands every run to the chat router above in-process, so it runs the
   // identical pipeline, and re-emits the chunk stream as AG-UI 1.0 events.
-  // The transport entry point for agent frontends that speak AG-UI.
-  app.route("/", createAgUiRouter(chatRouter));
+  // The transport entry point for agent frontends that speak AG-UI. Resume
+  // runs observe the approval gate (ADR 0072 decision 4) — never decide.
+  app.route(
+    "/",
+    createAgUiRouter(
+      chatRouter,
+      approvalGate !== undefined ? { approvalGate, logger } : { logger },
+    ),
+  );
 
   // OpenAI Responses API (`POST /v1/responses`) — same pipeline as chat, with a
   // translation layer for the Responses request/response shapes. Clients like

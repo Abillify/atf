@@ -1299,6 +1299,8 @@ if (import.meta.main) {
     ...(piiVault !== undefined ? { piiVault } : {}),
     // Evidence-chain JWKS (ADR 0030).
     ...(evidenceKey !== undefined ? { evidenceKey } : {}),
+    // AG-UI resume runs observe the approval gate (ADR 0072 decision 4).
+    ...(approvalGate !== undefined ? { approvalGate } : {}),
   });
   const { optimizerScheduler, triggerScheduler } =
     await registerManagementRoutes({
