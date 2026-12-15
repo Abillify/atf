@@ -3,8 +3,8 @@
 
 # Threat model (STRIDE)
 
-As of 0.37.0 (2026-12-12), in the state described by
-the [CHANGELOG](../CHANGELOG.md). One section per service, grouped by STRIDE category, each row
+As of Unreleased (the state the [CHANGELOG](../CHANGELOG.md) describes under
+`## [Unreleased]`, heading toward 0.38). One section per service, grouped by STRIDE category, each row
 reading threat → mitigation → residual risk. Port numbers are the host ports
 of the Compose quickstart. Trust boundaries: (1) internet → gateway → Gate,
 (2) Gate → internal services (network segment, service tokens; since 0.38 an
