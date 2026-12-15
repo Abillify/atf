@@ -1487,7 +1487,9 @@ jobs:
         # the gate above runs the plain audit separately.
         run: |
           set -euo pipefail
-          zizmor --offline --no-progress --format sarif --output-file zizmor.sarif .
+          # zizmor writes SARIF via -o/--output; --output-file is not a zizmor
+          # flag (it belongs to osv-scanner) and fails the step with exit 2.
+          zizmor --offline --no-progress --format sarif --output zizmor.sarif .
           test -s zizmor.sarif
 
       - name: Upload zizmor findings to code scanning
