@@ -8,6 +8,7 @@
 import { describe, it, expect } from "bun:test";
 import {
   buildPostureReport,
+  computePostureScore,
   formatPostureReportAsTable,
   type PostureContext,
 } from "../posture.js";
@@ -66,7 +67,7 @@ describe("buildPostureReport", () => {
   it("reports ok for every control when all are active", () => {
     const report = buildPostureReport(config(), ctx());
     expect(report.status).toBe("ok");
-    expect(report.summary).toEqual({ ok: 17, warn: 0, fail: 0 });
+    expect(report.summary).toEqual({ ok: 18, warn: 0, fail: 0 });
     for (const c of report.checks) expect(c.status).toBe("ok");
     expect(report.generatedAt).toBe("2026-02-01T12:00:00.000Z");
   });
@@ -475,14 +476,88 @@ describe("buildPostureReport", () => {
       );
       expect(report.summary.fail).toBe(1);
       expect(report.summary.warn).toBe(3);
-      expect(report.summary.ok).toBe(13);
+      expect(report.summary.ok).toBe(14);
       expect(report.status).toBe("fail");
     });
     it("is warn when nothing fails but something warns", () => {
       const report = buildPostureReport(config({ auditAnchorFile: undefined }), ctx());
-      expect(report.summary).toEqual({ ok: 16, warn: 1, fail: 0 });
+      expect(report.summary).toEqual({ ok: 17, warn: 1, fail: 0 });
       expect(report.status).toBe("warn");
     });
+  });
+});
+
+describe("posture score (WS10-T02)", () => {
+  it("is 100 for an all-ok report and carries the weight per check", () => {
+    const report = buildPostureReport(config(), ctx());
+    expect(report.score).toBe(100);
+    // Weights follow POSTURE_CHECK_WEIGHTS: critical=3, high=2, medium=1,
+    // info=0 (timestamps/independent_witness never move the score, D-03).
+    expect(check(report, "evidence_key").weight).toBe(3);
+    expect(check(report, "anchors").weight).toBe(2);
+    expect(check(report, "egress").weight).toBe(1);
+    expect(check(report, "timestamps").weight).toBe(0);
+    expect(check(report, "independent_witness").weight).toBe(0);
+  });
+
+  it("stays 100 without TSA and witness (D-03: info checks are unweighted)", () => {
+    const report = buildPostureReport(config(), ctx());
+    expect(report.score).toBe(100);
+    // Adding a fresh witness or a TSA changes the messages, never the score.
+    const withWitness = buildPostureReport(config(), ctx({
+      witnessSignatures: [{ kid: "w-1", signedAt: "2026-02-01T11:00:00.000Z" }],
+    }));
+    expect(withWitness.score).toBe(report.score);
+  });
+
+  it("warn halves a check's contribution, fail removes it", () => {
+    // One medium check (weight 1) out of the total: warn costs 0.5 weight
+    // points, fail costs 1 — the delta between warn and fail is visible.
+    const base = buildPostureReport(config(), ctx());
+    const warn = buildPostureReport(config({ auditAnchorFile: undefined }), ctx());
+    expect(warn.score).toBeLessThan(base.score);
+    // evidence_key is critical (3): its failure moves the score three times
+    // as far as a medium warn of the same status distance.
+    const fail = buildPostureReport(
+      config({ evidenceSigningKey: undefined, auditAnchorSecret: undefined, evidenceBundleSecret: undefined }),
+      ctx(),
+    );
+    expect(fail.score).toBeLessThan(warn.score);
+  });
+
+  it("manifest overrides lower the score and name each key (ADR 0065 §5)", () => {
+    const clean = buildPostureReport(config(), ctx());
+    expect(check(clean, "manifest_overrides").status).toBe("ok");
+    const overridden = buildPostureReport(
+      config(),
+      ctx({ env: { ATF_MANIFEST_OVERRIDES: "runtime.RETRIEVAL_CACHE_TTL_MS,gate.MCPGATE_LOG_JSON" } }),
+    );
+    const c = check(overridden, "manifest_overrides");
+    expect(c.status).toBe("warn");
+    expect(c.message).toContain("2 override(s)");
+    expect(c.message).toContain("runtime.RETRIEVAL_CACHE_TTL_MS");
+    expect(c.message).toContain("gate.MCPGATE_LOG_JSON");
+    expect(overridden.score).toBeLessThan(clean.score);
+  });
+
+  it("computePostureScore is the documented weighted mean", () => {
+    // Two critical (3) and one medium (1): total 7.
+    expect(
+      computePostureScore([
+        { id: "evidence_key", status: "ok" },
+        { id: "auth_mode", status: "warn" },
+        { id: "egress", status: "fail" },
+      ]),
+    ).toBe(Math.round((100 * (3 + 1.5 + 0)) / 7));
+    // Info checks are excluded entirely.
+    expect(
+      computePostureScore([
+        { id: "timestamps", status: "fail" },
+        { id: "independent_witness", status: "fail" },
+      ]),
+    ).toBe(100);
+    // Unknown ids score as medium.
+    expect(computePostureScore([{ id: "brand_new", status: "warn" }])).toBe(50);
   });
 });
 
@@ -493,13 +568,14 @@ describe("formatPostureReportAsTable", () => {
     const lines = table.split("\n");
     expect(lines[0]).toStartWith("OK    evidence_key  ");
     expect(lines[0]).toContain("EVIDENCE_SIGNING_KEY");
-    expect(lines[lines.length - 1]).toBe("17 ok, 0 warn, 0 fail (overall: OK)");
+    expect(lines[lines.length - 1]).toBe("18 ok, 0 warn, 0 fail (overall: OK)");
+    expect(table).toContain("score 100/100");
   });
 
   it("marks failing rows FAIL", () => {
     const report = buildPostureReport(config(), ctx({ flowLoadFailures: 1 }));
     const table = formatPostureReportAsTable(report);
     expect(table).toContain("FAIL  flow_load");
-    expect(table).toContain("16 ok, 0 warn, 1 fail (overall: FAIL)");
+    expect(table).toContain("17 ok, 0 warn, 1 fail (overall: FAIL)");
   });
 });

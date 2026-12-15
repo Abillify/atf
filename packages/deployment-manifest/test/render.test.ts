@@ -138,6 +138,15 @@ describe("renderDeployment", () => {
     const runtime = deployment.env.find((e) => e.fileName === "runtime.env")?.vars ?? {};
     expect(runtime.RETRIEVAL_CACHE_TTL_MS).toBe("60000");
     expect(deployment.report.overrides).toEqual(["runtime.RETRIEVAL_CACHE_TTL_MS"]);
+    // ADR 0065 §5 / WS10-T02: the record reaches the Runtime too (names only)
+    // so the posture check `manifest_overrides` can lower the score.
+    expect(runtime.ATF_MANIFEST_OVERRIDES).toBe("runtime.RETRIEVAL_CACHE_TTL_MS");
+  });
+
+  test("no overrides means no ATF_MANIFEST_OVERRIDES record", () => {
+    const deployment = render(MULTI_PROD);
+    const runtime = deployment.env.find((e) => e.fileName === "runtime.env")?.vars ?? {};
+    expect(runtime.ATF_MANIFEST_OVERRIDES).toBeUndefined();
   });
 
   test("gate overrides without a declared gate are noted, not dropped silently", () => {

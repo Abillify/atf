@@ -33,6 +33,108 @@ import {
 /** Outcome of one posture check. */
 export type PostureStatus = "ok" | "warn" | "fail";
 
+/**
+ * How much a check counts toward the posture score (WS10-T02, ADR 0065 §5).
+ * `critical` = 3, `high` = 2, `medium` = 1; `info` = 0 marks checks that are
+ * reported but never move the score — required by D-03, which keeps ATF fully
+ * operable (and at the maximal score) without a TSA or witness.
+ */
+export type PostureSeverity = "critical" | "high" | "medium" | "info";
+
+/** Numeric weight of each severity (WS10-T02). */
+export const POSTURE_SEVERITY_WEIGHT: Record<PostureSeverity, number> = {
+  critical: 3,
+  high: 2,
+  medium: 1,
+  info: 0,
+};
+
+/**
+ * Severity per check id (WS10-T02). The ranking follows the damage a missing
+ * control does, not how likely the config error is:
+ *
+ * - `critical` (3): the control carries the deployment's core guarantee —
+ *   tenant isolation, authentication, evidence signatures, taint enforcement,
+ *   or the flows whose controls everything else hangs on.
+ * - `high` (2): a named compliance/evidence control is off or weakened
+ *   (policy, receipts, approval gate, transport, PII vault, anchors, …).
+ * - `medium` (1): operational hardening or consistency that degrades trust
+ *   gradually (egress allow-list, disclosure, shared state, replicas, …).
+ * - `info` (0): reported for auditors only; never moves the score (D-03).
+ *
+ * An id missing from this map is treated as `medium` — a new check must be
+ * scored conservatively until someone ranks it deliberately.
+ */
+export const POSTURE_CHECK_WEIGHTS: Record<string, PostureSeverity> = {
+  // Evidence chain: without a signing key nothing here verifies offline.
+  evidence_key: "critical",
+  anchors: "high",
+  // D-03: TSA/witness availability is operator choice, never a score penalty.
+  timestamps: "info",
+  independent_witness: "info",
+  egress: "medium",
+  // Write tools running unchecked is exactly the injection damage model.
+  taint: "critical",
+  disclosure: "medium",
+  policy: "high",
+  receipts: "high",
+  shared_state: "medium",
+  // Failed flow loads deactivate whole flows' controls — core guarantee.
+  flow_load: "critical",
+  audit_pseudonym_pepper: "medium",
+  pii_vault: "high",
+  approval_gate: "high",
+  // Unauthenticated surface in production is the worst posture there is.
+  auth_mode: "critical",
+  replicas: "medium",
+  transport: "high",
+  peer_versions: "medium",
+  // WS-10 T03 additions:
+  rls: "critical",
+  approver_rules: "high",
+  sandbox: "medium",
+  token_algorithm: "high",
+  manifest_overrides: "medium",
+};
+
+/** Weight of one check id; unknown ids score as `medium` (see above). */
+export function postureCheckWeight(id: string): number {
+  return POSTURE_SEVERITY_WEIGHT[POSTURE_CHECK_WEIGHTS[id] ?? "medium"];
+}
+
+/**
+ * Score contribution of a status: `ok` counts fully, `warn` half (the control
+ * exists but is weakened or unproven), `fail` not at all. Halving `warn` is
+ * the deliberate choice: a warning should move the number visibly without
+ * collapsing it like a hard failure.
+ */
+export const POSTURE_STATUS_FACTOR: Record<PostureStatus, number> = {
+  ok: 1,
+  warn: 0.5,
+  fail: 0,
+};
+
+/**
+ * Weighted posture score, 0–100 (WS10-T02):
+ * `100 × Σ(weight × factor) / Σ(weight)` over all scored checks (weight 0
+ * excluded), rounded to an integer. A report with no scored checks is 100 —
+ * nothing active can be missing.
+ */
+export function computePostureScore(
+  checks: readonly { id: string; status: PostureStatus }[],
+): number {
+  let total = 0;
+  let earned = 0;
+  for (const c of checks) {
+    const w = postureCheckWeight(c.id);
+    if (w === 0) continue;
+    total += w;
+    earned += w * POSTURE_STATUS_FACTOR[c.status];
+  }
+  if (total === 0) return 100;
+  return Math.round((100 * earned) / total);
+}
+
 /** One posture check result. */
 export interface PostureCheck {
   /** Stable machine-readable id (e.g. `"evidence_key"`). */
@@ -42,6 +144,11 @@ export interface PostureCheck {
   status: PostureStatus;
   /** Human-readable explanation of the status. */
   message: string;
+  /**
+   * Score weight of this check (WS10-T02): 3 critical, 2 high, 1 medium,
+   * 0 = informational (never moves the score).
+   */
+  weight: number;
 }
 
 /** Aggregated posture report. */
@@ -54,6 +161,12 @@ export interface PostureReport {
   preset: string | null;
   /** Worst status across all checks (`fail` > `warn` > `ok`). */
   status: PostureStatus;
+  /**
+   * Weighted posture score, 0–100 (WS10-T02, ADR 0065 §5). Informational
+   * checks never move it, so a deployment without TSA/witness can still
+   * reach 100 (D-03). Manifest overrides lower it via `manifest_overrides`.
+   */
+  score: number;
   /** Number of checks per status. */
   summary: { ok: number; warn: number; fail: number };
   /** Individual check results, in report order. */
@@ -124,7 +237,11 @@ function worst(a: PostureStatus, b: PostureStatus): PostureStatus {
  * egress, taint, disclosure, policy, receipts, shared state, flow load, audit
  * pseudonym pepper, PII vault, approval gate, authentication mode, replicas,
  * transport (TLS mode and sender binding), peer versions (ADR 0066, present
- * only when `ctx.peerVersions` is provided).
+ * only when `ctx.peerVersions` is provided), manifest overrides (WS10-T02,
+ * ADR 0065 §5).
+ *
+ * Every check carries its score weight and the report carries the weighted
+ * 0–100 score from {@link computePostureScore}.
  */
 export function buildPostureReport(
   config: AppConfig,
@@ -137,6 +254,7 @@ export function buildPostureReport(
   if (config.evidenceSigningKey !== undefined) {
     checks.push({
       id: "evidence_key",
+      weight: postureCheckWeight("evidence_key"),
       area: "evidence",
       status: "ok",
       message:
@@ -148,6 +266,7 @@ export function buildPostureReport(
   ) {
     checks.push({
       id: "evidence_key",
+      weight: postureCheckWeight("evidence_key"),
       area: "evidence",
       status: "warn",
       message:
@@ -156,6 +275,7 @@ export function buildPostureReport(
   } else {
     checks.push({
       id: "evidence_key",
+      weight: postureCheckWeight("evidence_key"),
       area: "evidence",
       status: "fail",
       message:
@@ -167,6 +287,7 @@ export function buildPostureReport(
   if (config.auditAnchorFile !== undefined) {
     checks.push({
       id: "anchors",
+      weight: postureCheckWeight("anchors"),
       area: "audit",
       status: "ok",
       message:
@@ -175,6 +296,7 @@ export function buildPostureReport(
   } else {
     checks.push({
       id: "anchors",
+      weight: postureCheckWeight("anchors"),
       area: "audit",
       status: "warn",
       message:
@@ -190,6 +312,7 @@ export function buildPostureReport(
     if (urls.length === 0) {
       checks.push({
         id: "timestamps",
+        weight: postureCheckWeight("timestamps"),
         area: "evidence",
         status: "ok",
         message:
@@ -201,6 +324,7 @@ export function buildPostureReport(
     ) {
       checks.push({
         id: "timestamps",
+        weight: postureCheckWeight("timestamps"),
         area: "evidence",
         status: "ok",
         message: `TSA_URLS lists ${urls.length} endpoint(s) but TSA_TRUST_ANCHORS_FILE is unset — tokens cannot be verified, so stamping is skipped (fail closed) and anchors stay unstamped.`,
@@ -208,6 +332,7 @@ export function buildPostureReport(
     } else {
       checks.push({
         id: "timestamps",
+        weight: postureCheckWeight("timestamps"),
         area: "evidence",
         status: "ok",
         message: `${urls.length} RFC 3161 TSA(s) configured with a trust-anchor file — every reachable TSA stamps each anchor and tree head, and only tokens that verify against ${config.tsaTrustAnchorsFile} are kept.`,
@@ -237,6 +362,7 @@ export function buildPostureReport(
           : "No witness signature within the last three anchor intervals and no timestamp from a foreign trust anchor is visible here. This is informational: run atf-witness yourself, or point TSA_TRUST_ANCHORS_FILE at a TSA you do not operate, to prove the evidence independently of this operator.";
     checks.push({
       id: "independent_witness",
+      weight: postureCheckWeight("independent_witness"),
       area: "evidence",
       status: "ok",
       message,
@@ -247,6 +373,7 @@ export function buildPostureReport(
   if ((config.egressAllowedHosts ?? []).length > 0) {
     checks.push({
       id: "egress",
+      weight: postureCheckWeight("egress"),
       area: "egress",
       status: "ok",
       message: `EGRESS_ALLOWED_HOSTS lists ${(config.egressAllowedHosts ?? []).length} allowed destination(s) — guarded outbound calls are restricted to them.`,
@@ -254,6 +381,7 @@ export function buildPostureReport(
   } else {
     checks.push({
       id: "egress",
+      weight: postureCheckWeight("egress"),
       area: "egress",
       status: "warn",
       message:
@@ -265,6 +393,7 @@ export function buildPostureReport(
   if (config.taintWriteToolsRequireApproval === false) {
     checks.push({
       id: "taint",
+      weight: postureCheckWeight("taint"),
       area: "injection",
       status: "fail",
       message:
@@ -273,6 +402,7 @@ export function buildPostureReport(
   } else {
     checks.push({
       id: "taint",
+      weight: postureCheckWeight("taint"),
       area: "injection",
       status: "ok",
       message:
@@ -284,6 +414,7 @@ export function buildPostureReport(
   if (config.aiDisclosure === "field" || config.aiDisclosure === "header") {
     checks.push({
       id: "disclosure",
+      weight: postureCheckWeight("disclosure"),
       area: "disclosure",
       status: "ok",
       message: `Machine-readable AI disclosure is active via AI_DISCLOSURE=${config.aiDisclosure}.`,
@@ -291,6 +422,7 @@ export function buildPostureReport(
   } else {
     checks.push({
       id: "disclosure",
+      weight: postureCheckWeight("disclosure"),
       area: "disclosure",
       status: "warn",
       message:
@@ -302,6 +434,7 @@ export function buildPostureReport(
   if (ctx.compliancePolicyLoaded) {
     checks.push({
       id: "policy",
+      weight: postureCheckWeight("policy"),
       area: "compliance",
       status: "ok",
       message:
@@ -310,6 +443,7 @@ export function buildPostureReport(
   } else if (config.compliancePolicyRequired === true) {
     checks.push({
       id: "policy",
+      weight: postureCheckWeight("policy"),
       area: "compliance",
       status: "fail",
       message:
@@ -318,6 +452,7 @@ export function buildPostureReport(
   } else {
     checks.push({
       id: "policy",
+      weight: postureCheckWeight("policy"),
       area: "compliance",
       status: "warn",
       message:
@@ -329,6 +464,7 @@ export function buildPostureReport(
   if (config.decisionReceiptsEnabled === true && config.receiptSigningKey !== undefined) {
     checks.push({
       id: "receipts",
+      weight: postureCheckWeight("receipts"),
       area: "receipts",
       status: "ok",
       message:
@@ -337,6 +473,7 @@ export function buildPostureReport(
   } else if (config.decisionReceiptsEnabled === true) {
     checks.push({
       id: "receipts",
+      weight: postureCheckWeight("receipts"),
       area: "receipts",
       status: "fail",
       message:
@@ -345,6 +482,7 @@ export function buildPostureReport(
   } else {
     checks.push({
       id: "receipts",
+      weight: postureCheckWeight("receipts"),
       area: "receipts",
       status: "warn",
       message:
@@ -356,6 +494,7 @@ export function buildPostureReport(
   if (config.redisUrl !== undefined || config.databaseUrl !== undefined) {
     checks.push({
       id: "shared_state",
+      weight: postureCheckWeight("shared_state"),
       area: "replicas",
       status: "ok",
       message:
@@ -364,6 +503,7 @@ export function buildPostureReport(
   } else {
     checks.push({
       id: "shared_state",
+      weight: postureCheckWeight("shared_state"),
       area: "replicas",
       status: "warn",
       message:
@@ -375,6 +515,7 @@ export function buildPostureReport(
   if (ctx.flowLoadFailures === 0) {
     checks.push({
       id: "flow_load",
+      weight: postureCheckWeight("flow_load"),
       area: "flows",
       status: "ok",
       message: "All flow files loaded without errors.",
@@ -382,6 +523,7 @@ export function buildPostureReport(
   } else {
     checks.push({
       id: "flow_load",
+      weight: postureCheckWeight("flow_load"),
       area: "flows",
       status: "fail",
       message: `${ctx.flowLoadFailures} flow file(s) failed to load — those flows are unavailable and their controls inactive.`,
@@ -392,6 +534,7 @@ export function buildPostureReport(
   if (config.auditPseudonymPepper !== undefined) {
     checks.push({
       id: "audit_pseudonym_pepper",
+      weight: postureCheckWeight("audit_pseudonym_pepper"),
       area: "privacy",
       status: "ok",
       message:
@@ -400,6 +543,7 @@ export function buildPostureReport(
   } else {
     checks.push({
       id: "audit_pseudonym_pepper",
+      weight: postureCheckWeight("audit_pseudonym_pepper"),
       area: "privacy",
       status: "warn",
       message:
@@ -411,6 +555,7 @@ export function buildPostureReport(
   if (config.piiVaultEnabled === true) {
     checks.push({
       id: "pii_vault",
+      weight: postureCheckWeight("pii_vault"),
       area: "privacy",
       status: "ok",
       message: "The PII vault is active — detected personal data is replaced by tokens before it reaches a provider.",
@@ -418,6 +563,7 @@ export function buildPostureReport(
   } else {
     checks.push({
       id: "pii_vault",
+      weight: postureCheckWeight("pii_vault"),
       area: "privacy",
       status: "warn",
       message: "The PII vault is off (PII_VAULT_ENABLED) — personal data reaches the model providers in clear text.",
@@ -428,6 +574,7 @@ export function buildPostureReport(
   if (config.approvalGateEnabled === true) {
     checks.push({
       id: "approval_gate",
+      weight: postureCheckWeight("approval_gate"),
       area: "approval",
       status: "ok",
       message: "APPROVAL_GATE_ENABLED is set — tools that require approval wait for a human decision.",
@@ -435,6 +582,7 @@ export function buildPostureReport(
   } else {
     checks.push({
       id: "approval_gate",
+      weight: postureCheckWeight("approval_gate"),
       area: "approval",
       status: "warn",
       message: "APPROVAL_GATE_ENABLED is off — no tool call waits for a human approval.",
@@ -445,6 +593,7 @@ export function buildPostureReport(
   if (config.authnMode === "disabled") {
     checks.push({
       id: "auth_mode",
+      weight: postureCheckWeight("auth_mode"),
       area: "auth",
       status: isProd ? "fail" : "warn",
       message: "AUTHN_MODE=disabled — every caller is accepted without authentication.",
@@ -452,6 +601,7 @@ export function buildPostureReport(
   } else {
     checks.push({
       id: "auth_mode",
+      weight: postureCheckWeight("auth_mode"),
       area: "auth",
       status: "ok",
       message: `Requests are authenticated (AUTHN_MODE=${config.authnMode ?? "inferred from the verifier settings"}).`,
@@ -463,6 +613,7 @@ export function buildPostureReport(
   if (replicas <= 1) {
     checks.push({
       id: "replicas",
+      weight: postureCheckWeight("replicas"),
       area: "replicas",
       status: "ok",
       message: `REPLICAS=${replicas} — per-process state is not split across instances.`,
@@ -470,6 +621,7 @@ export function buildPostureReport(
   } else if (config.redisUrl !== undefined) {
     checks.push({
       id: "replicas",
+      weight: postureCheckWeight("replicas"),
       area: "replicas",
       status: "warn",
       message: `REPLICAS=${replicas} with REDIS_URL — the media store (show_figure links) and the receipts transparency log still exist per replica.`,
@@ -477,6 +629,7 @@ export function buildPostureReport(
   } else {
     checks.push({
       id: "replicas",
+      weight: postureCheckWeight("replicas"),
       area: "replicas",
       status: "fail",
       message: `REPLICAS=${replicas} without REDIS_URL — rate limits, semaphores and caches diverge across replicas.`,
@@ -518,6 +671,7 @@ export function buildPostureReport(
     if (binding !== "none") {
       checks.push({
         id: "transport",
+        weight: postureCheckWeight("transport"),
         area: "transport",
         status: serverTls ? "ok" : "warn",
         message: serverTls
@@ -527,6 +681,7 @@ export function buildPostureReport(
     } else if (serverTls && !tokensConfigured) {
       checks.push({
         id: "transport",
+        weight: postureCheckWeight("transport"),
         area: "transport",
         status: "ok",
         message: `Server TLS is active${serverMtls ? " with client-certificate verification (mTLS)" : ""} — no transaction tokens are issued, so there is nothing to sender-bind.`,
@@ -534,6 +689,7 @@ export function buildPostureReport(
     } else if (serverTls) {
       checks.push({
         id: "transport",
+        weight: postureCheckWeight("transport"),
         area: "transport",
         status: "warn",
         message: `Server TLS is active${serverMtls ? " with client-certificate verification (mTLS)" : ""} but transaction tokens carry no sender constraint (TRANSACTION_TOKEN_BINDING=none) — a captured token stays replayable from another host. Set TRANSACTION_TOKEN_BINDING=mtls or dpop (ADR 0070).`,
@@ -544,6 +700,7 @@ export function buildPostureReport(
       // matching the prod-gate, which has no TLS fatal either.
       checks.push({
         id: "transport",
+        weight: postureCheckWeight("transport"),
         area: "transport",
         status: "warn",
         message: tokensConfigured
@@ -560,6 +717,7 @@ export function buildPostureReport(
     const peerStatus = ctx.peerVersions.status;
     checks.push({
       id: "peer_versions",
+      weight: postureCheckWeight("peer_versions"),
       area: "compatibility",
       status: peerStatus,
       message:
@@ -569,6 +727,39 @@ export function buildPostureReport(
             ? `Peer version check (ADR 0066): ${ctx.peerVersions.details.join("; ") || "the first probe has not completed yet"} — supported, but verify before the next release.`
             : `Peer version check (ADR 0066): ${ctx.peerVersions.details.join("; ")} — a peer speaks a contract wire version this instance cannot; the replica is not ready.`,
     });
+  }
+
+  // ── Manifest overrides (WS10-T02, ADR 0065 §5) ─────────────────────────
+  // The deployment-manifest renderer records every `overrides` entry it
+  // applied into ATF_MANIFEST_OVERRIDES as a comma-separated list of
+  // `target.VAR` keys. The escape hatch stays available, but it must never
+  // be invisible: each recorded override lowers the score visibly (medium
+  // weight, warn status) and is named in the message. Unset = the Runtime
+  // was not rendered from a manifest (or the manifest had no overrides).
+  {
+    const raw = (ctx.env ?? process.env).ATF_MANIFEST_OVERRIDES ?? "";
+    const keys = raw
+      .split(",")
+      .map((k) => k.trim())
+      .filter((k) => k.length > 0);
+    checks.push(
+      keys.length > 0
+        ? {
+            id: "manifest_overrides",
+            area: "manifest",
+            status: "warn",
+            message: `The deployment manifest applied ${keys.length} override(s) (escape hatch, ADR 0065 §5): ${keys.join(", ")} — each one replaces a validated default and should be reviewed.`,
+            weight: postureCheckWeight("manifest_overrides"),
+          }
+        : {
+            id: "manifest_overrides",
+            area: "manifest",
+            status: "ok",
+            message:
+              "No deployment-manifest overrides are recorded (ATF_MANIFEST_OVERRIDES unset) — every variable comes from a validated default.",
+            weight: postureCheckWeight("manifest_overrides"),
+          },
+    );
   }
 
   let status: PostureStatus = "ok";
@@ -583,6 +774,7 @@ export function buildPostureReport(
     operationalProfile: config.appEnv ?? "development",
     preset: config.profile ?? null,
     status,
+    score: computePostureScore(checks),
     summary,
     checks,
     productionGate: checkProductionReadiness(config, undefined, ctx.env ?? process.env),
@@ -597,8 +789,12 @@ export function formatPostureReportAsTable(report: PostureReport): string {
   const lines = report.checks.map(
     (c) => `${c.status.toUpperCase().padEnd(6)}${c.id.padEnd(width)}  ${c.message}`,
   );
+  lines.push("");
+  // Tolerate reports from older servers (or test stubs) without a score.
+  if (typeof report.score === "number") {
+    lines.push(`score ${report.score}/100`);
+  }
   lines.push(
-    "",
     `${report.summary.ok} ok, ${report.summary.warn} warn, ${report.summary.fail} fail (overall: ${report.status.toUpperCase()})`,
   );
   return lines.join("\n");

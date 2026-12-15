@@ -271,9 +271,15 @@ export function renderDeployment(manifest: Manifest): RenderedDeployment {
     }
   }
   if (overrideKeys.length > 0) {
+    overrideKeys.sort();
     notes.push(
-      `overrides applied (escape hatch, review each): ${overrideKeys.sort().join(", ")}`,
+      `overrides applied (escape hatch, review each): ${overrideKeys.join(", ")}`,
     );
+    // ADR 0065 §5 / WS10-T02: the escape hatch must stay visible at runtime,
+    // not just in the render report. The Runtime's posture check
+    // `manifest_overrides` reads this record (names only, never values) and
+    // lowers the score per override.
+    runtime.vars.ATF_MANIFEST_OVERRIDES = overrideKeys.join(",");
   }
 
   return {
