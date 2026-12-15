@@ -40,6 +40,7 @@ import {
   withMaskedChildBindings,
   createServerWithOptionalTls,
   startNodeTlsReload,
+  createPeerPostureHandler,
   type TlsListenerHandle,
 } from "@atf/security-kit";
 import {
@@ -86,6 +87,7 @@ import {
 import { createIngestHandler } from "./handlers/ingest.js";
 import { createIngestV2Handler } from "./handlers/ingest-v2.js";
 import { createJobsRouter } from "./handlers/jobs.js";
+import { extractPostureChecks } from "./handlers/posture-checks.js";
 import { createRenderHandler } from "./handlers/render.js";
 import type { HostResolver, PinnedRequester } from "./handlers/source-url.js";
 import type { UploadOffsetCommitter } from "./handlers/upload-session-lock.js";
@@ -819,6 +821,18 @@ export function createApp(
   // diagnostic probe for back-compat.
   app.get("/health", healthHandler);
   app.get("/health/live", createLivenessHandler());
+  // Peer posture endpoint (WS10-T04): service-authenticated, polled by the
+  // Runtime so its posture score rates the deployment. Token from
+  // POSTURE_SERVICE_TOKEN; unset = endpoint disabled (404), details never
+  // leave without auth.
+  app.get(
+    "/health/posture",
+    createPeerPostureHandler({
+      service: "extract",
+      checks: () => extractPostureChecks(config),
+      tokens: () => [process.env.POSTURE_SERVICE_TOKEN?.trim() || null],
+    }),
+  );
   app.get(
     "/health/ready",
     createReadinessHandler({

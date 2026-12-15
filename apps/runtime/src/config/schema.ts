@@ -45,6 +45,7 @@ import {
   parseOriginPattern,
 } from "../mcp/wrapper/url-template.js";
 import type { ErasureTargetConfig } from "../compliance/erasure-targets.js";
+import type { PeerPostureTarget } from "../observability/peer-posture.js";
 import {
   ExternalGuardrailProviderSchema,
   type ExternalGuardrailProviderConfig,
@@ -1180,6 +1181,18 @@ export interface AppConfig {
   peerCheckIntervalMs?: number;
   /** Per-peer probe timeout (ms) (`PEER_PROBE_TIMEOUT_MS`). */
   peerProbeTimeoutMs?: number;
+  /**
+   * Peers whose `GET /health/posture` endpoint the Runtime polls so the
+   * posture score covers the deployment, not only this process (WS10-T04).
+   * JSON array of `{service, url, tokenEnv}` entries — `tokenEnv` names an
+   * environment variable holding the bearer token, so secrets never live in
+   * this list (same shape as `ERASURE_TARGETS`).
+   */
+  posturePeerUrls?: PeerPostureTarget[];
+  /** Interval (ms) between peer posture probe rounds (`POSTURE_PEER_INTERVAL_MS`). */
+  posturePeerIntervalMs?: number;
+  /** Per-peer posture probe timeout in ms (`POSTURE_PEER_PROBE_TIMEOUT_MS`). */
+  posturePeerProbeTimeoutMs?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -4135,6 +4148,59 @@ export const EnvSchema = z.object({
     .default(300_000),
   /** Per-peer probe timeout in ms (ADR 0066). Default 2000. */
   PEER_PROBE_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(100)
+    .max(10000)
+    .default(2_000),
+  // WS10-T04: peers whose `/health/posture` endpoint the Runtime polls so the
+  // posture score rates the deployment, not only the Runtime. JSON array of
+  // `{service, url, tokenEnv}` entries (same shape as ERASURE_TARGETS):
+  // `tokenEnv` names an environment variable holding the bearer token sent to
+  // the peer, so secrets never live in this list. Empty (default) disables the
+  // peer_posture check. With EGRESS_ALLOWED_HOSTS active, the peer hosts must
+  // be listed there like every other destination.
+  POSTURE_PEER_URLS: z
+    .string()
+    .optional()
+    .transform((raw): PeerPostureTarget[] | undefined => {
+      if (raw === undefined || raw.trim() === "") return undefined;
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return undefined;
+        const out: PeerPostureTarget[] = [];
+        for (const item of parsed) {
+          if (item === null || typeof item !== "object") continue;
+          const rec = item as Record<string, unknown>;
+          if (
+            typeof rec.service === "string" &&
+            rec.service.length > 0 &&
+            typeof rec.url === "string" &&
+            rec.url.length > 0 &&
+            typeof rec.tokenEnv === "string" &&
+            rec.tokenEnv.length > 0
+          ) {
+            out.push({
+              service: rec.service,
+              url: rec.url,
+              tokenEnv: rec.tokenEnv,
+            });
+          }
+        }
+        return out.length > 0 ? out : undefined;
+      } catch {
+        return undefined;
+      }
+    }),
+  /** Interval (ms) between peer posture probe rounds (WS10-T04). Default 300000. */
+  POSTURE_PEER_INTERVAL_MS: z.coerce
+    .number()
+    .int()
+    .min(5000)
+    .max(3_600_000)
+    .default(300_000),
+  /** Per-peer posture probe timeout in ms (WS10-T04). Default 2000. */
+  POSTURE_PEER_PROBE_TIMEOUT_MS: z.coerce
     .number()
     .int()
     .min(100)

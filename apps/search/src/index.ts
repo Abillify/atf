@@ -22,6 +22,7 @@ import {
   runWithPeerCertificate,
   createLazyRedisDpopReplayCache,
   createMemoryDpopReplayCache,
+  createPeerPostureHandler,
 } from "@atf/security-kit";
 import {
   createTracer,
@@ -127,6 +128,7 @@ import { createAssetStore } from "./asset-store.js";
 import { createRenderCache } from "./render-cache.js";
 import { createRenameCollectionHandler } from "./handlers/admin.js";
 import { createBackfillSummariesHandler } from "./handlers/admin.js";
+import { searchPostureChecks } from "./handlers/posture-checks.js";
 import {
   createGetCollectionPermissionsHandler,
   createSetCollectionPermissionsHandler,
@@ -1205,6 +1207,18 @@ export function createApp(
   app.get("/health", healthHandler);
   app.get("/health/live", createLivenessHandler());
   app.get("/health/ready", createReadinessHandler(postgresClient, logger));
+  // Peer posture endpoint (WS10-T04): service-authenticated, polled by the
+  // Runtime so its posture score rates the deployment. Token from
+  // POSTURE_SERVICE_TOKEN; unset = endpoint disabled (404), details never
+  // leave without auth.
+  app.get(
+    "/health/posture",
+    createPeerPostureHandler({
+      service: "search",
+      checks: () => searchPostureChecks(config),
+      tokens: () => [process.env.POSTURE_SERVICE_TOKEN?.trim() || null],
+    }),
+  );
   app.get("/metrics", authMiddleware, authorizeMetrics, metricsHandler);
   app.get(
     "/.well-known/atf-search-evidence-jwks.json",

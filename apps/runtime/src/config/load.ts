@@ -841,6 +841,9 @@ export function loadConfig(): AppConfig {
     peerHealthUrls: env.PEER_HEALTH_URLS,
     peerCheckIntervalMs: env.PEER_CHECK_INTERVAL_MS,
     peerProbeTimeoutMs: env.PEER_PROBE_TIMEOUT_MS,
+    posturePeerUrls: env.POSTURE_PEER_URLS,
+    posturePeerIntervalMs: env.POSTURE_PEER_INTERVAL_MS,
+    posturePeerProbeTimeoutMs: env.POSTURE_PEER_PROBE_TIMEOUT_MS,
   };
 }
 

@@ -764,6 +764,9 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
     "SECURITY (runner sidecar): absolute root the runner accepts script paths under; every workspace it serves must live inside it. Required; the runner refuses to start without it or when the path does not exist",
   VISUAL_EMBED_TOKEN:
     "Bearer token sent to the visual embedding service of the experimental visual page retrieval; unset sends no Authorization header",
+  // Peer posture endpoint (WS10-T04): shared by Search, Extract and Gate.
+  POSTURE_SERVICE_TOKEN:
+    "SECRET. Bearer token that protects GET /health/posture (peer posture report, polled by the Runtime for the deployment score). Unset = the endpoint is disabled (404)",
   // Shared access control (Search, Extract)
   AUTHN_MODE:
     "API authentication: `disabled`, `token` (API_TOKEN), `oidc` (API_OIDC_ISSUERS) or `token_or_oidc`. Inferred from what is configured when unset; a mode without its credentials fails startup",

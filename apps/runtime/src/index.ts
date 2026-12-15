@@ -131,6 +131,7 @@ import { closeEndpointLoadShared } from "./graph/endpoint-load.js";
 import { adaptiveRoutingRefusal } from "./graph/adaptive-governance.js";
 import { adaptiveRouter } from "./graph/adaptive-router.js";
 import { startApprovalBacklogWatcher } from "./alerting/approval-backlog-watcher.js";
+import { createPeerPostureChecker } from "./observability/peer-posture.js";
 import { createPeerVersionsChecker } from "./observability/peer-versions.js";
 import { SERVICE_CONTRACTS, SERVICE_VERSION } from "./service-info.js";
 import { AdaptivePersistence, PostgresAdaptiveStateStore } from "./graph/adaptive-store.js";
@@ -1431,6 +1432,27 @@ if (import.meta.main) {
       intervalMs: config.peerCheckIntervalMs ?? 300_000,
     });
   }
+  // WS10-T04: peer posture probe. Polls each configured peer's
+  // /health/posture endpoint (service-authenticated) so the posture score
+  // rates the deployment, not only this process. Same lifecycle rules as the
+  // version check above: background first probe, unref'd interval.
+  const peerPosture =
+    (config.posturePeerUrls ?? []).length > 0
+      ? createPeerPostureChecker({
+          targets: config.posturePeerUrls ?? [],
+          timeoutMs: config.posturePeerProbeTimeoutMs,
+          intervalMs: config.posturePeerIntervalMs,
+          logger,
+        })
+      : undefined;
+  if (peerPosture !== undefined) {
+    void peerPosture.refresh();
+    peerPosture.start();
+    logger.info("Peer posture check enabled (WS-10)", {
+      peers: (config.posturePeerUrls ?? []).length,
+      intervalMs: config.posturePeerIntervalMs ?? 300_000,
+    });
+  }
 
   await registerInferenceRoutes({
     ...(agentSessions !== undefined ? { agentSessions } : {}),
@@ -1500,6 +1522,9 @@ if (import.meta.main) {
     await registerManagementRoutes({
       ...(peerVersions !== undefined
         ? { peerVersions: () => peerVersions.report() }
+        : {}),
+      ...(peerPosture !== undefined
+        ? { peerPosture: () => peerPosture.report() }
         : {}),
       ...(approverRuleScan !== undefined
         ? { approverRules: () => approverRuleScan }
@@ -1669,6 +1694,8 @@ if (import.meta.main) {
       () => stopApprovalBacklogWatcher?.(),
       // ADR 0066: stop the peer version probe interval.
       () => peerVersions?.stop(),
+      // WS10-T04: stop the peer posture probe interval.
+      () => peerPosture?.stop(),
       // Flush any batched-but-not-yet-written node_events rows BEFORE closing
       // the database connection, so a shutdown during an open batch window
       // does not silently drop the tail of the audit trail.

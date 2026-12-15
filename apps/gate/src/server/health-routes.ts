@@ -2,6 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import type { Express } from "express";
+import {
+  createPeerPostureHandler,
+  type PeerPostureCheck,
+} from "@atf/security-kit";
 import { logger } from "../logger.ts";
 import { SERVICE_CONTRACTS, SERVICE_VERSION } from "../service-info.ts";
 
@@ -27,6 +31,15 @@ export function installHealthRoutes(
      * instance that answers every request anonymously says so.
      */
     authDisabled?: boolean;
+    /**
+     * Peer posture endpoint (WS10-T04). Installed only when provided; the
+     * handler answers 404 while `token()` yields no token, so an unwired
+     * secret never exposes details. Checks are evaluated per request.
+     */
+    posture?: {
+      token: () => string | null | undefined;
+      checks: () => readonly PeerPostureCheck[];
+    };
   },
 ): void {
   const authField = dependencies.authDisabled === true ? { auth: "disabled" } : {};
@@ -119,4 +132,19 @@ export function installHealthRoutes(
         });
     }
   });
+
+  // Peer posture endpoint (WS10-T04): service-authenticated, polled by the
+  // Runtime so its posture score rates the deployment. No token configured
+  // here = endpoint disabled (404); details never leave without auth.
+  if (dependencies.posture !== undefined) {
+    const posture = dependencies.posture;
+    app.get(
+      "/health/posture",
+      createPeerPostureHandler({
+        service: "gate",
+        checks: posture.checks,
+        tokens: () => [posture.token()],
+      }),
+    );
+  }
 }

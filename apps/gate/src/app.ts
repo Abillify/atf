@@ -31,6 +31,7 @@ import { createIdentityRateLimiter } from "./server/identity-rate-limit.ts";
 import { createMetricsAuthMiddleware } from "./server/metrics-auth.ts";
 import { installRequestTracker } from "./server/request-tracker.ts";
 import { installHealthRoutes } from "./server/health-routes.ts";
+import { gatePostureChecks } from "./server/posture-checks.ts";
 import {
   buildOpenApiSpec,
   buildOpenApiYaml,
@@ -438,6 +439,13 @@ export async function buildApp(
     ...(webhookReplayStore !== undefined ? { webhookReplayStore } : {}),
     ...(approvalStore !== undefined ? { approvalStore } : {}),
     authDisabled: config.auth.mode === "disabled",
+    // Peer posture (WS10-T04): the Runtime polls this so its score covers the
+    // deployment. Token comes from POSTURE_SERVICE_TOKEN (rotation:
+    // POSTURE_SERVICE_TOKEN_NEXT); unset = endpoint disabled (404).
+    posture: {
+      token: () => process.env.POSTURE_SERVICE_TOKEN?.trim() || null,
+      checks: () => gatePostureChecks(config),
+    },
   });
 
   // ── OpenAPI documents (never rate-limited, no credential) ───────────────────

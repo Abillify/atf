@@ -89,6 +89,7 @@ export const POSTURE_CHECK_WEIGHTS: Record<string, PostureSeverity> = {
   replicas: "medium",
   transport: "high",
   peer_versions: "medium",
+  peer_posture: "medium",
   // WS-10 T03 additions:
   rls: "critical",
   approver_rules: "high",
@@ -204,6 +205,12 @@ export interface PostureContext {
    * (`PEER_HEALTH_URLS` empty) — then no `peer_versions` check is reported.
    */
   peerVersions?: { status: "ok" | "warn" | "fail"; details: readonly string[] };
+  /**
+   * Latest peer posture probe state (WS10-T04), read from the Runtime's peer
+   * posture checker. Absent when no peers are configured
+   * (`POSTURE_PEER_URLS` empty) — then no `peer_posture` check is reported.
+   */
+  peerPosture?: { status: "ok" | "warn" | "fail"; details: readonly string[] };
   /**
    * Witness signatures the deployment can present (WS13-T13). Absent or
    * empty = no witness observed from here; the check stays informational.
@@ -908,6 +915,27 @@ export function buildPostureReport(
           : peerStatus === "warn"
             ? `Peer version check (ADR 0066): ${ctx.peerVersions.details.join("; ") || "the first probe has not completed yet"} — supported, but verify before the next release.`
             : `Peer version check (ADR 0066): ${ctx.peerVersions.details.join("; ")} — a peer speaks a contract wire version this instance cannot; the replica is not ready.`,
+    });
+  }
+
+  // ── Peer posture (WS10-T04) ──────────────────────────────────────────────
+  // Present only when posture peers are configured; the score then rates the
+  // deployment, not just this process. A peer that is unreachable or not
+  // wired for posture is `warn` (the peer may simply be down), a peer that
+  // reports a failing check is `fail` — its security state is ours to see.
+  if (ctx.peerPosture !== undefined) {
+    const postureStatus = ctx.peerPosture.status;
+    checks.push({
+      id: "peer_posture",
+      weight: postureCheckWeight("peer_posture"),
+      area: "deployment",
+      status: postureStatus,
+      message:
+        postureStatus === "ok"
+          ? "All configured posture peers (POSTURE_PEER_URLS) report a clean /health/posture."
+          : postureStatus === "warn"
+            ? `Peer posture check (WS-10): ${ctx.peerPosture.details.join("; ") || "the first probe has not completed yet"} — verify the peers before relying on the deployment score.`
+            : `Peer posture check (WS-10): ${ctx.peerPosture.details.join("; ")} — a peer reports failing security checks.`,
     });
   }
 

@@ -37,6 +37,11 @@ export interface PostureRouterDeps {
    */
   peerVersions?: () => { status: "ok" | "warn" | "fail"; details: readonly string[] };
   /**
+   * Latest peer posture probe state (WS10-T04). Present only when posture
+   * peers are configured; the `peer_posture` check is reported only then.
+   */
+  peerPosture?: () => { status: "ok" | "warn" | "fail"; details: readonly string[] };
+  /**
    * Latest approver-rule scan result (WS-05, WS10-T03). Absent = no scan has
    * run; then the `approver_rules` posture check is not reported.
    */
@@ -66,6 +71,9 @@ export function createPostureRouter(deps: PostureRouterDeps): Hono {
       flowLoadFailures: deps.flowLoadFailures?.() ?? 0,
       ...(deps.peerVersions !== undefined
         ? { peerVersions: deps.peerVersions() }
+        : {}),
+      ...(deps.peerPosture !== undefined
+        ? { peerPosture: deps.peerPosture() }
         : {}),
       ...(approverRules !== undefined ? { approverRules } : {}),
     });

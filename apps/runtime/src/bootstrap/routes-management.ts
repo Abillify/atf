@@ -195,6 +195,11 @@ export interface ManagementRouteDeps {
    */
   peerVersions?: () => { status: "ok" | "warn" | "fail"; details: readonly string[] };
   /**
+   * Latest peer posture probe state (WS10-T04) for the posture report's
+   * `peer_posture` check. Present only when POSTURE_PEER_URLS is configured.
+   */
+  peerPosture?: () => { status: "ok" | "warn" | "fail"; details: readonly string[] };
+  /**
    * Latest approver-rule scan result (WS-05, WS10-T03) for the posture
    * report's `approver_rules` check. Absent = no scan reported.
    */
@@ -1281,6 +1286,9 @@ export async function registerManagementRoutes(
         flowLoadFailures: () => getFlowLoadFailures().length,
         ...(deps.peerVersions !== undefined
           ? { peerVersions: deps.peerVersions }
+          : {}),
+        ...(deps.peerPosture !== undefined
+          ? { peerPosture: deps.peerPosture }
           : {}),
         ...(deps.approverRules !== undefined
           ? { approverRules: deps.approverRules }

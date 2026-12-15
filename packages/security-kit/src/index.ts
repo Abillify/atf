@@ -238,6 +238,18 @@ export {
 	type PeerCertificateContext,
 } from "./server/peer-certificate.ts";
 export {
+	buildPeerPostureReport,
+	createPeerPostureHandler,
+	parsePeerPostureReport,
+	verifyBearerToken,
+	worstPeerPostureStatus,
+	type BearerVerification,
+	type PeerPostureCheck,
+	type PeerPostureReport,
+	type PostureRequestLike,
+	type PostureResponseLike,
+} from "./server/posture-endpoint.ts";
+export {
 	createLazyRedisDpopReplayCache,
 	createMemoryDpopReplayCache,
 	createRedisDpopReplayCache,
