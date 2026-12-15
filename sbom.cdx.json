@@ -46,7 +46,7 @@
       },
       {
         "name": "atf:bun-lock:sha256",
-        "value": "5d345f73e530e81bf3c572102f06a34a107177b8c6e3710cea3f5c492a8fb594"
+        "value": "d6c4996ca72f52fcb1be672a7aa0bb06d38a525737dba4cbe101381c0f0cbfbc"
       },
       {
         "name": "atf:cargo-lock:sha256",
@@ -67,6 +67,25 @@
         }
       ],
       "purl": "pkg:npm/%40adobe%2Fcss-tools@4.5.0",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40ag-ui%2Fcore@1.0.5",
+      "group": "@ag-ui",
+      "name": "core",
+      "version": "1.0.5",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/%40ag-ui%2Fcore@1.0.5",
       "properties": [
         {
           "name": "atf:compliance:classification",
