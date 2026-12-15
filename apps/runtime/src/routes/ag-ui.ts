@@ -33,9 +33,19 @@
  * Per the 1.0 binding: errors before the run starts are plain HTTP status
  * codes; once the stream is open, failures are `RUN_ERROR` events inside it.
  *
+ * Stream replay (ADR 0072, decision 7): every delivered event frame carries an
+ * SSE `id:` from a per-run replay buffer keyed by (caller, threadId, runId) —
+ * the identity a reconnecting client can reproduce from its own `RunAgentInput`.
+ * A re-POST with `Last-Event-ID` (header or `lastEventId` query, as on chat)
+ * replays the frames after that point and tails the still-live run until it
+ * seals; it starts no new execution. Without a matching buffer (stock client,
+ * expired window, another replica) the request is an ordinary fresh run —
+ * replay is best-effort and single-replica, same as the OpenAI path.
+ *
  * No `any` at module boundaries.
  */
 
+import crypto from "node:crypto";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { stream } from "hono/streaming";
@@ -61,6 +71,8 @@ import {
 } from "../middleware/auth.js";
 import type { Logger } from "../observability/logger.js";
 import { AgUiEventTranslator } from "../streaming/ag-ui-adapter.js";
+import type { StreamBuffer } from "../streaming/stream-replay-buffer.js";
+import { StreamReplayBuffer } from "../streaming/stream-replay-buffer.js";
 import {
 	AgUiRequestError,
 	type AgUiResumeInputOut,
@@ -81,6 +93,102 @@ const FORWARDED_RESPONSE_HEADERS = [
 	"retry-after",
 	"idempotent-replayed",
 ];
+
+/**
+ * Replay registry for AG-UI streams (ADR 0072, decision 7). Deliberately
+ * separate from the inference buffer: AG-UI keys a stream by
+ * (caller, threadId, runId) — the identity a reconnecting client can
+ * reproduce from its own RunAgentInput — not by the fresh per-request
+ * execution id the chat route generates. Best-effort and single-replica,
+ * same as the OpenAI path (a proxy pins reconnects).
+ */
+const agUiStreamBuffer = new StreamReplayBuffer();
+
+/** Caller-bound replay key: another caller must not be able to replay (or
+ * probe) someone else's stream, so the verified bearer is part of the key. */
+function agUiReplayKey(
+	ownerKey: string,
+	threadId: string,
+	runId: string,
+): string {
+	return crypto
+		.createHash("sha256")
+		.update(`${ownerKey}\n${threadId}\n${runId}`)
+		.digest("hex");
+}
+
+/** The resume point a reconnecting client signals: `Last-Event-ID` header or
+ * `lastEventId` query, exactly as on the chat route. Undefined when absent
+ * or not a non-negative integer (a malformed value starts a fresh run —
+ * replay is an additive extension, a stock client never sends these). */
+function parseLastEventId(ctx: Context<AuthContext>): number | undefined {
+	const raw = ctx.req.header("Last-Event-ID") ?? ctx.req.query("lastEventId");
+	if (raw === undefined || raw === "") return undefined;
+	const seq = Number.parseInt(raw, 10);
+	return Number.isInteger(seq) && seq >= 0 ? seq : undefined;
+}
+
+/**
+ * Serves a reconnecting client from the replay buffer: writes every buffered
+ * frame after `afterSeq` (each prefixed with its `id:` line), then — while
+ * the original run is still streaming on this replica — tails the buffer
+ * until it seals. Starts no new execution; the frames on the wire are
+ * byte-identical to what the original connection saw.
+ */
+function replayAgUiStream(
+	ctx: Context<AuthContext>,
+	buf: StreamBuffer,
+	afterSeq: number,
+): Response {
+	ctx.header("Content-Type", "text/event-stream");
+	ctx.header("Cache-Control", "no-cache");
+	return stream(ctx, async (s) => {
+		let sent = afterSeq;
+		let wake: (() => void) | undefined;
+		// Registered before the first drain so an append between draining and
+		// waiting cannot be missed; the sealed check after each drain closes
+		// the race in the other direction.
+		const unregister = buf.onAppend(() => {
+			const w = wake;
+			wake = undefined;
+			w?.();
+		});
+		s.onAbort(() => {
+			unregister();
+			// Release the wait so the callback unwinds (the next drain write to
+			// the dead stream ends it) instead of hanging on a dead buffer.
+			const w = wake;
+			wake = undefined;
+			w?.();
+		});
+		const drain = async (): Promise<void> => {
+			for (const frame of buf.getFramesSince(sent)) {
+				await s.write(`id: ${frame.seqId}\n${frame.raw}`);
+				sent = frame.seqId;
+			}
+		};
+		try {
+			for (;;) {
+				await drain();
+				if (buf.sealed) break;
+				await new Promise<void>((resolve) => {
+					wake = resolve;
+					// Close the race in the other direction: an append or the
+					// seal may have happened between the drain and registering
+					// the wake (single-threaded, so this check is atomic with
+					// the assignment above).
+					if (buf.sealed || buf.currentSeq > sent) {
+						wake = undefined;
+						resolve();
+					}
+				});
+			}
+			await drain();
+		} finally {
+			unregister();
+		}
+	});
+}
 
 export interface AgUiRouterDeps {
 	/**
@@ -241,6 +349,25 @@ export function createAgUiRouter(
 			return resumeRun(ctx, translated, approvalGate, logger);
 		}
 
+		// Replay (ADR 0072, decision 7): a reconnecting client re-POSTs the same
+		// RunAgentInput with `Last-Event-ID` (header or `lastEventId` query).
+		// When this replica still holds the run's buffer, serve it from there —
+		// no second execution. Without a buffer (stock client, expired window,
+		// another replica) this is an ordinary fresh run. The key binds the
+		// verified caller so nobody can replay (or probe) another caller's stream.
+		const threadId = String(translated.request.metadata?.conversation_id ?? "");
+		const runId = String(translated.request.metadata?.message_id ?? "");
+		const ownerKey = ownerKeyOf(ctx.get(TOKEN_KEY));
+		const lastEventId = parseLastEventId(ctx);
+		const replayKey =
+			ownerKey !== undefined ? agUiReplayKey(ownerKey, threadId, runId) : undefined;
+		if (replayKey !== undefined && lastEventId !== undefined) {
+			const buffered = agUiStreamBuffer.get(replayKey);
+			if (buffered !== undefined) {
+				return replayAgUiStream(ctx, buffered, lastEventId);
+			}
+		}
+
 		// Same headers as the client sent (identity headers, idempotency keys,
 		// tracing), but a JSON body of the Chat Completions shape.
 		const headers = new Headers(ctx.req.raw.headers);
@@ -306,15 +433,42 @@ export function createAgUiRouter(
 		const upstream = response.body;
 		ctx.header("Content-Type", "text/event-stream");
 		ctx.header("Cache-Control", "no-cache");
+		// Open the replay window for this run before any frame is written, so a
+		// client that drops immediately after the first event can still resume.
+		// Without a verified caller key there is nothing to bind the window to —
+		// such streams are delivered but not replayable (fail-closed).
+		const runBuffer =
+			replayKey !== undefined ? agUiStreamBuffer.open(replayKey) : undefined;
 		return stream(ctx, async (s) => {
-			const translator = new AgUiEventTranslator(
-				String(translated.request.metadata?.conversation_id ?? ""),
-				String(translated.request.metadata?.message_id ?? ""),
-			);
+			const translator = new AgUiEventTranslator(threadId, runId);
+			// Write one translator output (one or more SSE frames): every `data:`
+			// event is recorded in the replay buffer and prefixed with its `id:`
+			// line (ADR 0072, decision 7); comment frames (heartbeats) pass
+			// through unbuffered — SSE clients only advance Last-Event-ID on
+			// events, and a keepalive carries no content to replay.
+			const emit = async (out: string): Promise<void> => {
+				if (out === "") return;
+				if (runBuffer === undefined) {
+					await s.write(out);
+					return;
+				}
+				let framed = "";
+				for (const part of out.split("\n\n")) {
+					if (part === "") continue;
+					if (part.startsWith("data:")) {
+						const seq = runBuffer.record(`${part}\n\n`);
+						framed += `id: ${seq}\n${part}\n\n`;
+					} else {
+						framed += `${part}\n\n`;
+					}
+				}
+				await s.write(framed);
+			};
 			if (upstream === null) {
-				await s.write(
+				await emit(
 					translator.start() + translator.fail("No upstream stream."),
 				);
+				if (replayKey !== undefined) agUiStreamBuffer.seal(replayKey);
 				return;
 			}
 			const reader = upstream.getReader();
@@ -325,12 +479,13 @@ export function createAgUiRouter(
 				void reader.cancel().catch(() => {});
 			});
 			try {
-				await s.write(translator.start());
+				await emit(translator.start());
 				for (;;) {
 					const { done, value } = await reader.read();
 					if (done) break;
-					const out = translator.push(decoder.decode(value, { stream: true }));
-					if (out !== "") await s.write(out);
+					await emit(
+						translator.push(decoder.decode(value, { stream: true })),
+					);
 					// The 1.0 binding ends the body at the terminal event. Stop
 					// reading there without cancelling the inner stream: an
 					// approval interrupt stays pending on the approval API.
@@ -338,17 +493,25 @@ export function createAgUiRouter(
 				}
 				if (!translator.isFinished) {
 					const tail = decoder.decode();
-					if (tail !== "") {
-						const out = translator.push(tail);
-						if (out !== "") await s.write(out);
-					}
-					await s.write(translator.end());
+					if (tail !== "") await emit(translator.push(tail));
+					await emit(translator.end());
 				}
 			} catch (err) {
 				const message = err instanceof Error ? err.message : "Stream failed.";
-				await s.write(translator.fail(message, "stream_error")).catch(() => {});
+				await emit(translator.fail(message, "stream_error")).catch(() => {});
 			} finally {
 				reader.releaseLock();
+				// Seal only our own window: a fresh run with the same key (a
+				// stock client re-POSTing a runId without Last-Event-ID) replaces
+				// the buffer, and sealing that one early would truncate its
+				// replayable tail.
+				if (
+					replayKey !== undefined &&
+					runBuffer !== undefined &&
+					agUiStreamBuffer.get(replayKey) === runBuffer
+				) {
+					agUiStreamBuffer.seal(replayKey);
+				}
 			}
 		});
 	});

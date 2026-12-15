@@ -32,6 +32,23 @@ releases:
   pipeline cannot honour are ignored by name (`X-ATF-Ignored-Fields`) or
   refused fail-closed (unsupported content parts, `resume` until the
   interrupt flow lands). Approval decisions never travel in-band.
+- **Runtime** (ADR 0072, WS17-T03/T04/T06/T07): the AG-UI endpoint now completes
+  the protocol it was opened with. Tool calls, reasoning, citations and
+  harness progress are mapped in full (`TOOL_CALL_*`, `REASONING_*`,
+  `CUSTOM` `atf:citations`), harness progress maintains the run state
+  (`STATE_SNAPSHOT` then `STATE_DELTA` patches, operational metadata only —
+  never prompt content, so it stays safe under `contentLogging:
+  metadata-only`), and a tool awaiting approval ends the run with
+  `outcome: { type: "interrupt" }` carrying a `responseSchema` stock clients
+  render as an approve/deny form. A `resume` run re-attaches to the pending
+  approval — scoped to the verified caller exactly like `/v1/approvals/mine` —
+  and only observes it: the resume payload is recorded as an unverified hint
+  and never decides anything, the decision stays with the approval API under
+  the ADR 0060 quorum. Every event frame carries an SSE `id:` from a replay
+  buffer keyed by caller, thread and run, so a reconnecting client can resume
+  mid-stream with `Last-Event-ID` (header or `lastEventId` query, as on the
+  chat route) without starting a second execution; replay is best-effort and
+  single-replica, and a client that ignores `id:` simply starts a fresh run.
 - **Gate** (ADR 0044, WS05-T26): MCP elicitation as an additional approval
   surface on the stateful transports, behind `policies.approval.elicitation`
   (default off). When an `effect: approval` call hits a session whose client

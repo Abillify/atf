@@ -133,13 +133,14 @@ function app(
 	withAuth = false,
 	approvalGate?: ApprovalRegistry,
 	contentLogging?: "metadata-only",
+	token = "header.payload.sig",
 ): Hono<AuthContext> {
 	const a = new Hono<AuthContext>();
 	if (withAuth) {
 		a.use("/v1/*", authMiddleware(undefined, undefined));
 	} else {
 		a.use("*", async (ctx, next) => {
-			ctx.set(TOKEN_KEY, "header.payload.sig");
+			ctx.set(TOKEN_KEY, token);
 			if (contentLogging !== undefined) {
 				ctx.set(CONTENT_LOGGING_KEY, contentLogging);
 			}
@@ -1499,6 +1500,274 @@ describe("POST /v1/ag-ui resume runs (ADR 0072 decision 4)", () => {
 			post(resumeBody("ap-1")),
 		);
 		expect(res.status).toBe(401);
+	});
+});
+
+describe("POST /v1/ag-ui stream replay (ADR 0072 decision 7)", () => {
+	/** Parse SSE text into (id, event) pairs, keeping the `id:` lines. */
+	function framesOf(
+		text: string,
+	): Array<{ id: number; event: Record<string, unknown> }> {
+		const out: Array<{ id: number; event: Record<string, unknown> }> = [];
+		for (const block of text.split("\n\n")) {
+			if (block === "" || block.startsWith(":")) continue;
+			const lines = block.split("\n");
+			const idLine = lines.find((l) => l.startsWith("id:"));
+			const dataLines = lines
+				.filter((l) => l.startsWith("data:"))
+				.map((l) => l.slice(5).trimStart());
+			if (dataLines.length === 0) continue;
+			out.push({
+				id: Number.parseInt(idLine?.slice(3).trim() ?? "-1", 10),
+				event: JSON.parse(dataLines.join("\n")) as Record<string, unknown>,
+			});
+		}
+		return out;
+	}
+
+	/** A script engine counting executions. */
+	function countingEngine(
+		count: { runs: number },
+		script: (send: OnChunk, done: OnDone) => Promise<void>,
+	): GraphEngineService {
+		return engine({}, async (send, done) => {
+			count.runs += 1;
+			await script(send, done);
+		});
+	}
+
+	it("labels every event frame with a sequential replay id", async () => {
+		const res = await app(registry(), engine({})).fetch(post(runInput()));
+		expect(res.status).toBe(200);
+		const frames = framesOf(await res.text());
+		expect(frames.length).toBeGreaterThan(3);
+		// Every data frame carries an id, strictly 1..N in order.
+		expect(frames.map((f) => f.id)).toEqual(
+			frames.map((_, i) => i + 1),
+		);
+		expect(frames[0]?.event.type).toBe("RUN_STARTED");
+		expect(frames[frames.length - 1]?.event.type).toBe("RUN_FINISHED");
+	});
+
+	it("replays the tail after Last-Event-ID without re-executing", async () => {
+		const count = { runs: 0 };
+		const a = app(
+			registry(),
+			countingEngine(count, async (send, done) => {
+				await send(chunk({ content: "alpha " }));
+				await send(chunk({ content: "beta" }));
+				await done({
+					prompt_tokens: 2,
+					completion_tokens: 2,
+					total_tokens: 4,
+				});
+			}),
+		);
+		const first = await a.fetch(post(runInput()));
+		const frames = framesOf(await first.text());
+		const lastId = frames[frames.length - 1]?.id ?? 0;
+		// Reconnect claiming to have seen everything but the last two frames.
+		const again = await a.fetch(
+			post(runInput(), { "Last-Event-ID": String(lastId - 2) }),
+		);
+		expect(again.status).toBe(200);
+		const tail = framesOf(await again.text());
+		expect(tail.map((f) => f.id)).toEqual([lastId - 1, lastId]);
+		// Byte-identical payloads to what the original connection saw.
+		expect(tail.map((f) => JSON.stringify(f.event))).toEqual(
+			frames.slice(-2).map((f) => JSON.stringify(f.event)),
+		);
+		// The replay served frames — it started no second execution.
+		expect(count.runs).toBe(1);
+	});
+
+	it("ends an up-to-date reconnect immediately with an empty stream", async () => {
+		const count = { runs: 0 };
+		const a = app(
+			registry(),
+			countingEngine(count, async (send, done) => {
+				await send(chunk({ content: "done already" }));
+				await done({
+					prompt_tokens: 1,
+					completion_tokens: 1,
+					total_tokens: 2,
+				});
+			}),
+		);
+		const first = await a.fetch(post(runInput()));
+		const frames = framesOf(await first.text());
+		const lastId = frames[frames.length - 1]?.id ?? 0;
+		// The client claims to have seen everything: the sealed buffer yields no
+		// frames and the stream ends at once — it must not hang or re-execute.
+		const again = await a.fetch(
+			post(runInput(), { "Last-Event-ID": String(lastId) }),
+		);
+		expect(again.status).toBe(200);
+		expect(framesOf(await again.text())).toEqual([]);
+		expect(count.runs).toBe(1);
+	});
+
+	it("replays the whole stream from Last-Event-ID: 0", async () => {
+		const count = { runs: 0 };
+		const a = app(
+			registry(),
+			countingEngine(count, async (send, done) => {
+				await send(chunk({ content: "hello" }));
+				await done({
+					prompt_tokens: 1,
+					completion_tokens: 1,
+					total_tokens: 2,
+				});
+			}),
+		);
+		const first = await a.fetch(post(runInput()));
+		const frames = framesOf(await first.text());
+		// The query parameter form (chat parity): it travels in the URL.
+		const again = await a.fetch(
+			new Request("http://localhost/v1/ag-ui?lastEventId=0", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(runInput()),
+			}),
+		);
+		const replayed = framesOf(await again.text());
+		expect(replayed.map((f) => JSON.stringify(f.event))).toEqual(
+			frames.map((f) => JSON.stringify(f.event)),
+		);
+		expect(count.runs).toBe(1);
+	});
+
+	it("starts a fresh run when no buffer matches (stock client, expired window)", async () => {
+		const count = { runs: 0 };
+		const a = app(
+			registry(),
+			countingEngine(count, async (send, done) => {
+				await send(chunk({ content: "x" }));
+				await done({
+					prompt_tokens: 1,
+					completion_tokens: 1,
+					total_tokens: 2,
+				});
+			}),
+		);
+		// A different runId → no buffer for that key → ordinary run.
+		const res = await a.fetch(
+			post(runInput({ runId: "never-streamed" }), {
+				"Last-Event-ID": "7",
+			}),
+		);
+		expect(res.status).toBe(200);
+		const frames = framesOf(await res.text());
+		expect(frames[0]?.event.type).toBe("RUN_STARTED");
+		expect(frames[0]?.id).toBe(1);
+		expect(count.runs).toBe(1);
+	});
+
+	it("ignores a malformed Last-Event-ID (additive extension, never a 400)", async () => {
+		const count = { runs: 0 };
+		const a = app(
+			registry(),
+			countingEngine(count, async (send, done) => {
+				await send(chunk({ content: "x" }));
+				await done({
+					prompt_tokens: 1,
+					completion_tokens: 1,
+					total_tokens: 2,
+				});
+			}),
+		);
+		const res = await a.fetch(
+			post(runInput(), { "Last-Event-ID": "not-a-number" }),
+		);
+		expect(res.status).toBe(200);
+		const frames = framesOf(await res.text());
+		expect(frames[0]?.event.type).toBe("RUN_STARTED");
+		expect(count.runs).toBe(1);
+	});
+
+	it("never replays one caller's stream to another caller", async () => {
+		const count = { runs: 0 };
+		const chat = createChatRouter(
+			registry(),
+			countingEngine(count, async (send, done) => {
+				await send(chunk({ content: "secret answer" }));
+				await done({
+					prompt_tokens: 1,
+					completion_tokens: 1,
+					total_tokens: 2,
+				});
+			}),
+		);
+		// Token comes from a test header so two different callers hit one app.
+		const a = new Hono<AuthContext>();
+		a.use("*", async (c, next) => {
+			c.set(TOKEN_KEY, c.req.header("x-test-token") ?? "");
+			await next();
+		});
+		a.route("/", chat);
+		a.route("/", createAgUiRouter(chat));
+		const first = await a.fetch(
+			post(runInput(), { "x-test-token": "caller-a" }),
+		);
+		const frames = framesOf(await first.text());
+		const lastId = frames[frames.length - 1]?.id ?? 0;
+		// Caller B replays the same (threadId, runId) with a valid-looking id.
+		const other = await a.fetch(
+			post(runInput(), {
+				"Last-Event-ID": String(Math.max(lastId - 2, 0)),
+				"x-test-token": "caller-b",
+			}),
+		);
+		expect(other.status).toBe(200);
+		// B got a fresh execution of its own request, not A's recorded stream:
+		// the replay key binds the verified caller.
+		expect(count.runs).toBe(2);
+		const bFrames = framesOf(await other.text());
+		expect(bFrames[0]?.event.type).toBe("RUN_STARTED");
+		expect(bFrames[0]?.id).toBe(1);
+	});
+
+	it("tails a still-running execution from the reconnect point", async () => {
+		let release!: () => void;
+		const blocked = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const count = { runs: 0 };
+		const a = app(
+			registry(),
+			countingEngine(count, async (send, done) => {
+				await send(chunk({ content: "one" }));
+				await blocked;
+				await send(chunk({ content: "two" }));
+				await done({
+					prompt_tokens: 2,
+					completion_tokens: 2,
+					total_tokens: 4,
+				});
+			}),
+		);
+		// Fire the original run and consume its body concurrently (a stream
+		// without a reader would stall on backpressure); the stream callback
+		// records frames into the replay buffer as the engine produces them.
+		const first = await a.fetch(post(runInput()));
+		const firstText = first.text();
+		// Reconnect claiming only RUN_STARTED. The run is still blocked, so the
+		// replay stream must wait on the buffer, not end and not re-execute.
+		const res = await a.fetch(post(runInput(), { "Last-Event-ID": "1" }));
+		expect(res.status).toBe(200);
+		release();
+		const replayed = framesOf(await res.text());
+		const firstFrames = framesOf(await firstText);
+		const lastId = firstFrames[firstFrames.length - 1]?.id ?? 0;
+		// The reconnect received every frame after id 1, in order, exactly once,
+		// including the ones produced after it connected (live tail).
+		expect(replayed.map((f) => f.id)).toEqual(
+			Array.from({ length: lastId - 1 }, (_, i) => i + 2),
+		);
+		expect(replayed.map((f) => JSON.stringify(f.event))).toEqual(
+			firstFrames.slice(1).map((f) => JSON.stringify(f.event)),
+		);
+		expect(count.runs).toBe(1);
 	});
 });
 
