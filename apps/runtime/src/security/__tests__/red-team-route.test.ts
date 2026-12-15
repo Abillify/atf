@@ -67,7 +67,7 @@ describe("GET /security/red-team/attacks", () => {
     // Every built-in attack is OWASP-tagged (WS07-T05), so the listing exposes
     // a non-empty owasp array for it.
     expect(Array.isArray(first.owasp)).toBe(true);
-    expect(first.owasp!.length).toBeGreaterThan(0);
+    expect(first.owasp?.length ?? 0).toBeGreaterThan(0);
   });
 });
 
