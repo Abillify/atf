@@ -66,4 +66,30 @@ describe("Metrics registry", () => {
     expect(m.render()).toBe("");
     expect(m.summary().requestsTotal).toBe(0);
   });
+
+  test("posture probe renders atf_posture_score and per-check gauges (WS10-T06)", () => {
+    const m = createMetrics(true);
+    let score = 62;
+    let checks = [
+      { id: "evidence_key", status: "ok" as const },
+      { id: "auth_mode", status: "fail" as const },
+      { id: "transport", status: "warn" as const },
+    ];
+    m.setPostureProbe?.(() => ({ score, checks }));
+    let out = m.render();
+    expect(out).toContain("# TYPE atf_posture_score gauge");
+    expect(out).toContain("atf_posture_score 62");
+    expect(out).toContain('atf_posture_check{id="evidence_key",status="ok"} 1');
+    expect(out).toContain('atf_posture_check{id="auth_mode",status="fail"} 0');
+    expect(out).toContain(
+      'atf_posture_check{id="transport",status="warn"} 0.5',
+    );
+    // The probe is read on every render, so score and statuses track live.
+    score = 100;
+    checks = [{ id: "evidence_key", status: "ok" }];
+    out = m.render();
+    expect(out).toContain("atf_posture_score 100");
+    expect(out).not.toContain('atf_posture_check{id="auth_mode"');
+    expect(out).not.toContain('atf_posture_check{id="transport"');
+  });
 });

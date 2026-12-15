@@ -1620,14 +1620,15 @@ if (import.meta.main) {
     for (const f of complianceReadiness.fatal) logger.error(`Readiness failure: ${f}`);
     process.exit(1);
   }
-  // WS10-T05: one-line posture summary at startup so the governance state of
-  // this deployment is visible in the log without querying the route. Same
-  // report the route serves (same function, no second algorithm); peers that
-  // have not answered their first probe yet show up as the warn the peer
-  // checker already reports, never as a startup failure.
-  {
+  // WS10-T05/T06: the posture report built from the current runtime facts.
+  // Used for the one-line startup summary and, via the metrics probe, for
+  // `atf_posture_score` / `atf_posture_check` on every /metrics render — the
+  // same report the monitoring route serves (same function, no second
+  // algorithm). Peers that have not answered their first probe yet show up as
+  // the warn the peer checker already reports, never as a startup failure.
+  const currentPostureReport = () => {
     const approverRules = approverRuleScan;
-    const postureReport = buildPostureReport(config, {
+    return buildPostureReport(config, {
       compliancePolicyLoaded: compliancePolicyLoaderRef?.policy !== undefined,
       flowLoadFailures: getFlowLoadFailures().length,
       ...(peerVersions !== undefined
@@ -1636,10 +1637,14 @@ if (import.meta.main) {
       ...(peerPosture !== undefined ? { peerPosture: peerPosture.report() } : {}),
       ...(approverRules !== undefined ? { approverRules } : {}),
     });
-    logger.info(formatPostureStartupLine(postureReport), {
-      score: postureReport.score,
-      status: postureReport.status,
-      criticalFailures: postureCriticalFailures(postureReport),
+  };
+  metrics.setPostureProbe?.(currentPostureReport);
+  {
+    const startupReport = currentPostureReport();
+    logger.info(formatPostureStartupLine(startupReport), {
+      score: startupReport.score,
+      status: startupReport.status,
+      criticalFailures: postureCriticalFailures(startupReport),
     });
   }
   // 14. HTTP Server — plain HTTP by default; TLS_CERT_FILE + TLS_KEY_FILE

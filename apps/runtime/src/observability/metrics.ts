@@ -153,6 +153,17 @@ export interface Metrics {
    * SIEM forwarding position (review follow-up G3), read on every render.
    */
   setAuditForwardLagProbe?(probe: () => number): void;
+  /**
+   * Source of `atf_posture_score` and `atf_posture_check` (WS10-T06): the
+   * current governance posture score and per-check statuses, read on every
+   * render so the gauges track peer probes and flow reloads.
+   */
+  setPostureProbe?(
+    probe: () => {
+      score: number;
+      checks: readonly { id: string; status: "ok" | "warn" | "fail" }[];
+    },
+  ): void;
   /** Prometheus text exposition format. */
   render(): string;
   /** Compact JSON summary for the dashboard. */
@@ -328,6 +339,27 @@ class MetricsRegistry implements Metrics {
   }
   private auditForwardLagProbe: (() => number) | undefined;
 
+  /**
+   * Source of `atf_posture_score` / `atf_posture_check` (WS10-T06): the
+   * governance posture of this deployment, read when `/metrics` renders —
+   * the same report `GET /monitoring/posture` serves, so the gauges follow
+   * peer probes and flow reloads without a push per event.
+   */
+  setPostureProbe(
+    probe: () => {
+      score: number;
+      checks: readonly { id: string; status: "ok" | "warn" | "fail" }[];
+    },
+  ): void {
+    this.postureProbe = probe;
+  }
+  private postureProbe:
+    | (() => {
+        score: number;
+        checks: readonly { id: string; status: "ok" | "warn" | "fail" }[];
+      })
+    | undefined;
+
   // ----- rendering -------------------------------------------------------
 
   render(): string {
@@ -339,6 +371,27 @@ class MetricsRegistry implements Metrics {
         "aiperator_audit_forward_lag",
         this.auditForwardLagProbe(),
       );
+    }
+    if (this.postureProbe !== undefined) {
+      const posture = this.postureProbe();
+      this.setGauge("atf_posture_score", posture.score);
+      // Drop the previous render's per-check series first: the status is part
+      // of the label set, so a check that moved fail → ok would otherwise keep
+      // emitting a stale `status="fail"` series forever.
+      for (const key of [...this.gauges.keys()]) {
+        if (key.startsWith("atf_posture_check{")) this.gauges.delete(key);
+      }
+      // One series per check carrying its current status; the value is the
+      // status factor from the score design (ok=1, warn=0.5, fail=0), so
+      // `min(atf_posture_check)` and alerting on `atf_posture_check == 0`
+      // both work without re-deriving the score.
+      for (const c of posture.checks) {
+        this.setGauge(
+          "atf_posture_check",
+          c.status === "ok" ? 1 : c.status === "warn" ? 0.5 : 0,
+          { id: c.id, status: c.status },
+        );
+      }
     }
     const lines: string[] = [];
     const counterNames = new Set<string>();
@@ -566,6 +619,7 @@ class NoopMetrics implements Metrics {
   setQueueDepth(): void {}
   setFlowLoadFailureProbe(): void {}
   setAuditForwardLagProbe(): void {}
+  setPostureProbe(): void {}
   render(): string {
     return "";
   }
