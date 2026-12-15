@@ -2290,8 +2290,6 @@ describe("atf-verify --aibom", () => {
     expect(sig.stderr).toContain('malformed "signature" member');
   });
 });
-  });
-});
 
 // ---------------------------------------------------------------------------
 // --tsa mode (WS13-T11): offline RFC 3161 verification against the
