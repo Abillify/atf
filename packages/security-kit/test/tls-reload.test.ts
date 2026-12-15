@@ -208,7 +208,6 @@ describe.skipIf(dir === "")("startNodeTlsReload", () => {
     if (address === null || typeof address === "string")
       throw new Error("no port assigned");
     const port = address.port;
-    let reloads = 0;
     const close = startNodeTlsReload({
       app: (_req, res) => {
         res.writeHead(200);
@@ -220,25 +219,30 @@ describe.skipIf(dir === "")("startNodeTlsReload", () => {
       setServer: (next) => {
         server = next;
       },
-      onReloaded: () => {
-        reloads += 1;
-      },
       onError: () => undefined,
     });
     try {
-      const serialOne = await peerSerial(port);
+      // Rotation is proven by the certificate actually served, not by a
+      // reload counter: the fixture writes just before the watcher started can
+      // still be reported on a loaded machine and cause one early reload.
+      const serialOne = await servedSerial(port);
       // 1) in-place rewrite of both files
-      writeFileSync(tlsConfig.certFile, readFileSync(fixture("two-cert.pem")));
-      writeFileSync(tlsConfig.keyFile, readFileSync(fixture("two-key.pem")));
-      await waitFor(() => reloads === 1);
-      expect(await peerSerial(port)).not.toBe(serialOne);
+      const rewrite = (): void => {
+        writeFileSync(tlsConfig.certFile, readFileSync(fixture("two-cert.pem")));
+        writeFileSync(tlsConfig.keyFile, readFileSync(fixture("two-key.pem")));
+      };
+      rewrite();
+      const serialTwo = await waitForServed(port, (s) => s !== serialOne, rewrite);
+      expect(serialTwo).not.toBe(serialOne);
       // 2) atomic rename-replace (how a Workload API helper publishes)
-      writeFileSync(fixture("live-cert.pem.tmp"), readFileSync(fixture("one-cert.pem")));
-      writeFileSync(fixture("live-key.pem.tmp"), readFileSync(fixture("one-key.pem")));
-      renameSync(fixture("live-cert.pem.tmp"), tlsConfig.certFile);
-      renameSync(fixture("live-key.pem.tmp"), tlsConfig.keyFile);
-      await waitFor(() => reloads === 2);
-      expect(await peerSerial(port)).toBe(serialOne);
+      const replace = (): void => {
+        writeFileSync(fixture("live-cert.pem.tmp"), readFileSync(fixture("one-cert.pem")));
+        writeFileSync(fixture("live-key.pem.tmp"), readFileSync(fixture("one-key.pem")));
+        renameSync(fixture("live-cert.pem.tmp"), tlsConfig.certFile);
+        renameSync(fixture("live-key.pem.tmp"), tlsConfig.keyFile);
+      };
+      replace();
+      expect(await waitForServed(port, (s) => s === serialOne, replace)).toBe(serialOne);
     } finally {
       close();
       server.closeAllConnections();
@@ -270,6 +274,43 @@ async function waitFor(
       lastPoke = now;
     }
     await Bun.sleep(25);
+  }
+}
+
+/** Serial served on `port`, retried across a brief listener swap. */
+async function servedSerial(port: number, tries = 20): Promise<string> {
+  for (let i = 1; ; i++) {
+    try {
+      return await peerSerial(port);
+    } catch (error) {
+      if (i >= tries) throw error;
+      await Bun.sleep(100);
+    }
+  }
+}
+
+/**
+ * Poll the served serial until `accept` holds, repeating `poke` (the file
+ * write) every second in case the watcher missed it.
+ */
+async function waitForServed(
+  port: number,
+  accept: (serial: string) => boolean,
+  poke: () => void,
+  timeoutMs = 15_000,
+): Promise<string> {
+  const start = Date.now();
+  let lastPoke = start;
+  for (;;) {
+    const serial = await peerSerial(port).catch(() => undefined);
+    if (serial !== undefined && accept(serial)) return serial;
+    const now = Date.now();
+    if (now - start > timeoutMs) throw new Error("rotation was not served");
+    if (now - lastPoke >= 1_000) {
+      poke();
+      lastPoke = now;
+    }
+    await Bun.sleep(50);
   }
 }
 
