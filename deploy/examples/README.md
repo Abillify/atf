@@ -161,6 +161,25 @@ silence never becomes an action.
 `demo/init.sql` runs when the PostgreSQL volume is created, so a stack that predates it needs one
 `down --volumes` (see [Stop](#stop)) before the lookup returns rows.
 
+## The same run over AG-UI
+
+`./ag-ui-client.sh` drives the identical `tool-use-with-approval` call through the AG-UI binding
+(`POST /v1/ag-ui`) instead of the chat API, so you can watch the protocol carry the same pause: the
+stream runs `RUN_STARTED` → text and tool-call events → `RUN_FINISHED` with `outcome: interrupt`,
+whose interrupt id is the approval id. The client then decides through the approval API - never
+through the stream, which only ever observes - and attempts a resume run, which this
+unauthenticated stack refuses with 401 because a resume is caller-scoped and `AUTHN_MODE=disabled`
+produces no caller identity. That refusal is the fail-closed rule working, not a failure; the
+script prints why. It needs only curl and bun, and a Runtime built from this checkout (the
+published images predate the endpoint, as in [TOUR.md](TOUR.md)).
+
+```bash
+./ag-ui-client.sh --runtime http://127.0.0.1:3000
+```
+
+The protocol itself - events, the interrupt contract, replay, and resume - is documented in
+`docs/AG-UI.md`.
+
 ## Grounded retrieval, end to end
 
 Flow `grounded-retrieval` answers from what Search returns rather than from the mock's canned line,
