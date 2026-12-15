@@ -63,11 +63,12 @@ export type DpopRejectionReason =
   | "replay_store_unavailable";
 
 export class DpopVerificationError extends Error {
-  constructor(
-    public readonly reason: DpopRejectionReason,
-    message?: string,
-  ) {
+  /** Machine-readable rejection reason; explicit field so Node type-stripping works. */
+  readonly reason: DpopRejectionReason;
+
+  constructor(reason: DpopRejectionReason, message?: string) {
     super(message ?? `DPoP proof rejected: ${reason}`);
+    this.reason = reason;
     this.name = "DpopVerificationError";
   }
 }
