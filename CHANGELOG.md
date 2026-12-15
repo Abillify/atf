@@ -211,6 +211,81 @@ releases:
   hop. Fixtures without the field are unaffected. The generated corpus is
   deterministic and gitignored; `scripts/eval/README.md` documents the
   measurement recipe.
+- **Runtime / Gate** (workload identity, ADR 0070, WS-16): mutual TLS and
+  sender-constrained transaction tokens. `TLS_CERT_FILE`/`TLS_KEY_FILE` turn on
+  native TLS on the Runtime and Gate listeners and `TLS_CLIENT_CA_FILE` enables
+  mTLS peer verification; an outbound client certificate (`TLS_CLIENT_CERT_FILE`/
+  `TLS_CLIENT_KEY_FILE`, trust root `TLS_CA_FILE`) lets the Runtime reach a peer
+  over mTLS. `TLS_ALLOWED_SPIFFE_IDS` restricts accepted peers to a URI-SAN
+  allowlist — enforced on the Gate, Search and `@atf/security-kit` (configuring
+  it on the Runtime is a startup error: `Bun.serve` does not expose peer
+  certificates, so the Runtime cannot check them). A transaction token can be
+  bound to its holder with `TRANSACTION_TOKEN_BINDING` (`mtls` or `dpop`); unset
+  it stays implicit (a client certificate binds to `mtls`, otherwise a signing
+  key binds to `dpop`), and `TRANSACTION_REQUIRE_BINDING` /
+  `MCPGATE_TRANSACTION_REQUIRE_BINDING` (default off) make a bound proof
+  mandatory. All of it is opt-in — with no TLS variables the services serve
+  plain HTTP exactly as before — and a production `server.publicUrl` on `http://`
+  now warns instead of failing when native TLS is configured (the browser-facing
+  `oidc.redirectUri` stays fatal).
+- **Runtime / security-kit** (trusted timestamps, ADR 0068, WS-13): audit anchors
+  and transparency-log tree heads can carry RFC 3161 time-stamp tokens.
+  `TSA_URLS` (with `TSA_TRUST_ANCHORS_FILE`, `TSA_POLICY_OID`, `TSA_TIMEOUT_MS`)
+  stamps sealed heads and re-stamps anchors on a timer; every request goes
+  through the egress guard, so a TSA host must be reachable under the same policy
+  as any other outbound call. Audit anchors are now a second entry type in the
+  existing receipt transparency log (`audit-anchor:<uptoId>`), so the one witness
+  covers both the receipt chain and the anchors. `atf-verify --tsa` verifies a
+  token offline — imprint, nonce, policy OID, extended key usage, certificate
+  chain and CMS signature, fail-closed across RSA-PKCS1/PSS, ECDSA and Ed25519 —
+  and the tokens surface in the evidence bundle and compliance dossier. With no
+  `TSA_URLS` the platform is byte-identical to before (no new fields in anchors,
+  heads or bundles); `TSA_REQUIRED` defaults to `false` and a missing timestamp
+  is at most informational. Two info-only posture checks (`timestamps`,
+  `independent_witness`) report the state.
+- **Runtime** (AI-BOM, ADR 0069, WS-14): each published flow revision has a
+  CycloneDX 1.6 ML-BOM (`compliance/aibom.ts`) — models, embedding
+  configuration, tools and their approver rules — served at
+  `GET /admin/flows/:id/aibom`, produced on the CLI (`scripts/cli.ts aibom
+  <flow>`), Ed25519-signed with the evidence key, and bound into the flow release
+  receipt (`aibom_digest`, optional and CBOR-backward-compatible). `atf-verify
+  --aibom` re-checks a BOM against a receipt offline; the document validates
+  against the vendored official CycloneDX schema and is referenced from the
+  compliance dossier and downloadable from the Control compliance page. No new
+  environment variable — it reuses `EVIDENCE_SIGNING_KEY` and the embedding
+  config.
+- **Runtime** (Content Credentials, ADR 0071, WS-15): generated images can be
+  signed with C2PA. `C2PA_MODE` (`off` | `embed` | `sidecar`, default `off`)
+  embeds a manifest in PNG/JPEG/WebP output or returns it as a `c2pa_manifest`
+  response field; signing runs through an isolated Unix-socket sidecar over a
+  pinned `c2patool` (v0.29.1, the ADR 0028 primitive-runner pattern) with
+  `C2PA_SIGNING_KEY`/`C2PA_SIGNING_CERT`. The manifest carries
+  `c2pa.created`/`trainedAlgorithmicMedia` plus a `io.atf.receipt` assertion, and
+  `atf-verify --c2pa` verifies an asset offline. Default `off` means nothing
+  changes until it is configured; a production image endpoint with signing off
+  warns. `docs/EU-AI-ACT.md` Article 50 now reads "content credentials; no
+  invisible watermark".
+- **Runtime / Control** (governance posture score, WS-10): the posture report
+  gains a weighted 0–100 score over its checks (severity-weighted, each check
+  contributing ok/warn/fail), with the manifest overrides shown per check rather
+  than silently applied. New checks cover row-level security, per-tool approver
+  rules, the sandbox tier, the transaction token algorithm, transport, trusted
+  timestamps and an independent witness. The score is exposed as a one-line
+  startup summary, the `atf_posture_score` / `atf_posture_check` metrics, a tile
+  on the Control security page, and a column in the `atf-doctor` table.
+  `POSTURE_MIN_SCORE` (default unset = no gate) refuses a production startup below
+  the threshold; `POSTURE_PEER_URLS` polls each peer's `GET /health/posture`
+  (`POSTURE_PEER_INTERVAL_MS`, `POSTURE_PEER_PROBE_TIMEOUT_MS`) so the score
+  covers the deployment, not only the local process.
+- **Docs / Runtime** (OWASP 2026 mappings, WS-07): `docs/compliance/owasp-llm-top10.md`
+  and `docs/compliance/owasp-agentic-top10.md` map the OWASP LLM Top 10 (2026)
+  and Agentic Top 10 (2026) onto ATF's controls, following the same
+  draft/`TODO(human)` honesty convention as the other compliance pages and stating
+  uncovered categories in a residual-risk section rather than a reference column.
+  Every built-in red-team attack template now carries its `owasp` category ids,
+  and `GET /security/red-team/posture` plus the compliance dossier report
+  `owaspCoverage` — how many attacks cover each tracked id — so a gap in the red-team
+  suite is visible as a zero, not hidden.
 
 ### Fixed
 
