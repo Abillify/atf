@@ -209,7 +209,7 @@ export interface ManifestIssue {
 }
 
 /**
- * Cross-service consistency rules (WS09-T09). These run after the structural
+ * Cross-service consistency rules. These run after the structural
  * schema and report every violation at once, so an operator fixes the whole
  * manifest in one pass rather than one error per render.
  *
@@ -254,7 +254,7 @@ export function validateManifest(manifest: Manifest): ManifestIssue[] {
   // enforced by the schema itself: `tls.mode` has no `none` member, so every
   // manifest — production or not — must pick `terminated-by-proxy`, `native`
   // or `spiffe`. `terminated-by-proxy` is accepted for production on the
-  // assumption (ANNAHME) that the proxy holds the certificate; the manifest
+  // assumption (Assumption) that the proxy holds the certificate; the manifest
   // cannot see it. What the validator *can* check is that a `native`
   // deployment without its certificate/key pair is a hole:
   if (manifest.tls.mode === "native") {

@@ -1,5 +1,5 @@
 # Optional overlay: run assistant scripts through the sandbox runner sidecar
-# (ADR 0064, decision D-08) instead of giving the Runtime direct access to a
+# (ADR 0064) instead of giving the Runtime direct access to a
 # container daemon.
 #
 #   docker compose --env-file .env.example -f compose.yaml \
@@ -32,7 +32,7 @@ services:
   runtime:
     environment:
       SANDBOX_ENABLED: "true"
-      # D-08: production installs get this value by default; set it here so
+      # ADR 0064: production installs get this value by default; set it here so
       # the overlay also demonstrates the path outside production.
       SANDBOX_MODE: runner
       SANDBOX_RUNNER_SOCKET: /run/atf-sandbox/runner.sock
@@ -71,7 +71,7 @@ services:
       # volume does not.
     volumes:
       # The one Docker socket mount in the stack — and it is on the runner,
-      # not on the Runtime (D-08). Treat it as what it is: root on the host.
+      # not on the Runtime (ADR 0064). Treat it as what it is: root on the host.
       # This is why the quickstart only ships it behind an explicit overlay.
       - /var/run/docker.sock:/var/run/docker.sock
       - sandbox-socket:/run/atf-sandbox

@@ -96,7 +96,7 @@ releases:
   [`deploy/examples/atf.yaml`](deploy/examples/atf.yaml) is the declared form
   of the quickstart stack; [docs/DEPLOYMENT-MANIFEST.md](docs/DEPLOYMENT-MANIFEST.md)
   is the operator guide.
-- **Runtime** (ADR 0072, WS17-T02): `POST /v1/ag-ui` — the AG-UI 1.0 protocol
+- **Runtime** (ADR 0072): `POST /v1/ag-ui` — the AG-UI 1.0 protocol
   endpoint for agent frontends. A `RunAgentInput` is translated to the chat
   pipeline in-process (identical engine, identical auth: the endpoint rides
   the same `/v1/*` middleware as `/v1/chat/completions`, no copied checks),
@@ -108,7 +108,7 @@ releases:
   pipeline cannot honour are ignored by name (`X-ATF-Ignored-Fields`) or
   refused fail-closed (unsupported content parts, `resume` until the
   interrupt flow lands). Approval decisions never travel in-band.
-- **Runtime** (ADR 0072, WS17-T03/T04/T06/T07): the AG-UI endpoint now completes
+- **Runtime** (ADR 0072): the AG-UI endpoint now completes
   the protocol it was opened with. Tool calls, reasoning, citations and
   harness progress are mapped in full (`TOOL_CALL_*`, `REASONING_*`,
   `CUSTOM` `atf:citations`), harness progress maintains the run state
@@ -125,7 +125,7 @@ releases:
   mid-stream with `Last-Event-ID` (header or `lastEventId` query, as on the
   chat route) without starting a second execution; replay is best-effort and
   single-replica, and a client that ignores `id:` simply starts a fresh run.
-- **Gate** (ADR 0044, WS05-T26): MCP elicitation as an additional approval
+- **Gate** (ADR 0044): MCP elicitation as an additional approval
   surface on the stateful transports, behind `policies.approval.elicitation`
   (default off). When an `effect: approval` call hits a session whose client
   declared the elicitation form capability, the Gate asks in-session through
@@ -140,7 +140,7 @@ releases:
   keep the existing protocol. The Runtime MCP client declares the form
   capability and answers every elicitation with a clean decline so an
   unattended upstream never blocks the Gate.
-- **Runtime** (ADR 0060, WS05-T25): a durable assistant run that waits on a tool
+- **Runtime** (ADR 0060): a durable assistant run that waits on a tool
   approval now posts an approval notification into the Rocket.Chat room it came
   from. The notification is keyed by approval id, so a partial quorum ("1 of 2")
   edits the same message instead of spamming, and it carries the effective
@@ -200,7 +200,7 @@ releases:
   scoring is fail-open like production: a failed call is reported as
   "not classified", never as a clean verdict. `docs/BENCHMARKS.md` publishes
   the first baseline; `scripts/eval/README.md` documents the workflow.
-- **Eval** (multi-hop retrieval, WS-19): `scripts/eval/golden-set/build-multi-hop.ts`
+- **Eval** (multi-hop retrieval): `scripts/eval/golden-set/build-multi-hop.ts`
   generates a synthetic cross-reference corpus (glossary, six process handbooks,
   responsibility matrix) and the fixture `golden-set/multi-hop.v1.json` — 66
   questions in four groups: anchored 2-hop lookups (control), unanchored 3-hop
@@ -211,7 +211,7 @@ releases:
   hop. Fixtures without the field are unaffected. The generated corpus is
   deterministic and gitignored; `scripts/eval/README.md` documents the
   measurement recipe.
-- **Runtime / Gate** (workload identity, ADR 0070, WS-16): mutual TLS and
+- **Runtime / Gate** (workload identity, ADR 0070): mutual TLS and
   sender-constrained transaction tokens. `TLS_CERT_FILE`/`TLS_KEY_FILE` turn on
   native TLS on the Runtime and Gate listeners and `TLS_CLIENT_CA_FILE` enables
   mTLS peer verification; an outbound client certificate (`TLS_CLIENT_CERT_FILE`/
@@ -228,7 +228,7 @@ releases:
   plain HTTP exactly as before — and a production `server.publicUrl` on `http://`
   now warns instead of failing when native TLS is configured (the browser-facing
   `oidc.redirectUri` stays fatal).
-- **Runtime / security-kit** (trusted timestamps, ADR 0068, WS-13): audit anchors
+- **Runtime / security-kit** (trusted timestamps, ADR 0068): audit anchors
   and transparency-log tree heads can carry RFC 3161 time-stamp tokens.
   `TSA_URLS` (with `TSA_TRUST_ANCHORS_FILE`, `TSA_POLICY_OID`, `TSA_TIMEOUT_MS`)
   stamps sealed heads and re-stamps anchors on a timer; every request goes
@@ -243,7 +243,7 @@ releases:
   heads or bundles); `TSA_REQUIRED` defaults to `false` and a missing timestamp
   is at most informational. Two info-only posture checks (`timestamps`,
   `independent_witness`) report the state.
-- **Runtime** (AI-BOM, ADR 0069, WS-14): each published flow revision has a
+- **Runtime** (AI-BOM, ADR 0069): each published flow revision has a
   CycloneDX 1.6 ML-BOM (`compliance/aibom.ts`) — models, embedding
   configuration, tools and their approver rules — served at
   `GET /admin/flows/:id/aibom`, produced on the CLI (`scripts/cli.ts aibom
@@ -254,7 +254,7 @@ releases:
   compliance dossier and downloadable from the Control compliance page. No new
   environment variable — it reuses `EVIDENCE_SIGNING_KEY` and the embedding
   config.
-- **Runtime** (Content Credentials, ADR 0071, WS-15): generated images can be
+- **Runtime** (Content Credentials, ADR 0071): generated images can be
   signed with C2PA. `C2PA_MODE` (`off` | `embed` | `sidecar`, default `off`)
   embeds a manifest in PNG/JPEG/WebP output or returns it as a `c2pa_manifest`
   response field; signing runs through an isolated Unix-socket sidecar over a
@@ -265,7 +265,7 @@ releases:
   changes until it is configured; a production image endpoint with signing off
   warns. `docs/EU-AI-ACT.md` Article 50 now reads "content credentials; no
   invisible watermark".
-- **Runtime / Control** (governance posture score, WS-10): the posture report
+- **Runtime / Control** (governance posture score): the posture report
   gains a weighted 0–100 score over its checks (severity-weighted, each check
   contributing ok/warn/fail), with the manifest overrides shown per check rather
   than silently applied. New checks cover row-level security, per-tool approver
@@ -277,7 +277,7 @@ releases:
   the threshold; `POSTURE_PEER_URLS` polls each peer's `GET /health/posture`
   (`POSTURE_PEER_INTERVAL_MS`, `POSTURE_PEER_PROBE_TIMEOUT_MS`) so the score
   covers the deployment, not only the local process.
-- **Docs / Runtime** (OWASP 2026 mappings, WS-07): `docs/compliance/owasp-llm-top10.md`
+- **Docs / Runtime** (OWASP 2026 mappings): `docs/compliance/owasp-llm-top10.md`
   and `docs/compliance/owasp-agentic-top10.md` map the OWASP LLM Top 10 (2026)
   and Agentic Top 10 (2026) onto ATF's controls, following the same
   draft/`TODO(human)` honesty convention as the other compliance pages and stating
@@ -306,7 +306,7 @@ releases:
   hosts sandboxed scripts may reach when `SANDBOX_NETWORK_ENABLED` is on; the
   list reaches the script as environment only — enforcement belongs to an
   egress proxy or network policy outside the container.
-- **Runtime** (ADR 0064, decision D-08): the sandbox runner sidecar. The
+- **Runtime** (ADR 0064): the sandbox runner sidecar. The
   sandbox reaches the container daemon through a second entry point of the
   Runtime image (`src/sandbox/runner-main.ts`) that serves a line protocol over
   a Unix socket; the Runtime container mounts that socket volume and **no**
@@ -321,7 +321,7 @@ releases:
   `deploy/examples/compose.sandbox.yaml` and the `sandboxRunner` block of the
   Runtime Helm chart wire the pair; the production images carry the pinned
   Docker CLI the runner spawns.
-- **Runtime** (ADR 0064, WS08): a Wasm backend for code mode.
+- **Runtime** (ADR 0064): a Wasm backend for code mode.
   `SANDBOX_CODE_MODE` selects where a code-mode tool program runs: `container`
   (the historical behaviour) or `wasm`, an in-process QuickJS engine (through
   `quickjs-emscripten`, MIT) with no container, no daemon and no filesystem.
@@ -341,7 +341,7 @@ releases:
 ### Changed
 
 - **Runtime** (sandbox): **breaking** — two production defaults tighten
-  (decision D-04, ADR 0064; see "0.37 → 0.38" in
+  (ADR 0064; see "0.37 → 0.38" in
   [docs/UPGRADE.md](docs/UPGRADE.md)). First, `SANDBOX_ISOLATION` defaults to
   `gvisor` in production (elsewhere `container`), so a production deployment
   whose daemon has no `runsc` registered now refuses to start instead of
@@ -352,14 +352,14 @@ releases:
   warnings, and an explicit `SANDBOX_ISOLATION` always wins over the default.
 - **Runtime** (sandbox): **breaking** — in production, an enabled sandbox now
   requires `SANDBOX_MODE=runner` and a non-empty `SANDBOX_RUNNER_TOKEN`
-  (decision D-08, ADR 0064; see "0.37 → 0.38" in [docs/UPGRADE.md](docs/UPGRADE.md)).
+  (ADR 0064; see "0.37 → 0.38" in [docs/UPGRADE.md](docs/UPGRADE.md)).
   `SANDBOX_MODE` defaults to `runner` in production and `direct` elsewhere, so
   a production install that previously mounted the daemon socket into the
   Runtime container now refuses to start until the runner sidecar is wired and
   a token is provided. Outside production nothing changes; an explicit
   `SANDBOX_MODE=direct` still works there.
 - **Runtime** (sandbox): **breaking** — `SANDBOX_CODE_MODE` defaults to `wasm`
-  in production (decision D-04, ADR 0064; see "0.37 → 0.38" in
+  in production (ADR 0064; see "0.37 → 0.38" in
   [docs/UPGRADE.md](docs/UPGRADE.md)). A production deployment that ran code-mode
   tool programs in a container now runs them in the in-process Wasm engine,
   which has no filesystem: a program that read or wrote the assistant workspace
@@ -397,7 +397,7 @@ releases:
   technical-documentation structure pointing at the existing artefacts — with the
   same draft/`TODO(human)` convention as the other compliance pages.
   `security/advisories/` documents the CSAF 2.0 advisory format.
-- **Docs** (ADR 0060, WS05-T29): per-tool approver rules are now documented where an operator
+- **Docs** (ADR 0060): per-tool approver rules are now documented where an operator
   looks — `docs/CAPABILITIES.md` (the WHO-may-decide model: `self` / `other` / `{min: n}` of
   distinct verified principals plus `scope`, the strictest-wins fold across node, global,
   tool-authorization and service-default declarations, deny-wins, and the startup-scan findings)

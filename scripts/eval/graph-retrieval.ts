@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * WS-19 (T03): prototype "third leg" retrieval over the entity/relation graph
+ * (T03): prototype "third leg" retrieval over the entity/relation graph
  * extracted by `graph-extract.ts`. For every golden question the script
  *
  *   1. recognises graph entities in the question text (dictionary match —
@@ -119,7 +119,7 @@ export function questionGroup(id: string): string {
  * "Abschnitt 3" and the leg would fire everywhere).
  *
  * `kinds` restricts which entity kinds may become seeds. The measurement
- * (WS19-T04) showed document and term seeds flood the leg with every chunk
+ * showed document and term seeds flood the leg with every chunk
  * of the referenced document, while section seeds — the explicit
  * "Dokument X, Abschnitt Y" cross-reference form — are the precise ones.
  */

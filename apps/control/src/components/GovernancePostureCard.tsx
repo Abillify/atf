@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * GovernancePostureCard (WS10-T07) — governance-posture tile for the
+ * GovernancePostureCard — governance-posture tile for the
  * /security page: weighted score (0–100), the list of failed checks and a
  * documentation link per check.
  *

@@ -181,7 +181,7 @@ describe("asymmetric transaction tokens (Req 7.11)", () => {
     expect(cfg?.signingKeyPem).toContain("BEGIN PRIVATE KEY");
   });
 });
-// ── mTLS sender constraint (ADR 0070 (c), WS16-T07, RFC 8705) ───────────────
+// ── mTLS sender constraint (ADR 0070 (c), RFC 8705) ───────────────
 
 // Self-signed test certificates (CN=atf-t07-test / CN=atf-t07-other), public
 // material only — the binding needs nothing but the certificate.
@@ -284,7 +284,7 @@ describe("mTLS token binding (cnf.x5t#S256)", () => {
   });
 });
 
-// ── Explicit binding mode (ADR 0070 (c), WS16-T10) ──────────────────────────
+// ── Explicit binding mode (ADR 0070 (c)) ──────────────────────────
 
 describe("TRANSACTION_TOKEN_BINDING (none|mtls|dpop)", () => {
   test("fromEnv: unset keeps the implicit mode (no bindingMode in the config)", () => {

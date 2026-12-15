@@ -74,7 +74,7 @@ export async function listTools(
 /**
  * The same listing as {@link listTools}, but keeping each tool's
  * annotations. Used at startup to build the tool inventory the approver-rule
- * production scan judges (ADR 0060 Punkt 8) — the names-only listing cannot
+ * production scan judges (ADR 0060 point 8) — the names-only listing cannot
  * tell a read-only tool from a write tool.
  */
 export async function listToolInfos(

@@ -1438,7 +1438,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
     // not as an error (N-31).
     let flowClientAborted = false;
 
-    // SSE approval_progress fan-out (WS05-T16): a partial quorum under a
+    // SSE approval_progress fan-out: a partial quorum under a
     // per-tool rule ("1 of 2") moves while this execution waits, and the
     // vote arrives through a different request than this stream. The gate's
     // process-wide progress listener routes through the bus to the emitter
@@ -1447,7 +1447,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
     const unregisterApprovalProgress = approvalProgressBus.register(
       executionId,
       (pending, summary) => {
-        // The effective rule rides along (WS05-T25) so durable channels
+        // The effective rule rides along so durable channels
         // (Rocket.Chat) can tell a one-click link apart from a sign-in-only
         // notification — a capability link only satisfies `self` (T10).
         // Same derivation as the `approval_required` chunk.

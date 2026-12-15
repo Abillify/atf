@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Shared rendering of an approval presentation (ADR 0044, WS05-T26).
+ * Shared rendering of an approval presentation (ADR 0044).
  *
  * The stateless 2026 router builds the `input_required` approval request and
  * the stateful transports build an elicitation form from the SAME policy-rule
@@ -109,7 +109,7 @@ export function renderApprovalPresentation(input: {
  * presentation and asks for a single `decision` enum; the quorum state is
  * appended to the message so the person sees what their voice does — under a
  * rule other than `self` it is their own vote only, never the whole quorum
- * (ADR 0060, WS05-T26). The field name is fixed so the answer maps to exactly
+ * (ADR 0060). The field name is fixed so the answer maps to exactly
  * one vote; free-form answers are never interpreted as approval.
  */
 export function buildApprovalElicitationForm(input: {

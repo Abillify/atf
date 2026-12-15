@@ -64,7 +64,7 @@ Runtime passes the material to `Bun.serve` (`tls` option); the Gate builds its
 server through `createServerWithOptionalTls` like the other services. There is
 no "skip verification" switch, matching Search/Extract.
 
-Implementation note (WS16-T06): the Gate's production gate reads the listener
+Implementation note: the Gate's production gate reads the listener
 setting, not the network. With `server.tls` set, every connection the process
 accepts is already encrypted, so a plaintext `server.publicUrl` is a warning
 (wrong scheme in OAuth metadata and discovery) rather than the fatal cleartext
@@ -112,8 +112,8 @@ test certificates.
 (Search) turn a missing or mismatched binding into a 401. In production with
 tenant isolation, `none` binding is a production-gate warning.
 
-Implementation note (WS16-T07): the `mtls` half is in place ahead of the
-`TRANSACTION_TOKEN_BINDING` switch (WS16-T10) and applies implicitly while the
+Implementation note: the `mtls` half is in place ahead of the
+`TRANSACTION_TOKEN_BINDING` switch and applies implicitly while the
 Runtime has `TLS_CLIENT_CERT_FILE` configured — the issuer computes
 `x5t#S256` once at construction (a broken file fails startup, not each issue)
 and stamps `cnf: { "x5t#S256": ... }` into every token unless the envelope
@@ -129,8 +129,8 @@ widened the composite listener rule from (d): *every* mTLS listener — with or
 without `TLS_ALLOWED_SPIFFE_IDS` — is now a `SpiffeMtlsServer`, because Bun's
 plain `node:https` server would hide the peer certificate from the check.
 
-Implementation note (WS16-T08): the producing half of `dpop` is in place, also
-ahead of the `TRANSACTION_TOKEN_BINDING` switch (WS16-T10). The Runtime holds
+Implementation note: the producing half of `dpop` is in place, also
+ahead of the `TRANSACTION_TOKEN_BINDING` switch. The Runtime holds
 one process-local Ed25519 key pair (`DpopHolder` in
 `apps/runtime/src/transaction/dpop.ts`), generated lazily and never persisted,
 and stamps `cnf: { jkt: <RFC 7638 thumbprint> }` into every token — mTLS wins
@@ -141,10 +141,10 @@ per request that presents a transaction token in its JSON-RPC `_meta`:
 `typ: dpop+jwt`, `alg: EdDSA`, public-only `jwk`, single-use `jti`, the
 request's `htm`/`htu` (query and fragment stripped) and `iat`, and `ath` over
 the token (RFC 9449 §4.2). Retries never resend a proof (§7.3). Verification —
-the §4.3 checks and the `jti` replay cache — is WS16-T09.
+the §4.3 checks and the `jti` replay cache — is ADR 0070.
 
-Implementation note (WS16-T09): the verifying half is in place, also ahead of
-the `TRANSACTION_TOKEN_BINDING` switch (WS16-T10). `verifyDpopProof` in
+Implementation note: the verifying half is in place, also ahead of
+the `TRANSACTION_TOKEN_BINDING` switch. `verifyDpopProof` in
 `@atf/security-kit` (`src/server/dpop-verifier.ts`) performs the RFC 9449 §4.3
 checks on the `DPoP` request header: single header, decodable JWS, `typ`
 exactly `dpop+jwt` (§11.5), asymmetric `alg` from an allow-list (EdDSA, ES256),
@@ -161,13 +161,13 @@ URI) reach verification through an AsyncLocalStorage context
 (`runWithDpopRequest`), installed as middleware right after the peer-certificate
 context in both services. The §4.3 no. 12 comparison — proof-key thumbprint
 against the token's `cnf.jkt` — stays with each verifier, mirroring the
-`x5t#S256` split from WS16-T07: the Gate rejects with
+`x5t#S256` split from ADR 0070: the Gate rejects with
 `TRANSACTION_TOKEN_INVALID`, Search with `TRANSACTION_BINDING_MISMATCH` (401).
 A bound token without any proof is rejected the same way.
 
-Implementation note (WS16-T10): the `TRANSACTION_TOKEN_BINDING` switch is in
+Implementation note: the `TRANSACTION_TOKEN_BINDING` switch is in
 place. `none`, `mtls` or `dpop` (case-insensitive) decide the sender constraint
-explicitly; unset keeps the implicit rule from WS16-T07/T08 — mTLS when
+explicitly; unset keeps the implicit rule from ADR 0070 — mTLS when
 `TLS_CLIENT_CERT_FILE` is configured, DPoP when transaction signing is
 configured, plain bearer tokens otherwise. `mtls` requires
 `TLS_CLIENT_CERT_FILE` (a missing certificate fails startup, not the first
@@ -195,7 +195,7 @@ chain trust. This is deliberately a prefix allowlist, not a SPIFFE parser —
 operators who do not use SPIFFE can put any URI SAN they control in the list,
 and operators who do not set it keep chain-trust-only behaviour.
 
-Implementation note (WS16-T05): the enforcing listener is
+Implementation note: the enforcing listener is
 `SpiffeMtlsServer` in `@atf/security-kit`. It exists because Bun's `node:https`
 server does not surface the peer certificate to request handlers (only
 `socket.authorized`), while raw `node:tls` servers do — under Bun and Node

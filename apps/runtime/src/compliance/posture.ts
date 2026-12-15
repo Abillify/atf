@@ -34,14 +34,14 @@ import {
 export type PostureStatus = "ok" | "warn" | "fail";
 
 /**
- * How much a check counts toward the posture score (WS10-T02, ADR 0065 §5).
+ * How much a check counts toward the posture score (ADR 0065 §5).
  * `critical` = 3, `high` = 2, `medium` = 1; `info` = 0 marks checks that are
- * reported but never move the score — required by D-03, which keeps ATF fully
+ * reported but never move the score — required by ADR 0068, which keeps ATF fully
  * operable (and at the maximal score) without a TSA or witness.
  */
 export type PostureSeverity = "critical" | "high" | "medium" | "info";
 
-/** Numeric weight of each severity (WS10-T02). */
+/** Numeric weight of each severity. */
 export const POSTURE_SEVERITY_WEIGHT: Record<PostureSeverity, number> = {
   critical: 3,
   high: 2,
@@ -50,7 +50,7 @@ export const POSTURE_SEVERITY_WEIGHT: Record<PostureSeverity, number> = {
 };
 
 /**
- * Severity per check id (WS10-T02). The ranking follows the damage a missing
+ * Severity per check id. The ranking follows the damage a missing
  * control does, not how likely the config error is:
  *
  * - `critical` (3): the control carries the deployment's core guarantee —
@@ -60,7 +60,7 @@ export const POSTURE_SEVERITY_WEIGHT: Record<PostureSeverity, number> = {
  *   (policy, receipts, approval gate, transport, PII vault, anchors, …).
  * - `medium` (1): operational hardening or consistency that degrades trust
  *   gradually (egress allow-list, disclosure, shared state, replicas, …).
- * - `info` (0): reported for auditors only; never moves the score (D-03).
+ * - `info` (0): reported for auditors only; never moves the score (ADR 0068).
  *
  * An id missing from this map is treated as `medium` — a new check must be
  * scored conservatively until someone ranks it deliberately.
@@ -69,7 +69,7 @@ export const POSTURE_CHECK_WEIGHTS: Record<string, PostureSeverity> = {
   // Evidence chain: without a signing key nothing here verifies offline.
   evidence_key: "critical",
   anchors: "high",
-  // D-03: TSA/witness availability is operator choice, never a score penalty.
+  // ADR 0068: TSA/witness availability is operator choice, never a score penalty.
   timestamps: "info",
   independent_witness: "info",
   egress: "medium",
@@ -90,7 +90,7 @@ export const POSTURE_CHECK_WEIGHTS: Record<string, PostureSeverity> = {
   transport: "high",
   peer_versions: "medium",
   peer_posture: "medium",
-  // WS-10 T03 additions:
+  // posture score additions:
   rls: "critical",
   approver_rules: "high",
   sandbox: "medium",
@@ -116,7 +116,7 @@ export const POSTURE_STATUS_FACTOR: Record<PostureStatus, number> = {
 };
 
 /**
- * Weighted posture score, 0–100 (WS10-T02):
+ * Weighted posture score, 0–100:
  * `100 × Σ(weight × factor) / Σ(weight)` over all scored checks (weight 0
  * excluded), rounded to an integer. A report with no scored checks is 100 —
  * nothing active can be missing.
@@ -146,7 +146,7 @@ export interface PostureCheck {
   /** Human-readable explanation of the status. */
   message: string;
   /**
-   * Score weight of this check (WS10-T02): 3 critical, 2 high, 1 medium,
+   * Score weight of this check: 3 critical, 2 high, 1 medium,
    * 0 = informational (never moves the score).
    */
   weight: number;
@@ -163,9 +163,9 @@ export interface PostureReport {
   /** Worst status across all checks (`fail` > `warn` > `ok`). */
   status: PostureStatus;
   /**
-   * Weighted posture score, 0–100 (WS10-T02, ADR 0065 §5). Informational
+   * Weighted posture score, 0–100 (ADR 0065 §5). Informational
    * checks never move it, so a deployment without TSA/witness can still
-   * reach 100 (D-03). Manifest overrides lower it via `manifest_overrides`.
+   * reach 100 (ADR 0068). Manifest overrides lower it via `manifest_overrides`.
    */
   score: number;
   /** Number of checks per status. */
@@ -177,7 +177,7 @@ export interface PostureReport {
 }
 
 /**
- * A witness signature the deployment can present (ADR 0068 (c), WS13-T13).
+ * A witness signature the deployment can present (ADR 0068 (c)).
  * `atf-witness` runs OUTSIDE the Runtime and keeps its state with itself, so
  * the bootstrap cannot supply these today — this is the seam for an operator
  * or a later lane to feed verified witness state in.
@@ -206,19 +206,19 @@ export interface PostureContext {
    */
   peerVersions?: { status: "ok" | "warn" | "fail"; details: readonly string[] };
   /**
-   * Latest peer posture probe state (WS10-T04), read from the Runtime's peer
+   * Latest peer posture probe state, read from the Runtime's peer
    * posture checker. Absent when no peers are configured
    * (`POSTURE_PEER_URLS` empty) — then no `peer_posture` check is reported.
    */
   peerPosture?: { status: "ok" | "warn" | "fail"; details: readonly string[] };
   /**
-   * Witness signatures the deployment can present (WS13-T13). Absent or
+   * Witness signatures the deployment can present. Absent or
    * empty = no witness observed from here; the check stays informational.
    */
   witnessSignatures?: readonly WitnessSignatureFact[];
   /**
    * True when a verified RFC 3161 token exists whose trust anchor is NOT
-   * operated by this deployment (WS13-T13). The Runtime cannot tell whether a
+   * operated by this deployment. The Runtime cannot tell whether a
    * configured anchor is its own — this is the seam for a verifier or a later
    * lane to report the fact. Absent = not observed.
    */
@@ -226,7 +226,7 @@ export interface PostureContext {
   /** Anchor interval for the witness freshness window (ms, default 6 h). */
   anchorIntervalMs?: number;
   /**
-   * Result of the startup approver-rule scan (WS-05, WS10-T03). Absent when
+   * Result of the startup approver-rule scan. Absent when
    * no scan has run (e.g. the CLI in local mode without loaded flows) — then
    * no `approver_rules` check is reported.
    */
@@ -240,7 +240,7 @@ export interface PostureContext {
   };
 }
 
-/** Witness freshness window in anchor intervals (WS13-T13, ANNAHME: N=3). */
+/** Witness freshness window in anchor intervals (Assumption: N=3). */
 const WITNESS_FRESHNESS_INTERVALS = 3;
 /** Default anchor interval, matching `audit-anchor.ts` (6 h). */
 const DEFAULT_ANCHOR_INTERVAL_MS = 6 * 60 * 60_000;
@@ -257,8 +257,7 @@ function worst(a: PostureStatus, b: PostureStatus): PostureStatus {
  * egress, taint, disclosure, policy, receipts, shared state, flow load, audit
  * pseudonym pepper, PII vault, approval gate, authentication mode, replicas,
  * transport (TLS mode and sender binding), peer versions (ADR 0066, present
- * only when `ctx.peerVersions` is provided), manifest overrides (WS10-T02,
- * ADR 0065 §5).
+ * only when `ctx.peerVersions` is provided), manifest overrides (* ADR 0065 §5).
  *
  * Every check carries its score weight and the report carries the weighted
  * 0–100 score from {@link computePostureScore}.
@@ -324,8 +323,8 @@ export function buildPostureReport(
     });
   }
 
-  // ── Trusted timestamps (ADR 0068 (d), WS13-T13) ─────────────────────────
-  // Informational by design: D-03 keeps ATF fully operable without a TSA, so
+  // ── Trusted timestamps (ADR 0068 (d)) ─────────────────────────
+  // Informational by design: ADR 0068 keeps ATF fully operable without a TSA, so
   // this check never warns or fails — it reports what timestamping is set up.
   {
     const urls = (config.tsaUrls ?? []).filter((u) => u.trim().length > 0);
@@ -360,12 +359,12 @@ export function buildPostureReport(
     }
   }
 
-  // ── Independent witness (ADR 0068 (c), WS13-T13) ────────────────────────
+  // ── Independent witness (ADR 0068 (c)) ────────────────────────
   // Two equivalent ways to satisfy it: a witness signature younger than N
   // anchor intervals, or a verified timestamp from a TSA this deployment does
   // not operate. Info-only (Spur G): it never warns or fails, so a deployment
-  // without a TSA keeps the same overall status as before (D-03) — the score
-  // integration is WS-10's.
+  // without a TSA keeps the same overall status as before (ADR 0068) — the score
+  // integration is 's.
   {
     const intervalMs = ctx.anchorIntervalMs ?? DEFAULT_ANCHOR_INTERVAL_MS;
     const windowMs = intervalMs * WITNESS_FRESHNESS_INTERVALS;
@@ -656,7 +655,7 @@ export function buildPostureReport(
     });
   }
 
-  // ── Tenant row level security (ADR 0061, WS10-T03) ──────────────────────
+  // ── Tenant row level security (ADR 0061) ──────────────────────
   // Defaults mirror `loadConfig`: RLS is enabled and required unless the
   // operator opted out. With tenant isolation on, separation relies on RLS,
   // so disabling it there fails; without isolation it is a defensible
@@ -696,7 +695,7 @@ export function buildPostureReport(
     }
   }
 
-  // ── Approver rules (WS-05, WS10-T03) ─────────────────────────────────────
+  // ── Approver rules ─────────────────────────────────────
   // The startup scan (index.ts) judges every declared approver rule against
   // this deployment (verifiable approvers, min>1 without a shared store, …).
   // The report surfaces its findings; absent when no scan has run (CLI local
@@ -713,11 +712,11 @@ export function buildPostureReport(
           ? `${fatalCount} approver rule(s) cannot be enforced in this deployment: ${details.join("; ")}`
           : warningCount > 0
             ? `${warningCount} approver rule finding(s) to review: ${details.join("; ")}`
-            : "Every declared approver rule is enforceable in this deployment (WS-05 scan).",
+            : "Every declared approver rule is enforceable in this deployment (approver-rule scan).",
     });
   }
 
-  // ── Sandbox stage (ADR 0064, WS10-T03) ───────────────────────────────────
+  // ── Sandbox stage (ADR 0064) ───────────────────────────────────
   // Disabled means no code-execution surface at all (sandbox tools are
   // unavailable), which is safe; enabled reports HOW isolated execution is:
   // the runner sidecar (production stance), the direct daemon mount
@@ -740,7 +739,7 @@ export function buildPostureReport(
         area: "execution",
         status: "warn",
         message:
-          "SANDBOX_MODE=direct — the Runtime mounts the container daemon itself, so a Runtime compromise reaches the host (development stance; the production gate refuses this, ADR 0064 D-08). Run the runner sidecar.",
+          "SANDBOX_MODE=direct — the Runtime mounts the container daemon itself, so a Runtime compromise reaches the host (development stance; the production gate refuses this, ADR 0064). Run the runner sidecar.",
       });
     } else if (
       config.sandboxNetworkEnabled === true &&
@@ -766,7 +765,7 @@ export function buildPostureReport(
     }
   }
 
-  // ── Transaction token algorithm (ADR 0063, WS10-T03) ─────────────────────
+  // ── Transaction token algorithm (ADR 0063) ─────────────────────
   // Same resolution order as `transactionTokenConfigFromEnv`: an explicit
   // TRANSACTION_SIGNING_ALG wins, otherwise a PKCS8 key means EdDSA and the
   // legacy secret-only configuration means HS256. HS256 is a shared secret
@@ -833,7 +832,7 @@ export function buildPostureReport(
     const clientCert = config.clientTls?.clientCertFile != null;
     let binding: "mtls" | "dpop" | "none";
     try {
-      // Same precedence as token issuance (WS16-T07/T08/T10): the explicit
+      // Same precedence as token issuance: the explicit
       // switch wins, otherwise a configured client certificate binds via mTLS
       // and DPoP applies when transaction tokens are configured without one.
       const mode = transactionTokenBindingMode(env);
@@ -918,7 +917,7 @@ export function buildPostureReport(
     });
   }
 
-  // ── Peer posture (WS10-T04) ──────────────────────────────────────────────
+  // ── Peer posture ──────────────────────────────────────────────
   // Present only when posture peers are configured; the score then rates the
   // deployment, not just this process. A peer that is unreachable or not
   // wired for posture is `warn` (the peer may simply be down), a peer that
@@ -934,12 +933,12 @@ export function buildPostureReport(
         postureStatus === "ok"
           ? "All configured posture peers (POSTURE_PEER_URLS) report a clean /health/posture."
           : postureStatus === "warn"
-            ? `Peer posture check (WS-10): ${ctx.peerPosture.details.join("; ") || "the first probe has not completed yet"} — verify the peers before relying on the deployment score.`
-            : `Peer posture check (WS-10): ${ctx.peerPosture.details.join("; ")} — a peer reports failing security checks.`,
+            ? `Peer posture check: ${ctx.peerPosture.details.join("; ") || "the first probe has not completed yet"} — verify the peers before relying on the deployment score.`
+            : `Peer posture check: ${ctx.peerPosture.details.join("; ")} — a peer reports failing security checks.`,
     });
   }
 
-  // ── Manifest overrides (WS10-T02, ADR 0065 §5) ─────────────────────────
+  // ── Manifest overrides (ADR 0065 §5) ─────────────────────────
   // The deployment-manifest renderer records every `overrides` entry it
   // applied into ATF_MANIFEST_OVERRIDES as a comma-separated list of
   // `target.VAR` keys. The escape hatch stays available, but it must never
@@ -996,7 +995,7 @@ export function buildPostureReport(
 }
 
 /**
- * Ids of the checks that failed with `critical` severity (WS10-T05). These are
+ * Ids of the checks that failed with `critical` severity. These are
  * the failures that break the deployment's core guarantee (tenant isolation,
  * authentication, evidence signatures, taint enforcement, flow loading), so
  * they are the ones worth naming on every operator surface that has room for
@@ -1011,7 +1010,7 @@ export function postureCriticalFailures(report: PostureReport): string[] {
 }
 
 /**
- * The one-line startup summary (WS10-T05):
+ * The one-line startup summary:
  * `posture score=NN critical_failures=[id,...]`.
  *
  * Deliberately terse — the full report stays on `GET /monitoring/posture`.
@@ -1024,7 +1023,7 @@ export function formatPostureStartupLine(report: PostureReport): string {
 }
 
 /**
- * Startup-gate decision for `POSTURE_MIN_SCORE` (WS10-T08). Returns the
+ * Startup-gate decision for `POSTURE_MIN_SCORE`. Returns the
  * shortfall message when the report scores below the threshold, or `null`
  * when the gate passes (including the empty/unset default). The caller
  * decides fatal vs. warn from the operational profile — keeping this pure

@@ -365,7 +365,7 @@ describe("buildPostureReport", () => {
     });
   });
 
-  describe("timestamps (WS13-T13, D-03)", () => {
+  describe("timestamps (ADR 0068)", () => {
     it("is informational without a TSA and never warns or fails", () => {
       const c = check(buildPostureReport(config(), ctx()), "timestamps");
       expect(c.status).toBe("ok");
@@ -397,7 +397,7 @@ describe("buildPostureReport", () => {
     });
   });
 
-  describe("independent_witness (WS13-T13)", () => {
+  describe("independent_witness", () => {
     it("is ok on a witness signature within three anchor intervals", () => {
       const c = check(
         buildPostureReport(config(), ctx({
@@ -445,7 +445,7 @@ describe("buildPostureReport", () => {
     });
   });
 
-  describe("maximal posture without a TSA (WS13-T13a)", () => {
+  describe("maximal posture without a TSA", () => {
     it("a deployment without TSA but with a witness reaches the maximal score", () => {
       const report = buildPostureReport(config(), ctx({
         witnessSignatures: [{ kid: "witness-abc", signedAt: "2026-02-01T10:00:00.000Z" }],
@@ -455,8 +455,8 @@ describe("buildPostureReport", () => {
       expect(report.summary.fail).toBe(0);
     });
     it("even without witness or TSA nothing degrades below the pre-TSA status", () => {
-      // D-03: the two new checks are info-only, so the overall status of a
-      // deployment that never heard of WS-13 is unchanged.
+      // ADR 0068: the two new checks are info-only, so the overall status of a
+      // deployment that never heard of ADR 0068 is unchanged.
       const report = buildPostureReport(config(), ctx());
       expect(report.status).toBe("ok");
       expect(report.summary.fail).toBe(0);
@@ -490,12 +490,12 @@ describe("buildPostureReport", () => {
   });
 });
 
-describe("posture score (WS10-T02)", () => {
+describe("posture score", () => {
   it("is 100 for an all-ok report and carries the weight per check", () => {
     const report = buildPostureReport(config(), ctx());
     expect(report.score).toBe(100);
     // Weights follow POSTURE_CHECK_WEIGHTS: critical=3, high=2, medium=1,
-    // info=0 (timestamps/independent_witness never move the score, D-03).
+    // info=0 (timestamps/independent_witness never move the score, ADR 0068).
     expect(check(report, "evidence_key").weight).toBe(3);
     expect(check(report, "anchors").weight).toBe(2);
     expect(check(report, "egress").weight).toBe(1);
@@ -503,7 +503,7 @@ describe("posture score (WS10-T02)", () => {
     expect(check(report, "independent_witness").weight).toBe(0);
   });
 
-  it("stays 100 without TSA and witness (D-03: info checks are unweighted)", () => {
+  it("stays 100 without TSA and witness (ADR 0068: info checks are unweighted)", () => {
     const report = buildPostureReport(config(), ctx());
     expect(report.score).toBe(100);
     // Adding a fresh witness or a TSA changes the messages, never the score.
@@ -543,7 +543,7 @@ describe("posture score (WS10-T02)", () => {
     expect(overridden.score).toBeLessThan(clean.score);
   });
 
-  describe("rls (WS10-T03)", () => {
+  describe("rls", () => {
     it("ok with RLS enabled and required (the defaults)", () => {
       expect(check(buildPostureReport(config(), ctx()), "rls").status).toBe("ok");
     });
@@ -565,7 +565,7 @@ describe("posture score (WS10-T02)", () => {
     });
   });
 
-  describe("approver_rules (WS10-T03)", () => {
+  describe("approver_rules", () => {
     it("absent when no scan ran", () => {
       const report = buildPostureReport(config(), ctx());
       expect(report.checks.find((c) => c.id === "approver_rules")).toBeUndefined();
@@ -593,7 +593,7 @@ describe("posture score (WS10-T02)", () => {
     });
   });
 
-  describe("sandbox (WS10-T03)", () => {
+  describe("sandbox", () => {
     it("ok when disabled — no execution surface at all", () => {
       expect(check(buildPostureReport(config(), ctx()), "sandbox").status).toBe("ok");
     });
@@ -615,7 +615,7 @@ describe("posture score (WS10-T02)", () => {
     });
   });
 
-  describe("token_algorithm (WS10-T03)", () => {
+  describe("token_algorithm", () => {
     it("ok when no transaction tokens are issued", () => {
       expect(check(buildPostureReport(config(), ctx()), "token_algorithm").status).toBe("ok");
     });
@@ -687,7 +687,7 @@ describe("formatPostureReportAsTable", () => {
   });
 });
 
-describe("postureCriticalFailures / formatPostureStartupLine (WS10-T05)", () => {
+describe("postureCriticalFailures / formatPostureStartupLine", () => {
   it("lists nothing for a clean report and renders the startup line", () => {
     const report = buildPostureReport(config(), ctx());
     expect(postureCriticalFailures(report)).toEqual([]);
@@ -723,7 +723,7 @@ describe("postureCriticalFailures / formatPostureStartupLine (WS10-T05)", () => 
   });
 });
 
-describe("postureMinScoreViolation (WS10-T08)", () => {
+describe("postureMinScoreViolation", () => {
   it("passes when the threshold is unset (empty default)", () => {
     const report = buildPostureReport(
       config({ authnMode: "disabled", tls: null }),

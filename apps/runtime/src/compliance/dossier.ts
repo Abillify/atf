@@ -112,11 +112,11 @@ export interface AuditIntegrityEvidence {
     /** Key id of an Ed25519 anchor (see /.well-known/atf-evidence-jwks.json). */
     kid?: string;
     /**
-     * RFC 3161 timestamp tokens carried by the anchor (ADR 0068, WS13-T10),
+     * RFC 3161 timestamp tokens carried by the anchor (ADR 0068),
      * when TSA stamping is configured. Each token's `stampedAt` is the TSA's
      * `genTime` — for a restamped anchor (T06b) that is LATER than
      * `anchoredAt`, and the dossier reports it as such. Absent (not empty)
-     * when no TSA is configured, keeping dossiers byte-identical (D-03).
+     * when no TSA is configured, keeping dossiers byte-identical (ADR 0068).
      */
     timestamps?: AnchorTimestamp[];
   };
@@ -146,7 +146,7 @@ export interface SecurityPostureEvidence {
   /** Most recent run per flow that has run at least once. */
   recentRuns: RedTeamRunSummary[];
   /**
-   * Per-OWASP-category coverage of the active attack library (WS07-T05): every
+   * Per-OWASP-category coverage of the active attack library: every
    * LLM Top 10 2026 / Agentic Top 10 2026 id with the number of attacks tagged
    * with it. A zero means the library does not exercise that category — the
    * mapping files in `docs/compliance/` state which ATF controls cover it

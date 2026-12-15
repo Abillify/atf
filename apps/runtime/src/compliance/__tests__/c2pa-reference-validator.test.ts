@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Reference-validator tests for C2PA content credentials (WS15-T06).
+ * Reference-validator tests for C2PA content credentials.
  *
  * These are the tests the ADR 0071 acceptance criterion hinges on: the
  * manifests the runtime builds and the sidecar signs must be accepted by the

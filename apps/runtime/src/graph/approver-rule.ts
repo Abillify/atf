@@ -331,8 +331,8 @@ export function resolveEffectiveRule(
 }
 
 /**
- * The debug-trace projection of a resolved rule (ADR 0060 point 7,
- * WS05-T18): the rule that applied and the declarations it was derived
+ * The debug-trace projection of a resolved rule (ADR 0060 point 7):
+ * the rule that applied and the declarations it was derived
  * from, in the shape `DebugToolCall.approval_rule` carries. Pure — every
  * request site calls it right after {@link resolveEffectiveRule} so the
  * trace, the audit entry and the receipt name the same rule.

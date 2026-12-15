@@ -68,7 +68,7 @@ export class Stateless2026Client {
     /**
      * Outbound fetch: the process-wide Egress_Guard by default (SSRF-safe),
      * wrapped so transaction-bearing POSTs carry a fresh DPoP proof
-     * (ADR 0070 (c), WS16-T08). Inactive unless the process binds via DPoP.
+     * (ADR 0070 (c)). Inactive unless the process binds via DPoP.
      */
     private readonly fetchFn: typeof fetch = withDpopProof(egressFetch),
   ) {}

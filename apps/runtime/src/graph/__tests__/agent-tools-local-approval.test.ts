@@ -207,7 +207,7 @@ describe("buildAiTools — local pre-action approval", () => {
     expect(g.requests[0]).toMatchObject({ title: "Server" });
   });
 
-  it("reports the effective approver rule for the gated call (WS05-T18)", async () => {
+  it("reports the effective approver rule for the gated call", async () => {
     const mcp = fakeMcp(async () => ({ content: "ok" }) as McpResult);
     const g = gate([], () => ({ approved: true, by: "max" }));
     const traced: Array<{
@@ -248,7 +248,7 @@ describe("buildAiTools — local pre-action approval", () => {
     expect(traced[0]?.rule.scopes).toEqual(["finance:write"]);
   });
 
-  it("reports no rule when the call is not gated (WS05-T18)", async () => {
+  it("reports no rule when the call is not gated", async () => {
     const mcp = fakeMcp(async () => ({ content: "ok" }) as McpResult);
     const g = gate(["erp/close_*"], () => ({ approved: true }));
     const traced: unknown[] = [];

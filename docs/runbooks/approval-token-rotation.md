@@ -28,7 +28,7 @@ secret. Both formats verify while both are configured.
 `policies.approval.signingKey` while approval rules exist is a fatal
 production-gate finding — the Gate refuses to start, because HMAC tokens let
 every holder of `MCPGATE_APPROVAL_SECRET` forge an approval
-([ADR 0063](../adr/0063-secure-defaults-for-1-0.md), decision D-02). Outside
+([ADR 0063](../adr/0063-secure-defaults-for-1-0.md)). Outside
 production the same finding is a startup warning; HMAC tokens are removed at
 1.0.0. Run `bun run atf-doctor --service gate --config-dir <dir> --env-file
 <file>` before the upgrade to see the finding without starting the service.

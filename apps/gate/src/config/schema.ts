@@ -1736,7 +1736,7 @@ const ApprovalFieldSchema = z.object({
 });
 /**
  * The `approval` block of a policy rule: how the request is presented, and
- * (ADR 0060, WS05-T19) WHO has to satisfy it. `approvers`/`scope` are the
+ * (ADR 0060) WHO has to satisfy it. `approvers`/`scope` are the
  * per-rule approver declaration — absent means the service default derived
  * from `policies.approval.requireDifferentApprover`. `title`/`message` are
  * optional; without them the router renders its generic text, so a rule can
@@ -1832,7 +1832,7 @@ export const GovernanceConfigSchema = z
         signingKey: z.string().min(32).optional(),
         /**
          * MCP elicitation as an additional approval surface on the stateful
-         * transports (ADR 0044, WS05-T26). Off (default): an `effect: approval`
+         * transports (ADR 0044). Off (default): an `effect: approval`
          * call is answered with `APPROVAL_REQUIRED` exactly as before. On: when
          * the session's client declared the elicitation form capability, the
          * Gate first asks in-session through `elicitation/create`; the answer

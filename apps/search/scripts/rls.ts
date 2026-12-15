@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * RLS onboarding CLI for Search (`apps/search/scripts/rls.ts`) — WS02-T29.
+ * RLS onboarding CLI for Search (`apps/search/scripts/rls.ts`).
  *
  * Search counterpart of the Runtime's `scripts/cli.ts rls-status` /
  * `rls-setup` commands, built on `src/rls-onboarding.ts` (ADR 0061):

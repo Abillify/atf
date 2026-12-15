@@ -273,7 +273,7 @@ export function renderEvidenceBundleMarkdown(signed: SignedEvidenceBundle): stri
         ? `Audit-chain anchoring was active at generation time. Latest anchor verified: **${bundle.auditAnchor.verified ?? "unknown"}**.`
         : "Audit-chain anchoring was not configured at generation time.",
     );
-    // WS13-T10: the anchor's RFC 3161 tokens ride along inside the embedded
+    // the anchor's RFC 3161 tokens ride along inside the embedded
     // status (`auditAnchor.latest.timestamps`), signed with the bundle. Name
     // them here so a reader knows to look for them — `atf-verify --tsa`
     // checks them offline against the configured trust anchors.

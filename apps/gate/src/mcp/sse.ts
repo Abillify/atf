@@ -34,7 +34,7 @@ export interface SseDeps {
   policyRef?: GovernancePolicyRef;
   /** Shared redeemed-JTI store for approval tokens (Req 6.1). */
   approvalStore?: ApprovalConsumptionStore;
-  /** Shared pending-approval store for the elicitation path (ADR 0044, WS05-T26). */
+  /** Shared pending-approval store for the elicitation path (ADR 0044). */
   pendingApprovalStore?: PendingApprovalStoreLike;
 }
 

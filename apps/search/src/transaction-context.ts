@@ -68,13 +68,13 @@ export interface TransactionConfig {
   algorithms?: readonly TransactionAlgorithm[];
   /** Key resolver for the asymmetric algorithms (a remote JWKS); required when one of them is accepted. */
   jwks?: JWTVerifyGetKey;  /**
-   * Replay store for DPoP proof identifiers (RFC 9449 §11.1, WS16-T09).
+   * Replay store for DPoP proof identifiers (RFC 9449 §11.1).
    * Required as soon as a token carries `cnf.jkt` — without a store the
    * proof cannot be checked for replay, so verification fails closed.
    */
   dpopReplayCache?: DpopReplayCache;
   /**
-   * `TRANSACTION_REQUIRE_BINDING` (ADR 0070 (c), WS16-T10): when true, every
+   * `TRANSACTION_REQUIRE_BINDING` (ADR 0070 (c)): when true, every
    * token must carry a sender constraint — the mTLS `cnf.x5t#S256` or the
    * DPoP `cnf.jkt` confirmation. Plain bearer envelopes are refused.
    */
@@ -207,7 +207,7 @@ export async function verifyTransactionToken(token: string | undefined, config: 
   if (principal.tenantId === undefined && envelope.tenantId !== undefined) throw error("TENANT_MISMATCH", "authorization", 403, envelope);
   if (principal.userId && envelope.userId !== principal.userId) throw error("TRANSACTION_IDENTITY_MISMATCH", "authorization", 403, envelope);
   if (envelope.groups.some((group) => !principal.userGroups?.includes(group))) throw error("TRANSACTION_IDENTITY_MISMATCH", "authorization", 403, envelope);
-  // Sender constraint (ADR 0070 (c), WS16-T07): a token bound to an mTLS client
+  // Sender constraint (ADR 0070 (c)): a token bound to an mTLS client
   // certificate is only valid on the connection presenting that certificate.
   // The thumbprint comes from this request's TLS handshake (the peer-certificate
   // middleware); forwarded certificate headers are never trusted (RFC 8705 §6.5).
@@ -216,13 +216,13 @@ export async function verifyTransactionToken(token: string | undefined, config: 
     const peerThumbprint = currentPeerCertificateThumbprintS256();
     if (!thumbprintsMatch(binding, peerThumbprint)) throw error("TRANSACTION_BINDING_MISMATCH", "authentication", 401, envelope);
   }
-  // DPoP sender constraint (ADR 0070 (c), WS16-T09): a token bound with
+  // DPoP sender constraint (ADR 0070 (c)): a token bound with
   // `cnf.jkt` must ride a valid DPoP proof on this very request (RFC 9449
   // §4.3). Proof, method and URI come from the request scope (the DPoP
   // middleware in index.ts); the thumbprint of the proof's embedded key must
   // equal the binding (§4.3 no. 12).
   const jktBinding = envelope.cnf?.jkt;
-  // REQUIRE_BINDING (ADR 0070 (c), WS16-T10): with the switch on, a token
+  // REQUIRE_BINDING (ADR 0070 (c)): with the switch on, a token
   // without ANY sender constraint is a plain bearer token — replayable from
   // anywhere — and is refused like a mismatching binding.
   if (

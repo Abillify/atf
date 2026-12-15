@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * TSA egress adapter (ADR 0068 (a), WS13-T04).
+ * TSA egress adapter (ADR 0068 (a)).
  *
  * The `@atf/security-kit` RFC 3161 client takes an injectable fetch seam so it
  * stays runtime-agnostic. In the runtime that seam is always the process-wide
@@ -37,7 +37,7 @@ export function createEgressTsaFetch(fetchFn: typeof fetch = egressFetch): TsaFe
  * refuse (scheme, credentials, or a host missing from `EGRESS_ALLOWED_HOSTS`).
  * Synchronous and DNS-free (`checkUrl`); address rules still apply at connect
  * time. A non-empty result means every timestamp request to that URL will fail
- * with reason `network` — the caller logs it, it never blocks startup (D-03).
+ * with reason `network` — the caller logs it, it never blocks startup (ADR 0068).
  */
 export function findTsaEgressViolations(
   urls: readonly string[],

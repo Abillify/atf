@@ -74,7 +74,7 @@ export interface DecisionReceiptDeps {
   /**
    * Content digest of the flow AI-BOM in force for a flow (ADR-0069 D6),
    * bound into the receipt as `aibom_digest`. Optional: absent or undefined
-   * → receipts keep their pre-WS-14 bytes. Best-effort — the implementation
+   * → receipts keep their pre-AI-BOM bytes. Best-effort — the implementation
    * swallows its own errors rather than failing receipt issuance.
    */
   getAibomDigest?: (flowId: string) => string | undefined;

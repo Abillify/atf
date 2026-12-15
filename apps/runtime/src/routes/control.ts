@@ -117,8 +117,8 @@ export interface ControlRouterDeps {
    */
   approvalRequireDifferentApprover?: boolean;
   /**
-   * Live view of the effective approver rule per tool (ADR 0060 point 7,
-   * WS05-T24): built from the loaded flows, the global gating list, the
+   * Live view of the effective approver rule per tool (ADR 0060 point 7):
+   * built from the loaded flows, the global gating list, the
    * tool-authorization rules and the tool inventory. A thunk because flows
    * reload at runtime — the report must reflect the current registry, not
    * the one at startup. When unset (no rule state wired), the endpoint
@@ -590,7 +590,7 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
     });
 
     // GET /monitoring/approval-rules — the effective approver rule per tool
-    // (ADR 0060 point 7, WS05-T24). Operators see which rule a tool call is
+    // (ADR 0060 point 7). Operators see which rule a tool call is
     // decided under and where every contributing declaration lives, before
     // any call reaches the gate. Read-only, monitoring scope.
     router.get("/monitoring/approval-rules", async (ctx) => {

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Quickstart example test (WS09-T10, ADR 0065).
+ * Quickstart example test (ADR 0065).
  *
  * `deploy/examples/atf.yaml` is the declared form of the quickstart stack.
  * This test keeps it honest against the two things it must agree with:
@@ -12,7 +12,7 @@
  *      the image version, which the manifest deliberately does NOT render —
  *      those belong to compose, not to a service's environment) or a service
  *      variable that the rendered output must reproduce with the same value.
- *   2. The WS-09 acceptance criterion: a multi-tenant production deployment is
+ *   2. The ADR 0065 acceptance criterion: a multi-tenant production deployment is
  *      expressible in under 40 manifest lines.
  *
  * The equivalence is functional, not textual: the manifest renders a
@@ -64,7 +64,7 @@ function readEnvExample(): Record<string, string> {
   return out;
 }
 
-describe("quickstart atf.yaml (WS09-T10)", () => {
+describe("quickstart atf.yaml", () => {
   test("the example manifest parses and renders every service", () => {
     expect(manifest.profile).toBe("dev");
     expect(manifest.tenancy.mode).toBe("single");
@@ -130,7 +130,7 @@ describe("quickstart atf.yaml (WS09-T10)", () => {
   });
 
   test("the documented delta is TRUST_PROXY on the proxy-aware services", () => {
-    // ANNAHME (WS09-T10): the schema has no tls.mode: none, so the quickstart's
+    // Assumption: the schema has no tls.mode: none, so the quickstart's
     // loopback HTTP renders as proxy-terminated, adding TRUST_PROXY=true to
     // Search, Extract and the Gate — the three services whose config schema
     // reads it. The Runtime is deliberately excluded: it has no TRUST_PROXY
@@ -152,7 +152,7 @@ describe("quickstart atf.yaml (WS09-T10)", () => {
   });
 });
 
-describe("WS-09 acceptance: a multi-tenant production deployment fits in < 40 lines", () => {
+describe("ADR 0065 acceptance: a multi-tenant production deployment fits in < 40 lines", () => {
   test("a hardened multi-tenant manifest is under 40 lines and renders RLS everywhere", () => {
     const prod = [
       "apiVersion: atf.dev/v1alpha1",

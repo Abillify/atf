@@ -221,10 +221,10 @@ describe("trust proxy config (Req 6.12)", () => {
   });
 });
 
-// WS16-T02 (ADR 0070): server TLS env contract, same variables and pairing
+// (ADR 0070): server TLS env contract, same variables and pairing
 // rule as Search/Extract. Env overrides YAML; a half-configured listener fails
 // the load instead of silently serving plain HTTP.
-describe("server TLS config (WS16-T02)", () => {
+describe("server TLS config", () => {
   const tlsEnv = [
     "TLS_CERT_FILE",
     "TLS_KEY_FILE",
@@ -313,7 +313,7 @@ describe("server TLS config (WS16-T02)", () => {
     );
   });
 
-  // WS16-T05 (ADR 0070 (d)): the SPIFFE URI-SAN allowlist rides on top of mTLS.
+  // (ADR 0070 (d)): the SPIFFE URI-SAN allowlist rides on top of mTLS.
   it("reads TLS_ALLOWED_SPIFFE_IDS as a comma-separated list", () => {
     const dir = makeConfigDir();
     writeFileSync(join(dir, "config.yaml"), BASE);

@@ -9,7 +9,7 @@ updates:
       day: monday
     open-pull-requests-limit: 10
     labels: [dependencies]
-    # Supply-chain hardening (WS06-T16): newly released versions are only
+    # Supply-chain hardening: newly released versions are only
     # considered after a week, so opportunistic package compromises are
     # usually taken down before an update PR picks them up.
     cooldown:

@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Per-tool approver rules on the caller-scoped approvals plane (ADR 0060,
- * WS05-T15).
+ * Per-tool approver rules on the caller-scoped approvals plane (ADR 0060).
  *
  * `GET /v1/approvals/mine` reports the effective rule and the quorum state
  * (`required` / `needed` / `received`), and `POST .../decide` admits the

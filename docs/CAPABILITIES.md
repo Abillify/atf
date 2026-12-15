@@ -1227,7 +1227,7 @@ factor — `ok` = 1, `warn` = 0.5, `fail` = 0. The score is
 
 `100 × Σ(weight × factor) / Σ(weight)`
 
-rounded to an integer over the scored checks. `info` checks never move it: ADR 0068 D-03
+rounded to an integer over the scored checks. `info` checks never move it: ADR 0068
 keeps ATF fully operable — and at the maximal score — without a TSA or witness. A report
 with no scored checks is 100; nothing active cannot be missing. Severity ranks the damage
 a missing control does, not how likely the configuration error is, and an id missing from
@@ -1351,7 +1351,7 @@ supported deviation; fail when a peer speaks a wire version this instance cannot
 Present only when `POSTURE_PEER_URLS` are configured. The Runtime polls each peer's
 `GET /health/posture` (Bearer `POSTURE_SERVICE_TOKEN`, no details without auth): all
 peers clean → ok; unreachable, down, or not wired for posture → warn; a peer reporting a
-failing check → fail — its security state is part of this deployment's score (WS-10).
+failing check → fail — its security state is part of this deployment's score.
 
 #### Check: rls
 
@@ -1362,7 +1362,7 @@ rests on application code alone), warn for a verified single-tenant database.
 
 #### Check: approver_rules
 
-Present once the WS-05 startup scan has run: it judges every declared approver rule
+Present once the approver-rule startup scan has run: it judges every declared approver rule
 against this deployment (verifiable approvers, `min>1` without a shared store, …).
 All enforceable → ok; findings to review → warn; a rule that cannot be enforced → fail.
 

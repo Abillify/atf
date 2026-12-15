@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Tests for the C2PA signing credential parser (WS15-T02).
+ * Tests for the C2PA signing credential parser.
  *
  * Fixtures are synthetic certificates generated with openssl at test time
  * (see c2pa-test-certs.ts); the profiles follow the C2PA certificate rules

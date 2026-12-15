@@ -443,7 +443,7 @@ async function ensureRevisionTablesLocked(client: PoolClient): Promise<void> {
       ON ${VS_DOCUMENT_REVISIONS_TABLE}(tenant_id, collection, current_revision_id)
   `);
 
-  // ADR 0061 / WS02-T11: the lazy ensure applies the tenant isolation policy
+  // ADR 0061: the lazy ensure applies the tenant isolation policy
   // too, so a database whose revision tables were created outside the
   // migration track (or predate it) is covered without waiting for startup.
   if (isTenantRlsEnabled()) {
@@ -582,7 +582,7 @@ async function ensureDocumentIdentityTablesLocked(client: PoolClient): Promise<v
       WHERE parent_reference IS NOT NULL
   `);
 
-  // ADR 0061 / WS02-T11: isolation policy on the identity tables as well.
+  // ADR 0061: isolation policy on the identity tables as well.
   if (isTenantRlsEnabled()) {
     for (const table of [
       VS_DOCUMENT_SOURCES_TABLE,
@@ -656,7 +656,7 @@ async function ensureAssetsTableLocked(client: PoolClient): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_vs_assets_kind
       ON ${VS_ASSETS_TABLE}(kind)
   `);
-  // ADR 0061 / WS02-T11: isolation policy on the lazy asset ensure too.
+  // ADR 0061: isolation policy on the lazy asset ensure too.
   if (isTenantRlsEnabled()) {
     await enableTenantRls(client, VS_ASSETS_TABLE);
   }

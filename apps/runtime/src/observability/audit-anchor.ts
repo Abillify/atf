@@ -82,7 +82,7 @@ export interface AuditAnchorService {
    */
   restampPending(): Promise<number>;
   /**
-   * Register a listener for every anchor this service writes (WS13-T09: the
+   * Register a listener for every anchor this service writes (the
    * composition root logs anchors into the receipt transparency log, where
    * the witness and the sealed tree heads cover them — ADR 0068 (b)).
    * Listeners never run inside the anchoring transaction and a throwing
@@ -108,7 +108,7 @@ export interface AuditAnchorServiceOptions {
   filePath?: string;
   logger?: Logger;
   /**
-   * RFC 3161 stamper (ADR 0068, WS-13). When enabled, every anchor is
+   * RFC 3161 stamper (ADR 0068). When enabled, every anchor is
    * stamped at every reachable TSA; failures never block the cadence.
    * Omitted = no timestamps, behaviour byte-identical to before.
    */
@@ -116,7 +116,7 @@ export interface AuditAnchorServiceOptions {
   /**
    * Fail-closed mode (`TSA_REQUIRED`). When true and the stamper produced no
    * valid token, the anchor is NOT written — the cadence pauses instead of
-   * storing an unstamped anchor. Opt-in; no profile sets it (D-03).
+   * storing an unstamped anchor. Opt-in; no profile sets it (ADR 0068).
    */
   tsaRequired?: boolean;
   /** Restamp retry interval in ms (T06b). Default 15 min. */
@@ -143,7 +143,7 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
    */
   private pending: AuditChainAnchor[] = [];
   private static readonly MAX_PENDING = 32;
-  /** Listeners for written anchors (WS13-T09 transparency-log mirroring). */
+  /** Listeners for written anchors (ADR 0068 transparency-log mirroring). */
   private readonly anchoredListeners: ((anchor: AuditChainAnchor) => void | Promise<void>)[] = [];
 
   constructor(
@@ -174,7 +174,7 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
       const anchor = signAuditAnchor(tip, this.key);
       // RFC 3161 stamping (ADR 0068). Only ever runs with a configured
       // stamper; without TSA_URLS the anchor object is untouched, so anchors
-      // stay byte-identical to an untimestamped deployment (D-03).
+      // stay byte-identical to an untimestamped deployment (ADR 0068).
       if (this.stamper?.enabled === true) {
         const timestamps = await this.stamper.stamp(
           Buffer.from(tip.hash, "hex"),
@@ -184,7 +184,7 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
         } else if (this.tsaRequired) {
           // Fail-closed mode: no valid stamp → the anchor is NOT written and
           // the cadence pauses. Opt-in via TSA_REQUIRED; never set by a
-          // profile (D-03).
+          // profile (ADR 0068).
           this.logger?.warn(
             "Audit anchor skipped: TSA_REQUIRED is set but no TSA produced a valid stamp",
             { uptoId: tip.id },
@@ -220,7 +220,7 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
           ? { timestamps: anchor.timestamps.length }
           : {}),
       });
-      // WS13-T09: mirror the anchor into the transparency log (listener wired
+      // mirror the anchor into the transparency log (listener wired
       // by the composition root). Failures are logged, never propagated —
       // anchoring must not depend on the log, and the log is additive.
       for (const listener of this.anchoredListeners) {
@@ -340,7 +340,7 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
         : {}),
       ...(this.lastReason !== undefined ? { reason: this.lastReason } : {}),
       // Only surfaced while TSA stamping is on and something is pending, so
-      // status output stays byte-identical without TSA_URLS (D-03).
+      // status output stays byte-identical without TSA_URLS (ADR 0068).
       ...(this.stamper?.enabled === true && this.pending.length > 0
         ? { pendingTimestamps: this.pending.length }
         : {}),

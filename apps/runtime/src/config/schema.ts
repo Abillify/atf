@@ -295,8 +295,8 @@ export interface AppConfig {
    */
   tls?: ServerTlsConfig | null;
   /**
-   * Optional client TLS for the Runtime's own outbound calls (ADR 0070,
-   * WS16-T04): `TLS_CLIENT_CERT_FILE` + `TLS_CLIENT_KEY_FILE` present a client
+   * Optional client TLS for the Runtime's own outbound calls (ADR 0070):
+   * `TLS_CLIENT_CERT_FILE` + `TLS_CLIENT_KEY_FILE` present a client
    * certificate (mTLS) to Gate/Search, `TLS_CA_FILE` trusts a private CA for
    * those servers. `null`/unset keeps the platform default trust store with no
    * client certificate. Paths only, never secret pointers (ADR 0040).
@@ -441,7 +441,7 @@ export interface AppConfig {
    * Fail-closed mode (`TSA_REQUIRED`, default false). When true, anchor
    * production SKIPS the anchor while no TSA produced a valid stamp — the
    * cadence pauses instead of writing unstamped anchors. Opt-in: no profile
-   * or prod gate sets it (D-03).
+   * or prod gate sets it (ADR 0068).
    */
   tsaRequired?: boolean;
   /**
@@ -800,7 +800,7 @@ export interface AppConfig {
   approvalTimeoutMs?: number;
   /** Four-eyes separation on /v1/approvals/mine — see APPROVAL_REQUIRE_DIFFERENT_APPROVER. */
   approvalRequireDifferentApprover?: boolean;
-  /** Grading of the approver-rule prod-gate finding — see APPROVAL_ENFORCEMENT_LEVEL (ADR 0060 Punkt 8). */
+  /** Grading of the approver-rule prod-gate finding — see APPROVAL_ENFORCEMENT_LEVEL (ADR 0060 point 8). */
   approvalEnforcementLevel?: "warn" | "strict";
   /** Enrolled security keys for signed approvals — see APPROVAL_WEBAUTHN_FILE. */
   approvalWebauthnFile?: string;
@@ -1112,7 +1112,7 @@ export interface AppConfig {
   /**
    * Isolation tier for sandboxed scripts: plain `container` (runc), `gvisor`
    * or `kata`. Defaults to `gvisor` in production, `container` elsewhere
-   * (decision D-04, ADR 0064).
+   * (ADR 0064).
    */
   sandboxIsolation?: "container" | "gvisor" | "kata";
   /**
@@ -1130,7 +1130,7 @@ export interface AppConfig {
   /**
    * How the sandbox backend reaches a container daemon: `direct` (mounted
    * docker socket, development only) or `runner` (sidecar over a Unix
-   * socket, the only production option — decision D-08, ADR 0064).
+   * socket, the only production option — ADR 0064).
    * Defaults to `runner` in production, `direct` elsewhere.
    */
   sandboxMode?: "direct" | "runner";
@@ -1141,8 +1141,8 @@ export interface AppConfig {
   /**
    * Where code-mode tool programs run: `container` (the script backend, as
    * before) or `wasm` (in-process Wasm engine, no filesystem, no daemon).
-   * Defaults to `wasm` in production, `container` elsewhere (decision D-04,
-   * ADR 0064). Script execution always uses the container/runner backend.
+   * Defaults to `wasm` in production, `container` elsewhere (ADR 0064).
+   * Script execution always uses the container/runner backend.
    */
   sandboxCodeMode?: "container" | "wasm";
   operatorTokens?: OperatorTokenEntry[];
@@ -1183,7 +1183,7 @@ export interface AppConfig {
   peerProbeTimeoutMs?: number;
   /**
    * Peers whose `GET /health/posture` endpoint the Runtime polls so the
-   * posture score covers the deployment, not only this process (WS10-T04).
+   * posture score covers the deployment, not only this process.
    * JSON array of `{service, url, tokenEnv}` entries — `tokenEnv` names an
    * environment variable holding the bearer token, so secrets never live in
    * this list (same shape as `ERASURE_TARGETS`).
@@ -1195,7 +1195,7 @@ export interface AppConfig {
   posturePeerProbeTimeoutMs?: number;
   /**
    * Minimum posture score (0–100) required at startup in the production
-   * profile (`POSTURE_MIN_SCORE`, WS10-T08). Empty (default) = the score is
+   * profile (`POSTURE_MIN_SCORE`). Empty (default) = the score is
    * reported but never blocks startup. Below the threshold the Runtime
    * refuses to start; outside production it only warns.
    */
@@ -1530,7 +1530,7 @@ export const EnvSchema = z.object({
     .transform((raw): string | undefined =>
       raw !== undefined && raw.trim().length > 0 ? raw : undefined,
     ),
-  // Client TLS for the Runtime's own outbound calls (ADR 0070, WS16-T04):
+  // Client TLS for the Runtime's own outbound calls (ADR 0070):
   // TLS_CLIENT_CERT_FILE + TLS_CLIENT_KEY_FILE present a client certificate
   // (mTLS, typically a workload-identity SVID) to Gate/Search and the other
   // guarded egress targets; TLS_CA_FILE additionally trusts a private CA for
@@ -1835,7 +1835,7 @@ export const EnvSchema = z.object({
   // published at /.well-known/atf-evidence-jwks.json for offline third-party
   // verification.
   EVIDENCE_SIGNING_KEY: z.string().min(16).optional(),
-  // RFC 3161 timestamping (ADR 0068, WS-13). Comma-separated TSA endpoints;
+  // RFC 3161 timestamping (ADR 0068). Comma-separated TSA endpoints;
   // empty/unset = feature off and every artefact stays byte-identical to an
   // untimestamped deployment. Any RFC 3161 TSA works — free, self-operated
   // or qualified; qualification is a property of the trust anchors, not code.
@@ -1856,7 +1856,7 @@ export const EnvSchema = z.object({
   TSA_POLICY_OID: z.string().optional(),
   TSA_TIMEOUT_MS: z.coerce.number().int().min(1_000).optional(),
   // Fail-closed mode: skip anchors while no TSA produced a valid stamp.
-  // Default false — D-03: ATF stays fully operable without any TSA.
+  // Default false — ADR 0068: ATF stays fully operable without any TSA.
   TSA_REQUIRED: z
     .string()
     .optional()
@@ -2920,7 +2920,7 @@ export const EnvSchema = z.object({
   APPROVAL_WEBAUTHN_FILE: z.string().min(1).optional(),
   /**
    * How the production gate grades its approver-rule finding (ADR 0060
-   * Punkt 8): `warn` (default) logs when a tool that is not declared
+   * point 8): `warn` (default) logs when a tool that is not declared
    * read-only, reachable from tainted input, requires only `self`; `strict`
    * makes the same finding fatal in production, so the deployment refuses to
    * start. The Gate has the analogous `enforcementLevel` on its approval
@@ -3749,7 +3749,7 @@ export const EnvSchema = z.object({
   // (egress proxy or network policy). Required in production before network
   // access is granted at all (ADR 0064).
   SANDBOX_NETWORK_ALLOWLIST: z.string().min(1).optional(),
-  // Where the container daemon is reached from (ADR 0064, decision D-08).
+  // Where the container daemon is reached from (ADR 0064).
   // `direct` talks to the daemon through a mounted socket — never allowed in
   // production (the prod gate refuses it). `runner` talks to the runner
   // sidecar over a Unix socket instead, so the Runtime container itself
@@ -3762,11 +3762,11 @@ export const EnvSchema = z.object({
   // Read from a file via the `*_FILE` pattern (ADR 0040). Required in
   // production when the runner mode is active.
   SANDBOX_RUNNER_TOKEN: z.string().min(1).optional(),
-  // Where code-mode tool programs execute (ADR 0064, WS08). `container` runs
+  // Where code-mode tool programs execute (ADR 0064). `container` runs
   // them through the same backend as scripts; `wasm` runs them in an
   // in-process Wasm engine (QuickJS) with no filesystem, no network and no
   // daemon at all — the default in production, where the Runtime container
-  // holds no daemon access (decision D-04). Script execution (`sandbox_run`)
+  // holds no daemon access (ADR 0064). Script execution (`sandbox_run`)
   // is not affected: only code mode has the no-filesystem contract.
   SANDBOX_CODE_MODE: z.enum(["container", "wasm"]).optional(),
   MEMORY_EXTRACTION_MODEL: z
@@ -4160,7 +4160,7 @@ export const EnvSchema = z.object({
     .min(100)
     .max(10000)
     .default(2_000),
-  // WS10-T04: peers whose `/health/posture` endpoint the Runtime polls so the
+  // peers whose `/health/posture` endpoint the Runtime polls so the
   // posture score rates the deployment, not only the Runtime. JSON array of
   // `{service, url, tokenEnv}` entries (same shape as ERASURE_TARGETS):
   // `tokenEnv` names an environment variable holding the bearer token sent to
@@ -4199,21 +4199,21 @@ export const EnvSchema = z.object({
         return undefined;
       }
     }),
-  /** Interval (ms) between peer posture probe rounds (WS10-T04). Default 300000. */
+  /** Interval (ms) between peer posture probe rounds. Default 300000. */
   POSTURE_PEER_INTERVAL_MS: z.coerce
     .number()
     .int()
     .min(5000)
     .max(3_600_000)
     .default(300_000),
-  /** Per-peer posture probe timeout in ms (WS10-T04). Default 2000. */
+  /** Per-peer posture probe timeout in ms. Default 2000. */
   POSTURE_PEER_PROBE_TIMEOUT_MS: z.coerce
     .number()
     .int()
     .min(100)
     .max(10000)
     .default(2_000),
-  // WS10-T08: minimum posture score (0-100) required at startup. Empty
+  // minimum posture score (0-100) required at startup. Empty
   // (default) = reported but never blocks. In the production profile a lower
   // score refuses startup; elsewhere it is a warning only.
   POSTURE_MIN_SCORE: z.coerce.number().int().min(0).max(100).optional(),

@@ -38,7 +38,7 @@ vectors, the local run of 2026-11-11 measures only the scorers themselves.
 | [`benchmarks/2026-12-11-a586afed/`](benchmarks/2026-12-11-a586afed/) | changes on top of `a586afed` (v0.34.0), before they were committed | 2026-12-11 | Retrieval, abstention, answers and load (JSON), local machine, with local models |
 | [`benchmarks/2026-12-13-9e6466c1/`](benchmarks/2026-12-13-9e6466c1/) | `9e6466c1` (on `feat/sota-hardening`, unreleased) | 2026-12-13 | Row level security: recall and latency, RLS on vs off, two tenants (JSON), local machine, shared embedding server |
 | [`benchmarks/2026-12-14-e5ff5047/`](benchmarks/2026-12-14-e5ff5047/) | `e5ff5047` (on `feat/sota-hardening`, unreleased) | 2026-12-14 | Ingest-time injection classification: regex vs classifier vs both, precision/recall (JSON), local machine, local OpenAI-compatible classifier. The classifier endpoint is recorded as `127.0.0.1` here; the run reached it over the LAN, which is not a published address |
-| [`benchmarks/2026-12-14-054623b2/`](benchmarks/2026-12-14-054623b2/) | `054623b2` (on `feat/sota-hardening`, unreleased) | 2026-12-14 | Multi-hop entity-graph prototype (WS-19): extraction report (tokens, entities, relations) and fusion reports per seed-kind variant (JSON), local machine, local OpenAI-compatible answer model |
+| [`benchmarks/2026-12-14-054623b2/`](benchmarks/2026-12-14-054623b2/) | `054623b2` (on `feat/sota-hardening`, unreleased) | 2026-12-14 | Multi-hop entity-graph prototype: extraction report (tokens, entities, relations) and fusion reports per seed-kind variant (JSON), local machine, local OpenAI-compatible answer model |
 
 `810a20b824e60ccde82e278a4a69e5473f1ba609` (shortened to `810a20b8` throughout)
 is the `v0.25.6` release commit and the base of the branch this document was
@@ -690,23 +690,23 @@ will under-classify exactly the attacks that matter, and fail open doing it.
 
 ## Results: multi-hop entity-graph retrieval (prototype)
 
-`ROADMAP.md` WS-19 asks whether an entity/relation index beats hybrid search
-plus rerank on corpora with many cross-references. Decision D-06 fixes the bar
+The `ROADMAP.md` item on graph retrieval asks whether an entity/relation index beats hybrid search
+plus rerank on corpora with many cross-references. The bar was fixed
 before measuring: **+5 percentage points Recall@10 and +3 pp answer correctness
 on the multi-hop set, with graph-leg latency p95 under +150 ms**, plus the
-extraction cost per 1 000 pages — Artur can decline even if quality passes. This
+extraction cost per 1 000 pages — the maintainers can decline even if quality passes. This
 section is the Phase A measurement that decision consumes. Nothing here is in
 product code: the rig lives in `../scripts/eval/graph-extract.ts`,
 `../scripts/eval/graph-retrieval.ts` and `../scripts/eval/graph-answers.ts`, and
 it reads two scratch tables (`proto_entities`, `proto_relations`) that no
 product path writes.
 
-**Setup.** The corpus is the WS19-T01 synthetic set: 8 German process documents,
+**Setup.** The corpus is the synthetic multi-hop set: 8 German process documents,
 66 pages, 51 chunks, with explicit cross-references ("siehe Prozess X,
 Abschnitt 3"), term definitions in a shared glossary document, and 66 questions
 in four groups — `g` (glossary hop), `m` (two documents), `c` (three-document
 chain with no anchor document named in the question), `x` (unanswerable). The
-baseline is the best configuration from WS19-T02, hybrid search with rerank,
+baseline is the best configuration from the baseline run, hybrid search with rerank,
 captured per question (`multihop-capture.hybrid-rerank.json` in the run
 directory). Both arms of every comparison below are the *same* captured list;
 the graph leg is added on top and fused by reciprocal-rank fusion (k=60, top 10).
@@ -750,7 +750,7 @@ are shared across all eight documents, so they reintroduce the flood. This is
 the finding worth keeping: an entity graph is only as good as the discipline
 about which entities may start a walk.
 
-**Against D-06.** Recall@10 improves by **+3.9 pp** (86.7 % → 90.6 %) — below
+**Against the bar.** Recall@10 improves by **+3.9 pp** (86.7 % → 90.6 %) — below
 the +5 pp bar. Where it lands is uneven and that is the interesting part: the
 target group `c` gains **+7.4 pp** (66.7 % → 74.1 %), `g` reaches 100 %, `m` is
 unchanged, and full coverage — every expected page of every hop inside the top
@@ -825,10 +825,10 @@ Per group (answered / right source):
 right source 26.9 % of the time — the graph leg reshuffles *which* questions get
 answered and cited (in `c` it answers two fewer but cites the right source twice
 as often; in `g` it answers two more but cites the primary document never), and
-the reshuffle nets to exactly 0.0 pp on both metrics. Against D-06's +3 pp
+the reshuffle nets to exactly 0.0 pp on both metrics. Against the +3 pp
 answer-correctness bar, this fails.
 
-**These absolute rates are not comparable to the WS19-T02 flow baseline.** That
+**These absolute rates are not comparable to the flow baseline of the baseline run.** That
 run went through the runtime's `multihop-answers` flow (its own prompt, sources
 plumbed by the flow) and scored 66.7 % answered / 95.0 % right source. This rig
 calls the model directly with a minimal cite-by-number prompt, so it answers more
@@ -838,7 +838,7 @@ actually read cites the glossary, not the question's primary document, and
 `rightSourceRate` only credits the primary. The two runs measure different
 pipelines and the gap is the pipeline, not a regression. What is valid here is the
 *within-rig* delta — same prompt, same model, same scorer, only the passages
-differ — and that delta is 0.0 pp. That is the number D-06's answer-correctness
+differ — and that delta is 0.0 pp. That is the number the answer-correctness
 criterion consumes.
 
 **The latency columns are end-to-end answer time, not the graph leg.** They are
@@ -846,28 +846,28 @@ dominated by the reasoning model's thinking (seconds), and the fused p95 (64.1 s
 being *lower* than capture (74.0 s) is noise in thinking length, not a graph
 effect. The graph leg's own cost is the p95 0.62 ms in the retrieval table above.
 
-### Decision (D-06): No-Go
+### Decision: No-Go
 
-| D-06 criterion | Bar | Measured (best variant) | Result |
+| Criterion | Bar | Measured (best variant) | Result |
 | --- | --- | --- | --- |
 | Recall@10 on the multi-hop set | +5 pp | +3.9 pp (86.7 % → 90.6 %) | **not met** |
 | Answer correctness on the multi-hop set | +3 pp | +0.0 pp (26.9 % → 26.9 %) | **not met** |
 | Graph-leg latency p95 | < +150 ms | +0.62 ms | met |
 | Extraction cost per 1 000 pages | report | ≈ 3.43 M tokens (lower bound) | reported |
 
-Two of three quality gates fail, so WS-19 does not enter the product per D-06;
+Two of three quality gates fail, so the entity graph does not enter the product;
 ADR 0074 is not written and Phase B (production integration) is cancelled. The
 decision is not close on the answer side: the graph leg changes *which* passages
 reach the model, and on this rig that changes nothing measurable about the
 answers. The retrieval side is closer — the target group `c` gains +7.4 pp and
 full coverage +10.0 pp — but the overall Recall@10 stays below the bar, and a
-gain that only appears on a subgroup cutoff was not what D-06 agreed to buy.
+gain that only appears on a subgroup cutoff was not what the bar was set to buy.
 
 What survives the No-Go is the transferable finding, recorded above: the value
 of a graph leg is decided by seed discipline, not graph size. Naive fusion of
 every matched entity is worse than no graph (−7 pp); restricting the walk to
 explicit section cross-references turns the same graph into +3.9 pp with 5×
-fewer injected chunks. If WS-19 is ever revisited — on a real corpus, with a
+fewer injected chunks. If graph retrieval is ever revisited — on a real corpus, with a
 non-reasoning extraction model, or with the seed discipline built into ingest —
 that is the measured starting point, and the 3.43 M tokens per 1 000 pages floor
 is the price to beat.

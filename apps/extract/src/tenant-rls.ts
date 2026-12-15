@@ -4,7 +4,7 @@
 /**
  * tenant-rls.ts
  *
- * Row level security for Extract (ADR 0061, WS-03). This is the Extract
+ * Row level security for Extract (ADR 0061). This is the Extract
  * counterpart of `apps/search/src/tenant-rls.ts`; the GUC names, the policy
  * name and the fail-closed rules are deliberately identical so one operator
  * mental model covers both services.
@@ -25,7 +25,7 @@
  *    total, cascading `job_id` foreign key to `jobs` (the `*_stages`,
  *    `docpass_state` and `*_outbox` tables). The child inherits its tenant from
  *    the owning job through `EXISTS (SELECT 1 FROM extract.jobs …)`. A
- *    denormalised column was rejected in the WS-03 survey: the FK cannot drift,
+ *    denormalised column was rejected in the ADR 0061 survey: the FK cannot drift,
  *    needs no backfill, and cannot be left behind by a future insert path.
  *
  * The process-wide flag mirrors the Search precedent and the `setDocumentAclDefault`

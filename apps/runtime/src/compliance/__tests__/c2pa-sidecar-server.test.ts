@@ -2,12 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Tests for the C2PA sidecar server (WS15-T04).
+ * Tests for the C2PA sidecar server.
  *
  * The real `c2patool` binary is deliberately not required here: the server's
  * job is the contract around the binary (argument shape, scratch-directory
  * hygiene, error mapping, framing), and a stub script proves that contract
- * deterministically. WS15-T06 adds the reference-validator tests against the
+ * deterministically. ADR 0071 adds the reference-validator tests against the
  * pinned binary itself.
  */
 

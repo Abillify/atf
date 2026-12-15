@@ -36,7 +36,7 @@ describe("InvocationLedger", () => {
     const responses = [
       { rows: [], rowCount: 0 }, // CREATE TABLE
       { rows: [], rowCount: 0 }, // CREATE INDEX
-      // ADR 0061/WS02-T11: the four tenant-isolation policy statements.
+      // ADR 0061: the four tenant-isolation policy statements.
       { rows: [], rowCount: 0 }, // ENABLE ROW LEVEL SECURITY
       { rows: [], rowCount: 0 }, // FORCE ROW LEVEL SECURITY
       { rows: [], rowCount: 0 }, // DROP POLICY IF EXISTS
@@ -58,7 +58,7 @@ describe("InvocationLedger", () => {
     await expect(ledger.claim(SCOPE, "key", "fp")).resolves.toMatchObject({ kind: "claimed" });
     await expect(ledger.claim(SCOPE, "key", "fp")).resolves.toMatchObject({ kind: "replay", record: { result: { value: 42 } } });
     expect(calls[0].sql).toContain("CREATE TABLE IF NOT EXISTS vs_invocation_ledger");
-    // WS02-T11: the fresh table is created with the tenant-scoped PK directly.
+    // the fresh table is created with the tenant-scoped PK directly.
     expect(calls[0].sql).toContain("PRIMARY KEY (tenant_id, key)");
     expect(calls[2].sql).toContain("ENABLE ROW LEVEL SECURITY");
     expect(calls[3].sql).toContain("FORCE ROW LEVEL SECURITY");
@@ -66,7 +66,7 @@ describe("InvocationLedger", () => {
     expect(calls[5].sql).toContain("CREATE POLICY atf_tenant_isolation");
     expect(calls[6].sql).toContain("expires_at <= now()");
     expect(calls[7].sql).toContain("ON CONFLICT (tenant_id, key) DO UPDATE");
-    // ADR 0061/WS02-T21: DDL and the retention sweep run under the explicit
+    // ADR 0061: DDL and the retention sweep run under the explicit
     // operator scope; claims carry the caller's tenant.
     expect(calls[0].scope?.operator).toBe(true);
     expect(calls[0].scope?.tenantId).toBeUndefined();
@@ -74,7 +74,7 @@ describe("InvocationLedger", () => {
     expect(calls[6].scope?.operator).toBe(true);
     expect(calls[7].scope?.tenantId).toBe("acme");
     expect(calls[7].scope?.operator).toBeUndefined();
-    // WS02-T11: the claim writes the scope's tenant into the row.
+    // the claim writes the scope's tenant into the row.
     expect(calls[7].params?.[3]).toBe("acme");
   });
 

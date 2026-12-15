@@ -2,9 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Deterministic multi-hop golden-set generator (WS-19, task T01).
+ * Deterministic multi-hop golden-set generator (multi-hop golden set).
  *
- * WS-19 asks whether an entity/relation index measurably beats hybrid + rerank
+ * The graph-retrieval measurement asks whether an entity/relation index measurably beats
+ * hybrid + rerank
  * on corpora with many cross-references. Measuring that needs a golden set
  * whose questions connect TWO OR THREE documents — the shipped
  * `golden-set.v1.json` is single-document per question. This generator builds
@@ -703,7 +704,7 @@ export function buildMultiHopSet(): MultiHopArtifact {
 	const set = parseGoldenSet({
 		version: "1.0.0",
 		description:
-			"Synthetic multi-hop golden set (WS-19 T01): questions connect two to three documents through glossary definitions, responsibility rows and process cross-references. Generated deterministically by scripts/eval/golden-set/build-multi-hop.ts — regenerate instead of hand-editing. Content is synthetic and contains no confidential material.",
+			"Synthetic multi-hop golden set (graph retrieval measurement): questions connect two to three documents through glossary definitions, responsibility rows and process cross-references. Generated deterministically by scripts/eval/golden-set/build-multi-hop.ts — regenerate instead of hand-editing. Content is synthetic and contains no confidential material.",
 		documents: goldenDocuments,
 		questions,
 	});

@@ -416,7 +416,7 @@ describe("monitoring findings", () => {
   });
 
   test("native TLS downgrades a plaintext server.publicUrl to a warning", () => {
-    // ADR 0070 (a) / WS16-T06: with the Gate terminating TLS itself, every
+    // ADR 0070 (a): with the Gate terminating TLS itself, every
     // connection it accepts is encrypted, so the cleartext-on-the-wire finding
     // no longer applies — only the wrong advertised scheme does. This is what
     // lets MCPGATE_ENV=production run without a proxy in front.
@@ -1306,7 +1306,7 @@ describe("approver separation gate", () => {
   });
 });
 
-describe("approval-token signing gate (ADR 0063, D-02)", () => {
+describe("approval-token signing gate (ADR 0063)", () => {
   const approvalPolicies = {
     defaultEffect: "allow",
     rules: [{ effect: "approval", match: { tool: "orders_delete" } }],

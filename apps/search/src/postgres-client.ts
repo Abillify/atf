@@ -162,7 +162,7 @@ export function createPostgresClient(
     pool,
     logger,
     hnswIterativeScan,
-    // WS02-T26: with RLS on, a pgvector without iterative_scan filters the
+    // with RLS on, a pgvector without iterative_scan filters the
     // tenant policy after the index scan (recall risk for small tenants);
     // the version gate warns about it at startup.
     tenantRlsEnabled,
@@ -170,7 +170,7 @@ export function createPostgresClient(
 
   /**
    * Map a thrown error onto the `PostgresResponse` error shape. Shared by
-   * `withClient` and `withTenantClient` so both fail the same way (WS02-T04).
+   * `withClient` and `withTenantClient` so both fail the same way.
    */
   function postgresErrorFor(cause: unknown): PostgresResponse<never> {
     if (
@@ -235,7 +235,7 @@ export function createPostgresClient(
 
   // ── Helper: run an operation with a pooled client ─────────────────────────
   //
-  // WS02-T06 (ADR 0061) considered moving the statement timeout to
+  // ADR 0061 considered moving the statement timeout to
   // `SET LOCAL` inside a wrapper transaction. Deliberately NOT done here:
   // ~15 methods (versioned upsert, dropCollection, revision commit, …)
   // manage their own BEGIN/COMMIT, and an inner COMMIT would commit this
@@ -245,8 +245,8 @@ export function createPostgresClient(
   // process and re-applied on EVERY pool acquisition, so a pooled
   // connection can never carry a stale or foreign timeout. Tenant data
   // paths get their transaction (and `SET LOCAL`) via `withTenantClient`;
-  // the inner BEGIN/COMMIT of converted methods is removed as they migrate
-  // (WS02-T15…T21), which is where the timeout becomes transaction-local.
+  // the inner BEGIN/COMMIT of converted methods is removed as they migrate,
+  // which is where the timeout becomes transaction-local.
   async function withClient<T>(
     operation: (client: PoolClient) => Promise<T>,
   ): Promise<PostgresResponse<T>> {
@@ -283,7 +283,7 @@ export function createPostgresClient(
     }
   }
 
-  // ── Helper: tenant-scoped transaction (ADR 0061, WS02-T04/T05) ───────────
+  // ── Helper: tenant-scoped transaction (ADR 0061) ───────────
   //
   // BEGIN → SET LOCAL statement_timeout → set_config('app.current_tenant')
   // (plus the operator GUC for an explicit operator scope) → op → COMMIT,

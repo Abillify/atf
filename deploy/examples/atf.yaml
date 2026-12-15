@@ -17,7 +17,7 @@
 # compose stack injects directly — a committed manifest must never carry a
 # literal key (ADR 0065 §3), so the provider is declared without one.
 #
-# ANNAHME (WS09-T10): the schema has no `tls.mode: none` by design — an
+# Assumption: the schema has no `tls.mode: none` by design — an
 # insecure deployment is rejected for production. The quickstart speaks plain
 # HTTP on loopback, which the closest expressible posture (`terminated-by-
 # proxy`, the default) renders as `TRUST_PROXY=true` on Search, Extract and

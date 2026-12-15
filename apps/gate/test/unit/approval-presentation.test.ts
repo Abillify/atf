@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 /**
- * Pure approval presentation rendering (ADR 0044, WS05-T26): the stateless
+ * Pure approval presentation rendering (ADR 0044): the stateless
  * router and the stateful elicitation form render the SAME policy-rule
  * presentation, and the elicitation form states what the person's own voice
  * does under each approver rule.

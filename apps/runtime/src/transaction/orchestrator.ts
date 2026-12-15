@@ -53,7 +53,7 @@ export interface TransactionBeginOptions {
   userId?: string;
   /**
    * The effective approver rule the Runtime resolved for this gated call
-   * (ADR 0060, WS05-T21). Carried as an envelope claim so the Gate demands
+   * (ADR 0060). Carried as an envelope claim so the Gate demands
    * at least this much separation — a Runtime can tighten, never loosen.
    */
   requiredApproverRule?: RequiredApproverRule;

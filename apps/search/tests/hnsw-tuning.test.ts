@@ -328,7 +328,7 @@ describe("pgvector version gate (Req 4.2)", () => {
 		await postgres.close();
 	});
 
-	it("warns about the RLS post-filter recall risk when RLS is on and pgvector < 0.8 (WS02-T26)", async () => {
+	it("warns about the RLS post-filter recall risk when RLS is on and pgvector < 0.8", async () => {
 		installFakePg({ extversion: "0.7.4" });
 		const records: Array<{ msg: string }> = [];
 		const logger = pino(
@@ -348,7 +348,7 @@ describe("pgvector version gate (Req 4.2)", () => {
 		await postgres.close();
 	});
 
-	it("stays silent about the RLS recall risk when RLS is disabled (WS02-T26)", async () => {
+	it("stays silent about the RLS recall risk when RLS is disabled", async () => {
 		installFakePg({ extversion: "0.7.4" });
 		const records: Array<{ msg: string }> = [];
 		const logger = pino(
@@ -368,7 +368,7 @@ describe("pgvector version gate (Req 4.2)", () => {
 		await postgres.close();
 	});
 
-	it("does not warn about RLS recall on a current pgvector (WS02-T26)", async () => {
+	it("does not warn about RLS recall on a current pgvector", async () => {
 		installFakePg({ extversion: "0.8.6" });
 		const records: Array<{ msg: string }> = [];
 		const logger = pino(

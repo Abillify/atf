@@ -8,7 +8,7 @@ import {
   type TransactionEnvelopeV1,
 } from "../src/index.ts";
 
-// ADR 0060 (WS05-T21): the Runtime may transmit the approver rule it requires
+// ADR 0060: the Runtime may transmit the approver rule it requires
 // for a gated action. The claim is optional and additive, so a 1.1.0 envelope
 // (every older issuer) must keep verifying and a 1.2.0 verifier must ignore
 // nothing it needs while still accepting the new field.

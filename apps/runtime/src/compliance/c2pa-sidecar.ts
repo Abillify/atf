@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * C2PA signing sidecar client (WS15-T04, ADR 0071).
+ * C2PA signing sidecar client (ADR 0071).
  *
  * The runtime never parses image bytes and never links a native C2PA library
  * (ADR 0071 decision 2). Signing happens in an isolated sidecar that wraps the
@@ -80,13 +80,13 @@ export class C2paSidecarError extends Error {
 export interface C2paSignRequest {
   /** Echoed by the response; pairs replies with requests on a shared socket. */
   id: number;
-  /** Discriminator for future operations (validation report, WS15-T06/T07). */
+  /** Discriminator for future operations (validation report). */
   op: "sign";
   /** Image bytes to bind, base64. Capped by the server's frame limit. */
   imageBase64: string;
   /**
    * The manifest definition exactly as `buildC2paManifest` produced it —
-   * the builder (WS15-T03) is the single source of truth for manifest
+   * the builder is the single source of truth for manifest
    * content; the sidecar adds signing material and intent, nothing else.
    */
   manifestJson: string;

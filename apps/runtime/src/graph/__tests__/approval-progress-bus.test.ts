@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Tests for the per-execution approval progress bus (ADR 0060, WS05-T16).
+ * Tests for the per-execution approval progress bus (ADR 0060).
  *
  * The bus routes partial-quorum events from the (process-wide) approval gate
  * to the SSE stream owning the execution. It must fan out to every emitter

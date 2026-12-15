@@ -77,7 +77,7 @@
  *                     token the artifact carries, offline, against the trust
  *                     anchors in --tsa-anchors. Fail-closed: every token must
  *                     verify, and an artifact without tokens fails the check.
- *                     Without --tsa nothing about the output changes (D-03).
+ *                     Without --tsa nothing about the output changes (ADR 0068).
  *   --aibom <file>    Signed flow AI-BOM (CycloneDX 1.6, the body of
  *                     GET /admin/flows/{id}/aibom): the Ed25519 signature over
  *                     the canonical JSON document without its "signature"
@@ -319,7 +319,7 @@ Options:
                     tree head's tokens against SHA-256 of the signed COSE
                     head). Every token must verify; an artifact without
                     tokens fails. Off by default — without this flag the
-                    report is unchanged (D-03).
+                    report is unchanged (ADR 0068).
   --tsa-anchors <file>
                     PEM bundle of trusted TSA certificates (the same content
                     as TSA_TRUST_ANCHORS_FILE on the Runtime).
@@ -370,7 +370,7 @@ interface CliOptions {
   checkEvidence?: string;
   checkSources?: string;
   kid?: string;
-  /** Verify RFC 3161 tokens offline (WS13-T11). Off by default (D-03). */
+  /** Verify RFC 3161 tokens offline. Off by default (ADR 0068). */
   tsa: boolean;
   /** PEM bundle of trusted TSA certificates (`--tsa-anchors`). */
   tsaAnchors?: string;
@@ -516,7 +516,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
   if (opts.anchor !== undefined && opts.auditExport === undefined) {
     throw new UsageError("--anchor is only valid with --audit-export");
   }
-  // RFC 3161 verification (WS13-T11) is opt-in and needs its trust anchors.
+  // RFC 3161 verification is opt-in and needs its trust anchors.
   // It applies to the three artifacts that can carry tokens: an anchored
   // audit export, a bundle with an embedded anchor, and a receipt proof
   // (whose sealed tree head may be stamped).
@@ -884,7 +884,7 @@ async function loadAnchorFile(path: string): Promise<AuditChainAnchor[]> {
 }
 
 // ---------------------------------------------------------------------------
-// RFC 3161 timestamp verification (ADR 0068, WS13-T11)
+// RFC 3161 timestamp verification (ADR 0068)
 // ---------------------------------------------------------------------------
 
 interface TsaTokenReport {
@@ -939,7 +939,7 @@ function hexToSha256(hex: string): Uint8Array | undefined {
  * An artifact WITHOUT tokens fails the check — `--tsa` was explicitly
  * requested, so "no timestamp" is a finding, not a pass (mirrors
  * TSA_REQUIRED at the artifact level). Without `--tsa` this never runs and
- * reports stay byte-identical (D-03).
+ * reports stay byte-identical (ADR 0068).
  */
 async function verifyTimestampTokens(
   value: unknown,
@@ -1205,7 +1205,7 @@ interface Report {
   information_flow: InformationFlowReport | null;
   /** Present when the receipt attests a research. */
   research?: ResearchReport[];
-  /** Present only with --tsa: offline RFC 3161 verification (WS13-T11). */
+  /** Present only with --tsa: offline RFC 3161 verification. */
   tsa?: TsaReport;
   /** Quorum re-check of sealed approvals (check 6); always reported. */
   approvals: ApprovalQuorumReport;
@@ -1375,7 +1375,7 @@ function strList(v: CborValue | undefined): string[] {
 }
 
 /**
- * Check 6 (ADR 0060, WS05-T17): re-run the quorum on the sealed evidence.
+ * Check 6 (ADR 0060): re-run the quorum on the sealed evidence.
  *
  * The Runtime sealed the effective rule, the requester and every vote, with
  * the identities as salted commitments. Commitment is deterministic, so the
@@ -1931,7 +1931,7 @@ interface BundleReport {
   content_hash_valid: boolean;
   signature_valid: boolean;
   verifier: string | null;
-  /** Present only with --tsa: offline RFC 3161 verification (WS13-T11). */
+  /** Present only with --tsa: offline RFC 3161 verification. */
   tsa?: TsaReport;
   errors: string[];
 }
@@ -2726,7 +2726,7 @@ function printAibomText(report: AibomVerifyReport, opts: CliOptions): void {
 }
 
 // -------------------------------------------------------------------------
-// C2PA content credentials (WS15-T07, ADR 0071)
+// C2PA content credentials (ADR 0071)
 // -------------------------------------------------------------------------
 
 /**
@@ -3052,7 +3052,7 @@ interface AuditExportReport {
   anchor_upto_id?: number;
   anchor_kid?: string | null;
   verifier: string | null;
-  /** Present only with --tsa: offline RFC 3161 verification (WS13-T11). */
+  /** Present only with --tsa: offline RFC 3161 verification. */
   tsa?: TsaReport;
   errors: string[];
 }

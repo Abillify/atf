@@ -3,7 +3,7 @@
 
 /**
  * Tests for the peer posture probe (`src/observability/peer-posture.ts`)
- * and its posture wiring (WS10-T04).
+ * and its posture wiring.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -302,7 +302,7 @@ describe("createPeerPostureChecker", () => {
   });
 });
 
-describe("posture report · peer_posture check (WS10-T04)", () => {
+describe("posture report · peer_posture check", () => {
   function ctxWith(
     peerPosture: PostureContext["peerPosture"],
   ): PostureContext {

@@ -882,7 +882,7 @@ export async function ensureCollectionDDL(
 
     await client.query(`ALTER TABLE "${table}" ALTER COLUMN tenant_id DROP DEFAULT`);
 
-    // ADR 0061 / WS02-T13: every collection table carries the tenant isolation
+    // ADR 0061: every collection table carries the tenant isolation
     // policy from creation on. Idempotent (DROP + CREATE), so tables created
     // before this change pick it up on their next ensure; the v12 global
     // migration applies it to all registered collections at startup. Runs in

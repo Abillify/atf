@@ -5,7 +5,7 @@
  * Alternative render targets (`src/format.ts`)
  *
  * The env files are the canonical output; Helm and Compose are projections of
- * the same mapping (WS09-T06/T07) so an operator on either platform gets the
+ * the same mapping so an operator on either platform gets the
  * declared deployment without maintaining a second copy of the variables.
  * Both emit fragments — mergeable pieces, not whole files — because the chart
  * and the compose file carry platform concerns (images, volumes, ports) the

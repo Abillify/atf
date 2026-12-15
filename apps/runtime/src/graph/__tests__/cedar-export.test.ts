@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * The Cedar analysis export (ADR 0067, WS12-T03): the bundle must parse and
+ * The Cedar analysis export (ADR 0067): the bundle must parse and
  * validate through the same WASM module the engine uses, carry the translated
  * sets unchanged, declare exactly the arguments the policy mentions, and be
  * deterministic — the same policy must produce byte-identical files, so a

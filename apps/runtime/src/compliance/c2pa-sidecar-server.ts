@@ -4,7 +4,7 @@
 /**
  * c2pa-sidecar-server.ts
  *
- * The isolated C2PA signer (WS15-T04, ADR 0071 decision 2).
+ * The isolated C2PA signer (ADR 0071 decision 2).
  *
  * A minimal RPC server that runs the pinned `c2patool` binary on behalf of the
  * runtime. It exists so the component that parses and rewrites image bytes —

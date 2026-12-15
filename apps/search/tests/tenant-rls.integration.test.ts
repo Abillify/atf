@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Integration proof for tenant row level security (ADR 0061, WS02-T12)
+ * Integration proof for tenant row level security (ADR 0061)
  * against a REAL PostgreSQL:
  *
  *   - tenant A writes through `withTenantClient`; tenant B reading the same
@@ -49,7 +49,7 @@ function tenantScope(tenantId: string): AccessScope {
 	};
 }
 
-describeIfPg("tenant RLS integration (WS02-T12)", () => {
+describeIfPg("tenant RLS integration", () => {
 	let admin: Pool;
 	let tenantPool: Pool;
 	let postgres: PostgresClient;

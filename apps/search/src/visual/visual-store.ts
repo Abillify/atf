@@ -25,7 +25,7 @@ import type { VisualEmbedClient } from "./visual-embed-client.js";
 
 /**
  * Executes one fixed statement of this store inside a tenant-scoped
- * transaction (ADR 0061, WS02-T21). The scope decides the transaction's tenant
+ * transaction (ADR 0061). The scope decides the transaction's tenant
  * GUC; the SQL keeps its own tenant predicates so both lines hold. DDL runs
  * under the operator scope, data statements under the caller's scope.
  */
@@ -111,7 +111,7 @@ export class VisualStore {
     await this.run(`ALTER TABLE vs_visual_patches ALTER COLUMN tenant_id SET NOT NULL`, undefined, ddl);
     await this.run(`CREATE INDEX IF NOT EXISTS vs_visual_pages_pooled_idx
       ON vs_visual_pages USING hnsw (pooled vector_cosine_ops)`, undefined, ddl);
-    // ADR 0061 / WS02-T11: the lazy ensure applies the tenant isolation policy
+    // ADR 0061: the lazy ensure applies the tenant isolation policy
     // too, so a store created outside the migration track is covered. The
     // patches table carries its own tenant column (backfilled from the page),
     // so the policy protects the MaxSim reads independently of the FK.

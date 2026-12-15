@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Startup validation of the C2PA credential pair (WS15-T02, ADR 0071).
+ * Startup validation of the C2PA credential pair (ADR 0071).
  *
  * `loadConfig()` must fail (exit 1, precise stderr) when only one of
  * C2PA_SIGNING_KEY / C2PA_SIGNING_CERT is set or when the pair violates the
@@ -158,7 +158,7 @@ describe.skipIf(skip)("loadConfig() C2PA credentials", () => {
 });
 
 /**
- * `C2PA_MODE` / `C2PA_SIDECAR_SOCKET` (WS15-T05, ADR 0071): the mode is off
+ * `C2PA_MODE` / `C2PA_SIDECAR_SOCKET` (ADR 0071): the mode is off
  * by default, enabling it without credentials fails startup, and a production
  * deployment serving images unsigned is warned about once.
  */

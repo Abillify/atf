@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * RFC 3161 TSA client and verifier tests (ADR 0068, WS13-T02/T03/T05).
+ * RFC 3161 TSA client and verifier tests (ADR 0068).
  *
  * The cryptographic cases run against fixtures produced by
  * `scripts/gen-tsa-fixtures.ts` with a throwaway OpenSSL test TSA: a granted

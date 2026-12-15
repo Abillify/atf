@@ -109,7 +109,7 @@ tenant-scoped `vs_*` table and iterates the collection registry (`vs_collection_
 to apply it to existing `vc_*` tables under the schema-DDL advisory lock, idempotent,
 logging per table. `ensureCollectionTable` applies it to new collections at creation.
 
-### Which tables get a policy (WS-02 survey)
+### Which tables get a policy (ADR 0061 survey)
 
 | Table | `tenant_id` | Decision |
 | --- | --- | --- |
@@ -125,9 +125,9 @@ logging per table. `ensureCollectionTable` applies it to new collections at crea
 | `vs_collection_config` | no | tenant-neutral: a collection is a shared structure, not tenant-owned; per-collection ACLs (`allowed_users`/`allowed_groups`) are the access control here, and every request path reads this table |
 | `vs_migrations` | no | tenant-neutral: schema bookkeeping, no tenant data |
 
-### All five services: store → tenant relation → protection (WS-03 survey)
+### All five services: store → tenant relation → protection (ADR 0061 survey)
 
-WS-03 asked the same question of the three services WS-02 did not cover. The table
+ADR 0061 asked the same question of the three services ADR 0061 did not cover. The table
 below is the complete inventory — every service, the store it owns, how a row is
 attributed to a tenant, and what enforces it.
 
@@ -149,7 +149,7 @@ and the survey found where it is missing: `listJobsQuery`/`countJobsQuery` page 
 **every** tenant's jobs and rely on the caller holding `extract.admin` — an operator
 scope by design, but with no tenant filter at all. Under `FORCE ROW LEVEL SECURITY`
 the same query becomes tenant-scoped automatically when the session carries a tenant
-GUC, which is the reason to apply the WS-02 pattern here rather than to add a
+GUC, which is the reason to apply the ADR 0061 pattern here rather than to add a
 `WHERE` clause that every future caller would have to remember.
 
 | Table | Tenant column | Decision |
@@ -186,7 +186,7 @@ The `gate --> pg` edge in `ARCHITECTURE.md` is **not** Gate-owned data: it is th
 behalf of a caller. Those databases belong to the customer, and access is governed by
 the parameter-binding contract with the caller's identity (the tool may only reach the
 connection its configuration grants, and the caller's identity decides which). RLS on
-someone else's database is not ATF's to define, so WS-03-T06 closes Gate with this
+someone else's database is not ATF's to define, so ADR 0061-T06 closes Gate with this
 justification and no code change. If Gate ever gains its own tables, they inherit the
 requirement in this ADR.
 

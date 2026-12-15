@@ -842,7 +842,7 @@ Also check:
 
 ### 0.37 → 0.38
 
-Two sandbox defaults tighten in production (decision D-04, ADR 0064). Both
+Two sandbox defaults tighten in production (ADR 0064). Both
 are deliberate fail-closed changes; outside production they remain warnings.
 
 1. **`SANDBOX_ISOLATION` defaults to `gvisor` in production.** A production
@@ -865,7 +865,7 @@ are deliberate fail-closed changes; outside production they remain warnings.
 3. **The sandbox runs through a runner sidecar in production.** An enabled
    sandbox in production now requires `SANDBOX_MODE=runner` (the default there)
    and a non-empty `SANDBOX_RUNNER_TOKEN` — the Runtime container no longer
-   talks to the container daemon itself (decision D-08, ADR 0064). A
+   talks to the container daemon itself (ADR 0064). A
    production install that mounted `/var/run/docker.sock` into the Runtime
    container refuses to start until: the sidecar runs (second entry point of
    the same image — `bun run src/sandbox/runner-main.ts` — with the daemon
@@ -881,7 +881,7 @@ are deliberate fail-closed changes; outside production they remain warnings.
 4. **Code mode runs in Wasm in production.** `SANDBOX_CODE_MODE` selects where
    a code-mode tool program executes: `container` (the historical behaviour) or
    `wasm`, an in-process QuickJS engine with no container, no daemon and no
-   filesystem (decision D-04, ADR 0064). The default is `wasm` in production and
+   filesystem (ADR 0064). The default is `wasm` in production and
    `container` elsewhere. Two consequences to check. First, a Wasm program has
    no files: it reads nothing from the assistant workspace and writes nothing
    there, only bridged tool calls and its `emit(value)` — a program that

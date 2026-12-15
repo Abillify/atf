@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Effective approver rule on the debug trace (ADR 0060 point 7, WS05-T18).
+ * Effective approver rule on the debug trace (ADR 0060 point 7).
  *
  * A gated tool step must record WHO had to decide — the effective rule, its
  * scopes and the declarations it was derived from — so an operator reading a
@@ -145,7 +145,7 @@ async function run(setup: Setup): Promise<{
   return { called, actCall };
 }
 
-describe("effective approver rule on the debug trace (ADR 0060 point 7, WS05-T18)", () => {
+describe("effective approver rule on the debug trace (ADR 0060 point 7)", () => {
   test("an `other` node rule is recorded on the gated tool step", async () => {
     const r = await run({
       requiresApproval: [

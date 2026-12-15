@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Ingest-time injection detection eval (ADR 0073, WS18-T06).
+ * Ingest-time injection detection eval (ADR 0073).
  *
  * Measures precision and recall of three detection configurations over the
  * synthetic bilingual corpus in `injection-set.v1.json`:

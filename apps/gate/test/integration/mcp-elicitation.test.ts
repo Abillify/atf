@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 /**
- * MCP approval elicitation on the stateful transports (ADR 0044, WS05-T26).
+ * MCP approval elicitation on the stateful transports (ADR 0044).
  *
  * With `policies.approval.elicitation` on and a client that declared the
  * elicitation form capability, an APPROVAL_REQUIRED tool call answers with an
@@ -9,7 +9,7 @@
  * resolved through the same store and checks as `approvals/resolve`:
  *  - `self` (or no rule): the requester's accept approves or denies and, on
  *    approval, executes the action with the minted one-shot token.
- *  - a rule other than `self` (WS05-T26): the elicited principal is always
+ *  - a rule other than `self`: the elicited principal is always
  *    the requester, so an approve is rejected (`self_not_allowed`) — the
  *    quorum is shown, never fulfilled in this session; a deny still wins.
  *  - decline/cancel and every failure path leave the pending entry open.
@@ -154,7 +154,7 @@ async function callTool(client: Client) {
   };
 }
 
-describe("approval elicitation (ADR 0044, WS05-T26)", () => {
+describe("approval elicitation (ADR 0044)", () => {
   it("offers no elicitation when the switch is off", async () => {
     const h = await harness(
       policies({ elicitation: false }),
@@ -226,7 +226,7 @@ describe("approval elicitation (ADR 0044, WS05-T26)", () => {
     expect(approvals[0]?.status).toBe("pending");
   });
 
-  it("rule other + approve: own voice rejected, quorum shown not fulfilled (WS05-T26)", async () => {
+  it("rule other + approve: own voice rejected, quorum shown not fulfilled", async () => {
     const h = await harness(policies({ ruleApproval: { approvers: "other" } }), () => approve());
     const result = await callTool(h.client);
     expect(h.elicitations).toHaveLength(1);

@@ -46,7 +46,7 @@ function fakeDb() {
 		// The scope parameter is intentionally unread here: the fake keeps its
 		// own tenant bookkeeping through the bound SQL parameters.
 		if (sql.startsWith("CREATE") || sql.startsWith("ALTER")) return { rows: [], rowCount: 0 };
-		// ADR 0061/WS02-T11: the tenant-column backfill and the isolation-policy DDL.
+		// ADR 0061: the tenant-column backfill and the isolation-policy DDL.
 		if (sql.includes("UPDATE vs_visual_patches")) return { rows: [], rowCount: 0 };
 		if (sql.startsWith("DROP") || sql.includes("ROW LEVEL SECURITY") || sql.includes("POLICY")) return { rows: [], rowCount: 0 };
 		if (sql.startsWith("WITH p AS")) {

@@ -89,7 +89,7 @@ describe("generateComplianceDossier", () => {
     expect(dossier.evalEvidence).toHaveLength(0);
     expect(dossier.securityPosture.enabled).toBe(false);
     expect(dossier.architecturalGuarantees.length).toBeGreaterThan(0);
-    // WS-14: the dossier must point at the per-flow AI-BOM (ADR-0069) so an
+    // the dossier must point at the per-flow AI-BOM (ADR-0069) so an
     // auditor tracing Annex IV component-inventory claims lands on the module.
     expect(
       dossier.architecturalGuarantees.some((g) => g.reference.includes("0069")),
@@ -119,14 +119,14 @@ describe("generateComplianceDossier", () => {
     expect(dossier.auditIntegrity.externallyAnchored).toBe(true);
     expect(dossier.auditIntegrity.tamperEvident).toBe(true);
     expect(dossier.auditIntegrity.anchor?.verified).toBe(true);
-    // Without TSA there are no timestamps keys at all (D-03).
+    // Without TSA there are no timestamps keys at all (ADR 0068).
     expect(Object.keys(dossier.auditIntegrity.anchor ?? {})).not.toInclude("timestamps");
     const md = formatDossierAsMarkdown(dossier);
     expect(md).toContain("Externally anchored");
     expect(md).not.toContain("Trusted timestamps");
   });
 
-  it("carries the anchor's RFC 3161 timestamps into the dossier (WS13-T10)", async () => {
+  it("carries the anchor's RFC 3161 timestamps into the dossier", async () => {
     const auditLog = new InMemoryAuditLog();
     auditLog.record({ actor: "alice", action: "flows.publish", target: "f" });
     const retention = new RetentionService([new FakeTarget("snapshots")], {

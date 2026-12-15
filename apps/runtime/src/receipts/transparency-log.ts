@@ -527,7 +527,7 @@ export async function verifyWitnessedTreeHead(
 }
 
 // ---------------------------------------------------------------------------
-// Audit-chain anchor entries (ADR 0068 (b), WS13-T09)
+// Audit-chain anchor entries (ADR 0068 (b))
 // ---------------------------------------------------------------------------
 
 /**
@@ -646,10 +646,10 @@ export interface SignedTreeHead {
   /** COSE_Sign1 over encodeTreeHead(...). */
   coseBytes: Uint8Array;
   /**
-   * RFC 3161 tokens over SHA-256 of `coseBytes` (ADR 0068, WS13-T08),
+   * RFC 3161 tokens over SHA-256 of `coseBytes` (ADR 0068),
    * present only with `TSA_URLS` configured and at least one verifying
    * token. Absent (never empty) otherwise, so an untimestamped deployment
-   * stays byte-identical (D-03). `stampedAt` is the TSA's `genTime` — the
+   * stays byte-identical (ADR 0068). `stampedAt` is the TSA's `genTime` — the
    * stamp time, never the seal time.
    */
   timestamps?: AnchorTimestamp[];
@@ -666,7 +666,7 @@ export async function treeHeadStampHash(coseBytes: Uint8Array): Promise<Uint8Arr
 /**
  * The stamping seam of {@link SignedTreeHead} — the runtime's
  * `TsaStamper` structurally; tests pass a double. Implementations never
- * throw: an empty list means "no stamp", which is always acceptable (D-03).
+ * throw: an empty list means "no stamp", which is always acceptable (ADR 0068).
  */
 export interface TreeHeadStamper {
   readonly enabled: boolean;
@@ -675,7 +675,7 @@ export interface TreeHeadStamper {
 
 /**
  * Stamp a freshly sealed head in place: absent `timestamps` key when no
- * stamper is wired or stamping yields nothing (D-03 — a missing stamp is
+ * stamper is wired or stamping yields nothing (ADR 0068 — a missing stamp is
  * never a sealing failure, and an unstamped head is byte-identical to an
  * untimestamped deployment).
  */
@@ -739,7 +739,7 @@ export interface TransparencyLog {
   /** Append a receipt; returns its leaf entry. Idempotent per receipt id. */
   append(receiptId: string, coseBytes: Uint8Array): Promise<ReceiptLogPosition>;
   /**
-   * Log an audit-chain anchor as a leaf (ADR 0068 (b), WS13-T09): signed
+   * Log an audit-chain anchor as a leaf (ADR 0068 (b)): signed
    * with this log's key under the anchor content type and keyed under the
    * reserved id `audit-anchor:<uptoId>`. Idempotent per anchor.
    */
@@ -788,7 +788,7 @@ export class InMemoryTransparencyLog implements TransparencyLog {
   private readonly sink: ReceiptLogSink | undefined;
   private readonly privateKey: CryptoKey;
   private readonly kid: string;
-  /** RFC 3161 stamping of sealed heads (WS13-T08); undefined = off. */
+  /** RFC 3161 stamping of sealed heads; undefined = off. */
   private readonly stamper: TreeHeadStamper | undefined;
 
   constructor(

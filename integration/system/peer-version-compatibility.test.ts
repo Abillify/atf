@@ -5,7 +5,7 @@
  * Peer version compatibility over a real socket (ADR 0066 decision 4).
  *
  * Where the Runtime unit tests stub the fetch seam, this is the system-level
- * check the hardening plan asks for: a peer service is simulated by a real
+ * check: a peer service is simulated by a real
  * HTTP server reporting an older contract wire version, probed through the
  * real Egress_Guard, classified by the real `service-info.ts` constants of
  * this build, and the verdict is asserted where it lands — on

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * WS05-T25: the durable-run dispatcher must surface tool approvals in the
+ * the durable-run dispatcher must surface tool approvals in the
  * Rocket.Chat room — including partial quorums — with the T10 link semantics
  * (a one-click link satisfies `self` only). Fakes only; no Postgres, no Redis.
  */
@@ -173,7 +173,7 @@ function harness(options: {
   } as Harness;
 }
 
-describe("assistant run dispatcher — Rocket.Chat approval notifications (WS05-T25)", () => {
+describe("assistant run dispatcher — Rocket.Chat approval notifications", () => {
   test("approval_required under `self` posts the one-click links", async () => {
     const h = harness({
       rocketChat: true,

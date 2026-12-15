@@ -1,6 +1,5 @@
 {{- /*
-Flows ConfigMap mount plus the sandbox runner sidecar wiring (ADR 0064,
-WS08-T10, decision D-08). When sandboxRunner.enabled is true the Runtime
+Flows ConfigMap mount plus the sandbox runner sidecar wiring (ADR 0064). When sandboxRunner.enabled is true the Runtime
 container gets SANDBOX_MODE=runner and the socket/workspace wiring, and the
 pod gains a second container that talks to the container daemon — the
 Runtime container itself never mounts a daemon socket.

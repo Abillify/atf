@@ -265,8 +265,8 @@ export function createToolNodeHandler(
       let page = 0;
       let fetched = 0;
       let skipTool = false;
-      // The effective approver rule resolved on the first page (ADR 0060,
-      // WS05-T21). Carried onto the transaction envelope so the Gate demands
+      // The effective approver rule resolved on the first page (ADR 0060).
+      // Carried onto the transaction envelope so the Gate demands
       // at least this much separation; set only when this call needs approval.
       let requiredApproverRule: RequiredApproverRule | undefined;
 
@@ -369,14 +369,14 @@ export function createToolNodeHandler(
                 serviceDefault:
                   approvalGate.serviceDefaultRule ?? { approvers: "self" },
               });
-              // ADR 0060 point 7 (WS05-T18): the tool step records WHO had to
+              // ADR 0060 point 7: the tool step records WHO had to
               // decide before the gate is consulted, so a denial or timeout
               // still shows the rule that was in force on this call.
               runtime.onToolApprovalRule?.(
                 toolCallId,
                 approverRuleTrace(effective),
               );
-              // ADR 0060 (WS05-T21): the same rule travels to the Gate on the
+              // ADR 0060: the same rule travels to the Gate on the
               // transaction envelope, so a remote approval can never demand
               // less separation than the flow graph did.
               requiredApproverRule = {

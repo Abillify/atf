@@ -562,7 +562,7 @@ export function checkProductionReadiness(
       warnings.push(separationMessage);
     }
   }
-  // ── Approval-token signing (ADR 0063, decision D-02) ───────────────
+  // ── Approval-token signing (ADR 0063) ───────────────
   // HMAC approval tokens put the minting capability in every holder of the
   // shared secret — the same symmetric-minting risk as HS256 transaction
   // tokens. From 0.38 an Ed25519 signing key is required in production

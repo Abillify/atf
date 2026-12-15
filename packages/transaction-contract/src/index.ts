@@ -43,7 +43,7 @@ export const TransactionConfirmationSchema = z.object({
 });
 /**
  * The approver rule a Runtime requires for the approval of the gated action
- * this envelope belongs to (ADR 0060, WS05-T21). The Gate takes the maximum
+ * this envelope belongs to (ADR 0060). The Gate takes the maximum
  * of its own matching rule and this transmitted one — a caller can demand
  * MORE separation, never less. Optional: envelopes without it (every older
  * issuer, and the base schema strips unknown keys) verify unchanged.

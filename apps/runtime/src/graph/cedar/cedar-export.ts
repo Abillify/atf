@@ -3,7 +3,7 @@
 
 /**
  * Export of a tool-authorization policy as a self-contained Cedar bundle for
- * offline analysis (ADR 0067, WS12-T03): the translated policy sets of
+ * offline analysis (ADR 0067): the translated policy sets of
  * `cedar-translate.ts` plus the Cedar schema they are written against, so an
  * external symbolic checker (`tools/cedar-verify`) can reason about them
  * without this runtime.

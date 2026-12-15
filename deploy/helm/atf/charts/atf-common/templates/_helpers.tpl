@@ -188,7 +188,7 @@ this block and wins.
 # SPIFFE workload identity (ADR 0070 (b)): the spiffe-helper sidecar
 # (atf.spiffeHelperContainer) writes the rotated SVID, its key and the trust
 # bundle into a shared emptyDir; the service watches these files and swaps the
-# listener context in place without a restart (WS16-T03). Until the helper's
+# listener context in place without a restart. Until the helper's
 # first write the files are missing and the service crash-loops by design —
 # the emptyDir survives container restarts inside the pod, so it converges.
 - name: TLS_CERT_FILE
@@ -280,7 +280,7 @@ ephemeral-storage limits).
 {{- end -}}
 
 {{/*
-Fail-fast validation of config.tls (ADR 0070, WS16-T12). The rules mirror
+Fail-fast validation of config.tls (ADR 0070). The rules mirror
 what the services enforce at startup, so a broken identity wiring fails the
 render instead of crash-looping a pod: mTLS without the helper would fail
 every kubelet probe, a SPIFFE allowlist without mTLS is unenforceable, and
@@ -302,10 +302,10 @@ the Runtime listener refuses TLS_ALLOWED_SPIFFE_IDS outright.
 {{- end -}}
 
 {{/*
-SPIFFE helper sidecar (ADR 0070 (b), WS16-T12). The upstream spiffe-helper
+SPIFFE helper sidecar (ADR 0070 (b)). The upstream spiffe-helper
 writes the SVID, its key and the trust bundle into a shared emptyDir and
 renews them before expiry; the service watches the same files and hot-reloads
-its listener (WS16-T03). ATF never talks to the Workload API itself — the
+its listener. ATF never talks to the Workload API itself — the
 helper is the only process that does, which keeps the trust-domain plumbing
 outside the application images.
 
@@ -364,7 +364,7 @@ agent socket hostPath is optional — see atf.spiffeHelperContainer.
 spiffe-helper HCL config (ADR 0070 (b)). Daemon mode with the file-watcher is
 the upstream-recommended shape: the helper keeps running, renews the SVID
 before expiry, and replaces the files atomically — which is exactly the
-file-replacement rotation every ATF service hot-reloads (WS16-T03). The file
+file-replacement rotation every ATF service hot-reloads. The file
 names match what atf.defaultEnv wires as TLS_CERT_FILE/TLS_KEY_FILE; the
 bundle is the trust bundle the mTLS listener verifies against.
 */}}
@@ -376,7 +376,7 @@ bundle is the trust bundle the mTLS listener verifies against.
 # the file watcher: it fetches the pod's SVID from the SPIRE agent, renews it
 # before expiry, and replaces the files in cert_dir atomically. Every ATF
 # service watches its TLS files and swaps the listener context without a
-# restart (ADR 0070 (b), WS16-T03), so no cmd/pid_file_name/renew_signal here.
+# restart (ADR 0070 (b)), so no cmd/pid_file_name/renew_signal here.
 agent_address = "{{ $agentAddress }}"
 cert_dir = "/etc/atf/spiffe"
 svid_file_name = "svid.pem"

@@ -1310,5 +1310,5 @@
 			"abstain": true
 		}
 	],
-	"description": "Synthetic multi-hop golden set (WS-19 T01): questions connect two to three documents through glossary definitions, responsibility rows and process cross-references. Generated deterministically by scripts/eval/golden-set/build-multi-hop.ts — regenerate instead of hand-editing. Content is synthetic and contains no confidential material."
+	"description": "Synthetic multi-hop golden set (graph retrieval measurement): questions connect two to three documents through glossary definitions, responsibility rows and process cross-references. Generated deterministically by scripts/eval/golden-set/build-multi-hop.ts — regenerate instead of hand-editing. Content is synthetic and contains no confidential material."
 }

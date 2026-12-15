@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Fuzz / property tests for the frame parsers (WS08-T18).
+ * Fuzz / property tests for the frame parsers.
  *
  * The invariant under test is the one both sandbox paths rest on: the parsers
  * turn untrusted output into control, so arbitrary bytes must never become a
@@ -46,7 +46,7 @@ function isWellFormedCallObject(line: string): boolean {
   );
 }
 
-describe("parseProgramFrame (property, WS08-T18)", () => {
+describe("parseProgramFrame (property)", () => {
   test("arbitrary text never parses as a call frame unless it is exactly well-formed", () => {
     fc.assert(
       fc.property(fc.string({ maxLength: 4_000 }), (line) => {
@@ -145,7 +145,7 @@ describe("parseProgramFrame (property, WS08-T18)", () => {
   });
 });
 
-describe("RunnerFrameDecoder + parseRunnerRequest (property, WS08-T18)", () => {
+describe("RunnerFrameDecoder + parseRunnerRequest (property)", () => {
   test("arbitrary bytes never become an execution request", () => {
     fc.assert(
       fc.property(

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Gate posture facts for the peer posture endpoint (WS10-T04).
+ * Gate posture facts for the peer posture endpoint.
  *
  * The Runtime polls `GET /health/posture` so its posture score rates the
  * deployment, not only its own process. These checks translate the Gate's own

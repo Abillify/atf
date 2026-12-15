@@ -5,7 +5,7 @@
  * The backend contract (`src/sandbox/backend.ts`)
  *
  * `SandboxService` executes through exactly four methods and does not care
- * where they run (ADR 0064, WS08-T06). The container backend implements them
+ * where they run (ADR 0064). The container backend implements them
  * by spawning `docker`/`podman` in this process; the runner client implements
  * them over a Unix socket against the runner sidecar; the Wasm backend (PR3)
  * implements the RPC subset in-process. Keeping the contract in its own module

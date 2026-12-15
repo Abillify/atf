@@ -274,11 +274,11 @@ describe("renderEvidenceBundleMarkdown", () => {
     const signed = signEvidenceBundle(bundle, SECRET);
     const md = renderEvidenceBundleMarkdown(signed);
     expect(md).toContain("Audit-chain anchoring was active");
-    // Without TSA timestamps (D-03) the markdown says nothing about them.
+    // Without TSA timestamps (ADR 0068) the markdown says nothing about them.
     expect(md).not.toContain("RFC 3161");
   });
 
-  it("names the anchor's RFC 3161 tokens inside the signed bundle (WS13-T10)", () => {
+  it("names the anchor's RFC 3161 tokens inside the signed bundle", () => {
     const bundle = buildEvidenceBundle(baseCard(), {
       auditAnchor: {
         active: true,

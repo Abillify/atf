@@ -43,7 +43,7 @@ export interface TransactionMeta {
   evidenceContractHash?: string;
   /**
    * The approver rule the Runtime requires for this call's approval
-   * (ADR 0060, WS05-T21). Transmitted on the envelope and in the tool-call
+   * (ADR 0060). Transmitted on the envelope and in the tool-call
    * `_meta`; the Gate takes the maximum of its own rule and this one.
    */
   requiredApproverRule?: RequiredApproverRule;

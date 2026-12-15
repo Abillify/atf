@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * The SMT invariant encoding (ADR 0067, WS12-T04): every built job must
+ * The SMT invariant encoding (ADR 0067): every built job must
  * validate through the Cedar WASM module (parse + validate per set), the
  * derived sets must carry the encoding condition, the four start invariants
  * must produce the checks their semantics require, vacuous invariants must
@@ -231,7 +231,7 @@ describe("interpretSmtReport", () => {
   });
 });
 
-describe("signed verify documents (WS12-T06)", () => {
+describe("signed verify documents", () => {
   const document: SmtVerifyDocument = {
     format: "atf-cedar-verify-report/1",
     solver: "z3",

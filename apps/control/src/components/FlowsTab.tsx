@@ -127,7 +127,7 @@ export function FlowsTab({
     }
   };
 
-  // WS-14: signed CycloneDX 1.6 AI-BOM of the current revision (ADR-0069).
+  // signed CycloneDX 1.6 AI-BOM of the current revision (ADR-0069).
   // The route requires flows:write, so the button rides the same admin gate
   // as Delete; the Runtime still enforces the permission.
   const downloadAibom = async (id: string): Promise<void> => {

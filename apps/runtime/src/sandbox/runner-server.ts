@@ -4,11 +4,11 @@
 /**
  * The sandbox runner (`src/sandbox/runner-server.ts`)
  *
- * The listening half of the runner sidecar (ADR 0064, WS08-T06). It exists so
+ * The listening half of the runner sidecar (ADR 0064). It exists so
  * the Docker socket — the single most powerful handle on the host — lives in a
  * small process whose only job is to start hardened sandbox containers, while
  * the Runtime, which holds the API tokens and the database credentials, runs
- * without it (decision D-08: in production, code execution happens only
+ * without it (ADR 0064: in production, code execution happens only
  * through this sidecar).
  *
  * The security property of this file is *independent re-validation*. Nothing

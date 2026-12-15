@@ -32,7 +32,7 @@ export function installHealthRoutes(
      */
     authDisabled?: boolean;
     /**
-     * Peer posture endpoint (WS10-T04). Installed only when provided; the
+     * Peer posture endpoint. Installed only when provided; the
      * handler answers 404 while `token()` yields no token, so an unwired
      * secret never exposes details. Checks are evaluated per request.
      */
@@ -133,7 +133,7 @@ export function installHealthRoutes(
     }
   });
 
-  // Peer posture endpoint (WS10-T04): service-authenticated, polled by the
+  // Peer posture endpoint: service-authenticated, polled by the
   // Runtime so its posture score rates the deployment. No token configured
   // here = endpoint disabled (404); details never leave without auth.
   if (dependencies.posture !== undefined) {

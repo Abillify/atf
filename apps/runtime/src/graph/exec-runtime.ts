@@ -278,7 +278,7 @@ export interface ExecRuntime {
     args: import("../receipts/types.js").ReceiptInformationFlowArg[],
   ) => void;
   /**
-   * Records the effective approver rule (ADR 0060 point 7, WS05-T18) that
+   * Records the effective approver rule (ADR 0060 point 7) that
    * gated one tool call — the rule, its scopes and the declarations it was
    * derived from — on the owning debug-trace tool call. Called by every
    * request site right after it resolves the rule, before the gate is

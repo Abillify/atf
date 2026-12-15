@@ -657,7 +657,7 @@ export function createExtractStore(
 	 * `SELECT 1`. Every data path goes through {@link runScoped} or {@link tx},
 	 * which establish the tenant GUCs first.
 	 *
-	 * The timeout stays a session-level `SET` (WS02-T06, same reasoning as
+	 * The timeout stays a session-level `SET` (same reasoning as
 	 * Search): the value is a constant per process and re-applied on EVERY pool
 	 * acquisition, so a pooled connection can never carry a stale or foreign
 	 * timeout. The tenant GUCs, by contrast, are transaction-local
@@ -682,7 +682,7 @@ export function createExtractStore(
 
 	/**
 	 * Establish the tenant GUCs on a client already inside a transaction
-	 * (ADR 0061, WS-03-T05). Fail closed: with RLS on, a missing ambient scope
+	 * (ADR 0061). Fail closed: with RLS on, a missing ambient scope
 	 * throws BEFORE any statement runs — "no principal" must never silently
 	 * mean "see everything". With RLS off (the deliberate single-tenant
 	 * opt-out) this is a no-op and the original no-scope path is preserved.

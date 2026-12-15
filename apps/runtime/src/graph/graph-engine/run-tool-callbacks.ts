@@ -335,7 +335,7 @@ export function createToolCallbacks(deps: {
       }
     };
 
-    // --- Effective approver rule (ADR 0060 point 7, WS05-T18) ---
+    // --- Effective approver rule (ADR 0060 point 7) ---
     // Same parking-lot shape as the two above. Every request site calls
     // `onToolCall` BEFORE it consults the gate, so the debug call normally
     // exists by the time the rule is known and the write lands immediately;
@@ -995,7 +995,7 @@ export function createToolCallbacks(deps: {
             required: { approvers: rule.approvers, scopes: rule.scopes },
             needed,
             received,
-            // WS05-T25: durable channels (Rocket.Chat) render their own
+            // durable channels (Rocket.Chat) render their own
             // notification from this chunk and need the same decide links
             // the chat message carries. Only set when the base URL is
             // configured; the link token satisfies `self` only (T10).

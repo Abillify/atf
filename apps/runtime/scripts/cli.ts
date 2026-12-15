@@ -2038,10 +2038,10 @@ async function cmdFlowsAibom(args: ParsedArgs): Promise<number> {
     return /\.ya?ml$/i.test(file) ? (parseFlowFile(file) as unknown) : JSON.parse(text);
   };
 
-  // Policy digests (WS14-T07): the same sources the runtime loads from the
+  // Policy digests: the same sources the runtime loads from the
   // flows directory. A missing file is an honest `unresolved`, never a guess.
   let toolAuthz: string | undefined;
-  // Approver rules (ADR 0060, WS14-T07): the AI-BOM digests the WS-05
+  // Approver rules (ADR 0060): the AI-BOM digests the approver-rule
   // effective resolution — every flow's node rules, APPROVAL_REQUIRE_TOOLS,
   // the tool-authz rules and the service default folded into one identity
   // view (`approverRuleIdentityView`), exactly what the server's monitoring
@@ -2138,7 +2138,7 @@ async function cmdFlowsAibom(args: ParsedArgs): Promise<number> {
     }
   }
 
-  // Deployment-wide embedding facts (ANNAHME WS14-T06): the same env the
+  // Deployment-wide embedding facts (assumption): the same env the
   // server reads, parsed defensively — a malformed value stays unresolved.
   let embedding: { model?: string; dimension?: number } | undefined;
   const embRaw = process.env["EMBEDDING_MODEL"];
@@ -2160,7 +2160,7 @@ async function cmdFlowsAibom(args: ParsedArgs): Promise<number> {
     }
   }
 
-  // Eval evidence (WS14-T08): the last release receipt, identified by the
+  // Eval evidence: the last release receipt, identified by the
   // digest of its canonical JSON (identity by hash, ADR-0069 D3).
   let release: { receiptId: string; benchDigest?: string } | undefined;
   if (args.releaseReceiptFile !== undefined && args.releaseReceiptFile !== "") {

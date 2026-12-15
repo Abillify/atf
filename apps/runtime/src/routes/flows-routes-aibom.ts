@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * AI bill of materials endpoint (ADR-0069, WS-14):
+ * AI bill of materials endpoint (ADR-0069):
  * `GET /admin/flows/:id/aibom` serves the CycloneDX 1.6 AI-BOM of the flow
  * revision the runtime currently executes (published > draft > file). The
  * document is signed with the Ed25519 evidence key when one is configured;
@@ -53,8 +53,8 @@ export function registerFlowAibomRoutes(router: Hono, fc: FlowsContext): void {
       sourceDef === undefined ? undefined : extractPromptOriginsFromSource(sourceDef);
     const policy = fc.getCompliancePolicy?.();
     const flowDigest = computeFlowDigest(flow);
-    // The approver-rule identity comes from the WS-05 effective resolution
-    // (WS14-T07): the same view `GET /monitoring/approval-rules` judges and
+    // The approver-rule identity comes from the approver-rule effective resolution:
+    // the same view `GET /monitoring/approval-rules` judges and
     // the receipt binding digests, so all three agree per configuration.
     // Without a provider it stays `unresolved` — an honest gap, never a
     // guess. Tool-authz/guardrail digests and the last release receipt are

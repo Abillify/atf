@@ -103,7 +103,7 @@ describe("buildFlowAibom", () => {
     expect(digestProp?.value).toBe(flowDigest);
   });
 
-  test("models carry provider, protocol and local flag — never keys or URLs (WS14-T04)", () => {
+  test("models carry provider, protocol and local flag — never keys or URLs", () => {
     const doc = buildFlowAibom({ flow: sampleFlow(), timestamp: TS });
     const parsed = FlowAibomSchema.parse(doc);
     const models = parsed.components.filter(
@@ -136,7 +136,7 @@ describe("buildFlowAibom", () => {
     expect(json).not.toContain("://");
   });
 
-  test("prompts appear as path + SHA-256, content never embedded (WS14-T05)", () => {
+  test("prompts appear as path + SHA-256, content never embedded", () => {
     const flow = sampleFlow();
     const doc = buildFlowAibom({
       flow,
@@ -158,7 +158,7 @@ describe("buildFlowAibom", () => {
     expect(json).not.toContain("Escalate politely");
   });
 
-  test("collections resolve embedding facts or mark them unresolved (WS14-T06)", () => {
+  test("collections resolve embedding facts or mark them unresolved", () => {
     const flow = sampleFlow();
     const bare = FlowAibomSchema.parse(buildFlowAibom({ flow, timestamp: TS }));
     const collections = bare.components.filter((c) =>
@@ -201,7 +201,7 @@ describe("buildFlowAibom", () => {
     ]);
   });
 
-  test("policies become configuration components keyed by digest (WS14-T07)", () => {
+  test("policies become configuration components keyed by digest", () => {
     const doc = FlowAibomSchema.parse(
       buildFlowAibom({
         flow: sampleFlow(),
@@ -250,7 +250,7 @@ describe("buildFlowAibom", () => {
     expect(g1?.hashes?.[0]?.content).toBe(g2?.hashes?.[0]?.content);
   });
 
-  test("release receipt becomes an evidence reference plus bench component (WS14-T08)", () => {
+  test("release receipt becomes an evidence reference plus bench component", () => {
     const doc = FlowAibomSchema.parse(
       buildFlowAibom({
         flow: sampleFlow(),

@@ -35,7 +35,7 @@ function defaultUrl(): string {
 }
 
 /**
- * Fetches the effective approver rule per tool (ADR 0060 point 7, WS05-T24).
+ * Fetches the effective approver rule per tool (ADR 0060 point 7).
  * The report is derived state that changes only on a flow reload or a
  * tool-authz hot-reload, so a slow poll (10s) is enough; the visibility hook
  * pauses it while the tab is backgrounded.

@@ -155,7 +155,7 @@ if (import.meta.main) {
   // 1b. Egress_Guard (Req 7.1, 7.2): every outbound HTTP call goes through
   // this guard. Private/loopback targets need an explicit host exception in
   // EGRESS_ALLOW_PRIVATE_HOSTS; loopback exceptions only apply in development.
-  // TSA hosts (ADR 0068, WS-13): the hosts named in TSA_URLS are added to the
+  // TSA hosts (ADR 0068): the hosts named in TSA_URLS are added to the
   // allowlist at composition time, so enabling timestamping never requires a
   // duplicate EGRESS_ALLOWED_HOSTS entry. Unset TSA_URLS changes nothing.
   const tsaHosts = (config.tsaUrls ?? [])
@@ -173,11 +173,11 @@ if (import.meta.main) {
     maxResponseBytes: config.egressMaxResponseBytes,
     timeoutMs: config.egressTimeoutMs,
     allowLoopback: (config.appEnv ?? "development") !== "production",
-    // Client mTLS toward Gate/Search & co (ADR 0070, WS16-T04). Unset keeps
+    // Client mTLS toward Gate/Search & co (ADR 0070). Unset keeps
     // the platform default trust store with no client certificate.
     clientTls: config.clientTls ?? null,
   });
-  // Timestamping misconfiguration is visible but never fatal (D-03): anchors
+  // Timestamping misconfiguration is visible but never fatal (ADR 0068): anchors
   // simply stay unstamped when a TSA URL cannot pass the guard.
   for (const violation of findTsaEgressViolations(config.tsaUrls ?? [])) {
     console.warn(`[egress] TSA URL will be blocked by the egress guard: ${violation}`);
@@ -571,15 +571,15 @@ if (import.meta.main) {
   const { mcpWrapper, knownToolIds, toolGroupSummarizer, toolInventory } =
     await buildMcp(config, logger);
 
-  // 8b. Approver-rule production scan (ADR 0060 Punkt 8, WS05-T14/T27/T28).
+  // 8b. Approver-rule production scan (ADR 0060 point 8).
   // Needs the loaded flows and the discovered tool inventory, so it runs
   // here — after the parser and MCP — rather than in the config-only gate.
   // A finding marked fatal (load error: `{min:n}` without a gate or shared
   // store in production, unsatisfiable scope; or the tainted-write finding
   // under APPROVAL_ENFORCEMENT_LEVEL=strict) aborts the start like any other
   // readiness failure.
-  // Latest approver-rule scan result (WS-05), exposed to the posture report
-  // (WS10-T03). Undefined until the startup scan below has run.
+  // Latest approver-rule scan result, exposed to the posture report.
+  // Undefined until the startup scan below has run.
   let approverRuleScan:
     { fatalCount: number; warningCount: number; details: readonly string[] }
     | undefined;
@@ -602,7 +602,7 @@ if (import.meta.main) {
       }),
     );
     const ruleReadiness = checkApprovalRuleFindings(findings);
-    // WS10-T03: the posture report surfaces the same findings the gate above
+    // the posture report surfaces the same findings the gate above
     // judges, so an auditor sees them on GET /monitoring/posture too.
     approverRuleScan = {
       fatalCount: ruleReadiness.fatal.length,
@@ -622,7 +622,7 @@ if (import.meta.main) {
     }
   }
 
-  // The WS-05 effective approver-rule identity (ADR 0069 / WS14-T07): the
+  // The ADR 0060 effective approver-rule identity (ADR 0069): the
   // canonical view the AI-BOM `approver-rules` component digests, built from
   // the same state the production scan above judges. Rebuilt per call so a
   // flow reload or tool-authz hot-reload changes the digest immediately; the
@@ -992,8 +992,8 @@ if (import.meta.main) {
       database,
       receiptSigningKey.privateKey,
       receiptSigningKey.kid,
-      // Sealed heads are RFC 3161 stamped when TSA_URLS is set (WS13-T08);
-      // a disabled stamper leaves every head byte-identical (D-03).
+      // Sealed heads are RFC 3161 stamped when TSA_URLS is set;
+      // a disabled stamper leaves every head byte-identical (ADR 0068).
       tsaStamper,
     );
     await shared.refresh();
@@ -1021,7 +1021,7 @@ if (import.meta.main) {
         )
       : undefined;
   treeHeadSealer?.start();
-  // Audit anchors become transparency-log entries (ADR 0068 (b), WS13-T09):
+  // Audit anchors become transparency-log entries (ADR 0068 (b)):
   // the witness, the sealed heads and the consistency proofs then cover both
   // artifact kinds. Mirroring is additive — a failed append never affects
   // anchoring — and idempotent per anchor, so the catch-up below cannot
@@ -1056,7 +1056,7 @@ if (import.meta.main) {
   // the inputs that can change at runtime; the embedding config is fixed at
   // startup and prompt content changes move the flow digest. Best-effort:
   // errors degrade to no binding instead of failing receipt issuance.
-  // ANNAHME (WS14-T10): the composite registry (DB-published overrides file)
+  // Assumption: the composite registry (DB-published overrides file)
   // is the revision the engine executes; the route's draft fallback is the
   // editor's unpublished state, which the engine never runs.
   const aibomDigestCache = new Map<string, string>();
@@ -1068,7 +1068,7 @@ if (import.meta.main) {
       const policy = compliancePolicyLoaderRef?.policy;
       const complianceHash =
         policy === undefined ? COMPLIANCE_NONE_MARKER : sha256Canonical(policy);
-      // WS14-T07: the approver-rule identity is a build input of the digest,
+      // the approver-rule identity is a build input of the digest,
       // so it is part of the cache key too — a tool-authz hot-reload must
       // not serve a stale binding.
       const approverRules = getApproverRuleIdentity();
@@ -1156,7 +1156,7 @@ if (import.meta.main) {
             contentLoggingResolver: createContentLoggingResolver(tenantStore),
           }
         : {}),
-      // WS05-T25: the Rocket.Chat approval notification uses the same
+      // the Rocket.Chat approval notification uses the same
       // message catalog (language) as the in-chat approval widget.
       ...(config.approvalMessageLocale !== undefined
         ? { approvalMessageLocale: config.approvalMessageLocale }
@@ -1438,7 +1438,7 @@ if (import.meta.main) {
       intervalMs: config.peerCheckIntervalMs ?? 300_000,
     });
   }
-  // WS10-T04: peer posture probe. Polls each configured peer's
+  // peer posture probe. Polls each configured peer's
   // /health/posture endpoint (service-authenticated) so the posture score
   // rates the deployment, not only this process. Same lifecycle rules as the
   // version check above: background first probe, unref'd interval.
@@ -1454,7 +1454,7 @@ if (import.meta.main) {
   if (peerPosture !== undefined) {
     void peerPosture.refresh();
     peerPosture.start();
-    logger.info("Peer posture check enabled (WS-10)", {
+    logger.info("Peer posture check enabled", {
       peers: (config.posturePeerUrls ?? []).length,
       intervalMs: config.posturePeerIntervalMs ?? 300_000,
     });
@@ -1621,7 +1621,7 @@ if (import.meta.main) {
     for (const f of complianceReadiness.fatal) logger.error(`Readiness failure: ${f}`);
     process.exit(1);
   }
-  // WS10-T05/T06: the posture report built from the current runtime facts.
+  // the posture report built from the current runtime facts.
   // Used for the one-line startup summary and, via the metrics probe, for
   // `atf_posture_score` / `atf_posture_check` on every /metrics render — the
   // same report the monitoring route serves (same function, no second
@@ -1647,7 +1647,7 @@ if (import.meta.main) {
       status: startupReport.status,
       criticalFailures: postureCriticalFailures(startupReport),
     });
-    // WS10-T08: POSTURE_MIN_SCORE (empty default) turns the score into a
+    // POSTURE_MIN_SCORE (empty default) turns the score into a
     // startup gate. Production refuses to start below the threshold — the
     // same fail-closed posture as the readiness gates above; outside
     // production the same shortfall is a warning so dev/staging keep booting.
@@ -1671,7 +1671,7 @@ if (import.meta.main) {
   // switch the listener to HTTPS, TLS_CLIENT_CA_FILE additionally requires
   // client certificates (mTLS, ADR 0070). Bun.serve reads its TLS material
   // once and has no setSecureContext, so the listener swaps the whole server
-  // when the certificate files change (ADR 0070 (b), WS16-T03).
+  // when the certificate files change (ADR 0070 (b)).
   const listener = startRuntimeTlsListener({
     port: config.port,
     fetch: app.fetch,
@@ -1746,7 +1746,7 @@ if (import.meta.main) {
       () => stopApprovalBacklogWatcher?.(),
       // ADR 0066: stop the peer version probe interval.
       () => peerVersions?.stop(),
-      // WS10-T04: stop the peer posture probe interval.
+      // stop the peer posture probe interval.
       () => peerPosture?.stop(),
       // Flush any batched-but-not-yet-written node_events rows BEFORE closing
       // the database connection, so a shutdown during an open batch window

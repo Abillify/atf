@@ -273,7 +273,7 @@ describe("DistributedApprovalRegistry", () => {
     await pending;
   });
 
-  // --- Two-replica quorum over the shared mirror (ADR 0060, WS05-T13) ------
+  // --- Two-replica quorum over the shared mirror (ADR 0060) ------
 
   /** Request a `{min:2}` approval on replica A and wait for its mirror. */
   async function requestMinTwoOnA(

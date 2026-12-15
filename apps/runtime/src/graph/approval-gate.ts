@@ -227,7 +227,7 @@ export interface ApprovalRequest {
   /** See {@link approvalRequesterIds}. */
   requesterIds?: string[];
   /**
-   * Effective approver rule for this call (ADR 0060, WS05-T08). Resolved by
+   * Effective approver rule for this call (ADR 0060). Resolved by
    * the caller from every matching declaration (node, global list, tool-authz,
    * Gate) via `resolveEffectiveRule`; the gate falls back to the service
    * default when the caller passes none.
@@ -409,7 +409,7 @@ export type ApprovalListener = (pending: PendingApproval) => void;
 /**
  * Sink invoked when a partial quorum changes under a rule (ADR 0060
  * Consequences: inboxes show "1 of 2"). Wired to the SSE `approval_progress`
- * event (WS05-T16) where a stream is open.
+ * event where a stream is open.
  */
 export type ApprovalProgressListener = (
   pending: PendingApproval,
@@ -513,8 +513,8 @@ export interface ApprovalRegistry {
    */
   syncVotes?(id: string, votes: readonly ApprovalVote[]): boolean;
   /**
-   * Optional progress hook for partial quorums (SSE `approval_progress`,
-   * WS05-T16). Set once at wiring time; the registry calls it whenever an
+   * Optional progress hook for partial quorums (SSE `approval_progress`).
+   * Set once at wiring time; the registry calls it whenever an
    * admitted vote changes the received/needed counts without settling.
    */
   setProgressListener?(listener: ApprovalProgressListener): void;
@@ -858,7 +858,7 @@ class ApprovalRegistryImpl implements ApprovalRegistry {
     const expiresMs = Number.isFinite(hintMs)
       ? Math.min(hintMs, gateExpiryMs)
       : gateExpiryMs;
-    // The effective rule travels with the pending record (WS05-T08). A caller
+    // The effective rule travels with the pending record. A caller
     // that resolved one (node + global + tool-authz + Gate via
     // resolveEffectiveRule) wins; otherwise the service default applies, so a
     // deployment without per-tool rules behaves exactly as before.

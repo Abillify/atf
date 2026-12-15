@@ -46,7 +46,7 @@ interpreter and a pipe. An in-process Wasm interpreter gives a smaller boundary
 (no filesystem, no network, no process) with per-run isolation and interrupt-based
 time limits.
 
-Decisions D-04 and D-08 fix the production posture: production scripts run under
+The production posture is fixed: production scripts run under
 gVisor (or Kata), code mode runs in Wasm; the Runtime may keep direct daemon access
 only outside `production`, and in production only through a runner sidecar.
 
@@ -67,7 +67,7 @@ the default. The flag is added to the existing argument vector, so every hardeni
 flag applies identically on all three tiers — a tier is not a weaker path.
 
 The default is `container` everywhere except the production operational profile,
-where it is `gvisor` (D-04). A deployment whose daemon has no gVisor sets
+where it is `gvisor`. A deployment whose daemon has no gVisor sets
 `SANDBOX_ISOLATION=container` explicitly; the startup probe (below) makes the
 difference visible instead of failing at the first run.
 
@@ -135,7 +135,7 @@ on a Unix socket. The Runtime becomes a client.
   socket can start processes.
 
 `SANDBOX_MODE=direct|runner` selects the client. Default `direct` outside
-production, `runner` in production (D-08). The production gate makes
+production, `runner` in production. The production gate makes
 `SANDBOX_ENABLED=true` with `SANDBOX_MODE=direct` fatal.
 
 The runner ships as a second entry point in the Runtime image
@@ -171,7 +171,7 @@ registry at implementation time; license check per `licenses/README.md`).
 
 The default code-mode backend stays `container`; `wasm` is selected per
 deployment with `SANDBOX_CODE_MODE`, whose default is `wasm` in production and
-`container` elsewhere (D-04). The original sketch of this ADR offered `wasm` as
+`container` elsewhere. The original sketch of this ADR offered `wasm` as
 a fourth `codeMode.engine` value; implementation chose the deployment variable
 instead, for two reasons. First, the engine is decided where the execution
 machinery is decided — the same place `SANDBOX_MODE` and `SANDBOX_ISOLATION`

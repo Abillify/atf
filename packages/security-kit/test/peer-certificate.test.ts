@@ -3,7 +3,7 @@
 
 /**
  * Peer-certificate thumbprints and the request-scoped peer context
- * (ADR 0070 (c), WS16-T07, RFC 8705 `cnf.x5t#S256`).
+ * (ADR 0070 (c), RFC 8705 `cnf.x5t#S256`).
  *
  * The thumbprint definition (base64url SHA-256 over the DER encoding) is
  * checked against a `node:crypto` baseline computed inline, so a change to the

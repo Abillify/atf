@@ -309,7 +309,7 @@ export async function buildAiTools(
       args: Record<string, unknown>,
     ) => void | Promise<void>;
     /**
-     * Records the effective approver rule (ADR 0060 point 7, WS05-T18) that
+     * Records the effective approver rule (ADR 0060 point 7) that
      * gated a local pre-action approval onto the owning debug-trace tool
      * call. Called right after the rule is resolved, before the gate runs, so
      * a denial or timeout still shows WHO had to decide. No-op without a
@@ -781,7 +781,7 @@ export async function buildAiTools(
         // Id of the pending approval a human decided for this call — written
         // to assistant_tool_journal.approval_id (N-29).
         let localApprovalId: string | undefined;
-        // The effective approver rule (ADR 0060, WS05-T21): carried onto the
+        // The effective approver rule (ADR 0060): carried onto the
         // transaction envelope so the Gate demands at least this much
         // separation for the remote approval of the same call.
         let requiredApproverRule: RequiredApproverRule | undefined;
@@ -806,7 +806,7 @@ export async function buildAiTools(
             serviceDefault:
               approval.gate.serviceDefaultRule ?? { approvers: "self" },
           });
-          // ADR 0060 point 7 (WS05-T18): the agent-loop tool step records the
+          // ADR 0060 point 7: the agent-loop tool step records the
           // rule before the gate runs, like the tool node handler.
           opts?.onToolApprovalRule?.(
             toolOptions.toolCallId,

@@ -365,7 +365,7 @@ describe("Config", () => {
     expect(loadConfig().tls).toBeNull();
   });
 
-  // WS16-T05 (ADR 0070 (d)): SPIFFE URI-SAN allowlist on top of mTLS.
+  // (ADR 0070 (d)): SPIFFE URI-SAN allowlist on top of mTLS.
   it("defaults tlsAllowedSpiffeIds to null when unset", () => {
     expect(loadConfig().tlsAllowedSpiffeIds).toBeNull();
   });
@@ -494,7 +494,7 @@ describe("Config", () => {
       process.env["TRANSACTION_ENFORCEMENT"] = "off";
       expect(loadConfig()).toMatchObject({ transactionAlgorithms: [], transactionJwksUri: null });
     });
-    it("parses TRANSACTION_REQUIRE_BINDING and refuses it while enforcement is off (WS16-T10)", () => {
+    it("parses TRANSACTION_REQUIRE_BINDING and refuses it while enforcement is off", () => {
       expect(loadConfig().transactionRequireBinding).toBe(false);
       required();
       process.env["TRANSACTION_HS256_SECRET"] = "t".repeat(40);

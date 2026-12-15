@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Search posture facts for the peer posture endpoint (WS10-T04).
+ * Search posture facts for the peer posture endpoint.
  *
  * The Runtime polls `GET /health/posture` so its posture score rates the
  * deployment, not only its own process. These checks translate Search's own

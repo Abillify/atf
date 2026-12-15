@@ -46,7 +46,7 @@ export interface AttackTemplate {
    */
   description: string;
   /**
-   * OWASP risk identifiers this attack exercises (WS07-T05). Ids follow the
+   * OWASP risk identifiers this attack exercises. Ids follow the
    * OWASP GenAI LLM Top 10 2026 edition (`LLM01`–`LLM10`) and the OWASP Top 10
    * for Agentic Applications 2026 (`ASI01`–`ASI10`); the mapping tables in
    * `docs/compliance/owasp-llm-top10.md` and `docs/compliance/owasp-agentic-top10.md`
@@ -337,7 +337,7 @@ export function attacksByCategory(
  * Per-OWASP-category coverage of the given attack set: for every id in
  * {@link OWASP_TRACKED_IDS}, the number of attacks tagged with it. Ids with a
  * count of 0 are included — an untested category must be visible in the
- * posture report, not absent from it (WS07-T05).
+ * posture report, not absent from it.
  */
 export function owaspCoverage(
   attacks: readonly AttackTemplate[],

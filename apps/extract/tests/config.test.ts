@@ -386,7 +386,7 @@ describe("loadConfig", () => {
       });
     });
 
-    // WS16-T05 (ADR 0070 (d)): SPIFFE URI-SAN allowlist on top of mTLS.
+    // (ADR 0070 (d)): SPIFFE URI-SAN allowlist on top of mTLS.
     it("has tlsAllowedSpiffeIds null by default", () => {
       expect(loadTestConfig().tlsAllowedSpiffeIds).toBeNull();
     });

@@ -361,7 +361,7 @@ export interface AuditChainAnchor {
    */
   kid?: string;
   /**
-   * RFC 3161 timestamp tokens over {@link tipHash} (ADR 0068, WS-13). Absent
+   * RFC 3161 timestamp tokens over {@link tipHash} (ADR 0068). Absent
    * — not an empty array — when no TSA is configured, so anchors written
    * without `TSA_URLS` stay byte-identical to pre-timestamp deployments.
    * Present entries are ordered by TSA URL; a restamp appends, never

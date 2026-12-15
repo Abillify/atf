@@ -5,7 +5,7 @@
  * Runner wire format (`src/sandbox/runner-protocol.ts`)
  *
  * The frames the Runtime sends to the sandbox runner sidecar and the answers it
- * gets back (ADR 0064, WS08-T07). One JSON object per line in both directions,
+ * gets back (ADR 0064). One JSON object per line in both directions,
  * the same shape the Extract converter uses and for the same reasons:
  * `JSON.stringify` escapes every newline inside a string, so `\n` is an
  * unambiguous frame boundary, and the format stays inspectable with `socat`
@@ -151,7 +151,7 @@ export class RunnerFrameDecoder {
 // ---------------------------------------------------------------------------
 
 /**
- * The ceilings a runner grants, whatever the request asks for (WS08-T07).
+ * The ceilings a runner grants, whatever the request asks for.
  *
  * The Runtime clamps limits through its own policy; this is the second,
  * independent clamp. A runner configured with 1 CPU of headroom must not run a

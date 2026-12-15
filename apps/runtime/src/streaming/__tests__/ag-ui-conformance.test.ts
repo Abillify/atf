@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 /**
  * AG-UI conformance against the official protocol types (ADR 0072,
- * decision 8; WS17-T08).
+ * decision 8).
  *
  * `@ag-ui/core` (MIT) is a dev-dependency of this app only: the runtime
  * adapter emits plain JSON and takes no dependency on the package, so the

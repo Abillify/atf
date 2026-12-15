@@ -2,22 +2,22 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Static scan of approver rules over the loaded flows (ADR 0060 Punkt 8,
- * WS05-T14/T27/T28). The production gate cannot see flow content, and the
+ * Static scan of approver rules over the loaded flows (ADR 0060 point 8,
+ * T28). The production gate cannot see flow content, and the
  * flow parser cannot see the deployment config — this module is where both
  * meet: it takes the loaded flows, the global approval patterns, the
  * tool-authorization rules and the service default, and reports the
  * configurations that cannot work or are dangerously weak:
  *
  *   - `{min:n}` while the approval gate is disabled → the rule can never be
- *     enforced, so it fails at load (ADR 0060 Punkt 8, T28).
+ *     enforced, so it fails at load (ADR 0060 point 8, T28).
  *   - `{min:n}` with more than one replica and no Redis → the quorum state
  *     cannot be held across replicas (T14). Fatal in production, a warning
  *     elsewhere, like the other cluster-state findings.
  *   - a `scope` nobody can hold: when the deployment declares its operator
  *     role mapping, a scope outside that mapping is unsatisfiable and fails
  *     at load (T28). Without a declared mapping the check is skipped — it is
- *     not statically verifiable then (ANNAHME).
+ *     not statically verifiable then (Assumption).
  *   - a tool that is not declared read-only, reachable from tainted input
  *     (the flow has a retrieval node), whose effective rule is only `self` →
  *     the requester could approve their own tainted write (T27). Warning;
@@ -81,7 +81,7 @@ export interface ApprovalRuleScanInput {
 		tool: string;
 		approval?: ApproverRule;
 	}>;
-	/** The service default (ADR 0060 Punkt 2). */
+	/** The service default (ADR 0060 point 2). */
 	readonly serviceDefault: ApproverRule;
 	readonly approvalGateEnabled: boolean;
 	readonly replicas: number;
@@ -254,7 +254,7 @@ export function scanApprovalRules(
 	// effective rule is only `self` lets the requester approve their own
 	// tainted write. Only GATED tools are judged — an ungated tool carries no
 	// approver rule at all, which is the separate (pre-existing) question of
-	// whether the tool needs approval, not who gives it. ANNAHME: the retrieval
+	// whether the tool needs approval, not who gives it. Assumption: the retrieval
 	// node is the taint source and edges the only reachability the static scan
 	// checks — tool-produced taint mid-run is a runtime property the scan
 	// cannot see, and the runtime enforces the approval in both cases anyway.
@@ -356,7 +356,7 @@ export function buildApprovalRuleScanInput(params: {
 }
 
 // ---------------------------------------------------------------------------
-// Effective-rule report (ADR 0060 point 7, WS05-T24)
+// Effective-rule report (ADR 0060 point 7)
 // ---------------------------------------------------------------------------
 
 /** One declaration contributing to a tool's rule, with its location. */
@@ -405,7 +405,7 @@ export interface ApprovalRuleReport {
 
 /**
  * The effective approver rule per tool, derived from the same state the
- * production scan judges (WS05-T24): operators see WHICH rule applies to a
+ * production scan judges: operators see WHICH rule applies to a
  * tool and WHERE every contributing rule was declared, before a call ever
  * reaches the gate. Pure — like the scan, it takes the deployment view as
  * input and reads no config.
@@ -516,7 +516,7 @@ export function buildApprovalRuleReport(
 }
 
 // ---------------------------------------------------------------------------
-// Effective-rule identity (AI-BOM policy digest, ADR 0069 / WS14-T07)
+// Effective-rule identity (AI-BOM policy digest, ADR 0069)
 // ---------------------------------------------------------------------------
 
 /** One row of the hashed identity view: the effective rule for one pattern. */
@@ -568,7 +568,7 @@ const IDENTITY_NEUTRAL_SCAN = {
  * strictest-wins, scope union) for every declared pattern, plus the service
  * default. Built from the same state the production scan and the monitoring
  * report judge — flows, global list, tool-authz rules, service default — so
- * the AI-BOM's `approver-rules` component digests exactly what WS-05 resolves
+ * the AI-BOM's `approver-rules` component digests exactly what ADR 0060 resolves
  * at call time, not an ad-hoc projection of one source.
  *
  * The view is computed with an EMPTY tool inventory on purpose: the tool

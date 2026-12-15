@@ -5,7 +5,7 @@
  * Wasm-backed code-mode execution (`src/sandbox/wasm-backend.ts`)
  *
  * Runs generated tool programs (ADR-0048) inside a QuickJS WebAssembly engine,
- * in this process, with no container and no daemon access (ADR 0064, WS08-T14).
+ * in this process, with no container and no daemon access (ADR 0064).
  * It exists so a production Runtime container can execute code mode while
  * holding no Docker socket at all: the isolation is the Wasm engine, the
  * file system and network simply are not present.
@@ -30,10 +30,10 @@
  * but it permanently poisons the WASM module, so a shared module would take
  * every concurrent and later run down with it. A fresh module per run bounds
  * the blast radius to the run that died, at a measured cost of ~4 ms. It also
- * makes the isolation stronger than WS08-T16 requires: fresh module, fresh
+ * makes the isolation stronger than ADR 0064 requires: fresh module, fresh
  * runtime, fresh context — no state can cross runs by construction.
  *
- * ## Limits (WS08-T15), taken from `policy.ts`
+ * ## Limits, taken from `policy.ts`
  *
  * - `memoryMb` → `rt.setMemoryLimit` (verified to apply in module context).
  * - `timeoutMs` → interrupt-handler deadline plus a host timer for the idle

@@ -60,7 +60,7 @@ export interface TransactionTokenConfig {
   enforcement?: EnforcementMode;
   /**
    * PEM file of the mTLS client certificate the Runtime presents outbound
-   * (`TLS_CLIENT_CERT_FILE`, WS16-T04). When set, every issued token carries
+   * (`TLS_CLIENT_CERT_FILE`). When set, every issued token carries
    * `cnf: { "x5t#S256": <thumbprint> }` so verifiers can bind the token to
    * the certificate they actually see on the connection (ADR 0070 (c),
    * RFC 8705). Unset keeps plain bearer tokens.
@@ -68,14 +68,14 @@ export interface TransactionTokenConfig {
   clientCertFile?: string;
   /**
    * RFC 7638 thumbprint (`jkt`) of the process-local DPoP key pair
-   * (ADR 0070 (c), RFC 9449, WS16-T08). When set — and no mTLS binding
+   * (ADR 0070 (c), RFC 9449). When set — and no mTLS binding
    * applies — every issued token carries `cnf: { jkt: ... }` and outbound
    * requests prove possession with a `DPoP` header. Supplied by
    * `transactionTokenConfigFromEnv` from the process singleton holder.
    */
   dpopJkt?: Promise<string>;
   /**
-   * Explicit sender-constraint mode (`TRANSACTION_TOKEN_BINDING`, WS16-T10).
+   * Explicit sender-constraint mode (`TRANSACTION_TOKEN_BINDING`).
    * `none` issues plain bearer tokens, `mtls` requires `clientCertFile`,
    * `dpop` binds via `dpopJkt` even when a client certificate is configured.
    * Unset keeps the implicit precedence: mTLS wins, DPoP otherwise.
@@ -188,7 +188,7 @@ export class TransactionTokenIssuer {
   readonly alg: TransactionSigningAlg;
   /**
    * `x5t#S256` of the outbound mTLS client certificate, computed once so a
-   * broken file fails at construction (ADR 0070 (c), WS16-T07).
+   * broken file fails at construction (ADR 0070 (c)).
    */
   readonly bindingThumbprintS256: string | undefined;
   private imported: Promise<{ key: ImportedKey; kid: string }> | undefined;
@@ -209,7 +209,7 @@ export class TransactionTokenIssuer {
     }
     this.enforcement = config.enforcement ?? "optional";
     ttl(config.ttlSeconds);
-    // Explicit binding mode (WS16-T10): `mtls` is a promise the token layer
+    // Explicit binding mode: `mtls` is a promise the token layer
     // must be able to keep, so a missing certificate fails at construction;
     // `none` never stamps a binding, even when a certificate is configured
     // (it still secures the connection through the config layer).
@@ -252,7 +252,7 @@ export class TransactionTokenIssuer {
   }
   async issue(input: UnsignedTransactionEnvelope): Promise<string> {
     const issuedAt = Math.floor(this.now() / 1000);
-    // Sender constraint (ADR 0070 (c), WS16-T10): an explicit
+    // Sender constraint (ADR 0070 (c)): an explicit
     // `TRANSACTION_TOKEN_BINDING` decides — `none` stamps nothing, `dpop`
     // binds via `jkt` even with a client certificate on the wire. Without
     // the switch, mTLS wins over DPoP. An explicit `cnf` on the input wins
@@ -354,7 +354,7 @@ export function transactionTokenConfigFromEnv(env: Record<string, string | undef
     throw new Error(
       "Invalid TRANSACTION_SIGNING_ALG (must be HS256, ES256, or EdDSA)",
     );
-  // Explicit sender-constraint mode (WS16-T10), validated before the
+  // Explicit sender-constraint mode, validated before the
   // unconfigured short-circuit below: a typo in a security switch must fail
   // loudly even when transaction tokens are otherwise off.
   const bindingMode = transactionTokenBindingMode(env);
@@ -385,10 +385,10 @@ export function transactionTokenConfigFromEnv(env: Record<string, string | undef
       ? { ttlSeconds: Number(env.AGENT_TRANSACTION_TTL_SECONDS) }
       : {}),
     ...(mode ? { enforcement: mode } : {}),
-    // mTLS sender constraint (WS16-T07): a configured outbound client
+    // mTLS sender constraint: a configured outbound client
     // certificate binds every token to it. The pairing with
     // TLS_CLIENT_KEY_FILE is validated by the config layer (load.ts). With
-    // an explicit mode (WS16-T10), only `mtls`/implicit stamp the
+    // an explicit mode, only `mtls`/implicit stamp the
     // certificate: `none` binds nothing, `dpop` binds the DPoP key instead
     // while the certificate still secures the connection.
     ...(env.TLS_CLIENT_CERT_FILE !== undefined &&
@@ -396,9 +396,9 @@ export function transactionTokenConfigFromEnv(env: Record<string, string | undef
     bindingMode !== "dpop"
       ? { clientCertFile: env.TLS_CLIENT_CERT_FILE }
       : {}),
-    // DPoP sender constraint (WS16-T08): without an mTLS client certificate,
+    // DPoP sender constraint: without an mTLS client certificate,
     // the process-local ephemeral key pair binds tokens via `cnf.jkt`. The
-    // explicit TRANSACTION_TOKEN_BINDING switch (WS16-T10) is honoured
+    // explicit TRANSACTION_TOKEN_BINDING switch is honoured
     // inside `dpopBindingActive`: only `dpop` (or implicit) activates it.
     ...(() => {
       const holder = getProcessDpopHolder(env);

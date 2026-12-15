@@ -100,7 +100,7 @@ export interface ApprovalMessages {
   voteRecordedNote: string;
   /** Quorum progress line in the pending widget ({received}/{needed}). */
   quorumProgress: string;
-  /** Heading of a durable-channel approval notification (Rocket.Chat, WS05-T25). */
+  /** Heading of a durable-channel approval notification (Rocket.Chat). */
   approvalProgressHeading: string;
   /** Detail of a partial-quorum notification ({tool}/{received}/{needed}). */
   approvalProgressNote: string;

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * RFC 3161 timestamping for audit-chain anchors (ADR 0068, WS13-T06/T06a).
+ * RFC 3161 timestamping for audit-chain anchors (ADR 0068).
  *
  * The stamper sends the anchor's chain-tip hash to EVERY configured TSA and
  * keeps each token that verifies against the configured trust anchors — one
@@ -11,7 +11,7 @@
  * fetch seam; the runtime passes the Egress-Guard fetch
  * (`createEgressTsaFetch`), never the global one.
  *
- * Failure policy (D-03): a TSA failure NEVER throws and NEVER blocks the
+ * Failure policy (ADR 0068): a TSA failure NEVER throws and NEVER blocks the
  * anchor cadence. Failures are reported through `onFailure` (metrics) and a
  * warning log; the anchor is then written without a stamp and the restamp job
  * (T06b) retries later. Without `TSA_URLS` the stamper is disabled and every

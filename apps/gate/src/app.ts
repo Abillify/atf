@@ -131,7 +131,7 @@ export async function buildApp(
       memoryMaxEntries: transactionConfig.memoryMaxEntries,
     },
   );
-  // DPoP proof replay store (RFC 9449 §11.1, WS16-T09): Redis-backed when a
+  // DPoP proof replay store (RFC 9449 §11.1): Redis-backed when a
   // transaction Redis exists so a captured proof cannot be replayed against
   // another replica, otherwise the expiring in-process cache (single-replica
   // only — the same trade-off as the invocation ledger above).
@@ -169,7 +169,7 @@ export async function buildApp(
   // Pending approvals of the 2026 endpoint follow the same rule: Redis-backed
   // when a Redis URL is configured so the request and the resolve may land on
   // different replicas, otherwise the process-local memory store. The
-  // stateful elicitation path (ADR 0044, WS05-T26) needs the same store: an
+  // stateful elicitation path (ADR 0044) needs the same store: an
   // unanswered elicitation must stay open for the operator surfaces, so the
   // store exists whenever the 2026 endpoint or elicitation is enabled.
   const pendingApprovalStore =
@@ -370,13 +370,13 @@ export async function buildApp(
   // with 403. IPv6 literals ([::1]:3000) are parsed bracket-aware.
   app.use(createHostAllowListMiddleware(config.server.allowedHosts));
 
-  // ── Peer-certificate context (ADR 0070 (c), WS16-T07) ──────────────────────
+  // ── Peer-certificate context (ADR 0070 (c)) ──────────────────────
   // Bind the mTLS client certificate presented on this connection to the
   // request scope so transaction-token verification (TransactionFabric) can
   // compare it against the token's `cnf.x5t#S256`. Only the certificate from
   // this TLS handshake is ever read — forwarded certificate headers are not
   // trusted (RFC 8705 §6.5). Plain HTTP requests carry no certificate and are
-  // unaffected until a binding requirement is configured (WS16-T10).
+  // unaffected until a binding requirement is configured.
   app.use((req, _res, next) => {
     // `net.Socket` and the structural `PeerIdentitySocket` share no declared
     // property (all of its members are optional), so TypeScript needs the
@@ -387,7 +387,7 @@ export async function buildApp(
     );
   });
 
-  // ── DPoP request context (ADR 0070 (c), WS16-T09) ──────────────────────────
+  // ── DPoP request context (ADR 0070 (c)) ──────────────────────────
   // Bind the DPoP header plus the method and absolute URI of *this* request to
   // the request scope so transaction-token verification can check a `cnf.jkt`
   // binding against it (RFC 9449 §4.3). The URI is rebuilt from the (validated)
@@ -424,7 +424,7 @@ export async function buildApp(
           "Mcp-Session-Id",
           "Accept",
           // Sender-constrained transaction tokens ride the DPoP header
-          // (ADR 0070 (c), WS16-T09); a browser client must survive preflight.
+          // (ADR 0070 (c)); a browser client must survive preflight.
           "DPoP",
         ],
       }),
@@ -439,7 +439,7 @@ export async function buildApp(
     ...(webhookReplayStore !== undefined ? { webhookReplayStore } : {}),
     ...(approvalStore !== undefined ? { approvalStore } : {}),
     authDisabled: config.auth.mode === "disabled",
-    // Peer posture (WS10-T04): the Runtime polls this so its score covers the
+    // Peer posture: the Runtime polls this so its score covers the
     // deployment. Token comes from POSTURE_SERVICE_TOKEN (rotation:
     // POSTURE_SERVICE_TOKEN_NEXT); unset = endpoint disabled (404).
     posture: {

@@ -528,7 +528,7 @@ function externalMessageId(runId: string): string {
 }
 
 /**
- * Deterministic outbox key for one approval of a run (WS05-T25). Distinct
+ * Deterministic outbox key for one approval of a run. Distinct
  * from {@link externalMessageId} so the approval notification never collides
  * with the run's progress/result message, and stable per approval id so a
  * partial quorum edits the same Rocket.Chat message instead of spamming.
@@ -626,7 +626,7 @@ export class RocketChatOutbox {
   }
 
   /**
-   * Queue (or revise) the approval notification of a run (WS05-T25). Keyed by
+   * Queue (or revise) the approval notification of a run. Keyed by
    * the approval id, so quorum progress edits the same Rocket.Chat message;
    * never finalized — the approval's own outcome is delivered through the
    * run's final result.

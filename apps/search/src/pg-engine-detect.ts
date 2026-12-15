@@ -34,7 +34,7 @@ export function createEngineDetection(deps: {
   logger: pino.Logger;
   hnswIterativeScan: HnswIterativeScanMode;
   /**
-   * Whether tenant row-level security is enabled (WS02-T26, ADR 0061). When
+   * Whether tenant row-level security is enabled (ADR 0061). When
    * RLS is on and pgvector cannot do iterative scans (< 0.8), the tenant
    * policy filters *after* the ANN index scan, so recall can drop for small
    * tenants — surfaced as an extra startup warning next to the generic
@@ -184,7 +184,7 @@ export function createEngineDetection(deps: {
           { version },
           "pgvector < 0.8: hnsw.iterative_scan is unavailable; iterative scans disabled (selective filters may return fewer than `limit` hits)",
         );
-        // WS02-T26 (ADR 0061): with tenant RLS enabled the policy predicate
+        // (ADR 0061): with tenant RLS enabled the policy predicate
         // is applied after the HNSW index scan. Without iterative_scan the
         // planner stops at the first `limit` index rows and then drops the
         // ones belonging to other tenants, so a small tenant can see fewer

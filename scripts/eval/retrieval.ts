@@ -513,7 +513,7 @@ export function expectedRefs(
 	const figures = question.expectedFigures.map((figure) =>
 		figureRef(base, figure),
 	);
-	// Multi-hop questions (WS-19) add the expected pages/figures of every
+	// Multi-hop questions add the expected pages/figures of every
 	// other document in their answer chain, resolved through the set's
 	// document ids. A set without cross-document questions never needs the map.
 	for (const cross of question.crossDocuments ?? []) {

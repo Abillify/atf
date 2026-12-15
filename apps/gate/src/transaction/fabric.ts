@@ -326,14 +326,14 @@ export interface TransactionFabricConfig {
   retentionTtlSec?: number;
   memoryMaxEntries?: number;
   /**
-   * Replay store for DPoP proof identifiers (RFC 9449 §11.1, WS16-T09).
+   * Replay store for DPoP proof identifiers (RFC 9449 §11.1).
    * Required as soon as a token carries `cnf.jkt` — without a store the
    * proof cannot be checked for replay, so verification fails closed.
-   * Wired from the transaction Redis in `app.ts` (WS16-T09/T10).
+   * Wired from the transaction Redis in `app.ts`.
    */
   dpopReplayCache?: DpopReplayCache;
   /**
-   * `MCPGATE_TRANSACTION_REQUIRE_BINDING` (ADR 0070 (c), WS16-T10): when
+   * `MCPGATE_TRANSACTION_REQUIRE_BINDING` (ADR 0070 (c)): when
    * true, every transaction token must carry a sender constraint — either
    * the mTLS `cnf.x5t#S256` or the DPoP `cnf.jkt` confirmation. Plain
    * bearer envelopes are rejected as token-invalid instead of passing.
@@ -779,7 +779,7 @@ export class TransactionFabric {
       envelope = validateEnvelope(verified.payload);
       if (envelope.exp - envelope.iat > this.config.maxTtlSec)
         throw new Error("Envelope TTL exceeds maximum");
-      // Sender constraint (ADR 0070 (c), WS16-T07): a token bound to an mTLS
+      // Sender constraint (ADR 0070 (c)): a token bound to an mTLS
       // client certificate is only valid on the connection presenting that
       // certificate. The thumbprint comes from the TLS handshake of *this*
       // request (RFC 8705 §6.5 — forwarded certificate headers are never
@@ -795,13 +795,13 @@ export class TransactionFabric {
           );
         }
       }
-      // DPoP sender constraint (ADR 0070 (c), WS16-T09): a token bound with
+      // DPoP sender constraint (ADR 0070 (c)): a token bound with
       // `cnf.jkt` must ride a valid DPoP proof on this very request
       // (RFC 9449 §4.3). The proof, method and URI come from the request
       // scope (the DPoP middleware); the thumbprint of the proof's embedded
       // key must equal the binding (§4.3 no. 12).
       const jktBinding = envelope.cnf?.jkt;
-      // REQUIRE_BINDING (ADR 0070 (c), WS16-T10): with the switch on, a
+      // REQUIRE_BINDING (ADR 0070 (c)): with the switch on, a
       // token without ANY sender constraint is a plain bearer token —
       // replayable from anywhere — and is refused here rather than passing
       // the per-binding checks above.

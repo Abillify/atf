@@ -507,7 +507,7 @@ async function relationExists(
 }
 
 /**
- * Row level security (ADR 0061, WS-03-T05).
+ * Row level security (ADR 0061).
  *
  * Two column additions and the policy rollout. The column work always runs
  * (additive, idempotent); the policies are gated on `isTenantRlsEnabled()` so a

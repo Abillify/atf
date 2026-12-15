@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Mapping-completeness test (WS09-T05, ADR 0065).
+ * Mapping-completeness test (ADR 0065).
  *
  * `packages/deployment-manifest/src/render.ts` is the manifest → environment
  * mapping table. This test renders a manifest that exercises every mapping

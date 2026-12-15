@@ -1956,12 +1956,12 @@ export const MIGRATIONS: readonly Migration[] = [
     ],
   },
   {
-    // WS-13 (lane G, originally lane range 700-799): RFC 3161 timestamps of
+    // RFC 3161 timestamps of
     // sealed tree heads (ADR 0068). Kept next to the head, in the same
     // append-only row — the immutability trigger of migration 46 already
     // covers the new column. NULL = unstamped, which includes every head
     // sealed before this migration and every deployment without TSA_URLS
-    // (D-03). Renumbered to 62 when lane G was integrated.
+    // (ADR 0068). Numbered 62 when the feature branches were integrated.
     version: 62,
     name: "receipt_tree_heads.timestamps_json — RFC 3161 stamps of sealed heads (ADR 0068)",
     statements: [

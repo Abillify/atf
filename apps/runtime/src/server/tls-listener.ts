@@ -3,7 +3,7 @@
 
 /**
  * Bun.serve listener with optional TLS/mTLS and certificate hot reload
- * (ADR 0070 (b), WS16-T03).
+ * (ADR 0070 (b)).
  *
  * `Bun.serve` reads its TLS material once and exposes no
  * `setSecureContext`, so a rotation cannot update the context in place the

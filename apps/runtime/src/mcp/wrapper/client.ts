@@ -399,7 +399,7 @@ export class McpWrapper implements McpWrapperService {
       );
     }
     this.clientFactory = options.clientFactory ?? defaultClientFactory;
-    // DPoP (ADR 0070 (c), WS16-T08): every outbound POST that presents a
+    // DPoP (ADR 0070 (c)): every outbound POST that presents a
     // transaction token in its JSON-RPC _meta gains a fresh proof header.
     // Inactive (plain pass-through) unless the process binds via DPoP.
     this.fetchFn = withDpopProof(options.fetchFn ?? egressFetch);

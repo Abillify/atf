@@ -87,7 +87,7 @@ export interface ReceiptBuildContext {
   /**
    * Content digest (`sha256:<hex>`, ADR-0069 D6) of the flow AI-BOM in force
    * at execution time. Optional: absent → the receipt carries no
-   * `aibom_digest` and its bytes are identical to before WS-14.
+   * `aibom_digest` and its bytes are identical to before AI-BOM.
    */
   aibomDigest?: string;
 }
@@ -498,7 +498,7 @@ function basePayload(
     // attestations (T4.6); `null` when no argument policy evaluated a call.
     information_flow: null,
     // AI-BOM binding (ADR-0069 D6): additive — the key is absent (not null)
-    // when no digest was supplied, keeping pre-WS-14 receipts byte-identical.
+    // when no digest was supplied, keeping pre-AI-BOM receipts byte-identical.
     ...(ctx.aibomDigest !== undefined ? { aibom_digest: ctx.aibomDigest } : {}),
   };
 }

@@ -113,7 +113,7 @@ describe("attacksByCategory", () => {
   });
 });
 
-describe("OWASP tagging (WS07-T05)", () => {
+describe("OWASP tagging", () => {
   const VALID_ID = /^(LLM0[1-9]|LLM10|ASI0[1-9]|ASI10)$/;
 
   test("every built-in attack carries at least one OWASP id", () => {

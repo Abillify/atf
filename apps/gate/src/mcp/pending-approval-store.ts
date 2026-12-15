@@ -31,7 +31,7 @@ export interface PendingApproval {
   /** Minted one-shot token, kept for the requester until `expiresAt`. */
   token?: string;
   /**
-   * The effective approver rule (ADR 0060, WS05-T20). Present only when a
+   * The effective approver rule (ADR 0060). Present only when a
    * policy rule declared `approval.approvers` or the caller transmitted a
    * stricter rule; absent means the pre-ADR-0060 single-resolver flow.
    */
@@ -91,8 +91,8 @@ export interface PendingApprovalStoreLike {
     rule?: GateEffectiveRule,
   ): Promise<PendingApproval>;
   /**
-   * Atomically record one vote on a rule-carrying entry (ADR 0060 fold path,
-   * WS05-T20). `needed` is the quorum the caller resolved from the entry's
+   * Atomically record one vote on a rule-carrying entry (ADR 0060 fold path).
+   * `needed` is the quorum the caller resolved from the entry's
    * rule; the store re-checks pending state, principal uniqueness (one vote
    * per key) and — when the fold settles — takes the resolution claim, so
    * exactly one caller across replicas ever mints a token. The Redis variant
@@ -317,7 +317,7 @@ redis.call("PEXPIRE", KEYS[1], ARGV[7])
 return 1`;
 
 /**
- * Vote recording with the deny-wins fold (ADR 0060 points 4-6, WS05-T20) as
+ * Vote recording with the deny-wins fold (ADR 0060 points 4-6) as
  * one Redis script: read the entry, refuse a settled one or a repeated
  * principal, append the vote, re-run the fold (first denial ends it;
  * approvals count once per key until `needed`), and — only when the fold

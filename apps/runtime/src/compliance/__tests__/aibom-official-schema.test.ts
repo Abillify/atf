@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * WS14-T11: validate the generated flow AI-BOM against the *official*
+ * validate the generated flow AI-BOM against the *official*
  * CycloneDX 1.6 JSON Schema — not our zod mirror.
  *
  * Provenance of the vendored schemas (`apps/runtime/schemas/`):
@@ -129,7 +129,7 @@ function expectInvalid(doc: unknown, pathFragment: string): SchemaIssue[] {
   return issues;
 }
 
-describe("flow AI-BOM against the official CycloneDX 1.6 schema (WS14-T11)", () => {
+describe("flow AI-BOM against the official CycloneDX 1.6 schema", () => {
   test("the generated document validates", () => {
     expectValid(richAibom());
   });

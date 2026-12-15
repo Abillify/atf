@@ -129,7 +129,7 @@ export interface ObservabilityResult {
    */
   evidenceKey: Ed25519EvidenceKey | undefined;
   /**
-   * RFC 3161 stamper (ADR 0068, WS-13). Always present; `enabled` is false
+   * RFC 3161 stamper (ADR 0068). Always present; `enabled` is false
    * without `TSA_URLS`, in which case every call is a no-op returning [].
    * Shared between the audit-anchor service and the receipt tree-head sealer
    * so one TSA configuration covers both artefact kinds.
@@ -376,9 +376,9 @@ export function buildObservability(
   // third-party verifiable via the published JWKS; AUDIT_ANCHOR_SECRET remains
   // the legacy HMAC path.
   const evidenceKey = parseEvidenceSigningKey(config.evidenceSigningKey);
-  // RFC 3161 stamping (ADR 0068, WS-13). Disabled without TSA_URLS — the
+  // RFC 3161 stamping (ADR 0068). Disabled without TSA_URLS — the
   // stamper is then a no-op and anchors stay byte-identical to an
-  // untimestamped deployment (D-03). Requests go through the Egress_Guard; a
+  // untimestamped deployment (ADR 0068). Requests go through the Egress_Guard; a
   // TSA failure never blocks the anchor cadence, it increments
   // `aiperator_tsa_failures_total{reason}` and the restamp job retries.
   const tsaStamper = createTsaStamper({
@@ -568,7 +568,7 @@ export function buildObservability(
     auditAnchor,
     auditForwarder,
     evidenceKey,
-    // Shared with the receipt tree-head sealer (WS13-T08): one stamper, both
+    // Shared with the receipt tree-head sealer: one stamper, both
     // artefact kinds. Disabled (no-op) without TSA_URLS.
     tsaStamper,
   };

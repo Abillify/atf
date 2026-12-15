@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Detection metrics for the injection eval (ADR 0073, WS18-T06).
+ * Detection metrics for the injection eval (ADR 0073).
  *
  * Pure functions: the CLI in `injection-eval.ts` collects per-case verdicts
  * and hands them here. A case is a true positive when it is labelled

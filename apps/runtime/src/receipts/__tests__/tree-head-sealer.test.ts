@@ -74,7 +74,7 @@ describe("tree-head sealer (Req 15.3 periodic signed tree heads)", () => {
         heads.push(head);
       },
     };
-    // The stamper lives on the log (WS13-T08): every sealing path — the
+    // The stamper lives on the log: every sealing path — the
     // timer here and on-demand sealing on the proof route — stamps alike.
     const log = new InMemoryTransparencyLog(pair.privateKey, "kid-seal", sink, {
       enabled: true,

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * WS-19 (T03): prototype LLM extraction of entities and references over the
+ * (T03): prototype LLM extraction of entities and references over the
  * multi-hop eval corpus. This is a measurement rig, not product code: every
  * chunk of `vc_multihop` is sent to an OpenAI-compatible chat gateway, which
  * reports the entities it mentions and the directed references between them.
@@ -10,7 +10,7 @@
  * beside the corpus; no product table or product code path is touched.
  *
  * Prompt and completion tokens are counted so the benchmark can report
- * extraction cost per 1000 pages, as decision D-06 requires.
+ * extraction cost per 1000 pages, as the go/no-go bar requires.
  *
  * Configuration comes from the environment so no deployment detail is baked
  * into the repository:

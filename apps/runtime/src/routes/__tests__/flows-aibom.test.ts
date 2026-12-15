@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Tests for `GET /admin/flows/:id/aibom` (ADR-0069, WS14-T09): the admin
+ * Tests for `GET /admin/flows/:id/aibom` (ADR-0069): the admin
  * route serves the CycloneDX 1.6 AI-BOM of the flow revision the runtime
  * executes — signed when an evidence key is configured, with the stable
  * content digest in `X-AIBOM-Digest`.
@@ -150,7 +150,7 @@ describe("GET /admin/flows/:id/aibom", () => {
     expect(doc["signature"]).toBeUndefined();
   });
 
-  test("approver-rules stays unresolved without an identity provider (WS14-T07)", async () => {
+  test("approver-rules stays unresolved without an identity provider", async () => {
     const flow = flowWithPrompt("aibom-appr-none");
     const a = app({ fileRegistry: registryWithSource(flow, "You answer briefly.") });
     const res = await a.request("/admin/flows/aibom-appr-none/aibom");
@@ -168,7 +168,7 @@ describe("GET /admin/flows/:id/aibom", () => {
     ).toBe("unresolved");
   });
 
-  test("approver-rules digests the WS-05 identity view when provided (WS14-T07)", async () => {
+  test("approver-rules digests the approver-rule identity view when provided", async () => {
     const flow = flowWithPrompt("aibom-appr");
     const identity = {
       schema: "atf:approver-rules:v1" as const,

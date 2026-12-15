@@ -1117,7 +1117,7 @@ describe("four-eyes separation (APPROVAL_REQUIRE_DIFFERENT_APPROVER)", () => {
   });
 });
 
-describe("per-tool approver rules on the control plane (ADR 0060, WS05-T15/T16)", () => {
+describe("per-tool approver rules on the control plane (ADR 0060)", () => {
   const LINK_SECRET = "quorum-test-secret-at-least-32-chars-long";
   /** Two verified operators, selected by bearer so one app can take both votes. */
   const twoOperators = {
@@ -1308,7 +1308,7 @@ describe("per-tool approver rules on the control plane (ADR 0060, WS05-T15/T16)"
   });
 });
 
-describe("GET /monitoring/approval-rules (effective rule per tool, WS05-T24)", () => {
+describe("GET /monitoring/approval-rules (effective rule per tool)", () => {
 	const report: ApprovalRuleReport = {
 		serviceDefault: { approvers: "self" },
 		globalPatterns: ["erp/*"],

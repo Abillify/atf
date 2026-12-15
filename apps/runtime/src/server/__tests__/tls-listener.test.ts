@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Runtime TLS listener with certificate hot reload (ADR 0070 (b), WS16-T03).
+ * Runtime TLS listener with certificate hot reload (ADR 0070 (b)).
  *
  * Two distinct certificates are generated with `openssl`; the listener is
  * started with the first, the files are rotated to the second, and a fresh

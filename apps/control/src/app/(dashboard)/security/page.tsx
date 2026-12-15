@@ -34,7 +34,7 @@ export default function SecurityPage() {
     ...(tokenOpt !== undefined ? { token: tokenOpt } : {}),
   });
 
-  // Governance posture (WS10-T07) — the weighted score + failed checks,
+  // Governance posture — the weighted score + failed checks,
   // shown above the red-team panel. Different data source on purpose:
   // /monitoring/posture (config facts), not the red-team run scores.
   const posture = usePosture({

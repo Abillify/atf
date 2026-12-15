@@ -12,7 +12,7 @@
  * environment built only from the env file plus `PATH` and `HOME`, so the
  * operator's shell environment cannot mask a missing variable.
  *
- * With `--manifest atf.yaml` (ADR 0065, WS09-T08) the doctor renders the
+ * With `--manifest atf.yaml` (ADR 0065) the doctor renders the
  * deployment internally — the same mapping `atf-config` uses — and probes
  * every service of that deployment in one run: Runtime, Search, Extract and
  * each declared Gate. Nothing is written outside a temporary directory; the
@@ -317,7 +317,7 @@ function envBoolExplicit(value: string | undefined): boolean | undefined {
 
 /**
  * Row level security posture from the env file alone (ADR 0061), for the two
- * services that enforce it (Search, WS-02; Extract, WS-03). The doctor never
+ * services that enforce it (Search; Extract). The doctor never
  * connects to the database; the runtime startup check and `bun run rls:status`
  * in the service directory verify enforcement there. Findings the production
  * gate already reports through the probe are not duplicated.
@@ -500,7 +500,7 @@ export function buildRows(service: Service, probe: ProbeReport, env: Record<stri
     });
   }
   if (posture !== null && Array.isArray(posture.checks)) {
-    // WS10-T09: the weighted score itself, from the same buildPostureReport
+    // the weighted score itself, from the same buildPostureReport
     // the runtime serves on GET /monitoring/posture — one algorithm, one
     // number, printed wherever the checks are printed.
     rows.push({
@@ -519,7 +519,7 @@ export function buildRows(service: Service, probe: ProbeReport, env: Record<stri
   return rows;
 }
 
-/** A probe target derived from a rendered deployment (WS09-T08). */
+/** A probe target derived from a rendered deployment. */
 export interface ManifestTarget {
   /** Table label: `runtime`, `search`, `extract` or `gate:<name>`. */
   label: string;
@@ -557,8 +557,8 @@ export function manifestTargets(
 }
 
 /**
- * Probe every service of a manifest deployment in one run (ADR 0065,
- * WS09-T08). Nothing is written to disk: each probe receives the rendered
+ * Probe every service of a manifest deployment in one run (ADR 0065). Nothing is written to
+ * disk: each probe receives the rendered
  * environment directly. Infrastructure the manifest does not declare
  * (databases, models) shows up as the service's own config error — the
  * doctor reports what would actually fail at boot rather than pretending

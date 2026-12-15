@@ -3,8 +3,8 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * /approval-rules — Effective approval rule per tool (ADR 0060 point 7,
- * WS05-T24). Read-only: operators see which rule a tool call is decided
+ * /approval-rules — Effective approval rule per tool (ADR 0060 point 7).
+ * Read-only: operators see which rule a tool call is decided
  * under before approving anything.
  */
 

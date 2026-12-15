@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * RLS onboarding helper (`src/rls-onboarding.ts`) — WS03-T05, ADR 0061.
+ * RLS onboarding helper (`src/rls-onboarding.ts`) — ADR 0061.
  *
  * Extract counterpart of `apps/search/src/rls-onboarding.ts`: turns the row
  * level security rollout (and, just as importantly, a later toggle of

@@ -218,7 +218,7 @@ export function loadConfig(): AppConfig {
     process.exit(1);
   }
 
-  // Client TLS for outbound calls (ADR 0070, WS16-T04): a lone client cert or
+  // Client TLS for outbound calls (ADR 0070): a lone client cert or
   // key is a misconfiguration; TLS_CA_FILE alone is valid (private CA, no
   // client certificate).
   if (
@@ -457,8 +457,8 @@ export function loadConfig(): AppConfig {
     ...(env.EVIDENCE_SIGNING_KEY !== undefined
       ? { evidenceSigningKey: env.EVIDENCE_SIGNING_KEY }
       : {}),
-    // RFC 3161 timestamping (ADR 0068, WS-13). `tsaUrls` is [] when unset, so
-    // the feature is off and nothing downstream changes (D-03).
+    // RFC 3161 timestamping (ADR 0068). `tsaUrls` is [] when unset, so
+    // the feature is off and nothing downstream changes (ADR 0068).
     tsaUrls: env.TSA_URLS,
     ...(env.TSA_TRUST_ANCHORS_FILE !== undefined
       ? { tsaTrustAnchorsFile: env.TSA_TRUST_ANCHORS_FILE }
@@ -649,7 +649,7 @@ export function loadConfig(): AppConfig {
     toolOutputValidatorThreshold: env.TOOL_OUTPUT_VALIDATOR_THRESHOLD,
     retrievalContextMode: env.RETRIEVAL_CONTEXT_MODE,
     taintWriteToolsRequireApproval: env.TAINT_WRITE_TOOLS_REQUIRE_APPROVAL,
-    // ADR 0063 (WS-04): unset taint controls are strict in the production
+    // ADR 0063: unset taint controls are strict in the production
     // operational profile — taint starts at any untrusted source and the
     // agent harness enforces the taint rule. Outside production the
     // historical defaults (on-finding / off) keep existing flows unchanged.
@@ -801,7 +801,7 @@ export function loadConfig(): AppConfig {
     sandboxMemoryMb: env.SANDBOX_MEMORY_MB,
     sandboxCpus: env.SANDBOX_CPUS,
     sandboxNetworkEnabled: env.SANDBOX_NETWORK_ENABLED,
-    // Decision D-04 (ADR 0064): production defaults to the strongest widely
+    // ADR 0064: production defaults to the strongest widely
     // available tier; elsewhere the historical runc behaviour stays. An
     // explicit SANDBOX_ISOLATION always wins — the profiles layer only fills
     // unset variables, and this keeps that rule for the tier as well.
@@ -810,7 +810,7 @@ export function loadConfig(): AppConfig {
       (appEnv === "production" ? "gvisor" : "container"),
     sandboxOciRuntime: env.SANDBOX_OCI_RUNTIME,
     sandboxNetworkAllowlist: env.SANDBOX_NETWORK_ALLOWLIST,
-    // Decision D-08 (ADR 0064): production never holds a container daemon
+    // ADR 0064: production never holds a container daemon
     // directly — scripts go through the runner sidecar. Outside production
     // the historical direct mode stays so local development needs no
     // sidecar. An explicit SANDBOX_MODE always wins (profiles only fill
@@ -820,7 +820,7 @@ export function loadConfig(): AppConfig {
     sandboxRunnerSocket:
       env.SANDBOX_RUNNER_SOCKET ?? "/run/atf-sandbox/runner.sock",
     sandboxRunnerToken: env.SANDBOX_RUNNER_TOKEN,
-    // Decision D-04 (ADR 0064): code-mode programs run in Wasm in production
+    // ADR 0064: code-mode programs run in Wasm in production
     // — no daemon, no filesystem — while the historical container path stays
     // the default outside production. An explicit SANDBOX_CODE_MODE always
     // wins (profiles only fill unset variables; this keeps that rule).

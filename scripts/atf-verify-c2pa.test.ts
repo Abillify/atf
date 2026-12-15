@@ -2,13 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Tests for `atf-verify --c2pa` (WS15-T07, ADR 0071): the offline verifier
+ * Tests for `atf-verify --c2pa` (ADR 0071): the offline verifier
  * must accept a sidecar-signed image whose manifest links a Decision_Receipt,
  * reject tampered or unsigned assets, and check the `io.atf.receipt` linkage
  * against the receipt store — the receipt's COSE signature verified against
  * the JWKS first, so a forged payload cannot fake the match.
  *
- * Like the reference-validator suite (WS15-T06), these tests use the pinned
+ * Like the reference-validator suite, these tests use the pinned
  * `c2patool` binary as the oracle and skip when it is not on PATH; the CI job
  * `c2pa-reference` pins it and sets `ATF_C2PA_REQUIRE_REFERENCE=1`, which
  * turns a missing binary into a hard failure there. The usage-error cases

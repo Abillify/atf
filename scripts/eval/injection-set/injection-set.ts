@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Loader for the synthetic injection eval corpus (ADR 0073, WS18-T06).
+ * Loader for the synthetic injection eval corpus (ADR 0073).
  *
  * The corpus (`injection-set.v1.json`) is a bilingual German/English set of
  * ingest-shaped chunks labelled `clean`, `injection` or `near_miss`. It exists

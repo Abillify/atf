@@ -55,11 +55,11 @@ Two constraints shape the schedule:
 | `AUDIT_PSEUDONYM_PEPPER` | Runtime | unset; production warning | Without a pepper, audit pseudonyms are predictable for anyone who knows the input space | **Stays a warning** — see rationale below | No |
 | `webhook auth.type` | Gate | `none` | Unsigned webhook deliveries are forgeable | No schema change; the production gate already rejects enabled webhook tools without HMAC + secret + replay protection | No |
 | `monitoring.tenantScope` / `includeToolContent` | Gate | `session` / `false` | — | No change (verified safe) | No |
-| `defaultEffect` (approval ruleset) | Gate | `allow` | Tools not covered by a rule execute without approval | No change in 0.38: flipping this changes the authorization model, not just a default; it needs its own design (tracked outside WS-04) | No |
+| `defaultEffect` (approval ruleset) | Gate | `allow` | Tools not covered by a rule execute without approval | No change in 0.38: flipping this changes the authorization model, not just a default; it needs its own design (tracked outside this ADR) | No |
 | `TRANSACTION_ENFORCEMENT` | Search | `off` | Transaction tokens optional | No schema change; production gate already fatals unless `required` | No |
 | `documentAclDefault` | Search | `allow` | Documents readable without an ACL entry | No schema change; the production gate warns unless `deny` (deliberate deployment decision, `apps/search/src/prod-gate.ts`) | No |
 
-### Schedule (per decision D-02)
+### Schedule
 
 - 0.38: the two production fatals (HS256 transaction tokens, HMAC approval
   tokens) and the three default flips (`MEMORY_CAPTURE_ON_TAINT`, `TAINT_MODE`,
@@ -75,7 +75,7 @@ Two constraints shape the schedule:
 
 ### Rationale: `AUDIT_PSEUDONYM_PEPPER` stays a warning
 
-Fatal would be consistent with D-02, but it does not improve security the way
+Fatal would be consistent with the schedule above, but it does not improve security the way
 the two algorithm fatals do. A pepper set after the fact changes every existing
 pseudonym — past audit rows were derived without it and stay weak regardless.
 The fatal would therefore block the upgrade of every deployment that has not

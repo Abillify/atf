@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Asymmetric transaction tokens end to end (ADR 0063, WS04-T04b): the Runtime
+ * Asymmetric transaction tokens end to end (ADR 0063): the Runtime
  * issues an EdDSA transaction token (the default once a signing key is
  * configured), publishes the public key on
  * `/.well-known/atf-transaction-jwks.json`, and both verifiers — the Gate

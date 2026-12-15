@@ -27,7 +27,7 @@ can be derived. The consequences are the ones every operator knows:
 - `atf-doctor` can probe one service at a time against one environment file, so
   "is this whole deployment coherent?" has no command.
 
-The plan for WS-09 introduces `atf.yaml`, a deployment manifest. That raises a
+The plan for ADR 0065 introduces `atf.yaml`, a deployment manifest. That raises a
 design question the repository has answered differently for flows: is the manifest
 a second configuration source the services read at runtime?
 
@@ -94,7 +94,7 @@ a second configuration source the services read at runtime?
 
 ## Amendment (2026-12-15): the posture score and the visible escape hatch
 
-Decision 5 promised that every manifest `overrides` entry stays visible. WS-10
+Decision 5 promised that every manifest `overrides` entry stays visible. the posture score
 implements that visibility as a weighted score over the posture checks, and the
 implementation settled three design questions this ADR records.
 
@@ -107,8 +107,8 @@ claims to summarise. Each check carries a severity (`critical` 3, `high` 2,
 the score is `100 × Σ(weight × factor) / Σ(weight)`, rounded. Severity ranks
 the damage a missing control does, not the likelihood of misconfiguration, and
 an id absent from the weight table scores `medium` so a new check is
-conservative until ranked deliberately. `info` weight 0 implements ADR 0068
-D-03: a deployment without TSA or witness keeps the maximal score — the
+conservative until ranked deliberately. `info` weight 0 implements ADR 0068:
+a deployment without TSA or witness keeps the maximal score — the
 independence ladder stays an operator choice, never a score penalty.
 
 **`ATF_MANIFEST_OVERRIDES` is how §5 becomes machine-visible.** The renderer

@@ -23,8 +23,8 @@ export type ClaimResult<Result = unknown> =
   | { kind: "terminal"; record: InvocationRecord<Result> };
 
 /**
- * Every ledger operation carries the caller's access scope (ADR 0061,
- * WS02-T21). The Postgres backend runs each statement in a transaction with
+ * Every ledger operation carries the caller's access scope (ADR 0061). The Postgres backend
+ * runs each statement in a transaction with
  * that scope's tenant GUC, so ledger rows belong to the tenant that wrote
  * them; the in-memory and Redis backends keep the parameter for interface
  * parity because their keys are already one-way hashes of the principal
@@ -151,7 +151,7 @@ export class PostgresInvocationLedger implements InvocationLedger {
    */
   async initialize(): Promise<void> {
     const operator = operatorScope();
-    // ADR 0061 / WS02-T11: the primary key is (tenant_id, key). The erasure
+    // ADR 0061: the primary key is (tenant_id, key). The erasure
     // key (`erasure:<requestId>`) is not tenant-scoped, so with the old
     // single-column PK two tenants could collide on one row — the v12
     // migration converts existing tables; a fresh one is created in its final

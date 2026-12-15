@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Integration proof for Extract tenant row level security (ADR 0061,
- * WS03-T05 mirroring WS02-T12) against a REAL PostgreSQL:
+ * Integration proof for Extract tenant row level security (ADR 0061, mirroring the Search
+ * tests) against a REAL PostgreSQL:
  *
  *   - tenant A writes through the store under its scope; tenant B reading the
  *     same tables with NO application predicate sees 0 rows;
@@ -58,7 +58,7 @@ async function count(
   return res.rows[0]?.count ?? "";
 }
 
-describeIfPg("extract tenant RLS integration (WS03-T05)", () => {
+describeIfPg("extract tenant RLS integration", () => {
   let admin: Pool;
   let raw: Pool;
   let store: ExtractStore;

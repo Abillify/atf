@@ -60,7 +60,7 @@ describe("atf-witness", () => {
     expect((await visit(log, first)).tree_size).toBe(5);
   });
 
-  it("checks consistency across audit-anchor leaves and records their count (WS13-T09)", async () => {
+  it("checks consistency across audit-anchor leaves and records their count", async () => {
     const log = new InMemoryTransparencyLog(signingKey.privateKey, signingKey.kid);
     await log.append("a", new TextEncoder().encode("a"));
     await log.sealTreeHead();

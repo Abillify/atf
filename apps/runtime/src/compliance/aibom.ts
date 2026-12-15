@@ -134,8 +134,8 @@ export interface AibomPolicyDigests {
   guardrails?: unknown;
   /**
    * Effective approver rules (ADR 0060); hashed canonically here. Callers
-   * pass the WS-05 identity view (`approverRuleIdentityView`, ADR 0069 /
-   * WS14-T07) so CLI, admin route and receipt binding digest the same
+   * pass the approver-rule identity view (`approverRuleIdentityView`, ADR 0069) so CLI,
+   * admin route and receipt binding digest the same
    * effective resolution — never an ad-hoc projection of one source.
    */
   approverRules?: unknown;
@@ -276,7 +276,7 @@ export function buildFlowAibom(input: AibomInput): Record<string, unknown> {
   const components: CdxComponent[] = [];
   const dependsOn: string[] = [];
 
-  // --- Models (WS14-T04): provider, model, protocol, local flag. No keys, no URLs.
+  // --- Models: provider, model, protocol, local flag. No keys, no URLs.
   const modelRefs: string[] = [];
   for (const llm of collectFlowLlmConfigs(flow)) {
     const ref = `atf:model:${llm.provider}/${llm.model}`;
@@ -306,7 +306,7 @@ export function buildFlowAibom(input: AibomInput): Record<string, unknown> {
   }
   dependsOn.push(...modelRefs.sort());
 
-  // --- Prompts (WS14-T05): path + SHA-256, content never embedded.
+  // --- Prompts: path + SHA-256, content never embedded.
   const promptRefs: string[] = [];
   for (const node of flow.nodes) {
     const prompts: Array<{ ref: string; name: string; content: string }> = [];
@@ -344,7 +344,7 @@ export function buildFlowAibom(input: AibomInput): Record<string, unknown> {
   }
   dependsOn.push(...promptRefs.sort());
 
-  // --- Collections (WS14-T06): name + embedding facts, "unresolved" when the
+  // --- Collections: name + embedding facts, "unresolved" when the
   // deployment does not expose them (per-collection channel does not exist yet).
   const collectionRefs: string[] = [];
   for (const name of collectFlowCollections(flow)) {
@@ -385,7 +385,7 @@ export function buildFlowAibom(input: AibomInput): Record<string, unknown> {
   }
   dependsOn.push(...toolRefs);
 
-  // --- Policies (WS14-T07): digests as identity.
+  // --- Policies: digests as identity.
   const policyRefs: string[] = [];
   const addPolicy = (kind: string, digest: string | null | undefined): void => {
     const ref = `atf:policy:${kind}`;
@@ -421,7 +421,7 @@ export function buildFlowAibom(input: AibomInput): Record<string, unknown> {
   }
   dependsOn.push(...subflowRefs.sort());
 
-  // --- Eval evidence (WS14-T08): bench set as data component, receipt as
+  // --- Eval evidence: bench set as data component, receipt as
   // external reference.
   const externalReferences: Array<{
     type: "evidence";

@@ -123,7 +123,7 @@ export interface ApprovalRuleDeclaration {
 
 /**
  * One row of the effective-rule report: everything an operator needs about
- * one tool (WS05-T24). Mirrors the backend's `ApprovalRuleToolView`.
+ * one tool. Mirrors the backend's `ApprovalRuleToolView`.
  */
 export interface ApprovalRuleToolView {
   /** Tool reference, or a declared pattern with no inventory hit. */
@@ -142,7 +142,7 @@ export interface ApprovalRuleToolView {
 
 /**
  * `GET /monitoring/approval-rules` — the effective approver rule per tool
- * (ADR 0060 point 7, WS05-T24).
+ * (ADR 0060 point 7).
  */
 export interface ApprovalRuleReport {
   /** The deployment-wide default every ungated call falls back to. */

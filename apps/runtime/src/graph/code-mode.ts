@@ -398,7 +398,7 @@ export function createToolBridge(deps: {
           serviceDefault:
             approvalGate.serviceDefaultRule ?? { approvers: "self" },
         });
-        // ADR 0060 point 7 (WS05-T18): same rule evidence on the code-mode
+        // ADR 0060 point 7: same rule evidence on the code-mode
         // tool step as on the tool node handler.
         runtime.onToolApprovalRule?.(toolCallId, approverRuleTrace(effective));
         const decision = await callApproval.gate(approvalGate).request(

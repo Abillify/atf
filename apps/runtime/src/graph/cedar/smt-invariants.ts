@@ -3,10 +3,10 @@
 
 /**
  * Encoding of deployment invariants (`policy-invariants.yaml`) into symbolic
- * Cedar checks (ADR 0067, WS12-T04). The bounded checker `policy prove`
+ * Cedar checks (ADR 0067). The bounded checker `policy prove`
  * enumerates a finite universe; this module states the same kind of property
- * over ALL requests and hands it to the symbolic verifier `tools/cedar-verify`
- * (WS12-T05), which answers `holds` or a concrete counterexample per check.
+ * over ALL requests and hands it to the symbolic verifier `tools/cedar-verify`,
+ * which answers `holds` or a concrete counterexample per check.
  *
  * The verifier speaks Cedar primitives only (`always-allows`, `always-denies`,
  * `never-errors`, `implies`, `equivalent`, `disjoint` over named policy sets).

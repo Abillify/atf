@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Tests for the GovernancePostureCard (WS10-T07) — the governance-posture
+ * Tests for the GovernancePostureCard — the governance-posture
  * tile on /security: score, failed-check list and per-check doc links.
  */
 import { render, screen } from "@testing-library/react";

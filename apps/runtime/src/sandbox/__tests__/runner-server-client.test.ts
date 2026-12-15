@@ -3,7 +3,7 @@
 
 /**
  * Runner server + client end-to-end over a real Unix socket (ADR 0064,
- * WS08-T06/T08/T09).
+ * T09).
  *
  * A scripted fake {@link SandboxBackend} stands in for the container backend
  * (no daemon in unit tests), so the assertions cover the parts that carry the
@@ -12,7 +12,7 @@
  * the workspace containment gate (a path outside the root never reaches the
  * backend), and the code-mode RPC tunnel — a program making two tool calls
  * over the stdin channel, frames round-tripping host→runner→program→runner→
- * host unchanged (WS08-T09).
+ * host unchanged.
  *
  * Transport failures are asserted too: an unreachable runner is a
  * `runtime-error` result, `probe()` is false, `probeRuntimes()` is undefined
@@ -333,7 +333,7 @@ describe("runner server/client over a unix socket", () => {
     }
   });
 
-  test("the RPC tunnel carries a two-tool-call program end to end (WS08-T09)", async () => {
+  test("the RPC tunnel carries a two-tool-call program end to end", async () => {
     const h = await startHarness("tok");
     try {
       const client = new RunnerSandboxBackend({

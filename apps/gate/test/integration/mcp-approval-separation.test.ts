@@ -605,7 +605,7 @@ describe("verifyApproval · self-resolved token through the real resolve path", 
 });
 
 /**
- * ADR 0060 (WS05-T22): per-tool approver rules through the real router. The
+ * ADR 0060: per-tool approver rules through the real router. The
  * service switch stays off unless a test says otherwise, so every behaviour
  * below comes from the rule alone — proving the rule replaces the switch
  * per tool instead of riding on it.

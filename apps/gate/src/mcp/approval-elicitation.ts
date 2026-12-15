@@ -3,7 +3,7 @@
 
 /**
  * MCP elicitation as an additional approval surface on the stateful
- * transports (ADR 0044, WS05-T26).
+ * transports (ADR 0044).
  *
  * When `policies.approval.elicitation` is on and the connected client
  * declared the `elicitation.form` capability, an APPROVAL_REQUIRED tool
@@ -16,7 +16,7 @@
  * declared). Only a settling approval mints the one-shot token, which then
  * executes the action inside the same call via the dispatcher.
  *
- * Fail-closed invariants (ADR 0044 decisions 2, 3 and WS05-T26):
+ * Fail-closed invariants (ADR 0044 decisions 2, 3):
  * - `requireDifferentApprover: true` → no elicitation is offered at all;
  *   separation of duties must not be collapsed into the requester's session.
  * - Under a rule other than `self` the elicited principal is always the
@@ -239,7 +239,7 @@ export async function tryElicitApproval(
     // ADR 0060 fold path — identical admission and recording as approvals/resolve.
     const rejection = admitGateVote(rule, { owner: pending.owner }, { key: resolverKey, scopes: ctx.scopes }, decision);
     if (rejection === "self_not_allowed") {
-      // WS05-T26: under a rule other than `self` the elicited answer is only
+      // under a rule other than `self` the elicited answer is only
       // the elicited principal's own voice; the requester may not approve its
       // own action. The quorum is shown, fulfilled elsewhere.
       return fallback(original, pending.requestState, {

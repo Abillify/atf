@@ -30,20 +30,13 @@ timestamp tokens from a Time Stamping Authority (TSA) close exactly this gap,
 and an independent witness closes the weaker "was this tree head published and
 seen by someone else" gap.
 
-Two decisions shape this ADR, one of them a hard guardrail from the
-hardening plan (D-03, decided 2026-12-12), quoted verbatim:
+Two decisions shape this ADR, one of them a hard guardrail:
 
-> ATF muss **ohne kostenpflichtigen Zeitstempelanbieter vollständig betreibbar**
-> sein. Zeitstempel sind optional und additiv; jede RFC-3161-TSA funktioniert
-> (auch kostenlose öffentliche oder selbst betriebene); kein Feature, kein
-> Posture-Score-Maximum und kein Produktionsprofil setzt eine TSA (oder gar eine
-> qualifizierte) voraus. Doku nennt keinen Anbieter.
-
-(Translation for readers of the English docs: ATF must remain fully operable
-without a paid timestamp provider. Timestamps are optional and additive; any
-RFC 3161 TSA works, including free public or self-operated ones; no feature,
-no posture-score maximum, and no production profile requires a TSA — let alone
-a qualified one. The documentation names no provider.)
+> ATF must remain fully operable
+> without a paid timestamp provider. Timestamps are optional and additive; any
+> RFC 3161 TSA works, including free public or self-operated ones; no feature,
+> no posture-score maximum, and no production profile requires a TSA — let alone
+> a qualified one. The documentation names no provider.
 
 ## Decision
 
@@ -128,7 +121,7 @@ Configuration (Runtime env, all appended to the existing anchoring block):
 | `TSA_TIMEOUT_MS` | Per-request timeout | 10000 |
 | `TSA_REQUIRED` | Fail-closed mode: anchor production refuses unstamped anchors | `false` |
 
-Behavioral rules, all downstream of the D-03 guardrail:
+Behavioral rules, all downstream of that guardrail:
 
 - **Without `TSA_URLS` the platform behaves byte-identically to today.** No
   new fields appear in anchors, tree heads or bundles; a regression test pins

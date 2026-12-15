@@ -3,7 +3,7 @@
 
 /**
  * Minimal JSON Schema (draft-07) validator for the keyword subset used by the
- * vendored CycloneDX 1.6 schemas (WS14-T11). The repository deliberately has
+ * vendored CycloneDX 1.6 schemas. The repository deliberately has
  * no JSON Schema validation dependency (ajv exists only transitively), so the
  * official-schema test ships this helper instead of adding one.
  *

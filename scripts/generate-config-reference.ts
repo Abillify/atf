@@ -764,11 +764,11 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
     "SECURITY (runner sidecar): absolute root the runner accepts script paths under; every workspace it serves must live inside it. Required; the runner refuses to start without it or when the path does not exist",
   VISUAL_EMBED_TOKEN:
     "Bearer token sent to the visual embedding service of the experimental visual page retrieval; unset sends no Authorization header",
-  // Peer posture endpoint (WS10-T04): shared by Search, Extract and Gate.
+  // Peer posture endpoint: shared by Search, Extract and Gate.
   POSTURE_SERVICE_TOKEN:
     "SECRET. Bearer token that protects GET /health/posture (peer posture report, polled by the Runtime for the deployment score). Unset = the endpoint is disabled (404)",
   // Written by the manifest renderer, read by the posture report (ADR 0065 §5,
-  // WS10-T02) — operators never set it by hand.
+  // the posture score) — operators never set it by hand.
   ATF_MANIFEST_OVERRIDES:
     "Set by `atf-config render`, not by hand: comma-separated `target.VAR` keys of every `overrides` entry the deployment manifest applied. The posture report turns each recorded key into the visible `manifest_overrides` warning (escape hatch, ADR 0065 §5)",
   // Shared access control (Search, Extract)

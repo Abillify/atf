@@ -345,7 +345,7 @@ export interface DecisionReceiptPayload {
    * Content digest (`sha256:<hex>`, ADR-0069 D6) of the flow AI-BOM in force
    * at execution time — signature- and timestamp-independent, so it matches
    * the `X-AIBOM-Digest` of the same revision. Additive: absent on receipts
-   * issued before WS-14 and when no AI-BOM binding is configured, so their
+   * issued before AI-BOM and when no AI-BOM binding is configured, so their
    * bytes stay unchanged.
    */
   aibom_digest?: string;

@@ -261,11 +261,11 @@ bun run eval:fixture       # writes golden-set/golden-set.v1.json
 
 Bump `VERSION` in `golden-set/build-fixture.ts` on every change to the fixture.
 
-## The multi-hop set (`golden-set/multi-hop.v1.json`, WS-19)
+## The multi-hop set (`golden-set/multi-hop.v1.json`)
 
 `golden-set/build-multi-hop.ts` generates a second, deliberately harder fixture
 for measuring whether retrieval can follow **cross-document references** — the
-question WS-19 asks before any entity/relation index gets built. Eight synthetic
+question the graph-retrieval measurement asks before any entity/relation index gets built. Eight synthetic
 documents (one glossary, six process handbooks, one responsibility matrix)
 reference each other in the text („siehe dort", section and term pointers), and
 66 questions come in four shapes:

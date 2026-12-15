@@ -821,7 +821,7 @@ export function createApp(
   // diagnostic probe for back-compat.
   app.get("/health", healthHandler);
   app.get("/health/live", createLivenessHandler());
-  // Peer posture endpoint (WS10-T04): service-authenticated, polled by the
+  // Peer posture endpoint: service-authenticated, polled by the
   // Runtime so its posture score rates the deployment. Token from
   // POSTURE_SERVICE_TOKEN; unset = endpoint disabled (404), details never
   // leave without auth.
@@ -1636,7 +1636,7 @@ async function main(): Promise<void> {
       "LibreOffice version could not be read; the pipeline stand carries no converter identity",
     );
   }
-  // ── RLS connection-role check (ADR 0061, WS03-T05) ────────────────────────
+  // ── RLS connection-role check (ADR 0061) ────────────────────────
   // RLS is only real if the connection role cannot bypass it: a superuser or
   // BYPASSRLS role sees every row regardless of policy, so the isolation the
   // policies promise would be decorative. Only meaningful when a database is

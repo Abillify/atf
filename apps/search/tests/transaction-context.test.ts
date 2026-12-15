@@ -38,7 +38,7 @@ function expectCode(promise: Promise<unknown>, code: string) {
   return expect(promise).rejects.toMatchObject({ body: { code } });
 }
 
-// ── mTLS sender constraint (ADR 0070 (c), WS16-T07, RFC 8705) ────────────────
+// ── mTLS sender constraint (ADR 0070 (c), RFC 8705) ────────────────
 
 // Self-signed test certificates (CN=atf-t07-test / CN=atf-t07-other), public
 // material only — the binding needs nothing but the certificate.
@@ -116,7 +116,7 @@ describe("mTLS sender constraint (cnf.x5t#S256)", () => {
   });
 });
 
-// ── DPoP sender constraint (ADR 0070 (c), WS16-T09, RFC 9449) ────────────────
+// ── DPoP sender constraint (ADR 0070 (c), RFC 9449) ────────────────
 
 const PUBLIC_JWK_MEMBERS = ["kty", "crv", "x", "y", "n", "e"] as const;
 
@@ -217,7 +217,7 @@ describe("DPoP sender constraint (cnf.jkt)", () => {
   });
 });
 
-// ── REQUIRE_BINDING (ADR 0070 (c), WS16-T10) ────────────────────────────────────
+// ── REQUIRE_BINDING (ADR 0070 (c)) ────────────────────────────────────
 
 describe("TRANSACTION_REQUIRE_BINDING", () => {
   const requireConfig: TransactionConfig = { ...config, requireBinding: true };

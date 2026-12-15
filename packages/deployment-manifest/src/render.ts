@@ -4,7 +4,7 @@
 /**
  * Manifest → environment mapping (`src/render.ts`)
  *
- * This file IS the mapping table (WS09-T05): every variable the generator can
+ * This file IS the mapping table: every variable the generator can
  * produce is named here, and `scripts/atf-config-mapping.test.ts` asserts each
  * one exists in the owning service's section of `docs/CONFIGURATION.md`. The
  * services keep reading only the environment (ADR 0065); this translates the
@@ -39,7 +39,7 @@ export interface RenderedEnv {
   comments: string[];
 }
 
-/** A small Gate YAML fragment the manifest can declare (WS09-T04). */
+/** A small Gate YAML fragment the manifest can declare. */
 export interface RenderedGateFragment {
   fileName: string;
   gateName: string;
@@ -275,7 +275,7 @@ export function renderDeployment(manifest: Manifest): RenderedDeployment {
     notes.push(
       `overrides applied (escape hatch, review each): ${overrideKeys.join(", ")}`,
     );
-    // ADR 0065 §5 / WS10-T02: the escape hatch must stay visible at runtime,
+    // ADR 0065 §5 / the posture score: the escape hatch must stay visible at runtime,
     // not just in the render report. The Runtime's posture check
     // `manifest_overrides` reads this record (names only, never values) and
     // lowers the score per override.

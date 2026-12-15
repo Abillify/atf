@@ -14,7 +14,7 @@ import {
   type GateEffectiveRule,
 } from "../../src/mcp/approver-rule.ts";
 
-// ADR 0060 (WS05-T22): unit coverage for the pure rule module the Gate router
+// ADR 0060: unit coverage for the pure rule module the Gate router
 // and stores build on — ranking, combination, transmitted-rule parsing, the
 // quorum fold and vote admission.
 

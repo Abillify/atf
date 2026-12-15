@@ -116,7 +116,7 @@ export interface ProxyEndpointsRouterOptions {
   /** Per-upstream-request timeout; 0 disables. */
   upstreamTimeoutMs?: number;
   /**
-   * C2PA marking for generated images (WS15-T04, ADR 0071). Absent = the
+   * C2PA marking for generated images (ADR 0071). Absent = the
    * endpoint answers exactly as before; present = every image item carries a
    * signed manifest or the request fails visibly with `C2PA_UNAVAILABLE`.
    */

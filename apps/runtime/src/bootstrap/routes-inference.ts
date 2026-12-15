@@ -494,7 +494,7 @@ export async function registerInferenceRoutes(
   // names at least one endpoint, so a default deployment does not expose them
   // at all — the route reference lists them as a conditional group.
   if (config.proxyEndpoints !== undefined && config.proxyEndpoints.length > 0) {
-    // C2PA Content Credentials (ADR 0071, WS15-T05): with C2PA_MODE=embed or
+    // C2PA Content Credentials (ADR 0071): with C2PA_MODE=embed or
     // `sidecar` every images answer is marked through the signing sidecar —
     // loadConfig() already guarantees the credential pair exists and fails
     // startup when it does not. A key the sidecar could not sign with fails

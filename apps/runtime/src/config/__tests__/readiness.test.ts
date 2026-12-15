@@ -409,7 +409,7 @@ describe("checkProductionReadiness", () => {
     expect(warnings.some((w) => w.includes("signed with HS256"))).toBe(false);
   });
 
-  // Sender constraint (ADR 0070 (c), WS16-T10): `none` in production with
+  // Sender constraint (ADR 0070 (c)): `none` in production with
   // tenant isolation warns; every other combination stays quiet.
   const asymmetricEnv = {
     TRANSACTION_SIGNING_ALG: "ES256",
@@ -1638,7 +1638,7 @@ describe("COMPLIANCE_POLICY_REQUIRED in the readiness gate", () => {
   });
 });
 
-describe("sandbox egress in the readiness gate (ADR 0064, WS08-T04)", () => {
+describe("sandbox egress in the readiness gate (ADR 0064)", () => {
   test("production with network on and no allowlist is fatal", () => {
     const r = checkProductionReadiness(
       productionConfig({ sandboxEnabled: true, sandboxNetworkEnabled: true }),
@@ -1705,9 +1705,9 @@ describe("sandbox egress in the readiness gate (ADR 0064, WS08-T04)", () => {
   });
 });
 
-describe("sandbox execution path in the readiness gate (ADR 0064, WS08-T11)", () => {
+describe("sandbox execution path in the readiness gate (ADR 0064)", () => {
   test("production with the sandbox on and direct mode is fatal", () => {
-    // D-08: the Runtime must never hold the container daemon in production.
+    // ADR 0064: the Runtime must never hold the container daemon in production.
     const r = checkProductionReadiness(
       productionConfig({
         sandboxEnabled: true,

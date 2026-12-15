@@ -78,7 +78,7 @@ describe("Gate health probes · version identity (ADR 0066)", () => {
   });
 });
 
-describe("Gate peer posture endpoint (WS10-T04)", () => {
+describe("Gate peer posture endpoint", () => {
   const checks = [
     { id: "auth_mode", status: "ok", message: "auth.mode=static" },
     { id: "transport", status: "warn", message: "listener serves plain HTTP" },

@@ -4,7 +4,7 @@
 
 /**
  * Injection-score backfill CLI (`apps/search/scripts/injection-backfill.ts`)
- * — WS18-T07, ADR 0073 decision 7.
+ * — ADR 0073 decision 7.
  *
  * Scores chunks that have `injection_score IS NULL`, collection by collection
  * and tenant by tenant, under the operator scope. Resumable: it only ever

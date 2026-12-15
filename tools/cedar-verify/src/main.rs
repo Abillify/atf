@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
-//! Symbolic invariant verifier for ATF Cedar policy sets (WS-12).
+//! Symbolic invariant verifier for ATF Cedar policy sets.
 //!
 //! Reads one `atf-cedar-verify-job/1` document (JSON) on stdin and writes one
 //! `atf-cedar-verify-report/1` document (JSON) on stdout. The job describes

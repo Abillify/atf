@@ -70,8 +70,8 @@ export interface TableCell {
 }
 
 /**
- * A page/figure expectation on a SECOND document of a multi-hop answer chain
- * (WS-19). The question's `document`/`expectedPages` still carry the FINAL
+ * A page/figure expectation on a SECOND document of a multi-hop answer chain.
+ * The question's `document`/`expectedPages` still carry the FINAL
  * answer location; each entry names another document of the same set whose
  * pages a good retrieval must also surface — e.g. the glossary page defining
  * the term the question uses, or the process section that points on to the
@@ -129,7 +129,7 @@ export interface GoldenQuestion {
 	 */
 	extraction?: ExtractionAnnotation;
 	/**
-	 * Additional documents a multi-hop answer must connect (WS-19). The
+	 * Additional documents a multi-hop answer must connect. The
 	 * harness adds their expected pages/figures to the ground truth, so
 	 * Recall@k credits retrieval of every hop, not only the final answer
 	 * page. Absent for single-document questions.
@@ -623,7 +623,7 @@ export function expandVariantSet(variants: VariantSet, base: GoldenSet): GoldenS
 			expectedPages: source.expectedPages,
 			expectedFigures: source.expectedFigures,
 			expectedCells: source.expectedCells,
-			// A variant re-asks its base question, so a multi-hop chain (WS-19)
+			// A variant re-asks its base question, so a multi-hop chain
 			// carries over unchanged.
 			...(source.crossDocuments !== undefined
 				? { crossDocuments: source.crossDocuments }

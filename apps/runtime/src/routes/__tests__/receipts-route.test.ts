@@ -165,7 +165,7 @@ describe("what a witness reads", () => {
   });
 });
 
-describe("audit-anchor entries on the receipt API (WS13-T09)", () => {
+describe("audit-anchor entries on the receipt API", () => {
   async function setupWithAnchor() {
     const key = await parseReceiptSigningKey(SEED_B64);
     const store = new InMemoryReceiptStore();
@@ -493,7 +493,7 @@ describe("GET /v1/receipts/:id/proof", () => {
   });
 });
 
-describe("RFC 3161 stamps on the transparency head (WS13-T08)", () => {
+describe("RFC 3161 stamps on the transparency head", () => {
   it("surfaces the head's stamps when the log stamps, and only then", async () => {
     const key = await parseReceiptSigningKey(SEED_B64);
     const store = new InMemoryReceiptStore();

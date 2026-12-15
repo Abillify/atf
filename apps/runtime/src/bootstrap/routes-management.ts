@@ -136,7 +136,7 @@ export interface ManagementRouteDeps {
   assistantsResult: AssistantsResult | undefined;
   mcpWrapper: McpResult["mcpWrapper"];
   knownToolIds: Set<string>;
-  /** Discovered MCP tools; feeds the effective-approval-rule report (WS05-T24). */
+  /** Discovered MCP tools; feeds the effective-approval-rule report. */
   toolInventory?: McpResult["toolInventory"];
   flowParserService: FlowParserService;
   providerKeyPool: EngineResult["providerKeyPool"];
@@ -195,12 +195,12 @@ export interface ManagementRouteDeps {
    */
   peerVersions?: () => { status: "ok" | "warn" | "fail"; details: readonly string[] };
   /**
-   * Latest peer posture probe state (WS10-T04) for the posture report's
+   * Latest peer posture probe state for the posture report's
    * `peer_posture` check. Present only when POSTURE_PEER_URLS is configured.
    */
   peerPosture?: () => { status: "ok" | "warn" | "fail"; details: readonly string[] };
   /**
-   * Latest approver-rule scan result (WS-05, WS10-T03) for the posture
+   * Latest approver-rule scan result for the posture
    * report's `approver_rules` check. Absent = no scan reported.
    */
   approverRules?: () =>
@@ -581,7 +581,7 @@ export async function registerManagementRoutes(
     );
   }
   // The deployment view the approver-rule surfaces share (ADR 0060 point 7,
-  // WS05-T24 / WS14-T07): rebuilt per call so a flow reload or tool-authz
+  // ADR 0069): rebuilt per call so a flow reload or tool-authz
   // hot-reload is reflected immediately. Feeds the monitoring report AND the
   // AI-BOM `approver-rules` identity — one resolution, same digest everywhere.
   const approvalRuleScanInput = () =>
@@ -625,7 +625,7 @@ export async function registerManagementRoutes(
         approvalMessageLocale: config.approvalMessageLocale,
         approvalRequireDifferentApprover:
           config.approvalRequireDifferentApprover ?? false,
-        // GET /monitoring/approval-rules (WS05-T24): rebuilt per request so
+        // GET /monitoring/approval-rules: rebuilt per request so
         // a flow reload or tool-authz hot-reload is reflected immediately.
         approvalRuleReport: () => buildApprovalRuleReport(approvalRuleScanInput()),
         operatorAuth,
@@ -969,7 +969,7 @@ export async function registerManagementRoutes(
       auditLog,
       appConfig: config,
       getCompliancePolicy,
-      // WS14-T07: the AI-BOM `approver-rules` component digests the WS-05
+      // the AI-BOM `approver-rules` component digests the approver-rule
       // effective resolution — the same view the monitoring report shows.
       getApproverRuleIdentity: () => approverRuleIdentityView(approvalRuleScanInput()),
       ...(evidenceKey !== undefined ? { evidenceKey } : {}),

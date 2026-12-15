@@ -255,7 +255,7 @@ export function createApp(
   app.use(express.json({ limit: config.bodyLimit }));
   app.use(express.urlencoded({ extended: false, limit: config.bodyLimit }));
 
-  // ── Peer-certificate context (ADR 0070 (c), WS16-T07) ──────────────────────
+  // ── Peer-certificate context (ADR 0070 (c)) ──────────────────────
   // Bind the mTLS client certificate presented on this connection to the
   // request scope so transaction-token verification can compare it against the
   // token's `cnf.x5t#S256`. Only this handshake's certificate is read —
@@ -270,7 +270,7 @@ export function createApp(
     );
   });
 
-  // ── DPoP request context (ADR 0070 (c), WS16-T09) ──────────────────────────
+  // ── DPoP request context (ADR 0070 (c)) ──────────────────────────
   // Bind the DPoP header plus the method and absolute URI of *this* request to
   // the request scope so transaction-token verification can check a `cnf.jkt`
   // binding against it (RFC 9449 §4.3). Forwarded DPoP headers from untrusted
@@ -1207,7 +1207,7 @@ export function createApp(
   app.get("/health", healthHandler);
   app.get("/health/live", createLivenessHandler());
   app.get("/health/ready", createReadinessHandler(postgresClient, logger));
-  // Peer posture endpoint (WS10-T04): service-authenticated, polled by the
+  // Peer posture endpoint: service-authenticated, polled by the
   // Runtime so its posture score rates the deployment. Token from
   // POSTURE_SERVICE_TOKEN; unset = endpoint disabled (404), details never
   // leave without auth.
@@ -1962,7 +1962,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  // ADR 0061 (WS02-T08): RLS is only real if the connection role cannot
+  // ADR 0061: RLS is only real if the connection role cannot
   // bypass it. A superuser or BYPASSRLS role sees every row regardless of
   // policy, so with TENANT_RLS_REQUIRED (the default) startup is refused;
   // without it the deployment opted out deliberately and a warning suffices.

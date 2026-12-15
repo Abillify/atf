@@ -290,7 +290,7 @@ export function createAssetStore(pool: Pool, config: AssetStoreConfig): AssetSto
 
   /**
    * Borrow a pool client and run `fn` in a transaction carrying the tenant GUC
-   * (ADR 0061, WS02-T21). Every public method validates the tenant before
+   * (ADR 0061). Every public method validates the tenant before
    * calling this, so the GUC always matches the `tenant_id` predicate the
    * statement carries; under FORCE ROW LEVEL SECURITY a statement without the
    * GUC sees nothing. There is deliberately no tenant-less variant.

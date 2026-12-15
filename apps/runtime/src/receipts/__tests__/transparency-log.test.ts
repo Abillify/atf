@@ -572,7 +572,7 @@ describe("MerkleTree", () => {
   });
 });
 
-describe("RFC 3161 stamping of sealed tree heads (WS13-T08)", () => {
+describe("RFC 3161 stamping of sealed tree heads", () => {
   async function key(): Promise<CryptoKey> {
     return (
       (await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])) as CryptoKeyPair
@@ -628,7 +628,7 @@ describe("RFC 3161 stamping of sealed tree heads (WS13-T08)", () => {
     );
   });
 
-  test("a failing TSA still seals the head, unstamped (D-03)", async () => {
+  test("a failing TSA still seals the head, unstamped (ADR 0068)", async () => {
     const stamper = fakeStamper(async () => []);
     const log = new InMemoryTransparencyLog(await key(), "kid", undefined, stamper);
     await log.append("r-0", new Uint8Array([1]));
@@ -680,7 +680,7 @@ describe("RFC 3161 stamping of sealed tree heads (WS13-T08)", () => {
   });
 });
 
-describe("audit-chain anchor entries (WS13-T09)", () => {
+describe("audit-chain anchor entries", () => {
   async function makeKey(): Promise<{
     privateKey: CryptoKey;
     publicKeyRaw: Uint8Array;

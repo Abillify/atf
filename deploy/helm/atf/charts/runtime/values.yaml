@@ -89,7 +89,7 @@ extraEnvFrom: []
 extraVolumes: ""
 extraVolumeMounts: ""
 
-# Sandbox runner sidecar (ADR 0064, decision D-08). When enabled, the pod
+# Sandbox runner sidecar (ADR 0064). When enabled, the pod
 # gains a `sandbox-runner` container (same image, second entry point) that
 # owns the container daemon socket, and the Runtime container is wired to it
 # over a Unix socket — the Runtime container never sees the daemon socket.

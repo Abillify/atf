@@ -399,7 +399,7 @@ export function createStateless2026Router(deps: StatelessDeps): Router {
         if (!candidate || candidate.tenantId !== ctx.tenantId)
           return error(res, 404, body.id, -32004, "Approval request not found or expired");
         if (candidate.rule !== undefined) {
-          // ADR 0060 fold path (WS05-T20): the vote is admitted against the
+          // ADR 0060 fold path: the vote is admitted against the
           // effective rule, recorded atomically (one per principal), and the
           // entry settles on the first denial or the quorum of distinct
           // approvals. Only the settling vote mints the one-shot token.

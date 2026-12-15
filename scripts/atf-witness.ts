@@ -64,8 +64,8 @@ export interface WitnessState {
   witness_cose_base64: string;
   witness_kid: string;
   /**
-   * How many of the `tree_size` entries are audit-chain anchors (ADR 0068 (b),
-   * WS13-T09). Consistency covers the mixed tree either way; this records what
+   * How many of the `tree_size` entries are audit-chain anchors (ADR 0068 (b)). Consistency
+   * covers the mixed tree either way; this records what
    * kind of growth the witness accepted. Absent for logs without anchors and
    * for state files written before anchors existed.
    */

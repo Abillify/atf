@@ -39,8 +39,7 @@ There is no bug bounty program.
 
 ## Supported versions
 
-> **Draft — requires legal review before publication. PRÜFUNG-ARTUR (D-01).** The support-period model below
-> implements [ADR 0062](docs/adr/0062-support-period-and-vulnerability-handling.md). The
+> **Draft, pending legal review.** The support-period model below implements [ADR 0062](docs/adr/0062-support-period-and-vulnerability-handling.md). The
 > assumption that shipping security updates only in the newest release satisfies the
 > Cyber Resilience Act when upgrading is free and unbroken is not legally verified; see
 > the ADR's "Open legal question".

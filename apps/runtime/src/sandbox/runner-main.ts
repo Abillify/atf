@@ -4,10 +4,10 @@
 /**
  * The runner sidecar entrypoint (`src/sandbox/runner-main.ts`)
  *
- * The second entry point of the Runtime image (ADR 0064, WS08-T10), started
+ * The second entry point of the Runtime image (ADR 0064), started
  * as `bun run src/sandbox/runner-main.ts` in a sidecar container that mounts
  * the container daemon and the assistant workspace volume — while the Runtime
- * container itself mounts neither (decision D-08). It mirrors the Extract
+ * container itself mounts neither (ADR 0064). It mirrors the Extract
  * converter's shape: same image, different command, minimal environment.
  *
  * It deliberately does NOT call `loadConfig()`. The full config demands flows,
@@ -15,7 +15,7 @@
  * sidecar whose only job is to start hardened containers must not carry any
  * of it: every variable the runner reads is a variable an attacker who owns
  * the runner pod can read, and the runner should own as little as possible.
- * So this file parses its own small, closed environment instead (ANNAHME
+ * So this file parses its own small, closed environment instead (Assumption
  * logged in the lane plan): the SANDBOX_* variables it needs, the socket
  * path, the token (via the `*_FILE` pattern, ADR 0040), and the workspace
  * root.

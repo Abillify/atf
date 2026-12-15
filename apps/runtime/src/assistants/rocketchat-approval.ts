@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Rocket.Chat approval notifications (WS05-T25, ADR 0060).
+ * Rocket.Chat approval notifications (ADR 0060).
  *
  * A durable assistant run that waits on a tool approval surfaces the pending
  * decision in the Rocket.Chat room the run came from. The notification is a

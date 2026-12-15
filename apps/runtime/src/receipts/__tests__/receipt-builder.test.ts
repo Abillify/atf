@@ -242,7 +242,7 @@ describe("buildReceiptPayloads (Req 15.1, 15.2)", () => {
   });
 });
 
-describe("sealed quorum evidence (ADR 0060 point 7, WS05-T17)", () => {
+describe("sealed quorum evidence (ADR 0060 point 7)", () => {
   const quorumApproval = (): ResolvedApproval => ({
     id: "appr-q",
     approved: true,
@@ -631,7 +631,7 @@ describe("signReceiptPayload (COSE_Sign1 round-trip, Req 15.3)", () => {
   });
 });
 
-describe("AI-BOM binding (ADR-0069 D6, WS14-T10)", () => {
+describe("AI-BOM binding (ADR-0069 D6)", () => {
   const DIGEST = `sha256:${"c".repeat(64)}`;
 
   test("aibomDigest in the context lands on parent and children", () => {

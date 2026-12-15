@@ -251,7 +251,7 @@ export async function buildGuardrails(
     logger.info("Approvals need a WebAuthn signature");
   }
   // Partial quorums ("1 of 2", ADR 0060) reach the SSE stream of the
-  // execution that owns the approval through the progress bus (WS05-T16).
+  // execution that owns the approval through the progress bus.
   // Set once on the fully wrapped gate; every wrapper forwards the hook.
   // Where no stream is open for the execution (batch trigger, another
   // replica admitted the vote), the bus drops the event — inboxes and the

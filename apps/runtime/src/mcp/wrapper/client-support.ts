@@ -42,7 +42,7 @@ function canonicalContractHash(value: string, label: string): string {
 
 /**
  * `_meta` key carrying the approver rule the Runtime requires for this call's
- * approval (ADR 0060, WS05-T21). The value is the JSON-encoded
+ * approval (ADR 0060). The value is the JSON-encoded
  * `{approvers, scopes}` claim; a Gate that does not know the key ignores it
  * and applies its own rule, a knowing Gate takes the stricter of the two.
  * Must stay in sync with `REQUIRED_APPROVER_RULE_META_KEY` in the Gate.

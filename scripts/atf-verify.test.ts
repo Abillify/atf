@@ -1862,7 +1862,7 @@ describe("a Transparent Statement (RFC 9943)", () => {
   });
 });
 
-describe("atf-verify quorum re-check (ADR 0060 point 7, WS05-T17)", () => {
+describe("atf-verify quorum re-check (ADR 0060 point 7)", () => {
   // A receipt whose sealed rule + votes the CLI re-evaluates on the salted
   // commitments. Identities are opaque digests here — the point is that the
   // relations (one vote per principal, deny-wins) hold without disclosure.
@@ -2292,7 +2292,7 @@ describe("atf-verify --aibom", () => {
 });
 
 // ---------------------------------------------------------------------------
-// --tsa mode (WS13-T11): offline RFC 3161 verification against the
+// --tsa mode: offline RFC 3161 verification against the
 // security-kit OpenSSL fixtures (synthetic CA, deterministic token).
 // ---------------------------------------------------------------------------
 
@@ -2370,7 +2370,7 @@ async function makeTsaBundleArtifacts(
   return { dir, bundlePath, jwksPath };
 }
 
-describe("atf-verify --tsa (WS13-T11)", () => {
+describe("atf-verify --tsa", () => {
   it("verifies a fixture token over the bundle's anchor tip hash (exit 0)", async () => {
     const a = await makeTsaBundleArtifacts("ok", await fixtureImprintHex(), [
       {
@@ -2429,7 +2429,7 @@ describe("atf-verify --tsa (WS13-T11)", () => {
     );
   });
 
-  it("leaves the report byte-identical without --tsa (D-03)", async () => {
+  it("leaves the report byte-identical without --tsa (ADR 0068)", async () => {
     const a = await makeTsaBundleArtifacts("d03", await fixtureImprintHex(), [
       {
         token: await fixtureToken(),

@@ -281,7 +281,7 @@ export type VoteAcceptance =
  * Admit one decision attempt over the votes recorded so far.
  *
  * - A principal that already voted (either way) is refused with 409 — a
- *   duplicate vote "counts once, is rejected with 409" (plan WS05-T09).
+ *   duplicate vote "counts once, is rejected with 409".
  * - An approving vote from an ineligible identity is refused with 403
  *   ({@link approverRejection}); the confirmation page turns that into
  *   "requires sign-in" for the capability link (ADR 0060 point 4).

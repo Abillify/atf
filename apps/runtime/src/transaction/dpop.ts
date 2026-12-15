@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * DPoP sender constraint (ADR 0070 (c), RFC 9449, WS16-T08).
+ * DPoP sender constraint (ADR 0070 (c), RFC 9449).
  *
  * Without mTLS the Runtime holds one process-local Ed25519 key pair —
  * generated on first use, never persisted, so a restart simply rebinds — and
@@ -11,8 +11,8 @@
  * proof JWT (RFC 9449 §4.2): `typ: dpop+jwt`, `alg: EdDSA`, the public `jwk`
  * (never private material), a single-use `jti`, the request's `htm`/`htu`
  * and `iat`, plus `ath` — the SHA-256 of the transaction token it proves
- * possession of. Verification is the verifier's job (WS16-T09,
- * `@atf/security-kit`); this module only produces proofs.
+ * possession of. Verification is the verifier's job (`@atf/security-kit`); this module only
+ * produces proofs.
  */
 
 import {
@@ -124,10 +124,10 @@ export class DpopHolder {
 }
 
 /**
- * Sender-constraint modes for issued transaction tokens (ADR 0070 (c),
- * WS16-T10): `mtls` binds via the outbound client certificate (`x5t#S256`),
+ * Sender-constraint modes for issued transaction tokens (ADR 0070 (c)): `mtls` binds via
+ * the outbound client certificate (`x5t#S256`),
  * `dpop` via the process-local DPoP key (`jkt`), `none` issues plain bearer
- * tokens. Unset keeps the implicit precedence of WS16-T07/T08: mTLS when
+ * tokens. Unset keeps the implicit precedence of ADR 0070: mTLS when
  * `TLS_CLIENT_CERT_FILE` is configured, DPoP otherwise.
  */
 export const TRANSACTION_TOKEN_BINDING_MODES = ["none", "mtls", "dpop"] as const;
@@ -155,7 +155,7 @@ export function transactionTokenBindingMode(
 
 /**
  * Whether DPoP binding applies to this process. With an explicit
- * `TRANSACTION_TOKEN_BINDING` (WS16-T10) the mode decides: only `dpop` binds
+ * `TRANSACTION_TOKEN_BINDING` the mode decides: only `dpop` binds
  * this way, and it does so even when an mTLS client certificate is configured
  * (the certificate still secures the connection, the token binds to the DPoP
  * key). Without the switch, mTLS wins over DPoP (ADR 0070 (c)) and DPoP

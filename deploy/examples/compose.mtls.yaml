@@ -1,5 +1,5 @@
 # Optional overlay: transport encryption with workload identities between the
-# Runtime and the Gate (ADR 0070, WS16-T12). The Gate serves HTTPS and requires
+# Runtime and the Gate (ADR 0070). The Gate serves HTTPS and requires
 # a client certificate chained to the fixture CA; every verified client must
 # additionally carry a SPIFFE URI SAN from the allowlist. The Runtime presents
 # its client certificate on the way out, so the `gate` MCP server is reached
@@ -55,7 +55,7 @@ services:
 
   runtime:
     environment:
-      # Outbound mTLS (WS16-T04): the Runtime presents its SVID-shaped client
+      # Outbound mTLS: the Runtime presents its SVID-shaped client
       # certificate and verifies the Gate against the fixture CA, concatenated
       # onto the platform trust store — public roots stay trusted.
       TLS_CLIENT_CERT_FILE: /etc/atf/tls/client-atf-runtime.pem

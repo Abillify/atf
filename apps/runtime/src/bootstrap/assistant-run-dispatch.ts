@@ -49,7 +49,7 @@ export interface AssistantRunDispatchDeps {
    */
   contentLoggingResolver?: (tenantId: string) => Promise<ContentLoggingMode | undefined>;
   /**
-   * Locale for the Rocket.Chat approval notification (WS05-T25). Same catalog
+   * Locale for the Rocket.Chat approval notification. Same catalog
    * as the in-chat approval widget (`APPROVAL_MESSAGE_LOCALE`); unset → "en".
    */
   approvalMessageLocale?: ApprovalMessageLocale;
@@ -136,7 +136,7 @@ export function registerAssistantRunDispatcher(
       run.resumePayload.delivery === "rocket-chat"
         ? assistantsResult.rocketChat
         : undefined;
-    // WS05-T25: the decide URLs arrive on the `approval_required` chunk only;
+    // the decide URLs arrive on the `approval_required` chunk only;
     // later `approval_progress` chunks revise the same Rocket.Chat message,
     // so the links are kept per approval id for the duration of the run.
     const approvalDecideUrls = new Map<
@@ -212,7 +212,7 @@ export function registerAssistantRunDispatcher(
           const delta = chunk.choices[0]?.delta;
           if (typeof delta?.content === "string")
             responseParts.push(delta.content);
-          // WS05-T25: a tool approval (or a partial quorum under a per-tool
+          // a tool approval (or a partial quorum under a per-tool
           // rule, "1 of 2") moves the room out of the dark — the notification
           // is keyed by approval id, so progress edits the same message. The
           // link path follows T10: under a rule stricter than `self` the

@@ -76,8 +76,8 @@ export interface FlowsRouterDeps {
   /** Current compliance policy reader for read-only release assessment. */
   getCompliancePolicy?: () => CompliancePolicy | undefined;
   /**
-   * Effective approver-rule identity (ADR 0060 / ADR 0069, WS14-T07): the
-   * canonical WS-05 view the `approver-rules` component of
+   * Effective approver-rule identity (ADR 0060 / ADR 0069): the
+   * canonical ADR 0060 view the `approver-rules` component of
    * `GET /admin/flows/:id/aibom` digests. When absent the component stays
    * `unresolved` — an honest gap, never a guess.
    */

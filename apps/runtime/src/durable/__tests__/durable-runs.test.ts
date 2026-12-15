@@ -347,7 +347,7 @@ describe("a durable job", () => {
     });
     expect(settled.status).toBe("settled");
     // The final vote is persisted atomically with the decision, so a crash
-    // between settle and receipt cannot lose the decider (WS05-T17).
+    // between settle and receipt cannot lose the decider.
     const stored = await s.store.getApproval(id);
     expect(stored?.decisions?.map((v) => v.subject)).toEqual(["sub-ann"]);
     const resolved = await s.gate.getResolved(id);

@@ -60,7 +60,7 @@ export interface McpWrapperService {
   /**
    * The same listing as `listTools`, keeping each tool's annotations — the
    * startup tool inventory for the approver-rule production scan
-   * (ADR 0060 Punkt 8). Optional so test doubles need not implement it.
+   * (ADR 0060 point 8). Optional so test doubles need not implement it.
    */
   listToolInfos?(
     serverName: string,

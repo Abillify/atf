@@ -57,7 +57,7 @@ export interface McpServerDeps {
    */
   approvalStore?: ApprovalConsumptionStore;
   /**
-   * Shared pending-approval store (ADR 0044, WS05-T26). Only needed when
+   * Shared pending-approval store (ADR 0044). Only needed when
    * `policies.approval.elicitation` is on: the stateful elicitation path
    * creates the same durable pending entry the stateless `approvals/resolve`
    * flow resolves, so an unanswered elicitation stays open for other
@@ -836,7 +836,7 @@ export function createMcpServer(ctx: AuthContext, sessionId: string, deps: McpSe
         ._meta,
     };
     const result = await dispatcher.callTool(callInput, extra.signal);
-    // ADR 0044 (WS05-T26): when the approval policy offers elicitation and
+    // ADR 0044: when the approval policy offers elicitation and
     // this client declared the form capability, an APPROVAL_REQUIRED result
     // becomes an in-session approval form. The answer goes through the same
     // store and checks as approvals/resolve; every failure path (decline,

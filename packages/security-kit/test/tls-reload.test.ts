@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * TLS material validation and hot reload (ADR 0070 (b), WS16-T03).
+ * TLS material validation and hot reload (ADR 0070 (b)).
  *
  * Certificates are generated with `openssl` into a temp directory. The
  * reload test starts a real HTTPS server through `startNodeTlsReload`,

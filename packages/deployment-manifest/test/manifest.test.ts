@@ -106,7 +106,7 @@ describe("validateManifest", () => {
   });
 
   test("production accepts every tls.mode the schema allows — there is no 'none'", () => {
-    // ANNAHME (WS09-T09): `profile: production` ⇒ `tls.mode ≠ none` is
+    // Assumption: `profile: production` ⇒ `tls.mode ≠ none` is
     // enforced by the enum itself; `terminated-by-proxy` relies on the proxy
     // holding the certificate, which the manifest cannot see. A production
     // manifest is therefore never rejected for TLS alone — only a `native`

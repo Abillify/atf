@@ -51,7 +51,7 @@ Source of truth: `apps/runtime/src/config/schema.ts`.
 | `API_KEY_PEPPER` | string | no | — | Server-side pepper for API-key hashing (`API_KEY_PEPPER`). (`apiKeyPepper`) |
 | `APP_ENV` | enum | no | `development` | one of `development`, `staging`, `production`, `test`; Service-level environment. The platform-wide `ATF_PROFILE` overrides it; both share the closed value set (unknown values fail at startup so a typo like `prod` cannot silently disable the production-readiness gates). |
 | `APPROVAL_BASE_URL` | string | no | — | — |
-| `APPROVAL_ENFORCEMENT_LEVEL` | enum | no | `warn` | one of `warn`, `strict`; How the production gate grades its approver-rule finding (ADR 0060 Punkt 8): `warn` (default) logs when a tool that is not declared read-only, reachable from tainted input, requires only `self`; `strict` makes the same finding fatal in production, so the deployment refuses to start. The Gate has the analogous `enforcementLevel` on its approval policy. |
+| `APPROVAL_ENFORCEMENT_LEVEL` | enum | no | `warn` | one of `warn`, `strict`; How the production gate grades its approver-rule finding (ADR 0060 point 8): `warn` (default) logs when a tool that is not declared read-only, reachable from tainted input, requires only `self`; `strict` makes the same finding fatal in production, so the deployment refuses to start. The Gate has the analogous `enforcementLevel` on its approval policy. |
 | `APPROVAL_FRAME_ANCESTORS` | list | no | — | Explicit browser origins permitted to embed in-chat approval widgets. (`approvalFrameAncestors`) |
 | `APPROVAL_GATE_ENABLED` | boolean | no | — | Enable human-in-the-loop approval for tool calls matching APPROVAL_REQUIRE_TOOLS or a node's own list. |
 | `APPROVAL_LINK_CONFIRM` | boolean | no | — | Two-step confirmation for the in-chat approval links. Default true: the first `GET …/decide` only renders a confirmation page and a second, signed click resolves the approval, so a link preview, prefetcher or security scanner fetching the URL cannot approve anything. Set false to restore the one-click behaviour. |
@@ -308,10 +308,10 @@ Source of truth: `apps/runtime/src/config/schema.ts`.
 | `PLUGINS_SANDBOX` | boolean | no | — | `true` runs node-type plugins in isolated Bun Workers without environment/secret access; otherwise plugin code runs in-process with full privileges. |
 | `PLUGINS_SANDBOX_TIMEOUT_MS` | number | no | `30000` | Maximum run time of one sandboxed plugin call (PLUGINS_SANDBOX=true) before the worker is terminated, 1–300 s. |
 | `PORT` | number | no | `3000` | — |
-| `POSTURE_MIN_SCORE` | number | no | — | Minimum posture score (0–100) required at startup in the production profile (`POSTURE_MIN_SCORE`, WS10-T08). (`postureMinScore`) |
-| `POSTURE_PEER_INTERVAL_MS` | number | no | `300000` | Interval (ms) between peer posture probe rounds (WS10-T04). Default 300000. |
-| `POSTURE_PEER_PROBE_TIMEOUT_MS` | number | no | `2000` | Per-peer posture probe timeout in ms (WS10-T04). Default 2000. |
-| `POSTURE_PEER_URLS` | JSON | no | — | Peers whose `GET /health/posture` endpoint the Runtime polls so the posture score covers the deployment, not only this process (WS10-T04). (`posturePeerUrls`) |
+| `POSTURE_MIN_SCORE` | number | no | — | Minimum posture score (0–100) required at startup in the production profile (`POSTURE_MIN_SCORE`). (`postureMinScore`) |
+| `POSTURE_PEER_INTERVAL_MS` | number | no | `300000` | Interval (ms) between peer posture probe rounds. Default 300000. |
+| `POSTURE_PEER_PROBE_TIMEOUT_MS` | number | no | `2000` | Per-peer posture probe timeout in ms. Default 2000. |
+| `POSTURE_PEER_URLS` | JSON | no | — | Peers whose `GET /health/posture` endpoint the Runtime polls so the posture score covers the deployment, not only this process. (`posturePeerUrls`) |
 | `PROFILE` | string | no | — | Deprecated alias of `ATF_PRESET` (same values). Setting both to different values stops startup; using only `PROFILE` logs a deprecation warning. |
 | `PROVIDER_KEYS` | JSON | no | — | SECRET. JSON map of provider → API key(s) for the deployment's own LLM provider accounts. |
 | `PROVIDER_REGIONS` | JSON | no | — | Provider→region map (JSON) used by the RoPA residency assessment. (`providerRegions`) |
@@ -384,7 +384,7 @@ Source of truth: `apps/runtime/src/config/schema.ts`.
 | `SANDBOX_IMAGE` | string | no | `aiperator/sandbox:1` | Image scripts run in. (`sandboxImage`) |
 | `SANDBOX_ISOLATION` | enum | no | — | one of `container`, `gvisor`, `kata`; Isolation tier for sandboxed scripts: plain `container` (runc), `gvisor` or `kata`. (`sandboxIsolation`) |
 | `SANDBOX_MEMORY_MB` | number | no | `512` | Container memory ceiling, in MB. (`sandboxMemoryMb`) |
-| `SANDBOX_MODE` | enum | no | — | one of `direct`, `runner`; How the sandbox backend reaches a container daemon: `direct` (mounted docker socket, development only) or `runner` (sidecar over a Unix socket, the only production option — decision D-08, ADR 0064). (`sandboxMode`) |
+| `SANDBOX_MODE` | enum | no | — | one of `direct`, `runner`; How the sandbox backend reaches a container daemon: `direct` (mounted docker socket, development only) or `runner` (sidecar over a Unix socket, the only production option — ADR 0064). (`sandboxMode`) |
 | `SANDBOX_NETWORK_ALLOWLIST` | string | no | — | Hosts sandboxed scripts may reach when network is enabled. (`sandboxNetworkAllowlist`) |
 | `SANDBOX_NETWORK_ENABLED` | boolean | no | — | Whether sandboxed scripts may reach the network. (`sandboxNetworkEnabled`) |
 | `SANDBOX_OCI_RUNTIME` | string | no | — | OCI runtime name override for `gvisor`/`kata`, for runtimes registered under a non-default name. (`sandboxOciRuntime`) |
@@ -644,7 +644,7 @@ Source of truth: `apps/search/src/config.ts`.
 | `TRANSACTION_ISSUER` | string | no | — | **read directly — not validated at startup**; Expected issuer of agent transaction tokens. Default `vectorsearch-client` |
 | `TRANSACTION_JWKS_URI` | string | no | — | **read directly — not validated at startup**; The issuer's public keys (the Runtime serves `/.well-known/atf-transaction-jwks.json`) for ES256/EdDSA transaction tokens; no shared secret needed (ADR-0035) |
 | `TRANSACTION_MAX_TTL_SECONDS` | string | no | — | — |
-| `TRANSACTION_REQUIRE_BINDING` | boolean | no | `false` | TRANSACTION_REQUIRE_BINDING (ADR 0070 (c), WS16-T10): when true, every transaction token must carry a sender constraint — the mTLS `cnf.x5t#S256` or the DPoP `cnf.jkt` confirmation. (`transactionRequireBinding`) |
+| `TRANSACTION_REQUIRE_BINDING` | boolean | no | `false` | TRANSACTION_REQUIRE_BINDING (ADR 0070 (c)): when true, every transaction token must carry a sender constraint — the mTLS `cnf.x5t#S256` or the DPoP `cnf.jkt` confirmation. (`transactionRequireBinding`) |
 | `TRUST_PROXY` | boolean | no | `false` | Trust X-Forwarded-For for rate limiting. (`trustProxy`) |
 | `UI_ALLOWED_GROUPS` | string | no | — | Groups allowed to use the web UI; empty allows any user that passed the e-mail checks |
 | `UI_OPERATOR_GROUP` | string | no | — | **read directly — not validated at startup** |
@@ -1152,7 +1152,7 @@ Generated from apps/gate/src/config/schema.ts by bun run config-reference. Keys 
 | `policies` | object | — | — |
 | `policies.approval` | object | — | — |
 | `policies.approval.approverScope` | string | `"approvals:resolve"` | Scope a resolver needs when `requireDifferentApprover` is on. |
-| `policies.approval.elicitation` | boolean | `false` | MCP elicitation as an additional approval surface on the stateful transports (ADR 0044, WS05-T26). Off (default): an `effect: approval` call is answered with `APPROVAL_REQUIRED` exactly as before. On: when the session's client declared the elicitation form capability, the Gate first asks in-session through `elicitation/create`; the answer resolves the same pending approval through the same checks as `approvals/resolve`. It never widens who may approve: under a rule other than `self` the elicited answer counts only as the elicited principal's own voice (the requester's approval stays rejected, a denial stays allowed), the quorum is shown but never satisfied in the session, and with `requireDifferentApprover` on no elicitation is offered at all. Stateless 2026 callers keep the existing protocol (ADR 0044 point 6). |
+| `policies.approval.elicitation` | boolean | `false` | MCP elicitation as an additional approval surface on the stateful transports (ADR 0044). Off (default): an `effect: approval` call is answered with `APPROVAL_REQUIRED` exactly as before. On: when the session's client declared the elicitation form capability, the Gate first asks in-session through `elicitation/create`; the answer resolves the same pending approval through the same checks as `approvals/resolve`. It never widens who may approve: under a rule other than `self` the elicited answer counts only as the elicited principal's own voice (the requester's approval stays rejected, a denial stays allowed), the quorum is shown but never satisfied in the session, and with `requireDifferentApprover` on no elicitation is offered at all. Stateless 2026 callers keep the existing protocol (ADR 0044 point 6). |
 | `policies.approval.enforcementLevel` | "warn" \| "strict" | — | How the production readiness gate treats a missing separation of duties (`requireDifferentApprover: false` while approval rules exist). `warn` (default, today's behaviour): the gate emits a warning. `strict`: the gate reports it as fatal, so a production deployment without four-eyes separation refuses to start. An absent value behaves exactly like `warn`. |
 | `policies.approval.maxPending` | number | `1000` | — |
 | `policies.approval.requireDifferentApprover` | boolean | `false` | Separation of duties for `approvals/resolve`. Off (default): the caller that asked for an approval resolves it itself — the human decision is taken by the client in front of it (e.g. Runtime's approval queue), and the Gate records WHO resolved it from the verified identity. On: the requester can NOT resolve its own request; a different principal of the same tenant holding `approverScope` must. |

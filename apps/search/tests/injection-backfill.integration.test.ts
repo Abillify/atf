@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Integration tests for the injection-score backfill (ADR 0073 decision 7,
- * WS18-T07) against a REAL PostgreSQL + pgvector instance. The properties
+ * Integration tests for the injection-score backfill (ADR 0073 decision 7)
+ *  against a REAL PostgreSQL + pgvector instance. The properties
  * under test are SQL semantics a unit test cannot verify:
  *
  *   - only rows with `injection_score IS NULL` are scored, tenant by tenant;

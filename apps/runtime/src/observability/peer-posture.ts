@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Peer posture probe (WS-10, WS10-T04).
+ * Peer posture probe.
  *
  * The posture score should describe the *deployment*, not only the Runtime
  * process. This checker polls the `GET /health/posture` endpoint of every
@@ -277,7 +277,7 @@ export function createPeerPostureChecker(
       }
       return;
     }
-    logger?.warn("Peer posture check (WS-10)", {
+    logger?.warn("Peer posture check", {
       peer: obs.service,
       url: obs.url,
       status,

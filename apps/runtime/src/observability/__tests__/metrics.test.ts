@@ -67,7 +67,7 @@ describe("Metrics registry", () => {
     expect(m.summary().requestsTotal).toBe(0);
   });
 
-  test("posture probe renders atf_posture_score and per-check gauges (WS10-T06)", () => {
+  test("posture probe renders atf_posture_score and per-check gauges", () => {
     const m = createMetrics(true);
     let score = 62;
     let checks = [

@@ -209,7 +209,7 @@ describe("transition: both formats verify while both are configured", () => {
   });
 
   it("keeps in-flight HMAC approvals redeemable after switching to a signing key", async () => {
-    // The migration window of ADR 0063 / D-02: an approval requested before
+    // The migration window of ADR 0063: an approval requested before
     // the switch carries an HMAC token (minted with the secret only); after
     // the operator configures `signingKey`, new requests mint EdDSA while
     // the already-issued HMAC token must stay redeemable until its TTL

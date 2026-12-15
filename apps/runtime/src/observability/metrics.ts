@@ -154,7 +154,7 @@ export interface Metrics {
    */
   setAuditForwardLagProbe?(probe: () => number): void;
   /**
-   * Source of `atf_posture_score` and `atf_posture_check` (WS10-T06): the
+   * Source of `atf_posture_score` and `atf_posture_check`: the
    * current governance posture score and per-check statuses, read on every
    * render so the gauges track peer probes and flow reloads.
    */
@@ -340,7 +340,7 @@ class MetricsRegistry implements Metrics {
   private auditForwardLagProbe: (() => number) | undefined;
 
   /**
-   * Source of `atf_posture_score` / `atf_posture_check` (WS10-T06): the
+   * Source of `atf_posture_score` / `atf_posture_check`: the
    * governance posture of this deployment, read when `/metrics` renders —
    * the same report `GET /monitoring/posture` serves, so the gauges follow
    * peer probes and flow reloads without a push per event.

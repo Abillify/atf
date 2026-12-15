@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * WS02-T27 — endpoint-family proof that row level security (ADR 0061) holds
+ * endpoint-family proof that row level security (ADR 0061) holds
  * for EVERY tenant-facing read path of Search, not just the search query:
  *
  *   search (dense / fts-only / hybrid), documents, collections (stats),
@@ -93,7 +93,7 @@ function textOf(result: ToolResult): string {
   return part?.text ?? "";
 }
 
-describeIfPg("tenant isolation per endpoint family through RLS (WS02-T27)", () => {
+describeIfPg("tenant isolation per endpoint family through RLS", () => {
   let admin: Pool;
   let probePool: Pool;
   let probeUrl = "";
@@ -381,7 +381,7 @@ describeIfPg("tenant isolation per endpoint family through RLS (WS02-T27)", () =
     expect(overview.ok && overview.result.documents).toBe(0);
     expect(overview.ok && overview.result.chunks).toBe(0);
 
-    // The vs_collection_config registry is tenant-neutral (ANNAHME, logged):
+    // The vs_collection_config registry is tenant-neutral (Assumption, logged):
     // B may see the collection NAME, but every per-collection count is 0.
     const listed = await pg.listCollections(scope);
     expect(listed.ok).toBe(true);

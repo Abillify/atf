@@ -119,7 +119,7 @@ describe("FlowsTab", () => {
     // Only the online flow can be deleted
     expect(screen.getAllByText("Delete")).toHaveLength(1);
     expect(screen.getAllByText("Export")).toHaveLength(2);
-    // WS-14: every flow row offers the signed AI-BOM download (ADR-0069)
+    // every flow row offers the signed AI-BOM download (ADR-0069)
     expect(screen.getAllByText("AI-BOM")).toHaveLength(2);
   });
 

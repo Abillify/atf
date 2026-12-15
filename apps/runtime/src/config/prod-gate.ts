@@ -79,7 +79,7 @@ export function checkCompliancePolicyRequirement(
 // ---------------------------------------------------------------------------
 
 /**
- * Fold the approver-rule scan (ADR 0060 Punkt 8, WS05-T14/T27/T28) into the
+ * Fold the approver-rule scan (ADR 0060 point 8) into the
  * readiness result. The scan itself is pure and lives in
  * `graph/approval-rule-scan.ts`; it needs the loaded flows, so it runs after
  * the flow parser starts — later than the config-only gate. This function
@@ -425,7 +425,7 @@ export function checkProductionReadiness(
     else warnings.push(pluginMsg);
   }
 
-  // Assistant code sandbox egress (ADR 0064, WS08-T04).
+  // Assistant code sandbox egress (ADR 0064).
   //
   // `SANDBOX_NETWORK_ENABLED=true` puts the container on the default bridge,
   // which — with no allowlist — is unrestricted outbound access from a
@@ -457,7 +457,7 @@ export function checkProductionReadiness(
     }
   }
 
-  // Sandbox execution path (ADR 0064, decision D-08, WS08-T11).
+  // Sandbox execution path (ADR 0064).
   //
   // `SANDBOX_MODE=direct` means the Runtime process talks to the container
   // daemon through a socket it mounts itself. That is exactly the blast
@@ -600,7 +600,7 @@ export function checkProductionReadiness(
     );
   }
 
-  // Sender constraint (ADR 0070 (c), WS16-T10): with tenant isolation on,
+  // Sender constraint (ADR 0070 (c)): with tenant isolation on,
   // transaction tokens cross the boundary between an agent's tools and the
   // Gate/Search. `TRANSACTION_TOKEN_BINDING=none` deliberately disables the
   // `cnf` stamping, so a stolen token is replayable from anywhere — in

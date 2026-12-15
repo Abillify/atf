@@ -129,7 +129,7 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
     // wipes. Under ADR 0061 they therefore run inside a tenant-scoped
     // transaction: the scope must carry a tenant id or the explicit operator
     // flag, `withTenantClient` fails closed otherwise, and the tenant GUC is
-    // set for the whole statement (WS02-T21).
+    // set for the whole statement.
     async queryInvocationLedger(
       sql: string,
       params: readonly unknown[] = [],

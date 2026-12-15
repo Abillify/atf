@@ -98,7 +98,7 @@ export interface RuntimeEgressOptions {
 	/** Default redirect policy when the caller does not set `init.redirect`. */
 	redirect?: "follow" | "manual" | "error";
 	/**
-	 * Client TLS for outbound HTTPS (ADR 0070, WS16-T04): a client
+	 * Client TLS for outbound HTTPS (ADR 0070): a client
 	 * certificate (typically a workload-identity SVID) presented to every
 	 * server that requests one, and/or an additional private CA to trust.
 	 * The platform root certificates stay trusted alongside `caCertFile`;
@@ -178,7 +178,7 @@ export function createRuntimeEgress(
 	const timeoutMs = options.timeoutMs ?? 0;
 	const allowLoopback = options.allowLoopback ?? false;
 	const defaultRedirect = options.redirect ?? "follow";
-	// Client TLS (ADR 0070, WS16-T04): read once so a missing file fails at
+	// Client TLS (ADR 0070): read once so a missing file fails at
 	// startup (composition root) instead of on the first outbound request.
 	const clientConnect: ClientTlsConnect | undefined = readClientTlsConnect(
 		options.clientTls,
@@ -223,7 +223,7 @@ export function createRuntimeEgress(
 	// of keep-alive use them. Keep-alive requests pass no agent (global
 	// default) — unless client TLS is configured, in which case they need a
 	// dedicated keep-alive agent carrying the client certificate
-	// (ADR 0070, WS16-T04). `{ ...undefined }` spreads to nothing, so without
+	// (ADR 0070). `{ ...undefined }` spreads to nothing, so without
 	// client TLS the agents stay exactly as before.
 	let noKeepAliveAgents: { http: HttpAgent; https: HttpsAgent } | undefined;
 	const noKeepAliveAgent = (protocol: string): HttpAgent | HttpsAgent => {

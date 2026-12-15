@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Peer posture endpoint contract (WS-10, WS10-T04).
+ * Peer posture endpoint contract.
  *
  * The Runtime scores the *deployment*, not just itself: it polls a
  * `GET /health/posture` endpoint on Search, Extract and Gate and folds their
@@ -11,7 +11,7 @@
  * Runtime parses it back with {@link parsePeerPostureReport} (structural
  * validation, never a trust assumption on the shape).
  *
- * Service-Auth (plan WS10-T04: "keine Details ohne Auth"): the endpoint is
+ * Service authentication (no details without authentication): the endpoint is
  * protected by a static bearer token configured on both sides. A peer with no
  * token configured does not serve the endpoint at all (404) — an operator who
  * never wired the secret never exposes details by accident. Verification goes
@@ -184,13 +184,12 @@ export interface PostureResponseLike {
 }
 
 /**
- * Build the `GET /health/posture` handler for a peer service (WS10-T04).
+ * Build the `GET /health/posture` handler for a peer service.
  *
  * Framework-free by design: the parameters are structurally compatible with
  * Express's `Request`/`Response`, so services wire it as
  * `app.get("/health/posture", handler)` without this package depending on
- * Express. Behaviour (plan WS10-T04: "Endpunkt mit Service-Auth, keine
- * Details ohne Auth"):
+ * Express. Behaviour:
  *
  * - No token configured (`tokens()` yields none) → `404`: an operator who
  *   never wired the secret never exposes details by accident.

@@ -57,10 +57,10 @@ function principalTenant(
 
 /**
  * The wire form of a sealed head. `timestamps` appears only when the head
- * carries RFC 3161 tokens (ADR 0068, WS13-T08) — without `TSA_URLS` the
- * response is byte-identical to an untimestamped deployment (D-03).
+ * carries RFC 3161 tokens (ADR 0068) — without `TSA_URLS` the
+ * response is byte-identical to an untimestamped deployment (ADR 0068).
  * `anchor_count` appears only once the tree actually contains audit-anchor
- * entries (WS13-T09), so a receipts-only tree answers exactly as before.
+ * entries, so a receipts-only tree answers exactly as before.
  */
 function jsonTreeHead(head: SignedTreeHead, anchorCount = 0) {
   return {

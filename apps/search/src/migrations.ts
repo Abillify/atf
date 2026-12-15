@@ -370,7 +370,7 @@ export const GLOBAL_MIGRATIONS: MigrationStep[] = [
     description:
       "Row level security: tenant column on vs_visual_patches / vs_invocation_ledger, isolation policy on all tenant-scoped vs_* tables and every registered vc_* collection table (ADR 0061)",
     up: async (client, logger) => {
-      // ADR 0061 / WS02-T11 + WS02-T14. The runner holds the schema-DDL lock
+      // ADR 0061. The runner holds the schema-DDL lock
       // and the explicit operator scope for this transaction, so the backfill
       // UPDATEs below see every row even after earlier statements in this step
       // activate a policy. Every statement is idempotent (IF EXISTS / IF NOT
@@ -460,7 +460,7 @@ export const GLOBAL_MIGRATIONS: MigrationStep[] = [
           logger?.info({ table }, "RLS: tenant isolation policy applied");
         }
 
-        // ── WS02-T14: every registered collection table ─────────────────────
+        // ── ADR 0061: every registered collection table ─────────────────────
         // vs_collection_config is tenant-neutral (no policy), so this read
         // works regardless of scope. A config row whose table was dropped out
         // of band is skipped — deleteCollection's bookkeeping is the place

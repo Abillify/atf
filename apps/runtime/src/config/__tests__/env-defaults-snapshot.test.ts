@@ -107,7 +107,7 @@ interface CaseSpec {
 	env: Record<string, string>;
 }
 
-// Fixed inputs per the plan: a) development defaults, b) production with the
+// Fixed inputs: a) development defaults, b) production with the
 // minimal variables the loader needs (verified against config.test.ts — the
 // production READINESS gate is separate from loadConfig), c) b) plus the
 // explicit operational profile.

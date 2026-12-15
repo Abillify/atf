@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * RLS onboarding CLI for Extract (`apps/extract/scripts/rls.ts`) — WS03-T05.
+ * RLS onboarding CLI for Extract (`apps/extract/scripts/rls.ts`).
  *
  * Extract counterpart of `apps/search/scripts/rls.ts`, built on
  * `src/rls-onboarding.ts` (ADR 0061):

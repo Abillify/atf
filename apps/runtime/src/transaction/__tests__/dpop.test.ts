@@ -21,7 +21,7 @@ import { TRANSACTION_PROTOCOL_VERSION } from "../types.js";
 
 const TOKEN = "header.payload.signature";
 
-describe("DpopHolder (RFC 9449, WS16-T08)", () => {
+describe("DpopHolder (RFC 9449)", () => {
   test("proof carries typ=dpop+jwt, EdDSA and a public-only jwk", async () => {
     const holder = new DpopHolder();
     const proof = await holder.proof({ htm: "post", htu: "https://gate.example/mcp", accessToken: TOKEN });
@@ -101,7 +101,7 @@ describe("dpopBindingActive / process holder", () => {
     ).toBe(false);
   });
 
-  test("TRANSACTION_TOKEN_BINDING decides the mode explicitly (WS16-T10)", () => {
+  test("TRANSACTION_TOKEN_BINDING decides the mode explicitly", () => {
     const signing = { AGENT_TRANSACTION_SECRET: "x".repeat(32) };
     expect(transactionTokenBindingMode({})).toBeUndefined();
     expect(transactionTokenBindingMode({ TRANSACTION_TOKEN_BINDING: "" })).toBeUndefined();
@@ -250,7 +250,7 @@ describe("withDpopProof (outbound fetch interceptor)", () => {
   });
 });
 
-describe("issuer stamps cnf.jkt (ADR 0070 (c), WS16-T08)", () => {
+describe("issuer stamps cnf.jkt (ADR 0070 (c))", () => {
   const envelope = (): UnsignedTransactionEnvelope => ({
     executionId: "exec-1",
     invocationId: randomUUID(),

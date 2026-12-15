@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * ADR 0044 (WS05-T26) — Runtime elicitation handler.
+ * ADR 0044 — Runtime elicitation handler.
  *
  * The Runtime MCP wrapper declares the `elicitation.form` client capability
  * and registers a handler that answers every `elicitation/create` request with
@@ -61,7 +61,7 @@ beforeEach(() => {
   created.length = 0;
 });
 
-describe("Runtime elicitation decline handler (ADR 0044 / WS05-T26)", () => {
+describe("Runtime elicitation decline handler (ADR 0044)", () => {
   test("registers an elicitation handler on a stateful client", async () => {
     const wrapper = createMcpWrapper({ clientFactory });
     await wrapper.connect(mkConfig("srv"));

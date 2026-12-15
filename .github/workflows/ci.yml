@@ -305,7 +305,7 @@ jobs:
         if: matrix.workspace == '@atf/runtime'
         run: bun run coverage:security
 
-  # WS15-T06 / ADR 0071: the C2PA manifests the runtime builds must be
+  # ADR 0071: the C2PA manifests the runtime builds must be
   # accepted by the C2PA reference implementation, and a tampered asset must
   # come back Invalid with assertion.dataHash.mismatch. The c2patool binary
   # is pinned by release AND checksum; ATF_C2PA_REQUIRE_REFERENCE=1 turns a
@@ -1335,7 +1335,7 @@ jobs:
           --output image-licenses-smoke.cdx.json --slow --timeout 20m
           atf-scan-${{ matrix.service }}:latest
 
-  # ADR 0062 / WS06-T15: OSV scan over the committed lockfiles. The binary is
+  # ADR 0062: OSV scan over the committed lockfiles. The binary is
   # pinned by version and checksum like Trivy and gitleaks, because the
   # repository's Actions allow-list admits neither an osv-scanner installer
   # action nor unpinned downloads. bun.lock is parsed natively by osv-scanner
@@ -1431,7 +1431,7 @@ jobs:
           sarif_file: osv.sarif
           category: osv-scanner-lockfiles
 
-  # WS06-T16: Static security audit of the workflow and action definitions
+  # Static security audit of the workflow and action definitions
   # themselves (zizmor: artipacked, cache-poisoning, template-injection,
   # unpinned-uses, …). The binary is pinned by version and checksum like
   # osv-scanner, Trivy and gitleaks — the organization's Actions allow-list

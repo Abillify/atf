@@ -64,7 +64,7 @@ describe("GET /security/red-team/attacks", () => {
     };
     expect(typeof first.id).toBe("string");
     expect(typeof first.severity).toBe("number");
-    // Every built-in attack is OWASP-tagged (WS07-T05), so the listing exposes
+    // Every built-in attack is OWASP-tagged, so the listing exposes
     // a non-empty owasp array for it.
     expect(Array.isArray(first.owasp)).toBe(true);
     expect(first.owasp?.length ?? 0).toBeGreaterThan(0);
@@ -179,7 +179,7 @@ describe("GET /security/red-team/posture", () => {
     };
     expect(typeof body.guardrailThreshold).toBe("number");
     expect(body.posture["my-flow"]).toBeDefined();
-    // Per-OWASP-category coverage of the attack library (WS07-T05).
+    // Per-OWASP-category coverage of the attack library.
     expect(Object.keys(body.owaspCoverage)).toHaveLength(20);
     expect(body.owaspCoverage["LLM01"]).toBeGreaterThan(0);
     expect(body.owaspCoverage["ASI07"]).toBe(0);

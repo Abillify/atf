@@ -130,7 +130,7 @@ export function parseTransmittedApproverRule(
   return parsed.success ? { approvers: parsed.data.approvers, scopes: parsed.data.scopes } : undefined;
 }
 
-/** The `_meta` key the Runtime uses to transmit its required rule (WS05-T21). */
+/** The `_meta` key the Runtime uses to transmit its required rule. */
 export const REQUIRED_APPROVER_RULE_META_KEY = "transaction/requiredApproverRule";
 
 // ---------------------------------------------------------------------------

@@ -165,7 +165,7 @@ export async function createClient(self: McpWrapper, config: McpServerConfig, au
 
   const client = self.clientFactory({ name: "aiperator", version: "1.0.0" });
 
-  // ADR 0044 (WS05-T26): a stateful server may answer an approval-required
+  // ADR 0044: a stateful server may answer an approval-required
   // tool call with an `elicitation/create` form (the Gate offers it behind
   // `policies.approval.elicitation`). The Runtime has no interactive
   // approval surface on this transport path yet, so the handler answers

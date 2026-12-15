@@ -75,7 +75,7 @@ export class DpopVerificationError extends Error {
 
 /**
  * Asymmetric algorithms accepted for DPoP proofs by default. The Runtime
- * holder (WS16-T08) issues EdDSA; ES256 is the RFC 9449 §5.2 recommended
+ * holder issues EdDSA; ES256 is the RFC 9449 §5.2 recommended
  * fallback for stacks without Ed25519. Symmetric algorithms can never appear:
  * the allow-list check runs before any key import.
  */

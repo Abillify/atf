@@ -129,10 +129,10 @@ export function checkProductionReadiness(
   if (config.tenantIsolationEnabled !== true) {
     flag("TENANT_ISOLATION_ENABLED must be true in production.");
   }
-  // ── Row level security (ADR 0061, WS02-T28) ───────────────────────────────
+  // ── Row level security (ADR 0061) ───────────────────────────────
   // Tenant isolation without RLS is application-level filtering only: one
   // missing predicate in one code path leaks across tenants. The startup role
-  // check (WS02-T08) refuses a superuser or BYPASSRLS connection while
+  // check refuses a superuser or BYPASSRLS connection while
   // TENANT_RLS_REQUIRED=true — disabling RLS, or disabling the requirement,
   // is exactly what would downgrade that refusal to a warning. Both are fatal
   // in production; the runtime role check itself needs the database and stays

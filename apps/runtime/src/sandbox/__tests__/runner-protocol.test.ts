@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Runner wire-format tests (ADR 0064, WS08-T07).
+ * Runner wire-format tests (ADR 0064).
  *
  * The load-bearing assertions: the decoder bounds a peer that never sends a
  * newline (not just one that sends a long frame), the request parser refuses
@@ -117,7 +117,7 @@ describe("parseRunnerRequest", () => {
 
   test("limits above the runner's own ceiling are refused", () => {
     // The client's configuration is not authority here: the runner's maxima
-    // are the second, independent clamp (WS08-T07).
+    // are the second, independent clamp.
     const over = {
       ...DEFAULT_SANDBOX_LIMITS,
       memoryMb: DEFAULT_RUNNER_LIMIT_MAXIMA.memoryMb + 1,

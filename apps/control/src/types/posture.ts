@@ -31,7 +31,7 @@ export interface PostureReport {
   preset: string | null;
   /** Worst status across all checks (`fail` > `warn` > `ok`). */
   status: PostureStatus;
-  /** Weighted posture score, 0–100 (WS10 — same algorithm as atf-doctor). */
+  /** Weighted posture score, 0–100 (same algorithm as atf-doctor). */
   score: number;
   /** Number of checks per status. */
   summary: { ok: number; warn: number; fail: number };

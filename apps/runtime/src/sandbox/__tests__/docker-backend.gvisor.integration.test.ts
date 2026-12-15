@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Integration test for the gVisor isolation tier (ADR 0064, WS08-T05).
+ * Integration test for the gVisor isolation tier (ADR 0064).
  *
  * Skipped unless BOTH a reachable container daemon and a registered `runsc`
  * runtime exist — CI runners without gVisor must not fail, and the unit tests
@@ -37,7 +37,7 @@ async function runscRegistered(): Promise<boolean> {
 }
 
 const daemon = daemonAvailable();
-// Reason for the skip, recorded per the plan: the local and CI runners in this
+// Reason for the skip: the local and CI runners in this
 // repository have a docker daemon but no gVisor install; installing system
 // software is out of scope for this lane.
 const skipReason = !daemon

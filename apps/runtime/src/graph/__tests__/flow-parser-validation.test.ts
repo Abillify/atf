@@ -418,7 +418,7 @@ describe("FlowNodeSchema", () => {
 });
 
 // ---------------------------------------------------------------------------
-// FlowNodeSchema — config.requiresApproval (ADR 0060, WS-05 T05): the classic
+// FlowNodeSchema — config.requiresApproval (ADR 0060): the classic
 // string form and the per-tool rule form { tool, approval } both load; a typo
 // that would silently gate nothing is rejected at flow load.
 // ---------------------------------------------------------------------------

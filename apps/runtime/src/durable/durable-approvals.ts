@@ -59,7 +59,7 @@ export function durableApprovalGate(
       const run = currentDurableRun();
       if (run === undefined) return gate.request(req, notify);
       const now = Date.now();
-      // The rule travels with the stored question (WS05-T08): a reviewer on
+      // The rule travels with the stored question: a reviewer on
       // any replica sees and is checked against the same rule the run asked
       // under, even after a restart.
       const rule = effectiveRuleOf(req.rule, serviceDefaultRule);
@@ -137,13 +137,13 @@ export function durableApprovalGate(
       const live = await gate.resolve(id, decision);
       return durable !== undefined || live;
     },
-    // The vote path for durable approvals (ADR 0060, WS05-T12). The stored
+    // The vote path for durable approvals (ADR 0060). The stored
     // question is the source of truth: the vote is admitted against the rule
     // and votes persisted with it, so every replica counts the same set.
     // `appendApprovalVote` is one atomic update, and settling uses the
     // first-decision-wins `decideApproval`, so two replicas can never settle
     // twice. A concurrent duplicate from another replica is deduplicated by
-    // the pure quorum logic on the next evaluation (ANNAHME: the read-check
+    // the pure quorum logic on the next evaluation (Assumption: the read-check
     // window admits a duplicate into storage, never into the count).
     async submitDecision(
       id: string,

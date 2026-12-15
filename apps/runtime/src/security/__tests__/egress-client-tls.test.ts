@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Client-side mTLS in the Egress_Guard (ADR 0070, WS16-T04).
+ * Client-side mTLS in the Egress_Guard (ADR 0070).
  *
  * A real `node:https` server with `requestCert`/`rejectUnauthorized` stands in
  * for Gate/Search. The assertions are handshake outcomes, not certificate
@@ -149,7 +149,7 @@ function mtlsEgress(clientTls: object) {
 	});
 }
 
-describe.skipIf(dir === "")("Egress_Guard client mTLS (WS16-T04)", () => {
+describe.skipIf(dir === "")("Egress_Guard client mTLS", () => {
 	test("presents the client certificate on the keep-alive path", async () => {
 		const srv = await startMtlsServer();
 		try {

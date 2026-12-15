@@ -7,7 +7,7 @@ Date: 2026-11-11
 
 ## Status
 
-Accepted (2026-11-12). Implemented (2026-12-15, WS-05): the Gate asks in-session
+Accepted (2026-11-12). Implemented (2026-12-15): the Gate asks in-session
 through `elicitation/create` on the stateful transports behind
 `policies.approval.elicitation` (default off), never widening who may approve.
 

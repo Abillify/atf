@@ -4,12 +4,12 @@
 /**
  * The runner client (`src/sandbox/runner-client.ts`)
  *
- * The Runtime's half of the runner sidecar (ADR 0064, WS08-T08). It
+ * The Runtime's half of the runner sidecar (ADR 0064). It
  * implements {@link SandboxBackend} — the same contract
  * `ContainerSandboxBackend` does — by talking NDJSON to
  * `runner-server.ts` over a Unix socket, so `SandboxService` runs scripts
  * through it without knowing the daemon lives in another container
- * (`SANDBOX_MODE=runner`, decision D-08).
+ * (`SANDBOX_MODE=runner`).
  *
  * Connection strategy: one connection per operation. A plain `run` is
  * request/response and short-lived; an RPC run holds its connection open for

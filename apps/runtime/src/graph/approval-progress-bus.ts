@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Per-execution fan-out for partial approval quorums (ADR 0060, WS05-T16).
+ * Per-execution fan-out for partial approval quorums (ADR 0060).
  *
  * The approval gate has ONE process-wide progress listener, but an SSE
  * stream belongs to exactly one execution — and the vote that moves the

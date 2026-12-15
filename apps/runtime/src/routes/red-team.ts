@@ -212,7 +212,7 @@ export function createRedTeamRouter(deps: RedTeamRouterDeps): Hono {
 
   // ── GET /security/red-team/posture ───────────────────────────────────────
   app.get("/security/red-team/posture", (ctx) => {
-    // Per-OWASP-category coverage of the active attack library (WS07-T05):
+    // Per-OWASP-category coverage of the active attack library:
     // every LLM01-LLM10 / ASI01-ASI10 id with the number of attacks tagged
     // with it. A zero means the library does not exercise that category.
     return ctx.json({

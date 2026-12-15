@@ -421,7 +421,7 @@ describe("POST /v1/images/generations", () => {
   });
 });
 
-describe("POST /v1/images/generations with C2PA marking (WS15-T04)", () => {
+describe("POST /v1/images/generations with C2PA marking", () => {
   /** A marking stub that records its arguments and rewrites the items. */
   function stubMarking(
     transform: (

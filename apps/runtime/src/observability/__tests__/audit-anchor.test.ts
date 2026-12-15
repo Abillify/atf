@@ -144,8 +144,8 @@ function stampAt(genTime: string): AnchorTimestamp {
   return { token: "dG9rZW4=", tsaUrl: "https://tsa.example.invalid/t", stampedAt: genTime };
 }
 
-describe("audit anchor TSA stamping (WS13-T06a/T06b)", () => {
-  it("writes no timestamps key without a stamper (byte-identical, D-03)", async () => {
+describe("audit anchor TSA stamping", () => {
+  it("writes no timestamps key without a stamper (byte-identical, ADR 0068)", async () => {
     const log = new InMemoryAuditLog();
     log.record({ actor: "a", action: "x" });
     const svc = mustCreateAuditAnchorService(log, { secret: SECRET });
@@ -251,7 +251,7 @@ describe("audit anchor TSA stamping (WS13-T06a/T06b)", () => {
   });
 });
 
-describe("audit anchor listeners (WS13-T09)", () => {
+describe("audit anchor listeners", () => {
   it("notifies listeners once per written anchor", async () => {
     const log = new InMemoryAuditLog();
     log.record({ actor: "a", action: "x" });

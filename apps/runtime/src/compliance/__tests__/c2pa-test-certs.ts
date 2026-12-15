@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Synthetic C2PA certificate fixtures for the credential tests (WS15-T02).
+ * Synthetic C2PA certificate fixtures for the credential tests.
  *
  * Generated with `openssl` at test time into a temp dir — the same pattern
  * `packages/security-kit/test/client-tls.test.ts` uses — so no private key

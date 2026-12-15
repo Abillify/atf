@@ -783,7 +783,7 @@ export interface Config {
   transactionClockToleranceSeconds: number;
   transactionMaxTtlSeconds: number;
   /**
-   * TRANSACTION_REQUIRE_BINDING (ADR 0070 (c), WS16-T10): when true, every
+   * TRANSACTION_REQUIRE_BINDING (ADR 0070 (c)): when true, every
    * transaction token must carry a sender constraint — the mTLS
    * `cnf.x5t#S256` or the DPoP `cnf.jkt` confirmation. Plain bearer
    * envelopes are refused with a binding mismatch instead of passing.

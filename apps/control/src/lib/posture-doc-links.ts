@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Documentation links for governance posture checks (WS10-T07).
+ * Documentation links for governance posture checks.
  *
  * Every check id reported by `GET /monitoring/posture` has a dedicated
  * section in `docs/CAPABILITIES.md` (heading `#### Check: <id>`), so the

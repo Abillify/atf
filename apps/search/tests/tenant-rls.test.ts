@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Tenant RLS infrastructure (ADR 0061, WS02-T05/T08).
+ * Tenant RLS infrastructure (ADR 0061).
  *
  * Covers the fail-closed guard of `withTenantClient`, the transaction shape
  * (BEGIN → SET LOCAL statement_timeout → set_config GUCs → COMMIT /
@@ -78,7 +78,7 @@ beforeEach(() => {
 	query.mockResolvedValue({ rows: [], rowCount: 0 });
 });
 
-describe("withTenantClient (WS02-T04/T05)", () => {
+describe("withTenantClient", () => {
 	it("fails closed for a scope without tenant and without operator", async () => {
 		const postgres = client();
 		const result = await postgres.withTenantClient(
@@ -147,7 +147,7 @@ describe("withTenantClient (WS02-T04/T05)", () => {
 	});
 });
 
-describe("runInTenantTransaction (WS02-T04/T06)", () => {
+describe("runInTenantTransaction", () => {
 	it("applies the statement timeout with SET LOCAL, never session SET", async () => {
 		const fake = { query: vi.fn().mockResolvedValue({ rows: [] }) };
 		await runInTenantTransaction(
@@ -189,7 +189,7 @@ describe("runInTenantTransaction (WS02-T04/T06)", () => {
 	});
 });
 
-describe("setTenantGucs (WS02-T04)", () => {
+describe("setTenantGucs", () => {
 	it("binds the tenant id as a parameter, never interpolated", async () => {
 		const fake = { query: vi.fn().mockResolvedValue({ rows: [] }) };
 		await setTenantGucs(fake, { tenantId: "acme'; DROP TABLE x;--" });
@@ -201,7 +201,7 @@ describe("setTenantGucs (WS02-T04)", () => {
 	});
 });
 
-describe("checkConnectionRlsRole (WS02-T08)", () => {
+describe("checkConnectionRlsRole", () => {
 	function fakeRoleClient(rolsuper: boolean, rolbypassrls: boolean, found = true) {
 		return {
 			query: vi.fn().mockResolvedValue({
@@ -244,7 +244,7 @@ describe("checkConnectionRlsRole (WS02-T08)", () => {
 	});
 });
 
-describe("RLS_GLOBAL_TENANT_TABLES (WS02-T10)", () => {
+describe("RLS_GLOBAL_TENANT_TABLES", () => {
 	it("covers the tenant-scoped global tables of the ADR 0061 survey", () => {
 		for (const table of [
 			"vs_revisions",

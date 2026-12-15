@@ -1,10 +1,10 @@
-# OpenSSF Scorecard supply-chain audit of this repository (WS06-T17).
+# OpenSSF Scorecard supply-chain audit of this repository.
 # Based on the official ossf/scorecard-action v2.6.0 example for public
 # repositories. Every action is pinned to a full commit SHA, matching the
 # convention of the other workflows in this repository. Results are published
 # to api.scorecard.dev (id-token) and uploaded to code scanning as SARIF.
 # Deliberate deviation from the upstream example: the README badge is not
-# added yet - the plan (WS06-T17) only allows it once the score is >= 7, and
+# added yet - it is only added once the score is >= 7, and
 # no measured score exists on this branch.
 #
 # This workflow uses actions that are not certified by GitHub. They are

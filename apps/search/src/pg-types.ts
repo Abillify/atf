@@ -1481,7 +1481,7 @@ export interface PostgresClient {
   /**
    * Execute the fixed SQL used by PostgresInvocationLedger (and the erasure
    * handler's data wipes) on this client's pool, inside a tenant-scoped
-   * transaction (ADR 0061, WS02-T21). The scope must carry a tenant id or the
+   * transaction (ADR 0061). The scope must carry a tenant id or the
    * explicit operator flag; anything else fails closed before the SQL runs.
    */
   queryInvocationLedger(
@@ -1492,7 +1492,7 @@ export interface PostgresClient {
 
   /**
    * Run the fixed SQL of the visual page store (T8.3) on this client's pool,
-   * inside a tenant-scoped transaction (ADR 0061, WS02-T21). Only called by
+   * inside a tenant-scoped transaction (ADR 0061). Only called by
    * `VisualStore`, which uses constant statements with bound parameters; DDL
    * runs under the operator scope the store passes explicitly.
    */

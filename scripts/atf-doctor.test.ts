@@ -709,7 +709,7 @@ describe("gate probe integration", () => {
   }, 60_000);
 });
 
-describe("manifest mode (WS09-T08)", () => {
+describe("manifest mode", () => {
   // A development deployment whose infrastructure (database, models) is
   // supplied through the overrides escape hatch, so every probe can load.
   // The evidence key is a synthetic placeholder behind a file: pointer — the

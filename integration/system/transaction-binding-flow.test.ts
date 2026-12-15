@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Sender-constrained transaction tokens end to end (ADR 0070 (c), WS16-T10/T11):
+ * Sender-constrained transaction tokens end to end (ADR 0070 (c)):
  * the Runtime mints tokens under each explicit `TRANSACTION_TOKEN_BINDING`
  * mode — `none`, `mtls` and `dpop` — and both verifiers, the Gate and Search,
  * accept exactly what the mode promises: the mTLS token only from a
@@ -173,7 +173,7 @@ function runGate(
   });
 }
 
-describe("TRANSACTION_TOKEN_BINDING across Runtime, Gate and Search (WS16-T11)", () => {
+describe("TRANSACTION_TOKEN_BINDING across Runtime, Gate and Search", () => {
   test("none: plain bearer token, contract-valid, refused once binding is required", async () => {
     const token = await issueFromEnv({
       AGENT_TRANSACTION_SECRET: HS256_SECRET,
@@ -362,7 +362,7 @@ describe("TRANSACTION_TOKEN_BINDING across Runtime, Gate and Search (WS16-T11)",
   });
 
   test("the 1.2.0 contract still accepts pre-bump envelopes without cnf", () => {
-    // Minor bump (WS16-T11): `cnf` is additive, so a consumer on the new
+    // Minor bump: `cnf` is additive, so a consumer on the new
     // contract keeps accepting envelopes a 1.1.0 producer minted.
     const now = Math.floor(Date.now() / 1000);
     const legacyEnvelope = {

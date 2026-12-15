@@ -10,8 +10,8 @@ Date: 2026-12-14
 Proposed. Supports `docs/EU-AI-ACT.md` (Art. 50 Abs. 2 — machine-readable marking
 of AI-generated content) and reuses the isolation shape of
 [ADR-0028](0028-converter-isolation-sidecar.md). Depends on the proxy receipt
-plumbing of `apps/runtime/src/routes/proxy-endpoint-receipt.ts` (WS-05 lineage);
-the signing key configuration follows the `C2PA_SIGNING_KEY` work item (WS15-T02).
+plumbing of `apps/runtime/src/routes/proxy-endpoint-receipt.ts` (approver-rule lineage);
+the signing key configuration follows the `C2PA_SIGNING_KEY` work item.
 
 ## Context
 
@@ -59,7 +59,7 @@ happens in-process or in an isolated sidecar.
   list recognises the signing credential). A self-signed certificate can produce
   a *Valid* manifest but never a *Trusted* one — ATF deployments must document
   this and, where trust-list recognition matters, obtain a certificate from a
-  C2PA Trust List entry (see WS15-T02).
+  C2PA Trust List entry (see ADR 0071).
 - Custom assertion labels must satisfy the spec's `entity-component` ABNF
   (reversed-domain convention); `io.atf.receipt` is valid.
 
@@ -80,7 +80,7 @@ combination is not certified upstream (the package declares `node >= 22` and its
 CI runs Node), and the install-time binary download/extraction is exactly the
 kind of supply-chain step this repository keeps out of production images. This
 lane cannot certify Bun behaviour from the outside; the decision below therefore
-does not depend on it. **ANNAHME:** if a future in-process attempt is made, it
+does not depend on it. **Assumption:** if a future in-process attempt is made, it
 must be proven against the pinned Bun version in CI before it may ship.
 
 ### Licensing
@@ -108,7 +108,7 @@ The supply-chain allowlist
    install-time binary fetch conflicts with the supply-chain gates; (b) media
    parsing (PNG/JPEG/WebP) is exactly the attack surface ADR-0028 isolates;
    (c) the CLI is the upstream-tested surface and its JSON validation report is
-   the same one WS15-T06 uses as the reference validator, so signing and
+   the same one ADR 0071 uses as the reference validator, so signing and
    verification share one implementation.
    The sidecar contract is minimal: `{ image bytes, manifest JSON, key, cert
    chain } → { signed asset bytes }` plus `{ asset bytes } → validation report`.
@@ -119,17 +119,17 @@ The supply-chain allowlist
    image reference. Items whose upstream shape is `url` are **only** embedded
    when ATF itself serves the asset; otherwise they get the sidecar field —
    ATF must not rewrite third-party URLs, and the limitation is documented
-   (WS15-T04).
-4. **Manifest content** (WS15-T03): `c2pa.created` action with
+.
+4. **Manifest content**: `c2pa.created` action with
    `digitalSourceType = trainedAlgorithmicMedia`, the resolved model id, the
    generation timestamp, and a custom assertion `io.atf.receipt` carrying the
    proxy receipt id and content hash. **No prompt content** — prompts may hold
    PII and are already covered by the vault/receipt separation.
-5. **Signing material** (WS15-T02): `C2PA_SIGNING_KEY` (PKCS#8/PEM, never
+5. **Signing material**: `C2PA_SIGNING_KEY` (PKCS#8/PEM, never
    logged) plus an X.509 end-entity chain with `digitalSignature` KU and the
    `c2pa-kp-claimSigning` EKU. The operator documentation covers both paths:
    self-signed (Valid, not Trusted) and CA-issued for trust-list recognition.
-6. **Verification** (WS15-T06/T07): CI pins the `c2patool` binary (digest) and
+6. **Verification**: CI pins the `c2patool` binary (digest) and
    validates produced manifests, including a negative test (tampered image →
    `assertion.dataHash.mismatch`). `atf-verify --c2pa <image>` checks the
    manifest and its `io.atf.receipt` linkage against the receipt store.
@@ -138,7 +138,7 @@ The supply-chain allowlist
 
 - Art. 50 Abs. 2 marking becomes a deployable platform capability with an
   explicit opt-in; until the mode is enabled, `docs/EU-AI-ACT.md` keeps the
-  honest gap statement (WS15-T08 rewording: content credentials, no invisible
+  honest gap statement (ADR 0071 rewording: content credentials, no invisible
   watermark — C2PA is provenance metadata, not steganography).
 - One more optional container in production topologies (the C2PA sidecar), with
   the same operational contract as the ADR-0028 converter sidecar.

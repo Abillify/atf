@@ -347,7 +347,7 @@ describe.skipIf(dir === "")("SPIFFE allowlist on the mTLS listener", () => {
     }
   });
 
-  // WS16-T07: every mTLS listener is the composite, even without an allowlist,
+  // every mTLS listener is the composite, even without an allowlist,
   // because sender-constrained tokens need the peer certificate in the request
   // handler. Under Bun's plain `node:https` server this read would come back
   // empty; the composite exposes the real TLSSocket to the handler.

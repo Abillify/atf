@@ -310,7 +310,7 @@
         "atf-common": { "description": "Injected by Helm for the library subchart dependency.", "type": "object" },
         "flowsConfigMap": { "type": "string" },
         "sandboxRunner": {
-          "description": "Sandbox runner sidecar (ADR 0064, decision D-08): a second container in the Runtime pod that owns the container daemon socket; the Runtime container talks to it over a Unix socket and never sees the daemon.",
+          "description": "Sandbox runner sidecar (ADR 0064): a second container in the Runtime pod that owns the container daemon socket; the Runtime container talks to it over a Unix socket and never sees the daemon.",
           "type": "object",
           "additionalProperties": false,
           "required": ["enabled", "dockerSocketPath", "workspace", "socket", "tokenSecret", "config", "securityContext", "resources"],

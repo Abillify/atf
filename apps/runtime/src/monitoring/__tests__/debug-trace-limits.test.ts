@@ -282,7 +282,7 @@ describe("InMemoryDebugTraceStore — text budgets", () => {
     expect(call?.exec_time_seconds).toBe(2.5);
   });
 
-  it("keeps the effective approver rule on a clamped tool call (WS05-T18)", () => {
+  it("keeps the effective approver rule on a clamped tool call", () => {
     const store = new InMemoryDebugTraceStore(10);
     store.startTrace(trace());
     store.upsertNode(

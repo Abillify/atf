@@ -326,7 +326,7 @@ export async function buildAssistants(
   // -- Sandbox -------------------------------------------------------------
   let sandbox: SandboxService | undefined;
   if (config.sandboxEnabled === true) {
-    // Decision D-08 (ADR 0064): in `runner` mode the Runtime never touches a
+    // ADR 0064: in `runner` mode the Runtime never touches a
     // container daemon itself — requests go over the runner sidecar socket,
     // and the isolation settings below are honoured there. `direct` keeps
     // the historical in-process backend for development.
@@ -363,7 +363,7 @@ export async function buildAssistants(
         { runtime: config.sandboxRuntime ?? "docker" },
       );
     }
-    // Isolation-tier probe (ADR 0064, WS08-T03): when the tier names a
+    // Isolation-tier probe (ADR 0064): when the tier names a
     // specific OCI runtime, the daemon must actually have it registered.
     // Production refuses to start without it — silently running gVisor-tier
     // work under runc would be a downgrade nobody chose. Elsewhere, or when
@@ -405,7 +405,7 @@ export async function buildAssistants(
         );
       }
     }
-    // Code-mode programs (ADR 0064, WS08): with SANDBOX_CODE_MODE=wasm they
+    // Code-mode programs (ADR 0064): with SANDBOX_CODE_MODE=wasm they
     // run in an in-process Wasm engine — no daemon, no filesystem — so they
     // stay available even when the container runtime above is not reachable.
     // Probed like the container backend; a failed probe leaves programs

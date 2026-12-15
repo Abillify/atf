@@ -46,7 +46,7 @@ describe("createClientTlsInit (unit)", () => {
   });
 });
 
-// WS16-T04 (ADR 0070): the node:https-shaped reader behind createClientTlsInit
+// (ADR 0070): the node:https-shaped reader behind createClientTlsInit
 // and the Runtime Egress_Guard's agents.
 describe("readClientTlsConnect (unit)", () => {
   test("returns undefined when nothing is configured", () => {

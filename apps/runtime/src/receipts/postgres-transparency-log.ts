@@ -107,7 +107,7 @@ export class PostgresTransparencyLog implements TransparencyLog {
     private readonly db: Database,
     private readonly privateKey: CryptoKey,
     private readonly kid: string,
-    /** RFC 3161 stamping of sealed heads (WS13-T08); undefined = off. */
+    /** RFC 3161 stamping of sealed heads; undefined = off. */
     private readonly stamper?: TreeHeadStamper,
   ) {}
 
@@ -319,7 +319,7 @@ export class PostgresTransparencyLog implements TransparencyLog {
     const coseBytes = await signTreeHead(head, this.privateKey, this.kid);
     const sealed: SignedTreeHead = { treeSize: head.treeSize, coseBytes };
     // Stamped before the INSERT so the tokens are part of the same
-    // append-only row (WS13-T08). A TSA failure never blocks the seal.
+    // append-only row. A TSA failure never blocks the seal.
     await stampSealedHead(sealed, this.stamper);
     // Several replicas may seal the same size; the content is identical up to
     // the timestamp, and extra rows are harmless.

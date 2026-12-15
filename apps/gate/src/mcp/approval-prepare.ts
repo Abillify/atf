@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Shared preparation of a gated tool call (ADR 0044, WS05-T26).
+ * Shared preparation of a gated tool call (ADR 0044).
  *
  * The stateless 2026 router and the stateful elicitation path create the
  * pending approval through THIS function, so both surfaces compute the same
@@ -122,7 +122,7 @@ export async function prepareGateApproval(
       throw new Error("Approval lookup returned no matching result");
     lookup = (rows?.[0] as Record<string, unknown> | undefined) ?? lookupResult.structuredContent ?? {};
   }
-  // ADR 0060 (WS05-T20/T21): the effective approver rule is the strictest
+  // ADR 0060: the effective approver rule is the strictest
   // of the matched policy rule's declaration, the rule the caller
   // transmitted in request metadata, and the service default (the
   // `requireDifferentApprover` switch). The rule is stored on the pending

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Wasm backend tests (WS08-T14..T16).
+ * Wasm backend tests.
  *
  * These run the real QuickJS engine — the isolation, limits and protocol
  * behaviour under test is exactly what production gets, so there is no fake
@@ -131,7 +131,7 @@ describe("WasmSandboxBackend run (plain scripts)", () => {
   });
 });
 
-describe("WasmSandboxBackend isolation (WS08-T16)", () => {
+describe("WasmSandboxBackend isolation", () => {
   test("a global set in run 1 is not visible in run 2", async () => {
     const backend = new WasmSandboxBackend();
     const first = await backend.run(
@@ -159,7 +159,7 @@ describe("WasmSandboxBackend isolation (WS08-T16)", () => {
   });
 });
 
-describe("WasmSandboxBackend limits (WS08-T15)", () => {
+describe("WasmSandboxBackend limits", () => {
   test("a spinning program hits the wall-clock timeout", async () => {
     const backend = new WasmSandboxBackend();
     const started = Date.now();
@@ -235,7 +235,7 @@ describe("WasmSandboxBackend limits (WS08-T15)", () => {
   });
 });
 
-describe("WasmSandboxBackend RPC (WS08-T14)", () => {
+describe("WasmSandboxBackend RPC", () => {
   test("emit() round-trips as a result frame", async () => {
     const backend = new WasmSandboxBackend();
     const lines: string[] = [];

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Unit tests for the pure approver-quorum logic (ADR 0060, WS05-T09/T10/T11).
+ * Unit tests for the pure approver-quorum logic (ADR 0060).
  * Covers: deny-wins, `self` (requester may confirm), `other` (a distinct
  * same-tenant principal with the scope), `{ min: n }` (n distinct non-requester
  * subjects, duplicate vote refused with 409), timeout-without-quorum as denial,

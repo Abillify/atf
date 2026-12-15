@@ -2,13 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Tests for the C2PA sidecar client and marking policy (WS15-T04).
+ * Tests for the C2PA sidecar client and marking policy.
  *
  * The fake sidecar speaks the real protocol (frames in, frames out) so the
  * client's framing, id matching, deadline and failure paths are exercised
  * against a socket, not a mock function. The signing binary itself is
  * covered by `c2pa-sidecar-server.test.ts` with a stub; the reference
- * validator comes in WS15-T06.
+ * validator comes in ADR 0071.
  */
 
 import { describe, expect, test } from "bun:test";

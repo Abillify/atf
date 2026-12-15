@@ -121,7 +121,7 @@ export class DistributedApprovalRegistry implements ApprovalRegistry {
   readonly timeoutMs: number;
   private subscribed = false;
   /**
-   * Progress hook (WS05-T16). Kept here in addition to the local registry:
+   * Progress hook. Kept here in addition to the local registry:
    * votes admitted through the Redis mirror settle into the mirror, and
    * `syncVotes` updates the owner's record silently — so the partial-quorum
    * notification fires here, on the replica that admitted the vote. On a
@@ -238,7 +238,7 @@ export class DistributedApprovalRegistry implements ApprovalRegistry {
   }
 
   /**
-   * One decision attempt under the pending rule (ADR 0060, WS05-T13). The
+   * One decision attempt under the pending rule (ADR 0060). The
    * Redis mirror is the cluster's vote store: the attempt is checked against
    * the mirrored votes with the same pure logic as the local gate, then the
    * vote is appended atomically (Lua, guarded by the expected vote count), so
@@ -365,7 +365,7 @@ export class DistributedApprovalRegistry implements ApprovalRegistry {
   }
 
   /**
-   * Registers the partial-quorum hook (WS05-T16) both here (for votes
+   * Registers the partial-quorum hook both here (for votes
    * admitted through the Redis mirror) and on the local registry (for the
    * fail-soft local path). Exactly one of the two fires per vote.
    */

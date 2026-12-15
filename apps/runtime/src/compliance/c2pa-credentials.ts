@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * C2PA signing credentials (WS15-T02, ADR 0071).
+ * C2PA signing credentials (ADR 0071).
  *
  * The C2PA claim signature (COSE_Sign1 over the manifest claim) is only as
  * good as the X.509 credential behind it, and the C2PA specification (§14.5.1,

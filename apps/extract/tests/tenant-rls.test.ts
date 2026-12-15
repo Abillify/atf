@@ -4,8 +4,8 @@
 /**
  * tenant-rls.test.ts
  *
- * Unit tests for the Extract row level security primitives (ADR 0061,
- * WS03-T05 mirroring WS02-T08/T09): the policy-statement builders, the GUC
+ * Unit tests for the Extract row level security primitives (ADR 0061, mirroring the Search
+ * tests): the policy-statement builders, the GUC
  * helpers, the tenant transaction wrapper, the ambient scope, and the startup
  * role check — all against fake clients, no database required. The live
  * proof is `tenant-rls.integration.test.ts`.

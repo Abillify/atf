@@ -96,7 +96,7 @@ describe("parseGoldenSet", () => {
 	});
 });
 
-describe("cross-document expectations (WS-19 multi-hop)", () => {
+describe("cross-document expectations (multi-hop)", () => {
 	const twoDocs = {
 		version: "1.0.0",
 		documents: [

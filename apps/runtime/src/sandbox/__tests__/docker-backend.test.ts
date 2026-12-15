@@ -82,7 +82,7 @@ describe("resolveOciRuntime", () => {
   });
 });
 
-describe("buildContainerArgs — isolation tiers (WS08-T02)", () => {
+describe("buildContainerArgs — isolation tiers", () => {
   test("container tier passes no --runtime flag", () => {
     const args = buildContainerArgs(layout(), request());
     expect(args).not.toContain("--runtime");
@@ -139,7 +139,7 @@ describe("buildContainerArgs — isolation tiers (WS08-T02)", () => {
   });
 });
 
-describe("buildContainerArgs — egress allowlist (WS08-T04)", () => {
+describe("buildContainerArgs — egress allowlist", () => {
   test("allowlist env appears only with network enabled", () => {
     const offline = buildContainerArgs(
       layout({ networkAllowlist: "api.example.com,cdn.example.test" }),
@@ -176,7 +176,7 @@ function stubBinary(name: string, body: string): string {
   return file;
 }
 
-describe("probeContainerRuntimes (WS08-T03)", () => {
+describe("probeContainerRuntimes", () => {
   test("parses the docker JSON object into runtime names", async () => {
     const bin = stubBinary(
       "docker",

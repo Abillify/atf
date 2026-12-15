@@ -147,7 +147,7 @@ export function createApprovalsMineRouter(
       pending: pending.map((p) => {
         // Effective rule + quorum progress, so a `min:2` approval renders as
         // "1 of 2" in the chat widget instead of looking already settled
-        // (ADR 0060, WS05-T15).
+        // (ADR 0060).
         const rule = effectiveRuleOf(
           p.rule,
           approvalGate.serviceDefaultRule ?? { approvers: "self" },

@@ -48,7 +48,7 @@ Two items are only seen per request, so they warn where they are used:
   whenever a `parallel` node actually relies on it.
 
 The two symmetric-token rows above are the exception to "removed in 1.0.0":
-the production profile stopped accepting them in 0.38.0 itself (ADR 0063, D-02),
+the production profile stopped accepting them in 0.38.0 itself (ADR 0063),
 so their deprecation window only covers development, staging and test, where
 HS256 transaction tokens and HMAC approval tokens still work with a startup
 warning until 1.0.0.

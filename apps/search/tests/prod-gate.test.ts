@@ -69,7 +69,7 @@ function cfg(over: Partial<Config> = {}): Config {
 const fatals = (c: Config) => checkProductionReadiness(c, "production").fatal;
 const warns = (c: Config) => checkProductionReadiness(c, "production").warnings;
 
-describe("row level security (WS02-T28)", () => {
+describe("row level security", () => {
   it("is fatal in production when tenant isolation is on but RLS is off", () => {
     const c = cfg({ tenantIsolationEnabled: true, tenantRlsEnabled: false });
     expect(

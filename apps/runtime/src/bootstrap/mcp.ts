@@ -35,7 +35,7 @@ export interface McpResult {
   toolGroupSummarizer: ToolGroupSummarizer | undefined;
   /**
    * Discovered tools with their annotations (`readOnlyHint`, …) — the
-   * inventory the approver-rule production scan judges (ADR 0060 Punkt 8).
+   * inventory the approver-rule production scan judges (ADR 0060 point 8).
    * Caller-authenticated (`forwardAuthToken`) servers are caller-scoped and
    * cannot be listed at startup, so their tools are absent here and the scan
    * treats them fail-safe (as writes).

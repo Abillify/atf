@@ -351,7 +351,7 @@ describe("idempotentApprovalGate (N-33)", () => {
   });
 });
 
-describe("resolved approval evidence (ADR 0060 point 7, WS05-T17)", () => {
+describe("resolved approval evidence (ADR 0060 point 7)", () => {
   test("a settled quorum retains rule, requester and EVERY decider with their time", async () => {
     const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 60_000 });
     let id = "";

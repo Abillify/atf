@@ -1355,7 +1355,7 @@ describe("COMPLIANCE_POLICY_REQUIRED", () => {
   });
 });
 
-describe("MEMORY_CAPTURE_ON_TAINT (ADR 0063, D-07)", () => {
+describe("MEMORY_CAPTURE_ON_TAINT (ADR 0063)", () => {
   test("defaults to skip in every operational profile", () => {
     delete process.env.MEMORY_CAPTURE_ON_TAINT;
     for (const appEnv of ["development", "staging", "production"]) {
@@ -1399,7 +1399,7 @@ describe("TAINT_AGENT_HARNESS (ADR 0063)", () => {
   });
 });
 
-describe("APPROVAL_LINK_CONFIRM (WS04-T12, ADR 0063)", () => {
+describe("APPROVAL_LINK_CONFIRM (ADR 0063)", () => {
   test("defaults to true so a link prefetch cannot approve", () => {
     // The two-step confirmation page is the secure default in every profile;
     // only an explicit false restores the one-click decision flow.
@@ -1412,10 +1412,10 @@ describe("APPROVAL_LINK_CONFIRM (WS04-T12, ADR 0063)", () => {
   });
 });
 
-// WS16-T02 (ADR 0070): opt-in server TLS with the same variable contract as
+// (ADR 0070): opt-in server TLS with the same variable contract as
 // Search/Extract — cert+key switch the listener to HTTPS, the client CA
 // additionally requires mTLS. A half-configured listener must fail startup.
-describe("server TLS (WS16-T02, ADR 0070)", () => {
+describe("server TLS (ADR 0070)", () => {
   test("tls is null without any TLS variables (plain HTTP default)", () => {
     expect(loadConfig().tls).toBeNull();
   });
@@ -1468,7 +1468,7 @@ describe("server TLS (WS16-T02, ADR 0070)", () => {
     );
   });
 
-  // WS16-T05 (ADR 0070 (d)): the Runtime listener (Bun.serve) cannot expose
+  // (ADR 0070 (d)): the Runtime listener (Bun.serve) cannot expose
   // client-certificate identities, so a SPIFFE allowlist could never be
   // enforced here. Configuring it must fail startup rather than imply a
   // control that is silently inactive.
@@ -1499,11 +1499,11 @@ describe("server TLS (WS16-T02, ADR 0070)", () => {
   });
 });
 
-// WS16-T04 (ADR 0070): client TLS for the Runtime's own outbound calls —
+// (ADR 0070): client TLS for the Runtime's own outbound calls —
 // TLS_CLIENT_CERT_FILE + TLS_CLIENT_KEY_FILE present a client certificate
 // (mTLS SVID) to Gate/Search, TLS_CA_FILE trusts a private CA on top of the
 // platform roots. A half-configured client certificate must fail startup.
-describe("client TLS for egress (WS16-T04, ADR 0070)", () => {
+describe("client TLS for egress (ADR 0070)", () => {
   test("clientTls is null without any client TLS variables", () => {
     expect(loadConfig().clientTls).toBeNull();
   });
@@ -1553,7 +1553,7 @@ describe("client TLS for egress (WS16-T04, ADR 0070)", () => {
 });
 
 describe("SANDBOX_ISOLATION / SANDBOX_OCI_RUNTIME / SANDBOX_NETWORK_ALLOWLIST", () => {
-  test("defaults follow the operational profile (decision D-04)", () => {
+  test("defaults follow the operational profile (ADR 0064)", () => {
     delete process.env.SANDBOX_ISOLATION;
     process.env.APP_ENV = "development";
     expect(loadConfig().sandboxIsolation).toBe("container");
@@ -1596,7 +1596,7 @@ describe("SANDBOX_ISOLATION / SANDBOX_OCI_RUNTIME / SANDBOX_NETWORK_ALLOWLIST", 
 });
 
 describe("SANDBOX_MODE / SANDBOX_RUNNER_SOCKET / SANDBOX_RUNNER_TOKEN", () => {
-  test("the execution mode follows the operational profile (decision D-08)", () => {
+  test("the execution mode follows the operational profile (ADR 0064)", () => {
     delete process.env.SANDBOX_MODE;
     process.env.APP_ENV = "development";
     expect(loadConfig().sandboxMode).toBe("direct");

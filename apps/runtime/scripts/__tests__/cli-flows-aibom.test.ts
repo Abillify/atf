@@ -3,7 +3,7 @@
 
 /**
  * `cli.ts flows aibom`: builds the CycloneDX 1.6 AI-BOM of a flow revision
- * from a flows directory (ADR-0069, WS14-T09). The CLI runs as a child
+ * from a flows directory (ADR-0069). The CLI runs as a child
  * process; no server is involved, so a synchronous-style spawn suffices.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -148,7 +148,7 @@ describe("cli flows aibom", () => {
     expect(stderr).toContain("--flows-dir");
   });
 
-  test("approver-rules digests the WS-05 identity view of the directory (WS14-T07)", async () => {
+  test("approver-rules digests the approver-rule identity view of the directory", async () => {
     writeFileSync(
       join(dir, "tool-authz.json"),
       JSON.stringify({
@@ -171,7 +171,7 @@ describe("cli flows aibom", () => {
       (c) => c["bom-ref"] === "atf:policy:approver-rules",
     );
     if (approver === undefined) throw new Error("the approver-rules component is missing");
-    // The digest is the WS-05 effective resolution over the directory — the
+    // The digest is the approver-rule effective resolution over the directory — the
     // same view the server's monitoring report and receipt binding fold from
     // flows + global list + tool-authz rules + service default.
     const expected = approverRulesDigest({

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Extract posture facts for the peer posture endpoint (WS10-T04).
+ * Extract posture facts for the peer posture endpoint.
  * Pure config → checks mapping; the endpoint semantics themselves are
  * covered by the security-kit handler tests.
  */
@@ -21,7 +21,7 @@ function check(config: ExtractPostureConfig, id: string) {
   return extractPostureChecks(config).find((c) => c.id === id);
 }
 
-describe("extractPostureChecks (WS10-T04)", () => {
+describe("extractPostureChecks", () => {
   it("fails auth_mode when authentication is disabled", () => {
     const c = check(cfg({ authnMode: "disabled" }), "auth_mode");
     expect(c?.status).toBe("fail");

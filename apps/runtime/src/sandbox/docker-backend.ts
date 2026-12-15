@@ -208,7 +208,7 @@ export interface SandboxRpcHandle {
 }
 
 /**
- * Ask the daemon which OCI runtimes it has registered (ADR 0064, WS08-T03).
+ * Ask the daemon which OCI runtimes it has registered (ADR 0064).
  *
  * `docker info --format '{{json .Runtimes}}'` prints a JSON object keyed by
  * runtime name (`{"io.containerd.runc.v2":{...},"runsc":{...}}`); the podman
@@ -345,7 +345,7 @@ export class ContainerSandboxBackend {
   }
 
   /**
-   * Lists the OCI runtimes the daemon has registered (ADR 0064, WS08-T03).
+   * Lists the OCI runtimes the daemon has registered (ADR 0064).
    *
    * Delegates to {@link probeContainerRuntimes}; see there for the docker and
    * podman formats and the failure semantics.
@@ -595,7 +595,7 @@ export class ContainerSandboxBackend {
    * Builds the container argument vector.
    *
    * Delegates to the module-level {@link buildContainerArgs} so the argument
-   * construction is testable without spawning anything (WS08-T05).
+   * construction is testable without spawning anything.
    */
   private buildContainerArgs(
     request: SandboxRunRequest,
@@ -701,7 +701,7 @@ interface SpawnOutcome {
 }
 
 /**
- * Builds the container argument vector (module-level for tests, WS08-T05).
+ * Builds the container argument vector (module-level for tests).
  *
  * Each flag carries the reason it exists. They are not interchangeable defaults:
  * removing any one of them re-opens a specific hole, and the next person to debug
@@ -729,9 +729,9 @@ export function buildContainerArgs(
     // container that only the timeout resolves. An RPC run opens stdin on
     // purpose: that is the channel its calls are answered on.
     interactive ? "--interactive=true" : "--interactive=false",
-    // Isolation tier (ADR 0064, WS08-T02). Placed before the image so it is
+    // Isolation tier (ADR 0064). Placed before the image so it is
     // part of the `docker run` option space, never parsed as the image name.
-    // The startup probe (WS08-T03) has already confirmed the daemon knows
+    // The startup probe has already confirmed the daemon knows
     // this runtime; there is deliberately no fallback to the default here.
     ...(layout.ociRuntime !== undefined
       ? ["--runtime", layout.ociRuntime]
@@ -759,7 +759,7 @@ export function buildContainerArgs(
     // with network access can exfiltrate the workspace it was given to analyse.
     // `bridge` here is only reachable when the operator enabled network AND
     // (outside production) accepted an unbounded egress, or configured the
-    // allowlist the prod gate requires (WS08-T04) — enforcement of that list
+    // allowlist the prod gate requires — enforcement of that list
     // lives in the egress proxy / network policy, not in this flag.
     "--network",
     request.network === "none" ? "none" : "bridge",
@@ -799,7 +799,7 @@ export function buildContainerArgs(
     // The allowlist the operator configured, visible to the script so a blocked
     // request fails with "not on the allowlist" rather than a silent timeout.
     // Informational only — the container cannot widen it, and enforcement is
-    // external (WS08-T04).
+    // external.
     ...(request.network !== "none" && layout.networkAllowlist !== undefined
       ? [
           "--env",
