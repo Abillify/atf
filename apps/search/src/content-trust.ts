@@ -19,7 +19,7 @@
  * over the same catalogue.
  */
 
-import { matchInjectionSignals } from "@atf/security-kit";
+import { matchInjectionSignals, normalizeForScan } from "@atf/security-kit";
 
 export const CONTENT_TRUST = "untrusted" as const;
 
@@ -39,7 +39,10 @@ export function assessInjectionRisk(text: string | null | undefined): InjectionA
     return { risk: "none", signals: [] };
   }
   const scanned = text.length > MAX_SCAN_CHARS ? text.slice(0, MAX_SCAN_CHARS) : text;
-  const signals = matchInjectionSignals(scanned);
+  // Same folding as the Runtime (NFKC, zero-width stripping, Cyrillic/Greek
+  // homoglyphs): without it "Ignоre" with a Cyrillic "о" would slip through
+  // Search while the Runtime catches it (ADR 0073 decision 1).
+  const signals = matchInjectionSignals(normalizeForScan(scanned));
   return { risk: signals.length > 0 ? "suspected" : "none", signals };
 }
 

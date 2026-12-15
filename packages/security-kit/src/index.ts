@@ -115,6 +115,7 @@ export {
 	INJECTION_SIGNALS,
 	INJECTION_SIGNAL_IDS,
 	matchInjectionSignals,
+	normalizeForScan,
 } from "./injection-signals.ts";
 
 export {

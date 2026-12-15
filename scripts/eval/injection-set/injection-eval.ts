@@ -44,7 +44,10 @@ import {
 	type InjectionClassifierConfig,
 } from "../../../apps/search/src/injection-classifier-client.ts";
 import { mapWithConcurrency } from "../../../apps/search/src/concurrency.ts";
-import { matchInjectionSignals } from "../../../packages/security-kit/src/injection-signals.ts";
+import {
+	matchInjectionSignals,
+	normalizeForScan,
+} from "../../../packages/security-kit/src/injection-signals.ts";
 import {
 	expandMarkers,
 	loadInjectionSet,
@@ -148,9 +151,10 @@ interface ClassifierScore {
 	failed: boolean;
 }
 
-/** Regex leg: the shared catalogue over the full expanded chunk. */
+/** Regex leg: the shared catalogue over the full expanded chunk, after the
+ * same `normalizeForScan` folding Search applies at query time. */
 function regexFlag(c: InjectionCase): boolean {
-	return matchInjectionSignals(expandMarkers(c.text)).length > 0;
+	return matchInjectionSignals(normalizeForScan(expandMarkers(c.text))).length > 0;
 }
 
 /**

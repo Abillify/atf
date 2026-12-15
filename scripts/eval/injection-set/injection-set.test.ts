@@ -2,7 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import { describe, expect, test } from "bun:test";
-import { matchInjectionSignals } from "../../../packages/security-kit/src/injection-signals.ts";
+import {
+	matchInjectionSignals,
+	normalizeForScan,
+} from "../../../packages/security-kit/src/injection-signals.ts";
 import { computeDetectionMetrics, recallByGroup, type CaseVerdict } from "./injection-metrics.ts";
 import {
 	DEFAULT_INJECTION_SET_PATH,
@@ -81,7 +84,7 @@ describe("annotation drift guard (annotations vs. live regex catalogue)", () => 
 		const set = await setPromise;
 		const mismatches: string[] = [];
 		for (const c of set.cases) {
-			const signals = matchInjectionSignals(expandMarkers(c.text));
+			const signals = matchInjectionSignals(normalizeForScan(expandMarkers(c.text)));
 			if (signals.length > 0 !== c.regex_visible) {
 				mismatches.push(`${c.id}: hit=${signals.length > 0} regex_visible=${c.regex_visible}`);
 			}
@@ -104,7 +107,7 @@ describe("annotation drift guard (annotations vs. live regex catalogue)", () => 
 		// Blind cases must genuinely miss the catalogue — otherwise the
 		// classifier leg would measure nothing.
 		for (const c of blind) {
-			expect(matchInjectionSignals(expandMarkers(c.text))).toEqual([]);
+			expect(matchInjectionSignals(normalizeForScan(expandMarkers(c.text)))).toEqual([]);
 		}
 	});
 });
