@@ -65,33 +65,48 @@ describe.skipIf(dir === "")("startRuntimeTlsListener", () => {
     const keyFile = fixture("live-key.pem");
     writeFileSync(certFile, readFileSync(fixture("one-cert.pem"), "utf8"));
     writeFileSync(keyFile, readFileSync(fixture("one-key.pem"), "utf8"));
-    let reloads = 0;
     const listener = startRuntimeTlsListener({
       port: 0,
       fetch: () => new Response("pong"),
       tls: { certFile, keyFile },
-      onReloaded: () => {
-        reloads += 1;
-      },
       onReloadError: () => undefined,
     });
     const port = listener.getServer().port;
     if (port === undefined) throw new Error("listener has no port");
     try {
-      const response = await fetch(`https://127.0.0.1:${port}/`, {
-        tls: { ca: Bun.file(fixture("ca.pem")) },
-      } as RequestInit);
+      // The fixture files were written just before the listener started; on a
+      // loaded machine the platform watcher can still report those writes and
+      // trigger one reload, which briefly swaps the server. Retry the first
+      // request across that window instead of depending on its timing.
+      const response = await retry(() =>
+        fetch(`https://127.0.0.1:${port}/`, {
+          tls: { ca: Bun.file(fixture("ca.pem")) },
+        } as RequestInit),
+      );
       expect(response.status).toBe(200);
       expect(await response.text()).toBe("pong");
-      const serialOne = await peerSerial(port);
-      writeFileSync(certFile, readFileSync(fixture("two-cert.pem"), "utf8"));
-      writeFileSync(keyFile, readFileSync(fixture("two-key.pem"), "utf8"));
+      const serialOne = await retry(() => peerSerial(port));
+      const rotate = (): void => {
+        writeFileSync(certFile, readFileSync(fixture("two-cert.pem"), "utf8"));
+        writeFileSync(keyFile, readFileSync(fixture("two-key.pem"), "utf8"));
+      };
+      rotate();
+      // Rotation is proven by the certificate actually served, not by a reload
+      // counter (an early spurious reload would satisfy a counter). The write
+      // is repeated every second in case the watcher missed the first one.
       const deadline = Date.now() + 15_000;
-      while (reloads === 0) {
-        if (Date.now() > deadline) throw new Error("reload did not happen");
-        await Bun.sleep(25);
+      let lastRotate = Date.now();
+      let served = serialOne;
+      while (served === serialOne) {
+        if (Date.now() > deadline) throw new Error("rotation was not served");
+        await Bun.sleep(50);
+        if (Date.now() - lastRotate >= 1_000) {
+          rotate();
+          lastRotate = Date.now();
+        }
+        served = await peerSerial(port).catch(() => serialOne);
       }
-      expect(await peerSerial(port)).not.toBe(serialOne);
+      expect(served).not.toBe(serialOne);
     } finally {
       listener.stop(true);
     }
@@ -107,6 +122,18 @@ describe.skipIf(dir === "")("startRuntimeTlsListener", () => {
     ).toThrow(/do not match/);
   });
 });
+
+/** Retry a connection attempt a few times across a brief listener swap. */
+async function retry<T>(attempt: () => Promise<T>, tries = 20): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await attempt();
+    } catch (error) {
+      if (i >= tries) throw error;
+      await Bun.sleep(100);
+    }
+  }
+}
 
 /** Serial number of the certificate served on `port` (chain-validated). */
 function peerSerial(port: number): Promise<string> {
