@@ -22,7 +22,7 @@
  */
 
 import { getFlowLoadFailures } from "./graph/flow-parser/validate.js";
-import { loadConfig, checkCompliancePolicyRequirement, checkProductionReadiness } from "./config/index.js";
+import { loadConfig, checkApprovalRuleFindings, checkCompliancePolicyRequirement, checkProductionReadiness } from "./config/index.js";
 import { buildOperatorAuthentication } from "./bootstrap/operator-auth.js";
 import { createFlowParserService } from "./graph/flow-parser.js";
 import {
@@ -57,6 +57,10 @@ import {
 import { createStudioTestRegistry } from "./graph/flow-registry-studio.js";
 import { createAbManager, type AbManager } from "./graph/flow-ab.js";
 import { createToolAuthzLoader } from "./graph/tool-authz-loader.js";
+import {
+  buildApprovalRuleScanInput,
+  scanApprovalRules,
+} from "./graph/approval-rule-scan.js";
 import { loadCedar } from "./graph/cedar/cedar-engine.js";
 import { loadAgentProfiles } from "./external-agents/config.js";
 import { buildContentTrustLookup } from "./graph/graph-engine/handler-factories.js";
@@ -92,6 +96,14 @@ import {
 } from "./receipts/transparency-log.js";
 import { PostgresTransparencyLog } from "./receipts/postgres-transparency-log.js";
 import { createTreeHeadSealer } from "./receipts/tree-head-sealer.js";
+import {
+  aibomContentDigest,
+  aibomSerialNumberFromDigest,
+  buildFlowAibom,
+  extractPromptOriginsFromSource,
+} from "./compliance/aibom.js";
+import { COMPLIANCE_NONE_MARKER, sha256Canonical } from "./receipts/receipt-builder.js";
+import { computeFlowDigest } from "./graph/flow-revision.js";
 import { buildObservability } from "./bootstrap/observability.js";
 import { buildCache } from "./bootstrap/cache.js";
 import { buildMcp } from "./bootstrap/mcp.js";
@@ -548,10 +560,47 @@ if (import.meta.main) {
   }
 
   // 8. MCP
-  const { mcpWrapper, knownToolIds, toolGroupSummarizer } = await buildMcp(
-    config,
-    logger,
-  );
+  const { mcpWrapper, knownToolIds, toolGroupSummarizer, toolInventory } =
+    await buildMcp(config, logger);
+
+  // 8b. Approver-rule production scan (ADR 0060 Punkt 8, WS05-T14/T27/T28).
+  // Needs the loaded flows and the discovered tool inventory, so it runs
+  // here — after the parser and MCP — rather than in the config-only gate.
+  // A finding marked fatal (load error: `{min:n}` without a gate or shared
+  // store in production, unsatisfiable scope; or the tainted-write finding
+  // under APPROVAL_ENFORCEMENT_LEVEL=strict) aborts the start like any other
+  // readiness failure.
+  {
+    const authzDescription = toolAuthzLoader.engine.active
+      ? toolAuthzLoader.engine.describe()
+      : undefined;
+    const findings = scanApprovalRules(
+      buildApprovalRuleScanInput({
+        config,
+        flows: flowRegistry.list(),
+        toolAuthzRules: (authzDescription?.rules ?? [])
+          .filter((r) => r.approval !== undefined)
+          .map((r) => ({
+            ruleId: r.id,
+            tool: r.tool,
+            approval: r.approval,
+          })),
+        toolInventory,
+      }),
+    );
+    const ruleReadiness = checkApprovalRuleFindings(findings);
+    for (const w of ruleReadiness.warnings)
+      logger.warn(`Readiness warning: ${w}`);
+    if (ruleReadiness.fatal.length > 0) {
+      for (const f of ruleReadiness.fatal)
+        logger.error(`Readiness failure: ${f}`);
+      logger.error(
+        "Refusing to start: the approver rules of the loaded flows cannot be " +
+          "enforced in this deployment (see the failures above).",
+      );
+      process.exit(1);
+    }
+  }
 
   // 9. JWT + operator auth
   const {
@@ -954,6 +1003,63 @@ if (import.meta.main) {
         });
     }
   }
+  // AI-BOM binding for the receipts (ADR-0069 D6): the content digest of the
+  // AI-BOM of the flow revision in force, so `atf-verify --aibom --receipt`
+  // can check a presented AI-BOM against a receipt. Mirrors the inputs of the
+  // delivery route (`GET /admin/flows/:id/aibom`) so both produce the same
+  // digest for the same revision. Cached per (flow digest, compliance hash) —
+  // the inputs that can change at runtime; the embedding config is fixed at
+  // startup and prompt content changes move the flow digest. Best-effort:
+  // errors degrade to no binding instead of failing receipt issuance.
+  // ANNAHME (WS14-T10): the composite registry (DB-published overrides file)
+  // is the revision the engine executes; the route's draft fallback is the
+  // editor's unpublished state, which the engine never runs.
+  const aibomDigestCache = new Map<string, string>();
+  const getAibomDigest = (flowId: string): string | undefined => {
+    try {
+      const flow = flowRegistry.get(flowId);
+      if (flow === undefined) return undefined;
+      const flowDigest = computeFlowDigest(flow);
+      const policy = compliancePolicyLoaderRef?.policy;
+      const complianceHash =
+        policy === undefined ? COMPLIANCE_NONE_MARKER : sha256Canonical(policy);
+      const cacheKey = `${flowDigest}|${complianceHash}`;
+      const cached = aibomDigestCache.get(cacheKey);
+      if (cached !== undefined) return cached;
+      const sourceDef = fileRegistry.getSource?.(flowId)?.definition;
+      const promptPaths =
+        sourceDef === undefined
+          ? undefined
+          : extractPromptOriginsFromSource(sourceDef);
+      const digest = aibomContentDigest(
+        buildFlowAibom({
+          flow,
+          // Excluded from the content digest (ADR-0069 D6); fixed so a cache
+          // miss rebuilds the same digest.
+          timestamp: "1970-01-01T00:00:00.000Z",
+          serialNumber: aibomSerialNumberFromDigest(flowDigest),
+          ...(promptPaths !== undefined ? { promptPaths } : {}),
+          ...(config.embeddingModel !== undefined
+            ? {
+                embedding: {
+                  model: config.embeddingModel.model,
+                  ...(config.embeddingExpectedDimension !== undefined
+                    ? { dimension: config.embeddingExpectedDimension }
+                    : {}),
+                },
+              }
+            : {}),
+          policies: { compliance: complianceHash },
+        }),
+      );
+      // Revisions churn with every editor publish; keep the cache bounded.
+      if (aibomDigestCache.size > 256) aibomDigestCache.clear();
+      aibomDigestCache.set(cacheKey, digest);
+      return digest;
+    } catch {
+      return undefined;
+    }
+  };
   const receiptDeps =
     receiptSigningKey !== undefined
       ? {
@@ -964,6 +1070,7 @@ if (import.meta.main) {
           getToolAuthzHash: () => toolAuthzLoader.engine.policyHash(),
           getCompliancePolicy: () => compliancePolicyLoaderRef?.policy,
           getFlowDefinition: (id: string) => flowRegistry.get(id),
+          getAibomDigest,
           ...(piiVault !== undefined ? { vault: piiVault } : {}),
           ...(approvalGate !== undefined ? { approvalGate } : {}),
           transparencyLog,

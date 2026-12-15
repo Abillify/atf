@@ -443,6 +443,34 @@ export interface AppConfig {
    * or prod gate sets it (D-03).
    */
   tsaRequired?: boolean;
+  /**
+   * C2PA claim-signing key (PKCS#8 PEM) for Content Credentials on generated
+   * images (ADR 0071). Secret — `C2PA_SIGNING_KEY_FILE` points at a file per
+   * ADR 0040. Must be set together with `c2paSigningCert`; both are validated
+   * against the C2PA certificate profile at startup
+   * (docs/runbooks/c2pa-certificates.md).
+   */
+  c2paSigningKey?: string;
+  /**
+   * C2PA certificate chain (PEM, end-entity first) paired with
+   * `c2paSigningKey`. Public material, not a secret var.
+   */
+  c2paSigningCert?: string;
+  /**
+   * C2PA marking mode for the images proxy endpoint (`C2PA_MODE`, ADR 0071).
+   * `off` (default until the ADR is Accepted) answers unsigned — in
+   * production that logs a warning when the images endpoint is enabled.
+   * `embed` replaces `b64_json` items with C2PA-embedded bytes; `sidecar`
+   * returns the manifest as a base64 `c2pa_manifest` field instead.
+   * Anything but `off` requires the signing credential pair.
+   */
+  c2paMode?: "off" | "embed" | "sidecar";
+  /**
+   * Unix socket of the C2PA signing sidecar (`C2PA_SIDECAR_SOCKET`). Must
+   * match the socket the sidecar container listens on. Default
+   * `/run/atf-c2pa/c2pa.sock`.
+   */
+  c2paSidecarSocket?: string;
   /** Optional path to a labeled PII-recall dataset — cited as DLP effectiveness evidence in the dossier. */
   piiRecallDataset?: string;
   /**
@@ -771,6 +799,8 @@ export interface AppConfig {
   approvalTimeoutMs?: number;
   /** Four-eyes separation on /v1/approvals/mine — see APPROVAL_REQUIRE_DIFFERENT_APPROVER. */
   approvalRequireDifferentApprover?: boolean;
+  /** Grading of the approver-rule prod-gate finding — see APPROVAL_ENFORCEMENT_LEVEL (ADR 0060 Punkt 8). */
+  approvalEnforcementLevel?: "warn" | "strict";
   /** Enrolled security keys for signed approvals — see APPROVAL_WEBAUTHN_FILE. */
   approvalWebauthnFile?: string;
   /**
@@ -1815,6 +1845,20 @@ export const EnvSchema = z.object({
         ? undefined
         : raw === "true" || raw === "1",
     ),
+  // C2PA Content Credentials (ADR 0071): claim-signing key plus X.509 chain,
+  // validated against the C2PA certificate profile at startup. Both must be
+  // set together; the key is a secret so C2PA_SIGNING_KEY_FILE works too
+  // (ADR 0040). Recipe for a conformant certificate:
+  // docs/runbooks/c2pa-certificates.md.
+  C2PA_SIGNING_KEY: z.string().min(16).optional(),
+  C2PA_SIGNING_CERT: z.string().min(16).optional(),
+  // Marking mode for the images proxy endpoint (ADR 0071). Default `off`
+  // until the ADR reaches Accepted; load.ts warns in production when the
+  // images endpoint is enabled and the mode stays `off`.
+  C2PA_MODE: z.enum(["off", "embed", "sidecar"]).default("off"),
+  // Unix socket of the signing sidecar; must match the sidecar container's
+  // C2PA_SIDECAR_SOCKET. Path-valued, not a secret (ADR 0040 exclusion).
+  C2PA_SIDECAR_SOCKET: z.string().min(1).default("/run/atf-c2pa/c2pa.sock"),
   PII_RECALL_DATASET: z.string().optional(),
   // Path to a (optionally signed) `policy verify-smt` JSON report (ADR 0067).
   // The compliance dossier embeds it as Cedar policy evidence when readable.
@@ -2854,6 +2898,15 @@ export const EnvSchema = z.object({
    * can then only deny. An unreadable file stops the start.
    */
   APPROVAL_WEBAUTHN_FILE: z.string().min(1).optional(),
+  /**
+   * How the production gate grades its approver-rule finding (ADR 0060
+   * Punkt 8): `warn` (default) logs when a tool that is not declared
+   * read-only, reachable from tainted input, requires only `self`; `strict`
+   * makes the same finding fatal in production, so the deployment refuses to
+   * start. The Gate has the analogous `enforcementLevel` on its approval
+   * policy.
+   */
+  APPROVAL_ENFORCEMENT_LEVEL: z.enum(["warn", "strict"]).default("warn"),
   /**
    * Four-eyes separation on the caller-scoped approval plane. Off (default):
    * the caller who triggered an execution may decide its pending approval on

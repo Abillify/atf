@@ -20,6 +20,7 @@ import { originOfArgument, type ProvenanceRegistry } from "../provenance/registr
 import type {
   ArgumentEvaluation,
   ArgumentViolation,
+  ApproverRuleMatch,
   AuthzDecision,
   ToolAuthzEngine,
   ToolAuthzPolicy,
@@ -92,6 +93,7 @@ class CedarToolAuthzEngine implements ToolAuthzEngine {
   private readonly decisionId: string;
   private readonly appliesId: string | undefined;
   private readonly violationsId: string | undefined;
+  private readonly approverRulesId: string | undefined;
   private readonly addresses: string[];
 
   constructor(
@@ -103,6 +105,10 @@ class CedarToolAuthzEngine implements ToolAuthzEngine {
     const hasArgs = Object.keys(this.sets.argumentViolations).length > 0;
     this.appliesId = hasArgs ? this.preparse("applies", this.sets.argumentApplies) : undefined;
     this.violationsId = hasArgs ? this.preparse("violations", this.sets.argumentViolations) : undefined;
+    this.approverRulesId =
+      Object.keys(this.sets.approverRules).length > 0
+        ? this.preparse("approvers", this.sets.approverRules)
+        : undefined;
     this.addresses = [...new Set(policy.rules.flatMap((r) => (r.argumentRules ?? []).map((a) => a.arg)))];
   }
 
@@ -144,6 +150,7 @@ class CedarToolAuthzEngine implements ToolAuthzEngine {
         ...(r.constraints !== undefined ? { constraints: r.constraints } : {}),
         ...(r.constraintMode !== undefined ? { constraintMode: r.constraintMode } : {}),
         ...(r.argumentRules !== undefined ? { argumentRules: r.argumentRules } : {}),
+        ...(r.approval !== undefined ? { approval: r.approval } : {}),
         ...(r.reason !== undefined ? { reason: r.reason } : {}),
       })),
     };
@@ -203,6 +210,58 @@ class CedarToolAuthzEngine implements ToolAuthzEngine {
     } catch {
       return deny("cedar evaluation failed — denying (fail-closed)");
     }
+  }
+
+  /**
+   * The `p<i>` set has no first-match partition (see `cedar-translate.ts`), so
+   * every satisfied id is a contributing rule — the same collection the native
+   * engine returns by scanning all rules. An unknown id denies by omission
+   * (fail-closed): a rule the source policy does not have must not gate.
+   */
+  approvalRules(
+    toolId: string,
+    args: Record<string, unknown>,
+    ctx: RequestContext,
+  ): ApproverRuleMatch[] {
+    if (this.approverRulesId === undefined) return [];
+    const argsJson: Record<string, string> = {};
+    const argsFloor: Record<string, unknown> = {};
+    const argsCeil: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(args)) {
+      argsJson[name] = jsonKey(value);
+      if (typeof value === "number") {
+        const d = decimalContextValues(value);
+        argsFloor[name] = d.floor;
+        argsCeil[name] = d.ceil;
+      }
+    }
+    const answer = this.ask(this.approverRulesId, toolId, {
+      ...this.baseContext(toolId, ctx),
+      argsJson,
+      argsFloor,
+      argsCeil,
+    });
+    if (answer.type !== "success" || answer.response.diagnostics.errors.length > 0) {
+      throw new CedarUnavailableError("cedar failed to evaluate approver rules");
+    }
+    const indexes: number[] = [];
+    answer.response.diagnostics.reason.forEach((id) => {
+      const index = Number(id.slice(1));
+      const rule = this.policy.rules[index];
+      if (rule?.approval === undefined) return;
+      indexes.push(index);
+    });
+    // Cedar does not guarantee the order of the determining reasons; the
+    // native engine returns rule order, so sort to keep the engines identical.
+    return indexes
+      .sort((a, b) => a - b)
+      .map((i) => {
+        const rule = this.policy.rules[i];
+        if (rule?.approval === undefined) {
+          throw new CedarUnavailableError("cedar returned an unknown approver policy id");
+        }
+        return { ruleId: rule.id, rule: rule.approval };
+      });
   }
 
   evaluateArguments(

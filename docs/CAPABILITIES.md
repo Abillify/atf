@@ -145,7 +145,11 @@ adaptation. Embeddings, image generation and reranking are offered only as
   call then runs the tenant budget check, PII tokenization of the outbound text, an audit
   entry, cost accounting and a Decision_Receipt (`kind: "proxy_endpoint"`, returned as
   `X-ATF-Receipt`) — the receipt carries hashes and usage, never the content, and image
-  bytes are never tokenized or stored. Rerank upstreams may answer in the OpenAI-compatible
+  bytes are never tokenized or stored. With `C2PA_MODE` enabled, generated images additionally
+  carry C2PA Content Credentials (embedded for `b64_json`, an optional `c2pa_manifest` field
+  for `url` items; 503 `C2PA_UNAVAILABLE` when signing is unavailable — never a silently
+  unsigned answer, [ADR-0071](adr/0071-content-credentials-for-generated-images.md)). Rerank
+  upstreams may answer in the OpenAI-compatible
   or the TEI dialect; both are what Search already speaks. Audio endpoints are deliberately
   not offered yet.
 - **Flow as MCP server.** A flow can itself be exposed as an MCP tool, which lets one ATF

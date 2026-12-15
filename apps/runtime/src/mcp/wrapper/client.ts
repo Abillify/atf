@@ -88,6 +88,7 @@ export {
 } from "./client-errors.js";
 export {
   buildTransactionMeta,
+  REQUIRED_APPROVER_RULE_META_KEY,
 } from "./client-support.js";
 
 // ---------------------------------------------------------------------------
@@ -587,6 +588,10 @@ export class McpWrapper implements McpWrapperService {
 
   async listTools(serverName: string, opts?: { authToken?: string; requestParams?: Record<string, unknown> }): Promise<string[]> {
     return discovery.listTools(this, serverName, opts);
+  }
+
+  async listToolInfos(serverName: string, opts?: { authToken?: string; requestParams?: Record<string, unknown> }): Promise<Array<{ name: string; annotations?: ToolAnnotations }>> {
+    return discovery.listToolInfos(this, serverName, opts);
   }
 
   async _native2026ClientLease(serverName: string, authToken?: string, resolvedUrl?: string): Promise<{ client: Stateless2026Client; release: () => void }> {

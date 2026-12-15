@@ -282,6 +282,55 @@ describe("InMemoryDebugTraceStore — text budgets", () => {
     expect(call?.exec_time_seconds).toBe(2.5);
   });
 
+  it("keeps the effective approver rule on a clamped tool call (WS05-T18)", () => {
+    const store = new InMemoryDebugTraceStore(10);
+    store.startTrace(trace());
+    store.upsertNode(
+      "exec-1",
+      node({
+        tool_calls: [
+          {
+            id: "call-1",
+            name: "erp/update_order",
+            arguments: { note: "n".repeat(5_000) },
+            result: null,
+            is_error: false,
+            called_at: "2026-08-22T10:00:00.100Z",
+            approval_rule: {
+              approvers: { min: 2 },
+              scopes: ["finance:write"],
+              sources: [
+                {
+                  origin: "node",
+                  pattern: "erp/update_order",
+                  rule: { approvers: { min: 2 }, scope: "finance:write" },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+
+    const call = store.getTrace("exec-1")?.nodes[0]?.tool_calls[0];
+    // Metadata rule: the rule is identity/governance data, never free text,
+    // so clamping must carry it unchanged while the argument payload is bound.
+    expect(call?.approval_rule).toEqual({
+      approvers: { min: 2 },
+      scopes: ["finance:write"],
+      sources: [
+        {
+          origin: "node",
+          pattern: "erp/update_order",
+          rule: { approvers: { min: 2 }, scope: "finance:write" },
+        },
+      ],
+    });
+    expect(
+      byteLen((call?.arguments as { note: string } | undefined)?.note ?? ""),
+    ).toBeLessThan(700);
+  });
+
   it("bounds input messages and reports the applied limits", () => {
     const store = new InMemoryDebugTraceStore(10);
     store.startTrace(

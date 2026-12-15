@@ -898,6 +898,7 @@ export const uiEn = {
   "flows.loadingFlows": "Loading flows",
   "flows.registry": "Registry",
   "flowsTab.actions": "Actions",
+  "flowsTab.aibom": "AI-BOM",
   "flowsTab.averageCostPerRunIn": "Average cost per run in the last {range}",
   "flowsTab.averageRunDurationInThe":
     "Average run duration in the last {range}",
@@ -909,6 +910,8 @@ export const uiEn = {
     'Delete flow "{id}"? This removes its draft, published version and history.',
   "flowsTab.downloadTheFlowDefinitionAs":
     "Download the flow definition as JSON",
+  "flowsTab.downloadTheSignedAIBomAs":
+    "Download the signed AI-BOM (CycloneDX 1.6) of this flow as JSON",
   "flowsTab.edit": "Edit",
   "flowsTab.executionsInTheLastRange": "Executions in the last {range}",
   "flowsTab.export": "Export",

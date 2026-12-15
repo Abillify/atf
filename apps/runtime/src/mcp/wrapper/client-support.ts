@@ -40,6 +40,16 @@ function canonicalContractHash(value: string, label: string): string {
   return value.toLowerCase();
 }
 
+/**
+ * `_meta` key carrying the approver rule the Runtime requires for this call's
+ * approval (ADR 0060, WS05-T21). The value is the JSON-encoded
+ * `{approvers, scopes}` claim; a Gate that does not know the key ignores it
+ * and applies its own rule, a knowing Gate takes the stricter of the two.
+ * Must stay in sync with `REQUIRED_APPROVER_RULE_META_KEY` in the Gate.
+ */
+export const REQUIRED_APPROVER_RULE_META_KEY =
+  "transaction/requiredApproverRule";
+
 /** Builds additive MCP metadata understood by v1 peers and ignored by legacy peers. */
 export function buildTransactionMeta(
   invocationId: string,
@@ -114,6 +124,13 @@ export function buildTransactionMeta(
     ...(trace?.spanId !== undefined ? { "transaction/spanId": trace.spanId } : {}),
     ...(trace?.traceparent !== undefined ? { traceparent: trace.traceparent } : {}),
     ...(trace?.deadlineAt !== undefined ? { "transaction/deadlineAt": trace.deadlineAt } : {}),
+    ...(transaction?.requiredApproverRule !== undefined
+      ? {
+          [REQUIRED_APPROVER_RULE_META_KEY]: JSON.stringify(
+            transaction.requiredApproverRule,
+          ),
+        }
+      : {}),
   };
 }
 

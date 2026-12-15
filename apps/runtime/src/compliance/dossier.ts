@@ -259,6 +259,19 @@ const ARCHITECTURAL_GUARANTEES: readonly ArchitecturalGuarantee[] = [
       "historical record breaks the chain from that point forward.",
     reference: "src/observability/audit-log.ts",
   },
+  {
+    topic: "Per-flow AI-BOM (CycloneDX 1.6)",
+    summary:
+      "Every loaded flow revision can be exported as a signed AI-BOM in " +
+      "CycloneDX 1.6 — the models (provider, id, protocol, local flag), prompt " +
+      "file paths with SHA-256 hashes (content never embedded), retrieval " +
+      "collections with embedding facts, tools, policy digests and the last " +
+      "release receipt — served at GET /admin/flows/:id/aibom or via " +
+      "`cli.ts aibom`, and verifiable offline with atf-verify --aibom against " +
+      "the evidence JWKS. Decision receipts optionally bind the AI-BOM content " +
+      "digest, tying one execution's provenance to one inventory.",
+    reference: "docs/adr/0069-an-ai-bill-of-materials-per-flow-revision.md",
+  },
 ];
 
 // ---------------------------------------------------------------------------

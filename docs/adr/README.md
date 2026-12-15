@@ -81,6 +81,8 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0065 | [Deployment manifest as the declared config source](0065-deployment-manifest-as-config-source.md) | Accepted  |
 | 0066 | [Service compatibility window](0066-service-compatibility-window.md) | Accepted  |
 | 0067 | [Symbolic verification of tool policies](0067-symbolic-verification-of-tool-policies.md) | Accepted  |
+| 0069 | [An AI bill of materials per flow revision](0069-an-ai-bill-of-materials-per-flow-revision.md) | Proposed  |
+| 0071 | [Content credentials for generated images](0071-content-credentials-for-generated-images.md) | Proposed  |
 
 ## Conventions
 

@@ -223,10 +223,30 @@ export interface CedarPolicySets {
   argumentApplies: Record<string, string>;
   /** Argument gates a call violates (ids `a<i>.<j>`), forbid-only. */
   argumentViolations: Record<string, string>;
+  /**
+   * Approver-rule declarations that apply to a call (ids `p<i>`, ADR 0060),
+   * permit-only. Unlike the decision set this carries NO first-match
+   * partition: every rule whose tool, context and constraints match is
+   * satisfied at once, because the effective approver rule is the strictest
+   * of ALL matching declarations, not the first one.
+   */
+  approverRules: Record<string, string>;
 }
 
-function policy(effect: "permit" | "forbid", id: string, condition: string): string {
-  return `@id(${cedarString(id)})\n${effect} (principal, action, resource)\nwhen { ${condition} };`;
+/**
+ * Cedar annotation carrying a rule's approver rule as JSON text (ADR 0060).
+ * The annotation is informational — the decision never reads it; the engine
+ * maps a satisfied `p<i>` back to the source rule. It exists so an exported
+ * policy set (`toCedarText`) still says WHO each gated tool needs, which is
+ * what an operator reviewing the Cedar text offline has to see.
+ */
+function approvalAnnotation(rule: ToolAuthzRule): string {
+  if (rule.approval === undefined) return "";
+  return `@atf_approval(${cedarString(JSON.stringify(rule.approval))})\n`;
+}
+
+function policy(effect: "permit" | "forbid", id: string, condition: string, annotation = ""): string {
+  return `@id(${cedarString(id)})\n${annotation}${effect} (principal, action, resource)\nwhen { ${condition} };`;
 }
 
 export function translateToolAuthzPolicy(source: ToolAuthzPolicy): CedarPolicySets {
@@ -240,7 +260,12 @@ export function translateToolAuthzPolicy(source: ToolAuthzPolicy): CedarPolicySe
   source.rules.forEach((rule, i) => {
     const own = ruleCondition(rule);
     const condition = earlier.length === 0 ? own : `${own} && ${earlier.map((c) => `!(${c})`).join(" && ")}`;
-    decision[`r${i}`] = policy(rule.action === "allow" ? "permit" : "forbid", `r${i}`, condition);
+    decision[`r${i}`] = policy(
+      rule.action === "allow" ? "permit" : "forbid",
+      `r${i}`,
+      condition,
+      approvalAnnotation(rule),
+    );
     earlier.push(own);
   });
   decision["default"] = policy(
@@ -260,7 +285,13 @@ export function translateToolAuthzPolicy(source: ToolAuthzPolicy): CedarPolicySe
       argumentViolations[id] = policy("forbid", id, `${applies} && context.argOrigin[${key}] != "trusted"`);
     });
   });
-  return { decision, argumentApplies, argumentViolations };
+
+  const approverRules: Record<string, string> = {};
+  source.rules.forEach((rule, i) => {
+    if (rule.approval === undefined) return;
+    approverRules[`p${i}`] = policy("permit", `p${i}`, ruleCondition(rule));
+  });
+  return { decision, argumentApplies, argumentViolations, approverRules };
 }
 
 /** The decision policies as one Cedar document, for review and external tools. */

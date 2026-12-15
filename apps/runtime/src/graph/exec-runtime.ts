@@ -278,6 +278,20 @@ export interface ExecRuntime {
     args: import("../receipts/types.js").ReceiptInformationFlowArg[],
   ) => void;
   /**
+   * Records the effective approver rule (ADR 0060 point 7, WS05-T18) that
+   * gated one tool call — the rule, its scopes and the declarations it was
+   * derived from — on the owning debug-trace tool call. Called by every
+   * request site right after it resolves the rule, before the gate is
+   * consulted, so a step shows WHO had to decide, not only THAT someone did.
+   * No-op without a debug store.
+   */
+  onToolApprovalRule?: (
+    toolCallId: string,
+    rule: NonNullable<
+      import("../types/debug-trace.js").DebugToolCall["approval_rule"]
+    >,
+  ) => void;
+  /**
    * Optionally wraps one model-initiated tool execution after its effective
    * arguments are known but before journaling or external dispatch. Coverage
    * assignments use this to single-flight semantically identical read-only

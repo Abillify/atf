@@ -156,6 +156,16 @@ with `kind: "proxy_endpoint"` whose id is returned in `X-ATF-Receipt`. Image byt
 tokenized or stored — the receipt records the count and the formats returned. Audio endpoints
 are not offered; see [ROADMAP.md](../ROADMAP.md).
 
+With C2PA marking enabled (`C2PA_MODE`, [ADR-0071](adr/0071-content-credentials-for-generated-images.md)),
+every image answer additionally carries Content Credentials: in `embed` mode the `b64_json`
+items come back with the manifest embedded in the PNG/JPEG/WebP bytes; in `sidecar` mode — and
+for `url` items in either mode, whose bytes ATF does not produce — each item gains an optional
+`c2pa_manifest` field, the external manifest store (base64, `application/c2pa`). The manifest
+links to the `X-ATF-Receipt` id, so a verifier can tie an image back to the governed call. A
+deployment with marking enabled never answers unsigned: if signing is unavailable the call fails
+with 503 and `code: "C2PA_UNAVAILABLE"` instead. See
+[the certificate runbook](runbooks/c2pa-certificates.md) for the URL-item caveat.
+
 Unlike `PROXY_MODELS`, these routes do not run a flow: there is no guardrail pipeline, no
 retrieval and no tool loop, because there is no conversation. That is the trade-off for
 keeping a client's embedding and rerank calls on their existing request shapes.

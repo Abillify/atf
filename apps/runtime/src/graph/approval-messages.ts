@@ -88,6 +88,18 @@ export interface ApprovalMessages {
   signatureRequired: string;
   /** Detail shown when an approval needs a security key. */
   signatureRequiredNote: string;
+  /** Heading shown when the approver rule needs a signed-in second person. */
+  signInRequired: string;
+  /** Detail shown when the approver rule needs a signed-in second person. */
+  signInRequiredNote: string;
+  /** Heading for a vote the approver rule refused (reason follows). */
+  voteRejected: string;
+  /** Heading shown after one vote of a multi-approver rule was recorded. */
+  voteRecorded: string;
+  /** Detail of the partial-quorum state ({received}/{needed}). */
+  voteRecordedNote: string;
+  /** Quorum progress line in the pending widget ({received}/{needed}). */
+  quorumProgress: string;
   /** Heading shown when a decision took effect but was not audited ({decision}). */
   auditEntryMissing: string;
   /** Detail shown when a decision took effect but was not audited. */
@@ -136,6 +148,17 @@ export const APPROVAL_MESSAGES: Record<ApprovalMessageLocale, ApprovalMessages> 
       signatureRequiredNote:
         "An approval must be signed with a security key. Open the approvals " +
         "inbox in Control. Denying it here stays possible.",
+      signInRequired: "Sign-in required",
+      signInRequiredNote:
+        "This approval is decided under a rule a one-click link cannot " +
+        "satisfy. Sign in in Control with an account that is not the " +
+        "requester. Denying it here stays possible.",
+      voteRejected: "Vote not accepted",
+      voteRecorded: "Vote recorded",
+      voteRecordedNote:
+        "{received} of {needed} required approvals received. The action runs " +
+        "only once every approver has decided; it stays denied until then.",
+      quorumProgress: "{received} of {needed} approvals",
       auditEntryMissing: "{decision} — audit entry missing",
       auditEntryMissingNote:
         "The decision took effect, but it could not be recorded in the audit " +
@@ -183,6 +206,18 @@ export const APPROVAL_MESSAGES: Record<ApprovalMessageLocale, ApprovalMessages> 
         "Eine Freigabe muss mit einem Sicherheitsschlüssel unterschrieben " +
         "werden. Öffnen Sie dazu die Freigaben in Control. Ablehnen ist hier " +
         "weiterhin möglich.",
+      signInRequired: "Anmeldung erforderlich",
+      signInRequiredNote:
+        "Diese Freigabe unterliegt einer Regel, die ein Ein-Klick-Link nicht " +
+        "erfüllen kann. Melde dich in Control mit einem Konto an, das nicht " +
+        "die anfragende Person ist. Ablehnen bleibt hier möglich.",
+      voteRejected: "Stimme nicht angenommen",
+      voteRecorded: "Stimme erfasst",
+      voteRecordedNote:
+        "{received} von {needed} erforderlichen Freigaben erfasst. Die " +
+        "Aktion läuft erst, wenn alle Freigebenden entschieden haben; bis " +
+        "dahin bleibt sie abgelehnt.",
+      quorumProgress: "{received} von {needed} Freigaben",
       auditEntryMissing: "{decision} — Audit-Eintrag fehlt",
       auditEntryMissingNote:
         "Die Entscheidung wurde wirksam, konnte aber nicht im Audit-Protokoll " +

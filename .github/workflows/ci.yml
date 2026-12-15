@@ -305,6 +305,42 @@ jobs:
         if: matrix.workspace == '@atf/runtime'
         run: bun run coverage:security
 
+  # WS15-T06 / ADR 0071: the C2PA manifests the runtime builds must be
+  # accepted by the C2PA reference implementation, and a tampered asset must
+  # come back Invalid with assertion.dataHash.mismatch. The c2patool binary
+  # is pinned by release AND checksum; ATF_C2PA_REQUIRE_REFERENCE=1 turns a
+  # missing or wrong-version binary into a hard failure instead of a silent
+  # test skip.
+  c2pa-reference:
+    name: C2PA reference validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      C2PATOOL_VERSION: 0.29.1
+      C2PATOOL_SHA256: 04f801bf0213ea0bc687a75eecf25ee91ba82d8a1e1cd54b6cfedb8fbfcb5ed3
+      ATF_C2PA_REQUIRE_REFERENCE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Install pinned c2patool reference binary
+        run: |
+          archive="$RUNNER_TEMP/c2patool.tar.gz"
+          curl -fsSL -o "$archive" \
+            "https://github.com/contentauth/c2patool/releases/download/v${C2PATOOL_VERSION}/v${C2PATOOL_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${C2PATOOL_SHA256}  ${archive}" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/c2patool-dist"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/c2patool-dist"
+          chmod +x "$RUNNER_TEMP/c2patool-dist/c2patool/c2patool"
+          echo "$RUNNER_TEMP/c2patool-dist/c2patool" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile
+      - name: Reference-validator suite (must not skip)
+        run: bun test ./src/compliance/__tests__/c2pa-reference-validator.test.ts
+        working-directory: apps/runtime
+      - name: atf-verify --c2pa suite (must not skip)
+        run: bun test ./scripts/atf-verify-c2pa.test.ts
+
   # Control's Playwright suite: navigation, SSE, CSP and token exposure, DSAR
   # and the full-page axe sweep (WCAG 2 A/AA, serious and critical). The specs
   # mock the Runtime with page.route, so only the built Control app runs.

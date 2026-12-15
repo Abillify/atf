@@ -33,6 +33,10 @@
 
 import { Hono, type Context } from "hono";
 import { randomUUID } from "node:crypto";
+import {
+  C2PA_UNAVAILABLE_CODE,
+  type C2paImageMarking,
+} from "../compliance/c2pa-sidecar.js";
 import type {
   ProxyEndpointEntry,
   ProxyEndpointKind,
@@ -58,6 +62,7 @@ import {
   issueProxyEndpointReceipt,
   type ProxyEndpointReceiptDeps,
 } from "../receipts/proxy-endpoint-receipt.js";
+import { sha256Hex } from "../receipts/receipt-builder.js";
 import { checkBudget, type AdmissionResult } from "./chat/metering.js";
 import {
   callEmbeddingsUpstream,
@@ -110,6 +115,12 @@ export interface ProxyEndpointsRouterOptions {
   fetchFn?: typeof fetch;
   /** Per-upstream-request timeout; 0 disables. */
   upstreamTimeoutMs?: number;
+  /**
+   * C2PA marking for generated images (WS15-T04, ADR 0071). Absent = the
+   * endpoint answers exactly as before; present = every image item carries a
+   * signed manifest or the request fails visibly with `C2PA_UNAVAILABLE`.
+   */
+  c2pa?: C2paImageMarking;
 }
 
 /** OpenAI-shaped error body — these endpoints are read by OpenAI SDK clients. */
@@ -566,6 +577,15 @@ export function createProxyEndpointsRouter(
         withSignal(upstreamDeps, ctx.req.raw.signal),
       );
       const usage = withUsageFallback(result.usage, [outboundPrompt]);
+      // Only the shape of the answer is hashed — never the image bytes. The
+      // view is a variable because the C2PA manifest carries its hash: the
+      // receipt and the manifest then attest the same answer (ADR 0071).
+      const responseView = JSON.stringify({
+        count: result.data.length,
+        formats: result.data.map((row) =>
+          typeof row["b64_json"] === "string" ? "b64_json" : "url",
+        ),
+      });
       const receiptId = await finalize({
         kind: "images",
         entry,
@@ -576,18 +596,55 @@ export function createProxyEndpointsRouter(
         startedAt,
         usage,
         status: "completed",
-        // Only the shape of the answer is hashed — never the image bytes.
-        responseView: JSON.stringify({
-          count: result.data.length,
-          formats: result.data.map((row) =>
-            typeof row["b64_json"] === "string" ? "b64_json" : "url",
-          ),
-        }),
+        responseView,
       });
-      return ctx.json(
-        { created: result.created, data: result.data },
-        receiptHeader(receiptId),
-      );
+      let data = result.data;
+      if (options.c2pa !== undefined) {
+        // Marking runs after the receipt exists so the manifest can carry the
+        // receipt linkage. A missing receipt id with marking enabled is a
+        // deployment contradiction (signing without attestation); answering
+        // unsigned is not an option, so it fails like any marking failure.
+        if (receiptId === undefined) {
+          logger.error("proxy images: C2PA marking enabled without receipt issuance", {
+            executionId,
+          });
+          return ctx.json(
+            errorBody(
+              "C2PA marking is enabled but this deployment issues no Decision_Receipt; " +
+                "enable receipts or set C2PA_MODE=off.",
+              "server_error",
+              { code: C2PA_UNAVAILABLE_CODE },
+            ),
+            503,
+          );
+        }
+        try {
+          data = await options.c2pa.mark({
+            model: result.upstreamModel ?? entry.model,
+            receiptId,
+            responseHash: sha256Hex(responseView),
+            items: result.data,
+            signal: ctx.req.raw.signal,
+          });
+        } catch (err) {
+          // The upstream call succeeded and is metered/audited by finalize();
+          // only the answer changes. Fail-visible per ADR 0071: an enabled
+          // deployment never returns a silently unsigned image.
+          logger.error("proxy images: C2PA marking failed", {
+            executionId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          return ctx.json(
+            errorBody(
+              err instanceof Error ? err.message : String(err),
+              "server_error",
+              { code: C2PA_UNAVAILABLE_CODE },
+            ),
+            503,
+          );
+        }
+      }
+      return ctx.json({ created: result.created, data }, receiptHeader(receiptId));
     } catch (err) {
       return fail({
         kind: "images",

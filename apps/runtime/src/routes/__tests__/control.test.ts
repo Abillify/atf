@@ -1115,3 +1115,194 @@ describe("four-eyes separation (APPROVAL_REQUIRE_DIFFERENT_APPROVER)", () => {
     expect(outcome.approved).toBe(true);
   });
 });
+
+describe("per-tool approver rules on the control plane (ADR 0060, WS05-T15/T16)", () => {
+  const LINK_SECRET = "quorum-test-secret-at-least-32-chars-long";
+  /** Two verified operators, selected by bearer so one app can take both votes. */
+  const twoOperators = {
+    rbacEnabled: true,
+    authorize: async (auth: string | undefined) => {
+      const actor =
+        auth === "Bearer op-a"
+          ? {
+              name: "Ann",
+              role: "operator" as const,
+              via: "jwt" as const,
+              subjects: ["ann@example.org"],
+            }
+          : {
+              name: "Bob",
+              role: "operator" as const,
+              via: "jwt" as const,
+              subjects: ["bob@example.org"],
+            };
+      return { ok: true, actor };
+    },
+  };
+
+  test("GET /monitoring/approvals reports required rule and quorum progress", async () => {
+    const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 60_000 });
+    const a = app({ approvalGate: gate });
+    void gate.request({
+      executionId: "e1",
+      nodeId: "n1",
+      tool: "erp/update_record",
+      args: {},
+      requesterIds: ["requester@example.org"],
+      tenantId: "t1",
+      rule: { approvers: { min: 2 }, scopes: [] },
+    });
+    const body = (await (await a.request("/monitoring/approvals")).json()) as {
+      pending: Array<{
+        required: { approvers: unknown; scopes: string[] };
+        needed: number;
+        received: number;
+      }>;
+    };
+    expect(body.pending[0]?.required.approvers).toEqual({ min: 2 });
+    expect(body.pending[0]?.needed).toBe(2);
+    expect(body.pending[0]?.received).toBe(0);
+  });
+
+  test("POST records the first operator's approve, the second settles it", async () => {
+    const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 60_000 });
+    const audit = new InMemoryAuditLog();
+    const a = app({ approvalGate: gate, operatorAuth: twoOperators, auditLog: audit });
+    const decision = gate.request({
+      executionId: "e1",
+      nodeId: "n1",
+      tool: "erp/update_record",
+      args: {},
+      requesterIds: ["requester@example.org"],
+      tenantId: "t1",
+      rule: { approvers: { min: 2 }, scopes: [] },
+    });
+    const id = await firstPendingId(gate);
+    const post = (bearer: string) =>
+      a.request(`/monitoring/approvals/${id}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${bearer}`,
+        },
+        body: JSON.stringify({ approved: true }),
+      });
+
+    const first = await post("op-a");
+    expect(first.status).toBe(200);
+    const firstBody = (await first.json()) as {
+      status: string;
+      received: number;
+      needed: number;
+    };
+    expect(firstBody.status).toBe("recorded");
+    expect(firstBody.received).toBe(1);
+    expect(firstBody.needed).toBe(2);
+    expect(await gate.listPending()).toHaveLength(1);
+
+    // Same operator voting again: 409, the quorum still stands at one.
+    const dup = await post("op-a");
+    expect(dup.status).toBe(409);
+
+    const second = await post("op-b");
+    expect(second.status).toBe(200);
+    const secondBody = (await second.json()) as {
+      status: string;
+      approved: boolean;
+    };
+    expect(secondBody.status).toBe("resolved");
+    expect(secondBody.approved).toBe(true);
+    expect((await decision).approved).toBe(true);
+
+    // Evidence (ADR 0060 point 7): the settling audit entry names the rule
+    // and EVERY decider with their time — not only the operator who settled.
+    const resolve = (await audit.list()).find(
+      (r) => r.action === "approvals.resolve" && r.details?.status === "settled",
+    );
+    expect(resolve).toBeDefined();
+    expect(resolve?.details?.rule).toEqual({ approvers: { min: 2 }, scopes: [] });
+    const decisions = resolve?.details?.decisions as
+      | Array<{ by: string; decision: string; at: string }>
+      | undefined;
+    expect(decisions?.map((d) => d.by)).toEqual(["Ann", "Bob"]);
+    expect(decisions?.map((d) => d.decision)).toEqual(["approved", "approved"]);
+    for (const d of decisions ?? []) expect(Date.parse(d.at)).not.toBeNaN();
+  });
+
+  test("a capability link cannot satisfy an `other` rule; deny stays allowed", async () => {
+    const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 60_000 });
+    const a = app({
+      approvalGate: gate,
+      approvalLinkSecret: LINK_SECRET,
+      approvalLinkConfirm: false,
+    });
+    void gate.request({
+      executionId: "e1",
+      nodeId: "n1",
+      tool: "erp/update_record",
+      args: {},
+      requesterIds: ["requester@example.org"],
+      tenantId: "t1",
+      rule: { approvers: "other", scopes: [] },
+    });
+    const id = await firstPendingId(gate);
+    const token = signApprovalLinkToken(id, LINK_SECRET, Date.now() + 60_000);
+
+    const approve = await a.request(
+      `/monitoring/approvals/${id}/decide?decision=approved&token=${encodeURIComponent(token)}`,
+    );
+    expect(approve.status).toBe(403);
+    expect(await approve.text()).toContain("Sign-in required");
+    expect(await gate.listPending()).toHaveLength(1);
+
+    const deny = await a.request(
+      `/monitoring/approvals/${id}/decide?decision=denied&token=${encodeURIComponent(token)}`,
+    );
+    expect(deny.status).toBe(200);
+    const resolved = await gate.getResolved(id);
+    expect(resolved?.approved).toBe(false);
+  });
+
+  test("the widget shows the quorum progress line while more votes are needed", async () => {
+    const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 60_000 });
+    // operatorAuth so the POST vote carries a verified subject — an `other`
+    // rule refuses the anonymous open plane by design.
+    const a = app({
+      approvalGate: gate,
+      operatorAuth: twoOperators,
+      approvalLinkSecret: LINK_SECRET,
+      approvalLinkConfirm: false,
+    });
+    void gate.request({
+      executionId: "e1",
+      nodeId: "n1",
+      tool: "erp/update_record",
+      args: {},
+      requesterIds: ["requester@example.org"],
+      tenantId: "t1",
+      rule: { approvers: { min: 2 }, scopes: [] },
+    });
+    const id = await firstPendingId(gate);
+    const token = signApprovalLinkToken(id, LINK_SECRET, Date.now() + 60_000);
+    const widget = async () =>
+      (
+        await a.request(
+          `/monitoring/approvals/${id}/widget?token=${encodeURIComponent(token)}`,
+        )
+      ).text();
+
+    expect(await widget()).toContain("0 of 2 approvals");
+
+    // A recorded (but not settling) vote moves the progress line.
+    const vote = await a.request(`/monitoring/approvals/${id}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer op-a",
+      },
+      body: JSON.stringify({ approved: true }),
+    });
+    expect(((await vote.json()) as { status: string }).status).toBe("recorded");
+    expect(await widget()).toContain("1 of 2 approvals");
+  });
+});

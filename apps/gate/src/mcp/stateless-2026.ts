@@ -34,6 +34,15 @@ import {
 } from "./governance.ts";
 import { evidenceActionContractHash } from "./evidence-contract.ts";
 import {
+  REQUIRED_APPROVER_RULE_META_KEY,
+  admitGateVote,
+  combineGateApproverRules,
+  gateQuorumNeeded,
+  parseTransmittedApproverRule,
+  type GateApprovalVote,
+  type GateEffectiveRule,
+} from "./approver-rule.ts";
+import {
   MemoryPendingApprovalStore,
   type PendingApproval,
   type PendingApprovalStoreLike,
@@ -172,6 +181,7 @@ export function createStateless2026Router(deps: StatelessDeps): Router {
     tool: string,
     args: Record<string, unknown>,
     evidenceContractHash?: string,
+    metadata: Record<string, unknown> = {},
   ): Promise<Record<string, unknown>> => {
     const policy = deps.policyRef
       ? deps.policyRef.current
@@ -208,7 +218,37 @@ export function createStateless2026Router(deps: StatelessDeps): Router {
         throw new Error("Approval lookup returned no matching result");
       lookup = (rows?.[0] as Record<string, unknown> | undefined) ?? lookupResult.structuredContent ?? {};
     }
-    const pending = await pendingStore.create(approvalOwner(ctx), ctx.tenantId, tool, args, evidenceContractHash);
+    // ADR 0060 (WS05-T20/T21): the effective approver rule is the strictest
+    // of the matched policy rule's declaration, the rule the caller
+    // transmitted in request metadata, and the service default (the
+    // `requireDifferentApprover` switch). The rule is stored on the pending
+    // entry ONLY when a declaration exists — without one the resolver keeps
+    // the exact pre-ADR-0060 single-resolver flow.
+    const own =
+      rule?.approval?.approvers !== undefined
+        ? {
+            approvers: rule.approval.approvers,
+            ...(rule.approval.scope !== undefined ? { scope: rule.approval.scope } : {}),
+          }
+        : undefined;
+    const transmitted = parseTransmittedApproverRule(metadata[REQUIRED_APPROVER_RULE_META_KEY]);
+    let effectiveRule: GateEffectiveRule | undefined;
+    if (own !== undefined || transmitted !== undefined) {
+      effectiveRule = combineGateApproverRules({
+        own,
+        ...(transmitted !== undefined ? { transmitted } : {}),
+        requireDifferentApprover: deps.policies?.approval.requireDifferentApprover === true,
+        approverScope: deps.policies?.approval.approverScope ?? "approvals:resolve",
+      });
+    }
+    const pending = await pendingStore.create(
+      approvalOwner(ctx),
+      ctx.tenantId,
+      tool,
+      args,
+      evidenceContractHash,
+      effectiveRule,
+    );
     bus.publish({
       tenantId: ctx.tenantId,
       type: "approval_requested",
@@ -452,14 +492,26 @@ export function createStateless2026Router(deps: StatelessDeps): Router {
         // WHO resolves is the verified identity, never a client-supplied string:
         // `params.approver` is kept only as a display label next to it.
         const resolver = ctx.subject;
+        const resolverKey = approvalOwner(ctx);
         const declaredApprover = typeof params.approver === "string" ? params.approver.trim() : undefined;
         const requestState = String(params.requestState);
-        let pending: PendingApproval | undefined;
-        if (deps.policies?.approval.requireDifferentApprover === true) {
-          const candidate = await pendingStore.peek(requestState);
-          if (!candidate || candidate.tenantId !== ctx.tenantId)
+        const candidate = await pendingStore.peek(requestState);
+        if (!candidate || candidate.tenantId !== ctx.tenantId)
+          return error(res, 404, body.id, -32004, "Approval request not found or expired");
+        if (candidate.rule !== undefined) {
+          // ADR 0060 fold path (WS05-T20): the vote is admitted against the
+          // effective rule, recorded atomically (one per principal), and the
+          // entry settles on the first denial or the quorum of distinct
+          // approvals. Only the settling vote mints the one-shot token.
+          const rejection = admitGateVote(
+            candidate.rule,
+            { owner: candidate.owner },
+            { key: resolverKey, scopes: ctx.scopes },
+            decision,
+          );
+          if (rejection === "not_visible")
             return error(res, 404, body.id, -32004, "Approval request not found or expired");
-          if (candidate.owner === approvalOwner(ctx))
+          if (rejection === "self_not_allowed")
             return error(
               res,
               403,
@@ -467,75 +519,201 @@ export function createStateless2026Router(deps: StatelessDeps): Router {
               -32003,
               "This approval must be resolved by a different principal than the one that requested it",
             );
-          const approverScope = deps.policies.approval.approverScope;
-          if (!ctx.scopes.includes(approverScope))
-            return error(res, 403, body.id, -32003, `Resolving approvals requires the scope ${approverScope}`);
-          pending = await pendingStore.takeForeign(requestState);
-        } else {
-          pending = await pendingStore.take(requestState, approvalOwner(ctx));
-        }
-        if (!pending) return error(res, 404, body.id, -32004, "Approval request not found or expired");
-        // Exactly one resolution per request, also across replicas: a second
-        // concurrent resolve finds the request already claimed.
-        if (!(await pendingStore.claim(pending.requestState, pending.expiresAt)))
-          return error(res, 404, body.id, -32004, "Approval request not found or expired");
-        bus.publish({
-          tenantId: ctx.tenantId,
-          type: "approval_resolved",
-          username: ctx.username,
-          subject: ctx.subject,
-          authMethod: ctx.method,
-          tool: pending.tool,
-          status: decision,
-          meta: {
-            requestState: pending.requestState,
+          if (rejection === "missing_scope") {
+            const missingScope = candidate.rule.scopes.find((scope) => !ctx.scopes.includes(scope));
+            return error(
+              res,
+              403,
+              body.id,
+              -32003,
+              `Resolving approvals requires the scope ${missingScope}`,
+            );
+          }
+          const vote: GateApprovalVote = {
+            key: resolverKey,
+            subject: resolver,
+            tenant: ctx.tenantId,
+            scopes: [...ctx.scopes],
+            decision,
+            at: new Date().toISOString(),
+          };
+          const recorded = await pendingStore.recordDecision(
+            requestState,
+            vote,
+            gateQuorumNeeded(candidate.rule.approvers),
+          );
+          // not_found / settled / concurrent all read as "no longer
+          // resolvable here" — the same answers the legacy take/claim gives.
+          if (recorded.status !== "recorded")
+            return error(res, 404, body.id, -32004, "Approval request not found or expired");
+          const { outcome } = recorded;
+          const auditMeta = {
+            requestState,
             decision,
             approver: resolver,
             ...(declaredApprover !== undefined && declaredApprover !== resolver ? { declaredApprover } : {}),
-            selfResolved: pending.owner === approvalOwner(ctx),
-          },
-        });
-        if (decision === "denied") {
-          await pendingStore.markResolved(pending.requestState, "denied");
-          result = envelope(serverInfo, { requestState: pending.requestState, decision: "denied" });
+            selfResolved: candidate.owner === resolverKey,
+            quorum: { state: outcome.state, needed: outcome.needed, received: outcome.received },
+          };
+          if (outcome.state === "pending") {
+            // Partial quorum: the vote is recorded, the request stays pending
+            // for the remaining approvers. `approval_resolved` with status
+            // `pending` is the audit record of one counted vote.
+            bus.publish({
+              tenantId: ctx.tenantId,
+              type: "approval_resolved",
+              username: ctx.username,
+              subject: ctx.subject,
+              authMethod: ctx.method,
+              tool: candidate.tool,
+              status: "pending",
+              meta: auditMeta,
+            });
+            result = envelope(serverInfo, {
+              requestState,
+              decision,
+              quorum: { state: "pending", needed: outcome.needed, received: outcome.received },
+            });
+          } else if (outcome.state === "denied") {
+            bus.publish({
+              tenantId: ctx.tenantId,
+              type: "approval_resolved",
+              username: ctx.username,
+              subject: ctx.subject,
+              authMethod: ctx.method,
+              tool: candidate.tool,
+              status: "denied",
+              meta: auditMeta,
+            });
+            await pendingStore.markResolved(requestState, "denied");
+            result = envelope(serverInfo, { requestState, decision: "denied" });
+          } else {
+            if (!secret && !signingKey) throw new Error("Approval service is not configured");
+            const approvalToken = await mintApprovalToken({
+              subject: candidate.owner,
+              tool: candidate.tool,
+              argsFingerprint: candidate.fingerprint,
+              requestState,
+              ...(candidate.evidenceContractHash !== undefined
+                ? { evidenceContractHash: candidate.evidenceContractHash }
+                : {}),
+              approver: resolver,
+              approverOwner: resolverKey,
+              secret: secret ?? "",
+              ...(signingKey !== undefined ? { signingKey } : {}),
+              ttlMs: deps.policies?.approval.ttlMs ?? 300_000,
+            });
+            await pendingStore.markResolved(requestState, "approved", approvalToken);
+            bus.publish({
+              tenantId: ctx.tenantId,
+              type: "approval_resolved",
+              username: ctx.username,
+              subject: ctx.subject,
+              authMethod: ctx.method,
+              tool: candidate.tool,
+              status: "approved",
+              meta: auditMeta,
+            });
+            result = envelope(serverInfo, {
+              requestState,
+              decision: "approved",
+              approvalToken,
+              tokenMetaKey: APPROVAL_TOKEN_META_KEY,
+            });
+          }
         } else {
-          if (!secret && !signingKey) throw new Error("Approval service is not configured");
-          const approvalToken = await mintApprovalToken({
-            subject: pending.owner,
+          // Legacy single-resolver flow — the exact pre-ADR-0060 behaviour
+          // for requests without an approver-rule declaration.
+          let pending: PendingApproval | undefined;
+          if (deps.policies?.approval.requireDifferentApprover === true) {
+            if (candidate.owner === resolverKey)
+              return error(
+                res,
+                403,
+                body.id,
+                -32003,
+                "This approval must be resolved by a different principal than the one that requested it",
+              );
+            const approverScope = deps.policies.approval.approverScope;
+            if (!ctx.scopes.includes(approverScope))
+              return error(res, 403, body.id, -32003, `Resolving approvals requires the scope ${approverScope}`);
+            pending = await pendingStore.takeForeign(requestState);
+          } else {
+            pending = await pendingStore.take(requestState, resolverKey);
+          }
+          if (!pending) return error(res, 404, body.id, -32004, "Approval request not found or expired");
+          // Exactly one resolution per request, also across replicas: a second
+          // concurrent resolve finds the request already claimed.
+          if (!(await pendingStore.claim(pending.requestState, pending.expiresAt)))
+            return error(res, 404, body.id, -32004, "Approval request not found or expired");
+          bus.publish({
+            tenantId: ctx.tenantId,
+            type: "approval_resolved",
+            username: ctx.username,
+            subject: ctx.subject,
+            authMethod: ctx.method,
             tool: pending.tool,
-            argsFingerprint: pending.fingerprint,
-            requestState: pending.requestState,
-            ...(pending.evidenceContractHash !== undefined
-              ? { evidenceContractHash: pending.evidenceContractHash }
-              : {}),
-            approver: resolver,
-            approverOwner: approvalOwner(ctx),
-            secret: secret ?? "",
-            ...(signingKey !== undefined ? { signingKey } : {}),
-            ttlMs: deps.policies?.approval.ttlMs ?? 300_000,
+            status: decision,
+            meta: {
+              requestState: pending.requestState,
+              decision,
+              approver: resolver,
+              ...(declaredApprover !== undefined && declaredApprover !== resolver ? { declaredApprover } : {}),
+              selfResolved: pending.owner === resolverKey,
+            },
           });
-          // The requester can pick the one-shot token up via approvals/get;
-          // the response to the approver stays as-is (backwards compatible).
-          await pendingStore.markResolved(pending.requestState, "approved", approvalToken);
-          result = envelope(serverInfo, {
-            requestState: pending.requestState,
-            decision: "approved",
-            approvalToken,
-            tokenMetaKey: APPROVAL_TOKEN_META_KEY,
-          });
+          if (decision === "denied") {
+            await pendingStore.markResolved(pending.requestState, "denied");
+            result = envelope(serverInfo, { requestState: pending.requestState, decision: "denied" });
+          } else {
+            if (!secret && !signingKey) throw new Error("Approval service is not configured");
+            const approvalToken = await mintApprovalToken({
+              subject: pending.owner,
+              tool: pending.tool,
+              argsFingerprint: pending.fingerprint,
+              requestState: pending.requestState,
+              ...(pending.evidenceContractHash !== undefined
+                ? { evidenceContractHash: pending.evidenceContractHash }
+                : {}),
+              approver: resolver,
+              approverOwner: resolverKey,
+              secret: secret ?? "",
+              ...(signingKey !== undefined ? { signingKey } : {}),
+              ttlMs: deps.policies?.approval.ttlMs ?? 300_000,
+            });
+            // The requester can pick the one-shot token up via approvals/get;
+            // the response to the approver stays as-is (backwards compatible).
+            await pendingStore.markResolved(pending.requestState, "approved", approvalToken);
+            result = envelope(serverInfo, {
+              requestState: pending.requestState,
+              decision: "approved",
+              approvalToken,
+              tokenMetaKey: APPROVAL_TOKEN_META_KEY,
+            });
+          }
         }
       } else if (
         method === "io.modelcontextprotocol/approvals/list" &&
         deps.authorizationEnabled !== false
       ) {
         const approverScope = deps.policies?.approval.approverScope;
-        const isApprover = deps.policies?.approval.requireDifferentApprover === true
+        const serviceApprover = deps.policies?.approval.requireDifferentApprover === true
           && approverScope !== undefined
           && ctx.scopes.includes(approverScope);
         const caller = approvalOwner(ctx);
+        // Rule-carrying requests (ADR 0060) are visible to every principal
+        // that holds all of the rule's scopes — the service switch does not
+        // gate them, otherwise a per-rule `{min:2}` would be undiscoverable
+        // while `requireDifferentApprover` stays off. Under `self` only the
+        // requester resolves, so only the requester sees it.
+        const mayApproveEntry = (entry: PendingApproval): boolean => {
+          if (entry.rule === undefined) return serviceApprover;
+          if (entry.rule.approvers === "self") return false;
+          return entry.rule.scopes.every((scope) => ctx.scopes.includes(scope));
+        };
         const page = await pendingStore.list(
           ctx.tenantId,
-          (entry) => entry.owner === caller || isApprover,
+          (entry) => entry.owner === caller || mayApproveEntry(entry),
           params.cursor === undefined ? undefined : String(params.cursor),
         );
         result = envelope(serverInfo, {
@@ -595,6 +773,7 @@ export function createStateless2026Router(deps: StatelessDeps): Router {
                       callInput.name,
                       callInput.arguments,
                     ),
+                    callInput._meta,
                   ),
                 ],
               _meta: { serverInfo },
@@ -640,6 +819,7 @@ export function createStateless2026Router(deps: StatelessDeps): Router {
                       callInput.name,
                       callInput.arguments,
                     ),
+                    callInput._meta,
                   ),
                 ],
                 _meta: { serverInfo },

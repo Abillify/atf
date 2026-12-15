@@ -254,6 +254,16 @@ export async function setupLlmTools(params: {
               JSON.stringify(args),
             );
           },
+          ...(runtime.onToolApprovalRule !== undefined
+            ? {
+                onToolApprovalRule: (
+                  toolCallId: string,
+                  rule: NonNullable<
+                    import("../../types/debug-trace.js").DebugToolCall["approval_rule"]
+                  >,
+                ) => runtime.onToolApprovalRule?.(toolCallId, rule),
+              }
+            : {}),
           ...(loopGuardedExecuteToolCall !== undefined
             ? { executeToolCall: loopGuardedExecuteToolCall }
             : {}),

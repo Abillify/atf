@@ -6,7 +6,7 @@
  */
 
 import { describe, test, expect } from "bun:test";
-import { checkCompliancePolicyRequirement, checkProductionReadiness, type AppConfig } from "../index.js";
+import { checkApprovalRuleFindings, checkCompliancePolicyRequirement, checkProductionReadiness, type AppConfig } from "../index.js";
 
 function baseConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
@@ -1624,6 +1624,17 @@ describe("COMPLIANCE_POLICY_REQUIRED in the readiness gate", () => {
     expect(checkCompliancePolicyRequirement({ appEnv: "production", compliancePolicyRequired: true }, false).fatal).toHaveLength(1);
     expect(checkCompliancePolicyRequirement({ appEnv: "development", compliancePolicyRequired: true }, false).warnings).toHaveLength(1);
     expect(checkCompliancePolicyRequirement({ appEnv: "production", compliancePolicyRequired: true }, true)).toEqual({ fatal: [], warnings: [] });
+  });
+
+  test("checkApprovalRuleFindings splits fatal from warnings", () => {
+    expect(checkApprovalRuleFindings([])).toEqual({ fatal: [], warnings: [] });
+    const r = checkApprovalRuleFindings([
+      { message: "load error", fatal: true },
+      { message: "soft finding", fatal: false },
+      { message: "another load error", fatal: true },
+    ]);
+    expect(r.fatal).toEqual(["load error", "another load error"]);
+    expect(r.warnings).toEqual(["soft finding"]);
   });
 });
 

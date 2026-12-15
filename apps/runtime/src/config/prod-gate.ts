@@ -75,6 +75,33 @@ export function checkCompliancePolicyRequirement(
 }
 
 // ---------------------------------------------------------------------------
+// checkApprovalRuleFindings
+// ---------------------------------------------------------------------------
+
+/**
+ * Fold the approver-rule scan (ADR 0060 Punkt 8, WS05-T14/T27/T28) into the
+ * readiness result. The scan itself is pure and lives in
+ * `graph/approval-rule-scan.ts`; it needs the loaded flows, so it runs after
+ * the flow parser starts — later than the config-only gate. This function
+ * turns its findings into the same `{fatal, warnings}` shape the startup
+ * already handles: a finding marked fatal (load error: `{min:n}` without a
+ * gate, unsatisfiable scope; or the tainted-write finding under
+ * `APPROVAL_ENFORCEMENT_LEVEL=strict` in production) aborts the start,
+ * everything else warns.
+ */
+export function checkApprovalRuleFindings(
+  findings: readonly { message: string; fatal: boolean }[],
+): { fatal: string[]; warnings: string[] } {
+  const fatal: string[] = [];
+  const warnings: string[] = [];
+  for (const f of findings) {
+    if (f.fatal) fatal.push(f.message);
+    else warnings.push(f.message);
+  }
+  return { fatal, warnings };
+}
+
+// ---------------------------------------------------------------------------
 // checkProductionReadiness
 // ---------------------------------------------------------------------------
 

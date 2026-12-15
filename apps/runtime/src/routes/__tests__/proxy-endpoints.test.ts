@@ -22,6 +22,8 @@ import {
   exportEd25519RawPublicKey,
 } from "@atf/security-kit";
 
+import type { C2paImageMarking } from "../../compliance/c2pa-sidecar.js";
+import { sha256Hex } from "../../receipts/receipt-builder.js";
 import type { ProxyEndpointEntry, ProxyEndpointKind } from "../../config/proxy-endpoints.js";
 import { setProviderRegistry } from "../../config/providers.js";
 import type { PiiVault } from "../../graph/pii-vault.js";
@@ -182,6 +184,7 @@ function harness(
     vault?: PiiVault;
     signingKey?: ReceiptSigningKey;
     withoutReceipts?: boolean;
+    c2pa?: C2paImageMarking;
   } = {},
 ): Harness {
   registerProviders();
@@ -232,6 +235,7 @@ function harness(
           getToolAuthzHash: () => "a".repeat(64),
           getCompliancePolicy: () => undefined,
         }),
+    ...(options.c2pa !== undefined ? { c2pa: options.c2pa } : {}),
     fetchFn,
   };
   const app = new Hono<AuthContext>();
@@ -414,6 +418,125 @@ describe("POST /v1/images/generations", () => {
       ).status,
     ).toBe(400);
     expect(h.calls).toHaveLength(0);
+  });
+});
+
+describe("POST /v1/images/generations with C2PA marking (WS15-T04)", () => {
+  /** A marking stub that records its arguments and rewrites the items. */
+  function stubMarking(
+    transform: (
+      item: Record<string, unknown>,
+    ) => Record<string, unknown>,
+  ): { c2pa: C2paImageMarking; calls: { model: string; receiptId: string; responseHash?: string }[] } {
+    const calls: {
+      model: string;
+      receiptId: string;
+      responseHash?: string;
+    }[] = [];
+    const c2pa: C2paImageMarking = {
+      mode: "embed",
+      mark: async (args) => {
+        calls.push({
+          model: args.model,
+          receiptId: args.receiptId,
+          ...(args.responseHash !== undefined ? { responseHash: args.responseHash } : {}),
+        });
+        return args.items.map((item) => transform(item));
+      },
+    };
+    return { c2pa, calls };
+  }
+
+  const imagesResponse = () =>
+    json({
+      created: 1700000000,
+      data: [{ b64_json: "AAECAw==" }],
+      usage: { total_tokens: 1000 },
+    });
+
+  test("the marked bytes replace the upstream answer and the manifest sees the receipt", async () => {
+    const signingKey = await makeSigningKey();
+    const { c2pa, calls } = stubMarking((item) => ({
+      ...item,
+      b64_json: "U0lHTkVE",
+    }));
+    const h = harness({ respond: imagesResponse, signingKey, c2pa });
+    const res = await h.app.fetch(
+      post("/v1/images/generations", { model: "draw-pro", prompt: "a red fox" }),
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: Record<string, unknown>[] };
+    expect(body.data).toEqual([{ b64_json: "U0lHTkVE" }]);
+    // The stub saw the mapped model and the receipt this very request created.
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.model).toBe("draw-model");
+    const receiptId = res.headers.get("X-ATF-Receipt");
+    expect(receiptId).toBeTruthy();
+    expect(calls[0]?.receiptId).toBe(receiptId as string);
+    // The hash binds the manifest to the same response view the receipt sealed.
+    const expectedView = JSON.stringify({ count: 1, formats: ["b64_json"] });
+    expect(calls[0]?.responseHash).toBe(sha256Hex(expectedView));
+    // And the receipt really exists in the store under that id.
+    expect(receiptsFor(h.receiptStore, h.auditEntries).length).toBeGreaterThan(0);
+  });
+
+  test("a sidecar-mode stub adds c2pa_manifest without touching the bytes", async () => {
+    const signingKey = await makeSigningKey();
+    const { c2pa } = stubMarking((item) => ({ ...item, c2pa_manifest: "TUFO" }));
+    const h = harness({ respond: imagesResponse, signingKey, c2pa });
+    const res = await h.app.fetch(
+      post("/v1/images/generations", { model: "draw-pro", prompt: "a red fox" }),
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: Record<string, unknown>[] };
+    expect(body.data).toEqual([{ b64_json: "AAECAw==", c2pa_manifest: "TUFO" }]);
+  });
+
+  test("a marking failure answers 503 C2PA_UNAVAILABLE, never an unsigned image", async () => {
+    const signingKey = await makeSigningKey();
+    const c2pa: C2paImageMarking = {
+      mode: "embed",
+      mark: async () => {
+        throw new Error("the C2PA sidecar is not reachable on /run/atf-c2pa/c2pa.sock");
+      },
+    };
+    const h = harness({ respond: imagesResponse, signingKey, c2pa });
+    const res = await h.app.fetch(
+      post("/v1/images/generations", { model: "draw-pro", prompt: "a red fox" }),
+    );
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as { error: { code?: string; message?: string } };
+    expect(body.error.code).toBe("C2PA_UNAVAILABLE");
+    expect(body.error.message).toContain("not reachable");
+    // The upstream call did happen (it is metered), but its bytes never reach
+    // the client while marking is enabled.
+    expect(h.calls).toHaveLength(1);
+    expect(JSON.stringify(body)).not.toContain("AAECAw==");
+  });
+
+  test("marking without receipt issuance is a deployment contradiction and fails", async () => {
+    const { c2pa, calls } = stubMarking((item) => item);
+    const h = harness({ respond: imagesResponse, withoutReceipts: true, c2pa });
+    const res = await h.app.fetch(
+      post("/v1/images/generations", { model: "draw-pro", prompt: "a red fox" }),
+    );
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as { error: { code?: string } };
+    expect(body.error.code).toBe("C2PA_UNAVAILABLE");
+    // Nothing was marked — the contradiction is caught before marking runs.
+    expect(calls).toHaveLength(0);
+  });
+
+  test("without the c2pa option the route stays byte-for-byte OpenAI-compatible", async () => {
+    const signingKey = await makeSigningKey();
+    const h = harness({ respond: imagesResponse, signingKey });
+    const res = await h.app.fetch(
+      post("/v1/images/generations", { model: "draw-pro", prompt: "a red fox" }),
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body["data"]).toEqual([{ b64_json: "AAECAw==" }]);
+    expect(JSON.stringify(body)).not.toContain("c2pa_manifest");
   });
 });
 

@@ -32,7 +32,12 @@ import {
   signApprovalLinkToken,
 } from "../approval-link.js";
 import { approvalMessages } from "../approval-messages.js";
-import type { PendingApproval } from "../approval-gate.js";
+import {
+  approvalRequesterOf,
+  effectiveRuleOf,
+  type PendingApproval,
+} from "../approval-gate.js";
+import { quorumSummary } from "../approver-quorum.js";
 import { makeToolCallChunk } from "../exec-runtime.js";
 import type { ExecRuntime } from "../exec-runtime.js";
 import { estimateCost } from "../../observability/cost.js";
@@ -330,6 +335,32 @@ export function createToolCallbacks(deps: {
       }
     };
 
+    // --- Effective approver rule (ADR 0060 point 7, WS05-T18) ---
+    // Same parking-lot shape as the two above. Every request site calls
+    // `onToolCall` BEFORE it consults the gate, so the debug call normally
+    // exists by the time the rule is known and the write lands immediately;
+    // the map covers the ordering where it does not.
+    type ApprovalRuleTrace = NonNullable<DebugToolCall["approval_rule"]>;
+    const pendingToolApprovalRule = new Map<string, ApprovalRuleTrace>();
+    const recordToolApprovalRule = (
+      toolCallId: string,
+      rule: ApprovalRuleTrace,
+    ): void => {
+      pendingToolApprovalRule.set(toolCallId, rule);
+      if (getDebugStore() === undefined) return;
+      const ownerNodeId = toolCallOwnerNodeIds.get(toolCallId);
+      const call =
+        ownerNodeId === undefined
+          ? undefined
+          : nodeDebugToolCalls
+              .get(ownerNodeId)
+              ?.findLast((item) => item.id === toolCallId);
+      if (call !== undefined) {
+        call.approval_rule = rule;
+        pendingToolApprovalRule.delete(toolCallId);
+      }
+    };
+
     const onToolCall = async (
       toolCallId: string,
       toolName: string,
@@ -405,9 +436,13 @@ export function createToolCallbacks(deps: {
                   pendingToolArgumentPolicy.get(toolCallId),
               }
             : {}),
+          ...(pendingToolApprovalRule.has(toolCallId)
+            ? { approval_rule: pendingToolApprovalRule.get(toolCallId) }
+            : {}),
         });
         pendingToolTraceMetadata.delete(toolCallId);
         pendingToolArgumentPolicy.delete(toolCallId);
+        pendingToolApprovalRule.delete(toolCallId);
         nodeDebugToolCalls.set(activeNodeId, debugCalls);
       }
       // The initial line carries NO argument payload: at this moment only the
@@ -920,6 +955,18 @@ export function createToolCallbacks(deps: {
             `>\n` +
             `> [✅ ${msg.approve}](${approveUrl}) | [🚫 ${msg.deny}](${denyUrl})\n\n`;
 
+      // The effective rule + quorum state belong on the event so a client
+      // can render "1 of 2" from the first chunk (ADR 0060). Same derivation
+      // as the control-plane list and `/mine`.
+      const serviceDefault =
+        getRuntime().approvalGate?.serviceDefaultRule ??
+        ({ approvers: "self" } as const);
+      const rule = effectiveRuleOf(pending.rule, serviceDefault);
+      const { needed, received } = quorumSummary(
+        rule,
+        approvalRequesterOf(pending),
+        pending.decisions ?? [],
+      );
       void (async () => {
         try {
           await getRuntime().onToken(
@@ -945,8 +992,11 @@ export function createToolCallbacks(deps: {
               ? { tenant_id: pending.tenantId }
               : {}),
             requested_at: pending.requestedAt,
+            required: { approvers: rule.approvers, scopes: rule.scopes },
+            needed,
+            received,
           },
-        } as ChatCompletionChunk);
+        });
       })();
     };
 
@@ -956,6 +1006,7 @@ export function createToolCallbacks(deps: {
     emitToolNodeEnd,
     mergeToolTraceMetadata,
     recordToolArgumentPolicy,
+    recordToolApprovalRule,
     onToolCall,
     onToolEffectiveArgs,
     onClientToolCall,

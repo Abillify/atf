@@ -13,7 +13,11 @@
 
 import { describe, it, expect } from "bun:test";
 import { buildAiTools } from "../agent-tools.js";
-import { toolRequiresApproval, approvalOwnerKey } from "../approval-gate.js";
+import {
+  approvalOwnerKey,
+  nodeApprovalList,
+  toolRequiresApproval,
+} from "../approval-gate.js";
 import type { McpWrapperService } from "../../mcp/mcp-wrapper.js";
 import type { FlowNode } from "../../types/flow.js";
 import type { RequestContext } from "../../types/monitoring.js";
@@ -68,11 +72,7 @@ function gate(
       globalPatterns: patterns,
       timeoutMs: 5000,
       requires: (toolRef: string, cfg: Record<string, unknown> | undefined) =>
-        toolRequiresApproval(
-          toolRef,
-          Array.isArray(cfg?.requiresApproval) ? (cfg.requiresApproval as string[]) : undefined,
-          patterns,
-        ),
+        toolRequiresApproval(toolRef, nodeApprovalList(cfg), patterns),
       request: async (request: Record<string, unknown>) => {
         requests.push(request);
         return decide(request);
@@ -205,6 +205,71 @@ describe("buildAiTools — local pre-action approval", () => {
     await executeOnlyTool(tools, {});
     expect(g.requests).toHaveLength(1);
     expect(g.requests[0]).toMatchObject({ title: "Server" });
+  });
+
+  it("reports the effective approver rule for the gated call (WS05-T18)", async () => {
+    const mcp = fakeMcp(async () => ({ content: "ok" }) as McpResult);
+    const g = gate([], () => ({ approved: true, by: "max" }));
+    const traced: Array<{
+      toolCallId: string;
+      rule: { approvers: unknown; scopes: string[] };
+    }> = [];
+    const withRule: FlowNode = {
+      ...node,
+      config: {
+        requiresApproval: [
+          {
+            tool: "update_record",
+            approval: { approvers: { min: 2 }, scope: "finance:write" },
+          },
+        ],
+      },
+    };
+    const { tools } = await buildAiTools(
+      withRule,
+      mcp,
+      CTX,
+      { gate: g.gate } as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        onToolApprovalRule: (toolCallId: string, rule: never) => {
+          traced.push({ toolCallId, rule: rule as never });
+        },
+      } as never,
+    );
+
+    expect(await executeOnlyTool(tools, { id: 7 })).toBe("ok");
+    expect(traced).toHaveLength(1);
+    expect(traced[0]?.toolCallId).toBe("tool-call-1");
+    expect(traced[0]?.rule.approvers).toEqual({ min: 2 });
+    expect(traced[0]?.rule.scopes).toEqual(["finance:write"]);
+  });
+
+  it("reports no rule when the call is not gated (WS05-T18)", async () => {
+    const mcp = fakeMcp(async () => ({ content: "ok" }) as McpResult);
+    const g = gate(["erp/close_*"], () => ({ approved: true }));
+    const traced: unknown[] = [];
+    const { tools } = await buildAiTools(
+      node,
+      mcp,
+      CTX,
+      { gate: g.gate } as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        onToolApprovalRule: (toolCallId: string, rule: never) => {
+          traced.push({ toolCallId, rule });
+        },
+      } as never,
+    );
+
+    expect(await executeOnlyTool(tools, {})).toBe("ok");
+    expect(traced).toHaveLength(0);
   });
 });
 

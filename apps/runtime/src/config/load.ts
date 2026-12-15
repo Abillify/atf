@@ -27,6 +27,10 @@ import {
   setProviderRegistry,
 } from "./providers.js";
 import { parseFlowFile, resolveConfigFile } from "../util/parse-flow-file.js";
+import {
+  C2paCredentialError,
+  parseC2paSigningCredentials,
+} from "../compliance/c2pa-credentials.js";
 
 /**
  * Collects every provider reference in the parsed environment by walking the
@@ -82,6 +86,7 @@ export const RUNTIME_SECRET_VARS = [
   "RECEIPT_PQ_SIGNING_KEY",
   "EVIDENCE_BUNDLE_SECRET",
   "EVIDENCE_SIGNING_KEY",
+  "C2PA_SIGNING_KEY",
   "JWT_SECRET",
   "OIDC_CLIENT_SECRET",
   "OIDC_SESSION_SECRET",
@@ -254,6 +259,70 @@ export function loadConfig(): AppConfig {
     process.exit(1);
   }
 
+  // C2PA Content Credentials (ADR 0071): the key/cert pair is validated
+  // against the C2PA certificate profile here, at startup — a credential no
+  // validator would accept must fail loudly before the first image is signed,
+  // not opaquely inside the sidecar later. The cert is public material, so
+  // only the key is a RUNTIME_SECRET_VARS entry (C2PA_SIGNING_KEY_FILE).
+  if (
+    (env.C2PA_SIGNING_KEY === undefined) !==
+    (env.C2PA_SIGNING_CERT === undefined)
+  ) {
+    const missing =
+      env.C2PA_SIGNING_KEY === undefined
+        ? "C2PA_SIGNING_KEY"
+        : "C2PA_SIGNING_CERT";
+    process.stderr.write(
+      `[Config] C2PA_SIGNING_KEY and C2PA_SIGNING_CERT must be set together: ${missing} is missing. See docs/runbooks/c2pa-certificates.md.\n`,
+    );
+    process.exit(1);
+  }
+  if (env.C2PA_SIGNING_KEY !== undefined && env.C2PA_SIGNING_CERT !== undefined) {
+    try {
+      const credentials = parseC2paSigningCredentials(
+        env.C2PA_SIGNING_KEY,
+        env.C2PA_SIGNING_CERT,
+      );
+      if (credentials.selfSigned) {
+        process.stderr.write(
+          "[Config] C2PA_SIGNING_CERT is self-signed: signed manifests are " +
+            "verifiable but not trusted (no trust anchor). Development only — " +
+            "see docs/runbooks/c2pa-certificates.md.\n",
+        );
+      }
+    } catch (err) {
+      if (!(err instanceof C2paCredentialError)) throw err;
+      process.stderr.write(`[Config] ${err.message}\n`);
+      process.exit(1);
+    }
+  }
+  // C2PA_MODE (ADR 0071): enabling marking without a credential pair is a
+  // configuration contradiction — every marked answer would fail with
+  // C2PA_UNAVAILABLE at request time, so it fails at startup instead.
+  if (env.C2PA_MODE !== "off" && env.C2PA_SIGNING_KEY === undefined) {
+    process.stderr.write(
+      `[Config] C2PA_MODE=${env.C2PA_MODE} requires C2PA_SIGNING_KEY and ` +
+        "C2PA_SIGNING_CERT. Set the credentials or C2PA_MODE=off. See " +
+        "docs/runbooks/c2pa-certificates.md.\n",
+    );
+    process.exit(1);
+  }
+  // Art. 50 transparency (ADR 0071): a production deployment serving
+  // generated images without Content Credentials is allowed (the ADR is not
+  // Accepted yet) but must not pass unnoticed — warn once at startup.
+  if (
+    appEnv === "production" &&
+    env.C2PA_MODE === "off" &&
+    env.PROXY_ENDPOINTS.includes("images")
+  ) {
+    process.stderr.write(
+      "[Config] The images proxy endpoint is enabled with C2PA_MODE=off: " +
+        "generated images carry no Content Credentials. Set " +
+        "C2PA_MODE=embed (or sidecar) plus the signing credentials — see " +
+        "docs/runbooks/c2pa-certificates.md.\n",
+    );
+  }
+
   if (profile !== undefined) {
     process.stderr.write(
       `[Config] Profile "${profile}" applied defaults for ${applied.length} unset variable(s): ` +
@@ -401,6 +470,14 @@ export function loadConfig(): AppConfig {
       ? { tsaTimeoutMs: env.TSA_TIMEOUT_MS }
       : {}),
     tsaRequired: env.TSA_REQUIRED,
+    ...(env.C2PA_SIGNING_KEY !== undefined
+      ? { c2paSigningKey: env.C2PA_SIGNING_KEY }
+      : {}),
+    ...(env.C2PA_SIGNING_CERT !== undefined
+      ? { c2paSigningCert: env.C2PA_SIGNING_CERT }
+      : {}),
+    c2paMode: env.C2PA_MODE,
+    c2paSidecarSocket: env.C2PA_SIDECAR_SOCKET,
     piiRecallDataset: env.PII_RECALL_DATASET,
     ...(env.CEDAR_VERIFY_REPORT !== undefined
       ? { cedarVerifyReport: env.CEDAR_VERIFY_REPORT }
@@ -586,6 +663,7 @@ export function loadConfig(): AppConfig {
     approvalRequireTools: env.APPROVAL_REQUIRE_TOOLS,
     approvalTimeoutMs: env.APPROVAL_TIMEOUT_MS,
     approvalRequireDifferentApprover: env.APPROVAL_REQUIRE_DIFFERENT_APPROVER,
+    approvalEnforcementLevel: env.APPROVAL_ENFORCEMENT_LEVEL,
     approvalWebauthnFile: env.APPROVAL_WEBAUTHN_FILE,
     approvalLinkConfirm: env.APPROVAL_LINK_CONFIRM,
     approvalRelayLocalDecision: env.APPROVAL_RELAY_LOCAL_DECISION,

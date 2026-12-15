@@ -26,11 +26,21 @@ import {
   type ToolGroupSummarizer,
 } from "../graph/tool-group-summary.js";
 import { createLlmProvider } from "../graph/llm-factory.js";
+import type { ScannableTool } from "../graph/approval-rule-scan.js";
+import type { ToolAnnotations } from "../mcp/wrapper/schema.js";
 
 export interface McpResult {
   mcpWrapper: McpWrapperService;
   knownToolIds: Set<string>;
   toolGroupSummarizer: ToolGroupSummarizer | undefined;
+  /**
+   * Discovered tools with their annotations (`readOnlyHint`, …) — the
+   * inventory the approver-rule production scan judges (ADR 0060 Punkt 8).
+   * Caller-authenticated (`forwardAuthToken`) servers are caller-scoped and
+   * cannot be listed at startup, so their tools are absent here and the scan
+   * treats them fail-safe (as writes).
+   */
+  toolInventory: ScannableTool[];
 }
 
 export async function buildMcp(
@@ -51,6 +61,7 @@ export async function buildMcp(
     },
   });
   const knownToolIds = new Set<string>();
+  const toolInventory: ScannableTool[] = [];
 
   // ── Connect + collect tool IDs ─────────────────────────────────────────────
   //
@@ -117,10 +128,25 @@ export async function buildMcp(
         return;
       }
       try {
-        const toolNames = await mcpWrapper.listTools(serverConfig.name);
-        for (const name of toolNames) {
-          knownToolIds.add(`${serverConfig.name}/${name}`);
-          knownToolIds.add(name);
+        // One listing with annotations: the names feed `knownToolIds`, the
+        // annotations feed the approver-rule production scan (ADR 0060 p8).
+        const toolInfos: Array<{
+          name: string;
+          annotations?: ToolAnnotations;
+        }> =
+          (await mcpWrapper.listToolInfos?.(serverConfig.name)) ??
+          (await mcpWrapper.listTools(serverConfig.name)).map((name) => ({
+            name,
+          }));
+        for (const info of toolInfos) {
+          knownToolIds.add(`${serverConfig.name}/${info.name}`);
+          knownToolIds.add(info.name);
+          toolInventory.push({
+            id: `${serverConfig.name}/${info.name}`,
+            ...(info.annotations !== undefined
+              ? { annotations: info.annotations }
+              : {}),
+          });
         }
       } catch (err) {
         logger.warn("Could not list tools for MCP server", {
@@ -194,5 +220,5 @@ export async function buildMcp(
     reconnectTimer.unref?.();
   }
 
-  return { mcpWrapper, knownToolIds, toolGroupSummarizer };
+  return { mcpWrapper, knownToolIds, toolGroupSummarizer, toolInventory };
 }

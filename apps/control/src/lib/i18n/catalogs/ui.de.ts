@@ -923,6 +923,7 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
   "flows.loadingFlows": "Flows werden geladen",
   "flows.registry": "Registry",
   "flowsTab.actions": "Aktionen",
+  "flowsTab.aibom": "KI-Stückliste",
   "flowsTab.averageCostPerRunIn":
     "Durchschnittliche Kosten pro Lauf in den letzten {range}",
   "flowsTab.averageRunDurationInThe":
@@ -935,6 +936,8 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
     "Flow „{id}“ löschen? Das entfernt seinen Entwurf, die veröffentlichte Version und den Verlauf.",
   "flowsTab.downloadTheFlowDefinitionAs":
     "Flow-Definition als JSON herunterladen",
+  "flowsTab.downloadTheSignedAIBomAs":
+    "Signierte KI-Stückliste (CycloneDX 1.6) dieses Flows als JSON herunterladen",
   "flowsTab.edit": "Bearbeiten",
   "flowsTab.executionsInTheLastRange": "Ausführungen in den letzten {range}",
   "flowsTab.export": "Exportieren",
