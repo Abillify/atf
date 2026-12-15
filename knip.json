@@ -21,7 +21,8 @@
     "magick",
     "pdfseparate",
     "pdfunite",
-    "openssl"
+    "openssl",
+    "c2patool"
   ],
   "workspaces": {
     ".": {
@@ -30,12 +31,14 @@
         "scripts/eval/*.ts",
         "scripts/eval/golden-set/*.ts",
         "scripts/eval/docs-set/*.ts",
-        "scripts/eval/extract-set/*.ts"
+        "scripts/eval/extract-set/*.ts",
+        "scripts/eval/injection-set/*.ts"
       ]
     },
     "apps/runtime": {
       "entry": [
-        "scripts/*.ts"
+        "scripts/*.ts",
+        "src/sandbox/runner-main.ts"
       ],
       "ignoreFiles": [
         "src/assistants/assistant-tools.ts"
@@ -81,9 +84,6 @@
     "apps/control": {
       "ignoreDependencies": [
         "@swc/helpers"
-      ],
-      "ignoreFiles": [
-        "src/lib/auth/index.ts"
       ]
     },
     "integration/system": {
