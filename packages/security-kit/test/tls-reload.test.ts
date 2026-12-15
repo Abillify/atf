@@ -153,8 +153,10 @@ describe.skipIf(dir === "")("watchServerTlsFiles", () => {
     try {
       // A rewrite to identical content still triggers the delivery; the
       // assertion is that the watcher fires and the material parses.
-      writeFileSync(tlsConfig.certFile, readFileSync(fixture("one-cert.pem")));
-      await waitFor(() => deliveries.length > 0);
+      const rewrite = () =>
+        writeFileSync(tlsConfig.certFile, readFileSync(fixture("one-cert.pem")));
+      rewrite();
+      await waitFor(() => deliveries.length > 0, rewrite);
       expect(deliveries[0]).toContain("BEGIN CERTIFICATE");
     } finally {
       close();
@@ -178,8 +180,9 @@ describe.skipIf(dir === "")("watchServerTlsFiles", () => {
     });
     try {
       // Break the key so every re-read fails validation.
-      writeFileSync(tlsConfig.keyFile, "garbage\n");
-      await waitFor(() => errors.length > 0);
+      const breakKey = () => writeFileSync(tlsConfig.keyFile, "garbage\n");
+      breakKey();
+      await waitFor(() => errors.length > 0, breakKey);
       expect(errors[0]).toBeInstanceOf(TlsServerConfigError);
     } finally {
       close();
@@ -244,13 +247,28 @@ describe.skipIf(dir === "")("startNodeTlsReload", () => {
   }, 30_000);
 });
 
+/**
+ * Poll `condition` until it holds. `poke`, when given, repeats the file write
+ * every second: a write issued in the same tick the watcher was created can
+ * land before the platform watcher (FSEvents on macOS) is armed, and under
+ * load that single event is then lost for good. Repeating the write keeps the
+ * assertion — the watcher fires and the material is validated — without
+ * depending on that race.
+ */
 async function waitFor(
   condition: () => boolean,
+  poke?: () => void,
   timeoutMs = 15_000,
 ): Promise<void> {
   const start = Date.now();
+  let lastPoke = start;
   while (!condition()) {
-    if (Date.now() - start > timeoutMs) throw new Error("waitFor timed out");
+    const now = Date.now();
+    if (now - start > timeoutMs) throw new Error("waitFor timed out");
+    if (poke !== undefined && now - lastPoke >= 1_000) {
+      poke();
+      lastPoke = now;
+    }
     await Bun.sleep(25);
   }
 }
