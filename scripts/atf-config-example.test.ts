@@ -110,12 +110,12 @@ describe("quickstart atf.yaml (WS09-T10)", () => {
   });
 
   test("every .env.example variable is a compose knob or reproduced by the render", () => {
-    const envExample = readEnvExample();
+    const exampleVars = readEnvExample();
     // Compose host-level knobs: published ports and the image version. These
     // configure compose itself, not a service's environment, so the manifest
     // correctly renders none of them.
     const composeKnob = /^ATF_(RUNTIME|CONTROL|SEARCH|GATE|EXTRACT)_PORT$/;
-    for (const [name, value] of Object.entries(envExample)) {
+    for (const [name, value] of Object.entries(exampleVars)) {
       if (composeKnob.test(name) || name === "ATF_VERSION") {
         for (const env of deployment.env) {
           expect(env.vars[name]).toBeUndefined();
