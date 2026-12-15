@@ -26,6 +26,16 @@ beforeEach(() => {
   delete process.env.C2PA_SIGNING_KEY;
   delete process.env.C2PA_SIGNING_KEY_FILE;
   delete process.env.C2PA_SIGNING_CERT;
+  delete process.env.C2PA_MODE;
+  delete process.env.C2PA_SIDECAR_SOCKET;
+  delete process.env.PROXY_ENDPOINTS;
+  delete process.env.APP_ENV;
+  // The operational profile overrides APP_ENV, and the env-defaults snapshot
+  // test leaves ATF_PROFILE=production behind at collection time — pin it here
+  // so the production-warning tests see the profile they claim to set.
+  delete process.env.ATF_PROFILE;
+  delete process.env.ATF_PRESET;
+  delete process.env.PROFILE;
   delete process.env.FLOWS_DIR;
   process.env.FLOWS_DIR = TEST_FLOWS_DIR;
 });
@@ -144,5 +154,101 @@ describe.skipIf(skip)("loadConfig() C2PA credentials", () => {
     });
     expect(result.exitCode).toBeUndefined();
     expect(result.stderrOutput.join("")).toContain("self-signed");
+  });
+});
+
+/**
+ * `C2PA_MODE` / `C2PA_SIDECAR_SOCKET` (WS15-T05, ADR 0071): the mode is off
+ * by default, enabling it without credentials fails startup, and a production
+ * deployment serving images unsigned is warned about once.
+ */
+describe("loadConfig() C2PA marking mode", () => {
+  test("defaults to off with the documented sidecar socket", () => {
+    const result = runLoadConfig({});
+    expect(result.exitCode).toBeUndefined();
+    expect(result.config?.c2paMode).toBe("off");
+    expect(result.config?.c2paSidecarSocket).toBe("/run/atf-c2pa/c2pa.sock");
+    expect(result.stderrOutput.join("")).not.toContain("C2PA");
+  });
+
+  test("honours an explicit socket override", () => {
+    const result = runLoadConfig({
+      C2PA_SIDECAR_SOCKET: "/tmp/atf/c2pa.sock",
+    });
+    expect(result.exitCode).toBeUndefined();
+    expect(result.config?.c2paSidecarSocket).toBe("/tmp/atf/c2pa.sock");
+  });
+
+  test("rejects an unknown mode", () => {
+    const result = runLoadConfig({ C2PA_MODE: "watermark" });
+    expect(result.exitCode).toBe(1);
+    expect(result.stderrOutput.join("")).toContain("C2PA_MODE");
+  });
+
+  test("fails when the mode is enabled without credentials", () => {
+    for (const mode of ["embed", "sidecar"]) {
+      const result = runLoadConfig({ C2PA_MODE: mode });
+      expect(result.exitCode).toBe(1);
+      const stderr = result.stderrOutput.join("");
+      expect(stderr).toContain(`C2PA_MODE=${mode} requires C2PA_SIGNING_KEY`);
+      expect(stderr).toContain("C2PA_MODE=off");
+    }
+  });
+
+  test("accepts an enabled mode once the credential pair is present", () => {
+    const f = fixtures;
+    if (!f) throw new Error("fixtures unavailable");
+    const ee = f.issue("cfgmode", CONFORMANT_EE_EXTENSIONS);
+    const result = runLoadConfig({
+      C2PA_MODE: "embed",
+      C2PA_SIGNING_KEY: ee.keyPem,
+      C2PA_SIGNING_CERT: f.chainPem(ee),
+    });
+    expect(result.exitCode).toBeUndefined();
+    expect(result.config?.c2paMode).toBe("embed");
+  });
+
+  test("warns in production when images are served without credentials", () => {
+    const result = runLoadConfig({
+      APP_ENV: "production",
+      PROXY_ENDPOINTS: "embeddings,images",
+    });
+    expect(result.exitCode).toBeUndefined();
+    const stderr = result.stderrOutput.join("");
+    expect(stderr).toContain("C2PA_MODE=off");
+    expect(stderr).toContain("no Content Credentials");
+  });
+
+  test("stays quiet in production when marking is enabled", () => {
+    const f = fixtures;
+    if (!f) throw new Error("fixtures unavailable");
+    const ee = f.issue("cfgquiet", CONFORMANT_EE_EXTENSIONS);
+    const result = runLoadConfig({
+      APP_ENV: "production",
+      PROXY_ENDPOINTS: "images",
+      C2PA_MODE: "embed",
+      C2PA_SIGNING_KEY: ee.keyPem,
+      C2PA_SIGNING_CERT: f.chainPem(ee),
+    });
+    expect(result.exitCode).toBeUndefined();
+    expect(result.stderrOutput.join("")).not.toContain("Content Credentials");
+  });
+
+  test("stays quiet when the images endpoint is not exposed", () => {
+    const result = runLoadConfig({
+      APP_ENV: "production",
+      PROXY_ENDPOINTS: "embeddings,rerank",
+    });
+    expect(result.exitCode).toBeUndefined();
+    expect(result.stderrOutput.join("")).not.toContain("C2PA");
+  });
+
+  test("does not warn outside production", () => {
+    const result = runLoadConfig({
+      APP_ENV: "development",
+      PROXY_ENDPOINTS: "images",
+    });
+    expect(result.exitCode).toBeUndefined();
+    expect(result.stderrOutput.join("")).not.toContain("C2PA");
   });
 });

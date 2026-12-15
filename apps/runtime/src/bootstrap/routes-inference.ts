@@ -51,6 +51,11 @@ import { createMediaRouter } from "../routes/media.js";
 import { aiDisclosureMiddleware } from "../middleware/ai-disclosure.js";
 import { createModelsRouter } from "../routes/models.js";
 import { createProxyEndpointsRouter } from "../routes/proxy-endpoints.js";
+import {
+  createC2paImageMarking,
+  DEFAULT_C2PA_SIDECAR_SOCKET,
+  type C2paImageMarking,
+} from "../compliance/c2pa-sidecar.js";
 import type { PiiVault } from "../graph/pii-vault.js";
 import { createReceiptJwksRouter } from "../routes/receipt-jwks.js";
 import { createEvidenceJwksRouter } from "../routes/evidence-jwks.js";
@@ -457,6 +462,31 @@ export async function registerInferenceRoutes(
   // names at least one endpoint, so a default deployment does not expose them
   // at all — the route reference lists them as a conditional group.
   if (config.proxyEndpoints !== undefined && config.proxyEndpoints.length > 0) {
+    // C2PA Content Credentials (ADR 0071, WS15-T05): with C2PA_MODE=embed or
+    // `sidecar` every images answer is marked through the signing sidecar —
+    // loadConfig() already guarantees the credential pair exists and fails
+    // startup when it does not. A key the sidecar could not sign with fails
+    // here, at wiring time, rather than on the first request; enabling the
+    // mode without credentials is a wiring contradiction and throws too
+    // (fail-visible, never a silently unsigned answer).
+    const c2paMode = config.c2paMode ?? "off";
+    let c2paMarking: C2paImageMarking | undefined;
+    if (c2paMode !== "off") {
+      if (
+        config.c2paSigningKey === undefined ||
+        config.c2paSigningCert === undefined
+      ) {
+        throw new Error(
+          `C2PA_MODE=${c2paMode} requires C2PA_SIGNING_KEY and C2PA_SIGNING_CERT`,
+        );
+      }
+      c2paMarking = createC2paImageMarking({
+        mode: c2paMode,
+        socketPath: config.c2paSidecarSocket ?? DEFAULT_C2PA_SIDECAR_SOCKET,
+        keyPem: config.c2paSigningKey,
+        certChainPem: config.c2paSigningCert,
+      });
+    }
     app.route(
       "/",
       createProxyEndpointsRouter({
@@ -476,6 +506,7 @@ export async function registerInferenceRoutes(
         ...(receiptStore !== undefined ? { receiptStore } : {}),
         ...(transparencyLog !== undefined ? { transparencyLog } : {}),
         ...(receiptSigningKey !== undefined ? { receiptSigningKey } : {}),
+        ...(c2paMarking !== undefined ? { c2pa: c2paMarking } : {}),
         getToolAuthzHash: () => toolAuthzLoader.engine.policyHash(),
         getCompliancePolicy,
       }),
@@ -483,6 +514,9 @@ export async function registerInferenceRoutes(
     logger.info("Governed proxy endpoints enabled", {
       endpoints: config.proxyEndpoints.join(","),
       mappings: (config.proxyEndpointModels ?? []).length,
+      ...(config.c2paMode !== undefined && config.c2paMode !== "off"
+        ? { c2paMode: config.c2paMode }
+        : {}),
     });
   }
 

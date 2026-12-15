@@ -416,6 +416,21 @@ export interface AppConfig {
    * `c2paSigningKey`. Public material, not a secret var.
    */
   c2paSigningCert?: string;
+  /**
+   * C2PA marking mode for the images proxy endpoint (`C2PA_MODE`, ADR 0071).
+   * `off` (default until the ADR is Accepted) answers unsigned — in
+   * production that logs a warning when the images endpoint is enabled.
+   * `embed` replaces `b64_json` items with C2PA-embedded bytes; `sidecar`
+   * returns the manifest as a base64 `c2pa_manifest` field instead.
+   * Anything but `off` requires the signing credential pair.
+   */
+  c2paMode?: "off" | "embed" | "sidecar";
+  /**
+   * Unix socket of the C2PA signing sidecar (`C2PA_SIDECAR_SOCKET`). Must
+   * match the socket the sidecar container listens on. Default
+   * `/run/atf-c2pa/c2pa.sock`.
+   */
+  c2paSidecarSocket?: string;
   /** Optional path to a labeled PII-recall dataset — cited as DLP effectiveness evidence in the dossier. */
   piiRecallDataset?: string;
   /** Webhook fired when a flow's cost/quality SLO transitions to breached. */
@@ -1652,6 +1667,13 @@ export const EnvSchema = z.object({
   // docs/runbooks/c2pa-certificates.md.
   C2PA_SIGNING_KEY: z.string().min(16).optional(),
   C2PA_SIGNING_CERT: z.string().min(16).optional(),
+  // Marking mode for the images proxy endpoint (ADR 0071). Default `off`
+  // until the ADR reaches Accepted; load.ts warns in production when the
+  // images endpoint is enabled and the mode stays `off`.
+  C2PA_MODE: z.enum(["off", "embed", "sidecar"]).default("off"),
+  // Unix socket of the signing sidecar; must match the sidecar container's
+  // C2PA_SIDECAR_SOCKET. Path-valued, not a secret (ADR 0040 exclusion).
+  C2PA_SIDECAR_SOCKET: z.string().min(1).default("/run/atf-c2pa/c2pa.sock"),
   PII_RECALL_DATASET: z.string().optional(),
   SLO_ALERT_WEBHOOK_URL: z.string().url().optional(),
   PROVIDER_REGIONS: z

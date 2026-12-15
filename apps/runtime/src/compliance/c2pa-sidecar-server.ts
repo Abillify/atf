@@ -41,6 +41,7 @@ import {
   c2paAlgForKey,
   C2PA_SIDECAR_MAX_FRAME_BYTES,
   C2PA_SIDECAR_MAX_IMAGE_BYTES,
+  DEFAULT_C2PA_SIDECAR_SOCKET,
   encodeFrame,
   FrameDecoder,
   parseC2paSignRequest,
@@ -49,7 +50,7 @@ import {
 } from "./c2pa-sidecar.js";
 
 /** Socket the sidecar listens on; must match the runtime's C2PA_SIDECAR_SOCKET. */
-export const DEFAULT_C2PA_SIDECAR_SOCKET = "/run/atf-c2pa/c2pa.sock";
+export { DEFAULT_C2PA_SIDECAR_SOCKET };
 
 /** The signing binary. Pin the image tag; this name is fixed by ADR 0071. */
 export const C2PA_SIDECAR_BINARY = "c2patool";

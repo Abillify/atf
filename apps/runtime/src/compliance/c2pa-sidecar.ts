@@ -39,6 +39,12 @@ import { egressFetch } from "../security/egress.js";
 export const C2PA_MANIFEST_MEDIA_TYPE = "application/c2pa";
 
 /**
+ * Default Unix socket of the signing sidecar (`C2PA_SIDECAR_SOCKET`). The
+ * sidecar server listens on the same default; both sides must agree.
+ */
+export const DEFAULT_C2PA_SIDECAR_SOCKET = "/run/atf-c2pa/c2pa.sock";
+
+/**
  * OpenAI-shaped error code the images route returns when marking fails.
  * One code for every marking failure (transport, protocol, oversized input)
  * so clients have exactly one thing to handle; the message distinguishes.

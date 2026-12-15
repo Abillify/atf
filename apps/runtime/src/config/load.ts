@@ -240,6 +240,32 @@ export function loadConfig(): AppConfig {
       process.exit(1);
     }
   }
+  // C2PA_MODE (ADR 0071): enabling marking without a credential pair is a
+  // configuration contradiction — every marked answer would fail with
+  // C2PA_UNAVAILABLE at request time, so it fails at startup instead.
+  if (env.C2PA_MODE !== "off" && env.C2PA_SIGNING_KEY === undefined) {
+    process.stderr.write(
+      `[Config] C2PA_MODE=${env.C2PA_MODE} requires C2PA_SIGNING_KEY and ` +
+        "C2PA_SIGNING_CERT. Set the credentials or C2PA_MODE=off. See " +
+        "docs/runbooks/c2pa-certificates.md.\n",
+    );
+    process.exit(1);
+  }
+  // Art. 50 transparency (ADR 0071): a production deployment serving
+  // generated images without Content Credentials is allowed (the ADR is not
+  // Accepted yet) but must not pass unnoticed — warn once at startup.
+  if (
+    appEnv === "production" &&
+    env.C2PA_MODE === "off" &&
+    env.PROXY_ENDPOINTS.includes("images")
+  ) {
+    process.stderr.write(
+      "[Config] The images proxy endpoint is enabled with C2PA_MODE=off: " +
+        "generated images carry no Content Credentials. Set " +
+        "C2PA_MODE=embed (or sidecar) plus the signing credentials — see " +
+        "docs/runbooks/c2pa-certificates.md.\n",
+    );
+  }
 
   if (profile !== undefined) {
     process.stderr.write(
@@ -379,6 +405,8 @@ export function loadConfig(): AppConfig {
     ...(env.C2PA_SIGNING_CERT !== undefined
       ? { c2paSigningCert: env.C2PA_SIGNING_CERT }
       : {}),
+    c2paMode: env.C2PA_MODE,
+    c2paSidecarSocket: env.C2PA_SIDECAR_SOCKET,
     piiRecallDataset: env.PII_RECALL_DATASET,
     sloAlertWebhookUrl: env.SLO_ALERT_WEBHOOK_URL,
     providerRegions: env.PROVIDER_REGIONS,
