@@ -500,6 +500,15 @@ export function buildRows(service: Service, probe: ProbeReport, env: Record<stri
     });
   }
   if (posture !== null && Array.isArray(posture.checks)) {
+    // WS10-T09: the weighted score itself, from the same buildPostureReport
+    // the runtime serves on GET /monitoring/posture — one algorithm, one
+    // number, printed wherever the checks are printed.
+    rows.push({
+      service,
+      check: "posture:score",
+      status: posture.status,
+      detail: `posture score ${posture.score}/100 (weighted over the checks below)`,
+    });
     for (const check of posture.checks) {
       // Without a readable directory the load check has nothing behind it.
       if (flowsUnchecked && check.id === "flow_load") continue;

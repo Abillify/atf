@@ -289,6 +289,7 @@ describe("buildRows", () => {
           operationalProfile: "development",
           preset: null,
           status: "ok",
+          score: 100,
           summary: { ok: 2, warn: 0, fail: 0 },
           checks: [
             { id: "flow_load", area: "flows", status: "ok", message: "All flow files loaded without errors." },
@@ -301,6 +302,7 @@ describe("buildRows", () => {
     );
     expect(rows.map((r) => [r.check, r.status])).toEqual([
       ["flows_dir", "warn"],
+      ["posture:score", "ok"],
       ["posture:taint", "ok"],
     ]);
     expect(rows[0]?.detail).toBe("FLOWS_DIR is not set or not readable from here; flow files were not checked");
@@ -320,6 +322,7 @@ describe("buildRows", () => {
           operationalProfile: "development",
           preset: null,
           status: "ok",
+          score: 100,
           summary: { ok: 1, warn: 0, fail: 0 },
           checks: [{ id: "flow_load", area: "flows", status: "ok", message: "All flow files loaded without errors." }],
           productionGate: { fatal: [], warnings: [] },
@@ -327,7 +330,7 @@ describe("buildRows", () => {
       },
       {},
     );
-    expect(rows.map((r) => r.check)).toEqual(["posture:flow_load"]);
+    expect(rows.map((r) => r.check)).toEqual(["posture:score", "posture:flow_load"]);
   });
 
   it("maps fatal to fail, warnings to warn, and posture checks by status", () => {
@@ -343,6 +346,7 @@ describe("buildRows", () => {
           operationalProfile: "development",
           preset: null,
           status: "warn",
+          score: 87,
           summary: { ok: 1, warn: 1, fail: 0 },
           checks: [
             { id: "anchors", area: "audit", status: "warn", message: "no anchor file" },
@@ -356,9 +360,12 @@ describe("buildRows", () => {
     expect(rows.map((r) => [r.check, r.status])).toEqual([
       ["prod-gate", "fail"],
       ["prod-gate", "warn"],
+      ["posture:score", "warn"],
       ["posture:anchors", "warn"],
       ["posture:taint", "ok"],
     ]);
+    const scoreRow = rows.find((r) => r.check === "posture:score");
+    expect(scoreRow?.detail).toContain("posture score 87/100");
   });
 
   it("names the transaction-token finding its own check instead of prod-gate", () => {
