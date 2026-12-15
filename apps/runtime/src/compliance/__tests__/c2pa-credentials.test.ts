@@ -172,6 +172,8 @@ describe.skipIf(skip)("parseC2paSigningCredentials", () => {
       "keyUsage=critical,digitalSignature",
       `extendedKeyUsage=${EKU_C2PA_CLAIM_SIGNING}`,
       "subjectKeyIdentifier=hash",
+      // Explicit: OpenSSL 3.2+ otherwise adds a default AKI when signing.
+      "authorityKeyIdentifier=none",
     ]);
     expect(() =>
       parseC2paSigningCredentials(ee.keyPem, f.chainPem(ee)),
