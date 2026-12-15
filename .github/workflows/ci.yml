@@ -303,6 +303,8 @@ jobs:
       - name: Reference-validator suite (must not skip)
         run: bun test ./src/compliance/__tests__/c2pa-reference-validator.test.ts
         working-directory: apps/runtime
+      - name: atf-verify --c2pa suite (must not skip)
+        run: bun test ./scripts/atf-verify-c2pa.test.ts
 
   # Control's Playwright suite: navigation, SSE, CSP and token exposure, DSAR
   # and the full-page axe sweep (WCAG 2 A/AA, serious and critical). The specs

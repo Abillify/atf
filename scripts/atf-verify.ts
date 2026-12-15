@@ -79,6 +79,13 @@
  *                     and its stable content digest (ADR-0069 D6) is reported.
  *                     With --receipt, the digest is additionally checked against
  *                     the aibom_digest bound into that receipt.
+ *   --c2pa <image>    Image carrying C2PA content credentials (PNG/JPEG/WebP):
+ *                     the pinned `c2patool` reference implementation validates
+ *                     the manifest and the asset's integrity (ADR-0071), and
+ *                     the manifest must carry the `io.atf.receipt` assertion
+ *                     linking the asset to a Decision_Receipt. With --receipt
+ *                     (and --jwks), the linked receipt id and response hash are
+ *                     checked against that receipt's COSE-verified payload.
  *
  * Usage:
  *   atf-verify --receipt <file> --jwks <url|file> [--proof <file>]
@@ -94,6 +101,8 @@
  *              [--kid <kid>] [--json] [--help]
  *   atf-verify --aibom <file> --jwks <url|file> [--receipt <file>]
  *              [--kid <kid>] [--json] [--help]
+ *   atf-verify --c2pa <image> [--manifest <store>] [--receipt <file>
+ *              --jwks <url|file>] [--json] [--help]
  *
  * Exit codes: 0 = everything verified, 1 = verification failed,
  * 2 = usage or input error.
@@ -102,7 +111,10 @@
  *   bun run atf-verify:build
  */
 
-import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { canonicalJson } from "../packages/canonical-json/src/index.ts";
 import {
   COSE_ALG_EDDSA,
@@ -178,6 +190,7 @@ import {
   aibomSigningBytes,
   FlowAibomSchema,
 } from "../apps/runtime/src/compliance/aibom.ts";
+import { ATF_RECEIPT_ASSERTION_LABEL } from "../apps/runtime/src/compliance/c2pa-manifest.ts";
 import { decodeReceiptPayload } from "../apps/runtime/src/receipts/receipt-builder.ts";
 
 const EXIT_VALID = 0;
@@ -196,6 +209,8 @@ Usage:
   atf-verify --audit-export <file> [--anchor <file>] [--jwks <url|file>]
              [options]
   atf-verify --aibom <file> --jwks <url|file> [--receipt <file>] [options]
+  atf-verify --c2pa <image> [--manifest <store>] [--receipt <file>
+             --jwks <url|file>] [options]
 
 Modes (exactly one is required):
   --receipt <file>  Decision_Receipt: JSON response from GET /v1/receipts/{id}
@@ -240,6 +255,20 @@ Modes (exactly one is required):
                     independent, ADR-0069 D6) is reported; combine with
                     --receipt to check it against the aibom_digest a Decision_-
                     Receipt carries. An unsigned AI-BOM is rejected.
+  --c2pa <image>      Image with C2PA content credentials (PNG/JPEG/WebP, as
+                    marked by the Runtime with C2PA_MODE=embed; with
+                    --manifest, the unmodified asset plus the external
+                    .c2pa store of C2PA_MODE=store): the pinned c2patool
+                    reference implementation validates the manifest and the
+                    asset integrity (ADR-0071). The manifest must carry the
+                    io.atf.receipt assertion; an asset without a claim, an
+                    altered asset (assertion.dataHash.mismatch) or a manifest
+                    without the assertion is rejected. Combine with --receipt
+                    and --jwks to check the linked receipt id and response
+                    hash against that receipt's COSE-verified payload. An
+                    untrusted signing credential (private CA) is reported but
+                    does not fail verification; trust lists are a deployment
+                    concern (docs/runbooks/c2pa-certificates.md).
 
 Options:
   --jwks <url|file> JWKS used to verify the signature (http(s) URL or local
@@ -270,6 +299,8 @@ Options:
                     sealed in the receipt's information_flow must appear as a
                     key and the file's ref must hash to it. A receipt without
                     an information_flow attestation fails this check.
+  --manifest <file> External C2PA manifest store (the .c2pa file of
+                    C2PA_MODE=store). --c2pa mode only.
   --kid <kid>       Override the key id selected from the JWKS (default: the
                     kid in the artifact).
   --json            Emit a machine-readable JSON report instead of text.
@@ -293,7 +324,8 @@ type Mode =
   | "policy-proof"
   | "citation-impact"
   | "audit-export"
-  | "aibom";
+  | "aibom"
+  | "c2pa";
 
 interface CliOptions {
   mode: Mode;
@@ -305,6 +337,8 @@ interface CliOptions {
   citationImpact?: string;
   auditExport?: string;
   aibom?: string;
+  c2pa?: string;
+  manifest?: string;
   anchor?: string;
   jwks: string;
   proof?: string;
@@ -351,6 +385,12 @@ function parseArgs(argv: readonly string[]): CliOptions {
         break;
       case "--aibom":
         opts.aibom = needValue(arg, argv[++i]);
+        break;
+      case "--c2pa":
+        opts.c2pa = needValue(arg, argv[++i]);
+        break;
+      case "--manifest":
+        opts.manifest = needValue(arg, argv[++i]);
         break;
       case "--anchor":
         opts.anchor = needValue(arg, argv[++i]);
@@ -400,22 +440,24 @@ function parseArgs(argv: readonly string[]): CliOptions {
     opts.citationImpact !== undefined ? "--citation-impact" : undefined,
     opts.auditExport !== undefined ? "--audit-export" : undefined,
     opts.aibom !== undefined ? "--aibom" : undefined,
+    opts.c2pa !== undefined ? "--c2pa" : undefined,
   ].filter((flag): flag is string => flag !== undefined);
-  // The AI-BOM mode is the one mode that consumes a second mode flag as
-  // input: --aibom --receipt cross-checks the document against the digest
-  // the receipt binds (ADR-0069 D6). Every other combination stays an error.
-  const aibomPair =
-    opts.aibom !== undefined &&
+  // The AI-BOM and C2PA modes are the modes that consume a second mode flag
+  // as input: --aibom --receipt cross-checks the document against the digest
+  // the receipt binds (ADR-0069 D6), --c2pa --receipt against the receipt the
+  // manifest links to (ADR-0071). Every other combination stays an error.
+  const receiptPair =
+    (opts.aibom !== undefined || opts.c2pa !== undefined) &&
     opts.receipt !== undefined &&
     modeFlags.length === 2;
-  if (modeFlags.length > 1 && !aibomPair) {
+  if (modeFlags.length > 1 && !receiptPair) {
     throw new UsageError(
       `${modeFlags.join(" and ")} cannot be combined; choose one mode`,
     );
   }
   if (modeFlags.length === 0) {
     throw new UsageError(
-      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export or --aibom is required",
+      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom or --c2pa is required",
     );
   }
   if (opts.proof !== undefined && opts.receipt === undefined) {
@@ -436,10 +478,15 @@ function parseArgs(argv: readonly string[]): CliOptions {
   if (opts.anchor !== undefined && opts.auditExport === undefined) {
     throw new UsageError("--anchor is only valid with --audit-export");
   }
-  // A chain-only audit export verification needs no key; every other mode
-  // (and audit exports with anchors) verifies a signature and needs a JWKS.
+  if (opts.manifest !== undefined && opts.c2pa === undefined) {
+    throw new UsageError("--manifest is only valid with --c2pa");
+  }
+  // A chain-only audit export verification needs no key, and a C2PA image
+  // without a receipt cross-check is verified by the c2patool binary, not by
+  // a JWKS; every other mode verifies a signature and needs a JWKS.
   const jwksOptional =
-    opts.auditExport !== undefined && opts.anchor === undefined;
+    (opts.auditExport !== undefined && opts.anchor === undefined) ||
+    (opts.c2pa !== undefined && opts.receipt === undefined);
   if (opts.jwks === undefined && !jwksOptional) {
     throw new UsageError("--jwks is required");
   }
@@ -459,7 +506,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
                 ? "audit-export"
                 : opts.aibom !== undefined
                   ? "aibom"
-                  : "receipt",
+                  : opts.c2pa !== undefined
+                    ? "c2pa"
+                    : "receipt",
     jwks: opts.jwks ?? "",
     json: opts.json === true,
     help: false,
@@ -481,6 +530,8 @@ function parseArgs(argv: readonly string[]): CliOptions {
       ? { auditExport: opts.auditExport }
       : {}),
     ...(opts.aibom !== undefined ? { aibom: opts.aibom } : {}),
+    ...(opts.c2pa !== undefined ? { c2pa: opts.c2pa } : {}),
+    ...(opts.manifest !== undefined ? { manifest: opts.manifest } : {}),
     ...(opts.anchor !== undefined ? { anchor: opts.anchor } : {}),
     ...(opts.proof !== undefined ? { proof: opts.proof } : {}),
     ...(opts.witness !== undefined ? { witness: opts.witness } : {}),
@@ -2411,6 +2462,315 @@ function printAibomText(report: AibomVerifyReport, opts: CliOptions): void {
   console.log(`RESULT: ${report.valid ? "VALID" : "INVALID"}`);
 }
 
+// -------------------------------------------------------------------------
+// C2PA content credentials (WS15-T07, ADR 0071)
+// -------------------------------------------------------------------------
+
+/**
+ * Failure code the C2PA reader always reports for a signing credential whose
+ * chain does not reach a trusted root. With a private CA (the deployment ADR
+ * 0071 commits to) this is expected and informational: integrity is what this
+ * tool verifies, trust lists are a deployment concern
+ * (docs/runbooks/c2pa-certificates.md).
+ */
+const C2PATOOL_TRUST_WARNING = "signingCredential.untrusted";
+
+/** Minimal typing of the `c2patool` reader report (only fields used here). */
+interface C2paReaderAssertion {
+  label: string;
+  data?: Record<string, unknown>;
+}
+interface C2paReaderManifest {
+  assertions?: C2paReaderAssertion[];
+  claim_generator_info?: { name?: string; version?: string }[];
+}
+interface C2paReaderReport {
+  active_manifest?: string;
+  manifests?: Record<string, C2paReaderManifest>;
+  validation_state?: string;
+  validation_results?: {
+    activeManifest?: { failure?: { code: string }[] };
+  };
+}
+
+interface C2paVerifyReport {
+  valid: boolean;
+  mode: "c2pa";
+  image: string;
+  /** External manifest store (--manifest), null for embedded manifests. */
+  manifest_store: string | null;
+  /** The reader's verdict: "Valid"/"Trusted" pass, "Invalid" fails. */
+  validation_state: string | null;
+  /** Integrity failures from the reader; empty when the asset verifies. */
+  failures: string[];
+  /** Codes reported as failures that do not invalidate (trust warning). */
+  warnings: string[];
+  claim_generator: string | null;
+  /** The Decision_Receipt the io.atf.receipt assertion links to. */
+  receipt_id: string | null;
+  response_hash: string | null;
+  /** With --receipt: the receipt file and whether the linkage matches. */
+  receipt_file: string | null;
+  receipt_receipt_id: string | null;
+  receipt_response_hash: string | null;
+  receipt_id_match: boolean | null;
+  response_hash_match: boolean | null;
+  errors: string[];
+}
+
+/**
+ * Validate an image's C2PA manifest with the pinned `c2patool` reference
+ * implementation and check the `io.atf.receipt` linkage (ADR 0071). The
+ * binary runs with an isolated, settings-free HOME/XDG directory so a
+ * leftover `c2patool` settings file cannot change the verdict.
+ *
+ * Outcome mapping (empirically pinned in
+ * `apps/runtime/src/compliance/__tests__/c2pa-reference-validator.test.ts`):
+ * a missing binary is an input error (exit 2); an asset with no claim at all
+ * ("No claim found") is a failed verification (exit 1) — the question this
+ * mode answers is whether the asset carries valid credentials, and it does
+ * not; an asset the binary cannot parse at all is an input error. Otherwise
+ * the reader JSON carries the verdict: `validation_state` plus the active
+ * manifest's failure codes, minus the always-expected trust warning for a
+ * private-CA credential.
+ */
+async function runC2pa(opts: CliOptions): Promise<C2paVerifyReport> {
+  const imagePath = opts.c2pa ?? "";
+  try {
+    await readFile(imagePath);
+  } catch {
+    throw new UsageError(`cannot read image file: ${imagePath}`);
+  }
+  if (opts.manifest !== undefined) {
+    try {
+      await readFile(opts.manifest);
+    } catch {
+      throw new UsageError(
+        `cannot read C2PA manifest store: ${opts.manifest}`,
+      );
+    }
+  }
+  const binary = process.env["ATF_C2PATOOL_BINARY"] ?? "c2patool";
+  const workDir = await mkdtemp(join(tmpdir(), "atf-verify-c2pa-"));
+  let reader: C2paReaderReport;
+  let exitStatus: number;
+  let stderrText: string;
+  try {
+    const proc = spawnSync(
+      binary,
+      [
+        imagePath,
+        ...(opts.manifest !== undefined
+          ? ["--external-manifest", opts.manifest]
+          : []),
+      ],
+      {
+        cwd: workDir,
+        encoding: "utf8",
+        env: {
+          PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
+          HOME: workDir,
+          XDG_CONFIG_HOME: workDir,
+        },
+        maxBuffer: 32 * 1024 * 1024,
+      },
+    );
+    if (proc.error !== undefined) {
+      throw new UsageError(
+        `cannot run ${binary}: ${proc.error.message}; the pinned c2patool reference binary must be installed (see docs/runbooks/c2pa-certificates.md)`,
+      );
+    }
+    exitStatus = proc.status ?? 1;
+    stderrText = proc.stderr ?? "";
+    if (exitStatus !== 0) {
+      if (!stderrText.includes("No claim found")) {
+        throw new UsageError(
+          `c2patool could not read the asset: ${stderrText.trim().slice(0, 300) || `exit ${exitStatus}`}`,
+        );
+      }
+      reader = {};
+    } else {
+      try {
+        reader = JSON.parse(proc.stdout) as C2paReaderReport;
+      } catch {
+        throw new UsageError("c2patool produced no parseable reader report");
+      }
+    }
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+
+  const errors: string[] = [];
+  const allFailures = (
+    reader.validation_results?.activeManifest?.failure ?? []
+  ).map((f) => f.code);
+  const warnings = allFailures.filter((c) => c === C2PATOOL_TRUST_WARNING);
+  const failures = allFailures.filter((c) => c !== C2PATOOL_TRUST_WARNING);
+  const state = reader.validation_state ?? null;
+  if (exitStatus !== 0) {
+    errors.push("image carries no C2PA claim (unsigned asset)");
+  } else if (state !== "Valid" && state !== "Trusted") {
+    errors.push(`validation state is ${state ?? "missing"}`);
+    for (const code of failures) errors.push(`reader failure: ${code}`);
+  } else if (failures.length > 0) {
+    // Defensive: a Valid state with failure codes other than the trust
+    // warning would contradict the reader's own verdict — never trust it.
+    for (const code of failures) errors.push(`reader failure: ${code}`);
+  }
+
+  const manifests = reader.manifests ?? {};
+  const active =
+    reader.active_manifest !== undefined
+      ? manifests[reader.active_manifest]
+      : undefined;
+  let claimGenerator: string | null = null;
+  let manifestReceiptId: string | null = null;
+  let manifestResponseHash: string | null = null;
+  if (active === undefined) {
+    if (exitStatus === 0) errors.push("reader report has no active manifest");
+  } else {
+    const generator = active.claim_generator_info?.[0];
+    claimGenerator =
+      generator?.name !== undefined
+        ? `${generator.name} ${generator.version ?? ""}`.trim()
+        : null;
+    const receiptAssertion = active.assertions?.find(
+      (a) => a.label === ATF_RECEIPT_ASSERTION_LABEL,
+    );
+    const data = receiptAssertion?.data;
+    if (typeof data?.["receipt_id"] === "string" && data["receipt_id"] !== "") {
+      manifestReceiptId = data["receipt_id"];
+    } else {
+      errors.push(
+        `manifest carries no ${ATF_RECEIPT_ASSERTION_LABEL} assertion linking a Decision_Receipt`,
+      );
+    }
+    if (typeof data?.["response_hash"] === "string") {
+      manifestResponseHash = data["response_hash"];
+    }
+  }
+
+  // Cross-check against the receipt store (ADR 0071): the receipt's COSE
+  // signature is verified against the JWKS first, so a forged receipt
+  // payload cannot fake the linkage — same rule as the --aibom cross-check.
+  let receiptReceiptId: string | null = null;
+  let receiptResponseHash: string | null = null;
+  let receiptIdMatch: boolean | null = null;
+  let responseHashMatch: boolean | null = null;
+  if (opts.receipt !== undefined) {
+    const { coseBytes } = await loadReceipt(opts.receipt);
+    let receiptKid: string | undefined;
+    try {
+      receiptKid = decodeProtectedHeader(cborDecodeSign1(coseBytes).protectedBytes).kid;
+    } catch {
+      receiptKid = undefined;
+    }
+    const jwks = await loadJwks(opts.jwks);
+    const receiptJwk = selectKey(jwks.keys, receiptKid);
+    let receiptSignatureValid = false;
+    try {
+      receiptSignatureValid = await coseSign1Verify(
+        cborDecodeSign1(coseBytes),
+        jwkToEd25519RawKey(receiptJwk),
+      );
+    } catch {
+      receiptSignatureValid = false;
+    }
+    if (!receiptSignatureValid) {
+      errors.push("receipt signature does not verify against this key");
+    }
+    const payload = decodeReceiptPayload(coseBytes);
+    if (payload === undefined) {
+      errors.push("receipt payload could not be decoded");
+    } else {
+      receiptReceiptId = payload.receipt_id;
+      receiptResponseHash = payload.response_hash;
+      receiptIdMatch =
+        manifestReceiptId !== null && manifestReceiptId === receiptReceiptId;
+      if (!receiptIdMatch) {
+        errors.push(
+          `manifest links receipt ${manifestReceiptId ?? "none"}, the receipt file is ${receiptReceiptId}`,
+        );
+      }
+      if (manifestResponseHash !== null) {
+        responseHashMatch = manifestResponseHash === receiptResponseHash;
+        if (!responseHashMatch) {
+          errors.push(
+            `manifest response hash ${manifestResponseHash} does not match the receipt's ${receiptResponseHash ?? "none"}`,
+          );
+        }
+      }
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    mode: "c2pa",
+    image: imagePath,
+    manifest_store: opts.manifest ?? null,
+    validation_state: state,
+    failures,
+    warnings,
+    claim_generator: claimGenerator,
+    receipt_id: manifestReceiptId,
+    response_hash: manifestResponseHash,
+    receipt_file: opts.receipt ?? null,
+    receipt_receipt_id: receiptReceiptId,
+    receipt_response_hash: receiptResponseHash,
+    receipt_id_match: receiptIdMatch,
+    response_hash_match: responseHashMatch,
+    errors,
+  };
+}
+
+function printC2paText(report: C2paVerifyReport, opts: CliOptions): void {
+  const line = (label: string, value: string): string =>
+    `  ${label.padEnd(14)}${value}`;
+  console.log("ATF C2PA content credentials verification (offline)");
+  console.log("");
+  console.log(line("image:", opts.c2pa ?? "-"));
+  if (opts.manifest !== undefined) console.log(line("store:", opts.manifest));
+  console.log(line("state:", report.validation_state ?? "-"));
+  console.log(line("generator:", report.claim_generator ?? "-"));
+  console.log(line("receipt id:", report.receipt_id ?? "-"));
+  console.log(line("resp. hash:", report.response_hash ?? "-"));
+  if (opts.receipt !== undefined) {
+    console.log(line("receipt:", opts.receipt));
+    console.log(
+      line(
+        "id match:",
+        report.receipt_id_match === null
+          ? "-"
+          : report.receipt_id_match
+            ? "YES"
+            : "NO",
+      ),
+    );
+    console.log(
+      line(
+        "hash match:",
+        report.response_hash_match === null
+          ? "-"
+          : report.response_hash_match
+            ? "YES"
+            : "NO",
+      ),
+    );
+  }
+  if (report.warnings.length > 0) {
+    console.log("");
+    for (const w of report.warnings) {
+      console.log(`  ~ ${w} (private CA: trust list is a deployment concern)`);
+    }
+  }
+  if (report.errors.length > 0) {
+    console.log("");
+    for (const e of report.errors) console.error(`  ! ${e}`);
+  }
+  console.log("");
+  console.log(`RESULT: ${report.valid ? "VALID" : "INVALID"}`);
+}
+
 interface AuditExportReport {
   valid: boolean;
   mode: "audit-export";
@@ -2714,6 +3074,15 @@ async function main(): Promise<number> {
       console.log(JSON.stringify(report, null, 2));
     } else {
       printAibomText(report, opts);
+    }
+    return report.valid ? EXIT_VALID : EXIT_INVALID;
+  }
+  if (opts.mode === "c2pa") {
+    const report = await runC2pa(opts);
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      printC2paText(report, opts);
     }
     return report.valid ? EXIT_VALID : EXIT_INVALID;
   }
