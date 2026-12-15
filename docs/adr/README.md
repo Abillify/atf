@@ -71,7 +71,7 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0059 | [Receipts in the IETF's formats](0059-standard-receipts.md) | Accepted  |
 | 0060 | [Who approves: an approver rule per tool](0060-approver-rule-per-tool.md) | Accepted |
 | 0061 | [Row level security in Search](0061-row-level-security-in-search.md) | Accepted — implemented in migration 12, on by default; recall unchanged and latency measured in BENCHMARKS.md |
-| 0062 | [Support period and vulnerability handling](0062-support-period-and-vulnerability-handling.md) | Proposed |
+| 0062 | [Support period and vulnerability handling](0062-support-period-and-vulnerability-handling.md) | Accepted |
 | 0063 | [Secure defaults for 1.0](0063-secure-defaults-for-1-0.md) | Accepted — implemented, production-profile defaults in force |
 | 0064 | [Sandbox isolation tiers and a runner sidecar](0064-sandbox-isolation-tiers-and-runner-sidecar.md) | Accepted — implemented, production defaults gvisor / runner / wasm |
 | 0065 | [Deployment manifest as the declared config source](0065-deployment-manifest-as-config-source.md) | Accepted  |

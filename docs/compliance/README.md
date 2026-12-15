@@ -40,7 +40,7 @@ right column.
 | [nis2.md](nis2.md) | NIS2 — EU cybersecurity and incident reporting | law; binds essential and important entities in named sectors, and applies to the operator, not to ATF |
 | [dora.md](dora.md) | DORA — EU digital operational resilience for financial entities | law; ICT risk, testing, incident reporting, third-party risk, information sharing |
 | [bsi-c5.md](bsi-c5.md) | BSI C5 — German catalogue of security requirements | attestation catalogue for cloud providers; recognised in the public sector |
-| [cra.md](cra.md) | Cyber Resilience Act — EU product cybersecurity law | law; addresses the manufacturer of the product itself, unlike the operator-facing frameworks above — draft pending legal review of [ADR 0062](../adr/0062-support-period-and-vulnerability-handling.md) |
+| [cra.md](cra.md) | Cyber Resilience Act — EU product cybersecurity law | law; addresses the manufacturer of the product itself, unlike the operator-facing frameworks above — support period per [ADR 0062](../adr/0062-support-period-and-vulnerability-handling.md) |
 | [owasp-llm-top10.md](owasp-llm-top10.md) | OWASP Top 10 for LLM Applications 2026 | risk catalogue, not an obligation framework: nothing certifies against it; ids are exact, so the file maps each category to ATF controls and names the residual risk instead of a `TODO(human)` reference |
 | [owasp-agentic-top10.md](owasp-agentic-top10.md) | OWASP Top 10 for Agentic Applications 2026 | risk catalogue for agentic systems; same shape as the LLM file, cross-referencing it rather than repeating shared controls |
 

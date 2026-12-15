@@ -39,23 +39,22 @@ There is no bug bounty program.
 
 ## Supported versions
 
-> **Draft, pending legal review.** The support-period model below implements [ADR 0062](docs/adr/0062-support-period-and-vulnerability-handling.md). The
-> assumption that shipping security updates only in the newest release satisfies the
-> Cyber Resilience Act when upgrading is free and unbroken is not legally verified; see
-> the ADR's "Open legal question".
-
 ### Product support period
 
-ATF as a product has a support period of **five years**, starting at the general
-availability of 1.0.0. The end date (month and year) is stated at the time of sale, as
-required for products with digital elements, and is listed here once 1.0.0 ships.
+The support-period model below implements [ADR 0062](docs/adr/0062-support-period-and-vulnerability-handling.md).
+From 1.0.0, ATF has a support period of **at least five years from the date of purchase**.
+The end date (month and year) is stated in the sales documents at the time of purchase,
+as required for products with digital elements under the Cyber Resilience Act.
+
+Every release, tag and attested release artifact stays available for at least ten years
+after it was issued, or until the end of the support period if that is later.
 
 During the support period, **security fixes ship in the latest release and upgrading to
 it is free of charge**. We do not patch old versions by default: the way to get a fix on
 a supported version is to move to the newest release, and [ADR 0062](docs/adr/0062-support-period-and-vulnerability-handling.md)
 gates every breaking change (upgrade guide section, pre-upgrade check, release-notes
-note) so that moving stays cheap. Exceptions are the maintenance windows below and any
-designated LTS release.
+note) so that moving involves no undocumented steps and no additional cost. Exceptions
+are the maintenance windows below and any designated LTS release.
 
 ### Before 1.0
 
@@ -92,8 +91,9 @@ hours for the early warning, 72 hours for the vulnerability notification, and a 
 report within 14 days of a corrective measure being available (actively exploited
 vulnerabilities) or one month of the notification (severe incidents). The process, roles
 and templates are in [docs/runbooks/vulnerability-reporting.md](docs/runbooks/vulnerability-reporting.md).
-Researchers do not report to a CSIRT — report to us through the channels at the top of
-this document, and we handle the regulatory side.
+Please report vulnerabilities in ATF to us through the channels at the top of this
+document. The CSIRT path above is the manufacturer's own regulatory duty; it does not
+replace or restrict any reporting right researchers have under the CRA.
 
 ## Scope
 
