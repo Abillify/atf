@@ -83,6 +83,10 @@ through the same controls as a flow — PII placeholders before the provider, gu
 budgets, receipts — over the OpenAI Chat Completions API or the Anthropic Messages API
 (`/v1/messages`). Put the client's MCP servers behind a Gate and its tool calls are scoped,
 policy-checked and approved too. See [Trust-proxy mode](docs/TRUST-PROXY.md) (experimental).
+An agent frontend that wants the whole governed run — tool calls, progress, citations, and the
+approval interrupt with its id — gets it as standard [AG-UI 1.0 events](docs/AG-UI.md) on
+`POST /v1/ag-ui`; the decision itself stays with the approval API, never the stream
+(experimental).
 
 ### What ATF is not
 

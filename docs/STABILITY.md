@@ -90,6 +90,7 @@ Experimental features may change in a minor release; each change is listed in th
 | Research proof in receipts | the `research` field of a Decision_Receipt (ADR 0057) |
 | Post-quantum signature of the receipt log | `RECEIPT_PQ_SIGNING_KEY` (ADR 0059) |
 | Sessions of external agents | `EXTERNAL_AGENTS_FILE`, `/v1/agent-sessions` (ADR 0049) |
+| AG-UI event stream | `POST /v1/ag-ui` (ADR 0072) |
 
 ### How a feature leaves this list
 

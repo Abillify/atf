@@ -178,7 +178,7 @@ published images predate the endpoint, as in [TOUR.md](TOUR.md)).
 ```
 
 The protocol itself - events, the interrupt contract, replay, and resume - is documented in
-`docs/AG-UI.md`.
+[docs/AG-UI.md](../../docs/AG-UI.md).
 
 ## Grounded retrieval, end to end
 
