@@ -125,7 +125,11 @@ const MAX_VERDICT_TOKENS = 1024;
 const MAX_CLASSIFY_CHARS = 12_000;
 
 function chatCompletionsUrl(baseUrl: string): string {
-  const trimmed = baseUrl.replace(/\/+$/, "");
+  // Strip trailing slashes with a loop instead of /\/+$/: baseUrl is operator
+  // config reaching this from request-adjacent code, and the quantifier is a
+  // ReDoS sink on slash-heavy input. The loop is linear and exact.
+  let trimmed = baseUrl;
+  while (trimmed.endsWith("/")) trimmed = trimmed.slice(0, -1);
   return trimmed.endsWith("/chat/completions") ? trimmed : `${trimmed}/chat/completions`;
 }
 

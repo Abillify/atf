@@ -684,9 +684,18 @@ function parseTrustAnchors(anchors: readonly (Uint8Array | string)[]): Certifica
 
 /** Extract the first CERTIFICATE block from a PEM string. */
 export function pemToDer(pem: string): Uint8Array {
-  const match = /-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/.exec(pem);
-  if (!match) throw new Error("no PEM certificate block found");
-  const base64 = (match[1] ?? "").replace(/[^A-Za-z0-9+/=]/g, "");
+  // indexOf-based extraction instead of a lazy [\s\S]*? regex: PEM input can
+  // be attacker-supplied (TSA responses embed certificates), and the lazy
+  // quantifier between fixed markers is a ReDoS sink. indexOf + slice is
+  // linear and takes the first block, same as the regex did.
+  const BEGIN = "-----BEGIN CERTIFICATE-----";
+  const END = "-----END CERTIFICATE-----";
+  const start = pem.indexOf(BEGIN);
+  if (start === -1) throw new Error("no PEM certificate block found");
+  const rest = pem.slice(start + BEGIN.length);
+  const stop = rest.indexOf(END);
+  if (stop === -1) throw new Error("no PEM certificate block found");
+  const base64 = rest.slice(0, stop).replace(/[^A-Za-z0-9+/=]/g, "");
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
