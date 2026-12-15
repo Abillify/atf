@@ -46,7 +46,7 @@
       },
       {
         "name": "atf:bun-lock:sha256",
-        "value": "d6c4996ca72f52fcb1be672a7aa0bb06d38a525737dba4cbe101381c0f0cbfbc"
+        "value": "0f1e07f32f91fc9000f500ab4fb24eee2cf3d12b31008ade76e9b583ca557f28"
       },
       {
         "name": "atf:cargo-lock:sha256",
@@ -1406,6 +1406,101 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:npm/%40jitl%2Fquickjs-ffi-types@0.32.0",
+      "group": "@jitl",
+      "name": "quickjs-ffi-types",
+      "version": "0.32.0",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/%40jitl%2Fquickjs-ffi-types@0.32.0",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40jitl%2Fquickjs-wasmfile-debug-asyncify@0.32.0",
+      "group": "@jitl",
+      "name": "quickjs-wasmfile-debug-asyncify",
+      "version": "0.32.0",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/%40jitl%2Fquickjs-wasmfile-debug-asyncify@0.32.0",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40jitl%2Fquickjs-wasmfile-debug-sync@0.32.0",
+      "group": "@jitl",
+      "name": "quickjs-wasmfile-debug-sync",
+      "version": "0.32.0",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/%40jitl%2Fquickjs-wasmfile-debug-sync@0.32.0",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40jitl%2Fquickjs-wasmfile-release-asyncify@0.32.0",
+      "group": "@jitl",
+      "name": "quickjs-wasmfile-release-asyncify",
+      "version": "0.32.0",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/%40jitl%2Fquickjs-wasmfile-release-asyncify@0.32.0",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40jitl%2Fquickjs-wasmfile-release-sync@0.32.0",
+      "group": "@jitl",
+      "name": "quickjs-wasmfile-release-sync",
+      "version": "0.32.0",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/%40jitl%2Fquickjs-wasmfile-release-sync@0.32.0",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:npm/%40jridgewell%2Fgen-mapping@0.3.13",
       "group": "@jridgewell",
       "name": "gen-mapping",
@@ -1872,6 +1967,101 @@
         }
       ],
       "purl": "pkg:npm/%40paralleldrive%2Fcuid2@2.3.1",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40peculiar%2Fasn1-cms@3.1.0",
+      "group": "@peculiar",
+      "name": "asn1-cms",
+      "version": "3.1.0",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/%40peculiar%2Fasn1-cms@3.1.0",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40peculiar%2Fasn1-schema@3.1.0",
+      "group": "@peculiar",
+      "name": "asn1-schema",
+      "version": "3.1.0",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/%40peculiar%2Fasn1-schema@3.1.0",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40peculiar%2Fasn1-x509@3.1.0",
+      "group": "@peculiar",
+      "name": "asn1-x509",
+      "version": "3.1.0",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/%40peculiar%2Fasn1-x509@3.1.0",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40peculiar%2Fasn1-x509-attr@3.1.0",
+      "group": "@peculiar",
+      "name": "asn1-x509-attr",
+      "version": "3.1.0",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/%40peculiar%2Fasn1-x509-attr@3.1.0",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40peculiar%2Futils@4.1.1",
+      "group": "@peculiar",
+      "name": "utils",
+      "version": "4.1.1",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/%40peculiar%2Futils@4.1.1",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -4283,6 +4473,24 @@
         }
       ],
       "purl": "pkg:npm/asap@2.0.6",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/asn1js@4.1.0",
+      "name": "asn1js",
+      "version": "4.1.0",
+      "licenses": [
+        {
+          "expression": "BSD-3-Clause"
+        }
+      ],
+      "purl": "pkg:npm/asn1js@4.1.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -14345,6 +14553,42 @@
         }
       ],
       "purl": "pkg:cargo/quick-xml@0.42.0",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/quickjs-emscripten@0.32.0",
+      "name": "quickjs-emscripten",
+      "version": "0.32.0",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/quickjs-emscripten@0.32.0",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/quickjs-emscripten-core@0.32.0",
+      "name": "quickjs-emscripten-core",
+      "version": "0.32.0",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/quickjs-emscripten-core@0.32.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
