@@ -689,7 +689,7 @@ export async function stampSealedHead(
 }
 
 /**
- * Read back the `timestamps_json` column (migration 700). Anything that is
+ * Read back the `timestamps_json` column (migration 62). Anything that is
  * not a well-formed array of stamp rows — NULL, a legacy row written before
  * the column existed, or a tampered value — reads as "no stamps": the COSE
  * head and its tokens are the artifacts, the column is a convenience copy.

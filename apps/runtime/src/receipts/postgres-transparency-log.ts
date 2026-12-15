@@ -84,7 +84,7 @@ interface HeadRow {
   id: string | number;
   tree_size: string | number;
   cose_bytes: string;
-  /** JSON array of `AnchorTimestamp` (migration 700); NULL = unstamped. */
+  /** JSON array of `AnchorTimestamp` (migration 62); NULL = unstamped. */
   timestamps_json?: string | null;
 }
 
