@@ -52,7 +52,10 @@ compatibility rule; the product axis has none.
    most two minors. Before 1.0.0 the window is narrower: only the *same* minor is
    supported, because pre-1.0 minors are where breaking changes actually land
    (`CHANGELOG.md` marks them `**Breaking**`) and there is no compatibility
-   promise to keep them inside.
+   promise to keep them inside. The motivating case above — a Runtime at 0.37
+   beside peers at 0.35 — is therefore outside the window today: it produces
+   the warning described below, and it keeps working as long as the contracts
+   of decision 2 are compatible.
 
    The window is a *support* statement, not a runtime error: a peer outside the
    window produces a warning and a posture finding, never a refused request.
@@ -68,11 +71,16 @@ compatibility rule; the product axis has none.
    compatible (minors are additive by the rule stated in
    `packages/extract-contract/src/version.ts`), a different major is compatible
    only when the consumer names it in an explicit accept list. `identity-contract`
-   has such a list today; every contract that wants to support two majors at once
-   must add one, so the exception is a reviewed artifact rather than a guess.
+   and `extract-contract` have such a list today (`extract-contract` accepts
+   `atf-extract/1.x` next to its current major 2, see decision 7); every
+   contract that wants to support two majors at once must add one, so the
+   exception is a reviewed artifact rather than a guess. The accept list is
+   published on the health endpoint (decision 3), so the Runtime's peer check
+   (decision 4) applies the same tolerance the consumer applies when parsing.
 
 3. **Every service reports both versions on its health endpoint.** `GET /health`
-   (Runtime, Search, Extract) and `GET /healthz` (Gate) carry:
+   (Runtime, Search, Extract) and `GET /healthz` (Gate) carry the following
+   (Control is left out for now; see Open):
 
    - `version` — the product version, read from the service's own
      `package.json`, so it cannot drift from the release it was cut at;
@@ -94,7 +102,12 @@ compatibility rule; the product axis has none.
      per poll) and the posture check `peer_versions` at `warn`;
    - **contract incompatible** → the posture check at `fail` *and*
      `GET /health/ready` reports `peer_versions: unavailable`, which makes the
-     replica `not_ready`;
+     replica `not_ready`. Every Runtime replica sees the same peer, so all of
+     them leave the load balancer together — deliberately, because a Runtime
+     that cannot read its peer would answer with errors anyway. The operational
+     consequence: a contract major bump is always rolled out expand-and-contract
+     (the consumer first learns to accept the new major through its accept
+     list, then the producer switches), never as a hard cutover on one peer;
    - **unreachable** → `warn`, never readiness. A peer that is down for a restart
      must not pull the Runtime out of rotation as well — that is the same reasoning
      Extract already applies to Search on its own `/health`.
@@ -144,9 +157,12 @@ compatibility rule; the product axis has none.
   is the product version and nothing else, which is the same information the
   public release feed and the image tags carry; the trade is made deliberately.
 - Two version numbers per service (product version and, for Extract, the API
-  version it has advertised on `/v1/whoami` since E1) now appear in one response.
+  version it has advertised on `/v1/whoami` for Outpost) now appear in one response.
   They mean different things and are named differently (`version` vs
   `service.version`) rather than one being quietly overwritten.
+- A contract-major incompatibility takes every Runtime replica out of rotation
+  at once (decision 4). That is the intended fail-closed behaviour, and it is
+  why a major bump must go through the accept list rather than a cutover.
 - The window is a promise that has to be kept: a breaking change that lands in
   minor N and is needed by minor N+2 breaks decision 1 for the services that
   cannot skip a minor. That is the same gate ADR 0062 already applies to

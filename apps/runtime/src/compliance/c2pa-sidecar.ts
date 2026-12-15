@@ -570,7 +570,7 @@ export interface C2paMarkingOptions {
  *
  * Per item (ADR 0071 decision 3):
  * - `b64_json` + `embed` mode → the sidecar returns the asset with the
- *   manifest embedded (PNG `caBX` / JPEG APP12 / WebP RIFF — parsed and
+ *   manifest embedded (PNG `caBX` / JPEG APP11 / WebP RIFF — parsed and
  *   written by the isolated binary, never here);
  * - `b64_json` + `sidecar` mode → the bytes stay untouched and the signed
  *   manifest store travels as a base64 `c2pa_manifest` field;

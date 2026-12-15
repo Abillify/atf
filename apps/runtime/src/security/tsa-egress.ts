@@ -12,10 +12,10 @@
  * that, and this module is the only place the TSA seam is wired.
  *
  * Allow-list interaction: when `EGRESS_ALLOWED_HOSTS` is configured, the TSA
- * host must appear in it explicitly (composition adds the `TSA_URLS` hosts,
- * see the anchor service wiring). The guard's `checkUrl` rejects any other
- * host before a socket opens, so an operator who restricts egress never
- * silently grants the TSA.
+ * host must appear in it explicitly — the `TSA_URLS` hosts are NOT added
+ * automatically. The guard's `checkUrl` rejects any other host before a
+ * socket opens, so an operator who restricts egress never silently grants the
+ * TSA; {@link findTsaEgressViolations} warns about such a URL at startup.
  */
 
 import type { TsaFetch } from "@atf/security-kit";

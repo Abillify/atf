@@ -65,13 +65,31 @@ A new module `packages/security-kit/src/tsa/` implements the RFC 3161 client:
   `TSTInfo` bytes. When `TSA_POLICY_OID` is configured, the token policy must
   equal it. A token that fails any check is discarded — a failed timestamp
   never produces a partial artifact.
+- **Two verification moments.** At fetch time (Runtime) every check above
+  applies, including the nonce and `genTime` plausibility against the current
+  clock. Offline (`atf-verify`) the nonce no longer exists, so it is skipped,
+  and `genTime` is only checked for not lying in the future. In both cases the
+  signer certificate and every chain certificate are validated **at
+  `genTime`**, not at the time of verification: a TSA certificate that expires
+  years later does not invalidate an evidence bundle stamped while it was
+  valid.
+- **Not yet checked:** the `signingCertificate` / `signingCertificateV2`
+  signed attribute (RFC 3161 §2.4.1, RFC 5035) that binds the SignerInfo to
+  the certificate. The signer certificate is identified from the SignerInfo
+  and must chain to a configured trust anchor and verify the signature, so a
+  substituted certificate still has to be trusted; checking the attribute
+  additionally is a planned hardening, not a precondition of this ADR.
 
 **Egress**: TSA requests go through the process-wide Egress_Guard
 (`egressFetch` — never the global fetch, `bun run check:raw-fetch` pins this).
-The hosts named in `TSA_URLS` are added to the guard's host allowlist at
-composition time, so an operator who restricts `EGRESS_ALLOWED_HOSTS` still
-has to list the TSA host explicitly; DNS pinning and redirect re-validation
-apply unchanged.
+The hosts named in `TSA_URLS` are **not** added to the guard's allowlist
+automatically: an operator who restricts `EGRESS_ALLOWED_HOSTS` must list the
+TSA hosts there, and a self-operated TSA on a private address needs the same
+private-host exception as any other internal destination. At startup the
+Runtime checks every `TSA_URLS` entry against the guard and logs one warning
+per URL it would refuse, so a missing entry is visible before the first anchor
+instead of surfacing as `aiperator_tsa_failures_total{reason="network"}`. DNS
+pinning and redirect re-validation apply unchanged.
 
 ### (b) One log: audit anchors become entries in the transparency log
 
@@ -90,7 +108,7 @@ Why one log and not two:
 - the witness, the consistency check, the Postgres append lock (ADR 0039) and
   the sealed-head persistence all exist once and then cover both artifact
   kinds;
-- a single tree means one head to witness and one root to timestamp, which is
+- a single tree means one head to witness and one head to timestamp, which is
   strictly stronger than two half-covered trees;
 - the offline verifier needs one log implementation, not two.
 
@@ -116,7 +134,7 @@ Configuration (Runtime env, all appended to the existing anchoring block):
 | Variable | Meaning | Default |
 | --- | --- | --- |
 | `TSA_URLS` | Comma-separated RFC 3161 endpoints; empty = feature off | off |
-| `TSA_TRUST_ANCHORS_FILE` | PEM bundle of trusted TSA certificates | none |
+| `TSA_TRUST_ANCHORS_FILE` | PEM bundle of trusted TSA certificates; required for any stamp | none |
 | `TSA_POLICY_OID` | Required token policy OID | none |
 | `TSA_TIMEOUT_MS` | Per-request timeout | 10000 |
 | `TSA_REQUIRED` | Fail-closed mode: anchor production refuses unstamped anchors | `false` |
@@ -125,12 +143,23 @@ Behavioral rules, all downstream of that guardrail:
 
 - **Without `TSA_URLS` the platform behaves byte-identically to today.** No
   new fields appear in anchors, tree heads or bundles; a regression test pins
-  this. The posture report is the one deliberate exception (T13): it gains the
+  this. The posture report is the one deliberate exception: it gains the
   informational `timestamps` and `independent_witness` checks, which never
   warn or fail and therefore never change the overall status.
-- An anchor is stamped at **every reachable TSA**; each valid token is kept
-  (a list on the anchor). One valid stamp is enough; more is redundancy, not
-  a requirement.
+- **What is stamped.** Two hashes, each at **every reachable TSA**: the
+  audit anchor's chain-tip hash when the anchor is written, and the SHA-256
+  of each sealed signed tree head (the COSE bytes) when the transparency log
+  seals a head. Because audit anchors are log entries (b), a stamped tree head
+  covers every receipt and every anchor below it; the per-anchor stamp makes
+  an individual anchor verifiable without the log. Each valid token is kept
+  (a list on the anchor or head). One valid stamp is enough; more is
+  redundancy, not a requirement.
+- **`TSA_URLS` without `TSA_TRUST_ANCHORS_FILE`** (or with an unreadable file)
+  does not stop startup and does not fall back to the system CA store: no
+  token could be verified, so stamping is skipped, a warning is logged once
+  and `aiperator_tsa_failures_total{reason="no_trust_anchors"}` counts every
+  skipped attempt. Anchoring continues unstamped (or pauses under
+  `TSA_REQUIRED=true`).
 - **Failure never blocks the anchor cadence.** With `TSA_REQUIRED=false`
   (the default) a TSA failure writes the anchor unstamped, increments
   `aiperator_tsa_failures_total{reason}` and logs a warning. A background job
@@ -150,7 +179,7 @@ Behavioral rules, all downstream of that guardrail:
   for independence you need a witness or a foreign TSA. No provider, free or
   paid, is named anywhere.
 
-### Post-quantum (T12)
+### Post-quantum
 
 Anchor entries in the transparency log inherit whatever signs the log root:
 with `RECEIPT_PQ_SIGNING_KEY` set, the Signed Statement over the root carries
@@ -162,7 +191,7 @@ ATF must not pretend to upgrade a third party's signature. The hybrid option
 for ATF's own signatures therefore stays the single existing
 `RECEIPT_PQ_SIGNING_KEY`; `EVIDENCE_PQ_KEY` is not introduced.
 
-### Feasibility note: blockchain anchoring (T15 — note only, no code)
+### Feasibility note: blockchain anchoring (no code)
 
 Anchoring the tree root to a public blockchain would give third-party
 publication proof without a witness or TSA. Assessed and not adopted: it
@@ -181,12 +210,13 @@ witness signs — no schema change would be needed.
   `@peculiar/asn1-x509-attr` (MIT; transitively
   `asn1js` BSD-3-Clause, `pvtsutils` MIT, `tslib` 0BSD — all on the reviewed
   license allowlist).
-- `AuditChainAnchor` gains an optional `timestamps` array (RFC 3161 tokens,
-  base64 DER, with the TSA URL and stamp time). Absent without `TSA_URLS`.
+- `AuditChainAnchor` and the sealed tree head gain an optional `timestamps`
+  array (RFC 3161 tokens, base64 DER, with the TSA URL and stamp time). Absent
+  without `TSA_URLS`.
 - Evidence Bundles and the dossier surface the anchor's timestamp tokens, so a
   bundle reader sees third-party time proof next to the operator's signature.
-- `atf-verify --tsa <trust-anchors.pem>` verifies tokens offline against the
-  trust anchors — no network, no provider SDK.
+- `atf-verify --tsa --tsa-anchors <trust-anchors.pem>` verifies tokens offline
+  against the trust anchors — no network, no provider SDK.
 - The transparency log gains the `audit-anchor:` entry type; the witness and
   `atf-verify` understand it.
 - Test fixtures: a checked-in generation script builds a self-made test TSA

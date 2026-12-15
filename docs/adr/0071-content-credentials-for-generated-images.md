@@ -11,7 +11,7 @@ Proposed. Supports `docs/EU-AI-ACT.md` (Art. 50 Abs. 2 — machine-readable mark
 of AI-generated content) and reuses the isolation shape of
 [ADR-0028](0028-converter-isolation-sidecar.md). Depends on the proxy receipt
 plumbing of `apps/runtime/src/routes/proxy-endpoint-receipt.ts` (approver-rule lineage);
-the signing key configuration follows the `C2PA_SIGNING_KEY` work item.
+the signing material is configured through `C2PA_SIGNING_KEY` (decision 5).
 
 ## Context
 
@@ -44,7 +44,8 @@ happens in-process or in an isolated sidecar.
   `digitalSourceType =
   http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia`.
 - Embedding (spec Appendix A): PNG → ancillary private chunk `caBX` (recommended
-  before `IDAT`); JPEG → APP12; WebP → RIFF chunk (A.3.7). External (unembedded)
+  before `IDAT`); JPEG → APP11 segments (JUMBF boxes as in JPEG XT, ISO/IEC 18477-3);
+  WebP → RIFF chunk (A.3.7). External (unembedded)
   manifests use the media type `application/c2pa` (the older
   `application/x-c2pa-manifest-store` is deprecated) and are discoverable over
   HTTP via an RFC 8288 `Link` header with `rel=c2pa-manifest`.
@@ -59,7 +60,7 @@ happens in-process or in an isolated sidecar.
   list recognises the signing credential). A self-signed certificate can produce
   a *Valid* manifest but never a *Trusted* one — ATF deployments must document
   this and, where trust-list recognition matters, obtain a certificate from a
-  C2PA Trust List entry (see ADR 0071).
+  C2PA Trust List entry (see decision 5).
 - Custom assertion labels must satisfy the spec's `entity-component` ABNF
   (reversed-domain convention); `io.atf.receipt` is valid.
 
@@ -108,18 +109,26 @@ The supply-chain allowlist
    install-time binary fetch conflicts with the supply-chain gates; (b) media
    parsing (PNG/JPEG/WebP) is exactly the attack surface ADR-0028 isolates;
    (c) the CLI is the upstream-tested surface and its JSON validation report is
-   the same one ADR 0071 uses as the reference validator, so signing and
+   the same one the CI reference validator uses (decision 6), so signing and
    verification share one implementation.
    The sidecar contract is minimal: `{ image bytes, manifest JSON, key, cert
    chain } → { signed asset bytes }` plus `{ asset bytes } → validation report`.
+   The key travels in each request over the Unix socket, because `c2patool`
+   needs it locally to sign; see Consequences for the trade-off.
 3. **`C2PA_MODE=off|embed|sidecar` (default `off`).** `embed` requires the
-   sidecar and embeds the manifest into `b64_json` items (PNG `caBX`, JPEG APP12,
+   sidecar and embeds the manifest into `b64_json` items (PNG `caBX`, JPEG APP11,
    WebP RIFF). `sidecar` never touches the bytes: the signed manifest travels as
    a base64 `c2pa_manifest` field (media type `application/c2pa`) next to the
-   image reference. Items whose upstream shape is `url` are **only** embedded
-   when ATF itself serves the asset; otherwise they get the sidecar field —
-   ATF must not rewrite third-party URLs, and the limitation is documented
-.
+   image reference. Items whose upstream shape is `url` always get the sidecar field: ATF does
+   not serve proxy images from its own storage and must not rewrite
+   third-party URLs. The hard binding still needs the asset bytes, so the
+   Runtime downloads the image once through the Egress_Guard (same host,
+   size and redirect rules as every other outbound call, bounded by the
+   signing size limit) and hashes what it received. The binding is therefore
+   only as good as the provider serving identical bytes at that URL; if the
+   download fails, the request fails (`C2PA_UNAVAILABLE`) rather than
+   returning an unsigned item. The limitation is documented in
+   `docs/runbooks/c2pa-certificates.md`.
 4. **Manifest content**: `c2pa.created` action with
    `digitalSourceType = trainedAlgorithmicMedia`, the resolved model id, the
    generation timestamp, and a custom assertion `io.atf.receipt` carrying the
@@ -138,10 +147,23 @@ The supply-chain allowlist
 
 - Art. 50 Abs. 2 marking becomes a deployable platform capability with an
   explicit opt-in; until the mode is enabled, `docs/EU-AI-ACT.md` keeps the
-  honest gap statement (ADR 0071 rewording: content credentials, no invisible
-  watermark — C2PA is provenance metadata, not steganography).
+  honest gap statement, worded as content credentials, not an invisible
+  watermark: C2PA is provenance metadata, not steganography.
 - One more optional container in production topologies (the C2PA sidecar), with
   the same operational contract as the ADR-0028 converter sidecar.
+- The sidecar holds the signing key for the duration of each request, so the
+  isolation boundary protects the Runtime from the media parsers but not the
+  key from a compromised sidecar. This is a deliberate trade-off: the sidecar
+  contract hands the key to `c2patool`, which signs locally; moving the key
+  behind a separate signing service is possible later without changing the
+  manifest format, but is out of scope here. Deployed as
+  `docs/runbooks/c2pa-certificates.md` prescribes — its own container without
+  network, read-only root filesystem, seccomp — a compromised parser has no
+  channel to exfiltrate the key except its signed output; a sidecar that
+  shares a network namespace (for example a second container in the Runtime
+  pod) loses that property, which is why the runbook asks for its own
+  container. Either way, use a dedicated signing certificate for C2PA, never a
+  key shared with other signing purposes.
 - No new runtime npm dependency in the default build; the only new artifacts
   are the pinned sidecar image and the CI validator binary. A future
   in-process binding stays excluded unless Bun compatibility is proven in CI
