@@ -131,8 +131,10 @@ Configuration (Runtime env, all appended to the existing anchoring block):
 Behavioral rules, all downstream of the D-03 guardrail:
 
 - **Without `TSA_URLS` the platform behaves byte-identically to today.** No
-  new fields appear in anchors, tree heads, bundles or the posture report; a
-  regression test pins this.
+  new fields appear in anchors, tree heads or bundles; a regression test pins
+  this. The posture report is the one deliberate exception (T13): it gains the
+  informational `timestamps` and `independent_witness` checks, which never
+  warn or fail and therefore never change the overall status.
 - An anchor is stamped at **every reachable TSA**; each valid token is kept
   (a list on the anchor). One valid stamp is enough; more is redundancy, not
   a requirement.

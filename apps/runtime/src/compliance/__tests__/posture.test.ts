@@ -57,7 +57,7 @@ describe("buildPostureReport", () => {
   it("reports ok for every control when all are active", () => {
     const report = buildPostureReport(config(), ctx());
     expect(report.status).toBe("ok");
-    expect(report.summary).toEqual({ ok: 14, warn: 0, fail: 0 });
+    expect(report.summary).toEqual({ ok: 16, warn: 0, fail: 0 });
     for (const c of report.checks) expect(c.status).toBe("ok");
     expect(report.generatedAt).toBe("2026-02-01T12:00:00.000Z");
   });
@@ -304,6 +304,105 @@ describe("buildPostureReport", () => {
     });
   });
 
+  describe("timestamps (WS13-T13, D-03)", () => {
+    it("is informational without a TSA and never warns or fails", () => {
+      const c = check(buildPostureReport(config(), ctx()), "timestamps");
+      expect(c.status).toBe("ok");
+      expect(c.area).toBe("evidence");
+      expect(c.message).toContain("TSA_URLS");
+    });
+    it("reports the configured TSAs when a trust-anchor file is set", () => {
+      const c = check(
+        buildPostureReport(
+          config({
+            tsaUrls: ["https://tsa-a.example.invalid/tsa", "https://tsa-b.example.invalid/tsa"],
+            tsaTrustAnchorsFile: "/etc/atf/tsa-anchors.pem",
+          }),
+          ctx(),
+        ),
+        "timestamps",
+      );
+      expect(c.status).toBe("ok");
+      expect(c.message).toContain("2 RFC 3161 TSA(s)");
+      expect(c.message).toContain("/etc/atf/tsa-anchors.pem");
+    });
+    it("names the fail-closed skip when TSAs are set without trust anchors", () => {
+      const c = check(
+        buildPostureReport(config({ tsaUrls: ["https://tsa.example.invalid/tsa"] }), ctx()),
+        "timestamps",
+      );
+      expect(c.status).toBe("ok");
+      expect(c.message).toContain("TSA_TRUST_ANCHORS_FILE is unset");
+    });
+  });
+
+  describe("independent_witness (WS13-T13)", () => {
+    it("is ok on a witness signature within three anchor intervals", () => {
+      const c = check(
+        buildPostureReport(config(), ctx({
+          witnessSignatures: [{ kid: "witness-abc", signedAt: "2026-02-01T10:00:00.000Z" }],
+        })),
+        "independent_witness",
+      );
+      expect(c.status).toBe("ok");
+      expect(c.message).toContain("witness signature(s)");
+    });
+    it("does not count a signature older than the freshness window", () => {
+      // Default interval 6 h → window 18 h; this signature is 24 h old.
+      const c = check(
+        buildPostureReport(config(), ctx({
+          witnessSignatures: [{ kid: "witness-abc", signedAt: "2026-01-31T12:00:00.000Z" }],
+        })),
+        "independent_witness",
+      );
+      expect(c.status).toBe("ok");
+      expect(c.message).toContain("No witness signature");
+    });
+    it("honours a custom anchor interval for the window", () => {
+      // 2 h old with a 4 h interval → window 12 h → fresh.
+      const c = check(
+        buildPostureReport(config(), ctx({
+          anchorIntervalMs: 4 * 60 * 60_000,
+          witnessSignatures: [{ kid: "witness-abc", signedAt: "2026-02-01T10:00:00.000Z" }],
+        })),
+        "independent_witness",
+      );
+      expect(c.message).toContain("witness signature(s)");
+    });
+    it("accepts a foreign-trust-anchor timestamp as the equivalent path", () => {
+      const c = check(
+        buildPostureReport(config(), ctx({ independentTimestamp: true })),
+        "independent_witness",
+      );
+      expect(c.status).toBe("ok");
+      expect(c.message).toContain("does not operate");
+    });
+    it("stays informational when neither path is visible (info-only, Spur G)", () => {
+      const c = check(buildPostureReport(config(), ctx()), "independent_witness");
+      expect(c.status).toBe("ok");
+      expect(c.message).toContain("informational");
+    });
+  });
+
+  describe("maximal posture without a TSA (WS13-T13a)", () => {
+    it("a deployment without TSA but with a witness reaches the maximal score", () => {
+      const report = buildPostureReport(config(), ctx({
+        witnessSignatures: [{ kid: "witness-abc", signedAt: "2026-02-01T10:00:00.000Z" }],
+      }));
+      expect(report.status).toBe("ok");
+      expect(report.summary.warn).toBe(0);
+      expect(report.summary.fail).toBe(0);
+    });
+    it("even without witness or TSA nothing degrades below the pre-TSA status", () => {
+      // D-03: the two new checks are info-only, so the overall status of a
+      // deployment that never heard of WS-13 is unchanged.
+      const report = buildPostureReport(config(), ctx());
+      expect(report.status).toBe("ok");
+      expect(report.summary.fail).toBe(0);
+      expect(report.summary.warn).toBe(0);
+    });
+  });
+
   describe("summary", () => {
     it("counts each status and takes the worst", () => {
       const report = buildPostureReport(
@@ -319,12 +418,12 @@ describe("buildPostureReport", () => {
       );
       expect(report.summary.fail).toBe(1);
       expect(report.summary.warn).toBe(3);
-      expect(report.summary.ok).toBe(10);
+      expect(report.summary.ok).toBe(12);
       expect(report.status).toBe("fail");
     });
     it("is warn when nothing fails but something warns", () => {
       const report = buildPostureReport(config({ auditAnchorFile: undefined }), ctx());
-      expect(report.summary).toEqual({ ok: 13, warn: 1, fail: 0 });
+      expect(report.summary).toEqual({ ok: 15, warn: 1, fail: 0 });
       expect(report.status).toBe("warn");
     });
   });
@@ -337,13 +436,13 @@ describe("formatPostureReportAsTable", () => {
     const lines = table.split("\n");
     expect(lines[0]).toStartWith("OK    evidence_key  ");
     expect(lines[0]).toContain("EVIDENCE_SIGNING_KEY");
-    expect(lines[lines.length - 1]).toBe("14 ok, 0 warn, 0 fail (overall: OK)");
+    expect(lines[lines.length - 1]).toBe("16 ok, 0 warn, 0 fail (overall: OK)");
   });
 
   it("marks failing rows FAIL", () => {
     const report = buildPostureReport(config(), ctx({ flowLoadFailures: 1 }));
     const table = formatPostureReportAsTable(report);
     expect(table).toContain("FAIL  flow_load");
-    expect(table).toContain("13 ok, 0 warn, 1 fail (overall: FAIL)");
+    expect(table).toContain("15 ok, 0 warn, 1 fail (overall: FAIL)");
   });
 });
