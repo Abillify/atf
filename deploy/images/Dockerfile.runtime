@@ -49,7 +49,7 @@ COPY --from=deps --chown=65532:65532 /repo/apps/runtime /app/apps/runtime
 # unchanged. The Runtime process itself never executes it — only the runner
 # entry point does, and only when SANDBOX_MODE=runner wires a daemon socket
 # into the sidecar (ADR 0064).
-COPY --from=docker:28.5.2-cli-alpine3.22@sha256:625d9431a9f54c5a2bc90f24f0e1c3d55b1349fd857dd85035f98c2c9acbdd4d \
+COPY --from=docker:29.10.2-cli-alpine3.25@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08 \
     /usr/local/bin/docker /usr/local/bin/docker
 USER 65532:65532
 EXPOSE 3000

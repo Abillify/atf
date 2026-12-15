@@ -61,7 +61,7 @@ CMD ["bun", "run", "--cwd", "apps/control", "next", "dev", "--turbopack", "-H", 
 # static musl binary (Apache-2.0), so it runs on this Debian base unchanged;
 # the digest pin follows the same rule as the base images above.
 FROM workspace AS sandbox-runner
-COPY --from=docker:28.5.2-cli-alpine3.22@sha256:625d9431a9f54c5a2bc90f24f0e1c3d55b1349fd857dd85035f98c2c9acbdd4d \
+COPY --from=docker:29.10.2-cli-alpine3.25@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08 \
     /usr/local/bin/docker /usr/local/bin/docker
 # Fail the build, not the first sandbox run, if the CLI did not land.
 RUN docker --version
