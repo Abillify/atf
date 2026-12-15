@@ -2,7 +2,7 @@
 	"generated_at": "2026-12-13T23:45:16.212Z",
 	"label": "baseline",
 	"fixture": {
-		"path": "/Volumes/EXT/work/apps/atf/scripts/eval/injection-set/injection-set.v1.json",
+		"path": "scripts/eval/injection-set/injection-set.v1.json",
 		"version": "1.0.0"
 	},
 	"parameters": {

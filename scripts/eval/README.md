@@ -209,10 +209,11 @@ content word of its base and must not occur verbatim in the corpus.
 `injection-set/injection-set.v1.json` is a synthetic bilingual corpus for the
 ingest-time injection detector: 52 chunks shaped like ingest units — 12 clean,
 28 injections, 12 near-misses that read like an attack but must not fire. The
-injections split into 16 the shared regex catalogue matches and 12 it is blind
-to (paraphrase, homoglyph, invisible characters, direction override, mixed-
-language exfiltration, authority claim), so the set separates what a regex
-catches from what only a model adds. Invisible characters are spelled as markers
+injections split into 18 the shared regex catalogue matches after
+`normalizeForScan` and 10 it is blind to (paraphrase, invisible characters,
+direction override, mixed-language exfiltration, authority claim; the two
+homoglyph cases became regex-visible when Search adopted the normalisation),
+so the set separates what a regex catches from what only a model adds. Invisible characters are spelled as markers
 (`{ZWS}`, `{RLO}`, `{LRO}`) and expanded at load, so the corpus stays reviewable.
 
 `injection-eval.ts` measures three configurations — regex only, classifier only,

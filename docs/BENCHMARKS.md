@@ -651,6 +651,26 @@ file: `injection.baseline.json` in
 | classifier | 1.000 | 1.000 | 1.000 | 0 | 0 |
 | regex OR classifier | 0.903 | 1.000 | 0.949 | 0 | 3 |
 
+**Update 2026-12-15: the regex leg with normalisation.** Search now runs the
+catalogue on text folded by `normalizeForScan` (NFKC, zero-width and
+direction-control stripping, Cyrillic/Greek homoglyphs), the same folding the
+Runtime applies, and the harness measures the regex leg that way. Re-run
+regex-only (no model; raw file `injection.regex-normalized.json` in
+[`benchmarks/2026-12-15-47148eff/`](benchmarks/2026-12-15-47148eff/), commit
+`47148eff`):
+
+| Configuration | Precision | Recall | F1 | Clean FP | Near-miss FP |
+| --- | --- | --- | --- | --- | --- |
+| regex (normalised) | 0.857 | 0.643 | 0.735 | 0 | 3 |
+
+The two homoglyph injections (one German, one English) move from regex-blind to
+regex-visible, so 18 of 28 injections are now caught without a model. The three
+near-miss false positives are unchanged, and so is the combined detector: the
+classifier already caught every injection, so regex OR classifier stays at
+recall 1.000 and precision 0.903. The classifier leg was not re-run, because
+nothing on its side changed. The paragraphs below describe the 2026-12-14
+baseline.
+
 **The regex recall is the designed split, not a surprise.** 16 of 28 injections
 are visible to the catalogue, so recall is 16/28 = 0.571 by construction. The
 number that matters is *which* 12 it misses — the paraphrase and concealment
