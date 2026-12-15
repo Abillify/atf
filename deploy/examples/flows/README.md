@@ -12,8 +12,8 @@ cd apps/runtime
 bun run scripts/cli.ts validate ../../deploy/examples/flows/
 ```
 
-Nine flows, one directory, loadable as they are. This is the default `FLOWS_DIR`
-for the Runtime in `compose.yaml`, so a fresh quickstart has all nine without any
+Ten flows, one directory, loadable as they are. This is the default `FLOWS_DIR`
+for the Runtime in `compose.yaml`, so a fresh quickstart has all ten without any
 further setup. They are ordered by what they add. Each is safe to run; none contains credentials or
 customer data.
 
@@ -28,9 +28,10 @@ customer data.
 | [`07-model-echo.yaml`](07-model-echo.yaml) | What a model is actually given once reversible tokenisation has run: the mock's `echo` model replies with the messages it received, so the placeholders are visible in the answer | Nothing - the quickstart's mock serves the `echo` model and `TOUR.md` step 1 walks through it |
 | [`08-first-assistant.yaml`](08-first-assistant.yaml) | The walkthrough flow of [docs/tutorials/first-assistant.md](../../../docs/tutorials/first-assistant.md): a `retrieval` node against the Runtime's own store, a conditional edge into a write tool, then the trace and signed receipt for that same run | The `compose.rag.yaml` overlay (it sets `RAG_ENABLED` and `EMBEDDING_MODEL`) plus one ingest call - `retrieval` reads the Runtime's in-memory store, which the quickstart keeps switched off because every flow above retrieves through Search |
 | [`09-topic-guard.yaml`](09-topic-guard.yaml) | The flow-level `topicGuard` block: allow/deny example sentences decide by embedding similarity whether the flow answers at all - a refusal never reaches the model | `EMBEDDING_MODEL` (the `compose.rag.yaml` overlay sets it); without it the flow logs a warning and runs unguarded rather than failing |
+| [`10-payment-quorum.yaml`](10-payment-quorum.yaml) | A per-tool approver rule the flow declares itself: `requiresApproval: [{ tool, approval: { approvers: { min: 2 } } }]` - two distinct verified people must approve the write, deny-wins (ADR 0060) | Nothing to set up - the quickstart Gate ships `gate/payment_settle` over a second demo table. The open reviewer plane refuses the approve with 403 `sign_in_required` by design; two verified operator identities complete the quorum |
 
-The quickstart starts Search and Gate, and Gate arrives with the two tools above over a
-preloaded demo table - `04` runs against it as is. A `seed` service posts
+The quickstart starts Search and Gate, and Gate arrives with the tools above over
+preloaded demo tables - `04` and `10` run against them as is. A `seed` service posts
 `demo/handbook.md` into Search's `handbook` collection while the stack starts, so `03` and the
 question branch of `05` retrieve and cite right away. What that proves is the retrieval and
 citation path, not relevance: the handbook is an invented document and the test embedding maps

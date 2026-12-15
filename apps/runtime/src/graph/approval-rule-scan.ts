@@ -32,7 +32,9 @@
 import type { AppConfig } from "../config/schema.js";
 import {
 	type ApproverRule,
+	type ApproverRuleSource,
 	approvalPatternMatches,
+	type EffectiveApproverRule,
 	nodeEntryPatterns,
 	normalizeNodeApprovalEntries,
 	rank,
@@ -348,5 +350,165 @@ export function buildApprovalRuleScanInput(params: {
 		...(params.toolInventory !== undefined
 			? { tools: params.toolInventory }
 			: {}),
+	};
+}
+
+// ---------------------------------------------------------------------------
+// Effective-rule report (ADR 0060 point 7, WS05-T24)
+// ---------------------------------------------------------------------------
+
+/** One declaration contributing to a tool's rule, with its location. */
+export interface ApprovalRuleDeclarationView {
+	/** Which list the declaration came from (evidence, ADR 0060 point 7). */
+	origin: ApproverRuleSource["origin"];
+	/** Where it was declared: `flow/node`, `tool-authz:<ruleId>`, `APPROVAL_REQUIRE_TOOLS`. */
+	path: string;
+	/** The pattern that matched this tool (absent for a tool-authz rule id). */
+	pattern?: string;
+	/** The tool-authorization rule id, when the source is a policy rule. */
+	ruleId?: string;
+	/** The rule this source contributes; absent for a bare "requires approval". */
+	rule?: ApproverRule;
+}
+
+/** One row of the report: everything an operator needs about one tool. */
+export interface ApprovalRuleToolView {
+	/** Tool reference, or a declared pattern with no inventory hit (kept verbatim). */
+	tool: string;
+	/** True when any declaration gates this tool (node, global list or tool-authz). */
+	gated: boolean;
+	/**
+	 * The rule a call of this tool is decided under. Where node rules differ
+	 * per flow, this is the strictest across all declarations — the per-node
+	 * rules are visible in `declarations` with their locations.
+	 */
+	rule: EffectiveApproverRule;
+	/** True when no explicit rule matched and the service default applies. */
+	fromServiceDefault: boolean;
+	/** Every declaration gating this tool, in node → global → tool-authz order. */
+	declarations: ApprovalRuleDeclarationView[];
+	/** MCP annotations when the tool is known in the inventory. */
+	annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+}
+
+/** The whole report as `GET /monitoring/approval-rules` serves it. */
+export interface ApprovalRuleReport {
+	/** The deployment-wide default every ungated call falls back to (ADR 0060 point 2). */
+	serviceDefault: ApproverRule;
+	/** The global gating list (`APPROVAL_REQUIRE_TOOLS`). */
+	globalPatterns: string[];
+	/** One entry per known tool and per declared pattern, sorted by tool. */
+	entries: ApprovalRuleToolView[];
+}
+
+/**
+ * The effective approver rule per tool, derived from the same state the
+ * production scan judges (WS05-T24): operators see WHICH rule applies to a
+ * tool and WHERE every contributing rule was declared, before a call ever
+ * reaches the gate. Pure — like the scan, it takes the deployment view as
+ * input and reads no config.
+ */
+export function buildApprovalRuleReport(
+	input: ApprovalRuleScanInput,
+): ApprovalRuleReport {
+	// Every gating pattern with its location, expanded over the inventory.
+	interface Declared {
+		pattern: string;
+		view: ApprovalRuleDeclarationView;
+		rule?: ApproverRule;
+	}
+	const declared: Declared[] = [];
+	for (const flow of input.flows) {
+		for (const node of flow.nodes) {
+			const entries = normalizeNodeApprovalEntries(
+				node.config?.requiresApproval,
+			);
+			if (entries === undefined) continue;
+			for (const entry of entries) {
+				declared.push({
+					pattern: typeof entry === "string" ? entry : entry.tool,
+					rule: typeof entry === "string" ? undefined : entry.approval,
+					view: {
+						origin: "node",
+						path: `${flow.id}/${node.id}`,
+						pattern: typeof entry === "string" ? entry : entry.tool,
+						...(typeof entry !== "string" && entry.approval !== undefined
+							? { rule: entry.approval }
+							: {}),
+					},
+				});
+			}
+		}
+	}
+	for (const pattern of input.globalPatterns) {
+		declared.push({
+			pattern,
+			view: { origin: "global", path: "APPROVAL_REQUIRE_TOOLS", pattern },
+		});
+	}
+	for (const rule of input.toolAuthzRules) {
+		declared.push({
+			pattern: rule.tool,
+			rule: rule.approval,
+			view: {
+				origin: "tool-authz",
+				path: `tool-authz:${rule.ruleId}`,
+				ruleId: rule.ruleId,
+				...(rule.approval !== undefined ? { rule: rule.approval } : {}),
+			},
+		});
+	}
+
+	// The tool universe: every inventory tool, plus every declared pattern
+	// that names no known tool (dynamic servers call it verbatim — the same
+	// fail-safe reading the scan applies).
+	const tools = new Set<string>((input.tools ?? []).map((t) => t.id));
+	for (const d of declared) {
+		const hits = expandToolPatterns(d.pattern, input.tools);
+		if (hits.length === 1 && hits[0] === d.pattern) tools.add(d.pattern);
+	}
+
+	const entries: ApprovalRuleToolView[] = [];
+	for (const tool of [...tools].sort()) {
+		const matching = declared.filter((d) =>
+			approvalPatternMatches(tool, d.pattern),
+		);
+		// Rebuild the resolver input from the matching declarations: node
+		// entries in their entry form (bare pattern, or pattern + rule).
+		const nodeEntryObjects = matching
+			.filter((d) => d.view.origin === "node")
+			.map((d) =>
+				d.rule !== undefined ? { tool: d.pattern, approval: d.rule } : d.pattern,
+			);
+		const authzRules = matching.flatMap((d) =>
+			d.view.origin === "tool-authz" && d.rule !== undefined
+				? [{ ruleId: d.view.ruleId ?? "", rule: d.rule }]
+				: [],
+		);
+		const { rule, fromServiceDefault } = resolveEffectiveRule(tool, {
+			...(nodeEntryObjects.length > 0 ? { nodeEntries: nodeEntryObjects } : {}),
+			globalPatterns: matching
+				.filter((d) => d.view.origin === "global")
+				.map((d) => d.pattern),
+			toolAuthzRules: authzRules,
+			serviceDefault: input.serviceDefault,
+		});
+		const inventory = (input.tools ?? []).find((t) => t.id === tool);
+		entries.push({
+			tool,
+			gated: matching.length > 0,
+			rule,
+			fromServiceDefault,
+			declarations: matching.map((d) => d.view),
+			...(inventory?.annotations !== undefined
+				? { annotations: inventory.annotations }
+				: {}),
+		});
+	}
+
+	return {
+		serviceDefault: input.serviceDefault,
+		globalPatterns: [...input.globalPatterns],
+		entries,
 	};
 }

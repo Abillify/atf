@@ -73,3 +73,29 @@ tools:
       INSERT INTO demo.tickets (owner, subject)
       VALUES (:ctx.username, :param.subject)
       RETURNING id, subject, status, created_at
+
+  - name: payment_settle
+    type: database
+    database: demo
+    access: write
+    description: >-
+      Mark one open payment of the caller as settled. The row is chosen by its
+      id and must belong to the verified identity of the caller, so this cannot
+      settle anyone else's payment. An empty result means the payment was NOT
+      settled - it did not exist, was not the caller's, or was settled already.
+    rowLimit: 1
+    inputSchema:
+      type: object
+      properties:
+        payment_id:
+          type: string
+          description: The id of the open payment to settle, e.g. "pay-1001".
+      required:
+        - payment_id
+    query: |
+      UPDATE demo.payments
+      SET status = 'settled', settled_at = now()
+      WHERE id = :param.payment_id
+        AND owner = :ctx.username
+        AND status = 'open'
+      RETURNING id, invoice_ref, amount_eur, status, settled_at

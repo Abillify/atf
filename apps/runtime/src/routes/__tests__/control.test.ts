@@ -26,6 +26,7 @@ import {
   InMemoryReplayStore,
 } from "../../graph/replay.js";
 import { createCanaryManager } from "../../graph/canary.js";
+import type { ApprovalRuleReport } from "../../graph/approval-rule-scan.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -1305,4 +1306,67 @@ describe("per-tool approver rules on the control plane (ADR 0060, WS05-T15/T16)"
     expect(((await vote.json()) as { status: string }).status).toBe("recorded");
     expect(await widget()).toContain("1 of 2 approvals");
   });
+});
+
+describe("GET /monitoring/approval-rules (effective rule per tool, WS05-T24)", () => {
+	const report: ApprovalRuleReport = {
+		serviceDefault: { approvers: "self" },
+		globalPatterns: ["erp/*"],
+		entries: [
+			{
+				tool: "erp/write",
+				gated: true,
+				rule: { approvers: { min: 2 }, scopes: ["approvals:finance"] },
+				fromServiceDefault: false,
+				declarations: [
+					{
+						origin: "node",
+						path: "billing/pay",
+						pattern: "erp/write",
+						rule: { approvers: { min: 2 }, scope: "approvals:finance" },
+					},
+				],
+			},
+		],
+	};
+
+	test("answers 501 when no rule report is wired", async () => {
+		const gate = mustCreateApprovalGate({ enabled: true });
+		const a = app({ approvalGate: gate });
+		const res = await a.request("/monitoring/approval-rules");
+		expect(res.status).toBe(501);
+	});
+
+	test("serves the report the provider builds", async () => {
+		const gate = mustCreateApprovalGate({ enabled: true });
+		let calls = 0;
+		const a = app({
+			approvalGate: gate,
+			approvalRuleReport: () => {
+				calls += 1;
+				return report;
+			},
+		});
+		const res = await a.request("/monitoring/approval-rules");
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as ApprovalRuleReport;
+		expect(body.serviceDefault).toEqual({ approvers: "self" });
+		expect(body.entries[0]?.rule.approvers).toEqual({ min: 2 });
+		expect(body.entries[0]?.declarations[0]?.path).toBe("billing/pay");
+		// The provider is a thunk so a flow reload is reflected per request.
+		expect(calls).toBe(1);
+		await a.request("/monitoring/approval-rules");
+		expect(calls).toBe(2);
+	});
+
+	test("401 when auth is required and no token is provided", async () => {
+		const gate = mustCreateApprovalGate({ enabled: true });
+		const a = app({
+			approvalGate: gate,
+			authRequired: true,
+			approvalRuleReport: () => report,
+		});
+		const res = await a.request("/monitoring/approval-rules");
+		expect(res.status).toBe(401);
+	});
 });

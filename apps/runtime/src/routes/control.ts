@@ -36,6 +36,7 @@ import {
   type ApprovalSignature,
 } from "../graph/approval-gate.js";
 import { quorumSummary } from "../graph/approver-quorum.js";
+import type { ApprovalRuleReport } from "../graph/approval-rule-scan.js";
 import { ApprovalSignatureSchema } from "../security/approval-signature.js";
 import type { ReplayService, ReplayOverrides } from "../graph/replay.js";
 import {
@@ -115,6 +116,15 @@ export interface ControlRouterDeps {
    * (`/v1/approvals/mine`) blocks self-approval outright.
    */
   approvalRequireDifferentApprover?: boolean;
+  /**
+   * Live view of the effective approver rule per tool (ADR 0060 point 7,
+   * WS05-T24): built from the loaded flows, the global gating list, the
+   * tool-authorization rules and the tool inventory. A thunk because flows
+   * reload at runtime — the report must reflect the current registry, not
+   * the one at startup. When unset (no rule state wired), the endpoint
+   * answers 501 instead of an empty report that would read as "no rules".
+   */
+  approvalRuleReport?: () => ApprovalRuleReport;
 }
 
 interface ResolveBody {
@@ -577,6 +587,26 @@ export function createControlRouter(deps: ControlRouterDeps): Hono {
         }),
         resolved: await approvalGate.listResolved(),
       });
+    });
+
+    // GET /monitoring/approval-rules — the effective approver rule per tool
+    // (ADR 0060 point 7, WS05-T24). Operators see which rule a tool call is
+    // decided under and where every contributing declaration lives, before
+    // any call reaches the gate. Read-only, monitoring scope.
+    router.get("/monitoring/approval-rules", async (ctx) => {
+      if (!(await guard(ctx, "monitoring:read"))) return unauthorized(ctx);
+      if (deps.approvalRuleReport === undefined) {
+        return ctx.json(
+          {
+            error: {
+              message: "The approval rule report is not available.",
+              type: "not_available_error",
+            },
+          },
+          501,
+        );
+      }
+      return ctx.json(deps.approvalRuleReport());
     });
 
     // GET /monitoring/approvals/:id/widget

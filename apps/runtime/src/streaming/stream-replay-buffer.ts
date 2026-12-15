@@ -45,12 +45,19 @@ export interface StreamBuffer {
   getFramesSince(afterSeq: number): BufferedFrame[];
   /** Whether this stream has been sealed (finished). */
   readonly sealed: boolean;
+  /**
+   * Register a listener invoked after every append and on sealing; returns a
+   * function that unregisters it. Lets a reconnecting consumer tail a
+   * still-live buffer without polling (ADR 0072, decision 7).
+   */
+  onAppend(listener: () => void): () => void;
 }
 
 class StreamBufferImpl implements StreamBuffer {
   private readonly frames: BufferedFrame[] = [];
   private seq = 0;
   private _sealed = false;
+  private readonly listeners = new Set<() => void>();
 
   get currentSeq(): number {
     return this.seq;
@@ -63,6 +70,7 @@ class StreamBufferImpl implements StreamBuffer {
   record(raw: string): number {
     this.seq += 1;
     this.frames.push({ seqId: this.seq, raw });
+    this.notify();
     return this.seq;
   }
 
@@ -70,8 +78,20 @@ class StreamBufferImpl implements StreamBuffer {
     return this.frames.filter((f) => f.seqId > afterSeq);
   }
 
+  onAppend(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
   seal(): void {
     this._sealed = true;
+    this.notify();
+  }
+
+  private notify(): void {
+    for (const listener of [...this.listeners]) listener();
   }
 }
 

@@ -192,6 +192,7 @@
         "zod": "4.6.7",
       },
       "devDependencies": {
+        "@ag-ui/core": "1.0.5",
         "@types/bun": "1.4.4",
         "fast-check": "4.10.3",
         "typescript": "7.0.2",
@@ -413,6 +414,8 @@
   },
   "packages": {
     "@adobe/css-tools": ["@adobe/css-tools@4.5.0", "", {}, "sha512-6OzddxPio9UiWTCemp4N8cYLV2ZN1ncRnV1cVGtve7dhPOtRkleRyx32GQCYSwDYgaHU3USMm84tNsvKzRCa1Q=="],
+
+    "@ag-ui/core": ["@ag-ui/core@1.0.5", "", { "peerDependencies": { "zod": "^3.25.18 || ^4.0.0" }, "optionalPeers": ["zod"] }, "sha512-W7xg7E/bVco3svYxZCp3CMqJ6/fB15U7yAaMS3mhLCwwlJXFzZJ/bGwMqnNrx6Afmj1WmnjFKzliYds+KFXMMQ=="],
 
     "@ai-sdk/amazon-bedrock": ["@ai-sdk/amazon-bedrock@5.0.155", "", { "dependencies": { "@ai-sdk/anthropic": "4.0.115", "@ai-sdk/openai": "4.0.130", "@ai-sdk/provider": "4.0.40", "@ai-sdk/provider-utils": "5.0.88", "@smithy/eventstream-codec": "^4.3.3", "@smithy/util-utf8": "^4.3.3", "aws4fetch": "^1.0.20" }, "peerDependencies": { "zod": "^3.25.76 || ^4.1.8" } }, "sha512-yZs/NGKbU0UZLsNqgdoxq2go9Is9uV698VaC0qUIh+35VtA1g8ZR7zWsjz9bxPECddbZKmOfzVYhUDs+Yqsztg=="],
 

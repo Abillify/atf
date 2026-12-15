@@ -122,6 +122,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createMediaRouter` | — (full paths) | always | GET `/v1/media/:id` |
 | `createChatRouter` | — (full paths) | always | POST `/v1/chat/completions` |
 | `createMessagesRouter` | — (full paths) | always | POST `/v1/messages`<br/>POST `/v1/messages/count_tokens` |
+| `createAgUiRouter` | — (full paths) | always | POST `/v1/ag-ui` |
 | `createResponsesRouter` | — (full paths) | always | POST `/v1/responses`<br/>GET `/v1/responses/:id`<br/>POST `/v1/responses/:id/cancel` |
 | `createJobsRouter` | — (full paths) | `jobStore is set` | GET `/v1/jobs/:id` |
 | `createBatchRouter` | — (full paths) | `batchApiEnabled && deps.storeFactory is set` | POST `/v1/files`<br/>GET `/v1/files/:id`<br/>GET `/v1/files/:id/content`<br/>DELETE `/v1/files/:id`<br/>POST `/v1/batches`<br/>GET `/v1/batches/:id`<br/>POST `/v1/batches/:id/cancel` |
@@ -147,7 +148,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createPiiVaultRouter` | — (full paths) | always | GET `/admin/pii-vault/status` |
 | `createEvalRouter` | — (full paths) | always | GET `/eval/cases`<br/>POST `/eval/cases`<br/>DELETE `/eval/cases/:id` |
 | `createTenantsRouter` | — (full paths) | `tenantManagementEnabled` | POST `/admin/tenants`<br/>GET `/admin/tenants`<br/>GET `/admin/tenants/:id`<br/>PATCH `/admin/tenants/:id`<br/>DELETE `/admin/tenants/:id`<br/>POST `/admin/tenants/:id/keys`<br/>GET `/admin/tenants/:id/keys`<br/>DELETE `/admin/tenants/:id/keys/:kid`<br/>GET `/admin/tenants/:id/usage`<br/>GET `/admin/tenants/:id/usage/summary`<br/>GET `/admin/tenants/:id/usage/export`<br/>GET `/admin/tenants/:id/provider-keys`<br/>PUT `/admin/tenants/:id/provider-keys/:provider`<br/>DELETE `/admin/tenants/:id/provider-keys/:provider` |
-| `createControlRouter` | — (full paths) | always | GET `/monitoring/approvals`<br/>GET `/monitoring/approvals/:id/widget`<br/>GET `/monitoring/approvals/:id/decide`<br/>POST `/monitoring/approvals/:id`<br/>POST `/monitoring/replay`<br/>GET `/monitoring/canary` |
+| `createControlRouter` | — (full paths) | always | GET `/monitoring/approvals`<br/>GET `/monitoring/approval-rules`<br/>GET `/monitoring/approvals/:id/widget`<br/>GET `/monitoring/approvals/:id/decide`<br/>POST `/monitoring/approvals/:id`<br/>POST `/monitoring/replay`<br/>GET `/monitoring/canary` |
 | `createMcpRouter` | — (full paths) | `mcpServers.length > 0` | GET `/mcp/servers`<br/>POST `/mcp/:server/reconnect` |
 | `createFeedbackRouter` | — (full paths) | `feedbackStore is set` | POST `/v1/feedback`<br/>GET `/v1/feedback/:executionId`<br/>DELETE `/v1/feedback/:executionId` |
 | `createOptimizerRouter` | `/optimizer` | always | GET `/optimizer/feedback`<br/>GET `/optimizer/feedback/summary`<br/>GET `/optimizer/routing-advice`<br/>POST `/optimizer/routing-advice`<br/>POST `/optimizer/analyze/:executionId`<br/>POST `/optimizer/:flowId/run`<br/>GET `/optimizer/:flowId/runs`<br/>GET `/optimizer/runs/:runId`<br/>POST `/optimizer/runs/:runId/promote` |

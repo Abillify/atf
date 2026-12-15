@@ -96,6 +96,59 @@ releases:
   [`deploy/examples/atf.yaml`](deploy/examples/atf.yaml) is the declared form
   of the quickstart stack; [docs/DEPLOYMENT-MANIFEST.md](docs/DEPLOYMENT-MANIFEST.md)
   is the operator guide.
+- **Runtime** (ADR 0072, WS17-T02): `POST /v1/ag-ui` — the AG-UI 1.0 protocol
+  endpoint for agent frontends. A `RunAgentInput` is translated to the chat
+  pipeline in-process (identical engine, identical auth: the endpoint rides
+  the same `/v1/*` middleware as `/v1/chat/completions`, no copied checks),
+  and the chunk stream is re-emitted as AG-UI events (`RUN_STARTED`,
+  `TEXT_MESSAGE_*`, `RUN_FINISHED` with usage, `RUN_ERROR` in-stream once the
+  run has started; before it, failures stay HTTP status codes). The flow or
+  pass-through model is selected via `forwardedProps.model` (AG-UI carries no
+  model field), `threadId` becomes the conversation thread, and fields the
+  pipeline cannot honour are ignored by name (`X-ATF-Ignored-Fields`) or
+  refused fail-closed (unsupported content parts, `resume` until the
+  interrupt flow lands). Approval decisions never travel in-band.
+- **Runtime** (ADR 0072, WS17-T03/T04/T06/T07): the AG-UI endpoint now completes
+  the protocol it was opened with. Tool calls, reasoning, citations and
+  harness progress are mapped in full (`TOOL_CALL_*`, `REASONING_*`,
+  `CUSTOM` `atf:citations`), harness progress maintains the run state
+  (`STATE_SNAPSHOT` then `STATE_DELTA` patches, operational metadata only —
+  never prompt content, so it stays safe under `contentLogging:
+  metadata-only`), and a tool awaiting approval ends the run with
+  `outcome: { type: "interrupt" }` carrying a `responseSchema` stock clients
+  render as an approve/deny form. A `resume` run re-attaches to the pending
+  approval — scoped to the verified caller exactly like `/v1/approvals/mine` —
+  and only observes it: the resume payload is recorded as an unverified hint
+  and never decides anything, the decision stays with the approval API under
+  the ADR 0060 quorum. Every event frame carries an SSE `id:` from a replay
+  buffer keyed by caller, thread and run, so a reconnecting client can resume
+  mid-stream with `Last-Event-ID` (header or `lastEventId` query, as on the
+  chat route) without starting a second execution; replay is best-effort and
+  single-replica, and a client that ignores `id:` simply starts a fresh run.
+- **Gate** (ADR 0044, WS05-T26): MCP elicitation as an additional approval
+  surface on the stateful transports, behind `policies.approval.elicitation`
+  (default off). When an `effect: approval` call hits a session whose client
+  declared the elicitation form capability, the Gate asks in-session through
+  `elicitation/create`; an accept resolves the same pending approval through
+  the same checks as `approvals/resolve` and executes with a minted one-shot
+  token. It never widens who may approve: under an approver rule other than
+  `self` the elicited answer counts only as the requester's own voice (the
+  approval stays rejected, a denial stays allowed) and the quorum is shown but
+  never satisfied in the session; with `requireDifferentApprover` on, no
+  elicitation is offered at all. Declines, cancels and failures leave the
+  pending approval open for the operator surfaces, and stateless 2026 callers
+  keep the existing protocol. The Runtime MCP client declares the form
+  capability and answers every elicitation with a clean decline so an
+  unattended upstream never blocks the Gate.
+- **Runtime** (ADR 0060, WS05-T25): a durable assistant run that waits on a tool
+  approval now posts an approval notification into the Rocket.Chat room it came
+  from. The notification is keyed by approval id, so a partial quorum ("1 of 2")
+  edits the same message instead of spamming, and it carries the effective
+  approver rule: under `self` the one-click approve/deny links decide, under
+  `other` or `{min: n}` the notification explains that approving needs a sign-in
+  in Control while the deny link stays usable (a capability link satisfies `self`
+  only). The `approval_progress` SSE event gained the effective rule, and
+  `approval_required` carries the decide URLs when `APPROVAL_BASE_URL` is set.
 - **Search** (ADR 0061): the row-level-security infrastructure for tenant-scoped
   database access. `withTenantClient(scope, op)` runs a query inside a
   transaction that sets `app.current_tenant` (or the explicit operator GUC) and
@@ -269,6 +322,15 @@ releases:
   technical-documentation structure pointing at the existing artefacts — with the
   same draft/`TODO(human)` convention as the other compliance pages.
   `security/advisories/` documents the CSAF 2.0 advisory format.
+- **Docs** (ADR 0060, WS05-T29): per-tool approver rules are now documented where an operator
+  looks — `docs/CAPABILITIES.md` (the WHO-may-decide model: `self` / `other` / `{min: n}` of
+  distinct verified principals plus `scope`, the strictest-wins fold across node, global,
+  tool-authorization and service-default declarations, deny-wins, and the startup-scan findings)
+  and the Gate README (`policies.rules[].approval.approvers`/`scope`). A new example flow
+  `deploy/examples/flows/10-payment-quorum.yaml` settles a payment behind a `{min: 2}` rule the
+  flow declares itself, over a new `gate/payment_settle` tool and a second demo table, and the
+  quickstart docs explain why the open reviewer plane refuses its approve with 403
+  `sign_in_required` — an anonymous click is not a person.
 - **Docs** (tenant isolation): ADR 0005, the threat model, `ARCHITECTURE.md` and `README.md`
   described PostgreSQL row-level security as a deployment option for the Runtime. The Runtime has
   enforced it by default all along (`TENANT_RLS_ENABLED` and `TENANT_RLS_REQUIRED` default `true`,

@@ -995,6 +995,12 @@ export function createToolCallbacks(deps: {
             required: { approvers: rule.approvers, scopes: rule.scopes },
             needed,
             received,
+            // WS05-T25: durable channels (Rocket.Chat) render their own
+            // notification from this chunk and need the same decide links
+            // the chat message carries. Only set when the base URL is
+            // configured; the link token satisfies `self` only (T10).
+            ...(base.length > 0 ? { approve_url: approveUrl } : {}),
+            ...(base.length > 0 ? { deny_url: denyUrl } : {}),
           },
         });
       })();

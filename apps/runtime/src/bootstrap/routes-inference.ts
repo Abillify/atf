@@ -66,6 +66,7 @@ import {
 import { createReceiptsRouter } from "../routes/receipts.js";
 import { createResponsesRouter } from "../routes/responses.js";
 import { createMessagesRouter } from "../routes/messages.js";
+import { createAgUiRouter } from "../routes/ag-ui.js";
 import { createAtfJwksRouter } from "../routes/atf-jwks.js";
 import { createTransactionJwksRouter, createTransactionJwksSource } from "../routes/transaction-jwks.js";
 import type { ReceiptSigningKey } from "../receipts/signing-key.js";
@@ -155,6 +156,12 @@ export interface InferenceRouteDeps {
    * owns the checker and its lifecycle.
    */
   peerVersions?: () => { status: "ok" | "warn" | "fail"; summary: string };
+  /**
+   * Approval registry behind the approval API. The AG-UI resume run observes
+   * it (never decides through it — ADR 0072 decision 4); absent ≡ resume runs
+   * refuse with 409.
+   */
+  approvalGate?: GuardrailsResult["approvalGate"];
 }
 
 /**
@@ -210,6 +217,7 @@ export async function registerInferenceRoutes(
     receiptPqKey,
     piiVault,
     evidenceKey,
+    approvalGate,
   } = deps;
   // Decision_Receipts (Req 15.4): routes + public JWKS only exist when the
   // feature is fully wired (store, log, and signing key all present).
@@ -398,6 +406,7 @@ export async function registerInferenceRoutes(
     app.use("/v1/responses", disclosure);
     app.use("/v1/responses/*", disclosure);
     app.use("/v1/messages", disclosure);
+    app.use("/v1/ag-ui", disclosure);
   }
   const chatRouter = createChatRouter(
     flowRegistry,
@@ -414,6 +423,19 @@ export async function registerInferenceRoutes(
   // runs the identical pipeline. The trust-proxy entry point for clients that
   // speak the Anthropic API.
   app.route("/", createMessagesRouter(chatRouter));
+
+  // AG-UI protocol (`POST /v1/ag-ui`, ADR 0072) — a translation layer that
+  // hands every run to the chat router above in-process, so it runs the
+  // identical pipeline, and re-emits the chunk stream as AG-UI 1.0 events.
+  // The transport entry point for agent frontends that speak AG-UI. Resume
+  // runs observe the approval gate (ADR 0072 decision 4) — never decide.
+  app.route(
+    "/",
+    createAgUiRouter(
+      chatRouter,
+      approvalGate !== undefined ? { approvalGate, logger } : { logger },
+    ),
+  );
 
   // OpenAI Responses API (`POST /v1/responses`) — same pipeline as chat, with a
   // translation layer for the Responses request/response shapes. Clients like

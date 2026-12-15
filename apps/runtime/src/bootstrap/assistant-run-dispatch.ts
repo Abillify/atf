@@ -15,6 +15,11 @@
  */
 
 import type { AssistantRun } from "../assistants/run-store.js";
+import { renderApprovalNotification } from "../assistants/rocketchat-approval.js";
+import {
+  approvalMessages,
+  type ApprovalMessageLocale,
+} from "../graph/approval-messages.js";
 import {
   REQUEST_NODE_ID,
   RESPONSE_NODE_ID,
@@ -43,6 +48,11 @@ export interface AssistantRunDispatchDeps {
    * context and boundary events. Absent → the default (full) applies.
    */
   contentLoggingResolver?: (tenantId: string) => Promise<ContentLoggingMode | undefined>;
+  /**
+   * Locale for the Rocket.Chat approval notification (WS05-T25). Same catalog
+   * as the in-chat approval widget (`APPROVAL_MESSAGE_LOCALE`); unset → "en".
+   */
+  approvalMessageLocale?: ApprovalMessageLocale;
   logger: Logger;
 }
 
@@ -79,6 +89,7 @@ export function registerAssistantRunDispatcher(
     monitoringService,
     jwtVerifier,
     contentLoggingResolver,
+    approvalMessageLocale,
     logger,
   } = deps;
   assistantsResult.setRunDispatcher(async (run: AssistantRun) => {
@@ -125,6 +136,13 @@ export function registerAssistantRunDispatcher(
       run.resumePayload.delivery === "rocket-chat"
         ? assistantsResult.rocketChat
         : undefined;
+    // WS05-T25: the decide URLs arrive on the `approval_required` chunk only;
+    // later `approval_progress` chunks revise the same Rocket.Chat message,
+    // so the links are kept per approval id for the duration of the run.
+    const approvalDecideUrls = new Map<
+      string,
+      { approveUrl?: string; denyUrl?: string }
+    >();
     let reasoning = "";
     let lastProgress = "";
     let lastProgressAt = 0;
@@ -194,6 +212,63 @@ export function registerAssistantRunDispatcher(
           const delta = chunk.choices[0]?.delta;
           if (typeof delta?.content === "string")
             responseParts.push(delta.content);
+          // WS05-T25: a tool approval (or a partial quorum under a per-tool
+          // rule, "1 of 2") moves the room out of the dark — the notification
+          // is keyed by approval id, so progress edits the same message. The
+          // link path follows T10: under a rule stricter than `self` the
+          // notification asks for a sign-in in Control instead of offering a
+          // one-click approve. Failures never break the run.
+          const approvalEvent = chunk.approval_required ?? chunk.approval_progress;
+          if (rocketChat !== undefined && approvalEvent !== undefined) {
+            try {
+              const approveUrl =
+                "approve_url" in approvalEvent
+                  ? approvalEvent.approve_url
+                  : undefined;
+              const denyUrl =
+                "deny_url" in approvalEvent
+                  ? approvalEvent.deny_url
+                  : undefined;
+              if (approveUrl !== undefined || denyUrl !== undefined) {
+                approvalDecideUrls.set(approvalEvent.id, {
+                  ...(approveUrl !== undefined ? { approveUrl } : {}),
+                  ...(denyUrl !== undefined ? { denyUrl } : {}),
+                });
+              }
+              const cached = approvalDecideUrls.get(approvalEvent.id);
+              const text = renderApprovalNotification({
+                messages: approvalMessages(approvalMessageLocale),
+                tool: approvalEvent.tool,
+                needed: approvalEvent.needed ?? 1,
+                received: approvalEvent.received ?? 0,
+                ...(approvalEvent.required !== undefined
+                  ? { rule: approvalEvent.required }
+                  : {}),
+                ...(cached?.approveUrl !== undefined
+                  ? { approveUrl: cached.approveUrl }
+                  : {}),
+                ...(cached?.denyUrl !== undefined
+                  ? { denyUrl: cached.denyUrl }
+                  : {}),
+              });
+              const queued = await rocketChat.outbox.enqueueApprovalMessage(
+                run,
+                approvalEvent.id,
+                text,
+              );
+              if (queued !== undefined) await rocketChat.flushOutbox();
+            } catch (error) {
+              logger.warn(
+                "Rocket.Chat approval notification failed; the durable run continues",
+                {
+                  runId: run.id,
+                  approvalId: approvalEvent.id,
+                  error:
+                    error instanceof Error ? error.message : String(error),
+                },
+              );
+            }
+          }
           if (
             rocketChat !== undefined &&
             typeof delta?.reasoning_content === "string"

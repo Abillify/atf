@@ -789,13 +789,6 @@
     {
       "rule": "lint/style/noNonNullAssertion",
       "severity": "warning",
-      "file": "apps/gate/src/mcp/stateless-2026.ts",
-      "hash": "0df47fd961107630",
-      "count": 1
-    },
-    {
-      "rule": "lint/style/noNonNullAssertion",
-      "severity": "warning",
       "file": "apps/gate/src/monitor/metrics.ts",
       "hash": "5a7eb6553a9a90d7",
       "count": 2

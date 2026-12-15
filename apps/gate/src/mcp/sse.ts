@@ -12,6 +12,7 @@ import type { IdentityRateLimiter } from "../server/identity-rate-limit.ts";
 import type { ToolRegistry } from "../tools/registry.ts";
 import type { ApprovalConsumptionStore } from "./approval-store.ts";
 import type { GovernancePolicyRef } from "./governance.ts";
+import type { PendingApprovalStoreLike } from "./pending-approval-store.ts";
 import { createMcpServer } from "./server.ts";
 import { SessionStore } from "./session-store.ts";
 import { logger, isDebugEnabled } from "../logger.ts";
@@ -33,6 +34,8 @@ export interface SseDeps {
   policyRef?: GovernancePolicyRef;
   /** Shared redeemed-JTI store for approval tokens (Req 6.1). */
   approvalStore?: ApprovalConsumptionStore;
+  /** Shared pending-approval store for the elicitation path (ADR 0044, WS05-T26). */
+  pendingApprovalStore?: PendingApprovalStoreLike;
 }
 
 interface Session {
@@ -219,6 +222,7 @@ export function createSseRouter(deps: SseDeps): Router {
       policies: deps.policies,
       policyRef: deps.policyRef,
       approvalStore: deps.approvalStore,
+      pendingApprovalStore: deps.pendingApprovalStore,
     });
     try {
       await server.connect(transport);

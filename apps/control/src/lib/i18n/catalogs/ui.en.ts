@@ -9,6 +9,27 @@
  */
 
 export const uiEn = {
+  "approvalRulesPanel.declaredIn": "Declared in",
+  "approvalRulesPanel.destructive": "destructive",
+  "approvalRulesPanel.fromServiceDefault": "service default",
+  "approvalRulesPanel.globalPatterns": "global list: {patterns}",
+  "approvalRulesPanel.loading": "Loading approval rules…",
+  "approvalRulesPanel.noTools": "No tools are known to this runtime.",
+  "approvalRulesPanel.noToolsDescription":
+    "Connect an MCP server or load a flow to see which approval rule applies to each tool.",
+  "approvalRulesPanel.notAvailable":
+    "This runtime does not expose the approval rule report.",
+  "approvalRulesPanel.notGated": "not gated",
+  "approvalRulesPanel.readOnly": "read-only",
+  "approvalRulesPanel.rule": "Effective rule",
+  "approvalRulesPanel.ruleMin": "min {min}",
+  "approvalRulesPanel.ruleOther": "other",
+  "approvalRulesPanel.ruleSelf": "self",
+  "approvalRulesPanel.serviceDefault": "Service default: {rule}",
+  "approvalRulesPanel.tableCaption":
+    "The approver rule each tool call is decided under, and where it was declared.",
+  "approvalRulesPanel.title": "Effective approval rules",
+  "approvalRulesPanel.tool": "Tool",
   "approvals.loadingApprovals": "Loading approvals",
   "approvalsPanel.anOperatorDecidesThisRequest":
     "An operator decides this request.",
@@ -21,6 +42,11 @@ export const uiEn = {
   "approvalsPanel.noToolCallsAreAwaiting":
     "No tool calls are awaiting approval.",
   "approvalsPanel.pendingApprovals": "Pending approvals",
+  "approvalsPanel.quorumProgress": "{received} of {needed}",
+  "approvalsPanel.decidedBy": "Decided by {names}",
+  "approvalsPanel.anApprover": "an approver",
+  "approvalsPanel.requesterCannotApprove":
+    "You triggered this call — under its approval rule you cannot approve it. A different identity must decide.",
   "approvalsPanel.tenant": "· tenant",
   "assistantDetailView.anOperatorCanRejectNot":
     "An operator can reject, not apply: approving new behaviour into someone's assistant is that person's decision.",

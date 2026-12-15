@@ -1103,6 +1103,11 @@ if (import.meta.main) {
             contentLoggingResolver: createContentLoggingResolver(tenantStore),
           }
         : {}),
+      // WS05-T25: the Rocket.Chat approval notification uses the same
+      // message catalog (language) as the in-chat approval widget.
+      ...(config.approvalMessageLocale !== undefined
+        ? { approvalMessageLocale: config.approvalMessageLocale }
+        : {}),
       logger,
     });
   }
@@ -1442,6 +1447,8 @@ if (import.meta.main) {
     ...(piiVault !== undefined ? { piiVault } : {}),
     // Evidence-chain JWKS (ADR 0030).
     ...(evidenceKey !== undefined ? { evidenceKey } : {}),
+    // AG-UI resume runs observe the approval gate (ADR 0072 decision 4).
+    ...(approvalGate !== undefined ? { approvalGate } : {}),
   });
   const { optimizerScheduler, triggerScheduler } =
     await registerManagementRoutes({
@@ -1477,6 +1484,7 @@ if (import.meta.main) {
       assistantsResult,
       mcpWrapper,
       knownToolIds,
+      toolInventory,
       flowParserService,
       providerKeyPool,
       providerCircuitBreaker: _engineResult.providerCircuitBreaker,

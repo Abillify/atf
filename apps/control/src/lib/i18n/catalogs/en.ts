@@ -42,6 +42,8 @@ export const en = {
   "nav.history.hint": "Past executions",
   "nav.approvals": "Approvals",
   "nav.approvals.hint": "Human-in-the-loop inbox",
+  "nav.approvalRules": "Approval rules",
+  "nav.approvalRules.hint": "Effective approver rule per tool",
   "nav.shadow": "Shadow",
   "nav.shadow.hint": "Shadow-mode A/B quality comparisons",
   "nav.security": "Security",

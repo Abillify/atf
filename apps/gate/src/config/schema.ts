@@ -1761,6 +1761,7 @@ const ApprovalPresentationSchema = z.object({
    */
   scope: z.string().min(1).optional(),
 });
+export type ApprovalPresentation = z.infer<typeof ApprovalPresentationSchema>;
 export const PolicyRuleSchema = z
   .object({
     effect: z.enum(["allow", "deny", "approval"]),
@@ -1829,12 +1830,29 @@ export const GovernanceConfigSchema = z
          * via `MCPGATE_APPROVAL_SIGNING_KEY` (or its `*_FILE` pointer).
          */
         signingKey: z.string().min(32).optional(),
+        /**
+         * MCP elicitation as an additional approval surface on the stateful
+         * transports (ADR 0044, WS05-T26). Off (default): an `effect: approval`
+         * call is answered with `APPROVAL_REQUIRED` exactly as before. On: when
+         * the session's client declared the elicitation form capability, the
+         * Gate first asks in-session through `elicitation/create`; the answer
+         * resolves the same pending approval through the same checks as
+         * `approvals/resolve`. It never widens who may approve: under a rule
+         * other than `self` the elicited answer counts only as the elicited
+         * principal's own voice (the requester's approval stays rejected, a
+         * denial stays allowed), the quorum is shown but never satisfied in
+         * the session, and with `requireDifferentApprover` on no elicitation
+         * is offered at all. Stateless 2026 callers keep the existing
+         * protocol (ADR 0044 point 6).
+         */
+        elicitation: boolish.default(false),
       })
       .default({
         ttlMs: 300_000,
         maxPending: 1000,
         requireDifferentApprover: false,
         approverScope: "approvals:resolve",
+        elicitation: false,
       }),
   })
   .default({
@@ -1845,6 +1863,7 @@ export const GovernanceConfigSchema = z
       maxPending: 1000,
       requireDifferentApprover: false,
       approverScope: "approvals:resolve",
+      elicitation: false,
     },
   });
 const ResourceSchema = z.object({

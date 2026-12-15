@@ -102,7 +102,11 @@ export {
  */
 export type McpClientFactory = (info: { name: string; version: string }) => Client;
 
-const defaultClientFactory: McpClientFactory = (info) => new Client(info);
+// The Runtime answers form elicitations with a decline (see
+// `createClient` in client-connection.ts, ADR 0044 decision 5), so it
+// declares the form mode it can actually respond to.
+const defaultClientFactory: McpClientFactory = (info) =>
+  new Client(info, { capabilities: { elicitation: { form: {} } } });
 
 /** Shared, process-wide token-endpoint discovery cache for all exchangers. */
 const sharedTokenEndpointResolver = createTokenEndpointResolver();

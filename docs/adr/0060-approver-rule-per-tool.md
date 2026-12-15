@@ -7,7 +7,7 @@ Date: 2026-12-12
 
 ## Status
 
-Proposed. Extends [ADR-0008](0008-autopilot-governance-human-approval-and-drift-guard.md),
+Accepted (2026-12-15). Extends [ADR-0008](0008-autopilot-governance-human-approval-and-drift-guard.md),
 [ADR-0045](0045-asymmetric-approval-tokens-in-the-gate.md) and
 [ADR-0055](0055-signed-approvals.md).
 

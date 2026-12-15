@@ -59,13 +59,18 @@ export interface ApprovalsMineRouterDeps {
   requireDifferentApprover?: boolean;
 }
 
-function ownerKeyOf(token: string | undefined): string | undefined {
+export function ownerKeyOf(token: string | undefined): string | undefined {
   if (token === undefined || token === "") return undefined;
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
-/** The same verified person under a refreshed token. */
-function ownsBySubject(
+/**
+ * The same verified person under a refreshed token. Exported so the AG-UI
+ * resume route (ADR 0072 decision 4) applies the SAME caller-scoping rules as
+ * this API — an interrupt may only ever be observed by the caller whose
+ * approval it is.
+ */
+export function ownsBySubject(
   ctx: Context<AuthContext>,
   pending: PendingApproval,
 ): boolean {

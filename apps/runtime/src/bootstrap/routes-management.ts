@@ -33,8 +33,12 @@ import {
 } from "../compliance/erasure-receipt.js";
 import type { AppConfig } from "../config/index.js";
 import { createEvalCaseStore } from "../eval/eval-case-store.js";
-import type { ExecutionAdmissionService } from "../graph/execution-admission.js";
 import { requireExecutionAdmission } from "../graph/execution-admission.js";
+import type { ExecutionAdmissionService } from "../graph/execution-admission.js";
+import {
+  buildApprovalRuleReport,
+  buildApprovalRuleScanInput,
+} from "../graph/approval-rule-scan.js";
 import type { AbManager } from "../graph/flow-ab.js";
 import type { FlowAuthorizer } from "../graph/flow-authorizer.js";
 import type { createFlowParserService } from "../graph/flow-parser.js";
@@ -131,6 +135,8 @@ export interface ManagementRouteDeps {
   assistantsResult: AssistantsResult | undefined;
   mcpWrapper: McpResult["mcpWrapper"];
   knownToolIds: Set<string>;
+  /** Discovered MCP tools; feeds the effective-approval-rule report (WS05-T24). */
+  toolInventory?: McpResult["toolInventory"];
   flowParserService: FlowParserService;
   providerKeyPool: EngineResult["providerKeyPool"];
   providerCircuitBreaker: EngineResult["providerCircuitBreaker"];
@@ -231,6 +237,7 @@ export async function registerManagementRoutes(
     assistantsResult,
     mcpWrapper,
     knownToolIds,
+    toolInventory,
     flowParserService,
     providerKeyPool,
     providerCircuitBreaker,
@@ -585,6 +592,26 @@ export async function registerManagementRoutes(
         approvalMessageLocale: config.approvalMessageLocale,
         approvalRequireDifferentApprover:
           config.approvalRequireDifferentApprover ?? false,
+        // GET /monitoring/approval-rules (WS05-T24): rebuilt per request so
+        // a flow reload or tool-authz hot-reload is reflected immediately.
+        approvalRuleReport: () =>
+          buildApprovalRuleReport(
+            buildApprovalRuleScanInput({
+              config,
+              flows: flowRegistry.list(),
+              toolAuthzRules: toolAuthzLoader.engine.active
+                ? toolAuthzLoader.engine
+                    .describe()
+                    .rules.filter((r) => r.approval !== undefined)
+                    .map((r) => ({
+                      ruleId: r.id,
+                      tool: r.tool,
+                      approval: r.approval,
+                    }))
+                : [],
+              ...(toolInventory !== undefined ? { toolInventory } : {}),
+            }),
+          ),
         operatorAuth,
         auditLog,
       }),

@@ -63,6 +63,7 @@ Shared implementation packages: [canonical JSON](../packages/canonical-json/READ
 | [BENCHMARKS.md](BENCHMARKS.md) | Measured retrieval, extraction and groundedness numbers, each with the raw report file committed under `benchmarks/` next to it |
 | [operations-and-retrieval.md](operations-and-retrieval.md) | Search operational behavior and retrieval tuning |
 | [TRUST-PROXY.md](TRUST-PROXY.md) | Putting ATF in front of existing AI clients: `PROXY_MODELS`, `/v1/messages`, the preset, the Gate as MCP front door |
+| [AG-UI.md](AG-UI.md) | The AG-UI 1.0 event stream (`POST /v1/ag-ui`): event mapping, approval interrupts, observation-only resume, replay |
 | [OPERATIONS-TCO.md](OPERATIONS-TCO.md) | Sizing and budgeting: minimum/HA topology, resource needs, cost drivers (VLM per page, embeddings, reranker) |
 | [document-intelligence-v2-migration.md](document-intelligence-v2-migration.md) | Moving a deployment onto the Document Intelligence v2 ingestion path |
 | [router-result-interpretation.md](router-result-interpretation.md) | Configuring Gate's optional second-pass result interpretation |

@@ -525,6 +525,18 @@ Consequential actions can require a human decision before they execute.
   wildcard and glob patterns such as every write tool of a given system (`crm/*`,
   `crm/update_*`) (`APPROVAL_GATE_ENABLED`, `APPROVAL_REQUIRE_TOOLS`). They apply to `tool`
   nodes and to the MCP tools an `llm` node calls.
+- **Per-tool approver rules.** A declaration says not only THAT a call needs approval but WHO
+  may decide: `self`, `other` (a principal other than the requester), or a quorum
+  `{ min: n }` of 2-5 distinct verified principals, optionally behind an extra authority
+  `scope`. A flow node declares this in `config.requiresApproval` with the rule form
+  `{ tool, approval: { approvers, scope } }`; the Gate declares the same on
+  `policies.rules[].approval`. When several declarations match one call, the strictest
+  `approvers` wins and all matching `scope`s are required together; without any declaration
+  the service default applies (`requireDifferentApprover`). A quorum counts each verified
+  principal once and any denial settles the request immediately (deny-wins). A startup scan
+  refuses `{ min: n }` while the approval gate is off, and in production when replicas cannot
+  share the approval store — a per-replica quorum is not a quorum — and flags `self` on a tool
+  downstream of untrusted retrieval (a warning, fatal in `strict` enforcement) (ADR 0060).
 - **One question per call.** When several rules ask for the same call, the reviewer sees one request
   with all reasons. The approval lets exactly that call run, once.
 - **Approvals that outlast a restart (experimental).** With `DURABLE_RUNS_ENABLED`, an async job of
