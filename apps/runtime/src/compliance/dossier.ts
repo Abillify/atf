@@ -50,6 +50,8 @@ import { buildDataFlowMap } from "./data-flow-map.js";
 import type { RetentionService } from "../observability/retention.js";
 import type { EvalRunHistory, EvalRunRecord } from "../eval/eval-run-history.js";
 import type { RedTeamEngine, RedTeamRunSummary } from "../security/red-team-engine.js";
+import { defaultAttackRegistry } from "../security/red-team-attack-registry.js";
+import { owaspCoverage as owaspCoverageOf } from "../security/red-team-attacks.js";
 import {
   generateAuditReport,
   type ComplianceAuditReport,
@@ -143,6 +145,14 @@ export interface SecurityPostureEvidence {
   postureByFlow: Record<string, number>;
   /** Most recent run per flow that has run at least once. */
   recentRuns: RedTeamRunSummary[];
+  /**
+   * Per-OWASP-category coverage of the active attack library (WS07-T05): every
+   * LLM Top 10 2026 / Agentic Top 10 2026 id with the number of attacks tagged
+   * with it. A zero means the library does not exercise that category — the
+   * mapping files in `docs/compliance/` state which ATF controls cover it
+   * regardless of whether a red-team attack tests that coverage.
+   */
+  owaspCoverage: Record<string, number>;
 }
 
 /**
@@ -329,12 +339,16 @@ function buildEvalEvidence(records: readonly EvalRunRecord[]): EvalEvidenceEntry
 }
 
 function buildSecurityPosture(engine: RedTeamEngine | undefined): SecurityPostureEvidence {
+  // Coverage is a property of the attack library, not of a run — it is
+  // reported even when the engine is disabled, so the dossier never shows a
+  // blank where "the library covers these categories" is the true statement.
+  const owaspCoverage = owaspCoverageOf(defaultAttackRegistry.getAll());
   if (engine === undefined) {
-    return { enabled: false, postureByFlow: {}, recentRuns: [] };
+    return { enabled: false, postureByFlow: {}, recentRuns: [], owaspCoverage };
   }
   const postureByFlow = engine.postureByFlow();
   const recentRuns = engine.listRuns();
-  return { enabled: true, postureByFlow, recentRuns };
+  return { enabled: true, postureByFlow, recentRuns, owaspCoverage };
 }
 
 // ---------------------------------------------------------------------------
