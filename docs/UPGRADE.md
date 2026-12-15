@@ -27,6 +27,14 @@ staging and test keep warnings for everything except the memory-capture default.
 (and `--service gate --config-dir <dir> --env-file <file>`) reports every 0.38
 fatal against your current configuration while 0.37 is still running.
 
+**This section covers the ADR 0063 defaults only.** ADR 0064 tightens four more
+production defaults for the script sandbox — `SANDBOX_ISOLATION` now defaults to
+`gvisor`, an enabled sandbox network needs an allowlist, the sandbox runs through
+a runner sidecar, and code mode runs in Wasm — each of which can also refuse a
+production start. They are documented in the
+[0.37 → 0.38 sandbox milestone](#037--038) below and reported by the same
+`atf-doctor` preflight. Read both before upgrading a production Runtime.
+
 ### Transaction tokens: HS256 is fatal in production
 
 A production Runtime refuses to start while transaction tokens are signed with
