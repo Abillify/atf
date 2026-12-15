@@ -366,7 +366,7 @@ export class PostgresDurableRunStore implements DurableRunStore {
                     pending = jsonb_set(
                       pending::jsonb, '{decisions}',
                       coalesce(pending::jsonb -> 'decisions', '[]'::jsonb)
-                        || $4::jsonb
+                        || $4::text::jsonb
                     )::text
               WHERE approval_id = $1 AND decision IS NULL
                 AND (expires_at IS NULL OR expires_at > $3)
@@ -420,7 +420,8 @@ export class PostgresDurableRunStore implements DurableRunStore {
       `UPDATE durable_approvals
           SET pending = jsonb_set(
                 pending::jsonb, '{decisions}',
-                coalesce(pending::jsonb -> 'decisions', '[]'::jsonb) || $2::jsonb
+                coalesce(pending::jsonb -> 'decisions', '[]'::jsonb)
+                  || $2::text::jsonb
               )::text
         WHERE approval_id = $1 AND decision IS NULL
           AND (expires_at IS NULL OR expires_at > $3)
