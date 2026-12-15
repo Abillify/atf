@@ -218,6 +218,19 @@ export interface PostureContext {
   independentTimestamp?: boolean;
   /** Anchor interval for the witness freshness window (ms, default 6 h). */
   anchorIntervalMs?: number;
+  /**
+   * Result of the startup approver-rule scan (WS-05, WS10-T03). Absent when
+   * no scan has run (e.g. the CLI in local mode without loaded flows) — then
+   * no `approver_rules` check is reported.
+   */
+  approverRules?: {
+    /** Findings that must not run (the gate refuses startup for them). */
+    fatalCount: number;
+    /** Findings worth reviewing but not fatal. */
+    warningCount: number;
+    /** Short finding texts (already human readable, from the scan). */
+    details: readonly string[];
+  };
 }
 
 /** Witness freshness window in anchor intervals (WS13-T13, ANNAHME: N=3). */
@@ -634,6 +647,175 @@ export function buildPostureReport(
       status: "fail",
       message: `REPLICAS=${replicas} without REDIS_URL — rate limits, semaphores and caches diverge across replicas.`,
     });
+  }
+
+  // ── Tenant row level security (ADR 0061, WS10-T03) ──────────────────────
+  // Defaults mirror `loadConfig`: RLS is enabled and required unless the
+  // operator opted out. With tenant isolation on, separation relies on RLS,
+  // so disabling it there fails; without isolation it is a defensible
+  // single-tenant choice that still deserves to be visible.
+  {
+    const rlsEnabled = config.tenantRlsEnabled !== false;
+    const rlsRequired = config.tenantRlsRequired !== false;
+    const isolation = config.tenantIsolationEnabled === true;
+    if (!rlsEnabled) {
+      checks.push({
+        id: "rls",
+        weight: postureCheckWeight("rls"),
+        area: "tenancy",
+        status: isolation ? "fail" : "warn",
+        message: isolation
+          ? "TENANT_RLS_ENABLED=false with TENANT_ISOLATION_ENABLED=true — tenant separation relies on row level security (ADR 0061); queries are scoped by application code alone."
+          : "TENANT_RLS_ENABLED=false — defensible only for a verified single-tenant database; tenant scoping then rests on application code alone (ADR 0061).",
+      });
+    } else if (!rlsRequired) {
+      checks.push({
+        id: "rls",
+        weight: postureCheckWeight("rls"),
+        area: "tenancy",
+        status: "warn",
+        message:
+          "TENANT_RLS_REQUIRED=false — a superuser or BYPASSRLS connection role starts without proving row level security is enforced (ADR 0061).",
+      });
+    } else {
+      checks.push({
+        id: "rls",
+        weight: postureCheckWeight("rls"),
+        area: "tenancy",
+        status: "ok",
+        message:
+          "Row level security is enabled and required (ADR 0061) — tenant-scoped tables enforce the tenant boundary in the database.",
+      });
+    }
+  }
+
+  // ── Approver rules (WS-05, WS10-T03) ─────────────────────────────────────
+  // The startup scan (index.ts) judges every declared approver rule against
+  // this deployment (verifiable approvers, min>1 without a shared store, …).
+  // The report surfaces its findings; absent when no scan has run (CLI local
+  // mode without loaded flows), like `peer_versions` above.
+  if (ctx.approverRules !== undefined) {
+    const { fatalCount, warningCount, details } = ctx.approverRules;
+    checks.push({
+      id: "approver_rules",
+      weight: postureCheckWeight("approver_rules"),
+      area: "approval",
+      status: fatalCount > 0 ? "fail" : warningCount > 0 ? "warn" : "ok",
+      message:
+        fatalCount > 0
+          ? `${fatalCount} approver rule(s) cannot be enforced in this deployment: ${details.join("; ")}`
+          : warningCount > 0
+            ? `${warningCount} approver rule finding(s) to review: ${details.join("; ")}`
+            : "Every declared approver rule is enforceable in this deployment (WS-05 scan).",
+    });
+  }
+
+  // ── Sandbox stage (ADR 0064, WS10-T03) ───────────────────────────────────
+  // Disabled means no code-execution surface at all (sandbox tools are
+  // unavailable), which is safe; enabled reports HOW isolated execution is:
+  // the runner sidecar (production stance), the direct daemon mount
+  // (development only — the prod gate refuses it), and an unbounded sandbox
+  // network without an allow-list.
+  {
+    if (config.sandboxEnabled !== true) {
+      checks.push({
+        id: "sandbox",
+        weight: postureCheckWeight("sandbox"),
+        area: "execution",
+        status: "ok",
+        message:
+          "SANDBOX_ENABLED=false — no script/code execution surface is exposed outside a sandbox (tools requiring one are unavailable).",
+      });
+    } else if (config.sandboxMode === "direct") {
+      checks.push({
+        id: "sandbox",
+        weight: postureCheckWeight("sandbox"),
+        area: "execution",
+        status: "warn",
+        message:
+          "SANDBOX_MODE=direct — the Runtime mounts the container daemon itself, so a Runtime compromise reaches the host (development stance; the production gate refuses this, ADR 0064 D-08). Run the runner sidecar.",
+      });
+    } else if (
+      config.sandboxNetworkEnabled === true &&
+      (config.sandboxNetworkAllowlist?.trim() ?? "") === ""
+    ) {
+      checks.push({
+        id: "sandbox",
+        weight: postureCheckWeight("sandbox"),
+        area: "execution",
+        status: "warn",
+        message:
+          "SANDBOX_NETWORK_ENABLED=true without SANDBOX_NETWORK_ALLOWLIST — sandboxed scripts get the default bridge network, i.e. unrestricted egress from a container that holds a user's workspace.",
+      });
+    } else {
+      checks.push({
+        id: "sandbox",
+        weight: postureCheckWeight("sandbox"),
+        area: "execution",
+        status: "ok",
+        message:
+          "Scripts run in the sandbox through the runner sidecar (ADR 0064) — the Runtime process does not hold the container daemon.",
+      });
+    }
+  }
+
+  // ── Transaction token algorithm (ADR 0063, WS10-T03) ─────────────────────
+  // Same resolution order as `transactionTokenConfigFromEnv`: an explicit
+  // TRANSACTION_SIGNING_ALG wins, otherwise a PKCS8 key means EdDSA and the
+  // legacy secret-only configuration means HS256. HS256 is a shared secret
+  // every verifier must hold — warn, not fail, because it still authenticates.
+  {
+    const env = ctx.env ?? process.env;
+    const pem = env.TRANSACTION_SIGNING_KEY?.trim() ?? "";
+    const secret = env.AGENT_TRANSACTION_SECRET?.trim() ?? "";
+    if (pem === "" && secret === "") {
+      checks.push({
+        id: "token_algorithm",
+        weight: postureCheckWeight("token_algorithm"),
+        area: "auth",
+        status: "ok",
+        message:
+          "Transaction tokens are not issued (neither TRANSACTION_SIGNING_KEY nor AGENT_TRANSACTION_SECRET is set) — no token algorithm is in play.",
+      });
+    } else {
+      const alg = env.TRANSACTION_SIGNING_ALG?.trim() ?? (pem !== "" ? "EdDSA" : "HS256");
+      if (alg === "EdDSA" || alg === "ES256") {
+        checks.push(
+          pem === ""
+            ? {
+                id: "token_algorithm",
+                weight: postureCheckWeight("token_algorithm"),
+                area: "auth",
+                status: "fail",
+                message: `TRANSACTION_SIGNING_ALG=${alg} without TRANSACTION_SIGNING_KEY — token issuance would fail; provide the PKCS8 PEM (ADR 0063).`,
+              }
+            : {
+                id: "token_algorithm",
+                weight: postureCheckWeight("token_algorithm"),
+                area: "auth",
+                status: "ok",
+                message: `Transaction tokens are signed with ${alg} (ADR 0063) — verifiers use the published JWKS, no shared secret.`,
+              },
+        );
+      } else if (alg === "HS256") {
+        checks.push({
+          id: "token_algorithm",
+          weight: postureCheckWeight("token_algorithm"),
+          area: "auth",
+          status: "warn",
+          message:
+            "Transaction tokens use HS256 — the legacy shared-secret algorithm (ADR 0063); every verifier must hold the secret. Configure TRANSACTION_SIGNING_KEY for EdDSA.",
+        });
+      } else {
+        checks.push({
+          id: "token_algorithm",
+          weight: postureCheckWeight("token_algorithm"),
+          area: "auth",
+          status: "fail",
+          message: `TRANSACTION_SIGNING_ALG=${alg} is not a known algorithm (HS256, ES256, EdDSA) — token issuance would fail (ADR 0063).`,
+        });
+      }
+    }
   }
 
   // ── Transport (ADR 0070) ─────────────────────────────────────────────────

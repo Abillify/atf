@@ -194,6 +194,13 @@ export interface ManagementRouteDeps {
    * Present only when PEER_HEALTH_URLS is configured.
    */
   peerVersions?: () => { status: "ok" | "warn" | "fail"; details: readonly string[] };
+  /**
+   * Latest approver-rule scan result (WS-05, WS10-T03) for the posture
+   * report's `approver_rules` check. Absent = no scan reported.
+   */
+  approverRules?: () =>
+    | { fatalCount: number; warningCount: number; details: readonly string[] }
+    | undefined;
 }
 
 export interface ManagementRoutesResult {
@@ -1274,6 +1281,9 @@ export async function registerManagementRoutes(
         flowLoadFailures: () => getFlowLoadFailures().length,
         ...(deps.peerVersions !== undefined
           ? { peerVersions: deps.peerVersions }
+          : {}),
+        ...(deps.approverRules !== undefined
+          ? { approverRules: deps.approverRules }
           : {}),
       }),
     );

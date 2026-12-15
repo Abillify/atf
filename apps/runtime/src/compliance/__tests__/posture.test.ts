@@ -67,7 +67,7 @@ describe("buildPostureReport", () => {
   it("reports ok for every control when all are active", () => {
     const report = buildPostureReport(config(), ctx());
     expect(report.status).toBe("ok");
-    expect(report.summary).toEqual({ ok: 18, warn: 0, fail: 0 });
+    expect(report.summary).toEqual({ ok: 21, warn: 0, fail: 0 });
     for (const c of report.checks) expect(c.status).toBe("ok");
     expect(report.generatedAt).toBe("2026-02-01T12:00:00.000Z");
   });
@@ -476,12 +476,12 @@ describe("buildPostureReport", () => {
       );
       expect(report.summary.fail).toBe(1);
       expect(report.summary.warn).toBe(3);
-      expect(report.summary.ok).toBe(14);
+      expect(report.summary.ok).toBe(17);
       expect(report.status).toBe("fail");
     });
     it("is warn when nothing fails but something warns", () => {
       const report = buildPostureReport(config({ auditAnchorFile: undefined }), ctx());
-      expect(report.summary).toEqual({ ok: 17, warn: 1, fail: 0 });
+      expect(report.summary).toEqual({ ok: 20, warn: 1, fail: 0 });
       expect(report.status).toBe("warn");
     });
   });
@@ -540,6 +540,110 @@ describe("posture score (WS10-T02)", () => {
     expect(overridden.score).toBeLessThan(clean.score);
   });
 
+  describe("rls (WS10-T03)", () => {
+    it("ok with RLS enabled and required (the defaults)", () => {
+      expect(check(buildPostureReport(config(), ctx()), "rls").status).toBe("ok");
+    });
+    it("fail when RLS is off while tenant isolation is on", () => {
+      const report = buildPostureReport(
+        config({ tenantRlsEnabled: false, tenantIsolationEnabled: true }),
+        ctx(),
+      );
+      expect(check(report, "rls").status).toBe("fail");
+      expect(check(report, "rls").weight).toBe(3);
+    });
+    it("warn when RLS is off without isolation (single-tenant choice)", () => {
+      const report = buildPostureReport(config({ tenantRlsEnabled: false }), ctx());
+      expect(check(report, "rls").status).toBe("warn");
+    });
+    it("warn when RLS is enabled but not required", () => {
+      const report = buildPostureReport(config({ tenantRlsRequired: false }), ctx());
+      expect(check(report, "rls").status).toBe("warn");
+    });
+  });
+
+  describe("approver_rules (WS10-T03)", () => {
+    it("absent when no scan ran", () => {
+      const report = buildPostureReport(config(), ctx());
+      expect(report.checks.find((c) => c.id === "approver_rules")).toBeUndefined();
+    });
+    it("ok for a clean scan", () => {
+      const report = buildPostureReport(
+        config(),
+        ctx({ approverRules: { fatalCount: 0, warningCount: 0, details: [] } }),
+      );
+      expect(check(report, "approver_rules").status).toBe("ok");
+    });
+    it("warn for reviewable findings, fail for fatal ones", () => {
+      const warn = buildPostureReport(
+        config(),
+        ctx({ approverRules: { fatalCount: 0, warningCount: 2, details: ["a", "b"] } }),
+      );
+      expect(check(warn, "approver_rules").status).toBe("warn");
+      expect(check(warn, "approver_rules").message).toContain("a");
+      const fail = buildPostureReport(
+        config(),
+        ctx({ approverRules: { fatalCount: 1, warningCount: 0, details: ["broken"] } }),
+      );
+      expect(check(fail, "approver_rules").status).toBe("fail");
+      expect(check(fail, "approver_rules").weight).toBe(2);
+    });
+  });
+
+  describe("sandbox (WS10-T03)", () => {
+    it("ok when disabled — no execution surface at all", () => {
+      expect(check(buildPostureReport(config(), ctx()), "sandbox").status).toBe("ok");
+    });
+    it("ok with the runner sidecar", () => {
+      const report = buildPostureReport(config({ sandboxEnabled: true, sandboxMode: "runner" }), ctx());
+      expect(check(report, "sandbox").status).toBe("ok");
+    });
+    it("warn for the direct daemon mount", () => {
+      const report = buildPostureReport(config({ sandboxEnabled: true, sandboxMode: "direct" }), ctx());
+      expect(check(report, "sandbox").status).toBe("warn");
+    });
+    it("warn for an unbounded sandbox network", () => {
+      const report = buildPostureReport(
+        config({ sandboxEnabled: true, sandboxMode: "runner", sandboxNetworkEnabled: true }),
+        ctx(),
+      );
+      expect(check(report, "sandbox").status).toBe("warn");
+      expect(check(report, "sandbox").message).toContain("SANDBOX_NETWORK_ALLOWLIST");
+    });
+  });
+
+  describe("token_algorithm (WS10-T03)", () => {
+    it("ok when no transaction tokens are issued", () => {
+      expect(check(buildPostureReport(config(), ctx()), "token_algorithm").status).toBe("ok");
+    });
+    it("ok for EdDSA via a configured PKCS8 key (ADR 0063 default)", () => {
+      const report = buildPostureReport(config(), ctx({ env: { TRANSACTION_SIGNING_KEY: "pem" } }));
+      expect(check(report, "token_algorithm").status).toBe("ok");
+      expect(check(report, "token_algorithm").message).toContain("EdDSA");
+    });
+    it("warn for the legacy HS256 shared secret", () => {
+      const report = buildPostureReport(config(), ctx({ env: { AGENT_TRANSACTION_SECRET: "s3cret" } }));
+      expect(check(report, "token_algorithm").status).toBe("warn");
+      expect(check(report, "token_algorithm").weight).toBe(2);
+    });
+    it("fail for an asymmetric algorithm without its key", () => {
+      // Tokens ARE issued (secret present) but the explicit alg needs a PKCS8
+      // key that is missing — issuance would fail at runtime (ADR 0063).
+      const report = buildPostureReport(
+        config(),
+        ctx({ env: { AGENT_TRANSACTION_SECRET: "s3cret", TRANSACTION_SIGNING_ALG: "ES256" } }),
+      );
+      expect(check(report, "token_algorithm").status).toBe("fail");
+    });
+    it("fail for an unknown algorithm", () => {
+      const report = buildPostureReport(
+        config(),
+        ctx({ env: { AGENT_TRANSACTION_SECRET: "s", TRANSACTION_SIGNING_ALG: "none" } }),
+      );
+      expect(check(report, "token_algorithm").status).toBe("fail");
+    });
+  });
+
   it("computePostureScore is the documented weighted mean", () => {
     // Two critical (3) and one medium (1): total 7.
     expect(
@@ -568,7 +672,7 @@ describe("formatPostureReportAsTable", () => {
     const lines = table.split("\n");
     expect(lines[0]).toStartWith("OK    evidence_key  ");
     expect(lines[0]).toContain("EVIDENCE_SIGNING_KEY");
-    expect(lines[lines.length - 1]).toBe("18 ok, 0 warn, 0 fail (overall: OK)");
+    expect(lines[lines.length - 1]).toBe("21 ok, 0 warn, 0 fail (overall: OK)");
     expect(table).toContain("score 100/100");
   });
 
@@ -576,6 +680,6 @@ describe("formatPostureReportAsTable", () => {
     const report = buildPostureReport(config(), ctx({ flowLoadFailures: 1 }));
     const table = formatPostureReportAsTable(report);
     expect(table).toContain("FAIL  flow_load");
-    expect(table).toContain("17 ok, 0 warn, 1 fail (overall: FAIL)");
+    expect(table).toContain("20 ok, 0 warn, 1 fail (overall: FAIL)");
   });
 });

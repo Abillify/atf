@@ -571,6 +571,11 @@ if (import.meta.main) {
   // store in production, unsatisfiable scope; or the tainted-write finding
   // under APPROVAL_ENFORCEMENT_LEVEL=strict) aborts the start like any other
   // readiness failure.
+  // Latest approver-rule scan result (WS-05), exposed to the posture report
+  // (WS10-T03). Undefined until the startup scan below has run.
+  let approverRuleScan:
+    { fatalCount: number; warningCount: number; details: readonly string[] }
+    | undefined;
   {
     const authzDescription = toolAuthzLoader.engine.active
       ? toolAuthzLoader.engine.describe()
@@ -590,6 +595,13 @@ if (import.meta.main) {
       }),
     );
     const ruleReadiness = checkApprovalRuleFindings(findings);
+    // WS10-T03: the posture report surfaces the same findings the gate above
+    // judges, so an auditor sees them on GET /monitoring/posture too.
+    approverRuleScan = {
+      fatalCount: ruleReadiness.fatal.length,
+      warningCount: ruleReadiness.warnings.length,
+      details: [...ruleReadiness.fatal, ...ruleReadiness.warnings].slice(0, 5),
+    };
     for (const w of ruleReadiness.warnings)
       logger.warn(`Readiness warning: ${w}`);
     if (ruleReadiness.fatal.length > 0) {
@@ -1488,6 +1500,9 @@ if (import.meta.main) {
     await registerManagementRoutes({
       ...(peerVersions !== undefined
         ? { peerVersions: () => peerVersions.report() }
+        : {}),
+      ...(approverRuleScan !== undefined
+        ? { approverRules: () => approverRuleScan }
         : {}),
       app,
       config,

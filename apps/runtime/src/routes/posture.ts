@@ -36,6 +36,13 @@ export interface PostureRouterDeps {
    * configured; the `peer_versions` posture check is reported only then.
    */
   peerVersions?: () => { status: "ok" | "warn" | "fail"; details: readonly string[] };
+  /**
+   * Latest approver-rule scan result (WS-05, WS10-T03). Absent = no scan has
+   * run; then the `approver_rules` posture check is not reported.
+   */
+  approverRules?: () =>
+    | { fatalCount: number; warningCount: number; details: readonly string[] }
+    | undefined;
 }
 
 export function createPostureRouter(deps: PostureRouterDeps): Hono {
@@ -53,12 +60,14 @@ export function createPostureRouter(deps: PostureRouterDeps): Hono {
     if (!r.ok) {
       return ctx.json({ error: { message: "Unauthorized posture access." } }, 401);
     }
+    const approverRules = deps.approverRules?.();
     const report = buildPostureReport(deps.config, {
       compliancePolicyLoaded: deps.policyLoaded?.() ?? false,
       flowLoadFailures: deps.flowLoadFailures?.() ?? 0,
       ...(deps.peerVersions !== undefined
         ? { peerVersions: deps.peerVersions() }
         : {}),
+      ...(approverRules !== undefined ? { approverRules } : {}),
     });
     if (ctx.req.query("format") === "table") {
       return ctx.text(formatPostureReportAsTable(report));
