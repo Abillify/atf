@@ -6,11 +6,13 @@
 > **Draft mapping. Not legal advice. Clause references must be verified against the official text
 > before use.**
 >
-> Every row in the *Reference* column of the files in this directory is `TODO(human)`, on purpose.
-> The requirement topics below are paraphrases written for orientation, not quotations, and they
-> carry no clause or article number, because a mapping that cites a number nobody checked is worse
-> than no mapping. Whoever uses these files in an audit, a tender or a gap analysis fills the
-> reference column from the standard text they hold — or deletes the row.
+> Every row in the *Reference* column of the framework files in this directory is `TODO(human)`, on
+> purpose. The requirement topics below are paraphrases written for orientation, not quotations,
+> and they carry no clause or article number, because a mapping that cites a number nobody checked
+> is worse than no mapping. Whoever uses these files in an audit, a tender or a gap analysis fills
+> the reference column from the standard text they hold — or deletes the row. The two OWASP files
+> are the deliberate exception: their category ids (`LLM01`–`LLM10`, `ASI01`–`ASI10`) are exact and
+> quotable from the published catalogues, so they carry no `TODO(human)` column.
 
 ## Why this mapping cannot be generated
 
@@ -39,6 +41,8 @@ right column.
 | [dora.md](dora.md) | DORA — EU digital operational resilience for financial entities | law; ICT risk, testing, incident reporting, third-party risk, information sharing |
 | [bsi-c5.md](bsi-c5.md) | BSI C5 — German catalogue of security requirements | attestation catalogue for cloud providers; recognised in the public sector |
 | [cra.md](cra.md) | Cyber Resilience Act — EU product cybersecurity law | law; addresses the manufacturer of the product itself, unlike the operator-facing frameworks above — draft pending legal review of [ADR 0062](../adr/0062-support-period-and-vulnerability-handling.md) |
+| [owasp-llm-top10.md](owasp-llm-top10.md) | OWASP Top 10 for LLM Applications 2026 | risk catalogue, not an obligation framework: nothing certifies against it; ids are exact, so the file maps each category to ATF controls and names the residual risk instead of a `TODO(human)` reference |
+| [owasp-agentic-top10.md](owasp-agentic-top10.md) | OWASP Top 10 for Agentic Applications 2026 | risk catalogue for agentic systems; same shape as the LLM file, cross-referencing it rather than repeating shared controls |
 
 Related documents that already exist and are not repeated here:
 [EU-AI-ACT.md](../EU-AI-ACT.md) (obligations of the AI Act, with article numbers verified against
@@ -59,7 +63,8 @@ Each file uses the same shape:
 | **Evidence** | endpoint, artefact or metric an auditor can be handed | the three files named above |
 | **Reference** | the framework clause behind the topic | `TODO(human)` in every row |
 
-Three constraints that apply to all four files:
+The constraints below apply to every framework file above (the OWASP mappings follow the same
+honesty rules, and state their gaps in a *Restrisiko* / gap section instead of a reference column):
 
 - **A control that is off by default is stated as off by default.** Several of the strongest
   controls (PII vault, input guardrails, sandboxing, tool egress, decision receipts, retention
@@ -83,7 +88,7 @@ Three constraints that apply to all four files:
 
 ## The honest summary
 
-What the four frameworks ask for and what ATF is genuinely strong at overlaps in four places, and
+What these frameworks ask for and what ATF is genuinely strong at overlaps in four places, and
 those four are the reason these documents exist:
 
 | Topic | Why ATF is unusually well placed |
