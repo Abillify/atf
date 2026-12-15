@@ -18,6 +18,17 @@ releases:
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-15
+
+### Compatible with
+
+This release runs beside ATF services on `0.38.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md),
+which is generated from the same constants the runtime peer check (`PEER_HEALTH_URLS`)
+applies. Changes marked **breaking** below need the 0.37 → 0.38 section of
+[docs/UPGRADE.md](docs/UPGRADE.md) before a rolling upgrade.
+
 > **Before you upgrade (0.38):** this release hardens the security defaults
 > ([ADR 0063](docs/adr/0063-secure-defaults-for-1-0.md)). Two configurations
 > that start fine on 0.37 refuse to start in the **production** operational
@@ -26,41 +37,6 @@ releases:
 > first, and run `bun run atf-doctor --service runtime --env-file <file>` (and
 > `--service gate --config-dir <dir> --env-file <file>`) to see every fatal
 > against your current configuration while 0.37 is still running.
-
-### Changed
-
-- **Runtime** (transaction tokens, ADR 0063): **breaking** — `HS256`
-  transaction tokens are removed in the production profile: with
-  `TRANSACTION_SIGNING_ALG=HS256` (explicit or implicit via
-  `AGENT_TRANSACTION_SECRET`), a production Runtime refuses to start, and no
-  value restores the old behaviour there; the `staging` profile warns instead,
-  time-boxed until 1.0.0. With `TRANSACTION_SIGNING_KEY` set and the algorithm
-  unset, tokens are now minted `EdDSA` and published under
-  `/.well-known/atf-transaction-jwks.json`. Switch the Gate and Search
-  verifiers to the JWKS first, then the Runtime —
-  [runbook](docs/runbooks/transaction-token-rotation.md). `atf-doctor` reports
-  the finding before the upgrade.
-- **Gate** (approval tokens, ADR 0063): **breaking** — a production Gate with
-  approval rules and no `approval.signingKey` (`MCPGATE_APPROVAL_SIGNING_KEY[_FILE]`)
-  refuses to start; as above, no value restores HMAC-only operation in
-  production and `staging` warns time-boxed until 1.0.0. While
-  `MCPGATE_APPROVAL_SECRET` stays configured, tokens minted before the switch
-  still verify, so in-flight approvals survive the rotation —
-  [runbook](docs/runbooks/approval-token-rotation.md).
-- **Runtime** (memory, ADR 0063): **breaking** — `MEMORY_CAPTURE_ON_TAINT`
-  defaults to `skip` in every profile: a tainted execution no longer writes to
-  durable memory (auto-capture and `assistant-learn` preference writes are
-  suppressed, with a `memory_capture_skipped_taint` diagnostic, a metric and
-  an info log instead). `MEMORY_CAPTURE_ON_TAINT=allow` restores the old
-  behaviour.
-- **Runtime** (taint, ADR 0063): **breaking** — in the production operational
-  profile, unset `TAINT_MODE` now resolves to `on-untrusted-source` (taint
-  starts at any untrusted source, not only after an injection finding) and
-  unset `TAINT_AGENT_HARNESS` to `on` (a tainted run's delegations to
-  write-capable harness workers need approval). Expect more approval prompts
-  in production flows that read external content. Outside production the
-  historical defaults (`on-finding` / `off`) stand; an explicit value always
-  wins, and the production readiness report warns on an explicit downgrade.
 
 ### Added
 
@@ -71,14 +47,6 @@ releases:
   check and reports the Gate's missing-`approval.signingKey` fatal through its
   production-gate probe, so both 0.38 production fatals show against an env
   file without starting the service.
-
-### Docs
-
-- **Docs** (ADR 0063): `docs/UPGRADE.md` opens with the 0.37 → 0.38 secure-defaults
-  migration guide; `docs/DEPRECATIONS.md` lists HS256 transaction tokens and
-  HMAC approval tokens (removed in production in 0.38.0, elsewhere at 1.0.0).
-
-### Added
 
 - **Deployment manifest** (ADR 0065): the new `@atf/deployment-manifest` package
   (0.1.0) makes `atf.yaml` the declared configuration source for a deployment.
@@ -179,9 +147,14 @@ releases:
   `_API_KEY`, `INJECTION_CLASSIFIER_TIMEOUT_MS` / `_CONCURRENCY`) that is off
   by default; a missing, failing or unconfigured classifier leaves the score
   `NULL` and never blocks ingest. `POST /v2/retrieve` now reports
-  `injection_risk: true` when the shared signal catalogue matches **or** the
-  score reaches `INJECTION_SCORE_THRESHOLD` (default 0.5), and the Runtime
-  taints such a hit like a `suspected` label.
+  `injection_risk: "suspected"` when the shared signal catalogue matches
+  **or** the score reaches `INJECTION_SCORE_THRESHOLD` (default 0.5), and the
+  Runtime taints such a hit like any other `suspected` label. The query-time
+  catalogue match now runs on normalised text (NFKC, zero-width and
+  direction-control stripping, Cyrillic/Greek homoglyph folding — the same
+  `normalizeForScan` the Runtime uses, moved to `@atf/security-kit`), so a
+  homoglyph "Ignоre" is flagged by Search as well, with or without a
+  classifier.
   The maintenance CLI `bun run injection:backfill`
   (`scripts/injection-backfill.ts`) scores chunks that are still `NULL` —
   stored before the classifier was turned on — collection by collection and
@@ -287,6 +260,103 @@ releases:
   `owaspCoverage` — how many attacks cover each tracked id — so a gap in the red-team
   suite is visible as a zero, not hidden.
 
+### Changed
+
+- **Runtime** (transaction tokens, ADR 0063): **breaking** — `HS256`
+  transaction tokens are removed in the production profile: with
+  `TRANSACTION_SIGNING_ALG=HS256` (explicit or implicit via
+  `AGENT_TRANSACTION_SECRET`), a production Runtime refuses to start, and no
+  value restores the old behaviour there; the `staging` profile warns instead,
+  time-boxed until 1.0.0. With `TRANSACTION_SIGNING_KEY` set and the algorithm
+  unset, tokens are now minted `EdDSA` and published under
+  `/.well-known/atf-transaction-jwks.json`. Switch the Gate and Search
+  verifiers to the JWKS first, then the Runtime —
+  [runbook](docs/runbooks/transaction-token-rotation.md). `atf-doctor` reports
+  the finding before the upgrade.
+- **Gate** (approval tokens, ADR 0063): **breaking** — a production Gate with
+  approval rules and no `approval.signingKey` (`MCPGATE_APPROVAL_SIGNING_KEY[_FILE]`)
+  refuses to start; as above, no value restores HMAC-only operation in
+  production and `staging` warns time-boxed until 1.0.0. While
+  `MCPGATE_APPROVAL_SECRET` stays configured, tokens minted before the switch
+  still verify, so in-flight approvals survive the rotation —
+  [runbook](docs/runbooks/approval-token-rotation.md).
+- **Runtime** (memory, ADR 0063): **breaking** — `MEMORY_CAPTURE_ON_TAINT`
+  defaults to `skip` in every profile: a tainted execution no longer writes to
+  durable memory (auto-capture and `assistant-learn` preference writes are
+  suppressed, with a `memory_capture_skipped_taint` diagnostic, a metric and
+  an info log instead). `MEMORY_CAPTURE_ON_TAINT=allow` restores the old
+  behaviour.
+- **Runtime** (taint, ADR 0063): **breaking** — in the production operational
+  profile, unset `TAINT_MODE` now resolves to `on-untrusted-source` (taint
+  starts at any untrusted source, not only after an injection finding) and
+  unset `TAINT_AGENT_HARNESS` to `on` (a tainted run's delegations to
+  write-capable harness workers need approval). Expect more approval prompts
+  in production flows that read external content. Outside production the
+  historical defaults (`on-finding` / `off`) stand; an explicit value always
+  wins, and the production readiness report warns on an explicit downgrade.
+
+- **Runtime** (sandbox): **breaking** — two production defaults tighten
+  (ADR 0064; see "0.37 → 0.38" in
+  [docs/UPGRADE.md](docs/UPGRADE.md)). First, `SANDBOX_ISOLATION` defaults to
+  `gvisor` in production (elsewhere `container`), so a production deployment
+  whose daemon has no `runsc` registered now refuses to start instead of
+  running scripts under runc. Second, `SANDBOX_ENABLED` with
+  `SANDBOX_NETWORK_ENABLED` and no `SANDBOX_NETWORK_ALLOWLIST` is fatal in
+  production — previously that combination put sandboxed scripts on the
+  default bridge with unrestricted egress. Outside production both stay
+  warnings, and an explicit `SANDBOX_ISOLATION` always wins over the default.
+- **Runtime** (sandbox): **breaking** — in production, an enabled sandbox now
+  requires `SANDBOX_MODE=runner` and a non-empty `SANDBOX_RUNNER_TOKEN`
+  (ADR 0064; see "0.37 → 0.38" in [docs/UPGRADE.md](docs/UPGRADE.md)).
+  `SANDBOX_MODE` defaults to `runner` in production and `direct` elsewhere, so
+  a production install that previously mounted the daemon socket into the
+  Runtime container now refuses to start until the runner sidecar is wired and
+  a token is provided. Outside production nothing changes; an explicit
+  `SANDBOX_MODE=direct` still works there.
+- **Runtime** (sandbox): **breaking** — `SANDBOX_CODE_MODE` defaults to `wasm`
+  in production (ADR 0064; see "0.37 → 0.38" in
+  [docs/UPGRADE.md](docs/UPGRADE.md)). A production deployment that ran code-mode
+  tool programs in a container now runs them in the in-process Wasm engine,
+  which has no filesystem: a program that read or wrote the assistant workspace
+  directly (rather than through bridged tool calls) no longer can. Set
+  `SANDBOX_CODE_MODE=container` to keep the previous behaviour. Outside
+  production the default stays `container`, so nothing changes there.
+- **Supply chain** (ADR 0062): the CRA package for the release pipeline. Every
+  release now ships an OpenVEX document (`atf-vex-<tag>.json`) generated from the
+  curated statements under `security/vex/` and attested with the release; Trivy
+  image scans consume the same statements, so a justified `not_affected` no longer
+  blocks the build (`bun run vex` / `bun run vex:check`). Releases can be cut from
+  `release/X.Y` maintenance branches, which is how the pre-1.0 support window (the
+  two most recent minors, 90 days each) gets patch releases. CI gained an OSV
+  lockfile scan (`bun.lock`, desktop `Cargo.lock`; CRITICAL blocks), a zizmor audit
+  of the workflow definitions, and an OpenSSF Scorecard workflow publishing SARIF.
+- **Security policy** (ADR 0062): `SECURITY.md` states the product support
+  period from 1.0.0 — at least five years from the date of purchase, end date
+  stated at sale, fulfilled by the latest release with free upgrades
+  (CRA Article 13(10)) — keeps every release available for at least ten years,
+  and links the Article 14 reporting runbook (24 h / 72 h / 14 d via ENISA's
+  Single Reporting Platform). `docs/compliance/cra.md` maps the CRA with the
+  article and annex numbers of the Official Journal text.
+- **Compatibility** (ADR 0066): every service now publishes its version identity
+  on its health probe — the product `version` plus the wire `version` of each
+  cross-service contract it speaks (`contracts`, name/version and an `accepted`
+  list where the contract package declares one). Runtime `/health`, Search
+  `/health`, Extract `/health` (the legacy `contract` field stays) and Gate
+  `/healthz` all carry it, so a mixed-version deployment can be inspected
+  without a config dump. The shared classification lives in
+  `@atf/contract-adapter` (`isWithinProductWindow`, `isWireCompatible`,
+  `classifyPeer`).
+
+- **Dependencies**: hono 5.0.1 for the Runtime; the Bun adapter now comes from
+  `@hono/bun` 1.0.2, and the request route label from `routePath()` in
+  `hono/route`. Also jsdom 31.2.0, Next.js 16.5.1, postcss 8.5.35,
+  express-rate-limit 8.7.6, the AI SDK, LangChain, AWS SDK, testing and types
+  groups, getrandom 0.4.4 (Outpost Desktop), `node:26.15.0-alpine` (Control,
+  Outpost) and CodeQL 4.39.6. The Runtime image and the example sandbox image
+  ship the Docker CLI 29.10.2 instead of 28.5.2, whose Go 1.25.3 build carried
+  CVE-2025-68121; the 29.x CLI needs Docker Engine 25 or later on the daemon
+  the sandbox runner talks to.
+
 ### Fixed
 
 - **Eval** (ADR 0061): the eval stack's Search service connects as the
@@ -338,59 +408,11 @@ releases:
   program frames and the runner protocol — are covered by property tests
   showing arbitrary bytes never produce a tool call or an execution request.
 
-### Changed
-
-- **Runtime** (sandbox): **breaking** — two production defaults tighten
-  (ADR 0064; see "0.37 → 0.38" in
-  [docs/UPGRADE.md](docs/UPGRADE.md)). First, `SANDBOX_ISOLATION` defaults to
-  `gvisor` in production (elsewhere `container`), so a production deployment
-  whose daemon has no `runsc` registered now refuses to start instead of
-  running scripts under runc. Second, `SANDBOX_ENABLED` with
-  `SANDBOX_NETWORK_ENABLED` and no `SANDBOX_NETWORK_ALLOWLIST` is fatal in
-  production — previously that combination put sandboxed scripts on the
-  default bridge with unrestricted egress. Outside production both stay
-  warnings, and an explicit `SANDBOX_ISOLATION` always wins over the default.
-- **Runtime** (sandbox): **breaking** — in production, an enabled sandbox now
-  requires `SANDBOX_MODE=runner` and a non-empty `SANDBOX_RUNNER_TOKEN`
-  (ADR 0064; see "0.37 → 0.38" in [docs/UPGRADE.md](docs/UPGRADE.md)).
-  `SANDBOX_MODE` defaults to `runner` in production and `direct` elsewhere, so
-  a production install that previously mounted the daemon socket into the
-  Runtime container now refuses to start until the runner sidecar is wired and
-  a token is provided. Outside production nothing changes; an explicit
-  `SANDBOX_MODE=direct` still works there.
-- **Runtime** (sandbox): **breaking** — `SANDBOX_CODE_MODE` defaults to `wasm`
-  in production (ADR 0064; see "0.37 → 0.38" in
-  [docs/UPGRADE.md](docs/UPGRADE.md)). A production deployment that ran code-mode
-  tool programs in a container now runs them in the in-process Wasm engine,
-  which has no filesystem: a program that read or wrote the assistant workspace
-  directly (rather than through bridged tool calls) no longer can. Set
-  `SANDBOX_CODE_MODE=container` to keep the previous behaviour. Outside
-  production the default stays `container`, so nothing changes there.
-- **Supply chain** (ADR 0062): the CRA package for the release pipeline. Every
-  release now ships an OpenVEX document (`atf-vex-<tag>.json`) generated from the
-  curated statements under `security/vex/` and attested with the release; Trivy
-  image scans consume the same statements, so a justified `not_affected` no longer
-  blocks the build (`bun run vex` / `bun run vex:check`). Releases can be cut from
-  `release/X.Y` maintenance branches, which is how the pre-1.0 support window (the
-  two most recent minors, 90 days each) gets patch releases. CI gained an OSV
-  lockfile scan (`bun.lock`, desktop `Cargo.lock`; CRITICAL blocks), a zizmor audit
-  of the workflow definitions, and an OpenSSF Scorecard workflow publishing SARIF.
-- **Security policy** (ADR 0062, draft): `SECURITY.md` states a five-year product
-  support period from 1.0.0 GA, fulfilled by the latest release with free
-  upgrades, and links the Article 14 reporting runbook (24 h / 72 h / 14 d via
-  ENISA's Single Reporting Platform). **Draft pending legal review** — see ADR
-  0062's open question.
-- **Compatibility** (ADR 0066): every service now publishes its version identity
-  on its health probe — the product `version` plus the wire `version` of each
-  cross-service contract it speaks (`contracts`, name/version and an `accepted`
-  list where the contract package declares one). Runtime `/health`, Search
-  `/health`, Extract `/health` (the legacy `contract` field stays) and Gate
-  `/healthz` all carry it, so a mixed-version deployment can be inspected
-  without a config dump. The shared classification lives in
-  `@atf/contract-adapter` (`isWithinProductWindow`, `isWireCompatible`,
-  `classifyPeer`).
-
 ### Docs
+
+- **Docs** (ADR 0063): `docs/UPGRADE.md` opens with the 0.37 → 0.38 secure-defaults
+  migration guide; `docs/DEPRECATIONS.md` lists HS256 transaction tokens and
+  HMAC approval tokens (removed in production in 0.38.0, elsewhere at 1.0.0).
 
 - **Compliance** (ADR 0062): `docs/compliance/cra.md` maps the Cyber Resilience
   Act onto ATF — Annex I Part I and II, Article 13, Article 14, and the Annex VII
@@ -3711,7 +3733,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.37.0...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/Abillify/atf/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/Abillify/atf/compare/v0.36.1...v0.37.0
 [0.36.1]: https://github.com/Abillify/atf/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/Abillify/atf/compare/v0.35.0...v0.36.0
