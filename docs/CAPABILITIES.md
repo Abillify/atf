@@ -746,6 +746,20 @@ the security value of the control depends on knowing which paths it does not cov
 - **Decision provenance.** An explainability card reconstructs why a given answer was
   produced: which model, which sources, which policy decisions, which routing choice.
 
+### How independent is my evidence?
+
+Every step below builds on the one above it; the platform works fully at any row, and no row
+is required by a preset (ADR 0068). Costs are the operator's to choose — the table names no
+provider.
+
+| Setup | Cost | Protection against your own operator | Evidentiary value |
+| --- | --- | --- | --- |
+| Own signature only (`EVIDENCE_SIGNING_KEY`) | none | none — the operator holds the key and could re-issue every artefact consistently | detects accidental corruption and offline tampering; an auditor verifies the signature, not the history |
+| + witness (`scripts/atf-witness.ts`, free; a third party can run it) | none — a small process run off-host, ideally by someone who does not run the platform | the witness signs tree heads outside the deployment, so the operator cannot silently re-fork the transparency log without contradicting a signature they never held | proves the log only grew consistently; the time is only as trustworthy as the witness's clock |
+| + your own TSA (`TSA_URLS` + `TSA_TRUST_ANCHORS_FILE` pointed at a service you run) | operating an RFC 3161 service | none — the TSA lives in the same trust domain as the platform | adds a machine-verifiable time to each anchor stamp; useful for retention disputes, but you could backdate your own tokens |
+| + a foreign TSA (same variables, service run by someone else; free or paid) | free or paid, per the service | the operator cannot backdate an anchor without breaking a token signed by a CA they do not control | a third party fixes the time of the evidence; verified offline with `atf-verify --tsa --tsa-anchors <file>` |
+| + a qualified TSA (same interface; a service with a government-recognised accreditation) | paid | as with a foreign TSA, plus the accreditation regime behind the service | a qualified timestamp carries specific legal effect in jurisdictions that recognise it (in the EU, under eIDAS); ATF treats it as any other RFC 3161 TSA — the value is legal, not technical |
+
 ## Citation impact (experimental)
 
 - **Answer citation index.** With `CITATION_INDEX_ENABLED=true` and a PostgreSQL
