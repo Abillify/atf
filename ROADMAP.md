@@ -37,12 +37,14 @@ open is the implementation.
 - **More chat channels** ([ADR 0041](docs/adr/0041-channel-interface-derived-from-rocketchat.md)):
   lift the channel interface out of the Rocket.Chat integration, then Slack, then
   Microsoft Teams.
+- **Sandbox isolation verified on real gVisor or Kata infrastructure**
+  ([ADR 0064](docs/adr/0064-sandbox-isolation-tiers-and-runner-sidecar.md)): the
+  production default is `SANDBOX_ISOLATION=gvisor` and the startup probe refuses a
+  missing tier, but containment on a node that actually provides gVisor or Kata has
+  not been exercised yet — it needs a CI node or deployment that registers one.
 
 ## Later
 
-- **MCP elicitation for approvals**
-  ([ADR 0044](docs/adr/0044-mcp-elicitation-for-approvals.md)): an optional way to answer
-  an approval inside the MCP session, on stateful Gate transports.
 - **Attested confidential inference**
   ([ADR 0053](docs/adr/0053-attested-confidential-inference.md), Proposed): an optional
   receipt claim carrying a provider's hardware attestation. Design only; needs a named
