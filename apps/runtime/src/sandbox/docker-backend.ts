@@ -116,6 +116,13 @@ const DEFAULT_WORKDIR = "/workspace";
 const DEFAULT_USER = "1000:1000";
 
 /**
+ * Hard ceiling for one spawn timer. The configured default limit is 60 s
+ * (`DEFAULT_SANDBOX_LIMITS`); twice that bounds any legitimate run while
+ * keeping a caller-supplied value from pinning a pending timer indefinitely.
+ */
+const MAX_SPAWN_TIMEOUT_MS = 120_000;
+
+/**
  * Isolation tiers for sandboxed scripts (ADR 0064).
  *
  * `container` is the historical behaviour: the daemon's default OCI runtime
@@ -629,6 +636,13 @@ export class ContainerSandboxBackend {
     timeoutMs: number,
     signal?: AbortSignal,
   ): Promise<SpawnOutcome> {
+    // timeoutMs can originate from flow-supplied tool limits, so clamp it
+    // before the timer: an unbounded value pins a pending timer far past any
+    // real run, a sub-second one kills the container before it starts.
+    const effectiveTimeoutMs = Math.min(
+      Math.max(timeoutMs, 1_000),
+      MAX_SPAWN_TIMEOUT_MS,
+    );
     return new Promise<SpawnOutcome>((resolve, reject) => {
       const child = spawn(binary, [...args], {
         stdio: ["ignore", "pipe", "pipe"],
@@ -655,7 +669,7 @@ export class ContainerSandboxBackend {
         // a script that ignores termination is exactly the case the timeout exists
         // for. `--rm` still reaps the container.
         child.kill("SIGKILL");
-      }, timeoutMs);
+      }, effectiveTimeoutMs);
       (timer as unknown as { unref?: () => void }).unref?.();
 
       const onAbort = (): void => {

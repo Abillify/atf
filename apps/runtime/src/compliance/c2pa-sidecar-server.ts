@@ -57,6 +57,8 @@ export const C2PA_SIDECAR_BINARY = "c2patool";
 
 /** Fallback ceiling when a request asks for no timeout of its own. */
 const DEFAULT_SIGN_TIMEOUT_MS = 30_000;
+/** Hard ceiling for a caller-supplied sign timeout (see runC2patool). */
+const MAX_SIGN_TIMEOUT_MS = 120_000;
 
 export interface C2paSidecarServerOptions {
   /** Socket path to listen on. Its parent directory is created if missing. */
@@ -132,7 +134,12 @@ function runC2patool(
   request: C2paSignRequest,
   log: NonNullable<C2paSidecarServerOptions["log"]>,
 ): Promise<Buffer> {
-  const timeoutMs = request.timeoutMs > 0 ? request.timeoutMs : DEFAULT_SIGN_TIMEOUT_MS;
+  // The timeout rides the IPC request, so it is caller-controlled: clamp it
+  // into a sane range before it reaches setTimeout. An unbounded value would
+  // pin a pending timer per request (a huge value outlives any real sign),
+  // a tiny one would kill every legitimate run.
+  const requestedMs = request.timeoutMs > 0 ? request.timeoutMs : DEFAULT_SIGN_TIMEOUT_MS;
+  const timeoutMs = Math.min(Math.max(requestedMs, 1_000), MAX_SIGN_TIMEOUT_MS);
   const assetName = `asset.${imageExtensionForAsset(Buffer.from(request.imageBase64, "base64"))}`;
   const outName = `out.${assetName.slice(assetName.indexOf(".") + 1)}`;
   const args = [
