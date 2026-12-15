@@ -9,6 +9,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import { Hono } from "hono";
+import { emitHarnessProgress } from "../../graph/agent-harness/progress-event.js";
 import type {
 	ApprovalRegistry,
 	PendingApproval,
@@ -23,7 +24,11 @@ import {
 } from "../../graph/pii-vault.js";
 import { withPiiVault } from "../../graph/pii-vault-engine.js";
 import type { AuthContext } from "../../middleware/auth.js";
-import { authMiddleware, TOKEN_KEY } from "../../middleware/auth.js";
+import {
+	authMiddleware,
+	CONTENT_LOGGING_KEY,
+	TOKEN_KEY,
+} from "../../middleware/auth.js";
 import { AgUiEventTranslator } from "../../streaming/ag-ui-adapter.js";
 import type { FlowDefinition } from "../../types/flow.js";
 import type { RequestContext } from "../../types/monitoring.js";
@@ -127,6 +132,7 @@ function app(
 	eng: GraphEngineService,
 	withAuth = false,
 	approvalGate?: ApprovalRegistry,
+	contentLogging?: "metadata-only",
 ): Hono<AuthContext> {
 	const a = new Hono<AuthContext>();
 	if (withAuth) {
@@ -134,6 +140,9 @@ function app(
 	} else {
 		a.use("*", async (ctx, next) => {
 			ctx.set(TOKEN_KEY, "header.payload.sig");
+			if (contentLogging !== undefined) {
+				ctx.set(CONTENT_LOGGING_KEY, contentLogging);
+			}
 			await next();
 		});
 	}
@@ -549,7 +558,7 @@ describe("AgUiEventTranslator", () => {
 		expect(events[events.length - 1]?.type).toBe("RUN_ERROR");
 	});
 
-	it("passes heartbeat comments through and maps atf.progress to CUSTOM", () => {
+	it("passes heartbeat comments through and maps atf.progress to state", () => {
 		const t = new AgUiEventTranslator("t", "r");
 		let out = t.start();
 		out += t.push(": keepalive\n\n");
@@ -560,12 +569,91 @@ describe("AgUiEventTranslator", () => {
 		const events = parseEvents(out);
 		expect(events.map((e) => e.type)).toEqual([
 			"RUN_STARTED",
-			"CUSTOM",
+			"STATE_SNAPSHOT",
 			"RUN_FINISHED",
 		]);
 		expect(events[1]).toMatchObject({
-			name: "atf:progress",
-			value: { phase: "planning" },
+			snapshot: { phase: "planning" },
+		});
+	});
+
+	it("snapshots the first progress frame and patches later ones (T06)", () => {
+		const t = new AgUiEventTranslator("t", "r");
+		const out =
+			t.start() +
+			t.push(
+				'event: atf.progress\ndata: {"phase":"planning","tasksDone":0,"tasksTotal":3,"message":"planning steps"}\n\n',
+			) +
+			t.push(
+				'event: atf.progress\ndata: {"phase":"research","tasksDone":1,"tasksTotal":3,"coverage":{"covered":2,"total":5,"open":3}}\n\n',
+			) +
+			// Identical payload: no state change, no event.
+			t.push(
+				'event: atf.progress\ndata: {"phase":"research","tasksDone":1,"tasksTotal":3,"coverage":{"covered":2,"total":5,"open":3}}\n\n',
+			) +
+			t.push(
+				'event: atf.progress\ndata: {"phase":"research","tasksDone":2,"tasksTotal":3,"coverage":{"covered":4,"total":5,"open":1}}\n\n',
+			) +
+			t.push("data: [DONE]\n\n");
+		const events = parseEvents(out);
+		expect(events.map((e) => e.type)).toEqual([
+			"RUN_STARTED",
+			"STATE_SNAPSHOT",
+			"STATE_DELTA",
+			"STATE_DELTA",
+			"RUN_FINISHED",
+		]);
+		// The free-text status line never enters the state (decision 6).
+		expect(events[1]).toMatchObject({
+			snapshot: { phase: "planning", tasksDone: 0, tasksTotal: 3 },
+		});
+		expect(JSON.stringify(events)).not.toContain("planning steps");
+		const firstDelta = events[2]?.delta as Record<string, unknown>[];
+		expect(firstDelta).toEqual(
+			expect.arrayContaining([
+				{ op: "replace", path: "/phase", value: "research" },
+				{ op: "replace", path: "/tasksDone", value: 1 },
+				{
+					op: "add",
+					path: "/coverage",
+					value: { covered: 2, total: 5, open: 3 },
+				},
+			]),
+		);
+		// A nested change patches the leaf, not the whole coverage object.
+		const secondDelta = events[3]?.delta as Record<string, unknown>[];
+		expect(secondDelta).toEqual(
+			expect.arrayContaining([
+				{ op: "replace", path: "/tasksDone", value: 2 },
+				{ op: "replace", path: "/coverage/covered", value: 4 },
+				{ op: "replace", path: "/coverage/open", value: 1 },
+			]),
+		);
+	});
+
+	it("carries the run state into the interrupt-boundary snapshot", () => {
+		const required = {
+			id: "apv_8",
+			execution_id: "ex_1",
+			node_id: "n1",
+			tool: "send_mail",
+			args: { to: "ops@example.test" },
+			requested_at: "2026-12-15T10:00:00Z",
+		};
+		const t = new AgUiEventTranslator("thread-1", "run-1");
+		let out = t.start();
+		out += t.push(
+			'event: atf.progress\ndata: {"phase":"research","tasksDone":1,"tasksTotal":2}\n\n',
+		);
+		out += t.push(
+			`data: ${JSON.stringify({ id: "c", choices: [], approval_required: required })}\n\n`,
+		);
+		const events = parseEvents(out);
+		const snapshot = events.find((e) => e.type === "STATE_SNAPSHOT");
+		// The boundary snapshot the spec requires carries the state accumulated
+		// so far, not an empty object.
+		expect(snapshot).toMatchObject({
+			snapshot: { phase: "research", tasksDone: 1, tasksTotal: 2 },
 		});
 	});
 
@@ -919,6 +1007,82 @@ describe("POST /v1/ag-ui", () => {
 		);
 		expect(ok.status).toBe(200);
 		await ok.body?.cancel();
+	});
+
+	it("streams harness progress as STATE_SNAPSHOT/STATE_DELTA (T06)", async () => {
+		// End to end through the chat pipeline: the engine emits structured
+		// harness progress on the sink the streaming route registers for the
+		// execution (opt-in via X-ATF-Progress, forwarded as a client header);
+		// the adapter must surface it as run state, not as a CUSTOM event.
+		const seen: Seen = {};
+		const eng = engine(seen, async (send, done) => {
+			const executionId = seen.ctx?.executionId;
+			if (executionId === undefined) throw new Error("no execution id");
+			emitHarnessProgress(executionId, {
+				phase: "planning",
+				tasksDone: 0,
+				tasksTotal: 2,
+				elapsedMs: 5,
+				message: "planning the run",
+			});
+			await send(chunk({ content: "working" }));
+			emitHarnessProgress(executionId, {
+				phase: "research",
+				tasksDone: 1,
+				tasksTotal: 2,
+				elapsedMs: 50,
+			});
+			await done({ prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 });
+		});
+		const res = await app(registry(), eng).fetch(
+			post(runInput(), { "x-atf-progress": "1" }),
+		);
+		expect(res.status).toBe(200);
+		const events = await eventsOf(res);
+		const stateEvents = events.filter(
+			(e) => e.type === "STATE_SNAPSHOT" || e.type === "STATE_DELTA",
+		);
+		expect(stateEvents.map((e) => e.type)).toEqual([
+			"STATE_SNAPSHOT",
+			"STATE_DELTA",
+		]);
+		expect(stateEvents[0]).toMatchObject({
+			snapshot: { phase: "planning", tasksDone: 0, tasksTotal: 2 },
+		});
+		// The free-text status line stays out of the state (decision 6) even
+		// though the same payload carried it.
+		expect(JSON.stringify(stateEvents)).not.toContain("planning the run");
+		// Progress never interrupts the answer sequence.
+		expect(events.map((e) => e.type)).toEqual([
+			"RUN_STARTED",
+			"STATE_SNAPSHOT",
+			"TEXT_MESSAGE_START",
+			"TEXT_MESSAGE_CONTENT",
+			"STATE_DELTA",
+			"TEXT_MESSAGE_END",
+			"RUN_FINISHED",
+		]);
+	});
+
+	it("delivers answer text unchanged under contentLogging=metadata-only (T06)", async () => {
+		// ADR 0072 decision 6: the mode restricts what monitoring STORES, not
+		// what the authenticated client receives. The AG-UI stream must be
+		// identical to the default-mode stream, including text delivery.
+		const res = await app(
+			registry(),
+			engine({}),
+			false,
+			undefined,
+			"metadata-only",
+		).fetch(post(runInput()));
+		expect(res.status).toBe(200);
+		const events = await eventsOf(res);
+		const text = events
+			.filter((e) => e.type === "TEXT_MESSAGE_CONTENT")
+			.map((e) => String(e.delta ?? ""))
+			.join("");
+		expect(text).toBe("Hello there.");
+		expect(events[events.length - 1]?.type).toBe("RUN_FINISHED");
 	});
 });
 

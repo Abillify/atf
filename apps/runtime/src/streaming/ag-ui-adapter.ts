@@ -34,9 +34,13 @@
  *   run terminates.
  * - `sources` chunks → `CUSTOM` name `atf:citations` (value = the sources
  *   array, merged by `index` downstream like on the OpenAI stream).
- * - `event: atf.progress` frames → `CUSTOM` name `atf:progress`
- *   (informational; `STATE_SNAPSHOT`/`STATE_DELTA` per the ADR table land
- *   with WS-17 T06).
+ * - `event: atf.progress` frames → run state (ADR 0072 decision 2 + 6): the
+ *   first frame establishes the state with `STATE_SNAPSHOT`, later ones update
+ *   it with `STATE_DELTA` (RFC 6902 JSON Patch). The state carries only
+ *   operational metadata — phase, task counters, coverage, ETA — never the
+ *   free-text status line, which the engine already streams on the reasoning
+ *   channel. That keeps `STATE_*` safe under `contentLogging: metadata-only`,
+ *   where the restriction governs stored monitoring content, not delivery.
  * - `approval_required` (ADR 0060) → a synthesized `TOOL_CALL_*` sequence
  *   for the gated call plus `RUN_FINISHED` with
  *   `outcome: { type: "interrupt" }` (ADR 0072 decision 4). Capability
@@ -57,6 +61,49 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function frame(event: Record<string, unknown>): string {
 	return `data: ${JSON.stringify(event)}\n\n`;
+}
+
+/** One RFC 6902 operation of a `STATE_DELTA` patch. */
+interface JsonPatchOp {
+	op: "add" | "remove" | "replace";
+	path: string;
+	value?: unknown;
+}
+
+/** JSON-Pointer escaping (RFC 6901). ATF state keys are plain field names, so
+ *  this is a formality — applied anyway to stay a conformant patch. */
+function escapePointer(key: string): string {
+	return key.replace(/~/g, "~0").replace(/\//g, "~1");
+}
+
+/**
+ * A minimal RFC 6902 JSON Patch between two run-state objects (flat with at
+ * most one nested record, which is what the harness progress payload is).
+ * Equal values produce no operation, so a repeated progress frame stays quiet.
+ */
+function jsonPatch(
+	prev: Record<string, unknown>,
+	next: Record<string, unknown>,
+): JsonPatchOp[] {
+	const ops: JsonPatchOp[] = [];
+	for (const [key, value] of Object.entries(next)) {
+		const path = `/${escapePointer(key)}`;
+		const before = prev[key];
+		if (!(key in prev)) {
+			ops.push({ op: "add", path, value });
+		} else if (isRecord(before) && isRecord(value)) {
+			for (const nested of jsonPatch(before, value)) {
+				ops.push({ ...nested, path: `${path}${nested.path}` });
+			}
+		} else if (before !== value) {
+			ops.push({ op: "replace", path, value });
+		}
+	}
+	for (const key of Object.keys(prev)) {
+		if (!(key in next))
+			ops.push({ op: "remove", path: `/${escapePointer(key)}` });
+	}
+	return ops;
 }
 
 /** Reverse of the engine's attribute/body HTML escaping. */
@@ -122,6 +169,15 @@ export class AgUiEventTranslator {
 	/** Tool calls already closed, so a repeat frame cannot reopen them. */
 	private readonly closedToolCalls = new Set<string>();
 	private usage: Record<string, unknown> | undefined;
+	/**
+	 * The run state the AG-UI stream has established so far (ADR 0072
+	 * decision 2): operational progress only — phase, task counters,
+	 * coverage, ETA — never free-text or prompt content (decision 6). The
+	 * first `atf.progress` frame publishes it as a `STATE_SNAPSHOT`, later
+	 * ones update it with a `STATE_DELTA` patch; an interrupt boundary
+	 * re-sends the snapshot the spec requires there.
+	 */
+	private runState: Record<string, unknown> = {};
 
 	constructor(
 		private readonly threadId: string,
@@ -214,6 +270,7 @@ export class AgUiEventTranslator {
 	 */
 	stateSnapshot(snapshot: Record<string, unknown>): string {
 		if (this.finished) return "";
+		this.runState = snapshot;
 		return this.start() + frame({ type: "STATE_SNAPSHOT", snapshot });
 	}
 
@@ -233,6 +290,41 @@ export class AgUiEventTranslator {
 	 */
 	finish(): string {
 		return this.succeed();
+	}
+
+	/**
+	 * Fold one harness progress payload into the run state and emit the AG-UI
+	 * state event for it: `STATE_SNAPSHOT` while no state exists yet,
+	 * `STATE_DELTA` (RFC 6902) afterwards. The free-text `message` is dropped
+	 * (it already streams as reasoning content), and non-scalar extras are
+	 * kept only when they are plain records — the state stays operational
+	 * metadata (ADR 0072 decision 6). A payload that changes nothing emits
+	 * nothing.
+	 */
+	private updateRunState(payload: Record<string, unknown>): string {
+		const next: Record<string, unknown> = {};
+		for (const [key, value] of Object.entries(payload)) {
+			if (key === "message") continue;
+			if (
+				value === null ||
+				typeof value === "string" ||
+				typeof value === "number" ||
+				typeof value === "boolean"
+			) {
+				next[key] = value;
+			} else if (isRecord(value)) {
+				next[key] = { ...value };
+			}
+		}
+		const hadState = Object.keys(this.runState).length > 0;
+		if (!hadState) {
+			this.runState = next;
+			return this.start() + frame({ type: "STATE_SNAPSHOT", snapshot: next });
+		}
+		const patch = jsonPatch(this.runState, next);
+		if (patch.length === 0) return "";
+		this.runState = next;
+		return this.start() + frame({ type: "STATE_DELTA", delta: patch });
 	}
 
 	private closeText(): string {
@@ -342,16 +434,19 @@ export class AgUiEventTranslator {
 		if (dataLines.length === 0) return "";
 		const data = dataLines.join("\n");
 		if (event === "atf.progress") {
-			// Harness progress (opt-in on the chat stream): informational, so it
-			// travels as a CUSTOM event; the STATE_SNAPSHOT/STATE_DELTA mapping
-			// of the ADR table lands with WS-17 T06.
+			// Harness progress (opt-in on the chat stream) is the run state of
+			// this stream (ADR 0072 decision 2): the first frame establishes it
+			// as a STATE_SNAPSHOT, later ones patch it with a STATE_DELTA. Only
+			// operational fields travel — the free-text `message` stays out, so
+			// the state is safe under contentLogging=metadata-only (decision 6).
 			let payload: unknown;
 			try {
 				payload = JSON.parse(data);
 			} catch {
 				return "";
 			}
-			return frame({ type: "CUSTOM", name: "atf:progress", value: payload });
+			if (!isRecord(payload)) return "";
+			return this.updateRunState(payload);
 		}
 		if (event !== "message") return "";
 		if (data === "[DONE]") return this.succeed();
@@ -650,10 +745,10 @@ export class AgUiEventTranslator {
 				delta: JSON.stringify(args),
 			}) +
 			frame({ type: "TOOL_CALL_END", toolCallId: id }) +
-			// The spec requires a state snapshot at an interrupt boundary; the
-			// transport exposes no run state yet (WS-17 T06 fills it), so the
-			// honest snapshot is the empty one.
-			frame({ type: "STATE_SNAPSHOT", snapshot: {} }) +
+			// The spec requires a state snapshot at an interrupt boundary: the
+			// current run state (progress seen so far, ADR 0072 decision 2),
+			// which is the empty object when no progress frame arrived yet.
+			frame({ type: "STATE_SNAPSHOT", snapshot: this.runState }) +
 			frame({
 				type: "RUN_FINISHED",
 				threadId: this.threadId,
