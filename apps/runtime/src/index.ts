@@ -131,6 +131,11 @@ import { closeEndpointLoadShared } from "./graph/endpoint-load.js";
 import { adaptiveRoutingRefusal } from "./graph/adaptive-governance.js";
 import { adaptiveRouter } from "./graph/adaptive-router.js";
 import { startApprovalBacklogWatcher } from "./alerting/approval-backlog-watcher.js";
+import {
+  buildPostureReport,
+  formatPostureStartupLine,
+  postureCriticalFailures,
+} from "./compliance/posture.js";
 import { createPeerPostureChecker } from "./observability/peer-posture.js";
 import { createPeerVersionsChecker } from "./observability/peer-versions.js";
 import { SERVICE_CONTRACTS, SERVICE_VERSION } from "./service-info.js";
@@ -1614,6 +1619,28 @@ if (import.meta.main) {
   if (complianceReadiness.fatal.length > 0) {
     for (const f of complianceReadiness.fatal) logger.error(`Readiness failure: ${f}`);
     process.exit(1);
+  }
+  // WS10-T05: one-line posture summary at startup so the governance state of
+  // this deployment is visible in the log without querying the route. Same
+  // report the route serves (same function, no second algorithm); peers that
+  // have not answered their first probe yet show up as the warn the peer
+  // checker already reports, never as a startup failure.
+  {
+    const approverRules = approverRuleScan;
+    const postureReport = buildPostureReport(config, {
+      compliancePolicyLoaded: compliancePolicyLoaderRef?.policy !== undefined,
+      flowLoadFailures: getFlowLoadFailures().length,
+      ...(peerVersions !== undefined
+        ? { peerVersions: peerVersions.report() }
+        : {}),
+      ...(peerPosture !== undefined ? { peerPosture: peerPosture.report() } : {}),
+      ...(approverRules !== undefined ? { approverRules } : {}),
+    });
+    logger.info(formatPostureStartupLine(postureReport), {
+      score: postureReport.score,
+      status: postureReport.status,
+      criticalFailures: postureCriticalFailures(postureReport),
+    });
   }
   // 14. HTTP Server — plain HTTP by default; TLS_CERT_FILE + TLS_KEY_FILE
   // switch the listener to HTTPS, TLS_CLIENT_CA_FILE additionally requires

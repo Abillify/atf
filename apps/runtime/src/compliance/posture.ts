@@ -992,6 +992,34 @@ export function buildPostureReport(
 }
 
 /**
+ * Ids of the checks that failed with `critical` severity (WS10-T05). These are
+ * the failures that break the deployment's core guarantee (tenant isolation,
+ * authentication, evidence signatures, taint enforcement, flow loading), so
+ * they are the ones worth naming on every operator surface that has room for
+ * only a short list — the startup log first among them.
+ */
+export function postureCriticalFailures(report: PostureReport): string[] {
+  return report.checks
+    .filter(
+      (c) => c.status === "fail" && POSTURE_CHECK_WEIGHTS[c.id] === "critical",
+    )
+    .map((c) => c.id);
+}
+
+/**
+ * The one-line startup summary (WS10-T05):
+ * `posture score=NN critical_failures=[id,...]`.
+ *
+ * Deliberately terse — the full report stays on `GET /monitoring/posture`.
+ * `critical_failures` lists failing checks of `critical` severity
+ * ({@link postureCriticalFailures}); an empty list means no core guarantee is
+ * broken, not that nothing is warned about.
+ */
+export function formatPostureStartupLine(report: PostureReport): string {
+  return `posture score=${report.score} critical_failures=[${postureCriticalFailures(report).join(",")}]`;
+}
+
+/**
  * Renders the report as the `STATUS  ID  MESSAGE` table used by the CLI.
  */
 export function formatPostureReportAsTable(report: PostureReport): string {

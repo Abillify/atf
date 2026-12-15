@@ -10,6 +10,8 @@ import {
   buildPostureReport,
   computePostureScore,
   formatPostureReportAsTable,
+  formatPostureStartupLine,
+  postureCriticalFailures,
   type PostureContext,
 } from "../posture.js";
 import type { AppConfig } from "../../config/schema.js";
@@ -681,5 +683,41 @@ describe("formatPostureReportAsTable", () => {
     const table = formatPostureReportAsTable(report);
     expect(table).toContain("FAIL  flow_load");
     expect(table).toContain("20 ok, 0 warn, 1 fail (overall: FAIL)");
+  });
+});
+
+describe("postureCriticalFailures / formatPostureStartupLine (WS10-T05)", () => {
+  it("lists nothing for a clean report and renders the startup line", () => {
+    const report = buildPostureReport(config(), ctx());
+    expect(postureCriticalFailures(report)).toEqual([]);
+    expect(formatPostureStartupLine(report)).toBe(
+      "posture score=100 critical_failures=[]",
+    );
+  });
+
+  it("names failing critical checks only", () => {
+    // flow_load and auth_mode are critical; transport (tls null) only warns.
+    const report = buildPostureReport(
+      config({ authnMode: "disabled", tls: null }),
+      ctx({ flowLoadFailures: 2 }),
+    );
+    const critical = postureCriticalFailures(report);
+    expect(critical).toContain("flow_load");
+    expect(critical).toContain("auth_mode");
+    expect(critical).not.toContain("transport");
+    const line = formatPostureStartupLine(report);
+    expect(line).toMatch(/^posture score=\d+ critical_failures=\[[^\]]*\]$/);
+    expect(line).toContain("flow_load");
+    expect(line).toContain("auth_mode");
+    expect(line).not.toContain("transport");
+  });
+
+  it("keeps warn-only findings out of critical_failures", () => {
+    const report = buildPostureReport(config({ tls: null }), ctx());
+    expect(report.status).toBe("warn");
+    expect(postureCriticalFailures(report)).toEqual([]);
+    expect(formatPostureStartupLine(report)).toBe(
+      `posture score=${report.score} critical_failures=[]`,
+    );
   });
 });
