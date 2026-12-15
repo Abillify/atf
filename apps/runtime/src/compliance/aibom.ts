@@ -132,7 +132,12 @@ export interface AibomPolicyDigests {
   compliance?: string | null;
   /** Guardrail configuration as loaded; hashed canonically here. */
   guardrails?: unknown;
-  /** Effective approver rules (ADR-0060); hashed canonically here. */
+  /**
+   * Effective approver rules (ADR 0060); hashed canonically here. Callers
+   * pass the WS-05 identity view (`approverRuleIdentityView`, ADR 0069 /
+   * WS14-T07) so CLI, admin route and receipt binding digest the same
+   * effective resolution — never an ad-hoc projection of one source.
+   */
   approverRules?: unknown;
 }
 

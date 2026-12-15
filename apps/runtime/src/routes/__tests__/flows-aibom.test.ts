@@ -9,7 +9,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { canonicalJson } from "@atf/canonical-json";
 import { Hono } from "hono";
 import { createFlowsRouter } from "../flows.js";
 import {
@@ -147,6 +148,67 @@ describe("GET /admin/flows/:id/aibom", () => {
     const res = await a.request("/admin/flows/aibom-unsigned/aibom");
     const doc = (await res.json()) as Record<string, unknown>;
     expect(doc["signature"]).toBeUndefined();
+  });
+
+  test("approver-rules stays unresolved without an identity provider (WS14-T07)", async () => {
+    const flow = flowWithPrompt("aibom-appr-none");
+    const a = app({ fileRegistry: registryWithSource(flow, "You answer briefly.") });
+    const res = await a.request("/admin/flows/aibom-appr-none/aibom");
+    const doc = (await res.json()) as Record<string, unknown>;
+    const components = doc["components"] as Array<Record<string, unknown>>;
+    const approver = components.find(
+      (c) => c["bom-ref"] === "atf:policy:approver-rules",
+    );
+    if (approver === undefined) throw new Error("the approver-rules component is missing");
+    expect(approver["hashes"]).toBeUndefined();
+    expect(
+      (approver.properties as Array<{ name: string; value: string }>).find(
+        (p) => p.name === "atf:digest",
+      )?.value,
+    ).toBe("unresolved");
+  });
+
+  test("approver-rules digests the WS-05 identity view when provided (WS14-T07)", async () => {
+    const flow = flowWithPrompt("aibom-appr");
+    const identity = {
+      schema: "atf:approver-rules:v1" as const,
+      serviceDefault: { approvers: "self" as const },
+      entries: [
+        {
+          tool: "erp/write",
+          approvers: "other" as const,
+          scopes: ["claims"],
+          fromServiceDefault: false,
+        },
+      ],
+    };
+    const a = app({
+      fileRegistry: registryWithSource(flow, "You answer briefly."),
+      getApproverRuleIdentity: () => identity,
+    });
+    const res = await a.request("/admin/flows/aibom-appr/aibom");
+    const doc = (await res.json()) as Record<string, unknown>;
+    const components = doc["components"] as Array<Record<string, unknown>>;
+    const approver = components.find(
+      (c) => c["bom-ref"] === "atf:policy:approver-rules",
+    );
+    if (approver === undefined) throw new Error("the approver-rules component is missing");
+    // The digest is SHA-256 over the canonical JSON of the view — the same
+    // canonicalization the CLI and the receipt binding apply.
+    const expected = createHash("sha256")
+      .update(canonicalJson(identity), "utf8")
+      .digest("hex");
+    expect((approver.hashes as Array<{ content: string }>)[0]?.content).toBe(expected);
+    // A changed identity moves the stable content digest.
+    const b = app({
+      fileRegistry: registryWithSource(flow, "You answer briefly."),
+      getApproverRuleIdentity: () => ({
+        ...identity,
+        serviceDefault: { approvers: "other" as const },
+      }),
+    });
+    const resB = await b.request("/admin/flows/aibom-appr/aibom");
+    expect(resB.headers.get("X-AIBOM-Digest")).not.toBe(res.headers.get("X-AIBOM-Digest"));
   });
 
   test("prompt file origins come from the source form", async () => {

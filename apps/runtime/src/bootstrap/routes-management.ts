@@ -36,6 +36,7 @@ import { createEvalCaseStore } from "../eval/eval-case-store.js";
 import { requireExecutionAdmission } from "../graph/execution-admission.js";
 import type { ExecutionAdmissionService } from "../graph/execution-admission.js";
 import {
+  approverRuleIdentityView,
   buildApprovalRuleReport,
   buildApprovalRuleScanInput,
 } from "../graph/approval-rule-scan.js";
@@ -567,6 +568,26 @@ export async function registerManagementRoutes(
       "BYOK_ENABLED is set but TENANT_MANAGEMENT_ENABLED is not — BYOK admin endpoints not mounted.",
     );
   }
+  // The deployment view the approver-rule surfaces share (ADR 0060 point 7,
+  // WS05-T24 / WS14-T07): rebuilt per call so a flow reload or tool-authz
+  // hot-reload is reflected immediately. Feeds the monitoring report AND the
+  // AI-BOM `approver-rules` identity — one resolution, same digest everywhere.
+  const approvalRuleScanInput = () =>
+    buildApprovalRuleScanInput({
+      config,
+      flows: flowRegistry.list(),
+      toolAuthzRules: toolAuthzLoader.engine.active
+        ? toolAuthzLoader.engine
+            .describe()
+            .rules.filter((r) => r.approval !== undefined)
+            .map((r) => ({
+              ruleId: r.id,
+              tool: r.tool,
+              approval: r.approval,
+            }))
+        : [],
+      ...(toolInventory !== undefined ? { toolInventory } : {}),
+    });
   if (
     approvalGate !== undefined ||
     replayService !== undefined ||
@@ -594,24 +615,7 @@ export async function registerManagementRoutes(
           config.approvalRequireDifferentApprover ?? false,
         // GET /monitoring/approval-rules (WS05-T24): rebuilt per request so
         // a flow reload or tool-authz hot-reload is reflected immediately.
-        approvalRuleReport: () =>
-          buildApprovalRuleReport(
-            buildApprovalRuleScanInput({
-              config,
-              flows: flowRegistry.list(),
-              toolAuthzRules: toolAuthzLoader.engine.active
-                ? toolAuthzLoader.engine
-                    .describe()
-                    .rules.filter((r) => r.approval !== undefined)
-                    .map((r) => ({
-                      ruleId: r.id,
-                      tool: r.tool,
-                      approval: r.approval,
-                    }))
-                : [],
-              ...(toolInventory !== undefined ? { toolInventory } : {}),
-            }),
-          ),
+        approvalRuleReport: () => buildApprovalRuleReport(approvalRuleScanInput()),
         operatorAuth,
         auditLog,
       }),
@@ -953,6 +957,9 @@ export async function registerManagementRoutes(
       auditLog,
       appConfig: config,
       getCompliancePolicy,
+      // WS14-T07: the AI-BOM `approver-rules` component digests the WS-05
+      // effective resolution — the same view the monitoring report shows.
+      getApproverRuleIdentity: () => approverRuleIdentityView(approvalRuleScanInput()),
       ...(evidenceKey !== undefined ? { evidenceKey } : {}),
       ...(replayStore !== undefined
         ? {

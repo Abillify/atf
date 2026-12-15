@@ -16,6 +16,7 @@ import {
   FlowAibomSchema,
   verifyFlowAibomSignature,
 } from "../../src/compliance/aibom.js";
+import { approverRulesDigest } from "../../src/graph/approval-rule-scan.js";
 import { parseEvidenceSigningKey } from "../../src/observability/evidence-key.js";
 
 const cli = join(import.meta.dir, "..", "cli.ts");
@@ -145,5 +146,67 @@ describe("cli flows aibom", () => {
     const { stderr, exitCode } = await aibom("demo");
     expect(exitCode).toBe(1);
     expect(stderr).toContain("--flows-dir");
+  });
+
+  test("approver-rules digests the WS-05 identity view of the directory (WS14-T07)", async () => {
+    writeFileSync(
+      join(dir, "tool-authz.json"),
+      JSON.stringify({
+        rules: [
+          {
+            id: "gate-refund",
+            tool: "billing/refund",
+            action: "allow",
+            approval: { approvers: "other", scope: "finance" },
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const { stdout, exitCode } = await aibom("demo", "--flows-dir", dir);
+    expect(exitCode).toBe(0);
+    const doc = JSON.parse(stdout) as Record<string, unknown>;
+    const components = doc["components"] as Array<Record<string, unknown>>;
+    const approver = components.find(
+      (c) => c["bom-ref"] === "atf:policy:approver-rules",
+    );
+    if (approver === undefined) throw new Error("the approver-rules component is missing");
+    // The digest is the WS-05 effective resolution over the directory — the
+    // same view the server's monitoring report and receipt binding fold from
+    // flows + global list + tool-authz rules + service default.
+    const expected = approverRulesDigest({
+      flows: [{ id: "demo", nodes: [] }],
+      globalPatterns: [],
+      toolAuthzRules: [
+        {
+          ruleId: "gate-refund",
+          tool: "billing/refund",
+          approval: { approvers: "other", scope: "finance" },
+        },
+      ],
+      serviceDefault: { approvers: "self" },
+    });
+    expect(
+      (approver.hashes as Array<{ content: string }>)[0]?.content,
+    ).toBe(expected);
+  });
+
+  test("a broken tool-authz.json keeps approver-rules unresolved (fail closed)", async () => {
+    writeFileSync(join(dir, "tool-authz.json"), "{ not json", "utf8");
+    const { stdout, stderr, exitCode } = await aibom("demo", "--flows-dir", dir);
+    expect(exitCode).toBe(0);
+    expect(stderr).toContain("tool-authz.json unreadable");
+    const doc = JSON.parse(stdout) as Record<string, unknown>;
+    const components = doc["components"] as Array<Record<string, unknown>>;
+    const approver = components.find(
+      (c) => c["bom-ref"] === "atf:policy:approver-rules",
+    );
+    if (approver === undefined) throw new Error("the approver-rules component is missing");
+    expect(approver["hashes"]).toBeUndefined();
+    expect(
+      (approver.properties as Array<{ name: string; value: string }>).find(
+        (p) => p.name === "atf:digest",
+      )?.value,
+    ).toBe("unresolved");
   });
 });

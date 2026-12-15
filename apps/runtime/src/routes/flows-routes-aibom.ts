@@ -53,10 +53,13 @@ export function registerFlowAibomRoutes(router: Hono, fc: FlowsContext): void {
       sourceDef === undefined ? undefined : extractPromptOriginsFromSource(sourceDef);
     const policy = fc.getCompliancePolicy?.();
     const flowDigest = computeFlowDigest(flow);
-    // ANNAHME (WS14-T09): tool-authz/guardrail/approver digests and the last
-    // release receipt are not reachable from the flows router context; they
-    // surface as `unresolved` here and are fully populated by the CLI
-    // (`flows aibom`), which reads them from the flows directory.
+    // The approver-rule identity comes from the WS-05 effective resolution
+    // (WS14-T07): the same view `GET /monitoring/approval-rules` judges and
+    // the receipt binding digests, so all three agree per configuration.
+    // Without a provider it stays `unresolved` — an honest gap, never a
+    // guess. Tool-authz/guardrail digests and the last release receipt are
+    // still CLI-only (`flows aibom` reads them from the flows directory).
+    const approverRules = fc.getApproverRuleIdentity?.();
     const doc = buildFlowAibom({
       flow,
       timestamp: new Date().toISOString(),
@@ -76,6 +79,7 @@ export function registerFlowAibomRoutes(router: Hono, fc: FlowsContext): void {
         : {}),
       policies: {
         compliance: policy === undefined ? COMPLIANCE_NONE_MARKER : sha256Canonical(policy),
+        ...(approverRules !== undefined ? { approverRules } : {}),
       },
     });
     const signed =

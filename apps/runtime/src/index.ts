@@ -58,6 +58,7 @@ import { createStudioTestRegistry } from "./graph/flow-registry-studio.js";
 import { createAbManager, type AbManager } from "./graph/flow-ab.js";
 import { createToolAuthzLoader } from "./graph/tool-authz-loader.js";
 import {
+  approverRuleIdentityView,
   buildApprovalRuleScanInput,
   scanApprovalRules,
 } from "./graph/approval-rule-scan.js";
@@ -602,6 +603,31 @@ if (import.meta.main) {
     }
   }
 
+  // The WS-05 effective approver-rule identity (ADR 0069 / WS14-T07): the
+  // canonical view the AI-BOM `approver-rules` component digests, built from
+  // the same state the production scan above judges. Rebuilt per call so a
+  // flow reload or tool-authz hot-reload changes the digest immediately; the
+  // identity depends on the declared configuration only (empty inventory),
+  // so MCP reconnections never move it.
+  const getApproverRuleIdentity = (): unknown =>
+    approverRuleIdentityView(
+      buildApprovalRuleScanInput({
+        config,
+        flows: flowRegistry.list(),
+        toolAuthzRules: toolAuthzLoader.engine.active
+          ? toolAuthzLoader.engine
+              .describe()
+              .rules.filter((r) => r.approval !== undefined)
+              .map((r) => ({
+                ruleId: r.id,
+                tool: r.tool,
+                approval: r.approval,
+              }))
+          : [],
+        toolInventory,
+      }),
+    );
+
   // 9. JWT + operator auth
   const {
     jwtVerifier,
@@ -1023,7 +1049,12 @@ if (import.meta.main) {
       const policy = compliancePolicyLoaderRef?.policy;
       const complianceHash =
         policy === undefined ? COMPLIANCE_NONE_MARKER : sha256Canonical(policy);
-      const cacheKey = `${flowDigest}|${complianceHash}`;
+      // WS14-T07: the approver-rule identity is a build input of the digest,
+      // so it is part of the cache key too — a tool-authz hot-reload must
+      // not serve a stale binding.
+      const approverRules = getApproverRuleIdentity();
+      const approverRulesHash = sha256Canonical(approverRules);
+      const cacheKey = `${flowDigest}|${complianceHash}|${approverRulesHash}`;
       const cached = aibomDigestCache.get(cacheKey);
       if (cached !== undefined) return cached;
       const sourceDef = fileRegistry.getSource?.(flowId)?.definition;
@@ -1049,7 +1080,10 @@ if (import.meta.main) {
                 },
               }
             : {}),
-          policies: { compliance: complianceHash },
+          policies: {
+            compliance: complianceHash,
+            approverRules,
+          },
         }),
       );
       // Revisions churn with every editor publish; keep the cache bounded.

@@ -76,6 +76,13 @@ export interface FlowsRouterDeps {
   /** Current compliance policy reader for read-only release assessment. */
   getCompliancePolicy?: () => CompliancePolicy | undefined;
   /**
+   * Effective approver-rule identity (ADR 0060 / ADR 0069, WS14-T07): the
+   * canonical WS-05 view the `approver-rules` component of
+   * `GET /admin/flows/:id/aibom` digests. When absent the component stays
+   * `unresolved` — an honest gap, never a guess.
+   */
+  getApproverRuleIdentity?: () => unknown;
+  /**
    * Ed25519 evidence key (EVIDENCE_SIGNING_KEY, ADR 0030). Used by
    * `GET /admin/flows/:id/aibom` to sign the flow AI-BOM (ADR-0069); when
    * absent the AI-BOM is served unsigned.
@@ -103,6 +110,7 @@ export interface FlowsContext {
   flowsDir: string | undefined;
   appConfig: AppConfig | undefined;
   getCompliancePolicy: (() => CompliancePolicy | undefined) | undefined;
+  getApproverRuleIdentity: (() => unknown) | undefined;
   evidenceKey: Ed25519EvidenceKey | undefined;
   authRequired: boolean;
   sourceDir: string | undefined;
@@ -137,6 +145,7 @@ export function createFlowsContext(deps: FlowsRouterDeps): FlowsContext {
     getCompliancePolicy,
     evidenceKey,
   } = deps;
+  const getApproverRuleIdentity = deps.getApproverRuleIdentity;
   const authRequired = deps.authRequired ?? false;
   const sourceDir = deps.sourceDir ?? flowsDir;
   /**
@@ -228,6 +237,7 @@ export function createFlowsContext(deps: FlowsRouterDeps): FlowsContext {
     flowsDir,
     appConfig,
     getCompliancePolicy,
+    getApproverRuleIdentity,
     evidenceKey,
     authRequired,
     sourceDir,

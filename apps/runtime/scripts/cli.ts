@@ -36,7 +36,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { generateKeyPairSync } from "node:crypto";
-import { parseFlowFile, resolveConfigFile } from "../src/util/parse-flow-file.js";
+import { isFlowFileExtension, parseFlowFile, resolveConfigFile } from "../src/util/parse-flow-file.js";
 import { validateFlow } from "../src/graph/flow-validator.js";
 import { lintFlow, type LintOptions } from "../src/graph/flow-lint.js";
 import { validateFlowSource } from "../src/graph/flow-parser/validate.js";
@@ -75,7 +75,15 @@ import {
   type CalibrationReport,
 } from "../src/eval/judge-calibration.js";
 import { computeFlowDigest } from "../src/graph/flow-revision.js";
-import { resolveFlowFile } from "../src/graph/flow-parser/loader.js";
+import { isExampleFile, isReservedFlowBase, resolveFlowFile } from "../src/graph/flow-parser/loader.js";
+import {
+  approverRuleIdentityView,
+  type ScannableFlow,
+} from "../src/graph/approval-rule-scan.js";
+import {
+  serviceDefaultApproverRule,
+  type ApproverRule,
+} from "../src/graph/approver-rule.js";
 import { createHttpExecutor } from "../src/eval/run.js";
 import {
   aggregateStats,
@@ -2033,27 +2041,79 @@ async function cmdFlowsAibom(args: ParsedArgs): Promise<number> {
   // Policy digests (WS14-T07): the same sources the runtime loads from the
   // flows directory. A missing file is an honest `unresolved`, never a guess.
   let toolAuthz: string | undefined;
+  // Approver rules (ADR 0060, WS14-T07): the AI-BOM digests the WS-05
+  // effective resolution — every flow's node rules, APPROVAL_REQUIRE_TOOLS,
+  // the tool-authz rules and the service default folded into one identity
+  // view (`approverRuleIdentityView`), exactly what the server's monitoring
+  // report and the receipt binding digest. A source that cannot be read
+  // would silently shrink the view, so the digest stays `unresolved` then
+  // (fail closed) instead of hashing an incomplete configuration.
   let approverRules: unknown;
-  const authzFile = path.join(flowsDir, "tool-authz.json");
-  if (fs.existsSync(authzFile)) {
-    try {
-      const policyRaw = readJsonFile(authzFile);
-      toolAuthz = createToolAuthzEngine(policyRaw).policyHash();
-      // Approver rules (ADR 0060) live inside the tool policy as
-      // `rules[].approval`; their identity is the canonical set of rules.
-      const rules = Array.isArray((policyRaw as { rules?: unknown }).rules)
-        ? ((policyRaw as { rules: unknown[] }).rules as Array<{ approval?: unknown }>)
-        : [];
-      const approvals = rules
-        .map((r) => r.approval)
-        .filter((a): a is Record<string, unknown> => a !== null && typeof a === "object");
-      if (approvals.length > 0) {
-        approverRules = [...new Set(approvals.map((a) => canonicalizeForBundleHash(a)))]
-          .sort()
-          .map((c) => JSON.parse(c) as unknown);
+  {
+    const toolAuthzRules: Array<{
+      ruleId: string;
+      tool: string;
+      approval?: ApproverRule;
+    }> = [];
+    let identityComplete = true;
+    const authzFile = path.join(flowsDir, "tool-authz.json");
+    if (fs.existsSync(authzFile)) {
+      try {
+        const policyRaw = readJsonFile(authzFile);
+        toolAuthz = createToolAuthzEngine(policyRaw).policyHash();
+        const parsed = ToolAuthzPolicySchema.safeParse(policyRaw);
+        if (parsed.success) {
+          for (const r of parsed.data.rules) {
+            if (r.approval !== undefined) {
+              toolAuthzRules.push({ ruleId: r.id, tool: r.tool, approval: r.approval });
+            }
+          }
+        } else {
+          identityComplete = false;
+        }
+      } catch (err) {
+        console.error(`${warn} tool-authz.json unreadable, digest stays unresolved: ${err instanceof Error ? err.message : String(err)}`);
+        identityComplete = false;
       }
-    } catch (err) {
-      console.error(`${warn} tool-authz.json unreadable, digest stays unresolved: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    // Every live flow file contributes its node-level `requiresApproval`
+    // rules — the same discovery `start()` performs: flow extensions only,
+    // reserved config bases and `*.example` templates skipped.
+    const flows: ScannableFlow[] = [];
+    for (const file of fs.readdirSync(flowsDir)) {
+      const ext = path.extname(file).toLowerCase();
+      if (!isFlowFileExtension(ext)) continue;
+      const base = path.basename(file, ext);
+      if (isReservedFlowBase(base) || isExampleFile(base)) continue;
+      try {
+        const def = resolveFlowFile(path.join(flowsDir, file));
+        flows.push({
+          id: def.id,
+          nodes: def.nodes.map((n) => ({
+            id: n.id,
+            type: n.type,
+            ...(n.tools !== undefined ? { tools: n.tools } : {}),
+            ...(n.config !== undefined ? { config: n.config } : {}),
+          })),
+        });
+      } catch (err) {
+        console.error(`${warn} ${file} unreadable, approver-rule identity stays unresolved: ${err instanceof Error ? err.message : String(err)}`);
+        identityComplete = false;
+      }
+    }
+    if (identityComplete) {
+      approverRules = approverRuleIdentityView({
+        flows,
+        globalPatterns: (process.env["APPROVAL_REQUIRE_TOOLS"] ?? "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0),
+        toolAuthzRules,
+        serviceDefault: serviceDefaultApproverRule(
+          process.env["APPROVAL_REQUIRE_DIFFERENT_APPROVER"] === "true" ||
+            process.env["APPROVAL_REQUIRE_DIFFERENT_APPROVER"] === "1",
+        ),
+      });
     }
   }
   let compliance: string;

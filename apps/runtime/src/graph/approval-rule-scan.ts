@@ -29,6 +29,8 @@
  * applies to tools without annotations.
  */
 
+import { createHash } from "node:crypto";
+import { canonicalJson } from "@atf/canonical-json";
 import type { AppConfig } from "../config/schema.js";
 import {
 	type ApproverRule,
@@ -511,4 +513,94 @@ export function buildApprovalRuleReport(
 		globalPatterns: [...input.globalPatterns],
 		entries,
 	};
+}
+
+// ---------------------------------------------------------------------------
+// Effective-rule identity (AI-BOM policy digest, ADR 0069 / WS14-T07)
+// ---------------------------------------------------------------------------
+
+/** One row of the hashed identity view: the effective rule for one pattern. */
+export interface ApproverRuleIdentityEntry {
+	/** The declared pattern, verbatim (full ref, bare name, `server/*`, glob). */
+	tool: string;
+	/** The approver requirement a call matching this pattern resolves to. */
+	approvers: ApproverRule["approvers"];
+	/** The union of scopes over all rules that contributed, sorted. */
+	scopes: string[];
+	/** True when the pattern gates but carries no rule — the default applies. */
+	fromServiceDefault: boolean;
+}
+
+/** The hashed view: service default plus one row per declared pattern. */
+export interface ApproverRuleIdentityView {
+	schema: "atf:approver-rules:v1";
+	serviceDefault: ApproverRule;
+	entries: ApproverRuleIdentityEntry[];
+}
+
+/**
+ * What the identity depends on: the four declaration sources of ADR 0060.
+ * The deployment fields of {@link ApprovalRuleScanInput} (gate, replicas,
+ * Redis, …) judge enforceability, not identity — a full scan input satisfies
+ * this type, so server callers pass `buildApprovalRuleScanInput` results
+ * through unchanged.
+ */
+export type ApproverRuleIdentityInput = Pick<
+	ApprovalRuleScanInput,
+	"flows" | "globalPatterns" | "toolAuthzRules" | "serviceDefault"
+>;
+
+/** Neutral deployment fields — the identity view reads none of them. */
+const IDENTITY_NEUTRAL_SCAN = {
+	approvalGateEnabled: false,
+	replicas: 1,
+	redisUrlSet: false,
+	isProduction: false,
+	enforcementLevel: "warn",
+} as const satisfies Omit<
+	ApprovalRuleScanInput,
+	keyof ApproverRuleIdentityInput | "tools" | "declaredScopes"
+>;
+
+/**
+ * The identity of the deployment's approver rules as one canonical value
+ * (ADR 0069 decision 2, row "Policy"): the effective rule (ADR 0060
+ * strictest-wins, scope union) for every declared pattern, plus the service
+ * default. Built from the same state the production scan and the monitoring
+ * report judge — flows, global list, tool-authz rules, service default — so
+ * the AI-BOM's `approver-rules` component digests exactly what WS-05 resolves
+ * at call time, not an ad-hoc projection of one source.
+ *
+ * The view is computed with an EMPTY tool inventory on purpose: the tool
+ * universe is then exactly the declared patterns, so the digest depends on
+ * the declared configuration only — never on which MCP servers happen to be
+ * connected. Tools no pattern names share the service default, which the
+ * view carries. This keeps the CLI (file-based, no inventory) and the server
+ * (registry-based, with inventory) byte-identical for the same configuration.
+ */
+export function approverRuleIdentityView(
+	input: ApproverRuleIdentityInput,
+): ApproverRuleIdentityView {
+	const report = buildApprovalRuleReport({
+		...IDENTITY_NEUTRAL_SCAN,
+		...input,
+		tools: [],
+	});
+	return {
+		schema: "atf:approver-rules:v1",
+		serviceDefault: report.serviceDefault,
+		entries: report.entries.map((e) => ({
+			tool: e.tool,
+			approvers: e.rule.approvers,
+			scopes: e.rule.scopes,
+			fromServiceDefault: e.fromServiceDefault,
+		})),
+	};
+}
+
+/** SHA-256 hex over the canonical JSON of {@link approverRuleIdentityView}. */
+export function approverRulesDigest(input: ApproverRuleIdentityInput): string {
+	return createHash("sha256")
+		.update(canonicalJson(approverRuleIdentityView(input)), "utf8")
+		.digest("hex");
 }

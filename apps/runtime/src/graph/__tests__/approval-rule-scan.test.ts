@@ -16,6 +16,8 @@ import { describe, expect, it } from "bun:test";
 import {
 	type ApprovalRuleScanInput,
 	type ScannableFlow,
+	approverRuleIdentityView,
+	approverRulesDigest,
 	buildApprovalRuleReport,
 	buildApprovalRuleScanInput,
 	scanApprovalRules,
@@ -545,5 +547,126 @@ describe("buildApprovalRuleReport", () => {
 			expect(entry?.gated).toBe(true);
 			expect(entry?.declarations[0]?.pattern).toBe("crm/*");
 		}
+	});
+});
+
+describe("approverRuleIdentityView / approverRulesDigest (WS14-T07)", () => {
+	const flow: ScannableFlow = {
+		id: "flow-a",
+		nodes: [
+			{
+				id: "agent",
+				type: "agent",
+				config: {
+					requiresApproval: [
+						{ tool: "erp/write", approval: { approvers: "other", scope: "claims" } },
+					],
+				},
+			},
+		],
+	};
+
+	it("names exactly the declared patterns, never an inventory-only tool", () => {
+		const view = approverRuleIdentityView(
+			baseInput({
+				flows: [flow],
+				globalPatterns: ["crm/send_email"],
+				toolAuthzRules: [
+					{ ruleId: "r1", tool: "erp/write", approval: { approvers: { min: 2 } } },
+				],
+			}),
+		);
+		expect(view.schema).toBe("atf:approver-rules:v1");
+		expect(view.serviceDefault).toEqual({ approvers: "self" });
+		expect(view.entries.map((e) => e.tool)).toEqual([
+			"crm/send_email",
+			"erp/write",
+		]);
+	});
+
+	it("folds every source into the effective rule (strictest, scope union)", () => {
+		const view = approverRuleIdentityView(
+			baseInput({
+				flows: [flow],
+				toolAuthzRules: [
+					{ ruleId: "r1", tool: "erp/write", approval: { approvers: { min: 2 } } },
+				],
+			}),
+		);
+		const write = view.entries.find((e) => e.tool === "erp/write");
+		// `{min:2}` (rank 3) beats `other` (rank 2); the scopes union over both.
+		expect(write?.approvers).toEqual({ min: 2 });
+		expect(write?.scopes).toEqual(["claims"]);
+		expect(write?.fromServiceDefault).toBe(false);
+	});
+
+	it("marks a rule-less pattern as decided by the service default", () => {
+		const view = approverRuleIdentityView(
+			baseInput({ globalPatterns: ["dyn/anything"] }),
+		);
+		expect(view.entries).toEqual([
+			{
+				tool: "dyn/anything",
+				approvers: "self",
+				scopes: [],
+				fromServiceDefault: true,
+			},
+		]);
+	});
+
+	it("is inventory-independent: the same config digests identically with tools", () => {
+		const config = baseInput({
+			flows: [flow],
+			globalPatterns: ["crm/*"],
+			toolAuthzRules: [],
+		});
+		const withoutTools = approverRulesDigest(config);
+		// A full scan input (a live server passes its inventory) is assignable
+		// to the identity input; the digest must ignore the tools entirely.
+		const withToolsInput: ApprovalRuleScanInput = {
+			...config,
+			tools: [
+				{ id: "crm/send_email" },
+				{ id: "crm/read_contact" },
+				{ id: "erp/write" },
+				{ id: "unrelated/tool" },
+			],
+		};
+		expect(approverRulesDigest(withToolsInput)).toBe(withoutTools);
+		expect(withoutTools).toMatch(/^[0-9a-f]{64}$/);
+	});
+
+	it("changes when any declaration changes", () => {
+		const before = approverRulesDigest(
+			baseInput({ flows: [flow], serviceDefault: { approvers: "self" } }),
+		);
+		const otherDefault = approverRulesDigest(
+			baseInput({ flows: [flow], serviceDefault: { approvers: "other" } }),
+		);
+		const stricter = approverRulesDigest(
+			baseInput({
+				globalPatterns: ["erp/write"],
+				serviceDefault: { approvers: "self" },
+			}),
+		);
+		const added = approverRulesDigest(
+			baseInput({
+				flows: [flow],
+				globalPatterns: ["extra/tool"],
+				serviceDefault: { approvers: "self" },
+			}),
+		);
+		expect(new Set([before, otherDefault, stricter, added]).size).toBe(4);
+	});
+
+	it("accepts a full scan input (deployment fields ignored)", () => {
+		const full = baseInput({ flows: [flow] });
+		const narrow = approverRuleIdentityView({
+			flows: full.flows,
+			globalPatterns: full.globalPatterns,
+			toolAuthzRules: full.toolAuthzRules,
+			serviceDefault: full.serviceDefault,
+		});
+		expect(approverRuleIdentityView(full)).toEqual(narrow);
 	});
 });
