@@ -22,6 +22,39 @@ first image.
 Both must be set together; setting only one fails startup. Accepted key types:
 RSA ≥ 2048 bits, EC P-256/P-384/P-521, Ed25519.
 
+## Where signing happens: the sidecar
+
+The runtime never parses image bytes itself. It builds the manifest, then asks
+the **C2PA sidecar** (`dist/compliance/c2pa-sidecar-server.js`) over a Unix
+socket; the sidecar runs the pinned `c2patool` binary in a scratch directory
+and returns the signed asset (embed mode) or the external manifest store
+(sidecar mode). Run it as its own container — no network, read-only rootfs,
+non-root — sharing only the socket volume with the runtime:
+
+```bash
+# sidecar container (image must contain the pinned c2patool binary)
+C2PA_SIDECAR_SOCKET=/run/atf-c2pa/c2pa.sock node dist/compliance/c2pa-sidecar-server.js
+# runtime: C2PA_MODE=embed|sidecar, C2PA_SIDECAR_SOCKET=/run/atf-c2pa/c2pa.sock
+```
+
+The socket is the trust boundary (same model as the ADR-0028 converter): the
+request carries the key material because the runtime holds it and the sidecar
+must not read configuration. A missing sidecar is a visible 503
+`C2PA_UNAVAILABLE`, never an unsigned answer.
+
+## What `url` items can and cannot promise
+
+`embed` mode rewrites bytes, and ATF only owns bytes it produced itself. An
+image answer whose item is a third-party `url` is therefore **never** embedded
+and the URL is **never** rewritten: the manifest travels as the
+`c2pa_manifest` sidecar field, bound to the bytes ATF fetched through its
+guarded egress path at generation time. If the provider later serves different
+bytes at that URL, the manifest's hard binding no longer matches — the
+limitation is inherent to URL answers and stated in
+[ADR-0071](../adr/0071-content-credentials-for-generated-images.md). Deployments
+that need byte-bound credentials for every asset should request `b64_json`
+from the upstream (or run the generator behind ATF) and use `C2PA_MODE=embed`.
+
 ## What the profile requires (and startup checks)
 
 The end-entity (first) certificate must:
