@@ -56,8 +56,10 @@ describe("buildC2paManifest", () => {
 
   test("records the runtime version as claim generator", () => {
     const manifest = buildC2paManifest(base);
-    expect(manifest.claim_generator_info.name).toBe("atf-runtime");
-    expect(manifest.claim_generator_info.version).toMatch(/^\d+\.\d+\.\d+/);
+    // Sequence form per C2PA 2.x — the reference validator rejects a map.
+    expect(manifest.claim_generator_info).toHaveLength(1);
+    expect(manifest.claim_generator_info[0]?.name).toBe("atf-runtime");
+    expect(manifest.claim_generator_info[0]?.version).toMatch(/^\d+\.\d+\.\d+/);
   });
 
   test("defaults the timestamp to now when not supplied", () => {

@@ -22,6 +22,13 @@
  * - NO prompt content, ever: prompts may hold PII and are covered by the
  *   vault/receipt separation. The input type has no prompt field, so a prompt
  *   cannot reach a manifest without a type change here.
+ *
+ * The shapes here are not guesses: WS15-T06 validates the emitted manifest
+ * against the pinned `c2patool` reference binary (see
+ * `__tests__/c2pa-reference-validator.test.ts`). That is how
+ * `claim_generator_info` became an array — the C2PA core spec types it as a
+ * sequence of ClaimInfo, and `c2patool` rejects a map outright
+ * ("invalid type: map, expected a sequence").
  */
 
 import { z } from "zod";
@@ -56,10 +63,13 @@ export type C2paManifestInput = z.input<typeof ManifestInputSchema>;
 
 /** Shape of the emitted manifest, validated on the way out. */
 export const C2paManifestSchema = z.object({
-  claim_generator_info: z.object({
-    name: z.string(),
-    version: z.string(),
-  }),
+  // A sequence per C2PA 2.x (ClaimInfo[]); `c2patool` refuses a map here.
+  claim_generator_info: z.array(
+    z.object({
+      name: z.string(),
+      version: z.string(),
+    }),
+  ),
   assertions: z.array(
     z.discriminatedUnion("label", [
       z.object({
@@ -97,8 +107,8 @@ export function buildC2paManifest(input: C2paManifestInput): C2paManifest {
   const parsed = ManifestInputSchema.parse(input);
   const manifest = {
     // Recorded so future readers can tell which ATF build produced an asset
-    // (ADR 0071 decision 1).
-    claim_generator_info: { name: "atf-runtime", version: runtimeVersion },
+    // (ADR 0071 decision 1). Array form: required by the reference validator.
+    claim_generator_info: [{ name: "atf-runtime", version: runtimeVersion }],
     assertions: [
       {
         label: C2PA_ACTIONS_ASSERTION_LABEL,

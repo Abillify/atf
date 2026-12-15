@@ -48,7 +48,7 @@ const KEY_PEM = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
   .toString();
 const CERT_PEM = "-----BEGIN CERTIFICATE-----\nstub\n-----END CERTIFICATE-----\n";
 const MANIFEST = JSON.stringify({
-  claim_generator_info: { name: "atf-runtime", version: "0.0.0-test" },
+  claim_generator_info: [{ name: "atf-runtime", version: "0.0.0-test" }],
   assertions: [{ label: "c2pa.actions.v2", data: { actions: [] } }],
 });
 

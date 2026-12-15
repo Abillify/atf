@@ -47,7 +47,7 @@ function ecKeyPem(): string {
 const DUMMY_CERT = "-----BEGIN CERTIFICATE-----\ndummy\n-----END CERTIFICATE-----\n";
 
 const VALID_MANIFEST = JSON.stringify({
-  claim_generator_info: { name: "atf-runtime", version: "0.0.0-test" },
+  claim_generator_info: [{ name: "atf-runtime", version: "0.0.0-test" }],
   assertions: [{ label: "c2pa.actions.v2", data: { actions: [] } }],
 });
 
