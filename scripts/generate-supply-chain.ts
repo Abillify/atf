@@ -348,7 +348,7 @@ const DECLARED_LICENSE_FALLBACK_RULES: DeclaredLicenseFallbackRule[] = [
 	{
 		packagePattern:
 			/^@oxc-parser\/binding-(?:darwin-arm64|linux-x64-gnu|linux-x64-musl)$/,
-		expectedVersion: "0.155.0",
+		expectedVersion: "0.161.0",
 		expectedLicense: "MIT",
 		expectedRepository: "https://github.com/oxc-project/oxc",
 		files: ["licenses/declared-MIT-no-upstream-copyright.txt"],
@@ -358,7 +358,7 @@ const DECLARED_LICENSE_FALLBACK_RULES: DeclaredLicenseFallbackRule[] = [
 	{
 		packagePattern:
 			/^@oxc-resolver\/binding-(?:darwin-arm64|linux-x64-gnu|linux-x64-musl)$/,
-		expectedVersion: "11.24.2",
+		expectedVersion: "11.25.0",
 		expectedLicense: "MIT",
 		expectedRepository: "https://github.com/oxc-project/oxc-resolver",
 		files: ["licenses/declared-MIT-no-upstream-copyright.txt"],

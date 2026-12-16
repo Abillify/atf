@@ -90,7 +90,7 @@
 	"devDependencies": {
 		"@biomejs/biome": "2.6.4",
 		"@types/bun": "1.4.4",
-		"knip": "6.44.1",
+		"knip": "6.54.0",
 		"typescript": "7.0.2"
 	},
 	"overrides": {
@@ -98,11 +98,15 @@
 		"body-parser": "2.4.0",
 		"cross-spawn": "7.1.2",
 		"esbuild": "0.28.2",
-		"fast-uri": "3.1.7",
+		"fast-uri": "3.1.9",
+		"ip-address": "10.7.4",
 		"postcss": "8.5.35",
+		"protobufjs": "7.6.6",
+		"semver": "7.8.6",
 		"proxy-addr": "2.0.8",
 		"sharp": "0.35.5",
 		"source-map-js": "1.2.2",
+		"@hono/node-server": "2.1.6",
 		"ws": "8.23.0",
 		"zod": "4.6.7"
 	},

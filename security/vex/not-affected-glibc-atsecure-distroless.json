@@ -1,0 +1,21 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://aiperator.dev/vex/atf-glibc-atsecure-distroless",
+  "author": "Abillify Technology GmbH <info@abillify.me>",
+  "timestamp": "2026-12-16T00:00:00Z",
+  "version": 1,
+  "tooling": "Hand-curated by the ATF security team (see security/vex/README.md)",
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "CVE-2026-136270"
+      },
+      "products": [
+        { "identifiers": { "purl": "pkg:deb/debian/libc6@2.41-12%2Bdeb13u4" } }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "status_notes": "libc6 2.41-12+deb13u4 is the Debian 13 (trixie) C library of the pinned base oven/bun:1.4.5-distroless used by the runtime stage of deploy/images/Dockerfile.{runtime,search,gate}. CVE-2026-136270 is a privilege escalation that only triggers inside AT_SECURE programs - setuid/setgid executables where glibc filters dangerous environment variables such as OUTPUT_CHARSET. The distroless runtime stage contains no setuid or setgid binary (verified: zero files with the setuid/setgid bits in the image layers), ships no shell or login tooling, and every ATF service runs as the unprivileged user 65532:65532, so the secure-execution path this CVE describes is never entered. Remove this statement when the base image updates libc6 to >= 2.41-12+deb13u5 (the Debian fix) or when a setuid binary ever enters these images."
+    }
+  ]
+}

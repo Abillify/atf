@@ -1347,7 +1347,9 @@ jobs:
   # the gate parses the JSON report and fails only on CRITICAL. RustSec
   # advisories frequently carry no CVSS severity; for the Tauri lockfile the
   # hard gate stays `cargo audit` in the outpost job, and the OSV view of
-  # those advisories surfaces through the SARIF upload.
+  # those advisories surfaces through the SARIF upload. Recorded triage
+  # judgements live in osv-scanner.toml at the repository root (passed via
+  # --config below); findings it filters never reach the gate or code scanning.
   osv-scan:
     name: OSV scan (lockfiles)
     runs-on: ubuntu-latest
@@ -1383,10 +1385,14 @@ jobs:
       - name: Scan bun.lock and Cargo.lock (JSON)
         # Exit code 1 means "vulnerabilities found", which the CRITICAL gate
         # below triages; other exit codes are real failures and must stop.
+        # --config is explicit because osv-scanner 2.x auto-detects
+        # osv-scanner.toml only next to each scanned lockfile; the root file
+        # holds the recorded triage judgements (IgnoredVulns) for both trees.
         run: |
           set -euo pipefail
           set +e
           osv-scanner scan source \
+            --config osv-scanner.toml \
             --lockfile bun.lock \
             --lockfile apps/outpost-desktop/src-tauri/Cargo.lock \
             --format json --output-file osv.json
@@ -1413,6 +1419,7 @@ jobs:
           set -euo pipefail
           set +e
           osv-scanner scan source \
+            --config osv-scanner.toml \
             --lockfile bun.lock \
             --lockfile apps/outpost-desktop/src-tauri/Cargo.lock \
             --format sarif --output-file osv.sarif
