@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Elastic-2.0
+# SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
+#
+# Configuration for osv-scanner (the `osv-scan` CI job, ADR 0062). The
+# scanner picks this file up from the repository root, so both the CRITICAL
+# gate report and the SARIF upload for code scanning exclude the advisories
+# listed below. Every entry is a recorded triage judgement, not a way to keep
+# a scan green: the same reasoning lives in the linked upstream reports, and
+# each entry states when it must be revisited.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+reason = """
+zvariant 5.15.1 is flagged "unmaintained" (no vulnerability). It reaches
+apps/outpost-desktop only through tauri-plugin-notification /
+secret-service -> zbus 5.19 -> zvariant; the app itself never imports it.
+No fixed or maintained release exists (upstream report
+https://github.com/z-galaxy/zbus/issues/2043), and replacing the chain means
+waiting for a tauri-plugin release that moves off zbus. Revisit when zbus
+publishes a maintained zvariant successor or the notification/keyring plugins
+drop the dependency.
+"""
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+reason = """
+zbus_names 4.3.5 is flagged "unmaintained" (no vulnerability). Same chain as
+RUSTSEC-2026-0370 (tauri-plugin-notification / secret-service -> zbus ->
+zbus_names); no fixed release exists upstream. Revisit together with
+RUSTSEC-2026-0370.
+"""
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+reason = """
+zvariant_derive 5.15.1 is flagged "unmaintained" (no vulnerability). It is a
+proc-macro crate pulled in by zvariant itself, so it cannot be replaced
+independently. Same chain and revisit condition as RUSTSEC-2026-0370.
+"""
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = """
+chrono 0.4.45 is flagged "unmaintained" (no vulnerability; upstream
+https://github.com/chronotope/chrono/issues/1768). In the Tauri lockfile it
+arrives through serde_with 3.24.0, which has no chrono-free release; in
+tools/cedar-verify it is pinned by cedar-policy-core (see
+tools/cedar-verify/deny.toml). ATF code never calls chrono directly.
+Revisit when serde_with ships a jiff/time backend or cedar-policy moves off
+chrono.
+"""
