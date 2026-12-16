@@ -46,7 +46,7 @@
       },
       {
         "name": "atf:bun-lock:sha256",
-        "value": "c41878baf697746167960afc35444498318f42ee3d2ccfcf87ded8ce9d8e31c2"
+        "value": "b7a2a8abb260540e7d07571573d3e280f90336382dbc5ad501253e500e360f6e"
       },
       {
         "name": "atf:cargo-lock:sha256",
@@ -741,16 +741,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40babel%2Fhelper-string-parser@8.1.2",
+      "bom-ref": "pkg:npm/%40babel%2Fhelper-string-parser@8.1.8",
       "group": "@babel",
       "name": "helper-string-parser",
-      "version": "8.1.2",
+      "version": "8.1.8",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40babel%2Fhelper-string-parser@8.1.2",
+      "purl": "pkg:npm/%40babel%2Fhelper-string-parser@8.1.8",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -779,16 +779,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40babel%2Fhelper-validator-identifier@8.0.6",
+      "bom-ref": "pkg:npm/%40babel%2Fhelper-validator-identifier@8.1.8",
       "group": "@babel",
       "name": "helper-validator-identifier",
-      "version": "8.0.6",
+      "version": "8.1.8",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40babel%2Fhelper-validator-identifier@8.0.6",
+      "purl": "pkg:npm/%40babel%2Fhelper-validator-identifier@8.1.8",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -817,16 +817,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40babel%2Fparser@8.1.2",
+      "bom-ref": "pkg:npm/%40babel%2Fparser@8.1.6",
       "group": "@babel",
       "name": "parser",
-      "version": "8.1.2",
+      "version": "8.1.6",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40babel%2Fparser@8.1.2",
+      "purl": "pkg:npm/%40babel%2Fparser@8.1.6",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -874,16 +874,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40babel%2Ftypes@8.1.2",
+      "bom-ref": "pkg:npm/%40babel%2Ftypes@8.1.8",
       "group": "@babel",
       "name": "types",
-      "version": "8.1.2",
+      "version": "8.1.8",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40babel%2Ftypes@8.1.2",
+      "purl": "pkg:npm/%40babel%2Ftypes@8.1.8",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -1083,16 +1083,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40hono%2Fnode-server@2.1.1",
+      "bom-ref": "pkg:npm/%40hono%2Fnode-server@2.1.6",
       "group": "@hono",
       "name": "node-server",
-      "version": "2.1.1",
+      "version": "2.1.6",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40hono%2Fnode-server@2.1.1",
+      "purl": "pkg:npm/%40hono%2Fnode-server@2.1.6",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -1691,16 +1691,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40oxc-parser%2Fbinding-linux-x64-gnu@0.155.0",
+      "bom-ref": "pkg:npm/%40oxc-parser%2Fbinding-linux-x64-gnu@0.161.0",
       "group": "@oxc-parser",
       "name": "binding-linux-x64-gnu",
-      "version": "0.155.0",
+      "version": "0.161.0",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40oxc-parser%2Fbinding-linux-x64-gnu@0.155.0",
+      "purl": "pkg:npm/%40oxc-parser%2Fbinding-linux-x64-gnu@0.161.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -1710,35 +1710,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40oxc-parser%2Fbinding-linux-x64-musl@0.155.0",
-      "group": "@oxc-parser",
-      "name": "binding-linux-x64-musl",
-      "version": "0.155.0",
-      "licenses": [
-        {
-          "expression": "MIT"
-        }
-      ],
-      "purl": "pkg:npm/%40oxc-parser%2Fbinding-linux-x64-musl@0.155.0",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/%40oxc-project%2Ftypes@0.155.0",
+      "bom-ref": "pkg:npm/%40oxc-project%2Ftypes@0.161.0",
       "group": "@oxc-project",
       "name": "types",
-      "version": "0.155.0",
+      "version": "0.161.0",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40oxc-project%2Ftypes@0.155.0",
+      "purl": "pkg:npm/%40oxc-project%2Ftypes@0.161.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -1748,54 +1729,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40oxc-project%2Ftypes@0.156.0",
-      "group": "@oxc-project",
-      "name": "types",
-      "version": "0.156.0",
-      "licenses": [
-        {
-          "expression": "MIT"
-        }
-      ],
-      "purl": "pkg:npm/%40oxc-project%2Ftypes@0.156.0",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/%40oxc-resolver%2Fbinding-linux-x64-gnu@11.24.2",
+      "bom-ref": "pkg:npm/%40oxc-resolver%2Fbinding-linux-x64-gnu@11.25.0",
       "group": "@oxc-resolver",
       "name": "binding-linux-x64-gnu",
-      "version": "11.24.2",
+      "version": "11.25.0",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40oxc-resolver%2Fbinding-linux-x64-gnu@11.24.2",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/%40oxc-resolver%2Fbinding-linux-x64-musl@11.24.2",
-      "group": "@oxc-resolver",
-      "name": "binding-linux-x64-musl",
-      "version": "11.24.2",
-      "licenses": [
-        {
-          "expression": "MIT"
-        }
-      ],
-      "purl": "pkg:npm/%40oxc-resolver%2Fbinding-linux-x64-musl@11.24.2",
+      "purl": "pkg:npm/%40oxc-resolver%2Fbinding-linux-x64-gnu@11.25.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -2128,16 +2071,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40redis%2Fbloom@6.3.1",
+      "bom-ref": "pkg:npm/%40redis%2Fbloom@6.4.0",
       "group": "@redis",
       "name": "bloom",
-      "version": "6.3.1",
+      "version": "6.4.0",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40redis%2Fbloom@6.3.1",
+      "purl": "pkg:npm/%40redis%2Fbloom@6.4.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -2147,16 +2090,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40redis%2Fclient@6.3.1",
+      "bom-ref": "pkg:npm/%40redis%2Fclient@6.4.0",
       "group": "@redis",
       "name": "client",
-      "version": "6.3.1",
+      "version": "6.4.0",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40redis%2Fclient@6.3.1",
+      "purl": "pkg:npm/%40redis%2Fclient@6.4.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -2166,16 +2109,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40redis%2Fjson@6.3.1",
+      "bom-ref": "pkg:npm/%40redis%2Fjson@6.4.0",
       "group": "@redis",
       "name": "json",
-      "version": "6.3.1",
+      "version": "6.4.0",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40redis%2Fjson@6.3.1",
+      "purl": "pkg:npm/%40redis%2Fjson@6.4.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -2185,16 +2128,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40redis%2Fsearch@6.3.1",
+      "bom-ref": "pkg:npm/%40redis%2Fsearch@6.4.0",
       "group": "@redis",
       "name": "search",
-      "version": "6.3.1",
+      "version": "6.4.0",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40redis%2Fsearch@6.3.1",
+      "purl": "pkg:npm/%40redis%2Fsearch@6.4.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -2204,16 +2147,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40redis%2Ftime-series@6.3.1",
+      "bom-ref": "pkg:npm/%40redis%2Ftime-series@6.4.0",
       "group": "@redis",
       "name": "time-series",
-      "version": "6.3.1",
+      "version": "6.4.0",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40redis%2Ftime-series@6.3.1",
+      "purl": "pkg:npm/%40redis%2Ftime-series@6.4.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -2242,16 +2185,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40rolldown%2Fbinding-linux-x64-gnu@1.2.18",
+      "bom-ref": "pkg:npm/%40rolldown%2Fbinding-linux-x64-gnu@1.4.0",
       "group": "@rolldown",
       "name": "binding-linux-x64-gnu",
-      "version": "1.2.18",
+      "version": "1.4.0",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40rolldown%2Fbinding-linux-x64-gnu@1.2.18",
+      "purl": "pkg:npm/%40rolldown%2Fbinding-linux-x64-gnu@1.4.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -2261,35 +2204,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40rolldown%2Fbinding-linux-x64-musl@1.2.18",
-      "group": "@rolldown",
-      "name": "binding-linux-x64-musl",
-      "version": "1.2.18",
-      "licenses": [
-        {
-          "expression": "MIT"
-        }
-      ],
-      "purl": "pkg:npm/%40rolldown%2Fbinding-linux-x64-musl@1.2.18",
-      "properties": [
-        {
-          "name": "atf:compliance:classification",
-          "value": "Standard notice"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/%40rolldown%2Fpluginutils@1.0.1",
+      "bom-ref": "pkg:npm/%40rolldown%2Fpluginutils@1.1.2",
       "group": "@rolldown",
       "name": "pluginutils",
-      "version": "1.0.1",
+      "version": "1.1.2",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40rolldown%2Fpluginutils@1.0.1",
+      "purl": "pkg:npm/%40rolldown%2Fpluginutils@1.1.2",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -3781,16 +3705,16 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/%40vitejs%2Fplugin-react@6.1.2",
+      "bom-ref": "pkg:npm/%40vitejs%2Fplugin-react@6.3.1",
       "group": "@vitejs",
       "name": "plugin-react",
-      "version": "6.1.2",
+      "version": "6.3.1",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/%40vitejs%2Fplugin-react@6.1.2",
+      "purl": "pkg:npm/%40vitejs%2Fplugin-react@6.3.1",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -8128,15 +8052,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/fast-uri@3.1.7",
+      "bom-ref": "pkg:npm/fast-uri@3.1.9",
       "name": "fast-uri",
-      "version": "3.1.7",
+      "version": "3.1.9",
       "licenses": [
         {
           "expression": "BSD-3-Clause"
         }
       ],
-      "purl": "pkg:npm/fast-uri@3.1.7",
+      "purl": "pkg:npm/fast-uri@3.1.9",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -8506,15 +8430,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/formatly@0.11.4",
+      "bom-ref": "pkg:npm/formatly@0.12.3",
       "name": "formatly",
-      "version": "0.11.4",
+      "version": "0.12.3",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/formatly@0.11.4",
+      "purl": "pkg:npm/formatly@0.12.3",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -8974,15 +8898,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/get-tsconfig@4.14.3",
+      "bom-ref": "pkg:npm/get-tsconfig@4.14.6",
       "name": "get-tsconfig",
-      "version": "4.14.3",
+      "version": "4.14.6",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/get-tsconfig@4.14.3",
+      "purl": "pkg:npm/get-tsconfig@4.14.6",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -9199,6 +9123,24 @@
         }
       ],
       "purl": "pkg:npm/globalthis@1.0.4",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/globster@1.0.1",
+      "name": "globster",
+      "version": "1.0.1",
+      "licenses": [
+        {
+          "expression": "ISC"
+        }
+      ],
+      "purl": "pkg:npm/globster@1.0.1",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -10216,15 +10158,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/ip-address@10.4.0",
+      "bom-ref": "pkg:npm/ip-address@10.7.4",
       "name": "ip-address",
-      "version": "10.4.0",
+      "version": "10.7.4",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/ip-address@10.4.0",
+      "purl": "pkg:npm/ip-address@10.7.4",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -10720,15 +10662,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/jose@6.2.19",
+      "bom-ref": "pkg:npm/jose@6.3.1",
       "name": "jose",
-      "version": "6.2.19",
+      "version": "6.3.1",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/jose@6.2.19",
+      "purl": "pkg:npm/jose@6.3.1",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -10990,15 +10932,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/knip@6.44.1",
+      "bom-ref": "pkg:npm/knip@6.54.0",
       "name": "knip",
-      "version": "6.44.1",
+      "version": "6.54.0",
       "licenses": [
         {
           "expression": "ISC"
         }
       ],
-      "purl": "pkg:npm/knip@6.44.1",
+      "purl": "pkg:npm/knip@6.54.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -13024,15 +12966,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/oxc-parser@0.155.0",
+      "bom-ref": "pkg:npm/oxc-parser@0.161.0",
       "name": "oxc-parser",
-      "version": "0.155.0",
+      "version": "0.161.0",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/oxc-parser@0.155.0",
+      "purl": "pkg:npm/oxc-parser@0.161.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -13042,15 +12984,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/oxc-resolver@11.24.2",
+      "bom-ref": "pkg:npm/oxc-resolver@11.25.0",
       "name": "oxc-resolver",
-      "version": "11.24.2",
+      "version": "11.25.0",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/oxc-resolver@11.24.2",
+      "purl": "pkg:npm/oxc-resolver@11.25.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -13267,6 +13209,24 @@
         }
       ],
       "purl": "pkg:cargo/parking_lot_core@0.9.12",
+      "properties": [
+        {
+          "name": "atf:compliance:classification",
+          "value": "Standard notice"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/parse-standard-args@0.3.0",
+      "name": "parse-standard-args",
+      "version": "0.3.0",
+      "licenses": [
+        {
+          "expression": "MIT"
+        }
+      ],
+      "purl": "pkg:npm/parse-standard-args@0.3.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -14320,15 +14280,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/protobufjs@7.6.5",
+      "bom-ref": "pkg:npm/protobufjs@7.6.6",
       "name": "protobufjs",
-      "version": "7.6.5",
+      "version": "7.6.6",
       "licenses": [
         {
           "expression": "BSD-3-Clause"
         }
       ],
-      "purl": "pkg:npm/protobufjs@7.6.5",
+      "purl": "pkg:npm/protobufjs@7.6.6",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -14932,15 +14892,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/redis@6.3.1",
+      "bom-ref": "pkg:npm/redis@6.4.0",
       "name": "redis",
-      "version": "6.3.1",
+      "version": "6.4.0",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/redis@6.3.1",
+      "purl": "pkg:npm/redis@6.4.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -15274,15 +15234,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/rolldown@1.2.18",
+      "bom-ref": "pkg:npm/rolldown@1.4.0",
       "name": "rolldown",
-      "version": "1.2.18",
+      "version": "1.4.0",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/rolldown@1.2.18",
+      "purl": "pkg:npm/rolldown@1.4.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -15814,15 +15774,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/semver@7.8.5",
+      "bom-ref": "pkg:npm/semver@7.8.6",
       "name": "semver",
-      "version": "7.8.5",
+      "version": "7.8.6",
       "licenses": [
         {
           "expression": "ISC"
         }
       ],
-      "purl": "pkg:npm/semver@7.8.5",
+      "purl": "pkg:npm/semver@7.8.6",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -18424,15 +18384,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/unbash@6.0.1",
+      "bom-ref": "pkg:npm/unbash@6.0.6",
       "name": "unbash",
-      "version": "6.0.1",
+      "version": "6.0.6",
       "licenses": [
         {
           "expression": "ISC"
         }
       ],
-      "purl": "pkg:npm/unbash@6.0.1",
+      "purl": "pkg:npm/unbash@6.0.6",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -18784,15 +18744,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/vite@8.3.6",
+      "bom-ref": "pkg:npm/vite@8.4.2",
       "name": "vite",
-      "version": "8.3.6",
+      "version": "8.4.2",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/vite@8.3.6",
+      "purl": "pkg:npm/vite@8.4.2",
       "properties": [
         {
           "name": "atf:compliance:classification",
