@@ -104,6 +104,14 @@ describeIfPg("tenant isolation per endpoint family through RLS", () => {
 
   beforeAll(async () => {
     admin = new Pool({ connectionString: CONNECTION, max: 2 });
+    // afterAll force-terminates every backend on the probe database; a FATAL
+    // 57P01 can still be in flight while pool.end() closes the socket, and
+    // pg-pool re-emits it on the pool. Without a pool-level 'error' listener
+    // that surfaces as an uncaught exception and fails the whole run even
+    // though every test passed (seen on main CI for v0.38.0 in the mirror
+    // extract test). Swallow it here: during teardown a terminated probe
+    // connection is expected, not a failure.
+    admin.on("error", () => undefined);
     // Throwaway owner role: no superuser, no BYPASSRLS — otherwise the
     // policies are skipped and the whole proof would be vacuous.
     await admin.query(`CREATE ROLE ${probeRole} LOGIN PASSWORD '${probePassword}'`);

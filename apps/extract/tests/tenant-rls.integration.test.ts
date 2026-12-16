@@ -66,6 +66,13 @@ describeIfPg("extract tenant RLS integration", () => {
 
   beforeAll(async () => {
     admin = new Pool({ connectionString: CONNECTION, max: 2 });
+    // afterAll force-terminates every backend on the probe database; a FATAL
+    // 57P01 can still be in flight while pool.end() closes the socket, and
+    // pg-pool re-emits it on the pool. Without a pool-level 'error' listener
+    // that surfaces as an uncaught exception and fails the whole run even
+    // though every test passed (seen on main CI for v0.38.0). Swallow it here:
+    // during teardown a terminated probe connection is expected, not a failure.
+    admin.on("error", () => undefined);
     // Throwaway owner role: no superuser, no BYPASSRLS — otherwise the
     // policies are skipped and the test would prove nothing.
     await admin.query(
@@ -83,6 +90,9 @@ describeIfPg("extract tenant RLS integration", () => {
     probeUrl = url.toString();
 
     raw = new Pool({ connectionString: probeUrl, max: 2 });
+    // Same teardown guard as the admin pool above — this pool's database is
+    // the one pg_terminate_backend/DROP DATABASE target.
+    raw.on("error", () => undefined);
     store = createExtractStore(
       { url: probeUrl, poolMax: 4, statementTimeoutMs: 30_000, migrateOnStart: true },
       silentLogger,
