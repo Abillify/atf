@@ -18,6 +18,18 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Runtime / tooling** (ADR 0074): `bun run reference:pack`
+  (`scripts/reference-pack.ts`) collects a reference evidence pack from a
+  running Runtime — posture report, compliance dossier, per-flow AI-BOMs, and
+  the `/health` version/compatibility info — and writes it with an Ed25519
+  signed manifest (`atf.reference-pack/1`) built by the new pure module
+  `apps/runtime/src/compliance/reference-pack.ts`. Parts the server answers
+  404 for are recorded as `missing`, never fatal; the signing key is read from
+  `--signing-key-file` and never logged. Offline verification via
+  `atf-verify --reference-pack` follows in the same workstream.
+
 ## [0.39.0] - 2026-12-16
 
 ### Compatible with

@@ -46,6 +46,7 @@
 		"eval:typecheck": "tsc --noEmit -p scripts/eval/tsconfig.json",
 		"atf-verify": "bun run scripts/atf-verify.ts",
 		"atf-witness": "bun run scripts/atf-witness.ts",
+		"reference:pack": "bun run scripts/reference-pack.ts",
 		"atf-verify:build": "bun build --compile scripts/atf-verify.ts --outfile dist/bin/atf-verify",
 		"atf-verify:test": "bun test ./scripts/atf-verify.test.ts ./scripts/atf-verify-c2pa.test.ts ./scripts/atf-witness.test.ts",
 		"atf-verify:typecheck": "tsc --noEmit -p scripts/tsconfig.json",
