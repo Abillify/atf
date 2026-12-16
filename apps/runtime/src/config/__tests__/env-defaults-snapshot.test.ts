@@ -19,6 +19,14 @@
  *
  * The deployment environments (production Runtime) must keep resolving to the
  * snapshotted defaults; see docs/STABILITY.md and the SOTA plan rule R1.1.
+ *
+ * INTENTIONAL 0.38 CHANGES (ADR 0063): `memoryCaptureOnTaint` moved from
+ * `allow` to `skip` in every case, and the two production cases moved
+ * `taintMode` to `on-untrusted-source` and `taintAgentHarness` to `on` — the
+ * sanctioned exceptions to the freeze rule above, made by editing the fixture
+ * directly because update mode refuses changed values. Any further value
+ * change to an existing key still requires an ADR-backed default change,
+ * never a silent fixture edit.
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -99,7 +107,7 @@ interface CaseSpec {
 	env: Record<string, string>;
 }
 
-// Fixed inputs per the plan: a) development defaults, b) production with the
+// Fixed inputs: a) development defaults, b) production with the
 // minimal variables the loader needs (verified against config.test.ts — the
 // production READINESS gate is separate from loadConfig), c) b) plus the
 // explicit operational profile.

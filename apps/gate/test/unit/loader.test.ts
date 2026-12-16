@@ -221,6 +221,169 @@ describe("trust proxy config (Req 6.12)", () => {
   });
 });
 
+// (ADR 0070): server TLS env contract, same variables and pairing
+// rule as Search/Extract. Env overrides YAML; a half-configured listener fails
+// the load instead of silently serving plain HTTP.
+describe("server TLS config", () => {
+  const tlsEnv = [
+    "TLS_CERT_FILE",
+    "TLS_KEY_FILE",
+    "TLS_CLIENT_CA_FILE",
+    "TLS_ALLOWED_SPIFFE_IDS",
+  ] as const;
+  afterEach(() => {
+    for (const name of tlsEnv) delete process.env[name];
+  });
+
+  it("leaves tls unset without env or YAML (plain HTTP default)", () => {
+    const dir = makeConfigDir();
+    writeFileSync(join(dir, "config.yaml"), BASE);
+    expect(loadConfig(dir).config.server.tls).toBeUndefined();
+  });
+
+  it("enables tls from TLS_CERT_FILE + TLS_KEY_FILE", () => {
+    const dir = makeConfigDir();
+    writeFileSync(join(dir, "config.yaml"), BASE);
+    process.env.TLS_CERT_FILE = "/etc/tls/server.crt";
+    process.env.TLS_KEY_FILE = "/etc/tls/server.key";
+    expect(loadConfig(dir).config.server.tls).toEqual({
+      certFile: "/etc/tls/server.crt",
+      keyFile: "/etc/tls/server.key",
+    });
+  });
+
+  it("reads a full tls block from YAML alone", () => {
+    const dir = makeConfigDir();
+    writeFileSync(
+      join(dir, "config.yaml"),
+      "server:\n" +
+        "  port: 3000\n" +
+        "  tls:\n" +
+        "    certFile: /etc/tls/server.crt\n" +
+        "    keyFile: /etc/tls/server.key\n" +
+        "    clientCaFile: /etc/tls/client-ca.pem\n" +
+        BASE.slice(BASE.indexOf("auth:")),
+    );
+    expect(loadConfig(dir).config.server.tls).toEqual({
+      certFile: "/etc/tls/server.crt",
+      keyFile: "/etc/tls/server.key",
+      clientCaFile: "/etc/tls/client-ca.pem",
+    });
+  });
+
+  it("lets TLS_CLIENT_CA_FILE complete a YAML cert/key pair (mTLS)", () => {
+    const dir = makeConfigDir();
+    writeFileSync(
+      join(dir, "config.yaml"),
+      "server:\n" +
+        "  port: 3000\n" +
+        "  tls:\n" +
+        "    certFile: /etc/tls/server.crt\n" +
+        "    keyFile: /etc/tls/server.key\n" +
+        BASE.slice(BASE.indexOf("auth:")),
+    );
+    process.env.TLS_CLIENT_CA_FILE = "/etc/tls/client-ca.pem";
+    expect(loadConfig(dir).config.server.tls?.clientCaFile).toBe("/etc/tls/client-ca.pem");
+  });
+
+  it("rejects TLS_CERT_FILE without TLS_KEY_FILE", () => {
+    const dir = makeConfigDir();
+    writeFileSync(join(dir, "config.yaml"), BASE);
+    process.env.TLS_CERT_FILE = "/etc/tls/server.crt";
+    expect(() => loadConfig(dir)).toThrow(
+      /TLS_CERT_FILE and TLS_KEY_FILE must be set together/,
+    );
+  });
+
+  it("rejects TLS_KEY_FILE without TLS_CERT_FILE", () => {
+    const dir = makeConfigDir();
+    writeFileSync(join(dir, "config.yaml"), BASE);
+    process.env.TLS_KEY_FILE = "/etc/tls/server.key";
+    expect(() => loadConfig(dir)).toThrow(
+      /TLS_CERT_FILE and TLS_KEY_FILE must be set together/,
+    );
+  });
+
+  it("rejects a lone TLS_CLIENT_CA_FILE", () => {
+    const dir = makeConfigDir();
+    writeFileSync(join(dir, "config.yaml"), BASE);
+    process.env.TLS_CLIENT_CA_FILE = "/etc/tls/client-ca.pem";
+    expect(() => loadConfig(dir)).toThrow(
+      /TLS_CERT_FILE and TLS_KEY_FILE must be set together/,
+    );
+  });
+
+  // (ADR 0070 (d)): the SPIFFE URI-SAN allowlist rides on top of mTLS.
+  it("reads TLS_ALLOWED_SPIFFE_IDS as a comma-separated list", () => {
+    const dir = makeConfigDir();
+    writeFileSync(join(dir, "config.yaml"), BASE);
+    process.env.TLS_CERT_FILE = "/etc/tls/server.crt";
+    process.env.TLS_KEY_FILE = "/etc/tls/server.key";
+    process.env.TLS_CLIENT_CA_FILE = "/etc/tls/client-ca.pem";
+    process.env.TLS_ALLOWED_SPIFFE_IDS =
+      " spiffe://trust.example/ns/prod/sa/atf-gate , spiffe://trust.example/ns/prod/sa/atf-runtime ,";
+    expect(loadConfig(dir).config.server.tls?.allowedSpiffeIds).toEqual([
+      "spiffe://trust.example/ns/prod/sa/atf-gate",
+      "spiffe://trust.example/ns/prod/sa/atf-runtime",
+    ]);
+  });
+
+  it("leaves allowedSpiffeIds unset for a blank TLS_ALLOWED_SPIFFE_IDS", () => {
+    const dir = makeConfigDir();
+    writeFileSync(join(dir, "config.yaml"), BASE);
+    process.env.TLS_CERT_FILE = "/etc/tls/server.crt";
+    process.env.TLS_KEY_FILE = "/etc/tls/server.key";
+    process.env.TLS_ALLOWED_SPIFFE_IDS = "  ,  , ";
+    expect(
+      loadConfig(dir).config.server.tls?.allowedSpiffeIds,
+    ).toBeUndefined();
+  });
+
+  it("lets TLS_ALLOWED_SPIFFE_IDS complete a YAML mTLS block", () => {
+    const dir = makeConfigDir();
+    writeFileSync(
+      join(dir, "config.yaml"),
+      "server:\n" +
+        "  port: 3000\n" +
+        "  tls:\n" +
+        "    certFile: /etc/tls/server.crt\n" +
+        "    keyFile: /etc/tls/server.key\n" +
+        "    clientCaFile: /etc/tls/client-ca.pem\n" +
+        BASE.slice(BASE.indexOf("auth:")),
+    );
+    process.env.TLS_ALLOWED_SPIFFE_IDS =
+      "spiffe://trust.example/ns/prod/sa/atf-gate";
+    expect(loadConfig(dir).config.server.tls).toEqual({
+      certFile: "/etc/tls/server.crt",
+      keyFile: "/etc/tls/server.key",
+      clientCaFile: "/etc/tls/client-ca.pem",
+      allowedSpiffeIds: ["spiffe://trust.example/ns/prod/sa/atf-gate"],
+    });
+  });
+
+  it("rejects TLS_ALLOWED_SPIFFE_IDS without TLS_CLIENT_CA_FILE", () => {
+    const dir = makeConfigDir();
+    writeFileSync(join(dir, "config.yaml"), BASE);
+    process.env.TLS_CERT_FILE = "/etc/tls/server.crt";
+    process.env.TLS_KEY_FILE = "/etc/tls/server.key";
+    process.env.TLS_ALLOWED_SPIFFE_IDS =
+      "spiffe://trust.example/ns/prod/sa/atf-gate";
+    expect(() => loadConfig(dir)).toThrow(
+      /TLS_ALLOWED_SPIFFE_IDS requires TLS_CLIENT_CA_FILE/,
+    );
+  });
+
+  it("rejects a lone TLS_ALLOWED_SPIFFE_IDS as an incomplete TLS pair", () => {
+    const dir = makeConfigDir();
+    writeFileSync(join(dir, "config.yaml"), BASE);
+    process.env.TLS_ALLOWED_SPIFFE_IDS =
+      "spiffe://trust.example/ns/prod/sa/atf-gate";
+    expect(() => loadConfig(dir)).toThrow(
+      /TLS_CERT_FILE and TLS_KEY_FILE must be set together/,
+    );
+  });
+});
+
 describe("tenant SQL validation config", () => {
   it("defaults semantic SQL validation to report", () => {
     const dir = makeConfigDir();

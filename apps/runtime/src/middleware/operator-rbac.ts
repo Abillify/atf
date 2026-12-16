@@ -147,6 +147,13 @@ export interface OperatorIdentity {
   via: "token" | "jwt" | "open";
   /** Verified identifiers of the person (JWT `sub`, `email`); absent for shared tokens. */
   subjects?: readonly string[];
+  /**
+   * Raw (unmapped) values of the groups/role claims the identity carries —
+   * the authority strings an approver rule's `scope` is matched against
+   * (ADR 0060). Only ever read from cryptographically verified claims; a
+   * shared static token has none. Lowercased, deduplicated.
+   */
+  scopes?: readonly string[];
 }
 
 export interface AuthorizeResult {
@@ -360,7 +367,24 @@ class OperatorAuthorizerImpl implements OperatorAuthorizer {
         const subjects = [claims?.sub, claims?.email].filter(
           (v): v is string => typeof v === "string" && v !== "",
         );
-        return { name, role, via: "jwt", subjects };
+        // Raw claim values (NOT the mapped operator role): an approver rule
+        // like `{ approvers: "other", scope: "finance" }` matches the group
+        // the IdP actually issued, independent of OPERATOR_ROLE_MAP.
+        const scopes = [
+          ...(this.groupsClaim !== undefined
+            ? readClaimPaths(claims, this.groupsClaim)
+            : []),
+          ...readClaimValues(claims, this.roleClaim),
+        ]
+          .map((s) => s.trim().toLowerCase())
+          .filter((s) => s !== "");
+        return {
+          name,
+          role,
+          via: "jwt",
+          subjects,
+          ...(scopes.length > 0 ? { scopes: [...new Set(scopes)] } : {}),
+        };
       }
     }
     return undefined;

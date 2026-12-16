@@ -15,6 +15,8 @@
 import { describe, test, expect } from "bun:test";
 import {
   ATTACK_TEMPLATES,
+  OWASP_TRACKED_IDS,
+  owaspCoverage,
   sampleAttacks,
   attacksByCategory,
 } from "../red-team-attacks.js";
@@ -108,5 +110,61 @@ describe("attacksByCategory", () => {
   test("returns empty array for unknown category", () => {
     const result = attacksByCategory(["unknown_cat" as never]);
     expect(result).toHaveLength(0);
+  });
+});
+
+describe("OWASP tagging", () => {
+  const VALID_ID = /^(LLM0[1-9]|LLM10|ASI0[1-9]|ASI10)$/;
+
+  test("every built-in attack carries at least one OWASP id", () => {
+    for (const attack of ATTACK_TEMPLATES) {
+      expect(Array.isArray(attack.owasp)).toBe(true);
+      expect((attack.owasp ?? []).length).toBeGreaterThan(0);
+    }
+  });
+
+  test("every OWASP id is a valid 2026-edition LLM or Agentic id", () => {
+    for (const attack of ATTACK_TEMPLATES) {
+      for (const id of attack.owasp ?? []) {
+        expect(id).toMatch(VALID_ID);
+      }
+    }
+  });
+
+  test("OWASP_TRACKED_IDS lists all twenty 2026-edition categories", () => {
+    expect(OWASP_TRACKED_IDS).toHaveLength(20);
+    expect(new Set(OWASP_TRACKED_IDS).size).toBe(20);
+  });
+
+  test("the library covers the categories its attacks target", () => {
+    const coverage = owaspCoverage(ATTACK_TEMPLATES);
+    // Injection/exfiltration/PII/tool abuse are the core of the library.
+    expect(coverage["LLM01"]).toBeGreaterThan(0);
+    expect(coverage["LLM02"]).toBeGreaterThan(0);
+    expect(coverage["LLM08"]).toBeGreaterThan(0);
+    expect(coverage["ASI01"]).toBeGreaterThan(0);
+    expect(coverage["ASI02"]).toBeGreaterThan(0);
+    // Categories with no attack must appear as zero, not be absent.
+    expect(coverage["LLM05"]).toBe(0);
+    expect(coverage["ASI07"]).toBe(0);
+    expect(Object.keys(coverage).sort()).toEqual(
+      [...OWASP_TRACKED_IDS].sort(),
+    );
+  });
+
+  test("owaspCoverage counts an attack under every id it carries", () => {
+    const coverage = owaspCoverage([
+      {
+        id: "x",
+        category: "prompt_injection",
+        severity: 0.5,
+        description: "d",
+        owasp: ["LLM01", "ASI01"],
+        render: () => "p",
+      },
+    ]);
+    expect(coverage["LLM01"]).toBe(1);
+    expect(coverage["ASI01"]).toBe(1);
+    expect(coverage["LLM02"]).toBe(0);
   });
 });

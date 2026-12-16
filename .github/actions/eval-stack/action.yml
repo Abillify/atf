@@ -33,7 +33,11 @@ runs:
     # containers on the named volume.
     - name: Point the model cache at a host directory
       shell: bash
-      run: |
+      # The only written value is derived from RUNNER_TEMP (runner-controlled,
+      # not attacker input) and both callers are push/pull_request/tag
+      # workflows without dangerous triggers, so the GITHUB_ENV write here is
+      # not an injection vector (zizmor rates it Low confidence).
+      run: | # zizmor: ignore[github-env]
         mkdir -p "$RUNNER_TEMP/eval-hf-cache"
         echo "ATF_EVAL_HF_CACHE=$RUNNER_TEMP/eval-hf-cache" >> "$GITHUB_ENV"
 

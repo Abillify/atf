@@ -758,8 +758,19 @@ function render(sections: Section[]): string {
 // ---------------------------------------------------------------------------
 
 const CURATED_DESCRIPTIONS: Record<string, string> = {
+  // The sandbox runner sidecar reads its own env (runner-main.ts, ADR 0064),
+  // outside the Runtime's schema.ts — so the reference documents it here.
+  SANDBOX_RUNNER_WORKSPACE_ROOT:
+    "SECURITY (runner sidecar): absolute root the runner accepts script paths under; every workspace it serves must live inside it. Required; the runner refuses to start without it or when the path does not exist",
   VISUAL_EMBED_TOKEN:
     "Bearer token sent to the visual embedding service of the experimental visual page retrieval; unset sends no Authorization header",
+  // Peer posture endpoint: shared by Search, Extract and Gate.
+  POSTURE_SERVICE_TOKEN:
+    "SECRET. Bearer token that protects GET /health/posture (peer posture report, polled by the Runtime for the deployment score). Unset = the endpoint is disabled (404)",
+  // Written by the manifest renderer, read by the posture report (ADR 0065 §5,
+  // the posture score) — operators never set it by hand.
+  ATF_MANIFEST_OVERRIDES:
+    "Set by `atf-config render`, not by hand: comma-separated `target.VAR` keys of every `overrides` entry the deployment manifest applied. The posture report turns each recorded key into the visible `manifest_overrides` warning (escape hatch, ADR 0065 §5)",
   // Shared access control (Search, Extract)
   AUTHN_MODE:
     "API authentication: `disabled`, `token` (API_TOKEN), `oidc` (API_OIDC_ISSUERS) or `token_or_oidc`. Inferred from what is configured when unset; a mode without its credentials fails startup",
@@ -806,10 +817,20 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
     "Groups allowed to use the web UI; empty allows any user that passed the e-mail checks",
   UI_SCOPES: "Scopes granted to web UI sessions",
   UI_TENANT_ID: "Tenant of web UI sessions. Default DEFAULT_TENANT_ID",
+  TLS_CERT_FILE:
+    "Certificate chain (PEM) of the HTTPS listener; with TLS_KEY_FILE switches the server to TLS",
   TLS_KEY_FILE:
     "SECRET. Private key (PEM) of the HTTPS listener; with TLS_CERT_FILE switches the server to TLS",
   TLS_CLIENT_CA_FILE:
     "CA bundle (PEM) for verifying client certificates (mTLS) on the HTTPS listener",
+  TLS_ALLOWED_SPIFFE_IDS:
+    "Comma-separated SPIFFE URI-SAN prefixes; with TLS_CLIENT_CA_FILE a verified mTLS client certificate must carry a URI SAN under one of them (prefix match, ADR 0070 (d)). Empty keeps chain-trust-only mTLS. Refused on the Runtime, whose Bun.serve listener cannot expose peer certificates",
+  TLS_CLIENT_CERT_FILE:
+    "Client certificate (PEM) the Runtime presents to its outbound HTTPS calls (mTLS toward Gate/Search, typically a workload-identity SVID); with TLS_CLIENT_KEY_FILE",
+  TLS_CLIENT_KEY_FILE:
+    "SECRET. Private key (PEM) for TLS_CLIENT_CERT_FILE; with it the Runtime's outbound HTTPS calls present a client certificate",
+  TLS_CA_FILE:
+    "Additional CA bundle (PEM) the Runtime trusts for its outbound HTTPS calls (private CA for Gate/Search); platform root certificates stay trusted, verification is never disabled",
   TRUST_PROXY:
     "Trust `X-Forwarded-*` from a reverse proxy (client IP for rate limits, HTTPS detection for Secure cookies). Default `false`; enable only behind a proxy that sets them",
   RATE_LIMIT: "Requests per minute per client IP; `0` disables. Default 120",
@@ -823,6 +844,8 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
     "Expected issuer of agent transaction tokens. Default `vectorsearch-client`",
   "Search:TRANSACTION_AUDIENCE":
     "Expected audience of agent transaction tokens. Default `vectorsearch`",
+  "Search:TRANSACTION_REQUIRE_BINDING":
+    "SECURITY: `true`/`1` refuses transaction tokens without a sender constraint — every token must carry the mTLS `cnf.x5t#S256` or the DPoP `cnf.jkt` confirmation (ADR 0070). Requires TRANSACTION_ENFORCEMENT; default false",
   "Search:CONVERTER_TOKEN":
     "SECRET. Bearer token Search sends to the document converter (Extract) on `/ingest-file`",
   "Search:CONVERTER_CA_CERT_FILE":
@@ -905,6 +928,8 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
     "Redis for transaction replay protection across replicas; in-memory per replica without it",
   "Gate:MCPGATE_TRANSACTION_REDIS_PREFIX":
     "Key prefix in that Redis. Default `mcpgate:transaction:`",
+  "Gate:MCPGATE_TRANSACTION_REQUIRE_BINDING":
+    "SECURITY: `1`/`true` refuses transaction tokens without a sender constraint — every token must carry the mTLS `cnf.x5t#S256` or the DPoP `cnf.jkt` confirmation (ADR 0070). Needs enforcement and a verification secret or JWKS; default off",
   "Gate:PUBLIC_URL": "Public base URL announced in the OpenAPI document",
   // Outpost (Docker runtime and desktop sidecar)
   "Outpost:OUTPOST_ALLOW_INSECURE_LOCALHOST":
@@ -943,6 +968,8 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
     "Claims copied into transaction tokens as scopes",
   "Runtime:AGENT_TRANSACTION_ENFORCEMENT":
     "Agent transaction protocol per MCP call: `off`, `optional` or `required` (a server that does not advertise it fails the call)",
+  "Runtime:TRANSACTION_TOKEN_BINDING":
+    "SECURITY: sender constraint on minted transaction tokens (ADR 0070): `mtls` binds `cnf.x5t#S256` (needs TLS_CLIENT_CERT_FILE), `dpop` binds `cnf.jkt` of a process-local key pair, `none` mints plain bearer tokens. Unset = implicit: mTLS when TLS_CLIENT_CERT_FILE is set, DPoP otherwise. The production check warns on `none` with tenant isolation",
   "Runtime:ROCKETCHAT_CONNECT_OIDC_ISSUER":
     "Issuer of the Rocket.Chat end-user connect-link login; must equal the assistants' delegation issuer, or the connect flow stays off",
   "Runtime:ROCKETCHAT_CONNECT_OIDC_CLIENT_ID":

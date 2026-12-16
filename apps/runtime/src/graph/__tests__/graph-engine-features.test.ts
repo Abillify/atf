@@ -13,6 +13,7 @@ import { describe, test, expect } from "bun:test";
 import { MockLanguageModelV3 } from "ai/test";
 import { createGraphEngine } from "../graph-engine.js";
 import { createApprovalGate } from "../approval-gate.js";
+import { approvalProgressBus } from "../approval-progress-bus.js";
 import { createGroundednessGate } from "../groundedness.js";
 import type { FlowRegistry } from "../flow-parser.js";
 import type { FlowDefinition } from "../../types/flow.js";
@@ -118,6 +119,25 @@ function fakeMcp(content: unknown): McpWrapperService {
 
 const ctx = { ssoToken: "a.b.c", executionId: "exec-1" };
 
+/** Same tool flow, but the node declares a `{min:2}` approver rule per tool. */
+const quorumFlow: FlowDefinition = {
+  id: "tool-flow",
+  name: "Tool",
+  nodes: [
+    {
+      id: "act",
+      type: "tool",
+      tools: ["fake/lookup"],
+      config: {
+        requiresApproval: [
+          { tool: "fake/lookup", approval: { approvers: { min: 2 } } },
+        ],
+      },
+    },
+  ],
+  edges: [],
+};
+
 describe("approval gate (deterministic tool node)", () => {
   const flow: FlowDefinition = {
     id: "tool-flow",
@@ -216,6 +236,90 @@ describe("approval gate (deterministic tool node)", () => {
         (c as unknown as { approval_required?: unknown }).approval_required,
     );
     expect(approvalChunks.length).toBe(1);
+  });
+
+  test("partial quorum surfaces rule on approval_required and emits approval_progress", async () => {
+    // A node-level `{min:2}` rule (ADR 0060): the first chunk must carry the
+    // effective rule and the quorum state, and the first of the two votes —
+    // arriving through a different request than this stream — must reach the
+    // waiting stream as an `approval_progress` chunk via the progress bus.
+    let called = false;
+    const mcp: McpWrapperService = {
+      ...fakeMcp("done"),
+      callTool: async () => {
+        called = true;
+        return { content: "done" };
+      },
+    };
+    const gate = mustCreateApprovalGate({ enabled: true, timeoutMs: 5000 });
+    // Same wiring as bootstrap/guardrails.ts in production.
+    gate.setProgressListener?.((pending, summary) =>
+      approvalProgressBus.emit(pending, summary),
+    );
+    const engine = createGraphEngine(baseConfig, {
+      flowRegistry: registry(quorumFlow),
+      mcpWrapper: mcp,
+      llmProviderFactory: mockLlm([]),
+      approvalGate: gate,
+    });
+
+    const voter = (async () => {
+      for (let i = 0; i < 100; i++) {
+        const pending = await gate.listPending();
+        if (pending.length > 0) {
+          const id = at(pending, 0).id;
+          const first = await gate.submitDecision(id, {
+            approved: true,
+            subject: "v1",
+            by: "vera",
+          });
+          // Partial quorum: recorded, not settled — the stream stays open.
+          expect(first.status).toBe("recorded");
+          const second = await gate.submitDecision(id, {
+            approved: true,
+            subject: "v2",
+            by: "nils",
+          });
+          expect(second.status).toBe("settled");
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      throw new Error("approval never became pending");
+    })();
+
+    const chunks: ChatCompletionChunk[] = [];
+    await engine.executeFlow(
+      "tool-flow",
+      [{ role: "user", content: "do it" }],
+      ctx,
+      async (c) => {
+        chunks.push(c);
+      },
+      async () => {},
+    );
+    await voter;
+
+    expect(called).toBe(true);
+    const required = chunks
+      .map((c) => c.approval_required)
+      .filter((e) => e !== undefined);
+    expect(required.length).toBe(1);
+    expect(at(required, 0).required?.approvers).toEqual({ min: 2 });
+    expect(at(required, 0).needed).toBe(2);
+    expect(at(required, 0).received).toBe(0);
+
+    const progress = chunks
+      .map((c) => c.approval_progress)
+      .filter((e) => e !== undefined);
+    expect(progress.length).toBe(1);
+    expect(at(progress, 0).execution_id).toBe("exec-1");
+    expect(at(progress, 0).received).toBe(1);
+    expect(at(progress, 0).needed).toBe(2);
+    expect(at(progress, 0).id).toBe(at(required, 0).id);
+    // the effective rule rides on the progress event too, so
+    // durable channels (Rocket.Chat) can apply the capability-link semantics.
+    expect(at(progress, 0).required?.approvers).toEqual({ min: 2 });
   });
 });
 

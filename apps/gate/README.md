@@ -222,6 +222,17 @@ resolver must be a different principal of the same tenant with the scope
 Runtime that requests and resolves its own approvals would block itself; turn it on when people
 or a separate service decide.
 
+**Per-tool approver rules (ADR-0060).** A policy rule with `effect: approval` can declare
+`approval.approvers` — `self`, `other`, or `{ min: n }` for a quorum of 2-5 distinct verified
+principals — plus an optional `approval.scope` an approver must hold on top of `approverScope`.
+Without a declaration the service default from `requireDifferentApprover` applies (`self` /
+`other`). When several rules match one call, the strictest `approvers` wins and every matching
+`scope` is required together. A `{ min: n }` request stays pending until n different principals
+approve it — each principal counts once, a repeat vote is refused — and any single denial
+settles it as denied immediately. A rule the caller transmits on the envelope can only tighten,
+never loosen, what the Gate's own rules demand. `min` without a shared approval store (Redis)
+is a fatal startup finding: votes on one replica are not a quorum.
+
 **Finding and reading an approval.** `io.modelcontextprotocol/approvals/list` returns the open
 approvals of the caller's tenant — their own requests, and with `requireDifferentApprover: true`
 every request of the tenant for holders of `approverScope`. It is paginated (`cursor`, at most 50
@@ -275,6 +286,13 @@ Gate has a production readiness gate that refuses unsafe configurations rather t
 about them (ADR `gate/0001`). Authentication is `disabled` only in the example config; enable it
 before any deployment. `MCP_SCHEMA_COMPATIBILITY_MODE=strict` rejects a tool schema mismatch
 instead of logging it.
+
+The gate's `https` requirement on `server.publicUrl` is satisfied by either TLS terminator: a
+proxy in front of the Gate, or the Gate's own listener (`TLS_CERT_FILE` + `TLS_KEY_FILE`, ADR
+0070). With native TLS the Gate runs `MCPGATE_ENV=production` without a proxy — every connection
+it accepts is encrypted — and a stale `http://` public URL is a warning (it advertises the wrong
+scheme in OAuth metadata) instead of a startup failure. Publish the matching `https://` URL; the
+`staging` workaround for the missing listener is gone.
 
 ## Configuration
 

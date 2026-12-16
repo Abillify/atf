@@ -181,7 +181,25 @@ this block and wins.
 {{- if or (eq .Component "search") (eq .Component "extract") }}
 - name: MIGRATE_ON_START
   value: "false"
-{{- with .Values.config.tls }}{{- if .secretName }}
+{{- end }}
+{{- if has .Component (list "runtime" "gate" "search" "extract") }}
+{{- with .Values.config.tls }}
+{{- if .spiffe }}
+# SPIFFE workload identity (ADR 0070 (b)): the spiffe-helper sidecar
+# (atf.spiffeHelperContainer) writes the rotated SVID, its key and the trust
+# bundle into a shared emptyDir; the service watches these files and swaps the
+# listener context in place without a restart. Until the helper's
+# first write the files are missing and the service crash-loops by design —
+# the emptyDir survives container restarts inside the pod, so it converges.
+- name: TLS_CERT_FILE
+  value: /etc/atf/spiffe/svid.pem
+- name: TLS_KEY_FILE
+  value: /etc/atf/spiffe/svid_key.pem
+{{- if .mtls }}
+- name: TLS_CLIENT_CA_FILE
+  value: /etc/atf/spiffe/bundle.pem
+{{- end }}
+{{- else }}{{- with .secretName }}
 # Direct service TLS: the PEM pair comes from an existing
 # kubernetes.io/tls Secret mounted read-only at /etc/atf/tls (see the
 # per-service deployment template). The chart wires the env vars and the
@@ -191,6 +209,20 @@ this block and wins.
 - name: TLS_KEY_FILE
   value: /etc/atf/tls/tls.key
 {{- end }}{{- end }}
+{{- if and .mtls (not .spiffe) }}
+{{- fail "config.tls.mtls requires config.tls.spiffe: the kubelet probes cannot present a client certificate, so mTLS is only operable with the helper's SVID-backed exec probes (see DEPLOYMENT.md)" }}
+{{- end }}
+{{- with .allowedSpiffeIds }}
+{{- if ne $.Component "runtime" }}
+# ADR 0070 (d): a verified client certificate must additionally carry a URI
+# SAN under one of these comma-separated SPIFFE prefixes. Never wired for the
+# Runtime — its listener cannot expose peer certificates and it refuses the
+# variable at startup, so atf.validateTls fails the render instead.
+- name: TLS_ALLOWED_SPIFFE_IDS
+  value: {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- if eq .Component "extract" }}
 {{- if .Values.config.autoSearchUrl }}
@@ -248,6 +280,115 @@ ephemeral-storage limits).
 {{- end -}}
 
 {{/*
+Fail-fast validation of config.tls (ADR 0070). The rules mirror
+what the services enforce at startup, so a broken identity wiring fails the
+render instead of crash-looping a pod: mTLS without the helper would fail
+every kubelet probe, a SPIFFE allowlist without mTLS is unenforceable, and
+the Runtime listener refuses TLS_ALLOWED_SPIFFE_IDS outright.
+*/}}
+{{- define "atf.validateTls" -}}
+{{- $tls := .tls -}}
+{{- if $tls -}}
+{{- if and $tls.mtls (not $tls.spiffe) -}}
+{{- fail (printf "%s: config.tls.mtls requires config.tls.spiffe — kubelet probes cannot present a client certificate, so mTLS is only operable with the helper's SVID-backed exec probes (see DEPLOYMENT.md)" .name) -}}
+{{- end -}}
+{{- if and $tls.allowedSpiffeIds (not $tls.mtls) -}}
+{{- fail (printf "%s: config.tls.allowedSpiffeIds requires config.tls.mtls — a SPIFFE allowlist is meaningless without client-certificate verification" .name) -}}
+{{- end -}}
+{{- if and $tls.allowedSpiffeIds (eq .name "runtime") -}}
+{{- fail "runtime: config.tls.allowedSpiffeIds is refused — the Runtime listener cannot expose peer certificates and the service rejects TLS_ALLOWED_SPIFFE_IDS at startup (ADR 0070 (d)); set it on gate/search/extract instead" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+SPIFFE helper sidecar (ADR 0070 (b)). The upstream spiffe-helper
+writes the SVID, its key and the trust bundle into a shared emptyDir and
+renews them before expiry; the service watches the same files and hot-reloads
+its listener. ATF never talks to the Workload API itself — the
+helper is the only process that does, which keeps the trust-domain plumbing
+outside the application images.
+
+The image digest is required (values.schema.json): a mutable tag would let the
+identity path change silently. The helper runs as the same unprivileged uid as
+the service so the emptyDir files land readable (fsGroup on the pod handles
+the group). agentSocketHostPath defaults to the SPIRE-agent node socket; set
+it "" when the Workload API is reachable another way (the emptyDir mount is
+then omitted and agentAddress must point somewhere the pod can reach).
+*/}}
+{{- define "atf.spiffeHelperContainer" -}}
+{{- $spiffe := .spiffe -}}
+- name: spiffe-helper
+  image: {{ printf "%s/%s@%s" .ctx.Values.global.image.registry $spiffe.image.repository $spiffe.image.digest | quote }}
+  imagePullPolicy: {{ .ctx.Values.image.pullPolicy | default .ctx.Values.global.image.pullPolicy }}
+  securityContext:
+    {{- include "atf.containerSecurityContext" .ctx | nindent 4 }}
+  args:
+    - "-config"
+    - "/etc/atf/spiffe-helper/helper.conf"
+  volumeMounts:
+    - name: spiffe-svid
+      mountPath: /etc/atf/spiffe
+    - name: spiffe-helper-config
+      mountPath: /etc/atf/spiffe-helper
+      readOnly: true
+    {{- with $spiffe.agentSocketHostPath | default "/run/spire/sockets" }}
+    - name: spiffe-agent-socket
+      mountPath: {{ . }}
+      readOnly: true
+    {{- end }}
+{{- end -}}
+
+{{/*
+Volumes the SPIFFE helper needs: the shared emptyDir (service reads, helper
+writes) and the rendered helper config (see atf.spiffeHelperConfig). The
+agent socket hostPath is optional — see atf.spiffeHelperContainer.
+*/}}
+{{- define "atf.spiffeHelperVolumes" -}}
+{{- $spiffe := .spiffe -}}
+- name: spiffe-svid
+  emptyDir: {}
+- name: spiffe-helper-config
+  configMap:
+    name: {{ printf "%s-spiffe-helper" (include "atf.fullname" (dict "ctx" .ctx "name" .name)) }}
+    defaultMode: 420
+{{- with $spiffe.agentSocketHostPath | default "/run/spire/sockets" }}
+- name: spiffe-agent-socket
+  hostPath:
+    path: {{ . }}
+    type: "Socket"
+{{- end }}
+{{- end -}}
+
+{{/*
+spiffe-helper HCL config (ADR 0070 (b)). Daemon mode with the file-watcher is
+the upstream-recommended shape: the helper keeps running, renews the SVID
+before expiry, and replaces the files atomically — which is exactly the
+file-replacement rotation every ATF service hot-reloads. The file
+names match what atf.defaultEnv wires as TLS_CERT_FILE/TLS_KEY_FILE; the
+bundle is the trust bundle the mTLS listener verifies against.
+*/}}
+{{- define "atf.spiffeHelperConfig" -}}
+{{- $spiffe := .spiffe -}}
+{{- $agentAddress := $spiffe.agentAddress | default "/run/spire/sockets/agent.sock" -}}
+# Rendered by the ATF Helm chart — do not edit; change the values instead.
+# spiffe-helper (https://github.com/spiffe/spiffe-helper) in daemon mode with
+# the file watcher: it fetches the pod's SVID from the SPIRE agent, renews it
+# before expiry, and replaces the files in cert_dir atomically. Every ATF
+# service watches its TLS files and swaps the listener context without a
+# restart (ADR 0070 (b)), so no cmd/pid_file_name/renew_signal here.
+agent_address = "{{ $agentAddress }}"
+cert_dir = "/etc/atf/spiffe"
+svid_file_name = "svid.pem"
+svid_key_file_name = "svid_key.pem"
+svid_bundle_file_name = "bundle.pem"
+# The service reads these as the same unprivileged uid (65532) the helper
+# runs as; the key stays owner-only.
+cert_file_mode = 0644
+key_file_mode = 0600
+{{- end -}}
+
+{{/*
 Rendering of the common Deployment. Parameters (dict):
   ctx              subchart root context
   name             component name
@@ -255,6 +396,13 @@ Rendering of the common Deployment. Parameters (dict):
   readinessPath    readiness probe path
   extraVolumes     optional additional volume specs (YAML string)
   extraMounts      optional additional volumeMount specs (YAML string)
+  extraEnv         optional additional env entries for the main container,
+                   rendered before .Values.extraEnv so an operator's own
+                   entry of the same name wins (YAML list string)
+  extraContainers  optional additional containers for the pod, rendered after
+                   the main container (YAML string, list items at the
+                   container indentation). Used by the Runtime's sandbox
+                   runner sidecar (ADR 0064); no other chart passes it.
 
 Beyond these chart-internal mounts, every service also renders its own
 .Values.extraVolumes / .Values.extraVolumeMounts (YAML strings), which is how
@@ -265,17 +413,27 @@ variables (ADR 0040) without the chart learning anything about its content.
 {{- $ctx := .ctx -}}
 {{- $c := .name -}}
 {{- $root := dict "ctx" $ctx "Component" $c "Values" $ctx.Values -}}
+{{- include "atf.validateTls" (dict "name" $c "tls" $ctx.Values.config.tls) -}}
 {{/* Direct service TLS flips the kubelet probes to HTTPS (kubelet does not
 verify probe certificates, so no CA wiring is needed here). Client
 verification (TLS_CLIENT_CA_FILE) is deliberately NOT wired by the chart:
 kubelet httpGet probes cannot present client certificates, so enabling mTLS
-on the probe port would fail every probe — see DEPLOYMENT.md. */}}
+on the probe port would fail every probe — see DEPLOYMENT.md. With
+config.tls.mtls (which requires the SPIFFE helper) the probes become exec
+probes: kubelet runs them inside the pod, and the in-pod fetch presents the
+pod's own SVID from the helper's directory, so mTLS holds on the probe port
+too. */}}
 {{- $probeScheme := "HTTP" -}}
-{{- with $ctx.Values.config.tls -}}
-{{- if .secretName -}}
+{{- $tls := $ctx.Values.config.tls -}}
+{{- if $tls -}}
+{{- if $tls.secretName -}}
+{{- $probeScheme = "HTTPS" -}}
+{{- end -}}
+{{- if $tls.spiffe -}}
 {{- $probeScheme = "HTTPS" -}}
 {{- end -}}
 {{- end -}}
+{{- $mtlsProbes := and $tls $tls.mtls -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -347,6 +505,9 @@ spec:
               containerPort: {{ $ctx.Values.containerPort }}
           env:
             {{- include "atf.defaultEnv" $root | trim | nindent 12 }}
+            {{- with .extraEnv }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with $ctx.Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -361,6 +522,33 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           {{- end }}
+          {{- if $mtlsProbes }}
+          # mTLS probes: kubelet's own HTTP(S) probes cannot present a client
+          # certificate, so they run as exec probes inside the pod instead.
+          # The in-pod fetch presents the pod's own SVID (the helper's files)
+          # and trusts the trust bundle, so it passes the mTLS listener.
+          # Verified against Bun.serve (requestCert + rejectUnauthorized).
+          livenessProbe:
+            exec:
+              command:
+                - /usr/local/bin/bun
+                - "-e"
+                - {{ printf "const t=require('node:fs');const p=await fetch('https://127.0.0.1:%v%s',{tls:{cert:t.readFileSync('/etc/atf/spiffe/svid.pem'),key:t.readFileSync('/etc/atf/spiffe/svid_key.pem'),ca:t.readFileSync('/etc/atf/spiffe/bundle.pem')}});process.exit(p.ok?0:1)" (int $ctx.Values.containerPort) .livenessPath | quote }}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          readinessProbe:
+            exec:
+              command:
+                - /usr/local/bin/bun
+                - "-e"
+                - {{ printf "const t=require('node:fs');const p=await fetch('https://127.0.0.1:%v%s',{tls:{cert:t.readFileSync('/etc/atf/spiffe/svid.pem'),key:t.readFileSync('/etc/atf/spiffe/svid_key.pem'),ca:t.readFileSync('/etc/atf/spiffe/bundle.pem')}});process.exit(p.ok?0:1)" (int $ctx.Values.containerPort) .readinessPath | quote }}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          {{- else }}
           livenessProbe:
             httpGet:
               path: {{ .livenessPath }}
@@ -379,6 +567,7 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 3
+          {{- end }}
           resources:
             requests:
               {{- toYaml $ctx.Values.resources.requests | nindent 14 }}
@@ -386,20 +575,50 @@ spec:
               {{- toYaml $ctx.Values.resources.limits | nindent 14 }}
           volumeMounts:
             {{- include "atf.volumeMounts" $ctx | nindent 12 }}
+            {{- if $tls }}{{- if $tls.spiffe }}
+            - name: spiffe-svid
+              mountPath: /etc/atf/spiffe
+              readOnly: true
+            {{- end }}{{- end }}
             {{- with .extraMounts }}
             {{- . | nindent 12 }}
             {{- end }}
             {{- with $ctx.Values.extraVolumeMounts }}
             {{- . | nindent 12 }}
             {{- end }}
+      {{- if $tls }}{{- if $tls.spiffe }}
+      # The SPIFFE helper runs alongside the service (ADR 0070 (b)); the pod
+      # is not Ready until both containers pass, so traffic only arrives once
+      # the SVID files exist.
+      {{- include "atf.spiffeHelperContainer" (dict "ctx" $ctx "spiffe" $tls.spiffe) | nindent 8 }}
+      {{- end }}{{- end }}
+        {{- with .extraContainers }}
+        {{- . | nindent 8 }}
+        {{- end }}
       volumes:
         {{- include "atf.volumes" $ctx | nindent 8 }}
+        {{- if $tls }}{{- if $tls.spiffe }}
+        {{- include "atf.spiffeHelperVolumes" (dict "ctx" $ctx "name" $c "spiffe" $tls.spiffe) | nindent 8 }}
+        {{- end }}{{- end }}
         {{- with .extraVolumes }}
         {{- . | nindent 8 }}
         {{- end }}
         {{- with $ctx.Values.extraVolumes }}
         {{- . | nindent 8 }}
         {{- end }}
+{{- if $tls }}{{- if $tls.spiffe }}
+---
+# spiffe-helper configuration for this component (see atf.spiffeHelperConfig).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-spiffe-helper" (include "atf.fullname" (dict "ctx" $ctx "name" $c)) }}
+  labels:
+    {{- include "atf.labels" (dict "ctx" $ctx "name" $c) | nindent 4 }}
+data:
+  helper.conf: |
+    {{- include "atf.spiffeHelperConfig" (dict "spiffe" $tls.spiffe) | nindent 4 }}
+{{- end }}{{- end }}
 {{- end -}}
 
 {{/*

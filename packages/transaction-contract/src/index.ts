@@ -3,6 +3,8 @@
 
 import { z } from "zod";
 
+/** Canonical wire name of this contract (ADR 0066 decision 2). */
+export const TRANSACTION_CONTRACT_NAME = "atf-transaction" as const;
 export const TRANSACTION_CONTRACT_VERSION = "1.0.0" as const;
 export const TransactionV1Schema = z.object({
   version: z.literal(TRANSACTION_CONTRACT_VERSION),
@@ -29,6 +31,33 @@ export const DelegationHopSchema = z.object({
   scopes: z.array(z.string()),
   delegatedAt: z.number(),
 });
+/**
+ * Sender constraint (RFC 7800 `cnf`). `x5t#S256` is the base64url SHA-256 of
+ * the mTLS client certificate the minting workload presents (RFC 8705);
+ * `jkt` is the JWK thumbprint of a DPoP key (RFC 7638, reserved for the DPoP
+ * binding). A token without `cnf` is an ordinary bearer token.
+ */
+export const TransactionConfirmationSchema = z.object({
+  "x5t#S256": z.string().min(1).optional(),
+  jkt: z.string().min(1).optional(),
+});
+/**
+ * The approver rule a Runtime requires for the approval of the gated action
+ * this envelope belongs to (ADR 0060). The Gate takes the maximum
+ * of its own matching rule and this transmitted one — a caller can demand
+ * MORE separation, never less. Optional: envelopes without it (every older
+ * issuer, and the base schema strips unknown keys) verify unchanged.
+ */
+export const RequiredApproverRuleSchema = z.object({
+  approvers: z.union([
+    z.literal("self"),
+    z.literal("other"),
+    z.object({ min: z.number().int().min(2).max(5) }).strict(),
+  ]),
+  scopes: z.array(z.string().min(1)).default([]),
+});
+export type RequiredApproverRule = z.infer<typeof RequiredApproverRuleSchema>;
+
 const TransactionEnvelopeBaseSchema = z.object({
   version: z.literal(TRANSACTION_ENVELOPE_PROTOCOL_VERSION),
   iss: z.string().min(1),
@@ -50,6 +79,8 @@ const TransactionEnvelopeBaseSchema = z.object({
   dataClassification: z.string().optional(),
   actionContractHash: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
   evidenceContractHash: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+  cnf: TransactionConfirmationSchema.optional(),
+  requiredApproverRule: RequiredApproverRuleSchema.optional(),
   budget: TransactionBudgetSchema,
   delegationChain: z.array(DelegationHopSchema),
 });

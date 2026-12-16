@@ -55,6 +55,15 @@ import {
   type FlowReleaseReceipt,
 } from "../apps/runtime/src/eval/flow-release.ts";
 import { signCitationImpact } from "../apps/runtime/src/compliance/citation-impact.ts";
+import { parseTimestampResponse } from "../packages/security-kit/src/tsa/client.ts";
+import type { FlowDefinition } from "../apps/runtime/src/types/flow.ts";
+import {
+  aibomContentDigest,
+  aibomSerialNumberFromDigest,
+  buildFlowAibom,
+  signFlowAibom,
+} from "../apps/runtime/src/compliance/aibom.ts";
+import { computeFlowDigest } from "../apps/runtime/src/graph/flow-revision.ts";
 
 const CLI = join(import.meta.dir, "atf-verify.ts");
 // A fixed 32-byte Ed25519 seed (base64) so the kid is deterministic.
@@ -389,7 +398,7 @@ describe("atf-verify CLI", () => {
     const r1 = await runCli([]);
     expect(r1.exit).toBe(2);
     expect(r1.stderr).toContain(
-      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact or --audit-export is required",
+      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom or --c2pa is required",
     );
     const a = await makeArtifacts("r-usage");
     const r2 = await runCli(["--receipt", a.receiptPath, "--jwks", "/nope/x"]);
@@ -1850,5 +1859,873 @@ describe("a Transparent Statement (RFC 9943)", () => {
     const bad = await runCli(["--receipt", await write(new Uint8Array(32)), "--jwks", jwks]);
     expect(bad.stdout).toContain("INVALID (ML-DSA-65)");
     expect(bad.exit).toBe(1);
+  });
+});
+
+describe("atf-verify quorum re-check (ADR 0060 point 7)", () => {
+  // A receipt whose sealed rule + votes the CLI re-evaluates on the salted
+  // commitments. Identities are opaque digests here — the point is that the
+  // relations (one vote per principal, deny-wins) hold without disclosure.
+  async function makeApprovalArtifacts(
+    receiptId: string,
+    approvals: DecisionReceiptPayload["approvals"],
+  ): Promise<{ receiptPath: string; jwksPath: string }> {
+    const key = await parseReceiptSigningKey(SEED_B64);
+    const payload = { ...fixturePayload(receiptId), approvals };
+    const signed = await signReceiptPayload(payload, key.privateKey, key.kid);
+    const dir = await mkdtemp(join(tmpdir(), "atf-verify-quorum-"));
+    const receiptPath = join(dir, "receipt.json");
+    const jwksPath = join(dir, "jwks.json");
+    await writeFile(
+      receiptPath,
+      JSON.stringify({
+        receipt_id: receiptId,
+        cose_base64: base64UrlEncode(signed.coseBytes),
+        payload: {},
+      }),
+    );
+    await writeFile(
+      jwksPath,
+      JSON.stringify({ keys: [{ ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" }] }),
+    );
+    return { receiptPath, jwksPath };
+  }
+
+  const rule = { approvers: { min: 2 } as const, scopes: [] };
+  const requester = { subject: "0".repeat(64), ids: [], tenant: "t1" };
+  const vote = (subject: string, decision: "approved" | "denied") => ({
+    subject,
+    ids: [],
+    tenant: "t1",
+    scopes: [],
+    decision,
+    at: "2026-01-01T00:00:00.000Z",
+  });
+
+  async function run(approvals: DecisionReceiptPayload["approvals"]) {
+    const a = await makeApprovalArtifacts("r-q", approvals);
+    const r = await runCli(["--receipt", a.receiptPath, "--jwks", a.jwksPath, "--json"]);
+    return {
+      exit: r.exit,
+      approvals: (JSON.parse(r.stdout) as { approvals: {
+        valid: boolean;
+        present: boolean;
+        checked: number;
+        satisfied: number;
+        errors: string[];
+      } }).approvals,
+    };
+  }
+
+  it("accepts an approval whose sealed votes settle a min:2 rule", async () => {
+    const { exit, approvals } = await run([
+      {
+        id: "appr-1",
+        approved: true,
+        tool: "erp/pay",
+        approver: "Bob",
+        evidence_hash: "a".repeat(64),
+        rule,
+        requester,
+        decisions: [vote("1".repeat(64), "approved"), vote("2".repeat(64), "approved")],
+      },
+    ]);
+    expect(exit).toBe(0);
+    expect(approvals).toMatchObject({ valid: true, present: true, checked: 1, satisfied: 1 });
+    expect(approvals.errors).toEqual([]);
+  });
+
+  it("rejects an approval recorded as approved on an unsettled quorum", async () => {
+    const { exit, approvals } = await run([
+      {
+        id: "appr-1",
+        approved: true,
+        tool: "erp/pay",
+        approver: "Ann",
+        evidence_hash: "a".repeat(64),
+        rule,
+        requester,
+        decisions: [vote("1".repeat(64), "approved")],
+      },
+    ]);
+    expect(exit).toBe(1);
+    expect(approvals.valid).toBe(false);
+    expect(approvals.errors.join(" ")).toContain("never settle the rule");
+    expect(approvals.errors.join(" ")).toContain("min:2");
+    expect(approvals.errors.join(" ")).toContain("1 of 2");
+  });
+
+  it("rejects an approval recorded as approved whose sealed votes deny it", async () => {
+    const { exit, approvals } = await run([
+      {
+        id: "appr-1",
+        approved: true,
+        tool: "erp/pay",
+        approver: "Bob",
+        evidence_hash: "a".repeat(64),
+        rule,
+        requester,
+        decisions: [
+          vote("1".repeat(64), "approved"),
+          vote("2".repeat(64), "denied"),
+        ],
+      },
+    ]);
+    expect(exit).toBe(1);
+    expect(approvals.valid).toBe(false);
+    expect(approvals.errors.join(" ")).toContain("contain a denial");
+  });
+
+  it("accepts a denial that its sealed votes settle (deny-wins)", async () => {
+    const { exit, approvals } = await run([
+      {
+        id: "appr-1",
+        approved: false,
+        tool: "erp/pay",
+        approver: "Ann",
+        evidence_hash: "a".repeat(64),
+        rule,
+        requester,
+        decisions: [vote("1".repeat(64), "denied")],
+      },
+    ]);
+    expect(exit).toBe(0);
+    expect(approvals).toMatchObject({ valid: true, present: true, checked: 1, satisfied: 1 });
+  });
+
+  it("counts a two-vote principal once so a min:2 quorum stays unsettled", async () => {
+    // Same subject twice: dedup leaves one eligible approval, so the recorded
+    // "approved" outcome is not settled — the double vote is not two people.
+    const { exit, approvals } = await run([
+      {
+        id: "appr-1",
+        approved: true,
+        tool: "erp/pay",
+        approver: "Ann",
+        evidence_hash: "a".repeat(64),
+        rule,
+        requester,
+        decisions: [vote("1".repeat(64), "approved"), vote("1".repeat(64), "approved")],
+      },
+    ]);
+    expect(exit).toBe(1);
+    expect(approvals.valid).toBe(false);
+    expect(approvals.errors.join(" ")).toContain("1 of 2");
+  });
+
+  it("reports no approvals for a receipt that sealed none", async () => {
+    const { exit, approvals } = await run([]);
+    expect(exit).toBe(0);
+    expect(approvals).toEqual({ valid: true, present: false, checked: 0, satisfied: 0, errors: [] });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// --aibom
+// ---------------------------------------------------------------------------
+
+// A synthetic flow (same shape as the AI-BOM unit tests) — no real customer
+// data, no real model endpoints.
+function aibomFixtureFlow(): FlowDefinition {
+  return {
+    id: "claims-flow",
+    name: "Claims",
+    description: "Answers claims questions",
+    metadata: { version: "3.1" },
+    dataClasses: ["personal"],
+    nodes: [
+      {
+        id: "answer",
+        type: "llm",
+        llm: { provider: "openai", model: "gpt-4o-mini" },
+        systemPrompt: "You answer claims questions.",
+      },
+      {
+        id: "retrieve",
+        type: "retrieval",
+        config: { collection: "case-docs", topK: 6 },
+      },
+    ],
+    edges: [],
+  };
+}
+
+interface AibomArtifacts {
+  dir: string;
+  aibomPath: string;
+  jwksPath: string;
+  kid: string;
+  contentDigest: string;
+  doc: Record<string, unknown>;
+}
+
+async function makeAibomArtifacts(
+  label: string,
+): Promise<AibomArtifacts> {
+  const dir = await mkdtemp(join(tmpdir(), `atf-verify-aibom-${label}-`));
+  const key = parseEvidenceSigningKey(SEED_B64);
+  if (key === undefined) throw new Error("fixture signing key missing");
+  const flow = aibomFixtureFlow();
+  const doc = signFlowAibom(
+    buildFlowAibom({
+      flow,
+      timestamp: "2026-12-14T10:00:00.000Z",
+      serialNumber: aibomSerialNumberFromDigest(computeFlowDigest(flow)),
+    }),
+    key,
+  );
+  const aibomPath = join(dir, "aibom.json");
+  await writeFile(aibomPath, JSON.stringify(doc));
+  // The JWKS carries both keys the mode can encounter: the AI-BOM evidence
+  // key (picked via signature.keyId) and the receipt COSE key (picked via the
+  // protected header kid) for --receipt cross-checks.
+  const receiptKey = await parseReceiptSigningKey(SEED_B64);
+  const jwksPath = join(dir, "jwks.json");
+  await writeFile(
+    jwksPath,
+    JSON.stringify({
+      keys: [
+        { ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" },
+        { ...receiptKey.jwk, kid: receiptKey.kid, alg: "EdDSA", use: "sig" },
+      ],
+    }),
+  );
+  return {
+    dir,
+    aibomPath,
+    jwksPath,
+    kid: key.kid,
+    contentDigest: aibomContentDigest(doc),
+    doc: doc as unknown as Record<string, unknown>,
+  };
+}
+
+/** Write a decision receipt whose payload binds `aibomDigest` (or none). */
+async function writeAibomCrossReceipt(
+  dir: string,
+  aibomDigest: string | undefined,
+): Promise<string> {
+  const key = await parseReceiptSigningKey(SEED_B64);
+  const payload: DecisionReceiptPayload = {
+    ...fixturePayload("r-aibom"),
+    ...(aibomDigest !== undefined ? { aibom_digest: aibomDigest } : {}),
+  };
+  const signed = await signReceiptPayload(payload, key.privateKey, key.kid);
+  const path = join(dir, "cross-receipt.json");
+  await writeFile(
+    path,
+    JSON.stringify({
+      receipt_id: "r-aibom",
+      cose_base64: base64UrlEncode(signed.coseBytes),
+      payload: {},
+    }),
+  );
+  return path;
+}
+
+describe("atf-verify --aibom", () => {
+  it("verifies a valid signed AI-BOM (exit 0)", async () => {
+    const a = await makeAibomArtifacts("ok");
+    const r = await runCli(["--aibom", a.aibomPath, "--jwks", a.jwksPath, "--json"]);
+    expect(r.exit).toBe(0);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      mode: string;
+      flow_id: string | null;
+      serial_number: string | null;
+      content_digest: string | null;
+      digest_match: boolean | null;
+      kid: string | null;
+      signature_valid: boolean;
+    };
+    expect(report.valid).toBe(true);
+    expect(report.mode).toBe("aibom");
+    expect(report.flow_id).toBe("claims-flow");
+    expect(report.serial_number).toMatch(/^urn:uuid:/);
+    expect(report.content_digest).toBe(a.contentDigest);
+    expect(report.digest_match).toBeNull();
+    expect(report.kid).toBe(a.kid);
+    expect(report.signature_valid).toBe(true);
+  });
+
+  it("prints a human-readable report without --json", async () => {
+    const a = await makeAibomArtifacts("text");
+    const r = await runCli(["--aibom", a.aibomPath, "--jwks", a.jwksPath]);
+    expect(r.exit).toBe(0);
+    expect(r.stdout).toContain("RESULT: VALID");
+    expect(r.stdout).toContain("claims-flow");
+  });
+
+  it("fails on a tampered component (exit 1)", async () => {
+    const a = await makeAibomArtifacts("tamper");
+    const tampered = JSON.parse(JSON.stringify(a.doc)) as {
+      components: { name: string }[];
+    };
+    tampered.components[0].name = "evil-model";
+    const path = join(a.dir, "tampered.json");
+    await writeFile(path, JSON.stringify(tampered));
+    const r = await runCli(["--aibom", path, "--jwks", a.jwksPath]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+    expect(r.stderr).toContain("signature does not verify against this key");
+  });
+
+  it("rejects an unsigned document (exit 1)", async () => {
+    const a = await makeAibomArtifacts("unsigned");
+    const flow = aibomFixtureFlow();
+    const unsigned = buildFlowAibom({
+      flow,
+      timestamp: "2026-12-14T10:00:00.000Z",
+      serialNumber: aibomSerialNumberFromDigest(computeFlowDigest(flow)),
+    });
+    const path = join(a.dir, "unsigned.json");
+    await writeFile(path, JSON.stringify(unsigned));
+    // No signature.keyId to pick the key from, so the two-key JWKS needs --kid.
+    const r = await runCli([
+      "--aibom",
+      path,
+      "--jwks",
+      a.jwksPath,
+      "--kid",
+      a.kid,
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stderr).toContain("AI-BOM is not signed");
+  });
+
+  it("matches a receipt that binds the same content digest (exit 0)", async () => {
+    const a = await makeAibomArtifacts("match");
+    const receiptPath = await writeAibomCrossReceipt(a.dir, a.contentDigest);
+    const r = await runCli([
+      "--aibom",
+      a.aibomPath,
+      "--receipt",
+      receiptPath,
+      "--jwks",
+      a.jwksPath,
+      "--json",
+    ]);
+    expect(r.exit).toBe(0);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      receipt_digest: string | null;
+      digest_match: boolean | null;
+    };
+    expect(report.valid).toBe(true);
+    expect(report.receipt_digest).toBe(a.contentDigest);
+    expect(report.digest_match).toBe(true);
+  });
+
+  it("fails when the receipt binds a different digest (exit 1)", async () => {
+    const a = await makeAibomArtifacts("mismatch");
+    const receiptPath = await writeAibomCrossReceipt(
+      a.dir,
+      `sha256:${"f".repeat(64)}`,
+    );
+    const r = await runCli([
+      "--aibom",
+      a.aibomPath,
+      "--receipt",
+      receiptPath,
+      "--jwks",
+      a.jwksPath,
+      "--json",
+    ]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as {
+      digest_match: boolean | null;
+      errors: string[];
+    };
+    expect(report.digest_match).toBe(false);
+    expect(report.errors.join(" ")).toContain("does not match the receipt");
+  });
+
+  it("fails when the receipt carries no binding (exit 1)", async () => {
+    const a = await makeAibomArtifacts("unbound");
+    const receiptPath = await writeAibomCrossReceipt(a.dir, undefined);
+    const r = await runCli([
+      "--aibom",
+      a.aibomPath,
+      "--receipt",
+      receiptPath,
+      "--jwks",
+      a.jwksPath,
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stderr).toContain("carries no aibom_digest");
+  });
+
+  it("rejects mode-flag misuse and bad input (exit 2)", async () => {
+    const a = await makeAibomArtifacts("modes");
+    const both = await runCli([
+      "--aibom",
+      a.aibomPath,
+      "--bundle",
+      join(a.dir, "bundle.json"),
+      "--jwks",
+      a.jwksPath,
+    ]);
+    expect(both.exit).toBe(2);
+    expect(both.stderr).toContain("cannot be combined");
+
+    const missing = await runCli([
+      "--aibom",
+      join(a.dir, "nope.json"),
+      "--jwks",
+      a.jwksPath,
+    ]);
+    expect(missing.exit).toBe(2);
+    expect(missing.stderr).toContain("cannot read AI-BOM file");
+
+    const notJson = join(a.dir, "not-json.json");
+    await writeFile(notJson, "hello");
+    const bad = await runCli(["--aibom", notJson, "--jwks", a.jwksPath]);
+    expect(bad.exit).toBe(2);
+    expect(bad.stderr).toContain("AI-BOM file is not valid JSON");
+
+    const badSig = join(a.dir, "bad-sig.json");
+    await writeFile(badSig, JSON.stringify({ signature: "nope" }));
+    const sig = await runCli(["--aibom", badSig, "--jwks", a.jwksPath]);
+    expect(sig.exit).toBe(2);
+    expect(sig.stderr).toContain('malformed "signature" member');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// --tsa mode: offline RFC 3161 verification against the
+// security-kit OpenSSL fixtures (synthetic CA, deterministic token).
+// ---------------------------------------------------------------------------
+
+const TSA_DIR = join(
+  import.meta.dir,
+  "..",
+  "packages",
+  "security-kit",
+  "test",
+  "fixtures",
+  "tsa",
+);
+const TSA_ANCHORS = join(TSA_DIR, "ca.pem");
+const TSA_POLICY = "1.2.3.4.99999.1";
+
+/** The fixture token: base64 ContentInfo DER over payload.bin, as the
+ * Runtime stores it in AnchorTimestamp.token. */
+async function fixtureToken(): Promise<string> {
+  const resp = new Uint8Array(
+    await readFile(join(TSA_DIR, "resp.der")),
+  );
+  const raw = parseTimestampResponse(resp).timeStampTokenRaw;
+  if (raw === undefined) throw new Error("fixture resp.der carries no token");
+  return Buffer.from(raw).toString("base64");
+}
+
+/** SHA-256 (hex) over the fixture payload — the imprint the token covers. */
+async function fixtureImprintHex(): Promise<string> {
+  const payload = await readFile(join(TSA_DIR, "payload.bin"));
+  return createHash("sha256").update(payload).digest("hex");
+}
+
+interface TsaBundleArtifacts {
+  dir: string;
+  bundlePath: string;
+  jwksPath: string;
+}
+
+/** Sign a bundle whose embedded anchor status carries the given RFC 3161
+ * tokens over `tipHash` — the shape a TSA-enabled Runtime writes. */
+async function makeTsaBundleArtifacts(
+  label: string,
+  tipHash: string,
+  timestamps:
+    | { token: string; tsaUrl: string; stampedAt: string }[]
+    | undefined,
+): Promise<TsaBundleArtifacts> {
+  const key = parseEvidenceSigningKey(SEED_B64);
+  if (key === undefined) throw new Error("fixture: evidence key parse failed");
+  const bundle = buildEvidenceBundle(fixtureCard(`exec-${label}`), {
+    auditAnchor: {
+      active: true,
+      verified: true,
+      latest: {
+        uptoId: 5,
+        tipHash,
+        signature: "sig",
+        anchoredAt: "2026-12-14T17:00:00.000Z",
+        ...(timestamps !== undefined ? { timestamps } : {}),
+      },
+    },
+    now: () => 1_767_225_600_000,
+  });
+  const signed = signEvidenceBundle(bundle, key);
+  const dir = await mkdtemp(join(tmpdir(), "atf-verify-tsa-"));
+  const bundlePath = join(dir, "bundle.json");
+  const jwksPath = join(dir, "jwks.json");
+  await writeFile(bundlePath, JSON.stringify(signed));
+  await writeFile(
+    jwksPath,
+    JSON.stringify({
+      keys: [{ ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" }],
+    }),
+  );
+  return { dir, bundlePath, jwksPath };
+}
+
+describe("atf-verify --tsa", () => {
+  it("verifies a fixture token over the bundle's anchor tip hash (exit 0)", async () => {
+    const a = await makeTsaBundleArtifacts("ok", await fixtureImprintHex(), [
+      {
+        token: await fixtureToken(),
+        tsaUrl: "https://tsa.example.invalid/timestamp",
+        stampedAt: "2026-12-14T17:20:29.000Z",
+      },
+    ]);
+    const r = await runCli([
+      "--bundle",
+      a.bundlePath,
+      "--jwks",
+      a.jwksPath,
+      "--tsa",
+      "--tsa-anchors",
+      TSA_ANCHORS,
+      "--tsa-policy",
+      TSA_POLICY,
+      "--json",
+    ]);
+    expect(r.exit).toBe(0);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      tsa?: { valid: boolean; tokens: { valid: boolean; tsa_url: string }[] };
+    };
+    expect(report.valid).toBe(true);
+    expect(report.tsa?.valid).toBe(true);
+    expect(report.tsa?.tokens.length).toBe(1);
+    expect(report.tsa?.tokens[0]?.valid).toBe(true);
+    expect(report.tsa?.tokens[0]?.tsa_url).toBe(
+      "https://tsa.example.invalid/timestamp",
+    );
+  });
+
+  it("prints the token verdict in text mode", async () => {
+    const a = await makeTsaBundleArtifacts("text", await fixtureImprintHex(), [
+      {
+        token: await fixtureToken(),
+        tsaUrl: "https://tsa.example.invalid/timestamp",
+        stampedAt: "2026-12-14T17:20:29.000Z",
+      },
+    ]);
+    const r = await runCli([
+      "--bundle",
+      a.bundlePath,
+      "--jwks",
+      a.jwksPath,
+      "--tsa",
+      "--tsa-anchors",
+      TSA_ANCHORS,
+    ]);
+    expect(r.exit).toBe(0);
+    expect(r.stdout).toContain("tsa:          VALID (1 token(s))");
+    expect(r.stdout).toContain(
+      "VALID https://tsa.example.invalid/timestamp genTime 2026-12-14T17:20:29.000Z",
+    );
+  });
+
+  it("leaves the report byte-identical without --tsa (ADR 0068)", async () => {
+    const a = await makeTsaBundleArtifacts("d03", await fixtureImprintHex(), [
+      {
+        token: await fixtureToken(),
+        tsaUrl: "https://tsa.example.invalid/timestamp",
+        stampedAt: "2026-12-14T17:20:29.000Z",
+      },
+    ]);
+    const r = await runCli(["--bundle", a.bundlePath, "--jwks", a.jwksPath, "--json"]);
+    expect(r.exit).toBe(0);
+    const report = JSON.parse(r.stdout) as Record<string, unknown>;
+    expect(Object.keys(report)).not.toInclude("tsa");
+    expect(r.stdout).not.toContain("tsa:");
+  });
+
+  it("fails on a wrong policy OID (exit 1, policy_mismatch)", async () => {
+    const a = await makeTsaBundleArtifacts("policy", await fixtureImprintHex(), [
+      {
+        token: await fixtureToken(),
+        tsaUrl: "https://tsa.example.invalid/timestamp",
+        stampedAt: "2026-12-14T17:20:29.000Z",
+      },
+    ]);
+    const r = await runCli([
+      "--bundle",
+      a.bundlePath,
+      "--jwks",
+      a.jwksPath,
+      "--tsa",
+      "--tsa-anchors",
+      TSA_ANCHORS,
+      "--tsa-policy",
+      "1.2.3.4.99999.2",
+      "--json",
+    ]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      tsa: { valid: boolean; tokens: { valid: boolean; reason?: string }[] };
+    };
+    expect(report.valid).toBe(false);
+    expect(report.tsa.valid).toBe(false);
+    expect(report.tsa.tokens[0]?.reason).toBe("policy_mismatch");
+  });
+
+  it("fails on a manipulated token (exit 1)", async () => {
+    const resp = new Uint8Array(
+      await readFile(join(TSA_DIR, "resp-manipulated.der")),
+    );
+    const raw = parseTimestampResponse(resp).timeStampTokenRaw;
+    if (raw === undefined) throw new Error("fixture resp-manipulated.der has no token");
+    const a = await makeTsaBundleArtifacts("manip", await fixtureImprintHex(), [
+      {
+        token: Buffer.from(raw).toString("base64"),
+        tsaUrl: "https://tsa.example.invalid/timestamp",
+        stampedAt: "2026-12-14T17:20:29.000Z",
+      },
+    ]);
+    const r = await runCli([
+      "--bundle",
+      a.bundlePath,
+      "--jwks",
+      a.jwksPath,
+      "--tsa",
+      "--tsa-anchors",
+      TSA_ANCHORS,
+      "--json",
+    ]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as {
+      tsa: { valid: boolean; tokens: { valid: boolean; reason?: string }[] };
+    };
+    expect(report.tsa.valid).toBe(false);
+    // The fixture flips a genTime digit inside TSTInfo: the sealed
+    // messageDigest no longer matches.
+    expect(report.tsa.tokens[0]?.reason).toBe("message_digest_mismatch");
+  });
+
+  it("fails when the token covers a different hash (exit 1, imprint_mismatch)", async () => {
+    const a = await makeTsaBundleArtifacts("imprint", "f".repeat(64), [
+      {
+        token: await fixtureToken(),
+        tsaUrl: "https://tsa.example.invalid/timestamp",
+        stampedAt: "2026-12-14T17:20:29.000Z",
+      },
+    ]);
+    const r = await runCli([
+      "--bundle",
+      a.bundlePath,
+      "--jwks",
+      a.jwksPath,
+      "--tsa",
+      "--tsa-anchors",
+      TSA_ANCHORS,
+      "--json",
+    ]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as {
+      tsa: { tokens: { reason?: string }[] };
+    };
+    expect(report.tsa.tokens[0]?.reason).toBe("imprint_mismatch");
+  });
+
+  it("fails when --tsa is requested but the artifact carries no tokens (exit 1)", async () => {
+    const a = await makeTsaBundleArtifacts("empty", await fixtureImprintHex(), undefined);
+    const r = await runCli([
+      "--bundle",
+      a.bundlePath,
+      "--jwks",
+      a.jwksPath,
+      "--tsa",
+      "--tsa-anchors",
+      TSA_ANCHORS,
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stderr).toContain("carries no timestamp tokens");
+  });
+
+  it("verifies anchor tokens against the anchor tip hash (exit 1, imprint)", async () => {
+    // A fully valid anchor+token pair would need a chain tip equal to the
+    // fixture imprint, which the in-memory chain cannot produce; this proves
+    // the anchor path wires the tip hash through as the expected imprint.
+    const a = await makeAuditArtifacts("tsa-anchor");
+    const tip = a.records[a.records.length - 1];
+    if (tip === undefined) throw new Error("fixture missing tip");
+    const anchor = signAuditAnchor(tip, a.key);
+    const withTokens = {
+      ...anchor,
+      timestamps: [
+        {
+          token: await fixtureToken(),
+          tsaUrl: "https://tsa.example.invalid/timestamp",
+          stampedAt: "2026-12-14T17:20:29.000Z",
+        },
+      ],
+    };
+    const anchorPath = join(a.dir, "anchors.jsonl");
+    await writeFile(anchorPath, JSON.stringify(withTokens) + "\n");
+    const r = await runCli([
+      "--audit-export",
+      a.exportPath,
+      "--anchor",
+      anchorPath,
+      "--jwks",
+      a.jwksPath,
+      "--tsa",
+      "--tsa-anchors",
+      TSA_ANCHORS,
+      "--json",
+    ]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as {
+      anchor_status: string;
+      tsa: { valid: boolean; tokens: { valid: boolean; reason?: string }[] };
+    };
+    // The anchor signature itself verifies; only the token does not cover this tip.
+    expect(report.anchor_status).toBe("valid");
+    expect(report.tsa.valid).toBe(false);
+    expect(report.tsa.tokens[0]?.reason).toBe("imprint_mismatch");
+  });
+
+  it("fails an anchor without tokens when --tsa is set (exit 1)", async () => {
+    const a = await makeAuditArtifacts("tsa-anchor-empty");
+    const tip = a.records[a.records.length - 1];
+    if (tip === undefined) throw new Error("fixture missing tip");
+    const anchor = signAuditAnchor(tip, a.key);
+    const anchorPath = join(a.dir, "anchors.jsonl");
+    await writeFile(anchorPath, JSON.stringify(anchor) + "\n");
+    const r = await runCli([
+      "--audit-export",
+      a.exportPath,
+      "--anchor",
+      anchorPath,
+      "--jwks",
+      a.jwksPath,
+      "--tsa",
+      "--tsa-anchors",
+      TSA_ANCHORS,
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stderr).toContain("carries no timestamp tokens");
+  });
+
+  it("checks tree-head tokens in proof mode (exit 1, imprint)", async () => {
+    // The fixture token cannot cover a freshly sealed head either; this
+    // proves the proof path parses tree_head.timestamps and checks them.
+    const a = await makeArtifacts("r-tsa-proof");
+    const proof = JSON.parse(await readFile(a.proofPath, "utf8")) as {
+      receipt_id: string;
+      proof: unknown;
+      tree_head: Record<string, unknown>;
+    };
+    proof.tree_head.timestamps = [
+      {
+        token_base64: await fixtureToken(),
+        tsa_url: "https://tsa.example.invalid/timestamp",
+        stamped_at: "2026-12-14T17:20:29.000Z",
+      },
+    ];
+    const proofPath = join(a.dir, "proof-tsa.json");
+    await writeFile(proofPath, JSON.stringify(proof));
+    const r = await runCli([
+      "--receipt",
+      a.receiptPath,
+      "--jwks",
+      a.jwksPath,
+      "--proof",
+      proofPath,
+      "--tsa",
+      "--tsa-anchors",
+      TSA_ANCHORS,
+      "--json",
+    ]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as {
+      inclusion: { valid: boolean; head_signature_valid: boolean };
+      tsa: { valid: boolean; tokens: { reason?: string }[] };
+    };
+    // Inclusion itself stays valid — only the stamp does not match the head.
+    expect(report.inclusion.valid).toBe(true);
+    expect(report.inclusion.head_signature_valid).toBe(true);
+    expect(report.tsa.valid).toBe(false);
+    expect(report.tsa.tokens[0]?.reason).toBe("imprint_mismatch");
+  });
+
+  it("rejects bad --tsa flag combinations (exit 2)", async () => {
+    const a = await makeTsaBundleArtifacts("usage", "a".repeat(64), undefined);
+
+    const noAnchors = await runCli([
+      "--bundle",
+      a.bundlePath,
+      "--jwks",
+      a.jwksPath,
+      "--tsa",
+    ]);
+    expect(noAnchors.exit).toBe(2);
+    expect(noAnchors.stderr).toContain("--tsa needs --tsa-anchors");
+
+    const anchorsOnly = await runCli([
+      "--bundle",
+      a.bundlePath,
+      "--jwks",
+      a.jwksPath,
+      "--tsa-anchors",
+      TSA_ANCHORS,
+    ]);
+    expect(anchorsOnly.exit).toBe(2);
+    expect(anchorsOnly.stderr).toContain("--tsa-anchors is only valid with --tsa");
+
+    const policyOnly = await runCli([
+      "--bundle",
+      a.bundlePath,
+      "--jwks",
+      a.jwksPath,
+      "--tsa-policy",
+      TSA_POLICY,
+    ]);
+    expect(policyOnly.exit).toBe(2);
+    expect(policyOnly.stderr).toContain("--tsa-policy is only valid with --tsa");
+
+    const receiptNoProof = await makeArtifacts("r-tsa-usage");
+    const rp = await runCli([
+      "--receipt",
+      receiptNoProof.receiptPath,
+      "--jwks",
+      receiptNoProof.jwksPath,
+      "--tsa",
+      "--tsa-anchors",
+      TSA_ANCHORS,
+    ]);
+    expect(rp.exit).toBe(2);
+    expect(rp.stderr).toContain("--tsa is only valid with");
+
+    const missingAnchors = await runCli([
+      "--bundle",
+      a.bundlePath,
+      "--jwks",
+      a.jwksPath,
+      "--tsa",
+      "--tsa-anchors",
+      join(a.dir, "nope.pem"),
+    ]);
+    expect(missingAnchors.exit).toBe(2);
+    expect(missingAnchors.stderr).toContain("cannot read TSA anchor file");
+
+    const notPem = join(a.dir, "not-pem.pem");
+    await writeFile(notPem, "hello");
+    const badPem = await runCli([
+      "--bundle",
+      a.bundlePath,
+      "--jwks",
+      a.jwksPath,
+      "--tsa",
+      "--tsa-anchors",
+      notPem,
+    ]);
+    expect(badPem.exit).toBe(2);
+    expect(badPem.stderr).toContain("holds no PEM certificate");
   });
 });

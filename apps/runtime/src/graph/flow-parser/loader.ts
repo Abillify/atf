@@ -317,9 +317,10 @@ export function isReservedFlowBase(base: string): boolean {
  * True for documentation-template files whose base name ends in `.example`
  * (e.g. `canary.example.yaml`, `shadow.example.json`). These are config samples
  * — some are multi-document YAML, some are not flow definitions at all — so they
- * must never be parsed as live flows or config.
+ * must never be parsed as live flows or config. Exported so anything walking a
+ * flows directory skips exactly what `start()` skips.
  */
-function isExampleFile(base: string): boolean {
+export function isExampleFile(base: string): boolean {
   return base.endsWith(".example");
 }
 

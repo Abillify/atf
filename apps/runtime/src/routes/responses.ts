@@ -116,7 +116,8 @@ export function createResponsesRouter(
   const memoryStore = options?.memoryStore;
   const memoryAutoCapture = options?.memoryAutoCapture ?? false;
   const memoryExtractor = options?.memoryExtractor;
-  const memoryCaptureOnTaint = options?.memoryCaptureOnTaint ?? "allow";
+  // Default `skip` since 0.38 (ADR 0063) — see MEMORY_CAPTURE_ON_TAINT.
+  const memoryCaptureOnTaint = options?.memoryCaptureOnTaint ?? "skip";
   const debugTraceStore = options?.debugTraceStore;
   const modelQuality = options?.modelQuality;
   const abManager = options?.abManager;

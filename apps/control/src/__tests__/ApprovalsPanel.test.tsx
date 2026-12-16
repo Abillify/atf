@@ -12,13 +12,25 @@ import { describe, test, expect, vi } from "vitest";
 import { ApprovalsPanel } from "../components/ApprovalsPanel";
 import type { PendingApproval } from "../types/control";
 
-const auth = vi.hoisted(() => ({
-  current: { role: "operator" as string | undefined },
+const auth = vi.hoisted((): {
+  current: { role?: string; token?: string };
+} => ({
+  current: { role: "operator", token: undefined },
 }));
 
 vi.mock("../lib/auth/useAuth", () => ({
   useAuth: () => auth.current,
 }));
+
+/** A signature-less JWT whose payload the panel decodes for the lockout. */
+function makeJwt(payload: object): string {
+  const enc = (o: object) =>
+    btoa(JSON.stringify(o))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+  return `${enc({ alg: "HS256", typ: "JWT" })}.${enc(payload)}.sig`;
+}
 
 /**
  * Fixtures are deliberately generic (no customer, tenant or flow reference) so
@@ -197,5 +209,154 @@ describe("ApprovalsPanel", () => {
     const approveBtns = screen.getAllByText("Approve");
     fireEvent.click(approveBtns[1]);
     expect(onResolve).toHaveBeenCalledWith("ap-2", true, expect.anything());
+  });
+
+  // ── Per-tool approver rule: quorum progress, deciders, requester lockout ──
+  test("a multi-approver rule shows its progress as `received of needed`", () => {
+    render(
+      <ApprovalsPanel
+        pending={[
+          approval({
+            required: { approvers: { min: 2 }, scopes: [] },
+            needed: 2,
+            received: 1,
+          }),
+        ]}
+        onResolve={() => {}}
+      />,
+    );
+    expect(screen.getByText("1 of 2")).toBeInTheDocument();
+  });
+
+  test("a single-approver rule shows no quorum badge", () => {
+    render(
+      <ApprovalsPanel
+        pending={[
+          approval({
+            required: { approvers: "self", scopes: [] },
+            needed: 1,
+            received: 0,
+          }),
+        ]}
+        onResolve={() => {}}
+      />,
+    );
+    expect(screen.queryByText("1 of 1")).toBeNull();
+  });
+
+  test("recorded decisions list who approved", () => {
+    render(
+      <ApprovalsPanel
+        pending={[
+          approval({
+            required: { approvers: { min: 2 }, scopes: [] },
+            needed: 2,
+            received: 1,
+            decisions: [
+              {
+                by: "maria@example.org",
+                decision: "approved",
+                at: new Date().toISOString(),
+              },
+            ],
+          }),
+        ]}
+        onResolve={() => {}}
+      />,
+    );
+    expect(
+      screen.getByText("Decided by maria@example.org"),
+    ).toBeInTheDocument();
+  });
+
+  test("a vote without a name falls back to `an approver`", () => {
+    render(
+      <ApprovalsPanel
+        pending={[
+          approval({
+            decisions: [
+              { decision: "approved", at: new Date().toISOString() },
+            ],
+          }),
+        ]}
+        onResolve={() => {}}
+      />,
+    );
+    expect(screen.getByText("Decided by an approver")).toBeInTheDocument();
+  });
+
+  test("the requester is locked out of Approve under `other`, Deny stays live", () => {
+    auth.current = {
+      role: "operator",
+      token: makeJwt({ sub: "op", email: "op@example.com" }),
+    };
+    try {
+      render(
+        <ApprovalsPanel
+          pending={[
+            approval({
+              required: { approvers: "other", scopes: [] },
+              requesterIds: ["op@example.com"],
+            }),
+          ]}
+          onResolve={() => {}}
+        />,
+      );
+      expect(screen.getByText("Approve")).toBeDisabled();
+      expect(screen.getByText("Deny")).toBeEnabled();
+      expect(
+        screen.getByText(
+          "You triggered this call — under its approval rule you cannot approve it. A different identity must decide.",
+        ),
+      ).toBeInTheDocument();
+    } finally {
+      auth.current = { role: "operator", token: undefined };
+    }
+  });
+
+  test("a `self` rule never locks the requester out", () => {
+    auth.current = {
+      role: "operator",
+      token: makeJwt({ sub: "op", email: "op@example.com" }),
+    };
+    try {
+      render(
+        <ApprovalsPanel
+          pending={[
+            approval({
+              required: { approvers: "self", scopes: [] },
+              requesterIds: ["op@example.com"],
+            }),
+          ]}
+          onResolve={() => {}}
+        />,
+      );
+      expect(screen.getByText("Approve")).toBeEnabled();
+    } finally {
+      auth.current = { role: "operator", token: undefined };
+    }
+  });
+
+  test("a different identity is not locked out", () => {
+    auth.current = {
+      role: "operator",
+      token: makeJwt({ sub: "other", email: "other@example.com" }),
+    };
+    try {
+      render(
+        <ApprovalsPanel
+          pending={[
+            approval({
+              required: { approvers: { min: 2 }, scopes: [] },
+              requesterIds: ["op@example.com"],
+            }),
+          ]}
+          onResolve={() => {}}
+        />,
+      );
+      expect(screen.getByText("Approve")).toBeEnabled();
+    } finally {
+      auth.current = { role: "operator", token: undefined };
+    }
   });
 });

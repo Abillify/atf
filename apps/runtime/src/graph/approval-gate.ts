@@ -28,9 +28,25 @@
  * matching is fully unit-testable. No `any` at module boundaries.
  */
 
-import { globMatches } from "../util/glob.js";
 import crypto from "node:crypto";
 import type { Logger } from "../observability/logger.js";
+import {
+  type ApprovalRequester,
+  type ApprovalVote,
+  acceptVote,
+  quorumSummary,
+  type VoteRejectionCode,
+} from "./approver-quorum.js";
+import {
+  type ApproverRule,
+  type ApproverRuleSource,
+  approvalPatternMatches,
+  type EffectiveApproverRule,
+  nodeEntryPatterns,
+  normalizeNodeApprovalEntries,
+  serviceDefaultApproverRule,
+  strictest,
+} from "./approver-rule.js";
 
 // ---------------------------------------------------------------------------
 // Decision logic (pure)
@@ -51,36 +67,22 @@ export function toolRequiresApproval(
 ): boolean {
   const patterns = [...(nodeList ?? []), ...(globalList ?? [])];
   if (patterns.length === 0) return false;
-
-  const parts = toolRef.split("/");
-  const serverName = parts.length >= 2 ? (parts[0] ?? "") : "";
-  const bareName = parts.length >= 2 ? parts.slice(1).join("/") : toolRef;
-
-  for (const raw of patterns) {
-    const p = raw.trim();
-    if (p === "") continue;
-    if (p === "*") return true;
-    if (p === toolRef) return true;
-    if (p === bareName) return true;
-    if (serverName !== "" && p === `${serverName}/*`) return true;
-    if (p.includes("*")) {
-      const subject = p.includes("/") ? toolRef : bareName;
-      if (globMatches(p, subject)) return true;
-    }
-  }
-  return false;
+  return patterns.some((p) => approvalPatternMatches(toolRef, p));
 }
 
 /**
- * Reads a node's `config.requiresApproval` (string[]) into a list of patterns.
- * Returns undefined when not configured.
+ * Reads a node's `config.requiresApproval` into a list of patterns. Accepts
+ * the classic string form and the per-tool rule form `{ tool, approval }`
+ * (ADR 0060) — both gate the tool the same way, the object form additionally
+ * carries who approves (see `approver-rule.ts`). Returns undefined when not
+ * configured.
  */
 export function nodeApprovalList(
   config: Record<string, unknown> | undefined,
 ): string[] | undefined {
-  const raw = config?.requiresApproval;
-  if (!Array.isArray(raw)) return undefined;
-  const list = raw.filter((x): x is string => typeof x === "string");
+  const entries = normalizeNodeApprovalEntries(config?.requiresApproval);
+  if (entries === undefined) return undefined;
+  const list = nodeEntryPatterns(entries);
   return list.length > 0 ? list : undefined;
 }
 
@@ -107,7 +109,9 @@ export function approvalRequestedBy(ctx: {
  * caller, without exposing anyone else's. Returns undefined for anonymous
  * callers (empty bearer), which keeps their approvals operator-plane-only.
  */
-export function approvalOwnerKey(ctx: { ssoToken?: string }): string | undefined {
+export function approvalOwnerKey(ctx: {
+  ssoToken?: string;
+}): string | undefined {
   const token = ctx.ssoToken;
   if (token === undefined || token === "") return undefined;
   return crypto.createHash("sha256").update(token).digest("hex");
@@ -166,7 +170,9 @@ export function isSelfApproval(
   if (pending.ownerKey !== undefined && pending.ownerKey === decider.bearerKey)
     return true;
   const requester = new Set(pending.requesterIds ?? []);
-  return (decider.subjects ?? []).some((s) => requester.has(s.trim().toLowerCase()));
+  return (decider.subjects ?? []).some((s) =>
+    requester.has(s.trim().toLowerCase()),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -220,11 +226,26 @@ export interface ApprovalRequest {
   ownerSubject?: string;
   /** See {@link approvalRequesterIds}. */
   requesterIds?: string[];
+  /**
+   * Effective approver rule for this call (ADR 0060). Resolved by
+   * the caller from every matching declaration (node, global list, tool-authz,
+   * Gate) via `resolveEffectiveRule`; the gate falls back to the service
+   * default when the caller passes none.
+   */
+  rule?: EffectiveApproverRule;
+  /** Declarations the rule was derived from — evidence (ADR 0060 point 7). */
+  ruleSources?: ApproverRuleSource[];
 }
 
 export interface PendingApproval extends ApprovalRequest {
   id: string;
   requestedAt: string;
+  /**
+   * Decisions recorded so far under the pending rule (ADR 0060 point 9).
+   * Absent/empty until the first vote; the registry appends admitted votes
+   * here so the inbox can show partial quorums ("1 of 2").
+   */
+  decisions?: ApprovalVote[];
 }
 
 /** A WebAuthn assertion, base64url (see `security/approval-signature.ts`). */
@@ -245,6 +266,85 @@ export interface ApprovalDecision {
   by?: string;
   /** True when the decision came from the timeout auto-deny, not a human. */
   timedOut?: boolean;
+  /**
+   * Verified-subject hash of the decider (same space as
+   * {@link ApprovalRequest.ownerSubject}). Routes set it ONLY from claims the
+   * auth middleware verified — never from the request body (ADR 0060 point 4).
+   */
+  subject?: string;
+  /** Verified raw identifiers of the decider (sub, e-mail), lowercased. */
+  ids?: string[];
+  /** Verified tenant of the decider, when known. */
+  tenant?: string;
+  /** Authority strings (OIDC groups/roles) the decider holds — for `scope`. */
+  scopes?: string[];
+  /** Decided through the one-click capability link: satisfies `self` only. */
+  capabilityLink?: boolean;
+  /**
+   * Decided by a service identity (Runtime relaying to a Gate, integration
+   * key). Never counts as an approver (ADR 0060 point 4); relayed denials
+   * still settle through {@link ApprovalRegistry.resolve}.
+   */
+  service?: boolean;
+}
+
+/**
+ * Outcome of {@link ApprovalRegistry.submitDecision} — one decision attempt
+ * under the pending rule. `recorded` means the vote counts but the quorum is
+ * not reached yet (partial quorum, "1 of 2"); `rejected` carries the HTTP
+ * status the decision route must answer with (403 ineligible identity /
+ * sign-in, 409 duplicate or already-settled, 503 cluster contention).
+ */
+export type ApprovalDecisionOutcome =
+  | { status: "settled"; approved: boolean; received: number; needed: number }
+  | { status: "recorded"; received: number; needed: number }
+  | {
+      status: "rejected";
+      httpStatus: 403 | 409 | 503;
+      code: VoteRejectionCode | "already_resolved" | "contention";
+      message: string;
+    }
+  | { status: "unknown" };
+
+/** Human-readable text for a rejection code (routes answer with it). */
+export function approvalRejectionMessage(code: VoteRejectionCode): string {
+  switch (code) {
+    case "sign_in_required":
+      return (
+        "This approval requires a stricter rule than a one-click link can satisfy — " +
+        "sign in with an account that is not the requester."
+      );
+    case "self_not_allowed":
+      return (
+        "self-approval is not allowed for this tool (approver rule `other`/`min`): " +
+        "a different principal must decide."
+      );
+    case "wrong_tenant":
+      return "The approver must belong to the same tenant as the request.";
+    case "missing_scope":
+      return "The approver does not hold every scope the approval rule requires.";
+    case "service_identity":
+      return "Service identities cannot approve; a verified human principal must decide.";
+    case "signature_required":
+      return "This approval requires a WebAuthn signature from the approver's own key.";
+    case "duplicate_vote":
+      return "This principal has already decided this approval; each principal counts once.";
+  }
+}
+
+/**
+ * Per-approver decision evidence for the audit trail (ADR 0060 point 7):
+ * who decided, how and when. Readable names are fine here — the audit log
+ * is internal, unlike a receipt, which seals hashes.
+ */
+export function auditDecisionEvidence(
+  decisions: readonly ApprovalVote[] | undefined,
+): { by: string; decision: "approved" | "denied"; at: string }[] {
+  return (decisions ?? []).map((v) => ({
+    by: v.by ?? v.subject ?? "unknown",
+    decision: v.decision,
+    at: v.at,
+  }));
 }
 
 /**
@@ -263,6 +363,15 @@ export interface ResolvedApproval {
   /** Execution the approval belonged to — used to scope the decision to one run. */
   executionId?: string;
   /**
+   * Caller-scoping key mirrored from {@link ApprovalRequest.ownerKey} —
+   * SHA-256 of the bearer that triggered the execution. Retained so a
+   * caller-scoped consumer (the AG-UI resume run, ADR 0072 decision 4) can
+   * still recognise a settled approval as its own after the pending record
+   * is gone. Absent where the producing layer did not carry it (distributed
+   * mirrors); such records stay invisible to caller-scoped reads.
+   */
+  ownerKey?: string;
+  /**
    * Arguments the tool was to be called with (credentials are never included).
    * Retained so a dashboard can disambiguate multiple same-tool calls in one
    * node (e.g. eight cancel_booking calls) by matching on the exact args.
@@ -275,10 +384,56 @@ export interface ResolvedApproval {
   /** ISO-8601 timestamp when the approval was originally requested (mirrors PendingApproval.requestedAt). */
   requestedAt?: string;
   decidedAt: string;
+  /**
+   * Effective approver rule that was in force (ADR 0060 point 7) — audit,
+   * debug trace and receipt name it together with {@link ruleSources} and
+   * {@link decisions}.
+   */
+  rule?: EffectiveApproverRule;
+  /** Declarations the rule was derived from (evidence). */
+  ruleSources?: ApproverRuleSource[];
+  /** Every recorded decision with its time (per-approver evidence). */
+  decisions?: ApprovalVote[];
+  /**
+   * The requester side of the quorum comparison (verified subject/ids/tenant,
+   * ADR 0060 point 4). Retained so `atf-verify` can re-evaluate the sealed
+   * votes against the sealed rule offline — without the requester, a
+   * self-approval cannot be excluded from the evidence.
+   */
+  requester?: ApprovalRequester;
 }
 
 /** Sink invoked when a new approval is requested (wired to SSE + audit). */
 export type ApprovalListener = (pending: PendingApproval) => void;
+
+/**
+ * Sink invoked when a partial quorum changes under a rule (ADR 0060
+ * Consequences: inboxes show "1 of 2"). Wired to the SSE `approval_progress`
+ * event where a stream is open.
+ */
+export type ApprovalProgressListener = (
+  pending: PendingApproval,
+  summary: { received: number; needed: number },
+) => void;
+
+/**
+ * The requester identity of a pending approval, in the space the quorum logic
+ * compares ({@link ApprovalRequester}). Built only from the verified fields
+ * the request carried.
+ */
+export function approvalRequesterOf(
+  pending: Pick<ApprovalRequest, "ownerSubject" | "requesterIds" | "tenantId">,
+): ApprovalRequester {
+  return {
+    ...(pending.ownerSubject !== undefined
+      ? { subject: pending.ownerSubject }
+      : {}),
+    ...(pending.requesterIds !== undefined
+      ? { ids: pending.requesterIds }
+      : {}),
+    ...(pending.tenantId !== undefined ? { tenant: pending.tenantId } : {}),
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Registry
@@ -296,6 +451,14 @@ export interface ApprovalRegistry {
   readonly verifier?: import("../security/approval-signature.js").ApprovalVerifier;
   /** Patterns from the global config (used together with per-node lists). */
   readonly globalPatterns: readonly string[];
+  /**
+   * The service-level default approver rule (ADR 0060 point 2): what
+   * {@link request} falls back to when a caller passes no resolved rule.
+   * Exposed so request sites resolve their effective rule against the SAME
+   * default the gate applies — otherwise a `min:2` service default would be
+   * invisible to `resolveEffectiveRule` and the recorded rule sources.
+   */
+  readonly serviceDefaultRule?: ApproverRule;
   /**
    * Auto-deny timeout in milliseconds. Exposed so a UI (e.g. the in-chat
    * approval widget) can render an accurate countdown that ends exactly when
@@ -318,6 +481,43 @@ export interface ApprovalRegistry {
   ): Promise<ApprovalDecision>;
   /** Resolves a pending approval. Returns false when the id is unknown/settled. */
   resolve(id: string, decision: ApprovalDecision): boolean | Promise<boolean>;
+  /**
+   * Submits one decision attempt under the pending approval's rule (ADR 0060).
+   * Unlike {@link resolve}, which settles the approval with the given decision
+   * (the timeout, system and cross-replica broadcast paths use it), this
+   * admits a vote: it refuses ineligible identities (403), duplicate votes
+   * (409), and reports a partial quorum as `recorded` until the rule is
+   * satisfied. Routes use it; the first denial settles the approval.
+   */
+  submitDecision(
+    id: string,
+    decision: ApprovalDecision,
+  ): Promise<ApprovalDecisionOutcome>;
+  /**
+   * Settles the local waiter with the cluster's recorded votes (ADR 0060
+   * point 7): the distributed registry calls this when a broadcast settles
+   * an approval this replica owns, so the resolved record — and with it the
+   * receipt — carries every vote, not just the settling one. Falls back to
+   * {@link resolve} where absent.
+   */
+  settleWithVotes?(
+    id: string,
+    decision: ApprovalDecision,
+    votes: readonly ApprovalVote[],
+  ): boolean | Promise<boolean>;
+  /**
+   * Mirrors the cluster's recorded votes onto the local pending record
+   * without settling it (ADR 0060): a vote admitted through the Redis
+   * mirror must still show up in this replica's countdown evidence. Returns
+   * false when this replica does not own the waiter.
+   */
+  syncVotes?(id: string, votes: readonly ApprovalVote[]): boolean;
+  /**
+   * Optional progress hook for partial quorums (SSE `approval_progress`).
+   * Set once at wiring time; the registry calls it whenever an
+   * admitted vote changes the received/needed counts without settling.
+   */
+  setProgressListener?(listener: ApprovalProgressListener): void;
   /** Lists currently-pending approvals (newest first). */
   listPending(): PendingApproval[] | Promise<PendingApproval[]>;
   /**
@@ -337,6 +537,89 @@ export interface ApprovalRegistry {
 }
 
 /**
+ * The rule a gated call is decided under: the caller's resolved effective
+ * rule when there is one, otherwise the service default (ADR 0060 point 2).
+ * Exported so the durable and distributed layers derive the same rule for a
+ * pending record they persisted or mirror.
+ */
+export function effectiveRuleOf(
+  resolved: EffectiveApproverRule | undefined,
+  serviceDefault: ApproverRule,
+): EffectiveApproverRule {
+  return (
+    resolved ??
+    strictest([serviceDefault]) ?? {
+      approvers: serviceDefault.approvers,
+      scopes: serviceDefault.scope !== undefined ? [serviceDefault.scope] : [],
+    }
+  );
+}
+
+/**
+ * Build the quorum vote a decision attempt represents. The identity fields
+ * come from the verified claims the route put on the decision; the assertion
+ * carries the WebAuthn credential id when the approval was signed. Shared by
+ * the registry and the durable/distributed layers so a vote looks the same
+ * wherever it was cast.
+ */
+export function voteFromDecision(
+  decision: ApprovalDecision,
+  at: string,
+): ApprovalVote {
+  return {
+    decision: decision.approved ? "approved" : "denied",
+    at,
+    ...(decision.subject !== undefined ? { subject: decision.subject } : {}),
+    ...(decision.ids !== undefined ? { ids: decision.ids } : {}),
+    ...(decision.tenant !== undefined ? { tenant: decision.tenant } : {}),
+    ...(decision.scopes !== undefined ? { scopes: decision.scopes } : {}),
+    ...(decision.capabilityLink === true ? { capabilityLink: true } : {}),
+    ...(decision.service === true ? { service: true } : {}),
+    ...(decision.by !== undefined ? { by: decision.by } : {}),
+    ...(decision.signature !== undefined
+      ? { assertion: { credentialId: decision.signature.credentialId } }
+      : {}),
+  };
+}
+
+/**
+ * The optional quorum members a decorator must forward so a wrapped gate
+ * stays a full {@link ApprovalRegistry}: the vote path and the progress hook.
+ * Spread into every decorator's object literal.
+ */
+export function forwardQuorum(
+  gate: ApprovalRegistry,
+): Pick<
+  ApprovalRegistry,
+  "submitDecision" | "setProgressListener" | "settleWithVotes" | "syncVotes"
+> {
+  return {
+    submitDecision: (id, decision) => gate.submitDecision(id, decision),
+    ...(gate.setProgressListener !== undefined
+      ? {
+          setProgressListener: (listener: ApprovalProgressListener) =>
+            gate.setProgressListener?.(listener),
+        }
+      : {}),
+    ...(gate.settleWithVotes !== undefined
+      ? {
+          settleWithVotes: (
+            id: string,
+            decision: ApprovalDecision,
+            votes: readonly ApprovalVote[],
+          ) => gate.settleWithVotes?.(id, decision, votes) ?? false,
+        }
+      : {}),
+    ...(gate.syncVotes !== undefined
+      ? {
+          syncVotes: (id: string, votes: readonly ApprovalVote[]) =>
+            gate.syncVotes?.(id, votes) ?? false,
+        }
+      : {}),
+  };
+}
+
+/**
  * The gate a side-effect-free run (shadow, replay) sees: every approval is
  * denied at once, so no reviewer is asked to approve an action that is only a
  * re-run, and the gated tool is never called. Everything else delegates.
@@ -351,6 +634,9 @@ export function sideEffectFreeApprovalGate(
     get globalPatterns() {
       return gate.globalPatterns;
     },
+    get serviceDefaultRule() {
+      return gate.serviceDefaultRule;
+    },
     get timeoutMs() {
       return gate.timeoutMs;
     },
@@ -361,6 +647,7 @@ export function sideEffectFreeApprovalGate(
         "Not requested: side effects are suppressed in shadow and replay runs.",
     }),
     resolve: (id, decision) => gate.resolve(id, decision),
+    ...forwardQuorum(gate),
     listPending: () => gate.listPending(),
     listResolved: () => gate.listResolved(),
     getResolved: (id) => gate.getResolved(id),
@@ -446,9 +733,13 @@ export function idempotentApprovalGate(
     get globalPatterns() {
       return gate.globalPatterns;
     },
+    get serviceDefaultRule() {
+      return gate.serviceDefaultRule;
+    },
     get timeoutMs() {
       return gate.timeoutMs;
     },
+    ...forwardQuorum(gate),
     requires: (toolRef, nodeConfig) => gate.requires(toolRef, nodeConfig),
     request(req, notify) {
       const key = keyOf(req);
@@ -457,10 +748,13 @@ export function idempotentApprovalGate(
       const prior = denied.get(key);
       if (prior !== undefined) {
         if (prior.until > now) {
-          logger?.info("Approval not re-requested: identical call already denied", {
-            tool: req.tool,
-            executionId: req.executionId,
-          });
+          logger?.info(
+            "Approval not re-requested: identical call already denied",
+            {
+              tool: req.tool,
+              executionId: req.executionId,
+            },
+          );
           return Promise.resolve({
             approved: false,
             reason:
@@ -519,12 +813,22 @@ class ApprovalRegistryImpl implements ApprovalRegistry {
   /** Bounded log of recently-resolved decisions, for UI re-rendering. */
   private readonly resolvedLog = new Map<string, ResolvedApproval>();
   private static readonly RESOLVED_CAP = 500;
+  /** Notified on every partial-quorum change (SSE `approval_progress`). */
+  private progress: ApprovalProgressListener | undefined;
 
   constructor(
     readonly globalPatterns: readonly string[],
     readonly timeoutMs: number,
     private readonly logger?: Logger,
+    /** Default rule for a call whose caller resolved none (ADR 0060 point 2). */
+    readonly serviceDefaultRule: ApproverRule = serviceDefaultApproverRule(
+      false,
+    ),
   ) {}
+
+  setProgressListener(listener: ApprovalProgressListener): void {
+    this.progress = listener;
+  }
 
   requires(
     toolRef: string,
@@ -554,11 +858,28 @@ class ApprovalRegistryImpl implements ApprovalRegistry {
     const expiresMs = Number.isFinite(hintMs)
       ? Math.min(hintMs, gateExpiryMs)
       : gateExpiryMs;
+    // The effective rule travels with the pending record. A caller
+    // that resolved one (node + global + tool-authz + Gate via
+    // resolveEffectiveRule) wins; otherwise the service default applies, so a
+    // deployment without per-tool rules behaves exactly as before.
+    const rule = effectiveRuleOf(req.rule, this.serviceDefaultRule);
     const pending: PendingApproval = {
       ...req,
       id,
       requestedAt: new Date(requestedMs).toISOString(),
       expiresAt: new Date(expiresMs).toISOString(),
+      rule,
+      ...(req.ruleSources !== undefined
+        ? { ruleSources: req.ruleSources }
+        : {
+            ruleSources: [
+              {
+                origin: "service-default" as const,
+                rule: this.serviceDefaultRule,
+              },
+            ],
+          }),
+      decisions: [],
     };
 
     return new Promise<ApprovalDecision>((resolve) => {
@@ -572,10 +893,13 @@ class ApprovalRegistryImpl implements ApprovalRegistry {
       };
 
       const timer = setTimeout(() => {
+        // A timeout before the quorum is a denial (ADR 0060 point 5). The
+        // votes recorded so far stay in the evidence.
         this.logger?.warn("Approval timed out — auto-denying", {
           id,
           tool: req.tool,
           executionId: req.executionId,
+          received: pending.decisions?.length ?? 0,
         });
         settle({
           approved: false,
@@ -617,6 +941,109 @@ class ApprovalRegistryImpl implements ApprovalRegistry {
     return true;
   }
 
+  /**
+   * Settle with the cluster's votes: the votes replace the local list (the
+   * distributed mirror is the source of truth for who voted), so the
+   * retained evidence shows every approver with their time.
+   */
+  settleWithVotes(
+    id: string,
+    decision: ApprovalDecision,
+    votes: readonly ApprovalVote[],
+  ): boolean {
+    const w = this.waiters.get(id);
+    if (w === undefined) return false;
+    w.pending.decisions = [...votes];
+    w.resolve(decision);
+    return true;
+  }
+
+  syncVotes(id: string, votes: readonly ApprovalVote[]): boolean {
+    const w = this.waiters.get(id);
+    if (w === undefined) return false;
+    w.pending.decisions = [...votes];
+    return true;
+  }
+
+  /**
+   * Admit one vote under the pending rule (ADR 0060 point 9). The pure
+   * quorum logic decides whether the vote settles the approval, is only
+   * recorded (partial quorum), or is refused with the status the route must
+   * answer. Signatures are enforced by the signed gate wrapping this one.
+   */
+  async submitDecision(
+    id: string,
+    decision: ApprovalDecision,
+  ): Promise<ApprovalDecisionOutcome> {
+    const w = this.waiters.get(id);
+    if (w === undefined) return { status: "unknown" };
+    const pending = w.pending;
+    const rule = pending.rule ?? { approvers: "self" as const, scopes: [] };
+    const requester = approvalRequesterOf(pending);
+    const decisions = pending.decisions ?? [];
+    const vote = voteFromDecision(decision, new Date().toISOString());
+    const acceptance = acceptVote({ rule, requester, decisions }, vote);
+    if (!acceptance.accepted) {
+      this.logger?.warn("Approval decision refused", {
+        id,
+        code: acceptance.code,
+        tool: pending.tool,
+      });
+      return {
+        status: "rejected",
+        httpStatus: acceptance.httpStatus,
+        code: acceptance.code,
+        message: approvalRejectionMessage(acceptance.code),
+      };
+    }
+    const { outcome } = acceptance;
+    if (outcome.state === "pending") {
+      pending.decisions = [...decisions, vote];
+      const summary = { received: outcome.received, needed: outcome.needed };
+      if (this.progress !== undefined) {
+        try {
+          this.progress(pending, summary);
+        } catch {
+          /* a listener must never break the decision path */
+        }
+      }
+      return { status: "recorded", ...summary };
+    }
+    const approved = outcome.state === "approved";
+    // The settling vote is evidence too: append it before the settle so the
+    // retained record (and the receipt built from it) shows EVERY decider
+    // with their time, not just the earlier partial-quorum votes.
+    pending.decisions = [...decisions, vote];
+    w.resolve({
+      approved,
+      ...(decision.reason !== undefined ? { reason: decision.reason } : {}),
+      ...(decision.signature !== undefined
+        ? { signature: decision.signature }
+        : {}),
+      ...(decision.by !== undefined ? { by: decision.by } : {}),
+      ...(approved
+        ? {}
+        : {
+            reason:
+              decision.reason ??
+              "A reviewer denied this action. It was NOT executed and must not be retried.",
+          }),
+    });
+    this.logger?.info("Approval settled by quorum", {
+      id,
+      approved,
+      received: outcome.received,
+      needed: outcome.needed,
+      by: decision.by,
+    });
+    return {
+      status: "settled",
+      approved,
+      received: outcome.received,
+      needed: outcome.needed,
+    };
+  }
+
   listPending(): PendingApproval[] {
     return [...this.waiters.values()]
       .map((w) => w.pending)
@@ -642,18 +1069,41 @@ class ApprovalRegistryImpl implements ApprovalRegistry {
       const oldest = this.resolvedLog.keys().next().value;
       if (oldest !== undefined) this.resolvedLog.delete(oldest);
     }
+    // Evidence (ADR 0060 point 7): the rule that applied, where it came from,
+    // and every decision that was cast with its time — including a timeout,
+    // which keeps the partial quorum that never settled. A plain (non-quorum)
+    // settle carries its decision only on `decision`, so a single vote is
+    // synthesised from it — except for the timeout auto-deny, where nobody
+    // voted and the `timedOut` flag is the evidence.
+    const recorded = pending.decisions ?? [];
+    const allDecisions =
+      recorded.length > 0
+        ? recorded
+        : decision.timedOut === true
+          ? undefined
+          : [voteFromDecision(decision, new Date().toISOString())];
+    const requester = approvalRequesterOf(pending);
     this.resolvedLog.set(pending.id, {
       id: pending.id,
       approved: decision.approved,
       tool: pending.tool,
       nodeId: pending.nodeId,
       executionId: pending.executionId,
+      ...(pending.ownerKey !== undefined ? { ownerKey: pending.ownerKey } : {}),
       args: pending.args,
-      ...(decision.signature !== undefined ? { signature: decision.signature } : {}),
+      ...(decision.signature !== undefined
+        ? { signature: decision.signature }
+        : {}),
       ...(decision.by !== undefined ? { by: decision.by } : {}),
       ...(decision.timedOut === true ? { timedOut: true } : {}),
       requestedAt: pending.requestedAt,
       decidedAt: new Date().toISOString(),
+      ...(pending.rule !== undefined ? { rule: pending.rule } : {}),
+      ...(pending.ruleSources !== undefined
+        ? { ruleSources: pending.ruleSources }
+        : {}),
+      ...(allDecisions !== undefined ? { decisions: allDecisions } : {}),
+      requester,
     });
   }
 }
@@ -664,6 +1114,13 @@ export interface ApprovalGateConfig {
   requireApprovalTools?: string[];
   /** Auto-deny after this many ms with no human decision. Default 30000 (30 s). */
   timeoutMs?: number;
+  /**
+   * Service default rule (ADR 0060 point 2) — derived by the caller from
+   * `APPROVAL_REQUIRE_DIFFERENT_APPROVER` via
+   * {@link serviceDefaultApproverRule}. Applies to every gated call whose
+   * caller resolved no explicit rule. Default `self`.
+   */
+  serviceDefaultRule?: ApproverRule;
 }
 
 /**
@@ -680,6 +1137,16 @@ export function createApprovalGate(
   logger?.info("Human-in-the-loop approval gate enabled", {
     globalPatterns: patterns,
     timeoutMs,
+    serviceDefault: config.serviceDefaultRule?.approvers ?? "self",
   });
-  return new ApprovalRegistryImpl(patterns, timeoutMs, logger);
+  return new ApprovalRegistryImpl(
+    patterns,
+    timeoutMs,
+    logger,
+    config.serviceDefaultRule,
+  );
 }
+
+/** Re-exported so callers can build the service default without importing the
+ * rule module twice. */
+export { quorumSummary, serviceDefaultApproverRule };

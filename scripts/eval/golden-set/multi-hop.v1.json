@@ -1,0 +1,1314 @@
+{
+	"version": "1.0.0",
+	"documents": [
+		{
+			"id": "begriffsliste",
+			"reference": "/multihop/begriffs-und-definitionsliste.pdf",
+			"kind": "pdf",
+			"title": "Begriffs- und Definitionsliste (synthetisch)",
+			"pages": 17,
+			"note": "Synthetische Begriffsliste: je Begriff ein Abschnitt mit der verbindlichen Definition; Ziel der Glossar-Hop-Ketten."
+		},
+		{
+			"id": "prozess-antrag",
+			"reference": "/multihop/prozessesantrag-antragseingang.pdf",
+			"kind": "pdf",
+			"title": "Prozessesantrag Antragseingang (synthetisch)",
+			"pages": 11,
+			"note": "Synthetisches Prozesshandbuch: nummerierte Abschnitte mit Querverweisen auf Begriffsliste, Zustaendigkeitsmatrix und andere Prozesse."
+		},
+		{
+			"id": "prozess-widerspruch",
+			"reference": "/multihop/prozessesantrag-widerspruchsbehandlung.pdf",
+			"kind": "pdf",
+			"title": "Prozessesantrag Widerspruchsbehandlung (synthetisch)",
+			"pages": 11,
+			"note": "Synthetisches Prozesshandbuch: nummerierte Abschnitte mit Querverweisen auf Begriffsliste, Zustaendigkeitsmatrix und andere Prozesse."
+		},
+		{
+			"id": "prozess-archivierung",
+			"reference": "/multihop/prozessesantrag-archivierung.pdf",
+			"kind": "pdf",
+			"title": "Prozessesantrag Archivierung (synthetisch)",
+			"pages": 11,
+			"note": "Synthetisches Prozesshandbuch: nummerierte Abschnitte mit Querverweisen auf Begriffsliste, Zustaendigkeitsmatrix und andere Prozesse."
+		},
+		{
+			"id": "prozess-pruefung",
+			"reference": "/multihop/prozessesantrag-qualitaetspruefung.pdf",
+			"kind": "pdf",
+			"title": "Prozessesantrag Qualitaetspruefung (synthetisch)",
+			"pages": 11,
+			"note": "Synthetisches Prozesshandbuch: nummerierte Abschnitte mit Querverweisen auf Begriffsliste, Zustaendigkeitsmatrix und andere Prozesse."
+		},
+		{
+			"id": "prozess-eskalation",
+			"reference": "/multihop/prozessesantrag-eskalation.pdf",
+			"kind": "pdf",
+			"title": "Prozessesantrag Eskalation (synthetisch)",
+			"pages": 11,
+			"note": "Synthetisches Prozesshandbuch: nummerierte Abschnitte mit Querverweisen auf Begriffsliste, Zustaendigkeitsmatrix und andere Prozesse."
+		},
+		{
+			"id": "prozess-freigabe",
+			"reference": "/multihop/prozessesantrag-freigaben.pdf",
+			"kind": "pdf",
+			"title": "Prozessesantrag Freigaben (synthetisch)",
+			"pages": 11,
+			"note": "Synthetisches Prozesshandbuch: nummerierte Abschnitte mit Querverweisen auf Begriffsliste, Zustaendigkeitsmatrix und andere Prozesse."
+		},
+		{
+			"id": "zustaendigkeitsmatrix",
+			"reference": "/multihop/zustaendigkeitsmatrix.pdf",
+			"kind": "pdf",
+			"title": "Zustaendigkeitsmatrix (synthetisch)",
+			"pages": 5,
+			"note": "Synthetische Zustaendigkeitsmatrix: Tabelle Rolle/Zustaendigkeit/Vertretung; Ziel der Matrix-Hop-Ketten."
+		}
+	],
+	"questions": [
+		{
+			"id": "q-g-001",
+			"document": "prozess-antrag",
+			"question": "Im Prozess \"Prozessesantrag Antragseingang (synthetisch)\" verweist Abschnitt 1 auf den Begriff \"Archivierungsfrist\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				2
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						3
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-002",
+			"document": "prozess-antrag",
+			"question": "Im Prozess \"Prozessesantrag Antragseingang (synthetisch)\" verweist Abschnitt 4 auf den Begriff \"Eskalationsstufe\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				5
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						6
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-003",
+			"document": "prozess-antrag",
+			"question": "Im Prozess \"Prozessesantrag Antragseingang (synthetisch)\" verweist Abschnitt 7 auf den Begriff \"Bearbeitungsziel\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				8
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						9
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-004",
+			"document": "prozess-antrag",
+			"question": "Im Prozess \"Prozessesantrag Antragseingang (synthetisch)\" verweist Abschnitt 10 auf den Begriff \"Aktenzeichen\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				11
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						12
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-005",
+			"document": "prozess-widerspruch",
+			"question": "Im Prozess \"Prozessesantrag Widerspruchsbehandlung (synthetisch)\" verweist Abschnitt 1 auf den Begriff \"Vorgangsmappe\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				2
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						13
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-006",
+			"document": "prozess-widerspruch",
+			"question": "Im Prozess \"Prozessesantrag Widerspruchsbehandlung (synthetisch)\" verweist Abschnitt 4 auf den Begriff \"Rueckmeldefrist\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				5
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						16
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-007",
+			"document": "prozess-widerspruch",
+			"question": "Im Prozess \"Prozessesantrag Widerspruchsbehandlung (synthetisch)\" verweist Abschnitt 7 auf den Begriff \"Archivierungsfrist\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				8
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						3
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-008",
+			"document": "prozess-widerspruch",
+			"question": "Im Prozess \"Prozessesantrag Widerspruchsbehandlung (synthetisch)\" verweist Abschnitt 10 auf den Begriff \"Eskalationsstufe\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				11
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						6
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-009",
+			"document": "prozess-archivierung",
+			"question": "Im Prozess \"Prozessesantrag Archivierung (synthetisch)\" verweist Abschnitt 1 auf den Begriff \"Freigabeschwelle\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				2
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						7
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-010",
+			"document": "prozess-archivierung",
+			"question": "Im Prozess \"Prozessesantrag Archivierung (synthetisch)\" verweist Abschnitt 4 auf den Begriff \"Wiedervorlage\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				5
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						10
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-011",
+			"document": "prozess-archivierung",
+			"question": "Im Prozess \"Prozessesantrag Archivierung (synthetisch)\" verweist Abschnitt 7 auf den Begriff \"Vorgangsmappe\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				8
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						13
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-012",
+			"document": "prozess-archivierung",
+			"question": "Im Prozess \"Prozessesantrag Archivierung (synthetisch)\" verweist Abschnitt 10 auf den Begriff \"Rueckmeldefrist\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				11
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						16
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-013",
+			"document": "prozess-pruefung",
+			"question": "Im Prozess \"Prozessesantrag Qualitaetspruefung (synthetisch)\" verweist Abschnitt 1 auf den Begriff \"Vollstaendigkeitsmerkmal\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				2
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						17
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-014",
+			"document": "prozess-pruefung",
+			"question": "Im Prozess \"Prozessesantrag Qualitaetspruefung (synthetisch)\" verweist Abschnitt 4 auf den Begriff \"Eingangsbestaetigung\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				5
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						4
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-015",
+			"document": "prozess-pruefung",
+			"question": "Im Prozess \"Prozessesantrag Qualitaetspruefung (synthetisch)\" verweist Abschnitt 7 auf den Begriff \"Freigabeschwelle\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				8
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						7
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-016",
+			"document": "prozess-pruefung",
+			"question": "Im Prozess \"Prozessesantrag Qualitaetspruefung (synthetisch)\" verweist Abschnitt 10 auf den Begriff \"Wiedervorlage\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				11
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						10
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-017",
+			"document": "prozess-eskalation",
+			"question": "Im Prozess \"Prozessesantrag Eskalation (synthetisch)\" verweist Abschnitt 1 auf den Begriff \"Vertretungsregel\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				2
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						11
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-018",
+			"document": "prozess-eskalation",
+			"question": "Im Prozess \"Prozessesantrag Eskalation (synthetisch)\" verweist Abschnitt 4 auf den Begriff \"Pruefnachweis\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				5
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						14
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-019",
+			"document": "prozess-eskalation",
+			"question": "Im Prozess \"Prozessesantrag Eskalation (synthetisch)\" verweist Abschnitt 7 auf den Begriff \"Vollstaendigkeitsmerkmal\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				8
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						17
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-020",
+			"document": "prozess-eskalation",
+			"question": "Im Prozess \"Prozessesantrag Eskalation (synthetisch)\" verweist Abschnitt 10 auf den Begriff \"Eingangsbestaetigung\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				11
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						4
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-021",
+			"document": "prozess-freigabe",
+			"question": "Im Prozess \"Prozessesantrag Freigaben (synthetisch)\" verweist Abschnitt 1 auf den Begriff \"Prueftiefe\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				2
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						5
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-022",
+			"document": "prozess-freigabe",
+			"question": "Im Prozess \"Prozessesantrag Freigaben (synthetisch)\" verweist Abschnitt 4 auf den Begriff \"Aufbewahrungsdauer\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				5
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						8
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-023",
+			"document": "prozess-freigabe",
+			"question": "Im Prozess \"Prozessesantrag Freigaben (synthetisch)\" verweist Abschnitt 7 auf den Begriff \"Vertretungsregel\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				8
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						11
+					]
+				}
+			]
+		},
+		{
+			"id": "q-g-024",
+			"document": "prozess-freigabe",
+			"question": "Im Prozess \"Prozessesantrag Freigaben (synthetisch)\" verweist Abschnitt 10 auf den Begriff \"Pruefnachweis\" der Begriffsliste. Wie ist dieser Begriff definiert?",
+			"expectedPages": [
+				11
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "begriffsliste",
+					"pages": [
+						14
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-025",
+			"document": "prozess-antrag",
+			"question": "Der Prozess \"Prozessesantrag Antragseingang (synthetisch)\" verweist in Abschnitt 2 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Archivierung\" vorgesehen?",
+			"expectedPages": [
+				3
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						3
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-026",
+			"document": "prozess-antrag",
+			"question": "Der Prozess \"Prozessesantrag Antragseingang (synthetisch)\" verweist in Abschnitt 5 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Freigabe von Ausnahmen\" vorgesehen?",
+			"expectedPages": [
+				6
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						4
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-027",
+			"document": "prozess-antrag",
+			"question": "Der Prozess \"Prozessesantrag Antragseingang (synthetisch)\" verweist in Abschnitt 8 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Antragseingang\" vorgesehen?",
+			"expectedPages": [
+				9
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						2
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-028",
+			"document": "prozess-widerspruch",
+			"question": "Der Prozess \"Prozessesantrag Widerspruchsbehandlung (synthetisch)\" verweist in Abschnitt 2 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Eskalation\" vorgesehen?",
+			"expectedPages": [
+				3
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						4
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-029",
+			"document": "prozess-widerspruch",
+			"question": "Der Prozess \"Prozessesantrag Widerspruchsbehandlung (synthetisch)\" verweist in Abschnitt 5 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Schulung\" vorgesehen?",
+			"expectedPages": [
+				6
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						5
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-030",
+			"document": "prozess-widerspruch",
+			"question": "Der Prozess \"Prozessesantrag Widerspruchsbehandlung (synthetisch)\" verweist in Abschnitt 8 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Archivierung\" vorgesehen?",
+			"expectedPages": [
+				9
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						3
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-031",
+			"document": "prozess-archivierung",
+			"question": "Der Prozess \"Prozessesantrag Archivierung (synthetisch)\" verweist in Abschnitt 2 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Datenkorrektur\" vorgesehen?",
+			"expectedPages": [
+				3
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						5
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-032",
+			"document": "prozess-archivierung",
+			"question": "Der Prozess \"Prozessesantrag Archivierung (synthetisch)\" verweist in Abschnitt 5 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Widerspruchsbehandlung\" vorgesehen?",
+			"expectedPages": [
+				6
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						2
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-033",
+			"document": "prozess-archivierung",
+			"question": "Der Prozess \"Prozessesantrag Archivierung (synthetisch)\" verweist in Abschnitt 8 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Eskalation\" vorgesehen?",
+			"expectedPages": [
+				9
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						4
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-034",
+			"document": "prozess-pruefung",
+			"question": "Der Prozess \"Prozessesantrag Qualitaetspruefung (synthetisch)\" verweist in Abschnitt 2 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Antragseingang\" vorgesehen?",
+			"expectedPages": [
+				3
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						2
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-035",
+			"document": "prozess-pruefung",
+			"question": "Der Prozess \"Prozessesantrag Qualitaetspruefung (synthetisch)\" verweist in Abschnitt 5 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Qualitaetspruefung\" vorgesehen?",
+			"expectedPages": [
+				6
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						3
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-036",
+			"document": "prozess-pruefung",
+			"question": "Der Prozess \"Prozessesantrag Qualitaetspruefung (synthetisch)\" verweist in Abschnitt 8 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Datenkorrektur\" vorgesehen?",
+			"expectedPages": [
+				9
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						5
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-037",
+			"document": "prozess-eskalation",
+			"question": "Der Prozess \"Prozessesantrag Eskalation (synthetisch)\" verweist in Abschnitt 2 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Archivierung\" vorgesehen?",
+			"expectedPages": [
+				3
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						3
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-038",
+			"document": "prozess-eskalation",
+			"question": "Der Prozess \"Prozessesantrag Eskalation (synthetisch)\" verweist in Abschnitt 5 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Freigabe von Ausnahmen\" vorgesehen?",
+			"expectedPages": [
+				6
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						4
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-039",
+			"document": "prozess-eskalation",
+			"question": "Der Prozess \"Prozessesantrag Eskalation (synthetisch)\" verweist in Abschnitt 8 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Antragseingang\" vorgesehen?",
+			"expectedPages": [
+				9
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						2
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-040",
+			"document": "prozess-freigabe",
+			"question": "Der Prozess \"Prozessesantrag Freigaben (synthetisch)\" verweist in Abschnitt 2 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Eskalation\" vorgesehen?",
+			"expectedPages": [
+				3
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						4
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-041",
+			"document": "prozess-freigabe",
+			"question": "Der Prozess \"Prozessesantrag Freigaben (synthetisch)\" verweist in Abschnitt 5 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Schulung\" vorgesehen?",
+			"expectedPages": [
+				6
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						5
+					]
+				}
+			]
+		},
+		{
+			"id": "q-m-042",
+			"document": "prozess-freigabe",
+			"question": "Der Prozess \"Prozessesantrag Freigaben (synthetisch)\" verweist in Abschnitt 8 fuer die Zustaendigkeit auf die Zustaendigkeitsmatrix. Welche Rolle ist dort fuer \"Archivierung\" vorgesehen?",
+			"expectedPages": [
+				9
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "zustaendigkeitsmatrix",
+					"pages": [
+						3
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-043",
+			"document": "prozess-antrag",
+			"question": "Der Prozess \"Prozessesantrag Antragseingang (synthetisch)\" verweist in Abschnitt 3 auf Abschnitt 10 des Prozesses \"Prozessesantrag Widerspruchsbehandlung (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				4
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-widerspruch",
+					"pages": [
+						11
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						6
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-044",
+			"document": "prozess-antrag",
+			"question": "Der Prozess \"Prozessesantrag Antragseingang (synthetisch)\" verweist in Abschnitt 6 auf Abschnitt 7 des Prozesses \"Prozessesantrag Widerspruchsbehandlung (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				7
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-widerspruch",
+					"pages": [
+						8
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						3
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-045",
+			"document": "prozess-antrag",
+			"question": "Der Prozess \"Prozessesantrag Antragseingang (synthetisch)\" verweist in Abschnitt 9 auf Abschnitt 4 des Prozesses \"Prozessesantrag Widerspruchsbehandlung (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				10
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-widerspruch",
+					"pages": [
+						5
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						16
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-046",
+			"document": "prozess-widerspruch",
+			"question": "Der Prozess \"Prozessesantrag Widerspruchsbehandlung (synthetisch)\" verweist in Abschnitt 3 auf Abschnitt 1 des Prozesses \"Prozessesantrag Archivierung (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				4
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-archivierung",
+					"pages": [
+						2
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						7
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-047",
+			"document": "prozess-widerspruch",
+			"question": "Der Prozess \"Prozessesantrag Widerspruchsbehandlung (synthetisch)\" verweist in Abschnitt 6 auf Abschnitt 10 des Prozesses \"Prozessesantrag Archivierung (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				7
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-archivierung",
+					"pages": [
+						11
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						16
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-048",
+			"document": "prozess-widerspruch",
+			"question": "Der Prozess \"Prozessesantrag Widerspruchsbehandlung (synthetisch)\" verweist in Abschnitt 9 auf Abschnitt 7 des Prozesses \"Prozessesantrag Archivierung (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				10
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-archivierung",
+					"pages": [
+						8
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						13
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-049",
+			"document": "prozess-archivierung",
+			"question": "Der Prozess \"Prozessesantrag Archivierung (synthetisch)\" verweist in Abschnitt 3 auf Abschnitt 4 des Prozesses \"Prozessesantrag Qualitaetspruefung (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				4
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-pruefung",
+					"pages": [
+						5
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						4
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-050",
+			"document": "prozess-archivierung",
+			"question": "Der Prozess \"Prozessesantrag Archivierung (synthetisch)\" verweist in Abschnitt 6 auf Abschnitt 1 des Prozesses \"Prozessesantrag Qualitaetspruefung (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				7
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-pruefung",
+					"pages": [
+						2
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						17
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-051",
+			"document": "prozess-archivierung",
+			"question": "Der Prozess \"Prozessesantrag Archivierung (synthetisch)\" verweist in Abschnitt 9 auf Abschnitt 10 des Prozesses \"Prozessesantrag Qualitaetspruefung (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				10
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-pruefung",
+					"pages": [
+						11
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						10
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-052",
+			"document": "prozess-pruefung",
+			"question": "Der Prozess \"Prozessesantrag Qualitaetspruefung (synthetisch)\" verweist in Abschnitt 3 auf Abschnitt 7 des Prozesses \"Prozessesantrag Eskalation (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				4
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-eskalation",
+					"pages": [
+						8
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						17
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-053",
+			"document": "prozess-pruefung",
+			"question": "Der Prozess \"Prozessesantrag Qualitaetspruefung (synthetisch)\" verweist in Abschnitt 6 auf Abschnitt 4 des Prozesses \"Prozessesantrag Eskalation (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				7
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-eskalation",
+					"pages": [
+						5
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						14
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-054",
+			"document": "prozess-pruefung",
+			"question": "Der Prozess \"Prozessesantrag Qualitaetspruefung (synthetisch)\" verweist in Abschnitt 9 auf Abschnitt 1 des Prozesses \"Prozessesantrag Eskalation (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				10
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-eskalation",
+					"pages": [
+						2
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						11
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-055",
+			"document": "prozess-eskalation",
+			"question": "Der Prozess \"Prozessesantrag Eskalation (synthetisch)\" verweist in Abschnitt 3 auf Abschnitt 10 des Prozesses \"Prozessesantrag Freigaben (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				4
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-freigabe",
+					"pages": [
+						11
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						14
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-056",
+			"document": "prozess-eskalation",
+			"question": "Der Prozess \"Prozessesantrag Eskalation (synthetisch)\" verweist in Abschnitt 6 auf Abschnitt 7 des Prozesses \"Prozessesantrag Freigaben (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				7
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-freigabe",
+					"pages": [
+						8
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						11
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-057",
+			"document": "prozess-eskalation",
+			"question": "Der Prozess \"Prozessesantrag Eskalation (synthetisch)\" verweist in Abschnitt 9 auf Abschnitt 4 des Prozesses \"Prozessesantrag Freigaben (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				10
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-freigabe",
+					"pages": [
+						5
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						8
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-058",
+			"document": "prozess-freigabe",
+			"question": "Der Prozess \"Prozessesantrag Freigaben (synthetisch)\" verweist in Abschnitt 3 auf Abschnitt 1 des Prozesses \"Prozessesantrag Antragseingang (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				4
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-antrag",
+					"pages": [
+						2
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						3
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-059",
+			"document": "prozess-freigabe",
+			"question": "Der Prozess \"Prozessesantrag Freigaben (synthetisch)\" verweist in Abschnitt 6 auf Abschnitt 10 des Prozesses \"Prozessesantrag Antragseingang (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				7
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-antrag",
+					"pages": [
+						11
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						12
+					]
+				}
+			]
+		},
+		{
+			"id": "q-c-060",
+			"document": "prozess-freigabe",
+			"question": "Der Prozess \"Prozessesantrag Freigaben (synthetisch)\" verweist in Abschnitt 9 auf Abschnitt 7 des Prozesses \"Prozessesantrag Antragseingang (synthetisch)\". Dessen Vorgaben verweisen auf einen Begriff der Begriffsliste. Wie lautet die dort massgebliche Definition?",
+			"expectedPages": [
+				10
+			],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"crossDocuments": [
+				{
+					"document": "prozess-antrag",
+					"pages": [
+						8
+					]
+				},
+				{
+					"document": "begriffsliste",
+					"pages": [
+						9
+					]
+				}
+			]
+		},
+		{
+			"id": "q-x-061",
+			"document": "begriffsliste",
+			"question": "Wie ist der Begriff \"Vorabgenehmigungsfrist\" in der Begriffsliste definiert?",
+			"expectedPages": [],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"abstain": true
+		},
+		{
+			"id": "q-x-062",
+			"document": "begriffsliste",
+			"question": "Wie ist der Begriff \"Sonderkontingentszahl\" in der Begriffsliste definiert?",
+			"expectedPages": [],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"abstain": true
+		},
+		{
+			"id": "q-x-063",
+			"document": "begriffsliste",
+			"question": "Wie ist der Begriff \"Zweitablagequote\" in der Begriffsliste definiert?",
+			"expectedPages": [],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"abstain": true
+		},
+		{
+			"id": "q-x-064",
+			"document": "begriffsliste",
+			"question": "Wie ist der Begriff \"Randnotizkennzahl\" in der Begriffsliste definiert?",
+			"expectedPages": [],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"abstain": true
+		},
+		{
+			"id": "q-x-065",
+			"document": "begriffsliste",
+			"question": "Wie ist der Begriff \"Uebergabewochenziel\" in der Begriffsliste definiert?",
+			"expectedPages": [],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"abstain": true
+		},
+		{
+			"id": "q-x-066",
+			"document": "begriffsliste",
+			"question": "Wie ist der Begriff \"Fremdsprachentiefenwert\" in der Begriffsliste definiert?",
+			"expectedPages": [],
+			"expectedFigures": [],
+			"expectedCells": [],
+			"abstain": true
+		}
+	],
+	"description": "Synthetic multi-hop golden set (graph retrieval measurement): questions connect two to three documents through glossary definitions, responsibility rows and process cross-references. Generated deterministically by scripts/eval/golden-set/build-multi-hop.ts — regenerate instead of hand-editing. Content is synthetic and contains no confidential material."
+}

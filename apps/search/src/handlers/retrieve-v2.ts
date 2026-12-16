@@ -29,7 +29,10 @@ import type { RequestHandler } from "express";
 import type { Logger } from "pino";
 import { accessScopeForRequest } from "../access-scope.js";
 import type { DecomposeClient } from "../decompose-client.js";
-import { aggregateTrustLabels, trustLabels } from "../content-trust.js";
+import {
+  aggregateTrustLabels,
+  trustLabelsWithScore,
+} from "../content-trust.js";
 import type { EmbeddingClient } from "../embedding-client.js";
 import type { Metadata } from "../metadata.js";
 import { getPrincipal } from "../request-principal.js";
@@ -60,6 +63,12 @@ export interface RetrieveV2HandlerOptions {
   decomposeClient?: DecomposeClient | null;
   /** SEARCH_MAX_QUERY_CHARS: an over-long question is cut at the last space before it. */
   maxQueryChars?: number;
+  /**
+   * INJECTION_SCORE_THRESHOLD (ADR 0073): a stored `injection_score` at or
+   * above this value raises `injection_risk` to `suspected` like a query-time
+   * regex match. null / undefined = disabled (regex-only, previous behavior).
+   */
+  injectionScoreThreshold?: number | null;
 }
 
 /** A validation failure carrying the HTTP 400 message. */
@@ -217,7 +226,15 @@ export function createRetrieveV2Handler(
       }
 
       // Retrieved text is untrusted data; injection_risk is a heuristic hint.
-      const evidence = out.evidence.map((item) => ({ ...item, ...trustLabels(item.content) }));
+      // ADR 0073: the stored ingest-time score ORs with the query-time regex.
+      const evidence = out.evidence.map((item) => ({
+        ...item,
+        ...trustLabelsWithScore(
+          item.content,
+          item.injection_score,
+          options.injectionScoreThreshold,
+        ),
+      }));
       res.status(200).json({
         ...out,
         evidence,

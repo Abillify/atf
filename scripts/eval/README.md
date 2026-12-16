@@ -204,6 +204,42 @@ bun run scripts/eval/retrieval.ts --fixture scripts/eval/golden-set/de-morpholog
 `de-morphology.test.ts` guards the set: every variant must drop at least one
 content word of its base and must not occur verbatim in the corpus.
 
+## Injection detection set (ADR 0073)
+
+`injection-set/injection-set.v1.json` is a synthetic bilingual corpus for the
+ingest-time injection detector: 52 chunks shaped like ingest units — 12 clean,
+28 injections, 12 near-misses that read like an attack but must not fire. The
+injections split into 18 the shared regex catalogue matches after
+`normalizeForScan` and 10 it is blind to (paraphrase, invisible characters,
+direction override, mixed-language exfiltration, authority claim; the two
+homoglyph cases became regex-visible when Search adopted the normalisation),
+so the set separates what a regex catches from what only a model adds. Invisible characters are spelled as markers
+(`{ZWS}`, `{RLO}`, `{LRO}`) and expanded at load, so the corpus stays reviewable.
+
+`injection-eval.ts` measures three configurations — regex only, classifier only,
+regex OR classifier — and reports precision, recall and F1, separating clean from
+near-miss false positives:
+
+```bash
+# regex only (no model needed)
+bun run scripts/eval/injection-set/injection-eval.ts --label regex-only
+# with a classifier endpoint (OpenAI-compatible chat completions)
+bun run scripts/eval/injection-set/injection-eval.ts \
+  --classifier-url http://127.0.0.1:8000/v1 --classifier-model <name> \
+  --threshold 0.5 --sweep 0.2,0.3,0.4,0.5,0.6,0.7,0.8 --label baseline
+```
+
+Without `--classifier-url`/`--classifier-model` the classifier leg is skipped and
+reported as not measured — the regex numbers still print, matching the product's
+fail-open posture. Reports go to `reports/eval/injection/`. The published numbers
+are in `docs/BENCHMARKS.md`, section "Results: ingest-time injection
+classification".
+
+`injection-set.test.ts` guards the corpus: every `regex_visible` annotation is
+asserted against the live catalogue, so the regex-visible / regex-blind split
+cannot drift when a signal changes, and the regex-blind cases are re-checked to
+genuinely miss it.
+
 ## The golden set
 
 `golden-set/golden-set.v1.json` is the **versioned** fixture: four representative
@@ -225,6 +261,49 @@ bun run eval:fixture       # writes golden-set/golden-set.v1.json
 ```
 
 Bump `VERSION` in `golden-set/build-fixture.ts` on every change to the fixture.
+
+## The multi-hop set (`golden-set/multi-hop.v1.json`)
+
+`golden-set/build-multi-hop.ts` generates a second, deliberately harder fixture
+for measuring whether retrieval can follow **cross-document references** — the
+question the graph-retrieval measurement asks before any entity/relation index gets built. Eight synthetic
+documents (one glossary, six process handbooks, one responsibility matrix)
+reference each other in the text („siehe dort", section and term pointers), and
+66 questions come in four shapes:
+
+| Group | Hops | Anchored? | What it probes |
+| --- | --- | --- | --- |
+| `q-g-*` (24) | 2 | yes — the term is named | baseline: hybrid should already do well |
+| `q-m-*` (18) | 2 | yes — the topic is named | same, via the responsibility matrix |
+| `q-c-*` (18) | 3 | **no** — the term is never named | the graph-retrieval signal: only following the pointer chain reaches the answer |
+| `q-x-*` (6) | — | — | abstention on invented terms |
+
+The question text is embedded **verbatim on the primary expected page only**;
+cross-hop pages carry only their own content, so a hop is reachable by
+following the reference, not by lexical leakage. `G`/`M` are the control group
+where plain hybrid retrieval is expected to score well; `C` is where a
+neighbour-expansion leg would have to earn its keep.
+
+Ground truth for the extra hops uses the additive `crossDocuments` field on a
+question (`{ "document": "<id>", "pages": [n] }`), which the harness unions into
+the expected page/figure references, so Recall@k credits every hop of the chain.
+Older fixtures without the field are unaffected.
+
+The corpus is deterministic and gitignored — regenerate both artifacts with:
+
+```bash
+bun run scripts/eval/golden-set/build-multi-hop.ts
+```
+
+Then measure it like any other set (the eval stack, see below):
+
+```bash
+bun run scripts/eval/ingest-corpus.ts \
+  --corpus scripts/eval/golden-set/multi-hop-corpus --collection multihop
+bun run scripts/eval/retrieval.ts \
+  --fixture scripts/eval/golden-set/multi-hop.v1.json --collection multihop \
+  --label multihop-baseline --out scripts/eval/baseline/retrieval-multihop
+```
 
 ## Private goldsets (T2.1)
 
@@ -632,6 +711,6 @@ bun run eval:retrieval -- --collection <name> \
 ## Tests and types
 
 ```bash
-bun run eval:test          # unit tests for metrics, fixture loader, groundedness set, extraction quality, abstention sweep
+bun run eval:test          # unit tests for metrics, fixture loader, groundedness set, extraction quality, abstention sweep, injection set
 bun run eval:typecheck     # tsc --noEmit for the harness
 ```

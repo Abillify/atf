@@ -189,6 +189,12 @@ export interface PackedEvidence {
   content: string;
   score: number;
   matched_subqueries: number[];
+  /**
+   * Ingest-time injection-classifier score (ADR 0073), in [0, 1]; null when
+   * the unit was never scored. Query time treats a score at or above
+   * INJECTION_SCORE_THRESHOLD like a regex match for the `injection_risk` hint.
+   */
+  injection_score: number | null;
 }
 
 export interface PackResult {
@@ -212,6 +218,7 @@ function toEvidence(chunk: FusedChunk): PackedEvidence {
     content: result.content,
     score: chunk.score,
     matched_subqueries: chunk.matchedSubqueries,
+    injection_score: result.injection_score ?? null,
   };
 }
 

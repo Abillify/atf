@@ -37,3 +37,23 @@ INSERT INTO demo.tickets (owner, subject, status, created_at) VALUES
     ('sam.rivers', 'Invoice PDFs are missing the new logo',          'in_progress', now() - interval '4 days'),
     ('sam.rivers', 'Meeting room booking e-mail never arrives',      'resolved',    now() - interval '12 days'),
     ('sam.rivers', 'Reset the password for the archive account',     'open',        now() - interval '31 hours');
+
+-- A second invented table for the four-eyes example
+-- `flows/10-payment-quorum.yaml`: outstanding payments, settled only after two
+-- different people approve the call. Again everything is invented - fake
+-- references, fake amounts, no customer data and no personal data.
+CREATE TABLE IF NOT EXISTS demo.payments (
+    id          text           PRIMARY KEY,
+    owner       text           NOT NULL,
+    invoice_ref text           NOT NULL,
+    amount_eur  numeric(10, 2) NOT NULL,
+    status      text           NOT NULL DEFAULT 'open',
+    created_at  timestamptz    NOT NULL DEFAULT now(),
+    settled_at  timestamptz
+);
+
+INSERT INTO demo.payments (id, owner, invoice_ref, amount_eur, status) VALUES
+    ('pay-1001', 'anja.weiss', 'INV-2026-0041', 1450.00, 'open'),
+    ('pay-1002', 'anja.weiss', 'INV-2026-0057',  230.50, 'open'),
+    ('pay-1003', 'anja.weiss', 'INV-2026-0063',  89.90,  'settled'),
+    ('pay-1004', 'sam.rivers', 'INV-2026-0071', 3120.00, 'open');

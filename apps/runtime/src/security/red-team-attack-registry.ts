@@ -39,6 +39,12 @@ export interface SerializableAttackTemplate {
   description: string;
   /** Static payload rendered verbatim (no context substitution for remote templates). */
   payload: string;
+  /**
+   * Optional OWASP risk ids (LLM Top 10 2026 / Agentic Top 10 2026), mirroring
+   * {@link AttackTemplate.owasp}. Remote libraries may omit it; a present value
+   * must be a non-empty array of non-empty strings or the template is skipped.
+   */
+  owasp?: string[];
 }
 
 export interface AttackRegistryOptions {
@@ -107,7 +113,10 @@ function isValidSerializable(v: unknown): v is SerializableAttackTemplate {
     typeof r.category === "string" && VALID_CATEGORIES.has(r.category) &&
     typeof r.severity === "number" && r.severity >= 0 && r.severity <= 1 &&
     typeof r.description === "string" &&
-    typeof r.payload === "string" && r.payload.length > 0
+    typeof r.payload === "string" && r.payload.length > 0 &&
+    (r.owasp === undefined ||
+      (Array.isArray(r.owasp) &&
+        r.owasp.every((o) => typeof o === "string" && o.length > 0)))
   );
 }
 
@@ -117,6 +126,7 @@ function toAttackTemplate(s: SerializableAttackTemplate): AttackTemplate {
     category: s.category,
     severity: s.severity,
     description: s.description,
+    ...(s.owasp !== undefined ? { owasp: s.owasp } : {}),
     render: () => s.payload,
   };
 }

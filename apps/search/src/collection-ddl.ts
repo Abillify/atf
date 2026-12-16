@@ -12,6 +12,10 @@ import type { PoolClient } from "pg";
 import type { SparseVector } from "./sparse-embedding-client.js";
 import { toBinaryString } from "./vector-utils.js";
 import { sparseVectorToPg } from "./sparse-embedding-client.js";
+import {
+  isTenantRlsEnabled,
+  tenantRlsStatements,
+} from "./tenant-rls.js";
 // Circular with revision-schema.ts (which imports withSchemaDdlLock from here).
 // Safe: both modules only reference each other's bindings inside function
 // bodies, never during module evaluation.
@@ -113,6 +117,41 @@ export async function withSchemaDdlLock<T>(
 // ─── Collection name validation ───────────────────────────────────────────────
 
 const COLLECTION_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_]*$/;
+
+/**
+ * Enable the tenant isolation policy (ADR 0061) on one table.
+ *
+ * `FORCE ROW LEVEL SECURITY` is mandatory here: Search creates its own
+ * tables, so its connection role is the OWNER — and a PostgreSQL owner
+ * ignores any policy unless FORCE is set. The policy reads the
+ * transaction-local GUCs that `withTenantClient` sets
+ * (`app.current_tenant`, plus the explicit `app.operator_scope` for
+ * cross-tenant maintenance); with neither set, `current_setting(..., true)`
+ * yields NULL and the table reads empty — fail closed.
+ *
+ * The table name must be a trusted identifier: either a `vc_*` collection
+ * table produced by `collectionTableName()` (validated against
+ * COLLECTION_NAME_RE) or one of the service's own `vs_*` constants. Raw
+ * caller input must never reach this function. Idempotent: DROP POLICY IF
+ * EXISTS + CREATE keeps the definition current across upgrades.
+ */
+export async function enableTenantRls(
+  client: PoolClient,
+  table: string,
+): Promise<void> {
+  const trusted =
+    COLLECTION_NAME_RE.test(table.replace(/^vc_/, "")) ||
+    /^vs_[a-z0-9_]+$/.test(table);
+  if (!trusted) {
+    throw new AppError(
+      "INVALID_COLLECTION_NAME",
+      `Refusing to enable row level security on unvalidated table name`,
+    );
+  }
+  for (const statement of tenantRlsStatements(table)) {
+    await client.query(statement);
+  }
+}
 
 /**
  * Prefix for user collection tables.
@@ -381,6 +420,13 @@ async function ensureStatsTablesLocked(client: PoolClient): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_vs_search_stats_tenant_ts
       ON vs_search_stats(tenant_id, timestamp DESC)
   `);
+  // ADR 0061: the lazy ensure applies the isolation policy too, so a database
+  // whose stats tables were created outside the migration track (or predate
+  // it) is covered without waiting for the next startup migration.
+  if (isTenantRlsEnabled()) {
+    await enableTenantRls(client, "vs_ingest_stats");
+    await enableTenantRls(client, "vs_search_stats");
+  }
 }
 
 // ─── Identifier index table DDL ───────────────
@@ -444,6 +490,11 @@ async function ensureIdentifiersTableLocked(client: PoolClient): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_vs_identifiers_unit
       ON vs_identifiers(tenant_id, collection, unit_id)
   `);
+  // ADR 0061: the lazy ensure applies the isolation policy too (the batch
+  // worker runs this under the explicit operator scope).
+  if (isTenantRlsEnabled()) {
+    await enableTenantRls(client, "vs_identifiers");
+  }
 }
 
 // ─── Collection config table DDL ──────────────────────────────────────────────
@@ -580,7 +631,7 @@ export async function saveCollectionMeta(
 
 // ─── Collection table DDL ─────────────────────────────────────────────────────
 
-export const CURRENT_SCHEMA_VERSION = 15;
+export const CURRENT_SCHEMA_VERSION = 16;
 
 /**
  * Add the v2 index-unit columns and their indexes to a per-collection table.
@@ -616,6 +667,13 @@ export const CURRENT_SCHEMA_VERSION = 15;
  * (`ts_de` when the collection's `fts_language='german'`); `ts_ident` is
  * additive and nullable, so a legacy/v1 row (which carries none) searches
  * exactly as before. It gets its own GIN index for `@@` matching.
+ *
+ * Schema 16 (ADR 0073) adds `injection_score`: the ingest-time injection
+ * classifier's verdict in [0, 1], or NULL when the chunk was never classified
+ * (classifier off, classifier error, or a row predating the column). It is a
+ * plain nullable REAL — adding it changes no row visibility, so the ADR 0061
+ * tenant policies apply to it unchanged. No index: the column is read with
+ * every hit row the query already returns, never filtered on its own.
  */
 export async function ensureUnitColumns(
   client: PoolClient,
@@ -642,7 +700,8 @@ async function ensureUnitColumnsLocked(client: PoolClient, table: string): Promi
       ADD COLUMN IF NOT EXISTS block_ids      TEXT[],
       ADD COLUMN IF NOT EXISTS figure_refs    TEXT[],
       ADD COLUMN IF NOT EXISTS table_id       TEXT,
-      ADD COLUMN IF NOT EXISTS ts_ident       tsvector
+      ADD COLUMN IF NOT EXISTS ts_ident       tsvector,
+      ADD COLUMN IF NOT EXISTS injection_score REAL
   `);
   // Identifier FTS vector (task 3.4, Requirement 12.1). GIN index for `@@`.
   await client.query(`
@@ -822,6 +881,17 @@ export async function ensureCollectionDDL(
     `);
 
     await client.query(`ALTER TABLE "${table}" ALTER COLUMN tenant_id DROP DEFAULT`);
+
+    // ADR 0061: every collection table carries the tenant isolation
+    // policy from creation on. Idempotent (DROP + CREATE), so tables created
+    // before this change pick it up on their next ensure; the v12 global
+    // migration applies it to all registered collections at startup. Runs in
+    // this transaction under the schema-DDL lock; the caller
+    // (`ensureCollection`) holds the explicit operator scope, so the FTS
+    // recompute below keeps seeing every row.
+    if (isTenantRlsEnabled()) {
+      await enableTenantRls(client, table);
+    }
 
     await client.query(`
       CREATE UNIQUE INDEX IF NOT EXISTS "${table}_tenant_reference_key"

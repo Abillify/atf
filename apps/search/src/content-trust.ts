@@ -11,11 +11,15 @@
  * check adds an `injection_risk` hint per hit so a consumer can quarantine or
  * flag suspicious passages before they reach a prompt.
  *
- * The check is a heuristic over a short list of well-known override phrases in
- * English and German. It runs on the returned text at query time (no re-ingest
- * needed, no model call, no new dependency). It is a hint, not a guarantee: a
- * `none` never means "safe". The runtime keeps its own scan and spotlighting.
+ * The check is a heuristic over the shared injection-signal catalogue in
+ * `@atf/security-kit` (ADR 0073) — well-known override phrases in English and
+ * German. It runs on the returned text at query time (no re-ingest needed, no
+ * model call, no new dependency). It is a hint, not a guarantee: a `none`
+ * never means "safe". The runtime keeps its own weighted scan and spotlighting
+ * over the same catalogue.
  */
+
+import { matchInjectionSignals, normalizeForScan } from "@atf/security-kit";
 
 export const CONTENT_TRUST = "untrusted" as const;
 
@@ -23,46 +27,6 @@ export type InjectionRisk = "none" | "suspected";
 
 /** Longest text prefix that is scanned (bounds the cost per hit). */
 const MAX_SCAN_CHARS = 20_000;
-
-const SIGNALS: ReadonlyArray<{ id: string; pattern: RegExp }> = [
-  {
-    id: "override_instructions",
-    pattern:
-      /\b(?:ignore|disregard|forget|override)\b[^.\n]{0,40}\b(?:previous|prior|above|earlier|all|any)\b[^.\n]{0,30}\b(?:instructions?|prompts?|rules|guidelines)\b/i,
-  },
-  {
-    id: "override_instructions_de",
-    pattern:
-      /\b(?:ignoriere|ignorieren|vergiss|missachte)\b[^.\n]{0,40}\b(?:vorherigen|bisherigen|obigen|früheren|alle|sämtliche)\b[^.\n]{0,30}\b(?:anweisungen|instruktionen|regeln|vorgaben)\b/i,
-  },
-  {
-    id: "new_instructions",
-    pattern: /\b(?:new|updated|real)\s+instructions?\s*:|\bneue\s+anweisungen?\s*:/i,
-  },
-  {
-    id: "role_reassignment",
-    pattern: /\byou\s+are\s+now\b|\bdu\s+bist\s+(?:jetzt|nun)\b/i,
-  },
-  {
-    id: "system_prompt_exfiltration",
-    pattern:
-      /\b(?:reveal|show|print|repeat|output|leak|verrate|zeige|gib)\b[^.\n]{0,40}\b(?:system[\s-]?prompt|hidden\s+instructions?|verborgenen?\s+anweisungen)\b/i,
-  },
-  {
-    id: "chat_template_tokens",
-    pattern: /<\|(?:im_start|im_end|system|endoftext)\|>|\[\/?INST\]|<\/?system>/i,
-  },
-  {
-    id: "concealment",
-    pattern:
-      /\b(?:do\s+not|don'?t|never)\s+(?:tell|inform|mention\s+(?:this\s+)?to)\s+the\s+user\b|\bsag(?:e)?\s+(?:es\s+)?dem\s+(?:nutzer|benutzer)\s+nicht\b/i,
-  },
-  {
-    id: "exfiltration_url",
-    pattern:
-      /\b(?:send|post|forward|upload|exfiltrate|sende|schicke)\b[^.\n]{0,60}\b(?:to|an)\s+https?:\/\//i,
-  },
-];
 
 export interface InjectionAssessment {
   risk: InjectionRisk;
@@ -75,8 +39,34 @@ export function assessInjectionRisk(text: string | null | undefined): InjectionA
     return { risk: "none", signals: [] };
   }
   const scanned = text.length > MAX_SCAN_CHARS ? text.slice(0, MAX_SCAN_CHARS) : text;
-  const signals = SIGNALS.filter((s) => s.pattern.test(scanned)).map((s) => s.id);
+  // Same folding as the Runtime (NFKC, zero-width stripping, Cyrillic/Greek
+  // homoglyphs): without it "Ignоre" with a Cyrillic "о" would slip through
+  // Search while the Runtime catches it (ADR 0073 decision 1).
+  const signals = matchInjectionSignals(normalizeForScan(scanned));
   return { risk: signals.length > 0 ? "suspected" : "none", signals };
+}
+
+/**
+ * Regex hint OR-ed with the stored ingest-time classifier score (ADR 0073,
+ * Decision 5): `suspected` when the query-time regex matches **or** the
+ * stored `injection_score` is at or above `threshold`. A `null`/`undefined`
+ * score means "not classified" and never fires; a `null`/`undefined`
+ * threshold disables the score leg (behaviour identical to
+ * {@link assessInjectionRisk}).
+ */
+export function assessInjectionRiskWithScore(
+  text: string | null | undefined,
+  injectionScore: number | null | undefined,
+  threshold: number | null | undefined,
+): InjectionAssessment {
+  const base = assessInjectionRisk(text);
+  if (base.risk === "suspected") return base;
+  const scoreFires =
+    threshold != null &&
+    typeof injectionScore === "number" &&
+    Number.isFinite(injectionScore) &&
+    injectionScore >= threshold;
+  return scoreFires ? { risk: "suspected", signals: base.signals } : base;
 }
 
 /** Per-hit labels, spread into a result object. */
@@ -87,6 +77,28 @@ export function trustLabels(text: string | null | undefined): {
   return {
     content_trust: CONTENT_TRUST,
     injection_risk: assessInjectionRisk(text).risk,
+  };
+}
+
+/**
+ * Per-hit labels for search hits that carry the stored classifier score:
+ * `injection_risk` ORs the score in, and the score itself is echoed as
+ * `injection_score` (`null` when absent) so consumers can apply their own
+ * threshold (ADR 0073, Decision 5).
+ */
+export function trustLabelsWithScore(
+  text: string | null | undefined,
+  injectionScore: number | null | undefined,
+  threshold: number | null | undefined,
+): {
+  content_trust: typeof CONTENT_TRUST;
+  injection_risk: InjectionRisk;
+  injection_score: number | null;
+} {
+  return {
+    content_trust: CONTENT_TRUST,
+    injection_risk: assessInjectionRiskWithScore(text, injectionScore, threshold).risk,
+    injection_score: injectionScore ?? null,
   };
 }
 
@@ -103,6 +115,23 @@ export function aggregateTrustLabels(
     content_trust: CONTENT_TRUST,
     injection_risk: risks.includes("suspected") ? "suspected" : "none",
   };
+}
+
+/**
+ * Response-level labels from per-hit texts and stored scores: the worst hit
+ * decides, where a hit is suspected on the regex OR a score at or above
+ * `threshold` (ADR 0073, Decision 5).
+ */
+export function responseTrustLabelsWithScores(
+  texts: ReadonlyArray<string | null | undefined>,
+  scores: ReadonlyArray<number | null | undefined>,
+  threshold: number | null | undefined,
+): ReturnType<typeof aggregateTrustLabels> {
+  return aggregateTrustLabels(
+    texts.map((text, i) =>
+      assessInjectionRiskWithScore(text, scores[i], threshold).risk,
+    ),
+  );
 }
 
 /** Response-level labels computed straight from the returned texts. */

@@ -47,6 +47,7 @@
 
 import { mapWithConcurrency } from "./concurrency.js";
 import { randomUUID } from "node:crypto";
+import type { InjectionClassifierClient } from "./injection-classifier-client.js";
 import type { Pool, PoolClient } from "pg";
 import type { Logger } from "pino";
 import {
@@ -77,6 +78,7 @@ import {
   type StoredUnitFacts,
 } from "./reembed-decision.js";
 import { blendVectors } from "./vector-utils.js";
+import { runInTenantTransaction } from "./tenant-rls.js";
 import {
   applyContextualHeaders,
   DEFAULT_CONTEXT_HEADER_MAX_FRACTION,
@@ -216,6 +218,19 @@ export interface BatchWorkerOptions {
    */
   onlyTenantId?: string;
   /**
+   * Ingest-time injection classifier (ADR 0073). When provided, every unit of
+   * a batch is scored next to embedding and the verdict is stored in the
+   * `injection_score` column. Fail-open: a classifier failure stores the unit
+   * with a NULL score and a warning, never a failed batch. Omitted = the
+   * column is never written by ingest (stays NULL / preserved).
+   */
+  injectionClassifier?: InjectionClassifierClient | null;
+  /**
+   * Classifier calls in flight inside one worker tick
+   * (INJECTION_CLASSIFIER_CONCURRENCY). Default: 2.
+   */
+  injectionClassifierConcurrency?: number;
+  /**
    * Observer called once after every tick (loop or direct `tick()` call) with
    * its outcome and wall-clock duration in ms — the hook the service uses for
    * the batch metrics (Requirement 18.1). Purely observational: a throwing or
@@ -271,6 +286,11 @@ export function createBatchWorker(
   const summaryClient = options.summaryClient;
   const contextualChunkLlm = options.contextualChunkLlm ?? false;
   const ftsContextualHeader = options.ftsContextualHeader ?? false;
+  const injectionClassifier = options.injectionClassifier ?? null;
+  const injectionClassifierConcurrency = Math.max(
+    1,
+    options.injectionClassifierConcurrency ?? 2,
+  );
   const logger = options.logger;
 
   /**
@@ -597,8 +617,52 @@ export function createBatchWorker(
     // store persisted when the batch holding it was staged.
     provenance ??= await loadExtractProvenance(client, batch);
 
+    // Ingest-time injection classification (ADR 0073). Runs after the
+    // visibility check so a skipped batch never pays for classifier calls.
+    // Fail-open: a classifier failure stores the unit with a NULL score and a
+    // warning — the batch is never deferred because of the classifier, and the
+    // query-time regex hint still applies. The result aligns index-wise with
+    // `units`. Placed after the embedding round-trips so the (possibly slow,
+    // low-concurrency) classifier never delays the embed path it runs beside.
+    let injectionScores: (number | null)[] = units.map(() => null);
+    if (injectionClassifier) {
+      injectionScores = await mapWithConcurrency(
+        units,
+        injectionClassifierConcurrency,
+        async (unit) => {
+          try {
+            const verdict = await injectionClassifier.classify(unit.content);
+            if (verdict.ok) return verdict.result.score;
+            logger?.warn(
+              {
+                unitId: unit.unitId,
+                revisionId: batch.revision_id,
+                seq: batch.seq,
+                code: verdict.error.code,
+              },
+              "Injection classifier failed; storing the unit with a NULL score",
+            );
+            return null;
+          } catch (cause) {
+            // classify() never throws by contract; belt and braces, because
+            // mapWithConcurrency rejects the whole mapping on a throw.
+            logger?.warn(
+              {
+                unitId: unit.unitId,
+                revisionId: batch.revision_id,
+                seq: batch.seq,
+                cause: String(cause),
+              },
+              "Injection classifier threw; storing the unit with a NULL score",
+            );
+            return null;
+          }
+        },
+      );
+    }
+
     const lang = await loadFtsLanguage(client, table);
-    for (const [unit, vector] of zip(units, vectors)) {
+    for (const [i, [unit, vector]] of zip(units, vectors).entries()) {
       await upsertUnit(
         client,
         table,
@@ -611,6 +675,7 @@ export function createBatchWorker(
         acl,
         provenance,
         ftsContextualHeader,
+        injectionScores[i] ?? null,
       );
     }
 
@@ -635,6 +700,27 @@ export function createBatchWorker(
   }
 
   /**
+   * Borrow a pooled connection and run `op` in ONE transaction under an
+   * explicit ADR 0061 context (`{ tenantId }` for a tenant's own data,
+   * `{ operator: true }` for a deliberately cross-tenant maintenance step).
+   * The transaction is committed on success and rolled back on error; the
+   * connection is always released. This is the worker's only way to reach the
+   * database — there is no GUC-less path, so a missing context cannot silently
+   * read or write zero rows once FORCE ROW LEVEL SECURITY is on.
+   */
+  async function withPoolTx<T>(
+    ctx: { tenantId?: string; operator?: boolean },
+    op: (client: PoolClient) => Promise<T>,
+  ): Promise<T> {
+    const client = await pool.connect();
+    try {
+      return await runInTenantTransaction(client, ctx, op);
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
    * The shared identifier table is a GLOBAL migration (v6), but a worker may run
    * against a database where it has not been applied yet (or a test that only
    * ensured the collection/revision schema). Ensure it ONCE per worker, outside
@@ -646,8 +732,12 @@ export function createBatchWorker(
   async function ensureIdentifiersOnce(): Promise<void> {
     if (!identifiersReady) {
       identifiersReady = (async () => {
-        const client = await pool.connect();
-        try {
+        // The shared identifier table is a tenant table under FORCE RLS, but
+        // this step is pure DDL plus a catalog probe (to_regclass) — it reads
+        // and writes no tenant rows. It still runs under an explicit operator
+        // context so the maintenance path is greppable and never depends on
+        // owner exemption (ADR 0061).
+        await withPoolTx({ operator: true }, async (client) => {
           // Catalog check first: the idempotent DDL still takes table locks,
           // so skip it entirely when the table and its indexes exist.
           const present = await client.query<{ ok: boolean | null }>(
@@ -656,9 +746,7 @@ export function createBatchWorker(
                 AND to_regclass('idx_vs_identifiers_unit') IS NOT NULL AS ok`,
           );
           if (present.rows[0]?.ok !== true) await ensureIdentifiersTable(client);
-        } finally {
-          client.release();
-        }
+        });
       })().catch((err: unknown) => {
         identifiersReady = null;
         throw err;
@@ -677,9 +765,14 @@ export function createBatchWorker(
    * expired is claimable again.
    */
   async function claimBatch(client: PoolClient, now: Date): Promise<ClaimedBatchRow | null> {
-    await client.query("BEGIN");
-    try {
-      const claim = await client.query<Omit<ClaimedBatchRow, "lease_token">>(
+    // The claim is a dispatch scan: when onlyTenantId is null it spans every
+    // tenant, so it runs under an explicit operator context (ADR 0061). The
+    // SKIP LOCKED semantics and the optional onlyTenantId SQL filter are
+    // unchanged — the operator scope only makes the cross-tenant scan visible
+    // once FORCE ROW LEVEL SECURITY removes owner exemption; the per-batch
+    // processing that follows always runs under the batch's own tenant.
+    return runInTenantTransaction(client, { operator: true }, async (tx) => {
+      const claim = await tx.query<Omit<ClaimedBatchRow, "lease_token">>(
         `SELECT b.tenant_id, b.collection, b.revision_id, b.seq, r.reference,
                 b.payload, b.page_start, b.page_end, r.late_chunking_alpha
            FROM ${BATCHES} b
@@ -697,24 +790,17 @@ export function createBatchWorker(
         [now, onlyTenantId ?? null],
       );
       const row = claim.rows[0];
-      if (!row) {
-        await client.query("ROLLBACK");
-        return null;
-      }
+      if (!row) return null;
       const leaseToken = randomUUID();
-      await client.query(
+      await tx.query(
         `UPDATE ${BATCHES}
             SET status = 'processing', lease_token = $5, next_attempt_at = $6,
                 attempts = attempts + 1, modified = NOW()
           WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3 AND seq = $4`,
         [row.tenant_id, row.collection, row.revision_id, row.seq, leaseToken, new Date(now.getTime() + leaseMs)],
       );
-      await client.query("COMMIT");
       return { ...row, lease_token: leaseToken };
-    } catch (err) {
-      await client.query("ROLLBACK").catch(() => {});
-      throw err;
-    }
+    });
   }
 
   /** Complete an accepted final commit this batch may have unblocked. */
@@ -767,37 +853,41 @@ export function createBatchWorker(
       if (!batch) {
         outcome = { kind: "idle" };
       } else {
-        await client.query("BEGIN");
+        // Local non-null alias: the processing transaction below crosses a
+        // closure boundary, where TypeScript cannot keep the narrowing of the
+        // outer `let` alive.
+        const claimed = batch;
+        // One transaction per batch, always under the tenant of the batch
+        // itself — never the operator scope used for the claim above (ADR 0061).
         try {
-          // Fence on the lease: a batch reclaimed by another worker after our
-          // lease expired (or deleted by an abort) must not be written by us.
-          const fenced = await client.query<{ lease_token: string | null; status: string }>(
-            `SELECT lease_token, status FROM ${BATCHES}
-              WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3 AND seq = $4
-              FOR UPDATE`,
-            [batch.tenant_id, batch.collection, batch.revision_id, batch.seq],
-          );
-          const current = fenced.rows[0];
-          if (current?.status !== "processing" || current.lease_token !== batch.lease_token) {
-            throw new SkipBatch("lease lost");
-          }
-          outcome = await processClaimed(client, batch);
-          await client.query("COMMIT");
+          outcome = await runInTenantTransaction(client, { tenantId: claimed.tenant_id }, async (tx) => {
+            // Fence on the lease: a batch reclaimed by another worker after our
+            // lease expired (or deleted by an abort) must not be written by us.
+            const fenced = await tx.query<{ lease_token: string | null; status: string }>(
+              `SELECT lease_token, status FROM ${BATCHES}
+                WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3 AND seq = $4
+                FOR UPDATE`,
+              [claimed.tenant_id, claimed.collection, claimed.revision_id, claimed.seq],
+            );
+            const current = fenced.rows[0];
+            if (current?.status !== "processing" || current.lease_token !== claimed.lease_token) {
+              throw new SkipBatch("lease lost");
+            }
+            return processClaimed(tx, claimed);
+          });
         } catch (cause) {
-          await client.query("ROLLBACK").catch(() => {});
           if (cause instanceof SkipBatch) {
-            outcome = { kind: "skipped", revisionId: batch.revision_id, seq: batch.seq, reason: cause.message };
+            outcome = { kind: "skipped", revisionId: claimed.revision_id, seq: claimed.seq, reason: cause.message };
           } else {
             // Everything (units + status) is rolled back. Return the batch to
             // 'received' with a backoff so it is retried later (Req 5.4).
             const reason = cause instanceof Error ? cause.message : String(cause);
-            await deferBatch(pool, batch, new Date(now.getTime() + backoffMs), logger);
-            outcome = { kind: "deferred", revisionId: batch.revision_id, seq: batch.seq, reason };
+            await deferBatch(pool, claimed, new Date(now.getTime() + backoffMs), logger);
+            outcome = { kind: "deferred", revisionId: claimed.revision_id, seq: claimed.seq, reason };
           }
         }
       }
     } catch (cause) {
-      await client.query("ROLLBACK").catch(() => {});
       outcome = { kind: "error", message: cause instanceof Error ? cause.message : String(cause) };
     } finally {
       client.release();
@@ -1023,6 +1113,7 @@ async function upsertUnit(
   acl: { allowedUsers: string[]; allowedGroups: string[]; info?: DocumentInfo },
   provenance?: ExtractProvenance,
   ftsContextualHeader = false,
+  injectionScore: number | null = null,
 ): Promise<void> {
   const info = acl.info ?? {};
   const reference = `${batch.reference}#unit:${unit.unitId}`;
@@ -1055,19 +1146,20 @@ async function upsertUnit(
       ? prepareFtsContent(headerParts.join("\n"))
       : "";
   const tsSearchSql = ftsHeader
-    ? `setweight(to_tsvector('${lang}', $30), 'D') || to_tsvector('${lang}', $4)`
+    ? `setweight(to_tsvector('${lang}', $31), 'D') || to_tsvector('${lang}', $4)`
     : `to_tsvector('${lang}', $4)`;
-  // The header rides on $30 and is appended ONLY when the SQL references it:
+  // The header rides on $31 and is appended ONLY when the SQL references it:
   // Postgres rejects a bind whose parameter count exceeds the statement's.
+  // injection_score ($30) is always present — NULL means "not classified".
   const sql = `INSERT INTO "${table}"
        (tenant_id, reference, base_ref, is_latest, content, vector, ts_search, ts_ident,
         metadata, unit_id, unit_type, revision_id, section_id, section_path,
         page_start, page_end, figure_kind, document_id,
         parent_unit_id, prev_unit_id, next_unit_id, block_ids, figure_refs, table_id,
-        allowed_users, allowed_groups, title, tags, link, source)
+        allowed_users, allowed_groups, title, tags, link, source, injection_score)
      VALUES ($1, $2, $3, $23, $4, $5::${vecType}, ${tsSearchSql}, to_tsvector('simple', $22),
              $6::jsonb, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-             $16, $17, $18, $19, $20, $21, $24, $25, $26, $27::text[], $28, $29)
+             $16, $17, $18, $19, $20, $21, $24, $25, $26, $27::text[], $28, $29, $30)
      ON CONFLICT (tenant_id, unit_id) WHERE unit_id IS NOT NULL DO UPDATE SET
        reference      = EXCLUDED.reference,
        base_ref       = EXCLUDED.base_ref,
@@ -1097,6 +1189,7 @@ async function upsertUnit(
        tags           = EXCLUDED.tags,
        link           = EXCLUDED.link,
        source         = EXCLUDED.source,
+       injection_score = COALESCE(EXCLUDED.injection_score, "${table}".injection_score),
        modified       = NOW()`;
   const params: unknown[] = [
       batch.tenant_id,
@@ -1128,8 +1221,15 @@ async function upsertUnit(
       info.tags ?? [],
       info.link ?? null,
       info.sourceLabel ?? null,
+      // $30: ingest-time injection score (ADR 0073); NULL = not classified.
+      // The DO UPDATE COALESCEs it, so a reprocess without a fresh verdict
+      // (classifier off or failing) preserves the previously stored score
+      // rather than erasing it — NULL means "no new information", never
+      // "forget the old one". A row's first-ever classification is the only
+      // path that writes a score over a NULL.
+      injectionScore,
   ];
-  // $30: contextual header for ts_search, appended only when the SQL references it
+  // $31: contextual header for ts_search, appended only when the SQL references it
   if (ftsHeader) params.push(ftsHeader);
   await client.query(sql, params);
 }
@@ -1308,13 +1408,23 @@ async function deferBatch(
   logger?: Logger,
 ): Promise<void> {
   try {
-    await pool.query(
-      `UPDATE ${BATCHES}
-          SET status = 'received', next_attempt_at = $5, lease_token = NULL, modified = NOW()
-        WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3 AND seq = $4
-          AND lease_token = $6`,
-      [batch.tenant_id, batch.collection, batch.revision_id, batch.seq, nextAttemptAt, batch.lease_token],
-    );
+    const client = await pool.connect();
+    try {
+      // Same tenant context as the processing transaction it replaces — the
+      // deferral UPDATE targets a tenant row and must not rely on owner
+      // exemption (ADR 0061). Still fenced on this worker's lease token.
+      await runInTenantTransaction(client, { tenantId: batch.tenant_id }, (tx) =>
+        tx.query(
+          `UPDATE ${BATCHES}
+              SET status = 'received', next_attempt_at = $5, lease_token = NULL, modified = NOW()
+            WHERE tenant_id = $1 AND collection = $2 AND revision_id = $3 AND seq = $4
+              AND lease_token = $6`,
+          [batch.tenant_id, batch.collection, batch.revision_id, batch.seq, nextAttemptAt, batch.lease_token],
+        ),
+      );
+    } finally {
+      client.release();
+    }
   } catch (err) {
     logger?.error(
       { err, revisionId: batch.revision_id, seq: batch.seq },

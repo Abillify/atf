@@ -105,9 +105,18 @@ export {
 } from "./headers.ts";
 export {
 	ClientTlsConfigError,
+	type ClientTlsConnect,
 	type ClientTlsOptions,
 	createClientTlsInit,
+	readClientTlsConnect,
 } from "./http/client-tls.ts";
+export {
+	type InjectionSignal,
+	INJECTION_SIGNALS,
+	INJECTION_SIGNAL_IDS,
+	matchInjectionSignals,
+	normalizeForScan,
+} from "./injection-signals.ts";
 
 export {
 	createDiscoveryClient,
@@ -196,8 +205,116 @@ export {
 	type RedisEvalClient,
 } from "./rate-limit/redis.ts";
 export {
+	createServerFromTlsMaterial,
 	createServerWithOptionalTls,
+	readServerTlsMaterial,
+	type RequestListener,
 	type ServerTlsConfig,
+	type ServerTlsMaterial,
 	TlsServerConfigError,
 } from "./server/tls-server.ts";
+export {
+	startNodeTlsReload,
+	validateServerTlsMaterial,
+	watchServerTlsFiles,
+	type NodeTlsReloadOptions,
+	type TlsFileWatchOptions,
+} from "./server/tls-reload.ts";
+export {
+	SpiffeMtlsServer,
+	type TlsListenerHandle,
+} from "./server/spiffe-server.ts";
+export {
+	parseAllowedSpiffeIds,
+	peerMatchesSpiffeAllowlist,
+	peerSpiffeIds,
+	type PeerIdentitySocket,
+} from "./server/spiffe.ts";
+export {
+	certificateThumbprintS256,
+	currentPeerCertificateThumbprintS256,
+	peerCertificateThumbprintS256,
+	runWithPeerCertificate,
+	thumbprintsMatch,
+	type PeerCertificateContext,
+} from "./server/peer-certificate.ts";
+export {
+	buildPeerPostureReport,
+	createPeerPostureHandler,
+	parsePeerPostureReport,
+	verifyBearerToken,
+	worstPeerPostureStatus,
+	type BearerVerification,
+	type PeerPostureCheck,
+	type PeerPostureReport,
+	type PostureRequestLike,
+	type PostureResponseLike,
+} from "./server/posture-endpoint.ts";
+export {
+	createLazyRedisDpopReplayCache,
+	createMemoryDpopReplayCache,
+	createRedisDpopReplayCache,
+	currentDpopRequest,
+	DEFAULT_DPOP_ALGORITHMS,
+	DpopVerificationError,
+	dpopAtHash,
+	normalizeDpopHtu,
+	runWithDpopRequest,
+	verifyDpopProof,
+	type DpopRejectionReason,
+	type DpopReplayCache,
+	type DpopReplayCacheWithClose,
+	type DpopRequestContext,
+	type DpopVerifiedProof,
+	type DpopVerifyOptions,
+	type LazyRedisDpopReplayCacheOptions,
+	type RedisDpopReplayCacheOptions,
+	type RedisSetNxClient,
+} from "./server/dpop-verifier.ts";
+export {
+	buildTimestampRequest,
+	DEFAULT_TSA_MAX_RESPONSE_BYTES,
+	DEFAULT_TSA_TIMEOUT_MS,
+	generateTsaNonce,
+	isGrantedStatus,
+	parseTimestampResponse,
+	requestTimestamp,
+	TSA_CONTENT_TYPE_QUERY,
+	TSA_CONTENT_TYPE_REPLY,
+	TsaError,
+	timestampHash,
+	type BuildRequestOptions,
+	type TsaFailureReason,
+	type TsaFetch,
+	type TsaTransportOptions,
+} from "./tsa/client.ts";
+export {
+	decodePkiFailureInfo,
+	MessageImprint,
+	OID_CT_TSTINFO,
+	OID_EKU_TIME_STAMPING,
+	OID_SHA256,
+	PKI_FAILURE_INFO_BITS,
+	PKI_STATUS,
+	PKIStatusInfo,
+	type PkiStatusValue,
+	TimeStampReq,
+	TimeStampResp,
+} from "./tsa/schema.ts";
+export {
+	findSignedAttr,
+	integerBytesToBigInt,
+	parseTimestampToken,
+	signedAttrsHashBytes,
+	TsaTokenError,
+	type TimestampToken,
+	TSTInfo,
+} from "./tsa/token.ts";
+export {
+	pemToDer,
+	verifyTsaToken,
+	type TsaVerifyOptions,
+	type TsaVerifyReason,
+	type TsaVerifyResult,
+} from "./tsa/verify.ts";
 export { trimTrailingSlashes } from "./url-trim.ts";

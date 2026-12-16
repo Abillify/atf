@@ -254,6 +254,16 @@ export async function setupLlmTools(params: {
               JSON.stringify(args),
             );
           },
+          ...(runtime.onToolApprovalRule !== undefined
+            ? {
+                onToolApprovalRule: (
+                  toolCallId: string,
+                  rule: NonNullable<
+                    import("../../types/debug-trace.js").DebugToolCall["approval_rule"]
+                  >,
+                ) => runtime.onToolApprovalRule?.(toolCallId, rule),
+              }
+            : {}),
           ...(loopGuardedExecuteToolCall !== undefined
             ? { executeToolCall: loopGuardedExecuteToolCall }
             : {}),
@@ -840,8 +850,8 @@ export async function setupLlmTools(params: {
     ) {
       missing.push("an assistant session binding");
     }
-    if (contained && (sandbox === undefined || !sandbox.available)) {
-      missing.push("an enabled sandbox with a reachable container runtime");
+    if (contained && (sandbox === undefined || !sandbox.programAvailable)) {
+      missing.push("an enabled sandbox (container runtime or the Wasm engine)");
     }
     if (runtime.mcpWrapper === undefined) {
       missing.push("a configured MCP server");

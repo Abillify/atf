@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/abillify/atf/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/abillify/atf/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: Elastic-2.0" src="https://img.shields.io/badge/license-Elastic--2.0-blue"></a>
-  <a href="CHANGELOG.md"><img alt="Release: 0.37.0" src="https://img.shields.io/badge/release-0.37.0-orange"></a>
+  <a href="CHANGELOG.md"><img alt="Release: 0.38.0" src="https://img.shields.io/badge/release-0.38.0-orange"></a>
   <img alt="Bun 1.4.4" src="https://img.shields.io/badge/bun-1.4.4-black">
   <img alt="Node 26.12.1" src="https://img.shields.io/badge/node-26.12.1-brightgreen">
   <img alt="TypeScript 7" src="https://img.shields.io/badge/typescript-7.0.2-3178c6">
@@ -33,7 +33,7 @@ deployable on its own. Five of them run as server services; the Extract Outpost 
 side — as a Docker daemon or a desktop app — and mirrors local folders and cloud storage into
 the platform.
 
-> **Project status:** ATF is at `0.37.0`: complete enough to evaluate the local service wiring
+> **Project status:** ATF is at `0.38.0`: complete enough to evaluate the local service wiring
 > end to end, but still pre-1.0. Governed capabilities require explicit configuration and
 > verification for each deployment. Contract packages already carry compatibility guarantees;
 > flow fields, environment variables, and HTTP routes may still change with documented
@@ -83,6 +83,10 @@ through the same controls as a flow — PII placeholders before the provider, gu
 budgets, receipts — over the OpenAI Chat Completions API or the Anthropic Messages API
 (`/v1/messages`). Put the client's MCP servers behind a Gate and its tool calls are scoped,
 policy-checked and approved too. See [Trust-proxy mode](docs/TRUST-PROXY.md) (experimental).
+An agent frontend that wants the whole governed run — tool calls, progress, citations, and the
+approval interrupt with its id — gets it as standard [AG-UI 1.0 events](docs/AG-UI.md) on
+`POST /v1/ag-ui`; the decision itself stays with the approval API, never the stream
+(experimental).
 
 ### What ATF is not
 
@@ -135,9 +139,9 @@ flowchart LR
 | [`apps/outpost`](apps/outpost) | Extract Outpost runtime: a locally-operated sync agent (CLI daemon, Docker entrypoint, health endpoint) that mirrors folders, S3, Google Drive and Dropbox into Extract collections |
 | [`apps/outpost-desktop`](apps/outpost-desktop) | Desktop wrapper around the same sync core for users who run the Outpost on their own machine |
 
-The platform is organised as seven applications under [`apps/`](apps), twelve shared packages under
+The platform is organised as seven applications under [`apps/`](apps), thirteen shared packages under
 [`packages/`](packages) — versioned contract packages plus `security-kit`, `observability`,
-`outpost-core`, `canonical-json` and `mcp-2026` — and one end-to-end suite in [`integration/`](integration). `integration/system`
+`outpost-core`, `canonical-json`, `mcp-2026` and `deployment-manifest` — and one end-to-end suite in [`integration/`](integration). `integration/system`
 exercises their combined lifecycle so a contract break fails in CI rather than at deployment. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the request path and the design rules.
 
@@ -233,6 +237,12 @@ explains what each step proves.
 
 Example flows in [`deploy/examples/flows/`](deploy/examples/flows/) go from a single node up to
 retrieval, tool use with an approval gate, and a routed multi-step graph.
+
+To describe your own deployment in one validated file instead of per-service
+environment files, use the deployment manifest:
+[`deploy/examples/atf.yaml`](deploy/examples/atf.yaml) renders to every
+service's environment via `bun run atf-config render` — see
+[docs/DEPLOYMENT-MANIFEST.md](docs/DEPLOYMENT-MANIFEST.md).
 [`docs/tutorials/first-assistant.md`](docs/tutorials/first-assistant.md) walks one of them end to
 end on that stack: your own document retrieved into the prompt, a write held for a named approver,
 and the signed receipt for the run verified offline.
@@ -313,9 +323,9 @@ setting that governs it.
   measures a candidate against real traffic without ever showing a user a worse answer.
 - **Cost** — objective-driven routing, fallback chains with circuit breakers, three cache
   layers, hard per-tenant budgets, FinOps forecasting with CO2 accounting.
-- **Operations** — application-scoped multi-tenancy with optional PostgreSQL row-level-security
-  hardening, BYOK, OIDC and RBAC, OpenTelemetry and Prometheus, per-execution debug traces, and
-  optional durable execution.
+- **Operations** — application-scoped multi-tenancy with PostgreSQL row-level-security
+  enforced by default in the Runtime, BYOK, OIDC and RBAC, OpenTelemetry and Prometheus,
+  per-execution debug traces, and optional durable execution.
 
 ## Verification
 

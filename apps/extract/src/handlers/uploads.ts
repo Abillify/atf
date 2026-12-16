@@ -57,6 +57,7 @@ import { extensionOf, formatByMimeType } from "../formats.js";
 import { readHeader } from "../header-utils.js";
 import { sanitizeFilename } from "../upload.js";
 import type { ExtractStore } from "../persistence/index.js";
+import { getPrincipal } from "../request-principal.js";
 import {
   assertSha256Hex,
   hashFile,
@@ -248,6 +249,12 @@ export function createUploadsRouter(deps: UploadsHandlerDeps): Router {
       reference,
       expected_sha256: expectedSha256 ?? null,
       size: declaredSize,
+      // The owning tenant for row level security (ADR 0061). The request scope
+      // established by the auth middleware already carries this tenant, so the
+      // policy's WITH CHECK arm accepts the row; recording it here is what makes
+      // the session visible to the same tenant on a later resume and invisible
+      // to every other.
+      created_by_tenant: getPrincipal(req).tenantId ?? null,
     });
 
     res.status(201)

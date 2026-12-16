@@ -1,6 +1,6 @@
 {
     "name": "@atf/system-integration",
-    "version": "0.37.0",
+    "version": "0.38.0",
     "private": true,
     "author": "Abillify Technology GmbH <info@abillify.me>",
     "license": "Elastic-2.0",
@@ -16,7 +16,8 @@
     },
     "dependencies": {
         "@atf/contract-adapter": "workspace:1.0.0",
-        "@atf/evidence-contract": "workspace:1.1.1"
+        "@atf/evidence-contract": "workspace:1.1.1",
+        "@atf/security-kit": "workspace:1.4.0"
     },
     "devDependencies": {
         "@types/bun": "1.4.4",

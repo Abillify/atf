@@ -15,9 +15,22 @@ import path from "node:path";
 import { gateDoctorChecks } from "../apps/gate/scripts/doctor-probe.ts";
 import { AppConfigSchema } from "../apps/gate/src/config/schema.ts";
 import {
+  TRANSACTION_HS256_FINDING_MARKER,
+  transactionHs256Finding,
+} from "../apps/runtime/src/transaction/token.ts";
+import {
+  formatEnvValue,
+  parseManifest,
+  parseYamlSubset,
+  renderDeployment,
+} from "../packages/deployment-manifest/src/index.ts";
+import {
   buildRows,
+  collectManifestRows,
   exitCodeForRows,
+  manifestTargets,
   maskSecrets,
+  parseArgs,
   parseEnvFile,
   parentChecks,
   runProbe,
@@ -79,6 +92,24 @@ describe("parseEnvFile", () => {
   it("ignores lines without a valid key", () => {
     const env = parseEnvFile("not a pair\n=nokey\n1BAD=x\nGOOD_KEY=y\n");
     expect(env).toEqual({ GOOD_KEY: "y" });
+  });
+
+  it("undoes the renderer's escapes so quoted JSON round-trips", () => {
+    // formatEnvValue double-quotes a JSON value and escapes the inner quotes;
+    // the manifest doctor feeds the rendered text back through parseEnvFile,
+    // so unescaping wrongly (or not at all) corrupts PROVIDERS and the probe
+    // reports a config error the real env file never has.
+    const json = '[{"name":"quickstart","protocol":"openai","url":"http://model-mock:8080/v1"}]';
+    const line = `PROVIDERS=${formatEnvValue(json)}`;
+    expect(line.startsWith('PROVIDERS="')).toBe(true);
+    const env = parseEnvFile(`${line}\n`);
+    expect(env.PROVIDERS).toBe(json);
+    expect(() => JSON.parse(env.PROVIDERS)).not.toThrow();
+  });
+
+  it("unescapes backslashes inside double quotes but not inside single ones", () => {
+    expect(parseEnvFile('A="a\\\\b"').A).toBe("a\\b");
+    expect(parseEnvFile("A='a\\\\b'").A).toBe("a\\\\b");
   });
 });
 
@@ -161,6 +192,71 @@ describe("parentChecks", () => {
     const rows = parentChecks("runtime", { APP_ENV: "production", ATF_PROFILE: "staging" }, probe);
     expect(rows.filter((r) => r.check === "profile")).toHaveLength(0);
   });
+
+  it("flags TENANT_RLS_ENABLED=false with isolation as fail for search", () => {
+    const rows = parentChecks(
+      "search",
+      { TENANT_ISOLATION_ENABLED: "true", TENANT_RLS_ENABLED: "false" },
+      cleanProbe,
+    );
+    const rlsRows = rows.filter((r) => r.check === "rls");
+    expect(rlsRows).toHaveLength(1);
+    expect(rlsRows[0]?.status).toBe("fail");
+    expect(rlsRows[0]?.detail).toContain("TENANT_RLS_ENABLED=false");
+  });
+
+  it("does not duplicate an RLS fail the production gate already reported", () => {
+    const probe = {
+      ...cleanProbe,
+      fatal: [
+        "TENANT_RLS_ENABLED=false with TENANT_ISOLATION_ENABLED=true — tenant separation relies on row level security.",
+      ],
+    };
+    const rows = parentChecks(
+      "search",
+      { TENANT_ISOLATION_ENABLED: "true", TENANT_RLS_ENABLED: "false" },
+      probe,
+    );
+    expect(rows.filter((r) => r.check === "rls")).toHaveLength(0);
+  });
+
+  it("warns on RLS disabled without isolation (single-tenant opt-out)", () => {
+    const rows = parentChecks("search", { TENANT_RLS_ENABLED: "false" }, cleanProbe);
+    const rlsRows = rows.filter((r) => r.check === "rls");
+    expect(rlsRows).toHaveLength(1);
+    expect(rlsRows[0]?.status).toBe("warn");
+    expect(rlsRows[0]?.detail).toContain("single-tenant");
+  });
+
+  it("reports an ok row when RLS is on with isolation", () => {
+    const rows = parentChecks("search", { TENANT_ISOLATION_ENABLED: "true" }, cleanProbe);
+    const rlsRows = rows.filter((r) => r.check === "rls");
+    expect(rlsRows).toHaveLength(1);
+    expect(rlsRows[0]?.status).toBe("ok");
+    expect(rlsRows[0]?.detail).toContain("rls:status");
+  });
+
+  it("warns on TENANT_RLS_REQUIRED=false and skips it when the gate reported it", () => {
+    const rows = parentChecks("search", { TENANT_RLS_REQUIRED: "false" }, cleanProbe);
+    const rlsRows = rows.filter((r) => r.check === "rls");
+    expect(rlsRows).toHaveLength(1);
+    expect(rlsRows[0]?.status).toBe("warn");
+    expect(rlsRows[0]?.detail).toContain("TENANT_RLS_REQUIRED=false");
+
+    const probe = {
+      ...cleanProbe,
+      warnings: ["TENANT_RLS_REQUIRED=false — a superuser or BYPASSRLS connection role."],
+    };
+    const deduped = parentChecks("search", { TENANT_RLS_REQUIRED: "false" }, probe);
+    expect(deduped.filter((r) => r.check === "rls")).toHaveLength(0);
+  });
+
+  it("stays silent on default RLS settings and for other services", () => {
+    expect(parentChecks("search", {}, cleanProbe)).toHaveLength(0);
+    expect(
+      parentChecks("runtime", { TENANT_ISOLATION_ENABLED: "true", TENANT_RLS_ENABLED: "false" }, cleanProbe),
+    ).toHaveLength(0);
+  });
 });
 
 describe("buildRows", () => {
@@ -193,6 +289,7 @@ describe("buildRows", () => {
           operationalProfile: "development",
           preset: null,
           status: "ok",
+          score: 100,
           summary: { ok: 2, warn: 0, fail: 0 },
           checks: [
             { id: "flow_load", area: "flows", status: "ok", message: "All flow files loaded without errors." },
@@ -205,6 +302,7 @@ describe("buildRows", () => {
     );
     expect(rows.map((r) => [r.check, r.status])).toEqual([
       ["flows_dir", "warn"],
+      ["posture:score", "ok"],
       ["posture:taint", "ok"],
     ]);
     expect(rows[0]?.detail).toBe("FLOWS_DIR is not set or not readable from here; flow files were not checked");
@@ -224,6 +322,7 @@ describe("buildRows", () => {
           operationalProfile: "development",
           preset: null,
           status: "ok",
+          score: 100,
           summary: { ok: 1, warn: 0, fail: 0 },
           checks: [{ id: "flow_load", area: "flows", status: "ok", message: "All flow files loaded without errors." }],
           productionGate: { fatal: [], warnings: [] },
@@ -231,7 +330,7 @@ describe("buildRows", () => {
       },
       {},
     );
-    expect(rows.map((r) => r.check)).toEqual(["posture:flow_load"]);
+    expect(rows.map((r) => r.check)).toEqual(["posture:score", "posture:flow_load"]);
   });
 
   it("maps fatal to fail, warnings to warn, and posture checks by status", () => {
@@ -247,6 +346,7 @@ describe("buildRows", () => {
           operationalProfile: "development",
           preset: null,
           status: "warn",
+          score: 87,
           summary: { ok: 1, warn: 1, fail: 0 },
           checks: [
             { id: "anchors", area: "audit", status: "warn", message: "no anchor file" },
@@ -260,9 +360,109 @@ describe("buildRows", () => {
     expect(rows.map((r) => [r.check, r.status])).toEqual([
       ["prod-gate", "fail"],
       ["prod-gate", "warn"],
+      ["posture:score", "warn"],
       ["posture:anchors", "warn"],
       ["posture:taint", "ok"],
     ]);
+    const scoreRow = rows.find((r) => r.check === "posture:score");
+    expect(scoreRow?.detail).toContain("posture score 87/100");
+  });
+
+  it("names the transaction-token finding its own check instead of prod-gate", () => {
+    const runtimeFinding = transactionHs256Finding(
+      { APP_ENV: "production", AGENT_TRANSACTION_SECRET: "secret-value-long-enough" },
+      true,
+    );
+    expect(runtimeFinding?.status).toBe("fail");
+    const rows = buildRows(
+      "runtime",
+      {
+        service: "runtime",
+        configError: null,
+        fatal: [runtimeFinding?.message ?? ""],
+        warnings: ["A unrelated production-gate warning."],
+        posture: null,
+      },
+      {},
+    );
+    expect(rows.map((r) => [r.check, r.status])).toEqual([
+      ["transaction_token", "fail"],
+      ["prod-gate", "warn"],
+    ]);
+  });
+
+  it("names the Gate shared-secret warning as the transaction-token check", () => {
+    const rows = buildRows(
+      "gate",
+      {
+        service: "gate",
+        configError: null,
+        fatal: [],
+        warnings: [
+          "Transaction tokens are verified with the shared MCPGATE_TRANSACTION_HS256_SECRET: every party holding it can mint tokens.",
+        ],
+        posture: null,
+      },
+      {},
+    );
+    expect(rows.map((r) => [r.check, r.status])).toEqual([
+      ["transaction_token", "warn"],
+    ]);
+  });
+
+  it("names the Search HS256 acceptance warning as the transaction-token check", () => {
+    const rows = buildRows(
+      "search",
+      {
+        service: "search",
+        configError: null,
+        fatal: [],
+        warnings: [
+          "TRANSACTION_ALGORITHMS accepts HS256: every holder of TRANSACTION_HS256_SECRET can mint transaction tokens this service accepts.",
+          "EMBED_URL should be https in production.",
+        ],
+        posture: null,
+      },
+      {},
+    );
+    expect(rows.map((r) => [r.check, r.status])).toEqual([
+      ["transaction_token", "warn"],
+      ["prod-gate", "warn"],
+    ]);
+  });
+
+  it("still reports the transaction-token check when the config load failed", () => {
+    const rows = buildRows(
+      "runtime",
+      {
+        service: "runtime",
+        configError: "POSTGRES_URL is required",
+        fatal: [],
+        warnings: [],
+        posture: null,
+      },
+      { APP_ENV: "production", AGENT_TRANSACTION_SECRET: "secret-value-long-enough" },
+    );
+    expect(rows.map((r) => [r.check, r.status])).toEqual([
+      ["config", "fail"],
+      ["transaction_token", "fail"],
+    ]);
+    expect(rows[1]?.detail).toContain(TRANSACTION_HS256_FINDING_MARKER);
+  });
+
+  it("adds no transaction-token row for a clean runtime config error", () => {
+    const rows = buildRows(
+      "runtime",
+      {
+        service: "runtime",
+        configError: "POSTGRES_URL is required",
+        fatal: [],
+        warnings: [],
+        posture: null,
+      },
+      { APP_ENV: "production", TRANSACTION_SIGNING_KEY: "-----BEGIN PRIVATE KEY-----" },
+    );
+    expect(rows.map((r) => r.check)).toEqual(["config"]);
   });
 });
 
@@ -507,4 +707,124 @@ describe("gate probe integration", () => {
     expect(report.configError).toBeNull();
     expect(report.warnings.some((m) => m.includes('policies.defaultEffect is "allow"'))).toBe(true);
   }, 60_000);
+});
+
+describe("manifest mode", () => {
+  // A development deployment whose infrastructure (database, models) is
+  // supplied through the overrides escape hatch, so every probe can load.
+  // The evidence key is a synthetic placeholder behind a file: pointer — the
+  // posture check fails the Runtime without any signing key at all.
+  const keyFile = tempFile("evidence-key.pem", "synthetic-ed25519-placeholder-key");
+  const GREEN_MANIFEST = [
+    "apiVersion: atf.dev/v1alpha1",
+    "profile: dev",
+    "keys:",
+    `  evidence: file:${keyFile}`,
+    "overrides:",
+    "  runtime:",
+    '    AUTHN_MODE: "disabled"',
+    "  search:",
+    '    POSTGRES_URL: "postgres://CHANGE_ME"',
+    '    EMBED_URL: "http://127.0.0.1:8080/v1/embeddings"',
+    '    EMBED_MODEL: "CHANGE_ME"',
+    "  extract:",
+    '    VISION_URL: "http://127.0.0.1:8000"',
+    '    VISION_MODEL: "CHANGE_ME"',
+    '    TENANT_ISOLATION_ENABLED: "false"',
+    "",
+  ].join("\n");
+
+  it("parses --manifest into manifest mode", () => {
+    expect(parseArgs(["--manifest", "atf.yaml"])).toEqual({
+      mode: "manifest",
+      manifest: "atf.yaml",
+      json: false,
+    });
+  });
+
+  it("rejects --manifest combined with the single-service flags", () => {
+    expect(() => parseArgs(["--manifest", "a", "--service", "runtime"])).toThrow(
+      /cannot be combined/,
+    );
+    expect(() => parseArgs(["--manifest", "a", "--env-file", "e"])).toThrow(/cannot be combined/);
+  });
+
+  it("still requires --service without --manifest", () => {
+    expect(() => parseArgs([])).toThrow(/--service is required/);
+  });
+
+  it("derives one target per rendered env file, gate labels carry the name", () => {
+    const manifestYaml = [
+      "apiVersion: atf.dev/v1alpha1",
+      "profile: dev",
+      "services:",
+      "  gate:",
+      "    - name: crm",
+      "      configDir: /etc/mcpgate/crm",
+      "",
+    ].join("\n");
+    // Render through the same pipeline the doctor uses, then map to targets.
+    const manifest = parseManifest(parseYamlSubset(manifestYaml));
+    const targets = manifestTargets(manifest, renderDeployment(manifest));
+    expect(targets.map((t) => t.label)).toEqual(["runtime", "search", "extract", "gate:crm"]);
+    const gate = targets[3];
+    expect(gate?.service).toBe("gate");
+    expect(gate?.configDir).toBe("/etc/mcpgate/crm");
+    // The env view is the rendered file parsed back, not an ad-hoc object.
+    expect(gate?.env.ATF_PROFILE).toBe("development");
+  });
+
+  it("probes every service of a green manifest in one run", async () => {
+    const rows = await collectManifestRows(GREEN_MANIFEST);
+    const services = new Set(rows.map((r) => r.service));
+    expect(services.has("runtime")).toBe(true);
+    expect(services.has("search")).toBe(true);
+    expect(services.has("extract")).toBe(true);
+    // Nothing fails; the disabled auth mode is the expected warning.
+    expect(rows.filter((r) => r.status === "fail")).toEqual([]);
+    expect(
+      rows.some((r) => r.service === "runtime" && r.check === "authn_mode" && r.status === "warn"),
+    ).toBe(true);
+  }, 180_000);
+
+  it("folds an inconsistent manifest into a single fail row", async () => {
+    const broken = [
+      "apiVersion: atf.dev/v1alpha1",
+      "profile: dev",
+      "tenancy:",
+      "  mode: multi",
+      "overrides:",
+      "  runtime:",
+      '    TENANT_RLS_ENABLED: "false"',
+      "",
+    ].join("\n");
+    const rows = await collectManifestRows(broken);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.service).toBe("manifest");
+    expect(rows[0]?.status).toBe("fail");
+    expect(rows[0]?.detail).toContain("multi");
+  });
+
+  it("reports a Gate's configDir: missing declared dir fails, absent warns", async () => {
+    const gateDir = tempConfigDir(GATE_MINIMAL_YAML);
+    const manifestYaml = [
+      "apiVersion: atf.dev/v1alpha1",
+      "profile: dev",
+      "services:",
+      "  gate:",
+      `    - name: crm`,
+      `      configDir: ${gateDir}`,
+      "    - name: ops",
+      "",
+    ].join("\n");
+    const rows = await collectManifestRows(manifestYaml);
+    const crm = rows.filter((r) => r.service === "gate:crm");
+    // The declared directory exists: the Gate probe ran and found its config.
+    expect(crm.length).toBeGreaterThan(0);
+    expect(crm.some((r) => r.check === "prod-gate" && r.status === "warn")).toBe(true);
+    const ops = rows.filter((r) => r.service === "gate:ops");
+    expect(ops).toHaveLength(1);
+    expect(ops[0]?.check).toBe("config_dir");
+    expect(ops[0]?.status).toBe("warn");
+  }, 180_000);
 });

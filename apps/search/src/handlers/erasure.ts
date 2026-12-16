@@ -173,10 +173,15 @@ export function createErasureHandler(
   }
 
   /** Count rows matching a predicate (dryRun counterpart of a DELETE). */
-  async function countRows(sql: string, params: unknown[]): Promise<number> {
+  async function countRows(
+    scope: AccessScope,
+    sql: string,
+    params: unknown[],
+  ): Promise<number> {
     const result = await postgresClient.queryInvocationLedger(
       `SELECT COUNT(*)::text AS n FROM (${sql}) AS erasure_scope`,
       params,
+      scope,
     );
     return Number(result.rows[0]?.n ?? 0);
   }
@@ -198,6 +203,7 @@ export function createErasureHandler(
           if (dryRun) {
             const table = collectionTableName(collection);
             erased += await countRows(
+              scope,
               `SELECT 1 FROM "${table}"
                 WHERE tenant_id = $1
                   AND (base_ref = $2 OR reference = $2
@@ -248,6 +254,7 @@ export function createErasureHandler(
         const table = collectionTableName(collection);
         if (dryRun) {
           erased += await countRows(
+            scope,
             `SELECT 1 FROM "${table}"
               WHERE tenant_id = $1 AND ${subjectPredicate()}`,
             [scope.tenantId, identifiers, subjectMetadataField],
@@ -259,6 +266,7 @@ export function createErasureHandler(
              FROM "${table}"
             WHERE tenant_id = $1 AND ${subjectPredicate()}`,
           [scope.tenantId, identifiers, subjectMetadataField],
+          scope,
         );
         for (const row of found.rows) {
           const rootRef = String(row["root_ref"]);
@@ -300,6 +308,7 @@ export function createErasureHandler(
       try {
         if (dryRun) {
           erased += await countRows(
+            scope,
             `SELECT 1 FROM "${table}" WHERE tenant_id = $1`,
             [scope.tenantId],
           );
@@ -307,6 +316,7 @@ export function createErasureHandler(
           const result = await postgresClient.queryInvocationLedger(
             `DELETE FROM "${table}" WHERE tenant_id = $1`,
             [scope.tenantId],
+            scope,
           );
           erased += result.rowCount;
         }
@@ -359,8 +369,8 @@ export function createErasureHandler(
           onlyCollection === undefined ? "" : ` AND collection = $${bound.push(onlyCollection)}`;
         const from = `FROM vs_visual_pages WHERE tenant_id = $1${where}${coll}`;
         erased += dryRun
-          ? await countRows(`SELECT 1 ${from}`, bound)
-          : (await postgresClient.queryInvocationLedger(`DELETE ${from}`, bound)).rowCount;
+          ? await countRows(scope, `SELECT 1 ${from}`, bound)
+          : (await postgresClient.queryInvocationLedger(`DELETE ${from}`, bound, scope)).rowCount;
       } catch (err) {
         if (!isUndefinedTableError(err)) errors.push(errorMessage(err));
       }
@@ -382,6 +392,7 @@ export function createErasureHandler(
                FROM "${collectionTableName(collection)}"
               WHERE tenant_id = $1 AND ${subjectPredicate()}`,
             [scope.tenantId, identifiers, subjectMetadataField],
+            scope,
           );
           for (const row of found.rows) roots.push(collection + "\u0001" + String(row["root_ref"]));
         } catch (err) {
@@ -410,6 +421,7 @@ export function createErasureHandler(
           return storeResult(
             STORE_STATS,
             await countRows(
+              scope,
               `SELECT 1 FROM vs_search_stats WHERE tenant_id = $1`,
               [scope.tenantId],
             ),
@@ -419,6 +431,7 @@ export function createErasureHandler(
         const result = await postgresClient.queryInvocationLedger(
           `DELETE FROM vs_search_stats WHERE tenant_id = $1`,
           [scope.tenantId],
+          scope,
         );
         return storeResult(STORE_STATS, result.rowCount, []);
       }
@@ -434,6 +447,7 @@ export function createErasureHandler(
           return storeResult(
             STORE_STATS,
             await countRows(
+              scope,
               `SELECT 1 FROM vs_search_stats
                 WHERE tenant_id = $1 AND query_hash = ANY($2::text[])`,
               [scope.tenantId, hashes],
@@ -445,6 +459,7 @@ export function createErasureHandler(
           `DELETE FROM vs_search_stats
             WHERE tenant_id = $1 AND query_hash = ANY($2::text[])`,
           [scope.tenantId, hashes],
+          scope,
         );
         return storeResult(STORE_STATS, result.rowCount, []);
       }
@@ -512,7 +527,7 @@ export function createErasureHandler(
       request,
       request.requestId,
     );
-    const claim = await ledger.claim(key, fingerprint);
+    const claim = await ledger.claim(effectiveScope, key, fingerprint);
     if (claim.kind === "replay") {
       res.status(200).json(claim.record.result);
       return;
@@ -536,7 +551,7 @@ export function createErasureHandler(
     // no-op. The ledger transition below is best-effort for this case.
     const retryOfFailed = claim.kind === "terminal";
     if (!retryOfFailed) {
-      await ledger.transition(key, fingerprint, "running");
+      await ledger.transition(effectiveScope, key, fingerprint, "running");
     }
 
     try {
@@ -595,7 +610,7 @@ export function createErasureHandler(
       });
 
       try {
-        await ledger.transition(key, fingerprint, "committed", response);
+        await ledger.transition(effectiveScope, key, fingerprint, "committed", response);
       } catch (err) {
         if (!retryOfFailed) throw err;
         log.debug(
@@ -607,7 +622,7 @@ export function createErasureHandler(
     } catch (err) {
       if (!retryOfFailed) {
         await ledger
-          .transition(key, fingerprint, "failed")
+          .transition(effectiveScope, key, fingerprint, "failed")
           .catch(() => undefined);
       }
       next(err);

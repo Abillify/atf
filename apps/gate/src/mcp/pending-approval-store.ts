@@ -5,6 +5,12 @@ import { randomUUID } from "node:crypto";
 import { logger } from "../logger.ts";
 import { approvalArgsFingerprint } from "./governance.ts";
 import { TaskCapacityError } from "./tasks.ts";
+import {
+  evaluateGateQuorum,
+  type GateApprovalVote,
+  type GateEffectiveRule,
+  type GateQuorumOutcome,
+} from "./approver-rule.ts";
 
 /**
  * A pending tool-call approval of the stateless 2026 endpoint. The entry
@@ -24,7 +30,33 @@ export interface PendingApproval {
   status: "pending" | "approved" | "denied";
   /** Minted one-shot token, kept for the requester until `expiresAt`. */
   token?: string;
+  /**
+   * The effective approver rule (ADR 0060). Present only when a
+   * policy rule declared `approval.approvers` or the caller transmitted a
+   * stricter rule; absent means the pre-ADR-0060 single-resolver flow.
+   */
+  rule?: GateEffectiveRule;
+  /**
+   * Recorded votes in arrival order (fold path only). The entry stays
+   * `pending` until the fold settles — a denial or the quorum of distinct
+   * approvals — so partial quorums are pollable via `approvals/get`.
+   */
+  decisions?: GateApprovalVote[];
 }
+
+/**
+ * Outcome of an atomic {@link PendingApprovalStoreLike.recordDecision}. The
+ * store — not the router — decides: `duplicate` rejects a second vote by the
+ * same principal, `concurrent` fires when two votes settle the quorum at once
+ * and only one may mint (the claim), `settled`/`not_found` mirror the legacy
+ * take/claim failures the router answers with 404.
+ */
+export type GateRecordDecisionResult =
+  | { status: "recorded"; outcome: GateQuorumOutcome }
+  | { status: "not_found" }
+  | { status: "settled" }
+  | { status: "duplicate" }
+  | { status: "concurrent" };
 
 /** Cursor for `approvals/list`: base64url of `createdAt|requestState`. */
 export const encodeApprovalCursor = (entry: { createdAt: number; requestState: string }): string =>
@@ -56,7 +88,22 @@ export interface PendingApprovalStoreLike {
     tool: string,
     args: Record<string, unknown>,
     evidenceContractHash?: string,
+    rule?: GateEffectiveRule,
   ): Promise<PendingApproval>;
+  /**
+   * Atomically record one vote on a rule-carrying entry (ADR 0060 fold path).
+   * `needed` is the quorum the caller resolved from the entry's
+   * rule; the store re-checks pending state, principal uniqueness (one vote
+   * per key) and — when the fold settles — takes the resolution claim, so
+   * exactly one caller across replicas ever mints a token. The Redis variant
+   * runs the same deny-wins fold inside a Lua script and rewrites the entry
+   * with `XX KEEPTTL`.
+   */
+  recordDecision(
+    requestState: string,
+    vote: GateApprovalVote,
+    needed: number,
+  ): Promise<GateRecordDecisionResult>;
   /**
    * Consume a pending request for resolution by its owner: the entry survives
    * (status and minted token) until `expiresAt` so the requester can poll it
@@ -129,6 +176,7 @@ export class MemoryPendingApprovalStore implements PendingApprovalStoreLike {
     tool: string,
     args: Record<string, unknown>,
     evidenceContractHash?: string,
+    rule?: GateEffectiveRule,
   ): Promise<PendingApproval> {
     this.sweep();
     if (this.entries.size >= this.maxEntries) throw new TaskCapacityError();
@@ -138,12 +186,45 @@ export class MemoryPendingApprovalStore implements PendingApprovalStoreLike {
       args: structuredClone(args),
       fingerprint: approvalArgsFingerprint(args),
       ...(evidenceContractHash !== undefined ? { evidenceContractHash } : {}),
+      ...(rule !== undefined ? { rule: structuredClone(rule) } : {}),
       createdAt: now,
       expiresAt: now + this.ttlMs,
       status: "pending" as const,
     };
     this.entries.set(entry.requestState, entry);
     return entry;
+  }
+  async recordDecision(
+    requestState: string,
+    vote: GateApprovalVote,
+    _needed: number,
+  ): Promise<GateRecordDecisionResult> {
+    this.sweep();
+    const entry = this.entries.get(requestState);
+    if (!entry) return { status: "not_found" };
+    if (entry.status !== "pending") return { status: "settled" };
+    // Defensive: the router only folds entries that carry a rule. Without one
+    // there is nothing to evaluate against — treat it as not foldable.
+    if (entry.rule === undefined) return { status: "settled" };
+    let decisions = entry.decisions;
+    if (decisions === undefined) {
+      decisions = [];
+      entry.decisions = decisions;
+    }
+    // A fold that already settled (the settling vote's markResolved may not
+    // have run yet) takes no further votes — same answer the Redis script gives.
+    if (evaluateGateQuorum(entry.rule, decisions).state !== "pending")
+      return { status: "settled" };
+    if (decisions.some((v) => v.key === vote.key)) return { status: "duplicate" };
+    decisions.push(structuredClone(vote));
+    const outcome = evaluateGateQuorum(entry.rule, decisions);
+    if (outcome.state !== "pending") {
+      // Same claim set the legacy flow uses: exactly one settling caller may
+      // mint; a concurrent final vote by another principal loses here.
+      if (this.claims.has(requestState)) return { status: "concurrent" };
+      this.claims.add(requestState);
+    }
+    return { status: "recorded", outcome };
   }
   async take(requestState: string, owner: string): Promise<PendingApproval | undefined> {
     this.sweep();
@@ -236,6 +317,105 @@ redis.call("PEXPIRE", KEYS[1], ARGV[7])
 return 1`;
 
 /**
+ * Vote recording with the deny-wins fold (ADR 0060 points 4-6) as
+ * one Redis script: read the entry, refuse a settled one or a repeated
+ * principal, append the vote, re-run the fold (first denial ends it;
+ * approvals count once per key until `needed`), and — only when the fold
+ * settles — take the resolution claim (`SET NX` on the claim key) so exactly
+ * one replica mints. The updated entry is written back with `XX KEEPTTL`.
+ * Returns `0` not found, `1` settled, `2` duplicate, `3` concurrent (the fold
+ * settled but another replica claimed first; the vote stays recorded), or
+ * `{4, entry JSON}` recorded. The `PENDING_APPROVAL_DECISION` marker lets the
+ * unit-test fake recognise and interpret exactly this script.
+ */
+const RECORD_DECISION_SCRIPT = `-- PENDING_APPROVAL_DECISION
+-- KEYS[1]=entry key, KEYS[2]=claim key
+-- ARGV[1]=vote principal key, ARGV[2]=vote JSON, ARGV[3]=needed
+local raw = redis.call("GET", KEYS[1])
+if not raw then
+  return {0}
+end
+local entry = cjson.decode(raw)
+if entry.status ~= "pending" then
+  return {1}
+end
+local decisions = entry.decisions
+if decisions == nil or decisions == cjson.null then
+  decisions = {}
+end
+for i = 1, #decisions do
+  if decisions[i].key == ARGV[1] then
+    return {2}
+  end
+end
+local needed = tonumber(ARGV[3])
+-- Fold the recorded votes: the first denial ends it, approvals count once
+-- per principal key until "needed". The fold runs over the existing votes
+-- first — a fold that settled before this call (the settling vote's
+-- markResolved may not have run yet) takes no further votes.
+local counted = {}
+local denied = false
+for i = 1, #decisions do
+  local d = decisions[i]
+  if d.decision == "denied" then
+    denied = true
+    break
+  end
+  local dup = false
+  for j = 1, #counted do
+    if counted[j] == d.key then
+      dup = true
+      break
+    end
+  end
+  if not dup then
+    counted[#counted + 1] = d.key
+  end
+  if #counted >= needed then
+    break
+  end
+end
+if denied or #counted >= needed then
+  return {1}
+end
+decisions[#decisions + 1] = cjson.decode(ARGV[2])
+entry.decisions = decisions
+counted = {}
+denied = false
+for i = 1, #decisions do
+  local d = decisions[i]
+  if d.decision == "denied" then
+    denied = true
+    break
+  end
+  local dup = false
+  for j = 1, #counted do
+    if counted[j] == d.key then
+      dup = true
+      break
+    end
+  end
+  if not dup then
+    counted[#counted + 1] = d.key
+  end
+  if #counted >= needed then
+    break
+  end
+end
+if denied or #counted >= needed then
+  local ttl = redis.call("PTTL", KEYS[1])
+  if ttl < 1 then
+    ttl = 1
+  end
+  if not redis.call("SET", KEYS[2], "1", "NX", "PX", tostring(ttl)) then
+    redis.call("SET", KEYS[1], cjson.encode(entry), "XX", "KEEPTTL")
+    return {3}
+  end
+end
+redis.call("SET", KEYS[1], cjson.encode(entry), "XX", "KEEPTTL")
+return {4, cjson.encode(entry)}`;
+
+/**
  * Shared cross-replica implementation: the entry lives as JSON under
  * `mcpgate:approval:pending:<requestState>` with `PX` set to its remaining
  * lifetime (Redis expires it), indexed per tenant in the ZSET
@@ -280,6 +460,7 @@ export class RedisPendingApprovalStore implements PendingApprovalStoreLike {
     tool: string,
     args: Record<string, unknown>,
     evidenceContractHash?: string,
+    rule?: GateEffectiveRule,
   ): Promise<PendingApproval> {
     const now = Date.now();
     const entry = {
@@ -287,6 +468,7 @@ export class RedisPendingApprovalStore implements PendingApprovalStoreLike {
       args: structuredClone(args),
       fingerprint: approvalArgsFingerprint(args),
       ...(evidenceContractHash !== undefined ? { evidenceContractHash } : {}),
+      ...(rule !== undefined ? { rule: structuredClone(rule) } : {}),
       createdAt: now,
       expiresAt: now + this.ttlMs,
       status: "pending" as const,
@@ -363,6 +545,36 @@ export class RedisPendingApprovalStore implements PendingApprovalStoreLike {
       return written === "OK";
     } catch (err) {
       return this.fail("claim", err);
+    }
+  }
+  async recordDecision(
+    requestState: string,
+    vote: GateApprovalVote,
+    needed: number,
+  ): Promise<GateRecordDecisionResult> {
+    try {
+      const result = await this.client.sendCommand([
+        "EVAL", RECORD_DECISION_SCRIPT, "2", this.key(requestState),
+        `${CLAIM_KEY_PREFIX}${requestState}`,
+        vote.key, JSON.stringify(vote), String(needed),
+      ]);
+      const rows = Array.isArray(result) ? result : [result];
+      const code = Number(rows[0]);
+      if (code === 0) return { status: "not_found" };
+      if (code === 1) return { status: "settled" };
+      if (code === 2) return { status: "duplicate" };
+      if (code === 3) return { status: "concurrent" };
+      const updated = typeof rows[1] === "string" ? (JSON.parse(rows[1]) as PendingApproval) : undefined;
+      // Defensive: a recorded vote implies a rule-carrying entry; without one
+      // there is nothing to fold against, so treat it like the legacy settled
+      // path rather than inventing an outcome.
+      if (updated?.rule === undefined) return { status: "settled" };
+      return {
+        status: "recorded",
+        outcome: evaluateGateQuorum(updated.rule, updated.decisions ?? []),
+      };
+    } catch (err) {
+      return this.fail("recordDecision", err);
     }
   }
   async markResolved(requestState: string, status: "approved" | "denied", token?: string): Promise<void> {

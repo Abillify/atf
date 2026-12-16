@@ -49,6 +49,15 @@ async function run(env: Record<string, string>, ...argv: string[]) {
         "APPROVAL_GATE_ENABLED",
         "REPLICAS",
         "AUTHN_MODE",
+        "TLS_CERT_FILE",
+        "TLS_KEY_FILE",
+        "TLS_CLIENT_CA_FILE",
+        "TLS_CLIENT_CERT_FILE",
+        "TLS_CLIENT_KEY_FILE",
+        "TLS_CA_FILE",
+        "TRANSACTION_TOKEN_BINDING",
+        "AGENT_TRANSACTION_SECRET",
+        "TRANSACTION_SIGNING_KEY",
       ]) {
         delete env2[k];
       }
@@ -92,6 +101,10 @@ describe("posture (local mode)", () => {
       PII_VAULT_ENABLED: "true",
       PII_VAULT_ENCRYPTION_KEY: Buffer.alloc(32, 3).toString("base64"),
       APPROVAL_GATE_ENABLED: "true",
+      // Server TLS without transaction tokens: the transport check is ok
+      // (paths only — local posture mode never reads the files).
+      TLS_CERT_FILE: "/tmp/atf-posture-svid.pem",
+      TLS_KEY_FILE: "/tmp/atf-posture-svid_key.pem",
       FLOWS_DIR: flowsDir,
     });
     expect(res.stdout).toContain("overall: OK");
@@ -111,6 +124,8 @@ describe("posture (local mode)", () => {
       PII_VAULT_ENABLED: "true",
       PII_VAULT_ENCRYPTION_KEY: Buffer.alloc(32, 3).toString("base64"),
       APPROVAL_GATE_ENABLED: "true",
+      TLS_CERT_FILE: "/tmp/atf-posture-svid.pem",
+      TLS_KEY_FILE: "/tmp/atf-posture-svid_key.pem",
       FLOWS_DIR: flowsDir,
     }, "--json");
     expect(res.exitCode).toBe(0);

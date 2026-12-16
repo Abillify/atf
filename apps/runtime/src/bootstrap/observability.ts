@@ -46,6 +46,10 @@ import { createCostAnomalyDetector } from "../observability/cost-anomaly.js";
 import { createAuditLog, type AuditLog } from "../observability/audit-log.js";
 import { createAuditAnchorService } from "../observability/audit-anchor.js";
 import {
+  createTsaStamper,
+  TSA_FAILURE_METRIC,
+} from "../observability/audit-timestamp.js";
+import {
   createAuditForwarder,
   type AuditForwarder,
 } from "../observability/audit-forwarder.js";
@@ -124,6 +128,13 @@ export interface ObservabilityResult {
    * `/.well-known/atf-evidence-jwks.json`.
    */
   evidenceKey: Ed25519EvidenceKey | undefined;
+  /**
+   * RFC 3161 stamper (ADR 0068). Always present; `enabled` is false
+   * without `TSA_URLS`, in which case every call is a no-op returning [].
+   * Shared between the audit-anchor service and the receipt tree-head sealer
+   * so one TSA configuration covers both artefact kinds.
+   */
+  tsaStamper: import("../observability/audit-timestamp.js").TsaStamper;
 }
 
 /**
@@ -365,6 +376,26 @@ export function buildObservability(
   // third-party verifiable via the published JWKS; AUDIT_ANCHOR_SECRET remains
   // the legacy HMAC path.
   const evidenceKey = parseEvidenceSigningKey(config.evidenceSigningKey);
+  // RFC 3161 stamping (ADR 0068). Disabled without TSA_URLS — the
+  // stamper is then a no-op and anchors stay byte-identical to an
+  // untimestamped deployment (ADR 0068). Requests go through the Egress_Guard; a
+  // TSA failure never blocks the anchor cadence, it increments
+  // `aiperator_tsa_failures_total{reason}` and the restamp job retries.
+  const tsaStamper = createTsaStamper({
+    urls: config.tsaUrls ?? [],
+    ...(config.tsaTrustAnchorsFile !== undefined
+      ? { trustAnchorsFile: config.tsaTrustAnchorsFile }
+      : {}),
+    ...(config.tsaPolicyOid !== undefined
+      ? { policyOid: config.tsaPolicyOid }
+      : {}),
+    ...(config.tsaTimeoutMs !== undefined
+      ? { timeoutMs: config.tsaTimeoutMs }
+      : {}),
+    logger,
+    onFailure: (reason) =>
+      metrics.recordCounter(TSA_FAILURE_METRIC, { reason }),
+  });
   const auditAnchor = createAuditAnchorService(auditLog, {
     ...(evidenceKey !== undefined ? { key: evidenceKey } : {}),
     ...(config.auditAnchorSecret !== undefined
@@ -376,6 +407,10 @@ export function buildObservability(
     ...(config.auditAnchorFile !== undefined
       ? { filePath: config.auditAnchorFile }
       : {}),
+    ...(config.tsaUrls !== undefined && config.tsaUrls.length > 0
+      ? { stamper: tsaStamper }
+      : {}),
+    ...(config.tsaRequired === true ? { tsaRequired: true } : {}),
     logger,
   });
   if (auditAnchor !== undefined) {
@@ -384,6 +419,16 @@ export function buildObservability(
       intervalMs: config.auditAnchorIntervalMs ?? 6 * 60 * 60_000,
       file: config.auditAnchorFile ?? "(memory only)",
       algorithm: evidenceKey !== undefined ? "ed25519" : "hmac-sha256",
+      ...(config.tsaUrls !== undefined && config.tsaUrls.length > 0
+        ? {
+            tsa: {
+              urls: config.tsaUrls.length,
+              required: config.tsaRequired === true,
+              trustAnchors:
+                config.tsaTrustAnchorsFile !== undefined ? "file" : "missing",
+            },
+          }
+        : {}),
     });
   }
 
@@ -523,5 +568,8 @@ export function buildObservability(
     auditAnchor,
     auditForwarder,
     evidenceKey,
+    // Shared with the receipt tree-head sealer: one stamper, both
+    // artefact kinds. Disabled (no-op) without TSA_URLS.
+    tsaStamper,
   };
 }

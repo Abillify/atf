@@ -18,7 +18,7 @@
 
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
-import { upgradeWebSocket } from "hono/bun";
+import { upgradeWebSocket } from "@hono/bun";
 import { randomUUID } from "node:crypto";
 import type { WSContext } from "hono/ws";
 import type { NodeExecutionEvent } from "../types/monitoring.js";

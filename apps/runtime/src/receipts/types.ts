@@ -86,6 +86,40 @@ export interface ReceiptRetrievalSource {
   revision_ids: string[];
 }
 
+/**
+ * One recorded decision inside an approval's sealed evidence (ADR 0060
+ * point 7). Raw identifiers never enter a receipt: `subject` is the
+ * verified-subject digest, `ids` hold the SHA-256 of each verified raw
+ * identifier — both are salted on top by `commitReceiptPayload`, so
+ * `atf-verify` can re-run the quorum (equality, dedup, deny-wins) on the
+ * sealed values without learning who decided.
+ */
+export interface ReceiptApprovalVote {
+  /** Verified-subject digest of the decider; null when anonymous. */
+  subject: string | null;
+  /** SHA-256 of each verified raw identifier, sorted. Empty when none. */
+  ids: string[];
+  tenant: string | null;
+  /** Authority strings the decider held — needed to re-check `scope`. */
+  scopes: string[];
+  decision: "approved" | "denied";
+  /** ISO-8601 time of this decision (per-approver time). */
+  at: string;
+  /** True when the vote arrived over the one-click capability link. */
+  capability_link?: true;
+  /** True for a service identity (never an approver — verify re-checks). */
+  service?: true;
+  /** WebAuthn credential id of a signed vote (ADR 0055). */
+  credential_id?: string;
+}
+
+/** The requester side of the sealed quorum evidence, hashed like the votes. */
+export interface ReceiptApprovalRequester {
+  subject: string | null;
+  ids: string[];
+  tenant: string | null;
+}
+
 /** One resolved human approval in the approval chain (Req 15.2). */
 export interface ReceiptApproval {
   id: string;
@@ -95,6 +129,21 @@ export interface ReceiptApproval {
   approver: string | null;
   /** SHA-256 over the canonical JSON of the approval record fields. */
   evidence_hash: string;
+  /** True when the approval settled by timeout auto-deny. */
+  timed_out?: true;
+  /**
+   * Effective approver rule that was in force (ADR 0060 point 7), readable —
+   * it names no identity. Absent on receipts written before per-tool rules.
+   */
+  rule?: { approvers: "self" | "other" | { min: number }; scopes: string[] };
+  /** Requester identity, hashed. Absent when the runtime recorded none. */
+  requester?: ReceiptApprovalRequester;
+  /**
+   * Every recorded decision with its time, hashed (per-approver evidence).
+   * Absent when the runtime recorded none (pre-quorum receipts, or a timeout
+   * auto-deny where nobody voted).
+   */
+  decisions?: ReceiptApprovalVote[];
 }
 
 /** Reference to one tool call, content reduced to hashes (Req 15.1, 15.6). */
@@ -292,6 +341,14 @@ export interface DecisionReceiptPayload {
    * 0.35, whose hashes are plain SHA-256.
    */
   commitment?: string;
+  /**
+   * Content digest (`sha256:<hex>`, ADR-0069 D6) of the flow AI-BOM in force
+   * at execution time — signature- and timestamp-independent, so it matches
+   * the `X-AIBOM-Digest` of the same revision. Additive: absent on receipts
+   * issued before AI-BOM and when no AI-BOM binding is configured, so their
+   * bytes stay unchanged.
+   */
+  aibom_digest?: string;
 }
 
 /** A receipt after signing: payload plus the COSE_Sign1 wire form. */

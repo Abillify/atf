@@ -22,6 +22,15 @@
 import { Pool } from "pg";
 import pino from "pino";
 import { runExtractMigrations } from "../src/persistence/index.js";
+import { setTenantRlsEnabled } from "../src/tenant-rls.js";
+
+function parseBool(name: string, fallback: boolean): boolean {
+  const raw = (process.env[name] ?? "").trim().toLowerCase();
+  if (!raw) return fallback;
+  if (["1", "true", "yes", "on"].includes(raw)) return true;
+  if (["0", "false", "no", "off"].includes(raw)) return false;
+  return fallback;
+}
 
 const url = (process.env["EXTRACT_DATABASE_URL"] ?? "").trim();
 if (url === "") {
@@ -33,6 +42,10 @@ const logger = pino({
   level: process.env["LOG_LEVEL"] || "info",
   base: { pid: process.pid },
 });
+
+// ADR 0061: migration step 6 decides from this flag whether it applies the
+// tenant isolation policies, so the CLI honours the same flag as the service.
+setTenantRlsEnabled(parseBool("TENANT_RLS_ENABLED", true));
 
 // max 1: the migrator pins a single connection for the advisory lock.
 const pool = new Pool({ connectionString: url, max: 1 });

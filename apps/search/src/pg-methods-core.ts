@@ -10,7 +10,7 @@
  */
 
 import type { PoolClient } from "pg";
-import type { AccessScope } from "./access-scope.js";
+import { type AccessScope, operatorScope, tenantScope } from "./access-scope.js";
 import { AppError, buildUpsertSqlParts, collectionTableName, ensureCollectionConfigTable, ensureCollectionDDL, loadCollectionMeta, pushExtraParams, validateFtsLanguage, type CollectionMeta } from "./collection-ddl.js";
 import { deleteDocumentCascade, visualPagesExist } from "./revision-store.js";
 import { createHash, createHmac } from "node:crypto";
@@ -61,6 +61,7 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
     pool,
     logger,
     withClient,
+    withTenantClient,
     getOrLoadCollectionMeta,
     scopedWhere,
     ensuredCollections,
@@ -122,11 +123,19 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
       return checkPgvectorVersion();
     },
 
+    // Both runners below execute fixed statements with bound parameters on
+    // tables that hold tenant data (vs_invocation_ledger, vs_visual_pages,
+    // vs_visual_patches) or are used by the erasure handler for tenant data
+    // wipes. Under ADR 0061 they therefore run inside a tenant-scoped
+    // transaction: the scope must carry a tenant id or the explicit operator
+    // flag, `withTenantClient` fails closed otherwise, and the tenant GUC is
+    // set for the whole statement.
     async queryInvocationLedger(
       sql: string,
       params: readonly unknown[] = [],
+      scope: AccessScope,
     ): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }> {
-      const response = await withClient(async (client) => {
+      const response = await withTenantClient(scope, async (client) => {
         const result = await client.query(sql, [...params]);
         return {
           rows: result.rows as Array<Record<string, unknown>>,
@@ -143,8 +152,9 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
     async queryVisualStore(
       sql: string,
       params: readonly unknown[] = [],
+      scope: AccessScope,
     ): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }> {
-      const response = await withClient(async (client) => {
+      const response = await withTenantClient(scope, async (client) => {
         const result = await client.query(sql, [...params]);
         return {
           rows: result.rows as Array<Record<string, unknown>>,
@@ -272,7 +282,14 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
       };
 
       const p = (async (): Promise<PostgresResponse<void>> => {
-        const result = await withClient(async (client) => {
+        // Schema DDL that can touch rows: `ensureCollectionDDL` recomputes the
+        // `ts_search` column of an EXISTING collection when its FTS language
+        // changed (Requirement 2.6) — an `UPDATE` over every tenant's rows. Under
+        // FORCE ROW LEVEL SECURITY that statement sees nothing without a scope,
+        // so the migration would silently no-op. It runs under the explicit
+        // operator context (ADR 0061), exactly like `setCollectionFtsLanguage`;
+        // `ensureCollectionDDL` joins this transaction instead of opening its own.
+        const result = await withTenantClient(operatorScope(), async (client) => {
           // The first collection has no metadata table yet. Initialize it before
           // reading its row; ensureCollectionDDL is idempotent and repeats this
           // setup inside its own DDL path.
@@ -321,6 +338,9 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
           },
         };
       }
+      // The guard above narrows `point.tenantId` to a non-empty string; capture
+      // it before `point` is rebuilt so the GUC and the column cannot diverge.
+      const tenantId = point.tenantId.trim();
       // Store keys in canonical NFC form so later exact/prefix lookups (which
       // normalize their args to NFC) match regardless of the source filesystem's
       // Unicode normalization. See normalizeReference.
@@ -330,7 +350,11 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
         baseRef: normalizeReference(point.baseRef ?? point.reference),
       };
       const table = collectionTableName(collection);
-      return withClient(async (client) => {
+      // The point carries its tenant (validated above); bind the GUC to
+      // exactly that tenant so RLS and the tenant_id column agree
+      // (ADR 0061). The version branch's former inner BEGIN/COMMIT is
+      // replaced by the wrapper transaction.
+      return withTenantClient(tenantScope(tenantId), async (client) => {
         const startTime = Date.now();
         const meta = await getOrLoadCollectionMeta(client, table);
         const lang = meta.language;
@@ -369,7 +393,7 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
           params.push(buildFtsText(point));
           const ftsParam = params.length; // e.g. $14, $15, $16 depending on extras
           const headerParam = pushFtsContextHeader(params, point);
-          params.push(point.tenantId);
+          params.push(tenantId);
           const tenantParam = params.length;
 
           const result = await client.query<{
@@ -401,7 +425,7 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
           );
           const row = result.rows[0]!;
           statsBuffer.recordIngest({
-            tenant_id: point.tenantId!,
+            tenant_id: tenantId,
             collection,
             operation: row.was_insert ? "insert" : "update",
             reference: point.reference,
@@ -421,93 +445,86 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
                   : uuidv4(),
             },
           };
-          await client.query("BEGIN");
-          try {
-            const baseRef = point.baseRef ?? point.reference;
-            const versionedRef = point.version
-              ? `${baseRef}_v${point.version}`
-              : `${baseRef}_v${uuidv4()}`;
+          const baseRef = point.baseRef ?? point.reference;
+          const versionedRef = point.version
+            ? `${baseRef}_v${point.version}`
+            : `${baseRef}_v${uuidv4()}`;
 
-            if (point.version) {
-              await client.query(
-                `UPDATE "${table}" SET is_latest = FALSE
-                 WHERE base_ref = $1 AND reference != $2 AND tenant_id = $3 AND is_latest = TRUE`,
-                [baseRef, versionedRef, point.tenantId],
-              );
-            } else {
-              await client.query(
-                `UPDATE "${table}" SET is_latest = FALSE WHERE base_ref = $1 AND tenant_id = $2 AND is_latest = TRUE`,
-                [baseRef, point.tenantId],
-              );
-            }
-
-            const params: unknown[] = [
-              versionedRef,
-              baseRef,
-              point.content,
-              JSON.stringify(point.vector),
-              JSON.stringify(point.metadata),
-              point.chunk ? JSON.stringify(point.chunk) : null,
-              point.prefix ?? null,
-              point.source ?? null,
-              point.link ?? null,
-              point.title ?? null,
-              point.tags ?? [],
-              point.allowedUsers ?? [],
-              point.allowedGroups ?? [],
-              point.validFrom ?? null,
-            ];
-            const extraBase = params.length;
-            pushExtraParams(params, point, meta);
-            const sparseValSql = sql.sparseVal(extraBase);
-            const binaryValSql = sql.binaryVal(
-              extraBase + (meta.sparseEnabled ? 1 : 0),
+          if (point.version) {
+            await client.query(
+              `UPDATE "${table}" SET is_latest = FALSE
+               WHERE base_ref = $1 AND reference != $2 AND tenant_id = $3 AND is_latest = TRUE`,
+              [baseRef, versionedRef, tenantId],
             );
-            // Append FTS-preprocessed content as the last parameter
-            params.push(buildFtsText(point));
-            const ftsParam = params.length;
-            const headerParam = pushFtsContextHeader(params, point);
-            params.push(point.tenantId);
-            const tenantParam = params.length;
-
-            const result = await client.query<{ id: string }>(
-              `INSERT INTO "${table}"
-                 (reference, base_ref, is_latest, content, vector, ts_search, metadata, chunk,
-                  prefix, source, link, title, tags, allowed_users, allowed_groups, valid_from${sql.sparseCol}${sql.binaryCol}, tenant_id)
-               VALUES ($1, $2, TRUE, $3, $4::${vecType}, ${tsSearchSql(lang, ftsParam, headerParam)}, $5, $6,
-                       $7, $8, $9, $10, $11, $12, $13, $14::timestamptz${sparseValSql}${binaryValSql}, $${tenantParam})
-               ON CONFLICT (tenant_id, reference) DO UPDATE SET
-                 content        = EXCLUDED.content,
-                 vector         = EXCLUDED.vector,
-                 ts_search      = EXCLUDED.ts_search,
-                 metadata       = EXCLUDED.metadata,
-                 chunk     = EXCLUDED.chunk,
-                 prefix = EXCLUDED.prefix,
-                 source         = EXCLUDED.source,
-                 link           = EXCLUDED.link,
-                 title          = EXCLUDED.title,
-                 tags           = EXCLUDED.tags,
-                 valid_from      = EXCLUDED.valid_from,
-                 ${aclConflictUpdate}
-                 is_latest      = TRUE,
-                 modified       = NOW()${sql.sparseUpdate}${sql.binaryUpdate}
-               RETURNING id::text`,
-              params,
+          } else {
+            await client.query(
+              `UPDATE "${table}" SET is_latest = FALSE WHERE base_ref = $1 AND tenant_id = $2 AND is_latest = TRUE`,
+              [baseRef, tenantId],
             );
-            await client.query("COMMIT");
-            statsBuffer.recordIngest({
-              tenant_id: point.tenantId!,
-              collection,
-              operation: "version",
-              reference: point.reference,
-              duration_ms: Date.now() - startTime,
-              chunks_processed: 1,
-            });
-            return { id: result.rows[0]!.id };
-          } catch (err) {
-            await client.query("ROLLBACK").catch(() => {});
-            throw err;
           }
+
+          const params: unknown[] = [
+            versionedRef,
+            baseRef,
+            point.content,
+            JSON.stringify(point.vector),
+            JSON.stringify(point.metadata),
+            point.chunk ? JSON.stringify(point.chunk) : null,
+            point.prefix ?? null,
+            point.source ?? null,
+            point.link ?? null,
+            point.title ?? null,
+            point.tags ?? [],
+            point.allowedUsers ?? [],
+            point.allowedGroups ?? [],
+            point.validFrom ?? null,
+          ];
+          const extraBase = params.length;
+          pushExtraParams(params, point, meta);
+          const sparseValSql = sql.sparseVal(extraBase);
+          const binaryValSql = sql.binaryVal(
+            extraBase + (meta.sparseEnabled ? 1 : 0),
+          );
+          // Append FTS-preprocessed content as the last parameter
+          params.push(buildFtsText(point));
+          const ftsParam = params.length;
+          const headerParam = pushFtsContextHeader(params, point);
+          params.push(tenantId);
+          const tenantParam = params.length;
+
+          const result = await client.query<{ id: string }>(
+            `INSERT INTO "${table}"
+               (reference, base_ref, is_latest, content, vector, ts_search, metadata, chunk,
+                prefix, source, link, title, tags, allowed_users, allowed_groups, valid_from${sql.sparseCol}${sql.binaryCol}, tenant_id)
+             VALUES ($1, $2, TRUE, $3, $4::${vecType}, ${tsSearchSql(lang, ftsParam, headerParam)}, $5, $6,
+                     $7, $8, $9, $10, $11, $12, $13, $14::timestamptz${sparseValSql}${binaryValSql}, $${tenantParam})
+             ON CONFLICT (tenant_id, reference) DO UPDATE SET
+               content        = EXCLUDED.content,
+               vector         = EXCLUDED.vector,
+               ts_search      = EXCLUDED.ts_search,
+               metadata       = EXCLUDED.metadata,
+               chunk     = EXCLUDED.chunk,
+               prefix = EXCLUDED.prefix,
+               source         = EXCLUDED.source,
+               link           = EXCLUDED.link,
+               title          = EXCLUDED.title,
+               tags           = EXCLUDED.tags,
+               valid_from      = EXCLUDED.valid_from,
+               ${aclConflictUpdate}
+               is_latest      = TRUE,
+               modified       = NOW()${sql.sparseUpdate}${sql.binaryUpdate}
+             RETURNING id::text`,
+            params,
+          );
+          statsBuffer.recordIngest({
+            tenant_id: tenantId,
+            collection,
+            operation: "version",
+            reference: point.reference,
+            duration_ms: Date.now() - startTime,
+            chunks_processed: 1,
+          });
+          return { id: result.rows[0]!.id };
         }
       });
     },
@@ -529,7 +546,7 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
         };
       }
       const tenantId = scope.tenantId;
-      return withClient(async (client) => {
+      const res = await withTenantClient(scope, async (client) => {
         const baseParams: unknown[] = reference
           ? [normalizeReference(reference)]
           : [JSON.stringify(filter)];
@@ -537,71 +554,70 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
         const target = reference
           ? `(base_ref = $1 OR reference = $1 OR chunk->>'parent_ref' = $1)`
           : `metadata @> $1`;
-        await client.query("BEGIN");
-        try {
-          // Task 4.2 (Requirements 2.3/2.4): the access-scoped DELETE names the
-          // root references the caller may delete; the document cascade then
-          // removes EVERYTHING for those references — every revision's units,
-          // staged batches, identifiers, segments, assets (including derived
-          // render-cache variants), legacy vs_document_assets rows, and the
-          // identity rows (sources, groups, thread references, pointer) —
-          // instead of leaving superseded revisions and identity rows behind.
-          const result = await client.query<{
-            root_ref: string;
-            unit_id: string | null;
-          }>(
-            `DELETE FROM "${table}" WHERE ${target}${access.sql}
-             RETURNING unit_id, COALESCE(chunk->>'parent_ref', base_ref) AS root_ref`,
-            access.params,
-          );
-          const deleted = result.rowCount ?? 0;
-          let rootRefs = [...new Set(result.rows.map((row) => row.root_ref))];
-          const deletedUnitIds = [
-            ...new Set(
-              result.rows
-                .map((row) => row.unit_id)
-                .filter((u): u is string => u !== null),
-            ),
-          ];
-          if (reference !== undefined) {
-            // The named reference cascades even when no unit row matched — its
-            // pointer, sources, or group rows must go too (old forgetDocument
-            // behaviour, now part of the cascade).
-            const named = normalizeReference(reference);
-            if (!rootRefs.includes(named)) rootRefs.push(named);
-          }
-          // The cascade itself carries no row ACL. A document that still holds
-          // rows this caller may not read is therefore left out of it: naming
-          // the reference of someone else's document must not delete it.
-          if (!scope.service && !scope.authorizationBypass && !scope.operator && rootRefs.length > 0) {
-            const hidden = new Set(await hiddenRoots(client, table, collection, scope, tenantId, rootRefs));
-            rootRefs = rootRefs.filter((ref) => !hidden.has(ref));
-          }
-          if (rootRefs.length > 0) {
-            await deleteDocumentCascade(client, {
-              tenantId,
-              collection,
-              rootRefs,
-              deletedUnitIds,
-            });
-          }
-          await client.query("COMMIT");
-          if (rootRefs.length > 0 && onDocumentsDeleted !== undefined) {
-            try {
-              onDocumentsDeleted(collection, rootRefs);
-            } catch (error) {
-              logger.error(
-                { err: error, collection },
-                "post-delete cache invalidation hook failed",
-              );
-            }
-          }
-          return { deleted };
-        } catch (error) {
-          await client.query("ROLLBACK").catch(() => {});
-          throw error;
+        // Task 4.2 (Requirements 2.3/2.4): the access-scoped DELETE names the
+        // root references the caller may delete; the document cascade then
+        // removes EVERYTHING for those references — every revision's units,
+        // staged batches, identifiers, segments, assets (including derived
+        // render-cache variants), legacy vs_document_assets rows, and the
+        // identity rows (sources, groups, thread references, pointer) —
+        // instead of leaving superseded revisions and identity rows behind.
+        const result = await client.query<{
+          root_ref: string;
+          unit_id: string | null;
+        }>(
+          `DELETE FROM "${table}" WHERE ${target}${access.sql}
+           RETURNING unit_id, COALESCE(chunk->>'parent_ref', base_ref) AS root_ref`,
+          access.params,
+        );
+        const deleted = result.rowCount ?? 0;
+        let rootRefs = [...new Set(result.rows.map((row) => row.root_ref))];
+        const deletedUnitIds = [
+          ...new Set(
+            result.rows
+              .map((row) => row.unit_id)
+              .filter((u): u is string => u !== null),
+          ),
+        ];
+        if (reference !== undefined) {
+          // The named reference cascades even when no unit row matched — its
+          // pointer, sources, or group rows must go too (old forgetDocument
+          // behaviour, now part of the cascade).
+          const named = normalizeReference(reference);
+          if (!rootRefs.includes(named)) rootRefs.push(named);
         }
+        // The cascade itself carries no row ACL. A document that still holds
+        // rows this caller may not read is therefore left out of it: naming
+        // the reference of someone else's document must not delete it.
+        if (!scope.service && !scope.authorizationBypass && !scope.operator && rootRefs.length > 0) {
+          const hidden = new Set(await hiddenRoots(client, table, collection, scope, tenantId, rootRefs));
+          rootRefs = rootRefs.filter((ref) => !hidden.has(ref));
+        }
+        if (rootRefs.length > 0) {
+          await deleteDocumentCascade(client, {
+            tenantId,
+            collection,
+            rootRefs,
+            deletedUnitIds,
+          });
+        }
+        return { deleted, rootRefs };
       });
+      if (!res.ok) return res;
+      const { deleted, rootRefs } = res.result;
+      // Cache invalidation runs AFTER the delete transaction commits: the
+      // hook must not fire for a rolled-back delete and must never hold the
+      // transaction open (ADR 0061).
+      if (rootRefs.length > 0 && onDocumentsDeleted !== undefined) {
+        try {
+          onDocumentsDeleted(collection, rootRefs);
+        } catch (error) {
+          logger.error(
+            { err: error, collection },
+            "post-delete cache invalidation hook failed",
+          );
+        }
+      }
+      return { ok: true, result: { deleted } };
     },
 
     setOnDocumentsDeleted(
@@ -661,7 +677,11 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
       const UPSERT_SUB_BATCH_SIZE = 250;
 
       const table = collectionTableName(collection);
-      return withClient(async (client) => {
+      // Ingest writes carry their tenant in the points themselves (validated
+      // above); the write runs under that tenant's GUC so RLS and the
+      // tenant_id column agree (ADR 0061). The wrapper transaction replaces
+      // the former inner BEGIN/COMMIT.
+      return withTenantClient(tenantScope(batchTenantId), async (client) => {
         const startTime = Date.now();
         const meta = await getOrLoadCollectionMeta(client, table);
         const lang = meta.language;
@@ -681,320 +701,313 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
           ? ""
           : "allowed_users = EXCLUDED.allowed_users, allowed_groups = EXCLUDED.allowed_groups,";
 
-        await client.query("BEGIN");
-        try {
-          let ids: string[];
-          let operations: Array<"insert" | "update" | "version">;
+        let ids: string[];
+        let operations: Array<"insert" | "update" | "version">;
 
-          if (versionMode === "replace") {
-            const resultMap = new Map<
-              string,
-              { id: string; was_insert: boolean }
-            >();
+        if (versionMode === "replace") {
+          const resultMap = new Map<
+            string,
+            { id: string; was_insert: boolean }
+          >();
 
-            // Process in sub-batches to stay within PostgreSQL's 65 535 bind-
-            // parameter limit. All sub-batches run within the same transaction.
-            for (
-              let offset = 0;
-              offset < points.length;
-              offset += UPSERT_SUB_BATCH_SIZE
-            ) {
-              const batch = points.slice(
-                offset,
-                offset + UPSERT_SUB_BATCH_SIZE,
+          // Process in sub-batches to stay within PostgreSQL's 65 535 bind-
+          // parameter limit. All sub-batches run within the same transaction.
+          for (
+            let offset = 0;
+            offset < points.length;
+            offset += UPSERT_SUB_BATCH_SIZE
+          ) {
+            const batch = points.slice(
+              offset,
+              offset + UPSERT_SUB_BATCH_SIZE,
+            );
+            const params: unknown[] = [];
+            const rows = batch.map((point) => {
+              const base = params.length;
+              params.push(
+                point.reference,
+                point.baseRef ?? point.reference,
+                point.content,
+                JSON.stringify(point.vector),
+                JSON.stringify(point.metadata),
+                point.chunk ? JSON.stringify(point.chunk) : null,
+                point.prefix ?? null,
+                point.source ?? null,
+                point.link ?? null,
+                point.title ?? null,
+                point.tags ?? [],
+                point.allowedUsers ?? [],
+                point.allowedGroups ?? [],
+                point.validFrom ?? null,
               );
-              const params: unknown[] = [];
-              const rows = batch.map((point) => {
-                const base = params.length;
-                params.push(
-                  point.reference,
-                  point.baseRef ?? point.reference,
-                  point.content,
-                  JSON.stringify(point.vector),
-                  JSON.stringify(point.metadata),
-                  point.chunk ? JSON.stringify(point.chunk) : null,
-                  point.prefix ?? null,
-                  point.source ?? null,
-                  point.link ?? null,
-                  point.title ?? null,
-                  point.tags ?? [],
-                  point.allowedUsers ?? [],
-                  point.allowedGroups ?? [],
-                  point.validFrom ?? null,
-                );
-                const extraBase = params.length; // 14 fixed params pushed
-                pushExtraParams(params, point, meta);
-                // Append FTS-preprocessed content as the last param for this row
-                params.push(buildFtsText(point));
-                const ftsIdx = params.length; // 1-based absolute index
-                const headerIdx = pushFtsContextHeader(params, point);
-                params.push(point.tenantId);
-                const tenantIdx = params.length;
-                const n = base + 1;
-                const sparsePh = sql.sparseVal(extraBase);
-                const binaryPh = sql.binaryVal(
-                  extraBase + (meta.sparseEnabled ? 1 : 0),
-                );
-                return `($${n}, $${n + 1}, TRUE, $${n + 2}, $${n + 3}::${vecType}, ${tsSearchSql(lang, ftsIdx, headerIdx)}, $${n + 4}, $${n + 5}, $${n + 6}, $${n + 7}, $${n + 8}, $${n + 9}, $${n + 10}, $${n + 11}, $${n + 12}, $${n + 13}::timestamptz, NOW()${sparsePh}${binaryPh}, $${tenantIdx})`;
-              });
-
-              const result = await client.query<{
-                id: string;
-                reference: string;
-                was_insert: boolean;
-              }>(
-                `INSERT INTO "${table}"
-                   (reference, base_ref, is_latest, content, vector, ts_search, metadata, chunk,
-                    prefix, source, link, title, tags, allowed_users, allowed_groups, valid_from, modified${sql.sparseCol}${sql.binaryCol}, tenant_id)
-                 VALUES ${rows.join(", ")}
-                 ON CONFLICT (tenant_id, reference) DO UPDATE SET
-                   content        = EXCLUDED.content,
-                   vector         = EXCLUDED.vector,
-                   ts_search      = EXCLUDED.ts_search,
-                   metadata       = EXCLUDED.metadata,
-                   chunk          = EXCLUDED.chunk,
-                   prefix         = EXCLUDED.prefix,
-                   source         = EXCLUDED.source,
-                   link           = EXCLUDED.link,
-                   title          = EXCLUDED.title,
-                   tags           = EXCLUDED.tags,
-                   valid_from      = EXCLUDED.valid_from,
-                   ${aclConflictUpdate}
-                   is_latest      = TRUE,
-                   modified       = NOW()${sql.sparseUpdate}${sql.binaryUpdate}
-                 RETURNING id::text, reference, (xmax = 0) AS was_insert`,
-                params,
+              const extraBase = params.length; // 14 fixed params pushed
+              pushExtraParams(params, point, meta);
+              // Append FTS-preprocessed content as the last param for this row
+              params.push(buildFtsText(point));
+              const ftsIdx = params.length; // 1-based absolute index
+              const headerIdx = pushFtsContextHeader(params, point);
+              params.push(batchTenantId);
+              const tenantIdx = params.length;
+              const n = base + 1;
+              const sparsePh = sql.sparseVal(extraBase);
+              const binaryPh = sql.binaryVal(
+                extraBase + (meta.sparseEnabled ? 1 : 0),
               );
+              return `($${n}, $${n + 1}, TRUE, $${n + 2}, $${n + 3}::${vecType}, ${tsSearchSql(lang, ftsIdx, headerIdx)}, $${n + 4}, $${n + 5}, $${n + 6}, $${n + 7}, $${n + 8}, $${n + 9}, $${n + 10}, $${n + 11}, $${n + 12}, $${n + 13}::timestamptz, NOW()${sparsePh}${binaryPh}, $${tenantIdx})`;
+            });
 
-              for (const r of result.rows) {
-                resultMap.set(r.reference, r);
-              }
+            const result = await client.query<{
+              id: string;
+              reference: string;
+              was_insert: boolean;
+            }>(
+              `INSERT INTO "${table}"
+                 (reference, base_ref, is_latest, content, vector, ts_search, metadata, chunk,
+                  prefix, source, link, title, tags, allowed_users, allowed_groups, valid_from, modified${sql.sparseCol}${sql.binaryCol}, tenant_id)
+               VALUES ${rows.join(", ")}
+               ON CONFLICT (tenant_id, reference) DO UPDATE SET
+                 content        = EXCLUDED.content,
+                 vector         = EXCLUDED.vector,
+                 ts_search      = EXCLUDED.ts_search,
+                 metadata       = EXCLUDED.metadata,
+                 chunk          = EXCLUDED.chunk,
+                 prefix         = EXCLUDED.prefix,
+                 source         = EXCLUDED.source,
+                 link           = EXCLUDED.link,
+                 title          = EXCLUDED.title,
+                 tags           = EXCLUDED.tags,
+                 valid_from      = EXCLUDED.valid_from,
+                 ${aclConflictUpdate}
+                 is_latest      = TRUE,
+                 modified       = NOW()${sql.sparseUpdate}${sql.binaryUpdate}
+               RETURNING id::text, reference, (xmax = 0) AS was_insert`,
+              params,
+            );
+
+            for (const r of result.rows) {
+              resultMap.set(r.reference, r);
             }
+          }
 
-            ids = points.map((p) => resultMap.get(p.reference)?.id ?? "");
-            operations = points.map(
-              (p) =>
-                (resultMap.get(p.reference)?.was_insert
-                  ? "insert"
-                  : "update") as "insert" | "update",
-            );
+          ids = points.map((p) => resultMap.get(p.reference)?.id ?? "");
+          operations = points.map(
+            (p) =>
+              (resultMap.get(p.reference)?.was_insert
+                ? "insert"
+                : "update") as "insert" | "update",
+          );
 
-            // Delete stale chunks and removed chapter/figure units belonging to
-            // any root document represented in this replacement batch.
-            const rootRefsInBatch = [
-              ...new Set(
-                points.map(
-                  (point) =>
-                    point.chunk?.parent_ref ?? point.baseRef ?? point.reference,
-                ),
+          // Delete stale chunks and removed chapter/figure units belonging to
+          // any root document represented in this replacement batch.
+          const rootRefsInBatch = [
+            ...new Set(
+              points.map(
+                (point) =>
+                  point.chunk?.parent_ref ?? point.baseRef ?? point.reference,
               ),
-            ];
-            const refsInBatch = points.map((point) => point.reference);
+            ),
+          ];
+          const refsInBatch = points.map((point) => point.reference);
+          await client.query(
+            `DELETE FROM "${table}"
+             WHERE (base_ref = ANY($1) OR chunk->>'parent_ref' = ANY($1))
+               AND reference != ALL($2)
+               AND tenant_id = $3`,
+            [rootRefsInBatch, refsInBatch, batchTenantId],
+          );
+          const assetIdsInBatch = points.flatMap((point) =>
+            point.chunk?.asset_id ? [point.chunk.asset_id] : [],
+          );
+          await client.query(
+            `DELETE FROM vs_document_assets
+             WHERE tenant_id = $1 AND collection = $2
+               AND document_reference = ANY($3)
+               AND asset_id != ALL($4)`,
+            [batchTenantId, collection, rootRefsInBatch, assetIdsInBatch],
+          );
+        } else {
+          // Version mode. A private group id binds every chunk/chapter row of
+          // one ingest revision, so as-of selection never returns half a version
+          // and equal valid_from values can still be broken by created/id.
+          const versionGroups = new Map<string, string>();
+          points = points.map((point) => {
+            const root =
+              point.chunk?.root_document_id ??
+              point.baseRef ??
+              point.reference;
+            let group = versionGroups.get(root);
+            if (!group) {
+              group = uuidv4();
+              versionGroups.set(root, group);
+            }
+            return {
+              ...point,
+              metadata: { ...point.metadata, _atf_version_group: group },
+            };
+          });
+          const versionedRefs = points.map((p) => {
+            const baseRef = p.baseRef ?? p.reference;
+            return p.version
+              ? `${baseRef}_v${p.version}`
+              : `${baseRef}_v${uuidv4()}`;
+          });
+
+          const baseRefsAll = [
+            ...new Set(points.map((p) => p.baseRef ?? p.reference)),
+          ];
+          const explicitRefs = versionedRefs.filter(
+            (_, i) => !!points[i]!.version,
+          );
+          if (explicitRefs.length > 0) {
             await client.query(
-              `DELETE FROM "${table}"
-               WHERE (base_ref = ANY($1) OR chunk->>'parent_ref' = ANY($1))
-                 AND reference != ALL($2)
-                 AND tenant_id = $3`,
-              [rootRefsInBatch, refsInBatch, batchTenantId],
-            );
-            const assetIdsInBatch = points.flatMap((point) =>
-              point.chunk?.asset_id ? [point.chunk.asset_id] : [],
-            );
-            await client.query(
-              `DELETE FROM vs_document_assets
-               WHERE tenant_id = $1 AND collection = $2
-                 AND document_reference = ANY($3)
-                 AND asset_id != ALL($4)`,
-              [batchTenantId, collection, rootRefsInBatch, assetIdsInBatch],
+              `UPDATE "${table}" SET is_latest = FALSE
+               WHERE base_ref = ANY($1) AND reference != ALL($2) AND tenant_id = $3 AND is_latest = TRUE`,
+              [baseRefsAll, explicitRefs, batchTenantId],
             );
           } else {
-            // Version mode. A private group id binds every chunk/chapter row of
-            // one ingest revision, so as-of selection never returns half a version
-            // and equal valid_from values can still be broken by created/id.
-            const versionGroups = new Map<string, string>();
-            points = points.map((point) => {
-              const root =
-                point.chunk?.root_document_id ??
-                point.baseRef ??
-                point.reference;
-              let group = versionGroups.get(root);
-              if (!group) {
-                group = uuidv4();
-                versionGroups.set(root, group);
-              }
-              return {
-                ...point,
-                metadata: { ...point.metadata, _atf_version_group: group },
-              };
-            });
-            const versionedRefs = points.map((p) => {
-              const baseRef = p.baseRef ?? p.reference;
-              return p.version
-                ? `${baseRef}_v${p.version}`
-                : `${baseRef}_v${uuidv4()}`;
-            });
-
-            const baseRefsAll = [
-              ...new Set(points.map((p) => p.baseRef ?? p.reference)),
-            ];
-            const explicitRefs = versionedRefs.filter(
-              (_, i) => !!points[i]!.version,
+            await client.query(
+              `UPDATE "${table}" SET is_latest = FALSE WHERE base_ref = ANY($1) AND tenant_id = $2 AND is_latest = TRUE`,
+              [baseRefsAll, batchTenantId],
             );
-            if (explicitRefs.length > 0) {
-              await client.query(
-                `UPDATE "${table}" SET is_latest = FALSE
-                 WHERE base_ref = ANY($1) AND reference != ALL($2) AND tenant_id = $3 AND is_latest = TRUE`,
-                [baseRefsAll, explicitRefs, batchTenantId],
-              );
-            } else {
-              await client.query(
-                `UPDATE "${table}" SET is_latest = FALSE WHERE base_ref = ANY($1) AND tenant_id = $2 AND is_latest = TRUE`,
-                [baseRefsAll, batchTenantId],
-              );
-            }
-
-            const allInsertedIds: string[] = [];
-            // Process version inserts in sub-batches.
-            for (
-              let offset = 0;
-              offset < points.length;
-              offset += UPSERT_SUB_BATCH_SIZE
-            ) {
-              const batchSlice = points.slice(
-                offset,
-                offset + UPSERT_SUB_BATCH_SIZE,
-              );
-              const params: unknown[] = [];
-              const rows = batchSlice.map((point, batchIdx) => {
-                const globalIdx = offset + batchIdx;
-                const base = params.length;
-                params.push(
-                  versionedRefs[globalIdx]!,
-                  point.baseRef ?? point.reference,
-                  point.content,
-                  JSON.stringify(point.vector),
-                  JSON.stringify(point.metadata),
-                  point.chunk ? JSON.stringify(point.chunk) : null,
-                  point.prefix ?? null,
-                  point.source ?? null,
-                  point.link ?? null,
-                  point.title ?? null,
-                  point.tags ?? [],
-                  point.allowedUsers ?? [],
-                  point.allowedGroups ?? [],
-                  point.validFrom ?? null,
-                );
-                const extraBase = params.length;
-                pushExtraParams(params, point, meta);
-                // Append FTS-preprocessed content as the last param for this row
-                params.push(buildFtsText(point));
-                const ftsIdx = params.length; // 1-based absolute index
-                const headerIdx = pushFtsContextHeader(params, point);
-                params.push(point.tenantId);
-                const tenantIdx = params.length;
-                const n = base + 1;
-                const sparsePh = sql.sparseVal(extraBase);
-                const binaryPh = sql.binaryVal(
-                  extraBase + (meta.sparseEnabled ? 1 : 0),
-                );
-                return `($${n}, $${n + 1}, TRUE, $${n + 2}, $${n + 3}::${vecType}, ${tsSearchSql(lang, ftsIdx, headerIdx)}, $${n + 4}, $${n + 5}, $${n + 6}, $${n + 7}, $${n + 8}, $${n + 9}, $${n + 10}, $${n + 11}, $${n + 12}, $${n + 13}::timestamptz${sparsePh}${binaryPh}, $${tenantIdx})`;
-              });
-
-              const result = await client.query<{ id: string }>(
-                `INSERT INTO "${table}"
-                   (reference, base_ref, is_latest, content, vector, ts_search, metadata, chunk,
-                    prefix, source, link, title, tags, allowed_users, allowed_groups, valid_from${sql.sparseCol}${sql.binaryCol}, tenant_id)
-                 VALUES ${rows.join(", ")}
-                 ON CONFLICT (tenant_id, reference) DO UPDATE SET
-                   content        = EXCLUDED.content,
-                   vector         = EXCLUDED.vector,
-                   ts_search      = EXCLUDED.ts_search,
-                   metadata       = EXCLUDED.metadata,
-                   chunk          = EXCLUDED.chunk,
-                   prefix         = EXCLUDED.prefix,
-                   source         = EXCLUDED.source,
-                   link           = EXCLUDED.link,
-                   title          = EXCLUDED.title,
-                   tags           = EXCLUDED.tags,
-                   valid_from      = EXCLUDED.valid_from,
-                   ${aclConflictUpdate}
-                   is_latest      = TRUE,
-                   modified       = NOW()${sql.sparseUpdate}${sql.binaryUpdate}
-                 RETURNING id::text`,
-                params,
-              );
-              allInsertedIds.push(...result.rows.map((r) => r.id));
-            } // end sub-batch loop
-
-            ids = allInsertedIds;
-            operations = ids.map(() => "version" as const);
-
-            // Keep only the most recently inserted row as is_latest for duplicate base_refs.
-            const autoBaseRefs = [
-              ...new Set(
-                points
-                  .filter((p) => !p.version)
-                  .map((p) => p.baseRef ?? p.reference),
-              ),
-            ];
-            if (
-              autoBaseRefs.length > 0 &&
-              autoBaseRefs.length < points.filter((p) => !p.version).length
-            ) {
-              await client.query(
-                `WITH winners AS (
-                   SELECT DISTINCT ON (tenant_id, base_ref)
-                          tenant_id, base_ref, metadata->>'_atf_version_group' AS version_group
-                   FROM "${table}"
-                   WHERE base_ref = ANY($1) AND tenant_id = $2 AND is_latest = TRUE
-                   ORDER BY tenant_id, base_ref, created DESC, id DESC
-                 )
-                 UPDATE "${table}" d SET is_latest = FALSE
-                 FROM winners w
-                 WHERE d.tenant_id = w.tenant_id
-                   AND d.base_ref = w.base_ref
-                   AND d.is_latest = TRUE
-                   AND d.metadata->>'_atf_version_group' IS DISTINCT FROM w.version_group`,
-                [autoBaseRefs, batchTenantId],
-              );
-            }
           }
 
-          await client.query("COMMIT");
-
-          // Record stats per unique base reference
-          const baseRefs = new Map<
-            string,
-            { op: "insert" | "update" | "version"; count: number }
-          >();
-          for (let i = 0; i < points.length; i++) {
-            const baseRef = points[i]!.reference.replace(/_chunk_\d+$/, "");
-            const op = operations[i]!;
-            const existing = baseRefs.get(baseRef);
-            if (!existing) {
-              baseRefs.set(baseRef, { op, count: 1 });
-            } else {
-              existing.count++;
-              if (op === "update") existing.op = "update";
-            }
-          }
-          const duration = Date.now() - startTime;
-          for (const [ref, { op, count }] of baseRefs) {
-            statsBuffer.recordIngest({
-              tenant_id: batchTenantId,
-              collection,
-              operation: op,
-              reference: ref,
-              duration_ms: duration,
-              chunks_processed: count,
+          const allInsertedIds: string[] = [];
+          // Process version inserts in sub-batches.
+          for (
+            let offset = 0;
+            offset < points.length;
+            offset += UPSERT_SUB_BATCH_SIZE
+          ) {
+            const batchSlice = points.slice(
+              offset,
+              offset + UPSERT_SUB_BATCH_SIZE,
+            );
+            const params: unknown[] = [];
+            const rows = batchSlice.map((point, batchIdx) => {
+              const globalIdx = offset + batchIdx;
+              const base = params.length;
+              params.push(
+                versionedRefs[globalIdx]!,
+                point.baseRef ?? point.reference,
+                point.content,
+                JSON.stringify(point.vector),
+                JSON.stringify(point.metadata),
+                point.chunk ? JSON.stringify(point.chunk) : null,
+                point.prefix ?? null,
+                point.source ?? null,
+                point.link ?? null,
+                point.title ?? null,
+                point.tags ?? [],
+                point.allowedUsers ?? [],
+                point.allowedGroups ?? [],
+                point.validFrom ?? null,
+              );
+              const extraBase = params.length;
+              pushExtraParams(params, point, meta);
+              // Append FTS-preprocessed content as the last param for this row
+              params.push(buildFtsText(point));
+              const ftsIdx = params.length; // 1-based absolute index
+              const headerIdx = pushFtsContextHeader(params, point);
+              params.push(batchTenantId);
+              const tenantIdx = params.length;
+              const n = base + 1;
+              const sparsePh = sql.sparseVal(extraBase);
+              const binaryPh = sql.binaryVal(
+                extraBase + (meta.sparseEnabled ? 1 : 0),
+              );
+              return `($${n}, $${n + 1}, TRUE, $${n + 2}, $${n + 3}::${vecType}, ${tsSearchSql(lang, ftsIdx, headerIdx)}, $${n + 4}, $${n + 5}, $${n + 6}, $${n + 7}, $${n + 8}, $${n + 9}, $${n + 10}, $${n + 11}, $${n + 12}, $${n + 13}::timestamptz${sparsePh}${binaryPh}, $${tenantIdx})`;
             });
-          }
 
-          return { ids, operations };
-        } catch (err) {
-          await client.query("ROLLBACK").catch(() => {});
-          throw err;
+            const result = await client.query<{ id: string }>(
+              `INSERT INTO "${table}"
+                 (reference, base_ref, is_latest, content, vector, ts_search, metadata, chunk,
+                  prefix, source, link, title, tags, allowed_users, allowed_groups, valid_from${sql.sparseCol}${sql.binaryCol}, tenant_id)
+               VALUES ${rows.join(", ")}
+               ON CONFLICT (tenant_id, reference) DO UPDATE SET
+                 content        = EXCLUDED.content,
+                 vector         = EXCLUDED.vector,
+                 ts_search      = EXCLUDED.ts_search,
+                 metadata       = EXCLUDED.metadata,
+                 chunk          = EXCLUDED.chunk,
+                 prefix         = EXCLUDED.prefix,
+                 source         = EXCLUDED.source,
+                 link           = EXCLUDED.link,
+                 title          = EXCLUDED.title,
+                 tags           = EXCLUDED.tags,
+                 valid_from      = EXCLUDED.valid_from,
+                 ${aclConflictUpdate}
+                 is_latest      = TRUE,
+                 modified       = NOW()${sql.sparseUpdate}${sql.binaryUpdate}
+               RETURNING id::text`,
+              params,
+            );
+            allInsertedIds.push(...result.rows.map((r) => r.id));
+          } // end sub-batch loop
+
+          ids = allInsertedIds;
+          operations = ids.map(() => "version" as const);
+
+          // Keep only the most recently inserted row as is_latest for duplicate base_refs.
+          const autoBaseRefs = [
+            ...new Set(
+              points
+                .filter((p) => !p.version)
+                .map((p) => p.baseRef ?? p.reference),
+            ),
+          ];
+          if (
+            autoBaseRefs.length > 0 &&
+            autoBaseRefs.length < points.filter((p) => !p.version).length
+          ) {
+            await client.query(
+              `WITH winners AS (
+                 SELECT DISTINCT ON (tenant_id, base_ref)
+                        tenant_id, base_ref, metadata->>'_atf_version_group' AS version_group
+                 FROM "${table}"
+                 WHERE base_ref = ANY($1) AND tenant_id = $2 AND is_latest = TRUE
+                 ORDER BY tenant_id, base_ref, created DESC, id DESC
+               )
+               UPDATE "${table}" d SET is_latest = FALSE
+               FROM winners w
+               WHERE d.tenant_id = w.tenant_id
+                 AND d.base_ref = w.base_ref
+                 AND d.is_latest = TRUE
+                 AND d.metadata->>'_atf_version_group' IS DISTINCT FROM w.version_group`,
+              [autoBaseRefs, batchTenantId],
+            );
+          }
         }
+
+
+        // Record stats per unique base reference
+        const baseRefs = new Map<
+          string,
+          { op: "insert" | "update" | "version"; count: number }
+        >();
+        for (let i = 0; i < points.length; i++) {
+          const baseRef = points[i]!.reference.replace(/_chunk_\d+$/, "");
+          const op = operations[i]!;
+          const existing = baseRefs.get(baseRef);
+          if (!existing) {
+            baseRefs.set(baseRef, { op, count: 1 });
+          } else {
+            existing.count++;
+            if (op === "update") existing.op = "update";
+          }
+        }
+        const duration = Date.now() - startTime;
+        for (const [ref, { op, count }] of baseRefs) {
+          statsBuffer.recordIngest({
+            tenant_id: batchTenantId,
+            collection,
+            operation: op,
+            reference: ref,
+            duration_ms: duration,
+            chunks_processed: count,
+          });
+        }
+
+        return { ids, operations };
       });
     },
 

@@ -18,6 +18,7 @@ import { PAGE_LABELS, type PageLabel } from "@atf/extract-contract/v1";
 import { figureKindSchema, type FigureKind } from "@atf/extract-contract/v2";
 import {
   materializeSecrets,
+  parseAllowedSpiffeIds,
   resolveOperationalProfile,
   type OperationalProfile,
   type ServerTlsConfig,
@@ -834,9 +835,30 @@ export interface Config {
    * when set, `clientCaFile` additionally enables mTLS client verification.
    */
   tls: ServerTlsConfig | null; // TLS_CERT_FILE + TLS_KEY_FILE (+ TLS_CLIENT_CA_FILE)
+  /**
+   * SPIFFE URI-SAN allowlist on top of mTLS (ADR 0070 (d)); `null` keeps
+   * chain-trust-only behaviour. Requires `tls` with a `clientCaFile`.
+   */
+  tlsAllowedSpiffeIds: string[] | null; // TLS_ALLOWED_SPIFFE_IDS
   apiOidcIssuers: ApiOidcIssuerConfig[]; // API_OIDC_ISSUERS (JSON array)
   authzEnabled: boolean; // AUTHZ_ENABLED (default: true)
   tenantIsolationEnabled: boolean; // TENANT_ISOLATION_ENABLED (default: true)
+  /**
+   * PostgreSQL row level security on the tenant-scoped extract tables
+   * (ADR 0061). When enabled, migration 6 creates an `atf_tenant_isolation`
+   * policy (ENABLE + FORCE) on every tenant-scoped table and every data-path
+   * query runs under a tenant or operator scope GUC. Default `true`,
+   * mirroring Search's and the Runtime's `TENANT_RLS_ENABLED`.
+   */
+  tenantRlsEnabled: boolean; // TENANT_RLS_ENABLED (default: true)
+  /**
+   * Treat a missing or bypassed RLS setup as fatal at startup: the connection
+   * role must be neither superuser nor `BYPASSRLS`, and the production gate
+   * rejects `TENANT_RLS_ENABLED=false` for tenant-isolated deployments.
+   * `false` is an explicit opt-out for single-tenant installs. Default
+   * `true`, mirroring Search and the Runtime.
+   */
+  tenantRlsRequired: boolean; // TENANT_RLS_REQUIRED (default: true)
   defaultTenantId: string; // DEFAULT_TENANT_ID (default: "default")
   /** API_SERVICE_SCOPES — scopes granted to a static-token caller. */
   apiServiceScopes: string[]; // API_SERVICE_SCOPES
@@ -1572,10 +1594,25 @@ export function loadConfig(): Config {
           clientCaFile: optionalString("TLS_CLIENT_CA_FILE"),
         }
       : null;
+  // SPIFFE URI-SAN allowlist (ADR 0070 (d)): only meaningful on top of mTLS,
+  // so it requires a client CA. Empty/unset keeps chain-trust-only behaviour.
+  const tlsAllowedSpiffeIds =
+    parseAllowedSpiffeIds(process.env["TLS_ALLOWED_SPIFFE_IDS"]) ?? null;
+  if (
+    tlsAllowedSpiffeIds !== null &&
+    (tls === null || tls.clientCaFile === null || tls.clientCaFile === undefined)
+  ) {
+    throw new Error("TLS_ALLOWED_SPIFFE_IDS requires TLS_CLIENT_CA_FILE");
+  }
 
   const apiOidcIssuers = parseApiOidcIssuers();
   const authzEnabled = parseBoolEnv("AUTHZ_ENABLED", true);
   const tenantIsolationEnabled = parseBoolEnv("TENANT_ISOLATION_ENABLED", true);
+  // ADR 0061: RLS is the database half of tenant isolation and on by default,
+  // exactly like Search's. Opting out is only defensible for single-tenant
+  // deployments; the production gate rejects it otherwise.
+  const tenantRlsEnabled = parseBoolEnv("TENANT_RLS_ENABLED", true);
+  const tenantRlsRequired = parseBoolEnv("TENANT_RLS_REQUIRED", true);
   const defaultTenantId = optionalString("DEFAULT_TENANT_ID") ?? "default";
   const apiServiceScopes = [
     ...new Set(
@@ -1749,9 +1786,12 @@ export function loadConfig(): Config {
     apiTokenNext,
     monitorToken,
     tls,
+    tlsAllowedSpiffeIds,
     apiOidcIssuers,
     authzEnabled,
     tenantIsolationEnabled,
+    tenantRlsEnabled,
+    tenantRlsRequired,
     defaultTenantId,
     apiServiceScopes,
     apiServiceTenantId,

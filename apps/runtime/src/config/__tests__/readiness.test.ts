@@ -6,7 +6,7 @@
  */
 
 import { describe, test, expect } from "bun:test";
-import { checkCompliancePolicyRequirement, checkProductionReadiness, type AppConfig } from "../index.js";
+import { checkApprovalRuleFindings, checkCompliancePolicyRequirement, checkProductionReadiness, type AppConfig } from "../index.js";
 
 function baseConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
@@ -72,6 +72,22 @@ describe("checkProductionReadiness", () => {
     expect(legacy.warnings.some((w) => w.includes("RETRIEVAL_CONTEXT_MODE=legacy"))).toBe(true);
     const unset = checkProductionReadiness(productionConfig());
     expect(unset.warnings.some((w) => w.includes("TAINT_WRITE_TOOLS") || w.includes("RETRIEVAL_CONTEXT_MODE"))).toBe(false);
+  });
+
+  test("warns on an explicit opt-out of the 0.38 taint defaults, not on the defaults", () => {
+    // ADR 0063: production resolves unset to on-untrusted-source / on, so a
+    // loaded production config must stay clean; only an explicit downgrade
+    // warns.
+    const unset = checkProductionReadiness(productionConfig());
+    expect(
+      unset.warnings.some(
+        (w) => w.includes("TAINT_MODE=on-finding") || w.includes("TAINT_AGENT_HARNESS=off"),
+      ),
+    ).toBe(false);
+    const modeOff = checkProductionReadiness(productionConfig({ taintMode: "on-finding" }));
+    expect(modeOff.warnings.some((w) => w.includes("TAINT_MODE=on-finding"))).toBe(true);
+    const harnessOff = checkProductionReadiness(productionConfig({ taintAgentHarness: "off" }));
+    expect(harnessOff.warnings.some((w) => w.includes("TAINT_AGENT_HARNESS=off"))).toBe(true);
   });
 
   test("warns when the indirect-injection scan is switched off in production", () => {
@@ -335,18 +351,38 @@ describe("checkProductionReadiness", () => {
     );
   });
 
-  test("warns in production when transaction tokens sign with HS256 (Req 7.11)", () => {
+  test("HS256 transaction tokens are fatal in production since 0.38 (ADR 0063)", () => {
     const { fatal, warnings } = checkProductionReadiness(
       productionConfig(),
       undefined,
       { AGENT_TRANSACTION_SECRET: "0".repeat(32) },
     );
+    const message = fatal.find((f) => f.includes("HS256")) ?? "";
+    expect(fatal.some((f) => f.includes("not supported in production"))).toBe(
+      true,
+    );
+    // The message must name exactly what to set and where the runbook is.
+    expect(message).toContain("TRANSACTION_SIGNING_ALG=EdDSA");
+    expect(message).toContain("TRANSACTION_SIGNING_KEY");
+    expect(message).toContain("TRANSACTION_SIGNING_KEY_FILE");
+    expect(message).toContain("docs/runbooks/transaction-token-rotation.md");
+    expect(warnings.some((w) => w.includes("signed with HS256"))).toBe(false);
+  });
+
+  test("HS256 transaction tokens only warn outside production (ADR 0063)", () => {
+    const { fatal, warnings } = checkProductionReadiness(
+      baseConfig({ appEnv: "staging" }),
+      undefined,
+      { AGENT_TRANSACTION_SECRET: "0".repeat(32) },
+    );
     expect(fatal).toEqual([]);
-    expect(warnings.some((w) => w.includes("signed with HS256"))).toBe(true);
+    const warning = warnings.find((w) => w.includes("signed with HS256")) ?? "";
+    expect(warning).toContain("deprecated outside production");
+    expect(warning).toContain("removed in 1.0.0");
   });
 
   test("no HS256 warning for asymmetric transaction signing (Req 7.11)", () => {
-    const { warnings } = checkProductionReadiness(
+    const { fatal, warnings } = checkProductionReadiness(
       productionConfig(),
       undefined,
       {
@@ -359,16 +395,90 @@ describe("checkProductionReadiness", () => {
         ].join(" "),
       },
     );
+    expect(fatal.some((f) => f.includes("HS256"))).toBe(false);
     expect(warnings.some((w) => w.includes("signed with HS256"))).toBe(false);
   });
 
   test("no HS256 warning when transaction signing is unconfigured", () => {
-    const { warnings } = checkProductionReadiness(
+    const { fatal, warnings } = checkProductionReadiness(
       productionConfig(),
       undefined,
       {},
     );
+    expect(fatal.some((f) => f.includes("HS256"))).toBe(false);
     expect(warnings.some((w) => w.includes("signed with HS256"))).toBe(false);
+  });
+
+  // Sender constraint (ADR 0070 (c)): `none` in production with
+  // tenant isolation warns; every other combination stays quiet.
+  const asymmetricEnv = {
+    TRANSACTION_SIGNING_ALG: "ES256",
+    // Synthetic PEM, assembled so the public-tree scanner does not flag it.
+    TRANSACTION_SIGNING_KEY: [
+      "-----BEGIN",
+      "PRIVATE KEY-----\nabc\n-----END",
+      "PRIVATE KEY-----",
+    ].join(" "),
+  };
+  test("TRANSACTION_TOKEN_BINDING=none warns in production with tenant isolation", () => {
+    const { fatal, warnings } = checkProductionReadiness(
+      productionConfig(),
+      undefined,
+      { ...asymmetricEnv, TRANSACTION_TOKEN_BINDING: "none" },
+    );
+    expect(fatal).toEqual([]);
+    const warning =
+      warnings.find((w) => w.includes("TRANSACTION_TOKEN_BINDING=none")) ?? "";
+    expect(warning).toContain("no sender constraint");
+    expect(warning).toContain("TRANSACTION_TOKEN_BINDING=mtls");
+    expect(warning).toContain("docs/adr/0070");
+  });
+  test("no binding warning when the mode is implicit or explicit dpop", () => {
+    for (const binding of [undefined, "dpop", "mtls"]) {
+      const { warnings } = checkProductionReadiness(
+        productionConfig(),
+        undefined,
+        {
+          ...asymmetricEnv,
+          ...(binding !== undefined ? { TRANSACTION_TOKEN_BINDING: binding } : {}),
+          ...(binding === "mtls" ? { TLS_CLIENT_CERT_FILE: "/run/secrets/svid.pem" } : {}),
+        },
+      );
+      expect(
+        warnings.some((w) => w.includes("TRANSACTION_TOKEN_BINDING=none")),
+      ).toBe(false);
+    }
+  });
+  test("no binding warning without tenant isolation or outside production", () => {
+    const noIsolation = checkProductionReadiness(
+      productionConfig({ tenantIsolationEnabled: false }),
+      undefined,
+      { ...asymmetricEnv, TRANSACTION_TOKEN_BINDING: "none" },
+    );
+    expect(
+      noIsolation.warnings.some((w) =>
+        w.includes("TRANSACTION_TOKEN_BINDING=none"),
+      ),
+    ).toBe(false);
+    const staging = checkProductionReadiness(
+      baseConfig({ appEnv: "staging" }),
+      undefined,
+      { ...asymmetricEnv, TRANSACTION_TOKEN_BINDING: "none" },
+    );
+    expect(
+      staging.warnings.some((w) =>
+        w.includes("TRANSACTION_TOKEN_BINDING=none"),
+      ),
+    ).toBe(false);
+  });
+  test("an invalid TRANSACTION_TOKEN_BINDING is fatal (fail loudly)", () => {
+    const { fatal } = checkProductionReadiness(productionConfig(), undefined, {
+      ...asymmetricEnv,
+      TRANSACTION_TOKEN_BINDING: "tls",
+    });
+    expect(
+      fatal.some((f) => f.includes("TRANSACTION_TOKEN_BINDING")),
+    ).toBe(true);
   });
 
   test("ES256 without TRANSACTION_SIGNING_KEY is fatal in production (Req 7.11)", () => {
@@ -1514,5 +1624,151 @@ describe("COMPLIANCE_POLICY_REQUIRED in the readiness gate", () => {
     expect(checkCompliancePolicyRequirement({ appEnv: "production", compliancePolicyRequired: true }, false).fatal).toHaveLength(1);
     expect(checkCompliancePolicyRequirement({ appEnv: "development", compliancePolicyRequired: true }, false).warnings).toHaveLength(1);
     expect(checkCompliancePolicyRequirement({ appEnv: "production", compliancePolicyRequired: true }, true)).toEqual({ fatal: [], warnings: [] });
+  });
+
+  test("checkApprovalRuleFindings splits fatal from warnings", () => {
+    expect(checkApprovalRuleFindings([])).toEqual({ fatal: [], warnings: [] });
+    const r = checkApprovalRuleFindings([
+      { message: "load error", fatal: true },
+      { message: "soft finding", fatal: false },
+      { message: "another load error", fatal: true },
+    ]);
+    expect(r.fatal).toEqual(["load error", "another load error"]);
+    expect(r.warnings).toEqual(["soft finding"]);
+  });
+});
+
+describe("sandbox egress in the readiness gate (ADR 0064)", () => {
+  test("production with network on and no allowlist is fatal", () => {
+    const r = checkProductionReadiness(
+      productionConfig({ sandboxEnabled: true, sandboxNetworkEnabled: true }),
+    );
+    expect(
+      r.fatal.some((f) => f.includes("SANDBOX_NETWORK_ALLOWLIST")),
+    ).toBe(true);
+  });
+
+  test("production with an allowlist is a warning, not fatal", () => {
+    const r = checkProductionReadiness(
+      productionConfig({
+        sandboxEnabled: true,
+        sandboxNetworkEnabled: true,
+        sandboxNetworkAllowlist: "api.example.com",
+      }),
+    );
+    expect(r.fatal.some((f) => f.includes("SANDBOX_NETWORK_ALLOWLIST"))).toBe(
+      false,
+    );
+    expect(
+      r.warnings.some((w) => w.includes("SANDBOX_NETWORK_ALLOWLIST")),
+    ).toBe(true);
+  });
+
+  test("a blank allowlist does not count as configured", () => {
+    const r = checkProductionReadiness(
+      productionConfig({
+        sandboxEnabled: true,
+        sandboxNetworkEnabled: true,
+        sandboxNetworkAllowlist: "   ",
+      }),
+    );
+    expect(
+      r.fatal.some((f) => f.includes("SANDBOX_NETWORK_ALLOWLIST")),
+    ).toBe(true);
+  });
+
+  test("outside production the same configuration is a warning", () => {
+    const r = checkProductionReadiness(
+      baseConfig({
+        appEnv: "development",
+        sandboxEnabled: true,
+        sandboxNetworkEnabled: true,
+      }),
+    );
+    expect(r.fatal.some((f) => f.includes("SANDBOX_NETWORK_ALLOWLIST"))).toBe(
+      false,
+    );
+    expect(
+      r.warnings.some((w) => w.includes("SANDBOX_NETWORK_ALLOWLIST")),
+    ).toBe(true);
+  });
+
+  test("network off reports nothing", () => {
+    const r = checkProductionReadiness(
+      productionConfig({ sandboxEnabled: true, sandboxNetworkEnabled: false }),
+    );
+    expect(
+      [...r.fatal, ...r.warnings].some((m) =>
+        m.includes("SANDBOX_NETWORK_ALLOWLIST"),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("sandbox execution path in the readiness gate (ADR 0064)", () => {
+  test("production with the sandbox on and direct mode is fatal", () => {
+    // ADR 0064: the Runtime must never hold the container daemon in production.
+    const r = checkProductionReadiness(
+      productionConfig({
+        sandboxEnabled: true,
+        sandboxMode: "direct",
+        sandboxRunnerToken: "tok",
+      }),
+    );
+    expect(r.fatal.some((f) => f.includes("SANDBOX_MODE=direct"))).toBe(true);
+  });
+
+  test("production runner mode with a token is clean", () => {
+    const r = checkProductionReadiness(
+      productionConfig({
+        sandboxEnabled: true,
+        sandboxMode: "runner",
+        sandboxRunnerToken: "tok",
+      }),
+    );
+    expect(
+      [...r.fatal, ...r.warnings].some((m) => m.includes("SANDBOX_MODE")),
+    ).toBe(false);
+    expect(
+      [...r.fatal, ...r.warnings].some((m) =>
+        m.includes("SANDBOX_RUNNER_TOKEN"),
+      ),
+    ).toBe(false);
+  });
+
+  test("production runner mode without a token is fatal", () => {
+    // On a shared socket volume the file mode is not a boundary; the token is
+    // the only authentication the runner protocol has.
+    const r = checkProductionReadiness(
+      productionConfig({ sandboxEnabled: true, sandboxMode: "runner" }),
+    );
+    expect(r.fatal.some((f) => f.includes("SANDBOX_RUNNER_TOKEN"))).toBe(true);
+  });
+
+  test("a blank runner token does not count as configured", () => {
+    const r = checkProductionReadiness(
+      productionConfig({
+        sandboxEnabled: true,
+        sandboxMode: "runner",
+        sandboxRunnerToken: "   ",
+      }),
+    );
+    expect(r.fatal.some((f) => f.includes("SANDBOX_RUNNER_TOKEN"))).toBe(true);
+  });
+
+  test("the sandbox being off reports nothing about the mode", () => {
+    const r = checkProductionReadiness(
+      productionConfig({ sandboxEnabled: false, sandboxMode: "direct" }),
+    );
+    expect(
+      [...r.fatal, ...r.warnings].some((m) => m.includes("SANDBOX_MODE")),
+    ).toBe(false);
+  });
+
+  test("outside production direct mode is not fatal", () => {
+    const r = checkProductionReadiness(
+      baseConfig({ appEnv: "development", sandboxEnabled: true, sandboxMode: "direct" }),
+    );
+    expect(r.fatal.some((f) => f.includes("SANDBOX_MODE=direct"))).toBe(false);
   });
 });

@@ -66,6 +66,7 @@ import type pino from "pino";
 import type { CollectionMeta, CollectionDDLConfig } from "./collection-ddl.js";
 import {
   CURRENT_SCHEMA_VERSION,
+  enableTenantRls,
   ensureCollectionConfigTable,
   ensureIdentifiersTable,
   ensureStatsTables,
@@ -76,6 +77,11 @@ import {
   withSchemaDdlLock,
 } from "./collection-ddl.js";
 import { ensureAssetsTable, ensureRevisionSchema } from "./revision-schema.js";
+import {
+  isTenantRlsEnabled,
+  RLS_GLOBAL_TENANT_TABLES,
+  setOperatorScope,
+} from "./tenant-rls.js";
 
 // ─── Advisory lock key ────────────────────────────────────────────────────────
 
@@ -139,12 +145,16 @@ async function recordMigration(
  * Current version of the global (system-table) schema.
  * Increment when adding a step to GLOBAL_MIGRATIONS.
  */
-export const GLOBAL_SCHEMA_VERSION = 11;
+export const GLOBAL_SCHEMA_VERSION = 12;
 
 interface MigrationStep {
   toVersion: number;
   description: string;
-  up: (client: PoolClient) => Promise<void>;
+  /**
+   * The optional logger lets a step report per-object progress (e.g. the
+   * per-table row of the RLS rollout in v12) without reaching for a global.
+   */
+  up: (client: PoolClient, logger?: pino.Logger) => Promise<void>;
 }
 
 /**
@@ -353,6 +363,134 @@ export const GLOBAL_MIGRATIONS: MigrationStep[] = [
       // idempotent ensure here so existing deployments pick the columns up at
       // startup. Additive (ADD COLUMN IF NOT EXISTS); a no-op on fresh deploys.
       await ensureRevisionSchema(client);
+    },
+  },
+  {
+    toVersion: 12,
+    description:
+      "Row level security: tenant column on vs_visual_patches / vs_invocation_ledger, isolation policy on all tenant-scoped vs_* tables and every registered vc_* collection table (ADR 0061)",
+    up: async (client, logger) => {
+      // ADR 0061. The runner holds the schema-DDL lock
+      // and the explicit operator scope for this transaction, so the backfill
+      // UPDATEs below see every row even after earlier statements in this step
+      // activate a policy. Every statement is idempotent (IF EXISTS / IF NOT
+      // EXISTS / NULL-guarded UPDATE), so a re-run is a no-op.
+      const enabled = isTenantRlsEnabled();
+
+      // ── vs_visual_patches: derive the tenant from the owning page ─────────
+      // Patches hang off a page row (FK, ON DELETE CASCADE), so the backfill
+      // is total: the FK guarantees every patch has a page and pages always
+      // carry a tenant.
+      const visualPatches = await client.query<{ t: string | null }>(
+        `SELECT to_regclass('vs_visual_patches') AS t`,
+      );
+      if (visualPatches.rows[0]?.t != null) {
+        await client.query(`
+          ALTER TABLE vs_visual_patches
+            ADD COLUMN IF NOT EXISTS tenant_id TEXT
+        `);
+        await client.query(`
+          UPDATE vs_visual_patches p
+             SET tenant_id = v.tenant_id
+            FROM vs_visual_pages v
+            WHERE p.page_id = v.id
+              AND p.tenant_id IS NULL
+        `);
+        await client.query(
+          `ALTER TABLE vs_visual_patches ALTER COLUMN tenant_id SET NOT NULL`,
+        );
+      }
+
+      // ── vs_invocation_ledger: tenant-scoped primary key ───────────────────
+      // The erasure key (`erasure:<requestId>`) is not tenant-scoped, so with
+      // the old PK on (key) two tenants claiming the same key would collide —
+      // one would win the other's row. The PK becomes (tenant_id, key).
+      // Legacy rows predate tenancy here and are unattributable: they get the
+      // '' sentinel and stay permanently unreachable to real tenants (whose
+      // ids are non-empty), which is the fail-closed reading of "no owner".
+      const ledger = await client.query<{ t: string | null }>(
+        `SELECT to_regclass('vs_invocation_ledger') AS t`,
+      );
+      if (ledger.rows[0]?.t != null) {
+        await client.query(`
+          ALTER TABLE vs_invocation_ledger
+            ADD COLUMN IF NOT EXISTS tenant_id TEXT
+        `);
+        await client.query(`
+          UPDATE vs_invocation_ledger
+             SET tenant_id = ''
+            WHERE tenant_id IS NULL
+        `);
+        await client.query(
+          `ALTER TABLE vs_invocation_ledger ALTER COLUMN tenant_id SET NOT NULL`,
+        );
+        // Swap the primary key only while it is still the single-column one.
+        const pk = await client.query<{ conname: string; cols: number }>(
+          `SELECT c.conname, COUNT(*)::integer AS cols
+             FROM pg_constraint c
+            WHERE c.conrelid = 'vs_invocation_ledger'::regclass
+              AND c.contype = 'p'
+            GROUP BY c.conname`,
+        );
+        const existing = pk.rows[0];
+        if (existing && existing.cols !== 2) {
+          await client.query(
+            `ALTER TABLE vs_invocation_ledger DROP CONSTRAINT "${existing.conname}"`,
+          );
+          await client.query(`
+            ALTER TABLE vs_invocation_ledger
+              ADD PRIMARY KEY (tenant_id, key)
+          `);
+        }
+      }
+
+      // ── Policy on every existing tenant-scoped global table ───────────────
+      // Tables created lazily later (visual store, ledger, stats, revision
+      // system) pick the policy up from their own ensure paths; the
+      // to_regclass guard keeps this step a no-op for tables that do not
+      // exist yet.
+      if (enabled) {
+        for (const table of RLS_GLOBAL_TENANT_TABLES) {
+          const exists = await client.query<{ t: string | null }>(
+            `SELECT to_regclass($1) AS t`,
+            [table],
+          );
+          if (exists.rows[0]?.t == null) continue;
+          await enableTenantRls(client, table);
+          logger?.info({ table }, "RLS: tenant isolation policy applied");
+        }
+
+        // ── ADR 0061: every registered collection table ─────────────────────
+        // vs_collection_config is tenant-neutral (no policy), so this read
+        // works regardless of scope. A config row whose table was dropped out
+        // of band is skipped — deleteCollection's bookkeeping is the place
+        // that reconciles it.
+        const collections = await client.query<{
+          collection_table: string;
+        }>(
+          `SELECT collection_table
+             FROM vs_collection_config
+            ORDER BY collection_table`,
+        );
+        for (const row of collections.rows) {
+          const exists = await client.query<{ t: string | null }>(
+            `SELECT to_regclass($1) AS t`,
+            [row.collection_table],
+          );
+          if (exists.rows[0]?.t == null) {
+            logger?.warn(
+              { table: row.collection_table },
+              "RLS: collection config row has no table; skipping policy",
+            );
+            continue;
+          }
+          await enableTenantRls(client, row.collection_table);
+          logger?.info(
+            { table: row.collection_table },
+            "RLS: tenant isolation policy applied to collection table",
+          );
+        }
+      }
     },
   },
 
@@ -607,6 +745,22 @@ export const COLLECTION_MIGRATIONS: CollectionMigrationStep[] = [
       `);
     },
   },
+  {
+    toVersion: 16,
+    description:
+      "Add the ingest-time injection classifier score column (ADR 0073)",
+    up: async (client, table) => {
+      // Nullable REAL, additive: existing rows simply carry NULL ("not
+      // classified") and the classifier/backfill CLI fills them when
+      // configured. Shared with ensureUnitColumns so new and migrated tables
+      // stay identical. A column addition does not change row visibility, so
+      // the tenant policies (ADR 0061) need no change.
+      await client.query(`
+        ALTER TABLE "${table}"
+          ADD COLUMN IF NOT EXISTS injection_score REAL
+      `);
+    },
+  },
 ];
 
 // ─── Runner ───────────────────────────────────────────────────────────────────
@@ -706,7 +860,13 @@ async function runGlobalMigrations(
       // revision-schema.ts). Taken first in the step so the lock order is
       // always "schema-DDL lock, then table locks" and cannot deadlock.
       await lockSchemaDdl(client);
-      await step.up(client);
+      // ADR 0061: once v12 activates the tenant policies, FORCE ROW LEVEL
+      // SECURITY also applies to the table owner — a migration step that
+      // reads or updates tenant rows (the v10/v12 backfills, the collection
+      // track's rooting UPDATEs) would silently match zero rows without the
+      // transaction-local operator scope. Set here, gone at COMMIT.
+      await setOperatorScope(client);
+      await step.up(client, logger);
       await recordMigration(
         client,
         "global",
@@ -805,6 +965,10 @@ async function runCollectionMigrations(
       await client.query("BEGIN");
       try {
         await lockSchemaDdl(client);
+        // ADR 0061: collection steps touch tenant rows across tenants (the
+        // rooting UPDATEs in v15); with the isolation policy in force they
+        // need the transaction-local operator scope. See runGlobalMigrations.
+        await setOperatorScope(client);
         await step.up(client, table, meta, ddlConfig);
         await saveCollectionMeta(client, table, meta, step.toVersion);
         await recordMigration(

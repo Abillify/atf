@@ -7,9 +7,10 @@
  * A run whose execution taint fired had untrusted (injection-flagged) content
  * reach the model. Persisting facts extracted from such a run's answer would
  * make the injection durable — memory poisoning. With
- * `memoryCaptureOnTaint: "skip"`, the finalize step must store nothing and
- * leave an observable trace instead (metric + debug-trace diagnostic). The
- * default `allow` keeps the historical behaviour exactly.
+ * `memoryCaptureOnTaint: "skip"` — the default since 0.38 (ADR 0063), and
+ * also the fallback when the option is unset — the finalize step must store
+ * nothing and leave an observable trace instead (metric + debug-trace
+ * diagnostic). Only an explicit `allow` keeps the historical behaviour.
  *
  * The taint travels back to finalize on the shared request context
  * (`ctx.executionTaint`) — the same object the engine hands node handlers —
@@ -117,9 +118,13 @@ async function finalizeOnce(opts: {
 }
 
 describe("memory capture taint gate (MEMORY_CAPTURE_ON_TAINT)", () => {
-	it("allow (default): stores extracted facts even for a tainted run", async () => {
-		const { written } = await finalizeOnce({ tainted: true });
-		expect(written).toEqual(["The user works on project Falcon."]);
+	it("unset (default since 0.38): stores nothing for a tainted run", async () => {
+		const { written, counters } = await finalizeOnce({ tainted: true });
+		expect(written).toEqual([]);
+		expect(counters).toContainEqual({
+			name: "atf_memory_capture_skipped_total",
+			labels: { reason: "taint" },
+		});
 	});
 
 	it("explicit allow: stores extracted facts for a tainted run", async () => {

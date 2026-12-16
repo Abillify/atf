@@ -12,7 +12,10 @@
 
 import { z } from "zod";
 import { accessScopeForMcp } from "../access-scope.js";
-import { aggregateTrustLabels, trustLabels } from "../content-trust.js";
+import {
+  aggregateTrustLabels,
+  trustLabelsWithScore,
+} from "../content-trust.js";
 import {
   DEFAULT_BUDGET_TOKENS,
   DEFAULT_MAX_SUBQUERIES,
@@ -45,6 +48,7 @@ export function registerRetrieveForAnswerTool(opts: McpToolContext): void {
     hybridSearchDefault = true,
     candidateMultiplier = 4,
     maxQueryChars = DEFAULT_MAX_QUERY_CHARS,
+    injectionScoreThreshold = null,
     authorize,
     emitQueryActivity,
   } = opts;
@@ -132,7 +136,15 @@ export function registerRetrieveForAnswerTool(opts: McpToolContext): void {
             candidateMultiplier,
           },
         );
-        const evidence = out.evidence.map((item) => ({ ...item, ...trustLabels(item.content) }));
+        // ADR 0073: the stored ingest-time score ORs with the query-time regex.
+        const evidence = out.evidence.map((item) => ({
+          ...item,
+          ...trustLabelsWithScore(
+            item.content,
+            item.injection_score,
+            injectionScoreThreshold,
+          ),
+        }));
         emitQueryActivity({
           tool: "retrieve_for_answer",
           summary: `${evidence.length} passages from ${out.subqueries.length} sub-question${out.subqueries.length === 1 ? "" : "s"} in ${col}`,

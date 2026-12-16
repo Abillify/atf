@@ -7,7 +7,9 @@
  * whose declared tools all carry `readOnlyHint` (or that declares no tools)
  * stays read-only and runs unaffected; a worker with a write tool needs an
  * approval and never runs when it is denied. The whole rule is gated behind
- * `TAINT_AGENT_HARNESS=on` (default `off`), so an off/clean run is unchanged.
+ * `TAINT_AGENT_HARNESS` (`on` in the production profile since 0.38; these tests
+ * build the config directly, where unset stays `off`), so an off/clean run is
+ * unchanged.
  */
 import { describe, expect, test } from "bun:test";
 import { HumanMessage } from "@langchain/core/messages";
@@ -56,7 +58,7 @@ function fakeMcp(annotations?: Annotations): McpWrapperService {
 }
 
 interface Setup {
-  /** TAINT_AGENT_HARNESS value; undefined = default (off). */
+  /** TAINT_AGENT_HARNESS value; undefined = unset (off on a built config). */
   harness?: "off" | "on";
   /** Pre-mark the execution taint before the run. */
   tainted: boolean;

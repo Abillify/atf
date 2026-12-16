@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import type {
+  RequiredApproverRule,
   TransactionBudget,
   TransactionEnvelopeV1,
   TransactionTrace,
@@ -40,4 +41,10 @@ export interface TransactionMeta {
   actionContractHash?: string;
   /** Compatibility alias; always identical to actionContractHash. */
   evidenceContractHash?: string;
+  /**
+   * The approver rule the Runtime requires for this call's approval
+   * (ADR 0060). Transmitted on the envelope and in the tool-call
+   * `_meta`; the Gate takes the maximum of its own rule and this one.
+   */
+  requiredApproverRule?: RequiredApproverRule;
 }

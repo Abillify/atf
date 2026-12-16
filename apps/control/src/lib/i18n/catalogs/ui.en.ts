@@ -9,6 +9,27 @@
  */
 
 export const uiEn = {
+  "approvalRulesPanel.declaredIn": "Declared in",
+  "approvalRulesPanel.destructive": "destructive",
+  "approvalRulesPanel.fromServiceDefault": "service default",
+  "approvalRulesPanel.globalPatterns": "global list: {patterns}",
+  "approvalRulesPanel.loading": "Loading approval rules…",
+  "approvalRulesPanel.noTools": "No tools are known to this runtime.",
+  "approvalRulesPanel.noToolsDescription":
+    "Connect an MCP server or load a flow to see which approval rule applies to each tool.",
+  "approvalRulesPanel.notAvailable":
+    "This runtime does not expose the approval rule report.",
+  "approvalRulesPanel.notGated": "not gated",
+  "approvalRulesPanel.readOnly": "read-only",
+  "approvalRulesPanel.rule": "Effective rule",
+  "approvalRulesPanel.ruleMin": "min {min}",
+  "approvalRulesPanel.ruleOther": "other",
+  "approvalRulesPanel.ruleSelf": "self",
+  "approvalRulesPanel.serviceDefault": "Service default: {rule}",
+  "approvalRulesPanel.tableCaption":
+    "The approver rule each tool call is decided under, and where it was declared.",
+  "approvalRulesPanel.title": "Effective approval rules",
+  "approvalRulesPanel.tool": "Tool",
   "approvals.loadingApprovals": "Loading approvals",
   "approvalsPanel.anOperatorDecidesThisRequest":
     "An operator decides this request.",
@@ -21,6 +42,11 @@ export const uiEn = {
   "approvalsPanel.noToolCallsAreAwaiting":
     "No tool calls are awaiting approval.",
   "approvalsPanel.pendingApprovals": "Pending approvals",
+  "approvalsPanel.quorumProgress": "{received} of {needed}",
+  "approvalsPanel.decidedBy": "Decided by {names}",
+  "approvalsPanel.anApprover": "an approver",
+  "approvalsPanel.requesterCannotApprove":
+    "You triggered this call — under its approval rule you cannot approve it. A different identity must decide.",
   "approvalsPanel.tenant": "· tenant",
   "assistantDetailView.anOperatorCanRejectNot":
     "An operator can reject, not apply: approving new behaviour into someone's assistant is that person's decision.",
@@ -431,7 +457,15 @@ export const uiEn = {
   "dossierPanel.architecturalGuarantees": "Architectural Guarantees",
   "dossierPanel.auditTrailIntegrity": "Audit Trail Integrity",
   "dossierPanel.casesCases": "( {cases} cases):",
+  "dossierPanel.cedarPolicyVerification": "Cedar Policy Verification (symbolic, SMT)",
+  "dossierPanel.cedarSignedOffline":
+    "Signed: Ed25519 (kid {kid}) — independently verifiable offline via /.well-known/atf-evidence-jwks.json.",
+  "dossierPanel.cedarUnsigned":
+    "ℹ Unsigned — re-run \"policy verify-smt --signing-key-file <key>\" to sign this evidence.",
+  "dossierPanel.cedarVerdictLine":
+    "Verdict: {verdict} — {count} invariant check(s) with solver {solver}.",
   "dossierPanel.complianceDossier": "📋 Compliance Dossier",
+  "dossierPanel.counterexample": "counterexample",
   "dossierPanel.corpus": "Corpus",
   "dossierPanel.dLPEffectivenessMeasuredPIIRecall":
     "DLP Effectiveness (measured PII recall)",
@@ -890,6 +924,7 @@ export const uiEn = {
   "flows.loadingFlows": "Loading flows",
   "flows.registry": "Registry",
   "flowsTab.actions": "Actions",
+  "flowsTab.aibom": "AI-BOM",
   "flowsTab.averageCostPerRunIn": "Average cost per run in the last {range}",
   "flowsTab.averageRunDurationInThe":
     "Average run duration in the last {range}",
@@ -901,6 +936,8 @@ export const uiEn = {
     'Delete flow "{id}"? This removes its draft, published version and history.',
   "flowsTab.downloadTheFlowDefinitionAs":
     "Download the flow definition as JSON",
+  "flowsTab.downloadTheSignedAIBomAs":
+    "Download the signed AI-BOM (CycloneDX 1.6) of this flow as JSON",
   "flowsTab.edit": "Edit",
   "flowsTab.executionsInTheLastRange": "Executions in the last {range}",
   "flowsTab.export": "Export",
@@ -1481,6 +1518,14 @@ export const uiEn = {
   "posturePanel.statusFail": "fail",
   "posturePanel.loading": "Loading…",
   "posturePanel.noChecks": "The runtime reports no governance checks.",
+  "governancePosture.title": "Governance posture",
+  "governancePosture.loading": "Loading governance posture…",
+  "governancePosture.empty": "The runtime has not reported a posture yet.",
+  "governancePosture.scoreLabel": "Posture score (weighted checks)",
+  "governancePosture.allPassing":
+    "All governance checks pass — nothing to fix right now.",
+  "governancePosture.docLink": "Docs: {check}",
+  "governancePosture.allChecksLink": "All governance checks →",
   "citationImpactPanel.title": "Citation impact",
   "citationImpactPanel.tableCaption":
     "Executions whose answers cite a chunk that changed or was removed",

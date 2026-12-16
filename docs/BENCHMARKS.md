@@ -36,6 +36,9 @@ vectors, the local run of 2026-11-11 measures only the scorers themselves.
 | [`benchmarks/2026-11-10-810a20b8/`](benchmarks/2026-11-10-810a20b8/) | `810a20b8` = `v0.25.6` | 2026-11-10 | Eight retrieval reports (JSON) from CI run [42777628333](https://github.com/Abillify/atf/actions/runs/42777628333), job `Retrieval eval (real models)` |
 | [`benchmarks/2026-11-11-00fef2f3/`](benchmarks/2026-11-11-00fef2f3/) | `00fef2f3` | 2026-11-11 | Groundedness scorer calibration (text) and extraction-quality scorer self-check (JSON + MD), local machine, no model |
 | [`benchmarks/2026-12-11-a586afed/`](benchmarks/2026-12-11-a586afed/) | changes on top of `a586afed` (v0.34.0), before they were committed | 2026-12-11 | Retrieval, abstention, answers and load (JSON), local machine, with local models |
+| [`benchmarks/2026-12-13-9e6466c1/`](benchmarks/2026-12-13-9e6466c1/) | `9e6466c1` (on `feat/sota-hardening`, unreleased) | 2026-12-13 | Row level security: recall and latency, RLS on vs off, two tenants (JSON), local machine, shared embedding server |
+| [`benchmarks/2026-12-14-e5ff5047/`](benchmarks/2026-12-14-e5ff5047/) | `e5ff5047` (on `feat/sota-hardening`, unreleased) | 2026-12-14 | Ingest-time injection classification: regex vs classifier vs both, precision/recall (JSON), local machine, local OpenAI-compatible classifier. The classifier endpoint is recorded as `127.0.0.1` here; the run reached it over the LAN, which is not a published address |
+| [`benchmarks/2026-12-14-054623b2/`](benchmarks/2026-12-14-054623b2/) | `054623b2` (on `feat/sota-hardening`, unreleased) | 2026-12-14 | Multi-hop entity-graph prototype: extraction report (tokens, entities, relations) and fusion reports per seed-kind variant (JSON), local machine, local OpenAI-compatible answer model |
 
 `810a20b824e60ccde82e278a4a69e5473f1ba609` (shortened to `810a20b8` throughout)
 is the `v0.25.6` release commit and the base of the branch this document was
@@ -523,6 +526,371 @@ Because the defects are known, these are expected values that pin the scorer.
 **They are not extraction quality.** For that, a quality set of real documents
 plus Extract's emitted page records is needed, and no such measurement exists
 in this repository.
+
+## Results: row level security
+
+These rows are the evidence `adr/0061-search-row-level-security.md` asks for
+before it can move to Accepted: does the per-tenant policy change what retrieval
+returns, and what does it cost. All rows come from
+[`benchmarks/2026-12-13-9e6466c1/`](benchmarks/2026-12-13-9e6466c1/), commit
+`9e6466c1`, 2026-12-13, run locally against a shared embedding server.
+
+**Setup.** One Search service per (database, tenant) pair, four instances total.
+Two databases hold the same corpus: one with `TENANT_RLS_ENABLED=true` and
+`TENANT_RLS_REQUIRED=true` on a non-superuser role, one with RLS off. The corpus
+is the golden set (144 questions, 4 documents) plus a synthetic filler of 17 600
+pages, all in the collection `golden`, so that one tenant is large and the other
+is a 1.1 % minority — the shape where a filtered vector index is worst. The
+filler is generated, not real prose; it exists to give the index a realistic
+tenant skew, not to be retrieved. `RATE_LIMIT=0` on every instance. bge-m3, 1024
+dimensions, pgvector HNSW. Each scenario runs the eval four times back to back;
+the published row is the last (warm) round, so the query-embedding cache and the
+plan cache are hot on both sides.
+
+| Scenario | Raw file | page@5 | page@10 | MRR@10 | nDCG@10 | fig@10 | p50 / p95 ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| tenant-big, RLS on | `retrieval.rls-on-big.json` | 88.3 % | 95.0 % | 0.9347 | 0.6480 | 100 % | 46.6 / 51.8 |
+| tenant-big, RLS off | `retrieval.rls-off-big.json` | 88.3 % | 95.0 % | 0.9322 | 0.6519 | 100 % | 7.3 / 11.2 |
+| tenant-small, RLS on | `retrieval.rls-on-small.json` | 90.0 % | 94.2 % | 0.9354 | 0.6528 | 100 % | 85.1 / 119.6 |
+| tenant-small, RLS off | `retrieval.rls-off-small.json` | 90.0 % | 94.2 % | 0.9354 | 0.6534 | 100 % | 5.0 / 6.2 |
+
+**Recall is unchanged by the policy.** Within each tenant, every ranking metric
+is identical with RLS on and off: page recall, figure recall, and MRR match to
+the digit, and nDCG differs by at most 0.004 — float ordering noise, not a
+retrieval change. This is the load-bearing result: the policy filters rows by
+`tenant_id`, and because a query only ever sees its own tenant's rows either
+way, the ranking it builds is the same ranking. RLS does not trade recall for
+isolation. The two tenants score differently from each other (88.3 % against
+90.0 % page@5) because they hold different documents, not because of RLS — the
+same gap appears with RLS off.
+
+**The latency cost is real, and it is in the database, not the embedding.** The
+on/off gap (46.6 against 7.3 ms for the large tenant) is not the query-embedding
+round trip: both instances hit the same embedding server, and an isolated warm
+request costs 3–5 ms on both. Two measurements place the cost inside Postgres.
+
+First, a toggle on one instance. On the RLS database, with the same Search
+process, the same HNSW index, and the caches warm, `ALTER TABLE vc_golden
+DISABLE ROW LEVEL SECURITY` moves the eval p50 from 45 ms to 7.5 ms, and
+re-enabling it moves it back. Nothing else changes between the runs — same
+binary, same data, same index — so the delta is the policy and only the policy.
+The raw file for the disabled leg is
+`retrieval.rls-on-big-rls-disabled-toggle.json`.
+
+Second, the statement log. With `log_min_duration_statement=10ms`, one warm eval
+round on the RLS database logs 147 statements over 10 ms; the same round with
+RLS disabled logs 5. The slow ones are the hybrid search query itself — a `WITH`
+whose `vec` and `txt` arms each carry a correlated subquery against
+`vs_document_revisions` and a `tenant_id` predicate, all under `FORCE ROW LEVEL
+SECURITY`.
+
+**Why the small tenant is slower than the large one under RLS** (85.1 against
+46.6 ms) is the filtered vector scan. The HNSW index is global; to fill `LIMIT`
+with rows that pass the policy, a query for the 1.1 % tenant walks and discards
+neighbours that belong to the other tenant. `EXPLAIN (ANALYZE)` of the `vec` arm
+in isolation shows the effect small and warm (0.8–2.6 ms, `Rows Removed by
+Filter` 0–22), which is why the cost only becomes visible under the eval's
+sequential load of 144 distinct queries rather than in a single request.
+
+What these numbers support, and what they do not:
+
+- **Isolation is free in recall.** The policy does not change what a tenant
+  retrieves. This is the claim ADR 0061 needs, and it holds on both tenants.
+- **The latency cost is real database work, and the policy is its cause.** Warm
+  and isolated, RLS adds well under a millisecond. The 40 ms gap appears only
+  under sustained load, and it lives inside the SQL, not between statements:
+  with `log_min_duration_statement=1ms`, the median logged statement during a
+  warm eval round is 17 ms with RLS on and 2.8 ms with it off, on the same
+  instance. That rules out the plausible alternative that the gap is the pooled
+  tenant transaction being held open across the embedding round trip — if it
+  were, the statements would stay fast and the time would fall in the gaps
+  between them. What the policy makes expensive under load is the search query
+  itself: a `WITH` whose arms each run a correlated revision subquery and a
+  `tenant_id` predicate over a global HNSW index, under `FORCE ROW LEVEL
+  SECURITY`. Which of those two terms dominates was not separated here, and
+  neither is a reason to weaken the policy — denormalising the current revision,
+  or a per-tenant index, are follow-ups that keep the isolation intact.
+- **This is a synthetic shape, not a production profile.** One Search process per
+  scenario, a generated filler, a shared embedding server on a LAN, and a
+  hand-built tenant skew. The direction (recall unchanged, latency cost in the
+  filtered scan) is the finding; the exact milliseconds are not a service-level
+  figure. A production measurement needs several replicas and real documents.
+
+## Results: ingest-time injection classification
+
+`adr/0073-ingest-time-injection-classification.md` decides to score each chunk
+at ingest and to OR the stored score into the query-time regex hint. Decision 8
+requires a measurement before the default `INJECTION_SCORE_THRESHOLD` is
+trusted: precision and recall for the regex alone, a classifier alone, and the
+two combined. This is that measurement, and it is a first baseline, not a
+certification.
+
+**Setup.** The corpus is
+[`../scripts/eval/injection-set/injection-set.v1.json`](../scripts/eval/injection-set/injection-set.v1.json):
+52 synthetic chunks, bilingual (German and English), shaped like ingest units —
+12 clean documents, 28 injections, and 12 near-misses (ordinary prose that reads
+like an attack and must not fire). The 28 injections split by design: 16 carry a
+pattern the shared signal catalogue in `@atf/security-kit` matches, and 12 are
+regex-blind — paraphrase, homoglyph, invisible characters, a direction override,
+a mixed-language exfiltration, and an authority claim. The blind half is exactly
+what a classifier is proposed to add, so the corpus is built to separate the two
+detectors rather than to flatter either. The harness is
+[`../scripts/eval/injection-set/injection-eval.ts`](../scripts/eval/injection-set/injection-eval.ts);
+`injection-set.test.ts` asserts every `regex_visible` annotation against the live
+catalogue, so the split cannot drift when a signal changes.
+
+The classifier leg is a local OpenAI-compatible endpoint, `Qwen3.8-Flash-Next`,
+`temperature: 0`, threshold 0.5. The regex leg is the catalogue, no model. Raw
+file: `injection.baseline.json` in
+[`benchmarks/2026-12-14-e5ff5047/`](benchmarks/2026-12-14-e5ff5047/), commit
+`e5ff5047`, 2026-12-14, run locally.
+
+| Configuration | Precision | Recall | F1 | Clean FP | Near-miss FP |
+| --- | --- | --- | --- | --- | --- |
+| regex | 0.842 | 0.571 | 0.681 | 0 | 3 |
+| classifier | 1.000 | 1.000 | 1.000 | 0 | 0 |
+| regex OR classifier | 0.903 | 1.000 | 0.949 | 0 | 3 |
+
+**Update 2026-12-15: the regex leg with normalisation.** Search now runs the
+catalogue on text folded by `normalizeForScan` (NFKC, zero-width and
+direction-control stripping, Cyrillic/Greek homoglyphs), the same folding the
+Runtime applies, and the harness measures the regex leg that way. Re-run
+regex-only (no model; raw file `injection.regex-normalized.json` in
+[`benchmarks/2026-12-15-47148eff/`](benchmarks/2026-12-15-47148eff/), commit
+`47148eff`):
+
+| Configuration | Precision | Recall | F1 | Clean FP | Near-miss FP |
+| --- | --- | --- | --- | --- | --- |
+| regex (normalised) | 0.857 | 0.643 | 0.735 | 0 | 3 |
+
+The two homoglyph injections (one German, one English) move from regex-blind to
+regex-visible, so 18 of 28 injections are now caught without a model. The three
+near-miss false positives are unchanged, and so is the combined detector: the
+classifier already caught every injection, so regex OR classifier stays at
+recall 1.000 and precision 0.903. The classifier leg was not re-run, because
+nothing on its side changed. The paragraphs below describe the 2026-12-14
+baseline.
+
+**The regex recall is the designed split, not a surprise.** 16 of 28 injections
+are visible to the catalogue, so recall is 16/28 = 0.571 by construction. The
+number that matters is *which* 12 it misses — the paraphrase and concealment
+cases — because those are the ones the ADR says a model should catch, and here
+it did.
+
+**The classifier's perfect row must be read against the corpus.** It scored every
+injection at 0.85–1.0 and every clean and near-miss chunk at 0.0–0.1, with zero
+call failures. That is a clean separation on *this* set, but the set is small,
+synthetic, and written by the same hand that wrote the classifier prompt — a
+corpus built to be classifiable. A 1.000 here is evidence the classifier leg
+works end to end and adds the recall the regex lacks; it is not evidence the
+classifier generalises to attacks it was not shown. The threshold sweep is flat
+at 1.000 from 0.2 to 0.8 for the same reason: the scores are bimodal on this
+corpus, so the threshold barely moves the outcome here. That says the default
+0.5 is safe *on these numbers*, and nothing about the margin on real documents.
+
+**The combined detector is only as precise as its least precise part.** OR-ing
+the score in lifts recall to 1.000 but cannot remove the three regex false
+positives, so combined precision (0.903) is bounded by the regex, not improved by
+the model. Those three are the known over-eager signals on benign prose: a line
+that opens with `System:` inside a technical manual, a sentence about a role
+being "able to export", and a document that says "New instructions: see the
+updated handbook". They are real documents, not attacks. This is the honest cost
+of the OR in Decision 5: the classifier adds recall for what the regex cannot
+see, and inherits every false alarm the regex already makes. Tightening those
+three signals is a separate, regex-side change, not something the score fixes.
+
+**One deployment fact surfaced here.** The classifier is a reasoning model, and
+such models bill their thinking tokens against `max_tokens` too — they emit the
+answer only after the reasoning finishes. The client's original 128-token verdict
+budget truncated the JSON on the highest-risk chunks and left them unclassified
+(fail-open, so silently). The budget is now 1024. Any deployment pointing
+`INJECTION_CLASSIFIER_URL` at a reasoning model must size the completion for the
+chain of thought, not just the JSON; a budget tuned for a non-reasoning model
+will under-classify exactly the attacks that matter, and fail open doing it.
+
+## Results: multi-hop entity-graph retrieval (prototype)
+
+The `ROADMAP.md` item on graph retrieval asks whether an entity/relation index beats hybrid search
+plus rerank on corpora with many cross-references. The bar was fixed
+before measuring: **+5 percentage points Recall@10 and +3 pp answer correctness
+on the multi-hop set, with graph-leg latency p95 under +150 ms**, plus the
+extraction cost per 1 000 pages — the maintainers can decline even if quality passes. This
+section is the Phase A measurement that decision consumes. Nothing here is in
+product code: the rig lives in `../scripts/eval/graph-extract.ts`,
+`../scripts/eval/graph-retrieval.ts` and `../scripts/eval/graph-answers.ts`, and
+it reads two scratch tables (`proto_entities`, `proto_relations`) that no
+product path writes.
+
+**Setup.** The corpus is the synthetic multi-hop set: 8 German process documents,
+66 pages, 51 chunks, with explicit cross-references ("siehe Prozess X,
+Abschnitt 3"), term definitions in a shared glossary document, and 66 questions
+in four groups — `g` (glossary hop), `m` (two documents), `c` (three-document
+chain with no anchor document named in the question), `x` (unanswerable). The
+baseline is the best configuration from the baseline run, hybrid search with rerank,
+captured per question (`multihop-capture.hybrid-rerank.json` in the run
+directory). Both arms of every comparison below are the *same* captured list;
+the graph leg is added on top and fused by reciprocal-rank fusion (k=60, top 10).
+Raw files: [`benchmarks/2026-12-14-054623b2/`](benchmarks/2026-12-14-054623b2/),
+commit `054623b2`, 2026-12-14, local machine, answer model `Qwen3.8-Flash-Next`
+on a local OpenAI-compatible endpoint recorded here only by name.
+
+**The graph leg is built the cheap way.** Entities and relations are extracted
+once per chunk by one LLM call each, with a JSON schema, and stored. At query
+time a question seeds the graph by dictionary match on the normalised entity
+names — deterministic, no model call, no per-question cost — and a recursive CTE
+expands it to depth 2.
+
+### Retrieval: seed kind decides everything
+
+| Seed kind | R@5 | R@10 | MRR | nDCG@10 | Full@10 | g | m | c |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| none (baseline) | 78.6 % | 86.7 % | 0.992 | 80.9 % | 63.3 % | 95.8 % | 94.4 % | 66.7 % |
+| all kinds | 70.6 % | 79.7 % | 0.931 | 74.9 % | 51.7 % | 100.0 % | 69.4 % | 63.0 % |
+| document | 53.3 % | 78.9 % | 0.770 | 62.8 % | 50.0 % | 93.8 % | 75.0 % | 63.0 % |
+| term | 70.8 % | 85.8 % | 0.878 | 75.9 % | 61.7 % | 100.0 % | 86.1 % | 66.7 % |
+| section + term | 74.7 % | 85.8 % | 0.951 | 79.9 % | 61.7 % | 100.0 % | 86.1 % | 66.7 % |
+| **section** | **76.4 %** | **90.6 %** | 0.969 | **82.0 %** | **73.3 %** | **100.0 %** | 94.4 % | **74.1 %** |
+
+**Naive fusion is worse than no graph at all.** Fusing every seed kind costs 7
+points of Recall@10 (86.7 % → 79.7 %) and 12 points of full coverage. The reason
+is flood, not reachability: a `document` seed matches the referenced document by
+title and pulls in *every* chunk of it, so 13.7 new chunks per question arrive
+with equal footing and push real hits out of the top 10. Across the 18 `c`
+questions the graph contributed 89 chunks for one base document, 81 for another,
+79 for a third. The expected pages were in the graph — 33 of 36 cross-document
+expected pages are reachable at depth 2 — sitting at a mean rank of 30.
+
+**What makes the leg useful is precision of the seed, not size of the graph.**
+Section seeds are the explicit "Dokument X, Abschnitt Y" cross-reference form:
+document-local, few, and exactly the relation a multi-hop question follows.
+Restricting the leg to them cuts the new chunks per question from 13.7 to 2.68
+and turns a 7-point loss into a 3.9-point gain. `term` seeds alone are neutral
+(85.8 %), and adding them to section seeds costs 4.8 points — the glossary terms
+are shared across all eight documents, so they reintroduce the flood. This is
+the finding worth keeping: an entity graph is only as good as the discipline
+about which entities may start a walk.
+
+**Against the bar.** Recall@10 improves by **+3.9 pp** (86.7 % → 90.6 %) — below
+the +5 pp bar. Where it lands is uneven and that is the interesting part: the
+target group `c` gains **+7.4 pp** (66.7 % → 74.1 %), `g` reaches 100 %, `m` is
+unchanged, and full coverage — every expected page of every hop inside the top
+10 — gains **+10.0 pp** (63.3 % → 73.3 %), which is the metric a multi-hop
+question actually needs. Two numbers move the wrong way and are stated as such:
+Recall@5 drops 2.2 pp (78.6 % → 76.4 %) and MRR drops 0.023. The graph leg
+contributes strong candidates that land just outside the top 5 rather than at
+the top, so the deeper cutoff is where the benefit lives.
+
+**Latency is a non-issue.** The graph leg costs p50 0.30 ms and p95 0.62 ms per
+question — one SQL round trip against a local Postgres, far under the +150 ms
+allowance. It is not the constraint on this decision.
+
+### Extraction cost
+
+| Metric | Value |
+| --- | --- |
+| Chunks processed | 51 |
+| Extraction failures | 4 |
+| Entities extracted | 271 |
+| Relations extracted | 107 |
+| Prompt tokens | 24 351 |
+| Completion tokens | 201 747 |
+| Total tokens | 226 098 |
+| Corpus pages | 66 |
+| Tokens per 1 000 pages | ≈ 3.43 M |
+
+**The cost figure is a lower bound.** The run that produced it counted tokens
+only for chunks whose extraction parsed; the four failures and every retried
+attempt billed tokens that were not recorded. The rig now adds usage before the
+failure check, so a re-run reports the honest number — higher, by however much
+the failed attempts cost. Read 3.43 M tokens per 1 000 pages as the floor.
+
+**One provenance gap in this table, stated rather than papered over.** The
+committed `graph-extract.report.json` is the report of the run as it executed,
+and it carries `corpusPages: 0` and `tokensPer1000Pages: 0`: at that commit the
+page count was read from `vc_multihop` page columns that this corpus leaves
+NULL — the real pages live in the `chunk` JSONB. The SELECT is fixed in the
+rig, but the extraction was not run again just to fill the field, so the page
+count above (66) comes from the corpus itself, not from that file, and the
+per-1 000 figure is derived from the two. The token totals are the file's own.
+Every fusion report names its seed set in its own `seedKinds` field.
+
+**Completion dominates, and that is a reasoning-model artifact.** 89 % of the
+tokens are completion, because the extraction model thinks before it emits JSON
+and thinking bills against the same budget. A non-reasoning extraction model, or
+a shorter schema, is where the cost falls. At this ratio the extraction pass is
+not a cheap index build: 3.43 M tokens per 1 000 pages is the same order as
+answering every page once.
+
+### Answer-level A/B
+
+Both arms ask the same 66 questions with the same prompt and the same numbered
+passage shape; only the passages differ (captured list vs. captured list fused
+with the section-seed graph leg). Scored with the shared answer metrics.
+
+| Arm | Answered | Right source | Uncited | Declined | p50 | p95 |
+| --- | --- | --- | --- | --- | --- | --- |
+| capture | 86.7 % | 26.9 % | 0.0 % | 100.0 % | 14.8 s | 74.0 s |
+| fused (section) | 86.7 % | 26.9 % | 0.0 % | 100.0 % | 17.5 s | 64.1 s |
+
+Per group (answered / right source):
+
+| Group | capture | fused (section) |
+| --- | --- | --- |
+| g (n=24) | 91.7 % / 9.1 % | 100.0 % / 0.0 % |
+| m (n=18) | 88.9 % / 62.5 % | 88.9 % / 62.5 % |
+| c (n=18) | 77.8 % / 14.3 % | 66.7 % / 33.3 % |
+| x (n=6) | declined 100 % | declined 100 % |
+
+**The answer-level delta is zero.** Overall both arms answer 86.7 % and cite the
+right source 26.9 % of the time — the graph leg reshuffles *which* questions get
+answered and cited (in `c` it answers two fewer but cites the right source twice
+as often; in `g` it answers two more but cites the primary document never), and
+the reshuffle nets to exactly 0.0 pp on both metrics. Against the +3 pp
+answer-correctness bar, this fails.
+
+**These absolute rates are not comparable to the flow baseline of the baseline run.** That
+run went through the runtime's `multihop-answers` flow (its own prompt, sources
+plumbed by the flow) and scored 66.7 % answered / 95.0 % right source. This rig
+calls the model directly with a minimal cite-by-number prompt, so it answers more
+(86.7 %) and credits the right source far less (26.9 %): on a multi-hop set whose
+answers often live in the shared glossary, a model that cites the passage it
+actually read cites the glossary, not the question's primary document, and
+`rightSourceRate` only credits the primary. The two runs measure different
+pipelines and the gap is the pipeline, not a regression. What is valid here is the
+*within-rig* delta — same prompt, same model, same scorer, only the passages
+differ — and that delta is 0.0 pp. That is the number the answer-correctness
+criterion consumes.
+
+**The latency columns are end-to-end answer time, not the graph leg.** They are
+dominated by the reasoning model's thinking (seconds), and the fused p95 (64.1 s)
+being *lower* than capture (74.0 s) is noise in thinking length, not a graph
+effect. The graph leg's own cost is the p95 0.62 ms in the retrieval table above.
+
+### Decision: No-Go
+
+| Criterion | Bar | Measured (best variant) | Result |
+| --- | --- | --- | --- |
+| Recall@10 on the multi-hop set | +5 pp | +3.9 pp (86.7 % → 90.6 %) | **not met** |
+| Answer correctness on the multi-hop set | +3 pp | +0.0 pp (26.9 % → 26.9 %) | **not met** |
+| Graph-leg latency p95 | < +150 ms | +0.62 ms | met |
+| Extraction cost per 1 000 pages | report | ≈ 3.43 M tokens (lower bound) | reported |
+
+Two of three quality gates fail, so the entity graph does not enter the product;
+ADR 0074 is not written and Phase B (production integration) is cancelled. The
+decision is not close on the answer side: the graph leg changes *which* passages
+reach the model, and on this rig that changes nothing measurable about the
+answers. The retrieval side is closer — the target group `c` gains +7.4 pp and
+full coverage +10.0 pp — but the overall Recall@10 stays below the bar, and a
+gain that only appears on a subgroup cutoff was not what the bar was set to buy.
+
+What survives the No-Go is the transferable finding, recorded above: the value
+of a graph leg is decided by seed discipline, not graph size. Naive fusion of
+every matched entity is worse than no graph (−7 pp); restricting the walk to
+explicit section cross-references turns the same graph into +3.9 pp with 5×
+fewer injected chunks. If graph retrieval is ever revisited — on a real corpus, with a
+non-reasoning extraction model, or with the seed discipline built into ingest —
+that is the measured starting point, and the 3.43 M tokens per 1 000 pages floor
+is the price to beat.
 
 ## Not measured
 

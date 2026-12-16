@@ -43,7 +43,10 @@ import {
 import { BadRequest, parseFilters } from "./search-v2.js";
 import { buildSearchDetail, buildSearchSummary } from "./search.js";
 import { clampQuery, DEFAULT_MAX_QUERY_CHARS } from "../query-limits.js";
-import { aggregateTrustLabels, trustLabels } from "../content-trust.js";
+import {
+  aggregateTrustLabels,
+  trustLabelsWithScore,
+} from "../content-trust.js";
 import type { McpToolContext } from "./mcp-tool-ctx.js";
 
 export function registerSearchTool(opts: McpToolContext): void {
@@ -61,6 +64,7 @@ export function registerSearchTool(opts: McpToolContext): void {
     hybridSearchDefault = true,
     candidateMultiplier = 4,
     minRerankScore = null,
+    injectionScoreThreshold = null,
     maxQueryChars = DEFAULT_MAX_QUERY_CHARS,
     groupMaxChunksPerDocument = 8,
     mcpPrettyJson = false,
@@ -620,8 +624,9 @@ export function registerSearchTool(opts: McpToolContext): void {
           link: r.link ?? null,
           tags: r.tags ?? [],
           content: r.content,
-          // Retrieved text is untrusted data; injection_risk is a heuristic hint.
-          ...trustLabels(r.content),
+          // Retrieved text is untrusted data; injection_risk is a heuristic
+          // hint. ADR 0073: the stored ingest-time score ORs with the regex.
+          ...trustLabelsWithScore(r.content, r.injection_score, injectionScoreThreshold),
           chunk: r.chunk ?? null,
           evidence: r.evidence ?? null,
           asset_url: r.asset_url ?? null,

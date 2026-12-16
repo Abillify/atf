@@ -99,6 +99,13 @@ export interface SearchHitV2 {
 	assets?: AssetRef[];
 	navigation: Navigation;
 	evidence?: SearchResult["evidence"] & { block_ids?: string[] };
+	/**
+	 * Ingest-time injection-classifier score (ADR 0073), in [0, 1]; null when
+	 * the unit was never scored. Echoed so consumers can apply their own
+	 * threshold; `injection_score >= INJECTION_SCORE_THRESHOLD` raises the
+	 * response-level `injection_risk` hint like a query-time regex match.
+	 */
+	injection_score: number | null;
 	/** `partial` when the hit comes from a still-growing progressive revision (Req 6.4). */
 	revision_state?: "partial";
 	/** Committed page ranges of a partial revision, e.g. "1–2750" (Req 6.4). */
@@ -356,6 +363,7 @@ export function shapeHitV2(
 		section_path: sectionPathArray(result),
 		pages: pagesOf(result),
 		content: result.content,
+		injection_score: result.injection_score ?? null,
 		...(result.expanded ? { expanded: result.expanded } : {}),
 		navigation: navigationOf(result),
 	};

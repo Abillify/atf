@@ -10,6 +10,7 @@
  */
 
 import type pino from "pino";
+import type { PoolClient } from "pg";
 import type { AccessScope } from "./access-scope.js";
 import type { CollectionAcl } from "./collection-access.js";
 import type { DocumentGroup } from "./document-identity.js";
@@ -53,6 +54,13 @@ export type HnswIterativeScanMode = "relaxed_order" | "strict_order" | "off";
 export interface PostgresClientConfig {
   connectionString: string;
   logger: pino.Logger;
+  /**
+   * Row level security on tenant-scoped tables (ADR 0061). When true (the
+   * default), migrations and the lazy DDL ensure paths create the
+   * `atf_tenant_isolation` policy (ENABLE + FORCE) on every tenant-scoped
+   * table. Mirrors the `TENANT_RLS_ENABLED` config of the service.
+   */
+  tenantRlsEnabled?: boolean;
   /** HNSW ef_search: controls recall vs latency at query time. Default: 100. */
   efSearch?: number;
   /**
@@ -337,6 +345,13 @@ export interface SearchResult {
   revision_state?: "partial";
   /** Committed page range of a partial revision, e.g. "1–2750" (Requirement 6.4). */
   pages_available?: string;
+  /**
+   * Ingest-time injection-classifier score for this unit (ADR 0073), in [0, 1].
+   * `null` when the classifier never scored the unit (disabled at ingest and no
+   * backfill). Query time treats `injection_score >= INJECTION_SCORE_THRESHOLD`
+   * like a regex hit for the `injection_risk` hint.
+   */
+  injection_score?: number | null;
   /**
    * The group the hit's document belongs to (e-mail thread, attachment parent),
    * resolved when results are grouped by document or expanded to the document.
@@ -793,6 +808,19 @@ export interface SearchExecutionPlan {
 }
 
 export interface PostgresClient {
+  /**
+   * Tenant-scoped transaction (ADR 0061). Runs `operation` inside BEGIN +
+   * `set_config('app.current_tenant', …, true)` (plus the operator GUC for
+   * an explicit operator scope) and COMMIT/ROLLBACK. Fail closed: a scope
+   * without tenant id and without the operator flag never reaches the
+   * database. Exposed for maintenance paths and integration tests that must
+   * prove the database enforces isolation on its own.
+   */
+  withTenantClient<T>(
+    scope: AccessScope,
+    operation: (client: PoolClient) => Promise<T>,
+  ): Promise<PostgresResponse<T>>;
+
   upsert(
     point: DocumentPoint,
     collection: string,
@@ -843,7 +871,7 @@ export interface PostgresClient {
    */
   lookupRevisionSourceSha256(
     collection: string,
-    tenantId: string,
+    scope: AccessScope,
     revisionId: string,
   ): Promise<PostgresResponse<string | null>>;
 
@@ -1450,20 +1478,28 @@ export interface PostgresClient {
    */
   getCircuitBreakerStatuses(): CircuitBreakerStatus[];
 
-  /** Execute the fixed SQL used by PostgresInvocationLedger on this client's pool. */
+  /**
+   * Execute the fixed SQL used by PostgresInvocationLedger (and the erasure
+   * handler's data wipes) on this client's pool, inside a tenant-scoped
+   * transaction (ADR 0061). The scope must carry a tenant id or the
+   * explicit operator flag; anything else fails closed before the SQL runs.
+   */
   queryInvocationLedger(
     sql: string,
-    params?: readonly unknown[],
+    params: readonly unknown[] | undefined,
+    scope: AccessScope,
   ): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }>;
 
   /**
-   * Run the fixed SQL of the visual page store (T8.3) on this client's pool.
-   * Only called by `VisualStore`, which uses constant statements with bound
-   * parameters.
+   * Run the fixed SQL of the visual page store (T8.3) on this client's pool,
+   * inside a tenant-scoped transaction (ADR 0061). Only called by
+   * `VisualStore`, which uses constant statements with bound parameters; DDL
+   * runs under the operator scope the store passes explicitly.
    */
   queryVisualStore(
     sql: string,
-    params?: readonly unknown[],
+    params: readonly unknown[] | undefined,
+    scope: AccessScope,
   ): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }>;
 
   close(): Promise<void>;

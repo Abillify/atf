@@ -27,6 +27,10 @@ import {
   setProviderRegistry,
 } from "./providers.js";
 import { parseFlowFile, resolveConfigFile } from "../util/parse-flow-file.js";
+import {
+  C2paCredentialError,
+  parseC2paSigningCredentials,
+} from "../compliance/c2pa-credentials.js";
 
 /**
  * Collects every provider reference in the parsed environment by walking the
@@ -82,6 +86,7 @@ export const RUNTIME_SECRET_VARS = [
   "RECEIPT_PQ_SIGNING_KEY",
   "EVIDENCE_BUNDLE_SECRET",
   "EVIDENCE_SIGNING_KEY",
+  "C2PA_SIGNING_KEY",
   "JWT_SECRET",
   "OIDC_CLIENT_SECRET",
   "OIDC_SESSION_SECRET",
@@ -100,6 +105,7 @@ export const RUNTIME_SECRET_VARS = [
   "TRANSACTION_SIGNING_KEY",
   "AGENT_TRANSACTION_SECRET",
   "GITOPS_WEBHOOK_SECRET",
+  "SANDBOX_RUNNER_TOKEN",
 ] as const;
 
 /**
@@ -181,6 +187,61 @@ export function loadConfig(): AppConfig {
 
   const env = result.data;
 
+  // Server TLS pairing (ADR 0070, same contract as Search/Extract): a lone
+  // cert or key is a misconfiguration, not a half-enabled listener.
+  if ((env.TLS_CERT_FILE === undefined) !== (env.TLS_KEY_FILE === undefined)) {
+    process.stderr.write(
+      `[Config] TLS_CERT_FILE and TLS_KEY_FILE must be set together\n`,
+    );
+    process.exit(1);
+  }
+  const serverTls =
+    env.TLS_CERT_FILE !== undefined && env.TLS_KEY_FILE !== undefined
+      ? {
+          certFile: env.TLS_CERT_FILE,
+          keyFile: env.TLS_KEY_FILE,
+          ...(env.TLS_CLIENT_CA_FILE !== undefined
+            ? { clientCaFile: env.TLS_CLIENT_CA_FILE }
+            : {}),
+        }
+      : null;
+
+  // SPIFFE URI-SAN allowlist (ADR 0070 (d)) is deliberately unsupported here:
+  // Bun.serve — the Runtime's listener — exposes no peer-certificate API to
+  // request handlers, so the allowlist could be configured but never enforced.
+  // Refusing it at startup keeps operators from believing a control is active
+  // that is not (fail closed). Gate/Search/Extract enforce it natively.
+  if (env.TLS_ALLOWED_SPIFFE_IDS !== undefined) {
+    process.stderr.write(
+      `[Config] TLS_ALLOWED_SPIFFE_IDS is not supported on the Runtime: its Bun.serve listener cannot expose client-certificate identities, so the allowlist could never be enforced. Remove the variable, or move the workload behind Gate/Search/Extract, which do enforce it.\n`,
+    );
+    process.exit(1);
+  }
+
+  // Client TLS for outbound calls (ADR 0070): a lone client cert or
+  // key is a misconfiguration; TLS_CA_FILE alone is valid (private CA, no
+  // client certificate).
+  if (
+    (env.TLS_CLIENT_CERT_FILE === undefined) !==
+    (env.TLS_CLIENT_KEY_FILE === undefined)
+  ) {
+    process.stderr.write(
+      `[Config] TLS_CLIENT_CERT_FILE and TLS_CLIENT_KEY_FILE must be set together\n`,
+    );
+    process.exit(1);
+  }
+  const clientTls =
+    env.TLS_CLIENT_CERT_FILE !== undefined &&
+    env.TLS_CLIENT_KEY_FILE !== undefined
+      ? {
+          clientCertFile: env.TLS_CLIENT_CERT_FILE,
+          clientKeyFile: env.TLS_CLIENT_KEY_FILE,
+          ...(env.TLS_CA_FILE !== undefined ? { caCertFile: env.TLS_CA_FILE } : {}),
+        }
+      : env.TLS_CA_FILE !== undefined
+        ? { caCertFile: env.TLS_CA_FILE }
+        : null;
+
   // Publish the named endpoints BEFORE anything resolves a provider reference,
   // then verify every reference actually resolves. Provider names are validated
   // here (not in EnvSchema) because their valid set is PROVIDERS in this same
@@ -196,6 +257,70 @@ export function loadConfig(): AppConfig {
         `built-in protocols: ${PROVIDER_PROTOCOLS.join(", ")}.\n`,
     );
     process.exit(1);
+  }
+
+  // C2PA Content Credentials (ADR 0071): the key/cert pair is validated
+  // against the C2PA certificate profile here, at startup — a credential no
+  // validator would accept must fail loudly before the first image is signed,
+  // not opaquely inside the sidecar later. The cert is public material, so
+  // only the key is a RUNTIME_SECRET_VARS entry (C2PA_SIGNING_KEY_FILE).
+  if (
+    (env.C2PA_SIGNING_KEY === undefined) !==
+    (env.C2PA_SIGNING_CERT === undefined)
+  ) {
+    const missing =
+      env.C2PA_SIGNING_KEY === undefined
+        ? "C2PA_SIGNING_KEY"
+        : "C2PA_SIGNING_CERT";
+    process.stderr.write(
+      `[Config] C2PA_SIGNING_KEY and C2PA_SIGNING_CERT must be set together: ${missing} is missing. See docs/runbooks/c2pa-certificates.md.\n`,
+    );
+    process.exit(1);
+  }
+  if (env.C2PA_SIGNING_KEY !== undefined && env.C2PA_SIGNING_CERT !== undefined) {
+    try {
+      const credentials = parseC2paSigningCredentials(
+        env.C2PA_SIGNING_KEY,
+        env.C2PA_SIGNING_CERT,
+      );
+      if (credentials.selfSigned) {
+        process.stderr.write(
+          "[Config] C2PA_SIGNING_CERT is self-signed: signed manifests are " +
+            "verifiable but not trusted (no trust anchor). Development only — " +
+            "see docs/runbooks/c2pa-certificates.md.\n",
+        );
+      }
+    } catch (err) {
+      if (!(err instanceof C2paCredentialError)) throw err;
+      process.stderr.write(`[Config] ${err.message}\n`);
+      process.exit(1);
+    }
+  }
+  // C2PA_MODE (ADR 0071): enabling marking without a credential pair is a
+  // configuration contradiction — every marked answer would fail with
+  // C2PA_UNAVAILABLE at request time, so it fails at startup instead.
+  if (env.C2PA_MODE !== "off" && env.C2PA_SIGNING_KEY === undefined) {
+    process.stderr.write(
+      `[Config] C2PA_MODE=${env.C2PA_MODE} requires C2PA_SIGNING_KEY and ` +
+        "C2PA_SIGNING_CERT. Set the credentials or C2PA_MODE=off. See " +
+        "docs/runbooks/c2pa-certificates.md.\n",
+    );
+    process.exit(1);
+  }
+  // Art. 50 transparency (ADR 0071): a production deployment serving
+  // generated images without Content Credentials is allowed (the ADR is not
+  // Accepted yet) but must not pass unnoticed — warn once at startup.
+  if (
+    appEnv === "production" &&
+    env.C2PA_MODE === "off" &&
+    env.PROXY_ENDPOINTS.includes("images")
+  ) {
+    process.stderr.write(
+      "[Config] The images proxy endpoint is enabled with C2PA_MODE=off: " +
+        "generated images carry no Content Credentials. Set " +
+        "C2PA_MODE=embed (or sidecar) plus the signing credentials — see " +
+        "docs/runbooks/c2pa-certificates.md.\n",
+    );
   }
 
   if (profile !== undefined) {
@@ -266,6 +391,8 @@ export function loadConfig(): AppConfig {
   return {
     ...(profile !== undefined ? { profile } : {}),
     port: env.PORT,
+    tls: serverTls,
+    clientTls,
     flowsDir: env.FLOWS_DIR,
     ...(env.PLUGINS_DIR !== undefined ? { pluginsDir: env.PLUGINS_DIR } : {}),
     ...(env.PLUGINS_ALLOWLIST !== undefined
@@ -330,7 +457,31 @@ export function loadConfig(): AppConfig {
     ...(env.EVIDENCE_SIGNING_KEY !== undefined
       ? { evidenceSigningKey: env.EVIDENCE_SIGNING_KEY }
       : {}),
+    // RFC 3161 timestamping (ADR 0068). `tsaUrls` is [] when unset, so
+    // the feature is off and nothing downstream changes (ADR 0068).
+    tsaUrls: env.TSA_URLS,
+    ...(env.TSA_TRUST_ANCHORS_FILE !== undefined
+      ? { tsaTrustAnchorsFile: env.TSA_TRUST_ANCHORS_FILE }
+      : {}),
+    ...(env.TSA_POLICY_OID !== undefined
+      ? { tsaPolicyOid: env.TSA_POLICY_OID }
+      : {}),
+    ...(env.TSA_TIMEOUT_MS !== undefined
+      ? { tsaTimeoutMs: env.TSA_TIMEOUT_MS }
+      : {}),
+    tsaRequired: env.TSA_REQUIRED,
+    ...(env.C2PA_SIGNING_KEY !== undefined
+      ? { c2paSigningKey: env.C2PA_SIGNING_KEY }
+      : {}),
+    ...(env.C2PA_SIGNING_CERT !== undefined
+      ? { c2paSigningCert: env.C2PA_SIGNING_CERT }
+      : {}),
+    c2paMode: env.C2PA_MODE,
+    c2paSidecarSocket: env.C2PA_SIDECAR_SOCKET,
     piiRecallDataset: env.PII_RECALL_DATASET,
+    ...(env.CEDAR_VERIFY_REPORT !== undefined
+      ? { cedarVerifyReport: env.CEDAR_VERIFY_REPORT }
+      : {}),
     sloAlertWebhookUrl: env.SLO_ALERT_WEBHOOK_URL,
     providerRegions: env.PROVIDER_REGIONS,
     localProviders: env.LOCAL_PROVIDERS,
@@ -498,13 +649,21 @@ export function loadConfig(): AppConfig {
     toolOutputValidatorThreshold: env.TOOL_OUTPUT_VALIDATOR_THRESHOLD,
     retrievalContextMode: env.RETRIEVAL_CONTEXT_MODE,
     taintWriteToolsRequireApproval: env.TAINT_WRITE_TOOLS_REQUIRE_APPROVAL,
-    taintMode: env.TAINT_MODE,
-    taintAgentHarness: env.TAINT_AGENT_HARNESS,
+    // ADR 0063: unset taint controls are strict in the production
+    // operational profile — taint starts at any untrusted source and the
+    // agent harness enforces the taint rule. Outside production the
+    // historical defaults (on-finding / off) keep existing flows unchanged.
+    taintMode:
+      env.TAINT_MODE ??
+      (appEnv === "production" ? "on-untrusted-source" : "on-finding"),
+    taintAgentHarness:
+      env.TAINT_AGENT_HARNESS ?? (appEnv === "production" ? "on" : "off"),
     aiDisclosure: env.AI_DISCLOSURE,
     approvalGateEnabled: env.APPROVAL_GATE_ENABLED,
     approvalRequireTools: env.APPROVAL_REQUIRE_TOOLS,
     approvalTimeoutMs: env.APPROVAL_TIMEOUT_MS,
     approvalRequireDifferentApprover: env.APPROVAL_REQUIRE_DIFFERENT_APPROVER,
+    approvalEnforcementLevel: env.APPROVAL_ENFORCEMENT_LEVEL,
     approvalWebauthnFile: env.APPROVAL_WEBAUTHN_FILE,
     approvalLinkConfirm: env.APPROVAL_LINK_CONFIRM,
     approvalRelayLocalDecision: env.APPROVAL_RELAY_LOCAL_DECISION,
@@ -642,6 +801,31 @@ export function loadConfig(): AppConfig {
     sandboxMemoryMb: env.SANDBOX_MEMORY_MB,
     sandboxCpus: env.SANDBOX_CPUS,
     sandboxNetworkEnabled: env.SANDBOX_NETWORK_ENABLED,
+    // ADR 0064: production defaults to the strongest widely
+    // available tier; elsewhere the historical runc behaviour stays. An
+    // explicit SANDBOX_ISOLATION always wins — the profiles layer only fills
+    // unset variables, and this keeps that rule for the tier as well.
+    sandboxIsolation:
+      env.SANDBOX_ISOLATION ??
+      (appEnv === "production" ? "gvisor" : "container"),
+    sandboxOciRuntime: env.SANDBOX_OCI_RUNTIME,
+    sandboxNetworkAllowlist: env.SANDBOX_NETWORK_ALLOWLIST,
+    // ADR 0064: production never holds a container daemon
+    // directly — scripts go through the runner sidecar. Outside production
+    // the historical direct mode stays so local development needs no
+    // sidecar. An explicit SANDBOX_MODE always wins (profiles only fill
+    // unset variables; this keeps that rule for the mode as well).
+    sandboxMode:
+      env.SANDBOX_MODE ?? (appEnv === "production" ? "runner" : "direct"),
+    sandboxRunnerSocket:
+      env.SANDBOX_RUNNER_SOCKET ?? "/run/atf-sandbox/runner.sock",
+    sandboxRunnerToken: env.SANDBOX_RUNNER_TOKEN,
+    // ADR 0064: code-mode programs run in Wasm in production
+    // — no daemon, no filesystem — while the historical container path stays
+    // the default outside production. An explicit SANDBOX_CODE_MODE always
+    // wins (profiles only fill unset variables; this keeps that rule).
+    sandboxCodeMode:
+      env.SANDBOX_CODE_MODE ?? (appEnv === "production" ? "wasm" : "container"),
     operatorTokens: env.OPERATOR_TOKENS,
     operatorRoleClaim: env.OPERATOR_ROLE_CLAIM,
     operatorGroupsClaim: env.OPERATOR_GROUPS_CLAIM,
@@ -654,6 +838,13 @@ export function loadConfig(): AppConfig {
     gitopsEnabled: env.GITOPS_ENABLED,
     gitopsWebhookSecret: env.GITOPS_WEBHOOK_SECRET,
     gitopsBranch: env.GITOPS_BRANCH,
+    peerHealthUrls: env.PEER_HEALTH_URLS,
+    peerCheckIntervalMs: env.PEER_CHECK_INTERVAL_MS,
+    peerProbeTimeoutMs: env.PEER_PROBE_TIMEOUT_MS,
+    posturePeerUrls: env.POSTURE_PEER_URLS,
+    posturePeerIntervalMs: env.POSTURE_PEER_INTERVAL_MS,
+    posturePeerProbeTimeoutMs: env.POSTURE_PEER_PROBE_TIMEOUT_MS,
+    postureMinScore: env.POSTURE_MIN_SCORE,
   };
 }
 

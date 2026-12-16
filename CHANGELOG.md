@@ -18,6 +18,454 @@ releases:
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-15
+
+### Compatible with
+
+This release runs beside ATF services on `0.38.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md),
+which is generated from the same constants the runtime peer check (`PEER_HEALTH_URLS`)
+applies. Changes marked **breaking** below need the 0.37 → 0.38 section of
+[docs/UPGRADE.md](docs/UPGRADE.md) before a rolling upgrade.
+
+> **Before you upgrade (0.38):** this release hardens the security defaults
+> ([ADR 0063](docs/adr/0063-secure-defaults-for-1-0.md)). Two configurations
+> that start fine on 0.37 refuse to start in the **production** operational
+> profile, and three defaults change behaviour without a config edit. Read
+> [docs/UPGRADE.md](docs/UPGRADE.md#037-038-secure-defaults-action-required-before-upgrading)
+> first, and run `bun run atf-doctor --service runtime --env-file <file>` (and
+> `--service gate --config-dir <dir> --env-file <file>`) to see every fatal
+> against your current configuration while 0.37 is still running.
+
+### Added
+
+- **Runtime**: `scripts/cli.ts keys generate --purpose transaction` writes a
+  fresh Ed25519 PKCS#8 key (file mode 0600, never logged) so the HS256 → EdDSA
+  switch is one documented step.
+- **Runtime / Gate**: `atf-doctor` gained a named transaction-token-algorithm
+  check and reports the Gate's missing-`approval.signingKey` fatal through its
+  production-gate probe, so both 0.38 production fatals show against an env
+  file without starting the service.
+
+- **Deployment manifest** (ADR 0065): the new `@atf/deployment-manifest` package
+  (0.1.0) makes `atf.yaml` the declared configuration source for a deployment.
+  One manifest describes profile, preset, tenancy, identity, services, TLS,
+  signing keys, model providers and an `overrides` escape hatch, and compiles
+  deterministically into the Runtime/Search/Extract env files, per-Gate env and
+  config fragments, and Helm/Compose projections. Secrets stay references
+  (`file:` → `*_FILE` pointers, `env:` → read from the real environment, never
+  rendered); cross-service consistency (multi-tenancy vs. RLS overrides, native
+  TLS key pairs, Gate audiences) is checked in one pass before anything is
+  written. The environment remains the runtime interface — services read the
+  same variables, they are now generated from one source instead of hand-kept.
+  `bun run atf-doctor --manifest atf.yaml` renders internally and probes every
+  service of the deployment in one run, and
+  [`deploy/examples/atf.yaml`](deploy/examples/atf.yaml) is the declared form
+  of the quickstart stack; [docs/DEPLOYMENT-MANIFEST.md](docs/DEPLOYMENT-MANIFEST.md)
+  is the operator guide.
+- **Runtime** (ADR 0072): `POST /v1/ag-ui` — the AG-UI 1.0 protocol
+  endpoint for agent frontends. A `RunAgentInput` is translated to the chat
+  pipeline in-process (identical engine, identical auth: the endpoint rides
+  the same `/v1/*` middleware as `/v1/chat/completions`, no copied checks),
+  and the chunk stream is re-emitted as AG-UI events (`RUN_STARTED`,
+  `TEXT_MESSAGE_*`, `RUN_FINISHED` with usage, `RUN_ERROR` in-stream once the
+  run has started; before it, failures stay HTTP status codes). The flow or
+  pass-through model is selected via `forwardedProps.model` (AG-UI carries no
+  model field), `threadId` becomes the conversation thread, and fields the
+  pipeline cannot honour are ignored by name (`X-ATF-Ignored-Fields`) or
+  refused fail-closed (unsupported content parts, `resume` until the
+  interrupt flow lands). Approval decisions never travel in-band.
+- **Runtime** (ADR 0072): the AG-UI endpoint now completes
+  the protocol it was opened with. Tool calls, reasoning, citations and
+  harness progress are mapped in full (`TOOL_CALL_*`, `REASONING_*`,
+  `CUSTOM` `atf:citations`), harness progress maintains the run state
+  (`STATE_SNAPSHOT` then `STATE_DELTA` patches, operational metadata only —
+  never prompt content, so it stays safe under `contentLogging:
+  metadata-only`), and a tool awaiting approval ends the run with
+  `outcome: { type: "interrupt" }` carrying a `responseSchema` stock clients
+  render as an approve/deny form. A `resume` run re-attaches to the pending
+  approval — scoped to the verified caller exactly like `/v1/approvals/mine` —
+  and only observes it: the resume payload is recorded as an unverified hint
+  and never decides anything, the decision stays with the approval API under
+  the ADR 0060 quorum. Every event frame carries an SSE `id:` from a replay
+  buffer keyed by caller, thread and run, so a reconnecting client can resume
+  mid-stream with `Last-Event-ID` (header or `lastEventId` query, as on the
+  chat route) without starting a second execution; replay is best-effort and
+  single-replica, and a client that ignores `id:` simply starts a fresh run.
+- **Gate** (ADR 0044): MCP elicitation as an additional approval
+  surface on the stateful transports, behind `policies.approval.elicitation`
+  (default off). When an `effect: approval` call hits a session whose client
+  declared the elicitation form capability, the Gate asks in-session through
+  `elicitation/create`; an accept resolves the same pending approval through
+  the same checks as `approvals/resolve` and executes with a minted one-shot
+  token. It never widens who may approve: under an approver rule other than
+  `self` the elicited answer counts only as the requester's own voice (the
+  approval stays rejected, a denial stays allowed) and the quorum is shown but
+  never satisfied in the session; with `requireDifferentApprover` on, no
+  elicitation is offered at all. Declines, cancels and failures leave the
+  pending approval open for the operator surfaces, and stateless 2026 callers
+  keep the existing protocol. The Runtime MCP client declares the form
+  capability and answers every elicitation with a clean decline so an
+  unattended upstream never blocks the Gate.
+- **Runtime** (ADR 0060): a durable assistant run that waits on a tool
+  approval now posts an approval notification into the Rocket.Chat room it came
+  from. The notification is keyed by approval id, so a partial quorum ("1 of 2")
+  edits the same message instead of spamming, and it carries the effective
+  approver rule: under `self` the one-click approve/deny links decide, under
+  `other` or `{min: n}` the notification explains that approving needs a sign-in
+  in Control while the deny link stays usable (a capability link satisfies `self`
+  only). The `approval_progress` SSE event gained the effective rule, and
+  `approval_required` carries the decide URLs when `APPROVAL_BASE_URL` is set.
+- **Search** (ADR 0061): the row-level-security infrastructure for tenant-scoped
+  database access. `withTenantClient(scope, op)` runs a query inside a
+  transaction that sets `app.current_tenant` (or the explicit operator GUC) and
+  fails closed with `TENANT_REQUIRED` for a scope that has neither;
+  `TENANT_RLS_ENABLED` / `TENANT_RLS_REQUIRED` (both default `true`) configure
+  the feature, and startup refuses a superuser or `BYPASSRLS` connection role
+  while `TENANT_RLS_REQUIRED` is on. No query path uses the new client yet —
+  the policy migration lands together with the path conversion, so this change
+  is behaviour-neutral.
+- **Extract** (ADR 0061): row-level-security enforcement for the `extract`
+  schema. Migration 6 adds `created_by_tenant` to `extract.jobs` and
+  `extract.uploads`, a `tenant_id` to `extract.erasure_ledger` (the ledger
+  primary key becomes `(tenant_id, key)` so two tenants may share a subject
+  key), backfills existing rows to the operator-owned empty tenant, and puts
+  `atf_tenant_isolation` policies (ENABLE + FORCE ROW LEVEL SECURITY) on the
+  four direct tables and the six job-joined stage/outbox tables. Every store
+  call now runs inside a scope — the request's principal tenant for API
+  traffic, an explicit operator scope for the worker, retention sweep and
+  migrations — and fails closed when neither is set. `TENANT_RLS_ENABLED` /
+  `TENANT_RLS_REQUIRED` (both default `true`) configure the feature; startup
+  refuses a superuser or `BYPASSRLS` connection role while `TENANT_RLS_REQUIRED`
+  is on, and `bun run rls:status` / `rls:setup` onboard an existing database.
+  Operator-owned rows (empty tenant) stay invisible to tenant scopes.
+- **Search** (ADR 0073): ingest-time injection classification. Each collection
+  chunk gains an `injection_score REAL` column (collection schema 16), filled
+  best-effort by the ingest batch worker through an optional
+  OpenAI-compatible classifier (`INJECTION_CLASSIFIER_URL` / `_MODEL` /
+  `_API_KEY`, `INJECTION_CLASSIFIER_TIMEOUT_MS` / `_CONCURRENCY`) that is off
+  by default; a missing, failing or unconfigured classifier leaves the score
+  `NULL` and never blocks ingest. `POST /v2/retrieve` now reports
+  `injection_risk: "suspected"` when the shared signal catalogue matches
+  **or** the score reaches `INJECTION_SCORE_THRESHOLD` (default 0.5), and the
+  Runtime taints such a hit like any other `suspected` label. The query-time
+  catalogue match now runs on normalised text (NFKC, zero-width and
+  direction-control stripping, Cyrillic/Greek homoglyph folding — the same
+  `normalizeForScan` the Runtime uses, moved to `@atf/security-kit`), so a
+  homoglyph "Ignоre" is flagged by Search as well, with or without a
+  classifier.
+  The maintenance CLI `bun run injection:backfill`
+  (`scripts/injection-backfill.ts`) scores chunks that are still `NULL` —
+  stored before the classifier was turned on — collection by collection and
+  tenant by tenant under the operator scope, bounded by
+  `INJECTION_CLASSIFIER_CONCURRENCY`. It is resumable (it only ever selects
+  unclassified rows, and a classifier failure leaves a row `NULL` for the
+  next run) and refuses to run while the classifier is unconfigured;
+  `--dry-run` counts pending rows, `--collection` restricts the run.
+- **Eval** (injection detection): `scripts/eval/injection-set/` holds a
+  bilingual (German/English) synthetic corpus of clean documents, injections —
+  half of them deliberately invisible to the regex catalogue (paraphrase,
+  homoglyph, reversed text, invisible characters, …) — and near-misses, plus
+  `injection-eval.ts`, which measures precision/recall/F1 for the regex
+  catalogue, the classifier and the combination at a threshold, sweeps the
+  threshold with `--sweep`, and writes JSON/Markdown reports. Classifier
+  scoring is fail-open like production: a failed call is reported as
+  "not classified", never as a clean verdict. `docs/BENCHMARKS.md` publishes
+  the first baseline; `scripts/eval/README.md` documents the workflow.
+- **Eval** (multi-hop retrieval): `scripts/eval/golden-set/build-multi-hop.ts`
+  generates a synthetic cross-reference corpus (glossary, six process handbooks,
+  responsibility matrix) and the fixture `golden-set/multi-hop.v1.json` — 66
+  questions in four groups: anchored 2-hop lookups (control), unanchored 3-hop
+  pointer chains that only reach the answer by following references, and
+  abstentions. Ground truth for the extra hops uses the new **additive**
+  `crossDocuments` field on a golden-set question; the retrieval harness unions
+  those pages/figures into the expected references, so Recall@k credits every
+  hop. Fixtures without the field are unaffected. The generated corpus is
+  deterministic and gitignored; `scripts/eval/README.md` documents the
+  measurement recipe.
+- **Runtime / Gate** (workload identity, ADR 0070): mutual TLS and
+  sender-constrained transaction tokens. `TLS_CERT_FILE`/`TLS_KEY_FILE` turn on
+  native TLS on the Runtime and Gate listeners and `TLS_CLIENT_CA_FILE` enables
+  mTLS peer verification; an outbound client certificate (`TLS_CLIENT_CERT_FILE`/
+  `TLS_CLIENT_KEY_FILE`, trust root `TLS_CA_FILE`) lets the Runtime reach a peer
+  over mTLS. `TLS_ALLOWED_SPIFFE_IDS` restricts accepted peers to a URI-SAN
+  allowlist — enforced on the Gate, Search and `@atf/security-kit` (configuring
+  it on the Runtime is a startup error: `Bun.serve` does not expose peer
+  certificates, so the Runtime cannot check them). A transaction token can be
+  bound to its holder with `TRANSACTION_TOKEN_BINDING` (`mtls` or `dpop`); unset
+  it stays implicit (a client certificate binds to `mtls`, otherwise a signing
+  key binds to `dpop`), and `TRANSACTION_REQUIRE_BINDING` /
+  `MCPGATE_TRANSACTION_REQUIRE_BINDING` (default off) make a bound proof
+  mandatory. All of it is opt-in — with no TLS variables the services serve
+  plain HTTP exactly as before — and a production `server.publicUrl` on `http://`
+  now warns instead of failing when native TLS is configured (the browser-facing
+  `oidc.redirectUri` stays fatal).
+- **Runtime / security-kit** (trusted timestamps, ADR 0068): audit anchors
+  and transparency-log tree heads can carry RFC 3161 time-stamp tokens.
+  `TSA_URLS` (with `TSA_TRUST_ANCHORS_FILE`, `TSA_POLICY_OID`, `TSA_TIMEOUT_MS`)
+  stamps sealed heads and re-stamps anchors on a timer; every request goes
+  through the egress guard, so a TSA host must be reachable under the same policy
+  as any other outbound call. Audit anchors are now a second entry type in the
+  existing receipt transparency log (`audit-anchor:<uptoId>`), so the one witness
+  covers both the receipt chain and the anchors. `atf-verify --tsa` verifies a
+  token offline — imprint, nonce, policy OID, extended key usage, certificate
+  chain and CMS signature, fail-closed across RSA-PKCS1/PSS, ECDSA and Ed25519 —
+  and the tokens surface in the evidence bundle and compliance dossier. With no
+  `TSA_URLS` the platform is byte-identical to before (no new fields in anchors,
+  heads or bundles); `TSA_REQUIRED` defaults to `false` and a missing timestamp
+  is at most informational. Two info-only posture checks (`timestamps`,
+  `independent_witness`) report the state.
+- **Runtime** (AI-BOM, ADR 0069): each published flow revision has a
+  CycloneDX 1.6 ML-BOM (`compliance/aibom.ts`) — models, embedding
+  configuration, tools and their approver rules — served at
+  `GET /admin/flows/:id/aibom`, produced on the CLI (`scripts/cli.ts aibom
+  <flow>`), Ed25519-signed with the evidence key, and bound into the flow release
+  receipt (`aibom_digest`, optional and CBOR-backward-compatible). `atf-verify
+  --aibom` re-checks a BOM against a receipt offline; the document validates
+  against the vendored official CycloneDX schema and is referenced from the
+  compliance dossier and downloadable from the Control compliance page. No new
+  environment variable — it reuses `EVIDENCE_SIGNING_KEY` and the embedding
+  config.
+- **Runtime** (Content Credentials, ADR 0071): generated images can be
+  signed with C2PA. `C2PA_MODE` (`off` | `embed` | `sidecar`, default `off`)
+  embeds a manifest in PNG/JPEG/WebP output or returns it as a `c2pa_manifest`
+  response field; signing runs through an isolated Unix-socket sidecar over a
+  pinned `c2patool` (v0.29.1, the ADR 0028 primitive-runner pattern) with
+  `C2PA_SIGNING_KEY`/`C2PA_SIGNING_CERT`. The manifest carries
+  `c2pa.created`/`trainedAlgorithmicMedia` plus a `io.atf.receipt` assertion, and
+  `atf-verify --c2pa` verifies an asset offline. Default `off` means nothing
+  changes until it is configured; a production image endpoint with signing off
+  warns. `docs/EU-AI-ACT.md` Article 50 now reads "content credentials; no
+  invisible watermark".
+- **Runtime / Control** (governance posture score): the posture report
+  gains a weighted 0–100 score over its checks (severity-weighted, each check
+  contributing ok/warn/fail), with the manifest overrides shown per check rather
+  than silently applied. New checks cover row-level security, per-tool approver
+  rules, the sandbox tier, the transaction token algorithm, transport, trusted
+  timestamps and an independent witness. The score is exposed as a one-line
+  startup summary, the `atf_posture_score` / `atf_posture_check` metrics, a tile
+  on the Control security page, and a column in the `atf-doctor` table.
+  `POSTURE_MIN_SCORE` (default unset = no gate) refuses a production startup below
+  the threshold; `POSTURE_PEER_URLS` polls each peer's `GET /health/posture`
+  (`POSTURE_PEER_INTERVAL_MS`, `POSTURE_PEER_PROBE_TIMEOUT_MS`) so the score
+  covers the deployment, not only the local process.
+- **Docs / Runtime** (OWASP 2026 mappings): `docs/compliance/owasp-llm-top10.md`
+  and `docs/compliance/owasp-agentic-top10.md` map the OWASP LLM Top 10 (2026)
+  and Agentic Top 10 (2026) onto ATF's controls, following the same
+  draft/`TODO(human)` honesty convention as the other compliance pages and stating
+  uncovered categories in a residual-risk section rather than a reference column.
+  Every built-in red-team attack template now carries its `owasp` category ids,
+  and `GET /security/red-team/posture` plus the compliance dossier report
+  `owaspCoverage` — how many attacks cover each tracked id — so a gap in the red-team
+  suite is visible as a zero, not hidden.
+
+### Changed
+
+- **Runtime** (transaction tokens, ADR 0063): **breaking** — `HS256`
+  transaction tokens are removed in the production profile: with
+  `TRANSACTION_SIGNING_ALG=HS256` (explicit or implicit via
+  `AGENT_TRANSACTION_SECRET`), a production Runtime refuses to start, and no
+  value restores the old behaviour there; the `staging` profile warns instead,
+  time-boxed until 1.0.0. With `TRANSACTION_SIGNING_KEY` set and the algorithm
+  unset, tokens are now minted `EdDSA` and published under
+  `/.well-known/atf-transaction-jwks.json`. Switch the Gate and Search
+  verifiers to the JWKS first, then the Runtime —
+  [runbook](docs/runbooks/transaction-token-rotation.md). `atf-doctor` reports
+  the finding before the upgrade.
+- **Gate** (approval tokens, ADR 0063): **breaking** — a production Gate with
+  approval rules and no `approval.signingKey` (`MCPGATE_APPROVAL_SIGNING_KEY[_FILE]`)
+  refuses to start; as above, no value restores HMAC-only operation in
+  production and `staging` warns time-boxed until 1.0.0. While
+  `MCPGATE_APPROVAL_SECRET` stays configured, tokens minted before the switch
+  still verify, so in-flight approvals survive the rotation —
+  [runbook](docs/runbooks/approval-token-rotation.md).
+- **Runtime** (memory, ADR 0063): **breaking** — `MEMORY_CAPTURE_ON_TAINT`
+  defaults to `skip` in every profile: a tainted execution no longer writes to
+  durable memory (auto-capture and `assistant-learn` preference writes are
+  suppressed, with a `memory_capture_skipped_taint` diagnostic, a metric and
+  an info log instead). `MEMORY_CAPTURE_ON_TAINT=allow` restores the old
+  behaviour.
+- **Runtime** (taint, ADR 0063): **breaking** — in the production operational
+  profile, unset `TAINT_MODE` now resolves to `on-untrusted-source` (taint
+  starts at any untrusted source, not only after an injection finding) and
+  unset `TAINT_AGENT_HARNESS` to `on` (a tainted run's delegations to
+  write-capable harness workers need approval). Expect more approval prompts
+  in production flows that read external content. Outside production the
+  historical defaults (`on-finding` / `off`) stand; an explicit value always
+  wins, and the production readiness report warns on an explicit downgrade.
+
+- **Runtime** (sandbox): **breaking** — two production defaults tighten
+  (ADR 0064; see "0.37 → 0.38" in
+  [docs/UPGRADE.md](docs/UPGRADE.md)). First, `SANDBOX_ISOLATION` defaults to
+  `gvisor` in production (elsewhere `container`), so a production deployment
+  whose daemon has no `runsc` registered now refuses to start instead of
+  running scripts under runc. Second, `SANDBOX_ENABLED` with
+  `SANDBOX_NETWORK_ENABLED` and no `SANDBOX_NETWORK_ALLOWLIST` is fatal in
+  production — previously that combination put sandboxed scripts on the
+  default bridge with unrestricted egress. Outside production both stay
+  warnings, and an explicit `SANDBOX_ISOLATION` always wins over the default.
+- **Runtime** (sandbox): **breaking** — in production, an enabled sandbox now
+  requires `SANDBOX_MODE=runner` and a non-empty `SANDBOX_RUNNER_TOKEN`
+  (ADR 0064; see "0.37 → 0.38" in [docs/UPGRADE.md](docs/UPGRADE.md)).
+  `SANDBOX_MODE` defaults to `runner` in production and `direct` elsewhere, so
+  a production install that previously mounted the daemon socket into the
+  Runtime container now refuses to start until the runner sidecar is wired and
+  a token is provided. Outside production nothing changes; an explicit
+  `SANDBOX_MODE=direct` still works there.
+- **Runtime** (sandbox): **breaking** — `SANDBOX_CODE_MODE` defaults to `wasm`
+  in production (ADR 0064; see "0.37 → 0.38" in
+  [docs/UPGRADE.md](docs/UPGRADE.md)). A production deployment that ran code-mode
+  tool programs in a container now runs them in the in-process Wasm engine,
+  which has no filesystem: a program that read or wrote the assistant workspace
+  directly (rather than through bridged tool calls) no longer can. Set
+  `SANDBOX_CODE_MODE=container` to keep the previous behaviour. Outside
+  production the default stays `container`, so nothing changes there.
+- **Supply chain** (ADR 0062): the CRA package for the release pipeline. Every
+  release now ships an OpenVEX document (`atf-vex-<tag>.json`) generated from the
+  curated statements under `security/vex/` and attested with the release; Trivy
+  image scans consume the same statements, so a justified `not_affected` no longer
+  blocks the build (`bun run vex` / `bun run vex:check`). Releases can be cut from
+  `release/X.Y` maintenance branches, which is how the pre-1.0 support window (the
+  two most recent minors, 90 days each) gets patch releases. CI gained an OSV
+  lockfile scan (`bun.lock`, desktop `Cargo.lock`; CRITICAL blocks), a zizmor audit
+  of the workflow definitions, and an OpenSSF Scorecard workflow publishing SARIF.
+- **Security policy** (ADR 0062): `SECURITY.md` states the product support
+  period from 1.0.0 — at least five years from the date of purchase, end date
+  stated at sale, fulfilled by the latest release with free upgrades
+  (CRA Article 13(10)) — keeps every release available for at least ten years,
+  and links the Article 14 reporting runbook (24 h / 72 h / 14 d via ENISA's
+  Single Reporting Platform). `docs/compliance/cra.md` maps the CRA with the
+  article and annex numbers of the Official Journal text.
+- **Compatibility** (ADR 0066): every service now publishes its version identity
+  on its health probe — the product `version` plus the wire `version` of each
+  cross-service contract it speaks (`contracts`, name/version and an `accepted`
+  list where the contract package declares one). Runtime `/health`, Search
+  `/health`, Extract `/health` (the legacy `contract` field stays) and Gate
+  `/healthz` all carry it, so a mixed-version deployment can be inspected
+  without a config dump. The shared classification lives in
+  `@atf/contract-adapter` (`isWithinProductWindow`, `isWireCompatible`,
+  `classifyPeer`).
+
+- **Dependencies**: hono 5.0.1 for the Runtime; the Bun adapter now comes from
+  `@hono/bun` 1.0.2, and the request route label from `routePath()` in
+  `hono/route`. Also jsdom 31.2.0, Next.js 16.5.1, postcss 8.5.35,
+  express-rate-limit 8.7.6, the AI SDK, LangChain, AWS SDK, testing and types
+  groups, getrandom 0.4.4 (Outpost Desktop), `node:26.15.0-alpine` (Control,
+  Outpost) and CodeQL 4.39.6. The Runtime image and the example sandbox image
+  ship the Docker CLI 29.10.2 instead of 28.5.2, whose Go 1.25.3 build carried
+  CVE-2025-68121; the 29.x CLI needs Docker Engine 25 or later on the daemon
+  the sandbox runner talks to.
+
+### Fixed
+
+- **Eval** (ADR 0061): the eval stack's Search service connects as the
+  superuser `POSTGRES_USER` and set no `TENANT_RLS_*` variable, so the startup
+  role check added for row-level security aborted it and the eval job could
+  never reach a healthy stack. The stack is single-tenant
+  (`TENANT_ISOLATION_ENABLED=false`), so it now sets `TENANT_RLS_REQUIRED=false`
+  the same way the quickstart compose does.
+- **Runtime** (ADR 0064): sandbox isolation tiers. `SANDBOX_ISOLATION` selects
+  `container` (the daemon default, the historical behaviour), `gvisor` or
+  `kata`; the latter two run the existing hardening flags under the named OCI
+  runtime (`runsc` / `kata-runtime`, overridable with `SANDBOX_OCI_RUNTIME`).
+  At startup the Runtime asks the daemon which runtimes are registered
+  (`docker info --format '{{json .Runtimes}}'`, podman equivalent): production
+  refuses to start when the configured tier's runtime is missing or the daemon
+  cannot answer, elsewhere it warns. `SANDBOX_NETWORK_ALLOWLIST` names the
+  hosts sandboxed scripts may reach when `SANDBOX_NETWORK_ENABLED` is on; the
+  list reaches the script as environment only — enforcement belongs to an
+  egress proxy or network policy outside the container.
+- **Runtime** (ADR 0064): the sandbox runner sidecar. The
+  sandbox reaches the container daemon through a second entry point of the
+  Runtime image (`src/sandbox/runner-main.ts`) that serves a line protocol over
+  a Unix socket; the Runtime container mounts that socket volume and **no**
+  daemon socket. `SANDBOX_MODE` selects `direct` (a mounted daemon socket, the
+  historical behaviour, development only) or `runner` (the sidecar);
+  `SANDBOX_RUNNER_SOCKET` and `SANDBOX_RUNNER_TOKEN` configure the connection,
+  and the runner re-validates every request — workspace inside its configured
+  root, script inside the workspace, interpreter from the allowlist, limits
+  within its own maxima — before a container starts. The code-mode tool tunnel
+  (JSON frames in both directions) rides the same connection, so a tool call
+  crosses the socket exactly like a program frame, validated on both ends.
+  `deploy/examples/compose.sandbox.yaml` and the `sandboxRunner` block of the
+  Runtime Helm chart wire the pair; the production images carry the pinned
+  Docker CLI the runner spawns.
+- **Runtime** (ADR 0064): a Wasm backend for code mode.
+  `SANDBOX_CODE_MODE` selects where a code-mode tool program runs: `container`
+  (the historical behaviour) or `wasm`, an in-process QuickJS engine (through
+  `quickjs-emscripten`, MIT) with no container, no daemon and no filesystem.
+  The Wasm path keeps the container path's contract: the same NDJSON frame
+  protocol parsed by the same `parseProgramFrame`, tool calls answered through a
+  host function instead of a pipe, limits taken from `sandbox/policy.ts`
+  (wall-clock deadline via the engine's interrupt handler plus a host timer,
+  heap size, tool-call count, output size), a fresh engine module per run so no
+  global survives between programs, and the same status classification and
+  model-facing summaries (a SIGKILL is 137 here too). Plain script runs
+  (`sandbox_run`) are unaffected and always use the container tier; a
+  non-JavaScript interpreter asked of the Wasm backend answers `runtime-error`
+  so the caller routes it to the container. Both frame parsers — the code-mode
+  program frames and the runner protocol — are covered by property tests
+  showing arbitrary bytes never produce a tool call or an execution request.
+
+### Docs
+
+- **Docs** (ADR 0063): `docs/UPGRADE.md` opens with the 0.37 → 0.38 secure-defaults
+  migration guide; `docs/DEPRECATIONS.md` lists HS256 transaction tokens and
+  HMAC approval tokens (removed in production in 0.38.0, elsewhere at 1.0.0).
+
+- **Compliance** (ADR 0062): `docs/compliance/cra.md` maps the Cyber Resilience
+  Act onto ATF — Annex I Part I and II, Article 13, Article 14, and the Annex VII
+  technical-documentation structure pointing at the existing artefacts — with the
+  same draft/`TODO(human)` convention as the other compliance pages.
+  `security/advisories/` documents the CSAF 2.0 advisory format.
+- **Docs** (ADR 0060): per-tool approver rules are now documented where an operator
+  looks — `docs/CAPABILITIES.md` (the WHO-may-decide model: `self` / `other` / `{min: n}` of
+  distinct verified principals plus `scope`, the strictest-wins fold across node, global,
+  tool-authorization and service-default declarations, deny-wins, and the startup-scan findings)
+  and the Gate README (`policies.rules[].approval.approvers`/`scope`). A new example flow
+  `deploy/examples/flows/10-payment-quorum.yaml` settles a payment behind a `{min: 2}` rule the
+  flow declares itself, over a new `gate/payment_settle` tool and a second demo table, and the
+  quickstart docs explain why the open reviewer plane refuses its approve with 403
+  `sign_in_required` — an anonymous click is not a person.
+- **Docs** (tenant isolation): ADR 0005, the threat model, `ARCHITECTURE.md` and `README.md`
+  described PostgreSQL row-level security as a deployment option for the Runtime. The Runtime has
+  enforced it by default all along (`TENANT_RLS_ENABLED` and `TENANT_RLS_REQUIRED` default `true`,
+  and the production gate rejects an opt-out for tenant-isolated deployments). The wording now
+  matches the code, and the threat model splits the cross-tenant escalation row into a Runtime row
+  (RLS by default, residual: a `BYPASSRLS` role) and a Search row (application scoping only until
+  ADR 0061).
+- **Compatibility** (ADR 0066): `docs/COMPATIBILITY.md` is generated from the services' own
+  health-report constants and the contract packages' versions (`bun run compat-reference`),
+  stating the product window (same major, at most two minors; same minor before 1.0.0), the
+  wire version of every cross-service contract with its accept lists, and a pairwise verdict
+  per service pair. `bun run compat-reference:check` fails CI when the file is stale, so the
+  matrix cannot drift from the constants that decide compatibility at runtime.
+- **Runtime** (ADR 0066): `PEER_HEALTH_URLS` turns on the peer version check. The Runtime probes
+  each configured peer's health endpoint at startup and every `PEER_CHECK_INTERVAL_MS`
+  (per-probe timeout `PEER_PROBE_TIMEOUT_MS`), and applies the same window and wire rules as
+  `docs/COMPATIBILITY.md`. A peer outside the product window or unreachable logs once per state
+  change and shows up as a `peer_versions` posture check at `warn`; a peer speaking an
+  incompatible contract wire version fails the posture check and takes the replica out of
+  rotation through `/health/ready` (`peer_versions: unavailable`). Unreachable peers never
+  affect readiness on their own.
+- **Symbolic policy verification** (experimental, ADR 0067): `bun run scripts/cli.ts policy
+  verify-smt --invariants <file>` (in `apps/runtime`) proves invariants about the Cedar
+  tool-authorization policy set — cross-tenant isolation, "no write without approval", "a deny
+  rule is never overridden" — for *all* well-formed requests, by compiling the exported decision
+  set to SMT and running a solver. The analysis runs through `tools/cedar-verify`, a thin Rust
+  primitive runner over `cedar-policy-symcc` 0.9.1 (Cedar 4.15.0, the same language version as
+  the WASM engine); the invariant encodings live in TypeScript and are unit-tested against the
+  same translation the engine uses. cvc5 is the reference solver, any interactive SMT-LIB-2
+  process works via `ATF_CEDAR_VERIFY_SOLVER`; every counterexample is re-checked with the Cedar
+  authorizer before it is reported. The `atf-cedar-smt-verify/1` report can be Ed25519-signed
+  (`--signing-key-file`), is referenced from the compliance dossier (`CEDAR_VERIFY_REPORT`) and
+  shown on the Control compliance page. `policy prove` (bounded enumeration) stays and covers
+  flows, nodes and the compliance policy — layers SMT does not see; `tools/cedar-verify/README.md`
+  states the split. Example policies and the invariant file live in
+  `deploy/examples/policy-verification/`; CI gates the tool (fmt, deny, audit, build) and the
+  examples against a checksum-pinned Z3. Dev/CI only — nothing ships to a deployment.
+
 ## [0.37.0] - 2026-12-11
 
 ### Added
@@ -3285,7 +3733,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.37.0...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.38.0...HEAD
+[0.38.0]: https://github.com/Abillify/atf/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/Abillify/atf/compare/v0.36.1...v0.37.0
 [0.36.1]: https://github.com/Abillify/atf/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/Abillify/atf/compare/v0.35.0...v0.36.0

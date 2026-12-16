@@ -44,14 +44,23 @@ export function createRevisionTtlCleaner(
   const logger = options.logger;
 
   async function runOnce(): Promise<number> {
+    // The candidate scan inside reapExpired runs under the explicit operator
+    // context (ADR 0061) — it legitimately spans tenants, and every write it
+    // triggers then runs under the row's own tenant. This structured entry is
+    // the per-run audit record that keeps each operator sweep greppable.
     const result = await store.reapExpired();
     if (!result.ok) {
       logger?.warn({ error: result.error }, "Revision TTL sweep failed");
       return 0;
     }
-    if (result.result.reaped > 0) {
-      logger?.info({ reaped: result.result.reaped }, "Reaped expired uncommitted revisions");
-    }
+    logger?.info(
+      {
+        event: "operator_run",
+        job: "revision_ttl_sweep",
+        reaped: result.result.reaped,
+      },
+      "Revision TTL sweep completed under operator scope",
+    );
     return result.result.reaped;
   }
 

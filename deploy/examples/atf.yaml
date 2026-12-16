@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Elastic-2.0
+# SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
+
+# Deployment manifest for the local quickstart (ADR 0065).
+#
+# This file is the *declared* form of the stack that `compose.yaml` runs: one
+# file saying what the deployment is, from which `bun run atf-config render`
+# generates the per-service environment. The services never read this file —
+# they keep reading the environment. It is the readable answer to "what is this
+# deployment?", and `bun run atf-doctor --manifest deploy/examples/atf.yaml`
+# checks it in one pass.
+#
+# The quickstart is deliberately unauthenticated and single-tenant, so this
+# manifest declares no `identity` (auth stays disabled) and `tenancy.mode:
+# single` (no row level security anywhere). The mock model is the only
+# provider; its placeholder key and `local` flag are dev conveniences the
+# compose stack injects directly — a committed manifest must never carry a
+# literal key (ADR 0065 §3), so the provider is declared without one.
+#
+# Assumption: the schema has no `tls.mode: none` by design — an
+# insecure deployment is rejected for production. The quickstart speaks plain
+# HTTP on loopback, which the closest expressible posture (`terminated-by-
+# proxy`, the default) renders as `TRUST_PROXY=true` on Search, Extract and
+# the Gate — the services whose config schema reads it (the Runtime's proxy
+# mode is the separate `trust-proxy` preset, ADR 0038). On a loopback-only dev
+# stack that is harmless; it is the one setting this manifest adds relative to
+# the bare compose stack, and the equivalence test pins it.
+apiVersion: atf.dev/v1alpha1
+profile: dev
+services:
+  runtime: {}
+  gate:
+    - name: quickstart
+      configDir: /config
+  search: {}
+  extract: {}
+providers:
+  - name: quickstart
+    protocol: openai
+    url: http://model-mock:8080/v1
+overrides:
+  runtime:
+    # The quickstart runs without authentication; compose says so with
+    # AUTHN_MODE=disabled and the manifest schema has no auth-mode field for
+    # a dev stack (the `identity` block describes production auth), so the
+    # escape hatch states it explicitly. Without it the doctor would judge a
+    # format-only JWT verifier the deployment never runs.
+    AUTHN_MODE: "disabled"
+    # Mirrors `ATF_APPROVAL_TIMEOUT_MS` in `.env.example`, which compose maps
+    # onto the Runtime's `APPROVAL_TIMEOUT_MS`. The ten-minute window is what
+    # the README tool-use walkthrough needs while it is being read.
+    APPROVAL_TIMEOUT_MS: "600000"

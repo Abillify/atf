@@ -26,7 +26,7 @@ export function createSearchMethods(ctx: PgFactoryCtx) {
   const {
     pool,
     logger,
-    withClient,
+    withTenantClient,
     getOrLoadCollectionMeta,
     detectBm25Engine,
     effectiveIterativeScan,
@@ -78,7 +78,12 @@ export function createSearchMethods(ctx: PgFactoryCtx) {
       const normPrefix = normalizePathPrefix(pathPrefix);
       const pathLike =
         normPrefix === "" ? undefined : escapeLikeLiteral(normPrefix) + "/%";
-      return withClient(async (client) => {
+      // The wrapper opens the transaction (BEGIN + tenant GUCs + COMMIT /
+      // ROLLBACK), so the search SQL, the SET LOCAL tuning below and the
+      // partial-revision annotation all run under `app.current_tenant`.
+      // The explicit tenant_id predicates in the built SQL stay (defence in
+      // depth); RLS is the second, database-enforced layer.
+      return withTenantClient(scope, async (client) => {
         const meta = await getOrLoadCollectionMeta(client, table);
         if (
           expectedEmbeddingModel !== undefined &&
@@ -113,7 +118,6 @@ export function createSearchMethods(ctx: PgFactoryCtx) {
         const useSparse = meta.sparseEnabled && sparseVector != null;
         onPlan?.({ sparseApplied: hybridSearch && !ftsOnly && useSparse });
 
-        await client.query("BEGIN");
         let abortListener: (() => void) | undefined;
         try {
           if (timeoutMs !== undefined && timeoutMs > 0) {
@@ -330,7 +334,6 @@ export function createSearchMethods(ctx: PgFactoryCtx) {
                   );
 
           const result = await client.query(sql, params);
-          await client.query("COMMIT");
 
           const searchResults: SearchResult[] = result.rows.map((row) => ({
             id: String(row.id),
@@ -406,6 +409,11 @@ export function createSearchMethods(ctx: PgFactoryCtx) {
             modified: row.modified as Date,
             valid_from: (row.valid_from as Date | null) ?? null,
             effective_valid_from: row.effective_valid_from as Date,
+            // ADR 0073: always present, null when the unit was never scored.
+            injection_score:
+              row.injection_score != null
+                ? parseFloat(row.injection_score)
+                : null,
             ...(typeof row.revision_id === "string" && row.revision_id !== ""
               ? { revision_id: row.revision_id as string }
               : {}),
@@ -447,9 +455,6 @@ export function createSearchMethods(ctx: PgFactoryCtx) {
           }
 
           return searchResults;
-        } catch (err) {
-          await client.query("ROLLBACK").catch(() => {});
-          throw err;
         } finally {
           if (signal && abortListener) {
             signal.removeEventListener("abort", abortListener);

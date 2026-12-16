@@ -33,8 +33,13 @@ import {
 } from "../compliance/erasure-receipt.js";
 import type { AppConfig } from "../config/index.js";
 import { createEvalCaseStore } from "../eval/eval-case-store.js";
-import type { ExecutionAdmissionService } from "../graph/execution-admission.js";
 import { requireExecutionAdmission } from "../graph/execution-admission.js";
+import type { ExecutionAdmissionService } from "../graph/execution-admission.js";
+import {
+  approverRuleIdentityView,
+  buildApprovalRuleReport,
+  buildApprovalRuleScanInput,
+} from "../graph/approval-rule-scan.js";
 import type { AbManager } from "../graph/flow-ab.js";
 import type { FlowAuthorizer } from "../graph/flow-authorizer.js";
 import type { createFlowParserService } from "../graph/flow-parser.js";
@@ -131,6 +136,8 @@ export interface ManagementRouteDeps {
   assistantsResult: AssistantsResult | undefined;
   mcpWrapper: McpResult["mcpWrapper"];
   knownToolIds: Set<string>;
+  /** Discovered MCP tools; feeds the effective-approval-rule report. */
+  toolInventory?: McpResult["toolInventory"];
   flowParserService: FlowParserService;
   providerKeyPool: EngineResult["providerKeyPool"];
   providerCircuitBreaker: EngineResult["providerCircuitBreaker"];
@@ -182,6 +189,23 @@ export interface ManagementRouteDeps {
    * budget is shared across replicas instead of one counter per process.
    */
   rateLimitStore?: RateLimitStore;
+  /**
+   * Latest peer version state for the posture report (ADR 0066 decision 4).
+   * Present only when PEER_HEALTH_URLS is configured.
+   */
+  peerVersions?: () => { status: "ok" | "warn" | "fail"; details: readonly string[] };
+  /**
+   * Latest peer posture probe state for the posture report's
+   * `peer_posture` check. Present only when POSTURE_PEER_URLS is configured.
+   */
+  peerPosture?: () => { status: "ok" | "warn" | "fail"; details: readonly string[] };
+  /**
+   * Latest approver-rule scan result for the posture
+   * report's `approver_rules` check. Absent = no scan reported.
+   */
+  approverRules?: () =>
+    | { fatalCount: number; warningCount: number; details: readonly string[] }
+    | undefined;
 }
 
 export interface ManagementRoutesResult {
@@ -226,6 +250,7 @@ export async function registerManagementRoutes(
     assistantsResult,
     mcpWrapper,
     knownToolIds,
+    toolInventory,
     flowParserService,
     providerKeyPool,
     providerCircuitBreaker,
@@ -555,6 +580,26 @@ export async function registerManagementRoutes(
       "BYOK_ENABLED is set but TENANT_MANAGEMENT_ENABLED is not — BYOK admin endpoints not mounted.",
     );
   }
+  // The deployment view the approver-rule surfaces share (ADR 0060 point 7,
+  // ADR 0069): rebuilt per call so a flow reload or tool-authz
+  // hot-reload is reflected immediately. Feeds the monitoring report AND the
+  // AI-BOM `approver-rules` identity — one resolution, same digest everywhere.
+  const approvalRuleScanInput = () =>
+    buildApprovalRuleScanInput({
+      config,
+      flows: flowRegistry.list(),
+      toolAuthzRules: toolAuthzLoader.engine.active
+        ? toolAuthzLoader.engine
+            .describe()
+            .rules.filter((r) => r.approval !== undefined)
+            .map((r) => ({
+              ruleId: r.id,
+              tool: r.tool,
+              approval: r.approval,
+            }))
+        : [],
+      ...(toolInventory !== undefined ? { toolInventory } : {}),
+    });
   if (
     approvalGate !== undefined ||
     replayService !== undefined ||
@@ -580,6 +625,9 @@ export async function registerManagementRoutes(
         approvalMessageLocale: config.approvalMessageLocale,
         approvalRequireDifferentApprover:
           config.approvalRequireDifferentApprover ?? false,
+        // GET /monitoring/approval-rules: rebuilt per request so
+        // a flow reload or tool-authz hot-reload is reflected immediately.
+        approvalRuleReport: () => buildApprovalRuleReport(approvalRuleScanInput()),
         operatorAuth,
         auditLog,
       }),
@@ -801,6 +849,9 @@ export async function registerManagementRoutes(
         ...(config.piiRecallDataset !== undefined
           ? { piiRecallDatasetPath: config.piiRecallDataset }
           : {}),
+        ...(config.cedarVerifyReport !== undefined
+          ? { cedarVerifyReportPath: config.cedarVerifyReport }
+          : {}),
         ...(config.providerRegions !== undefined
           ? { providerRegions: config.providerRegions }
           : {}),
@@ -918,6 +969,10 @@ export async function registerManagementRoutes(
       auditLog,
       appConfig: config,
       getCompliancePolicy,
+      // the AI-BOM `approver-rules` component digests the approver-rule
+      // effective resolution — the same view the monitoring report shows.
+      getApproverRuleIdentity: () => approverRuleIdentityView(approvalRuleScanInput()),
+      ...(evidenceKey !== undefined ? { evidenceKey } : {}),
       ...(replayStore !== undefined
         ? {
             simulation: {
@@ -1229,6 +1284,15 @@ export async function registerManagementRoutes(
         operatorAuth,
         policyLoaded: () => compliancePolicyLoader.hasPolicy,
         flowLoadFailures: () => getFlowLoadFailures().length,
+        ...(deps.peerVersions !== undefined
+          ? { peerVersions: deps.peerVersions }
+          : {}),
+        ...(deps.peerPosture !== undefined
+          ? { peerPosture: deps.peerPosture }
+          : {}),
+        ...(deps.approverRules !== undefined
+          ? { approverRules: deps.approverRules }
+          : {}),
       }),
     );
     logger.info("Governance posture report enabled at GET /monitoring/posture");

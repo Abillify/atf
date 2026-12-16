@@ -88,7 +88,7 @@ import type { TokenCounter } from "../token-counter.js";
 import { readHeader } from "../header-utils.js";
 import { clampQuery, DEFAULT_MAX_QUERY_CHARS } from "../query-limits.js";
 import { parseRfc3339DateTime } from "../rfc3339.js";
-import { responseTrustLabels } from "../content-trust.js";
+import { responseTrustLabelsWithScores } from "../content-trust.js";
 import { getPrincipal } from "../request-principal.js";
 import {
   shapeHitV2,
@@ -135,6 +135,12 @@ export interface SearchV2HandlerOptions {
    * itself groups through `group_by`, which is not capped).
    */
   groupMaxChunksPerDocument?: number;
+  /**
+   * INJECTION_SCORE_THRESHOLD (ADR 0073): a stored `injection_score` at or
+   * above this value raises `injection_risk` to `suspected` like a query-time
+   * regex match. null / undefined = disabled (regex-only, previous behavior).
+   */
+  injectionScoreThreshold?: number | null;
 }
 
 const GRANULARITIES: readonly Granularity[] = [
@@ -618,7 +624,12 @@ export function createSearchV2Handler(
       }
 
       // Retrieved text is untrusted data; injection_risk is a heuristic hint.
-      const trust = responseTrustLabels(hits.map((h) => h.content));
+      // ADR 0073: the stored ingest-time score ORs with the query-time regex.
+      const trust = responseTrustLabelsWithScores(
+        hits.map((h) => h.content),
+        hits.map((h) => h.injection_score),
+        options.injectionScoreThreshold,
+      );
       const trustFields = {
         content_trust: trust.content_trust,
         injection_risk: trust.injection_risk,

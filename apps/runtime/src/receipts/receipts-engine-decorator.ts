@@ -71,6 +71,13 @@ export interface DecisionReceiptDeps {
   getCompliancePolicy: () => unknown;
   /** Resolve the flow definition for the prompt-template hash; undefined when unknown. */
   getFlowDefinition: (flowId: string) => FlowDefinition | undefined;
+  /**
+   * Content digest of the flow AI-BOM in force for a flow (ADR-0069 D6),
+   * bound into the receipt as `aibom_digest`. Optional: absent or undefined
+   * → receipts keep their pre-AI-BOM bytes. Best-effort — the implementation
+   * swallows its own errors rather than failing receipt issuance.
+   */
+  getAibomDigest?: (flowId: string) => string | undefined;
   /** PII vault for the per-execution tokenization proof, when enabled. */
   vault?: PiiVault;
   /** Approval registry for the approval chain, when enabled. */
@@ -142,6 +149,19 @@ export async function issueTraceReceipts(
   try {
     const flowDefinition = deps.getFlowDefinition(trace.flow_id ?? engineFlowId);
     const compliancePolicy = deps.getCompliancePolicy();
+    // AI-BOM binding (ADR-0069 D6): a failing computation must never cost the
+    // execution its receipts — degrade to no binding with a warning.
+    let aibomDigest: string | undefined;
+    if (deps.getAibomDigest !== undefined) {
+      try {
+        aibomDigest = deps.getAibomDigest(trace.flow_id ?? engineFlowId);
+      } catch (err) {
+        logger.warn("AI-BOM digest for receipt binding failed", {
+          executionId: ctx.executionId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
     const buildCtx: ReceiptBuildContext = {
       // The chat route pre-generates the parent receipt id so the
       // `X-ATF-Receipt` header can be sent before the run finishes (Req 15.4);
@@ -162,6 +182,9 @@ export async function issueTraceReceipts(
           ? deps.vault.getActionSummary(ctx.executionId)
           : undefined,
       approvals: await resolvedApprovalsFor(deps.approvalGate, ctx.executionId),
+      // Inherited by the tool-call children via the context spread in
+      // buildReceiptPayloads.
+      ...(aibomDigest !== undefined ? { aibomDigest } : {}),
     };
     const salt = newReceiptSalt();
     const committed = buildReceiptPayloads(trace, buildCtx).map((p, i) =>

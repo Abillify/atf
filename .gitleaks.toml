@@ -31,4 +31,17 @@ regexes = [
   '''eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0NTY3ODkifQ\.''',
   '''eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJ1c2VyMSJ9\.''',
   '''eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.eyJpZCI6ImRiN2ExZWQ1In0\.''',
+  # TypeScript type annotations: the value-side text is the type name
+  # Ed25519EvidenceKey (ADR 0030 evidence keys), not a credential literal
+  # (verified by hand, 2026-12: cli.ts, flows-context.ts).
+  '''Ed25519EvidenceKey''',
+  # Environment-variable reference in config/load.ts: the value is the env
+  # var name C2PA_SIGNING_KEY, never a literal key (verified by hand, 2026-12).
+  '''env\.C2PA_SIGNING_KEY''',
+  # Synthetic placeholder key material in test files that live outside the
+  # test/ directories covered by paths above: fixed strings with no issuer or
+  # private material behind them (verified by hand, 2026-12: atf-doctor.test.ts,
+  # integration/system/transaction-eddsa-flow.test.ts).
+  '''synthetic-ed25519-placeholder-key''',
+  '''integration-test-hs256-secret-0123456789abcdef''',
 ]

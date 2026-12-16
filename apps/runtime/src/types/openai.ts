@@ -361,6 +361,77 @@ export interface ChatCompletionChunk {
    * filter, ignored by clients that don't understand it.
    */
   sources?: CitationSource[];
+  /**
+   * A tool call is waiting for human approval (human-in-the-loop gate).
+   * Non-standard OpenAI field, like {@link ChatCompletionChunk.sources}.
+   * `required`/`needed`/`received` name the effective approver rule and the
+   * quorum state at request time (ADR 0060); they are absent when the
+   * deployment has no per-tool rules.
+   */
+  approval_required?: ApprovalRequiredEvent;
+  /**
+   * A partial quorum changed while the approval is still pending
+   * ("1 of 2", ADR 0060 Consequences). Sent on the stream of the execution
+   * that owns the approval; non-standard, like
+   * {@link ChatCompletionChunk.approval_required}.
+   */
+  approval_progress?: ApprovalProgressEvent;
+}
+
+/** The approver rule an approval is decided under, as surfaced on SSE. */
+export interface ApprovalRequiredRule {
+  /** `self` | `other` | `{ min: n }` — who may satisfy the approval. */
+  approvers: "self" | "other" | { min: number };
+  /** Authority strings every approver must hold (required together). */
+  scopes: string[];
+}
+
+/** Payload of the `approval_required` SSE chunk. */
+export interface ApprovalRequiredEvent {
+  id: string;
+  execution_id: string;
+  node_id: string;
+  tool: string;
+  args: Record<string, unknown>;
+  tenant_id?: string;
+  requested_at: string;
+  /** Effective approver rule, when the deployment resolves one. */
+  required?: ApprovalRequiredRule;
+  /** Approvals the rule needs in total. */
+  needed?: number;
+  /** Distinct eligible approvals recorded so far (0 at request time). */
+  received?: number;
+  /**
+   * Absolute one-click decide URLs, present only when
+   * `APPROVAL_BASE_URL` is configured. A capability-link token inside them
+   * satisfies `self` only (ADR 0060) — consumers must not offer the
+   * approve link as a working path under a stricter rule.
+   */
+  approve_url?: string;
+  /** See {@link ApprovalRequiredEvent.approve_url} (deny always works). */
+  deny_url?: string;
+}
+
+/** Payload of the `approval_progress` SSE chunk (partial quorum, ADR 0060). */
+export interface ApprovalProgressEvent {
+  id: string;
+  execution_id: string;
+  node_id: string;
+  tool: string;
+  /** Approvals the rule needs in total. */
+  needed: number;
+  /** Distinct eligible approvals recorded so far (>= 1, < needed). */
+  received: number;
+  updated_at: string;
+  /**
+   * Effective approver rule the progress is measured against (ADR 0060).
+   * Durable channels (Rocket.Chat) need it to pick the right
+   * decide path: the one-click capability link satisfies `self` only, so a
+   * stricter rule must point at sign-in instead of offering the link.
+   * Absent on events produced before this field existed — consumers treat
+   * absent as "rule unknown" and fall back to the sign-in wording.
+   */
+  required?: ApprovalRequiredRule;
 }
 
 // ---------------------------------------------------------------------------

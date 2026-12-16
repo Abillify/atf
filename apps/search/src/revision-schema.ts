@@ -26,7 +26,8 @@
  */
 
 import type { PoolClient } from "pg";
-import { withSchemaDdlLock } from "./collection-ddl.js";
+import { enableTenantRls, withSchemaDdlLock } from "./collection-ddl.js";
+import { isTenantRlsEnabled } from "./tenant-rls.js";
 import type {
   BatchStatus,
   RevisionStatus,
@@ -442,6 +443,20 @@ async function ensureRevisionTablesLocked(client: PoolClient): Promise<void> {
       ON ${VS_DOCUMENT_REVISIONS_TABLE}(tenant_id, collection, current_revision_id)
   `);
 
+  // ADR 0061: the lazy ensure applies the tenant isolation policy
+  // too, so a database whose revision tables were created outside the
+  // migration track (or predate it) is covered without waiting for startup.
+  if (isTenantRlsEnabled()) {
+    for (const table of [
+      VS_REVISIONS_TABLE,
+      VS_INGEST_BATCHES_TABLE,
+      VS_SEGMENTS_TABLE,
+      VS_DOCUMENT_REVISIONS_TABLE,
+    ]) {
+      await enableTenantRls(client, table);
+    }
+  }
+
   await ensureDocumentIdentityTablesLocked(client);
 }
 
@@ -566,6 +581,17 @@ async function ensureDocumentIdentityTablesLocked(client: PoolClient): Promise<v
       ON ${VS_DOCUMENT_GROUPS_TABLE}(tenant_id, collection, parent_reference)
       WHERE parent_reference IS NOT NULL
   `);
+
+  // ADR 0061: isolation policy on the identity tables as well.
+  if (isTenantRlsEnabled()) {
+    for (const table of [
+      VS_DOCUMENT_SOURCES_TABLE,
+      VS_MAIL_MESSAGES_TABLE,
+      VS_DOCUMENT_GROUPS_TABLE,
+    ]) {
+      await enableTenantRls(client, table);
+    }
+  }
 }
 
 /** vs_assets: the revision-bound asset table that replaces vs_document_assets. */
@@ -630,6 +656,10 @@ async function ensureAssetsTableLocked(client: PoolClient): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_vs_assets_kind
       ON ${VS_ASSETS_TABLE}(kind)
   `);
+  // ADR 0061: isolation policy on the lazy asset ensure too.
+  if (isTenantRlsEnabled()) {
+    await enableTenantRls(client, VS_ASSETS_TABLE);
+  }
 }
 
 /**

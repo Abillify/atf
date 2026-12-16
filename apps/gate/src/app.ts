@@ -31,12 +31,19 @@ import { createIdentityRateLimiter } from "./server/identity-rate-limit.ts";
 import { createMetricsAuthMiddleware } from "./server/metrics-auth.ts";
 import { installRequestTracker } from "./server/request-tracker.ts";
 import { installHealthRoutes } from "./server/health-routes.ts";
+import { gatePostureChecks } from "./server/posture-checks.ts";
 import {
   buildOpenApiSpec,
   buildOpenApiYaml,
   resolveOpenApiServerUrl,
 } from "./openapi.ts";
 import { createHostAllowListMiddleware } from "./server/host-header.ts";
+import {
+  createLazyRedisDpopReplayCache,
+  createMemoryDpopReplayCache,
+  runWithDpopRequest,
+  runWithPeerCertificate,
+} from "@atf/security-kit";
 import { resolveRedactOptions } from "./observability/redact.ts";
 import { Metrics } from "./monitor/metrics.ts";
 import { AuditSink } from "./monitor/audit.ts";
@@ -124,8 +131,21 @@ export async function buildApp(
       memoryMaxEntries: transactionConfig.memoryMaxEntries,
     },
   );
+  // DPoP proof replay store (RFC 9449 §11.1): Redis-backed when a
+  // transaction Redis exists so a captured proof cannot be replayed against
+  // another replica, otherwise the expiring in-process cache (single-replica
+  // only — the same trade-off as the invocation ledger above).
+  const dpopReplayCache =
+    transactionRedisUrl !== undefined
+      ? createLazyRedisDpopReplayCache({
+          redisUrl: transactionRedisUrl,
+          keyPrefix: `${transactionConfig.redisPrefix ?? "mcpgate:transaction:"}dpop:jti:`,
+          onError: (err) =>
+            logger.warn("DPoP replay store error", { error: String(err) }),
+        })
+      : createMemoryDpopReplayCache();
   const transactionFabric = new TransactionFabric(
-    transactionConfig,
+    { ...transactionConfig, dpopReplayCache },
     transactionLedger,
   );
   const hasWebhooks = config.tools.some(
@@ -148,14 +168,18 @@ export async function buildApp(
     : undefined;
   // Pending approvals of the 2026 endpoint follow the same rule: Redis-backed
   // when a Redis URL is configured so the request and the resolve may land on
-  // different replicas, otherwise the process-local memory store.
-  const pendingApprovalStore = config.server.mcp2026.enabled
-    ? await createPendingApprovalStore(
-        transactionRedisUrl,
-        config.policies.approval.ttlMs,
-        config.policies.approval.maxPending,
-      )
-    : undefined;
+  // different replicas, otherwise the process-local memory store. The
+  // stateful elicitation path (ADR 0044) needs the same store: an
+  // unanswered elicitation must stay open for the operator surfaces, so the
+  // store exists whenever the 2026 endpoint or elicitation is enabled.
+  const pendingApprovalStore =
+    config.server.mcp2026.enabled || config.policies.approval.elicitation
+      ? await createPendingApprovalStore(
+          transactionRedisUrl,
+          config.policies.approval.ttlMs,
+          config.policies.approval.maxPending,
+        )
+      : undefined;
   // Governance is compiled exactly once per configuration version (Req 6.3):
   // globs become RegExp, subject/group lists become Sets and the group
   // predicate reads from the configured `oauth.groupClaim` (Req 6.2). The
@@ -346,6 +370,41 @@ export async function buildApp(
   // with 403. IPv6 literals ([::1]:3000) are parsed bracket-aware.
   app.use(createHostAllowListMiddleware(config.server.allowedHosts));
 
+  // ── Peer-certificate context (ADR 0070 (c)) ──────────────────────
+  // Bind the mTLS client certificate presented on this connection to the
+  // request scope so transaction-token verification (TransactionFabric) can
+  // compare it against the token's `cnf.x5t#S256`. Only the certificate from
+  // this TLS handshake is ever read — forwarded certificate headers are not
+  // trusted (RFC 8705 §6.5). Plain HTTP requests carry no certificate and are
+  // unaffected until a binding requirement is configured.
+  app.use((req, _res, next) => {
+    // `net.Socket` and the structural `PeerIdentitySocket` share no declared
+    // property (all of its members are optional), so TypeScript needs the
+    // same explicit widening the composite listener uses.
+    runWithPeerCertificate(
+      req.socket as unknown as Parameters<typeof runWithPeerCertificate>[0],
+      () => next(),
+    );
+  });
+
+  // ── DPoP request context (ADR 0070 (c)) ──────────────────────────
+  // Bind the DPoP header plus the method and absolute URI of *this* request to
+  // the request scope so transaction-token verification can check a `cnf.jkt`
+  // binding against it (RFC 9449 §4.3). The URI is rebuilt from the (validated)
+  // Host header — forwarded DPoP headers from untrusted proxies fail the
+  // signature check anyway, since only the holder of the bound key can sign a
+  // proof for a different URI.
+  app.use((req, _res, next) => {
+    runWithDpopRequest(
+      {
+        header: req.headers.dpop,
+        method: req.method,
+        url: `${req.protocol}://${req.host}${req.path}`,
+      },
+      () => next(),
+    );
+  });
+
   // ── CORS ────────────────────────────────────────────────────────────────────
   if (config.server.cors.enabled) {
     const origins = config.server.cors.origins;
@@ -364,6 +423,9 @@ export async function buildApp(
           "Content-Type",
           "Mcp-Session-Id",
           "Accept",
+          // Sender-constrained transaction tokens ride the DPoP header
+          // (ADR 0070 (c)); a browser client must survive preflight.
+          "DPoP",
         ],
       }),
     );
@@ -377,6 +439,13 @@ export async function buildApp(
     ...(webhookReplayStore !== undefined ? { webhookReplayStore } : {}),
     ...(approvalStore !== undefined ? { approvalStore } : {}),
     authDisabled: config.auth.mode === "disabled",
+    // Peer posture: the Runtime polls this so its score covers the
+    // deployment. Token comes from POSTURE_SERVICE_TOKEN (rotation:
+    // POSTURE_SERVICE_TOKEN_NEXT); unset = endpoint disabled (404).
+    posture: {
+      token: () => process.env.POSTURE_SERVICE_TOKEN?.trim() || null,
+      checks: () => gatePostureChecks(config),
+    },
   });
 
   // ── OpenAPI documents (never rate-limited, no credential) ───────────────────
@@ -485,6 +554,7 @@ export async function buildApp(
     policies: config.policies,
     policyRef,
     ...(approvalStore !== undefined ? { approvalStore } : {}),
+    ...(pendingApprovalStore !== undefined ? { pendingApprovalStore } : {}),
   });
   const streamableRouter = createStreamableRouter({
     serverConfig: config.server,
@@ -498,6 +568,7 @@ export async function buildApp(
     policies: config.policies,
     policyRef,
     ...(approvalStore !== undefined ? { approvalStore } : {}),
+    ...(pendingApprovalStore !== undefined ? { pendingApprovalStore } : {}),
   });
   app.use(sseRouter);
   app.use(streamableRouter);

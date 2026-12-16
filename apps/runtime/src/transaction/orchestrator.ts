@@ -14,6 +14,7 @@ import {
 } from "./ledger.js";
 import { TransactionTokenIssuer, transactionTokenConfigFromEnv } from "./token.js";
 import type { TransactionBudget, TransactionMeta, TransactionTrace } from "./types.js";
+import type { RequiredApproverRule } from "@atf/transaction-contract";
 
 const DEFAULT_MAX_TOOL_CALLS = 100;
 const DEFAULT_MAX_DURATION_MS = 60_000;
@@ -50,6 +51,12 @@ export interface TransactionBeginOptions {
    * the peer reject every call with an identity mismatch.
    */
   userId?: string;
+  /**
+   * The effective approver rule the Runtime resolved for this gated call
+   * (ADR 0060). Carried as an envelope claim so the Gate demands
+   * at least this much separation — a Runtime can tighten, never loosen.
+   */
+  requiredApproverRule?: RequiredApproverRule;
 }
 
 export interface TransactionOrchestratorOptions {
@@ -294,6 +301,9 @@ export class TransactionOrchestrator {
               evidenceContractHash: actionContractHash,
             }
           : {}),
+        ...(options.requiredApproverRule !== undefined
+          ? { requiredApproverRule: options.requiredApproverRule }
+          : {}),
         budget: this.budget,
         delegationChain: [],
         trace,
@@ -310,6 +320,9 @@ export class TransactionOrchestrator {
                 actionContractHash,
                 evidenceContractHash: actionContractHash,
               }
+            : {}),
+          ...(options.requiredApproverRule !== undefined
+            ? { requiredApproverRule: options.requiredApproverRule }
             : {}),
         },
         complete: async (outcome, detail) => {

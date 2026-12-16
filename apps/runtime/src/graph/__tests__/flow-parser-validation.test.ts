@@ -418,6 +418,114 @@ describe("FlowNodeSchema", () => {
 });
 
 // ---------------------------------------------------------------------------
+// FlowNodeSchema — config.requiresApproval (ADR 0060): the classic
+// string form and the per-tool rule form { tool, approval } both load; a typo
+// that would silently gate nothing is rejected at flow load.
+// ---------------------------------------------------------------------------
+
+describe("FlowNodeSchema — config.requiresApproval", () => {
+  test("accepts the classic string form", () => {
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "llm",
+        config: { requiresApproval: ["billing/refund", "crm/*"] },
+      }).success,
+    ).toBe(true);
+  });
+
+  test("accepts the per-tool rule form", () => {
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "llm",
+        config: {
+          requiresApproval: [
+            "read_only_tool",
+            { tool: "billing/refund", approval: { approvers: "other" } },
+            {
+              tool: "billing/payout",
+              approval: { approvers: { min: 2 }, scope: "payments" },
+            },
+            { tool: "crm/delete_case" },
+          ],
+        },
+      }).success,
+    ).toBe(true);
+  });
+
+  test("rejects a non-array value", () => {
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "llm",
+        config: { requiresApproval: "billing/refund" },
+      }).success,
+    ).toBe(false);
+  });
+
+  test("rejects an entry that is neither string nor rule", () => {
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "llm",
+        config: { requiresApproval: [42] },
+      }).success,
+    ).toBe(false);
+    expect(
+      FlowNodeSchema.safeParse({
+        id: "n1",
+        type: "llm",
+        config: { requiresApproval: [{ tool: "x", approvers: "other" }] },
+      }).success,
+    ).toBe(false);
+  });
+
+  test("rejects an out-of-range quorum instead of gating nothing", () => {
+    const result = FlowNodeSchema.safeParse({
+      id: "n1",
+      type: "llm",
+      config: {
+        requiresApproval: [{ tool: "billing/refund", approval: { approvers: { min: 9 } } }],
+      },
+    });
+    expect(result.success).toBe(false);
+  });
+
+  test("the issue names the offending entry path", () => {
+    const result = FlowNodeSchema.safeParse({
+      id: "n1",
+      type: "llm",
+      config: { requiresApproval: ["ok/tool", ""] },
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      const paths = result.error.issues.map((i) => i.path.join("."));
+      expect(paths).toContain("config.requiresApproval.1");
+    }
+  });
+
+  test("a whole flow loads with both entry forms side by side", () => {
+    const flow = minimalValidFlow({
+      nodes: [
+        {
+          id: "node-1",
+          type: "llm",
+          config: {
+            requiresApproval: [
+              "erp/read_order",
+              { tool: "erp/update_order", approval: { approvers: "other" } },
+            ],
+          },
+        },
+      ],
+    });
+    const result = validateFlowDefinition(flow);
+    expect(result.success).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // FlowNodeSchema — dynamic overrides (Fix #1: schema must match NodeOverride
 // type + engine so documented context-based overrides survive parsing)
 // ---------------------------------------------------------------------------

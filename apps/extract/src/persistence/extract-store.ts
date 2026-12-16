@@ -38,6 +38,11 @@ import {
 	type MigrationLogger,
 	runExtractMigrations,
 } from "./extract-ddl.js";
+import {
+	getDbScope,
+	isTenantRlsEnabled,
+	setTenantGucs,
+} from "../tenant-rls.js";
 import type { JobListOptions, StageKey } from "./extract-queries.js";
 import * as q from "./extract-queries.js";
 import {
@@ -436,6 +441,8 @@ export interface ExtractStore {
     reference: string;
     expected_sha256?: string | null;
     size?: number | null;
+    /** Owning tenant for row level security (ADR 0061). */
+    created_by_tenant?: string | null;
   }): Promise<UploadRow>;
   getUpload(uploadId: string): Promise<UploadRow | null>;
   /**
@@ -480,10 +487,20 @@ export interface ExtractStore {
   remainingSourceRefs(
     digests: string[],
   ): Promise<Array<{ source_sha256: string; n: number }>>;
-  /** Claim an erasure invocation (idempotency over `requestId`). */
-  claimErasure(key: string, fingerprint: string): Promise<ErasureClaimResult>;
+  /**
+   * Claim an erasure invocation (idempotency over `requestId`). The ledger row
+   * is keyed by `(tenant_id, key)` — two tenants erasing the same subject
+   * reference get independent invocations, and neither can replay or observe
+   * the other's (ADR 0061).
+   */
+  claimErasure(
+    tenantId: string,
+    key: string,
+    fingerprint: string,
+  ): Promise<ErasureClaimResult>;
   /** Move a claimed erasure invocation to a new state; throws on conflict. */
   transitionErasure(
+    tenantId: string,
     key: string,
     fingerprint: string,
     state: ErasureLedgerState,
@@ -633,7 +650,19 @@ export function createExtractStore(
 		return initPromise;
 	}
 
-	/** Acquire a client, applying the per-query statement timeout. */
+	/**
+	 * Acquire a client, applying the per-query statement timeout. This is the
+	 * connection PRIMITIVE, not the tenant boundary: it carries no scope, so it
+	 * is only for statements that touch no tenant table — the health-check
+	 * `SELECT 1`. Every data path goes through {@link runScoped} or {@link tx},
+	 * which establish the tenant GUCs first.
+	 *
+	 * The timeout stays a session-level `SET` (same reasoning as
+	 * Search): the value is a constant per process and re-applied on EVERY pool
+	 * acquisition, so a pooled connection can never carry a stale or foreign
+	 * timeout. The tenant GUCs, by contrast, are transaction-local
+	 * (`set_config(..., true)`) and can never leak across a pooled borrow.
+	 */
 	async function withClient<T>(
 		fn: (client: PoolClient) => Promise<T>,
 	): Promise<T> {
@@ -651,8 +680,55 @@ export function createExtractStore(
 		}
 	}
 
-	async function run<Row>(query: q.Query): Promise<Row[]> {
+	/**
+	 * Establish the tenant GUCs on a client already inside a transaction
+	 * (ADR 0061). Fail closed: with RLS on, a missing ambient scope
+	 * throws BEFORE any statement runs — "no principal" must never silently
+	 * mean "see everything". With RLS off (the deliberate single-tenant
+	 * opt-out) this is a no-op and the original no-scope path is preserved.
+	 */
+	async function enterScope(client: PoolClient): Promise<void> {
+		if (!isTenantRlsEnabled()) return;
+		const scope = getDbScope();
+		if (scope === undefined) {
+			throw new Error(
+				"Extract database access requires a tenant or operator scope " +
+					"(ADR 0061). Establish one with runWithDbScope().",
+			);
+		}
+		await setTenantGucs(client, {
+			tenantId: scope.tenantId,
+			operator: scope.operator === true,
+		});
+	}
+
+	/**
+	 * The tenant boundary for a single statement (ADR 0061). With RLS on, the
+	 * statement runs inside a transaction carrying the tenant GUCs, so the
+	 * `atf_tenant_isolation` policy sees a tenant (or the operator arm); the
+	 * GUCs are transaction-local and vanish at COMMIT. With RLS off the
+	 * original single-statement path is kept — no transaction, no scope.
+	 */
+	async function runScoped<T>(
+		fn: (client: PoolClient) => Promise<T>,
+	): Promise<T> {
+		if (!isTenantRlsEnabled()) return withClient(fn);
 		return withClient(async (client) => {
+			await client.query("BEGIN");
+			try {
+				await enterScope(client);
+				const result = await fn(client);
+				await client.query("COMMIT");
+				return result;
+			} catch (err) {
+				await client.query("ROLLBACK").catch(() => {});
+				throw err;
+			}
+		});
+	}
+
+	async function run<Row>(query: q.Query): Promise<Row[]> {
+		return runScoped(async (client) => {
 			const res = await client.query(query.text, query.values as unknown[]);
 			return res.rows as Row[];
 		});
@@ -677,10 +753,18 @@ export function createExtractStore(
 		return row;
 	}
 
+	/**
+	 * Run `fn` inside a transaction. With RLS on, the transaction also carries
+	 * the tenant GUCs ({@link enterScope}, fail closed on a missing scope) so
+	 * the isolation policy applies to every statement `fn` issues. The
+	 * transaction itself is unconditional: {@link advanceUploadOffsetInTx}
+	 * relies on a real `SELECT … FOR UPDATE` row lock even when RLS is off.
+	 */
 	async function tx<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
 		return withClient(async (client) => {
 			await client.query("BEGIN");
 			try {
+				await enterScope(client);
 				const result = await fn(client);
 				await client.query("COMMIT");
 				return result;
@@ -1143,14 +1227,19 @@ export function createExtractStore(
             q.remainingSourceRefsQuery(digests),
           ),
 
-    async claimErasure(key, fingerprint) {
+    async claimErasure(tenantId, key, fingerprint) {
       const rows = await run<Record<string, unknown>>(
-        q.claimErasureLedgerQuery(key, fingerprint, ERASURE_LEDGER_TTL_MS),
+        q.claimErasureLedgerQuery(
+          tenantId,
+          key,
+          fingerprint,
+          ERASURE_LEDGER_TTL_MS,
+        ),
       );
       if (rows[0] !== undefined)
         return { kind: "claimed", record: toErasureRecord(rows[0]) };
       const existing = await one<Record<string, unknown>>(
-        q.getErasureLedgerQuery(key),
+        q.getErasureLedgerQuery(tenantId, key),
       );
       if (existing === null)
         throw new Error("Erasure ledger claim lost its record");
@@ -1164,9 +1253,10 @@ export function createExtractStore(
       return { kind: "terminal", record };
     },
 
-    async transitionErasure(key, fingerprint, state, result) {
+    async transitionErasure(tenantId, key, fingerprint, state, result) {
       const rows = await run<Record<string, unknown>>(
         q.transitionErasureLedgerQuery(
+          tenantId,
           key,
           fingerprint,
           state,

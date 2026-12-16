@@ -332,6 +332,32 @@ describe("a durable job", () => {
     expect(s.jobs.get(job.id)?.durable).toBeUndefined();
     expect(s.jobs.get(job.id)?.status).toBe("completed");
   });
+
+  test("a settled approval keeps its votes and requester in the stored row and the receipt record", async () => {
+    const s = setup();
+    const job = await s.submit();
+    await wait(80);
+    const id = s.firstApproval().id;
+    const settled = await s.gate.submitDecision(id, {
+      approved: true,
+      by: "Ann",
+      subject: "sub-ann",
+      ids: ["ann@example.org"],
+      tenant: "t1",
+    });
+    expect(settled.status).toBe("settled");
+    // The final vote is persisted atomically with the decision, so a crash
+    // between settle and receipt cannot lose the decider.
+    const stored = await s.store.getApproval(id);
+    expect(stored?.decisions?.map((v) => v.subject)).toEqual(["sub-ann"]);
+    const resolved = await s.gate.getResolved(id);
+    expect(resolved?.decisions?.map((v) => v.by)).toEqual(["Ann"]);
+    expect(resolved?.requester).toBeDefined();
+    expect(resolved?.rule).toEqual({ approvers: "self", scopes: [] });
+    expect(await s.durable.resumeDecided(s.jobs, s.retry, 60_000)).toEqual([job.id]);
+    await wait(30);
+    expect(s.jobs.get(job.id)?.status).toBe("completed");
+  });
 });
 
 const PG_URL = process.env["TEST_POSTGRES_URL"];

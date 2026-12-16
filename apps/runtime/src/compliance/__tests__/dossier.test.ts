@@ -89,6 +89,11 @@ describe("generateComplianceDossier", () => {
     expect(dossier.evalEvidence).toHaveLength(0);
     expect(dossier.securityPosture.enabled).toBe(false);
     expect(dossier.architecturalGuarantees.length).toBeGreaterThan(0);
+    // the dossier must point at the per-flow AI-BOM (ADR-0069) so an
+    // auditor tracing Annex IV component-inventory claims lands on the module.
+    expect(
+      dossier.architecturalGuarantees.some((g) => g.reference.includes("0069")),
+    ).toBe(true);
   });
 
   it("reports strong tamper-evidence when an external anchor verifies", async () => {
@@ -114,8 +119,53 @@ describe("generateComplianceDossier", () => {
     expect(dossier.auditIntegrity.externallyAnchored).toBe(true);
     expect(dossier.auditIntegrity.tamperEvident).toBe(true);
     expect(dossier.auditIntegrity.anchor?.verified).toBe(true);
+    // Without TSA there are no timestamps keys at all (ADR 0068).
+    expect(Object.keys(dossier.auditIntegrity.anchor ?? {})).not.toInclude("timestamps");
     const md = formatDossierAsMarkdown(dossier);
     expect(md).toContain("Externally anchored");
+    expect(md).not.toContain("Trusted timestamps");
+  });
+
+  it("carries the anchor's RFC 3161 timestamps into the dossier", async () => {
+    const auditLog = new InMemoryAuditLog();
+    auditLog.record({ actor: "alice", action: "flows.publish", target: "f" });
+    const retention = new RetentionService([new FakeTarget("snapshots")], {
+      maxAgeDaysByTarget: { snapshots: 30 },
+    });
+    const anchor = createAuditAnchorService(auditLog, {
+      secret: "anchor-secret-1234567890",
+      stamper: {
+        enabled: true,
+        async stamp() {
+          return [
+            {
+              token: "dG9rZW4=",
+              tsaUrl: "https://tsa.example.invalid/t",
+              stampedAt: "2026-03-01T12:00:00.000Z",
+            },
+          ];
+        },
+      },
+    });
+    if (anchor === undefined) throw new Error("expected the anchor service to be enabled");
+    await anchor.anchorNow();
+
+    const dossier = await generateComplianceDossier({
+      auditLog,
+      retention,
+      policy: undefined,
+      auditAnchor: anchor,
+    });
+    expect(dossier.auditIntegrity.anchor?.timestamps).toEqual([
+      {
+        token: "dG9rZW4=",
+        tsaUrl: "https://tsa.example.invalid/t",
+        stampedAt: "2026-03-01T12:00:00.000Z",
+      },
+    ]);
+    const md = formatDossierAsMarkdown(dossier);
+    expect(md).toContain("Trusted timestamps");
+    expect(md).toContain("2026-03-01T12:00:00.000Z");
   });
 
   it("includes the active compliance policy summary and its retention rules", async () => {
@@ -285,6 +335,44 @@ describe("generateComplianceDossier", () => {
     expect(dossier.piiVaultPosture.durable).toBe(true);
     expect(dossier.piiVaultPosture.detectors).toEqual(["regex", "ner"]);
   });
+
+  it("embeds a signed Cedar SMT verification report verbatim when supplied", async () => {
+    const auditLog = new InMemoryAuditLog();
+    const retention = new RetentionService([], {});
+    const report = {
+      format: "atf-cedar-verify-report/1" as const,
+      solver: "z3",
+      verdict: "violated" as const,
+      results: [
+        {
+          id: "no-write-without-approval#1",
+          invariant: "no-write-without-approval",
+          status: "violated" as const,
+          counterexample: { decision: "allow" },
+        },
+      ],
+      signature: { alg: "EdDSA" as const, kid: "kid-1", value: "sig-1" },
+    };
+    const dossier = await generateComplianceDossier({
+      auditLog,
+      retention,
+      policy: undefined,
+      cedarSmtVerification: report,
+    });
+    expect(dossier.cedarSmtVerification).toEqual(report);
+    const md = formatDossierAsMarkdown(dossier);
+    expect(md).toContain("## Cedar policy verification (symbolic, SMT)");
+    expect(md).toContain("no-write-without-approval#1");
+    expect(md).toContain("kid kid-1");
+  });
+
+  it("omits the Cedar SMT section when no report was supplied", async () => {
+    const auditLog = new InMemoryAuditLog();
+    const retention = new RetentionService([], {});
+    const dossier = await generateComplianceDossier({ auditLog, retention, policy: undefined });
+    expect(dossier.cedarSmtVerification).toBeUndefined();
+    expect(formatDossierAsMarkdown(dossier)).not.toContain("Cedar policy verification");
+  });
 });
 
 describe("formatDossierAsMarkdown", () => {
@@ -340,5 +428,24 @@ describe("formatDossierAsMarkdown", () => {
     const md = formatDossierAsMarkdown(dossier);
     expect(md).toContain("TAMPER DETECTED");
     expect(md).toContain("#3");
+  });
+
+  it("flags an unsigned Cedar SMT report as not third-party verifiable", async () => {
+    const auditLog = new InMemoryAuditLog();
+    const retention = new RetentionService([], {});
+    const dossier = await generateComplianceDossier({
+      auditLog,
+      retention,
+      policy: undefined,
+      cedarSmtVerification: {
+        format: "atf-cedar-verify-report/1",
+        solver: "z3",
+        verdict: "holds",
+        results: [{ id: "a#1", invariant: "a", status: "holds" }],
+      },
+    });
+    const md = formatDossierAsMarkdown(dossier);
+    expect(md).toContain("Verdict: ✓ holds");
+    expect(md).toContain("Unsigned");
   });
 });

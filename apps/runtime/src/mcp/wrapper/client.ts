@@ -39,6 +39,7 @@ import type { McpApprovalInputRequest, McpApprovalResolution, ToolResult } from 
 import { Stateless2026Client } from "./stateless-2026-client.js";
 import type { Logger } from "../../observability/logger.js";
 import { egressFetch } from "../../security/egress.js";
+import { withDpopProof } from "../../transaction/dpop.js";
 import {
   TokenExchanger,
   createTokenEndpointResolver,
@@ -87,6 +88,7 @@ export {
 } from "./client-errors.js";
 export {
   buildTransactionMeta,
+  REQUIRED_APPROVER_RULE_META_KEY,
 } from "./client-support.js";
 
 // ---------------------------------------------------------------------------
@@ -100,7 +102,11 @@ export {
  */
 export type McpClientFactory = (info: { name: string; version: string }) => Client;
 
-const defaultClientFactory: McpClientFactory = (info) => new Client(info);
+// The Runtime answers form elicitations with a decline (see
+// `createClient` in client-connection.ts, ADR 0044 decision 5), so it
+// declares the form mode it can actually respond to.
+const defaultClientFactory: McpClientFactory = (info) =>
+  new Client(info, { capabilities: { elicitation: { form: {} } } });
 
 /** Shared, process-wide token-endpoint discovery cache for all exchangers. */
 const sharedTokenEndpointResolver = createTokenEndpointResolver();
@@ -393,7 +399,10 @@ export class McpWrapper implements McpWrapperService {
       );
     }
     this.clientFactory = options.clientFactory ?? defaultClientFactory;
-    this.fetchFn = options.fetchFn ?? egressFetch;
+    // DPoP (ADR 0070 (c)): every outbound POST that presents a
+    // transaction token in its JSON-RPC _meta gains a fresh proof header.
+    // Inactive (plain pass-through) unless the process binds via DPoP.
+    this.fetchFn = withDpopProof(options.fetchFn ?? egressFetch);
     const logger = options.logger;
     this.tokenExchangerFactory =
       options.tokenExchangerFactory ??
@@ -583,6 +592,10 @@ export class McpWrapper implements McpWrapperService {
 
   async listTools(serverName: string, opts?: { authToken?: string; requestParams?: Record<string, unknown> }): Promise<string[]> {
     return discovery.listTools(this, serverName, opts);
+  }
+
+  async listToolInfos(serverName: string, opts?: { authToken?: string; requestParams?: Record<string, unknown> }): Promise<Array<{ name: string; annotations?: ToolAnnotations }>> {
+    return discovery.listToolInfos(this, serverName, opts);
   }
 
   async _native2026ClientLease(serverName: string, authToken?: string, resolvedUrl?: string): Promise<{ client: Stateless2026Client; release: () => void }> {

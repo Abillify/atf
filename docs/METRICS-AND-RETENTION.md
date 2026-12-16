@@ -83,6 +83,8 @@ value; histograms expose `_bucket`, `_count` and `_sum` series per metric.
 | aiperator_tool_result_chars_saved_total | runtime | counter | Tool-result characters saved by reduction. | — |
 | aiperator_tool_selection_total | runtime | counter | Tool-selection events by outcome. | — |
 | aiperator_untrusted_source_total | runtime | counter | Untrusted-source detections. | info |
+| atf_posture_score | runtime | gauge | Governance posture score, 0–100: weighted over the active posture checks, read fresh on every scrape. | warn below team threshold; `POSTURE_MIN_SCORE` can enforce it at startup |
+| atf_posture_check | runtime | gauge | One series per posture check, labelled `id` and current `status`; value is the score factor (ok=1, warn=0.5, fail=0). | `atf_posture_check == 0` on a critical check |
 | mcpgate_connections_total | gate | counter | MCP sessions established. | — |
 | mcpgate_disconnections_total | gate | counter | MCP sessions closed. | — |
 | mcpgate_auth_failures_total | gate | counter | Failed authentication attempts. | — |

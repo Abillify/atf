@@ -39,6 +39,18 @@ test("keeps product-neutral identity metadata when transaction context is absent
   });
 });
 
+test("transmits the required approver rule as JSON on the tool-call metadata (ADR 0060)", () => {
+  const meta = buildTransactionMeta("inv", {
+    requiredApproverRule: { approvers: { min: 2 }, scopes: ["approvals:resolve"] },
+  });
+  expect(meta["transaction/requiredApproverRule"]).toBe(
+    '{"approvers":{"min":2},"scopes":["approvals:resolve"]}',
+  );
+  // A rule-less transaction carries no claim, so an older Gate sees exactly
+  // the metadata it saw before.
+  expect(buildTransactionMeta("inv", { token: "jwt" })["transaction/requiredApproverRule"]).toBeUndefined();
+});
+
 
 test("propagates the canonical Evidence-Bound Action Contract alongside the matching transaction claim", () => {
   const evidenceContract = {

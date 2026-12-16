@@ -9,7 +9,7 @@
  * unchanged.
  */
 
-import type { AccessScope } from "./access-scope.js";
+import { type AccessScope, operatorScope } from "./access-scope.js";
 import type { CollectionAcl } from "./collection-access.js";
 import {
   AppError,
@@ -70,6 +70,7 @@ const COLLECTION_SCOPED_TABLES: ReadonlyArray<string> = [
 export function createCollectionsMethods(ctx: PgFactoryCtx) {
   const {
     withClient,
+    withTenantClient,
     scopedWhere,
     escapeRegex,
     ensuredCollections,
@@ -83,7 +84,7 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
       limit = 100,
       offset = 0,
     ): Promise<PostgresResponse<IngestStats[]>> {
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         if (!scope.tenantId) throw new Error("TENANT_REQUIRED");
         const { rows } = collection
           ? await client.query(
@@ -104,7 +105,7 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
       limit = 100,
       offset = 0,
     ): Promise<PostgresResponse<SearchStats[]>> {
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         if (!scope.tenantId) throw new Error("TENANT_REQUIRED");
         const { rows } = collection
           ? await client.query(
@@ -122,7 +123,11 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
     async listCollections(
       scope: AccessScope,
     ): Promise<PostgresResponse<CollectionInfo[]>> {
-      return withClient(async (client) => {
+      // The per-collection COUNT UNIONs read the tenant-scoped `vc_*` tables,
+      // so this runs under the caller's tenant GUC (RLS filters the counts to
+      // the tenant). The collection LIST itself comes from the tenant-neutral
+      // `vs_collection_config` registry and is filtered by ACL, not tenant.
+      return withTenantClient(scope, async (client) => {
         await ensureCollectionConfigTable(client);
         const { rows } = await client.query<{
           collection_table: string;
@@ -235,6 +240,10 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
           },
         };
       }
+      // Tenant-neutral by design (ADR 0061): `vs_collection_config` holds the
+      // per-collection ACL/registry row, not tenant data, and has no RLS
+      // policy — so this stays on the plain `withClient` pool path. The
+      // `to_regclass` probe reads the catalog, not rows.
       return withClient(async (client) => {
         await ensureCollectionConfigTable(client);
         const reg = await client.query<{ t: string | null }>(
@@ -295,6 +304,9 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
       const groups = [
         ...new Set(allowedGroups.map((g) => g.trim()).filter(Boolean)),
       ];
+      // Tenant-neutral by design (ADR 0061): writes the per-collection ACL row
+      // in `vs_collection_config`, which carries no tenant data and has no RLS
+      // policy. Authorization is enforced by the admin handler, not by RLS.
       return withClient(async (client) => {
         await ensureCollectionConfigTable(client);
         const res = await client.query(
@@ -333,7 +345,7 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
           },
         };
       }
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const reg = await client.query<{ t: string | null }>(
           `SELECT to_regclass($1) AS t`,
           [`"${table}"`],
@@ -361,7 +373,12 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
           outline: false,
           pages: false,
         };
+        // The statement runs inside the tenant transaction, so a 42703 would
+        // abort it and poison the fallback query (25P02). The SAVEPOINT keeps
+        // the "no v2 columns" answer recoverable, as it was before the
+        // transaction wrapper (ADR 0061).
         try {
+          await client.query("SAVEPOINT stats_capabilities");
           const { rows } = await client.query<{
             chunks: string;
             docs: string;
@@ -375,6 +392,7 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
                FROM "${table}" WHERE ${where}${access.sql}`,
             access.params,
           );
+          await client.query("RELEASE SAVEPOINT stats_capabilities");
           const c = rows[0];
           chunks = c?.chunks ?? "0";
           docs = c?.docs ?? "0";
@@ -386,6 +404,9 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
             pages: parseInt(c?.paged ?? "0", 10) > 0,
           };
         } catch (err) {
+          await client
+            .query("ROLLBACK TO SAVEPOINT stats_capabilities")
+            .catch(() => {});
           if ((err as { code?: string }).code !== "42703") throw err;
           const { rows } = await client.query<{
             chunks: string;
@@ -426,7 +447,7 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
           },
         };
       }
-      return withClient(async (client) => {
+      return withTenantClient(scope, async (client) => {
         const reg = await client.query<{ t: string | null }>(
           `SELECT to_regclass($1) AS t`,
           [`"${table}"`],
@@ -646,7 +667,11 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
           },
         };
       }
-      return withClient(async (client) => {
+      // Admin DDL: dropping a collection removes EVERY tenant's rows for it,
+      // so this maintenance path runs under an explicit operator scope
+      // (ADR 0061). The tenant GUC transaction from `withTenantClient` is the
+      // single transaction — the former inner BEGIN/COMMIT is removed.
+      return withTenantClient(operatorScope(), async (client) => {
         // Resolve which collection-scoped vs_* tables actually exist in this
         // database (the revision tables arrive via migrations, vs_identifiers
         // is created lazily) so the delete neither fails on a missing table
@@ -662,30 +687,23 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
             if (row.present) existingTables.add(row.name);
           }
         }
-        await client.query("BEGIN");
-        try {
-          await client.query(`DROP TABLE IF EXISTS "${table}"`);
-          await client.query(
-            `DELETE FROM vs_collection_config WHERE collection_table = $1`,
-            [table],
-          );
-          await client.query(
-            `DELETE FROM vs_document_assets WHERE collection = $1`,
-            [collection],
-          );
-          // Remove the collection's rows from every other collection-scoped
-          // vs_* table so no orphaned rows keep pointing at the dropped
-          // collection. Tables that don't exist in this DB are skipped.
-          for (const t of COLLECTION_SCOPED_TABLES) {
-            if (!existingTables.has(t)) continue;
-            await client.query(`DELETE FROM ${t} WHERE collection = $1`, [
-              collection,
-            ]);
-          }
-          await client.query("COMMIT");
-        } catch (error) {
-          await client.query("ROLLBACK").catch(() => {});
-          throw error;
+        await client.query(`DROP TABLE IF EXISTS "${table}"`);
+        await client.query(
+          `DELETE FROM vs_collection_config WHERE collection_table = $1`,
+          [table],
+        );
+        await client.query(
+          `DELETE FROM vs_document_assets WHERE collection = $1`,
+          [collection],
+        );
+        // Remove the collection's rows from every other collection-scoped
+        // vs_* table so no orphaned rows keep pointing at the dropped
+        // collection. Tables that don't exist in this DB are skipped.
+        for (const t of COLLECTION_SCOPED_TABLES) {
+          if (!existingTables.has(t)) continue;
+          await client.query(`DELETE FROM ${t} WHERE collection = $1`, [
+            collection,
+          ]);
         }
         ensuredCollections.delete(table);
         ensureCollectionLocks.delete(table);
@@ -730,7 +748,10 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
         };
       }
 
-      return withClient(async (client) => {
+      // Admin DDL: a rename rewrites EVERY tenant's rows, so it runs under an
+      // explicit operator scope (ADR 0061). The wrapper transaction replaces
+      // the former inner BEGIN/COMMIT.
+      return withTenantClient(operatorScope(), async (client) => {
         // Check source exists
         const exists = await client.query<{ exists: boolean }>(
           `SELECT EXISTS (
@@ -796,8 +817,7 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
           }
         }
 
-        await client.query("BEGIN");
-        try {
+        {
           // Rename the table
           await client.query(
             `ALTER TABLE "${oldTable}" RENAME TO "${newTable}"`,
@@ -840,10 +860,6 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
               [newName, oldName],
             );
           }
-          await client.query("COMMIT");
-        } catch (err) {
-          await client.query("ROLLBACK").catch(() => {});
-          throw err;
         }
 
         // Invalidate in-memory caches
@@ -879,7 +895,9 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
           },
         };
       }
-      return withClient(async (client) => {
+      // Admin DDL: the quantization backfill rewrites EVERY tenant's vectors,
+      // so it runs under an explicit operator scope (ADR 0061).
+      return withTenantClient(operatorScope(), async (client) => {
         await ensureCollectionConfigTable(client);
         return enableBinaryQuantization(client, {
           table,
@@ -922,7 +940,10 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
           },
         };
       }
-      return withClient(async (client) => {
+      // Admin DDL: re-tokenizing touches EVERY tenant's rows, so it runs under
+      // an explicit operator scope (ADR 0061). The wrapper transaction
+      // replaces the former inner BEGIN/COMMIT.
+      return withTenantClient(operatorScope(), async (client) => {
         await ensureCollectionConfigTable(client);
         const existing = await loadCollectionMeta(client, table);
         if (existing === null) {
@@ -934,27 +955,20 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
         if (existing.language === lang) {
           return { updated: 0, unchanged: true };
         }
-        await client.query("BEGIN");
-        try {
-          // Re-tokenize every row under the new language. lang is whitelisted
-          // by validateFtsLanguage, so interpolation is safe.
-          const res = await client.query(
-            `UPDATE "${table}" SET ts_search = ${ftsSearchRecomputeSql(lang)}`,
-          );
-          await client.query(
-            `UPDATE vs_collection_config
-                SET fts_language = $1, updated_at = NOW()
-              WHERE collection_table = $2`,
-            [lang, table],
-          );
-          await client.query("COMMIT");
-          // Keep the in-memory cache consistent with the persisted change.
-          ensuredCollections.set(table, { ...existing, language: lang });
-          return { updated: res.rowCount ?? 0, unchanged: false };
-        } catch (err) {
-          await client.query("ROLLBACK").catch(() => {});
-          throw err;
-        }
+        // Re-tokenize every row under the new language. lang is whitelisted
+        // by validateFtsLanguage, so interpolation is safe.
+        const res = await client.query(
+          `UPDATE "${table}" SET ts_search = ${ftsSearchRecomputeSql(lang)}`,
+        );
+        await client.query(
+          `UPDATE vs_collection_config
+              SET fts_language = $1, updated_at = NOW()
+            WHERE collection_table = $2`,
+          [lang, table],
+        );
+        // Keep the in-memory cache consistent with the persisted change.
+        ensuredCollections.set(table, { ...existing, language: lang });
+        return { updated: res.rowCount ?? 0, unchanged: false };
       });
     },
   };

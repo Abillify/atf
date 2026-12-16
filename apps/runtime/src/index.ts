@@ -22,7 +22,7 @@
  */
 
 import { getFlowLoadFailures } from "./graph/flow-parser/validate.js";
-import { loadConfig, checkCompliancePolicyRequirement, checkProductionReadiness } from "./config/index.js";
+import { loadConfig, checkApprovalRuleFindings, checkCompliancePolicyRequirement, checkProductionReadiness } from "./config/index.js";
 import { buildOperatorAuthentication } from "./bootstrap/operator-auth.js";
 import { createFlowParserService } from "./graph/flow-parser.js";
 import {
@@ -57,12 +57,19 @@ import {
 import { createStudioTestRegistry } from "./graph/flow-registry-studio.js";
 import { createAbManager, type AbManager } from "./graph/flow-ab.js";
 import { createToolAuthzLoader } from "./graph/tool-authz-loader.js";
+import {
+  approverRuleIdentityView,
+  buildApprovalRuleScanInput,
+  scanApprovalRules,
+} from "./graph/approval-rule-scan.js";
 import { loadCedar } from "./graph/cedar/cedar-engine.js";
 import { loadAgentProfiles } from "./external-agents/config.js";
 import { buildContentTrustLookup } from "./graph/graph-engine/handler-factories.js";
 import { AgentSessions } from "./external-agents/session.js";
 import { createFlowMcpServer } from "./mcp/flow-mcp-server.js";
 import { initRuntimeEgress } from "./security/egress.js";
+import { findTsaEgressViolations } from "./security/tsa-egress.js";
+import { startRuntimeTlsListener } from "./server/tls-listener.js";
 // ── Bootstrap modules ─────────────────────────────────────────────────────
 import { buildPersistence } from "./bootstrap/persistence.js";
 import { withPiiVault } from "./graph/pii-vault-engine.js";
@@ -90,6 +97,14 @@ import {
 } from "./receipts/transparency-log.js";
 import { PostgresTransparencyLog } from "./receipts/postgres-transparency-log.js";
 import { createTreeHeadSealer } from "./receipts/tree-head-sealer.js";
+import {
+  aibomContentDigest,
+  aibomSerialNumberFromDigest,
+  buildFlowAibom,
+  extractPromptOriginsFromSource,
+} from "./compliance/aibom.js";
+import { COMPLIANCE_NONE_MARKER, sha256Canonical } from "./receipts/receipt-builder.js";
+import { computeFlowDigest } from "./graph/flow-revision.js";
 import { buildObservability } from "./bootstrap/observability.js";
 import { buildCache } from "./bootstrap/cache.js";
 import { buildMcp } from "./bootstrap/mcp.js";
@@ -116,6 +131,15 @@ import { closeEndpointLoadShared } from "./graph/endpoint-load.js";
 import { adaptiveRoutingRefusal } from "./graph/adaptive-governance.js";
 import { adaptiveRouter } from "./graph/adaptive-router.js";
 import { startApprovalBacklogWatcher } from "./alerting/approval-backlog-watcher.js";
+import {
+  buildPostureReport,
+  formatPostureStartupLine,
+  postureCriticalFailures,
+  postureMinScoreViolation,
+} from "./compliance/posture.js";
+import { createPeerPostureChecker } from "./observability/peer-posture.js";
+import { createPeerVersionsChecker } from "./observability/peer-versions.js";
+import { SERVICE_CONTRACTS, SERVICE_VERSION } from "./service-info.js";
 import { AdaptivePersistence, PostgresAdaptiveStateStore } from "./graph/adaptive-store.js";
 
 if (import.meta.main) {
@@ -131,13 +155,33 @@ if (import.meta.main) {
   // 1b. Egress_Guard (Req 7.1, 7.2): every outbound HTTP call goes through
   // this guard. Private/loopback targets need an explicit host exception in
   // EGRESS_ALLOW_PRIVATE_HOSTS; loopback exceptions only apply in development.
+  // TSA hosts (ADR 0068): the hosts named in TSA_URLS are added to the
+  // allowlist at composition time, so enabling timestamping never requires a
+  // duplicate EGRESS_ALLOWED_HOSTS entry. Unset TSA_URLS changes nothing.
+  const tsaHosts = (config.tsaUrls ?? [])
+    .map((u) => {
+      try {
+        return new URL(u).hostname;
+      } catch {
+        return "";
+      }
+    })
+    .filter((h) => h.length > 0);
   initRuntimeEgress({
     allowedPrivateHosts: config.egressAllowPrivateHosts ?? [],
-    allowedHosts: config.egressAllowedHosts ?? [],
+    allowedHosts: [...(config.egressAllowedHosts ?? []), ...tsaHosts],
     maxResponseBytes: config.egressMaxResponseBytes,
     timeoutMs: config.egressTimeoutMs,
     allowLoopback: (config.appEnv ?? "development") !== "production",
+    // Client mTLS toward Gate/Search & co (ADR 0070). Unset keeps
+    // the platform default trust store with no client certificate.
+    clientTls: config.clientTls ?? null,
   });
+  // Timestamping misconfiguration is visible but never fatal (ADR 0068): anchors
+  // simply stay unstamped when a TSA URL cannot pass the guard.
+  for (const violation of findTsaEgressViolations(config.tsaUrls ?? [])) {
+    console.warn(`[egress] TSA URL will be blocked by the egress guard: ${violation}`);
+  }
 
   // 2. Logger + tracer
   const logger = createLogger(config.logLevel);
@@ -263,6 +307,7 @@ if (import.meta.main) {
     auditAnchor,
     auditForwarder,
     evidenceKey,
+    tsaStamper,
   } = obs;
 
   // 7. Node-type handler plugins (before flow parsing so plugin types are known)
@@ -523,10 +568,84 @@ if (import.meta.main) {
   }
 
   // 8. MCP
-  const { mcpWrapper, knownToolIds, toolGroupSummarizer } = await buildMcp(
-    config,
-    logger,
-  );
+  const { mcpWrapper, knownToolIds, toolGroupSummarizer, toolInventory } =
+    await buildMcp(config, logger);
+
+  // 8b. Approver-rule production scan (ADR 0060 point 8).
+  // Needs the loaded flows and the discovered tool inventory, so it runs
+  // here — after the parser and MCP — rather than in the config-only gate.
+  // A finding marked fatal (load error: `{min:n}` without a gate or shared
+  // store in production, unsatisfiable scope; or the tainted-write finding
+  // under APPROVAL_ENFORCEMENT_LEVEL=strict) aborts the start like any other
+  // readiness failure.
+  // Latest approver-rule scan result, exposed to the posture report.
+  // Undefined until the startup scan below has run.
+  let approverRuleScan:
+    { fatalCount: number; warningCount: number; details: readonly string[] }
+    | undefined;
+  {
+    const authzDescription = toolAuthzLoader.engine.active
+      ? toolAuthzLoader.engine.describe()
+      : undefined;
+    const findings = scanApprovalRules(
+      buildApprovalRuleScanInput({
+        config,
+        flows: flowRegistry.list(),
+        toolAuthzRules: (authzDescription?.rules ?? [])
+          .filter((r) => r.approval !== undefined)
+          .map((r) => ({
+            ruleId: r.id,
+            tool: r.tool,
+            approval: r.approval,
+          })),
+        toolInventory,
+      }),
+    );
+    const ruleReadiness = checkApprovalRuleFindings(findings);
+    // the posture report surfaces the same findings the gate above
+    // judges, so an auditor sees them on GET /monitoring/posture too.
+    approverRuleScan = {
+      fatalCount: ruleReadiness.fatal.length,
+      warningCount: ruleReadiness.warnings.length,
+      details: [...ruleReadiness.fatal, ...ruleReadiness.warnings].slice(0, 5),
+    };
+    for (const w of ruleReadiness.warnings)
+      logger.warn(`Readiness warning: ${w}`);
+    if (ruleReadiness.fatal.length > 0) {
+      for (const f of ruleReadiness.fatal)
+        logger.error(`Readiness failure: ${f}`);
+      logger.error(
+        "Refusing to start: the approver rules of the loaded flows cannot be " +
+          "enforced in this deployment (see the failures above).",
+      );
+      process.exit(1);
+    }
+  }
+
+  // The ADR 0060 effective approver-rule identity (ADR 0069): the
+  // canonical view the AI-BOM `approver-rules` component digests, built from
+  // the same state the production scan above judges. Rebuilt per call so a
+  // flow reload or tool-authz hot-reload changes the digest immediately; the
+  // identity depends on the declared configuration only (empty inventory),
+  // so MCP reconnections never move it.
+  const getApproverRuleIdentity = (): unknown =>
+    approverRuleIdentityView(
+      buildApprovalRuleScanInput({
+        config,
+        flows: flowRegistry.list(),
+        toolAuthzRules: toolAuthzLoader.engine.active
+          ? toolAuthzLoader.engine
+              .describe()
+              .rules.filter((r) => r.approval !== undefined)
+              .map((r) => ({
+                ruleId: r.id,
+                tool: r.tool,
+                approval: r.approval,
+              }))
+          : [],
+        toolInventory,
+      }),
+    );
 
   // 9. JWT + operator auth
   const {
@@ -873,6 +992,9 @@ if (import.meta.main) {
       database,
       receiptSigningKey.privateKey,
       receiptSigningKey.kid,
+      // Sealed heads are RFC 3161 stamped when TSA_URLS is set;
+      // a disabled stamper leaves every head byte-identical (ADR 0068).
+      tsaStamper,
     );
     await shared.refresh();
     logger.info("Decision-receipt transparency log shared via receipt_log", {
@@ -884,6 +1006,8 @@ if (import.meta.main) {
     transparencyLog = new InMemoryTransparencyLog(
       receiptSigningKey.privateKey,
       receiptSigningKey.kid,
+      undefined,
+      tsaStamper,
     );
   }
   // Periodic signed tree heads (Req 15.3): sealed on the audit-anchor
@@ -897,6 +1021,98 @@ if (import.meta.main) {
         )
       : undefined;
   treeHeadSealer?.start();
+  // Audit anchors become transparency-log entries (ADR 0068 (b)):
+  // the witness, the sealed heads and the consistency proofs then cover both
+  // artifact kinds. Mirroring is additive — a failed append never affects
+  // anchoring — and idempotent per anchor, so the catch-up below cannot
+  // duplicate. Without a transparency log (no receipt key) nothing changes.
+  if (transparencyLog !== undefined && auditAnchor !== undefined) {
+    const log = transparencyLog;
+    auditAnchor.onAnchored(async (anchor) => {
+      await log.appendAuditAnchor({
+        uptoId: anchor.uptoId,
+        tipHash: anchor.tipHash,
+        anchoredAt: anchor.anchoredAt,
+      });
+    });
+    const lastAnchor = auditAnchor.status().latest;
+    if (lastAnchor !== undefined) {
+      void log
+        .appendAuditAnchor({
+          uptoId: lastAnchor.uptoId,
+          tipHash: lastAnchor.tipHash,
+          anchoredAt: lastAnchor.anchoredAt,
+        })
+        .catch(() => {
+          // The next anchor retries; anchoring itself is unaffected.
+        });
+    }
+  }
+  // AI-BOM binding for the receipts (ADR-0069 D6): the content digest of the
+  // AI-BOM of the flow revision in force, so `atf-verify --aibom --receipt`
+  // can check a presented AI-BOM against a receipt. Mirrors the inputs of the
+  // delivery route (`GET /admin/flows/:id/aibom`) so both produce the same
+  // digest for the same revision. Cached per (flow digest, compliance hash) —
+  // the inputs that can change at runtime; the embedding config is fixed at
+  // startup and prompt content changes move the flow digest. Best-effort:
+  // errors degrade to no binding instead of failing receipt issuance.
+  // Assumption: the composite registry (DB-published overrides file)
+  // is the revision the engine executes; the route's draft fallback is the
+  // editor's unpublished state, which the engine never runs.
+  const aibomDigestCache = new Map<string, string>();
+  const getAibomDigest = (flowId: string): string | undefined => {
+    try {
+      const flow = flowRegistry.get(flowId);
+      if (flow === undefined) return undefined;
+      const flowDigest = computeFlowDigest(flow);
+      const policy = compliancePolicyLoaderRef?.policy;
+      const complianceHash =
+        policy === undefined ? COMPLIANCE_NONE_MARKER : sha256Canonical(policy);
+      // the approver-rule identity is a build input of the digest,
+      // so it is part of the cache key too — a tool-authz hot-reload must
+      // not serve a stale binding.
+      const approverRules = getApproverRuleIdentity();
+      const approverRulesHash = sha256Canonical(approverRules);
+      const cacheKey = `${flowDigest}|${complianceHash}|${approverRulesHash}`;
+      const cached = aibomDigestCache.get(cacheKey);
+      if (cached !== undefined) return cached;
+      const sourceDef = fileRegistry.getSource?.(flowId)?.definition;
+      const promptPaths =
+        sourceDef === undefined
+          ? undefined
+          : extractPromptOriginsFromSource(sourceDef);
+      const digest = aibomContentDigest(
+        buildFlowAibom({
+          flow,
+          // Excluded from the content digest (ADR-0069 D6); fixed so a cache
+          // miss rebuilds the same digest.
+          timestamp: "1970-01-01T00:00:00.000Z",
+          serialNumber: aibomSerialNumberFromDigest(flowDigest),
+          ...(promptPaths !== undefined ? { promptPaths } : {}),
+          ...(config.embeddingModel !== undefined
+            ? {
+                embedding: {
+                  model: config.embeddingModel.model,
+                  ...(config.embeddingExpectedDimension !== undefined
+                    ? { dimension: config.embeddingExpectedDimension }
+                    : {}),
+                },
+              }
+            : {}),
+          policies: {
+            compliance: complianceHash,
+            approverRules,
+          },
+        }),
+      );
+      // Revisions churn with every editor publish; keep the cache bounded.
+      if (aibomDigestCache.size > 256) aibomDigestCache.clear();
+      aibomDigestCache.set(cacheKey, digest);
+      return digest;
+    } catch {
+      return undefined;
+    }
+  };
   const receiptDeps =
     receiptSigningKey !== undefined
       ? {
@@ -907,6 +1123,7 @@ if (import.meta.main) {
           getToolAuthzHash: () => toolAuthzLoader.engine.policyHash(),
           getCompliancePolicy: () => compliancePolicyLoaderRef?.policy,
           getFlowDefinition: (id: string) => flowRegistry.get(id),
+          getAibomDigest,
           ...(piiVault !== undefined ? { vault: piiVault } : {}),
           ...(approvalGate !== undefined ? { approvalGate } : {}),
           transparencyLog,
@@ -938,6 +1155,11 @@ if (import.meta.main) {
         ? {
             contentLoggingResolver: createContentLoggingResolver(tenantStore),
           }
+        : {}),
+      // the Rocket.Chat approval notification uses the same
+      // message catalog (language) as the in-chat approval widget.
+      ...(config.approvalMessageLocale !== undefined
+        ? { approvalMessageLocale: config.approvalMessageLocale }
         : {}),
       logger,
     });
@@ -1193,8 +1415,54 @@ if (import.meta.main) {
             : {}),
         })
       : undefined;
+  // ADR 0066 decision 4: peer version check. Probes each configured peer's
+  // health endpoint at startup and on an interval (unref'd, timeout-bounded,
+  // through the Egress_Guard). The first probe runs in the background — a peer
+  // that is down must not delay startup; readiness reports the check as
+  // pending until it completes.
+  const peerVersions =
+    (config.peerHealthUrls ?? []).length > 0
+      ? createPeerVersionsChecker({
+          own: { version: SERVICE_VERSION, contracts: SERVICE_CONTRACTS },
+          urls: config.peerHealthUrls ?? [],
+          timeoutMs: config.peerProbeTimeoutMs,
+          intervalMs: config.peerCheckIntervalMs,
+          logger,
+        })
+      : undefined;
+  if (peerVersions !== undefined) {
+    void peerVersions.refresh();
+    peerVersions.start();
+    logger.info("Peer version check enabled (ADR 0066)", {
+      peers: (config.peerHealthUrls ?? []).length,
+      intervalMs: config.peerCheckIntervalMs ?? 300_000,
+    });
+  }
+  // peer posture probe. Polls each configured peer's
+  // /health/posture endpoint (service-authenticated) so the posture score
+  // rates the deployment, not only this process. Same lifecycle rules as the
+  // version check above: background first probe, unref'd interval.
+  const peerPosture =
+    (config.posturePeerUrls ?? []).length > 0
+      ? createPeerPostureChecker({
+          targets: config.posturePeerUrls ?? [],
+          timeoutMs: config.posturePeerProbeTimeoutMs,
+          intervalMs: config.posturePeerIntervalMs,
+          logger,
+        })
+      : undefined;
+  if (peerPosture !== undefined) {
+    void peerPosture.refresh();
+    peerPosture.start();
+    logger.info("Peer posture check enabled", {
+      peers: (config.posturePeerUrls ?? []).length,
+      intervalMs: config.posturePeerIntervalMs ?? 300_000,
+    });
+  }
+
   await registerInferenceRoutes({
     ...(agentSessions !== undefined ? { agentSessions } : {}),
+    ...(peerVersions !== undefined ? { peerVersions: () => peerVersions.report() } : {}),
     app,
     config,
     logger,
@@ -1253,9 +1521,20 @@ if (import.meta.main) {
     ...(piiVault !== undefined ? { piiVault } : {}),
     // Evidence-chain JWKS (ADR 0030).
     ...(evidenceKey !== undefined ? { evidenceKey } : {}),
+    // AG-UI resume runs observe the approval gate (ADR 0072 decision 4).
+    ...(approvalGate !== undefined ? { approvalGate } : {}),
   });
   const { optimizerScheduler, triggerScheduler } =
     await registerManagementRoutes({
+      ...(peerVersions !== undefined
+        ? { peerVersions: () => peerVersions.report() }
+        : {}),
+      ...(peerPosture !== undefined
+        ? { peerPosture: () => peerPosture.report() }
+        : {}),
+      ...(approverRuleScan !== undefined
+        ? { approverRules: () => approverRuleScan }
+        : {}),
       app,
       config,
       logger,
@@ -1285,6 +1564,7 @@ if (import.meta.main) {
       assistantsResult,
       mcpWrapper,
       knownToolIds,
+      toolInventory,
       flowParserService,
       providerKeyPool,
       providerCircuitBreaker: _engineResult.providerCircuitBreaker,
@@ -1341,14 +1621,78 @@ if (import.meta.main) {
     for (const f of complianceReadiness.fatal) logger.error(`Readiness failure: ${f}`);
     process.exit(1);
   }
-  // 14. HTTP Server
-  const server = Bun.serve({
+  // the posture report built from the current runtime facts.
+  // Used for the one-line startup summary and, via the metrics probe, for
+  // `atf_posture_score` / `atf_posture_check` on every /metrics render — the
+  // same report the monitoring route serves (same function, no second
+  // algorithm). Peers that have not answered their first probe yet show up as
+  // the warn the peer checker already reports, never as a startup failure.
+  const currentPostureReport = () => {
+    const approverRules = approverRuleScan;
+    return buildPostureReport(config, {
+      compliancePolicyLoaded: compliancePolicyLoaderRef?.policy !== undefined,
+      flowLoadFailures: getFlowLoadFailures().length,
+      ...(peerVersions !== undefined
+        ? { peerVersions: peerVersions.report() }
+        : {}),
+      ...(peerPosture !== undefined ? { peerPosture: peerPosture.report() } : {}),
+      ...(approverRules !== undefined ? { approverRules } : {}),
+    });
+  };
+  metrics.setPostureProbe?.(currentPostureReport);
+  {
+    const startupReport = currentPostureReport();
+    logger.info(formatPostureStartupLine(startupReport), {
+      score: startupReport.score,
+      status: startupReport.status,
+      criticalFailures: postureCriticalFailures(startupReport),
+    });
+    // POSTURE_MIN_SCORE (empty default) turns the score into a
+    // startup gate. Production refuses to start below the threshold — the
+    // same fail-closed posture as the readiness gates above; outside
+    // production the same shortfall is a warning so dev/staging keep booting.
+    const violation = postureMinScoreViolation(
+      startupReport,
+      config.postureMinScore,
+    );
+    if (violation !== null) {
+      if (config.appEnv === "production") {
+        logger.error(
+          `Refusing to start: ${violation}. Fix the failing posture checks ` +
+            `(see GET /monitoring/posture) or lower POSTURE_MIN_SCORE.`,
+          { score: startupReport.score, minScore: config.postureMinScore },
+        );
+        process.exit(1);
+      }
+      logger.warn(`${violation} (warning only outside the production profile)`);
+    }
+  }
+  // 14. HTTP Server — plain HTTP by default; TLS_CERT_FILE + TLS_KEY_FILE
+  // switch the listener to HTTPS, TLS_CLIENT_CA_FILE additionally requires
+  // client certificates (mTLS, ADR 0070). Bun.serve reads its TLS material
+  // once and has no setSecureContext, so the listener swaps the whole server
+  // when the certificate files change (ADR 0070 (b)).
+  const listener = startRuntimeTlsListener({
     port: config.port,
     fetch: app.fetch,
     idleTimeout: 0,
+    tls: config.tls ?? null,
+    onReloaded: () => logger.info("TLS certificate reloaded"),
+    onReloadError: (error) =>
+      logger.error(
+        `TLS certificate reload failed, keeping the previous certificate: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      ),
   });
   logger.info("Server listening", {
     port: config.port,
+    tls: config.tls !== null && config.tls !== undefined,
+    mtls:
+      config.tls !== null &&
+      config.tls !== undefined &&
+      config.tls.clientCaFile !== null &&
+      config.tls.clientCaFile !== undefined,
     monitoringTransport: config.monitoringTransport,
     flows: flowRegistry.list().map((f) => f.id),
     jwtVerification: jwtVerifier.enabled,
@@ -1400,6 +1744,10 @@ if (import.meta.main) {
       // Write the last adaptive-routing changes before the database closes.
       () => adaptivePersistence?.stop(),
       () => stopApprovalBacklogWatcher?.(),
+      // ADR 0066: stop the peer version probe interval.
+      () => peerVersions?.stop(),
+      // stop the peer posture probe interval.
+      () => peerPosture?.stop(),
       // Flush any batched-but-not-yet-written node_events rows BEFORE closing
       // the database connection, so a shutdown during an open batch window
       // does not silently drop the tail of the audit trail.
@@ -1445,7 +1793,7 @@ if (import.meta.main) {
         /* ignore */
       }
     }
-    server.stop(true);
+    listener.stop(true);
     logger.info("Shutdown complete");
     process.exit(0);
   };

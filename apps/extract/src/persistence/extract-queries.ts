@@ -1378,23 +1378,31 @@ export function allAssetOutboxQuery(jobId: string): Query {
 
 // ─── uploads ─────────────────────────────────────────────────────────────
 
-/** Open a resumable upload session. */
+/**
+ * Open a resumable upload session. `created_by_tenant` records the owning
+ * tenant for row level security (ADR 0061) — the same column the
+ * `atf_tenant_isolation` policy matches, so a session opened under tenant A
+ * is invisible to tenant B's queries.
+ */
 export function insertUploadQuery(row: {
 	upload_id: string;
 	reference: string;
 	expected_sha256?: string | null;
 	size?: number | null;
+	created_by_tenant?: string | null;
 }): Query {
 	return {
 		text: `
-      INSERT INTO ${EXTRACT_SCHEMA}.uploads (upload_id, reference, expected_sha256, size)
-      VALUES ($1, $2, $3, $4)
+      INSERT INTO ${EXTRACT_SCHEMA}.uploads
+             (upload_id, reference, expected_sha256, size, created_by_tenant)
+      VALUES ($1, $2, $3, $4, $5)
       RETURNING *`,
 		values: [
 			row.upload_id,
 			row.reference,
 			row.expected_sha256 ?? null,
 			row.size ?? null,
+			row.created_by_tenant ?? null,
 		],
 	};
 }
@@ -1659,6 +1667,7 @@ export function remainingSourceRefsQuery(digests: string[]): Query {
  * to decide claimed / replay / mismatch / in-flight / terminal.
  */
 export function claimErasureLedgerQuery(
+	tenantId: string,
 	key: string,
 	fingerprint: string,
 	ttlMs: number,
@@ -1666,9 +1675,9 @@ export function claimErasureLedgerQuery(
 	return {
 		text: `
       INSERT INTO ${EXTRACT_SCHEMA}.erasure_ledger
-             (key, fingerprint, state, updated_at, expires_at)
-      VALUES ($1, $2, 'pending', NOW(), NOW() + ($3 * interval '1 millisecond'))
-      ON CONFLICT (key) DO UPDATE
+             (tenant_id, key, fingerprint, state, updated_at, expires_at)
+      VALUES ($1, $2, $3, 'pending', NOW(), NOW() + ($4 * interval '1 millisecond'))
+      ON CONFLICT (tenant_id, key) DO UPDATE
          SET fingerprint = EXCLUDED.fingerprint,
              state = 'pending',
              result = NULL,
@@ -1676,18 +1685,19 @@ export function claimErasureLedgerQuery(
              expires_at = EXCLUDED.expires_at
        WHERE ${EXTRACT_SCHEMA}.erasure_ledger.expires_at <= NOW()
       RETURNING key, fingerprint, state, result, updated_at, (xmax = 0) AS inserted`,
-		values: [key, fingerprint, ttlMs],
+		values: [tenantId, key, fingerprint, ttlMs],
 	};
 }
 
 /** Read the current ledger row for a key (after a conflict produced no row). */
-export function getErasureLedgerQuery(key: string): Query {
+export function getErasureLedgerQuery(tenantId: string, key: string): Query {
 	return {
 		text: `
       SELECT key, fingerprint, state, result, updated_at, expires_at
         FROM ${EXTRACT_SCHEMA}.erasure_ledger
-       WHERE key = $1`,
-		values: [key],
+       WHERE tenant_id = $1
+         AND key = $2`,
+		values: [tenantId, key],
 	};
 }
 
@@ -1697,6 +1707,7 @@ export function getErasureLedgerQuery(key: string): Query {
  * re-claimed by a different request shape) refuses the update.
  */
 export function transitionErasureLedgerQuery(
+	tenantId: string,
 	key: string,
 	fingerprint: string,
 	state: string,
@@ -1706,15 +1717,17 @@ export function transitionErasureLedgerQuery(
 	return {
 		text: `
       UPDATE ${EXTRACT_SCHEMA}.erasure_ledger
-         SET state = $3,
-             result = $4::jsonb,
+         SET state = $4,
+             result = $5::jsonb,
              updated_at = NOW(),
-             expires_at = NOW() + ($5 * interval '1 millisecond')
-       WHERE key = $1
-         AND fingerprint = $2
+             expires_at = NOW() + ($6 * interval '1 millisecond')
+       WHERE tenant_id = $1
+         AND key = $2
+         AND fingerprint = $3
          AND state IN ('pending', 'running')
       RETURNING key, state`,
 		values: [
+			tenantId,
 			key,
 			fingerprint,
 			state,

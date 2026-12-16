@@ -22,7 +22,7 @@
 
 import type { MiddlewareHandler } from "hono";
 import { createMiddleware } from "hono/factory";
-import { getConnInfo } from "hono/bun";
+import { getConnInfo } from "@hono/bun";
 import crypto from "node:crypto";
 import {
   AUTH_PRINCIPAL_KEY,

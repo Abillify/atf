@@ -5,6 +5,9 @@
  * Integration tests for the compliance / data-retention admin routes.
  */
 
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it, expect } from "bun:test";
 import { Hono } from "hono";
 import { createComplianceRouter } from "../compliance.js";
@@ -51,7 +54,9 @@ class FakeTarget implements RetentionTarget {
   };
 }
 
-function buildApp() {
+function buildApp(
+  extra: Partial<Parameters<typeof createComplianceRouter>[0]> = {},
+) {
   const target = new FakeTarget("snapshots");
   const auditLog = new InMemoryAuditLog();
   const retention = new RetentionService([target], {
@@ -60,7 +65,12 @@ function buildApp() {
   const app = new Hono();
   app.route(
     "/",
-    createComplianceRouter({ retention, operatorAuth: adminAuth, auditLog }),
+    createComplianceRouter({
+      retention,
+      operatorAuth: adminAuth,
+      auditLog,
+      ...extra,
+    }),
   );
   return { app, target, auditLog };
 }
@@ -668,6 +678,41 @@ describe("GET /admin/compliance/dossier", () => {
       headers: { Authorization: "Bearer viewer-tok" },
     });
     expect(res.status).toBe(401);
+  });
+
+  it("embeds a readable Cedar verify report and skips an unreadable one", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "atf-smt-report-"));
+    const good = join(dir, "report.json");
+    writeFileSync(
+      good,
+      JSON.stringify({
+        format: "atf-cedar-verify-report/1",
+        solver: "z3",
+        verdict: "holds",
+        results: [{ id: "a#1", invariant: "a", status: "holds" }],
+        signature: { alg: "EdDSA", kid: "kid-9", value: "sig-9" },
+      }),
+      "utf-8",
+    );
+    const { app } = buildApp({ cedarVerifyReportPath: good });
+    const res = await app.request("/admin/compliance/dossier", {
+      headers: { Authorization: "Bearer admin-tok" },
+    });
+    const body = (await res.json()) as {
+      cedarSmtVerification?: { signature?: { kid: string } };
+    };
+    expect(body.cedarSmtVerification?.signature?.kid).toBe("kid-9");
+
+    // A foreign/unparsable report must skip the section, never fail the dossier.
+    const bad = join(dir, "bad.json");
+    writeFileSync(bad, "{ not json", "utf-8");
+    const { app: appBad } = buildApp({ cedarVerifyReportPath: bad });
+    const resBad = await appBad.request("/admin/compliance/dossier", {
+      headers: { Authorization: "Bearer admin-tok" },
+    });
+    expect(resBad.status).toBe(200);
+    const bodyBad = (await resBad.json()) as { cedarSmtVerification?: unknown };
+    expect(bodyBad.cedarSmtVerification).toBeUndefined();
   });
 });
 

@@ -37,12 +37,21 @@ import type { Logger } from "../observability/logger.js";
 import { createRedisClient } from "../util/redis-client.js";
 import type {
   ApprovalDecision,
+  ApprovalDecisionOutcome,
   ApprovalListener,
+  ApprovalProgressListener,
   ApprovalRegistry,
   ApprovalRequest,
   PendingApproval,
   ResolvedApproval,
 } from "./approval-gate.js";
+import {
+  approvalRejectionMessage,
+  approvalRequesterOf,
+  voteFromDecision,
+} from "./approval-gate.js";
+import { type ApprovalVote, acceptVote } from "./approver-quorum.js";
+import type { ApproverRule } from "./approver-rule.js";
 
 // ---------------------------------------------------------------------------
 // Redis client surface
@@ -71,7 +80,35 @@ const RESOLVED_TTL_SECONDS = 3600;
 interface ResolveMessage {
   id: string;
   decision: ApprovalDecision;
+  /** Every recorded vote when a quorum settled the approval (ADR 0060). */
+  votes?: ApprovalVote[];
 }
+
+/**
+ * Atomically appends one vote to the mirrored pending (ADR 0060 point 9):
+ * the guard rejects the write when another replica appended in the meantime,
+ * so concurrent voters on different replicas never overwrite each other and
+ * the caller can re-evaluate against the fresh state. KEYS[1] is the pending
+ * mirror; ARGV[1] the expected vote count before the append, ARGV[2] the
+ * vote JSON. Reply: {0} unknown, {2} contention, {1, updated-pending}.
+ */
+const APPEND_VOTE_SCRIPT = `local raw = redis.call('GET', KEYS[1])
+if not raw then return {0, ''} end
+local ok, pending = pcall(cjson.decode, raw)
+if not ok or type(pending) ~= 'table' then return {0, ''} end
+local cur = pending['decisions']
+local n = (type(cur) == 'table') and #cur or 0
+if n ~= tonumber(ARGV[1]) then return {2, ''} end
+if type(cur) ~= 'table' then pending['decisions'] = {} end
+table.insert(pending['decisions'], cjson.decode(ARGV[2]))
+local ttl = redis.call('TTL', KEYS[1])
+local encoded = cjson.encode(pending)
+if ttl > 0 then
+  redis.call('SET', KEYS[1], encoded, 'EX', ttl)
+else
+  redis.call('SET', KEYS[1], encoded)
+end
+return {1, encoded}`;
 
 // ---------------------------------------------------------------------------
 // Distributed registry
@@ -80,8 +117,19 @@ interface ResolveMessage {
 export class DistributedApprovalRegistry implements ApprovalRegistry {
   readonly enabled: boolean;
   readonly globalPatterns: readonly string[];
+  readonly serviceDefaultRule?: ApproverRule;
   readonly timeoutMs: number;
   private subscribed = false;
+  /**
+   * Progress hook. Kept here in addition to the local registry:
+   * votes admitted through the Redis mirror settle into the mirror, and
+   * `syncVotes` updates the owner's record silently — so the partial-quorum
+   * notification fires here, on the replica that admitted the vote. On a
+   * single-replica deployment (or when this replica owns the stream) that is
+   * the replica holding the SSE connection; elsewhere the listener simply has
+   * no stream for the execution and does nothing.
+   */
+  private progressListener: ApprovalProgressListener | undefined;
 
   constructor(
     private readonly local: ApprovalRegistry,
@@ -91,6 +139,7 @@ export class DistributedApprovalRegistry implements ApprovalRegistry {
   ) {
     this.enabled = local.enabled;
     this.globalPatterns = local.globalPatterns;
+    this.serviceDefaultRule = local.serviceDefaultRule;
     this.timeoutMs = local.timeoutMs;
   }
 
@@ -107,8 +156,12 @@ export class DistributedApprovalRegistry implements ApprovalRegistry {
         }
         // Settle the local waiter if THIS replica owns it. resolve() is
         // idempotent (false when unknown/already settled), so replicas that do
-        // not own the waiter simply ignore the broadcast.
-        const settled = this.local.resolve(msg.id, msg.decision);
+        // not own the waiter simply ignore the broadcast. A quorum broadcast
+        // carries every vote so the owner's evidence is complete.
+        const settled =
+          msg.votes !== undefined && this.local.settleWithVotes !== undefined
+            ? this.local.settleWithVotes(msg.id, msg.decision, msg.votes)
+            : this.local.resolve(msg.id, msg.decision);
         if (settled === true) void this.removeMirror(msg.id);
       });
       this.subscribed = true;
@@ -174,12 +227,151 @@ export class DistributedApprovalRegistry implements ApprovalRegistry {
       id,
       approved: decision.approved,
       ...(mirrored.tool !== undefined ? { tool: mirrored.tool } : {}),
-      ...(decision.signature !== undefined ? { signature: decision.signature } : {}),
+      ...(decision.signature !== undefined
+        ? { signature: decision.signature }
+        : {}),
       ...(decision.by !== undefined ? { by: decision.by } : {}),
       decidedAt: new Date().toISOString(),
     });
     await this.publishResolution(id, decision);
     return true;
+  }
+
+  /**
+   * One decision attempt under the pending rule (ADR 0060). The
+   * Redis mirror is the cluster's vote store: the attempt is checked against
+   * the mirrored votes with the same pure logic as the local gate, then the
+   * vote is appended atomically (Lua, guarded by the expected vote count), so
+   * voters hitting different replicas all count and none counts twice. When
+   * the quorum settles, the owner's waiter is settled — directly when this
+   * replica owns it, otherwise over the resolution broadcast, which carries
+   * every vote for the receipt. A mirror that vanished (Redis down) falls
+   * back to the local registry; a lost append race answers 503 so the
+   * reviewer retries against the fresh state.
+   */
+  async submitDecision(
+    id: string,
+    decision: ApprovalDecision,
+  ): Promise<ApprovalDecisionOutcome> {
+    const mirrored = await this.readMirror(id);
+    if (mirrored === undefined) {
+      // Unknown id or Redis unavailable — the local registry decides, which
+      // keeps the single-replica behaviour fail-soft.
+      return this.local.submitDecision(id, decision);
+    }
+    const rule = mirrored.rule ?? { approvers: "self" as const, scopes: [] };
+    const requester = approvalRequesterOf(mirrored);
+    const prior = mirrored.decisions ?? [];
+    const vote = voteFromDecision(decision, new Date().toISOString());
+    const acceptance = acceptVote({ rule, requester, decisions: prior }, vote);
+    if (!acceptance.accepted) {
+      return {
+        status: "rejected",
+        httpStatus: acceptance.httpStatus,
+        code: acceptance.code,
+        message: approvalRejectionMessage(acceptance.code),
+      };
+    }
+    const appended = await this.appendVote(id, vote, prior.length);
+    if (appended === undefined) {
+      const again = await this.readMirror(id);
+      if (again === undefined) return { status: "unknown" };
+      const recheck = acceptVote(
+        { rule, requester, decisions: again.decisions ?? [] },
+        vote,
+      );
+      if (!recheck.accepted) {
+        return {
+          status: "rejected",
+          httpStatus: recheck.httpStatus,
+          code: recheck.code,
+          message: approvalRejectionMessage(recheck.code),
+        };
+      }
+      return {
+        status: "rejected",
+        httpStatus: 503,
+        code: "contention",
+        message: "Another decision arrived at the same moment — please retry.",
+      };
+    }
+    const { outcome } = acceptance;
+    if (outcome.state === "pending") {
+      // Keep this replica's own pending record in step with the mirror when
+      // it owns the waiter, so its countdown evidence shows the vote too.
+      this.local.syncVotes?.(id, appended.decisions ?? []);
+      const summary = { received: outcome.received, needed: outcome.needed };
+      if (this.progressListener !== undefined) {
+        try {
+          this.progressListener(appended, summary);
+        } catch {
+          /* a listener must never break the decision path */
+        }
+      }
+      return { status: "recorded", ...summary };
+    }
+    const approved = outcome.state === "approved";
+    const votes = appended.decisions ?? [];
+    const settledDecision: ApprovalDecision = {
+      approved,
+      ...(decision.by !== undefined ? { by: decision.by } : {}),
+      ...(decision.signature !== undefined
+        ? { signature: decision.signature }
+        : {}),
+      ...(approved
+        ? {}
+        : {
+            reason:
+              decision.reason ??
+              "A reviewer denied this action. It was NOT executed and must not be retried.",
+          }),
+    };
+    // Settle the owner's waiter: ours directly (with the full vote list for
+    // the receipt), anyone else's over the broadcast.
+    const owned =
+      this.local.settleWithVotes !== undefined
+        ? await this.local.settleWithVotes(id, settledDecision, votes)
+        : await this.local.resolve(id, settledDecision);
+    if (owned !== true) {
+      await this.publishResolution(id, settledDecision, votes);
+    }
+    await this.removeMirror(id);
+    await this.storeResolved({
+      id,
+      approved,
+      tool: mirrored.tool,
+      nodeId: mirrored.nodeId,
+      executionId: mirrored.executionId,
+      args: mirrored.args,
+      ...(decision.by !== undefined ? { by: decision.by } : {}),
+      ...(decision.signature !== undefined
+        ? { signature: decision.signature }
+        : {}),
+      requestedAt: mirrored.requestedAt,
+      decidedAt: new Date().toISOString(),
+      rule,
+      ...(mirrored.ruleSources !== undefined
+        ? { ruleSources: mirrored.ruleSources }
+        : {}),
+      decisions: votes,
+      requester,
+    });
+    return {
+      status: "settled",
+      approved,
+      received: outcome.received,
+      needed: outcome.needed,
+    };
+  }
+
+  /**
+   * Registers the partial-quorum hook both here (for votes
+   * admitted through the Redis mirror) and on the local registry (for the
+   * fail-soft local path). Exactly one of the two fires per vote.
+   */
+  setProgressListener(listener: ApprovalProgressListener): void {
+    this.progressListener = listener;
+    this.local.setProgressListener?.(listener);
   }
 
   async listPending(): Promise<PendingApproval[]> {
@@ -291,6 +483,36 @@ export class DistributedApprovalRegistry implements ApprovalRegistry {
     }
   }
 
+  /**
+   * Runs {@link APPEND_VOTE_SCRIPT}. Returns the updated pending, or
+   * undefined when the guard rejected (contention) or the key is gone.
+   */
+  private async appendVote(
+    id: string,
+    vote: ApprovalVote,
+    expectedVotes: number,
+  ): Promise<PendingApproval | undefined> {
+    try {
+      const res = (await this.redis.command.send("EVAL", [
+        APPEND_VOTE_SCRIPT,
+        "1",
+        this.key(id),
+        String(expectedVotes),
+        JSON.stringify(vote),
+      ])) as unknown;
+      if (!Array.isArray(res) || Number(res[0]) !== 1) return undefined;
+      const str = String(res[1]);
+      if (str === "") return undefined;
+      return JSON.parse(str) as PendingApproval;
+    } catch (err) {
+      this.logger?.warn("Approval vote append failed", {
+        id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return undefined;
+    }
+  }
+
   private async readMirror(id: string): Promise<PendingApproval | undefined> {
     try {
       const raw = await this.redis.command.send("GET", [this.key(id)]);
@@ -319,9 +541,14 @@ export class DistributedApprovalRegistry implements ApprovalRegistry {
   private async publishResolution(
     id: string,
     decision: ApprovalDecision,
+    votes?: readonly ApprovalVote[],
   ): Promise<void> {
     try {
-      const msg: ResolveMessage = { id, decision };
+      const msg: ResolveMessage = {
+        id,
+        decision,
+        ...(votes !== undefined ? { votes: [...votes] } : {}),
+      };
       await this.redis.publish(RESOLVE_CHANNEL, JSON.stringify(msg));
     } catch (err) {
       this.logger?.warn("Approval resolution publish failed", {

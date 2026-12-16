@@ -108,12 +108,42 @@ const structuralContentRules: ContentRule[] = [
  */
 const structuralAllowlist = new Map<string, Set<string>>([
 	[
+		// Synthetic PEM marker in a prod-gate config fixture, never a real key.
+		"apps/gate/test/unit/prod-gate.test.ts",
+		new Set(["private key"]),
+	],
+	[
+		// Asserts the generated key material carries a PEM header.
+		"apps/runtime/scripts/__tests__/cli-keys-generate.test.ts",
+		new Set(["private key"]),
+	],
+	[
 		"apps/runtime/src/assistants/__tests__/proposal-scanner.test.ts",
 		new Set(["private key", "AWS access key id", "GitHub token"]),
 	],
 	[
+		// Malformed PEM fixtures proving the credential parser rejects them.
+		"apps/runtime/src/compliance/__tests__/c2pa-credentials.test.ts",
+		new Set(["private key"]),
+	],
+	[
+		// Malformed PEM fixtures proving the sidecar signer rejects them.
+		"apps/runtime/src/compliance/__tests__/c2pa-sidecar.test.ts",
+		new Set(["private key"]),
+	],
+	[
+		// Documents the accepted PEM format in a startup error message.
+		"apps/runtime/src/compliance/c2pa-credentials.ts",
+		new Set(["private key"]),
+	],
+	[
 		// A deliberately malformed PEM header, to prove the parser rejects it.
 		"apps/runtime/src/observability/__tests__/evidence-key.test.ts",
+		new Set(["private key"]),
+	],
+	[
+		// Synthetic PEM marker in a doctor config fixture, never a real key.
+		"scripts/atf-doctor.test.ts",
 		new Set(["private key"]),
 	],
 ]);

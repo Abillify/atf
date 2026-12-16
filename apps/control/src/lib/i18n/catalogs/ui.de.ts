@@ -11,6 +11,27 @@ import type { uiEn } from "./ui.en";
  */
 export const uiDe: Record<keyof typeof uiEn, string> = {
   "approvals.loadingApprovals": "Freigaben werden geladen",
+  "approvalRulesPanel.declaredIn": "Festgelegt in",
+  "approvalRulesPanel.destructive": "destruktiv",
+  "approvalRulesPanel.fromServiceDefault": "Dienststandard",
+  "approvalRulesPanel.globalPatterns": "Globale Liste: {patterns}",
+  "approvalRulesPanel.loading": "Freigaberegeln werden geladen…",
+  "approvalRulesPanel.noTools": "Dieser Runtime sind keine Tools bekannt.",
+  "approvalRulesPanel.noToolsDescription":
+    "Verbinden Sie einen MCP-Server oder laden Sie einen Flow, um zu sehen, welche Freigaberegel auf jedes Tool angewendet wird.",
+  "approvalRulesPanel.notAvailable":
+    "Diese Runtime stellt den Freigaberegel-Bericht nicht bereit.",
+  "approvalRulesPanel.notGated": "nicht gesperrt",
+  "approvalRulesPanel.readOnly": "schreibgeschützt",
+  "approvalRulesPanel.rule": "Wirksame Regel",
+  "approvalRulesPanel.ruleMin": "mindestens {min}",
+  "approvalRulesPanel.ruleOther": "andere Person",
+  "approvalRulesPanel.ruleSelf": "eigene Person",
+  "approvalRulesPanel.serviceDefault": "Dienststandard: {rule}",
+  "approvalRulesPanel.tableCaption":
+    "Die Freigaberegel, nach der jeder Tool-Aufruf entschieden wird, und wo sie festgelegt wurde.",
+  "approvalRulesPanel.title": "Wirksame Freigaberegeln",
+  "approvalRulesPanel.tool": "Tool",
   "approvalsPanel.anOperatorDecidesThisRequest":
     "Über diese Anfrage entscheidet ein Operator.",
   "approvalsPanel.approve": "Freigeben",
@@ -22,6 +43,11 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
   "approvalsPanel.noToolCallsAreAwaiting":
     "Keine Tool-Aufrufe warten auf Freigabe.",
   "approvalsPanel.pendingApprovals": "Offene Freigaben",
+  "approvalsPanel.quorumProgress": "{received} von {needed}",
+  "approvalsPanel.decidedBy": "Entschieden von {names}",
+  "approvalsPanel.anApprover": "ein Entscheider",
+  "approvalsPanel.requesterCannotApprove":
+    "Sie haben diesen Aufruf ausgelöst — nach seiner Freigaberegel können Sie ihn nicht freigeben. Eine andere Identität muss entscheiden.",
   "approvalsPanel.tenant": "· Tenant",
   "assistantDetailView.anOperatorCanRejectNot":
     "Ein Operator kann ablehnen, aber nicht übernehmen: Neues Verhalten in den Assistenten einer Person aufzunehmen, entscheidet diese Person.",
@@ -444,7 +470,15 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
   "dossierPanel.architecturalGuarantees": "Architektonische Garantien",
   "dossierPanel.auditTrailIntegrity": "Integrität des Audit-Trails",
   "dossierPanel.casesCases": "( {cases} Fälle):",
+  "dossierPanel.cedarPolicyVerification": "Cedar-Policy-Verifikation (symbolisch, SMT)",
+  "dossierPanel.cedarSignedOffline":
+    "Signiert: Ed25519 (kid {kid}) — offline unabhängig verifizierbar über /.well-known/atf-evidence-jwks.json.",
+  "dossierPanel.cedarUnsigned":
+    "ℹ Unsigniert — „policy verify-smt --signing-key-file <key>“ erneut ausführen, um diesen Nachweis zu signieren.",
+  "dossierPanel.cedarVerdictLine":
+    "Urteil: {verdict} — {count} Invariantenprüfung(en) mit Solver {solver}.",
   "dossierPanel.complianceDossier": "📋 Compliance-Dossier",
+  "dossierPanel.counterexample": "Gegenbeispiel",
   "dossierPanel.corpus": "Korpus",
   "dossierPanel.dLPEffectivenessMeasuredPIIRecall":
     "DLP-Wirksamkeit (gemessener PII-Recall)",
@@ -915,6 +949,7 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
   "flows.loadingFlows": "Flows werden geladen",
   "flows.registry": "Registry",
   "flowsTab.actions": "Aktionen",
+  "flowsTab.aibom": "KI-Stückliste",
   "flowsTab.averageCostPerRunIn":
     "Durchschnittliche Kosten pro Lauf in den letzten {range}",
   "flowsTab.averageRunDurationInThe":
@@ -927,6 +962,8 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
     "Flow „{id}“ löschen? Das entfernt seinen Entwurf, die veröffentlichte Version und den Verlauf.",
   "flowsTab.downloadTheFlowDefinitionAs":
     "Flow-Definition als JSON herunterladen",
+  "flowsTab.downloadTheSignedAIBomAs":
+    "Signierte KI-Stückliste (CycloneDX 1.6) dieses Flows als JSON herunterladen",
   "flowsTab.edit": "Bearbeiten",
   "flowsTab.executionsInTheLastRange": "Ausführungen in den letzten {range}",
   "flowsTab.export": "Exportieren",
@@ -1520,6 +1557,15 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
   "posturePanel.statusFail": "Fehler",
   "posturePanel.loading": "Wird geladen…",
   "posturePanel.noChecks": "Die Runtime meldet keine Governance-Prüfungen.",
+  "governancePosture.title": "Governance-Status",
+  "governancePosture.loading": "Governance-Status wird geladen…",
+  "governancePosture.empty":
+    "Die Runtime hat noch keinen Governance-Status gemeldet.",
+  "governancePosture.scoreLabel": "Posture-Score (gewichtete Prüfungen)",
+  "governancePosture.allPassing":
+    "Alle Governance-Prüfungen sind in Ordnung — nichts zu beheben.",
+  "governancePosture.docLink": "Doku: {check}",
+  "governancePosture.allChecksLink": "Alle Governance-Prüfungen →",
   "citationImpactPanel.title": "Zitationsauswirkung",
   "citationImpactPanel.tableCaption":
     "Ausführungen, deren Antworten einen geänderten oder entfernten Chunk zitieren",

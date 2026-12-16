@@ -1,7 +1,82 @@
+{{- /*
+Flows ConfigMap mount plus the sandbox runner sidecar wiring (ADR 0064). When sandboxRunner.enabled is true the Runtime
+container gets SANDBOX_MODE=runner and the socket/workspace wiring, and the
+pod gains a second container that talks to the container daemon — the
+Runtime container itself never mounts a daemon socket.
+
+The workspace is a hostPath mounted at the *same path* in both containers:
+the runner hands the path it sees verbatim to the daemon, and the daemon
+(the node's, reached through the host socket) resolves it on the *node*. A
+projected or PVC-backed path the node does not have would make every sandbox
+container run against an empty directory — the docker-out-of-docker rule.
+*/ -}}
 {{- $extraVolumes := "" -}}
 {{- $extraMounts := "" -}}
+{{- $extraContainers := "" -}}
+{{- $extraEnv := "" -}}
 {{- with .Values.flowsConfigMap }}
 {{- $extraVolumes = printf "- name: flows\n  configMap:\n    name: %s\n    defaultMode: 420" . }}
 {{- $extraMounts = "- name: flows\n  mountPath: /config/flows\n  readOnly: true" }}
 {{- end }}
-{{- include "atf.deployment" (dict "ctx" . "name" "runtime" "livenessPath" "/health/live" "readinessPath" "/health/ready" "extraVolumes" $extraVolumes "extraMounts" $extraMounts) }}
+{{- with .Values.config.tls }}{{- with .secretName }}
+{{- $extraVolumes = printf "%s\n- name: tls\n  secret:\n    secretName: %s\n    defaultMode: 420" $extraVolumes . }}
+{{- $extraMounts = printf "%s\n- name: tls\n  mountPath: /etc/atf/tls\n  readOnly: true" $extraMounts }}
+{{- end }}{{- end }}
+{{- if .Values.sandboxRunner.enabled }}
+{{- $sr := .Values.sandboxRunner }}
+{{- $socketPath := "/run/atf-sandbox/runner.sock" }}
+{{- $mountPath := $sr.workspace.mountPath }}
+{{- $runnerEnv := list (dict "name" "SANDBOX_RUNNER_SOCKET" "value" $socketPath) (dict "name" "SANDBOX_RUNNER_WORKSPACE_ROOT" "value" $mountPath) }}
+{{- with $sr.config.isolation }}{{- $runnerEnv = append $runnerEnv (dict "name" "SANDBOX_ISOLATION" "value" .) }}{{- end }}
+{{- with $sr.config.ociRuntime }}{{- $runnerEnv = append $runnerEnv (dict "name" "SANDBOX_OCI_RUNTIME" "value" .) }}{{- end }}
+{{- with $sr.config.image }}{{- $runnerEnv = append $runnerEnv (dict "name" "SANDBOX_IMAGE" "value" .) }}{{- end }}
+{{- with $sr.config.user }}{{- $runnerEnv = append $runnerEnv (dict "name" "SANDBOX_USER" "value" .) }}{{- end }}
+{{- with $sr.config.networkAllowlist }}{{- $runnerEnv = append $runnerEnv (dict "name" "SANDBOX_NETWORK_ALLOWLIST" "value" .) }}{{- end }}
+{{- if $sr.tokenSecret.name }}
+{{- $runnerEnv = append $runnerEnv (dict "name" "SANDBOX_RUNNER_TOKEN" "valueFrom" (dict "secretKeyRef" (dict "name" $sr.tokenSecret.name "key" $sr.tokenSecret.key))) }}
+{{- end }}
+{{- /*
+The sidecar starts from the chart-wide container security context; the
+operator overlay wins key by key. The one overlay a real node almost always
+needs is runAsGroup: the group that owns /var/run/docker.sock on the node
+(0 on many runtimes, a `docker` group GID on others) — without it the
+unprivileged runner cannot open the socket. Deliberately not defaulted here:
+guessing the GID silently is how a sandbox ends up running as root.
+*/ -}}
+{{- $sc := fromYaml (include "atf.containerSecurityContext" .) }}
+{{- $sc = mergeOverwrite $sc $sr.securityContext }}
+{{- $runner := dict
+      "name" "sandbox-runner"
+      "image" (include "atf.image" (dict "ctx" . "repository" .Values.image.repository "digest" .Values.image.digest))
+      "imagePullPolicy" (.Values.image.pullPolicy | default .Values.global.image.pullPolicy)
+      "command" (list "/usr/local/bin/bun" "run" "src/sandbox/runner-main.ts")
+      "securityContext" $sc
+      "env" $runnerEnv
+      "resources" $sr.resources
+      "volumeMounts" (list
+        (dict "name" "sandbox-socket" "mountPath" "/run/atf-sandbox")
+        (dict "name" "sandbox-workspace" "mountPath" $mountPath)
+        (dict "name" "sandbox-daemon-socket" "mountPath" $sr.dockerSocketPath))
+      "livenessProbe" (dict "exec" (dict "command" (list "bun" "-e" (printf "process.exit(require('fs').statSync(%s).isSocket()?0:1)" (printf "%q" $socketPath)))) "initialDelaySeconds" 5 "periodSeconds" 10 "timeoutSeconds" 3 "failureThreshold" 3) -}}
+{{- $extraContainers = toYaml (list $runner) }}
+{{- $extraVolumes = printf "%s\n%s" $extraVolumes (toYaml (list
+      (dict "name" "sandbox-socket" "emptyDir" (dict "sizeLimit" $sr.socket.sizeLimit))
+      (dict "name" "sandbox-workspace" "hostPath" (dict "path" $sr.workspace.hostPath "type" "DirectoryOrCreate"))
+      (dict "name" "sandbox-daemon-socket" "hostPath" (dict "path" $sr.dockerSocketPath "type" "Socket"))) | trim) }}
+{{- $extraMounts = printf "%s\n%s" $extraMounts (toYaml (list
+      (dict "name" "sandbox-socket" "mountPath" "/run/atf-sandbox")
+      (dict "name" "sandbox-workspace" "mountPath" $mountPath)) | trim) }}
+{{- /*
+The execution path the Runtime side of the wiring needs. SANDBOX_ENABLED is
+deliberately NOT set here: enabling the sidecar and enabling the sandbox are
+separate rollout steps (the prod gate still refuses an enabled sandbox
+without a token, so the second step cannot be forgotten silently).
+ASSISTANT_WORKSPACE_ROOT moves with the mount so the Runtime writes scripts
+exactly where the runner is allowed to read them.
+*/ -}}
+{{- $extraEnv = toYaml (list
+      (dict "name" "SANDBOX_MODE" "value" "runner")
+      (dict "name" "SANDBOX_RUNNER_SOCKET" "value" $socketPath)
+      (dict "name" "ASSISTANT_WORKSPACE_ROOT" "value" $mountPath)) }}
+{{- end }}
+{{- include "atf.deployment" (dict "ctx" . "name" "runtime" "livenessPath" "/health/live" "readinessPath" "/health/ready" "extraVolumes" $extraVolumes "extraMounts" $extraMounts "extraContainers" $extraContainers "extraEnv" $extraEnv) }}

@@ -15,6 +15,80 @@ jobs) applies the schema instead. Manual steps exist only for configuration
 and contracts. Before every upgrade, take a backup as described in
 [runbooks/backup-restore.md](runbooks/backup-restore.md).
 
+## 0.37 → 0.38: secure defaults — action required before upgrading
+
+0.38 hardens the security defaults ([ADR 0063](adr/0063-secure-defaults-for-1-0.md)).
+In the **production** operational profile (`ATF_PROFILE=production`, or the
+service variable such as `APP_ENV=production`), two of them refuse to start the
+service, and three defaults change behaviour without a config edit. Development,
+staging and test keep warnings for everything except the memory-capture default.
+
+**Run the preflight first.** `bun run atf-doctor --service runtime --env-file <file>`
+(and `--service gate --config-dir <dir> --env-file <file>`) reports every 0.38
+fatal against your current configuration while 0.37 is still running.
+
+**This section covers the ADR 0063 defaults only.** ADR 0064 tightens four more
+production defaults for the script sandbox — `SANDBOX_ISOLATION` now defaults to
+`gvisor`, an enabled sandbox network needs an allowlist, the sandbox runs through
+a runner sidecar, and code mode runs in Wasm — each of which can also refuse a
+production start. They are documented in the
+[0.37 → 0.38 sandbox milestone](#037--038) below and reported by the same
+`atf-doctor` preflight. Read both before upgrading a production Runtime.
+
+### Transaction tokens: HS256 is fatal in production
+
+A production Runtime refuses to start while transaction tokens are signed with
+`TRANSACTION_SIGNING_ALG=HS256`. **There is no value that restores the old
+behaviour in production.** The only way out is to run the service in the
+`staging` profile, which downgrades the fatal to a startup warning — that is a
+time-boxed migration aid for the 1.0 freeze, not a supportable production
+posture, and HMAC transaction tokens are removed at 1.0.0.
+
+Step by step (details in
+[runbooks/transaction-token-rotation.md](runbooks/transaction-token-rotation.md)):
+
+1. Generate an Ed25519 key: `bun run scripts/cli.ts keys generate --purpose
+   transaction --out transaction-signing-key.pem` (mode 0600, never logged).
+2. Switch the **verifiers first** so the upgrade runs without downtime: point
+   the Gate and Search at the Runtime's
+   `/.well-known/atf-transaction-jwks.json`. Both accept HS256 and EdDSA
+   simultaneously while their current settings stay in place, so this step is
+   safe to deploy before the Runtime changes.
+3. Set `TRANSACTION_SIGNING_KEY` (or `TRANSACTION_SIGNING_KEY_FILE`) on the
+   Runtime and restart. With a signing key present and
+   `TRANSACTION_SIGNING_ALG` unset, tokens are minted `EdDSA`.
+
+### Gate approval tokens: HMAC without a signing key is fatal in production
+
+A production Gate with approval rules and no `approval.signingKey` refuses to
+start. As above, **no value restores the old behaviour in production**; the
+`staging` profile warns instead, time-boxed until 1.0.0, where HMAC approval
+tokens are removed.
+
+Step by step (details in
+[runbooks/approval-token-rotation.md](runbooks/approval-token-rotation.md)):
+
+1. Generate a key: `openssl genpkey -algorithm ed25519 -out approval-signing.pem`.
+2. Configure `MCPGATE_APPROVAL_SIGNING_KEY_FILE` **next to** the existing
+   `MCPGATE_APPROVAL_SECRET` and restart. New approvals mint EdDSA tokens;
+   tokens minted before the restart (HMAC, TTL ≤ 300 s) still verify while the
+   secret stays configured, so in-flight approvals survive the switch.
+3. Once no HMAC token can be in flight anymore, remove the secret.
+
+### Behaviour changes that need no config edit
+
+| Variable | New default | Restores the old behaviour |
+| --- | --- | --- |
+| `MEMORY_CAPTURE_ON_TAINT` | `skip` in every profile: a tainted run writes nothing to durable memory | `MEMORY_CAPTURE_ON_TAINT=allow` |
+| `TAINT_MODE` | `on-untrusted-source` in the production profile: taint starts at any untrusted source, not only after an injection finding | `TAINT_MODE=on-finding` (warns in production) |
+| `TAINT_AGENT_HARNESS` | `on` in the production profile: a tainted run's delegations to write-capable harness workers need approval | `TAINT_AGENT_HARNESS=off` (warns in production) |
+
+Outside the production profile `TAINT_MODE` and `TAINT_AGENT_HARNESS` keep
+their historical values (`on-finding` / `off`). An explicit value always wins;
+the production readiness report warns when either is explicitly downgraded.
+Expect more approval prompts in production flows that read external content:
+that is the point of the change.
+
 ## Generic upgrade procedure
 
 1. Read the release notes of every skipped version (especially the
@@ -766,6 +840,59 @@ Also check:
   tables again (a `reparse` is not enough, because those pages have no model answer yet).
 - **Migrations 60 and 61** of the Runtime add tables and change none.
 
+### 0.37 → 0.38
+
+Two sandbox defaults tighten in production (ADR 0064). Both
+are deliberate fail-closed changes; outside production they remain warnings.
+
+1. **`SANDBOX_ISOLATION` defaults to `gvisor` in production.** A production
+   deployment with `SANDBOX_ENABLED=true` now requires the `runsc` OCI runtime
+   to be registered with its container daemon, checked at startup
+   (`docker info --format '{{json .Runtimes}}'`). If gVisor is not installed,
+   the Runtime refuses to start. Options: install and register `runsc`
+   (recommended), register it under a different name and point
+   `SANDBOX_OCI_RUNTIME` at it, use `kata` with `kata-runtime`, or set
+   `SANDBOX_ISOLATION=container` consciously to keep the previous runc
+   behaviour.
+2. **Sandbox network needs an allowlist in production.**
+   `SANDBOX_ENABLED=true` with `SANDBOX_NETWORK_ENABLED=true` and no
+   `SANDBOX_NETWORK_ALLOWLIST` is fatal — previously that combination attached
+   sandboxed scripts to the default bridge with unrestricted egress. Set
+   `SANDBOX_NETWORK_ALLOWLIST` to the comma-separated hosts scripts may reach
+   **and** enforce the list outside the container (egress proxy or Kubernetes
+   NetworkPolicy — the Runtime only passes the list to the script as
+   environment), or set `SANDBOX_NETWORK_ENABLED=false`.
+3. **The sandbox runs through a runner sidecar in production.** An enabled
+   sandbox in production now requires `SANDBOX_MODE=runner` (the default there)
+   and a non-empty `SANDBOX_RUNNER_TOKEN` — the Runtime container no longer
+   talks to the container daemon itself (ADR 0064). A
+   production install that mounted `/var/run/docker.sock` into the Runtime
+   container refuses to start until: the sidecar runs (second entry point of
+   the same image — `bun run src/sandbox/runner-main.ts` — with the daemon
+   socket and the assistant workspace mounted, `SANDBOX_RUNNER_WORKSPACE_ROOT`
+   set); the Runtime gets the shared socket volume and
+   `SANDBOX_RUNNER_TOKEN` (or `SANDBOX_RUNNER_TOKEN_FILE`, ADR 0040); and the
+   daemon socket is **removed** from the Runtime container. The Helm chart
+   does the wiring with `runtime.sandboxRunner.enabled=true` plus
+   `runtime.sandboxRunner.tokenSecret`; the quickstart ships
+   `deploy/examples/compose.sandbox.yaml`. Outside production
+   `SANDBOX_MODE=direct` keeps working unchanged, and the token stays
+   optional there because the socket volume is the whole boundary.
+4. **Code mode runs in Wasm in production.** `SANDBOX_CODE_MODE` selects where
+   a code-mode tool program executes: `container` (the historical behaviour) or
+   `wasm`, an in-process QuickJS engine with no container, no daemon and no
+   filesystem (ADR 0064). The default is `wasm` in production and
+   `container` elsewhere. Two consequences to check. First, a Wasm program has
+   no files: it reads nothing from the assistant workspace and writes nothing
+   there, only bridged tool calls and its `emit(value)` — a program that
+   expected a mounted workspace needs `SANDBOX_CODE_MODE=container`. Second, if
+   the engine cannot initialise at startup, code mode reports itself
+   unavailable rather than falling back to a container; set
+   `SANDBOX_CODE_MODE=container` to keep the old behaviour. Plain script runs
+   (`sandbox_run`) are unaffected and always use the container tier.
+
+No table or column changes.
+
 ### Not yet shared between replicas (roadmap)
 
 These are known single-process behaviours, not defects of a correct single-replica
@@ -822,6 +949,98 @@ binary from the release (`atf-verify --bundle <bundle.json> --jwks <url|file>`;
 in a source checkout: `bun run scripts/atf-verify.ts`). The
 `apps/runtime` alternative `bun run scripts/cli.ts verify-bundle <bundle.json>
 --jwks <url|file>` remains available.
+### 0.37 → 0.38: Search row level security
+
+Search gains PostgreSQL row-level security for tenant-scoped access (ADR 0061).
+It is on by default and needs one deliberate decision before you upgrade a
+tenant-isolated Search database.
+
+- **The connection role must not be a superuser or `BYPASSRLS`.** While
+  `TENANT_RLS_REQUIRED=true` (the default), Search refuses to start with a role
+  that could ignore the policy — a superuser or a role with `BYPASSRLS`. Create a
+  dedicated role that owns (or has DML on) the Search schema but is
+  `NOSUPERUSER NOBYPASSRLS`, and point `POSTGRES_URL` at it. `bun run rls:status`
+  reports the current role and whether it can bypass; `bun run rls:setup` (with
+  `--confirm`) applies the policy to an existing database.
+- **The policy is applied by migration 12, on start.** With `MIGRATE_ON_START`
+  (or the Helm pre-upgrade job / `bun run migrate`) migration 12 adds the
+  `atf_tenant_isolation` policy and `FORCE ROW LEVEL SECURITY` to every
+  tenant-scoped `vs_*` table and every registered `vc_*` collection table, and
+  backfills the tenant column where a table lacked one. It is idempotent and runs
+  under the schema lock, so replicas serialise safely. `TENANT_RLS_ENABLED` and
+  `TENANT_RLS_REQUIRED` both default to `true`; the production gate rejects
+  `TENANT_RLS_ENABLED=false` together with `TENANT_ISOLATION_ENABLED=true`, and
+  warns when `TENANT_RLS_REQUIRED=false` leaves a `BYPASSRLS` role able to read
+  across tenants.
+- **Rolling back is not a flag.** Once migration 12 has run, the policy lives in
+  the database, not in the binary. A client that does not set `app.current_tenant`
+  sees **zero rows** — verified: the same table returns 0 rows without the GUC and
+  its full count with it. So `TENANT_RLS_ENABLED=false` does not undo RLS on an
+  already-migrated database (the current binary still sets the GUCs, and the
+  policy stays), and rolling the software back to a release before 0.38 leaves a
+  binary that never sets the GUC and therefore reads nothing. To run without row
+  level security you must drop the policy per table
+  (`DROP POLICY atf_tenant_isolation ON <table>; ALTER TABLE <table> DISABLE ROW
+  LEVEL SECURITY;`) — which removes tenant isolation at the database layer and is
+  therefore only defensible for a deployment that has no tenant separation to
+  protect. Keep a backup taken before the migration (see
+  [runbooks/backup-restore.md](runbooks/backup-restore.md)); restoring it is the
+  clean way back.
+
+The measured cost of the policy — recall unchanged, latency cost in the filtered
+vector scan — is in [BENCHMARKS.md](BENCHMARKS.md), section “Results: row level
+security”.
+
+### 0.37 → 0.38: Extract row level security
+
+Extract gains the same PostgreSQL row-level security (ADR 0061) on its own
+`extract` schema. It is on by default and needs the same one deliberate
+decision as Search before you upgrade a tenant-isolated Extract database.
+
+- **The connection role must not be a superuser or `BYPASSRLS`.** While
+  `TENANT_RLS_REQUIRED=true` (the default), Extract refuses to start with a role
+  that could ignore the policy. Create a dedicated role that owns (or has DML
+  on) the `extract` schema but is `NOSUPERUSER NOBYPASSRLS`, and point
+  `EXTRACT_DATABASE_URL` at it. In `apps/extract`, `bun run rls:status` reports
+  the current role and whether it can bypass; `bun run rls:setup` (with
+  `--confirm`) applies the policy to an existing database and, with
+  `--create-app-role`, ensures the least-privilege `atf_extract_app` role.
+- **The policy is applied by migration 6, on start.** With `MIGRATE_ON_START`
+  (or the Helm pre-upgrade job / `bun run migrate`) migration 6 adds the
+  `atf_tenant_isolation` policy and `FORCE ROW LEVEL SECURITY` to every
+  tenant-scoped table. `jobs` (`created_by_tenant`), `vision_daily_usage`
+  (`tenant_id`), `uploads` (`created_by_tenant`) and `erasure_ledger`
+  (`tenant_id`) carry a direct policy; the `*_stages`, `docpass_state` and
+  `*_outbox` children inherit their tenant through a join policy on the owning
+  job's `job_id` foreign key, so no column is denormalised onto them. The step
+  also adds `uploads.created_by_tenant`, backfills `erasure_ledger.tenant_id`
+  (legacy rows get the `''` sentinel, permanently unreachable to a real tenant)
+  and swaps that table's primary key to `(tenant_id, key)` so two tenants
+  reusing one erasure key no longer collide. It is idempotent and runs under the
+  schema lock, so replicas serialise safely. `TENANT_RLS_ENABLED` and
+  `TENANT_RLS_REQUIRED` both default to `true`; the production gate rejects
+  `TENANT_RLS_ENABLED=false` together with `TENANT_ISOLATION_ENABLED=true`, and
+  warns when `TENANT_RLS_REQUIRED=false` leaves a `BYPASSRLS` role able to read
+  across tenants.
+- **Turning the flag on later is a script, not a re-migration.** Migration 6
+  applies the policies only when `TENANT_RLS_ENABLED` was on at migration time,
+  and a recorded migration never re-runs. If a database was migrated with the
+  flag off and you enable it afterwards, the schema is already at version 6 but
+  has no policies — run `bun run rls:setup --confirm` in `apps/extract` to apply
+  them (idempotent, same DDL as the migration). `bun run rls:status` confirms
+  the result.
+- **Rolling back is not a flag.** Once migration 6 has run, the policy lives in
+  the database, not in the binary. A client that does not set
+  `app.current_tenant` sees **zero rows**. So `TENANT_RLS_ENABLED=false` does
+  not undo RLS on an already-migrated database, and rolling the software back to
+  a release before 0.38 leaves a binary that never sets the GUC and therefore
+  reads nothing. To run without row level security you must drop the policy per
+  table (`DROP POLICY atf_tenant_isolation ON <table>; ALTER TABLE <table>
+  DISABLE ROW LEVEL SECURITY;`) — which removes tenant isolation at the database
+  layer and is only defensible for a deployment with no tenant separation to
+  protect. Keep a backup taken before the migration
+  ([runbooks/backup-restore.md](runbooks/backup-restore.md)); restoring it is
+  the clean way back.
 
 ## Known upgrade blockers
 

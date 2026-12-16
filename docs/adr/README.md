@@ -62,13 +62,27 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0050 | [Visual multi-vector retrieval as an opt-in, experimental search surface](0050-visual-multi-vector-retrieval.md) | Accepted  |
 | 0051 | [Cedar as an opt-in decision engine for tool authorization](0051-cedar-as-tool-authorization-engine.md) | Accepted  |
 | 0052 | [Bitemporal assistant memory as an opt-in consolidation mode](0052-bitemporal-assistant-memory.md) | Accepted  |
-| 0053 | [Attested confidential inference as an optional receipt claim](0053-attested-confidential-inference.md) | Proposed  |
+| 0053 | [Attested confidential inference as an optional receipt claim](0053-attested-confidential-inference.md) | Proposed |
 | 0054 | [Tool programs with a label on every value](0054-dataflow-tool-programs.md) | Accepted  |
 | 0055 | [Approvals signed with a security key](0055-signed-approvals.md) | Accepted  |
 | 0056 | [Durable runs: a journal instead of a second run](0056-durable-runs.md) | Accepted  |
 | 0057 | [Proof of what a research looked at](0057-research-completeness.md) | Accepted  |
 | 0058 | [Plan before data: the `plan` node](0058-plan-before-data.md) | Accepted  |
 | 0059 | [Receipts in the IETF's formats](0059-standard-receipts.md) | Accepted  |
+| 0060 | [Who approves: an approver rule per tool](0060-approver-rule-per-tool.md) | Accepted |
+| 0061 | [Row level security in Search](0061-row-level-security-in-search.md) | Accepted — implemented in migration 12, on by default; recall unchanged and latency measured in BENCHMARKS.md |
+| 0062 | [Support period and vulnerability handling](0062-support-period-and-vulnerability-handling.md) | Accepted |
+| 0063 | [Secure defaults for 1.0](0063-secure-defaults-for-1-0.md) | Accepted — implemented, production-profile defaults in force |
+| 0064 | [Sandbox isolation tiers and a runner sidecar](0064-sandbox-isolation-tiers-and-runner-sidecar.md) | Accepted — implemented, production defaults gvisor / runner / wasm |
+| 0065 | [Deployment manifest as the declared config source](0065-deployment-manifest-as-config-source.md) | Accepted  |
+| 0066 | [Service compatibility window](0066-service-compatibility-window.md) | Accepted  |
+| 0067 | [Symbolic verification of tool policies](0067-symbolic-verification-of-tool-policies.md) | Accepted  |
+| 0068 | [Trusted timestamps (RFC 3161) and one log for all evidence](0068-trusted-timestamps-and-one-log.md) | Accepted |
+| 0069 | [An AI bill of materials per flow revision](0069-an-ai-bill-of-materials-per-flow-revision.md) | Accepted — implemented |
+| 0070 | [Workload identity and sender-constrained transaction tokens](0070-workload-identity-and-sender-constrained-tokens.md) | Accepted — implemented, all opt-in |
+| 0071 | [Content credentials for generated images](0071-content-credentials-for-generated-images.md) | Accepted |
+| 0072 | [AG-UI: an open event stream for governed agent frontends](0072-ag-ui-event-stream.md) | Accepted — implemented |
+| 0073 | [Ingest-time injection classification](0073-ingest-time-injection-classification.md) | Accepted |
 
 ## Conventions
 

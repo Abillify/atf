@@ -27,6 +27,18 @@ export interface PgFactoryCtx {
   withClient<T>(
     operation: (client: PoolClient) => Promise<T>,
   ): Promise<PostgresResponse<T>>;
+  /**
+   * Tenant-scoped transaction (ADR 0061): BEGIN + `app.current_tenant` (or
+   * the operator GUC) around the operation, fail closed on a scope without
+   * tenant and operator. Data paths use this; `withClient` stays for DDL,
+   * health checks and cross-tenant maintenance with an operator scope.
+   */
+  withTenantClient<T>(
+    scope: AccessScope,
+    operation: (client: PoolClient) => Promise<T>,
+  ): Promise<PostgresResponse<T>>;
+  /** TENANT_RLS_ENABLED (ADR 0061) — policies and GUC paths depend on it. */
+  tenantRlsEnabled: boolean;
   getOrLoadCollectionMeta(
     client: PoolClient,
     table: string,

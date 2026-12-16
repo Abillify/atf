@@ -527,6 +527,20 @@ function externalMessageId(runId: string): string {
   return `aiperator-${crypto.createHash("sha256").update(runId).digest("hex").slice(0, 32)}`;
 }
 
+/**
+ * Deterministic outbox key for one approval of a run. Distinct
+ * from {@link externalMessageId} so the approval notification never collides
+ * with the run's progress/result message, and stable per approval id so a
+ * partial quorum edits the same Rocket.Chat message instead of spamming.
+ */
+function approvalExternalMessageId(runId: string, approvalId: string): string {
+  return `aiperator-appr-${crypto
+    .createHash("sha256")
+    .update(`${runId}\u0000${approvalId}`)
+    .digest("hex")
+    .slice(0, 32)}`;
+}
+
 export class RocketChatOutbox {
   constructor(
     private readonly db: Database,
@@ -537,6 +551,7 @@ export class RocketChatOutbox {
     run: AssistantRun,
     text: string,
     finalized: boolean,
+    externalId: string = externalMessageId(run.id),
   ): Promise<RocketChatQueuedMessage | undefined> {
     const bindingId =
       typeof run.resumePayload.bindingId === "string" ? run.resumePayload.bindingId : undefined;
@@ -583,7 +598,7 @@ export class RocketChatOutbox {
           run.scope.userId,
           run.scope.assistantId,
           run.id,
-          externalMessageId(run.id),
+          externalId,
           trimmed,
           binding.id,
           finalized,
@@ -608,6 +623,25 @@ export class RocketChatOutbox {
 
   enqueueRunResult(run: AssistantRun, text: string): Promise<RocketChatQueuedMessage | undefined> {
     return this.enqueueRunMessage(run, text, true);
+  }
+
+  /**
+   * Queue (or revise) the approval notification of a run. Keyed by
+   * the approval id, so quorum progress edits the same Rocket.Chat message;
+   * never finalized — the approval's own outcome is delivered through the
+   * run's final result.
+   */
+  enqueueApprovalMessage(
+    run: AssistantRun,
+    approvalId: string,
+    text: string,
+  ): Promise<RocketChatQueuedMessage | undefined> {
+    return this.enqueueRunMessage(
+      run,
+      text,
+      false,
+      approvalExternalMessageId(run.id, approvalId),
+    );
   }
 }
 

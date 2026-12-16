@@ -16,7 +16,13 @@ import {
   resolveOperationalProfile,
   withMaskedChildBindings,
   createServerWithOptionalTls,
+  startNodeTlsReload,
   trimTrailingSlashes,
+  runWithDpopRequest,
+  runWithPeerCertificate,
+  createLazyRedisDpopReplayCache,
+  createMemoryDpopReplayCache,
+  createPeerPostureHandler,
 } from "@atf/security-kit";
 import {
   createTracer,
@@ -68,6 +74,10 @@ import {
 } from "./postgres-client.js";
 import { runMigrations } from "./migrations.js";
 import { registerFtsLanguages } from "./collection-ddl.js";
+import {
+  checkConnectionRlsRole,
+  rlsRoleErrorMessage,
+} from "./tenant-rls.js";
 import { createCircuitBreaker } from "./retry.js";
 import { createIngestHandler } from "./handlers/ingest.js";
 import { createIngestBatchHandler } from "./handlers/ingest-batch.js";
@@ -81,8 +91,9 @@ import { createCitationsCheckHandler } from "./handlers/citations-check-v2.js";
 import { createRevisionStore } from "./revision-store.js";
 import { createRevisionTtlCleaner } from "./revision-ttl-cleaner.js";
 import { createBatchWorker } from "./batch-worker.js";
+import { createInjectionClassifierClient } from "./injection-classifier-client.js";
 import { createTokenCounter } from "./token-counter.js";
-import { Pool as PgPool } from "pg";
+import { Pool as PgPool, type PoolClient } from "pg";
 import { createIngestStreamHandler } from "./handlers/ingest-stream.js";
 import {
   CONVERTIBLE_MIME_TYPES,
@@ -117,6 +128,7 @@ import { createAssetStore } from "./asset-store.js";
 import { createRenderCache } from "./render-cache.js";
 import { createRenameCollectionHandler } from "./handlers/admin.js";
 import { createBackfillSummariesHandler } from "./handlers/admin.js";
+import { searchPostureChecks } from "./handlers/posture-checks.js";
 import {
   createGetCollectionPermissionsHandler,
   createSetCollectionPermissionsHandler,
@@ -152,6 +164,7 @@ interface PrebuiltBreakers {
   sparseBreaker: CircuitBreaker | null;
   hydeBreaker: CircuitBreaker | null;
   summaryBreaker: CircuitBreaker | null;
+  injectionClassifierBreaker?: CircuitBreaker | null;
 }
 
 /**
@@ -242,6 +255,50 @@ export function createApp(
   app.use(express.json({ limit: config.bodyLimit }));
   app.use(express.urlencoded({ extended: false, limit: config.bodyLimit }));
 
+  // ── Peer-certificate context (ADR 0070 (c)) ──────────────────────
+  // Bind the mTLS client certificate presented on this connection to the
+  // request scope so transaction-token verification can compare it against the
+  // token's `cnf.x5t#S256`. Only this handshake's certificate is read —
+  // forwarded certificate headers are never trusted (RFC 8705 §6.5).
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    // `net.Socket` and the structural `PeerIdentitySocket` share no declared
+    // property (all of its members are optional), so TypeScript needs the
+    // same explicit widening the composite listener uses.
+    runWithPeerCertificate(
+      req.socket as unknown as Parameters<typeof runWithPeerCertificate>[0],
+      () => next(),
+    );
+  });
+
+  // ── DPoP request context (ADR 0070 (c)) ──────────────────────────
+  // Bind the DPoP header plus the method and absolute URI of *this* request to
+  // the request scope so transaction-token verification can check a `cnf.jkt`
+  // binding against it (RFC 9449 §4.3). Forwarded DPoP headers from untrusted
+  // proxies fail the signature check anyway — only the holder of the bound key
+  // can sign a proof for a different URI.
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    runWithDpopRequest(
+      {
+        header: req.headers.dpop,
+        method: req.method,
+        url: `${req.protocol}://${req.host}${req.path}`,
+      },
+      () => next(),
+    );
+  });
+
+  // DPoP proof replay store (RFC 9449 §11.1): Redis-backed when the rate
+  // limiter's Redis is configured so a captured proof cannot be replayed
+  // against another replica, otherwise the expiring in-process cache.
+  const dpopReplayCache =
+    config.rateLimitRedisUrl !== null
+      ? createLazyRedisDpopReplayCache({
+          redisUrl: config.rateLimitRedisUrl,
+          onError: (err) =>
+            logger.warn({ error: String(err) }, "DPoP replay store error"),
+        })
+      : createMemoryDpopReplayCache();
+
   const rateLimiter = createRateLimiter({
     max: config.rateLimit,
     windowMs: 60_000,
@@ -288,6 +345,18 @@ export function createApp(
       ? breakers.summaryBreaker
       : config.summaryModel
         ? createCircuitBreaker({ name: "summary" })
+        : null;
+  // Ingest-time injection classifier (ADR 0073): configured only when both a
+  // URL and a model are set, so a default deployment never calls an LLM on
+  // ingest and the breaker stays null (no status endpoint registered).
+  const injectionClassifierConfigured =
+    config.injectionClassifierUrl !== null &&
+    config.injectionClassifierModel !== "";
+  const injectionClassifierBreaker =
+    breakers !== undefined
+      ? (breakers.injectionClassifierBreaker ?? null)
+      : injectionClassifierConfigured
+        ? createCircuitBreaker({ name: "injection-classifier" })
         : null;
 
   // ── Request-ID store — AsyncLocalStorage gives each async context its own
@@ -577,6 +646,20 @@ export function createApp(
         })
       : null;
 
+  // Ingest-time injection classifier (ADR 0073). Off by default; when
+  // configured the batch worker scores every unit fail-open beside embedding.
+  const injectionClassifier =
+    injectionClassifierConfigured && injectionClassifierBreaker
+      ? createInjectionClassifierClient({
+          baseUrl: config.injectionClassifierUrl as string,
+          model: config.injectionClassifierModel,
+          apiKey: config.injectionClassifierApiKey,
+          logger,
+          timeoutMs: config.injectionClassifierTimeoutMs,
+          circuitBreaker: injectionClassifierBreaker,
+        })
+      : null;
+
   // ── OIDC provider (optional) ────────────────────────────────────────────
   // Enabled only when config.oidc is populated (OIDC_ISSUER + client creds set).
   // Cookies get the Secure attribute when running behind TLS (trustProxy).
@@ -714,6 +797,7 @@ export function createApp(
       minRerankScore: config.minRerankScore,
       maxQueryChars: config.maxQueryChars,
       groupMaxChunksPerDocument: config.groupMaxChunksPerDocument,
+      injectionScoreThreshold: config.injectionScoreThreshold,
     },
   );
   // Token counter used by the full multi-level unit builder to size
@@ -744,6 +828,7 @@ export function createApp(
       minRerankScore: config.minRerankScore,
       maxQueryChars: config.maxQueryChars,
       groupMaxChunksPerDocument: config.groupMaxChunksPerDocument,
+      injectionScoreThreshold: config.injectionScoreThreshold,
     },
   );
   const retrieveV2Handler = createRetrieveV2Handler(
@@ -759,6 +844,7 @@ export function createApp(
       tokenCounter: unitTokenCounter,
       decomposeClient,
       maxQueryChars: config.maxQueryChars,
+      injectionScoreThreshold: config.injectionScoreThreshold,
     },
   );
   const deleteHandler = createDeleteHandler(postgresClient, logger);
@@ -918,6 +1004,10 @@ export function createApp(
     ...(summaryClient ? { summaryClient } : {}),
     contextualChunkLlm: config.contextualChunkLlm,
     ftsContextualHeader: config.ftsContextualHeader === "on",
+    // Ingest-time injection scoring (ADR 0073): null when unconfigured, so
+    // ingest behaves exactly as before and injection_score stays NULL.
+    ...(injectionClassifier ? { injectionClassifier } : {}),
+    injectionClassifierConcurrency: config.injectionClassifierConcurrency,
     // Late Chunking (extract contract 2.5): deployment-level fallback for v2
     // revisions that carry no blend factor of their own (the writer's
     // x-late-chunking-alpha or document.begin's lateChunkingAlpha always win).
@@ -975,6 +1065,7 @@ export function createApp(
     hybridSearchDefault: config.hybridSearch,
     candidateMultiplier: config.rerankCandidateMultiplier,
     minRerankScore: config.minRerankScore,
+    injectionScoreThreshold: config.injectionScoreThreshold,
     maxQueryChars: config.maxQueryChars,
     groupMaxChunksPerDocument: config.groupMaxChunksPerDocument,
     mcpPrettyJson: config.mcpPrettyJson,
@@ -1003,6 +1094,8 @@ export function createApp(
       audience: config.transactionAudience,
       clockToleranceSeconds: config.transactionClockToleranceSeconds,
       maxTtlSeconds: config.transactionMaxTtlSeconds,
+      requireBinding: config.transactionRequireBinding,
+      dpopReplayCache,
     },
     authzEnforcement: config.authzEnforcement,
     ...(invocationLedger !== undefined ? { invocationLedger } : {}),
@@ -1114,6 +1207,24 @@ export function createApp(
   app.get("/health", healthHandler);
   app.get("/health/live", createLivenessHandler());
   app.get("/health/ready", createReadinessHandler(postgresClient, logger));
+  // Peer posture endpoint: service-authenticated, polled by the
+  // Runtime so its posture score rates the deployment. Token from
+  // POSTURE_SERVICE_TOKEN; unset = endpoint disabled (404), details never
+  // leave without auth.
+  // The shared limiter guards this route: it authorizes a static bearer
+  // token, so it is the one health route where brute-forcing the token is
+  // worth throttling. The Runtime polls every 5 min by default, well inside
+  // the general budget.
+  app.get(
+    "/health/posture",
+    rateLimiter.middleware,
+    // codeql[js/missing-rate-limiting] rateLimiter.middleware guards this route
+    createPeerPostureHandler({
+      service: "search",
+      checks: () => searchPostureChecks(config),
+      tokens: () => [process.env.POSTURE_SERVICE_TOKEN?.trim() || null],
+    }),
+  );
   app.get("/metrics", authMiddleware, authorizeMetrics, metricsHandler);
   app.get(
     "/.well-known/atf-search-evidence-jwks.json",
@@ -1359,7 +1470,7 @@ export function createApp(
   if (config.visualEmbedUrl) {
     const visualHandlers = createVisualHandlers({
       store: new VisualStore(
-        (sql, params) => postgresClient.queryVisualStore(sql, params),
+        (sql, params, scope) => postgresClient.queryVisualStore(sql, params, scope),
         config.visualEmbedDim,
       ),
       embed: createVisualEmbedClient({
@@ -1786,6 +1897,12 @@ async function main(): Promise<void> {
   const summaryBreaker = config.summaryModel
     ? createCircuitBreaker({ name: "summary" })
     : null;
+  // Ingest-time injection classifier (ADR 0073): configured only when both a
+  // URL and a model are set; its breaker shows up in /health like the others.
+  const injectionClassifierBreaker =
+    config.injectionClassifierUrl && config.injectionClassifierModel
+      ? createCircuitBreaker({ name: "injection-classifier" })
+      : null;
 
   const circuitBreakerGetters = [
     embeddingBreaker,
@@ -1795,6 +1912,7 @@ async function main(): Promise<void> {
     sparseBreaker,
     hydeBreaker,
     summaryBreaker,
+    injectionClassifierBreaker,
   ]
     .filter((b): b is NonNullable<typeof b> => b !== null)
     .map((b) => () => ({
@@ -1833,6 +1951,7 @@ async function main(): Promise<void> {
     embeddingModelRevision: config.embedModelRevision,
     poolMax: config.pgPoolMax,
     statementTimeoutMs: config.pgStatementTimeoutMs,
+    tenantRlsEnabled: config.tenantRlsEnabled,
     circuitBreakerGetters,
   });
 
@@ -1847,6 +1966,43 @@ async function main(): Promise<void> {
   } catch (err) {
     logger.error({ err }, "Database not reachable at startup; aborting");
     process.exit(1);
+  }
+
+  // ADR 0061: RLS is only real if the connection role cannot
+  // bypass it. A superuser or BYPASSRLS role sees every row regardless of
+  // policy, so with TENANT_RLS_REQUIRED (the default) startup is refused;
+  // without it the deployment opted out deliberately and a warning suffices.
+  if (config.tenantRlsEnabled) {
+    const rolePool = new PgPool({
+      connectionString: config.postgresUrl,
+      max: 1,
+    });
+    let roleClient: PoolClient | undefined;
+    try {
+      roleClient = await rolePool.connect();
+      const flags = await checkConnectionRlsRole(roleClient);
+      const bypasses = !flags.found || flags.superuser || flags.bypassrls;
+      if (bypasses && config.tenantRlsRequired) {
+        logger.error(rlsRoleErrorMessage(flags) + "; aborting startup");
+        process.exit(1);
+      } else if (bypasses) {
+        logger.warn(
+          rlsRoleErrorMessage(flags).replace(
+            "Tenant RLS is required (TENANT_RLS_REQUIRED=true) but",
+            "TENANT_RLS_REQUIRED=false accepts it, but",
+          ),
+        );
+      }
+    } catch (err) {
+      logger.error(
+        { err },
+        "RLS role check failed; aborting startup",
+      );
+      process.exit(1);
+    } finally {
+      roleClient?.release();
+      await rolePool.end();
+    }
   }
 
   // Run schema migrations before the HTTP server accepts any traffic.
@@ -1963,6 +2119,7 @@ async function main(): Promise<void> {
       sparseBreaker,
       hydeBreaker,
       summaryBreaker,
+      injectionClassifierBreaker,
     },
     invocationLedger,
   );
@@ -1979,14 +2136,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // Optional TLS/mTLS listener (Req 11.8): plain HTTP when config.tls is null.
-  const server = createServerWithOptionalTls(app, config.tls);
-  server.listen(config.port, () => {
-    logger.info(
-      `vectorsearch listening on port ${config.port}${config.tls !== null ? " (TLS)" : ""}`,
-    );
-  });
-
   // Enforce a server-level request timeout to prevent slow or stalled
   // connections (e.g. a hanging embedding server) from exhausting the pool.
   // The timeout covers the entire request lifecycle, not just the body read.
@@ -1995,12 +2144,58 @@ async function main(): Promise<void> {
   // so that requests to slow local models are never cut off.
   const requestTimeoutMs =
     config.fetchTimeoutMs > 0 ? config.fetchTimeoutMs * 2 + 5_000 : 0;
+  // Optional TLS/mTLS listener (Req 11.8): plain HTTP when config.tls is null.
+  // When set, the certificate files are also watched: a validated rotation
+  // swaps the listener gracefully (ADR 0070 (b)).
+  let server = createServerWithOptionalTls(
+    app,
+    config.tls,
+    config.tlsAllowedSpiffeIds ?? undefined,
+  );
   server.requestTimeout = requestTimeoutMs;
+  let tlsReload: (() => void) | undefined;
+  server.listen(config.port, () => {
+    logger.info(
+      `vectorsearch listening on port ${config.port}${
+        config.tls !== null
+          ? config.tlsAllowedSpiffeIds !== null
+            ? " (TLS+mTLS+SPIFFE)"
+            : config.tls.clientCaFile !== null && config.tls.clientCaFile !== undefined
+              ? " (TLS+mTLS)"
+              : " (TLS)"
+          : ""
+      }`,
+    );
+    if (config.tls !== null) {
+      tlsReload = startNodeTlsReload({
+        app,
+        tls: config.tls,
+        address: { port: config.port },
+        allowedSpiffeIds: config.tlsAllowedSpiffeIds ?? undefined,
+        getServer: () => server,
+        setServer: (next) => {
+          server = next;
+        },
+        // The swapped server is fresh and needs the socket timeouts again.
+        configure: (next) => {
+          next.requestTimeout = requestTimeoutMs;
+        },
+        onReloaded: () => logger.info("TLS certificate reloaded"),
+        onError: (err) =>
+          logger.error(
+            { err },
+            "TLS certificate reload failed, keeping the previous certificate",
+          ),
+      });
+    }
+  });
+
   logger.debug({ requestTimeoutMs }, "Server request timeout configured");
 
   const shutdown = (signal: string) => async () => {
     logger.info(`${signal} received, shutting down gracefully…`);
     cleanup();
+    tlsReload?.();
     server.close(async () => {
       try {
         await postgresClient.close();

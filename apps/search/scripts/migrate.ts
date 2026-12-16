@@ -16,13 +16,15 @@
  * Only the DDL-relevant variables are read — `POSTGRES_URL` plus the index
  * shaping knobs that collection migrations embed into their DDL
  * (`VECTOR_HALF_PRECISION`, `HNSW_M`, `HNSW_EF_CONSTRUCTION`, with the same
- * defaults as `src/config.ts`) — so a migration Job needs the database secret
- * and nothing else; no embedding endpoint or auth configuration is required.
+ * defaults as `src/config.ts`) and `TENANT_RLS_ENABLED` (ADR 0061, same
+ * default) — so a migration Job needs the database secret and nothing else;
+ * no embedding endpoint or auth configuration is required.
  * Exit code 0 on success (including "already up to date"), 1 otherwise.
  */
 import { Pool } from "pg";
 import { pino } from "pino";
 import { runMigrations } from "../src/migrations.js";
+import { setTenantRlsEnabled } from "../src/tenant-rls.js";
 
 function parseBool(name: string, fallback: boolean): boolean {
   const raw = (process.env[name] ?? "").trim().toLowerCase();
@@ -55,6 +57,10 @@ const logger = pino({
 });
 
 const halfPrecision = parseBool("VECTOR_HALF_PRECISION", false);
+
+// ADR 0061: the migration track decides whether the v12 step applies the
+// tenant isolation policies, so the CLI honours the same flag as the service.
+setTenantRlsEnabled(parseBool("TENANT_RLS_ENABLED", true));
 
 // max 1: the migrator pins a single connection for the advisory lock.
 const pool = new Pool({ connectionString: postgresUrl, max: 1 });

@@ -43,7 +43,12 @@ function fakeDb() {
 	const statements: string[] = [];
 	const run: SqlRunner = async (sql, p = []) => {
 		statements.push(sql);
+		// The scope parameter is intentionally unread here: the fake keeps its
+		// own tenant bookkeeping through the bound SQL parameters.
 		if (sql.startsWith("CREATE") || sql.startsWith("ALTER")) return { rows: [], rowCount: 0 };
+		// ADR 0061: the tenant-column backfill and the isolation-policy DDL.
+		if (sql.includes("UPDATE vs_visual_patches")) return { rows: [], rowCount: 0 };
+		if (sql.startsWith("DROP") || sql.includes("ROW LEVEL SECURITY") || sql.includes("POLICY")) return { rows: [], rowCount: 0 };
 		if (sql.startsWith("WITH p AS")) {
 			const [tenant, coll, ref, page, pooled] = p as [string, string, string, number, string];
 			const [dim, data] = p.slice(-2) as [number, Buffer];
@@ -186,7 +191,7 @@ describe("VisualStore and searchVisualPages", () => {
 	it("leaves out a candidate whose patches are missing", async () => {
 		const { db, store } = await seeded();
 		const orig = db.run;
-		const store2 = new VisualStore(async (sql, p) => (sql.includes("FROM vs_visual_patches") ? { rows: [], rowCount: 0 } : orig(sql, p)), DIM);
+			const store2 = new VisualStore(async (sql, p, scope) => (sql.includes("FROM vs_visual_patches") ? { rows: [], rowCount: 0 } : orig(sql, p, scope)), DIM);
 		const res = await searchVisualPages({ store: store2, embed: mockEmbed([unit(0)]) }, { scope: operatorScope("t"), collection: "c", query: "q", limit: 5, candidates: 5 });
 		expect(res.ok && res.hits).toEqual([]);
 		void store;

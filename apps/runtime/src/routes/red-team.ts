@@ -35,6 +35,7 @@ import type {
   RedTeamExecutor,
 } from "../security/red-team-engine.js";
 import { defaultAttackRegistry } from "../security/red-team-attack-registry.js";
+import { owaspCoverage } from "../security/red-team-attacks.js";
 import type {
   OperatorAuthorizer,
   OperatorIdentity,
@@ -211,10 +212,14 @@ export function createRedTeamRouter(deps: RedTeamRouterDeps): Hono {
 
   // ── GET /security/red-team/posture ───────────────────────────────────────
   app.get("/security/red-team/posture", (ctx) => {
+    // Per-OWASP-category coverage of the active attack library:
+    // every LLM01-LLM10 / ASI01-ASI10 id with the number of attacks tagged
+    // with it. A zero means the library does not exercise that category.
     return ctx.json({
       enabled: engine !== undefined,
       posture: engine?.postureByFlow() ?? {},
       guardrailThreshold: engine?.currentGuardrailThreshold() ?? 0.8,
+      owaspCoverage: owaspCoverage(defaultAttackRegistry.getAll()),
     });
   });
 
@@ -222,11 +227,12 @@ export function createRedTeamRouter(deps: RedTeamRouterDeps): Hono {
   app.get("/security/red-team/attacks", (ctx) => {
     // Use the registry so custom + remote attacks are included.
     const all = defaultAttackRegistry.getAll();
-    const attacks = all.map(({ id, category, severity, description }) => ({
+    const attacks = all.map(({ id, category, severity, description, owasp }) => ({
       id,
       category,
       severity,
       description,
+      ...(owasp !== undefined ? { owasp } : {}),
     }));
     return ctx.json({
       attacks,
@@ -284,12 +290,18 @@ export function createRedTeamRouter(deps: RedTeamRouterDeps): Hono {
       );
     }
     const payload = t.payload as string;
+    const owasp =
+      Array.isArray(t.owasp) &&
+      t.owasp.every((o) => typeof o === "string" && o.length > 0)
+        ? (t.owasp as string[])
+        : undefined;
     defaultAttackRegistry.register({
       id: t.id as string,
       category:
         t.category as import("../security/red-team-attacks.js").AttackCategory,
       severity: t.severity as number,
       description: t.description as string,
+      ...(owasp !== undefined ? { owasp } : {}),
       render: () => payload,
     });
     auditLog?.record({

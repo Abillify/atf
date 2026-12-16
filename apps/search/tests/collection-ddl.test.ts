@@ -87,8 +87,25 @@ describe("collection DDL", () => {
     expect(queries.join("\n")).toContain("vc_legacy_temporal_version_idx");
   });
 
-  it("bumps the current schema version to 15 for the rooted reference migration", () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe(15);
+  it("bumps the current schema version to 16 for the injection score column", () => {
+    expect(CURRENT_SCHEMA_VERSION).toBe(16);
+  });
+
+  it("adds the nullable injection_score column in the schema-16 migration", async () => {
+    const migration = COLLECTION_MIGRATIONS.find((step) => step.toVersion === 16);
+    expect(migration).toBeDefined();
+    if (!migration) throw new Error("schema 16 migration missing");
+    const queries: string[] = [];
+    await migration.up(
+      { query: async (sql: string) => { queries.push(sql); return { rows: [] }; } } as never,
+      "vc_legacy",
+      meta,
+      {} as never,
+    );
+    // Additive nullable REAL — no data rewrite, no policy change (ADR 0073).
+    expect(queries.join("\n")).toContain(
+      "ADD COLUMN IF NOT EXISTS injection_score REAL",
+    );
   });
 
   it("adds the ts_ident FTS vector and its GIN index in the schema-14 migration", async () => {
@@ -114,8 +131,8 @@ describe("collection DDL", () => {
     expect(step).toBeDefined();
   });
 
-  it("targets the highest global migration step, so a database at 10 still records 11", () => {
-    expect(GLOBAL_SCHEMA_VERSION).toBe(11);
+  it("targets the highest global migration step, so a database at 11 still records 12", () => {
+    expect(GLOBAL_SCHEMA_VERSION).toBe(12);
     expect(Math.max(...GLOBAL_MIGRATIONS.map((s) => s.toVersion))).toBe(
       GLOBAL_SCHEMA_VERSION,
     );

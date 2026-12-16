@@ -29,6 +29,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Assert exact checkout
         run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
@@ -82,6 +83,12 @@ jobs:
           FLOW_VERSION_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
         run: bun run check:flow-versions
 
+      # ADR 0062: every **Breaking** CHANGELOG entry needs a matching section in
+      # docs/UPGRADE.md — the support model ships fixes in the newest release, so an
+      # undocumented breaking change breaks the promise, not just the deployment.
+      - name: Breaking changes have an upgrade section
+        run: bun run check:breaking-changes
+
       - name: SPDX headers
         run: bun run verify:spdx
       # The product version is repeated in badge URLs, prose, a Zod default and two
@@ -107,6 +114,12 @@ jobs:
       - name: Configuration reference is current
         run: bun run config-reference:check
 
+      # ADR 0065: packages/deployment-manifest/schema.json is generated from the
+      # Zod manifest schema; a stale copy would let editors validate atf.yaml
+      # against a shape the generator no longer accepts.
+      - name: Deployment manifest schema is current
+        run: bun run manifest-schema:check
+
       - name: Configuration essentials match the reference
         run: bun run check:config-essentials
 
@@ -117,6 +130,13 @@ jobs:
       # from the real router tree and must not drift.
       - name: Runtime route reference is current
         run: bun run route-reference:check
+
+      # ADR 0066: docs/COMPATIBILITY.md is generated from the services' own
+      # health-report constants and the contract packages' versions; a stale
+      # matrix would tell operators a mixed-version deployment is fine when
+      # the runtime rules say otherwise.
+      - name: Compatibility matrix is current
+        run: bun run compat-reference:check
 
       # Req 11.7: the committed OpenAPI baselines under docs/openapi/ are
       # regenerated from the live builders and compared for breaking changes.
@@ -166,6 +186,17 @@ jobs:
           bun run atf-verify:typecheck
           bun test ./scripts/check-flow-versions.test.ts
           bun test ./scripts/bun-lock-identities.test.ts
+          # ADR 0062: the curated VEX statements must stay valid OpenVEX 0.2.0.
+          bun run vex:check
+          bun test ./scripts/generate-vex.test.ts
+          # ADR 0066: the compatibility matrix generator (fail-closed rules,
+          # deterministic output) is tested alongside the other generators.
+          bun run compat-reference:test
+          # ADR 0065: the atf-config compiler (deterministic render, validation
+          # before write) plus the mapping-completeness test asserting every
+          # generated variable exists in the owning service's reference section.
+          bun run atf-config:test
+          bun test ./scripts/atf-config-mapping.test.ts
           # Smoke test of the standalone binary the release workflow ships.
           bun run atf-verify:build
           ./dist/bin/atf-verify --help >/dev/null
@@ -200,6 +231,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
@@ -252,6 +285,8 @@ jobs:
       TEST_REDIS_URL: redis://127.0.0.1:6379/15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
@@ -270,6 +305,44 @@ jobs:
         if: matrix.workspace == '@atf/runtime'
         run: bun run coverage:security
 
+  # ADR 0071: the C2PA manifests the runtime builds must be
+  # accepted by the C2PA reference implementation, and a tampered asset must
+  # come back Invalid with assertion.dataHash.mismatch. The c2patool binary
+  # is pinned by release AND checksum; ATF_C2PA_REQUIRE_REFERENCE=1 turns a
+  # missing or wrong-version binary into a hard failure instead of a silent
+  # test skip.
+  c2pa-reference:
+    name: C2PA reference validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      C2PATOOL_VERSION: 0.29.1
+      C2PATOOL_SHA256: 04f801bf0213ea0bc687a75eecf25ee91ba82d8a1e1cd54b6cfedb8fbfcb5ed3
+      ATF_C2PA_REQUIRE_REFERENCE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Install pinned c2patool reference binary
+        run: |
+          archive="$RUNNER_TEMP/c2patool.tar.gz"
+          curl -fsSL -o "$archive" \
+            "https://github.com/contentauth/c2patool/releases/download/v${C2PATOOL_VERSION}/v${C2PATOOL_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${C2PATOOL_SHA256}  ${archive}" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/c2patool-dist"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/c2patool-dist"
+          chmod +x "$RUNNER_TEMP/c2patool-dist/c2patool/c2patool"
+          echo "$RUNNER_TEMP/c2patool-dist/c2patool" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile
+      - name: Reference-validator suite (must not skip)
+        run: bun test ./src/compliance/__tests__/c2pa-reference-validator.test.ts
+        working-directory: apps/runtime
+      - name: atf-verify --c2pa suite (must not skip)
+        run: bun test ./scripts/atf-verify-c2pa.test.ts
+
   # Control's Playwright suite: navigation, SSE, CSP and token exposure, DSAR
   # and the full-page axe sweep (WCAG 2 A/AA, serious and critical). The specs
   # mock the Runtime with page.route, so only the built Control app runs.
@@ -286,6 +359,8 @@ jobs:
       CONTROL_CSP_MODE: enforce
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
@@ -328,6 +403,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
@@ -363,6 +440,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Assert exact checkout
         run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -441,12 +519,99 @@ jobs:
           --ignore RUSTSEC-2026-0369
           --ignore RUSTSEC-2026-0429
 
+  # ADR 0067: the symbolic Cedar verifier (tools/cedar-verify) is gated like
+  # the Outpost Rust stack (fmt, cargo-deny, cargo audit) and then proves the
+  # three deployment invariants against the example policies under
+  # deploy/examples/policy-verification. A second step proves that a
+  # deliberately open policy is reported as violated, so the gate cannot
+  # silently go green if the verifier or the solver stops working.
+  cedar-verify:
+    name: Cedar symbolic verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # apt has no z3 of this vintage on the runners; the official x64
+      # glibc-2.39 build runs on ubuntu-24.04. Pinned by checksum like helm.
+      Z3_VERSION: 4.15.0
+      Z3_SHA256: 6376629b4374fb81f4515b03cff71f5242b42c80c72571ce4ec9d090913a23ae
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Assert exact checkout
+        run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile
+
+      - name: Install z3 (pinned by checksum)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/z3.zip \
+            "https://github.com/Z3Prover/z3/releases/download/z3-${Z3_VERSION}/z3-${Z3_VERSION}-x64-glibc-2.39.zip"
+          echo "${Z3_SHA256}  /tmp/z3.zip" | sha256sum --check
+          unzip -q /tmp/z3.zip -d /tmp
+          install -m 0755 "/tmp/z3-${Z3_VERSION}-x64-glibc-2.39/bin/z3" /usr/local/bin/z3
+          z3 --version
+
+      - name: cargo fmt
+        run: cargo fmt --manifest-path tools/cedar-verify/Cargo.toml -- --check
+      # Same pinned tool versions as the Outpost job; the repository's Actions
+      # allow-list only admits GitHub-owned actions, so these come from
+      # crates.io with the committed lockfiles.
+      - name: Install cargo-deny and cargo-audit
+        run: cargo install --locked cargo-deny@0.20.2 cargo-audit@0.22.2
+      - name: cargo deny
+        run: >
+          cargo deny
+          --config tools/cedar-verify/deny.toml
+          --manifest-path tools/cedar-verify/Cargo.toml
+          check
+      - name: cargo audit
+        # The ignored chrono advisory is justified in
+        # tools/cedar-verify/deny.toml (cedar-policy-symcc 0.9.1 pins it);
+        # keep both lists in sync.
+        run: >-
+          cargo audit --file tools/cedar-verify/Cargo.lock
+          --ignore RUSTSEC-2026-0543
+      - name: Build the verifier
+        run: cargo build --release --manifest-path tools/cedar-verify/Cargo.toml
+
+      - name: Example policies hold the invariants
+        working-directory: apps/runtime
+        env:
+          ATF_CEDAR_VERIFY_SOLVER: z3 -in
+        run: |
+          bun run scripts/cli.ts policy verify-smt \
+            --invariants ../../deploy/examples/policy-verification/policy-invariants.yaml \
+            --tool-authz ../../deploy/examples/policy-verification/tool-authz.example.json \
+            --tools ../../deploy/examples/policy-verification/tools.example.json
+
+      - name: An open policy is reported as violated
+        working-directory: apps/runtime
+        env:
+          ATF_CEDAR_VERIFY_SOLVER: z3 -in
+        run: |
+          set -euo pipefail
+          printf '{ "defaultAction": "allow", "rules": [] }\n' > /tmp/open-tool-authz.json
+          if bun run scripts/cli.ts policy verify-smt \
+              --invariants ../../deploy/examples/policy-verification/policy-invariants.yaml \
+              --tool-authz /tmp/open-tool-authz.json \
+              --tools ../../deploy/examples/policy-verification/tools.example.json; then
+            echo "::error::the open policy passed the invariants — the verifier gate is broken"
+            exit 1
+          fi
+
   build:
     name: Build
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
@@ -483,6 +648,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Assert exact checkout
         run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
@@ -528,6 +694,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Assert exact checkout
         run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
@@ -589,6 +756,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Assert exact checkout
         run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
@@ -730,6 +898,8 @@ jobs:
       ATF_APPROVAL_TIMEOUT_MS: 15000
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Compose file is valid
         run: |
@@ -891,8 +1061,10 @@ jobs:
             id: "3"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
-      - uses: ./.github/actions/eval-stack
+      - uses: $/.github/actions/eval-stack
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
@@ -988,6 +1160,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
@@ -1042,6 +1216,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Assert exact checkout
         run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
@@ -1087,9 +1262,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Assert exact checkout
         run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+
+      # ADR 0062: the scans run against the curated VEX document, so a finding
+      # the product has provably ruled out (with a recorded justification) does
+      # not fail or noise the gate. generate-vex.ts has no dependencies beyond
+      # the Bun runtime, so no install step is needed here.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Build the release VEX document
+        run: bun run vex -- --output atf-vex.json
 
       - name: Build image
         run: >-
@@ -1112,7 +1299,7 @@ jobs:
 
       - name: Scan image (fail on critical CVEs)
         run: >-
-          trivy image --scanners vuln --severity CRITICAL
+          trivy image --scanners vuln --severity CRITICAL --vex atf-vex.json
           --exit-code 1 --ignore-unfixed --slow --timeout 20m
           atf-scan-${{ matrix.service }}:latest
 
@@ -1120,7 +1307,7 @@ jobs:
       # visible, deduplicated and trackable in code scanning.
       - name: Scan image (HIGH findings as SARIF, non-blocking)
         run: >-
-          trivy image --scanners vuln --severity HIGH
+          trivy image --scanners vuln --severity HIGH --vex atf-vex.json
           --format sarif --output trivy-${{ matrix.service }}.sarif
           --exit-code 0 --ignore-unfixed --slow --timeout 20m
           atf-scan-${{ matrix.service }}:latest
@@ -1132,7 +1319,7 @@ jobs:
         # repository the upload API rejects the file; the CRITICAL scan above
         # stays the hard gate.
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: trivy-${{ matrix.service }}.sarif
           category: trivy-image-${{ matrix.service }}
@@ -1149,6 +1336,174 @@ jobs:
           trivy image --scanners license --format cyclonedx
           --output image-licenses-smoke.cdx.json --slow --timeout 20m
           atf-scan-${{ matrix.service }}:latest
+
+  # ADR 0062: OSV scan over the committed lockfiles. The binary is
+  # pinned by version and checksum like Trivy and gitleaks, because the
+  # repository's Actions allow-list admits neither an osv-scanner installer
+  # action nor unpinned downloads. bun.lock is parsed natively by osv-scanner
+  # 2.x (verified with 2.7.1), so no SBOM round-trip is needed. CRITICAL
+  # findings block; everything else is uploaded as SARIF for code scanning.
+  # osv-scanner has no severity-gate flag (2.7.1 exits 1 for any finding), so
+  # the gate parses the JSON report and fails only on CRITICAL. RustSec
+  # advisories frequently carry no CVSS severity; for the Tauri lockfile the
+  # hard gate stays `cargo audit` in the outpost job, and the OSV view of
+  # those advisories surfaces through the SARIF upload.
+  osv-scan:
+    name: OSV scan (lockfiles)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Upload of findings to code scanning; upload-sarif also needs
+      # actions: read in private repositories.
+      actions: read
+      security-events: write
+    env:
+      OSV_SCANNER_VERSION: 2.7.1
+      OSV_SCANNER_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Assert exact checkout
+        run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+
+      - name: Install osv-scanner (pinned by checksum)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o osv-scanner \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  osv-scanner" | sha256sum -c -
+          chmod +x osv-scanner
+          sudo install osv-scanner /usr/local/bin/osv-scanner
+          osv-scanner --version
+
+      - name: Scan bun.lock and Cargo.lock (JSON)
+        # Exit code 1 means "vulnerabilities found", which the CRITICAL gate
+        # below triages; other exit codes are real failures and must stop.
+        run: |
+          set -euo pipefail
+          set +e
+          osv-scanner scan source \
+            --lockfile bun.lock \
+            --lockfile apps/outpost-desktop/src-tauri/Cargo.lock \
+            --format json --output-file osv.json
+          exit_code=$?
+          set -e
+          if [ "$exit_code" -ne 0 ] && [ "$exit_code" -ne 1 ]; then exit "$exit_code"; fi
+          test -s osv.json
+
+      - name: Fail on CRITICAL findings
+        run: |
+          set -euo pipefail
+          criticals=$(jq '[.results[]?.packages[]? as $p | $p.vulnerabilities[]? | select(((.database_specific.severity // "") | ascii_upcase) == "CRITICAL") | {name: $p.package.name, version: $p.package.version, id: .id}] | unique_by(.name + .id)' osv.json)
+          count=$(jq 'length' <<< "$criticals")
+          if [ "$count" -ne 0 ]; then
+            echo "::error::osv-scanner found ${count} CRITICAL vulnerability/advisory pair(s) in the lockfiles:"
+            jq -r '.[] | "  \(.name)@\(.version) \(.id)"' <<< "$criticals"
+            echo "Remediation per docs/adr/0062-support-period-and-vulnerability-handling.md: upgrade the affected dependency (bun update / cargo update), or file a security advisory with an explicit triage decision."
+            exit 1
+          fi
+          echo "No CRITICAL findings. Total findings (see the SARIF upload): $(jq '[.results[]?.packages[]?.vulnerabilities[]?] | length' osv.json)"
+
+      - name: Scan again as SARIF (non-blocking detail report)
+        run: |
+          set -euo pipefail
+          set +e
+          osv-scanner scan source \
+            --lockfile bun.lock \
+            --lockfile apps/outpost-desktop/src-tauri/Cargo.lock \
+            --format sarif --output-file osv.sarif
+          exit_code=$?
+          set -e
+          if [ "$exit_code" -ne 0 ] && [ "$exit_code" -ne 1 ]; then exit "$exit_code"; fi
+          test -s osv.sarif
+
+      - name: Upload OSV findings to code scanning
+        # A pull request from a fork gets a read-only token and cannot upload.
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        # Non-blocking by design: without code scanning enabled for the
+        # repository the upload API rejects the file; the CRITICAL gate above
+        # stays the hard gate.
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: osv.sarif
+          category: osv-scanner-lockfiles
+
+  # Static security audit of the workflow and action definitions
+  # themselves (zizmor: artipacked, cache-poisoning, template-injection,
+  # unpinned-uses, …). The binary is pinned by version and checksum like
+  # osv-scanner, Trivy and gitleaks — the organization's Actions allow-list
+  # admits neither an installer action nor unpinned downloads. --offline keeps
+  # the audit hermetic: no GitHub API calls, so the result depends only on the
+  # committed YAML. Policy: findings are fixed, not ignored; the only ignore
+  # is justified inline in .github/actions/eval-stack/action.yml.
+  zizmor:
+    name: Zizmor (workflow security)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Upload of findings to code scanning; upload-sarif also needs
+      # actions: read in private repositories.
+      actions: read
+      security-events: write
+    env:
+      ZIZMOR_VERSION: 1.33.1
+      ZIZMOR_SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Assert exact checkout
+        run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+
+      - name: Install zizmor (pinned by checksum)
+        run: |
+          set -euo pipefail
+          archive=zizmor.tar.gz
+          curl -fsSL -o "$archive" \
+            "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${ZIZMOR_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" zizmor
+          chmod +x zizmor
+          sudo install zizmor /usr/local/bin/zizmor
+          zizmor --version
+
+      - name: Audit workflows, actions and Dependabot config
+        # Plain format: zizmor exits 11-14 when findings exist (11 =
+        # informational … 14 = high) and 1-3 for tool or collection errors;
+        # every non-zero code fails the gate.
+        run: zizmor --offline --no-progress .
+
+      - name: Audit again as SARIF (non-blocking detail report)
+        # SARIF mode suppresses the finding exit codes by design (SARIF
+        # consumers expect results in the file, not in the code), which is why
+        # the gate above runs the plain audit separately.
+        run: |
+          set -euo pipefail
+          # zizmor has no output-file flag at all (--output and --output-file
+          # both fail with exit 2): every format, SARIF included, goes to
+          # stdout, so the file is written by shell redirection.
+          zizmor --offline --no-progress --format sarif . > zizmor.sarif
+          test -s zizmor.sarif
+
+      - name: Upload zizmor findings to code scanning
+        # A pull request from a fork gets a read-only token and cannot upload.
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        # Non-blocking by design: without code scanning enabled for the
+        # repository the upload API rejects the file; the plain audit above
+        # stays the hard gate.
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: zizmor.sarif
+          category: zizmor-workflows
 
   # Requirement 13.3: SAST over the TypeScript workspaces and the Rust
   # Tauri core. Both run build-mode none (the only mode CodeQL supports for
@@ -1172,6 +1527,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Assert exact checkout
         run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
@@ -1180,7 +1536,7 @@ jobs:
       # per-language config file. `languages` and `build-mode` are inputs of
       # the init action — the repository-root action is only a failing stub.
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: ${{ matrix.language }}
           build-mode: none
@@ -1196,6 +1552,6 @@ jobs:
             libssl-dev
 
       - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: /language:${{ matrix.language }}

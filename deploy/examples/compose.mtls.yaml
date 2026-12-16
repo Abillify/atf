@@ -1,0 +1,69 @@
+# Optional overlay: transport encryption with workload identities between the
+# Runtime and the Gate (ADR 0070). The Gate serves HTTPS and requires
+# a client certificate chained to the fixture CA; every verified client must
+# additionally carry a SPIFFE URI SAN from the allowlist. The Runtime presents
+# its client certificate on the way out, so the `gate` MCP server is reached
+# over https with a workload-bound identity instead of plain HTTP.
+#
+# The fixtures are throwaway certificates, generated locally — never reuse
+# them anywhere real (the keys are unencrypted, validity defaults to one day):
+#
+#   bun run scripts/gen-tls-fixtures.ts \
+#     --dir deploy/examples/tls-fixtures --server-dns gate
+#
+# That command issues the defaults used below: trust domain `trust.example`,
+# namespace `prod`, allowed clients `atf-gate` and `atf-runtime`, server DNS
+# SANs `localhost`/`127.0.0.1`/`gate`. The TLS_ALLOWED_SPIFFE_IDS value here
+# must match what the generator printed; `fixtures.json` in the directory has
+# every path and SPIFFE ID.
+#
+#   docker compose --env-file .env.example -f compose.yaml \
+#     -f compose.mtls.yaml up -d --wait
+#
+# Scope: Gate and the Runtime→Gate hop only. Search, Extract, Control and the
+# seed keep plain HTTP — the overlay demonstrates the identity path, not a
+# full-mesh network; the same knobs (`TLS_CERT_FILE`/`TLS_CLIENT_CA_FILE` on
+# the server, `TLS_CLIENT_CERT_FILE`/`TLS_CA_FILE` on the client) apply to
+# every other service pair.
+services:
+  gate:
+    environment:
+      TLS_CERT_FILE: /etc/atf/tls/server.pem
+      TLS_KEY_FILE: /etc/atf/tls/server-key.pem
+      # Client certificates must chain to the fixture CA …
+      TLS_CLIENT_CA_FILE: /etc/atf/tls/ca.pem
+      # … and carry one of these SPIFFE URI SANs (prefix match). Without this
+      # variable any CA-signed client would be accepted; with it, the rogue and
+      # anonymous fixtures are refused even though the chain verifies.
+      TLS_ALLOWED_SPIFFE_IDS: spiffe://trust.example/ns/prod/sa/atf-gate,spiffe://trust.example/ns/prod/sa/atf-runtime
+    volumes:
+      - ./tls-fixtures:/etc/atf/tls:ro
+    healthcheck:
+      # The allowlist guards every route, /readyz included — so the healthcheck
+      # presents the Gate's own client certificate, the same exec-probe pattern
+      # the Helm chart renders under config.tls.mtls.
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "const t=require('node:fs');fetch('https://127.0.0.1:3000/readyz',{tls:{cert:t.readFileSync('/etc/atf/tls/client-atf-gate.pem'),key:t.readFileSync('/etc/atf/tls/client-atf-gate-key.pem'),ca:t.readFileSync('/etc/atf/tls/ca.pem')}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  runtime:
+    environment:
+      # Outbound mTLS: the Runtime presents its SVID-shaped client
+      # certificate and verifies the Gate against the fixture CA, concatenated
+      # onto the platform trust store — public roots stay trusted.
+      TLS_CLIENT_CERT_FILE: /etc/atf/tls/client-atf-runtime.pem
+      TLS_CLIENT_KEY_FILE: /etc/atf/tls/client-atf-runtime-key.pem
+      TLS_CA_FILE: /etc/atf/tls/ca.pem
+      # Same `gate` server as flows/mcp.yaml, only the URL flips to https.
+      # MCP_SERVERS entries win over same-named mcp.yaml entries, which is the
+      # overlay's lever to switch the transport without touching the file.
+      MCP_SERVERS: '[{"name":"gate","url":"https://gate:3000/mcp/v2026","transport":"http","profile":"2026-07-28","allowAnonymous":true,"headers":{"authorization":"Bearer quickstart-local-token"}}]'
+    volumes:
+      - ./tls-fixtures:/etc/atf/tls:ro

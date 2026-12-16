@@ -27,6 +27,7 @@ import {
   bytesToHex,
   decodeTreeHead,
   hexToBytes,
+  parseHeadTimestamps,
 } from "./transparency-log.js";
 
 interface ReceiptLogRow {
@@ -70,21 +71,36 @@ export class PostgresReceiptLogSink implements ReceiptLogSink {
       // keep "" — see above
     }
     await this.db.query(
-      `INSERT INTO receipt_tree_heads (tree_size, root_hash, cose_bytes)
-       VALUES ($1, $2, $3)`,
-      [head.treeSize, rootHash, bytesToHex(head.coseBytes)],
+      `INSERT INTO receipt_tree_heads (tree_size, root_hash, cose_bytes, timestamps_json)
+       VALUES ($1, $2, $3, $4)`,
+      [
+        head.treeSize,
+        rootHash,
+        bytesToHex(head.coseBytes),
+        head.timestamps !== undefined ? JSON.stringify(head.timestamps) : null,
+      ],
     );
   }
 
   /** All sealed tree heads, oldest first (operator / CLI export). */
   async listTreeHeads(): Promise<SignedTreeHead[]> {
-    const rows = await this.db.query<{ tree_size: string | number; cose_bytes: string }>(
-      `SELECT tree_size, cose_bytes FROM receipt_tree_heads ORDER BY id ASC`,
+    const rows = await this.db.query<{
+      tree_size: string | number;
+      cose_bytes: string;
+      timestamps_json?: string | null;
+    }>(
+      `SELECT tree_size, cose_bytes, timestamps_json
+         FROM receipt_tree_heads ORDER BY id ASC`,
     );
-    return rows.map((r) => ({
-      treeSize: Number(r.tree_size),
-      coseBytes: hexToBytes(r.cose_bytes),
-    }));
+    return rows.map((r) => {
+      const head: SignedTreeHead = {
+        treeSize: Number(r.tree_size),
+        coseBytes: hexToBytes(r.cose_bytes),
+      };
+      const timestamps = parseHeadTimestamps(r.timestamps_json);
+      if (timestamps !== undefined) head.timestamps = timestamps;
+      return head;
+    });
   }
 
   /**

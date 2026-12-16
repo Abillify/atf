@@ -41,11 +41,17 @@
  */
 
 import type { CompliancePolicy } from "./policy-schema.js";
-import type { AuditLog, AuditChainVerification } from "../observability/audit-log.js";
+import type {
+  AnchorTimestamp,
+  AuditLog,
+  AuditChainVerification,
+} from "../observability/audit-log.js";
 import { buildDataFlowMap } from "./data-flow-map.js";
 import type { RetentionService } from "../observability/retention.js";
 import type { EvalRunHistory, EvalRunRecord } from "../eval/eval-run-history.js";
 import type { RedTeamEngine, RedTeamRunSummary } from "../security/red-team-engine.js";
+import { defaultAttackRegistry } from "../security/red-team-attack-registry.js";
+import { owaspCoverage as owaspCoverageOf } from "../security/red-team-attacks.js";
 import {
   generateAuditReport,
   type ComplianceAuditReport,
@@ -105,6 +111,14 @@ export interface AuditIntegrityEvidence {
     alg?: "hmac-sha256" | "ed25519";
     /** Key id of an Ed25519 anchor (see /.well-known/atf-evidence-jwks.json). */
     kid?: string;
+    /**
+     * RFC 3161 timestamp tokens carried by the anchor (ADR 0068),
+     * when TSA stamping is configured. Each token's `stampedAt` is the TSA's
+     * `genTime` — for a restamped anchor that is LATER than
+     * `anchoredAt`, and the dossier reports it as such. Absent (not empty)
+     * when no TSA is configured, keeping dossiers byte-identical (ADR 0068).
+     */
+    timestamps?: AnchorTimestamp[];
   };
   /**
    * Overall tamper-evidence assessment. `true` only when the chain is intact
@@ -131,6 +145,14 @@ export interface SecurityPostureEvidence {
   postureByFlow: Record<string, number>;
   /** Most recent run per flow that has run at least once. */
   recentRuns: RedTeamRunSummary[];
+  /**
+   * Per-OWASP-category coverage of the active attack library: every
+   * LLM Top 10 2026 / Agentic Top 10 2026 id with the number of attacks tagged
+   * with it. A zero means the library does not exercise that category — the
+   * mapping files in `docs/compliance/` state which ATF controls cover it
+   * regardless of whether a red-team attack tests that coverage.
+   */
+  owaspCoverage: Record<string, number>;
 }
 
 /**
@@ -193,6 +215,14 @@ export interface ComplianceDossier {
    * node providers against the residency policy.
    */
   dataFlowMap?: import("./data-flow-map.js").DataFlowMap;
+  /**
+   * Symbolic Cedar policy verification (ADR 0067) — the signed report of
+   * `policy verify-smt` (invariant verdicts with solver counterexamples),
+   * embedded verbatim when `CEDAR_VERIFY_REPORT` points at one. The signature
+   * (Ed25519 evidence key, ADR 0030) lets an auditor re-verify the report
+   * offline against /.well-known/atf-evidence-jwks.json.
+   */
+  cedarSmtVerification?: import("../graph/cedar/smt-invariants.js").MaybeSignedSmtVerifyDocument;
   architecturalGuarantees: ArchitecturalGuarantee[];
 }
 
@@ -238,6 +268,19 @@ const ARCHITECTURAL_GUARANTEES: readonly ArchitecturalGuarantee[] = [
       "plus the previous record's hash. Editing, deleting, or reordering any " +
       "historical record breaks the chain from that point forward.",
     reference: "src/observability/audit-log.ts",
+  },
+  {
+    topic: "Per-flow AI-BOM (CycloneDX 1.6)",
+    summary:
+      "Every loaded flow revision can be exported as a signed AI-BOM in " +
+      "CycloneDX 1.6 — the models (provider, id, protocol, local flag), prompt " +
+      "file paths with SHA-256 hashes (content never embedded), retrieval " +
+      "collections with embedding facts, tools, policy digests and the last " +
+      "release receipt — served at GET /admin/flows/:id/aibom or via " +
+      "`cli.ts aibom`, and verifiable offline with atf-verify --aibom against " +
+      "the evidence JWKS. Decision receipts optionally bind the AI-BOM content " +
+      "digest, tying one execution's provenance to one inventory.",
+    reference: "docs/adr/0069-an-ai-bill-of-materials-per-flow-revision.md",
   },
 ];
 
@@ -296,12 +339,16 @@ function buildEvalEvidence(records: readonly EvalRunRecord[]): EvalEvidenceEntry
 }
 
 function buildSecurityPosture(engine: RedTeamEngine | undefined): SecurityPostureEvidence {
+  // Coverage is a property of the attack library, not of a run — it is
+  // reported even when the engine is disabled, so the dossier never shows a
+  // blank where "the library covers these categories" is the true statement.
+  const owaspCoverage = owaspCoverageOf(defaultAttackRegistry.getAll());
   if (engine === undefined) {
-    return { enabled: false, postureByFlow: {}, recentRuns: [] };
+    return { enabled: false, postureByFlow: {}, recentRuns: [], owaspCoverage };
   }
   const postureByFlow = engine.postureByFlow();
   const recentRuns = engine.listRuns();
-  return { enabled: true, postureByFlow, recentRuns };
+  return { enabled: true, postureByFlow, recentRuns, owaspCoverage };
 }
 
 // ---------------------------------------------------------------------------
@@ -353,6 +400,11 @@ export async function generateComplianceDossier(
     flows?: readonly import("../types/flow.js").FlowDefinition[];
     /** RoPA residency options (provider→region map, local-provider set). */
     dataFlowOptions?: import("./data-flow-map.js").DataFlowMapOptions;
+    /**
+     * Signed symbolic Cedar verification report (`policy verify-smt`,
+     * ADR 0067) — embedded verbatim as policy evidence when supplied.
+     */
+    cedarSmtVerification?: import("../graph/cedar/smt-invariants.js").MaybeSignedSmtVerifyDocument;
   },
   opts: DossierOptions = {},
 ): Promise<ComplianceDossier> {
@@ -409,6 +461,9 @@ export async function generateComplianceDossier(
             ...(anchorStatus.latest.kid !== undefined
               ? { kid: anchorStatus.latest.kid }
               : {}),
+            ...(anchorStatus.latest.timestamps !== undefined
+              ? { timestamps: anchorStatus.latest.timestamps }
+              : {}),
           },
         }
       : {}),
@@ -454,6 +509,9 @@ export async function generateComplianceDossier(
       : {}),
     ...(deps.flows !== undefined
       ? { dataFlowMap: buildDataFlowMap(deps.flows, policy, Date.now, deps.dataFlowOptions ?? {}) }
+      : {}),
+    ...(deps.cedarSmtVerification !== undefined
+      ? { cedarSmtVerification: deps.cedarSmtVerification }
       : {}),
     architecturalGuarantees: [...ARCHITECTURAL_GUARANTEES],
   };
@@ -505,6 +563,13 @@ export function formatDossierAsMarkdown(dossier: ComplianceDossier): string {
           : ` Signature: HMAC-SHA256 — verifiable only with the shared secret; ` +
             `set EVIDENCE_SIGNING_KEY for third-party verification.`),
     );
+    if (ai.anchor.timestamps !== undefined && ai.anchor.timestamps.length > 0) {
+      lines.push(
+        `✓ Trusted timestamps — ${ai.anchor.timestamps.length} RFC 3161 token(s) embedded, ` +
+          `issued ${ai.anchor.timestamps.map((t) => t.stampedAt).join(", ")}. ` +
+          `Check them offline with atf-verify --tsa.`,
+      );
+    }
   } else if (ai.anchor !== undefined) {
     lines.push(
       `✗ External anchor present but FAILED verification (record #${ai.anchor.uptoId}) — ` +
@@ -626,6 +691,32 @@ export function formatDossierAsMarkdown(dossier: ComplianceDossier): string {
           `${e.dataClasses.join(", ") || "(none)"}; processors: ${procs || "none"}`,
       );
     }
+    lines.push("");
+  }
+
+  if (dossier.cedarSmtVerification !== undefined) {
+    const s = dossier.cedarSmtVerification;
+    lines.push(`## Cedar policy verification (symbolic, SMT)`);
+    lines.push(
+      `Verdict: ${s.verdict === "holds" ? "✓" : "✗"} ${s.verdict} — `
+        + `${s.results.length} invariant check(s) with solver ${s.solver}.`,
+    );
+    for (const r of s.results) {
+      lines.push(
+        `  - ${r.status === "holds" ? "✓" : "✗"} ${r.id} (${r.invariant}): ${r.status}`
+          + (r.message !== undefined ? ` — ${r.message}` : ""),
+      );
+      if (r.counterexample !== undefined) {
+        lines.push(`      counterexample: \`${JSON.stringify(r.counterexample)}\``);
+      }
+    }
+    lines.push(
+      s.signature !== undefined
+        ? `Signed: Ed25519 (kid ${s.signature.kid}) — independently verifiable offline via `
+          + `/.well-known/atf-evidence-jwks.json.`
+        : `ℹ Unsigned — re-run "policy verify-smt --signing-key-file <key>" with `
+          + `EVIDENCE_SIGNING_KEY to make this evidence third-party verifiable.`,
+    );
     lines.push("");
   }
 

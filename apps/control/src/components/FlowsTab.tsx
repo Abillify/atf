@@ -25,6 +25,8 @@ import {
 } from "../lib/ui";
 import type { FlowDefinition, FlowListEntry } from "../types/flow";
 import { translate } from "../lib/i18n";
+import { downloadAuthenticated } from "../lib/authenticated-download";
+import { backendUrl } from "../lib/backend-url";
 
 export interface FlowsTabProps {
   token?: string;
@@ -120,6 +122,26 @@ export function FlowsTab({
       download(`${id}.json`, JSON.stringify(def, null, 2));
     } catch (e) {
       setErr(e instanceof Error ? e.message : "failed to export flow");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  // signed CycloneDX 1.6 AI-BOM of the current revision (ADR-0069).
+  // The route requires flows:write, so the button rides the same admin gate
+  // as Delete; the Runtime still enforces the permission.
+  const downloadAibom = async (id: string): Promise<void> => {
+    setBusyId(id);
+    setErr(null);
+    try {
+      await downloadAuthenticated({
+        url: backendUrl(`/admin/flows/${encodeURIComponent(id)}/aibom`),
+        token,
+        fallbackFilename: `${id}-aibom.json`,
+        accept: "application/json",
+      });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "failed to download the AI-BOM");
     } finally {
       setBusyId(null);
     }
@@ -371,6 +393,19 @@ export function FlowsTab({
                         title={translate("flowsTab.downloadTheFlowDefinitionAs")}
                       >
                         {translate("flowsTab.export")}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void downloadAibom(f.id)}
+                        disabled={busyId === f.id || !writeGate.allowed}
+                        title={
+                          writeGate.allowed
+                            ? translate("flowsTab.downloadTheSignedAIBomAs")
+                            : writeGate.title
+                        }
+                      >
+                        {translate("flowsTab.aibom")}
                       </Button>
                       {actions.onlineEditing &&
                         f.source === "online" &&

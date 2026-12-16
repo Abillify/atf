@@ -23,6 +23,7 @@ import {
   type OperatorIdentity,
 } from "../middleware/operator-rbac.js";
 import type { AuditLog } from "../observability/audit-log.js";
+import type { Ed25519EvidenceKey } from "../observability/evidence-key.js";
 
 export interface FlowsRouterDeps {
   /** File-based flows (read-only here). */
@@ -75,6 +76,19 @@ export interface FlowsRouterDeps {
   /** Current compliance policy reader for read-only release assessment. */
   getCompliancePolicy?: () => CompliancePolicy | undefined;
   /**
+   * Effective approver-rule identity (ADR 0060 / ADR 0069): the
+   * canonical ADR 0060 view the `approver-rules` component of
+   * `GET /admin/flows/:id/aibom` digests. When absent the component stays
+   * `unresolved` — an honest gap, never a guess.
+   */
+  getApproverRuleIdentity?: () => unknown;
+  /**
+   * Ed25519 evidence key (EVIDENCE_SIGNING_KEY, ADR 0030). Used by
+   * `GET /admin/flows/:id/aibom` to sign the flow AI-BOM (ADR-0069); when
+   * absent the AI-BOM is served unsigned.
+   */
+  evidenceKey?: Ed25519EvidenceKey;
+  /**
    * Collaborators for `POST /flows/:id/simulate` (counterfactual impact
    * simulation — runs a draft against real historical snapshots). When
    * absent (or `appConfig` is absent), the endpoint returns 501: it needs a
@@ -96,6 +110,8 @@ export interface FlowsContext {
   flowsDir: string | undefined;
   appConfig: AppConfig | undefined;
   getCompliancePolicy: (() => CompliancePolicy | undefined) | undefined;
+  getApproverRuleIdentity: (() => unknown) | undefined;
+  evidenceKey: Ed25519EvidenceKey | undefined;
   authRequired: boolean;
   sourceDir: string | undefined;
   expandForValidation: (def: unknown) => unknown;
@@ -127,7 +143,9 @@ export function createFlowsContext(deps: FlowsRouterDeps): FlowsContext {
     flowsDir,
     appConfig,
     getCompliancePolicy,
+    evidenceKey,
   } = deps;
+  const getApproverRuleIdentity = deps.getApproverRuleIdentity;
   const authRequired = deps.authRequired ?? false;
   const sourceDir = deps.sourceDir ?? flowsDir;
   /**
@@ -219,6 +237,8 @@ export function createFlowsContext(deps: FlowsRouterDeps): FlowsContext {
     flowsDir,
     appConfig,
     getCompliancePolicy,
+    getApproverRuleIdentity,
+    evidenceKey,
     authRequired,
     sourceDir,
     expandForValidation,

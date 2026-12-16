@@ -46,7 +46,7 @@ import { attachDocumentGroups, attachExpansions } from "./expand-results.js";
 import { emitActivity } from "../activity-emitter.js";
 import { newActivityId } from "./activity-stream.js";
 import { getUsageContext } from "../usage-context.js";
-import { responseTrustLabels } from "../content-trust.js";
+import { responseTrustLabelsWithScores } from "../content-trust.js";
 import { clampQuery, DEFAULT_MAX_QUERY_CHARS } from "../query-limits.js";
 import { getPrincipal } from "../request-principal.js";
 import { parseRfc3339DateTime } from "../rfc3339.js";
@@ -77,6 +77,12 @@ export interface SearchHandlerOptions {
    * merged result then carries `truncated: true` and `omitted_chunks`.
    */
   groupMaxChunksPerDocument?: number;
+  /**
+   * INJECTION_SCORE_THRESHOLD (ADR 0073): a stored `injection_score` at or
+   * above this value raises `injection_risk` to `suspected` like a query-time
+   * regex match. null / undefined = disabled (regex-only, previous behavior).
+   */
+  injectionScoreThreshold?: number | null;
 }
 
 // ─── Header parsers ───────────────────────────────────────────────────────────
@@ -804,8 +810,13 @@ export function createSearchHandler(
       if (abstention) response["abstention"] = abstention;
       if (rerankSkippedForBudget) response["rerank_state"] = "skipped_budget";
       // Retrieved text is untrusted data; injection_risk is a heuristic hint.
+      // ADR 0073: the stored ingest-time score ORs with the query-time regex.
       {
-        const trust = responseTrustLabels(expandedResults.map((r) => r.content));
+        const trust = responseTrustLabelsWithScores(
+          expandedResults.map((r) => r.content),
+          expandedResults.map((r) => r.injection_score),
+          options.injectionScoreThreshold,
+        );
         response["content_trust"] = trust.content_trust;
         response["injection_risk"] = trust.injection_risk;
       }

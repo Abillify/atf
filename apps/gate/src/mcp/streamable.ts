@@ -15,6 +15,7 @@ import type { IdentityRateLimiter } from "../server/identity-rate-limit.ts";
 import type { ToolRegistry } from "../tools/registry.ts";
 import type { ApprovalConsumptionStore } from "./approval-store.ts";
 import type { GovernancePolicyRef } from "./governance.ts";
+import type { PendingApprovalStoreLike } from "./pending-approval-store.ts";
 import { createMcpServer } from "./server.ts";
 import { SessionStore } from "./session-store.ts";
 import { logger, isDebugEnabled } from "../logger.ts";
@@ -34,6 +35,8 @@ export interface StreamableDeps {
   policyRef?: GovernancePolicyRef;
   /** Shared redeemed-JTI store for approval tokens (Req 6.1). */
   approvalStore?: ApprovalConsumptionStore;
+  /** Shared pending-approval store for the elicitation path (ADR 0044). */
+  pendingApprovalStore?: PendingApprovalStoreLike;
 }
 
 interface Session {
@@ -308,6 +311,7 @@ export function createStreamableRouter(deps: StreamableDeps): Router {
         policies: deps.policies,
         policyRef: deps.policyRef,
         approvalStore: deps.approvalStore,
+        pendingApprovalStore: deps.pendingApprovalStore,
       });
       instrumentTransport(transport, sessionId);
       try {

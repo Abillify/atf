@@ -1,0 +1,101 @@
+# Optional overlay: run assistant scripts through the sandbox runner sidecar
+# (ADR 0064) instead of giving the Runtime direct access to a
+# container daemon.
+#
+#   docker compose --env-file .env.example -f compose.yaml \
+#     -f compose.sandbox.yaml up -d --wait
+#
+# The combination with `-f compose.images.yaml` works too, with one honest
+# exception: the runner itself keeps building from this checkout. (A
+# pull-based runner entry in `compose.images.yaml` would render the service —
+# Docker socket and all — even when this overlay is absent, which is the
+# worse failure mode.) The published Runtime image is the same build with a
+# different command plus the pinned Docker CLI, so pointing `entrypoint` at
+# `["/usr/local/bin/bun", "run", "src/sandbox/runner-main.ts"]` against
+# `ghcr.io/abillify/atf-runtime` is the production shape — the release image
+# is distroless and carries the Runtime entrypoint, so the runner overrides
+# it the same way the Runtime block of `compose.images.yaml` does. See
+# deploy/images/Dockerfile.runtime.
+#
+# The shape (docs/adr/0064-sandbox-isolation-tiers-and-runner-sidecar.md):
+#
+#   runtime  --unix socket-->  runtime-sandbox-runner  --docker socket-->  dockerd
+#
+# The Runtime process never sees the Docker socket; it talks to the runner
+# over a Unix socket on a shared volume and can only submit what the runner
+# protocol allows (one script inside a workspace under the runner's root,
+# parsed and re-validated on both ends). The runner is still a privileged
+# hop — whoever can reach its socket can run containers — so the socket
+# volume is mounted by exactly these two services and the token rule below
+# applies everywhere the socket is not the whole boundary.
+services:
+  runtime:
+    environment:
+      SANDBOX_ENABLED: "true"
+      # ADR 0064: production installs get this value by default; set it here so
+      # the overlay also demonstrates the path outside production.
+      SANDBOX_MODE: runner
+      SANDBOX_RUNNER_SOCKET: /run/atf-sandbox/runner.sock
+      # The assistant workspace must be the *same path everywhere*: the
+      # Runtime writes the script and sends the path, the runner validates it
+      # against its own root and hands it to the daemon verbatim — and the
+      # daemon is the *host's*, which mounts that path on the host. A named
+      # volume would put the files somewhere the host path does not point,
+      # and the sandbox container would run against an empty directory. Same
+      # host directory, same path in both containers (the docker-out-of-
+      # docker rule); create it before the first `up`:
+      #   mkdir -p /srv/atf/assistants
+      ASSISTANT_WORKSPACE_ROOT: /srv/atf/assistants
+    volumes:
+      - sandbox-socket:/run/atf-sandbox
+      - /srv/atf/assistants:/srv/atf/assistants
+
+  runtime-sandbox-runner:
+    build:
+      context: ../..
+      dockerfile: deploy/examples/Dockerfile
+      target: sandbox-runner
+    environment:
+      SANDBOX_RUNNER_SOCKET: /run/atf-sandbox/runner.sock
+      SANDBOX_RUNNER_WORKSPACE_ROOT: /srv/atf/assistants
+      # The image the runner starts per script. `aiperator/sandbox` is the
+      # default of ContainerSandboxBackend; SANDBOX_ISOLATION picks the OCI
+      # runtime (gvisor/kata) when the host provides one — see
+      # docs/CONFIGURATION.md.
+      SANDBOX_IMAGE: aiperator/sandbox:1
+      # No SANDBOX_RUNNER_TOKEN here on purpose: in this quickstart the Unix
+      # socket is the whole boundary — only the two services sharing the
+      # volume can reach it. Production requires a token (the prod gate
+      # refuses `SANDBOX_MODE=runner` without one, ADR 0040 `*_FILE`
+      # pattern), because there the socket crosses a trust boundary the
+      # volume does not.
+    volumes:
+      # The one Docker socket mount in the stack — and it is on the runner,
+      # not on the Runtime (ADR 0064). Treat it as what it is: root on the host.
+      # This is why the quickstart only ships it behind an explicit overlay.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - sandbox-socket:/run/atf-sandbox
+      - /srv/atf/assistants:/srv/atf/assistants
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 512M
+    healthcheck:
+      # The runner serves no HTTP; the socket existing is the readiness
+      # signal. Bun is in the image, `test` as a bare command is not.
+      test: ["CMD", "bun", "-e", "process.exit(require('fs').statSync('/run/atf-sandbox/runner.sock').isSocket()?0:1)"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  # Ephemeral by design: a stale socket file from a previous runner is
+  # removed on start, and neither container should remember the other.
+  # The workspace is deliberately NOT a named volume — see the path-identity
+  # note on the runtime service above.
+  sandbox-socket:

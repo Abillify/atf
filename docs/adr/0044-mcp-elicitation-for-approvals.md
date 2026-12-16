@@ -7,8 +7,9 @@ Date: 2026-11-11
 
 ## Status
 
-Accepted (2026-11-12). Not yet implemented; the boundaries and the order of work are fixed
-below.
+Accepted (2026-11-12). Implemented (2026-12-15): the Gate asks in-session
+through `elicitation/create` on the stateful transports behind
+`policies.approval.elicitation` (default off), never widening who may approve.
 
 ## Context
 

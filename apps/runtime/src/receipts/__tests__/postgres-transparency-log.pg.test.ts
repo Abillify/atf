@@ -66,11 +66,12 @@ describe.skipIf(PG_URL === undefined || PG_URL === "")(
       );
       await db.query(
         `CREATE TABLE receipt_tree_heads (
-           id          BIGSERIAL PRIMARY KEY,
-           tree_size   BIGINT NOT NULL,
-           root_hash   TEXT NOT NULL,
-           cose_bytes  TEXT NOT NULL,
-           sealed_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+           id              BIGSERIAL PRIMARY KEY,
+           tree_size       BIGINT NOT NULL,
+           root_hash       TEXT NOT NULL,
+           cose_bytes      TEXT NOT NULL,
+           sealed_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+           timestamps_json TEXT
          )`,
       );
     });

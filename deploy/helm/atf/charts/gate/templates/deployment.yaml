@@ -4,4 +4,8 @@
 {{- $extraVolumes = printf "- name: config\n  configMap:\n    name: %s" . }}
 {{- $extraMounts = "- name: config\n  mountPath: /config\n  readOnly: true" }}
 {{- end }}
+{{- with .Values.config.tls }}{{- with .secretName }}
+{{- $extraVolumes = printf "%s\n- name: tls\n  secret:\n    secretName: %s\n    defaultMode: 420" $extraVolumes . }}
+{{- $extraMounts = printf "%s\n- name: tls\n  mountPath: /etc/atf/tls\n  readOnly: true" $extraMounts }}
+{{- end }}{{- end }}
 {{- include "atf.deployment" (dict "ctx" . "name" "gate" "livenessPath" "/healthz" "readinessPath" "/readyz" "extraVolumes" $extraVolumes "extraMounts" $extraMounts) }}

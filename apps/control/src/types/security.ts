@@ -79,12 +79,19 @@ export interface AttackInfo {
   category: AttackCategory;
   severity: number;
   description: string;
+  /** OWASP ids this attack exercises (LLM Top 10 2026 / Agentic Top 10 2026). */
+  owasp?: string[];
 }
 
 export interface PostureResponse {
   enabled: boolean;
   posture: Record<string, number>;
   guardrailThreshold: number;
+  /**
+   * Per-OWASP-category coverage of the attack library: every LLM01-LLM10 /
+   * ASI01-ASI10 id with the number of attacks tagged with it (0 = untested).
+   */
+  owaspCoverage?: Record<string, number>;
 }
 
 export interface ToolAuthzRuleView {

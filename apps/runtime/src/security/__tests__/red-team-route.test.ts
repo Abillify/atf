@@ -60,9 +60,14 @@ describe("GET /security/red-team/attacks", () => {
       id: string;
       category: string;
       severity: number;
+      owasp?: string[];
     };
     expect(typeof first.id).toBe("string");
     expect(typeof first.severity).toBe("number");
+    // Every built-in attack is OWASP-tagged, so the listing exposes
+    // a non-empty owasp array for it.
+    expect(Array.isArray(first.owasp)).toBe(true);
+    expect(first.owasp?.length ?? 0).toBeGreaterThan(0);
   });
 });
 
@@ -170,9 +175,14 @@ describe("GET /security/red-team/posture", () => {
     const body = (await res.json()) as {
       posture: Record<string, number>;
       guardrailThreshold: number;
+      owaspCoverage: Record<string, number>;
     };
     expect(typeof body.guardrailThreshold).toBe("number");
     expect(body.posture["my-flow"]).toBeDefined();
+    // Per-OWASP-category coverage of the attack library.
+    expect(Object.keys(body.owaspCoverage)).toHaveLength(20);
+    expect(body.owaspCoverage["LLM01"]).toBeGreaterThan(0);
+    expect(body.owaspCoverage["ASI07"]).toBe(0);
   });
 });
 
@@ -220,6 +230,7 @@ describe("GET /security/tool-authz", () => {
           evaluate: () => ({ allowed: true, ruleId: "default" }),
           evaluateArguments: () => [],
           evaluateArgumentsDetailed: () => [],
+          approvalRules: () => [],
           describe: () => ({
             active: true,
             ruleCount: 1,
@@ -265,6 +276,7 @@ describe("PUT /security/tool-authz", () => {
           evaluate: () => ({ allowed: true, ruleId: "default" }),
           evaluateArguments: () => [],
           evaluateArgumentsDetailed: () => [],
+          approvalRules: () => [],
           describe: () => ({
             active: true,
             ruleCount: 1,
@@ -357,6 +369,7 @@ describe("PUT /security/tool-authz", () => {
           evaluate: () => ({ allowed: true, ruleId: "default" }),
           evaluateArguments: () => [],
           evaluateArgumentsDetailed: () => [],
+          approvalRules: () => [],
           describe: () => ({
             active: false,
             ruleCount: 0,
@@ -523,6 +536,7 @@ describe("audit actor redaction (no raw Authorization in audit log)", () => {
           evaluate: () => ({ allowed: true, ruleId: "default" }),
           evaluateArguments: () => [],
           evaluateArgumentsDetailed: () => [],
+          approvalRules: () => [],
           describe: () => ({ active: true, ruleCount: 0, defaultAction: "allow", rules: [] }),
           policyHash: () => "h",
         },

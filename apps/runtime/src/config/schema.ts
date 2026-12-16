@@ -27,7 +27,7 @@ import {
 } from "./proxy-endpoints.js";
 import { z } from "zod";
 import { AlertSinksSchema } from "../alerting/alert-types.js";
-import type { OperationalProfile } from "@atf/security-kit";
+import type { ClientTlsOptions, OperationalProfile, ServerTlsConfig } from "@atf/security-kit";
 import type { ProviderKeys } from "../graph/provider-key-pool.js";
 import {
   DEFAULT_APPROVAL_MESSAGE_LOCALE,
@@ -45,6 +45,7 @@ import {
   parseOriginPattern,
 } from "../mcp/wrapper/url-template.js";
 import type { ErasureTargetConfig } from "../compliance/erasure-targets.js";
+import type { PeerPostureTarget } from "../observability/peer-posture.js";
 import {
   ExternalGuardrailProviderSchema,
   type ExternalGuardrailProviderConfig,
@@ -286,6 +287,21 @@ export interface AppConfig {
   /** The applied configuration preset name (see `src/config/profiles.ts`), if any. */
   profile?: string;
   port: number;
+  /**
+   * Optional server TLS (ADR 0070): `TLS_CERT_FILE` + `TLS_KEY_FILE` serve
+   * HTTPS directly, `TLS_CLIENT_CA_FILE` additionally requires client
+   * certificates (mTLS). `null`/unset keeps plain HTTP, same contract as
+   * Search and Extract.
+   */
+  tls?: ServerTlsConfig | null;
+  /**
+   * Optional client TLS for the Runtime's own outbound calls (ADR 0070):
+   * `TLS_CLIENT_CERT_FILE` + `TLS_CLIENT_KEY_FILE` present a client
+   * certificate (mTLS) to Gate/Search, `TLS_CA_FILE` trusts a private CA for
+   * those servers. `null`/unset keeps the platform default trust store with no
+   * client certificate. Paths only, never secret pointers (ADR 0040).
+   */
+  clientTls?: ClientTlsOptions | null;
   flowsDir: string;
   pluginsDir?: string;
   pluginsAllowlist?: string[];
@@ -403,8 +419,67 @@ export interface AppConfig {
    * verify every artefact offline WITHOUT any shared secret.
    */
   evidenceSigningKey?: string;
+  /**
+   * RFC 3161 TSA endpoints (`TSA_URLS`, comma-separated). Empty/unset =
+   * timestamps off — anchoring, witness and bundles then behave exactly as
+   * without the feature (ADR 0068 (d)). When set, every anchor is stamped at
+   * every reachable TSA and each valid token is kept on the anchor.
+   */
+  tsaUrls?: string[];
+  /**
+   * PEM bundle of trusted TSA certificates (`TSA_TRUST_ANCHORS_FILE`).
+   * Tokens are only kept when their chain validates to one of these anchors;
+   * without the file no token can validate, so stamps are skipped (fail
+   * closed) rather than trusted blindly.
+   */
+  tsaTrustAnchorsFile?: string;
+  /** Required token policy OID (`TSA_POLICY_OID`). Unset = any policy. */
+  tsaPolicyOid?: string;
+  /** Per-request TSA timeout in ms (`TSA_TIMEOUT_MS`, default 10000). */
+  tsaTimeoutMs?: number;
+  /**
+   * Fail-closed mode (`TSA_REQUIRED`, default false). When true, anchor
+   * production SKIPS the anchor while no TSA produced a valid stamp — the
+   * cadence pauses instead of writing unstamped anchors. Opt-in: no profile
+   * or prod gate sets it (ADR 0068).
+   */
+  tsaRequired?: boolean;
+  /**
+   * C2PA claim-signing key (PKCS#8 PEM) for Content Credentials on generated
+   * images (ADR 0071). Secret — `C2PA_SIGNING_KEY_FILE` points at a file per
+   * ADR 0040. Must be set together with `c2paSigningCert`; both are validated
+   * against the C2PA certificate profile at startup
+   * (docs/runbooks/c2pa-certificates.md).
+   */
+  c2paSigningKey?: string;
+  /**
+   * C2PA certificate chain (PEM, end-entity first) paired with
+   * `c2paSigningKey`. Public material, not a secret var.
+   */
+  c2paSigningCert?: string;
+  /**
+   * C2PA marking mode for the images proxy endpoint (`C2PA_MODE`, ADR 0071).
+   * `off` (default until the ADR is Accepted) answers unsigned — in
+   * production that logs a warning when the images endpoint is enabled.
+   * `embed` replaces `b64_json` items with C2PA-embedded bytes; `sidecar`
+   * returns the manifest as a base64 `c2pa_manifest` field instead.
+   * Anything but `off` requires the signing credential pair.
+   */
+  c2paMode?: "off" | "embed" | "sidecar";
+  /**
+   * Unix socket of the C2PA signing sidecar (`C2PA_SIDECAR_SOCKET`). Must
+   * match the socket the sidecar container listens on. Default
+   * `/run/atf-c2pa/c2pa.sock`.
+   */
+  c2paSidecarSocket?: string;
   /** Optional path to a labeled PII-recall dataset — cited as DLP effectiveness evidence in the dossier. */
   piiRecallDataset?: string;
+  /**
+   * Optional path to a (optionally signed) `policy verify-smt` report (ADR 0067).
+   * When set and readable, the compliance dossier embeds the symbolic Cedar
+   * invariant verification result as policy evidence.
+   */
+  cedarVerifyReport?: string;
   /** Webhook fired when a flow's cost/quality SLO transitions to breached. */
   sloAlertWebhookUrl?: string;
   /** Provider→region map (JSON) used by the RoPA residency assessment. */
@@ -696,17 +771,22 @@ export interface AppConfig {
   /** Write tools need approval after an injection finding; unset = on in production. */
   taintWriteToolsRequireApproval?: boolean;
   /**
-   * When an execution becomes tainted: `on-finding` (default) after the
-   * injection scan flags content, `on-untrusted-source` as soon as content
-   * labelled `content_trust: "untrusted"` (Search results, Gate tool output)
-   * or a retrieved chunk reaches the model. The latter implies the approval
-   * rule for write tools even when TAINT_WRITE_TOOLS_REQUIRE_APPROVAL is unset.
+   * When an execution becomes tainted: `on-finding` after the injection scan
+   * flags content, `on-untrusted-source` as soon as content labelled
+   * `content_trust: "untrusted"` (Search results, Gate tool output) or a
+   * retrieved chunk reaches the model. The latter implies the approval rule
+   * for write tools even when TAINT_WRITE_TOOLS_REQUIRE_APPROVAL is unset.
+   * Resolved by `loadConfig`: `on-untrusted-source` in the production
+   * operational profile (ADR 0063), `on-finding` elsewhere — always set on a
+   * loaded config.
    */
   taintMode?: "on-finding" | "on-untrusted-source";
   /**
    * Harness taint enforcement (ADR-0047 §6): `on` routes every agent-harness
    * delegation through the taint approval rule while the run is tainted,
-   * unless the target node's tools are all `readOnlyHint`. Default `off`.
+   * unless the target node's tools are all `readOnlyHint`. Resolved by
+   * `loadConfig`: `on` in the production operational profile (ADR 0063),
+   * `off` elsewhere — always set on a loaded config.
    */
   taintAgentHarness?: "off" | "on";
   /**
@@ -720,6 +800,8 @@ export interface AppConfig {
   approvalTimeoutMs?: number;
   /** Four-eyes separation on /v1/approvals/mine — see APPROVAL_REQUIRE_DIFFERENT_APPROVER. */
   approvalRequireDifferentApprover?: boolean;
+  /** Grading of the approver-rule prod-gate finding — see APPROVAL_ENFORCEMENT_LEVEL (ADR 0060 point 8). */
+  approvalEnforcementLevel?: "warn" | "strict";
   /** Enrolled security keys for signed approvals — see APPROVAL_WEBAUTHN_FILE. */
   approvalWebauthnFile?: string;
   /**
@@ -935,9 +1017,10 @@ export interface AppConfig {
   memoryTopK?: number;
   memoryAutoCapture?: boolean;
   /**
-   * Durable-memory behaviour for runs whose execution taint fired: `allow`
-   * (default, historical) stores extracted facts/preferences anyway, `skip`
-   * suppresses automatic memory writes on tainted runs. Absent means `allow`.
+   * Durable-memory behaviour for runs whose execution taint fired: `skip`
+   * (default since 0.38, ADR 0063) suppresses automatic memory writes on
+   * tainted runs, `allow` restores the historical behaviour of storing
+   * extracted facts/preferences anyway. Absent means `skip`.
    */
   memoryCaptureOnTaint?: "allow" | "skip";
   /** `on` turns on bitemporal memory consolidation (ADR 0052); `undefined` is the historical behaviour. */
@@ -1026,6 +1109,42 @@ export interface AppConfig {
    * workspace it was given to analyse.
    */
   sandboxNetworkEnabled?: boolean;
+  /**
+   * Isolation tier for sandboxed scripts: plain `container` (runc), `gvisor`
+   * or `kata`. Defaults to `gvisor` in production, `container` elsewhere
+   * (ADR 0064).
+   */
+  sandboxIsolation?: "container" | "gvisor" | "kata";
+  /**
+   * OCI runtime name override for `gvisor`/`kata`, for runtimes registered
+   * under a non-default name. Ignored under `container`.
+   */
+  sandboxOciRuntime?: string;
+  /**
+   * Hosts sandboxed scripts may reach when network is enabled. In production
+   * network access requires a non-empty allowlist (ADR 0064); enforcement is
+   * external (egress proxy / network policy), the list reaches the sandbox
+   * as environment only.
+   */
+  sandboxNetworkAllowlist?: string;
+  /**
+   * How the sandbox backend reaches a container daemon: `direct` (mounted
+   * docker socket, development only) or `runner` (sidecar over a Unix
+   * socket, the only production option — ADR 0064).
+   * Defaults to `runner` in production, `direct` elsewhere.
+   */
+  sandboxMode?: "direct" | "runner";
+  /** Unix socket of the runner sidecar; used with `sandboxMode=runner`. */
+  sandboxRunnerSocket?: string;
+  /** Shared token for the runner protocol; required in production. */
+  sandboxRunnerToken?: string;
+  /**
+   * Where code-mode tool programs run: `container` (the script backend, as
+   * before) or `wasm` (in-process Wasm engine, no filesystem, no daemon).
+   * Defaults to `wasm` in production, `container` elsewhere (ADR 0064).
+   * Script execution always uses the container/runner backend.
+   */
+  sandboxCodeMode?: "container" | "wasm";
   operatorTokens?: OperatorTokenEntry[];
   operatorRoleClaim?: string;
   operatorGroupsClaim?: string;
@@ -1041,8 +1160,9 @@ export interface AppConfig {
   apiKeyPepper?: string;
   /**
    * Transaction-token signing algorithm (`TRANSACTION_SIGNING_ALG`, Req 7.11).
-   * Defaults to HS256; ES256/EdDSA sign with the PKCS8 PEM in
-   * `transactionSigningKey` and publish the public key under
+   * Defaults to EdDSA when `transactionSigningKey` is set, HS256 for the
+   * legacy secret-only configuration (ADR 0063); ES256/EdDSA sign with the
+   * PKCS8 PEM in `transactionSigningKey` and publish the public key under
    * `/.well-known/atf-transaction-jwks.json` so verifiers (Gate) never need
    * the shared secret.
    */
@@ -1052,6 +1172,34 @@ export interface AppConfig {
   gitopsEnabled?: boolean;
   gitopsWebhookSecret?: string;
   gitopsBranch?: string;
+  /**
+   * Peer health endpoints checked for version compatibility (ADR 0066).
+   * Comma-separated URLs; each must serve the `{ version, contracts }` shape.
+   */
+  peerHealthUrls?: string[];
+  /** Interval (ms) between peer version probe rounds (`PEER_CHECK_INTERVAL_MS`). */
+  peerCheckIntervalMs?: number;
+  /** Per-peer probe timeout (ms) (`PEER_PROBE_TIMEOUT_MS`). */
+  peerProbeTimeoutMs?: number;
+  /**
+   * Peers whose `GET /health/posture` endpoint the Runtime polls so the
+   * posture score covers the deployment, not only this process.
+   * JSON array of `{service, url, tokenEnv}` entries — `tokenEnv` names an
+   * environment variable holding the bearer token, so secrets never live in
+   * this list (same shape as `ERASURE_TARGETS`).
+   */
+  posturePeerUrls?: PeerPostureTarget[];
+  /** Interval (ms) between peer posture probe rounds (`POSTURE_PEER_INTERVAL_MS`). */
+  posturePeerIntervalMs?: number;
+  /** Per-peer posture probe timeout in ms (`POSTURE_PEER_PROBE_TIMEOUT_MS`). */
+  posturePeerProbeTimeoutMs?: number;
+  /**
+   * Minimum posture score (0–100) required at startup in the production
+   * profile (`POSTURE_MIN_SCORE`). Empty (default) = the score is
+   * reported but never blocks startup. Below the threshold the Runtime
+   * refuses to start; outside production it only warns.
+   */
+  postureMinScore?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -1349,6 +1497,63 @@ export const EnvSchema = z.object({
    */
   PROFILE: z.string().optional(),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  // Server TLS (ADR 0070, opt-in — same variable contract as Search/Extract):
+  // TLS_CERT_FILE + TLS_KEY_FILE switch the Bun.serve listener to HTTPS;
+  // TLS_CLIENT_CA_FILE additionally requires client certificates chained to
+  // that CA (mTLS). Pairing is enforced in load.ts because Zod cannot express
+  // it per variable. Path values, never secret pointers (ADR 0040).
+  TLS_CERT_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
+  TLS_KEY_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
+  TLS_CLIENT_CA_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
+  // Accepted so the variable is inventory-visible, but the Runtime refuses it
+  // at startup (load.ts): Bun.serve exposes no peer-certificate API to request
+  // handlers, so a SPIFFE URI-SAN allowlist (ADR 0070 (d)) cannot be enforced
+  // on this listener — Gate/Search/Extract cover the enforcing side.
+  TLS_ALLOWED_SPIFFE_IDS: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
+  // Client TLS for the Runtime's own outbound calls (ADR 0070):
+  // TLS_CLIENT_CERT_FILE + TLS_CLIENT_KEY_FILE present a client certificate
+  // (mTLS, typically a workload-identity SVID) to Gate/Search and the other
+  // guarded egress targets; TLS_CA_FILE additionally trusts a private CA for
+  // those servers on top of the platform roots. Pairing is enforced in
+  // load.ts. Path values, never secret pointers (ADR 0040).
+  TLS_CLIENT_CERT_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
+  TLS_CLIENT_KEY_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
+  TLS_CA_FILE: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
   FLOWS_DIR: z.string().default("./flows"),
   PLUGINS_DIR: z.string().optional(),
   /** Comma-separated node-type plugins that may be loaded from PLUGINS_DIR (`*` allows all). */
@@ -1630,7 +1835,54 @@ export const EnvSchema = z.object({
   // published at /.well-known/atf-evidence-jwks.json for offline third-party
   // verification.
   EVIDENCE_SIGNING_KEY: z.string().min(16).optional(),
+  // RFC 3161 timestamping (ADR 0068). Comma-separated TSA endpoints;
+  // empty/unset = feature off and every artefact stays byte-identical to an
+  // untimestamped deployment. Any RFC 3161 TSA works — free, self-operated
+  // or qualified; qualification is a property of the trust anchors, not code.
+  TSA_URLS: z
+    .string()
+    .optional()
+    .transform((raw): string[] => {
+      if (raw === undefined || raw.trim() === "") return [];
+      return raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+    }),
+  // PEM bundle of trusted TSA certificates; tokens whose chain does not
+  // validate to one of these anchors are discarded (fail closed).
+  TSA_TRUST_ANCHORS_FILE: z.string().optional(),
+  // Required token policy OID; unset = the token policy is not constrained.
+  TSA_POLICY_OID: z.string().optional(),
+  TSA_TIMEOUT_MS: z.coerce.number().int().min(1_000).optional(),
+  // Fail-closed mode: skip anchors while no TSA produced a valid stamp.
+  // Default false — ADR 0068: ATF stays fully operable without any TSA.
+  TSA_REQUIRED: z
+    .string()
+    .optional()
+    .transform((raw): boolean | undefined =>
+      raw === undefined || raw.trim() === ""
+        ? undefined
+        : raw === "true" || raw === "1",
+    ),
+  // C2PA Content Credentials (ADR 0071): claim-signing key plus X.509 chain,
+  // validated against the C2PA certificate profile at startup. Both must be
+  // set together; the key is a secret so C2PA_SIGNING_KEY_FILE works too
+  // (ADR 0040). Recipe for a conformant certificate:
+  // docs/runbooks/c2pa-certificates.md.
+  C2PA_SIGNING_KEY: z.string().min(16).optional(),
+  C2PA_SIGNING_CERT: z.string().min(16).optional(),
+  // Marking mode for the images proxy endpoint (ADR 0071). Default `off`
+  // until the ADR reaches Accepted; load.ts warns in production when the
+  // images endpoint is enabled and the mode stays `off`.
+  C2PA_MODE: z.enum(["off", "embed", "sidecar"]).default("off"),
+  // Unix socket of the signing sidecar; must match the sidecar container's
+  // C2PA_SIDECAR_SOCKET. Path-valued, not a secret (ADR 0040 exclusion).
+  C2PA_SIDECAR_SOCKET: z.string().min(1).default("/run/atf-c2pa/c2pa.sock"),
   PII_RECALL_DATASET: z.string().optional(),
+  // Path to a (optionally signed) `policy verify-smt` JSON report (ADR 0067).
+  // The compliance dossier embeds it as Cedar policy evidence when readable.
+  CEDAR_VERIFY_REPORT: z.string().optional(),
   SLO_ALERT_WEBHOOK_URL: z.string().url().optional(),
   PROVIDER_REGIONS: z
     .string()
@@ -2593,27 +2845,26 @@ export const EnvSchema = z.object({
         : raw === "true" || raw === "1",
     ),
   /**
-   * When the taint rule starts: `on-finding` (default) — after the injection
-   * scan flags retrieved or tool text; `on-untrusted-source` — as soon as
-   * content that is labelled untrusted (Search `content_trust`, Gate
+   * When the taint rule starts: `on-finding` — after the injection scan flags
+   * retrieved or tool text; `on-untrusted-source` — as soon as content that is
+   * labelled untrusted (Search `content_trust`, Gate
    * `_meta["io.atf/content-trust"]`) or a retrieved chunk reaches the model, so
    * write tools need approval after ANY read of external content, not only
-   * after a finding. Read-only tools stay unaffected. Opt-in: it adds approval
-   * prompts to flows that read and then write.
+   * after a finding. Read-only tools stay unaffected. Unset =
+   * `on-untrusted-source` in the production operational profile (ADR 0063),
+   * `on-finding` elsewhere; an explicit value always wins.
    */
-  TAINT_MODE: z
-    .enum(["on-finding", "on-untrusted-source"])
-    .default("on-finding"),
+  TAINT_MODE: z.enum(["on-finding", "on-untrusted-source"]).optional(),
   /**
    * Apply the taint rule to the agent harness's own delegation decision
    * (ADR-0047 §6): while the execution is tainted, delegating to a worker node
    * that declares a tool without `readOnlyHint` needs an approval, same as a
-   * write tool call. `off` (default) keeps the previous behaviour; `on` closes
-   * the documented gap for flows whose harness workers can write. Opt-in
-   * because a `readOnlyHint` is a self-report and production harness flows
-   * pair a tainted planner with read-only search workers by design.
+   * write tool call. `off` keeps the previous behaviour; `on` closes the
+   * documented gap for flows whose harness workers can write. Unset = `on` in
+   * the production operational profile (ADR 0063), `off` elsewhere; an
+   * explicit value always wins.
    */
-  TAINT_AGENT_HARNESS: z.enum(["off", "on"]).default("off"),
+  TAINT_AGENT_HARNESS: z.enum(["off", "on"]).optional(),
   /**
    * Marks successful completions as AI-generated for downstream systems
    * (EU AI Act Art. 50): `header` adds `X-AI-Generated: true` to
@@ -2667,6 +2918,15 @@ export const EnvSchema = z.object({
    * can then only deny. An unreadable file stops the start.
    */
   APPROVAL_WEBAUTHN_FILE: z.string().min(1).optional(),
+  /**
+   * How the production gate grades its approver-rule finding (ADR 0060
+   * point 8): `warn` (default) logs when a tool that is not declared
+   * read-only, reachable from tainted input, requires only `self`; `strict`
+   * makes the same finding fatal in production, so the deployment refuses to
+   * start. The Gate has the analogous `enforcementLevel` on its approval
+   * policy.
+   */
+  APPROVAL_ENFORCEMENT_LEVEL: z.enum(["warn", "strict"]).default("warn"),
   /**
    * Four-eyes separation on the caller-scoped approval plane. Off (default):
    * the caller who triggered an execution may decide its pending approval on
@@ -3379,15 +3639,16 @@ export const EnvSchema = z.object({
     .optional()
     .transform((raw): boolean => raw === "true" || raw === "1"),
   // What durable memory capture does when untrusted (injection-tainted)
-  // content reached the model during the run. `allow` (default) keeps the
-  // historical behaviour and stores facts regardless of the taint; `skip`
-  // suppresses every automatic write for a tainted run so a prompt injection
-  // cannot persist itself into long-term memory. Only meaningful when a taint
-  // record exists (taint tracking on); without one the behaviour is `allow`
-  // either way. See docs/THREAT-MODEL.md (memory poisoning).
+  // content reached the model during the run. `skip` (default since 0.38,
+  // ADR 0063) suppresses every automatic write for a tainted run so a prompt
+  // injection cannot persist itself into long-term memory; `allow` restores
+  // the historical behaviour and stores facts regardless of the taint. Only
+  // meaningful when a taint record exists (taint tracking on); without one
+  // nothing is suppressed either way. See docs/THREAT-MODEL.md (memory
+  // poisoning) and docs/UPGRADE.md (0.38).
   MEMORY_CAPTURE_ON_TAINT: z
     .enum(["allow", "skip"])
-    .default("allow"),
+    .default("skip"),
   /** Bitemporal memory (ADR 0052): `off` (default) or `on` — facts carry validity and provenance, a corrected fact is superseded rather than kept next to the old one, and recall returns only facts valid now. */
   MEMORY_CONSOLIDATION: z
     .string()
@@ -3470,6 +3731,44 @@ export const EnvSchema = z.object({
     .string()
     .optional()
     .transform((raw): boolean => raw === "true" || raw === "1"),
+  // Isolation tier for sandboxed scripts (ADR 0064). `container` is the
+  // historical runc-backed behaviour; `gvisor` and `kata` run the same
+  // hardening flags under a stronger OCI runtime. The default is applied in
+  // load.ts, not here, because it depends on the operational profile.
+  SANDBOX_ISOLATION: z.enum(["container", "gvisor", "kata"]).optional(),
+  // Advanced override of the OCI runtime name passed to the container
+  // backend, for deployments where the runtime is registered under a
+  // non-default name. Only meaningful with `gvisor` or `kata`.
+  SANDBOX_OCI_RUNTIME: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)
+    .optional(),
+  // Comma-separated hosts sandboxed scripts may reach when
+  // SANDBOX_NETWORK_ENABLED is true. The list is handed to the sandbox as
+  // environment only; enforcement lives outside the container backend
+  // (egress proxy or network policy). Required in production before network
+  // access is granted at all (ADR 0064).
+  SANDBOX_NETWORK_ALLOWLIST: z.string().min(1).optional(),
+  // Where the container daemon is reached from (ADR 0064).
+  // `direct` talks to the daemon through a mounted socket — never allowed in
+  // production (the prod gate refuses it). `runner` talks to the runner
+  // sidecar over a Unix socket instead, so the Runtime container itself
+  // holds no daemon access. The default is applied in load.ts because it
+  // depends on the operational profile.
+  SANDBOX_MODE: z.enum(["direct", "runner"]).optional(),
+  // Unix socket of the runner sidecar. Only used with `SANDBOX_MODE=runner`.
+  SANDBOX_RUNNER_SOCKET: z.string().min(1).optional(),
+  // Shared secret presented as the first frame on every runner connection.
+  // Read from a file via the `*_FILE` pattern (ADR 0040). Required in
+  // production when the runner mode is active.
+  SANDBOX_RUNNER_TOKEN: z.string().min(1).optional(),
+  // Where code-mode tool programs execute (ADR 0064). `container` runs
+  // them through the same backend as scripts; `wasm` runs them in an
+  // in-process Wasm engine (QuickJS) with no filesystem, no network and no
+  // daemon at all — the default in production, where the Runtime container
+  // holds no daemon access (ADR 0064). Script execution (`sandbox_run`)
+  // is not affected: only code mode has the no-filesystem contract.
+  SANDBOX_CODE_MODE: z.enum(["container", "wasm"]).optional(),
   MEMORY_EXTRACTION_MODEL: z
     .string()
     .optional()
@@ -3832,4 +4131,90 @@ export const EnvSchema = z.object({
       }
       return result.data;
     }),
+  // ADR 0066: peer health endpoints the Runtime probes for version
+  // compatibility at startup and on an interval. Comma-separated URLs, each
+  // serving the `{ version, contracts }` report. Empty (default) disables the
+  // check. With EGRESS_ALLOWED_HOSTS active, the peer hosts must be listed
+  // there like every other destination.
+  PEER_HEALTH_URLS: z
+    .string()
+    .optional()
+    .transform((raw): string[] => {
+      if (raw === undefined || raw.trim() === "") return [];
+      return raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+    }),
+  /** Interval (ms) between peer version probe rounds (ADR 0066). Default 300000. */
+  PEER_CHECK_INTERVAL_MS: z.coerce
+    .number()
+    .int()
+    .min(5000)
+    .max(3_600_000)
+    .default(300_000),
+  /** Per-peer probe timeout in ms (ADR 0066). Default 2000. */
+  PEER_PROBE_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(100)
+    .max(10000)
+    .default(2_000),
+  // peers whose `/health/posture` endpoint the Runtime polls so the
+  // posture score rates the deployment, not only the Runtime. JSON array of
+  // `{service, url, tokenEnv}` entries (same shape as ERASURE_TARGETS):
+  // `tokenEnv` names an environment variable holding the bearer token sent to
+  // the peer, so secrets never live in this list. Empty (default) disables the
+  // peer_posture check. With EGRESS_ALLOWED_HOSTS active, the peer hosts must
+  // be listed there like every other destination.
+  POSTURE_PEER_URLS: z
+    .string()
+    .optional()
+    .transform((raw): PeerPostureTarget[] | undefined => {
+      if (raw === undefined || raw.trim() === "") return undefined;
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return undefined;
+        const out: PeerPostureTarget[] = [];
+        for (const item of parsed) {
+          if (item === null || typeof item !== "object") continue;
+          const rec = item as Record<string, unknown>;
+          if (
+            typeof rec.service === "string" &&
+            rec.service.length > 0 &&
+            typeof rec.url === "string" &&
+            rec.url.length > 0 &&
+            typeof rec.tokenEnv === "string" &&
+            rec.tokenEnv.length > 0
+          ) {
+            out.push({
+              service: rec.service,
+              url: rec.url,
+              tokenEnv: rec.tokenEnv,
+            });
+          }
+        }
+        return out.length > 0 ? out : undefined;
+      } catch {
+        return undefined;
+      }
+    }),
+  /** Interval (ms) between peer posture probe rounds. Default 300000. */
+  POSTURE_PEER_INTERVAL_MS: z.coerce
+    .number()
+    .int()
+    .min(5000)
+    .max(3_600_000)
+    .default(300_000),
+  /** Per-peer posture probe timeout in ms. Default 2000. */
+  POSTURE_PEER_PROBE_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(100)
+    .max(10000)
+    .default(2_000),
+  // minimum posture score (0-100) required at startup. Empty
+  // (default) = reported but never blocks. In the production profile a lower
+  // score refuses startup; elsewhere it is a warning only.
+  POSTURE_MIN_SCORE: z.coerce.number().int().min(0).max(100).optional(),
 });

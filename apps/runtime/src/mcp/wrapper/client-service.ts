@@ -23,7 +23,7 @@ import type {
   EvidenceActionContractMeta,
 } from "../../transaction/evidence-contract.js";
 
-import type { FilteredToolSchema } from "./schema.js";
+import type { FilteredToolSchema, ToolAnnotations } from "./schema.js";
 import type { ToolResult } from "./tool-proxy.js";
 import type {
   McpCacheMetadata,
@@ -57,6 +57,15 @@ export interface McpWrapperService {
     serverName: string,
     opts?: { authToken?: string; requestParams?: Record<string, unknown> },
   ): Promise<string[]>;
+  /**
+   * The same listing as `listTools`, keeping each tool's annotations — the
+   * startup tool inventory for the approver-rule production scan
+   * (ADR 0060 point 8). Optional so test doubles need not implement it.
+   */
+  listToolInfos?(
+    serverName: string,
+    opts?: { authToken?: string; requestParams?: Record<string, unknown> },
+  ): Promise<Array<{ name: string; annotations?: ToolAnnotations }>>;
   listResources?(
     serverName: string,
     opts?: { authToken?: string; requestParams?: Record<string, unknown> },

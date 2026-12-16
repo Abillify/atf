@@ -327,6 +327,8 @@ describe("GET /monitoring/explain/:executionId/bundle", () => {
       status: () => ({ active: true, verified: true }),
       anchorNow: async () => undefined,
       verifyLatest: async () => ({ active: true, verified: true }),
+      restampPending: async () => 0,
+      onAnchored: () => {},
       start: () => {},
       stop: () => {},
     };

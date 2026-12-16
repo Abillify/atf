@@ -9,7 +9,10 @@
 
 import { profileShadowWarning, resolveOperationalProfile } from "@atf/security-kit";
 import type { AppConfig } from "./schema.js";
-import { transactionTokenConfigFromEnv } from "../transaction/token.js";
+import {
+  transactionHs256Finding,
+  transactionTokenConfigFromEnv,
+} from "../transaction/token.js";
 
 // ---------------------------------------------------------------------------
 // ClusterStateContext
@@ -69,6 +72,33 @@ export function checkCompliancePolicyRequirement(
   return config.appEnv === "production"
     ? { fatal: [message], warnings: [] }
     : { fatal: [], warnings: [message] };
+}
+
+// ---------------------------------------------------------------------------
+// checkApprovalRuleFindings
+// ---------------------------------------------------------------------------
+
+/**
+ * Fold the approver-rule scan (ADR 0060 point 8) into the
+ * readiness result. The scan itself is pure and lives in
+ * `graph/approval-rule-scan.ts`; it needs the loaded flows, so it runs after
+ * the flow parser starts — later than the config-only gate. This function
+ * turns its findings into the same `{fatal, warnings}` shape the startup
+ * already handles: a finding marked fatal (load error: `{min:n}` without a
+ * gate, unsatisfiable scope; or the tainted-write finding under
+ * `APPROVAL_ENFORCEMENT_LEVEL=strict` in production) aborts the start,
+ * everything else warns.
+ */
+export function checkApprovalRuleFindings(
+  findings: readonly { message: string; fatal: boolean }[],
+): { fatal: string[]; warnings: string[] } {
+  const fatal: string[] = [];
+  const warnings: string[] = [];
+  for (const f of findings) {
+    if (f.fatal) fatal.push(f.message);
+    else warnings.push(f.message);
+  }
+  return { fatal, warnings };
 }
 
 // ---------------------------------------------------------------------------
@@ -211,6 +241,16 @@ export function checkProductionReadiness(
   if (isProd && config.taintWriteToolsRequireApproval === false) {
     warnings.push(
       "TAINT_WRITE_TOOLS_REQUIRE_APPROVAL=false: after the injection scan flags retrieved or tool text, write tools still run without human approval.",
+    );
+  }
+  if (isProd && config.taintMode === "on-finding") {
+    warnings.push(
+      "TAINT_MODE=on-finding: taint starts only after an injection finding; since 0.38 the production default is on-untrusted-source, which taints the run as soon as untrusted content reaches the model.",
+    );
+  }
+  if (isProd && config.taintAgentHarness === "off") {
+    warnings.push(
+      "TAINT_AGENT_HARNESS=off: a tainted run can still delegate to harness worker nodes with write tools; since 0.38 the production default is on.",
     );
   }
   if (isProd && config.retrievalContextMode === "legacy") {
@@ -385,6 +425,80 @@ export function checkProductionReadiness(
     else warnings.push(pluginMsg);
   }
 
+  // Assistant code sandbox egress (ADR 0064).
+  //
+  // `SANDBOX_NETWORK_ENABLED=true` puts the container on the default bridge,
+  // which — with no allowlist — is unrestricted outbound access from a
+  // container that holds a user's workspace. Outside production that is a
+  // development convenience worth having; in production it is exfiltration
+  // surface, so it is fatal unless the operator named the hosts scripts may
+  // reach. Enforcement of the list itself lives outside the container (egress
+  // proxy or network policy); the gate guarantees production never runs the
+  // unbounded variant.
+  if (config.sandboxEnabled === true && config.sandboxNetworkEnabled === true) {
+    const allowlist = config.sandboxNetworkAllowlist?.trim() ?? "";
+    if (allowlist.length === 0) {
+      const msg =
+        "SANDBOX_ENABLED=true with SANDBOX_NETWORK_ENABLED=true and no " +
+        "SANDBOX_NETWORK_ALLOWLIST: sandboxed scripts get the default bridge " +
+        "network, i.e. unrestricted egress from a container that mounts a " +
+        "user's workspace. Set SANDBOX_NETWORK_ALLOWLIST to the comma-separated " +
+        "hosts scripts may reach and enforce it in an egress proxy or network " +
+        "policy, or set SANDBOX_NETWORK_ENABLED=false.";
+      if (isProd) fatal.push(msg);
+      else warnings.push(msg);
+    } else if (isProd) {
+      warnings.push(
+        "SANDBOX_NETWORK_ALLOWLIST is configured, but the container backend " +
+          "cannot enforce it — the list reaches the script as environment only. " +
+          "Verify an egress proxy or Kubernetes NetworkPolicy actually restricts " +
+          "sandbox traffic to those hosts.",
+      );
+    }
+  }
+
+  // Sandbox execution path (ADR 0064).
+  //
+  // `SANDBOX_MODE=direct` means the Runtime process talks to the container
+  // daemon through a socket it mounts itself. That is exactly the blast
+  // radius this ADR removes: a Runtime compromise would hand an attacker
+  // the daemon, i.e. the host. In production the daemon may only be reached
+  // through the runner sidecar, which holds the daemon while the Runtime
+  // holds the secrets — neither process holds both. The default is already
+  // `runner` in production (load.ts); this gate catches the explicit
+  // override, which is a development setting and never a production choice.
+  if (
+    isProd &&
+    config.sandboxEnabled === true &&
+    config.sandboxMode === "direct"
+  ) {
+    fatal.push(
+      "SANDBOX_ENABLED=true with SANDBOX_MODE=direct: the Runtime would " +
+        "mount the container daemon directly, so a Runtime compromise " +
+        "becomes a host compromise. Run the sandbox runner sidecar and set " +
+        "SANDBOX_MODE=runner with SANDBOX_RUNNER_SOCKET (and " +
+        "SANDBOX_RUNNER_TOKEN_FILE) pointing at it — see ADR 0064.",
+    );
+  }
+  // The token is the second boundary behind the shared socket volume
+  // (pod containers share a filesystem user, so the file mode alone is not
+  // a boundary there). Production without it would silently downgrade to
+  // socket-only, which is the development stance.
+  if (
+    isProd &&
+    config.sandboxEnabled === true &&
+    config.sandboxMode === "runner" &&
+    (config.sandboxRunnerToken === undefined ||
+      config.sandboxRunnerToken.trim().length === 0)
+  ) {
+    fatal.push(
+      "SANDBOX_MODE=runner without SANDBOX_RUNNER_TOKEN: on a shared " +
+        "socket volume the file mode is not a security boundary between " +
+        "pod containers. Provide SANDBOX_RUNNER_TOKEN_FILE (ADR 0040) with " +
+        "the same secret the runner is configured with.",
+    );
+  }
+
   // Trusted identity headers — only sound behind a header-stripping proxy.
   if (config.trustedIdentityHeaders === true) {
     const msg =
@@ -467,28 +581,51 @@ export function checkProductionReadiness(
     );
   }
 
-  // Transaction-token signing (Req 7.11): HS256 requires every verifier (e.g.
-  // the Gate) to hold the SAME shared secret — a leak anywhere can mint valid
-  // tokens. Asymmetric modes (ES256/EdDSA) publish only the public key via
-  // /.well-known/atf-transaction-jwks.json. Per the design config table,
-  // HS256 in production is a warning, not a blocker (it stays supported).
-  if (isProd) {
-    try {
-      const txConfig = transactionTokenConfigFromEnv(env);
-      if (txConfig !== undefined && (txConfig.alg ?? "HS256") === "HS256") {
-        warnings.push(
-          "Transaction tokens are signed with HS256 — every verifier must hold the " +
-            "shared AGENT_TRANSACTION_SECRET. Prefer TRANSACTION_SIGNING_ALG=ES256 " +
-            "(or EdDSA) with a PKCS8 key in TRANSACTION_SIGNING_KEY: the runtime then " +
-            "publishes the public key under /.well-known/atf-transaction-jwks.json and " +
-            "verifiers (Gate: MCPGATE_TRANSACTION_JWKS_URI) never need the secret.",
-        );
-      }
-    } catch (error) {
-      fatal.push(
-        `Transaction signing configuration is invalid: ${error instanceof Error ? error.message : String(error)}`,
+  // Transaction-token signing (Req 7.11, ADR 0063): HS256 requires every
+  // verifier (e.g. the Gate) to hold the SAME shared secret — a leak anywhere
+  // can mint valid tokens. Asymmetric modes (ES256/EdDSA) publish only the
+  // public key via /.well-known/atf-transaction-jwks.json. Since 0.38 HS256
+  // is fatal in the production profile (no warning-only release, per the
+  // secure-defaults decision); outside production it stays supported with a
+  // warning and is deprecated for removal at 1.0. The message is shared with
+  // `atf-doctor` via transactionHs256Finding() so both report identically.
+  try {
+    const finding = transactionHs256Finding(env, isProd);
+    if (finding !== undefined) {
+      (finding.status === "fail" ? fatal : warnings).push(finding.message);
+    }
+  } catch (error) {
+    fatal.push(
+      `Transaction signing configuration is invalid: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
+  // Sender constraint (ADR 0070 (c)): with tenant isolation on,
+  // transaction tokens cross the boundary between an agent's tools and the
+  // Gate/Search. `TRANSACTION_TOKEN_BINDING=none` deliberately disables the
+  // `cnf` stamping, so a stolen token is replayable from anywhere — in
+  // production that is a conscious trade-off worth a warning. An invalid
+  // binding value already failed loudly above (fatal via the HS256 block,
+  // which parses the same config), so this check stays quiet on errors.
+  try {
+    const txConfig = transactionTokenConfigFromEnv(env);
+    if (
+      isProd &&
+      config.tenantIsolationEnabled === true &&
+      txConfig !== undefined &&
+      txConfig.bindingMode === "none"
+    ) {
+      warnings.push(
+        "TRANSACTION_TOKEN_BINDING=none in production with tenant isolation " +
+          "enabled — issued transaction tokens carry no sender constraint " +
+          "(neither the mTLS `x5t#S256` nor the DPoP `jkt` confirmation), so a " +
+          "stolen token is replayable from any host. Set " +
+          "TRANSACTION_TOKEN_BINDING=mtls (with TLS_CLIENT_CERT_FILE) or dpop " +
+          "so verifiers bind each token to its holder (docs/adr/0070).",
       );
     }
+  } catch {
+    // Invalid transaction configuration is fatal above; no second finding.
   }
 
   // Autopilot governance: the Continuous Safety & Quality Autopilot loop

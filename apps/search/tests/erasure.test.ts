@@ -13,6 +13,7 @@ import {
   MemoryInvocationLedger,
   type InvocationLedger,
 } from "../src/invocation-ledger.js";
+import { tenantScope } from "../src/access-scope.js";
 import type { PostgresClient } from "../src/postgres-client.js";
 import type { ErasureRequest } from "@atf/erasure-contract";
 
@@ -474,12 +475,12 @@ describe("erasure handler — idempotency", () => {
       durability: "memory",
       inner,
       last: () => seen[seen.length - 1] as { key: string; fingerprint: string },
-      claim: async (key, fingerprint) => {
+      claim: async (scope, key, fingerprint) => {
         seen.push({ key, fingerprint });
-        return inner.claim(key, fingerprint);
+        return inner.claim(scope, key, fingerprint);
       },
-      transition: (key, fingerprint, state, result) =>
-        inner.transition(key, fingerprint, state, result),
+      transition: (scope, key, fingerprint, state, result) =>
+        inner.transition(scope, key, fingerprint, state, result),
     };
     return wrapper;
   }
@@ -496,7 +497,7 @@ describe("erasure handler — idempotency", () => {
     // First attempt commits, then force the record into `failed`.
     await run(handler, mockReq(req));
     const { key, fingerprint } = ledger.last();
-    await ledger.inner.transition(key, fingerprint, "failed");
+    await ledger.inner.transition(tenantScope("acme"), key, fingerprint, "failed");
     const { res } = await run(handler, mockReq(req));
     expect(res.statusCode).toBe(200);
     // The retry deletes again (idempotent at the data level).
@@ -512,7 +513,7 @@ describe("erasure handler — idempotency", () => {
     expect(next).toHaveBeenCalledOnce();
     expect(res.statusCode).toBe(200); // untouched — next() owns the response
     const { key, fingerprint } = ledger.last();
-    const claim = await ledger.inner.claim(key, fingerprint);
+    const claim = await ledger.inner.claim(tenantScope("acme"), key, fingerprint);
     // The failed transition already happened; a re-claim sees terminal.
     expect(claim.kind).toBe("terminal");
   });

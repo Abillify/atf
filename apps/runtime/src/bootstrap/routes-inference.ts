@@ -51,6 +51,11 @@ import { createMediaRouter } from "../routes/media.js";
 import { aiDisclosureMiddleware } from "../middleware/ai-disclosure.js";
 import { createModelsRouter } from "../routes/models.js";
 import { createProxyEndpointsRouter } from "../routes/proxy-endpoints.js";
+import {
+  createC2paImageMarking,
+  DEFAULT_C2PA_SIDECAR_SOCKET,
+  type C2paImageMarking,
+} from "../compliance/c2pa-sidecar.js";
 import type { PiiVault } from "../graph/pii-vault.js";
 import { createReceiptJwksRouter } from "../routes/receipt-jwks.js";
 import { createEvidenceJwksRouter } from "../routes/evidence-jwks.js";
@@ -61,6 +66,7 @@ import {
 import { createReceiptsRouter } from "../routes/receipts.js";
 import { createResponsesRouter } from "../routes/responses.js";
 import { createMessagesRouter } from "../routes/messages.js";
+import { createAgUiRouter } from "../routes/ag-ui.js";
 import { createAtfJwksRouter } from "../routes/atf-jwks.js";
 import { createTransactionJwksRouter, createTransactionJwksSource } from "../routes/transaction-jwks.js";
 import type { ReceiptSigningKey } from "../receipts/signing-key.js";
@@ -144,6 +150,18 @@ export interface InferenceRouteDeps {
   evidenceKey?: Ed25519EvidenceKey;
   /** Sessions of external agents (ADR 0049); present only with EXTERNAL_AGENTS_FILE. */
   agentSessions?: AgentSessions;
+  /**
+   * Latest peer version state for `/health/ready` (ADR 0066 decision 4).
+   * Present only when PEER_HEALTH_URLS is configured; the composition root
+   * owns the checker and its lifecycle.
+   */
+  peerVersions?: () => { status: "ok" | "warn" | "fail"; summary: string };
+  /**
+   * Approval registry behind the approval API. The AG-UI resume run observes
+   * it (never decides through it — ADR 0072 decision 4); absent ≡ resume runs
+   * refuse with 409.
+   */
+  approvalGate?: GuardrailsResult["approvalGate"];
 }
 
 /**
@@ -199,6 +217,7 @@ export async function registerInferenceRoutes(
     receiptPqKey,
     piiVault,
     evidenceKey,
+    approvalGate,
   } = deps;
   // Decision_Receipts (Req 15.4): routes + public JWKS only exist when the
   // feature is fully wired (store, log, and signing key all present).
@@ -252,6 +271,9 @@ export async function registerInferenceRoutes(
       },
       // An instance without authentication says so on /health.
       authDisabled: config.authnMode === "disabled",
+      // ADR 0066 decision 4: peer version compatibility (contract-incompatible
+      // peers flip readiness; unreachable/outside-window stay informational).
+      ...(deps.peerVersions !== undefined ? { peerVersions: deps.peerVersions } : {}),
     }),
   );
   // Req 7.11: public JWKS for asymmetrically signed transaction tokens
@@ -352,8 +374,9 @@ export async function registerInferenceRoutes(
           ...(memoryExtractor !== undefined ? { memoryExtractor } : {}),
         }
       : {}),
-    // Opt-in (default `allow`): suppress durable memory writes on tainted runs.
-    memoryCaptureOnTaint: config.memoryCaptureOnTaint ?? "allow",
+    // Default `skip` since 0.38 (ADR 0063): durable memory writes on tainted
+    // runs are suppressed unless the operator set `allow` explicitly.
+    memoryCaptureOnTaint: config.memoryCaptureOnTaint ?? "skip",
     debugTraceStore,
     ...(abManager?.enabled ? { abManager } : {}),
     captureRequestTokens: config.debugCaptureRequestTokens,
@@ -383,6 +406,7 @@ export async function registerInferenceRoutes(
     app.use("/v1/responses", disclosure);
     app.use("/v1/responses/*", disclosure);
     app.use("/v1/messages", disclosure);
+    app.use("/v1/ag-ui", disclosure);
   }
   const chatRouter = createChatRouter(
     flowRegistry,
@@ -399,6 +423,19 @@ export async function registerInferenceRoutes(
   // runs the identical pipeline. The trust-proxy entry point for clients that
   // speak the Anthropic API.
   app.route("/", createMessagesRouter(chatRouter));
+
+  // AG-UI protocol (`POST /v1/ag-ui`, ADR 0072) — a translation layer that
+  // hands every run to the chat router above in-process, so it runs the
+  // identical pipeline, and re-emits the chunk stream as AG-UI 1.0 events.
+  // The transport entry point for agent frontends that speak AG-UI. Resume
+  // runs observe the approval gate (ADR 0072 decision 4) — never decide.
+  app.route(
+    "/",
+    createAgUiRouter(
+      chatRouter,
+      approvalGate !== undefined ? { approvalGate, logger } : { logger },
+    ),
+  );
 
   // OpenAI Responses API (`POST /v1/responses`) — same pipeline as chat, with a
   // translation layer for the Responses request/response shapes. Clients like
@@ -457,6 +494,31 @@ export async function registerInferenceRoutes(
   // names at least one endpoint, so a default deployment does not expose them
   // at all — the route reference lists them as a conditional group.
   if (config.proxyEndpoints !== undefined && config.proxyEndpoints.length > 0) {
+    // C2PA Content Credentials (ADR 0071): with C2PA_MODE=embed or
+    // `sidecar` every images answer is marked through the signing sidecar —
+    // loadConfig() already guarantees the credential pair exists and fails
+    // startup when it does not. A key the sidecar could not sign with fails
+    // here, at wiring time, rather than on the first request; enabling the
+    // mode without credentials is a wiring contradiction and throws too
+    // (fail-visible, never a silently unsigned answer).
+    const c2paMode = config.c2paMode ?? "off";
+    let c2paMarking: C2paImageMarking | undefined;
+    if (c2paMode !== "off") {
+      if (
+        config.c2paSigningKey === undefined ||
+        config.c2paSigningCert === undefined
+      ) {
+        throw new Error(
+          `C2PA_MODE=${c2paMode} requires C2PA_SIGNING_KEY and C2PA_SIGNING_CERT`,
+        );
+      }
+      c2paMarking = createC2paImageMarking({
+        mode: c2paMode,
+        socketPath: config.c2paSidecarSocket ?? DEFAULT_C2PA_SIDECAR_SOCKET,
+        keyPem: config.c2paSigningKey,
+        certChainPem: config.c2paSigningCert,
+      });
+    }
     app.route(
       "/",
       createProxyEndpointsRouter({
@@ -476,6 +538,7 @@ export async function registerInferenceRoutes(
         ...(receiptStore !== undefined ? { receiptStore } : {}),
         ...(transparencyLog !== undefined ? { transparencyLog } : {}),
         ...(receiptSigningKey !== undefined ? { receiptSigningKey } : {}),
+        ...(c2paMarking !== undefined ? { c2pa: c2paMarking } : {}),
         getToolAuthzHash: () => toolAuthzLoader.engine.policyHash(),
         getCompliancePolicy,
       }),
@@ -483,6 +546,9 @@ export async function registerInferenceRoutes(
     logger.info("Governed proxy endpoints enabled", {
       endpoints: config.proxyEndpoints.join(","),
       mappings: (config.proxyEndpointModels ?? []).length,
+      ...(config.c2paMode !== undefined && config.c2paMode !== "off"
+        ? { c2paMode: config.c2paMode }
+        : {}),
     });
   }
 

@@ -254,19 +254,19 @@ describeIfPg("identifier RRF list + source lookup · real postgres", () => {
     });
 
     it("returns the staged document.begin.source.sha256 of the revision", async () => {
-      const res = await pg.lookupRevisionSourceSha256(collection, TENANT, REV);
+      const res = await pg.lookupRevisionSourceSha256(collection, serviceScope(), REV);
       expect(res).toEqual({ ok: true, result: SHA });
     });
 
     it("is scoped by tenant, collection and revision", async () => {
-      expect(await pg.lookupRevisionSourceSha256(collection, "other-tenant", REV)).toEqual({ ok: true, result: null });
-      expect(await pg.lookupRevisionSourceSha256(`${collection}_x`, TENANT, REV)).toEqual({ ok: true, result: null });
-      expect(await pg.lookupRevisionSourceSha256(collection, TENANT, "rev-unknown")).toEqual({ ok: true, result: null });
+      expect(await pg.lookupRevisionSourceSha256(collection, serviceScope("other-tenant"), REV)).toEqual({ ok: true, result: null });
+      expect(await pg.lookupRevisionSourceSha256(`${collection}_x`, serviceScope(), REV)).toEqual({ ok: true, result: null });
+      expect(await pg.lookupRevisionSourceSha256(collection, serviceScope(), "rev-unknown")).toEqual({ ok: true, result: null });
     });
 
     it("returns null for a malformed digest or a revision without document.begin", async () => {
-      expect(await pg.lookupRevisionSourceSha256(collection, TENANT, `${REV}-bad`)).toEqual({ ok: true, result: null });
-      expect(await pg.lookupRevisionSourceSha256(collection, TENANT, `${REV}-nobegin`)).toEqual({ ok: true, result: null });
+      expect(await pg.lookupRevisionSourceSha256(collection, serviceScope(), `${REV}-bad`)).toEqual({ ok: true, result: null });
+      expect(await pg.lookupRevisionSourceSha256(collection, serviceScope(), `${REV}-nobegin`)).toEqual({ ok: true, result: null });
     });
   });
 });

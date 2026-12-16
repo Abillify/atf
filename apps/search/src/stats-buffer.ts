@@ -33,6 +33,7 @@
 import type { Pool, PoolClient } from "pg";
 import type pino from "pino";
 import { ensureStatsTables } from "./collection-ddl.js";
+import { runInTenantTransaction } from "./tenant-rls.js";
 
 const STATS_FLUSH_BATCH_SIZE = 100;
 
@@ -119,7 +120,14 @@ export function createStatsBuffer(
 
   async function ensureStatsTablesOnce(client: PoolClient): Promise<void> {
     if (statsTablesReady) return;
-    await ensureStatsTables(client);
+    // ADR 0061: the ensure's tenant backfill (UPDATE / DELETE unmapped) touches
+    // rows across every tenant; once the v12 isolation policy is in force,
+    // FORCE ROW LEVEL SECURITY hides them from the owner without the operator
+    // GUC. This still runs on its OWN transaction — separate from the flush
+    // transaction below — so a failed INSERT never rolls back the DDL.
+    await runInTenantTransaction(client, { operator: true }, (tx) =>
+      ensureStatsTables(tx),
+    );
     statsTablesReady = true;
   }
 
@@ -136,55 +144,66 @@ export function createStatsBuffer(
     let client: PoolClient | undefined;
     try {
       client = await pool.connect();
+      // The idempotent DDL runs on its OWN commits, outside the flush
+      // transaction below: it must not be rolled back together with a failed
+      // INSERT, which would leave `statsTablesReady` set against a table that
+      // no longer exists.
       await ensureStatsTablesOnce(client);
 
-      if (ingestRows.length > 0) {
-        const values: unknown[] = [];
-        const placeholders = ingestRows.map((r, i) => {
-          const base = i * 6;
-          values.push(
-            r.tenant_id,
-            r.collection,
-            r.operation,
-            r.reference,
-            r.duration_ms,
-            r.chunks_processed,
+      // vs_ingest_stats / vs_search_stats are tenant tables under FORCE RLS
+      // (ADR 0061) and one flush spans every tenant's pending rows, so the
+      // write runs under the explicit operator context rather than owner
+      // exemption. Both INSERTs share one transaction — the pair commits
+      // atomically.
+      await runInTenantTransaction(client, { operator: true }, async (tx) => {
+        if (ingestRows.length > 0) {
+          const values: unknown[] = [];
+          const placeholders = ingestRows.map((r, i) => {
+            const base = i * 6;
+            values.push(
+              r.tenant_id,
+              r.collection,
+              r.operation,
+              r.reference,
+              r.duration_ms,
+              r.chunks_processed,
+            );
+            return `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6})`;
+          });
+          await tx.query(
+            `INSERT INTO vs_ingest_stats
+               (tenant_id, collection, operation, reference, duration_ms, chunks_processed)
+             VALUES ${placeholders.join(", ")}`,
+            values,
           );
-          return `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6})`;
-        });
-        await client.query(
-          `INSERT INTO vs_ingest_stats
-             (tenant_id, collection, operation, reference, duration_ms, chunks_processed)
-           VALUES ${placeholders.join(", ")}`,
-          values,
-        );
-      }
+        }
 
-      if (searchRows.length > 0) {
-        const values: unknown[] = [];
-        const placeholders = searchRows.map((r, i) => {
-          const base = i * 8;
-          values.push(
-            r.tenant_id,
-            r.collection,
-            r.query,
-            r.query_hash,
-            r.duration_ms,
-            r.results_count,
-            r.hybrid_search,
-            r.reranked,
+        if (searchRows.length > 0) {
+          const values: unknown[] = [];
+          const placeholders = searchRows.map((r, i) => {
+            const base = i * 8;
+            values.push(
+              r.tenant_id,
+              r.collection,
+              r.query,
+              r.query_hash,
+              r.duration_ms,
+              r.results_count,
+              r.hybrid_search,
+              r.reranked,
+            );
+            return `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6}, $${base + 7}, $${base + 8})`;
+          });
+          await tx.query(
+            `INSERT INTO vs_search_stats
+               (tenant_id, collection, query, query_hash, duration_ms, results_count, hybrid_search, reranked)
+             VALUES ${placeholders.join(", ")}`,
+            values,
           );
-          return `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6}, $${base + 7}, $${base + 8})`;
-        });
-        await client.query(
-          `INSERT INTO vs_search_stats
-             (tenant_id, collection, query, query_hash, duration_ms, results_count, hybrid_search, reranked)
-           VALUES ${placeholders.join(", ")}`,
-          values,
-        );
-      }
+        }
+      });
 
-      // Only remove from buffer after a successful write.
+      // Only remove from buffer after the transaction has committed.
       ingestBuffer.splice(0, ingestCount);
       searchBuffer.splice(0, searchCount);
 
@@ -210,15 +229,31 @@ export function createStatsBuffer(
     try {
       client = await pool.connect();
       await ensureStatsTablesOnce(client);
-      await client.query(
-        `DELETE FROM vs_ingest_stats WHERE timestamp < NOW() - ($1 * INTERVAL '1 day')`,
-        [statsRetentionDays],
+      // Retention spans every tenant's rows, so the sweep runs under the
+      // explicit operator context (ADR 0061), never owner exemption. The
+      // structured entry below is the per-run audit record that keeps each
+      // operator sweep greppable.
+      const removed = await runInTenantTransaction(client, { operator: true }, async (tx) => {
+        const ingest = await tx.query(
+          `DELETE FROM vs_ingest_stats WHERE timestamp < NOW() - ($1 * INTERVAL '1 day')`,
+          [statsRetentionDays],
+        );
+        const search = await tx.query(
+          `DELETE FROM vs_search_stats WHERE timestamp < NOW() - ($1 * INTERVAL '1 day')`,
+          [statsRetentionDays],
+        );
+        return { ingest: ingest.rowCount ?? 0, search: search.rowCount ?? 0 };
+      });
+      logger.info(
+        {
+          event: "operator_run",
+          job: "stats_retention_prune",
+          retentionDays: statsRetentionDays,
+          removedIngest: removed.ingest,
+          removedSearch: removed.search,
+        },
+        "Stats retention prune completed under operator scope",
       );
-      await client.query(
-        `DELETE FROM vs_search_stats WHERE timestamp < NOW() - ($1 * INTERVAL '1 day')`,
-        [statsRetentionDays],
-      );
-      logger.debug({ retentionDays: statsRetentionDays }, "Stats pruned");
     } catch (err) {
       logger.warn({ err }, "Stats pruning failed");
     } finally {

@@ -322,6 +322,20 @@ export function verifyAuditChain(
 // External anchoring
 // ---------------------------------------------------------------------------
 
+export interface AnchorTimestamp {
+  /** RFC 3161 TimeStampToken (ContentInfo DER), base64. */
+  token: string;
+  /** TSA endpoint the token came from (origin + path, no credentials). */
+  tsaUrl: string;
+  /**
+   * The token's `genTime` in ISO form — the time the TSA attests. On a
+   * restamped anchor this is LATER than `anchoredAt`: it proves the hash
+   * existed by `stampedAt`, not by the anchor time. Verifiers must report it
+   * as the stamp time, never as the anchor time (ADR 0068 (d)).
+   */
+  stampedAt: string;
+}
+
 export interface AuditChainAnchor {
   /** Id of the last record covered by this anchor. */
   uptoId: number;
@@ -346,6 +360,14 @@ export interface AuditChainAnchor {
    * produced {@link signature}. Only set when {@link alg} is `"ed25519"`.
    */
   kid?: string;
+  /**
+   * RFC 3161 timestamp tokens over {@link tipHash} (ADR 0068). Absent
+   * — not an empty array — when no TSA is configured, so anchors written
+   * without `TSA_URLS` stay byte-identical to pre-timestamp deployments.
+   * Present entries are ordered by TSA URL; a restamp appends, never
+   * replaces, so the original (possibly failed) attempt history stays visible.
+   */
+  timestamps?: AnchorTimestamp[];
 }
 
 /**

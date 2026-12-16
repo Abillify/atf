@@ -1,0 +1,20 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://aiperator.dev/vex/example-not-affected",
+  "author": "Abillify Technology GmbH <info@abillify.me>",
+  "timestamp": "2026-12-13T00:00:00Z",
+  "version": 1,
+  "tooling": "Example — template for new statements (see security/vex/README.md)",
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "GHSA-0000-0000-0000",
+        "aliases": ["CVE-2099-00001"]
+      },
+      "products": [{ "identifiers": { "purl": "pkg:npm/example-dependency@1.2.3" } }],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "status_notes": "Template: name the dependency chain that pulls the package in and why the vulnerable code cannot run in the shipped ATF artifact. Synthetic identifiers only — this example file is not merged into release VEX (it lives in examples/, and generate-vex.ts reads security/vex/*.json)."
+    }
+  ]
+}

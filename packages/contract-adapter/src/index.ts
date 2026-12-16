@@ -138,3 +138,6 @@ export function parseEvidenceActionContract(value: unknown): ContractInspection<
 export function assessSchemaEvolution(previous: ToolSchemas, next: ToolSchemas): SchemaCompatibilityDiff {
   return diffToolSchemas(previous, next);
 }
+
+// Cross-service version/contract compatibility (ADR 0066).
+export * from "./compatibility.js";

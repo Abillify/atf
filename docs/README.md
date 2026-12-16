@@ -9,6 +9,7 @@
 | [CAPABILITIES.md](CAPABILITIES.md) | You want to know whether ATF does a specific thing |
 | [CONFIGURATION.md](CONFIGURATION.md) | You are configuring a deployment. Generated from the schemas |
 | [CONFIGURATION-ESSENTIALS.md](CONFIGURATION-ESSENTIALS.md) | The variables a first production deployment needs per service |
+| [DEPLOYMENT-MANIFEST.md](DEPLOYMENT-MANIFEST.md) | You describe a deployment as one `atf.yaml` and generate the service environments |
 | [FLOWS.md](FLOWS.md) | You are writing or changing a flow. Generated from the flow schema and node type catalog |
 | [tutorials/first-assistant.md](tutorials/first-assistant.md) | You are building your first assistant end to end: your own document retrieved, a tool call held for approval, a signed receipt for the run |
 | [FLOW-COOKBOOK.md](FLOW-COOKBOOK.md) | You know the fields and want the patterns: which settings belong together and what each one prevents |
@@ -62,6 +63,7 @@ Shared implementation packages: [canonical JSON](../packages/canonical-json/READ
 | [BENCHMARKS.md](BENCHMARKS.md) | Measured retrieval, extraction and groundedness numbers, each with the raw report file committed under `benchmarks/` next to it |
 | [operations-and-retrieval.md](operations-and-retrieval.md) | Search operational behavior and retrieval tuning |
 | [TRUST-PROXY.md](TRUST-PROXY.md) | Putting ATF in front of existing AI clients: `PROXY_MODELS`, `/v1/messages`, the preset, the Gate as MCP front door |
+| [AG-UI.md](AG-UI.md) | The AG-UI 1.0 event stream (`POST /v1/ag-ui`): event mapping, approval interrupts, observation-only resume, replay |
 | [OPERATIONS-TCO.md](OPERATIONS-TCO.md) | Sizing and budgeting: minimum/HA topology, resource needs, cost drivers (VLM per page, embeddings, reranker) |
 | [document-intelligence-v2-migration.md](document-intelligence-v2-migration.md) | Moving a deployment onto the Document Intelligence v2 ingestion path |
 | [router-result-interpretation.md](router-result-interpretation.md) | Configuring Gate's optional second-pass result interpretation |
@@ -83,6 +85,8 @@ Shared implementation packages: [canonical JSON](../packages/canonical-json/READ
 | [runbooks/redis-outage.md](runbooks/redis-outage.md) | Per-service behaviour, alerting and recovery during a Redis outage |
 | [runbooks/transaction-token-rotation.md](runbooks/transaction-token-rotation.md) | Sequenced transaction-token rotation across Runtime, Gate and Search |
 | [runbooks/approval-token-rotation.md](runbooks/approval-token-rotation.md) | Gate approval-token HMAC→EdDSA migration and signing-key rotation (ADR-0045) |
+| [runbooks/workload-identity.md](runbooks/workload-identity.md) | SPIFFE/mTLS trust domain, SVID and CA rotation, sender-bound tokens, failure modes (ADR-0070) |
+| [runbooks/running-your-own-tsa.md](runbooks/running-your-own-tsa.md) | Operating a self-run RFC 3161 TSA (OpenSSL `ts`) and what it does — and does not — prove (ADR 0068) |
 
 ## Architecture decisions
 

@@ -58,6 +58,18 @@ flowsConfigMap: ""
 
 config:
   appEnv: production
+  # Optional direct service TLS: set config.tls.secretName to an existing
+  # kubernetes.io/tls Secret; it is mounted at /etc/atf/tls and
+  # TLS_CERT_FILE/TLS_KEY_FILE are wired, and the HTTP probes switch to HTTPS.
+  # config.tls.spiffe renders a spiffe-helper sidecar instead (SVID files at
+  # /etc/atf/spiffe, hot-reloaded); config.tls.mtls additionally requires
+  # client certificates and moves the probes to same-pod exec probes.
+  # config.tls.allowedSpiffeIds is deliberately refused here - the Runtime
+  # listener cannot expose peer certificates (ADR 0070 (d)). Runtime-to-service
+  # mTLS (TLS_CLIENT_CERT_FILE/TLS_CLIENT_KEY_FILE/TLS_CA_FILE) is egress
+  # configuration and stays operator-managed via extraEnv. See DEPLOYMENT.md.
+  # tls:
+  #   secretName: atf-runtime-tls
 
 # Size limit for the /tmp emptyDir ("" = node default).
 tmpSizeLimit: 1Gi
@@ -76,3 +88,61 @@ extraEnvFrom: []
 # values.yaml for an example).
 extraVolumes: ""
 extraVolumeMounts: ""
+
+# Sandbox runner sidecar (ADR 0064). When enabled, the pod
+# gains a `sandbox-runner` container (same image, second entry point) that
+# owns the container daemon socket, and the Runtime container is wired to it
+# over a Unix socket — the Runtime container never sees the daemon socket.
+# Read the security note before enabling: the sidecar can start containers
+# on the node, so the daemon socket it mounts is root on that node. The
+# socket volume stays inside the pod; a token is still required in
+# production (the prod gate refuses an enabled sandbox without one).
+sandboxRunner:
+  enabled: false
+  # Host path of the container daemon socket the runner talks to.
+  dockerSocketPath: /var/run/docker.sock
+  # Assistant workspaces. hostPath, mounted at the same path in both
+  # containers and on the node — the runner passes it verbatim to the
+  # daemon, which resolves it on the node (docker-out-of-docker). Must be a
+  # node-local path the daemon can read; a PVC path would silently sandbox
+  # against an empty directory.
+  workspace:
+    hostPath: /srv/atf/assistants
+    # Path both containers mount it at; also exported to the Runtime as
+    # ASSISTANT_WORKSPACE_ROOT. Keep it equal to hostPath unless the node
+    # path genuinely differs.
+    mountPath: /srv/atf/assistants
+  # The runner socket volume (emptyDir shared by the two containers).
+  socket:
+    sizeLimit: 16Mi
+  # Secret holding the runner auth token (SANDBOX_RUNNER_TOKEN). Required
+  # whenever the sandbox is enabled in production; empty renders no token,
+  # which is only acceptable outside production, where the socket volume is
+  # the whole boundary.
+  tokenSecret:
+    name: ""
+    key: token
+  # Runner configuration (SANDBOX_* variables of the sidecar). Empty values
+  # fall back to the runner's own defaults; see docs/CONFIGURATION.md.
+  config:
+    # container | gvisor | kata — the OCI isolation tier for sandbox runs.
+    isolation: ""
+    # Explicit OCI runtime binary name; overrides isolation when set.
+    ociRuntime: ""
+    # Image sandbox runs start from.
+    image: ""
+    # uid:gid the sandbox container runs as.
+    user: ""
+    # Comma-separated egress allowlist; only meaningful with network=egress.
+    networkAllowlist: ""
+  # Key-by-key overlay on the chart's container security context. The
+  # typical real-node setting is runAsGroup: the GID owning the daemon
+  # socket (0 on many runtimes, a `docker` group GID on others). Not
+  # defaulted — guessing it silently is how a sandbox ends up as root.
+  securityContext: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi

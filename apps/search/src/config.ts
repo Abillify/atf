@@ -3,6 +3,7 @@
 
 import {
   materializeSecrets,
+  parseAllowedSpiffeIds,
   resolveOperationalProfile,
   type OperationalProfile,
   type ServerTlsConfig,
@@ -91,6 +92,11 @@ export interface Config {
    * when set, `clientCaFile` additionally enables mTLS client verification.
    */
   tls: ServerTlsConfig | null; // TLS_CERT_FILE + TLS_KEY_FILE (+ TLS_CLIENT_CA_FILE)
+  /**
+   * SPIFFE URI-SAN allowlist on top of mTLS (ADR 0070 (d)); `null` keeps
+   * chain-trust-only behaviour. Requires `tls` with a `clientCaFile`.
+   */
+  tlsAllowedSpiffeIds: string[] | null; // TLS_ALLOWED_SPIFFE_IDS
   port: number; // PORT (default: 3000)
   logLevel: string; // LOG_LEVEL (default: "info")
   /**
@@ -351,6 +357,28 @@ export interface Config {
   summaryTimeoutMs: number; // SUMMARY_TIMEOUT_MS (default: 120000, 0 = disabled)
   /** Max parallel requests to the summary server. Default: 4. */
   summaryMaxConcurrency: number; // SUMMARY_MAX_CONCURRENCY (default: 4)
+
+  // ── Ingest-time injection classifier (ADR 0073) ──────────────────────────
+  /**
+   * Base URL of an OpenAI-compatible chat-completions server used to score
+   * every ingested chunk for prompt-injection content. Empty = classifier off
+   * (the default): ingest never calls an LLM and `injection_score` stays NULL.
+   */
+  injectionClassifierUrl: string | null; // INJECTION_CLASSIFIER_URL (default: empty = off)
+  /** Model name sent to the classifier endpoint. Empty = off. */
+  injectionClassifierModel: string; // INJECTION_CLASSIFIER_MODEL (default: "")
+  /** Optional Bearer token for the classifier endpoint. null = no header. */
+  injectionClassifierApiKey: string | null; // INJECTION_CLASSIFIER_API_KEY (default: empty)
+  /** Per-call classifier timeout in ms. 0 = disabled. Default: 5 000. */
+  injectionClassifierTimeoutMs: number; // INJECTION_CLASSIFIER_TIMEOUT_MS (default: 5000, 0 = disabled)
+  /** Classifier calls in flight inside one worker tick. Default: 2. */
+  injectionClassifierConcurrency: number; // INJECTION_CLASSIFIER_CONCURRENCY (default: 2)
+  /**
+   * Stored `injection_score` at or above which a chunk counts as suspected in
+   * the query-time `injection_risk` hint (OR-ed with the regex catalogue).
+   * Default: 0.5.
+   */
+  injectionScoreThreshold: number; // INJECTION_SCORE_THRESHOLD (default: 0.5)
 
   // ── SPLADE sparse vectors ────────────────────────────────────────────────
   /** URL of the SPLADE embedding server. Default: EMBED_URL. */
@@ -654,6 +682,22 @@ export interface Config {
   authzEnforcement: "off" | "required";
   /** Tenant partitioning of all tenant-scoped data operations. */
   tenantIsolationEnabled: boolean;
+  /**
+   * PostgreSQL row level security on tenant-scoped tables (ADR 0061). When
+   * enabled, migrations create an `atf_tenant_isolation` policy (ENABLE +
+   * FORCE) on every tenant-scoped table and every data-path query runs inside
+   * a transaction that sets `app.current_tenant` (or the explicit operator
+   * GUC). Default `true`, mirroring the Runtime's `TENANT_RLS_ENABLED`.
+   */
+  tenantRlsEnabled: boolean; // TENANT_RLS_ENABLED (default: true)
+  /**
+   * Treat a missing or bypassed RLS setup as fatal at startup: the connection
+   * role must be neither superuser nor `BYPASSRLS`, and the production gate
+   * rejects `TENANT_RLS_ENABLED=false` for tenant-isolated deployments.
+   * `false` is an explicit opt-out the production gate rejects for
+   * tenant-isolated production. Default `true`, mirroring the Runtime.
+   */
+  tenantRlsRequired: boolean; // TENANT_RLS_REQUIRED (default: true)
   /** Server-side tenant for single-tenant mode and non-OIDC principals. */
   defaultTenantId: string;
   /** Explicit, server-side permissions for the static service credential. */
@@ -738,6 +782,13 @@ export interface Config {
   transactionAudience: string;
   transactionClockToleranceSeconds: number;
   transactionMaxTtlSeconds: number;
+  /**
+   * TRANSACTION_REQUIRE_BINDING (ADR 0070 (c)): when true, every
+   * transaction token must carry a sender constraint — the mTLS
+   * `cnf.x5t#S256` or the DPoP `cnf.jkt` confirmation. Plain bearer
+   * envelopes are refused with a binding mismatch instead of passing.
+   */
+  transactionRequireBinding: boolean; // TRANSACTION_REQUIRE_BINDING (default: false)
 
   /** Stateless MCP 2026-07-28 endpoint path. Default: /mcp/v2026. */
   mcp2026Path: string;
@@ -1243,6 +1294,16 @@ export function loadConfig(): Config {
           clientCaFile: optionalString("TLS_CLIENT_CA_FILE"),
         }
       : null;
+  // SPIFFE URI-SAN allowlist (ADR 0070 (d)): only meaningful on top of mTLS,
+  // so it requires a client CA. Empty/unset keeps chain-trust-only behaviour.
+  const tlsAllowedSpiffeIds =
+    parseAllowedSpiffeIds(process.env["TLS_ALLOWED_SPIFFE_IDS"]) ?? null;
+  if (
+    tlsAllowedSpiffeIds !== null &&
+    (tls === null || tls.clientCaFile === null || tls.clientCaFile === undefined)
+  ) {
+    throw new Error("TLS_ALLOWED_SPIFFE_IDS requires TLS_CLIENT_CA_FILE");
+  }
 
   const logLevel = process.env["LOG_LEVEL"] || "info";
   const tracingEnabled = parseBoolEnv("TRACING_ENABLED", false);
@@ -1335,6 +1396,34 @@ export function loadConfig(): Config {
   // very slow local models or long chapter summaries; otherwise raise the value.
   const summaryTimeoutMs = parseNonNegIntEnv("SUMMARY_TIMEOUT_MS", 120_000);
   const summaryMaxConcurrency = parseIntEnv("SUMMARY_MAX_CONCURRENCY", 4);
+  // Ingest-time injection classifier (ADR 0073). Off unless both a URL and a
+  // model are configured, so a default deployment never spends LLM tokens on
+  // ingest. The threshold is inclusive on both ends: 0 flags every scored
+  // chunk, 1 only a maximal score.
+  const injectionClassifierUrl = optionalString("INJECTION_CLASSIFIER_URL");
+  const injectionClassifierModel =
+    optionalString("INJECTION_CLASSIFIER_MODEL") ?? "";
+  const injectionClassifierApiKey = optionalString(
+    "INJECTION_CLASSIFIER_API_KEY",
+  );
+  const injectionClassifierTimeoutMs = parseNonNegIntEnv(
+    "INJECTION_CLASSIFIER_TIMEOUT_MS",
+    5_000,
+  );
+  const injectionClassifierConcurrency = parseIntEnv(
+    "INJECTION_CLASSIFIER_CONCURRENCY",
+    2,
+  );
+  const injectionScoreThreshold = (() => {
+    const defaultVal = 0.5;
+    const raw = process.env["INJECTION_SCORE_THRESHOLD"];
+    if (raw === undefined || raw.trim() === "") return defaultVal;
+    const parsed = parseFloat(raw);
+    if (Number.isNaN(parsed) || parsed < 0 || parsed > 1) {
+      throw new Error("INJECTION_SCORE_THRESHOLD must be a float in [0, 1]");
+    }
+    return parsed;
+  })();
   const sparseVocabSize = parseIntEnv("SPARSE_VOCAB_SIZE", 30522);
   const rrfK = parseIntEnv("RRF_K", 60);
   // Per-list RRF weights (task 3.4, Requirement 12.3). Positive floats; default
@@ -1516,6 +1605,11 @@ export function loadConfig(): Config {
     "TENANT_ISOLATION_ENABLED",
     false,
   );
+  // ADR 0061: RLS is the database half of tenant isolation and on by default,
+  // exactly like the Runtime's SECURE_DEFAULTS. Opting out is only defensible
+  // for single-tenant deployments; the production gate rejects it otherwise.
+  const tenantRlsEnabled = parseBoolEnv("TENANT_RLS_ENABLED", true);
+  const tenantRlsRequired = parseBoolEnv("TENANT_RLS_REQUIRED", true);
   const legacyServiceTenantId =
     optionalString("API_SERVICE_TENANT_ID") ?? undefined;
   const legacyOidcTenantId =
@@ -1584,6 +1678,15 @@ export function loadConfig(): Config {
     900,
     { min: 1 },
   );
+  const transactionRequireBinding = parseBoolEnv(
+    "TRANSACTION_REQUIRE_BINDING",
+    false,
+  );
+  if (transactionRequireBinding && transactionEnforcement === "off") {
+    throw new Error(
+      "TRANSACTION_REQUIRE_BINDING=true requires TRANSACTION_ENFORCEMENT to be optional or required",
+    );
+  }
   const mcp2026Path = optionalString("MCP_2026_PATH") ?? "/mcp/v2026";
   if (!mcp2026Path.startsWith("/") || mcp2026Path === "/mcp") {
     throw new Error(
@@ -1906,6 +2009,7 @@ export function loadConfig(): Config {
     apiToken,
     apiTokenNext,
     tls,
+    tlsAllowedSpiffeIds,
     port,
     logLevel,
     tracingEnabled,
@@ -1982,6 +2086,12 @@ export function loadConfig(): Config {
     summaryToken,
     summaryTimeoutMs,
     summaryMaxConcurrency,
+    injectionClassifierUrl,
+    injectionClassifierModel,
+    injectionClassifierApiKey,
+    injectionClassifierTimeoutMs,
+    injectionClassifierConcurrency,
+    injectionScoreThreshold,
     sparseUrl,
     sparseModel,
     sparseApiKey,
@@ -2033,6 +2143,8 @@ export function loadConfig(): Config {
     authzEnabled,
     authzEnforcement,
     tenantIsolationEnabled,
+    tenantRlsEnabled,
+    tenantRlsRequired,
     defaultTenantId,
     apiServiceScopes,
     apiServiceTenantId,
@@ -2051,6 +2163,7 @@ export function loadConfig(): Config {
     transactionAudience,
     transactionClockToleranceSeconds,
     transactionMaxTtlSeconds,
+    transactionRequireBinding,
     mcp2026Path,
     mcpServiceName,
     mcpServiceVersion,

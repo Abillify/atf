@@ -21,6 +21,13 @@
  *      information_flow field, or without one, carry nothing to check.
  *   5. when the receipt attests a research, that the list of documents in
  *      the receipt file ("disclosure") is the list that was sealed.
+ *   6. when an approval seals its effective approver rule (ADR 0060), that
+ *      the sealed per-approver votes actually satisfy that quorum: the same
+ *      pure evaluation the Runtime applied (deny-wins, one vote per
+ *      principal, requester exclusion, scope) is re-run on the sealed
+ *      evidence. Identities are salted commitments; equality and dedup
+ *      survive them, so the re-check needs no disclosure. Receipts from
+ *      before per-tool rules seal no rule and carry nothing to check.
  *
  * Inputs are the files a holder downloads from the Runtime:
  *
@@ -65,19 +72,43 @@
  *                     chain is re-verified offline. With --anchor, anchors
  *                     written by the AUDIT_ANCHOR_FILE writer are verified
  *                     against the Ed25519 key from the JWKS.
+ *   --tsa             With --anchor (audit export), --bundle or --proof
+ *                     (receipt): additionally verify every RFC 3161 timestamp
+ *                     token the artifact carries, offline, against the trust
+ *                     anchors in --tsa-anchors. Fail-closed: every token must
+ *                     verify, and an artifact without tokens fails the check.
+ *                     Without --tsa nothing about the output changes (ADR 0068).
+ *   --aibom <file>    Signed flow AI-BOM (CycloneDX 1.6, the body of
+ *                     GET /admin/flows/{id}/aibom): the Ed25519 signature over
+ *                     the canonical JSON document without its "signature"
+ *                     member is verified offline, the document is schema-checked,
+ *                     and its stable content digest (ADR-0069 D6) is reported.
+ *                     With --receipt, the digest is additionally checked against
+ *                     the aibom_digest bound into that receipt.
+ *   --c2pa <image>    Image carrying C2PA content credentials (PNG/JPEG/WebP):
+ *                     the pinned `c2patool` reference implementation validates
+ *                     the manifest and the asset's integrity (ADR-0071), and
+ *                     the manifest must carry the `io.atf.receipt` assertion
+ *                     linking the asset to a Decision_Receipt. With --receipt
+ *                     (and --jwks), the linked receipt id and response hash are
+ *                     checked against that receipt's COSE-verified payload.
  *
  * Usage:
  *   atf-verify --receipt <file> --jwks <url|file> [--proof <file>]
  *              [--check-evidence <file>] [--check-sources <file>]
+ *              [--tsa --tsa-anchors <file>] [--kid <kid>] [--json] [--help]
+ *   atf-verify --bundle <file> --jwks <url|file] [--tsa --tsa-anchors <file>]
  *              [--kid <kid>] [--json] [--help]
- *   atf-verify --bundle <file> --jwks <url|file> [--kid <kid>] [--json]
- *              [--help]
  *   atf-verify --erasure-receipt <file> --jwks <url|file> [--kid <kid>]
  *              [--json] [--help]
  *   atf-verify --release-receipt <file> --jwks <url|file> [--kid <kid>]
  *              [--json] [--help]
  *   atf-verify --audit-export <file> [--anchor <file>] [--jwks <url|file>]
+ *              [--tsa --tsa-anchors <file>] [--kid <kid>] [--json] [--help]
+ *   atf-verify --aibom <file> --jwks <url|file> [--receipt <file>]
  *              [--kid <kid>] [--json] [--help]
+ *   atf-verify --c2pa <image> [--manifest <store>] [--receipt <file>
+ *              --jwks <url|file>] [--json] [--help]
  *
  * Exit codes: 0 = everything verified, 1 = verification failed,
  * 2 = usage or input error.
@@ -86,7 +117,10 @@
  *   bun run atf-verify:build
  */
 
-import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { canonicalJson } from "../packages/canonical-json/src/index.ts";
 import {
   COSE_ALG_EDDSA,
@@ -102,6 +136,7 @@ import {
 import { base64UrlDecode } from "../packages/security-kit/src/base64url.ts";
 import {
   type InclusionProofResult,
+  treeHeadStampHash,
   verifyWitnessedTreeHead,
   verifyReceiptInclusion,
 } from "../apps/runtime/src/receipts/transparency-log.ts";
@@ -114,6 +149,12 @@ import {
   RECEIPT_COMMITMENT,
   receiptCommitment,
 } from "../apps/runtime/src/receipts/commitments.ts";
+import {
+  type ApprovalRequester,
+  type ApprovalVote,
+  evaluateQuorum,
+} from "../apps/runtime/src/graph/approver-quorum.ts";
+import type { EffectiveApproverRule } from "../apps/runtime/src/graph/approver-rule.ts";
 import {
   type SignedEvidenceBundle,
   verifyEvidenceBundle,
@@ -135,6 +176,7 @@ import {
   verifyAuditAnchor,
   verifyAuditChain,
 } from "../apps/runtime/src/observability/audit-log.ts";
+import { verifyTsaToken } from "../packages/security-kit/src/tsa/verify.ts";
 import {
   type FlowReleaseReceipt,
   FlowReleaseReceiptSchema,
@@ -151,6 +193,13 @@ import {
   citationImpactSigningBytes,
   type CitationImpactReport,
 } from "../apps/runtime/src/compliance/citation-impact.ts";
+import {
+  aibomContentDigest,
+  aibomSigningBytes,
+  FlowAibomSchema,
+} from "../apps/runtime/src/compliance/aibom.ts";
+import { ATF_RECEIPT_ASSERTION_LABEL } from "../apps/runtime/src/compliance/c2pa-manifest.ts";
+import { decodeReceiptPayload } from "../apps/runtime/src/receipts/receipt-builder.ts";
 
 const EXIT_VALID = 0;
 const EXIT_INVALID = 1;
@@ -167,6 +216,9 @@ Usage:
   atf-verify --policy-proof <file> --jwks <url|file> [options]
   atf-verify --audit-export <file> [--anchor <file>] [--jwks <url|file>]
              [options]
+  atf-verify --aibom <file> --jwks <url|file> [--receipt <file>] [options]
+  atf-verify --c2pa <image> [--manifest <store>] [--receipt <file>
+             --jwks <url|file>] [options]
 
 Modes (exactly one is required):
   --receipt <file>  Decision_Receipt: JSON response from GET /v1/receipts/{id}
@@ -202,6 +254,29 @@ Modes (exactly one is required):
                     offline; the report lists the line count, the first and
                     last record id and the number of rows that only verify
                     under the legacy hash form.
+  --aibom <file>      Signed flow AI-BOM JSON (CycloneDX 1.6, the body of
+                    GET /admin/flows/{id}/aibom or "atf flows aibom
+                    --signing-key-file"): the Ed25519 signature over the
+                    canonical JSON document without its "signature" member is
+                    verified offline and the document is schema-checked. The
+                    stable content digest (signature- and timestamp-
+                    independent, ADR-0069 D6) is reported; combine with
+                    --receipt to check it against the aibom_digest a Decision_-
+                    Receipt carries. An unsigned AI-BOM is rejected.
+  --c2pa <image>      Image with C2PA content credentials (PNG/JPEG/WebP, as
+                    marked by the Runtime with C2PA_MODE=embed; with
+                    --manifest, the unmodified asset plus the external
+                    .c2pa store of C2PA_MODE=store): the pinned c2patool
+                    reference implementation validates the manifest and the
+                    asset integrity (ADR-0071). The manifest must carry the
+                    io.atf.receipt assertion; an asset without a claim, an
+                    altered asset (assertion.dataHash.mismatch) or a manifest
+                    without the assertion is rejected. Combine with --receipt
+                    and --jwks to check the linked receipt id and response
+                    hash against that receipt's COSE-verified payload. An
+                    untrusted signing credential (private CA) is reported but
+                    does not fail verification; trust lists are a deployment
+                    concern (docs/runbooks/c2pa-certificates.md).
 
 Options:
   --jwks <url|file> JWKS used to verify the signature (http(s) URL or local
@@ -232,8 +307,25 @@ Options:
                     sealed in the receipt's information_flow must appear as a
                     key and the file's ref must hash to it. A receipt without
                     an information_flow attestation fails this check.
+  --manifest <file> External C2PA manifest store (the .c2pa file of
+                    C2PA_MODE=store). --c2pa mode only.
   --kid <kid>       Override the key id selected from the JWKS (default: the
                     kid in the artifact).
+  --tsa             Verify the artifact's RFC 3161 timestamp tokens offline
+                    (ADR 0068). Needs --tsa-anchors, and one of: --anchor
+                    (with --audit-export; the newest anchor's tokens are
+                    checked against its tip hash), --bundle (the embedded
+                    anchor's tokens against its tip hash), or --proof (the
+                    tree head's tokens against SHA-256 of the signed COSE
+                    head). Every token must verify; an artifact without
+                    tokens fails. Off by default — without this flag the
+                    report is unchanged (ADR 0068).
+  --tsa-anchors <file>
+                    PEM bundle of trusted TSA certificates (the same content
+                    as TSA_TRUST_ANCHORS_FILE on the Runtime).
+  --tsa-policy <oid>
+                    Require this exact RFC 3161 policy OID on every token
+                    (default: any policy the anchor chain accepts).
   --json            Emit a machine-readable JSON report instead of text.
   --help            Show this help.
 
@@ -254,7 +346,9 @@ type Mode =
   | "release-receipt"
   | "policy-proof"
   | "citation-impact"
-  | "audit-export";
+  | "audit-export"
+  | "aibom"
+  | "c2pa";
 
 interface CliOptions {
   mode: Mode;
@@ -265,6 +359,9 @@ interface CliOptions {
   policyProof?: string;
   citationImpact?: string;
   auditExport?: string;
+  aibom?: string;
+  c2pa?: string;
+  manifest?: string;
   anchor?: string;
   jwks: string;
   proof?: string;
@@ -273,6 +370,12 @@ interface CliOptions {
   checkEvidence?: string;
   checkSources?: string;
   kid?: string;
+  /** Verify RFC 3161 tokens offline. Off by default (ADR 0068). */
+  tsa: boolean;
+  /** PEM bundle of trusted TSA certificates (`--tsa-anchors`). */
+  tsaAnchors?: string;
+  /** Required token policy OID (`--tsa-policy`). */
+  tsaPolicy?: string;
   json: boolean;
   help: boolean;
 }
@@ -309,6 +412,15 @@ function parseArgs(argv: readonly string[]): CliOptions {
       case "--audit-export":
         opts.auditExport = needValue(arg, argv[++i]);
         break;
+      case "--aibom":
+        opts.aibom = needValue(arg, argv[++i]);
+        break;
+      case "--c2pa":
+        opts.c2pa = needValue(arg, argv[++i]);
+        break;
+      case "--manifest":
+        opts.manifest = needValue(arg, argv[++i]);
+        break;
       case "--anchor":
         opts.anchor = needValue(arg, argv[++i]);
         break;
@@ -333,6 +445,15 @@ function parseArgs(argv: readonly string[]): CliOptions {
       case "--kid":
         opts.kid = needValue(arg, argv[++i]);
         break;
+      case "--tsa":
+        opts.tsa = true;
+        break;
+      case "--tsa-anchors":
+        opts.tsaAnchors = needValue(arg, argv[++i]);
+        break;
+      case "--tsa-policy":
+        opts.tsaPolicy = needValue(arg, argv[++i]);
+        break;
       case "--json":
         opts.json = true;
         break;
@@ -345,7 +466,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
     }
   }
   if (opts.help === true) {
-    return { mode: "receipt", jwks: "", json: false, help: true };
+    return { mode: "receipt", jwks: "", json: false, help: true, tsa: false };
   }
   // Exactly one mode flag is required.
   const modeFlags = [
@@ -356,15 +477,25 @@ function parseArgs(argv: readonly string[]): CliOptions {
     opts.policyProof !== undefined ? "--policy-proof" : undefined,
     opts.citationImpact !== undefined ? "--citation-impact" : undefined,
     opts.auditExport !== undefined ? "--audit-export" : undefined,
+    opts.aibom !== undefined ? "--aibom" : undefined,
+    opts.c2pa !== undefined ? "--c2pa" : undefined,
   ].filter((flag): flag is string => flag !== undefined);
-  if (modeFlags.length > 1) {
+  // The AI-BOM and C2PA modes are the modes that consume a second mode flag
+  // as input: --aibom --receipt cross-checks the document against the digest
+  // the receipt binds (ADR-0069 D6), --c2pa --receipt against the receipt the
+  // manifest links to (ADR-0071). Every other combination stays an error.
+  const receiptPair =
+    (opts.aibom !== undefined || opts.c2pa !== undefined) &&
+    opts.receipt !== undefined &&
+    modeFlags.length === 2;
+  if (modeFlags.length > 1 && !receiptPair) {
     throw new UsageError(
       `${modeFlags.join(" and ")} cannot be combined; choose one mode`,
     );
   }
   if (modeFlags.length === 0) {
     throw new UsageError(
-      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact or --audit-export is required",
+      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom or --c2pa is required",
     );
   }
   if (opts.proof !== undefined && opts.receipt === undefined) {
@@ -385,10 +516,39 @@ function parseArgs(argv: readonly string[]): CliOptions {
   if (opts.anchor !== undefined && opts.auditExport === undefined) {
     throw new UsageError("--anchor is only valid with --audit-export");
   }
-  // A chain-only audit export verification needs no key; every other mode
-  // (and audit exports with anchors) verifies a signature and needs a JWKS.
+  // RFC 3161 verification is opt-in and needs its trust anchors.
+  // It applies to the three artifacts that can carry tokens: an anchored
+  // audit export, a bundle with an embedded anchor, and a receipt proof
+  // (whose sealed tree head may be stamped).
+  if (opts.tsa === true) {
+    if (opts.tsaAnchors === undefined) {
+      throw new UsageError("--tsa needs --tsa-anchors <file>");
+    }
+    const carriesTokens =
+      (opts.auditExport !== undefined && opts.anchor !== undefined) ||
+      opts.bundle !== undefined ||
+      (opts.receipt !== undefined && opts.proof !== undefined);
+    if (!carriesTokens) {
+      throw new UsageError(
+        "--tsa is only valid with --anchor (and --audit-export), --bundle, or --proof (and --receipt)",
+      );
+    }
+  }
+  if (opts.tsa !== true && opts.tsaAnchors !== undefined) {
+    throw new UsageError("--tsa-anchors is only valid with --tsa");
+  }
+  if (opts.tsaPolicy !== undefined && opts.tsa !== true) {
+    throw new UsageError("--tsa-policy is only valid with --tsa");
+  }
+  if (opts.manifest !== undefined && opts.c2pa === undefined) {
+    throw new UsageError("--manifest is only valid with --c2pa");
+  }
+  // A chain-only audit export verification needs no key, and a C2PA image
+  // without a receipt cross-check is verified by the c2patool binary, not by
+  // a JWKS; every other mode verifies a signature and needs a JWKS.
   const jwksOptional =
-    opts.auditExport !== undefined && opts.anchor === undefined;
+    (opts.auditExport !== undefined && opts.anchor === undefined) ||
+    (opts.c2pa !== undefined && opts.receipt === undefined);
   if (opts.jwks === undefined && !jwksOptional) {
     throw new UsageError("--jwks is required");
   }
@@ -406,8 +566,13 @@ function parseArgs(argv: readonly string[]): CliOptions {
               ? "citation-impact"
               : opts.auditExport !== undefined
                 ? "audit-export"
-                : "receipt",
+                : opts.aibom !== undefined
+                  ? "aibom"
+                  : opts.c2pa !== undefined
+                    ? "c2pa"
+                    : "receipt",
     jwks: opts.jwks ?? "",
+    tsa: opts.tsa === true,
     json: opts.json === true,
     help: false,
     ...(opts.receipt !== undefined ? { receipt: opts.receipt } : {}),
@@ -427,6 +592,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
     ...(opts.auditExport !== undefined
       ? { auditExport: opts.auditExport }
       : {}),
+    ...(opts.aibom !== undefined ? { aibom: opts.aibom } : {}),
+    ...(opts.c2pa !== undefined ? { c2pa: opts.c2pa } : {}),
+    ...(opts.manifest !== undefined ? { manifest: opts.manifest } : {}),
     ...(opts.anchor !== undefined ? { anchor: opts.anchor } : {}),
     ...(opts.proof !== undefined ? { proof: opts.proof } : {}),
     ...(opts.witness !== undefined ? { witness: opts.witness } : {}),
@@ -438,6 +606,8 @@ function parseArgs(argv: readonly string[]): CliOptions {
       ? { checkSources: opts.checkSources }
       : {}),
     ...(opts.kid !== undefined ? { kid: opts.kid } : {}),
+    ...(opts.tsaAnchors !== undefined ? { tsaAnchors: opts.tsaAnchors } : {}),
+    ...(opts.tsaPolicy !== undefined ? { tsaPolicy: opts.tsaPolicy } : {}),
   };
 }
 
@@ -713,6 +883,161 @@ async function loadAnchorFile(path: string): Promise<AuditChainAnchor[]> {
   return anchors;
 }
 
+// ---------------------------------------------------------------------------
+// RFC 3161 timestamp verification (ADR 0068)
+// ---------------------------------------------------------------------------
+
+interface TsaTokenReport {
+  /** The TSA endpoint the token came from, as stored on the artifact. */
+  tsa_url: string;
+  /** The token's `genTime` — the STAMP time, never the artifact's own time. */
+  stamped_at: string | null;
+  valid: boolean;
+  reason?: string;
+}
+
+interface TsaReport {
+  valid: boolean;
+  tokens: TsaTokenReport[];
+  errors: string[];
+}
+
+function emptyTsaReport(errors: string[]): TsaReport {
+  return { valid: false, tokens: [], errors };
+}
+
+/** Read the trust-anchor PEM bundle (`--tsa-anchors`). */
+async function loadTsaAnchorFile(path: string): Promise<string> {
+  let pem: string;
+  try {
+    pem = await readFile(path, "utf8");
+  } catch {
+    throw new UsageError(`cannot read TSA anchor file: ${path}`);
+  }
+  if (!pem.includes("-----BEGIN CERTIFICATE-----")) {
+    throw new UsageError(`TSA anchor file holds no PEM certificate: ${path}`);
+  }
+  return pem;
+}
+
+function hexToSha256(hex: string): Uint8Array | undefined {
+  if (!/^[\da-fA-F]{64}$/.test(hex)) return undefined;
+  const out = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) {
+    const byte = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+    if (Number.isNaN(byte)) return undefined;
+    out[i] = byte;
+  }
+  return out;
+}
+
+/**
+ * Fail-closed offline verification of the RFC 3161 tokens an artifact carries
+ * (`--tsa`): every token must parse, match `expectedHash` as its message
+ * imprint, carry the timeStamping EKU, chain to one of the `--tsa-anchors`
+ * certificates, and (when `--tsa-policy` is set) use exactly that policy OID.
+ * An artifact WITHOUT tokens fails the check — `--tsa` was explicitly
+ * requested, so "no timestamp" is a finding, not a pass (mirrors
+ * TSA_REQUIRED at the artifact level). Without `--tsa` this never runs and
+ * reports stay byte-identical (ADR 0068).
+ */
+async function verifyTimestampTokens(
+  value: unknown,
+  expectedHash: Uint8Array,
+  opts: CliOptions,
+): Promise<TsaReport> {
+  const entries: readonly unknown[] = Array.isArray(value) ? value : [];
+  // Read the anchors first: a broken --tsa-anchors file is a usage error
+  // (exit 2) even when the artifact turns out to carry no tokens.
+  const pem = await loadTsaAnchorFile(opts.tsaAnchors ?? "");
+  if (entries.length === 0) {
+    return emptyTsaReport([
+      "--tsa was requested but the artifact carries no timestamp tokens",
+    ]);
+  }
+  const errors: string[] = [];
+  const tokens: TsaTokenReport[] = [];
+  for (const entry of entries) {
+    const rec = (entry ?? {}) as Record<string, unknown>;
+    // Anchors store the `AnchorTimestamp` shape ({token, tsaUrl, stampedAt});
+    // the tree-head wire shape uses snake_case ({token_base64, tsa_url,
+    // stamped_at}). Both spellings appear in downloaded artifacts.
+    const token =
+      typeof rec.token === "string"
+        ? rec.token
+        : typeof rec.token_base64 === "string"
+          ? rec.token_base64
+          : undefined;
+    const tsaUrl =
+      typeof rec.tsaUrl === "string"
+        ? rec.tsaUrl
+        : typeof rec.tsa_url === "string"
+          ? rec.tsa_url
+          : "unknown TSA";
+    const stampedAt =
+      typeof rec.stampedAt === "string"
+        ? rec.stampedAt
+        : typeof rec.stamped_at === "string"
+          ? rec.stamped_at
+          : null;
+    if (token === undefined) {
+      tokens.push({
+        tsa_url: tsaUrl,
+        stamped_at: stampedAt,
+        valid: false,
+        reason: "token_malformed",
+      });
+      errors.push("timestamp entry without a token string");
+      continue;
+    }
+    const result = await verifyTsaToken(
+      new Uint8Array(Buffer.from(token, "base64")),
+      {
+        expectedHash,
+        trustAnchors: [pem],
+        ...(opts.tsaPolicy !== undefined
+          ? { policyOid: opts.tsaPolicy }
+          : {}),
+      },
+    );
+    tokens.push({
+      tsa_url: tsaUrl,
+      stamped_at: stampedAt,
+      valid: result.valid,
+      ...(result.valid ? {} : { reason: result.reason ?? "invalid" }),
+    });
+    if (!result.valid) {
+      errors.push(
+        `timestamp token from ${tsaUrl} does not verify (${result.reason ?? "invalid"})`,
+      );
+    }
+  }
+  return { valid: errors.length === 0, tokens, errors };
+}
+
+function printTsaLines(
+  line: (label: string, value: string) => string,
+  tsa: TsaReport,
+): void {
+  console.log(
+    line(
+      "tsa:",
+      tsa.valid
+        ? `VALID (${tsa.tokens.length} token(s))`
+        : "INVALID",
+    ),
+  );
+  for (const t of tsa.tokens) {
+    console.log(
+      line(
+        "  token:",
+        `${t.valid ? "VALID" : `INVALID (${t.reason ?? "?"})`} ${t.tsa_url}` +
+          (t.stamped_at !== null ? ` genTime ${t.stamped_at}` : ""),
+      ),
+    );
+  }
+}
+
 /** The DOM JsonWebKey type has no `kid`; JWKS entries always carry one. */
 type JwkEntry = JsonWebKey & { kid?: string };
 
@@ -810,6 +1135,8 @@ interface ProofFile {
   receipt_id?: string;
   proof: { leaf_index: number; tree_size: number; node_hashes: string[] };
   tree_head: { tree_size: number; cose_base64: string };
+  /** RFC 3161 tokens over the signed tree head, when the head carries them. */
+  tree_head_timestamps?: unknown[];
 }
 
 async function loadProofFile(path: string): Promise<ProofFile> {
@@ -846,6 +1173,9 @@ async function loadProofFile(path: string): Promise<ProofFile> {
       node_hashes: p.node_hashes as string[],
     },
     tree_head: { tree_size: h.tree_size, cose_base64: h.cose_base64 },
+    ...(Array.isArray(h.timestamps)
+      ? { tree_head_timestamps: h.timestamps }
+      : {}),
   };
 }
 
@@ -875,7 +1205,22 @@ interface Report {
   information_flow: InformationFlowReport | null;
   /** Present when the receipt attests a research. */
   research?: ResearchReport[];
+  /** Present only with --tsa: offline RFC 3161 verification. */
+  tsa?: TsaReport;
+  /** Quorum re-check of sealed approvals (check 6); always reported. */
+  approvals: ApprovalQuorumReport;
   summary: Record<string, string>;
+  errors: string[];
+}
+
+interface ApprovalQuorumReport {
+  valid: boolean;
+  /** Whether any approval sealed its effective rule (else nothing to check). */
+  present: boolean;
+  /** Approvals whose sealed rule was re-evaluated. */
+  checked: number;
+  /** Of those: the sealed votes satisfy the sealed rule. */
+  satisfied: number;
   errors: string[];
 }
 
@@ -1000,6 +1345,131 @@ function checkResearch(
       },
     ];
   });
+}
+
+/**
+ * The approver rule a receipt seals, back into the shape the Runtime's pure
+ * quorum logic takes. `{ min: n }` arrives as a CBOR map.
+ */
+function decodeSealedRule(
+  m: Record<string, CborValue>,
+): EffectiveApproverRule | undefined {
+  const rule = asMap(m.rule);
+  if (rule === undefined) return undefined;
+  const approvers = rule.approvers;
+  if (approvers === "self" || approvers === "other") {
+    return { approvers, scopes: strList(rule.scopes) };
+  }
+  const min = asMap(approvers)?.min;
+  if (typeof min === "number" && Number.isInteger(min) && min >= 2) {
+    return { approvers: { min }, scopes: strList(rule.scopes) };
+  }
+  return undefined;
+}
+
+/** String list of a CBOR value; empty when absent or not a list. */
+function strList(v: CborValue | undefined): string[] {
+  return (
+    asList(v)?.filter((s): s is string => typeof s === "string") ?? []
+  );
+}
+
+/**
+ * Check 6 (ADR 0060): re-run the quorum on the sealed evidence.
+ *
+ * The Runtime sealed the effective rule, the requester and every vote, with
+ * the identities as salted commitments. Commitment is deterministic, so the
+ * relations the quorum depends on — same principal, one vote per principal,
+ * deny-wins — hold on the sealed values without the disclosure being needed.
+ * A receipt whose sealed votes do not settle its sealed rule is evidence that
+ * the action ran without the approval its own flow demanded.
+ *
+ * Only approvals that sealed a rule are checked: a receipt from before
+ * per-tool rules seals none, and inventing a rule after the fact would fail
+ * receipts the Runtime issued correctly.
+ */
+function checkApprovals(
+  fields: Record<string, CborValue> | undefined,
+): ApprovalQuorumReport {
+  const errors: string[] = [];
+  const report: ApprovalQuorumReport = {
+    valid: true,
+    present: false,
+    checked: 0,
+    satisfied: 0,
+    errors,
+  };
+  const list = fields !== undefined ? asList(fields.approvals) : undefined;
+  if (list === undefined) return report;
+  for (const entry of list) {
+    const m = asMap(entry);
+    if (m === undefined) continue;
+    const rule = decodeSealedRule(m);
+    if (rule === undefined) continue;
+    report.present = true;
+    report.checked += 1;
+    const id = typeof m.id === "string" ? m.id : "?";
+    const requesterMap = asMap(m.requester);
+    const requester: ApprovalRequester = {
+      ...(typeof requesterMap?.subject === "string"
+        ? { subject: requesterMap.subject }
+        : {}),
+      ...(requesterMap !== undefined && strList(requesterMap.ids).length > 0
+        ? { ids: strList(requesterMap.ids) }
+        : {}),
+      ...(typeof requesterMap?.tenant === "string"
+        ? { tenant: requesterMap.tenant }
+        : {}),
+    };
+    const votes: ApprovalVote[] = (asList(m.decisions) ?? []).flatMap((v) => {
+      const vm = asMap(v);
+      const decision = vm?.decision;
+      if (vm === undefined || (decision !== "approved" && decision !== "denied"))
+        return [];
+      const credentialId = vm.credential_id;
+      return [
+        {
+          ...(typeof vm.subject === "string" ? { subject: vm.subject } : {}),
+          ...(strList(vm.ids).length > 0 ? { ids: strList(vm.ids) } : {}),
+          ...(typeof vm.tenant === "string" ? { tenant: vm.tenant } : {}),
+          ...(strList(vm.scopes).length > 0
+            ? { scopes: strList(vm.scopes) }
+            : {}),
+          decision,
+          at: typeof vm.at === "string" ? vm.at : "",
+          ...(vm.capability_link === true ? { capabilityLink: true } : {}),
+          ...(vm.service === true ? { service: true } : {}),
+          ...(typeof credentialId === "string"
+            ? { assertion: { credentialId } }
+            : {}),
+        },
+      ];
+    });
+    const outcome = evaluateQuorum(rule, requester, votes, m.timed_out === true);
+    const approved = m.approved === true;
+    if (outcome.state === "approved" && approved) {
+      report.satisfied += 1;
+      continue;
+    }
+    if (outcome.state === "denied" && !approved) {
+      report.satisfied += 1;
+      continue;
+    }
+    report.valid = false;
+    errors.push(
+      outcome.state === "pending"
+        ? `approval "${id}" was recorded as ${approved ? "approved" : "denied"} but its sealed votes never settle the rule "${approverRuleName(rule)}" (${outcome.received} of ${outcome.needed} eligible approvals)`
+        : `approval "${id}" was recorded as ${approved ? "approved" : "denied"} but its sealed votes ${outcome.state === "denied" ? "contain a denial" : "approve it"}`,
+    );
+  }
+  return report;
+}
+
+/** Human name of a sealed rule, for the failure message. */
+function approverRuleName(rule: EffectiveApproverRule): string {
+  return typeof rule.approvers === "object"
+    ? `min:${rule.approvers.min}`
+    : rule.approvers;
 }
 
 /**
@@ -1262,6 +1732,7 @@ async function run(opts: CliOptions): Promise<Report> {
       inclusion: null,
       grounding: null,
       information_flow: null,
+      approvals: { valid: true, present: false, checked: 0, satisfied: 0, errors: [] },
       summary: {},
       errors: ["receipt is not a valid COSE_Sign1 message"],
     };
@@ -1279,6 +1750,7 @@ async function run(opts: CliOptions): Promise<Report> {
       inclusion: null,
       grounding: null,
       information_flow: null,
+      approvals: { valid: true, present: false, checked: 0, satisfied: 0, errors: [] },
       summary: {},
       errors: ["receipt protected header is invalid"],
     };
@@ -1292,6 +1764,7 @@ async function run(opts: CliOptions): Promise<Report> {
       inclusion: null,
       grounding: null,
       information_flow: null,
+      approvals: { valid: true, present: false, checked: 0, satisfied: 0, errors: [] },
       summary: {},
       errors: [`unsupported COSE alg ${header.alg} (only EdDSA/-8 is supported)`],
     };
@@ -1333,6 +1806,7 @@ async function run(opts: CliOptions): Promise<Report> {
   }
 
   let inclusion: InclusionReport | null = null;
+  let tsa: TsaReport | undefined;
   if (opts.proof !== undefined) {
     const pf = await loadProofFile(opts.proof);
     if (pf.receipt_id !== undefined && receiptId !== null && pf.receipt_id !== receiptId) {
@@ -1369,6 +1843,16 @@ async function run(opts: CliOptions): Promise<Report> {
       errors.push("tree head signature does not verify against this key");
     } else if (!check.inclusionValid) {
       errors.push("inclusion proof does not recompute the signed tree root");
+    }
+    if (opts.tsa === true) {
+      // The stamp covers SHA-256 over the signed COSE head — the same
+      // imprint the Runtime applied when sealing (treeHeadStampHash).
+      tsa = await verifyTimestampTokens(
+        pf.tree_head_timestamps ?? [],
+        await treeHeadStampHash(base64UrlDecode(pf.tree_head.cose_base64)),
+        opts,
+      );
+      for (const e of tsa.errors) errors.push(e);
     }
   }
 
@@ -1414,6 +1898,12 @@ async function run(opts: CliOptions): Promise<Report> {
     for (const e of informationFlow.errors) errors.push(e);
   }
 
+  // Check 6: the quorum re-check needs no flag — sealed rule and votes are
+  // in the signed payload, and a receipt whose votes contradict its own
+  // recorded outcome is a verification failure, not an optional extra.
+  const approvals = checkApprovals(fields);
+  for (const e of approvals.errors) errors.push(e);
+
   return {
     valid: errors.length === 0,
     receipt_id: receiptId,
@@ -1424,6 +1914,8 @@ async function run(opts: CliOptions): Promise<Report> {
     grounding,
     information_flow: informationFlow,
     ...(research !== undefined ? { research } : {}),
+    ...(tsa !== undefined ? { tsa } : {}),
+    approvals,
     summary,
     errors,
   };
@@ -1439,6 +1931,8 @@ interface BundleReport {
   content_hash_valid: boolean;
   signature_valid: boolean;
   verifier: string | null;
+  /** Present only with --tsa: offline RFC 3161 verification. */
+  tsa?: TsaReport;
   errors: string[];
 }
 
@@ -1472,9 +1966,30 @@ async function runBundle(opts: CliOptions): Promise<BundleReport> {
     }
   }
 
-  const bundle = signed.bundle as unknown as Record<string, unknown>;
+  const bundle = signed.bundle;
+  let tsa: TsaReport | undefined;
+  if (opts.tsa === true) {
+    // The embedded anchor's tokens cover the anchor's tip hash — the same
+    // imprint the Runtime applied in anchorNow(). The tokens live inside the
+    // signed content hash, so this only makes sense on a bundle whose
+    // signature verified above.
+    const tipHash = bundle.auditAnchor?.latest?.tipHash;
+    const hash = tipHash !== undefined ? hexToSha256(tipHash) : undefined;
+    if (hash === undefined) {
+      tsa = emptyTsaReport([
+        "the bundle carries no embedded audit anchor with a tip hash to check the tokens against",
+      ]);
+    } else {
+      tsa = await verifyTimestampTokens(
+        bundle.auditAnchor?.latest?.timestamps ?? [],
+        hash,
+        opts,
+      );
+    }
+    for (const e of tsa.errors) errors.push(e);
+  }
   return {
-    valid: check.valid,
+    valid: check.valid && (tsa === undefined || tsa.valid),
     mode: "bundle",
     execution_id:
       typeof bundle.executionId === "string" ? bundle.executionId : null,
@@ -1485,6 +2000,7 @@ async function runBundle(opts: CliOptions): Promise<BundleReport> {
     content_hash_valid: contentHashValid,
     signature_valid: signatureValid,
     verifier: opts.jwks,
+    ...(tsa !== undefined ? { tsa } : {}),
     errors,
   };
 }
@@ -1995,6 +2511,529 @@ function printCitationImpactText(
   console.log(`RESULT: ${report.valid ? "VALID" : "INVALID"}`);
 }
 
+interface AibomVerifyReport {
+  valid: boolean;
+  mode: "aibom";
+  flow_id: string | null;
+  serial_number: string | null;
+  content_digest: string | null;
+  /** The `aibom_digest` a cross-checked receipt binds (ADR-0069 D6). */
+  receipt_digest: string | null;
+  /** Null without --receipt; otherwise whether both digests are equal. */
+  digest_match: boolean | null;
+  algorithm: string | null;
+  kid: string | null;
+  signature_valid: boolean;
+  verifier: string | null;
+  errors: string[];
+}
+
+/**
+ * Load a flow AI-BOM document. Structural problems (unreadable, not JSON,
+ * not an object, malformed signature member) are input errors (exit 2); a
+ * well-formed document may still fail verification (exit 1). An absent
+ * signature is NOT a structural problem — it makes the document invalid.
+ */
+async function loadAibomFile(path: string): Promise<Record<string, unknown>> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch {
+    throw new UsageError(`cannot read AI-BOM file: ${path}`);
+  }
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    throw new UsageError(`AI-BOM file is not valid JSON: ${path}`);
+  }
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) {
+    throw new UsageError(`AI-BOM file is not a document object: ${path}`);
+  }
+  const signature = (doc as Record<string, unknown>).signature;
+  if (signature !== undefined) {
+    if (
+      signature === null ||
+      typeof signature !== "object" ||
+      Array.isArray(signature) ||
+      typeof (signature as Record<string, unknown>).value !== "string"
+    ) {
+      throw new UsageError(`AI-BOM file has a malformed "signature" member: ${path}`);
+    }
+  }
+  return doc as Record<string, unknown>;
+}
+
+async function runAibom(opts: CliOptions): Promise<AibomVerifyReport> {
+  const doc = await loadAibomFile(opts.aibom ?? "");
+  const signature = doc.signature as
+    | { algorithm?: unknown; keyId?: unknown; value?: string }
+    | undefined;
+
+  const jwks = await loadJwks(opts.jwks);
+  const kid = opts.kid ?? (typeof signature?.keyId === "string" ? signature.keyId : undefined);
+  const jwk = selectKey(jwks.keys, kid);
+  let publicKey: ReturnType<typeof createPublicKey>;
+  try {
+    publicKey = createPublicKey({ key: jwk, format: "jwk" });
+  } catch {
+    throw new UsageError(`JWKS key "${jwk.kid ?? "?"}" is not a usable Ed25519 public key`);
+  }
+
+  const errors: string[] = [];
+  // The signature covers the canonical JSON bytes of the document without its
+  // "signature" member, exactly as produced by signFlowAibom(). An unsigned
+  // document is rejected (exit 1), same as the citation-impact mode.
+  let signatureValid = false;
+  if (signature === undefined) {
+    errors.push("AI-BOM is not signed");
+  } else {
+    // JSF (the shape CycloneDX 1.6 mandates for `signature`) uses the explicit
+    // Ed* name, not the generic JWA "EdDSA".
+    if (signature.algorithm !== undefined && signature.algorithm !== "Ed25519") {
+      errors.push(`unsupported signature algorithm: ${String(signature.algorithm)}`);
+    }
+    const signingBytes = Buffer.from(aibomSigningBytes(doc), "utf8");
+    try {
+      signatureValid = ed25519Verify(
+        null,
+        signingBytes,
+        publicKey,
+        Buffer.from(signature.value ?? "", "base64url"),
+      );
+    } catch {
+      signatureValid = false;
+    }
+    if (!signatureValid) {
+      errors.push("signature does not verify against this key");
+    }
+  }
+
+  // The document must additionally satisfy the AI-BOM schema, so a document
+  // that verifies but is malformed CycloneDX is still rejected.
+  const parsed = FlowAibomSchema.safeParse(doc);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      const at = issue.path.length > 0 ? ` at ${issue.path.join(".")}` : "";
+      errors.push(`document is not a valid flow AI-BOM${at}: ${issue.message}`);
+    }
+  }
+
+  // Stable content digest (ADR-0069 D6): independent of the signature and the
+  // generation timestamp, so it equals the X-AIBOM-Digest of the same revision.
+  const contentDigest = parsed.success ? aibomContentDigest(doc) : null;
+
+  // Cross-check against a Decision_Receipt (ADR-0069 D6): the receipt must
+  // carry an aibom_digest and it must equal this document's content digest.
+  // The receipt's own COSE signature is verified against the same JWKS first,
+  // so a forged receipt payload cannot fake the match.
+  let receiptDigest: string | null = null;
+  let digestMatch: boolean | null = null;
+  if (opts.receipt !== undefined) {
+    const { coseBytes } = await loadReceipt(opts.receipt);
+    let receiptKid: string | undefined;
+    try {
+      receiptKid = decodeProtectedHeader(cborDecodeSign1(coseBytes).protectedBytes).kid;
+    } catch {
+      receiptKid = undefined;
+    }
+    const receiptJwk = selectKey(jwks.keys, receiptKid);
+    let receiptSignatureValid = false;
+    try {
+      receiptSignatureValid = await coseSign1Verify(
+        cborDecodeSign1(coseBytes),
+        jwkToEd25519RawKey(receiptJwk),
+      );
+    } catch {
+      receiptSignatureValid = false;
+    }
+    if (!receiptSignatureValid) {
+      errors.push("receipt signature does not verify against this key");
+    }
+    const payload = decodeReceiptPayload(coseBytes);
+    if (payload === undefined) {
+      errors.push("receipt payload could not be decoded");
+    } else if (typeof payload.aibom_digest !== "string") {
+      errors.push("receipt carries no aibom_digest (issued without an AI-BOM binding)");
+    } else {
+      receiptDigest = payload.aibom_digest;
+      digestMatch = contentDigest !== null && contentDigest === receiptDigest;
+      if (!digestMatch) {
+        errors.push(
+          `content digest does not match the receipt: AI-BOM ${contentDigest ?? "undeterminable"} != receipt ${receiptDigest}`,
+        );
+      }
+    }
+  }
+
+  // Informational: the flow id the document attests (metadata property).
+  const metadata = (doc.metadata ?? {}) as Record<string, unknown>;
+  const properties = Array.isArray(metadata.properties) ? metadata.properties : [];
+  const flowIdProp = properties.find(
+    (p) => p !== null && typeof p === "object" && (p as { name?: unknown }).name === "atf:flow_id",
+  ) as { value?: unknown } | undefined;
+
+  return {
+    // Every recorded error invalidates: an absent binding or an unverifiable
+    // receipt must not leave the report "valid" just because digest_match
+    // stayed null.
+    valid: signatureValid && parsed.success && errors.length === 0,
+    mode: "aibom",
+    flow_id: typeof flowIdProp?.value === "string" ? flowIdProp.value : null,
+    serial_number: typeof doc.serialNumber === "string" ? doc.serialNumber : null,
+    content_digest: contentDigest,
+    receipt_digest: receiptDigest,
+    digest_match: digestMatch,
+    algorithm:
+      typeof signature?.algorithm === "string" ? signature.algorithm : "Ed25519",
+    kid: kid ?? null,
+    signature_valid: signatureValid,
+    verifier: opts.jwks,
+    errors,
+  };
+}
+
+function printAibomText(report: AibomVerifyReport, opts: CliOptions): void {
+  const line = (label: string, value: string): string =>
+    `  ${label.padEnd(14)}${value}`;
+  console.log("ATF flow AI-BOM verification (offline)");
+  console.log("");
+  console.log(line("aibom:", opts.aibom ?? "-"));
+  console.log(line("flow:", report.flow_id ?? "-"));
+  console.log(line("serial:", report.serial_number ?? "-"));
+  console.log(line("digest:", report.content_digest ?? "-"));
+  if (opts.receipt !== undefined) {
+    console.log(line("receipt:", opts.receipt));
+    console.log(line("receipt digest:", report.receipt_digest ?? "-"));
+    console.log(
+      line(
+        "digest match:",
+        report.digest_match === null ? "-" : report.digest_match ? "YES" : "NO",
+      ),
+    );
+  }
+  console.log(line("algorithm:", report.algorithm ?? "-"));
+  console.log("");
+  console.log(line("jwks:", report.verifier ?? "-"));
+  console.log(line("kid:", report.kid ?? "-"));
+  console.log(line("signature:", report.signature_valid ? "VALID" : "INVALID"));
+  if (report.errors.length > 0) {
+    console.log("");
+    for (const e of report.errors) console.error(`  ! ${e}`);
+  }
+  console.log("");
+  console.log(`RESULT: ${report.valid ? "VALID" : "INVALID"}`);
+}
+
+// -------------------------------------------------------------------------
+// C2PA content credentials (ADR 0071)
+// -------------------------------------------------------------------------
+
+/**
+ * Failure code the C2PA reader always reports for a signing credential whose
+ * chain does not reach a trusted root. With a private CA (the deployment ADR
+ * 0071 commits to) this is expected and informational: integrity is what this
+ * tool verifies, trust lists are a deployment concern
+ * (docs/runbooks/c2pa-certificates.md).
+ */
+const C2PATOOL_TRUST_WARNING = "signingCredential.untrusted";
+
+/** Minimal typing of the `c2patool` reader report (only fields used here). */
+interface C2paReaderAssertion {
+  label: string;
+  data?: Record<string, unknown>;
+}
+interface C2paReaderManifest {
+  assertions?: C2paReaderAssertion[];
+  claim_generator_info?: { name?: string; version?: string }[];
+}
+interface C2paReaderReport {
+  active_manifest?: string;
+  manifests?: Record<string, C2paReaderManifest>;
+  validation_state?: string;
+  validation_results?: {
+    activeManifest?: { failure?: { code: string }[] };
+  };
+}
+
+interface C2paVerifyReport {
+  valid: boolean;
+  mode: "c2pa";
+  image: string;
+  /** External manifest store (--manifest), null for embedded manifests. */
+  manifest_store: string | null;
+  /** The reader's verdict: "Valid"/"Trusted" pass, "Invalid" fails. */
+  validation_state: string | null;
+  /** Integrity failures from the reader; empty when the asset verifies. */
+  failures: string[];
+  /** Codes reported as failures that do not invalidate (trust warning). */
+  warnings: string[];
+  claim_generator: string | null;
+  /** The Decision_Receipt the io.atf.receipt assertion links to. */
+  receipt_id: string | null;
+  response_hash: string | null;
+  /** With --receipt: the receipt file and whether the linkage matches. */
+  receipt_file: string | null;
+  receipt_receipt_id: string | null;
+  receipt_response_hash: string | null;
+  receipt_id_match: boolean | null;
+  response_hash_match: boolean | null;
+  errors: string[];
+}
+
+/**
+ * Validate an image's C2PA manifest with the pinned `c2patool` reference
+ * implementation and check the `io.atf.receipt` linkage (ADR 0071). The
+ * binary runs with an isolated, settings-free HOME/XDG directory so a
+ * leftover `c2patool` settings file cannot change the verdict.
+ *
+ * Outcome mapping (empirically pinned in
+ * `apps/runtime/src/compliance/__tests__/c2pa-reference-validator.test.ts`):
+ * a missing binary is an input error (exit 2); an asset with no claim at all
+ * ("No claim found") is a failed verification (exit 1) — the question this
+ * mode answers is whether the asset carries valid credentials, and it does
+ * not; an asset the binary cannot parse at all is an input error. Otherwise
+ * the reader JSON carries the verdict: `validation_state` plus the active
+ * manifest's failure codes, minus the always-expected trust warning for a
+ * private-CA credential.
+ */
+async function runC2pa(opts: CliOptions): Promise<C2paVerifyReport> {
+  const imagePath = opts.c2pa ?? "";
+  try {
+    await readFile(imagePath);
+  } catch {
+    throw new UsageError(`cannot read image file: ${imagePath}`);
+  }
+  if (opts.manifest !== undefined) {
+    try {
+      await readFile(opts.manifest);
+    } catch {
+      throw new UsageError(
+        `cannot read C2PA manifest store: ${opts.manifest}`,
+      );
+    }
+  }
+  const binary = process.env["ATF_C2PATOOL_BINARY"] ?? "c2patool";
+  const workDir = await mkdtemp(join(tmpdir(), "atf-verify-c2pa-"));
+  let reader: C2paReaderReport;
+  let exitStatus: number;
+  let stderrText: string;
+  try {
+    const proc = spawnSync(
+      binary,
+      [
+        imagePath,
+        ...(opts.manifest !== undefined
+          ? ["--external-manifest", opts.manifest]
+          : []),
+      ],
+      {
+        cwd: workDir,
+        encoding: "utf8",
+        env: {
+          PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
+          HOME: workDir,
+          XDG_CONFIG_HOME: workDir,
+        },
+        maxBuffer: 32 * 1024 * 1024,
+      },
+    );
+    if (proc.error !== undefined) {
+      throw new UsageError(
+        `cannot run ${binary}: ${proc.error.message}; the pinned c2patool reference binary must be installed (see docs/runbooks/c2pa-certificates.md)`,
+      );
+    }
+    exitStatus = proc.status ?? 1;
+    stderrText = proc.stderr ?? "";
+    if (exitStatus !== 0) {
+      if (!stderrText.includes("No claim found")) {
+        throw new UsageError(
+          `c2patool could not read the asset: ${stderrText.trim().slice(0, 300) || `exit ${exitStatus}`}`,
+        );
+      }
+      reader = {};
+    } else {
+      try {
+        reader = JSON.parse(proc.stdout) as C2paReaderReport;
+      } catch {
+        throw new UsageError("c2patool produced no parseable reader report");
+      }
+    }
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+
+  const errors: string[] = [];
+  const allFailures = (
+    reader.validation_results?.activeManifest?.failure ?? []
+  ).map((f) => f.code);
+  const warnings = allFailures.filter((c) => c === C2PATOOL_TRUST_WARNING);
+  const failures = allFailures.filter((c) => c !== C2PATOOL_TRUST_WARNING);
+  const state = reader.validation_state ?? null;
+  if (exitStatus !== 0) {
+    errors.push("image carries no C2PA claim (unsigned asset)");
+  } else if (state !== "Valid" && state !== "Trusted") {
+    errors.push(`validation state is ${state ?? "missing"}`);
+    for (const code of failures) errors.push(`reader failure: ${code}`);
+  } else if (failures.length > 0) {
+    // Defensive: a Valid state with failure codes other than the trust
+    // warning would contradict the reader's own verdict — never trust it.
+    for (const code of failures) errors.push(`reader failure: ${code}`);
+  }
+
+  const manifests = reader.manifests ?? {};
+  const active =
+    reader.active_manifest !== undefined
+      ? manifests[reader.active_manifest]
+      : undefined;
+  let claimGenerator: string | null = null;
+  let manifestReceiptId: string | null = null;
+  let manifestResponseHash: string | null = null;
+  if (active === undefined) {
+    if (exitStatus === 0) errors.push("reader report has no active manifest");
+  } else {
+    const generator = active.claim_generator_info?.[0];
+    claimGenerator =
+      generator?.name !== undefined
+        ? `${generator.name} ${generator.version ?? ""}`.trim()
+        : null;
+    const receiptAssertion = active.assertions?.find(
+      (a) => a.label === ATF_RECEIPT_ASSERTION_LABEL,
+    );
+    const data = receiptAssertion?.data;
+    if (typeof data?.["receipt_id"] === "string" && data["receipt_id"] !== "") {
+      manifestReceiptId = data["receipt_id"];
+    } else {
+      errors.push(
+        `manifest carries no ${ATF_RECEIPT_ASSERTION_LABEL} assertion linking a Decision_Receipt`,
+      );
+    }
+    if (typeof data?.["response_hash"] === "string") {
+      manifestResponseHash = data["response_hash"];
+    }
+  }
+
+  // Cross-check against the receipt store (ADR 0071): the receipt's COSE
+  // signature is verified against the JWKS first, so a forged receipt
+  // payload cannot fake the linkage — same rule as the --aibom cross-check.
+  let receiptReceiptId: string | null = null;
+  let receiptResponseHash: string | null = null;
+  let receiptIdMatch: boolean | null = null;
+  let responseHashMatch: boolean | null = null;
+  if (opts.receipt !== undefined) {
+    const { coseBytes } = await loadReceipt(opts.receipt);
+    let receiptKid: string | undefined;
+    try {
+      receiptKid = decodeProtectedHeader(cborDecodeSign1(coseBytes).protectedBytes).kid;
+    } catch {
+      receiptKid = undefined;
+    }
+    const jwks = await loadJwks(opts.jwks);
+    const receiptJwk = selectKey(jwks.keys, receiptKid);
+    let receiptSignatureValid = false;
+    try {
+      receiptSignatureValid = await coseSign1Verify(
+        cborDecodeSign1(coseBytes),
+        jwkToEd25519RawKey(receiptJwk),
+      );
+    } catch {
+      receiptSignatureValid = false;
+    }
+    if (!receiptSignatureValid) {
+      errors.push("receipt signature does not verify against this key");
+    }
+    const payload = decodeReceiptPayload(coseBytes);
+    if (payload === undefined) {
+      errors.push("receipt payload could not be decoded");
+    } else {
+      receiptReceiptId = payload.receipt_id;
+      receiptResponseHash = payload.response_hash;
+      receiptIdMatch =
+        manifestReceiptId !== null && manifestReceiptId === receiptReceiptId;
+      if (!receiptIdMatch) {
+        errors.push(
+          `manifest links receipt ${manifestReceiptId ?? "none"}, the receipt file is ${receiptReceiptId}`,
+        );
+      }
+      if (manifestResponseHash !== null) {
+        responseHashMatch = manifestResponseHash === receiptResponseHash;
+        if (!responseHashMatch) {
+          errors.push(
+            `manifest response hash ${manifestResponseHash} does not match the receipt's ${receiptResponseHash ?? "none"}`,
+          );
+        }
+      }
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    mode: "c2pa",
+    image: imagePath,
+    manifest_store: opts.manifest ?? null,
+    validation_state: state,
+    failures,
+    warnings,
+    claim_generator: claimGenerator,
+    receipt_id: manifestReceiptId,
+    response_hash: manifestResponseHash,
+    receipt_file: opts.receipt ?? null,
+    receipt_receipt_id: receiptReceiptId,
+    receipt_response_hash: receiptResponseHash,
+    receipt_id_match: receiptIdMatch,
+    response_hash_match: responseHashMatch,
+    errors,
+  };
+}
+
+function printC2paText(report: C2paVerifyReport, opts: CliOptions): void {
+  const line = (label: string, value: string): string =>
+    `  ${label.padEnd(14)}${value}`;
+  console.log("ATF C2PA content credentials verification (offline)");
+  console.log("");
+  console.log(line("image:", opts.c2pa ?? "-"));
+  if (opts.manifest !== undefined) console.log(line("store:", opts.manifest));
+  console.log(line("state:", report.validation_state ?? "-"));
+  console.log(line("generator:", report.claim_generator ?? "-"));
+  console.log(line("receipt id:", report.receipt_id ?? "-"));
+  console.log(line("resp. hash:", report.response_hash ?? "-"));
+  if (opts.receipt !== undefined) {
+    console.log(line("receipt:", opts.receipt));
+    console.log(
+      line(
+        "id match:",
+        report.receipt_id_match === null
+          ? "-"
+          : report.receipt_id_match
+            ? "YES"
+            : "NO",
+      ),
+    );
+    console.log(
+      line(
+        "hash match:",
+        report.response_hash_match === null
+          ? "-"
+          : report.response_hash_match
+            ? "YES"
+            : "NO",
+      ),
+    );
+  }
+  if (report.warnings.length > 0) {
+    console.log("");
+    for (const w of report.warnings) {
+      console.log(`  ~ ${w} (private CA: trust list is a deployment concern)`);
+    }
+  }
+  if (report.errors.length > 0) {
+    console.log("");
+    for (const e of report.errors) console.error(`  ! ${e}`);
+  }
+  console.log("");
+  console.log(`RESULT: ${report.valid ? "VALID" : "INVALID"}`);
+}
+
 interface AuditExportReport {
   valid: boolean;
   mode: "audit-export";
@@ -2013,6 +3052,8 @@ interface AuditExportReport {
   anchor_upto_id?: number;
   anchor_kid?: string | null;
   verifier: string | null;
+  /** Present only with --tsa: offline RFC 3161 verification. */
+  tsa?: TsaReport;
   errors: string[];
 }
 
@@ -2072,6 +3113,25 @@ async function runAuditExport(opts: CliOptions): Promise<AuditExportReport> {
     errors.push(`anchor for record ${anchor.uptoId} is invalid (${result.reason ?? "unknown"})`);
     report.valid = false;
   }
+  if (opts.tsa === true) {
+    // The stamp covers the anchor's tip hash — the same imprint the Runtime
+    // applied in anchorNow(): the token proves a third party saw THIS chain
+    // state at the token's genTime, independent of the anchor key.
+    const hash = hexToSha256(anchor.tipHash);
+    if (hash === undefined) {
+      report.tsa = emptyTsaReport([
+        `anchor for record ${anchor.uptoId} has a malformed tip hash`,
+      ]);
+    } else {
+      report.tsa = await verifyTimestampTokens(
+        anchor.timestamps ?? [],
+        hash,
+        opts,
+      );
+    }
+    for (const e of report.tsa.errors) errors.push(e);
+    if (!report.tsa.valid) report.valid = false;
+  }
   return report;
 }
 
@@ -2102,6 +3162,7 @@ function printAuditExportText(
     console.log(line("upto id:", String(report.anchor_upto_id ?? "-")));
     console.log(line("kid:", report.anchor_kid ?? "-"));
   }
+  if (report.tsa !== undefined) printTsaLines(line, report.tsa);
   if (report.errors.length > 0) {
     console.log("");
     for (const e of report.errors) console.error(`  ! ${e}`);
@@ -2126,6 +3187,7 @@ function printBundleText(report: BundleReport, opts: CliOptions): void {
     line("content hash:", report.content_hash_valid ? "VALID" : "INVALID"),
   );
   console.log(line("signature:", report.signature_valid ? "VALID" : "INVALID"));
+  if (report.tsa !== undefined) printTsaLines(line, report.tsa);
   if (report.errors.length > 0) {
     console.log("");
     for (const e of report.errors) console.error(`  ! ${e}`);
@@ -2169,6 +3231,7 @@ function printText(report: Report, opts: CliOptions): void {
       console.log(line("head time:", inc.head_timestamp));
     }
   }
+  if (report.tsa !== undefined) printTsaLines(line, report.tsa);
   for (const r of report.log_receipts ?? []) {
     console.log(
       line(
@@ -2224,6 +3287,14 @@ function printText(report: Report, opts: CliOptions): void {
       ),
     );
     console.log(line("documents:", r.documents));
+  }
+  if (report.approvals.present) {
+    console.log(
+      line(
+        "approvals:",
+        `${report.approvals.satisfied}/${report.approvals.checked} quorums satisfied`,
+      ),
+    );
   }
   if (report.errors.length > 0) {
     console.log("");
@@ -2281,6 +3352,24 @@ async function main(): Promise<number> {
       console.log(JSON.stringify(report, null, 2));
     } else {
       printCitationImpactText(report, opts);
+    }
+    return report.valid ? EXIT_VALID : EXIT_INVALID;
+  }
+  if (opts.mode === "aibom") {
+    const report = await runAibom(opts);
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      printAibomText(report, opts);
+    }
+    return report.valid ? EXIT_VALID : EXIT_INVALID;
+  }
+  if (opts.mode === "c2pa") {
+    const report = await runC2pa(opts);
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      printC2paText(report, opts);
     }
     return report.valid ? EXIT_VALID : EXIT_INVALID;
   }

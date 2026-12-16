@@ -32,8 +32,14 @@
  * a published benchmark (docs/BENCHMARKS.md rules do not apply to it, and it
  * must not be referenced from there).
  *
+ * With `--wasm` the program runs in the real Wasm backend (ADR 0064) instead
+ * of a child process: the same bridge, the same generated program, the same
+ * protocol — only the execution machinery differs. The token numbers are
+ * identical either way (the model never sees the sandbox), so the flag exists
+ * to prove the Wasm path carries the real workload, not to change the ratio.
+ *
  * Usage:
- *   bun run scripts/eval/code-mode-token-compare.ts [--json <path>]
+ *   bun run scripts/eval/code-mode-token-compare.ts [--json <path>] [--wasm]
  */
 
 import { mkdtemp, rm } from "node:fs/promises";
@@ -41,6 +47,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildCodeModeTools } from "../../apps/runtime/src/graph/code-mode.ts";
 import { estimateTokensFromText } from "../../apps/runtime/src/observability/cost.ts";
+import { WasmSandboxBackend } from "../../apps/runtime/src/sandbox/wasm-backend.ts";
+import { DEFAULT_SANDBOX_LIMITS } from "../../apps/runtime/src/sandbox/policy.ts";
 import type { ExecRuntime } from "../../apps/runtime/src/graph/exec-runtime.ts";
 import type { FlowNode } from "../../apps/runtime/src/types/flow.ts";
 import type { McpWrapperService } from "../../apps/runtime/src/mcp/mcp-wrapper.ts";
@@ -145,10 +153,16 @@ interface CodeModeRun {
  * the container runtime only; the bridge, the generated program and the
  * protocol are the production ones.
  */
-export async function runCodeMode(): Promise<CodeModeRun> {
+export interface RunCodeModeOptions {
+	/** Run the program in the Wasm backend instead of a child process. */
+	wasm?: boolean;
+}
+
+export async function runCodeMode(opts: RunCodeModeOptions = {}): Promise<CodeModeRun> {
 	const dir = await mkdtemp(join(tmpdir(), "atf-t53-"));
 	const scriptFile = join(dir, "program.mjs");
 	const bridgedCalls: string[] = [];
+	const wasmBackend = opts.wasm === true ? new WasmSandboxBackend() : undefined;
 
 	const mcpWrapper = {
 		listTools: async () => [TOOL_REF],
@@ -196,6 +210,22 @@ export async function runCodeMode(): Promise<CodeModeRun> {
 			handshake: string;
 			onLine: (line: string) => void;
 		}) => {
+			if (wasmBackend !== undefined) {
+				// The real Wasm backend: same RPC contract as the container,
+				// host callbacks instead of OS pipes. The stub writes every
+				// program to program.mjs, so that is the path to hand it.
+				const handle = wasmBackend.runRpc({
+					workspacePath: dir,
+					relativeScriptPath: "program.mjs",
+					interpreter: "node",
+					args: [],
+					limits: DEFAULT_SANDBOX_LIMITS,
+					network: "none",
+					handshake: params.handshake,
+					onLine: params.onLine,
+				});
+				return { kind: "executed", handle } satisfies SandboxProgramOutcome;
+			}
 			const proc = Bun.spawn([process.execPath, scriptFile], {
 				stdin: "pipe",
 				stdout: "pipe",
@@ -421,8 +451,8 @@ export interface Comparison {
 	ratio: number;
 }
 
-export async function compare(): Promise<Comparison> {
-	const run = await runCodeMode();
+export async function compare(opts: RunCodeModeOptions = {}): Promise<Comparison> {
+	const run = await runCodeMode(opts);
 	if (run.bridgedCalls.length !== QUERIES.length) {
 		throw new Error(
 			`expected ${String(QUERIES.length)} bridged calls, got ${String(run.bridgedCalls.length)}`,
@@ -464,7 +494,7 @@ export function renderMarkdown(c: Comparison): string {
 if (import.meta.main) {
 	const jsonFlag = process.argv.indexOf("--json");
 	const outPath = jsonFlag >= 0 ? process.argv[jsonFlag + 1] : undefined;
-	const result = await compare();
+	const result = await compare({ wasm: process.argv.includes("--wasm") });
 	if (outPath !== undefined) {
 		await Bun.file(outPath).write(`${JSON.stringify(result, null, 2)}\n`);
 		console.log(`wrote ${outPath}`);

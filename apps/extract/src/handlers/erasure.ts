@@ -58,6 +58,7 @@ import type { ErasureJobTargetRow } from "../persistence/types.js";
 import { getPrincipal, type RequestPrincipal } from "../request-principal.js";
 import type { SearchClient } from "../search-client.js";
 import type { SourceStore } from "../source-store.js";
+import { runWithDbScope } from "../tenant-rls.js";
 import { removeDerivedPdfsFor } from "../jobs/derived-pdf-cache.js";
 import {
 	orphanedSourceDigests,
@@ -362,8 +363,7 @@ export function createErasureHandler(
 		}
 	}
 
-	return async (req, res, next) => {
-		const log: Logger = (req as { log?: Logger }).log ?? logger;
+	const requestHandler: RequestHandler = async (req, res, next) => {
 		const parsed = ErasureRequestSchema.safeParse(req.body);
 		if (!parsed.success) {
 			res.status(400).json({
@@ -393,9 +393,32 @@ export function createErasureHandler(
 		}
 		const tenantId = principal.tenantId ?? request.tenantId;
 
+		// Everything below touches the tenant's rows and its ledger. The request
+		// scope established by the auth middleware is the *principal's* tenant,
+		// which for a tenant-bound credential is already `tenantId`; but a
+		// credential with an authorization bypass carries no tenant, and there the
+		// erasure target comes from the request body. Re-establishing the scope
+		// here binds the ledger row and every data-store query to the resolved
+		// tenant regardless of how the caller authenticated (ADR 0061). The
+		// tenant-match check above already refused a mismatched tenant.
+		return runWithDbScope({ tenantId }, () =>
+			erasureInScope(req, res, next, request, principal, tenantId),
+		);
+	};
+
+	const erasureInScope = async (
+		req: Parameters<RequestHandler>[0],
+		res: Parameters<RequestHandler>[1],
+		next: Parameters<RequestHandler>[2],
+		request: ErasureRequest,
+		principal: RequestPrincipal,
+		tenantId: string,
+	): Promise<void> => {
+		const log: Logger = (req as { log?: Logger }).log ?? logger;
+
 		const key = `erasure:${request.requestId}`;
 		const fingerprint = erasureFingerprint(request);
-		const claim = await store.claimErasure(key, fingerprint);
+		const claim = await store.claimErasure(tenantId, key, fingerprint);
 		if (claim.kind === "replay") {
 			res.status(200).json(claim.record.result);
 			return;
@@ -418,7 +441,7 @@ export function createErasureHandler(
 		// best-effort for this case.
 		const retryOfFailed = claim.kind === "terminal";
 		if (!retryOfFailed) {
-			await store.transitionErasure(key, fingerprint, "running");
+			await store.transitionErasure(tenantId, key, fingerprint, "running");
 		}
 
 		try {
@@ -449,7 +472,13 @@ export function createErasureHandler(
 			);
 
 			try {
-				await store.transitionErasure(key, fingerprint, "committed", response);
+				await store.transitionErasure(
+					tenantId,
+					key,
+					fingerprint,
+					"committed",
+					response,
+				);
 			} catch (err) {
 				if (!retryOfFailed) throw err;
 				log.debug(
@@ -461,10 +490,12 @@ export function createErasureHandler(
 		} catch (err) {
 			if (!retryOfFailed) {
 				await store
-					.transitionErasure(key, fingerprint, "failed")
+					.transitionErasure(tenantId, key, fingerprint, "failed")
 					.catch(() => undefined);
 			}
 			next(err);
 		}
 	};
+
+	return requestHandler;
 }

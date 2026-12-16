@@ -14,6 +14,7 @@ import {
   accessScopeForRequest,
   scopeAllowsAcl,
 } from "../access-scope.js";
+import { SERVICE_CONTRACTS, SERVICE_VERSION } from "../service-info.js";
 
 export function createAdminStatsHandler(
   postgresClient: PostgresClient,
@@ -208,6 +209,10 @@ export function createHealthHandler(
       const status = allHealthy ? "healthy" : "unhealthy";
       res.status(allHealthy ? 200 : 503).json({
         status,
+        // Version identity (ADR 0066): product version plus the wire versions
+        // of every cross-service contract this service speaks.
+        version: SERVICE_VERSION,
+        contracts: SERVICE_CONTRACTS,
         timestamp: new Date().toISOString(),
         ...(deps.authDisabled === true ? { auth: "disabled" } : {}),
         checks,

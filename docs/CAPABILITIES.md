@@ -145,7 +145,11 @@ adaptation. Embeddings, image generation and reranking are offered only as
   call then runs the tenant budget check, PII tokenization of the outbound text, an audit
   entry, cost accounting and a Decision_Receipt (`kind: "proxy_endpoint"`, returned as
   `X-ATF-Receipt`) — the receipt carries hashes and usage, never the content, and image
-  bytes are never tokenized or stored. Rerank upstreams may answer in the OpenAI-compatible
+  bytes are never tokenized or stored. With `C2PA_MODE` enabled, generated images additionally
+  carry C2PA Content Credentials (embedded for `b64_json`, an optional `c2pa_manifest` field
+  for `url` items; 503 `C2PA_UNAVAILABLE` when signing is unavailable — never a silently
+  unsigned answer, [ADR-0071](adr/0071-content-credentials-for-generated-images.md)). Rerank
+  upstreams may answer in the OpenAI-compatible
   or the TEI dialect; both are what Search already speaks. Audio endpoints are deliberately
   not offered yet.
 - **Flow as MCP server.** A flow can itself be exposed as an MCP tool, which lets one ATF
@@ -439,14 +443,16 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   Search labels every document-read response (per item and envelope, worst hit wins), the
   Runtime parses the labels into retrieved chunks and taints the execution on a `suspected`
   label, and the Gate marks executed tool results untrusted via MCP
-  `_meta["io.atf/content-trust"]`. With `TAINT_MODE=on-untrusted-source` (default
-  `on-finding`) the result of any MCP server not marked `contentTrust: trusted` taints the
+  `_meta["io.atf/content-trust"]`. With `TAINT_MODE=on-untrusted-source` (the
+  production-profile default since 0.38; `on-finding` elsewhere) the result of any
+  MCP server not marked `contentTrust: trusted` taints the
   execution, so internal curated servers must be labelled explicitly.
 - **Memory capture on tainted runs.** A tainted execution can also be made durable: the
   post-execution memory auto-capture (`MEMORY_AUTO_CAPTURE`) and the `assistant-learn`
   node's explicit preference writes extract text from a run whose answer may have been
-  steered by injected content. `MEMORY_CAPTURE_ON_TAINT` (default `allow` = historical
-  behaviour) governs this; `skip` (set by the `regulated` profiles) suppresses every
+  steered by injected content. `MEMORY_CAPTURE_ON_TAINT` (default `skip` since
+  0.38, ADR 0063; only an explicit `allow` restores the historical behaviour)
+  governs this and suppresses every
   automatic durable memory write when the run's taint fired, recording a
   `memory_capture_skipped_taint` debug-trace diagnostic, the
   `atf_memory_capture_skipped_total{reason="taint"}` metric and an info log instead. The
@@ -493,6 +499,10 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   a hard security boundary (ADR 0006).
 - **Code sandbox.** Generated or tool-provided code executes in a resource-bounded container
   with network access off by default (`SANDBOX_ENABLED`, `SANDBOX_NETWORK_ENABLED`).
+  `SANDBOX_ISOLATION` raises the tier to `gvisor` or `kata` (the named OCI runtime, probed at
+  startup and required in production); in production the container reaches the daemon only
+  through the runner sidecar over a Unix socket (`SANDBOX_MODE=runner`, ADR 0064), so the
+  Runtime process itself holds no daemon access.
 - **Code mode (tool programs).** An `llm` node with `config.codeMode` gains one extra tool,
   `run_tool_program`: the model writes a short JavaScript program that calls an allow-listed
   set of MCP tools in sequence inside the sandbox, so a multi-step job costs one conversation
@@ -502,7 +512,10 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   and needs an assistant-bound session (ADR 0048). With `engine: dataflow` (experimental) the
   program runs in an interpreter of the Runtime instead, without a container, and every value
   carries where it came from; argument policies then follow the value itself rather than
-  comparing texts (ADR 0054).
+  comparing texts (ADR 0054). With `SANDBOX_CODE_MODE=wasm` (the production default) the
+  program instead runs in a Wasm JavaScript engine (QuickJS) in the Runtime process — no
+  container, no daemon, no filesystem — behind the same frame protocol and the same limits
+  as the container path (ADR 0064).
 
 ## Human-in-the-loop approvals
 
@@ -512,6 +525,18 @@ Consequential actions can require a human decision before they execute.
   wildcard and glob patterns such as every write tool of a given system (`crm/*`,
   `crm/update_*`) (`APPROVAL_GATE_ENABLED`, `APPROVAL_REQUIRE_TOOLS`). They apply to `tool`
   nodes and to the MCP tools an `llm` node calls.
+- **Per-tool approver rules.** A declaration says not only THAT a call needs approval but WHO
+  may decide: `self`, `other` (a principal other than the requester), or a quorum
+  `{ min: n }` of 2-5 distinct verified principals, optionally behind an extra authority
+  `scope`. A flow node declares this in `config.requiresApproval` with the rule form
+  `{ tool, approval: { approvers, scope } }`; the Gate declares the same on
+  `policies.rules[].approval`. When several declarations match one call, the strictest
+  `approvers` wins and all matching `scope`s are required together; without any declaration
+  the service default applies (`requireDifferentApprover`). A quorum counts each verified
+  principal once and any denial settles the request immediately (deny-wins). A startup scan
+  refuses `{ min: n }` while the approval gate is off, and in production when replicas cannot
+  share the approval store — a per-replica quorum is not a quorum — and flags `self` on a tool
+  downstream of untrusted retrieval (a warning, fatal in `strict` enforcement) (ADR 0060).
 - **One question per call.** When several rules ask for the same call, the reviewer sees one request
   with all reasons. The approval lets exactly that call run, once.
 - **Approvals that outlast a restart (experimental).** With `DURABLE_RUNS_ENABLED`, an async job of
@@ -744,6 +769,20 @@ the security value of the control depends on knowing which paths it does not cov
 - **Decision provenance.** An explainability card reconstructs why a given answer was
   produced: which model, which sources, which policy decisions, which routing choice.
 
+### How independent is my evidence?
+
+Every step below builds on the one above it; the platform works fully at any row, and no row
+is required by a preset (ADR 0068). Costs are the operator's to choose — the table names no
+provider.
+
+| Setup | Cost | Protection against your own operator | Evidentiary value |
+| --- | --- | --- | --- |
+| Own signature only (`EVIDENCE_SIGNING_KEY`) | none | none — the operator holds the key and could re-issue every artefact consistently | detects accidental corruption and offline tampering; an auditor verifies the signature, not the history |
+| + witness (`scripts/atf-witness.ts`, free; a third party can run it) | none — a small process run off-host, ideally by someone who does not run the platform | the witness signs tree heads outside the deployment, so the operator cannot silently re-fork the transparency log without contradicting a signature they never held | proves the log only grew consistently; the time is only as trustworthy as the witness's clock |
+| + your own TSA (`TSA_URLS` + `TSA_TRUST_ANCHORS_FILE` pointed at a service you run) | operating an RFC 3161 service | none — the TSA lives in the same trust domain as the platform | adds a machine-verifiable time to each anchor stamp; useful for retention disputes, but you could backdate your own tokens |
+| + a foreign TSA (same variables, service run by someone else; free or paid) | free or paid, per the service | the operator cannot backdate an anchor without breaking a token signed by a CA they do not control | a third party fixes the time of the evidence; verified offline with `atf-verify --tsa --tsa-anchors <file>` |
+| + a qualified TSA (same interface; a service with a government-recognised accreditation) | paid | as with a foreign TSA, plus the accreditation regime behind the service | a qualified timestamp carries specific legal effect in jurisdictions that recognise it (in the EU, under eIDAS); ATF treats it as any other RFC 3161 TSA — the value is legal, not technical |
+
 ## Citation impact (experimental)
 
 - **Answer citation index.** With `CITATION_INDEX_ENABLED=true` and a PostgreSQL
@@ -798,6 +837,18 @@ the security value of the control depends on knowing which paths it does not cov
   policy and the compliance policy, by bounded enumeration, and names a counterexample (tool, flow,
   node, role) when one fails. The report lists its assumptions and can be Ed25519-signed and
   verified offline with `atf-verify --policy-proof <file> --jwks <url|file>`.
+- **Symbolic policy verification (experimental).** `bun run scripts/cli.ts policy verify-smt
+  --invariants <file>` (in `apps/runtime`) proves invariants about the Cedar tool-authorization
+  policy set — cross-tenant isolation, "no write without approval", "a deny rule is never
+  overridden" — for **all** well-formed requests, by compiling the exported decision set to SMT
+  and running a solver (cvc5 reference, any SMT-LIB-2 process via `ATF_CEDAR_VERIFY_SOLVER`,
+  ADR 0067). This is the counterpart to `policy prove`, which stays: enumeration covers flows,
+  nodes and the compliance policy — layers SMT does not see — while SMT covers the decision set
+  beyond the enumerated universe. Each invariant names the model it is proved against
+  (`policy-set` or `analysis-model`); every counterexample is re-checked with the Cedar
+  authorizer before it is reported. The `atf-cedar-smt-verify/1` report can be Ed25519-signed
+  and is shown in the compliance dossier; examples live in
+  `deploy/examples/policy-verification/`, the verifier tool in `tools/cedar-verify/`.
 - **Observe first (experimental).** `"mode": "observe"` in `tool-authz.json` evaluates the policy
   without refusing anything and counts what it would have refused
   (`aiperator_tool_authz_observed_total`). `bun run scripts/cli.ts policy suggest --traces <file|dir>`
@@ -1037,8 +1088,8 @@ the security value of the control depends on knowing which paths it does not cov
 ## Multi-tenancy and identity
 
 - **Tenant isolation.** Separate tenants with their own keys and configuration, enforced in
-  the database through row-level security when enabled (`TENANT_ISOLATION_ENABLED`,
-  `TENANT_RLS_ENABLED`, `TENANT_RLS_REQUIRED`).
+  the database through row-level security, which the Runtime enables by default
+  (`TENANT_ISOLATION_ENABLED`, `TENANT_RLS_ENABLED`, `TENANT_RLS_REQUIRED`).
 - **BYOK.** Tenants supply their own provider keys, stored encrypted
   (`BYOK_ENABLED`, `BYOK_MODE`, `BYOK_ENCRYPTION_KEY`).
 - **Authentication.** JWT with JWKS verification, multiple issuers, and audience checks; or
@@ -1162,9 +1213,181 @@ settings are listed in [CONFIGURATION.md](CONFIGURATION.md) under `ROCKETCHAT_*`
 - **Governance posture report.** `GET /monitoring/posture` (and `cli.ts posture`) list
   which governance controls are active — evidence key, anchors, egress, taint,
   disclosure, policy, receipts, shared state, flow load, audit pseudonym pepper,
-  PII vault, approval gate, authentication mode, replicas — as ok/warn/fail, together
-  with the operational profile, the preset and the production-gate result, so the
-  configured control set is provable at a point in time.
+  PII vault, approval gate, authentication mode, replicas, RLS, approver rules,
+  sandbox, token algorithm, transport, peers — as ok/warn/fail, together with the
+  operational profile, the preset, the weighted [governance posture score](#governance-posture-score)
+  and the production-gate result, so the configured control set is provable at a point
+  in time.
+
+### Governance posture score
+
+The posture report is one number with a written reason. Every active check has a
+severity — `critical` (3), `high` (2), `medium` (1), `info` (0) — and every status a
+factor — `ok` = 1, `warn` = 0.5, `fail` = 0. The score is
+
+`100 × Σ(weight × factor) / Σ(weight)`
+
+rounded to an integer over the scored checks. `info` checks never move it: ADR 0068
+keeps ATF fully operable — and at the maximal score — without a TSA or witness. A report
+with no scored checks is 100; nothing active cannot be missing. Severity ranks the damage
+a missing control does, not how likely the configuration error is, and an id missing from
+the weight table scores as `medium` — a new check is scored conservatively until someone
+ranks it deliberately.
+
+One function (`buildPostureReport`) produces the number everywhere it appears —
+`GET /monitoring/posture`, `cli.ts posture`, the startup log line
+`posture score=NN critical_failures=[…]`, the metrics `atf_posture_score` and
+`atf_posture_check{id,status}`, the Control security tile, and `atf-doctor` — there is no
+second algorithm to drift. `critical_failures` names the checks with severity `critical`
+and status `fail`: tenant isolation, authentication, evidence signatures, taint
+enforcement, flow loading. `POSTURE_MIN_SCORE` (0–100, unset by default) turns the score
+into a gate — below the threshold the Runtime refuses to start in the production profile
+and warns elsewhere. Manifest `overrides` lower the score visibly through the
+`manifest_overrides` check (ADR 0065 §5). The Control security tile links each failing
+check to its section below by id.
+
+#### Check: evidence_key
+
+`EVIDENCE_SIGNING_KEY` (Ed25519) configured → ok: anchors, evidence bundles and erasure
+receipts verify offline via the evidence JWKS. HMAC secret only → warn: third parties
+cannot verify independently. Neither → fail: nothing is signed.
+
+#### Check: anchors
+
+`AUDIT_ANCHOR_FILE` set → ok: signed audit-chain checkpoints persist outside the audit
+database and survive restarts; unset → warn: checkpoints live in memory only.
+
+#### Check: timestamps
+
+Informational (weight 0). Reports the RFC 3161 setup: no `TSA_URLS` (supported —
+independence then comes from a witness), `TSA_URLS` without `TSA_TRUST_ANCHORS_FILE`
+(stamping fails closed), or TSAs with a trust-anchor file (every anchor and tree head is
+stamped with verified tokens).
+
+#### Check: independent_witness
+
+Informational (weight 0). Ok when a witness signature is younger than three anchor
+intervals or a verified timestamp comes from a trust anchor this deployment does not
+operate; otherwise reports how to get one (`scripts/atf-witness.ts`, ADR 0068).
+
+#### Check: egress
+
+`EGRESS_ALLOWED_HOSTS` lists destinations → ok; empty → warn: every public host is a
+permitted guarded destination (private and metadata ranges stay blocked).
+
+#### Check: taint
+
+`TAINT_WRITE_TOOLS_REQUIRE_APPROVAL` active → ok: tainted executions cannot trigger side
+effects unchecked; disabled → fail — write tools run unapproved even when tainted.
+
+#### Check: disclosure
+
+`AI_DISCLOSURE=field|header` → ok: completions carry the machine-readable AI disclosure
+(EU AI Act Art. 50); off → warn.
+
+#### Check: policy
+
+A valid `compliance-policy.yaml` loaded → ok; none loaded with
+`COMPLIANCE_POLICY_REQUIRED=true` → fail; none loaded without the requirement → warn:
+data-class residency and provider rules are not enforced.
+
+#### Check: receipts
+
+`DECISION_RECEIPTS_ENABLED` with `RECEIPT_SIGNING_KEY` → ok; enabled without the key →
+fail (receipts cannot carry a verifiable signature); off → warn.
+
+#### Check: shared_state
+
+`REDIS_URL` or `DATABASE_URL` configured → ok: rate limit, semaphore, approval log,
+history and semantic cache are shared across replicas; neither → warn: they diverge per
+replica.
+
+#### Check: flow_load
+
+All flow files loaded → ok; any failed load → fail: those flows are unavailable and their
+controls inactive.
+
+#### Check: audit_pseudonym_pepper
+
+`AUDIT_PSEUDONYM_PEPPER` set → ok: erasure and policy audit entries carry keyed (HMAC)
+pseudonyms; unset → warn: unkeyed SHA-256 anyone who guesses an identifier can recompute.
+
+#### Check: pii_vault
+
+`PII_VAULT_ENABLED=true` → ok: detected personal data is tokenised before it reaches a
+provider; off → warn: it reaches providers in clear text.
+
+#### Check: approval_gate
+
+`APPROVAL_GATE_ENABLED=true` → ok: tools that require approval wait for a human decision;
+off → warn: none does.
+
+#### Check: auth_mode
+
+`AUTHN_MODE=disabled` → fail in the production profile, warn elsewhere: every caller is
+accepted without authentication. Any configured mode → ok.
+
+#### Check: replicas
+
+`REPLICAS>1` without `REDIS_URL` → fail: rate limits, semaphores and caches diverge;
+with `REDIS_URL` → warn: the media store and the receipts transparency log still exist
+per replica; a single replica → ok.
+
+#### Check: transport
+
+Server TLS (`TLS_CERT_FILE`/`TLS_KEY_FILE`) with sender-bound transaction tokens
+(`TRANSACTION_TOKEN_BINDING=mtls|dpop`) → ok. TLS without sender binding, sender binding
+over plain HTTP, or plain HTTP with no tokens → warn each with the concrete gap (ADR 0070;
+ingress/mesh TLS termination stays a valid deployment, so this never fails).
+
+#### Check: peer_versions
+
+Present only when `PEER_HEALTH_URLS` are configured. Ok when every peer is within the
+product window and speaks compatible contract wire versions; warn while probing or on a
+supported deviation; fail when a peer speaks a wire version this instance cannot (ADR 0066).
+
+#### Check: peer_posture
+
+Present only when `POSTURE_PEER_URLS` are configured. The Runtime polls each peer's
+`GET /health/posture` (Bearer `POSTURE_SERVICE_TOKEN`, no details without auth): all
+peers clean → ok; unreachable, down, or not wired for posture → warn; a peer reporting a
+failing check → fail — its security state is part of this deployment's score.
+
+#### Check: rls
+
+Row level security enabled and required (defaults, ADR 0061) → ok;
+`TENANT_RLS_REQUIRED=false` → warn: a superuser connection starts without proving
+enforcement; `TENANT_RLS_ENABLED=false` → fail with tenant isolation on (separation then
+rests on application code alone), warn for a verified single-tenant database.
+
+#### Check: approver_rules
+
+Present once the approver-rule startup scan has run: it judges every declared approver rule
+against this deployment (verifiable approvers, `min>1` without a shared store, …).
+All enforceable → ok; findings to review → warn; a rule that cannot be enforced → fail.
+
+#### Check: sandbox
+
+`SANDBOX_ENABLED=false` → ok: no code-execution surface outside a sandbox (tools
+requiring one are unavailable). Enabled through the runner sidecar → ok (ADR 0064).
+`SANDBOX_MODE=direct` → warn: the Runtime holds the container daemon. Sandbox network
+without `SANDBOX_NETWORK_ALLOWLIST` → warn: unrestricted egress from a container holding
+a user's workspace.
+
+#### Check: token_algorithm
+
+Transaction tokens signed with EdDSA/ES256 (`TRANSACTION_SIGNING_KEY`) → ok: verifiers
+use the published JWKS, no shared secret. Legacy HS256 (`AGENT_TRANSACTION_SECRET`) →
+warn: every verifier must hold the secret. An asymmetric `TRANSACTION_SIGNING_ALG`
+without its key, or an unknown algorithm → fail: issuance would fail (ADR 0063). No
+tokens configured → ok.
+
+#### Check: manifest_overrides
+
+Every `overrides` entry the deployment manifest applied is recorded by the renderer in
+`ATF_MANIFEST_OVERRIDES` (comma-separated `target.VAR` keys) and named here → warn until
+reviewed; unset → ok: every variable comes from a validated default (ADR 0065 §5).
+
 
 ## Operator interface
 

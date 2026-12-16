@@ -54,6 +54,21 @@ CMD ["bun", "run", "--cwd", "apps/control", "next", "dev", "--turbopack", "-H", 
 # Arial and Times, LibreOffice reflows the document and the page breaks stop
 # matching what a human sees when they open the file, which silently invalidates
 # every page number in the output.
+# The runner sidecar (ADR 0064): the process that talks to the
+# container daemon so the Runtime never does (ADR 0064). It is the same
+# Bun workspace as the other targets plus one external binary — the Docker
+# CLI, which `sandbox/runner-main.ts` spawns per script run. The CLI is a
+# static musl binary (Apache-2.0), so it runs on this Debian base unchanged;
+# the digest pin follows the same rule as the base images above.
+FROM workspace AS sandbox-runner
+COPY --from=docker:29.10.2-cli-alpine3.25@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08 \
+    /usr/local/bin/docker /usr/local/bin/docker
+# Fail the build, not the first sandbox run, if the CLI did not land.
+RUN docker --version
+# The runner reads only SANDBOX_* variables (see runner-main.ts); the socket
+# path, workspace root and token come from the compose overlay / Helm values.
+CMD ["bun", "run", "--cwd", "apps/runtime", "src/sandbox/runner-main.ts"]
+
 FROM workspace AS extract
 ARG GIT_SHA=unknown
 ARG TARGETARCH

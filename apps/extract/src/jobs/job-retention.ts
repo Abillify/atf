@@ -28,6 +28,16 @@ import { join } from "node:path";
 import type { Logger } from "pino";
 import type { ExtractStore } from "../persistence/extract-store.js";
 import type { ErasureJobTargetRow } from "../persistence/types.js";
+import { runWithDbScope, type DbScope } from "../tenant-rls.js";
+
+/**
+ * The cross-tenant operator scope a retention sweep runs under (ADR 0061). A
+ * sweep deletes expired jobs and upload sessions for EVERY tenant, so it must
+ * not carry a tenant GUC; the `atf_tenant_isolation` policy admits it through
+ * the operator arm. Like Search's TTL cleaner, this is a deliberate operator
+ * maintenance path.
+ */
+const OPERATOR_SCOPE: DbScope = { operator: true };
 
 /** Rows deleted per statement; a sweep keeps going while a statement comes back full. */
 const BATCH = 500;
@@ -87,6 +97,11 @@ export interface RetentionSweepResult {
 
 /** One retention pass. Throws only what the store throws; callers decide how to react. */
 export async function sweepRetention(deps: RetentionDeps): Promise<RetentionSweepResult> {
+  // A sweep spans tenants by design (ADR 0061) — see OPERATOR_SCOPE.
+  return runWithDbScope(OPERATOR_SCOPE, () => sweepRetentionInner(deps));
+}
+
+async function sweepRetentionInner(deps: RetentionDeps): Promise<RetentionSweepResult> {
   const { store, logger } = deps;
   let jobs = 0;
   let uploads = 0;

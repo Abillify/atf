@@ -72,6 +72,10 @@ import {
 import { createCedarToolAuthzEngine } from "./cedar/cedar-engine.js";
 import { CedarTranslationError } from "./cedar/cedar-translate.js";
 import { CedarUnavailableError } from "./cedar/cedar-engine.js";
+import {
+  ApproverRuleSchema,
+  type ApproverRule,
+} from "./approver-rule.js";
 
 // ---------------------------------------------------------------------------
 // Schema
@@ -143,6 +147,15 @@ const RuleSchema = z.object({
    */
   argumentRules: z.array(ArgumentRuleSchema).optional(),
   action: z.enum(["allow", "deny"]),
+  /**
+   * Who approves a gated call to this rule's tools (ADR 0060). A matching
+   * rule contributes this rule to the effective approver rule of the call —
+   * independently of whether it allows or denies: `deny` never reaches the
+   * approval step, and an `allow` rule can still demand a stricter approver
+   * than the flow declares. Absent means the rule says nothing about who
+   * approves (byte-identical to the format without this field).
+   */
+  approval: ApproverRuleSchema.optional(),
   /** Human-readable explanation included in the denial error. */
   reason: z.string().optional(),
 });
@@ -207,6 +220,16 @@ export interface ArgumentEvaluation {
   /** True when the origin failed `requireOrigin` (untrusted or unknown). */
   violated: boolean;
   onViolation: "approval" | "deny";
+}
+
+/**
+ * One policy rule that applies to a call and carries an approver rule
+ * (ADR 0060): the effective rule of the call is the strictest among these
+ * plus the flow-level declarations (`approver-rule.ts`).
+ */
+export interface ApproverRuleMatch {
+  ruleId: string;
+  rule: ApproverRule;
 }
 
 /** How many violations one evaluation reports at most (message-size cap). */
@@ -319,6 +342,7 @@ export interface ToolAuthzPolicyDescription {
     constraints?: Record<string, ConstraintSpec>;
     constraintMode?: "all" | "any";
     argumentRules?: ArgumentRuleSpec[];
+    approval?: ApproverRule;
     reason?: string;
   }>;
 }
@@ -376,6 +400,19 @@ export interface ToolAuthzEngine {
     registry: ProvenanceRegistry,
   ): ArgumentEvaluation[];
 
+  /**
+   * Rules that apply to one call and carry an approver rule (ADR 0060).
+   * Like {@link ToolAuthzEngine.evaluateArguments} this is independent of the
+   * allow/deny cascade — every matching rule contributes — so the effective
+   * approver rule of a call sees every declaration, not just the first.
+   * Returns an empty array when no rule uses `approval`.
+   */
+  approvalRules(
+    toolId: string,
+    args: Record<string, unknown>,
+    ctx: RequestContext,
+  ): ApproverRuleMatch[];
+
   /** Returns a read-only description of the loaded policy (for the dashboard). */
   describe(): ToolAuthzPolicyDescription;
 
@@ -431,6 +468,7 @@ class ToolAuthzEngineImpl implements ToolAuthzEngine {
         ...(r.argumentRules !== undefined
           ? { argumentRules: r.argumentRules }
           : {}),
+        ...(r.approval !== undefined ? { approval: r.approval } : {}),
         ...(r.reason !== undefined ? { reason: r.reason } : {}),
       })),
     };
@@ -536,6 +574,36 @@ class ToolAuthzEngineImpl implements ToolAuthzEngine {
       ruleId: "default",
     };
   }
+
+  /**
+   * Every rule that applies to the call (tool, context and constraints match,
+   * as in `evaluate`) and carries an approver rule (ADR 0060), in rule order.
+   * Unlike the allow/deny cascade this collects ALL matching rules: the
+   * effective approver rule is the strictest of them plus the flow-level
+   * declarations, so a later stricter rule is never hidden by an earlier one.
+   */
+  approvalRules(
+    toolId: string,
+    args: Record<string, unknown>,
+    ctx: RequestContext,
+  ): ApproverRuleMatch[] {
+    const out: ApproverRuleMatch[] = [];
+    for (const rule of this.policy.rules) {
+      if (rule.approval === undefined) continue;
+      if (!toolMatches(rule.tool, toolId)) continue;
+      if (!contextMatches(rule.match, ctx)) continue;
+      if (
+        !constraintsViolated(
+          rule.constraints,
+          args,
+          rule.constraintMode ?? "all",
+        )
+      )
+        continue;
+      out.push({ ruleId: rule.id, rule: rule.approval });
+    }
+    return out;
+  }
 }
 
 /** What a policy in observe mode would have done; never argument values. */
@@ -629,6 +697,17 @@ class ObservingToolAuthzEngine implements ToolAuthzEngine {
       .evaluateArgumentsDetailed(toolId, args, ctx, registry)
       .map((e) => ({ ...e, violated: false }));
   }
+
+  approvalRules(
+    toolId: string,
+    args: Record<string, unknown>,
+    ctx: RequestContext,
+  ): ApproverRuleMatch[] {
+    // Observe mode refuses nothing, but the approver rule of a matching rule
+    // is not a refusal: the call still needs approval under the rule it
+    // declares, so the rules pass through unchanged.
+    return this.inner.approvalRules(toolId, args, ctx);
+  }
 }
 
 class NoopToolAuthzEngine implements ToolAuthzEngine {
@@ -641,6 +720,9 @@ class NoopToolAuthzEngine implements ToolAuthzEngine {
     return [];
   }
   evaluateArgumentsDetailed(): ArgumentEvaluation[] {
+    return [];
+  }
+  approvalRules(): ApproverRuleMatch[] {
     return [];
   }
   describe(): ToolAuthzPolicyDescription {
@@ -669,6 +751,11 @@ class DenyAllToolAuthzEngine implements ToolAuthzEngine {
     return [];
   }
   evaluateArgumentsDetailed(): ArgumentEvaluation[] {
+    return [];
+  }
+  approvalRules(): ApproverRuleMatch[] {
+    // Nothing is allowed under a broken policy, so nobody ever approves under
+    // one either.
     return [];
   }
   describe(): ToolAuthzPolicyDescription {

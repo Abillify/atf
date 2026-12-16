@@ -160,15 +160,18 @@ export function createAssistantLearnNodeHandler(
     if (runtime.ctx.suppressSideEffects === true) {
       return { currentNodeId: node.id };
     }
-    // MEMORY_CAPTURE_ON_TAINT=skip: durable preference writes go through the
-    // same gate as the chat finalize's memory auto-capture — a run whose
-    // execution taint fired had untrusted content reach the model, and a
-    // prompt injection must not persist itself as a durable preference. The
-    // rest of this node (transcript, turn bookkeeping) is operational record
-    // of the turn, not model-derived memory, and stays unchanged. Without a
-    // taint record (taint tracking off) behaviour is unchanged.
+    // MEMORY_CAPTURE_ON_TAINT (default `skip` since 0.38, ADR 0063): durable
+    // preference writes go through the same gate as the chat finalize's memory
+    // auto-capture — a run whose execution taint fired had untrusted content
+    // reach the model, and a prompt injection must not persist itself as a
+    // durable preference. Only an explicit `allow` restores the historical
+    // behaviour; an unset value skips (safest default for programmatically
+    // built runtimes). The rest of this node (transcript, turn bookkeeping)
+    // is operational record of the turn, not model-derived memory, and stays
+    // unchanged. Without a taint record (taint tracking off) behaviour is
+    // unchanged.
     const captureSkippedByTaint =
-      runtime.appConfig.memoryCaptureOnTaint === "skip" &&
+      runtime.appConfig.memoryCaptureOnTaint !== "allow" &&
       runtime.taint?.tainted === true;
     if (captureSkippedByTaint) {
       runtime.metrics.recordCounter("atf_memory_capture_skipped_total", {

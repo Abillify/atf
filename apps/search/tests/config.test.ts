@@ -365,6 +365,53 @@ describe("Config", () => {
     expect(loadConfig().tls).toBeNull();
   });
 
+  // (ADR 0070 (d)): SPIFFE URI-SAN allowlist on top of mTLS.
+  it("defaults tlsAllowedSpiffeIds to null when unset", () => {
+    expect(loadConfig().tlsAllowedSpiffeIds).toBeNull();
+  });
+
+  it("reads TLS_ALLOWED_SPIFFE_IDS as a comma-separated list", () => {
+    process.env["TLS_CERT_FILE"] = "/etc/tls/server.crt";
+    process.env["TLS_KEY_FILE"] = "/etc/tls/server.key";
+    process.env["TLS_CLIENT_CA_FILE"] = "/etc/tls/client-ca.pem";
+    process.env["TLS_ALLOWED_SPIFFE_IDS"] =
+      " spiffe://trust.example/ns/prod/sa/atf-gate , spiffe://trust.example/ns/prod/sa/atf-runtime ,";
+
+    const config = loadConfig();
+    expect(config.tlsAllowedSpiffeIds).toEqual([
+      "spiffe://trust.example/ns/prod/sa/atf-gate",
+      "spiffe://trust.example/ns/prod/sa/atf-runtime",
+    ]);
+  });
+
+  it("treats a blank TLS_ALLOWED_SPIFFE_IDS as unset", () => {
+    process.env["TLS_CERT_FILE"] = "/etc/tls/server.crt";
+    process.env["TLS_KEY_FILE"] = "/etc/tls/server.key";
+    process.env["TLS_ALLOWED_SPIFFE_IDS"] = "  ,  , ";
+
+    expect(loadConfig().tlsAllowedSpiffeIds).toBeNull();
+  });
+
+  it("throws when TLS_ALLOWED_SPIFFE_IDS is set without TLS_CLIENT_CA_FILE", () => {
+    process.env["TLS_CERT_FILE"] = "/etc/tls/server.crt";
+    process.env["TLS_KEY_FILE"] = "/etc/tls/server.key";
+    process.env["TLS_ALLOWED_SPIFFE_IDS"] =
+      "spiffe://trust.example/ns/prod/sa/atf-gate";
+
+    expect(() => loadConfig()).toThrow(
+      "TLS_ALLOWED_SPIFFE_IDS requires TLS_CLIENT_CA_FILE",
+    );
+  });
+
+  it("throws when TLS_ALLOWED_SPIFFE_IDS is set without TLS at all", () => {
+    process.env["TLS_ALLOWED_SPIFFE_IDS"] =
+      "spiffe://trust.example/ns/prod/sa/atf-gate";
+
+    expect(() => loadConfig()).toThrow(
+      "TLS_ALLOWED_SPIFFE_IDS requires TLS_CLIENT_CA_FILE",
+    );
+  });
+
   it("reads CONVERTER_CA_CERT_FILE for trusting a self-signed converter", () => {
     process.env["CONVERTER_URL"] = "https://extract.internal:8080";
     process.env["CONVERTER_CA_CERT_FILE"] = "/etc/tls/extract-ca.pem";
@@ -446,6 +493,20 @@ describe("Config", () => {
     it("is not required while enforcement is off", () => {
       process.env["TRANSACTION_ENFORCEMENT"] = "off";
       expect(loadConfig()).toMatchObject({ transactionAlgorithms: [], transactionJwksUri: null });
+    });
+    it("parses TRANSACTION_REQUIRE_BINDING and refuses it while enforcement is off", () => {
+      expect(loadConfig().transactionRequireBinding).toBe(false);
+      required();
+      process.env["TRANSACTION_HS256_SECRET"] = "t".repeat(40);
+      process.env["TRANSACTION_REQUIRE_BINDING"] = "true";
+      expect(loadConfig().transactionRequireBinding).toBe(true);
+      process.env["TRANSACTION_REQUIRE_BINDING"] = "yes";
+      expect(loadConfig().transactionRequireBinding).toBe(true);
+      process.env["TRANSACTION_REQUIRE_BINDING"] = "off";
+      expect(loadConfig().transactionRequireBinding).toBe(false);
+      process.env["TRANSACTION_REQUIRE_BINDING"] = "1";
+      process.env["TRANSACTION_ENFORCEMENT"] = "off";
+      expect(() => loadConfig()).toThrow("TRANSACTION_REQUIRE_BINDING=true requires TRANSACTION_ENFORCEMENT");
     });
   });
   it("loads DEFAULT_TENANT_ID and keeps the legacy OIDC alias compatible", () => {

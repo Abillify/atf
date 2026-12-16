@@ -50,6 +50,14 @@ serviceAccount:
   create: true
   name: ""
 
+# Row level security (ADR 0061): the EXTRACT_DATABASE_URL in that Secret must
+# point at a least-privilege role, not a superuser or BYPASSRLS role — such a
+# role sees every row regardless of policy, so Extract refuses to start while
+# TENANT_RLS_REQUIRED is on (the default). Create the role with the Extract
+# `rls:setup` command and grant it on the extract schema; keep
+# TENANT_RLS_REQUIRED=true for any deployment that separates tenants. Only a
+# genuinely single-tenant install may set TENANT_RLS_REQUIRED=false in
+# extraEnv. See docs/UPGRADE.md "Extract row level security".
 config:
   # Wire SEARCH_URL to the Search Service of this release automatically.
   # Set false (and provide SEARCH_URL via extraEnv) when Search runs
@@ -66,7 +74,7 @@ config:
   # (search.config.tls.secretName); SEARCH_URL then uses https.
   searchTls: false
   # Optional direct service TLS for Extract itself - see the Search
-  # subchart values and DEPLOYMENT.md.
+  # subchart values (spiffe/mtls/allowedSpiffeIds included) and DEPLOYMENT.md.
   # tls:
   #   secretName: atf-extract-tls
 

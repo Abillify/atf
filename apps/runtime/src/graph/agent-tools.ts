@@ -43,6 +43,12 @@ import {
   approvalRequestedBy,
   type ApprovalDecision,
 } from "./approval-gate.js";
+import {
+  approverRuleTrace,
+  normalizeNodeApprovalEntries,
+  resolveEffectiveRule,
+} from "./approver-rule.js";
+import type { RequiredApproverRule } from "@atf/transaction-contract";
 import { applyStickyArgs, resolveForcedToolArgs } from "./tool-args-merge.js";
 import { getPiiContextScope, getPiiToolBoundary } from "./pii-tool-boundary.js";
 import { hasFindings } from "./output-guardrails.js";
@@ -302,6 +308,19 @@ export async function buildAiTools(
       toolRef: string,
       args: Record<string, unknown>,
     ) => void | Promise<void>;
+    /**
+     * Records the effective approver rule (ADR 0060 point 7) that
+     * gated a local pre-action approval onto the owning debug-trace tool
+     * call. Called right after the rule is resolved, before the gate runs, so
+     * a denial or timeout still shows WHO had to decide. No-op without a
+     * debug store.
+     */
+    onToolApprovalRule?: (
+      toolCallId: string,
+      rule: NonNullable<
+        import("../types/debug-trace.js").DebugToolCall["approval_rule"]
+      >,
+    ) => void;
     executeToolCall?: (
       toolCallId: string,
       toolRef: string,
@@ -762,6 +781,10 @@ export async function buildAiTools(
         // Id of the pending approval a human decided for this call — written
         // to assistant_tool_journal.approval_id (N-29).
         let localApprovalId: string | undefined;
+        // The effective approver rule (ADR 0060): carried onto the
+        // transaction envelope so the Gate demands at least this much
+        // separation for the remote approval of the same call.
+        let requiredApproverRule: RequiredApproverRule | undefined;
         if (
           approval !== undefined &&
           (approval.gate.requires(toolRef, node.config) ||
@@ -769,6 +792,30 @@ export async function buildAiTools(
         ) {
           const ownerKey = approvalOwnerKey(ctx);
           const requestedBy = approvalRequestedBy(ctx);
+          // Effective approver rule (ADR 0060) — same inputs as the tool node
+          // handler, so an agent-loop call is decided under the same rule.
+          const effective = resolveEffectiveRule(toolRef, {
+            nodeEntries: normalizeNodeApprovalEntries(
+              node.config?.requiresApproval,
+            ),
+            globalPatterns: approval.gate.globalPatterns,
+            toolAuthzRules:
+              opts?.toolAuthz?.active === true
+                ? opts.toolAuthz.approvalRules(toolRef, outboundArgs, ctx)
+                : [],
+            serviceDefault:
+              approval.gate.serviceDefaultRule ?? { approvers: "self" },
+          });
+          // ADR 0060 point 7: the agent-loop tool step records the
+          // rule before the gate runs, like the tool node handler.
+          opts?.onToolApprovalRule?.(
+            toolOptions.toolCallId,
+            approverRuleTrace(effective),
+          );
+          requiredApproverRule = {
+            approvers: effective.rule.approvers,
+            scopes: effective.rule.scopes,
+          };
           const decision = await callApproval.gate(approval.gate).request(
             {
               executionId: ctx.executionId,
@@ -782,6 +829,8 @@ export async function buildAiTools(
               ...(policyApproval?.timeoutMs !== undefined
                 ? { timeoutMs: policyApproval.timeoutMs }
                 : {}),
+              rule: effective.rule,
+              ruleSources: effective.sources,
             },
             approval.notify,
           );
@@ -919,6 +968,9 @@ export async function buildAiTools(
                     mcpWrapper.forwardsCallerSession?.(serverName) ?? true,
                   ...(targetUserId !== undefined
                     ? { userId: targetUserId }
+                    : {}),
+                  ...(requiredApproverRule !== undefined
+                    ? { requiredApproverRule }
                     : {}),
                 },
               )

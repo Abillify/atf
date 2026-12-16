@@ -27,6 +27,7 @@ import {
 } from "../src/persistence/extract-ddl.js";
 import * as q from "../src/persistence/extract-queries.js";
 import { createExtractStore } from "../src/persistence/extract-store.js";
+import { runWithDbScope } from "../src/tenant-rls.js";
 
 const silentLogger = pino({ level: "silent" });
 
@@ -357,6 +358,17 @@ describe("query builders", () => {
 const CONNECTION = process.env["TEST_POSTGRES_URL"];
 const describeIfPg = CONNECTION ? describe : describe.skip;
 
+/**
+ * Every store data path demands a tenant or operator scope (ADR 0061, fail
+ * closed). AsyncLocalStorage does not reliably cross vitest's
+ * beforeEach→test boundary, so each integration test body runs inside an
+ * explicit operator scope — the same posture the worker, the retention sweep
+ * and the migration runner use in production.
+ */
+function itScoped(name: string, fn: () => Promise<void>): void {
+  it(name, () => runWithDbScope({ operator: true }, fn));
+}
+
 describeIfPg("extract-store · real PostgreSQL", () => {
   // Guarded by describeIfPg: this block only runs when CONNECTION is set.
   const connectionUrl = CONNECTION ?? "";
@@ -374,7 +386,7 @@ describeIfPg("extract-store · real PostgreSQL", () => {
     await store.close();
   });
 
-  it("migrates, creates a job and reads it back", async () => {
+  itScoped("migrates, creates a job and reads it back", async () => {
     const created = await store.createJob({
       id: jobId,
       reference: "tests/handbuch.pdf",
@@ -388,7 +400,7 @@ describeIfPg("extract-store · real PostgreSQL", () => {
     expect(fetched?.reference).toBe("tests/handbuch.pdf");
   });
 
-  it("listJobs returns newest-first with a working limit/offset window", async () => {
+  itScoped("listJobs returns newest-first with a working limit/offset window", async () => {
     // Insert a few more jobs; created_at is stamped by the DB in insert order.
     const ids: string[] = [];
     for (let i = 0; i < 3; i++) {
@@ -408,7 +420,7 @@ describeIfPg("extract-store · real PostgreSQL", () => {
     expect(next[0]?.id).toBe(ids[0]);
   });
 
-  it("lists in queue order with a status filter, counts, summarises and folds stage counts", async () => {
+  itScoped("lists in queue order with a status filter, counts, summarises and folds stage counts", async () => {
     const tag = crypto.randomUUID().slice(0, 8);
     const ids = { queued: crypto.randomUUID(), running: crypto.randomUUID(), done: crypto.randomUUID() };
     for (const [name, id] of Object.entries(ids)) {
@@ -445,7 +457,7 @@ describeIfPg("extract-store · real PostgreSQL", () => {
     expect(pages.done).toBeGreaterThanOrEqual(1);
     expect(Number((await store.getJob(ids.done))?.cost_usd)).toBeCloseTo(0.5);
   });
-  it("knownEmailMessageIds finds recorded Message-IDs of the collection, not of failed jobs", async () => {
+  itScoped("knownEmailMessageIds finds recorded Message-IDs of the collection, not of failed jobs", async () => {
     const collection = `mail-${crypto.randomUUID()}`;
     const ok = crypto.randomUUID();
     const failed = crypto.randomUUID();
@@ -458,7 +470,7 @@ describeIfPg("extract-store · real PostgreSQL", () => {
     expect((await store.knownEmailMessageIds(collection, [])).size).toBe(0);
   });
 
-  it("reuses a stage checkpoint by input_hash and increments attempts on retry", async () => {
+  itScoped("reuses a stage checkpoint by input_hash and increments attempts on retry", async () => {
     const first = await store.upsertStage("page", {
       job_id: jobId,
       page: 1,
@@ -483,14 +495,14 @@ describeIfPg("extract-store · real PostgreSQL", () => {
     expect(found?.input_hash).toBe("hash-1");
   });
 
-  it("persists and restores the latest document-pass state", async () => {
+  itScoped("persists and restores the latest document-pass state", async () => {
     await store.saveDocpassState(jobId, 1, { outline: ["A"] });
     await store.saveDocpassState(jobId, 2, { outline: ["A", "B"] });
     const latest = await store.latestDocpassState(jobId);
     expect(latest?.page).toBe(2);
   });
 
-  it("claims a runnable job with a fresh lease and fences stale heartbeats", async () => {
+  itScoped("claims a runnable job with a fresh lease and fences stale heartbeats", async () => {
     const other = crypto.randomUUID();
     await store.createJob({ id: other, reference: "tests/other.pdf", source_sha256: "b".repeat(64) });
     const claimed = await store.claimNextJob("worker-1", 60);
@@ -503,7 +515,7 @@ describeIfPg("extract-store · real PostgreSQL", () => {
     expect(fresh).not.toBeNull();
   });
 
-  it("caps the large-job lane and lets a normal job through past the cap (requirement 6.6)", async () => {
+  itScoped("caps the large-job lane and lets a normal job through past the cap (requirement 6.6)", async () => {
     // A dedicated store on the same DB so the claim scan is isolated from the
     // rows the other cases left behind: every job here is created cancelled and
     // only the ones under test are re-queued, so the candidate set is known.
@@ -556,7 +568,7 @@ describeIfPg("extract-store · real PostgreSQL", () => {
     }
   });
 
-  it("stages an emit batch and moves it to acked", async () => {
+  itScoped("stages an emit batch and moves it to acked", async () => {
     await store.stageEmitBatch({
       job_id: jobId,
       seq: 0,
@@ -571,14 +583,14 @@ describeIfPg("extract-store · real PostgreSQL", () => {
     expect(pendingAfter.some((b) => b.seq === 0)).toBe(false);
   });
 
-  it("tracks a resumable upload offset", async () => {
+  itScoped("tracks a resumable upload offset", async () => {
     const uploadId = crypto.randomUUID();
     await store.createUpload({ upload_id: uploadId, reference: "tests/big.pdf", size: 4096 });
     await store.updateUploadOffset(uploadId, 2048);
     const upload = await store.getUpload(uploadId);
     expect(Number(upload?.received_offset)).toBe(2048);
   });
-  it("advanceUploadOffset appends under the row lock and rejects a stale offset", async () => {
+  itScoped("advanceUploadOffset appends under the row lock and rejects a stale offset", async () => {
     const uploadId = crypto.randomUUID();
     await store.createUpload({ upload_id: uploadId, reference: "tests/chunked.pdf", size: 30 });
     let appends = 0;
@@ -636,7 +648,7 @@ describeIfPg("extract-store · resume hardening on real PostgreSQL", () => {
     return { id, fence, claimed };
   }
 
-  it("refuses every class of write carrying a revoked fence (operator requeue bumps the epoch)", async () => {
+  itScoped("refuses every class of write carrying a revoked fence (operator requeue bumps the epoch)", async () => {
     const { id, fence } = await claimFresh();
     await store.upsertStage("page", { job_id: id, page: 1, stage: "vision1", input_hash: "h", status: "done" }, fence);
     await store.requeueJob(id);
@@ -655,7 +667,7 @@ describeIfPg("extract-store · resume hardening on real PostgreSQL", () => {
     expect((await store.getJob(id))?.status).toBe("queued");
   });
 
-  it("reserves budget atomically under concurrency and settles it with the checkpoint", async () => {
+  itScoped("reserves budget atomically under concurrency and settles it with the checkpoint", async () => {
     const { id, fence } = await claimFresh({ token_budget: 50 });
     const reservations = await Promise.all([1, 2, 3].map(() => store.reserveJobTokens(id, 20, fence)));
     expect(reservations.filter((r) => r !== null)).toHaveLength(2);
@@ -671,7 +683,7 @@ describeIfPg("extract-store · resume hardening on real PostgreSQL", () => {
     expect(Number(job?.tokens_reserved)).toBe(20);
   });
 
-  it("the scheduler honours per-unit backoff and reports the earliest retry", async () => {
+  itScoped("the scheduler honours per-unit backoff and reports the earliest retry", async () => {
     const { id, fence } = await claimFresh();
     const now = new Date();
     const retryAt = new Date(now.getTime() + 60_000);
@@ -689,7 +701,7 @@ describeIfPg("extract-store · resume hardening on real PostgreSQL", () => {
     expect((await store.earliestRetryAt(id, now))?.getTime()).toBe(retryAt.getTime());
     expect(await store.nextRunnablePages(id, 4, "emitted", 10, new Date(retryAt.getTime() + 1))).toEqual([1, 2, 3, 4]);
   });
-  it("the scheduler starts at firstPage for a pages window (contract 2.4)", async () => {
+  itScoped("the scheduler starts at firstPage for a pages window (contract 2.4)", async () => {
     const { id } = await claimFresh();
     const now = new Date();
     expect(await store.nextRunnablePages(id, 6, "emitted", 10, now, 4)).toEqual([4, 5, 6]);
@@ -700,7 +712,7 @@ describeIfPg("extract-store · resume hardening on real PostgreSQL", () => {
     expect(await store.nextRunnablePages(id, 3, "emitted", 10, now)).toEqual([1, 2, 3]);
   });
 
-  it("auto-resumes a due dependency pause but not a manual one", async () => {
+  itScoped("auto-resumes a due dependency pause but not a manual one", async () => {
     const { id, fence } = await claimFresh();
     await store.pauseJob(id, "dependency", new Date(Date.now() - 1_000), { dependencyAttempts: 1 }, fence);
     const reclaimed = await store.claimNextJob("worker-2", 60);
@@ -713,7 +725,7 @@ describeIfPg("extract-store · resume hardening on real PostgreSQL", () => {
     expect(await store.claimNextJob("worker-3", 60)).toBeNull();
   });
 
-  it("commits a document-pass page atomically and invalidates the downstream in one transaction", async () => {
+  itScoped("commits a document-pass page atomically and invalidates the downstream in one transaction", async () => {
     const { id, fence } = await claimFresh();
     await store.stageEmitBatch(
       { job_id: id, seq: 1, digest: "base", page_from: 1, page_to: 1, payload: { record: { base: true } } },
@@ -747,7 +759,7 @@ describeIfPg("extract-store · resume hardening on real PostgreSQL", () => {
     expect((await store.getStage("page", { job_id: id, page: 1, stage: "docpass" }))?.status).toBe("pending");
   });
 
-  it("retry-failed resets failed units, the affected downstream and re-queues with a lease revocation", async () => {
+  itScoped("retry-failed resets failed units, the affected downstream and re-queues with a lease revocation", async () => {
     const { id, fence } = await claimFresh();
     await store.upsertStage("page", { job_id: id, page: 1, stage: "emitted", input_hash: "h", status: "done" }, fence);
     await store.upsertStage("page", { job_id: id, page: 2, stage: "vision1", input_hash: "h", status: "failed" }, fence);

@@ -30,6 +30,7 @@
 import { Hono } from "hono";
 import type { FlowRegistry } from "../graph/flow-parser.js";
 import type { Database } from "../db/database.js";
+import { SERVICE_CONTRACTS, SERVICE_VERSION } from "../service-info.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -89,6 +90,16 @@ export interface HealthDetail {
    * the policy is required.
    */
   compliance_policy?: DependencyCheck & { compliance_policy?: "missing" | "loaded" };
+  /**
+   * Peer version compatibility (ADR 0066 decision 4): `unavailable` when a
+   * peer speaks a contract wire version this instance cannot — the one case
+   * that flips readiness, since every request to that peer would fail on the
+   * wire. `degraded` while a peer is unreachable, outside the product window,
+   * or the first probe is still pending: a peer down for a restart must not
+   * pull the Runtime out of rotation as well. Present only when peers are
+   * configured (`PEER_HEALTH_URLS`).
+   */
+  peer_versions?: DependencyCheck;
 }
 
 export interface ReadinessResponse {
@@ -247,6 +258,14 @@ export interface HealthRouterOptions {
    * open instance for a protected one. Absent (the normal case) adds nothing.
    */
   authDisabled?: boolean;
+  /**
+   * Peer version state (ADR 0066 decision 4). When provided, `/health/ready`
+   * reports a `peer_versions` check: `unavailable` (→ 503) while a peer speaks
+   * an incompatible contract wire version, `degraded` while a peer is
+   * unreachable, outside the window, or the first probe is pending. Duck-typed
+   * on purpose — the health module must not depend on the peer checker.
+   */
+  peerVersions?: () => { status: "ok" | "warn" | "fail"; summary: string };
 }
 
 // ---------------------------------------------------------------------------
@@ -264,9 +283,17 @@ export function createHealthRouter(
 
   // -------------------------------------------------------------------------
   // GET /health — legacy endpoint, always 200 (backward compatible)
+  //
+  // Carries the version identity of this build (ADR 0066): the product
+  // version plus the wire versions of every cross-service contract this
+  // service speaks. Identifiers only — the endpoint is unauthenticated.
   // -------------------------------------------------------------------------
   router.get("/health", (ctx) => {
-    const body: Record<string, unknown> = { status: "ok" };
+    const body: Record<string, unknown> = {
+      status: "ok",
+      version: SERVICE_VERSION,
+      contracts: SERVICE_CONTRACTS,
+    };
     if (options?.authDisabled === true) body.auth = "disabled";
     if (flowRegistry !== undefined) {
       const flows = flowRegistry.list();
@@ -365,6 +392,30 @@ export function createHealthRouter(
                 "COMPLIANCE_POLICY_REQUIRED is set but no valid compliance-policy.yaml is loaded — data-class residency and provider rules are not enforced.",
               compliance_policy: "missing",
             };
+    // ADR 0066 decision 4: peer version compatibility. A peer whose contract
+    // wire version this instance cannot speak is the one peer finding that
+    // flips readiness — every request to it would fail on the wire anyway.
+    // Unreachable, outside the window, or a pending first probe stay degraded
+    // (never 503): a peer down for a restart must not pull this replica out of
+    // rotation as well.
+    const peerState = options?.peerVersions?.();
+    const peerVersionsCheck: DependencyCheck | undefined =
+      peerState === undefined
+        ? undefined
+        : peerState.status === "fail"
+          ? {
+              status: "unavailable",
+              reason:
+                peerState.summary ||
+                "a peer speaks a contract wire version this instance cannot",
+            }
+          : peerState.status === "warn"
+            ? {
+                status: "degraded",
+                reason:
+                  peerState.summary || "the peer version check has not completed yet",
+              }
+            : { status: "ok" };
     const checks: HealthDetail = {
       database: dbCheck,
       redis: redisCheck,
@@ -375,6 +426,7 @@ export function createHealthRouter(
         ? { policy_stale: policyStaleCheck }
         : {}),
       ...(complianceCheck !== undefined ? { compliance_policy: complianceCheck } : {}),
+      ...(peerVersionsCheck !== undefined ? { peer_versions: peerVersionsCheck } : {}),
     };
 
     // A replica with no loaded flows cannot serve meaningful execution traffic.
@@ -383,7 +435,8 @@ export function createHealthRouter(
       dbCheck.status === "unavailable" ||
       redisCheck.status === "unavailable" ||
       flowsCheck.status === "unavailable" ||
-      flowsCheck.status === "degraded";
+      flowsCheck.status === "degraded" ||
+      peerVersionsCheck?.status === "unavailable";
 
     const status = notReady ? 503 : 200;
     const body: ReadinessResponse = {

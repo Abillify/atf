@@ -102,13 +102,14 @@ receipts, and where this stack is deliberately weaker than a production deployme
 
 ## Governed tool use, end to end
 
-The stack registers Gate as an MCP server ([`flows/mcp.yaml`](flows/mcp.yaml)) and gives it two
+The stack registers Gate as an MCP server ([`flows/mcp.yaml`](flows/mcp.yaml)) and gives it three
 tools over the demo database ([`gate/config.yaml`](gate/config.yaml)):
 
 | Tool | Access | What it does |
 | --- | --- | --- |
 | `gate/ticket_lookup` | read | `SELECT` of the caller's own rows in `demo.tickets` |
 | `gate/ticket_create` | write | `INSERT` of one row, after a person approves the call |
+| `gate/payment_settle` | write | `UPDATE` of one open payment of the caller, under a two-person quorum the flow declares itself (flow `10-payment-quorum`) |
 
 Two details make this more than an echo. Both statements take the owner from the verified Gate
 token rather than from the model, and [`demo/init.sql`](demo/init.sql) fills the table for two
@@ -120,7 +121,12 @@ path run with no model credentials while the execution, the filter, the approval
 real.
 
 Flow `tool-use-with-approval` runs the lookup through the model and files the write as a declared
-`tool` node, which is the shape `APPROVAL_REQUIRE_TOOLS` binds. The chat request stays open while
+`tool` node, which is the shape `APPROVAL_REQUIRE_TOOLS` binds. Flow `payment-quorum` goes one
+step further and carries its own approver rule - `requiresApproval: [{ tool, approval: { 
+approvers: { min: 2 } } }]` - so two distinct verified people must approve before the payment
+write runs, whatever the deployment configures; on this stack's open reviewer plane the approve
+is refused with 403 `sign_in_required` (an anonymous click is not a person), which is the rule
+working. See [flows/README.md](flows/README.md). The chat request stays open while
 the write waits, so leave it running and decide from another terminal:
 
 ```bash
@@ -154,6 +160,25 @@ silence never becomes an action.
 
 `demo/init.sql` runs when the PostgreSQL volume is created, so a stack that predates it needs one
 `down --volumes` (see [Stop](#stop)) before the lookup returns rows.
+
+## The same run over AG-UI
+
+`./ag-ui-client.sh` drives the identical `tool-use-with-approval` call through the AG-UI binding
+(`POST /v1/ag-ui`) instead of the chat API, so you can watch the protocol carry the same pause: the
+stream runs `RUN_STARTED` → text and tool-call events → `RUN_FINISHED` with `outcome: interrupt`,
+whose interrupt id is the approval id. The client then decides through the approval API - never
+through the stream, which only ever observes - and attempts a resume run, which this
+unauthenticated stack refuses with 401 because a resume is caller-scoped and `AUTHN_MODE=disabled`
+produces no caller identity. That refusal is the fail-closed rule working, not a failure; the
+script prints why. It needs only curl and bun, and a Runtime built from this checkout (the
+published images predate the endpoint, as in [TOUR.md](TOUR.md)).
+
+```bash
+./ag-ui-client.sh --runtime http://127.0.0.1:3000
+```
+
+The protocol itself - events, the interrupt contract, replay, and resume - is documented in
+[docs/AG-UI.md](../../docs/AG-UI.md).
 
 ## Grounded retrieval, end to end
 
@@ -192,6 +217,28 @@ walkthrough that needs it:
 docker compose --env-file deploy/examples/.env.example -f deploy/examples/compose.yaml \
   -f deploy/examples/compose.rag.yaml up -d --wait
 ```
+
+## mTLS between Runtime and Gate
+
+[`compose.mtls.yaml`](compose.mtls.yaml) switches the Gate listener to HTTPS
+with required client certificates and a SPIFFE URI-SAN allowlist
+(ADR 0070 (d)), and makes the Runtime present its client certificate on the
+way out — the `gate` MCP hop runs over https with a workload-bound identity.
+Generate the throwaway fixtures first (they are gitignored; the keys are
+unencrypted and the validity is one day, so regenerate rather than store):
+
+```bash
+bun run scripts/gen-tls-fixtures.ts \
+  --dir deploy/examples/tls-fixtures --server-dns gate
+docker compose --env-file deploy/examples/.env.example -f deploy/examples/compose.yaml \
+  -f deploy/examples/compose.mtls.yaml up -d --wait
+```
+
+The Gate refuses a client whose chain verifies but whose SPIFFE ID is not on
+the allowlist — the `rogue.pem`/`anonymous.pem` fixtures demonstrate exactly
+that. Scope is the Gate and the Runtime→Gate hop; Search, Extract and Control
+stay plain HTTP in this overlay. The Kubernetes path (SPIFFE helper sidecars,
+exec probes under mTLS) is the Helm chart — see `DEPLOYMENT.md`.
 
 ## Stop
 

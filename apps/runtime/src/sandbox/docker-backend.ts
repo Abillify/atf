@@ -90,11 +90,71 @@ export interface SandboxBackendConfig {
   user?: string;
   /** Mount point of the workspace inside the container. */
   workdir?: string;
+  /**
+   * Isolation tier (ADR 0064). `container` — or absent — keeps the runtime's
+   * default OCI runtime; `gvisor`/`kata` add `--runtime=<name>` on top of the
+   * existing hardening flags rather than replacing them.
+   */
+  isolation?: SandboxIsolation;
+  /**
+   * OCI runtime name override for `gvisor`/`kata`, for daemons where the
+   * runtime is registered under a non-default name. Ignored under `container`.
+   */
+  ociRuntime?: string;
+  /**
+   * Egress allowlist handed to the script as `ATF_SANDBOX_EGRESS_ALLOWLIST`
+   * when network is enabled. The list is informational inside the container —
+   * enforcement lives in the egress proxy or network policy outside it — but
+   * scripts must see it so they fail with a usable error rather than a
+   * confusing timeout.
+   */
+  networkAllowlist?: string;
   logger?: Logger;
 }
 
 const DEFAULT_WORKDIR = "/workspace";
 const DEFAULT_USER = "1000:1000";
+
+/**
+ * Hard ceiling for one spawn timer. The configured default limit is 60 s
+ * (`DEFAULT_SANDBOX_LIMITS`); twice that bounds any legitimate run while
+ * keeping a caller-supplied value from pinning a pending timer indefinitely.
+ */
+const MAX_SPAWN_TIMEOUT_MS = 120_000;
+
+/**
+ * Isolation tiers for sandboxed scripts (ADR 0064).
+ *
+ * `container` is the historical behaviour: the daemon's default OCI runtime
+ * (runc on a stock Docker install). `gvisor` and `kata` run the same
+ * hardening flags under a stronger guest-kernel boundary; they are strictly
+ * additive — dropping back to `container` is an operator decision expressed
+ * in configuration, never a silent fallback in code.
+ */
+export const SANDBOX_ISOLATIONS = ["container", "gvisor", "kata"] as const;
+
+export type SandboxIsolation = (typeof SANDBOX_ISOLATIONS)[number];
+
+/** Runtime names registered by a stock install of each sandbox runtime. */
+const DEFAULT_OCI_RUNTIMES: Record<Exclude<SandboxIsolation, "container">, string> = {
+  gvisor: "runsc",
+  kata: "kata-runtime",
+};
+
+/**
+ * The OCI runtime name a tier maps to, or `undefined` for `container`.
+ *
+ * Exported because the startup probe (ADR 0064) must ask the daemon for the
+ * same name the backend will later pass to `--runtime` — one mapping, two
+ * call sites, no drift.
+ */
+export function resolveOciRuntime(
+  isolation: SandboxIsolation | undefined,
+  override?: string,
+): string | undefined {
+  if (isolation === undefined || isolation === "container") return undefined;
+  return override ?? DEFAULT_OCI_RUNTIMES[isolation];
+}
 
 /**
  * Interpreter binaries, resolved by name inside the container.
@@ -154,14 +214,122 @@ export interface SandboxRpcHandle {
   done: Promise<SandboxRunResult>;
 }
 
+/**
+ * Ask the daemon which OCI runtimes it has registered (ADR 0064).
+ *
+ * `docker info --format '{{json .Runtimes}}'` prints a JSON object keyed by
+ * runtime name (`{"io.containerd.runc.v2":{...},"runsc":{...}}`); the podman
+ * equivalent is `podman info --format '{{json .Host.OCIRuntimes}}'`, same
+ * shape. A daemon or version that knows neither format exits non-zero, which
+ * is reported as "unknown" (`undefined`) rather than "empty" — the caller
+ * must not treat a parse failure as a missing runtime, and in production an
+ * unknown answer is treated as a refusal to confirm, i.e. fatal.
+ *
+ * Returns `undefined` when the probe itself failed (binary missing, timeout,
+ * unparseable output); a successful probe with no extra runtimes returns a
+ * set containing at least the daemon default.
+ */
+export async function probeContainerRuntimes(
+  binary: string,
+  timeoutMs = 5_000,
+): Promise<Set<string> | undefined> {
+  const formats =
+    binary === "podman"
+      ? ["{{json .Host.OCIRuntimes}}"]
+      : ["{{json .Runtimes}}"];
+  for (const format of formats) {
+    let raw: SpawnOutcome;
+    try {
+      raw = await spawnCaptured(binary, ["info", "--format", format], timeoutMs);
+    } catch {
+      return undefined;
+    }
+    if (raw.exitCode !== 0) continue;
+    try {
+      const parsed: unknown = JSON.parse(raw.stdout.trim());
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        !Array.isArray(parsed)
+      ) {
+        return new Set(Object.keys(parsed as Record<string, unknown>));
+      }
+    } catch {
+      // Not JSON — older CLI without the format key. Try the next format.
+    }
+  }
+  return undefined;
+}
+
+/** Minimal spawn-with-capture used by the runtime probe (no sandbox semantics). */
+function spawnCaptured(
+  binary: string,
+  args: readonly string[],
+  timeoutMs: number,
+): Promise<SpawnOutcome> {
+  return new Promise<SpawnOutcome>((resolve, reject) => {
+    const child = spawn(binary, [...args], { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill("SIGKILL");
+      reject(new Error(`${binary} info timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    (timer as unknown as { unref?: () => void }).unref?.();
+    child.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code, signal) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({
+        exitCode: code ?? undefined,
+        signal: signal ?? undefined,
+        stdout,
+        stderr,
+        timedOut: false,
+      });
+    });
+  });
+}
+
+/** The fixed set of arguments {@link buildContainerArgs} needs from config. */
+export interface ContainerArgLayout {
+  /** Image to run. Operator-supplied and fixed. */
+  image: string;
+  /** `uid:gid` inside the container. */
+  user: string;
+  /** Mount point of the workspace inside the container. */
+  workdir: string;
+  /** OCI runtime name from {@link resolveOciRuntime}; absent = daemon default. */
+  ociRuntime?: string;
+  /** Egress allowlist exposed to the script when network is enabled. */
+  networkAllowlist?: string;
+}
+
 /** Executes scripts in throw-away containers. */
 export class ContainerSandboxBackend {
   private readonly workdir: string;
   private readonly user: string;
+  private readonly ociRuntime: string | undefined;
 
   constructor(private readonly config: SandboxBackendConfig) {
     this.workdir = config.workdir ?? DEFAULT_WORKDIR;
     this.user = config.user ?? DEFAULT_USER;
+    this.ociRuntime = resolveOciRuntime(config.isolation, config.ociRuntime);
   }
 
   /**
@@ -181,6 +349,16 @@ export class ContainerSandboxBackend {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Lists the OCI runtimes the daemon has registered (ADR 0064).
+   *
+   * Delegates to {@link probeContainerRuntimes}; see there for the docker and
+   * podman formats and the failure semantics.
+   */
+  async probeRuntimes(): Promise<Set<string> | undefined> {
+    return probeContainerRuntimes(this.config.binary);
   }
 
   async run(request: SandboxRunRequest): Promise<SandboxRunResult> {
@@ -423,94 +601,26 @@ export class ContainerSandboxBackend {
   /**
    * Builds the container argument vector.
    *
-   * Each flag carries the reason it exists. They are not interchangeable defaults:
-   * removing any one of them re-opens a specific hole, and the next person to debug
-   * a failing script will be tempted to remove exactly the one that matters.
+   * Delegates to the module-level {@link buildContainerArgs} so the argument
+   * construction is testable without spawning anything.
    */
   private buildContainerArgs(
     request: SandboxRunRequest,
     interactive = false,
   ): string[] {
-    const scriptInContainer = path.posix.join(
-      this.workdir,
-      // Normalise separators so a Windows-authored relative path still addresses
-      // the POSIX mount point correctly.
-      request.relativeScriptPath.split(path.sep).join("/"),
+    return buildContainerArgs(
+      {
+        image: this.config.image,
+        user: this.user,
+        workdir: this.workdir,
+        ...(this.ociRuntime !== undefined ? { ociRuntime: this.ociRuntime } : {}),
+        ...(this.config.networkAllowlist !== undefined
+          ? { networkAllowlist: this.config.networkAllowlist }
+          : {}),
+      },
+      request,
+      interactive,
     );
-
-    return [
-      "run",
-      // Never leave a container behind. A reaper for orphaned containers would be a
-      // second system to keep correct.
-      "--rm",
-      // No TTY. For a one-shot run stdin is closed as well, so the script cannot
-      // prompt and hang waiting for input that will never arrive — a wedged
-      // container that only the timeout resolves. An RPC run opens stdin on
-      // purpose: that is the channel its calls are answered on.
-      interactive ? "--interactive=true" : "--interactive=false",
-      // Unprivileged. A container escape should not begin as root, and files
-      // written into the mounted workspace get an unprivileged owner.
-      "--user",
-      this.user,
-      // No new privileges: blocks setuid binaries inside the image from elevating.
-      "--security-opt",
-      "no-new-privileges",
-      // Drop every Linux capability. A script needs none of them; leaving even
-      // CAP_NET_RAW or CAP_CHOWN available is gratuitous attack surface.
-      "--cap-drop",
-      "ALL",
-      // Read-only root filesystem. The image cannot be modified, so nothing can be
-      // planted for a later run and no package manager can write.
-      "--read-only",
-      // A writable /tmp is still needed (interpreters use it), so it is a bounded
-      // tmpfs — in memory, size-capped, gone when the container exits. `noexec`
-      // stops a script from writing a binary there and running it.
-      "--tmpfs",
-      `/tmp:rw,noexec,nosuid,size=${request.limits.tmpfsMb}m`,
-      // Network off by default. This is the single most important flag: a script
-      // with network access can exfiltrate the workspace it was given to analyse.
-      "--network",
-      request.network === "none" ? "none" : "bridge",
-      // Memory ceiling. Without it one script can push the host into swap or OOM.
-      "--memory",
-      `${request.limits.memoryMb}m`,
-      // Disable swap by matching the swap limit to the memory limit: a script that
-      // exceeds memory should fail fast, not degrade the host by swapping.
-      "--memory-swap",
-      `${request.limits.memoryMb}m`,
-      "--cpus",
-      String(request.limits.cpus),
-      // Process ceiling, so a fork bomb hits a limit rather than the host's PID
-      // space.
-      "--pids-limit",
-      String(request.limits.pids),
-      // Only this assistant's workspace is visible, and it is the only writable
-      // path. The isolation boundary of the whole feature is this one mount.
-      "--volume",
-      `${request.workspacePath}:${this.workdir}:rw`,
-      "--workdir",
-      this.workdir,
-      // An empty environment. Inheriting the host environment would hand the
-      // script every secret the server process holds.
-      "--env",
-      "HOME=/tmp",
-      "--env",
-      "PATH=/usr/local/bin:/usr/bin:/bin",
-      // Interpreters buffer stdout when it is not a TTY; unbuffered output means a
-      // timeout still yields the output produced so far instead of nothing.
-      "--env",
-      "PYTHONUNBUFFERED=1",
-      // No writes to __pycache__ in the (read-only) image, and no stray files in
-      // the mounted workspace.
-      "--env",
-      "PYTHONDONTWRITEBYTECODE=1",
-      this.config.image,
-      INTERPRETER_BINARIES[request.interpreter],
-      scriptInContainer,
-      // Arguments are separate argv entries, never concatenated into a shell
-      // string, so quoting and injection do not arise.
-      ...request.args,
-    ];
   }
 
   /**
@@ -526,6 +636,13 @@ export class ContainerSandboxBackend {
     timeoutMs: number,
     signal?: AbortSignal,
   ): Promise<SpawnOutcome> {
+    // timeoutMs can originate from flow-supplied tool limits, so clamp it
+    // before the timer: an unbounded value pins a pending timer far past any
+    // real run, a sub-second one kills the container before it starts.
+    const effectiveTimeoutMs = Math.min(
+      Math.max(timeoutMs, 1_000),
+      MAX_SPAWN_TIMEOUT_MS,
+    );
     return new Promise<SpawnOutcome>((resolve, reject) => {
       const child = spawn(binary, [...args], {
         stdio: ["ignore", "pipe", "pipe"],
@@ -552,7 +669,7 @@ export class ContainerSandboxBackend {
         // a script that ignores termination is exactly the case the timeout exists
         // for. `--rm` still reaps the container.
         child.kill("SIGKILL");
-      }, timeoutMs);
+      }, effectiveTimeoutMs); // codeql[js/resource-exhaustion] effectiveTimeoutMs is capped at MAX_SPAWN_TIMEOUT_MS above
       (timer as unknown as { unref?: () => void }).unref?.();
 
       const onAbort = (): void => {
@@ -595,6 +712,121 @@ interface SpawnOutcome {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+}
+
+/**
+ * Builds the container argument vector (module-level for tests).
+ *
+ * Each flag carries the reason it exists. They are not interchangeable defaults:
+ * removing any one of them re-opens a specific hole, and the next person to debug
+ * a failing script will be tempted to remove exactly the one that matters.
+ */
+export function buildContainerArgs(
+  layout: ContainerArgLayout,
+  request: SandboxRunRequest,
+  interactive = false,
+): string[] {
+  const scriptInContainer = path.posix.join(
+    layout.workdir,
+    // Normalise separators so a Windows-authored relative path still addresses
+    // the POSIX mount point correctly.
+    request.relativeScriptPath.split(path.sep).join("/"),
+  );
+
+  return [
+    "run",
+    // Never leave a container behind. A reaper for orphaned containers would be a
+    // second system to keep correct.
+    "--rm",
+    // No TTY. For a one-shot run stdin is closed as well, so the script cannot
+    // prompt and hang waiting for input that will never arrive — a wedged
+    // container that only the timeout resolves. An RPC run opens stdin on
+    // purpose: that is the channel its calls are answered on.
+    interactive ? "--interactive=true" : "--interactive=false",
+    // Isolation tier (ADR 0064). Placed before the image so it is
+    // part of the `docker run` option space, never parsed as the image name.
+    // The startup probe has already confirmed the daemon knows
+    // this runtime; there is deliberately no fallback to the default here.
+    ...(layout.ociRuntime !== undefined
+      ? ["--runtime", layout.ociRuntime]
+      : []),
+    // Unprivileged. A container escape should not begin as root, and files
+    // written into the mounted workspace get an unprivileged owner.
+    "--user",
+    layout.user,
+    // No new privileges: blocks setuid binaries inside the image from elevating.
+    "--security-opt",
+    "no-new-privileges",
+    // Drop every Linux capability. A script needs none of them; leaving even
+    // CAP_NET_RAW or CAP_CHOWN available is gratuitous attack surface.
+    "--cap-drop",
+    "ALL",
+    // Read-only root filesystem. The image cannot be modified, so nothing can be
+    // planted for a later run and no package manager can write.
+    "--read-only",
+    // A writable /tmp is still needed (interpreters use it), so it is a bounded
+    // tmpfs — in memory, size-capped, gone when the container exits. `noexec`
+    // stops a script from writing a binary there and running it.
+    "--tmpfs",
+    `/tmp:rw,noexec,nosuid,size=${request.limits.tmpfsMb}m`,
+    // Network off by default. This is the single most important flag: a script
+    // with network access can exfiltrate the workspace it was given to analyse.
+    // `bridge` here is only reachable when the operator enabled network AND
+    // (outside production) accepted an unbounded egress, or configured the
+    // allowlist the prod gate requires — enforcement of that list
+    // lives in the egress proxy / network policy, not in this flag.
+    "--network",
+    request.network === "none" ? "none" : "bridge",
+    // Memory ceiling. Without it one script can push the host into swap or OOM.
+    "--memory",
+    `${request.limits.memoryMb}m`,
+    // Disable swap by matching the swap limit to the memory limit: a script that
+    // exceeds memory should fail fast, not degrade the host by swapping.
+    "--memory-swap",
+    `${request.limits.memoryMb}m`,
+    "--cpus",
+    String(request.limits.cpus),
+    // Process ceiling, so a fork bomb hits a limit rather than the host's PID
+    // space.
+    "--pids-limit",
+    String(request.limits.pids),
+    // Only this assistant's workspace is visible, and it is the only writable
+    // path. The isolation boundary of the whole feature is this one mount.
+    "--volume",
+    `${request.workspacePath}:${layout.workdir}:rw`,
+    "--workdir",
+    layout.workdir,
+    // An empty environment. Inheriting the host environment would hand the
+    // script every secret the server process holds.
+    "--env",
+    "HOME=/tmp",
+    "--env",
+    "PATH=/usr/local/bin:/usr/bin:/bin",
+    // Interpreters buffer stdout when it is not a TTY; unbuffered output means a
+    // timeout still yields the output produced so far instead of nothing.
+    "--env",
+    "PYTHONUNBUFFERED=1",
+    // No writes to __pycache__ in the (read-only) image, and no stray files in
+    // the mounted workspace.
+    "--env",
+    "PYTHONDONTWRITEBYTECODE=1",
+    // The allowlist the operator configured, visible to the script so a blocked
+    // request fails with "not on the allowlist" rather than a silent timeout.
+    // Informational only — the container cannot widen it, and enforcement is
+    // external.
+    ...(request.network !== "none" && layout.networkAllowlist !== undefined
+      ? [
+          "--env",
+          `ATF_SANDBOX_EGRESS_ALLOWLIST=${layout.networkAllowlist}`,
+        ]
+      : []),
+    layout.image,
+    INTERPRETER_BINARIES[request.interpreter],
+    scriptInContainer,
+    // Arguments are separate argv entries, never concatenated into a shell
+    // string, so quoting and injection do not arise.
+    ...request.args,
+  ];
 }
 
 /**

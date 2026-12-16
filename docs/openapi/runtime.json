@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Aiperator Trust Fabric Runtime",
-    "version": "0.37.0",
+    "version": "0.38.0",
     "description": "The ATF Runtime is the OpenAI-compatible inference and orchestration plane: chat/responses, assistants, flows, jobs, RAG, memory, optimizer, monitoring, admin and security APIs. The path inventory in this document is generated from the real router tree at request time; conditional groups carry an `x-enabled-when` extension. Endpoints are only mounted when their configuration condition holds."
   },
   "servers": [
@@ -651,6 +651,52 @@
         ],
         "summary": "Anthropic Messages API (anthropic-version 2023-06-01) over the chat pipeline: flows and PROXY_MODELS pass-through models, JSON or SSE (message_start … message_stop). Authenticates with Authorization: Bearer or x-api-key. Optimisation fields the gateway cannot honour (thinking, cache_control, top_k, metadata, unknown fields) are left out and named in the X-ATF-Ignored-Fields response header; container, mcp_servers, server tools and structured outputs are a 400 naming the field. POST /v1/messages/count_tokens estimates input tokens (ADR 0038)",
         "operationId": "post__v1_messages_count_tokens",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/ag-ui": {
+      "post": {
+        "tags": [
+          "Inference"
+        ],
+        "summary": "AG-UI 1.0 protocol endpoint over the chat pipeline: RunAgentInput in, SSE event stream out (RUN_STARTED … TEXT_MESSAGE_* … RUN_FINISHED/RUN_ERROR). The flow or pass-through model is selected via forwardedProps.model; threadId maps to the conversation thread. Approval decisions are never made in-band — they stay with the approval API (ADR 0072)",
+        "operationId": "post__v1_ag_ui",
         "requestBody": {
           "required": true,
           "content": {
@@ -7228,6 +7274,42 @@
         ]
       }
     },
+    "/monitoring/approval-rules": {
+      "get": {
+        "tags": [
+          "Monitoring"
+        ],
+        "summary": "Monitoring, audit and observability endpoint",
+        "operationId": "get__monitoring_approval_rules",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/monitoring/approvals/{id}/widget": {
       "get": {
         "tags": [
@@ -10473,6 +10555,52 @@
             }
           }
         },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/admin/flows/{id}/aibom": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Administrative endpoint",
+        "operationId": "get__admin_flows_id_aibom",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",

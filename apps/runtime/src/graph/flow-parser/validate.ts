@@ -23,6 +23,7 @@ import { DATA_CLASSES } from "../../types/flow.js";
 import { defaultNodeHandlerRegistry } from "../node-handler-registry.js";
 import { getModelCapabilities } from "../model-capabilities.js";
 import { describeQuarantineSchemaIssues } from "../quarantine.js";
+import { NodeApprovalEntrySchema } from "../approver-rule.js";
 
 // ---------------------------------------------------------------------------
 // Validation Error Type
@@ -1119,6 +1120,34 @@ export const FlowNodeSchema: z.ZodType<FlowNode> = z
 						message: "fallbackNodeId must be a string (a node id in this flow)",
 					});
 				}
+			}
+		}
+		// `config.requiresApproval` is cross-cutting too (ADR 0060): the classic
+		// string form and the per-tool rule form `{ tool, approval }` are both
+		// valid, everything else is a typo that would silently gate nothing —
+		// the node would run its consequential tool unapproved. Validated
+		// against the shared schema so the parser and the gate never disagree.
+		const rawRequiresApproval = (node.config as Record<string, unknown> | undefined)
+			?.requiresApproval;
+		if (rawRequiresApproval !== undefined) {
+			if (!Array.isArray(rawRequiresApproval)) {
+				ctx.addIssue({
+					code: z.ZodIssueCode.custom,
+					path: ["config", "requiresApproval"],
+					message:
+						'requiresApproval must be an array of tool patterns ("tool") or rules ({ tool, approval: { approvers } })',
+				});
+			} else {
+				rawRequiresApproval.forEach((entry, i) => {
+					const parsed = NodeApprovalEntrySchema.safeParse(entry);
+					if (parsed.success) return;
+					ctx.addIssue({
+						code: z.ZodIssueCode.custom,
+						path: ["config", "requiresApproval", i],
+						message:
+							'invalid requiresApproval entry (expected "tool" or { tool, approval: { approvers: "self" | "other" | { min: 2..5 }, scope? } } )',
+					});
+				});
 			}
 		}
 

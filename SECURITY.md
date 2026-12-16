@@ -39,24 +39,61 @@ There is no bug bounty program.
 
 ## Supported versions
 
+### Product support period
+
+The support-period model below implements [ADR 0062](docs/adr/0062-support-period-and-vulnerability-handling.md).
+From 1.0.0, ATF has a support period of **at least five years from the date of purchase**.
+The end date (month and year) is stated in the sales documents at the time of purchase,
+as required for products with digital elements under the Cyber Resilience Act.
+
+Every release, tag and attested release artifact stays available for at least ten years
+after it was issued, or until the end of the support period if that is later.
+
+During the support period, **security fixes ship in the latest release and upgrading to
+it is free of charge**. We do not patch old versions by default: the way to get a fix on
+a supported version is to move to the newest release, and [ADR 0062](docs/adr/0062-support-period-and-vulnerability-handling.md)
+gates every breaking change (upgrade guide section, pre-upgrade check, release-notes
+note) so that moving involves no undocumented steps and no additional cost. Exceptions
+are the maintenance windows below and any designated LTS release.
+
 ### Before 1.0
 
-ATF is pre-1.0. Only the latest commit on `main` receives security fixes. Tags mark releases
-but are not maintained branches: a fix ships on `main` and in the next tag, never as a patch to
-an earlier one. This table will gain rows if that changes.
+ATF is pre-1.0. The **two most recent minor releases** are supported; a minor release
+stops being supported 90 days after the next minor release ships. Fixes land on the
+`release/X.Y` branch of each supported minor and ship as patch releases from it.
 
 | Version | Supported |
 | --- | --- |
-| `main` | Yes |
-| Tagged releases, including `v0.37.0` | Only through the next tag |
+| `main` | Yes (development branch, not a support channel) |
+| Latest minor (currently `0.38.0`) | Yes |
+| Previous minor | Yes, until 90 days after the next minor ships |
+| Older minors | No — upgrade to a supported minor |
 
 ### From 1.0.0
 
-The latest minor release receives all fixes. The previous minor receives security fixes for 90 days after the next minor is released. Patch releases are cut from a maintenance branch `release/X.Y`.
+The latest minor release receives all fixes, per the product support period above. The
+previous minor additionally receives security fixes for 90 days after the next minor is
+released, as patch releases cut from its maintenance branch `release/X.Y`.
 
 | Version | Supported |
 | --- | --- |
-| 1.0.x | Yes (from release) |
+| Latest minor | Yes (product support period) |
+| Previous minor | Security fixes for 90 days after the next minor |
+| Designated LTS minor | — none designated yet; the maintainers may designate one LTS minor per calendar year, with its own patch cadence and LTS end date recorded here |
+
+## Regulatory reporting
+
+ATF is a product with digital elements under Regulation (EU) 2024/2847 (Cyber Resilience
+Act). When a vulnerability in ATF is actively exploited, or a security incident has an
+impact on the security of the product, the manufacturer reports through ENISA's Single
+Reporting Platform to the coordinating CSIRT of its main establishment — deadlines: 24
+hours for the early warning, 72 hours for the vulnerability notification, and a final
+report within 14 days of a corrective measure being available (actively exploited
+vulnerabilities) or one month of the notification (severe incidents). The process, roles
+and templates are in [docs/runbooks/vulnerability-reporting.md](docs/runbooks/vulnerability-reporting.md).
+Please report vulnerabilities in ATF to us through the channels at the top of this
+document. The CSIRT path above is the manufacturer's own regulatory duty; it does not
+replace or restrict any reporting right researchers have under the CRA.
 
 ## Scope
 

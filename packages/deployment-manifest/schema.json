@@ -1,0 +1,306 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "apiVersion": {
+      "type": "string",
+      "const": "atf.dev/v1alpha1"
+    },
+    "profile": {
+      "type": "string",
+      "enum": [
+        "production",
+        "staging",
+        "dev"
+      ]
+    },
+    "preset": {
+      "type": "string",
+      "enum": [
+        "dev",
+        "secure",
+        "regulated",
+        "regulated-multitenant",
+        "trust-proxy",
+        "performance"
+      ]
+    },
+    "tenancy": {
+      "default": {
+        "mode": "single",
+        "issuerTenants": {}
+      },
+      "type": "object",
+      "properties": {
+        "mode": {
+          "default": "single",
+          "type": "string",
+          "enum": [
+            "single",
+            "multi"
+          ]
+        },
+        "issuerTenants": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "identity": {
+      "default": {
+        "audiences": {}
+      },
+      "type": "object",
+      "properties": {
+        "oidcIssuer": {
+          "type": "string",
+          "format": "uri"
+        },
+        "audiences": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "services": {
+      "default": {
+        "runtime": {
+          "replicas": 1
+        },
+        "gate": [],
+        "search": {
+          "replicas": 1
+        },
+        "extract": {
+          "replicas": 1,
+          "converter": "local"
+        }
+      },
+      "type": "object",
+      "properties": {
+        "runtime": {
+          "default": {
+            "replicas": 1
+          },
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "format": "uri"
+            },
+            "replicas": {
+              "default": 1,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        "gate": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "url": {
+                "type": "string",
+                "format": "uri"
+              },
+              "configDir": {
+                "type": "string",
+                "minLength": 1
+              },
+              "transactionAudience": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "search": {
+          "default": {
+            "replicas": 1
+          },
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "format": "uri"
+            },
+            "replicas": {
+              "default": 1,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        "extract": {
+          "default": {
+            "replicas": 1,
+            "converter": "local"
+          },
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "format": "uri"
+            },
+            "replicas": {
+              "default": 1,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "converter": {
+              "default": "local",
+              "type": "string",
+              "enum": [
+                "local",
+                "isolated"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "tls": {
+      "default": {
+        "mode": "terminated-by-proxy"
+      },
+      "type": "object",
+      "properties": {
+        "mode": {
+          "default": "terminated-by-proxy",
+          "type": "string",
+          "enum": [
+            "terminated-by-proxy",
+            "native",
+            "spiffe"
+          ]
+        },
+        "certFile": {
+          "type": "string",
+          "minLength": 1
+        },
+        "keyFile": {
+          "type": "string",
+          "minLength": 1
+        },
+        "clientCaFile": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "keys": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "evidence": {
+          "type": "string",
+          "pattern": "^(file:\\S+|env:[A-Z_][A-Z0-9_]*)$"
+        },
+        "receipts": {
+          "type": "string",
+          "pattern": "^(file:\\S+|env:[A-Z_][A-Z0-9_]*)$"
+        },
+        "transaction": {
+          "type": "string",
+          "pattern": "^(file:\\S+|env:[A-Z_][A-Z0-9_]*)$"
+        }
+      }
+    },
+    "providers": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "openai",
+              "google",
+              "ollama",
+              "azure",
+              "bedrock",
+              "anthropic"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1
+          },
+          "region": {
+            "type": "string",
+            "minLength": 1
+          },
+          "apiKey": {
+            "type": "string",
+            "pattern": "^(file:\\S+|env:[A-Z_][A-Z0-9_]*)$"
+          }
+        },
+        "required": [
+          "name",
+          "protocol"
+        ]
+      }
+    },
+    "overrides": {
+      "default": {},
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "enum": [
+          "runtime",
+          "search",
+          "extract",
+          "gate"
+        ]
+      },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "required": [
+    "apiVersion",
+    "profile"
+  ]
+}

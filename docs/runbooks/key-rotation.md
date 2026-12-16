@@ -118,6 +118,26 @@ verifiability of **historical** anchors:
 4. Verify: `GET /monitoring/audit/verify` must report the chain valid against
    the current anchor.
 
+## TSA trust anchors (`TSA_TRUST_ANCHORS_FILE`)
+
+The PEM bundle of TSA certificates that RFC 3161 anchor stamps must chain to
+(ADR 0068). Rotating it must keep **historical** stamps verifiable:
+
+1. Before rotating, archive the current bundle next to the anchor file —
+   a stored stamp is only verifiable while its issuing CA is in some bundle
+   the verifier is given.
+2. Add the new CA certificate to the bundle (keep the old one), restart
+   Runtime. New stamps chain to the new CA; old stamps still verify.
+3. Remove the old CA only after every token signed by it is older than the
+   audit retention window, or keep it indefinitely — an extra trusted CA in
+   the bundle costs nothing but must be a deliberate grant.
+4. If the TSA's signing certificate (not the CA) rotates, nothing changes
+   here: verification chains to the CA, and the signer's validity is checked
+   against the token's `genTime`, not today.
+
+See [running-your-own-tsa.md](running-your-own-tsa.md) for operating the TSA
+itself.
+
 ## Evidence chain (`EVIDENCE_SIGNING_KEY`)
 `EVIDENCE_SIGNING_KEY` is the Ed25519 key (PEM PKCS#8, or a base64 32-byte seed)
 that signs audit anchors, evidence bundles and — unless

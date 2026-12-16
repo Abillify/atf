@@ -33,8 +33,16 @@ export function createEngineDetection(deps: {
   pool: Pool;
   logger: pino.Logger;
   hnswIterativeScan: HnswIterativeScanMode;
+  /**
+   * Whether tenant row-level security is enabled (ADR 0061). When
+   * RLS is on and pgvector cannot do iterative scans (< 0.8), the tenant
+   * policy filters *after* the ANN index scan, so recall can drop for small
+   * tenants — surfaced as an extra startup warning next to the generic
+   * < 0.8 notice. Defaults to true (fail-toward-warning).
+   */
+  tenantRlsEnabled?: boolean;
 }): EngineDetection {
-  const { pool, logger, hnswIterativeScan } = deps;
+  const { pool, logger, hnswIterativeScan, tenantRlsEnabled = true } = deps;
 
   // ── BM25 extension detection (Req 4.7, task 6.9) ─────────────────────────
   // FTS_RANKER=bm25 is honoured only when a BM25 extension is actually
@@ -176,6 +184,18 @@ export function createEngineDetection(deps: {
           { version },
           "pgvector < 0.8: hnsw.iterative_scan is unavailable; iterative scans disabled (selective filters may return fewer than `limit` hits)",
         );
+        // (ADR 0061): with tenant RLS enabled the policy predicate
+        // is applied after the HNSW index scan. Without iterative_scan the
+        // planner stops at the first `limit` index rows and then drops the
+        // ones belonging to other tenants, so a small tenant can see fewer
+        // than `limit` hits even when more match. Operators need to know
+        // this is a recall risk, not just a tuning nicety.
+        if (tenantRlsEnabled) {
+          logger.warn(
+            { version },
+            "tenant RLS is enabled and pgvector < 0.8: RLS filters after the index scan; recall may drop for small tenants",
+          );
+        }
       }
       return pgvectorSupportsIterativeScan;
     } catch (err) {

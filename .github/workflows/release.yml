@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       version: ${{ steps.guard.outputs.version }}
+      release-branch: ${{ steps.guard.outputs.release_branch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -31,33 +32,59 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
+          # Release workflows must never read build state from the Actions
+          # cache (cache poisoning: ADR 0062 supply-chain hardening).
+          no-cache: true
 
       - id: guard
-        name: Enforce exact SHA, main ancestry, package version, and successful CI
+        name: Enforce exact SHA, branch ancestry, package version, and successful CI
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-list -n 1 "$GITHUB_REF_NAME")" = "$GITHUB_SHA"
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
           version="$(bun -e 'console.log((await Bun.file("package.json").json()).version)')"
           test "$GITHUB_REF_NAME" = "v$version"
+
+          # A release is tagged either on main, or on the maintenance branch
+          # release/X.Y whose minor matches the tag (ADR 0062: pre-1.0 minors
+          # and designated LTS minors get patch releases from their branch).
+          # The ancestry and CI checks then run against that branch instead of
+          # main — nothing else in this workflow changes for a maintenance
+          # release, and a 0.37.x fix cannot hide behind release/0.36. main is
+          # preferred: a SHA that is on main is a main release, even if some
+          # maintenance branch also descends from it.
+          minor="$(printf '%s' "$version" | cut -d. -f1,2)"
+          ci_branch="main"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            for ref in $(git for-each-ref --format='%(refname)' "refs/remotes/origin/release/$minor"); do
+              if git merge-base --is-ancestor "$GITHUB_SHA" "$ref"; then
+                ci_branch="release/$minor"
+              fi
+            done
+            if [ "$ci_branch" != "release/$minor" ]; then
+              echo "$GITHUB_SHA is on neither origin/main nor origin/release/$minor." >&2
+              exit 1
+            fi
+            echo "Maintenance release: $GITHUB_SHA is on origin/$ci_branch"
+          fi
 
           ci_ok=false
           for attempt in $(seq 1 30); do
             if test "$(gh api --method GET \
               "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-              -f branch=main -f event=push -f per_page=100 \
+              -f branch="$ci_branch" -f event=push -f per_page=100 \
               --jq ".workflow_runs | any(.head_sha == \"$GITHUB_SHA\" and .status == \"completed\" and .conclusion == \"success\")")" = true; then
               ci_ok=true
               break
             fi
-            echo "Waiting for successful CI push run for $GITHUB_SHA (attempt $attempt/30)"
+            echo "Waiting for successful CI push run for $GITHUB_SHA on $ci_branch (attempt $attempt/30)"
             sleep 20
           done
           test "$ci_ok" = true
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'release_branch=%s\n' "$ci_branch" >> "$GITHUB_OUTPUT"
 
       - name: Verify public release tree with confidential rules
         env:
@@ -92,6 +119,9 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
+          # Release workflows must never read build state from the Actions
+          # cache (cache poisoning: ADR 0062 supply-chain hardening).
+          no-cache: true
       - run: bun install --frozen-lockfile
       # The desktop outpost's Rust crates belong in the SBOM like the npm
       # packages (CI generates the reference the same way).
@@ -125,6 +155,9 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
+          # Release workflows must never read build state from the Actions
+          # cache (cache poisoning: ADR 0062 supply-chain hardening).
+          no-cache: true
       - name: Build and extract final-target inventories
         run: >-
           bun run supply-chain:images --output-dir "$GITHUB_WORKSPACE/release/quickstart-images-linux-x64-${GITHUB_SHA}"
@@ -188,7 +221,10 @@ jobs:
           sbom: false
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign image (keyless)
-        run: cosign sign --yes "${{ env.IMAGE }}@${{ steps.push.outputs.digest }}"
+        env:
+          IMAGE_REF: ${{ env.IMAGE }}
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "${IMAGE_REF}@${IMAGE_DIGEST}"
       - name: Attest SLSA build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -229,11 +265,15 @@ jobs:
           sudo install trivy /usr/local/bin/trivy
           trivy --version
       - name: Generate image license SBOM (CycloneDX)
+        env:
+          IMAGE_REF: ${{ env.IMAGE }}
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+          SERVICE: ${{ matrix.service }}
         run: >-
           trivy image --scanners license --format cyclonedx
-          --output atf-${{ matrix.service }}-licenses.cdx.json
+          --output "atf-${SERVICE}-licenses.cdx.json"
           --slow --timeout 20m
-          "${{ env.IMAGE }}@${{ steps.push.outputs.digest }}"
+          "${IMAGE_REF}@${IMAGE_DIGEST}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-image-licenses-${{ matrix.service }}-${{ github.sha }}
@@ -261,12 +301,19 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
+          # Release workflows must never read build state from the Actions
+          # cache (cache poisoning: ADR 0062 supply-chain hardening).
+          no-cache: true
       - name: Re-assert release guard
+        env:
+          RELEASE_BRANCH: ${{ needs.guard.outputs.release-branch }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-list -n 1 "$GITHUB_REF_NAME")" = "$GITHUB_SHA"
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          # Same branch rule as the guard job: main, or the release/X.Y branch
+          # the maintenance release was tagged on (ADR 0062).
+          git merge-base --is-ancestor "$GITHUB_SHA" "origin/$RELEASE_BRANCH"
           test "$GITHUB_REF_NAME" = "v$(bun -e 'console.log((await Bun.file("package.json").json()).version)' )"
       # The atf-verify binary below bundles workspace packages and npm
       # dependencies (zod, @atf/canonical-json, @atf/security-kit); without an
@@ -346,7 +393,9 @@ jobs:
       #  --certificate-oidc-issuer https://token.actions.githubusercontent.com`.
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign Helm chart (keyless)
-        run: cosign sign --yes "ghcr.io/abillify/charts/atf@${{ steps.helm.outputs.digest }}"
+        env:
+          CHART_DIGEST: ${{ steps.helm.outputs.digest }}
+        run: cosign sign --yes "ghcr.io/abillify/charts/atf@${CHART_DIGEST}"
       - name: Attest Helm chart provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -370,6 +419,21 @@ jobs:
             staging/bundle/atf-verify-darwin-x64
             staging/bundle/atf-verify-darwin-arm64
             staging/bundle/atf-verify-windows-x64.exe
+      # ADR 0062: every release ships its VEX document. The curated statements
+      # under security/vex/ merge into one OpenVEX 0.2.0 document named after
+      # the tag; it is uploaded as a release asset below and attested here,
+      # with the document itself as both subject and predicate (predicateType
+      # https://openvex.dev/ns/v0.2.0 — the type go-vex/vexctl writes, see
+      # openvex/go-vex pkg/attestation/predicate.go). Verify with
+      # `gh attestation verify atf-vex-<tag>.json --repo Abillify/atf`.
+      - name: Build the release VEX document
+        run: bun run vex -- --output "atf-vex-${GITHUB_REF_NAME}.json"
+      - name: Attest the VEX document
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: "atf-vex-${{ github.ref_name }}.json"
+          predicate-type: "https://openvex.dev/ns/v0.2.0"
+          predicate-path: "atf-vex-${{ github.ref_name }}.json"
       # The release notes are the version's own CHANGELOG section, not an
       # auto-generated list of pull requests. A missing or empty section fails
       # the job before anything is published.
@@ -400,6 +464,7 @@ jobs:
             --notes-file release-notes.md \
             "atf-supply-chain-${GITHUB_REF_NAME}-${GITHUB_SHA}.tar.gz" \
             "atf-supply-chain-${GITHUB_REF_NAME}-${GITHUB_SHA}.tar.gz.sha256" \
+            "atf-vex-${GITHUB_REF_NAME}.json" \
             "staging/bundle/atf-verify-linux-x64" \
             "staging/bundle/atf-verify-linux-arm64" \
             "staging/bundle/atf-verify-darwin-x64" \

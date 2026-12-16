@@ -415,6 +415,50 @@ describe("monitoring findings", () => {
     ).toBe(true);
   });
 
+  test("native TLS downgrades a plaintext server.publicUrl to a warning", () => {
+    // ADR 0070 (a): with the Gate terminating TLS itself, every
+    // connection it accepts is encrypted, so the cleartext-on-the-wire finding
+    // no longer applies — only the wrong advertised scheme does. This is what
+    // lets MCPGATE_ENV=production run without a proxy in front.
+    const cfg = goodConfig({
+      server: {
+        allowedHosts: ["mcpgate.internal"],
+        metrics: { enabled: true, token: "a".repeat(40) },
+        outbound: { allowedHosts: ["api.example.com"] },
+        publicUrl: "http://mcpgate.internal:7500",
+        tls: { certFile: "/etc/atf/tls/tls.crt", keyFile: "/etc/atf/tls/tls.key" },
+      },
+    });
+    const fatal = fatalsIn(cfg);
+    expect(fatal.some((m) => m.includes("server.publicUrl"))).toBe(false);
+    const warn = checkProductionReadiness(cfg, "production").warnings;
+    expect(
+      warn.some(
+        (m) =>
+          m.includes("server.publicUrl") &&
+          m.includes("terminates TLS natively") &&
+          m.includes("https://"),
+      ),
+    ).toBe(true);
+  });
+
+  test("native TLS with an https server.publicUrl is clean", () => {
+    const cfg = goodConfig({
+      server: {
+        allowedHosts: ["mcpgate.internal"],
+        metrics: { enabled: true, token: "a".repeat(40) },
+        outbound: { allowedHosts: ["api.example.com"] },
+        publicUrl: "https://mcpgate.internal:7500",
+        tls: { certFile: "/etc/atf/tls/tls.crt", keyFile: "/etc/atf/tls/tls.key" },
+      },
+    });
+    const report = checkProductionReadiness(cfg, "production");
+    expect(report.fatal.some((m) => m.includes("server.publicUrl"))).toBe(false);
+    expect(report.warnings.some((m) => m.includes("server.publicUrl"))).toBe(
+      false,
+    );
+  });
+
   test("an empty monitoring.oidc.requiredGroups warns in production", () => {
     const cfg = goodConfig({
       monitoring: {
@@ -1259,6 +1303,96 @@ describe("approver separation gate", () => {
         message.includes("requireDifferentApprover"),
       ),
     ).toBe(false);
+  });
+});
+
+describe("approval-token signing gate (ADR 0063)", () => {
+  const approvalPolicies = {
+    defaultEffect: "allow",
+    rules: [{ effect: "approval", match: { tool: "orders_delete" } }],
+    approval: { secret: "a".repeat(32) },
+  };
+  const hmacFinding = (messages: string[]): boolean =>
+    messages.some((message) =>
+      message.includes("policies.approval.signingKey is unset"),
+    );
+
+  test("is fatal in production while approval rules exist and no signing key is set", () => {
+    const report = checkProductionReadiness(
+      goodConfig({ policies: approvalPolicies }),
+      "production",
+      {},
+    );
+    expect(hmacFinding(report.fatal)).toBe(true);
+    expect(
+      report.fatal.some((message) =>
+        message.includes("not supported in production since 0.38"),
+      ),
+    ).toBe(true);
+  });
+
+  test("is fatal when defaultEffect itself is approval", () => {
+    const report = checkProductionReadiness(
+      goodConfig({
+        policies: { defaultEffect: "approval", rules: [], approval: {} },
+      }),
+      "production",
+      {},
+    );
+    expect(hmacFinding(report.fatal)).toBe(true);
+  });
+
+  test("the MCPGATE_APPROVAL_SIGNING_KEY environment satisfies the gate", () => {
+    const report = checkProductionReadiness(
+      goodConfig({ policies: approvalPolicies }),
+      "production",
+      { MCPGATE_APPROVAL_SIGNING_KEY: "-----BEGIN PRIVATE KEY-----\nfake\n" },
+    );
+    expect(hmacFinding(report.fatal)).toBe(false);
+    expect(hmacFinding(report.warnings)).toBe(false);
+  });
+
+  test("a configured signingKey in the policy satisfies the gate", () => {
+    const report = checkProductionReadiness(
+      goodConfig({
+        policies: {
+          ...approvalPolicies,
+          approval: { secret: "a".repeat(32), signingKey: "k".repeat(64) },
+        },
+      }),
+      "production",
+      {},
+    );
+    expect(hmacFinding(report.fatal)).toBe(false);
+  });
+
+  test("warns outside production and names the 1.0.0 removal", () => {
+    const report = checkProductionReadiness(
+      goodConfig({ policies: approvalPolicies }),
+      "development",
+      {},
+    );
+    expect(hmacFinding(report.fatal)).toBe(false);
+    expect(
+      report.warnings.some(
+        (message) =>
+          hmacFinding([message]) &&
+          message.includes("deprecated outside production") &&
+          message.includes("removed in 1.0.0"),
+      ),
+    ).toBe(true);
+  });
+
+  test("stays silent when no approval rule exists", () => {
+    const report = checkProductionReadiness(
+      goodConfig({
+        policies: { defaultEffect: "allow", rules: [], approval: {} },
+      }),
+      "production",
+      {},
+    );
+    expect(hmacFinding(report.fatal)).toBe(false);
+    expect(hmacFinding(report.warnings)).toBe(false);
   });
 });
 

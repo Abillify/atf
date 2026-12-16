@@ -54,6 +54,13 @@ beforeEach(() => {
   delete process.env.TRANSACTION_SIGNING_KEY;
   delete process.env.INPUT_GUARDRAIL_MODEL_FAIL_MODE;
   delete process.env.INPUT_GUARDRAIL_MAX_CHARS;
+  delete process.env.TLS_CERT_FILE;
+  delete process.env.TLS_KEY_FILE;
+  delete process.env.TLS_CLIENT_CA_FILE;
+  delete process.env.TLS_CLIENT_CERT_FILE;
+  delete process.env.TLS_CLIENT_KEY_FILE;
+  delete process.env.TLS_CA_FILE;
+  delete process.env.TLS_ALLOWED_SPIFFE_IDS;
   // Keep configuration tests independent of the repository's flows/mcp.yaml.
   // The loader uses ./flows by default, which is intentionally populated in
   // production and would otherwise add real MCP servers to these env tests.
@@ -1345,5 +1352,297 @@ describe("COMPLIANCE_POLICY_REQUIRED", () => {
     expect(loadConfig().compliancePolicyRequired).toBe(true);
     process.env.COMPLIANCE_POLICY_REQUIRED = "false";
     expect(loadConfig().compliancePolicyRequired).toBe(false);
+  });
+});
+
+describe("MEMORY_CAPTURE_ON_TAINT (ADR 0063)", () => {
+  test("defaults to skip in every operational profile", () => {
+    delete process.env.MEMORY_CAPTURE_ON_TAINT;
+    for (const appEnv of ["development", "staging", "production"]) {
+      process.env.APP_ENV = appEnv;
+      expect(loadConfig().memoryCaptureOnTaint).toBe("skip");
+    }
+  });
+
+  test("allow remains explicitly settable", () => {
+    process.env.MEMORY_CAPTURE_ON_TAINT = "allow";
+    process.env.APP_ENV = "production";
+    expect(loadConfig().memoryCaptureOnTaint).toBe("allow");
+  });
+
+  test("rejects an unknown value", () => {
+    process.env.MEMORY_CAPTURE_ON_TAINT = "maybe";
+    const { stderrOutput } = expectConfigFailure();
+    expect(stderrOutput.join("")).toContain("MEMORY_CAPTURE_ON_TAINT");
+  });
+});
+
+describe("TAINT_AGENT_HARNESS (ADR 0063)", () => {
+  test("defaults to on in production, off elsewhere; explicit values win", () => {
+    delete process.env.TAINT_AGENT_HARNESS;
+    delete process.env.ATF_PROFILE;
+    process.env.APP_ENV = "development";
+    expect(loadConfig().taintAgentHarness).toBe("off");
+    process.env.APP_ENV = "production";
+    expect(loadConfig().taintAgentHarness).toBe("on");
+    process.env.TAINT_AGENT_HARNESS = "off";
+    expect(loadConfig().taintAgentHarness).toBe("off");
+    process.env.APP_ENV = "development";
+    process.env.TAINT_AGENT_HARNESS = "on";
+    expect(loadConfig().taintAgentHarness).toBe("on");
+  });
+
+  test("rejects an unknown value", () => {
+    process.env.TAINT_AGENT_HARNESS = "maybe";
+    const { stderrOutput } = expectConfigFailure();
+    expect(stderrOutput.join("")).toContain("TAINT_AGENT_HARNESS");
+  });
+});
+
+describe("APPROVAL_LINK_CONFIRM (ADR 0063)", () => {
+  test("defaults to true so a link prefetch cannot approve", () => {
+    // The two-step confirmation page is the secure default in every profile;
+    // only an explicit false restores the one-click decision flow.
+    delete process.env.APPROVAL_LINK_CONFIRM;
+    expect(loadConfig().approvalLinkConfirm).toBe(true);
+    process.env.APPROVAL_LINK_CONFIRM = "false";
+    expect(loadConfig().approvalLinkConfirm).toBe(false);
+    process.env.APPROVAL_LINK_CONFIRM = "true";
+    expect(loadConfig().approvalLinkConfirm).toBe(true);
+  });
+});
+
+// (ADR 0070): opt-in server TLS with the same variable contract as
+// Search/Extract — cert+key switch the listener to HTTPS, the client CA
+// additionally requires mTLS. A half-configured listener must fail startup.
+describe("server TLS (ADR 0070)", () => {
+  test("tls is null without any TLS variables (plain HTTP default)", () => {
+    expect(loadConfig().tls).toBeNull();
+  });
+
+  test("treats empty TLS values as unset", () => {
+    process.env.TLS_CERT_FILE = "";
+    process.env.TLS_KEY_FILE = "  ";
+    expect(loadConfig().tls).toBeNull();
+  });
+
+  test("reads cert and key into the tls config", () => {
+    const config = expectConfigSuccess({
+      TLS_CERT_FILE: "/etc/tls/server.crt",
+      TLS_KEY_FILE: "/etc/tls/server.key",
+    });
+    expect(config.tls).toEqual({
+      certFile: "/etc/tls/server.crt",
+      keyFile: "/etc/tls/server.key",
+    });
+  });
+
+  test("reads TLS_CLIENT_CA_FILE for mTLS client verification", () => {
+    const config = expectConfigSuccess({
+      TLS_CERT_FILE: "/etc/tls/server.crt",
+      TLS_KEY_FILE: "/etc/tls/server.key",
+      TLS_CLIENT_CA_FILE: "/etc/tls/client-ca.pem",
+    });
+    expect(config.tls).toEqual({
+      certFile: "/etc/tls/server.crt",
+      keyFile: "/etc/tls/server.key",
+      clientCaFile: "/etc/tls/client-ca.pem",
+    });
+  });
+
+  test("refuses TLS_CERT_FILE without TLS_KEY_FILE", () => {
+    const { stderrOutput } = expectConfigFailure({
+      TLS_CERT_FILE: "/etc/tls/server.crt",
+    });
+    expect(stderrOutput.join("")).toContain(
+      "TLS_CERT_FILE and TLS_KEY_FILE must be set together",
+    );
+  });
+
+  test("refuses TLS_KEY_FILE without TLS_CERT_FILE", () => {
+    const { stderrOutput } = expectConfigFailure({
+      TLS_KEY_FILE: "/etc/tls/server.key",
+    });
+    expect(stderrOutput.join("")).toContain(
+      "TLS_CERT_FILE and TLS_KEY_FILE must be set together",
+    );
+  });
+
+  // (ADR 0070 (d)): the Runtime listener (Bun.serve) cannot expose
+  // client-certificate identities, so a SPIFFE allowlist could never be
+  // enforced here. Configuring it must fail startup rather than imply a
+  // control that is silently inactive.
+  test("refuses TLS_ALLOWED_SPIFFE_IDS (not enforceable on Bun.serve)", () => {
+    const { stderrOutput } = expectConfigFailure({
+      TLS_CERT_FILE: "/etc/tls/server.crt",
+      TLS_KEY_FILE: "/etc/tls/server.key",
+      TLS_CLIENT_CA_FILE: "/etc/tls/client-ca.pem",
+      TLS_ALLOWED_SPIFFE_IDS: "spiffe://trust.example/ns/prod/sa/atf-gate",
+    });
+    expect(stderrOutput.join("")).toContain(
+      "TLS_ALLOWED_SPIFFE_IDS is not supported on the Runtime",
+    );
+  });
+
+  test("refuses TLS_ALLOWED_SPIFFE_IDS even without any other TLS variable", () => {
+    const { stderrOutput } = expectConfigFailure({
+      TLS_ALLOWED_SPIFFE_IDS: "spiffe://trust.example/ns/prod/sa/atf-gate",
+    });
+    expect(stderrOutput.join("")).toContain(
+      "TLS_ALLOWED_SPIFFE_IDS is not supported on the Runtime",
+    );
+  });
+
+  test("treats an empty TLS_ALLOWED_SPIFFE_IDS as unset", () => {
+    process.env.TLS_ALLOWED_SPIFFE_IDS = "   ";
+    expect(loadConfig().tls).toBeNull();
+  });
+});
+
+// (ADR 0070): client TLS for the Runtime's own outbound calls —
+// TLS_CLIENT_CERT_FILE + TLS_CLIENT_KEY_FILE present a client certificate
+// (mTLS SVID) to Gate/Search, TLS_CA_FILE trusts a private CA on top of the
+// platform roots. A half-configured client certificate must fail startup.
+describe("client TLS for egress (ADR 0070)", () => {
+  test("clientTls is null without any client TLS variables", () => {
+    expect(loadConfig().clientTls).toBeNull();
+  });
+
+  test("treats empty client TLS values as unset", () => {
+    process.env.TLS_CLIENT_CERT_FILE = "";
+    process.env.TLS_CLIENT_KEY_FILE = "  ";
+    process.env.TLS_CA_FILE = "";
+    expect(loadConfig().clientTls).toBeNull();
+  });
+
+  test("reads client cert, key and CA into the clientTls config", () => {
+    const config = expectConfigSuccess({
+      TLS_CLIENT_CERT_FILE: "/run/secrets/svid.pem",
+      TLS_CLIENT_KEY_FILE: "/run/secrets/svid-key.pem",
+      TLS_CA_FILE: "/etc/tls/workload-ca.pem",
+    });
+    expect(config.clientTls).toEqual({
+      clientCertFile: "/run/secrets/svid.pem",
+      clientKeyFile: "/run/secrets/svid-key.pem",
+      caCertFile: "/etc/tls/workload-ca.pem",
+    });
+  });
+
+  test("TLS_CA_FILE alone is valid (private CA, no client certificate)", () => {
+    const config = expectConfigSuccess({ TLS_CA_FILE: "/etc/tls/workload-ca.pem" });
+    expect(config.clientTls).toEqual({ caCertFile: "/etc/tls/workload-ca.pem" });
+  });
+
+  test("refuses TLS_CLIENT_CERT_FILE without TLS_CLIENT_KEY_FILE", () => {
+    const { stderrOutput } = expectConfigFailure({
+      TLS_CLIENT_CERT_FILE: "/run/secrets/svid.pem",
+    });
+    expect(stderrOutput.join("")).toContain(
+      "TLS_CLIENT_CERT_FILE and TLS_CLIENT_KEY_FILE must be set together",
+    );
+  });
+
+  test("refuses TLS_CLIENT_KEY_FILE without TLS_CLIENT_CERT_FILE", () => {
+    const { stderrOutput } = expectConfigFailure({
+      TLS_CLIENT_KEY_FILE: "/run/secrets/svid-key.pem",
+    });
+    expect(stderrOutput.join("")).toContain(
+      "TLS_CLIENT_CERT_FILE and TLS_CLIENT_KEY_FILE must be set together",
+    );
+  });
+});
+
+describe("SANDBOX_ISOLATION / SANDBOX_OCI_RUNTIME / SANDBOX_NETWORK_ALLOWLIST", () => {
+  test("defaults follow the operational profile (ADR 0064)", () => {
+    delete process.env.SANDBOX_ISOLATION;
+    process.env.APP_ENV = "development";
+    expect(loadConfig().sandboxIsolation).toBe("container");
+    process.env.APP_ENV = "production";
+    expect(loadConfig().sandboxIsolation).toBe("gvisor");
+  });
+
+  test("an explicit tier wins over the profile default", () => {
+    process.env.APP_ENV = "production";
+    process.env.SANDBOX_ISOLATION = "container";
+    expect(loadConfig().sandboxIsolation).toBe("container");
+    process.env.SANDBOX_ISOLATION = "kata";
+    expect(loadConfig().sandboxIsolation).toBe("kata");
+  });
+
+  test("an unknown tier is rejected", () => {
+    const { stderrOutput } = expectConfigFailure({ SANDBOX_ISOLATION: "firecracker" });
+    expect(stderrOutput.join("")).toContain("SANDBOX_ISOLATION");
+  });
+
+  test("the runtime override passes through and is name-shaped", () => {
+    process.env.SANDBOX_OCI_RUNTIME = "runsc-systrap";
+    expect(loadConfig().sandboxOciRuntime).toBe("runsc-systrap");
+    const { stderrOutput } = expectConfigFailure({
+      SANDBOX_OCI_RUNTIME: "runsc --debug /tmp/x",
+    });
+    expect(stderrOutput.join("")).toContain("SANDBOX_OCI_RUNTIME");
+  });
+
+  test("the allowlist passes through and must not be blank", () => {
+    process.env.SANDBOX_NETWORK_ALLOWLIST = "api.example.com,cdn.example.test";
+    expect(loadConfig().sandboxNetworkAllowlist).toBe(
+      "api.example.com,cdn.example.test",
+    );
+    const { stderrOutput } = expectConfigFailure({
+      SANDBOX_NETWORK_ALLOWLIST: "",
+    });
+    expect(stderrOutput.join("")).toContain("SANDBOX_NETWORK_ALLOWLIST");
+  });
+});
+
+describe("SANDBOX_MODE / SANDBOX_RUNNER_SOCKET / SANDBOX_RUNNER_TOKEN", () => {
+  test("the execution mode follows the operational profile (ADR 0064)", () => {
+    delete process.env.SANDBOX_MODE;
+    process.env.APP_ENV = "development";
+    expect(loadConfig().sandboxMode).toBe("direct");
+    process.env.APP_ENV = "production";
+    // Production never holds the daemon directly — the sidecar is the path.
+    expect(loadConfig().sandboxMode).toBe("runner");
+  });
+
+  test("an explicit mode wins over the profile default", () => {
+    process.env.APP_ENV = "production";
+    process.env.SANDBOX_MODE = "direct";
+    expect(loadConfig().sandboxMode).toBe("direct");
+    process.env.APP_ENV = "development";
+    process.env.SANDBOX_MODE = "runner";
+    expect(loadConfig().sandboxMode).toBe("runner");
+  });
+
+  test("an unknown mode is rejected", () => {
+    const { stderrOutput } = expectConfigFailure({ SANDBOX_MODE: "daemonless" });
+    expect(stderrOutput.join("")).toContain("SANDBOX_MODE");
+  });
+
+  test("the runner socket has a default and passes an override through", () => {
+    delete process.env.SANDBOX_RUNNER_SOCKET;
+    expect(loadConfig().sandboxRunnerSocket).toBe("/run/atf-sandbox/runner.sock");
+    process.env.SANDBOX_RUNNER_SOCKET = "/srv/atf/runner.sock";
+    expect(loadConfig().sandboxRunnerSocket).toBe("/srv/atf/runner.sock");
+  });
+
+  test("the runner token passes through and is read from a *_FILE (ADR 0040)", () => {
+    delete process.env.SANDBOX_RUNNER_TOKEN;
+    delete process.env.SANDBOX_RUNNER_TOKEN_FILE;
+    expect(loadConfig().sandboxRunnerToken).toBeUndefined();
+    process.env.SANDBOX_RUNNER_TOKEN = "tok";
+    expect(loadConfig().sandboxRunnerToken).toBe("tok");
+    // The *_FILE variant must resolve like every other runtime secret.
+    const dir = mkdtempSync(join(tmpdir(), "atf-runner-token-"));
+    try {
+      delete process.env.SANDBOX_RUNNER_TOKEN;
+      const file = join(dir, "token");
+      writeFileSync(file, "from-file\n");
+      process.env.SANDBOX_RUNNER_TOKEN_FILE = file;
+      expect(loadConfig().sandboxRunnerToken).toBe("from-file");
+    } finally {
+      delete process.env.SANDBOX_RUNNER_TOKEN_FILE;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -158,6 +158,53 @@
           "description": "Name of an existing kubernetes.io/tls Secret mounted at /etc/atf/tls; enables direct service TLS (TLS_CERT_FILE/TLS_KEY_FILE) and flips HTTP probes to HTTPS. See DEPLOYMENT.md.",
           "type": "string",
           "minLength": 1
+        },
+        "mtls": {
+          "description": "Require client certificates on the service listener (TLS_CLIENT_CA_FILE, ADR 0070) and switch the liveness/readiness probes to same-pod exec probes that present the pod's own SVID — kubelet HTTP(S) probes cannot present a client certificate, so plain httpGet probes would fail every check. Requires spiffe (the helper supplies the SVID and trust bundle); atf.validateTls fails the render otherwise. See DEPLOYMENT.md.",
+          "type": "boolean"
+        },
+        "allowedSpiffeIds": {
+          "description": "Comma-separated SPIFFE URI-SAN prefixes (ADR 0070 (d)); wired as TLS_ALLOWED_SPIFFE_IDS and enforced on top of client-certificate verification. Refused at Runtime startup (its listener cannot expose peer certificates), so the chart skips it for the Runtime component - set it only on gate/search/extract. Requires mtls.",
+          "type": "string",
+          "minLength": 1
+        },
+        "spiffe": {
+          "description": "Optional SPIFFE Workload API helper sidecar (spiffe-helper, ADR 0070 (b)): a sidecar writes the rotated SVID, key and trust bundle into a shared emptyDir; the service reads them at /etc/atf/spiffe and hot-reloads. When set, TLS_CERT_FILE/TLS_KEY_FILE (and the mTLS CA bundle) point at the helper's files instead of secretName.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "image"
+          ],
+          "properties": {
+            "image": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "repository",
+                "digest"
+              ],
+              "properties": {
+                "repository": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "digest": {
+                  "description": "Immutable sha256 digest of the helper image. The chart deliberately has no tag fallback: a mutable sidecar tag would silently change the identity path. Pin it.",
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                }
+              }
+            },
+            "agentAddress": {
+              "description": "SPIFFE Workload API endpoint the helper connects to (its agent_address). Default: /run/spire/sockets/agent.sock, the SPIRE-agent socket reached through agentSocketHostPath.",
+              "type": "string",
+              "minLength": 1
+            },
+            "agentSocketHostPath": {
+              "description": "Node path holding the SPIRE agent socket, mounted into the helper read-only. Default /run/spire/sockets. Set \"\" to omit the mount entirely (agentAddress reachable another way, e.g. a sidecar SPIRE agent on a shared emptyDir supplied via extraVolumes).",
+              "type": "string"
+            }
+          }
         }
       }
     },
@@ -262,12 +309,80 @@
         "global": { "description": "Injected by Helm into subchart values.", "type": "object" },
         "atf-common": { "description": "Injected by Helm for the library subchart dependency.", "type": "object" },
         "flowsConfigMap": { "type": "string" },
+        "sandboxRunner": {
+          "description": "Sandbox runner sidecar (ADR 0064): a second container in the Runtime pod that owns the container daemon socket; the Runtime container talks to it over a Unix socket and never sees the daemon.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "dockerSocketPath", "workspace", "socket", "tokenSecret", "config", "securityContext", "resources"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "dockerSocketPath": {
+              "description": "Host path of the container daemon socket the runner mounts.",
+              "type": "string",
+              "minLength": 1
+            },
+            "workspace": {
+              "description": "Assistant workspace as a node-readable hostPath, mounted at the same path in both containers (docker-out-of-docker path identity).",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["hostPath", "mountPath"],
+              "properties": {
+                "hostPath": { "type": "string", "pattern": "^/" },
+                "mountPath": { "type": "string", "pattern": "^/" }
+              }
+            },
+            "socket": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sizeLimit"],
+              "properties": {
+                "sizeLimit": { "$ref": "#/definitions/quantity" }
+              }
+            },
+            "tokenSecret": {
+              "description": "Existing Secret providing SANDBOX_RUNNER_TOKEN; required in production whenever the sandbox is enabled.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "key"],
+              "properties": {
+                "name": { "type": "string" },
+                "key": { "type": "string", "minLength": 1 }
+              }
+            },
+            "config": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["isolation", "ociRuntime", "image", "user", "networkAllowlist"],
+              "properties": {
+                "isolation": { "type": "string", "enum": ["", "container", "gvisor", "kata"] },
+                "ociRuntime": { "type": "string" },
+                "image": { "type": "string" },
+                "user": { "type": "string" },
+                "networkAllowlist": { "type": "string" }
+              }
+            },
+            "securityContext": {
+              "description": "Key-by-key overlay on the chart's container security context for the sidecar (e.g. runAsGroup for the daemon socket group).",
+              "type": "object"
+            },
+            "resources": { "$ref": "#/definitions/resources" }
+          }
+        },
         "config": {
           "type": "object",
           "additionalProperties": false,
           "required": ["appEnv"],
           "properties": {
-            "appEnv": { "type": "string", "enum": ["production", "staging"] }
+            "appEnv": {
+              "type": "string",
+              "enum": [
+                "production",
+                "staging"
+              ]
+            },
+            "tls": {
+              "$ref": "#/definitions/tlsConfig"
+            }
           }
         }
       }
@@ -303,7 +418,16 @@
           "additionalProperties": false,
           "required": ["env"],
           "properties": {
-            "env": { "type": "string", "enum": ["production", "staging"] }
+            "env": {
+              "type": "string",
+              "enum": [
+                "production",
+                "staging"
+              ]
+            },
+            "tls": {
+              "$ref": "#/definitions/tlsConfig"
+            }
           }
         }
       }

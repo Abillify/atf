@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
+import { readFileSync } from "node:fs";
 import { createPublicKey } from "node:crypto";
+import { certificateThumbprintS256 } from "@atf/security-kit";
+import {
+  getProcessDpopHolder,
+  transactionTokenBindingMode,
+  type TransactionTokenBindingMode,
+} from "./dpop.js";
 import {
   calculateJwkThumbprint,
   importPKCS8,
@@ -42,12 +49,38 @@ export interface TransactionTokenConfig {
   audience: string;
   /** HMAC secret — required for HS256, unused for asymmetric algorithms. */
   secret?: string;
-  /** Signing algorithm; defaults to HS256 (backward compatible). */
+  /**
+   * Signing algorithm; defaults to EdDSA when a signing key is configured,
+   * HS256 for the legacy secret-only configuration (ADR 0063).
+   */
   alg?: TransactionSigningAlg;
   /** PKCS8 PEM private key — required for ES256/EdDSA (TRANSACTION_SIGNING_KEY). */
   signingKeyPem?: string;
   ttlSeconds?: number;
   enforcement?: EnforcementMode;
+  /**
+   * PEM file of the mTLS client certificate the Runtime presents outbound
+   * (`TLS_CLIENT_CERT_FILE`). When set, every issued token carries
+   * `cnf: { "x5t#S256": <thumbprint> }` so verifiers can bind the token to
+   * the certificate they actually see on the connection (ADR 0070 (c),
+   * RFC 8705). Unset keeps plain bearer tokens.
+   */
+  clientCertFile?: string;
+  /**
+   * RFC 7638 thumbprint (`jkt`) of the process-local DPoP key pair
+   * (ADR 0070 (c), RFC 9449). When set — and no mTLS binding
+   * applies — every issued token carries `cnf: { jkt: ... }` and outbound
+   * requests prove possession with a `DPoP` header. Supplied by
+   * `transactionTokenConfigFromEnv` from the process singleton holder.
+   */
+  dpopJkt?: Promise<string>;
+  /**
+   * Explicit sender-constraint mode (`TRANSACTION_TOKEN_BINDING`).
+   * `none` issues plain bearer tokens, `mtls` requires `clientCertFile`,
+   * `dpop` binds via `dpopJkt` even when a client certificate is configured.
+   * Unset keeps the implicit precedence: mTLS wins, DPoP otherwise.
+   */
+  bindingMode?: TransactionTokenBindingMode;
 }
 export type UnsignedTransactionEnvelope = Omit<TransactionEnvelope, "version" | "iss" | "aud" | "iat" | "exp" | "jti"> & { jti?: string };
 
@@ -57,9 +90,16 @@ function ttl(value = DEFAULT_TTL_SECONDS): number {
   return value;
 }
 
-/** Resolve the configured algorithm, defaulting to HS256. */
-function algOf(config: { alg?: TransactionSigningAlg }): TransactionSigningAlg {
-  return config.alg ?? "HS256";
+/**
+ * Resolve the configured algorithm. Without an explicit `alg`, a configured
+ * PKCS8 signing key selects EdDSA (ADR 0063); HS256 remains the fallback only
+ * for the legacy secret-only configuration.
+ */
+function algOf(config: {
+  alg?: TransactionSigningAlg;
+  signingKeyPem?: string;
+}): TransactionSigningAlg {
+  return config.alg ?? (config.signingKeyPem ? "EdDSA" : "HS256");
 }
 
 /** Import a PKCS8 PEM private key for the given asymmetric algorithm. */
@@ -146,6 +186,11 @@ export async function transactionPublicJwk(
 export class TransactionTokenIssuer {
   readonly enforcement: EnforcementMode;
   readonly alg: TransactionSigningAlg;
+  /**
+   * `x5t#S256` of the outbound mTLS client certificate, computed once so a
+   * broken file fails at construction (ADR 0070 (c)).
+   */
+  readonly bindingThumbprintS256: string | undefined;
   private imported: Promise<{ key: ImportedKey; kid: string }> | undefined;
   constructor(
     private readonly config: TransactionTokenConfig,
@@ -164,6 +209,36 @@ export class TransactionTokenIssuer {
     }
     this.enforcement = config.enforcement ?? "optional";
     ttl(config.ttlSeconds);
+    // Explicit binding mode: `mtls` is a promise the token layer
+    // must be able to keep, so a missing certificate fails at construction;
+    // `none` never stamps a binding, even when a certificate is configured
+    // (it still secures the connection through the config layer).
+    if (config.bindingMode === "mtls" && config.clientCertFile === undefined) {
+      throw new Error(
+        "TRANSACTION_TOKEN_BINDING=mtls requires an outbound client certificate (TLS_CLIENT_CERT_FILE)",
+      );
+    }
+    if (
+      config.clientCertFile !== undefined &&
+      config.bindingMode !== "none" &&
+      config.bindingMode !== "dpop"
+    ) {
+      let pem: string;
+      try {
+        pem = readFileSync(config.clientCertFile, "utf8");
+      } catch (cause) {
+        throw new Error(
+          `Transaction token binding could not read TLS_CLIENT_CERT_FILE (${config.clientCertFile}): ${cause instanceof Error ? cause.message : String(cause)}`,
+        );
+      }
+      try {
+        this.bindingThumbprintS256 = certificateThumbprintS256(pem);
+      } catch (cause) {
+        throw new Error(
+          `TLS_CLIENT_CERT_FILE (${config.clientCertFile}) is not a readable X.509 PEM certificate: ${cause instanceof Error ? cause.message : String(cause)}`,
+        );
+      }
+    }
   }
   /** Import the asymmetric key once and derive its JWK thumbprint as `kid`. */
   private asymmetricKey(): Promise<{ key: ImportedKey; kid: string }> {
@@ -177,8 +252,31 @@ export class TransactionTokenIssuer {
   }
   async issue(input: UnsignedTransactionEnvelope): Promise<string> {
     const issuedAt = Math.floor(this.now() / 1000);
+    // Sender constraint (ADR 0070 (c)): an explicit
+    // `TRANSACTION_TOKEN_BINDING` decides — `none` stamps nothing, `dpop`
+    // binds via `jkt` even with a client certificate on the wire. Without
+    // the switch, mTLS wins over DPoP. An explicit `cnf` on the input wins
+    // over all of it. Verifiers compare the thumbprint against what they
+    // actually see on the connection (RFC 8705) or against the DPoP proof
+    // presented with the token (RFC 9449); a stolen token stays useless
+    // without the certificate or the (ephemeral) DPoP key.
+    const jktCnf =
+      this.config.dpopJkt !== undefined
+        ? { jkt: await this.config.dpopJkt }
+        : undefined;
+    const defaultCnf =
+      this.config.bindingMode === "none"
+        ? undefined
+        : this.config.bindingMode === "dpop"
+          ? jktCnf
+          : this.bindingThumbprintS256 !== undefined
+            ? { "x5t#S256": this.bindingThumbprintS256 }
+            : jktCnf;
     const builder = new SignJWT({
       ...input,
+      ...(defaultCnf !== undefined && input.cnf === undefined
+        ? { cnf: defaultCnf }
+        : {}),
       version: TRANSACTION_PROTOCOL_VERSION,
     })
       .setIssuer(this.config.issuer)
@@ -245,13 +343,26 @@ export class TransactionTokenValidator {
   }
 }
 export function transactionTokenConfigFromEnv(env: Record<string, string | undefined> = process.env): TransactionTokenConfig | undefined {
-  const algRaw = env.TRANSACTION_SIGNING_ALG ?? "HS256";
+  const signingKeyPem = env.TRANSACTION_SIGNING_KEY;
+  const secret = env.AGENT_TRANSACTION_SECRET;
+  // A configured signing key without an explicit algorithm selects EdDSA
+  // (ADR 0063); HS256 stays the implicit algorithm of the legacy
+  // secret-only configuration.
+  const algRaw =
+    env.TRANSACTION_SIGNING_ALG ?? (signingKeyPem ? "EdDSA" : "HS256");
   if (!isTransactionSigningAlg(algRaw))
     throw new Error(
       "Invalid TRANSACTION_SIGNING_ALG (must be HS256, ES256, or EdDSA)",
     );
-  const signingKeyPem = env.TRANSACTION_SIGNING_KEY;
-  const secret = env.AGENT_TRANSACTION_SECRET;
+  // Explicit sender-constraint mode, validated before the
+  // unconfigured short-circuit below: a typo in a security switch must fail
+  // loudly even when transaction tokens are otherwise off.
+  const bindingMode = transactionTokenBindingMode(env);
+  if (bindingMode === "mtls" && env.TLS_CLIENT_CERT_FILE === undefined) {
+    throw new Error(
+      "TRANSACTION_TOKEN_BINDING=mtls requires an outbound client certificate (TLS_CLIENT_CERT_FILE)",
+    );
+  }
   // HS256 keeps the legacy gate: no secret, no transaction tokens.
   // Asymmetric modes key off TRANSACTION_SIGNING_KEY instead.
   if (algRaw === "HS256") {
@@ -264,6 +375,7 @@ export function transactionTokenConfigFromEnv(env: Record<string, string | undef
   const mode = env.AGENT_TRANSACTION_ENFORCEMENT;
   if (mode !== undefined && mode !== "off" && mode !== "optional" && mode !== "required") throw new Error("Invalid AGENT_TRANSACTION_ENFORCEMENT");
   return {
+    ...(bindingMode !== undefined ? { bindingMode } : {}),
     ...(secret ? { secret } : {}),
     alg: algRaw,
     ...(signingKeyPem ? { signingKeyPem } : {}),
@@ -273,5 +385,69 @@ export function transactionTokenConfigFromEnv(env: Record<string, string | undef
       ? { ttlSeconds: Number(env.AGENT_TRANSACTION_TTL_SECONDS) }
       : {}),
     ...(mode ? { enforcement: mode } : {}),
+    // mTLS sender constraint: a configured outbound client
+    // certificate binds every token to it. The pairing with
+    // TLS_CLIENT_KEY_FILE is validated by the config layer (load.ts). With
+    // an explicit mode, only `mtls`/implicit stamp the
+    // certificate: `none` binds nothing, `dpop` binds the DPoP key instead
+    // while the certificate still secures the connection.
+    ...(env.TLS_CLIENT_CERT_FILE !== undefined &&
+    bindingMode !== "none" &&
+    bindingMode !== "dpop"
+      ? { clientCertFile: env.TLS_CLIENT_CERT_FILE }
+      : {}),
+    // DPoP sender constraint: without an mTLS client certificate,
+    // the process-local ephemeral key pair binds tokens via `cnf.jkt`. The
+    // explicit TRANSACTION_TOKEN_BINDING switch is honoured
+    // inside `dpopBindingActive`: only `dpop` (or implicit) activates it.
+    ...(() => {
+      const holder = getProcessDpopHolder(env);
+      return holder !== undefined ? { dpopJkt: holder.jkt } : {};
+    })(),
   };
+}
+
+/**
+ * Stable marker identifying the HS256 migration finding across the Runtime
+ * production gate, `atf-doctor` and their tests (ADR 0063). The finding
+ * message always contains it; consumers match on it instead of the full text.
+ */
+export const TRANSACTION_HS256_FINDING_MARKER =
+  "Transaction tokens are signed with HS256";
+
+/**
+ * The HS256 → EdDSA migration finding for an environment (ADR 0063): fatal in
+ * the production profile since 0.38, a deprecation warning elsewhere. Shared
+ * by the Runtime production gate and `atf-doctor` so both show the identical
+ * message. Returns `undefined` when transaction tokens are unconfigured or
+ * already asymmetric; throws when the algorithm configuration itself is
+ * invalid — the caller reports that separately.
+ */
+export function transactionHs256Finding(
+  env: Record<string, string | undefined>,
+  isProduction: boolean,
+): { status: "fail" | "warn"; message: string } | undefined {
+  const config = transactionTokenConfigFromEnv(env);
+  if (config === undefined || (config.alg ?? "HS256") !== "HS256")
+    return undefined;
+  const message =
+    `${TRANSACTION_HS256_FINDING_MARKER} — every verifier must hold the ` +
+    "shared AGENT_TRANSACTION_SECRET, so a leak anywhere can mint valid tokens. " +
+    "Set TRANSACTION_SIGNING_ALG=EdDSA (or ES256) with a PKCS8 key in " +
+    "TRANSACTION_SIGNING_KEY or TRANSACTION_SIGNING_KEY_FILE " +
+    "(`bun run scripts/cli.ts keys generate --purpose transaction`): the runtime " +
+    "then publishes the public key under /.well-known/atf-transaction-jwks.json " +
+    "and verifiers (Gate: MCPGATE_TRANSACTION_JWKS_URI) never need the secret. " +
+    "Step-by-step migration: docs/runbooks/transaction-token-rotation.md.";
+  return isProduction
+    ? {
+        status: "fail",
+        message: `HS256 transaction tokens are not supported in production since 0.38. ${message}`,
+      }
+    : {
+        status: "warn",
+        message:
+          `${message} HS256 transaction tokens are deprecated outside production ` +
+          "and will be removed in 1.0.0.",
+      };
 }

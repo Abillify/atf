@@ -1,0 +1,190 @@
+#!/usr/bin/env bun
+// SPDX-License-Identifier: Elastic-2.0
+// SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
+
+/**
+ * RLS onboarding CLI for Search (`apps/search/scripts/rls.ts`).
+ *
+ * Search counterpart of the Runtime's `scripts/cli.ts rls-status` /
+ * `rls-setup` commands, built on `src/rls-onboarding.ts` (ADR 0061):
+ *
+ *   bun run rls:status                  # READ-ONLY report
+ *   bun run rls:status --json           # machine-readable
+ *   bun run rls:setup                   # dry run — prints the plan, no DDL
+ *   bun run rls:setup --confirm         # applies the policy DDL (idempotent)
+ *   bun run rls:setup --confirm --create-app-role
+ *                                       # additionally ensures the
+ *                                       # least-privilege atf_search_app role
+ *
+ * Connection: `POSTGRES_URL` (same variable as the service and `bun run
+ * migrate`), overridable with `--postgres-url <connection-string>`. The
+ * setup must run as the table owner (the role that ran the migrations) —
+ * `ALTER TABLE ... ENABLE/FORCE ROW LEVEL SECURITY` requires ownership.
+ *
+ * Exit codes: 0 = enforced (status) / applied and verified (setup);
+ * 1 = gaps remain, plan printed without --confirm, or connection failure.
+ */
+import { Pool } from "pg";
+import {
+  applyRlsOnboarding,
+  checkRlsOnboarding,
+  DEFAULT_SEARCH_APP_ROLE,
+  type RlsOnboardingStatus,
+} from "../src/rls-onboarding.js";
+import { RLS_POLICY_NAME } from "../src/tenant-rls.js";
+
+const argv = process.argv.slice(2);
+const command = argv[0] ?? "status";
+const json = argv.includes("--json");
+const confirmed = argv.includes("--confirm");
+const createAppRole = argv.includes("--create-app-role");
+
+function flagValue(name: string): string | undefined {
+  const idx = argv.indexOf(name);
+  return idx !== -1 ? argv[idx + 1] : undefined;
+}
+
+const ok = "\x1b[32m✔\x1b[0m";
+const warn = "\x1b[33m⚠\x1b[0m";
+const fail = "\x1b[31m✖\x1b[0m";
+const bold = (s: string): string => `\x1b[1m${s}\x1b[0m`;
+const dim = (s: string): string => `\x1b[2m${s}\x1b[0m`;
+
+const postgresUrl = flagValue("--postgres-url") ?? process.env["POSTGRES_URL"];
+if (!postgresUrl || postgresUrl.trim() === "") {
+  console.error(
+    `${fail} Set POSTGRES_URL or pass --postgres-url <postgres-connection-string>`,
+  );
+  process.exit(1);
+}
+
+function printRlsStatus(status: RlsOnboardingStatus): void {
+  for (const t of status.tables) {
+    const gaps = [
+      t.enabled ? null : "enabled=false",
+      t.forced ? null : "forced=false",
+      t.policyPresent ? null : `policy ${RLS_POLICY_NAME} missing`,
+    ].filter((g): g is string => g !== null);
+    const icon = gaps.length === 0 ? ok : fail;
+    console.log(
+      `  ${icon} ${t.table.padEnd(28)} ${gaps.length === 0 ? dim("ok") : dim(gaps.join(", "))}`,
+    );
+  }
+  if (status.missingTables.length > 0) {
+    console.log(
+      `  ${dim("·")} ${dim(`${status.missingTables.length} tenant table(s) not in this database — lazy ensure paths apply the policy at creation; a registered collection row whose table was dropped out of band shows up here too`)}`,
+    );
+  }
+  console.log();
+
+  const roleIcon = status.roleBypassesRls ? fail : ok;
+  const roleDetail = !status.role.found
+    ? "current role not resolvable in pg_roles"
+    : status.role.superuser
+      ? "superuser — bypasses every policy"
+      : status.role.bypassrls
+        ? "BYPASSRLS — bypasses every policy"
+        : "does not bypass RLS";
+  console.log(`  ${roleIcon} connection role ${roleDetail}`);
+  console.log(
+    `  ${status.appRoleConfigured ? ok : warn} least-privilege role ${status.appRoleName} ${status.appRoleConfigured ? "configured" : "NOT configured"}`,
+  );
+  if (status.multiTenantDetected !== undefined) {
+    console.log(
+      `  ${status.multiTenantDetected ? warn : ok} multi-tenant deployment detected: ${status.multiTenantDetected} ${status.tenantCount !== undefined ? dim(`(${status.tenantCount} tenants)`) : ""}`,
+    );
+  }
+  console.log();
+
+  if (status.fullyEnforced && !status.roleBypassesRls) {
+    console.log(
+      `${ok} ${bold("RLS is fully enforced")} on all existing tenant tables and the connection role does not bypass it.`,
+    );
+    return;
+  }
+  if (status.roleBypassesRls) {
+    console.log(
+      `${fail} ${bold("The connection role bypasses RLS.")} Every policy above is decorative until the service connects with a least-privilege role. With TENANT_RLS_REQUIRED=true (the default) the service refuses to start on such a role.`,
+    );
+  }
+  if (!status.fullyEnforced) {
+    const multi = status.multiTenantDetected === true;
+    console.log(
+      `${multi ? fail : warn} ${bold("RLS is NOT fully enforced")}${multi ? " and this deployment has multiple tenants — " : ". "}cross-tenant isolation currently relies solely on application-level query predicates. Run ${bold("bun run rls:setup --confirm")} to close this gap.`,
+    );
+  }
+}
+
+// max 1: the whole command runs on one connection — the status's tenant
+// count needs a transaction, and the setup's DDL must serialise.
+const pool = new Pool({ connectionString: postgresUrl.trim(), max: 1 });
+let exitCode = 1;
+try {
+  const client = await pool.connect();
+  try {
+    if (command === "status") {
+      const status = await checkRlsOnboarding(client);
+      if (json) {
+        console.log(JSON.stringify(status, null, 2));
+      } else {
+        printRlsStatus(status);
+      }
+      exitCode = status.fullyEnforced && !status.roleBypassesRls ? 0 : 1;
+    } else if (command === "setup") {
+      const before = await checkRlsOnboarding(client);
+      if (before.fullyEnforced && (!createAppRole || before.appRoleConfigured)) {
+        console.log(`${ok} RLS is already fully enforced — nothing to do.`);
+        exitCode = 0;
+      } else {
+        console.log(`${bold("Planned changes:")}`);
+        console.log(
+          `  - ENABLE + FORCE ROW LEVEL SECURITY with the ${bold(RLS_POLICY_NAME)} policy on:`,
+        );
+        for (const t of before.tables) {
+          const done = t.enabled && t.forced && t.policyPresent;
+          console.log(`      ${done ? dim("·") : "·"} ${t.table}${done ? dim(" (already enforced)") : ""}`);
+        }
+        if (createAppRole && !before.appRoleConfigured) {
+          console.log(
+            `  - Create least-privilege role ${bold(DEFAULT_SEARCH_APP_ROLE)} (LOGIN, NOSUPERUSER, NOBYPASSRLS) with read/write grants on the current schema`,
+          );
+        }
+        console.log(
+          `\n${warn} ${bold(`This modifies live database schema${createAppRole ? "/roles" : ""}.`)} The role is not granted a password here — set credentials out-of-band and point POSTGRES_URL at it afterwards.\n`,
+        );
+
+        if (!confirmed) {
+          console.log(
+            `${dim("Dry run only (no changes applied). Re-run with")} ${bold("--confirm")} ${dim("to apply.")}`,
+          );
+          exitCode = 1;
+        } else {
+          const result = await applyRlsOnboarding(client, {
+            confirm: true,
+            createAppRole,
+          });
+          console.log(`${ok} Applied ${result.statementsApplied} statement(s).\n`);
+          printRlsStatus(result.status);
+          exitCode =
+            result.status.fullyEnforced &&
+            (!createAppRole || result.status.appRoleConfigured)
+              ? 0
+              : 1;
+        }
+      }
+    } else {
+      console.error(
+        `Usage: bun run scripts/rls.ts <status|setup> [--json] [--confirm] [--create-app-role] [--postgres-url <url>]`,
+      );
+      exitCode = 1;
+    }
+  } finally {
+    client.release();
+  }
+} catch (err) {
+  console.error(`${fail} ${err instanceof Error ? err.message : String(err)}`);
+  exitCode = 1;
+} finally {
+  await pool.end().catch(() => undefined);
+}
+process.exit(exitCode);

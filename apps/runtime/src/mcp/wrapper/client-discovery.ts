@@ -71,6 +71,66 @@ export async function listTools(
   }
 }
 
+/**
+ * The same listing as {@link listTools}, but keeping each tool's
+ * annotations. Used at startup to build the tool inventory the approver-rule
+ * production scan judges (ADR 0060 point 8) — the names-only listing cannot
+ * tell a read-only tool from a write tool.
+ */
+export async function listToolInfos(
+  self: McpWrapper,
+  serverName: string,
+  opts?: { authToken?: string; requestParams?: Record<string, unknown> },
+): Promise<Array<{ name: string; annotations?: ToolAnnotations }>> {
+  const resolvedUrl = self._resolveEndpoint(
+    self._requireConfig(serverName),
+    opts?.requestParams,
+  );
+  const session = await self._getDiscoverySession(
+    serverName,
+    opts?.authToken,
+    resolvedUrl,
+  );
+  try {
+    return (await listAllTools(session.client)).map((tool) => ({
+      name: tool.name,
+      ...(tool.annotations !== undefined
+        ? { annotations: tool.annotations as ToolAnnotations }
+        : {}),
+    }));
+  } catch (err) {
+    if (self._shouldRecover(serverName, err, session.authToken, resolvedUrl)) {
+      await self._recoverClient(
+        serverName,
+        session.client,
+        session.authToken,
+        undefined,
+        resolvedUrl,
+      );
+    } else {
+      throw err;
+    }
+  } finally {
+    session.release();
+  }
+
+  const recovered = await self._getDiscoverySession(
+    serverName,
+    opts?.authToken,
+    resolvedUrl,
+  );
+  try {
+    return (await listAllTools(recovered.client)).map((tool) => ({
+      name: tool.name,
+      ...(tool.annotations !== undefined
+        ? { annotations: tool.annotations as ToolAnnotations }
+        : {}),
+    }));
+  } finally {
+    recovered.release();
+  }
+}
+
 export async function native2026ClientLease(self: McpWrapper, serverName: string, authToken?: string, resolvedUrl?: string): Promise<{ client: Stateless2026Client; release: () => void }> {
   const config = self._requireConfig(serverName);
   if (

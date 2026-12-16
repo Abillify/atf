@@ -33,6 +33,7 @@ import { createPostgresClient, type PostgresClient } from "../src/postgres-clien
 import { createRevisionStore, type RevisionStore } from "../src/revision-store.js";
 import { createBatchWorker } from "../src/batch-worker.js";
 import { collectionTableName } from "../src/collection-ddl.js";
+import type { InjectionClassifierClient } from "../src/injection-classifier-client.js";
 
 const CONNECTION = process.env.TEST_POSTGRES_URL;
 const describeIfPg = CONNECTION ? describe : describe.skip;
@@ -79,6 +80,27 @@ function countingEmbeddingClient(): EmbeddingClient & { embedded: number; calls:
     },
   };
   return client;
+}
+
+/**
+ * A fake ingest-time injection classifier (ADR 0073): returns a fixed score,
+ * or fails on demand so the fail-open path is exercised. Records the texts it
+ * was asked about.
+ */
+function fakeClassifier(opts: { score?: number; fail?: boolean } = {}): InjectionClassifierClient & {
+  texts: string[];
+} {
+  const texts: string[] = [];
+  return {
+    texts,
+    async classify(text) {
+      texts.push(text);
+      if (opts.fail) {
+        return { ok: false, error: { code: "CLASSIFIER_UNREACHABLE", message: "down" } };
+      }
+      return { ok: true, result: { score: opts.score ?? 0.75, reason: "fake verdict" } };
+    },
+  };
 }
 
 /** A single-page NDJSON batch with one paragraph + one figure, and its digest. */
@@ -772,5 +794,73 @@ describeIfPg("batch worker · real postgres", () => {
     expect((await worker.tick()).kind).toBe("processed");
     expect(embedder.embedded).toBeGreaterThan(afterFirst); // the changed unit was re-embedded
     worker.stop();
+  });
+
+  // ── Ingest-time injection scoring (ADR 0073) ──────────────────────────────
+
+  async function scoresOf(revisionId: string): Promise<Array<number | null>> {
+    const res = await pool.query<{ injection_score: number | null }>(
+      `SELECT injection_score FROM "${table}"
+        WHERE tenant_id = $1 AND revision_id = $2 ORDER BY unit_id`,
+      [TENANT, revisionId],
+    );
+    return res.rows.map((r) => r.injection_score);
+  }
+
+  it("stores the classifier verdict in injection_score for every unit", async () => {
+    const revisionId = await stageParagraph("score-ok.pdf", "Ein normaler Absatz ohne Auffälligkeiten.");
+    const classifier = fakeClassifier({ score: 0.8 });
+    const worker = createBatchWorker(pool, fakeEmbeddingClient(), {
+      intervalMs: 0,
+      onlyTenantId: TENANT,
+      injectionClassifier: classifier,
+    });
+    expect((await worker.tick()).kind).toBe("processed");
+    const scores = await scoresOf(revisionId);
+    expect(scores.length).toBeGreaterThan(0);
+    expect(scores.every((s) => s === 0.8)).toBe(true);
+    // Every unit's content went through the classifier exactly once.
+    expect(classifier.texts.length).toBe(scores.length);
+    worker.stop();
+  });
+
+  it("fail-open: a classifier failure stores NULL and still processes the batch", async () => {
+    const revisionId = await stageParagraph("score-fail.pdf", "Ein Absatz, dessen Bewertung scheitert.");
+    const worker = createBatchWorker(pool, fakeEmbeddingClient(), {
+      intervalMs: 0,
+      onlyTenantId: TENANT,
+      injectionClassifier: fakeClassifier({ fail: true }),
+    });
+    // The batch is processed, not deferred — the classifier never fails ingest.
+    expect((await worker.tick()).kind).toBe("processed");
+    const scores = await scoresOf(revisionId);
+    expect(scores.length).toBeGreaterThan(0);
+    expect(scores.every((s) => s === null)).toBe(true);
+    worker.stop();
+  });
+
+  it("preserves a stored score when a reprocess has no fresh verdict (COALESCE)", async () => {
+    const revisionId = await stageParagraph("score-keep.pdf", "Ein Absatz mit einmaliger Bewertung.");
+    const scoring = createBatchWorker(pool, fakeEmbeddingClient(), {
+      intervalMs: 0,
+      onlyTenantId: TENANT,
+      injectionClassifier: fakeClassifier({ score: 0.9 }),
+    });
+    expect((await scoring.tick()).kind).toBe("processed");
+    expect((await scoresOf(revisionId)).every((s) => s === 0.9)).toBe(true);
+    scoring.stop();
+
+    // Re-queue the same batch and process it WITHOUT a classifier: the stored
+    // score must survive — NULL means "no new information", never "forget".
+    await pool.query(
+      `UPDATE vs_ingest_batches
+          SET status = 'received', next_attempt_at = NULL
+        WHERE tenant_id = $1 AND revision_id = $2 AND seq = 0`,
+      [TENANT, revisionId],
+    );
+    const plain = createBatchWorker(pool, fakeEmbeddingClient(), { intervalMs: 0, onlyTenantId: TENANT });
+    expect((await plain.tick()).kind).toBe("processed");
+    expect((await scoresOf(revisionId)).every((s) => s === 0.9)).toBe(true);
+    plain.stop();
   });
 });

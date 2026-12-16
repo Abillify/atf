@@ -71,7 +71,15 @@ import {
   createTokenEndpointResolver,
 } from "../assistants/token-minter.js";
 import type { ReviewGateInput } from "../assistants/review-gating.js";
-import { ContainerSandboxBackend } from "../sandbox/docker-backend.js";
+import {
+  ContainerSandboxBackend,
+} from "../sandbox/docker-backend.js";
+import { RunnerSandboxBackend } from "../sandbox/runner-client.js";
+import { WasmSandboxBackend } from "../sandbox/wasm-backend.js";
+import type { SandboxBackend } from "../sandbox/backend.js";
+import {
+  resolveOciRuntime,
+} from "../sandbox/docker-backend.js";
 import { SandboxService } from "../sandbox/sandbox-service.js";
 import type { AssistantScope, TurnTrigger } from "../assistants/types.js";
 import {
@@ -318,12 +326,34 @@ export async function buildAssistants(
   // -- Sandbox -------------------------------------------------------------
   let sandbox: SandboxService | undefined;
   if (config.sandboxEnabled === true) {
-    const backend = new ContainerSandboxBackend({
-      binary: config.sandboxRuntime ?? "docker",
-      image: config.sandboxImage ?? "aiperator/sandbox:1",
-      user: config.sandboxUser ?? "1000:1000",
-      logger,
-    });
+    // ADR 0064: in `runner` mode the Runtime never touches a
+    // container daemon itself — requests go over the runner sidecar socket,
+    // and the isolation settings below are honoured there. `direct` keeps
+    // the historical in-process backend for development.
+    const backend: SandboxBackend =
+      config.sandboxMode === "runner"
+        ? new RunnerSandboxBackend({
+            socketPath: config.sandboxRunnerSocket ?? "/run/atf-sandbox/runner.sock",
+            ...(config.sandboxRunnerToken !== undefined
+              ? { token: config.sandboxRunnerToken }
+              : {}),
+            logger,
+          })
+        : new ContainerSandboxBackend({
+            binary: config.sandboxRuntime ?? "docker",
+            image: config.sandboxImage ?? "aiperator/sandbox:1",
+            user: config.sandboxUser ?? "1000:1000",
+            ...(config.sandboxIsolation !== undefined
+              ? { isolation: config.sandboxIsolation }
+              : {}),
+            ...(config.sandboxOciRuntime !== undefined
+              ? { ociRuntime: config.sandboxOciRuntime }
+              : {}),
+            ...(config.sandboxNetworkAllowlist !== undefined
+              ? { networkAllowlist: config.sandboxNetworkAllowlist }
+              : {}),
+            logger,
+          });
     // Probed once. A failed probe yields a sandbox with no backend, so the policy
     // refuses with a diagnosable reason instead of every run failing at spawn.
     const usable = await backend.probe();
@@ -333,9 +363,67 @@ export async function buildAssistants(
         { runtime: config.sandboxRuntime ?? "docker" },
       );
     }
+    // Isolation-tier probe (ADR 0064): when the tier names a
+    // specific OCI runtime, the daemon must actually have it registered.
+    // Production refuses to start without it — silently running gVisor-tier
+    // work under runc would be a downgrade nobody chose. Elsewhere, or when
+    // the daemon cannot answer the question at all, it is a loud warning.
+    const requiredRuntime = resolveOciRuntime(
+      config.sandboxIsolation,
+      config.sandboxOciRuntime,
+    );
+    if (usable && requiredRuntime !== undefined) {
+      const runtimes = await backend.probeRuntimes();
+      const present = runtimes?.has(requiredRuntime);
+      if (present === true) {
+        logger.info("Sandbox OCI runtime confirmed", {
+          runtime: requiredRuntime,
+          isolation: config.sandboxIsolation ?? "container",
+        });
+      } else {
+        const msg =
+          `Sandbox isolation requires the OCI runtime "${requiredRuntime}" ` +
+          (runtimes === undefined
+            ? `but ${config.sandboxRuntime ?? "docker"} did not report its runtime list. `
+            : `but it is not registered with ${config.sandboxRuntime ?? "docker"} ` +
+              `(registered: ${[...runtimes].sort().join(", ") || "none"}). `) +
+          "Install and register the runtime, point SANDBOX_OCI_RUNTIME at its " +
+          "registered name, or set SANDBOX_ISOLATION=container consciously.";
+        if (config.appEnv === "production") {
+          // Fail closed: an unknown answer is not a confirmed one.
+          logger.error(
+            "Refusing to start: the configured sandbox isolation cannot be honoured.",
+            { runtime: requiredRuntime },
+          );
+          throw new Error(msg);
+        }
+        logger.warn(
+          `Sandbox isolation "${config.sandboxIsolation}" cannot be honoured; ` +
+            "runs proceed under the daemon default. " +
+            msg,
+          { runtime: requiredRuntime },
+        );
+      }
+    }
+    // Code-mode programs (ADR 0064): with SANDBOX_CODE_MODE=wasm they
+    // run in an in-process Wasm engine — no daemon, no filesystem — so they
+    // stay available even when the container runtime above is not reachable.
+    // Probed like the container backend; a failed probe leaves programs
+    // refused by policy rather than silently falling back to the container.
+    let programBackend: SandboxBackend | undefined;
+    if (config.sandboxCodeMode === "wasm") {
+      const wasm = new WasmSandboxBackend({ logger });
+      if (await wasm.probe()) programBackend = wasm;
+      else
+        logger.warn(
+          "SANDBOX_CODE_MODE=wasm but the Wasm engine did not initialise; " +
+            "code-mode programs stay unavailable.",
+        );
+    }
     sandbox = new SandboxService({
       workspaces,
       ...(usable ? { backend } : {}),
+      ...(programBackend !== undefined ? { programBackend } : {}),
       ...(params.approvals !== undefined ? { approvals: params.approvals } : {}),
       enabled: true,
       network: config.sandboxNetworkEnabled === true ? "egress" : "none",
@@ -354,6 +442,11 @@ export async function buildAssistants(
       logger.info("Assistant code sandbox ready", {
         image: config.sandboxImage ?? "aiperator/sandbox:1",
         network: config.sandboxNetworkEnabled === true ? "egress" : "none",
+        codeMode: programBackend !== undefined ? "wasm" : "container",
+      });
+    } else if (programBackend !== undefined) {
+      logger.info("Assistant code-mode programs ready (Wasm, no container runtime)", {
+        codeMode: "wasm",
       });
     }
   }

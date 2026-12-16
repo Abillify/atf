@@ -1,0 +1,108 @@
+{
+  "depth": 2,
+  "seedKinds": "section",
+  "arms": {
+    "capture": {
+      "asked": 66,
+      "failed": 0,
+      "answeredRate": 0.8666666666666667,
+      "rightSourceRate": 0.2692307692307692,
+      "uncitedRate": 0,
+      "declinedRate": 1
+    },
+    "fused": {
+      "asked": 66,
+      "failed": 0,
+      "answeredRate": 0.8666666666666667,
+      "rightSourceRate": 0.2692307692307692,
+      "uncitedRate": 0,
+      "declinedRate": 1
+    }
+  },
+  "byGroup": {
+    "capture": [
+      {
+        "group": "c",
+        "asked": 18,
+        "failed": 0,
+        "answeredRate": 0.7777777777777778,
+        "rightSourceRate": 0.14285714285714285,
+        "uncitedRate": 0,
+        "declinedRate": null
+      },
+      {
+        "group": "g",
+        "asked": 24,
+        "failed": 0,
+        "answeredRate": 0.9166666666666666,
+        "rightSourceRate": 0.09090909090909091,
+        "uncitedRate": 0,
+        "declinedRate": null
+      },
+      {
+        "group": "m",
+        "asked": 18,
+        "failed": 0,
+        "answeredRate": 0.8888888888888888,
+        "rightSourceRate": 0.625,
+        "uncitedRate": 0,
+        "declinedRate": null
+      },
+      {
+        "group": "x",
+        "asked": 6,
+        "failed": 0,
+        "answeredRate": null,
+        "rightSourceRate": null,
+        "uncitedRate": null,
+        "declinedRate": 1
+      }
+    ],
+    "fused": [
+      {
+        "group": "c",
+        "asked": 18,
+        "failed": 0,
+        "answeredRate": 0.6666666666666666,
+        "rightSourceRate": 0.3333333333333333,
+        "uncitedRate": 0,
+        "declinedRate": null
+      },
+      {
+        "group": "g",
+        "asked": 24,
+        "failed": 0,
+        "answeredRate": 1,
+        "rightSourceRate": 0,
+        "uncitedRate": 0,
+        "declinedRate": null
+      },
+      {
+        "group": "m",
+        "asked": 18,
+        "failed": 0,
+        "answeredRate": 0.8888888888888888,
+        "rightSourceRate": 0.625,
+        "uncitedRate": 0,
+        "declinedRate": null
+      },
+      {
+        "group": "x",
+        "asked": 6,
+        "failed": 0,
+        "answeredRate": null,
+        "rightSourceRate": null,
+        "uncitedRate": null,
+        "declinedRate": 1
+      }
+    ]
+  },
+  "p50TotalMs": {
+    "capture": 14791,
+    "fused": 17512
+  },
+  "p95TotalMs": {
+    "capture": 73970,
+    "fused": 64097
+  }
+}

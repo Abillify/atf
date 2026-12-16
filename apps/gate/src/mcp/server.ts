@@ -10,6 +10,8 @@ import {
 import type { AuthContext } from "../auth/context.ts";
 import type { GovernanceConfig, ServerConfig } from "../config/schema.ts";
 import type { ApprovalConsumptionStore } from "./approval-store.ts";
+import { elicitationEligible, tryElicitApproval } from "./approval-elicitation.ts";
+import type { PendingApprovalStoreLike } from "./pending-approval-store.ts";
 import {
   APPROVAL_TOKEN_META_KEY,
   GovernancePolicy,
@@ -54,6 +56,14 @@ export interface McpServerDeps {
    * falls back to the process-wide memory map when absent.
    */
   approvalStore?: ApprovalConsumptionStore;
+  /**
+   * Shared pending-approval store (ADR 0044). Only needed when
+   * `policies.approval.elicitation` is on: the stateful elicitation path
+   * creates the same durable pending entry the stateless `approvals/resolve`
+   * flow resolves, so an unanswered elicitation stays open for other
+   * surfaces. Without it the elicitation path stays inactive.
+   */
+  pendingApprovalStore?: PendingApprovalStoreLike;
 }
 
 export interface ToolCallInput {
@@ -819,15 +829,46 @@ export function createMcpServer(ctx: AuthContext, sessionId: string, deps: McpSe
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: dispatcher.listTools() }));
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-    const result = await dispatcher.callTool(
-      {
-        name: request.params.name,
-        arguments: (request.params.arguments ?? {}) as Record<string, unknown>,
-        _meta: (request.params as typeof request.params & { _meta?: Record<string, unknown> })
-          ._meta,
-      },
-      extra.signal,
-    );
+    const callInput = {
+      name: request.params.name,
+      arguments: (request.params.arguments ?? {}) as Record<string, unknown>,
+      _meta: (request.params as typeof request.params & { _meta?: Record<string, unknown> })
+        ._meta,
+    };
+    const result = await dispatcher.callTool(callInput, extra.signal);
+    // ADR 0044: when the approval policy offers elicitation and
+    // this client declared the form capability, an APPROVAL_REQUIRED result
+    // becomes an in-session approval form. The answer goes through the same
+    // store and checks as approvals/resolve; every failure path (decline,
+    // cancel, timeout, disconnect, rule rejection) leaves the pending entry
+    // open and returns the plain APPROVAL_REQUIRED result (enriched). With
+    // `requireDifferentApprover` on, no elicitation is offered at all —
+    // separation of duties must not collapse into the requester's session.
+    if (
+      deps.policies?.approval.elicitation === true &&
+      deps.pendingApprovalStore !== undefined &&
+      elicitationEligible(deps.policies, server.getClientCapabilities()?.elicitation?.form !== undefined, result)
+    ) {
+      const elicited = await tryElicitApproval(
+        {
+          registry: deps.registry,
+          bus: deps.bus,
+          policies: deps.policies,
+          ...(deps.policyRef !== undefined ? { policyRef: deps.policyRef } : {}),
+          ...(deps.approvalStore !== undefined ? { approvalStore: deps.approvalStore } : {}),
+          pendingStore: deps.pendingApprovalStore,
+        },
+        dispatcher,
+        server,
+        // The dispatcher's session context is the elicited principal.
+        { ...ctx, sessionId },
+        callInput,
+        result,
+        extra.signal,
+      );
+      if (elicited !== undefined)
+        return protocolToolResult(elicited) as CallToolResult;
+    }
     // The SDK's generated result union is wider than the stable ToolResult shape.
     return protocolToolResult(result) as CallToolResult;
   });

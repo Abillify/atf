@@ -1,8 +1,8 @@
 # Architecture
 
 ATF is a Bun workspace monorepo containing seven independently deployable applications and
-twelve shared packages — seven versioned contract packages plus `security-kit`, `observability`,
-`outpost-core`, `canonical-json` and `mcp-2026`. The applications communicate over documented HTTP and MCP interfaces
+thirteen shared packages — seven versioned contract packages plus `security-kit`, `observability`,
+`outpost-core`, `canonical-json`, `mcp-2026` and `deployment-manifest`. The applications communicate over documented HTTP and MCP interfaces
 only. None imports another's source, and none reads another's private configuration. Five
 applications form the server footprint (Runtime, Control, Search, Gate, Extract); the two
 Outpost applications run on the customer side and reach the platform through Extract's API.
@@ -122,6 +122,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createMediaRouter` | — (full paths) | always | GET `/v1/media/:id` |
 | `createChatRouter` | — (full paths) | always | POST `/v1/chat/completions` |
 | `createMessagesRouter` | — (full paths) | always | POST `/v1/messages`<br/>POST `/v1/messages/count_tokens` |
+| `createAgUiRouter` | — (full paths) | always | POST `/v1/ag-ui` |
 | `createResponsesRouter` | — (full paths) | always | POST `/v1/responses`<br/>GET `/v1/responses/:id`<br/>POST `/v1/responses/:id/cancel` |
 | `createJobsRouter` | — (full paths) | `jobStore is set` | GET `/v1/jobs/:id` |
 | `createBatchRouter` | — (full paths) | `batchApiEnabled && deps.storeFactory is set` | POST `/v1/files`<br/>GET `/v1/files/:id`<br/>GET `/v1/files/:id/content`<br/>DELETE `/v1/files/:id`<br/>POST `/v1/batches`<br/>GET `/v1/batches/:id`<br/>POST `/v1/batches/:id/cancel` |
@@ -147,7 +148,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createPiiVaultRouter` | — (full paths) | always | GET `/admin/pii-vault/status` |
 | `createEvalRouter` | — (full paths) | always | GET `/eval/cases`<br/>POST `/eval/cases`<br/>DELETE `/eval/cases/:id` |
 | `createTenantsRouter` | — (full paths) | `tenantManagementEnabled` | POST `/admin/tenants`<br/>GET `/admin/tenants`<br/>GET `/admin/tenants/:id`<br/>PATCH `/admin/tenants/:id`<br/>DELETE `/admin/tenants/:id`<br/>POST `/admin/tenants/:id/keys`<br/>GET `/admin/tenants/:id/keys`<br/>DELETE `/admin/tenants/:id/keys/:kid`<br/>GET `/admin/tenants/:id/usage`<br/>GET `/admin/tenants/:id/usage/summary`<br/>GET `/admin/tenants/:id/usage/export`<br/>GET `/admin/tenants/:id/provider-keys`<br/>PUT `/admin/tenants/:id/provider-keys/:provider`<br/>DELETE `/admin/tenants/:id/provider-keys/:provider` |
-| `createControlRouter` | — (full paths) | always | GET `/monitoring/approvals`<br/>GET `/monitoring/approvals/:id/widget`<br/>GET `/monitoring/approvals/:id/decide`<br/>POST `/monitoring/approvals/:id`<br/>POST `/monitoring/replay`<br/>GET `/monitoring/canary` |
+| `createControlRouter` | — (full paths) | always | GET `/monitoring/approvals`<br/>GET `/monitoring/approval-rules`<br/>GET `/monitoring/approvals/:id/widget`<br/>GET `/monitoring/approvals/:id/decide`<br/>POST `/monitoring/approvals/:id`<br/>POST `/monitoring/replay`<br/>GET `/monitoring/canary` |
 | `createMcpRouter` | — (full paths) | `mcpServers.length > 0` | GET `/mcp/servers`<br/>POST `/mcp/:server/reconnect` |
 | `createFeedbackRouter` | — (full paths) | `feedbackStore is set` | POST `/v1/feedback`<br/>GET `/v1/feedback/:executionId`<br/>DELETE `/v1/feedback/:executionId` |
 | `createOptimizerRouter` | `/optimizer` | always | GET `/optimizer/feedback`<br/>GET `/optimizer/feedback/summary`<br/>GET `/optimizer/routing-advice`<br/>POST `/optimizer/routing-advice`<br/>POST `/optimizer/analyze/:executionId`<br/>POST `/optimizer/:flowId/run`<br/>GET `/optimizer/:flowId/runs`<br/>GET `/optimizer/runs/:runId`<br/>POST `/optimizer/runs/:runId/promote` |
@@ -155,7 +156,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createPolicyReplayRouter` | `/admin/policy-replay` | always | POST `/admin/policy-replay/`<br/>POST `/admin/policy-replay/stream` |
 | `createEvalRunsRouter` | — (full paths) | always | POST `/admin/eval/matrix-runs`<br/>GET `/admin/eval/matrix-runs`<br/>GET `/admin/eval/matrix-runs/:id`<br/>GET `/admin/eval/matrix-runs/:runId/cells/:cellId/trace`<br/>POST `/admin/eval/runs`<br/>GET `/admin/eval/runs` |
 | `createComplianceRouter` | — (full paths) | `retentionService is set` | GET `/admin/compliance/status`<br/>POST `/admin/compliance/sweep`<br/>POST `/admin/compliance/forget`<br/>POST `/admin/compliance/erasures/:id/retry`<br/>GET `/admin/compliance/dossier`<br/>GET `/admin/compliance/audit-anchor`<br/>POST `/admin/compliance/audit-anchor`<br/>GET `/admin/compliance/ropa`<br/>GET `/v1/me/data`<br/>GET `/v1/me/memory`<br/>DELETE `/v1/me/memory/:id`<br/>DELETE `/v1/me/data`<br/>GET `/v1/me/data/erasures/:id` |
-| `createFlowsRouter` | — (full paths) | always | GET `/flows`<br/>GET `/flows/subflows`<br/>GET `/flows/subflows/content`<br/>POST `/flows/subflows/write`<br/>GET `/flows/prompts/content`<br/>POST `/flows/prompts/write`<br/>GET `/flows/node-types`<br/>POST `/flows/variables/evaluate`<br/>POST `/flows/expressions/evaluate`<br/>GET `/flows/experiments`<br/>POST `/flows/validate`<br/>POST `/flows/expressions/copilot`<br/>POST `/flows/:id/copilot`<br/>GET `/flows/:id`<br/>POST `/flows/:id/test-run`<br/>PUT `/flows/:id/draft`<br/>GET `/flows/:id/drafts`<br/>PUT `/flows/:id/drafts/:draftId`<br/>DELETE `/flows/:id/drafts/:draftId`<br/>POST `/flows/:id/publish`<br/>DELETE `/flows/:id`<br/>GET `/flows/:id/capabilities`<br/>GET `/flows/:id/compatibility`<br/>GET `/flows/:id/passport`<br/>GET `/flows/diff/compare`<br/>GET `/flows/:id/diff`<br/>POST `/flows/:id/simulate`<br/>GET `/flows/:id/versions`<br/>POST `/flows/:id/rollback` |
+| `createFlowsRouter` | — (full paths) | always | GET `/flows`<br/>GET `/flows/subflows`<br/>GET `/flows/subflows/content`<br/>POST `/flows/subflows/write`<br/>GET `/flows/prompts/content`<br/>POST `/flows/prompts/write`<br/>GET `/flows/node-types`<br/>POST `/flows/variables/evaluate`<br/>POST `/flows/expressions/evaluate`<br/>GET `/flows/experiments`<br/>POST `/flows/validate`<br/>POST `/flows/expressions/copilot`<br/>POST `/flows/:id/copilot`<br/>GET `/flows/:id`<br/>POST `/flows/:id/test-run`<br/>PUT `/flows/:id/draft`<br/>GET `/flows/:id/drafts`<br/>PUT `/flows/:id/drafts/:draftId`<br/>DELETE `/flows/:id/drafts/:draftId`<br/>POST `/flows/:id/publish`<br/>DELETE `/flows/:id`<br/>GET `/flows/:id/capabilities`<br/>GET `/flows/:id/compatibility`<br/>GET `/flows/:id/passport`<br/>GET `/flows/diff/compare`<br/>GET `/flows/:id/diff`<br/>POST `/flows/:id/simulate`<br/>GET `/flows/:id/versions`<br/>POST `/flows/:id/rollback`<br/>GET `/admin/flows/:id/aibom` |
 | `createMonitoringRouter` | — (full paths) | always | POST `/monitoring/ticket`<br/>GET `/monitoring/events/buffer`<br/>GET `/monitoring/history`<br/>GET `/monitoring/history/facets`<br/>GET `/monitoring/flow-stats`<br/>GET `/monitoring/usage`<br/>GET `/monitoring/history/:id`<br/>DELETE `/monitoring/history`<br/>GET `/monitoring/audit`<br/>GET `/monitoring/audit/export`<br/>GET `/monitoring/audit/verify`<br/>GET `/monitoring/events` |
 | `createFlowHealthRouter` | — (full paths) | always | GET `/monitoring/flow-health` |
 | `createDebugRouter` | — (full paths) | always | GET `/monitoring/debug`<br/>GET `/monitoring/debug/:executionId/sample`<br/>GET `/monitoring/debug/:executionId` |
@@ -310,13 +311,13 @@ another (ADR 0035). Gate and Search verify it with the shared `@atf/security-kit
 ## Shared packages
 
 `packages/` holds the messages that cross service boundaries, each as a versioned package
-with Zod validation and its own tests, plus five shared implementation packages
-(`security-kit`, `observability`, `outpost-core`, `canonical-json`, `mcp-2026`).
+with Zod validation and its own tests, plus six shared implementation packages
+(`security-kit`, `observability`, `outpost-core`, `canonical-json`, `mcp-2026`, `deployment-manifest`).
 
 | Package | Package version | Wire constant | Contract |
 | --- | --- | --- | --- |
 | `@atf/identity-contract` | 1.2.0 | 1.1.0 (accepts 1.0.0) | Verified principal and identity compatibility records |
-| `@atf/transaction-contract` | 1.1.0 | 1.0.0 | Transaction envelope compatibility records |
+| `@atf/transaction-contract` | 1.2.0 | 1.0.0 | Transaction envelope compatibility records |
 | `@atf/evidence-contract` | 1.1.1 | 1.0.0 | Evidence and lineage compatibility records |
 | `@atf/schema-compatibility` | 1.0.0 | — | Deterministic schema-evolution classification |
 | `@atf/contract-adapter` | 1.0.0 | — | Explicit adapters between the contracts above |
@@ -337,7 +338,11 @@ it replaced, because these bytes back signed receipts, audit chains, and cache k
 `@atf/mcp-2026` (1.0.0, the shared MCP 2026-07-28 stateless-HTTP core — header validation,
 offset pagination, result envelopes, request-metadata merge, and deadline signals — used by
 the Gate server, the Search server, and the Runtime client so the three endpoints speak
-exactly one dialect).
+exactly one dialect), and
+`@atf/deployment-manifest` (0.1.0, the `atf.yaml` deployment manifest — schema, cross-service
+consistency rules, and the deterministic generator that compiles one declared deployment into
+the Runtime/Search/Extract env files, Gate env + config fragments, and Helm/Compose projections;
+the environment stays the runtime interface, the manifest is the declared source — ADR 0065).
 
 `integration/system` exercises their combined lifecycle without external infrastructure, which
 is what makes a contract break visible in CI rather than at deployment time.
@@ -531,8 +536,9 @@ audit log, jobs, approvals, tenants, and checkpoints; Search requires PostgreSQL
 documents, chunks, revisions, staged batches, index units, and assets; Extract uses its own
 `extract` schema (`EXTRACT_DATABASE_URL`) for v2 jobs, per-unit stage checkpoints, upload
 sessions, and the emit/asset outbox. Runtime's tenant isolation combines application query
-scoping with optional database row-level security. Enforced RLS requires the guided
-`rls-setup --confirm` onboarding, `TENANT_RLS_ENABLED=true`, a least-privilege application
+scoping with PostgreSQL row-level security, which the Runtime enables by default
+(`TENANT_RLS_ENABLED` / `TENANT_RLS_REQUIRED` default `true`). Provisioning it requires the guided
+`rls-setup --confirm` onboarding, a least-privilege application
 connection, and a separate `DATABASE_OPERATOR_URL` for privileged cross-tenant work.
 
 **Redis** is optional and used only for coordination that must span replicas: pending

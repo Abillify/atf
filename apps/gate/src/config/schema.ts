@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 import { trimTrailingSlashes } from "@atf/security-kit";
+import { GateApproversSchema } from "../mcp/approver-rule.ts";
 
 import { z } from "zod";
 
@@ -39,7 +40,7 @@ export const ServerConfigSchema = z.object({
   host: z.string().default("0.0.0.0"),
   port: z.coerce.number().int().positive().default(3000),
   name: z.string().default("mcpgate"),
-  version: z.string().default("0.37.0"),
+  version: z.string().default("0.38.0"),
   ssePath: z.string().default("/sse"),
   messagePath: z.string().default("/messages"),
   mcpPath: z.string().default("/mcp"),
@@ -177,6 +178,26 @@ export const ServerConfigSchema = z.object({
         store: { type: "memory", prefix: "mcpgate:rl:identity:" },
       },
     }),
+  /**
+   * Optional TLS/mTLS termination for the Gate listener (ADR 0070, same
+   * contract as Search/Extract/Runtime). Set via `TLS_CERT_FILE` +
+   * `TLS_KEY_FILE` (env or YAML); `TLS_CLIENT_CA_FILE` additionally requests
+   * and verifies client certificates chained to that CA. Unset keeps plain
+   * HTTP. Pairing is enforced by the loader so a half-configured listener
+   * fails at startup instead of silently serving HTTP.
+   * `allowedSpiffeIds` (`TLS_ALLOWED_SPIFFE_IDS`, ADR 0070 (d)) additionally
+   * requires every mTLS client certificate to carry a SPIFFE URI SAN matching
+   * one of the prefixes; it needs `clientCaFile` and never locks the listener
+   * shut when empty.
+   */
+  tls: z
+    .object({
+      certFile: z.string().min(1),
+      keyFile: z.string().min(1),
+      clientCaFile: z.string().min(1).optional(),
+      allowedSpiffeIds: z.array(z.string().min(1)).optional(),
+    })
+    .optional(),
   /**
    * Restrict the hosts that `http` and `mcp` tools may call outbound. When
    * non-empty, any tool request whose target hostname is not listed is refused
@@ -1713,9 +1734,17 @@ const ApprovalFieldSchema = z.object({
   label: z.string().min(1),
   value: z.string(),
 });
+/**
+ * The `approval` block of a policy rule: how the request is presented, and
+ * (ADR 0060) WHO has to satisfy it. `approvers`/`scope` are the
+ * per-rule approver declaration — absent means the service default derived
+ * from `policies.approval.requireDifferentApprover`. `title`/`message` are
+ * optional; without them the router renders its generic text, so a rule can
+ * declare a quorum without restating the presentation.
+ */
 const ApprovalPresentationSchema = z.object({
-  title: z.string().min(1),
-  message: z.string().min(1),
+  title: z.string().min(1).optional(),
+  message: z.string().min(1).optional(),
   fields: z.array(ApprovalFieldSchema).optional(),
   lookup: z
     .object({
@@ -1723,7 +1752,16 @@ const ApprovalPresentationSchema = z.object({
       arguments: z.record(z.string(), z.unknown()).default({}),
     })
     .optional(),
+  /** Who approves: `self`, `other` or `{ min: n }` (ADR 0060 point 1). */
+  approvers: GateApproversSchema.optional(),
+  /**
+   * Authority string an approver must hold in addition to the service
+   * `approverScope`. Several matching declarations require all their scopes
+   * together (ADR 0060 point 3).
+   */
+  scope: z.string().min(1).optional(),
 });
+export type ApprovalPresentation = z.infer<typeof ApprovalPresentationSchema>;
 export const PolicyRuleSchema = z
   .object({
     effect: z.enum(["allow", "deny", "approval"]),
@@ -1792,12 +1830,29 @@ export const GovernanceConfigSchema = z
          * via `MCPGATE_APPROVAL_SIGNING_KEY` (or its `*_FILE` pointer).
          */
         signingKey: z.string().min(32).optional(),
+        /**
+         * MCP elicitation as an additional approval surface on the stateful
+         * transports (ADR 0044). Off (default): an `effect: approval`
+         * call is answered with `APPROVAL_REQUIRED` exactly as before. On: when
+         * the session's client declared the elicitation form capability, the
+         * Gate first asks in-session through `elicitation/create`; the answer
+         * resolves the same pending approval through the same checks as
+         * `approvals/resolve`. It never widens who may approve: under a rule
+         * other than `self` the elicited answer counts only as the elicited
+         * principal's own voice (the requester's approval stays rejected, a
+         * denial stays allowed), the quorum is shown but never satisfied in
+         * the session, and with `requireDifferentApprover` on no elicitation
+         * is offered at all. Stateless 2026 callers keep the existing
+         * protocol (ADR 0044 point 6).
+         */
+        elicitation: boolish.default(false),
       })
       .default({
         ttlMs: 300_000,
         maxPending: 1000,
         requireDifferentApprover: false,
         approverScope: "approvals:resolve",
+        elicitation: false,
       }),
   })
   .default({
@@ -1808,6 +1863,7 @@ export const GovernanceConfigSchema = z
       maxPending: 1000,
       requireDifferentApprover: false,
       approverScope: "approvals:resolve",
+      elicitation: false,
     },
   });
 const ResourceSchema = z.object({

@@ -192,6 +192,12 @@ export interface McpHandlerOptions {
    */
   minRerankScore?: number | null;
   /**
+   * INJECTION_SCORE_THRESHOLD (ADR 0073): a stored `injection_score` at or
+   * above this value raises `injection_risk` to `suspected` like a query-time
+   * regex match. null / undefined = disabled (regex-only, previous behavior).
+   */
+  injectionScoreThreshold?: number | null;
+  /**
    * SEARCH_MAX_QUERY_CHARS: over-long query texts are cut at the last space
    * before this limit (query-limits.ts); the tools report `query_truncated`.
    */
@@ -293,6 +299,10 @@ function emitQueryActivity(params: {
 // ─── Tool builder ─────────────────────────────────────────────────────────────
 
 function buildMcpServer(opts: McpHandlerOptions): McpServer {
+  // Both entry points (createMcpHandlers / createMcp2026Handlers) default the
+  // ledger before building the server; the local binding keeps the tool
+  // wrapper free of non-null assertions.
+  const invocationLedger = opts.invocationLedger ?? new MemoryInvocationLedger();
   // The tool-option scalars (defaults included) are forwarded verbatim via
   // `toolCtx` below; only the helpers the registration boundary needs are
   // destructured here.
@@ -370,7 +380,7 @@ function buildMcpServer(opts: McpHandlerOptions): McpServer {
         args,
         envelope.executionId,
       );
-      const claim = await opts.invocationLedger!.claim(key, fingerprint);
+      const claim = await invocationLedger.claim(scope, key, fingerprint);
       if (claim.kind === "replay") return claim.record.result;
       if (claim.kind !== "claimed") {
         const code =
@@ -396,11 +406,12 @@ function buildMcpServer(opts: McpHandlerOptions): McpServer {
         };
       }
 
-      await opts.invocationLedger!.transition(key, fingerprint, "running");
+      await invocationLedger.transition(scope, key, fingerprint, "running");
       const mutating = tool === "ingest" || tool === "delete_document";
       try {
         const result = (await handler(args, extra)) as { isError?: boolean };
-        await opts.invocationLedger!.transition(
+        await invocationLedger.transition(
+          scope,
           key,
           fingerprint,
           result?.isError ? "failed" : "committed",
@@ -408,7 +419,8 @@ function buildMcpServer(opts: McpHandlerOptions): McpServer {
         );
         return result;
       } catch (cause) {
-        await opts.invocationLedger!.transition(
+        await invocationLedger.transition(
+          scope,
           key,
           fingerprint,
           mutating ? "outcome_unknown" : "failed",

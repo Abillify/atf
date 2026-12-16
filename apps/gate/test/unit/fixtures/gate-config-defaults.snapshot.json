@@ -51,6 +51,7 @@
   "policies": {
     "approval": {
       "approverScope": "approvals:resolve",
+      "elicitation": false,
       "maxPending": 1000,
       "requireDifferentApprover": false,
       "ttlMs": 300000
@@ -117,7 +118,7 @@
     },
     "ssePath": "/sse",
     "trustProxy": 1,
-    "version": "0.37.0"
+    "version": "0.38.0"
   },
   "skills": [],
   "tasks": {

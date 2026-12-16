@@ -19,6 +19,8 @@ import { createFinalize } from "../metering.js";
 async function run(opts: {
 	taint?: "none" | "clean" | "tainted";
 	skip?: boolean;
+	/** Explicit `allow` to keep capturing on tainted runs (default is `skip`). */
+	allow?: boolean;
 	consolidating: boolean;
 }) {
 	const captured: Array<{ message: string; provenance: CaptureProvenance }> = [];
@@ -66,6 +68,7 @@ async function run(opts: {
 		flowToRun: "f",
 		getRunUsage: () => undefined,
 		...(opts.skip === true ? { memoryCaptureOnTaint: "skip" as const } : {}),
+		...(opts.allow === true ? { memoryCaptureOnTaint: "allow" as const } : {}),
 	});
 	await finalize("Antwort.", false);
 	return { captured, remembered };
@@ -81,8 +84,10 @@ describe("finalize with a consolidating store", () => {
 	});
 
 	it("labels a clean run trusted and a tainted run untrusted", async () => {
-		expect((await run({ consolidating: true, taint: "clean" })).captured[0]?.provenance.sourceTrust).toBe("trusted");
-		expect((await run({ consolidating: true, taint: "tainted" })).captured[0]?.provenance.sourceTrust).toBe("untrusted");
+		// `allow` keeps the capture alive on the tainted leg — this test pins
+		// the provenance label, not the taint gate (default `skip`, ADR 0063).
+		expect((await run({ consolidating: true, taint: "clean", allow: true })).captured[0]?.provenance.sourceTrust).toBe("trusted");
+		expect((await run({ consolidating: true, taint: "tainted", allow: true })).captured[0]?.provenance.sourceTrust).toBe("untrusted");
 	});
 
 	it("the taint gate still wins: skip + tainted captures nothing", async () => {
