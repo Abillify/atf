@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: Elastic-2.0
+// SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
+
+import { describe, expect, test } from "bun:test";
+import {
+  expandTemplate,
+  ExtendsSchema,
+  FlowTemplateFileSchema,
+  isTemplateFileName,
+  parseExtendsRef,
+  resolveTemplateVersion,
+  TEMPLATE_PROVENANCE_KEY,
+  validateTemplateParams,
+  type TemplateExpansion,
+  type TemplateParamDecl,
+} from "../template.js";
+
+const decl = (over: Partial<TemplateParamDecl>): TemplateParamDecl => ({
+  type: "string",
+  ...over,
+});
+
+/** Narrows a successful expansion; throws with the errors otherwise. */
+const ok = (r: TemplateExpansion): { raw: Record<string, unknown> } => {
+  if ("errors" in r) throw new Error(`expected expansion: ${r.errors.join("; ")}`);
+  return r;
+};
+
+const source = (
+  params: Record<string, TemplateParamDecl>,
+  flow: Record<string, unknown> = { nodes: [] },
+) => ({
+  file: FlowTemplateFileSchema.parse({
+    template: { id: "research-assistant", version: "1.2.0", params },
+    flow,
+  }),
+  sha256: "a".repeat(64),
+});
+
+describe("FlowTemplateFileSchema", () => {
+  test("accepts a template file with typed params", () => {
+    const parsed = FlowTemplateFileSchema.parse({
+      template: {
+        id: "research-assistant",
+        version: "1.2.0",
+        description: "Multi-step research over one collection.",
+        params: {
+          collection: { type: "string", required: true, pattern: "^[a-z0-9_-]+$" },
+          model_worker: { type: "string", default: "thinking-pool" },
+          max_steps: { type: "integer", default: 12, minimum: 1, maximum: 40 },
+          languages: { type: "string[]", default: ["de", "en"] },
+          rerank: { type: "boolean", default: true },
+        },
+      },
+      flow: { nodes: [{ id: "research", type: "llm" }] },
+    });
+    expect(parsed.template.id).toBe("research-assistant");
+  });
+
+  test("rejects an id inside the flow block", () => {
+    const result = FlowTemplateFileSchema.safeParse({
+      template: { id: "t", version: "1.0.0" },
+      flow: { id: "oops", nodes: [] },
+    });
+    expect(result.success).toBe(false);
+  });
+
+  test("rejects required together with default (fail closed)", () => {
+    const result = FlowTemplateFileSchema.safeParse({
+      template: {
+        id: "t",
+        version: "1.0.0",
+        params: { a: { type: "string", required: true, default: "x" } },
+      },
+      flow: {},
+    });
+    expect(result.success).toBe(false);
+  });
+
+  test("rejects constraints on the wrong type", () => {
+    expect(
+      FlowTemplateFileSchema.safeParse({
+        template: {
+          id: "t",
+          version: "1.0.0",
+          params: { a: { type: "boolean", pattern: "^x$" } },
+        },
+        flow: {},
+      }).success,
+    ).toBe(false);
+    expect(
+      FlowTemplateFileSchema.safeParse({
+        template: {
+          id: "t",
+          version: "1.0.0",
+          params: { a: { type: "string", minimum: 1 } },
+        },
+        flow: {},
+      }).success,
+    ).toBe(false);
+  });
+
+  test("rejects a default that violates its own type or constraints", () => {
+    expect(
+      FlowTemplateFileSchema.safeParse({
+        template: {
+          id: "t",
+          version: "1.0.0",
+          params: { a: { type: "integer", default: "zehn" } },
+        },
+        flow: {},
+      }).success,
+    ).toBe(false);
+    expect(
+      FlowTemplateFileSchema.safeParse({
+        template: {
+          id: "t",
+          version: "1.0.0",
+          params: { a: { type: "integer", default: 99, maximum: 40 } },
+        },
+        flow: {},
+      }).success,
+    ).toBe(false);
+  });
+
+  test("rejects a non-SemVer template version and an uppercase id", () => {
+    expect(
+      FlowTemplateFileSchema.safeParse({
+        template: { id: "t", version: "1.2" },
+        flow: {},
+      }).success,
+    ).toBe(false);
+    expect(
+      FlowTemplateFileSchema.safeParse({
+        template: { id: "Research", version: "1.2.0" },
+        flow: {},
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("ExtendsSchema / parseExtendsRef", () => {
+  test("accepts id@range and splits at the first @", () => {
+    const ok = ExtendsSchema.safeParse({
+      template: "research-assistant@^1.2",
+      params: { collection: "acme" },
+    });
+    expect(ok.success).toBe(true);
+    expect(parseExtendsRef("research-assistant@^1.2")).toEqual({
+      id: "research-assistant",
+      range: "^1.2",
+    });
+  });
+
+  test("rejects a missing range or id", () => {
+    expect(ExtendsSchema.safeParse({ template: "research" }).success).toBe(false);
+    expect(parseExtendsRef("@^1.0.0")).toHaveProperty("error");
+    expect(parseExtendsRef("t@")).toHaveProperty("error");
+  });
+});
+
+describe("validateTemplateParams", () => {
+  test("missing required parameter names the path", () => {
+    const r = validateTemplateParams({ collection: decl({ required: true }) }, {});
+    expect(r).toEqual({ errors: ["extends.params.collection: required"] });
+  });
+
+  test("wrong type names type and path", () => {
+    const r = validateTemplateParams(
+      { max_steps: decl({ type: "integer" }) },
+      { max_steps: "zehn" },
+    );
+    expect(r).toHaveProperty("errors");
+    const errors = (r as { errors: string[] }).errors;
+    expect(errors[0]).toContain("extends.params.max_steps");
+    expect(errors[0]).toContain("expected integer");
+  });
+
+  test("pattern violation is an error", () => {
+    const r = validateTemplateParams(
+      { collection: decl({ pattern: "^[a-z0-9_-]+$" }) },
+      { collection: "Acme Corp" },
+    );
+    expect((r as { errors: string[] }).errors[0]).toContain("pattern");
+  });
+
+  test("minimum/maximum and string lengths are enforced", () => {
+    expect(
+      (
+        validateTemplateParams(
+          { n: decl({ type: "integer", minimum: 1, maximum: 40 }) },
+          { n: 41 },
+        ) as { errors: string[] }
+      ).errors[0],
+    ).toContain("must be <= 40");
+    expect(
+      (
+        validateTemplateParams(
+          { c: decl({ type: "string", minLength: 2 }) },
+          { c: "x" },
+        ) as { errors: string[] }
+      ).errors[0],
+    ).toContain("at least 2 characters");
+    expect(
+      (
+        validateTemplateParams(
+          { l: decl({ type: "string[]", maxLength: 1 }) },
+          { l: ["de", "en"] },
+        ) as { errors: string[] }
+      ).errors[0],
+    ).toContain("at most 1 entries");
+  });
+
+  test("enum values are checked", () => {
+    const r = validateTemplateParams(
+      { mode: decl({ enum: ["fast", "deep"] }) },
+      { mode: "medium" },
+    );
+    expect((r as { errors: string[] }).errors[0]).toContain("must be one of");
+  });
+
+  test("unknown given parameter lists the known ones", () => {
+    const r = validateTemplateParams(
+      { collection: decl({ required: true }) },
+      { colletion: "acme" },
+    );
+    const errors = (r as { errors: string[] }).errors;
+    expect(errors[0]).toContain("extends.params.colletion: unknown parameter");
+    expect(errors[0]).toContain("collection");
+  });
+
+  test("defaults fill in and valid values pass through with their type", () => {
+    const r = validateTemplateParams(
+      {
+        model: decl({ type: "string", default: "thinking-pool" }),
+        steps: decl({ type: "integer", default: 12 }),
+        on: decl({ type: "boolean", default: true }),
+      },
+      { steps: 20 },
+    );
+    expect(r).toEqual({
+      values: { model: "thinking-pool", steps: 20, on: true },
+    });
+  });
+});
+
+describe("expandTemplate placeholder rules", () => {
+  const params = {
+    collection: decl({ required: true }),
+    max_steps: decl({ type: "integer", default: 12 }),
+    ratio: decl({ type: "number", default: 0.5 }),
+    rerank: decl({ type: "boolean", default: true }),
+    languages: decl({ type: "string[]", default: ["de", "en"] }),
+  };
+
+  test("whole-value placeholder keeps the JSON type", () => {
+    const r = expandTemplate(
+      source(params, {
+        config: {
+          maxToolSteps: "{{params.max_steps}}",
+          rerank: "{{params.rerank}}",
+          langs: "{{params.languages}}",
+        },
+      }),
+      { template: "research-assistant@^1.2", params: { collection: "acme" } },
+    );
+    const raw = ok(r).raw.config as {
+      maxToolSteps: unknown;
+      rerank: unknown;
+      langs: unknown;
+    };
+    expect(raw.maxToolSteps).toBe(12);
+    expect(typeof raw.maxToolSteps).toBe("number");
+    expect(raw.rerank).toBe(true);
+    expect(raw.langs).toEqual(["de", "en"]);
+  });
+
+  test("embedded placeholders interpolate strings (scalars only)", () => {
+    const r = expandTemplate(
+      source(params, {
+        systemPrompt: "Search {{params.collection}} with {{params.max_steps}} steps",
+      }),
+      { template: "research-assistant@^1.2", params: { collection: "acme" } },
+    );
+    expect(ok(r).raw.systemPrompt).toBe("Search acme with 12 steps");
+  });
+
+  test("embedded boolean or string[] is an error", () => {
+    const bool = expandTemplate(
+      source(params, { text: "rerank={{params.rerank}}" }),
+      { template: "research-assistant@^1.2", params: { collection: "acme" } },
+    );
+    expect((bool as { errors: string[] }).errors[0]).toContain("cannot be embedded");
+    const arr = expandTemplate(
+      source(params, { text: "langs={{params.languages}}" }),
+      { template: "research-assistant@^1.2", params: { collection: "acme" } },
+    );
+    expect((arr as { errors: string[] }).errors[0]).toContain("cannot be embedded");
+  });
+
+  test("unknown placeholder in the template body is an error", () => {
+    const r = expandTemplate(
+      source(params, { x: "{{params.colletion}}" }),
+      { template: "research-assistant@^1.2", params: { collection: "acme" } },
+    );
+    expect((r as { errors: string[] }).errors[0]).toContain('unknown parameter "colletion"');
+  });
+
+  test("placeholder in an object key is an error (residual check)", () => {
+    const r = expandTemplate(
+      source(params, { map: { "{{params.collection}}": 1 } }),
+      { template: "research-assistant@^1.2", params: { collection: "acme" } },
+    );
+    expect((r as { errors: string[] }).errors[0]).toContain("placeholder in key");
+  });
+
+  test("{{vars.*}} and other placeholders stay untouched", () => {
+    const r = expandTemplate(
+      source(params, {
+        cond: "{{vars.topic}}",
+        calc: "{{= vars.n + 1 }}",
+        nested: [{ v: "{{vars.x}}" }],
+      }),
+      { template: "research-assistant@^1.2", params: { collection: "acme" } },
+    );
+    const raw = ok(r).raw;
+    expect(raw.cond).toBe("{{vars.topic}}");
+    expect(raw.calc).toBe("{{= vars.n + 1 }}");
+    expect((raw.nested as [{ v: string }])[0].v).toBe("{{vars.x}}");
+  });
+
+  test("expansion never mutates the template and reports provenance", () => {
+    const src = source(params, { p: "{{params.collection}}" });
+    const r = expandTemplate(src, {
+      template: "research-assistant@^1.2",
+      params: { collection: "acme" },
+    });
+    expect(ok(r).raw.p).toBe("acme");
+    expect(src.file.flow.p).toBe("{{params.collection}}");
+    expect((r as { provenance: unknown }).provenance).toEqual({
+      templateId: "research-assistant",
+      version: "1.2.0",
+      sha256: "a".repeat(64),
+    });
+    expect(TEMPLATE_PROVENANCE_KEY).toBe("$templateProvenance");
+  });
+});
+
+describe("resolveTemplateVersion", () => {
+  const available = ["1.0.0", "1.2.0", "1.2.3", "1.9.0", "2.0.0", "2.1.0-rc.1"];
+
+  test("caret picks the highest match", () => {
+    expect(resolveTemplateVersion("^1.2", available)).toEqual({ version: "1.9.0" });
+    expect(resolveTemplateVersion("^1.2.3", available)).toEqual({ version: "1.9.0" });
+    expect(resolveTemplateVersion("^2.0.0", available)).toEqual({ version: "2.0.0" });
+  });
+
+  test("tilde bounds at the minor", () => {
+    expect(resolveTemplateVersion("~1.2", available)).toEqual({ version: "1.2.3" });
+    expect(resolveTemplateVersion("~1", available)).toEqual({ version: "1.9.0" });
+  });
+
+  test("comparators and conjunctions", () => {
+    expect(resolveTemplateVersion(">=1.2.0 <2.0.0", available)).toEqual({
+      version: "1.9.0",
+    });
+    expect(resolveTemplateVersion("=1.0.0", available)).toEqual({ version: "1.0.0" });
+    expect(resolveTemplateVersion("<1.1.0", available)).toEqual({ version: "1.0.0" });
+  });
+
+  test("alternatives with ||", () => {
+    expect(resolveTemplateVersion("1.0.0 || 2.0.0", available)).toEqual({
+      version: "2.0.0",
+    });
+  });
+
+  test("no match names the range and the available versions", () => {
+    const r = resolveTemplateVersion("^3.0.0", available);
+    expect((r as { error: string }).error).toContain('^3.0.0');
+    expect((r as { error: string }).error).toContain("1.0.0");
+    expect((r as { error: string }).error).toContain("2.0.0");
+  });
+
+  test("prereleases match only an exact range mention", () => {
+    expect(resolveTemplateVersion("^2.0.0", available)).toEqual({ version: "2.0.0" });
+    expect(resolveTemplateVersion(">=2.0.0-0", available)).toEqual({ version: "2.0.0" });
+    expect(resolveTemplateVersion("2.1.0-rc.1", available)).toEqual({
+      version: "2.1.0-rc.1",
+    });
+  });
+
+  test("invalid range syntax is an error", () => {
+    expect(resolveTemplateVersion("latest", available)).toHaveProperty("error");
+    expect(resolveTemplateVersion("^", available)).toHaveProperty("error");
+    expect(resolveTemplateVersion("", available)).toHaveProperty("error");
+  });
+});
+
+describe("isTemplateFileName", () => {
+  test("matches .template.yaml/.json only", () => {
+    expect(isTemplateFileName("research-assistant.template.yaml")).toBe(true);
+    expect(isTemplateFileName("t.template.json")).toBe(true);
+    expect(isTemplateFileName("flow.yaml")).toBe(false);
+    expect(isTemplateFileName("template.yaml")).toBe(false);
+  });
+});
