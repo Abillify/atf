@@ -17,6 +17,10 @@ import type {
   TransactionMeta,
 } from "../../transaction/types.js";
 import {
+  isTransactionSigningAlg,
+  type TransactionSigningAlg,
+} from "../../transaction/token.js";
+import {
   EVIDENCE_ACTION_CONTRACT_HASH_META_KEY,
   EVIDENCE_ACTION_CONTRACT_META_KEY,
   EVIDENCE_CONTRACT_HASH_META_KEY,
@@ -204,12 +208,24 @@ export function parseCapabilityDocument(
     raw.token !== null && typeof raw.token === "object"
       ? (raw.token as Record<string, unknown>)
       : {};
-  const algorithms = Array.isArray(raw.signingAlgorithms)
+  // Keep every algorithm the peer advertises (HS256, ES256, EdDSA); the
+  // document is v1 as soon as one known algorithm is named. Whether the
+  // Runtime may issue to this peer is decided by negotiateCapabilities, which
+  // intersects this list with its own signing algorithm (ADR 0063) — a
+  // verifier that dropped HS256 must stay negotiable for an EdDSA issuer.
+  const advertised = Array.isArray(raw.signingAlgorithms)
     ? raw.signingAlgorithms.filter((value): value is string => typeof value === "string")
     : typeof token.algorithm === "string"
       ? [token.algorithm]
       : [];
-  if (!algorithms.includes("HS256")) return undefined;
+  const algorithms = [
+    ...new Set(
+      advertised.filter((value): value is TransactionSigningAlg =>
+        isTransactionSigningAlg(value),
+      ),
+    ),
+  ];
+  if (algorithms.length === 0) return undefined;
   const enforcement: EnforcementMode =
     raw.enforcement === "off" || raw.enforcement === "optional" || raw.enforcement === "required"
       ? raw.enforcement
@@ -228,7 +244,7 @@ export function parseCapabilityDocument(
     issuer: typeof raw.issuer === "string" ? raw.issuer : serverName,
     audiences: audiences.length > 0 ? audiences : [serverName],
     enforcement,
-    signingAlgorithms: ["HS256"],
+    signingAlgorithms: algorithms,
     features: {
       idempotency:
         features.idempotency === true ||

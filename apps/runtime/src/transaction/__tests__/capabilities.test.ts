@@ -108,7 +108,11 @@ describe("transaction capability negotiation", () => {
   });
 
   test("asymmetric config (ES256 + key) counts as signing configured (Req 7.11)", async () => {
-    const provider = { getTransactionCapabilities: async () => v1 };
+    const es256Peer = {
+      ...v1,
+      signingAlgorithms: ["ES256"] as const,
+    };
+    const provider = { getTransactionCapabilities: async () => es256Peer };
     expect(
       await shouldIssueTransaction(provider, "peer", {
         TRANSACTION_SIGNING_ALG: "ES256",
@@ -123,10 +127,114 @@ describe("transaction capability negotiation", () => {
     ).toBe(true);
   });
 
+  test("an EdDSA-only peer negotiates with an EdDSA issuer (ADR 0063)", async () => {
+    const eddsaPeer = {
+      ...v1,
+      signingAlgorithms: ["EdDSA"] as const,
+    };
+    const provider = { getTransactionCapabilities: async () => eddsaPeer };
+    expect(
+      await shouldIssueTransaction(provider, "peer", {
+        // Synthetic PEM, assembled so the public-tree scanner does not flag it.
+        TRANSACTION_SIGNING_KEY: [
+          "-----BEGIN",
+          "PRIVATE KEY-----\nabc\n-----END",
+          "PRIVATE KEY-----",
+        ].join(" "),
+        AGENT_TRANSACTION_ENFORCEMENT: "required",
+      }),
+    ).toBe(true);
+  });
+
+  test("a peer that dropped HS256 is not a v1 peer of an HS256 issuer", async () => {
+    const eddsaPeer = {
+      ...v1,
+      signingAlgorithms: ["EdDSA"] as const,
+    };
+    const provider = { getTransactionCapabilities: async () => eddsaPeer };
+    await expect(
+      shouldIssueTransaction(provider, "peer", {
+        AGENT_TRANSACTION_SECRET: SECRET,
+        AGENT_TRANSACTION_ENFORCEMENT: "required",
+      }),
+    ).rejects.toThrow(/required.*did not advertise/u);
+  });
+
+  test("an HS256-only peer is not a v1 peer of an EdDSA issuer", async () => {
+    const provider = { getTransactionCapabilities: async () => v1 };
+    await expect(
+      shouldIssueTransaction(provider, "peer", {
+        // Synthetic PEM, assembled so the public-tree scanner does not flag it.
+        TRANSACTION_SIGNING_KEY: [
+          "-----BEGIN",
+          "PRIVATE KEY-----\nabc\n-----END",
+          "PRIVATE KEY-----",
+        ].join(" "),
+        AGENT_TRANSACTION_ENFORCEMENT: "required",
+      }),
+    ).rejects.toThrow(/required.*did not advertise/u);
+  });
+
+  test("a shared HS256/EdDSA peer negotiates with either issuer", async () => {
+    const rollingPeer = {
+      ...v1,
+      signingAlgorithms: ["HS256", "EdDSA"] as const,
+    };
+    const provider = {
+      getTransactionCapabilities: async () => rollingPeer,
+    };
+    expect(
+      await shouldIssueTransaction(provider, "peer", {
+        AGENT_TRANSACTION_SECRET: SECRET,
+        AGENT_TRANSACTION_ENFORCEMENT: "required",
+      }),
+    ).toBe(true);
+    expect(
+      await shouldIssueTransaction(provider, "peer", {
+        // Synthetic PEM, assembled so the public-tree scanner does not flag it.
+        TRANSACTION_SIGNING_KEY: [
+          "-----BEGIN",
+          "PRIVATE KEY-----\nabc\n-----END",
+          "PRIVATE KEY-----",
+        ].join(" "),
+        AGENT_TRANSACTION_ENFORCEMENT: "required",
+      }),
+    ).toBe(true);
+  });
+
+  test("the fallback document advertises the resolved signing algorithm", () => {
+    expect(
+      createCapabilityDocument({
+        issuer: "a",
+        audience: "b",
+        signingEnv: {
+          // Synthetic PEM, assembled so the public-tree scanner does not flag it.
+          TRANSACTION_SIGNING_KEY: [
+            "-----BEGIN",
+            "PRIVATE KEY-----\nabc\n-----END",
+            "PRIVATE KEY-----",
+          ].join(" "),
+        },
+      }).signingAlgorithms,
+    ).toEqual(["EdDSA"]);
+    expect(
+      createCapabilityDocument({
+        issuer: "a",
+        audience: "b",
+        signingEnv: { TRANSACTION_SIGNING_ALG: "ES256" },
+      }).signingAlgorithms,
+    ).toEqual(["ES256"]);
+    expect(
+      createCapabilityDocument({ issuer: "a", audience: "b" })
+        .signingAlgorithms,
+    ).toEqual(["HS256"]);
+  });
+
   test("asymmetric alg without a key is not signing configured", async () => {
     const provider = {
       getTransactionCapabilities: async () => ({
         ...v1,
+        signingAlgorithms: ["EdDSA"] as const,
         enforcement: "required" as const,
       }),
     };

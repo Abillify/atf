@@ -8,6 +8,7 @@ import type {
   TransactionTrace,
 } from "@atf/transaction-contract";
 import { TRANSACTION_ENVELOPE_PROTOCOL_VERSION } from "@atf/transaction-contract";
+import type { TransactionSigningAlg } from "./token.js";
 
 /**
  * The transaction envelope, budget, delegation hop and trace types come from
@@ -30,7 +31,13 @@ export interface CapabilityDocument {
   issuer: string;
   audiences: string[];
   enforcement: EnforcementMode;
-  signingAlgorithms: readonly ["HS256"];
+  /**
+   * Transaction signing algorithms the advertising server accepts (verifies).
+   * Negotiation intersects this list with the algorithm the Runtime actually
+   * signs with (ADR 0063), so an EdDSA-only verifier negotiates with an
+   * EdDSA issuer without ever advertising HS256.
+   */
+  signingAlgorithms: readonly TransactionSigningAlg[];
   features: { idempotency: boolean; budgets: boolean; compensation: boolean; evidenceLineage: boolean };
   maxTokenTtlSeconds: number;
 }
