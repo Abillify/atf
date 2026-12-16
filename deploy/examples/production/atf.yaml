@@ -1,0 +1,214 @@
+# SPDX-License-Identifier: Elastic-2.0
+# SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
+
+# Deployment manifest for a production-profile deployment (ADR 0065, ADR 0074).
+#
+# Where the quickstart manifest (`deploy/examples/atf.yaml`) declares an
+# unauthenticated single-tenant dev stack, this file declares the same four
+# services the way the production profile expects them: OIDC on every edge,
+# multi-tenancy with row level security, secrets only as `file:` references,
+# asymmetric transaction tokens and an approval-governed Gate. It is a
+# *reference*: every hostname is under `example.test`, every secret path is a
+# `/run/secrets/...` convention, and `README.md` next to it says which file
+# needs which key and how to generate it.
+#
+# Render with `bun run atf-config render deploy/examples/production/atf.yaml`
+# and check with `bun run atf-doctor --manifest <file>`. The committed file
+# uses container paths (`/run/secrets`, `configDir: /config`); the doctor on a
+# developer machine substitutes them for real files — see the README.
+#
+# Why some settings are overrides instead of manifest fields: the manifest
+# schema describes *topology* (which services, which URLs, which keys). The
+# per-service hardening switches the production gates read (AUTHN_MODE, ACL,
+# transaction enforcement, sandbox isolation) are service configuration, and
+# `overrides` is the declared place for exactly that (ADR 0065 §4). Each
+# override below carries the reason it exists.
+apiVersion: atf.dev/v1alpha1
+profile: production
+
+# Two tenants behind one issuer. `multi` renders TENANT_ISOLATION_ENABLED,
+# TENANT_RLS_ENABLED and TENANT_RLS_REQUIRED=true on Runtime and Search —
+# the RLS trio the production gates require — and the Gate's tenantIsolation
+# block. The issuer→tenants map is the allowlist: a token from another
+# issuer, or with a tenant outside its issuer's list, is refused.
+tenancy:
+  mode: multi
+  issuerTenants:
+    "https://idp.example.test":
+      - acme
+      - globex
+
+# One OIDC issuer for every service; named audiences per service so a token
+# minted for one edge is not accepted at another. `vectorsearch` is the
+# agent-transaction audience the Runtime stamps for Search calls (see the
+# AGENT_TRANSACTION_AUDIENCES override below).
+identity:
+  oidcIssuer: https://idp.example.test
+  audiences:
+    runtime: atf-runtime
+    search: atf-search
+    extract: atf-extract
+    gate: atf-gate
+    vectorsearch: vectorsearch
+
+# All four services, one replica each. Replicas > 1 would additionally demand
+# shared state (Runtime: REDIS_URL; Gate: a Redis-backed store) — the doctor
+# reports that as a fail, so scaling out is a deliberate second step.
+services:
+  runtime:
+    url: https://runtime.example.test
+    replicas: 1
+  search:
+    url: https://search.example.test
+    replicas: 1
+  extract:
+    url: https://extract.example.test
+    replicas: 1
+    # `isolated` runs document conversion in a separate converter; `local`
+    # would fork converters inside the Extract process, which the production
+    # gate refuses (fatal: CONVERTER_MODE=local).
+    converter: isolated
+  gate:
+    - name: prod
+      url: https://gate.example.test
+      # Container path: the deployment mounts `gate/` (this directory's
+      # config.yaml) at /config. `atf-doctor` on a host cannot see /config —
+      # the README shows the substitution for a local check.
+      configDir: /config
+      # Must be an entry of identity.audiences (validated by the manifest
+      # schema): the Runtime mints per-Gate transaction tokens with this
+      # audience, so a token for one Gate is invalid at another.
+      transactionAudience: atf-gate
+
+# TLS terminates at the proxy in front of the services; the services
+# themselves speak plain HTTP on a private network and trust the
+# X-Forwarded-* headers (rendered as TRUST_PROXY=true on Search, Extract and
+# the Gate). Public URLs above are therefore https.
+tls:
+  mode: terminated-by-proxy
+
+# Secrets as file references only — a committed manifest never carries a
+# literal (ADR 0065 §3). `keys.evidence` renders EVIDENCE_SIGNING_KEY_FILE,
+# `keys.receipts` RECEIPT_SIGNING_KEY_FILE. `keys.transaction` is deliberately
+# absent: it renders the HS256 shared secret, and HS256 transaction tokens
+# are fatal in the production profile since 0.38. The transaction signing key
+# is asymmetric instead and lives in the runtime overrides
+# (TRANSACTION_SIGNING_KEY_FILE, EdDSA); verifiers use the Runtime's JWKS.
+keys:
+  evidence: file:/run/secrets/evidence-signing-key.pem
+  receipts: file:/run/secrets/receipt-signing-key.pem
+
+# One model provider. `apiKey` must be an `env:` reference here — the renderer
+# rejects `file:` for provider keys — and the variable is injected by the
+# orchestrator, never committed.
+providers:
+  - name: primary
+    protocol: openai
+    url: https://llm.example.test/v1
+    apiKey: env:ATF_LLM_API_KEY
+
+overrides:
+  runtime:
+    # The Runtime does not infer its auth mode from configuration; the
+    # production gate demands an explicit oidc. OIDC_ISSUER and OIDC_AUDIENCE
+    # come from the identity block above. OPERATOR_TOKENS/JWT_SECRET stay
+    # unset — with oidc they are forbidden.
+    AUTHN_MODE: oidc
+    # Application and RLS-operator database connections (ADR 0061): with
+    # TENANT_RLS_ENABLED=true (rendered by tenancy.mode=multi) the production
+    # gate requires the separate operator connection, and both must be file
+    # references, never literals in the environment.
+    DATABASE_URL_FILE: /run/secrets/runtime-database-url
+    DATABASE_OPERATOR_URL_FILE: /run/secrets/runtime-database-operator-url
+    # The monitoring endpoint is authenticated by default; the ticket
+    # signing secret (>= 32 chars) is only ever a file.
+    MONITORING_TICKET_SECRET_FILE: /run/secrets/monitoring-ticket-secret
+    # Scripts run sandboxed. Production defaults already select the runner
+    # sidecar and gVisor; they are stated explicitly so the manifest is the
+    # readable answer to "how do scripts run?" — and the runner token is the
+    # fatal the gate raises when the sidecar is configured without one.
+    # Network stays off: without SANDBOX_NETWORK_ALLOWLIST, enabled sandbox
+    # network is fatal in production.
+    SANDBOX_ENABLED: "true"
+    SANDBOX_ISOLATION: gvisor
+    SANDBOX_MODE: runner
+    SANDBOX_NETWORK_ENABLED: "false"
+    SANDBOX_RUNNER_TOKEN_FILE: /run/secrets/sandbox-runner-token
+    # Approver rules (ADR 0060): write-tool calls go through the approval
+    # queue, and the requester may not approve its own request — a second
+    # principal of the same tenant must. The Gate side of the same rule is
+    # policies.approval.requireDifferentApprover in gate/config.yaml.
+    APPROVAL_GATE_ENABLED: "true"
+    APPROVAL_REQUIRE_DIFFERENT_APPROVER: "true"
+    # Transaction tokens (ADR 0063): the Runtime signs EdDSA with a PKCS8
+    # key it never shares; Search and the Gate verify against the Runtime's
+    # published JWKS (/.well-known/atf-transaction-jwks.json). HS256 — the
+    # implicit algorithm of a shared-secret configuration — is fatal in
+    # production since 0.38, which is why keys.transaction is absent above.
+    TRANSACTION_SIGNING_ALG: EdDSA
+    TRANSACTION_SIGNING_KEY_FILE: /run/secrets/transaction-signing-key.pem
+    AGENT_TRANSACTION_ENFORCEMENT: required
+    AGENT_TRANSACTION_ISSUER: aiperator
+    # Server name → transaction audience. The manifest renders the Gate
+    # entries; Search is added here so the Runtime stamps Search calls with
+    # the `vectorsearch` audience Search verifies.
+    AGENT_TRANSACTION_AUDIENCES: '{"prod":"atf-gate","vectorsearch":"vectorsearch"}'
+    AGENT_TRANSACTION_TTL_SECONDS: "60"
+  search:
+    # Storage connections as file references; the operator connection is the
+    # RLS role the startup check refuses a superuser for (ADR 0061).
+    POSTGRES_URL_FILE: /run/secrets/search-postgres-url
+    POSTGRES_OPERATOR_URL_FILE: /run/secrets/search-postgres-operator-url
+    # The embedding endpoint is topology, not secret — the key would be
+    # EMBED_API_KEY(_FILE) if the endpoint needed one.
+    EMBED_URL: https://embeddings.example.test/v1
+    EMBED_MODEL: bge-m3
+    # Scope enforcement on every request, and no anonymous identity: with
+    # ACL_REQUIRE_IDENTITY a verified subject is required for ACL-checked
+    # routes. Both are production-gate fatals when left off.
+    AUTHZ_ENABLED: "true"
+    ACL_REQUIRE_IDENTITY: "true"
+    # The rendered API_OIDC_ISSUERS carries issuer+audience only; the
+    # production gate additionally requires tenantClaim (with tenant
+    # isolation) and scopesClaim (with authz) on every entry, so the
+    # override replaces it with the full shape.
+    API_OIDC_ISSUERS: '[{"issuer":"https://idp.example.test","audience":"atf-search","tenantClaim":"tenant_id","scopesClaim":"scope"}]'
+    # Search only accepts agent-transaction tokens, verified with the
+    # Runtime's public JWKS — no shared secret. Issuer must match the
+    # Runtime's AGENT_TRANSACTION_ISSUER; the audience is the per-service
+    # entry from identity.audiences.
+    TRANSACTION_ENFORCEMENT: required
+    TRANSACTION_JWKS_URI: https://runtime.example.test/.well-known/atf-transaction-jwks.json
+    TRANSACTION_ISSUER: aiperator
+    TRANSACTION_AUDIENCE: vectorsearch
+    TRANSACTION_MAX_TTL_SECONDS: "60"
+    # The Runtime→Extract converter call is authenticated (CONVERTER_URL is
+    # rendered from services.extract.url; https + token are gate fatals).
+    CONVERTER_TOKEN_FILE: /run/secrets/search-converter-token
+  extract:
+    # Extract has no rendered API_OIDC_ISSUERS at all (its inbound auth is
+    # the browser login), so the API issuer list — with the claims the
+    # production gate requires — is fully declared here. AUTHN_MODE infers
+    # `oidc` from it.
+    API_OIDC_ISSUERS: '[{"issuer":"https://idp.example.test","audience":"atf-extract","tenantClaim":"tenant_id","scopesClaim":"scope"}]'
+    # Vision extraction is required by the config loader in production.
+    VISION_URL: https://vision.example.test/v1
+    VISION_MODEL: llava-11-vision
+    # Job-state database plus its RLS operator connection — the same ADR 0061
+    # split as Search, under Extract's own variable names.
+    EXTRACT_DATABASE_URL_FILE: /run/secrets/extract-database-url
+    EXTRACT_DATABASE_OPERATOR_URL_FILE: /run/secrets/extract-database-operator-url
+    # Extract writes into Search with a scoped bearer token (the
+    # vectorsearch.write pattern); SEARCH_URL is rendered from
+    # services.search.url and must be https + token.
+    SEARCH_TOKEN_FILE: /run/secrets/extract-search-token
+    # SSRF allowlists: callbacks may only point at the Runtime, fetched
+    # source URLs only at the document host. An empty list is a production
+    # fatal for both.
+    CALLBACK_ALLOWED_HOSTS: runtime.example.test
+    SOURCE_URL_ALLOWED_HOSTS: docs.example.test
+  gate:
+    # Approval decisions are signed so a queued approval cannot be forged
+    # or replayed; with approval rules present, an unset signing key is a
+    # production fatal. Ed25519 PKCS#8 PEM, >= 32 chars after resolution.
+    MCPGATE_APPROVAL_SIGNING_KEY_FILE: /run/secrets/gate-approval-signing-key.pem
