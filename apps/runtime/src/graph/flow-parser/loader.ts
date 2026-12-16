@@ -40,7 +40,11 @@ import {
   loadTemplateRegistry,
   type TemplateRegistry,
 } from "./template-registry.js";
-import { isTemplateFileName } from "./template.js";
+import {
+  isTemplateFileName,
+  TEMPLATE_PROVENANCE_KEY,
+  type TemplateProvenance,
+} from "./template.js";
 
 /**
  * Drops source-form-only bookkeeping from a clone headed for the runtime and
@@ -474,6 +478,7 @@ function registerParsedFlow(  raw: unknown,
   // The expansion replaces the raw form; `extends`/`patches` are consumed.
   // Everything below — and every consumer of a registered flow — only ever
   // sees the expanded form. A flow without `extends` is untouched.
+  let templateProvenance: TemplateProvenance | undefined;
   if (typeof raw === "object" && raw !== null && "extends" in raw) {
     const expansion = templates().expandInstance(
       raw as Record<string, unknown>,
@@ -483,6 +488,7 @@ function registerParsedFlow(  raw: unknown,
       return;
     }
     raw = expansion.raw;
+    templateProvenance = expansion.provenance;
   }
 
   let source: Record<string, unknown> | undefined;
@@ -504,6 +510,27 @@ function registerParsedFlow(  raw: unknown,
       }
       throw error;
     }
+  }
+
+  // WS21-T08 (ADR 0075 decision 7): record the template an instance was
+  // expanded from in the RUNTIME metadata only — the editable source form
+  // above is cloned before this, so the bookkeeping key never travels back
+  // into a flow file. `flow-revision.ts` excludes the key from the flow
+  // digest, like `$subflowVersions`; debug trace and AI-BOM read it there.
+  if (templateProvenance !== undefined && typeof raw === "object" && raw !== null) {
+    const rawObj = raw as Record<string, unknown>;
+    const meta =
+      typeof rawObj.metadata === "object" &&
+      rawObj.metadata !== null &&
+      !Array.isArray(rawObj.metadata)
+        ? (rawObj.metadata as Record<string, unknown>)
+        : {};
+    rawObj.metadata = meta;
+    meta[TEMPLATE_PROVENANCE_KEY] = {
+      id: templateProvenance.templateId,
+      version: templateProvenance.version,
+      sha256: templateProvenance.sha256,
+    };
   }
 
   const result = validateFlowSource(

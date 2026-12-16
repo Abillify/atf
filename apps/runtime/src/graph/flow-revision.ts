@@ -23,6 +23,7 @@ const NON_BEHAVIOURAL_METADATA = new Set([
   "$includeOrigins",
   "$includeEdgeOrigins",
   "$subflowVersions",
+  "$templateProvenance",
 ]);
 
 /** Load-time bookkeeping key holding `relPath -> declared sub-flow version`. */
@@ -50,4 +51,30 @@ export function subflowVersionsOf(flow: FlowDefinition): DebugSubflowVersion[] {
       version: typeof version === "string" ? version : null,
     }))
     .sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/**
+ * The flow template an instance was expanded from (ADR 0075, WS21-T08), or
+ * `undefined` for a flow that does not extend a template. Written by the
+ * loader under `$templateProvenance`; excluded from the digest above, so the
+ * `flow_digest` of an instance is the digest of its expanded definition.
+ */
+export function templateProvenanceOf(
+  flow: FlowDefinition,
+): { id: string; version: string; sha256: string } | undefined {
+  const raw = (flow.metadata as Record<string, unknown> | undefined)?.[
+    "$templateProvenance"
+  ];
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return undefined;
+  }
+  const rec = raw as Record<string, unknown>;
+  if (
+    typeof rec.id !== "string" ||
+    typeof rec.version !== "string" ||
+    typeof rec.sha256 !== "string"
+  ) {
+    return undefined;
+  }
+  return { id: rec.id, version: rec.version, sha256: rec.sha256 };
 }

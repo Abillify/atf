@@ -12,9 +12,11 @@ import { describe, test, expect, afterEach, beforeEach } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { createHash } from "node:crypto";
 import { createFlowParserService } from "../flow-parser.js";
 import { resetFlowLoadFailures, getFlowLoadFailures } from "../flow-parser/validate.js";
 import { clearTemplateRegistryCache } from "../flow-parser/template-registry.js";
+import { computeFlowDigest, templateProvenanceOf } from "../flow-revision.js";
 
 let tmpDir: string | undefined;
 
@@ -232,6 +234,66 @@ describe("flow-template loader mount (ADR 0075)", () => {
     const node = flow.nodes.find((n) => n.id === "research");
     if (node === undefined) throw new Error("expected the template node");
     expect(node.label).toBe("Globex Recherche");
+  });
+
+  test("an expanded instance records template provenance in its metadata", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flowparser-tplprov-"));
+    writeTemplate("research.template.json", RESEARCH_TEMPLATE);
+    fs.writeFileSync(
+      path.join(tmpDir, "acme.json"),
+      JSON.stringify({
+        id: "acme-research",
+        extends: { template: "research-assistant@^1.0" },
+      }),
+    );
+
+    const service = createFlowParserService(tmpDir);
+    await service.start();
+    const flow = service.getRegistry().get("acme-research");
+    await service.stop();
+
+    if (flow === undefined) throw new Error("expected the instance flow to load");
+    // The loader records id/version/sha256 of the template it expanded from.
+    const provenance = templateProvenanceOf(flow);
+    expect(provenance?.id).toBe("research-assistant");
+    expect(provenance?.version).toBe("1.2.0");
+    // sha256 is over the template file's raw bytes.
+    const bytes = fs.readFileSync(
+      path.join(tmpDir, "templates", "research.template.json"),
+    );
+    const expected = createHash("sha256").update(bytes).digest("hex");
+    expect(provenance?.sha256).toBe(expected);
+  });
+
+  test("provenance is excluded from the flow digest (ADR 0075 decision 7)", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flowparser-tpldigest-"));
+    writeTemplate("research.template.json", RESEARCH_TEMPLATE);
+    fs.writeFileSync(
+      path.join(tmpDir, "acme.json"),
+      JSON.stringify({
+        id: "acme-research",
+        extends: { template: "research-assistant@^1.0" },
+      }),
+    );
+
+    const service = createFlowParserService(tmpDir);
+    await service.start();
+    const flow = service.getRegistry().get("acme-research");
+    await service.stop();
+    if (flow === undefined) throw new Error("expected the instance flow to load");
+
+    // The digest is over the expanded definition; the provenance bookkeeping
+    // key must not change it — an identical expansion without the key hashes
+    // the same, so two servers agree regardless of provenance recording.
+    const withProvenance = computeFlowDigest(flow);
+    const stripped = structuredClone(flow);
+    delete (stripped.metadata as Record<string, unknown>)["$templateProvenance"];
+    expect(computeFlowDigest(stripped)).toBe(withProvenance);
+    // A behavioural change (a node prompt) DOES change the digest.
+    const changed = structuredClone(flow);
+    (changed.nodes[0] as unknown as Record<string, unknown>).systemPrompt =
+      "different";
+    expect(computeFlowDigest(changed)).not.toBe(withProvenance);
   });
 });
 
