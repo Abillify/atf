@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
 import {
   expandTemplate,
   ExtendsSchema,
@@ -9,11 +11,13 @@ import {
   isTemplateFileName,
   parseExtendsRef,
   resolveTemplateVersion,
+  selectTemplate,
   TEMPLATE_PROVENANCE_KEY,
   validateTemplateParams,
   type TemplateExpansion,
   type TemplateParamDecl,
 } from "../template.js";
+import { applyIncludePatches } from "../normalize.js";
 
 const decl = (over: Partial<TemplateParamDecl>): TemplateParamDecl => ({
   type: "string",
@@ -402,5 +406,129 @@ describe("isTemplateFileName", () => {
     expect(isTemplateFileName("t.template.json")).toBe(true);
     expect(isTemplateFileName("flow.yaml")).toBe(false);
     expect(isTemplateFileName("template.yaml")).toBe(false);
+  });
+});
+
+describe("selectTemplate (registry resolution)", () => {
+  const registry = new Map<string, readonly string[]>([
+    ["research-assistant", ["1.0.0", "1.2.0", "2.0.0"]],
+    ["summarizer", ["0.3.1"]],
+  ]);
+
+  test("unknown template id names the id and the available ids", () => {
+    const r = selectTemplate("research-assistantx@^1.0", registry);
+    expect((r as { error: string }).error).toContain(
+      'template "research-assistantx" not found',
+    );
+    expect((r as { error: string }).error).toContain("research-assistant");
+    expect((r as { error: string }).error).toContain("summarizer");
+  });
+
+  test("empty registry says none are available", () => {
+    const r = selectTemplate("t@1.0.0", new Map());
+    expect((r as { error: string }).error).toContain("available: none");
+  });
+
+  test("no version satisfies the range: names range and available versions", () => {
+    const r = selectTemplate("research-assistant@^3.0", registry);
+    expect((r as { error: string }).error).toContain("^3.0");
+    expect((r as { error: string }).error).toContain("1.0.0, 1.2.0, 2.0.0");
+  });
+
+  test("picks the highest matching version for a known id", () => {
+    expect(selectTemplate("research-assistant@^1.0", registry)).toEqual({
+      id: "research-assistant",
+      version: "1.2.0",
+    });
+  });
+
+  test("malformed ref is rejected before the registry is consulted", () => {
+    expect(selectTemplate("research-assistant", registry)).toHaveProperty(
+      "error",
+    );
+  });
+});
+
+describe("one level only (D-13, ADR 0075 decision 2)", () => {
+  test("a template whose flow block extends another template is rejected", () => {
+    const result = FlowTemplateFileSchema.safeParse({
+      template: { id: "base", version: "1.0.0" },
+      flow: {
+        extends: { template: "other@^1.0", params: {} },
+        nodes: [],
+      },
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      const issue = result.error.issues.find((i) => i.path.includes("extends"));
+      expect(issue?.message).toContain("never extends another template");
+    }
+  });
+});
+
+describe("instance patches on an expanded template", () => {
+  const params: Record<string, TemplateParamDecl> = {
+    collection: decl({ required: true }),
+    max_steps: decl({ type: "integer", default: 12 }),
+  };
+
+  test("patch for an unknown node id is a load error (as $include.patches)", () => {
+    const expanded = ok(
+      expandTemplate(
+        source(params, {
+          nodes: [{ id: "research", type: "llm" }],
+        }),
+        { template: "research-assistant@^1.2", params: { collection: "acme" } },
+      ),
+    ).raw;
+    expect(() =>
+      applyIncludePatches(expanded, { researchr: { config: { maxToolSteps: 20 } } }),
+    ).toThrow("patch targets unknown node researchr");
+  });
+
+  test("patch for an existing node applies over the expansion", () => {
+    const expanded = ok(
+      expandTemplate(
+        source(params, {
+          nodes: [
+            {
+              id: "research",
+              type: "llm",
+              config: { maxToolSteps: "{{params.max_steps}}" },
+            },
+          ],
+        }),
+        { template: "research-assistant@^1.2", params: { collection: "acme" } },
+      ),
+    ).raw;
+    applyIncludePatches(expanded, { research: { config: { maxToolSteps: 20 } } });
+    const node = (expanded.nodes as Record<string, unknown>[])[0];
+    expect(node.config).toEqual({ maxToolSteps: 20 });
+  });
+});
+
+describe("request path cannot override template params (ADR 0075 decision 5)", () => {
+  // The request override surface is `variables` / `metadata.variables`
+  // (routes/chat.ts -> requestCtx.variableOverrides). Template `params` are
+  // resolved at load time and must never appear there, so a client cannot
+  // swap a customer constant at request time. Source-level assertions keep
+  // this true without a running server.
+  const srcDir = path.resolve(import.meta.dir, "../../..");
+
+  test("ChatCompletionRequest has no params field", () => {
+    const types = fs.readFileSync(path.join(srcDir, "types/openai.ts"), "utf8");
+    const m = /export interface ChatCompletionRequest \{[\s\S]*?\n\}/.exec(types);
+    expect(m).not.toBeNull();
+    expect(m?.[0]).not.toMatch(/\bparams\b/);
+    // Positive control: the intended override surface exists.
+    expect(m?.[0]).toMatch(/variables\?:\s*Record<string, unknown>/);
+  });
+
+  test("chat route reads no params property from the request", () => {
+    const chat = fs.readFileSync(path.join(srcDir, "routes/chat.ts"), "utf8");
+    expect(chat).not.toMatch(/\brequest\.params\b/);
+    expect(chat).not.toMatch(/\bmetadata\.params\b/);
+    // Positive control: variables is the only override surface wired in.
+    expect(chat).toMatch(/requestCtx\.variableOverrides\s*=/);
   });
 });

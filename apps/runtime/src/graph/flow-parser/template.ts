@@ -162,6 +162,14 @@ export const FlowTemplateFileSchema = z.object({
             "template flow block must not declare an id — the id belongs to the instance",
         });
       }
+      if ("extends" in flow) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["extends"],
+          message:
+            "template flow block must not contain extends — a template never extends another template (one level, ADR 0075 decision 2)",
+        });
+      }
     }),
 });
 export type FlowTemplateFile = z.infer<typeof FlowTemplateFileSchema>;
@@ -635,4 +643,34 @@ export function isTemplateFileName(fileName: string): boolean {
   return (
     fileName.endsWith(".template.yaml") || fileName.endsWith(".template.json")
   );
+}
+
+/**
+ * Resolves an `extends.template` reference against the templates the loader
+ * has discovered: split the ref, pick the version for the id, and fail with a
+ * message that names what was looked for and what exists. Kept pure (the
+ * registry is a plain map) so both error cases — unknown id and unsatisfied
+ * range — are testable without a file system. The loader calls this before
+ * {@link expandTemplate}.
+ */
+export function selectTemplate(
+  ref: string,
+  available: ReadonlyMap<string, readonly string[]>,
+):
+  | { id: string; version: string }
+  | { error: string } {
+  const parsed = parseExtendsRef(ref);
+  if ("error" in parsed) return parsed;
+  const versions = available.get(parsed.id);
+  if (versions === undefined) {
+    const ids = [...available.keys()].sort();
+    return {
+      error: `template "${parsed.id}" not found (available: ${
+        ids.length === 0 ? "none" : ids.join(", ")
+      })`,
+    };
+  }
+  const resolved = resolveTemplateVersion(parsed.range, [...versions]);
+  if ("error" in resolved) return resolved;
+  return { id: parsed.id, version: resolved.version };
 }
