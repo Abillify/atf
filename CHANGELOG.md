@@ -20,6 +20,14 @@ releases:
 
 ### Added
 
+- **Deploy** (ADR 0074): `deploy/examples/production/atf.yaml` is a
+  production-profile example manifest — OIDC on every edge, multi-tenancy
+  with the separate RLS operator connections (ADR 0061), secrets only as
+  `file:` references, EdDSA transaction tokens, gVisor sandboxing and an
+  approval-governed Gate (`gate/config.yaml`). A test renders it with
+  synthetic `example.test` keys and runs the manifest doctor over every
+  rendered env file: zero fatal rows, and removing the evidence key produces
+  at least one. The README names every secret and how to generate it.
 - **Runtime / tooling** (ADR 0074): `bun run reference:pack`
   (`scripts/reference-pack.ts`) collects a reference evidence pack from a
   running Runtime — posture report, compliance dossier, per-flow AI-BOMs, and

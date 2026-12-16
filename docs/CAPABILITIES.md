@@ -766,6 +766,19 @@ the security value of the control depends on knowing which paths it does not cov
 - **Compliance dossier.** A single generated document collects the active policy, the audit
   chain verification result, executed erasures, retention windows, evaluation results, and
   the red-team posture score, with references to the architecture decisions behind them.
+- **Reference evidence pack.** `bun run reference:pack` collects what a deployment can prove
+  about itself at one point in time — the posture report, the compliance dossier, the AI-BOM of
+  every loaded flow revision, and the `/health` version/compatibility info — into a directory
+  with an Ed25519-signed manifest (`atf.reference-pack/1`, signed with `EVIDENCE_SIGNING_KEY`,
+  no new configuration). A part the server does not have is recorded as `missing` rather than
+  failing the pack, so a partial pack stays honest and verifiable.
+  `atf-verify --reference-pack <dir> --jwks <url|file> --min-score 90` checks it offline: the
+  manifest signature, the hash of every file the manifest lists, and the posture-score bar
+  (ADR 0074). A pack proves the state at collection time and nothing after it, so a published
+  benchmark number names the pack digest it came from
+  ([BENCHMARKS.md](BENCHMARKS.md#results-reference-deployment));
+  [`deploy/examples/production/atf.yaml`](../deploy/examples/production/atf.yaml) is the
+  manifest a reference deployment is expected to render doctor-clean.
 - **Decision provenance.** An explainability card reconstructs why a given answer was
   produced: which model, which sources, which policy decisions, which routing choice.
 
