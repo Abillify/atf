@@ -559,6 +559,19 @@ export async function ensureCollectionConfigTable(
 }
 
 async function ensureCollectionConfigTableLocked(client: PoolClient): Promise<void> {
+  // Re-check under the advisory lock: every creator/upgrader of this table
+  // holds the same lock, so once we are inside, the catalog reflects the final
+  // state of whoever ran the DDL before us. A session that entered through the
+  // fast path with a STALE catalog read (before that commit) would otherwise
+  // run the `ALTER ... IF NOT EXISTS` no-ops below - which still take
+  // AccessExclusive - while a concurrent `ensureCollection` already holds an
+  // AccessShare lock from `loadCollectionMeta` inside its open tenant
+  // transaction and waits for this advisory lock. That lock-order inversion
+  // (DDL: advisory -> AccessExclusive; reader: AccessShare -> advisory)
+  // deadlocks concurrent collection setup on a fresh database.
+  if (await tableHasColumns(client, "vs_collection_config", COLLECTION_CONFIG_COLUMNS)) {
+    return;
+  }
   await client.query(`
     CREATE TABLE IF NOT EXISTS vs_collection_config (
       collection_table  TEXT PRIMARY KEY,
@@ -576,9 +589,17 @@ async function ensureCollectionConfigTableLocked(client: PoolClient): Promise<vo
       embedding_model_revision TEXT,
       index_build_version TEXT,
       index_algorithm   TEXT,
-      index_parameters  JSONB
+      index_parameters  JSONB,
+      quantization_building BOOLEAN NOT NULL DEFAULT FALSE
     )
   `);
+  // `quantization_building` must also be part of the CREATE above:
+  // `tableHasColumns` (the lock-free fast path of `ensureCollectionConfigTable`)
+  // lists it, so a table created without it would fail the check on every call
+  // and force every session - including read paths holding an AccessShare lock
+  // on this table - through the advisory-lock DDL path below. That lock-order
+  // inversion (DDL: advisory -> AccessExclusive; reader: AccessShare ->
+  // advisory) deadlocks concurrent collection setup on a fresh database.
   // Backfill columns for deployments whose config table predates collection-level ACLs.
   await client.query(
     `ALTER TABLE vs_collection_config
@@ -856,6 +877,13 @@ export async function ensureCollectionDDL(
   try {
     await lockSchemaDdl(client);
     await client.query("CREATE EXTENSION IF NOT EXISTS vector");
+    // The `Locked` variant is correct here - we already hold the advisory lock
+    // - but it re-checks the catalog before touching the table. Without that
+    // re-check, a session whose fast-path read predates another session's
+    // CREATE/ALTER would run the `ALTER ... IF NOT EXISTS` no-ops (still
+    // AccessExclusive) while a concurrent `ensureCollection` holds AccessShare
+    // on vs_collection_config from loadCollectionMeta and waits for this
+    // advisory lock - a lock-order inversion that deadlocks fresh databases.
     await ensureCollectionConfigTableLocked(client);
     // Every collection read joins the current-revision pointer
     // (vs_document_revisions, see query-builder buildTemporalFilterSql), so a
