@@ -83,6 +83,7 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0071 | [Content credentials for generated images](0071-content-credentials-for-generated-images.md) | Accepted |
 | 0072 | [AG-UI: an open event stream for governed agent frontends](0072-ag-ui-event-stream.md) | Accepted — implemented |
 | 0073 | [Ingest-time injection classification](0073-ingest-time-injection-classification.md) | Accepted |
+| 0074 | [A reference deployment and its evidence pack](0074-a-reference-deployment-and-its-evidence-pack.md) | Proposed |
 
 ## Conventions
 
