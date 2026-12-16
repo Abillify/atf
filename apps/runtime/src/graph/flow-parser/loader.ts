@@ -35,6 +35,12 @@ import {
   INCLUDE_EDGE_ORIGINS_KEY,
   INCLUDE_PATCHES_KEY,
 } from "./normalize.js";
+import {
+  isTemplatePath,
+  loadTemplateRegistry,
+  type TemplateRegistry,
+} from "./template-registry.js";
+import { isTemplateFileName } from "./template.js";
 
 /**
  * Drops source-form-only bookkeeping from a clone headed for the runtime and
@@ -371,6 +377,7 @@ async function loadFlowFileAsync(
   fileName: string,
   registry: FlowRegistryImpl,
   fileOwner: Map<string, string>,
+  templates: () => TemplateRegistry,
   isCurrent?: () => boolean,
 ): Promise<void> {
   let raw: unknown;
@@ -387,7 +394,7 @@ async function loadFlowFileAsync(
   }
   if (isCurrent?.() === false) return;
 
-  registerParsedFlow(raw, filePath, fileName, registry, fileOwner);
+  registerParsedFlow(raw, filePath, fileName, registry, fileOwner, templates);
 }
 
 /**
@@ -421,6 +428,7 @@ function loadFlowFile(
   fileName: string,
   registry: FlowRegistryImpl,
   fileOwner: Map<string, string>,
+  templates: () => TemplateRegistry,
 ): void {
   let raw: unknown;
 
@@ -431,7 +439,7 @@ function loadFlowFile(
     return;
   }
 
-  registerParsedFlow(raw, filePath, fileName, registry, fileOwner);
+  registerParsedFlow(raw, filePath, fileName, registry, fileOwner, templates);
 }
 
 /**
@@ -459,7 +467,24 @@ function registerParsedFlow(  raw: unknown,
   fileName: string,
   registry: FlowRegistryImpl,
   fileOwner: Map<string, string>,
+  templates: () => TemplateRegistry,
 ): void {
+  // ADR 0075 mount point: a flow file with `extends` is expanded against its
+  // template BEFORE the existing pipeline (includes, variables, validation).
+  // The expansion replaces the raw form; `extends`/`patches` are consumed.
+  // Everything below — and every consumer of a registered flow — only ever
+  // sees the expanded form. A flow without `extends` is untouched.
+  if (typeof raw === "object" && raw !== null && "extends" in raw) {
+    const expansion = templates().expandInstance(
+      raw as Record<string, unknown>,
+    );
+    if ("errors" in expansion) {
+      logValidationError(fileName, expansion.errors.join("; "));
+      return;
+    }
+    raw = expansion.raw;
+  }
+
   let source: Record<string, unknown> | undefined;
   if (typeof raw === "object" && raw !== null) {
     try {
@@ -547,11 +572,41 @@ class FlowParserServiceImpl implements FlowParserService {
   private readonly fileOwner = new Map<string, string>();
   private readonly fileIndex = new Map<string, string>();
   private watcher: import("chokidar").FSWatcher | null = null;
+  /** Templates under `<flowsDir>/templates/` (ADR 0075); null = not scanned. */
+  private templateRegistry: TemplateRegistry | null = null;
+  /** Template files currently recorded as broken, for ledger cleanup. */
+  private templateProblemFiles = new Set<string>();
 
   constructor(
     private readonly flowsDir: string,
     private readonly options: FlowParserOptions = {},
   ) {}
+
+  /** The template registry, scanned on first use (per-file mtime cache). */
+  private templates(): TemplateRegistry {
+    if (this.templateRegistry === null) {
+      this.templateRegistry = loadTemplateRegistry(this.flowsDir);
+    }
+    return this.templateRegistry;
+  }
+
+  /**
+   * Re-scan `templates/` after a change: refresh the registry, report files
+   * that no longer parse as load failures, and clear failures of files that
+   * are fixed or gone. Mirrors how broken include files surface.
+   */
+  private refreshTemplates(): void {
+    const registry = loadTemplateRegistry(this.flowsDir);
+    const current = new Set(registry.problems.map((p) => p.fileName));
+    for (const name of this.templateProblemFiles) {
+      if (!current.has(name)) clearFlowLoadFailure(name);
+    }
+    for (const problem of registry.problems) {
+      logValidationError(problem.fileName, problem.reason);
+    }
+    this.templateProblemFiles = current;
+    this.templateRegistry = registry;
+  }
 
   /**
    * Forget everything a flow file contributed: its registered flow(s), the
@@ -574,6 +629,7 @@ class FlowParserServiceImpl implements FlowParserService {
         fileName,
         this.registry,
         this.fileOwner,
+        () => this.templates(),
         () => this.fileIndex.has(fileName),
       );
     }
@@ -596,6 +652,9 @@ class FlowParserServiceImpl implements FlowParserService {
     // file, also for per-request resolution (applyFlowVariables).
     setFlowConstantsDir(this.flowsDir);
 
+    // Templates must exist before the first instance loads (ADR 0075).
+    this.refreshTemplates();
+
     // Load all existing flow files, skipping reserved names
     const files = fs.readdirSync(this.flowsDir);
     for (const file of files) {
@@ -607,9 +666,14 @@ class FlowParserServiceImpl implements FlowParserService {
       // config samples (some multi-document, some not flows at all) and must
       // never be parsed as live flows.
       if (isExampleFile(base)) continue;
+      // Template files (`*.template.yaml|json`) are expansion sources, never
+      // live flows — same rule as the `templates/` directory itself.
+      if (isTemplateFileName(file)) continue;
       const filePath = path.join(this.flowsDir, file);
       this.fileIndex.set(file, filePath);
-      loadFlowFile(filePath, file, this.registry, this.fileOwner);
+      loadFlowFile(filePath, file, this.registry, this.fileOwner, () =>
+        this.templates(),
+      );
     }
 
     // Requirement 3.2: file watcher — detects new/changed files within 10s
@@ -619,6 +683,7 @@ class FlowParserServiceImpl implements FlowParserService {
         this.flowsDir,
         path.join(this.flowsDir, "prompts"),
         path.join(this.flowsDir, "subflows"),
+        path.join(this.flowsDir, "templates"),
       ],
       {
         persistent: false,
@@ -640,6 +705,14 @@ class FlowParserServiceImpl implements FlowParserService {
           relToFlowsDir.startsWith(`subflows${path.sep}`));
 
       if (isIncludeFile) {
+        this._reloadAllFlows();
+        return;
+      }
+
+      // Template files are expansion sources, never flows: a change re-scans
+      // the registry and re-validates every flow, like an include change.
+      if (isTemplatePath(relToFlowsDir) || isTemplateFileName(file)) {
+        this.refreshTemplates();
         this._reloadAllFlows();
         return;
       }
@@ -718,6 +791,7 @@ class FlowParserServiceImpl implements FlowParserService {
         file,
         this.registry,
         this.fileOwner,
+        () => this.templates(),
         () => this.fileIndex.has(file),
       ).then(() => {
         this.options.onFlowChange?.();
@@ -738,6 +812,14 @@ class FlowParserServiceImpl implements FlowParserService {
           relToFlowsDir.startsWith(`subflows${path.sep}`));
       if (isIncludeFile) {
         // A removed include can break the flows that use it: re-validate all.
+        this._reloadAllFlows();
+        this.options.onFlowChange?.();
+        return;
+      }
+      // A removed template can break the instances that extend it: re-scan
+      // and re-validate all — never drop it as a (non-existent) flow.
+      if (isTemplatePath(relToFlowsDir) || isTemplateFileName(file)) {
+        this.refreshTemplates();
         this._reloadAllFlows();
         this.options.onFlowChange?.();
         return;
