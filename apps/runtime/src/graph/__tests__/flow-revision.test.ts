@@ -15,7 +15,11 @@ import type { AppConfig } from "../../config/index.js";
 import type { FlowRegistry } from "../flow-parser.js";
 import type { RequestContext } from "../../types/monitoring.js";
 import { createFlowParserService } from "../flow-parser.js";
-import { computeFlowDigest, subflowVersionsOf } from "../flow-revision.js";
+import {
+  computeFlowDigest,
+  subflowVersionsOf,
+  templateProvenanceOf,
+} from "../flow-revision.js";
 import type { FlowDefinition } from "../../types/flow.js";
 
 const base = (over: Partial<FlowDefinition> = {}): FlowDefinition =>
@@ -58,6 +62,37 @@ describe("subflowVersionsOf", () => {
       { path: "subflows/a.yaml", version: "2.0.0" },
       { path: "subflows/b.yaml", version: null },
     ]);
+  });
+});
+
+describe("templateProvenanceOf", () => {
+  test("returns undefined without bookkeeping or with a malformed record", () => {
+    expect(templateProvenanceOf(base())).toBeUndefined();
+    expect(
+      templateProvenanceOf(base({ metadata: { $templateProvenance: "nope" } })),
+    ).toBeUndefined();
+    expect(
+      templateProvenanceOf(
+        base({ metadata: { $templateProvenance: { id: "x" } } }),
+      ),
+    ).toBeUndefined();
+  });
+
+  test("returns the recorded id, version and sha256", () => {
+    const f = base({
+      metadata: {
+        $templateProvenance: {
+          id: "research-assistant",
+          version: "1.2.0",
+          sha256: "abc123",
+        },
+      },
+    });
+    expect(templateProvenanceOf(f)).toEqual({
+      id: "research-assistant",
+      version: "1.2.0",
+      sha256: "abc123",
+    });
   });
 });
 
@@ -188,5 +223,71 @@ describe("debug trace revision identity", () => {
     expect(trace?.subflow_versions).toEqual([
       { path: "subflows/guard.yaml", version: "3.1.0" },
     ]);
+  });
+
+  test("template provenance is recorded next to the digest (ADR 0075)", async () => {
+    const flow = base({
+      id: "tpl-flow",
+      metadata: {
+        version: "3.0.0",
+        $templateProvenance: {
+          id: "research-assistant",
+          version: "1.2.0",
+          sha256: "deadbeef",
+        },
+      },
+    });
+    const map = new Map([[flow.id, flow]]);
+    const flowRegistry: FlowRegistry = {
+      get: (id) => map.get(id),
+      list: () => [...map.values()],
+    };
+    const debugStore = new InMemoryDebugTraceStore();
+    const engine = createGraphEngine(baseConfig, {
+      flowRegistry,
+      llmProviderFactory: capturingLlm(["ok"], {}),
+    });
+    engine.setDebugStore?.(debugStore);
+    const ctx: RequestContext = { ssoToken: "a.b.c", executionId: "exec-tpl-1" };
+    await engine.executeFlow(
+      "tpl-flow",
+      [{ role: "user", content: "hi" }],
+      ctx,
+      async () => {},
+      async () => {},
+      undefined,
+    );
+    const trace = debugStore.getTrace("exec-tpl-1");
+    expect(trace?.template_id).toBe("research-assistant");
+    expect(trace?.template_version).toBe("1.2.0");
+    expect(trace?.template_sha256).toBe("deadbeef");
+  });
+
+  test("a flow without a template omits the template fields", async () => {
+    const flow = base({ id: "plain-flow" });
+    const map = new Map([[flow.id, flow]]);
+    const flowRegistry: FlowRegistry = {
+      get: (id) => map.get(id),
+      list: () => [...map.values()],
+    };
+    const debugStore = new InMemoryDebugTraceStore();
+    const engine = createGraphEngine(baseConfig, {
+      flowRegistry,
+      llmProviderFactory: capturingLlm(["ok"], {}),
+    });
+    engine.setDebugStore?.(debugStore);
+    const ctx: RequestContext = { ssoToken: "a.b.c", executionId: "exec-plain-1" };
+    await engine.executeFlow(
+      "plain-flow",
+      [{ role: "user", content: "hi" }],
+      ctx,
+      async () => {},
+      async () => {},
+      undefined,
+    );
+    const trace = debugStore.getTrace("exec-plain-1");
+    expect(trace?.template_id).toBeUndefined();
+    expect(trace?.template_version).toBeUndefined();
+    expect(trace?.template_sha256).toBeUndefined();
   });
 });

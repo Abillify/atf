@@ -55,6 +55,16 @@ export interface DebugTrace {
   flow_digest?: string | null;
   /** Sub-flow files merged into the flow and the version each declares. */
   subflow_versions?: DebugSubflowVersion[];
+  /**
+   * Flow template this flow was instantiated from (ADR 0075). Present only
+   * for a flow file that carries `extends`; the digest fields identify the
+   * exact template revision, so a trace shows which template produced it.
+   */
+  template_id?: string;
+  /** The template's declared `template.version`. */
+  template_version?: string;
+  /** SHA-256 hex over the template file's raw bytes. */
+  template_sha256?: string;
   /** Overall execution status. */
   status: "running" | "completed" | "error";
   /** ISO-8601 timestamp when execution started. */
