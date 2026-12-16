@@ -765,6 +765,26 @@ export const COLLECTION_MIGRATIONS: CollectionMigrationStep[] = [
       `);
     },
   },
+  {
+    toVersion: 17,
+    description:
+      "Add the temporal root index backing the valid_at version subquery",
+    up: async (client, table) => {
+      // The `valid_at` temporal read resolves each row's version with a
+      // correlated subquery keyed on the temporal root
+      // (COALESCE(chunk->>'root_document_id', base_ref)). The v11 index is
+      // keyed on base_ref, which the subquery does not use, so it fell back to
+      // a full re-scan per outer row — O(n^2) on large documents (~10s for
+      // 5001 units, tripping the 30s statement_timeout). Additive index only;
+      // no row or visibility change, so the tenant policies (ADR 0061) are
+      // unaffected. Same statement as ensureCollectionDDL keeps new and
+      // migrated tables identical.
+      await client.query(`
+        CREATE INDEX IF NOT EXISTS "${table}_temporal_root_idx"
+          ON "${table}"(tenant_id, (COALESCE(chunk->>'root_document_id', base_ref)), (COALESCE(valid_from, created)) DESC, created DESC, id DESC)
+      `);
+    },
+  },
 ];
 
 // ─── Runner ───────────────────────────────────────────────────────────────────

@@ -52,6 +52,11 @@ releases:
 - **Search**: reading a collection's configuration no longer issues DDL when the table
   is current. A non-owner application role no longer fails on its first collection
   read.
+- **Search**: point-in-time (`valid_at`) revision lookups are indexed on the temporal
+  root (`root_document_id` falling back to `base_ref`) instead of `base_ref` alone.
+  The old index left the version subquery as a per-row sequential scan, which made
+  `getCurrentRevisionsAt` quadratic in table size and tripped the 30 s statement
+  timeout on large collections (schema version 17).
 
 ## [0.38.0] - 2026-12-15
 

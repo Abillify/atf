@@ -705,7 +705,7 @@ export async function saveCollectionMeta(
 
 // ─── Collection table DDL ─────────────────────────────────────────────────────
 
-export const CURRENT_SCHEMA_VERSION = 16;
+export const CURRENT_SCHEMA_VERSION = 17;
 
 /**
  * Add the v2 index-unit columns and their indexes to a per-collection table.
@@ -1009,6 +1009,19 @@ export async function ensureCollectionDDL(
     await client.query(`
       CREATE INDEX IF NOT EXISTS "${table}_temporal_version_idx"
         ON "${table}"(tenant_id, base_ref, (COALESCE(valid_from, created)) DESC, created DESC, id DESC)
+    `);
+    // The `valid_at` temporal read (buildTemporalFilterSql) resolves a row's
+    // version via a correlated subquery keyed on the temporal root
+    // (COALESCE(chunk->>'root_document_id', base_ref)), NOT base_ref. Without a
+    // root-keyed index that subquery re-scans the whole table once per outer row
+    // (O(n^2)): a 5001-unit document took ~10s here vs ~44ms with this index,
+    // tripping the 30s statement_timeout on large documents. The leading
+    // tenant_id + root expression feeds the subquery's equality predicates and
+    // the trailing columns match its ORDER BY ... LIMIT 1, so it becomes an
+    // index scan.
+    await client.query(`
+      CREATE INDEX IF NOT EXISTS "${table}_temporal_root_idx"
+        ON "${table}"(tenant_id, (COALESCE(chunk->>'root_document_id', base_ref)), (COALESCE(valid_from, created)) DESC, created DESC, id DESC)
     `);
     await client.query(`
       CREATE INDEX IF NOT EXISTS "${table}_metadata_gin_idx"
