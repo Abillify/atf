@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -63,6 +63,11 @@ import {
   buildFlowAibom,
   signFlowAibom,
 } from "../apps/runtime/src/compliance/aibom.ts";
+import {
+  buildReferencePackManifest,
+  referencePackContentDigest,
+  signReferencePackManifest,
+} from "../apps/runtime/src/compliance/reference-pack.ts";
 import { computeFlowDigest } from "../apps/runtime/src/graph/flow-revision.ts";
 
 const CLI = join(import.meta.dir, "atf-verify.ts");
@@ -398,7 +403,7 @@ describe("atf-verify CLI", () => {
     const r1 = await runCli([]);
     expect(r1.exit).toBe(2);
     expect(r1.stderr).toContain(
-      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom or --c2pa is required",
+      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom, --reference-pack or --c2pa is required",
     );
     const a = await makeArtifacts("r-usage");
     const r2 = await runCli(["--receipt", a.receiptPath, "--jwks", "/nope/x"]);
@@ -2727,5 +2732,285 @@ describe("atf-verify --tsa", () => {
     ]);
     expect(badPem.exit).toBe(2);
     expect(badPem.stderr).toContain("holds no PEM certificate");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// --reference-pack (ADR 0074)
+// ---------------------------------------------------------------------------
+
+interface PackArtifacts {
+  dir: string;
+  jwksPath: string;
+  kid: string;
+  contentDigest: string;
+}
+
+/**
+ * Build a signed reference pack in a temp dir: three present parts, one part
+ * the deployment did not serve (`missing: true`), a signed manifest and a
+ * JWKS holding the collecting key. `postureScore` defaults to 95.
+ */
+async function makePackArtifacts(
+  label: string,
+  opts: { postureScore?: number } = {},
+): Promise<PackArtifacts> {
+  const dir = await mkdtemp(join(tmpdir(), `atf-verify-pack-${label}-`));
+  const key = parseEvidenceSigningKey(SEED_B64);
+  if (key === undefined) throw new Error("fixture signing key missing");
+  const postureScore = opts.postureScore ?? 95;
+  const parts: Record<string, string> = {
+    "posture.json": JSON.stringify({ score: postureScore, checks: [] }),
+    "dossier.json": JSON.stringify({ generated_at: "2026-12-14T10:00:00.000Z" }),
+    "version.json": JSON.stringify({ version: "9.9.9" }),
+  };
+  const manifest = signReferencePackManifest(
+    buildReferencePackManifest({
+      createdAt: "2026-12-14T10:00:00.000Z",
+      atfVersion: "9.9.9",
+      postureScore,
+      criticalFailures: [],
+      files: [
+        ...Object.entries(parts).map(([name, body]) => ({ name, bytes: body })),
+        // Honest absence (ADR 0074 decision 1): reported, never required.
+        { name: "aibom-gone.json", missing: true },
+      ],
+    }),
+    key,
+  );
+  for (const [name, body] of Object.entries(parts)) {
+    await writeFile(join(dir, name), body);
+  }
+  await writeFile(join(dir, "manifest.json"), JSON.stringify(manifest));
+  const jwksPath = join(dir, "jwks.json");
+  await writeFile(
+    jwksPath,
+    JSON.stringify({
+      keys: [{ ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" }],
+    }),
+  );
+  return {
+    dir,
+    jwksPath,
+    kid: key.kid,
+    contentDigest: referencePackContentDigest(manifest),
+  };
+}
+
+describe("atf-verify --reference-pack", () => {
+  it("verifies a valid signed pack (exit 0)", async () => {
+    const a = await makePackArtifacts("ok");
+    const r = await runCli([
+      "--reference-pack",
+      a.dir,
+      "--jwks",
+      a.jwksPath,
+      "--json",
+    ]);
+    expect(r.exit).toBe(0);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      mode: string;
+      atf_version: string;
+      content_digest: string;
+      posture_score: number;
+      min_score: number;
+      files_present: number;
+      files_missing: number;
+      hash_mismatches: string[];
+      absent_files: string[];
+      kid: string;
+      signature_valid: boolean;
+      errors: string[];
+    };
+    expect(report.valid).toBe(true);
+    expect(report.mode).toBe("reference-pack");
+    expect(report.atf_version).toBe("9.9.9");
+    expect(report.content_digest).toBe(a.contentDigest);
+    expect(report.posture_score).toBe(95);
+    expect(report.min_score).toBe(0);
+    expect(report.files_present).toBe(3);
+    expect(report.files_missing).toBe(1);
+    expect(report.hash_mismatches).toEqual([]);
+    expect(report.absent_files).toEqual([]);
+    expect(report.kid).toBe(a.kid);
+    expect(report.signature_valid).toBe(true);
+    expect(report.errors).toEqual([]);
+  });
+
+  it("prints a human-readable report", async () => {
+    const a = await makePackArtifacts("text");
+    const r = await runCli(["--reference-pack", a.dir, "--jwks", a.jwksPath]);
+    expect(r.exit).toBe(0);
+    expect(r.stdout).toContain("RESULT: VALID");
+    expect(r.stdout).toContain("3 present, 1 missing");
+  });
+
+  it("fails on a tampered file (exit 1)", async () => {
+    const a = await makePackArtifacts("tamper");
+    await writeFile(join(a.dir, "posture.json"), '{"score":0,"checks":[]}');
+    const r = await runCli([
+      "--reference-pack",
+      a.dir,
+      "--jwks",
+      a.jwksPath,
+      "--json",
+    ]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      signature_valid: boolean;
+      hash_mismatches: string[];
+      errors: string[];
+    };
+    expect(report.valid).toBe(false);
+    // The manifest itself is untouched — only the file hash fails.
+    expect(report.signature_valid).toBe(true);
+    expect(report.hash_mismatches).toEqual(["posture.json"]);
+    expect(report.errors.join(" ")).toContain("file hash mismatch for posture.json");
+  });
+
+  it("fails when a hashed file is absent from disk (exit 1)", async () => {
+    const a = await makePackArtifacts("absent");
+    await unlink(join(a.dir, "dossier.json"));
+    const r = await runCli([
+      "--reference-pack",
+      a.dir,
+      "--jwks",
+      a.jwksPath,
+      "--json",
+    ]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      absent_files: string[];
+      errors: string[];
+    };
+    expect(report.valid).toBe(false);
+    expect(report.absent_files).toEqual(["dossier.json"]);
+    expect(report.errors.join(" ")).toContain(
+      "file listed in the manifest is absent: dossier.json",
+    );
+  });
+
+  it("fails when the JWKS holds a different key (exit 1)", async () => {
+    const a = await makePackArtifacts("wrong-key");
+    const other = parseEvidenceSigningKey(Buffer.alloc(32, 9).toString("base64"));
+    if (other === undefined) throw new Error("fixture signing key missing");
+    // Same kid, different key material: the kid lookup succeeds and the
+    // signature check is what fails (a JWKS without the kid would be a
+    // usage error, not a verification failure).
+    const otherJwks = join(a.dir, "other-jwks.json");
+    await writeFile(
+      otherJwks,
+      JSON.stringify({
+        keys: [{ ...other.jwk, kid: a.kid, alg: "EdDSA", use: "sig" }],
+      }),
+    );
+    const r = await runCli([
+      "--reference-pack",
+      a.dir,
+      "--jwks",
+      otherJwks,
+      "--json",
+    ]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      signature_valid: boolean;
+      errors: string[];
+    };
+    expect(report.valid).toBe(false);
+    expect(report.signature_valid).toBe(false);
+    expect(report.errors.join(" ")).toContain(
+      "signature does not verify against this key",
+    );
+  });
+
+  it("enforces --min-score (below fails, at the score passes)", async () => {
+    const a = await makePackArtifacts("score");
+    const below = await runCli([
+      "--reference-pack",
+      a.dir,
+      "--jwks",
+      a.jwksPath,
+      "--min-score",
+      "96",
+      "--json",
+    ]);
+    expect(below.exit).toBe(1);
+    const report = JSON.parse(below.stdout) as {
+      valid: boolean;
+      signature_valid: boolean;
+      min_score: number;
+      errors: string[];
+    };
+    expect(report.valid).toBe(false);
+    // The pack itself is intact — only the threshold is missed.
+    expect(report.signature_valid).toBe(true);
+    expect(report.min_score).toBe(96);
+    expect(report.errors.join(" ")).toContain(
+      "posture score 95 is below the required minimum 96",
+    );
+    const at = await runCli([
+      "--reference-pack",
+      a.dir,
+      "--jwks",
+      a.jwksPath,
+      "--min-score",
+      "95",
+    ]);
+    expect(at.exit).toBe(0);
+    expect(at.stdout).toContain("RESULT: VALID");
+  });
+
+  it("rejects usage errors (exit 2)", async () => {
+    const a = await makePackArtifacts("usage");
+    const noManifest = await runCli([
+      "--reference-pack",
+      join(a.dir, "nope"),
+      "--jwks",
+      a.jwksPath,
+    ]);
+    expect(noManifest.exit).toBe(2);
+    expect(noManifest.stderr).toContain("cannot read reference pack manifest");
+
+    const notJson = join(a.dir, "broken-pack");
+    // Bun.write creates the parent directory.
+    await Bun.write(`${notJson}/manifest.json`, "not json");
+    const badJson = await runCli([
+      "--reference-pack",
+      notJson,
+      "--jwks",
+      a.jwksPath,
+    ]);
+    expect(badJson.exit).toBe(2);
+    expect(badJson.stderr).toContain("not valid JSON");
+
+    const strayMinScore = await runCli([
+      "--receipt",
+      "/nope/r.json",
+      "--jwks",
+      a.jwksPath,
+      "--min-score",
+      "90",
+    ]);
+    expect(strayMinScore.exit).toBe(2);
+    expect(strayMinScore.stderr).toContain(
+      "--min-score is only valid with --reference-pack",
+    );
+
+    const badMinScore = await runCli([
+      "--reference-pack",
+      a.dir,
+      "--jwks",
+      a.jwksPath,
+      "--min-score",
+      "101",
+    ]);
+    expect(badMinScore.exit).toBe(2);
+    expect(badMinScore.stderr).toContain(
+      "--min-score must be a number between 0 and 100",
+    );
   });
 });

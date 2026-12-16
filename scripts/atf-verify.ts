@@ -198,6 +198,11 @@ import {
   aibomSigningBytes,
   FlowAibomSchema,
 } from "../apps/runtime/src/compliance/aibom.ts";
+import {
+  referencePackContentDigest,
+  ReferencePackManifestSchema,
+  verifyReferencePackSignature,
+} from "../apps/runtime/src/compliance/reference-pack.ts";
 import { ATF_RECEIPT_ASSERTION_LABEL } from "../apps/runtime/src/compliance/c2pa-manifest.ts";
 import { decodeReceiptPayload } from "../apps/runtime/src/receipts/receipt-builder.ts";
 
@@ -217,6 +222,8 @@ Usage:
   atf-verify --audit-export <file> [--anchor <file>] [--jwks <url|file>]
              [options]
   atf-verify --aibom <file> --jwks <url|file> [--receipt <file>] [options]
+  atf-verify --reference-pack <dir> --jwks <url|file> [--min-score <n>]
+             [options]
   atf-verify --c2pa <image> [--manifest <store>] [--receipt <file>
              --jwks <url|file>] [options]
 
@@ -263,6 +270,14 @@ Modes (exactly one is required):
                     independent, ADR-0069 D6) is reported; combine with
                     --receipt to check it against the aibom_digest a Decision_-
                     Receipt carries. An unsigned AI-BOM is rejected.
+  --reference-pack <dir>
+                    Reference evidence pack directory written by
+                    "bun run reference:pack" (ADR 0074): the Ed25519 signature
+                    over the canonical JSON manifest.json without its
+                    "signature" member is verified offline, every file listed
+                    in the manifest is re-hashed and compared, and the
+                    postureScore must reach --min-score. Parts the manifest
+                    records as missing are reported but not required on disk.
   --c2pa <image>      Image with C2PA content credentials (PNG/JPEG/WebP, as
                     marked by the Runtime with C2PA_MODE=embed; with
                     --manifest, the unmodified asset plus the external
@@ -311,6 +326,9 @@ Options:
                     C2PA_MODE=store). --c2pa mode only.
   --kid <kid>       Override the key id selected from the JWKS (default: the
                     kid in the artifact).
+  --min-score <n>   Minimum postureScore a reference pack must reach
+                    (default 0; the reference run uses 90 per ADR 0074).
+                    --reference-pack mode only.
   --tsa             Verify the artifact's RFC 3161 timestamp tokens offline
                     (ADR 0068). Needs --tsa-anchors, and one of: --anchor
                     (with --audit-export; the newest anchor's tokens are
@@ -348,6 +366,7 @@ type Mode =
   | "citation-impact"
   | "audit-export"
   | "aibom"
+  | "reference-pack"
   | "c2pa";
 
 interface CliOptions {
@@ -360,6 +379,7 @@ interface CliOptions {
   citationImpact?: string;
   auditExport?: string;
   aibom?: string;
+  referencePack?: string;
   c2pa?: string;
   manifest?: string;
   anchor?: string;
@@ -376,6 +396,8 @@ interface CliOptions {
   tsaAnchors?: string;
   /** Required token policy OID (`--tsa-policy`). */
   tsaPolicy?: string;
+  /** Minimum postureScore for `--reference-pack` (ADR 0074 decision 3). */
+  minScore: number;
   json: boolean;
   help: boolean;
 }
@@ -415,6 +437,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
       case "--aibom":
         opts.aibom = needValue(arg, argv[++i]);
         break;
+      case "--reference-pack":
+        opts.referencePack = needValue(arg, argv[++i]);
+        break;
       case "--c2pa":
         opts.c2pa = needValue(arg, argv[++i]);
         break;
@@ -445,6 +470,15 @@ function parseArgs(argv: readonly string[]): CliOptions {
       case "--kid":
         opts.kid = needValue(arg, argv[++i]);
         break;
+      case "--min-score": {
+        const raw = needValue(arg, argv[++i]);
+        const parsed = Number(raw);
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+          throw new UsageError("--min-score must be a number between 0 and 100");
+        }
+        opts.minScore = parsed;
+        break;
+      }
       case "--tsa":
         opts.tsa = true;
         break;
@@ -466,7 +500,14 @@ function parseArgs(argv: readonly string[]): CliOptions {
     }
   }
   if (opts.help === true) {
-    return { mode: "receipt", jwks: "", json: false, help: true, tsa: false };
+    return {
+      mode: "receipt",
+      jwks: "",
+      json: false,
+      help: true,
+      tsa: false,
+      minScore: 0,
+    };
   }
   // Exactly one mode flag is required.
   const modeFlags = [
@@ -478,6 +519,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
     opts.citationImpact !== undefined ? "--citation-impact" : undefined,
     opts.auditExport !== undefined ? "--audit-export" : undefined,
     opts.aibom !== undefined ? "--aibom" : undefined,
+    opts.referencePack !== undefined ? "--reference-pack" : undefined,
     opts.c2pa !== undefined ? "--c2pa" : undefined,
   ].filter((flag): flag is string => flag !== undefined);
   // The AI-BOM and C2PA modes are the modes that consume a second mode flag
@@ -495,7 +537,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
   }
   if (modeFlags.length === 0) {
     throw new UsageError(
-      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom or --c2pa is required",
+      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom, --reference-pack or --c2pa is required",
     );
   }
   if (opts.proof !== undefined && opts.receipt === undefined) {
@@ -543,6 +585,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
   if (opts.manifest !== undefined && opts.c2pa === undefined) {
     throw new UsageError("--manifest is only valid with --c2pa");
   }
+  if (opts.minScore !== undefined && opts.referencePack === undefined) {
+    throw new UsageError("--min-score is only valid with --reference-pack");
+  }
   // A chain-only audit export verification needs no key, and a C2PA image
   // without a receipt cross-check is verified by the c2patool binary, not by
   // a JWKS; every other mode verifies a signature and needs a JWKS.
@@ -568,11 +613,14 @@ function parseArgs(argv: readonly string[]): CliOptions {
                 ? "audit-export"
                 : opts.aibom !== undefined
                   ? "aibom"
-                  : opts.c2pa !== undefined
-                    ? "c2pa"
-                    : "receipt",
+                  : opts.referencePack !== undefined
+                    ? "reference-pack"
+                    : opts.c2pa !== undefined
+                      ? "c2pa"
+                      : "receipt",
     jwks: opts.jwks ?? "",
     tsa: opts.tsa === true,
+    minScore: opts.minScore ?? 0,
     json: opts.json === true,
     help: false,
     ...(opts.receipt !== undefined ? { receipt: opts.receipt } : {}),
@@ -593,6 +641,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
       ? { auditExport: opts.auditExport }
       : {}),
     ...(opts.aibom !== undefined ? { aibom: opts.aibom } : {}),
+    ...(opts.referencePack !== undefined ? { referencePack: opts.referencePack } : {}),
     ...(opts.c2pa !== undefined ? { c2pa: opts.c2pa } : {}),
     ...(opts.manifest !== undefined ? { manifest: opts.manifest } : {}),
     ...(opts.anchor !== undefined ? { anchor: opts.anchor } : {}),
@@ -2726,6 +2775,210 @@ function printAibomText(report: AibomVerifyReport, opts: CliOptions): void {
 }
 
 // -------------------------------------------------------------------------
+// Reference evidence pack (ADR 0074)
+// -------------------------------------------------------------------------
+
+interface ReferencePackVerifyReport {
+  valid: boolean;
+  mode: "reference-pack";
+  dir: string;
+  atf_version: string | null;
+  created_at: string | null;
+  content_digest: string | null;
+  posture_score: number | null;
+  min_score: number;
+  critical_failures: string[];
+  files_present: number;
+  files_missing: number;
+  /** Manifest entries whose recorded hash the on-disk file did not match. */
+  hash_mismatches: string[];
+  /** Manifest entries with a hash that are not on disk. */
+  absent_files: string[];
+  algorithm: string | null;
+  kid: string | null;
+  signature_valid: boolean;
+  verifier: string | null;
+  errors: string[];
+}
+
+/**
+ * Verify a reference evidence pack directory (ADR 0074 decision 3): the
+ * manifest signature against the JWKS key, the hash of every file the
+ * manifest lists, and the posture score against `--min-score`. An unreadable
+ * or non-JSON manifest is an input error (exit 2); a well-formed manifest
+ * with a bad signature, a tampered or absent file, or a score below the
+ * threshold fails verification (exit 1). Parts the manifest records as
+ * `missing` are honest absence, not failure — they are reported, not hashed.
+ */
+async function runReferencePack(opts: CliOptions): Promise<ReferencePackVerifyReport> {
+  const dir = opts.referencePack ?? "";
+  let text: string;
+  try {
+    text = await readFile(`${dir}/manifest.json`, "utf8");
+  } catch {
+    throw new UsageError(`cannot read reference pack manifest: ${dir}/manifest.json`);
+  }
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    throw new UsageError(`reference pack manifest is not valid JSON: ${dir}/manifest.json`);
+  }
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) {
+    throw new UsageError(`reference pack manifest is not an object: ${dir}/manifest.json`);
+  }
+  const manifest = doc as Record<string, unknown>;
+  const signature = manifest.signature as
+    | { algorithm?: unknown; keyId?: unknown; value?: string }
+    | undefined;
+
+  const jwks = await loadJwks(opts.jwks);
+  const kid = opts.kid ?? (typeof signature?.keyId === "string" ? signature.keyId : undefined);
+  const jwk = selectKey(jwks.keys, kid);
+  let publicKeyRaw: Uint8Array;
+  try {
+    publicKeyRaw = jwkToEd25519RawKey(jwk);
+  } catch {
+    throw new UsageError(`JWKS key "${jwk.kid ?? "?"}" is not a usable Ed25519 public key`);
+  }
+
+  const errors: string[] = [];
+
+  // The manifest must satisfy the atf.reference-pack/1 schema before any of
+  // its fields are trusted — same gate the pure module applies.
+  const parsed = ReferencePackManifestSchema.safeParse(manifest);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      const at = issue.path.length > 0 ? ` at ${issue.path.join(".")}` : "";
+      errors.push(`manifest is not a valid reference pack manifest${at}: ${issue.message}`);
+    }
+  }
+
+  // Signature over the canonical JSON without the "signature" member
+  // (mirrors signReferencePackManifest). Unsigned fails, like every mode.
+  let signatureValid = false;
+  if (signature === undefined) {
+    errors.push("reference pack manifest is not signed");
+  } else {
+    if (signature.algorithm !== undefined && signature.algorithm !== "Ed25519") {
+      errors.push(`unsupported signature algorithm: ${String(signature.algorithm)}`);
+    }
+    try {
+      signatureValid = verifyReferencePackSignature(manifest, publicKeyRaw);
+    } catch {
+      signatureValid = false;
+    }
+    if (!signatureValid) {
+      errors.push("signature does not verify against this key");
+    }
+  }
+
+  // Re-hash every present file (only once the manifest is structurally
+  // sound — a malformed files list is not hashed against guesses).
+  const hashMismatches: string[] = [];
+  const absentFiles: string[] = [];
+  let filesPresent = 0;
+  let filesMissing = 0;
+  if (parsed.success) {
+    for (const file of parsed.data.files) {
+      if (file.missing === true) {
+        filesMissing++;
+        continue;
+      }
+      let fileBytes: Uint8Array;
+      try {
+        fileBytes = Buffer.from(await readFile(`${dir}/${file.name}`));
+      } catch {
+        absentFiles.push(file.name);
+        errors.push(`file listed in the manifest is absent: ${file.name}`);
+        continue;
+      }
+      filesPresent++;
+      const actual = createHash("sha256").update(fileBytes).digest("hex");
+      if (actual !== file.sha256) {
+        hashMismatches.push(file.name);
+        errors.push(
+          `file hash mismatch for ${file.name}: manifest ${file.sha256} != on disk ${actual}`,
+        );
+      }
+    }
+    if (parsed.data.postureScore < opts.minScore) {
+      errors.push(
+        `posture score ${parsed.data.postureScore} is below the required minimum ${opts.minScore}`,
+      );
+    }
+  }
+
+  return {
+    valid: signatureValid && parsed.success && errors.length === 0,
+    mode: "reference-pack",
+    dir,
+    atf_version: parsed.success ? parsed.data.atfVersion : null,
+    created_at: parsed.success ? parsed.data.createdAt : null,
+    content_digest: parsed.success ? referencePackContentDigest(manifest) : null,
+    posture_score: parsed.success ? parsed.data.postureScore : null,
+    min_score: opts.minScore,
+    critical_failures: parsed.success ? parsed.data.criticalFailures : [],
+    files_present: filesPresent,
+    files_missing: filesMissing,
+    hash_mismatches: hashMismatches,
+    absent_files: absentFiles,
+    algorithm:
+      typeof signature?.algorithm === "string" ? signature.algorithm : "Ed25519",
+    kid: kid ?? null,
+    signature_valid: signatureValid,
+    verifier: opts.jwks,
+    errors,
+  };
+}
+
+function printReferencePackText(
+  report: ReferencePackVerifyReport,
+  opts: CliOptions,
+): void {
+  const line = (label: string, value: string): string =>
+    `  ${label.padEnd(14)}${value}`;
+  console.log("ATF reference evidence pack verification (offline)");
+  console.log("");
+  console.log(line("pack:", report.dir));
+  console.log(line("atf version:", report.atf_version ?? "-"));
+  console.log(line("collected:", report.created_at ?? "-"));
+  console.log(line("digest:", report.content_digest ?? "-"));
+  console.log(
+    line(
+      "posture:",
+      report.posture_score === null
+        ? "-"
+        : `${report.posture_score} (min ${opts.minScore})`,
+    ),
+  );
+  console.log(line("critical:", report.critical_failures.join(",") || "none"));
+  console.log(
+    line(
+      "files:",
+      `${report.files_present} present, ${report.files_missing} missing` +
+        (report.hash_mismatches.length > 0
+          ? `, ${report.hash_mismatches.length} tampered`
+          : "") +
+        (report.absent_files.length > 0
+          ? `, ${report.absent_files.length} absent`
+          : ""),
+    ),
+  );
+  console.log(line("algorithm:", report.algorithm ?? "-"));
+  console.log("");
+  console.log(line("jwks:", report.verifier ?? "-"));
+  console.log(line("kid:", report.kid ?? "-"));
+  console.log(line("signature:", report.signature_valid ? "VALID" : "INVALID"));
+  if (report.errors.length > 0) {
+    console.log("");
+    for (const e of report.errors) console.error(`  ! ${e}`);
+  }
+  console.log("");
+  console.log(`RESULT: ${report.valid ? "VALID" : "INVALID"}`);
+}
+
+// -------------------------------------------------------------------------
 // C2PA content credentials (ADR 0071)
 // -------------------------------------------------------------------------
 
@@ -3361,6 +3614,15 @@ async function main(): Promise<number> {
       console.log(JSON.stringify(report, null, 2));
     } else {
       printAibomText(report, opts);
+    }
+    return report.valid ? EXIT_VALID : EXIT_INVALID;
+  }
+  if (opts.mode === "reference-pack") {
+    const report = await runReferencePack(opts);
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      printReferencePackText(report, opts);
     }
     return report.valid ? EXIT_VALID : EXIT_INVALID;
   }

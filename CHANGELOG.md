@@ -27,8 +27,11 @@ releases:
   signed manifest (`atf.reference-pack/1`) built by the new pure module
   `apps/runtime/src/compliance/reference-pack.ts`. Parts the server answers
   404 for are recorded as `missing`, never fatal; the signing key is read from
-  `--signing-key-file` and never logged. Offline verification via
-  `atf-verify --reference-pack` follows in the same workstream.
+  `--signing-key-file` and never logged. `atf-verify --reference-pack <dir>`
+  verifies a pack offline: the manifest signature against `--jwks`, the hash
+  of every file the manifest lists, and `postureScore >= --min-score`
+  (default 0; the reference run uses 90). Tampered, absent or mis-signed
+  packs and missed thresholds exit 1; unreadable packs exit 2.
 
 ## [0.39.0] - 2026-12-16
 
