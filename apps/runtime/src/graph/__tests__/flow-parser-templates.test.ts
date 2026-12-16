@@ -234,3 +234,132 @@ describe("flow-template loader mount (ADR 0075)", () => {
     expect(node.label).toBe("Globex Recherche");
   });
 });
+
+// ---------------------------------------------------------------------------
+// WS21-T07: hot reload. A changed template re-validates every flow that
+// extends it; a broken or removed template keeps the dependent flow on its
+// last good revision and reports the error in the load-failure ledger —
+// mirroring how broken include files behave (flow-load-failures.test.ts).
+// ---------------------------------------------------------------------------
+
+describe("flow-template hot reload (ADR 0075)", () => {
+  // chokidar scans the directory asynchronously after start(); a change made
+  // before that scan finished is invisible to it (no "ready" hook is exposed).
+  const settle = () => new Promise((r) => setTimeout(r, 1000));
+
+  async function waitFor(check: () => boolean, ms = 8000): Promise<void> {
+    const until = Date.now() + ms;
+    while (!check() && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+
+  type Service = ReturnType<typeof createFlowParserService>;
+
+  function writeInstance(): void {
+    fs.writeFileSync(
+      path.join(tmpDir as string, "acme.json"),
+      JSON.stringify({
+        id: "acme-research",
+        extends: { template: "research-assistant@^1.0" },
+      }),
+    );
+  }
+
+  function promptOf(service: Service): string | undefined {
+    const node = service
+      .getRegistry()
+      .get("acme-research")
+      ?.nodes.find((n) => n.id === "research");
+    return node === undefined
+      ? undefined
+      : String((node as unknown as Record<string, unknown>).systemPrompt);
+  }
+
+  const TEMPLATE_V2 = {
+    template: {
+      id: "research-assistant",
+      version: "1.2.1",
+      params: { tone: { type: "string", default: "neutral" } },
+    },
+    flow: {
+      name: "Research Assistant",
+      nodes: [
+        { id: "research", type: "llm", systemPrompt: "Tone: {{params.tone}} (v2)" },
+      ],
+      edges: [],
+    },
+  };
+
+  test("editing a template re-loads the dependent flow", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flowparser-tplreload-"));
+    writeTemplate("research.template.json", RESEARCH_TEMPLATE);
+    writeInstance();
+
+    const service = createFlowParserService(tmpDir);
+    await service.start();
+    try {
+      expect(promptOf(service)).toBe("Tone: neutral");
+      await settle();
+      writeTemplate("research.template.json", TEMPLATE_V2);
+      await waitFor(() => promptOf(service) === "Tone: neutral (v2)");
+      expect(promptOf(service)).toBe("Tone: neutral (v2)");
+      expect(getFlowLoadFailures()).toEqual([]);
+    } finally {
+      await service.stop();
+    }
+  }, 20_000);
+
+  test("a broken template keeps the last good revision and reports the error", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flowparser-tplreload-"));
+    writeTemplate("research.template.json", RESEARCH_TEMPLATE);
+    writeInstance();
+
+    const service = createFlowParserService(tmpDir);
+    await service.start();
+    try {
+      expect(promptOf(service)).toBe("Tone: neutral");
+      await settle();
+      // Not a valid template file: the registry drops it, the instance can no
+      // longer expand — but the registered flow must NOT disappear.
+      writeTemplate("research.template.json", { template: { id: "BROKEN" } });
+      await waitFor(() =>
+        getFlowLoadFailures().some((f) => f.file === "acme.json"),
+      );
+      expect(service.getRegistry().get("acme-research")).toBeDefined();
+      expect(promptOf(service)).toBe("Tone: neutral");
+      const failure = getFlowLoadFailures().find((f) => f.file === "acme.json");
+      expect(failure?.reason).toContain("research-assistant");
+
+      // Fixing the template clears both failures and re-expands the flow.
+      writeTemplate("research.template.json", TEMPLATE_V2);
+      await waitFor(() => getFlowLoadFailures().length === 0);
+      expect(promptOf(service)).toBe("Tone: neutral (v2)");
+    } finally {
+      await service.stop();
+    }
+  }, 25_000);
+
+  test("deleting a template keeps the dependent flow and reports the error", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flowparser-tplreload-"));
+    writeTemplate("research.template.json", RESEARCH_TEMPLATE);
+    writeInstance();
+
+    const service = createFlowParserService(tmpDir);
+    await service.start();
+    try {
+      expect(promptOf(service)).toBe("Tone: neutral");
+      await settle();
+      fs.rmSync(path.join(tmpDir, "templates", "research.template.json"));
+      await waitFor(() =>
+        getFlowLoadFailures().some((f) => f.file === "acme.json"),
+      );
+      // The instance flow stays on its last good revision — a template is
+      // never a flow, so deleting it must never drop a registered flow.
+      expect(service.getRegistry().get("acme-research")).toBeDefined();
+      expect(promptOf(service)).toBe("Tone: neutral");
+    } finally {
+      await service.stop();
+    }
+  }, 20_000);
+});
