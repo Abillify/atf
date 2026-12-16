@@ -90,7 +90,7 @@
 	"devDependencies": {
 		"@biomejs/biome": "2.6.4",
 		"@types/bun": "1.4.4",
-		"knip": "6.44.1",
+		"knip": "6.54.0",
 		"typescript": "7.0.2"
 	},
 	"overrides": {
