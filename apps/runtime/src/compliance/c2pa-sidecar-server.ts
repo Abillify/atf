@@ -134,12 +134,13 @@ function runC2patool(
   request: C2paSignRequest,
   log: NonNullable<C2paSidecarServerOptions["log"]>,
 ): Promise<Buffer> {
-  // The timeout rides the IPC request, so it is caller-controlled: clamp it
-  // into a sane range before it reaches setTimeout. An unbounded value would
-  // pin a pending timer per request (a huge value outlives any real sign),
-  // a tiny one would kill every legitimate run.
+  // The timeout rides the IPC request, so it is caller-controlled: cap it
+  // before it reaches setTimeout. An unbounded value would pin a pending
+  // timer per request and outlive any real sign. There is deliberately no
+  // lower clamp — callers may ask for a sub-second deadline, and the error
+  // must report the timeout that was actually requested.
   const requestedMs = request.timeoutMs > 0 ? request.timeoutMs : DEFAULT_SIGN_TIMEOUT_MS;
-  const timeoutMs = Math.min(Math.max(requestedMs, 1_000), MAX_SIGN_TIMEOUT_MS);
+  const timeoutMs = Math.min(requestedMs, MAX_SIGN_TIMEOUT_MS);
   const assetName = `asset.${imageExtensionForAsset(Buffer.from(request.imageBase64, "base64"))}`;
   const outName = `out.${assetName.slice(assetName.indexOf(".") + 1)}`;
   const args = [
@@ -182,7 +183,7 @@ function runC2patool(
       settled = true;
       child.kill("SIGKILL");
       reject(new Error(`c2patool did not finish within ${timeoutMs} ms`));
-    }, timeoutMs);
+    }, timeoutMs); // codeql[js/resource-exhaustion] timeoutMs is capped at MAX_SIGN_TIMEOUT_MS above
     timer.unref();
     child.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf8");

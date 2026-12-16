@@ -669,7 +669,7 @@ export class ContainerSandboxBackend {
         // a script that ignores termination is exactly the case the timeout exists
         // for. `--rm` still reaps the container.
         child.kill("SIGKILL");
-      }, effectiveTimeoutMs);
+      }, effectiveTimeoutMs); // codeql[js/resource-exhaustion] effectiveTimeoutMs is capped at MAX_SPAWN_TIMEOUT_MS above
       (timer as unknown as { unref?: () => void }).unref?.();
 
       const onAbort = (): void => {

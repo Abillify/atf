@@ -272,9 +272,10 @@ describe("c2paAlgForKey", () => {
   });
 
   test("rejects an undersized RSA key", () => {
-    // codeql[js/insufficient-key-size] The 1024-bit key exists only to prove
-    // c2paAlgForKey rejects undersized keys — the test asserts the rejection.
-    // It never signs or protects anything.
+    // The 1024-bit key exists only to prove c2paAlgForKey rejects undersized
+    // keys — the test asserts the rejection. It never signs or protects
+    // anything.
+    // codeql[js/insufficient-key-size]
     const pem = generateKeyPairSync("rsa", { modulusLength: 1024 })
       .privateKey.export({ type: "pkcs8", format: "pem" })
       .toString();

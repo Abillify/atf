@@ -1218,6 +1218,7 @@ export function createApp(
   app.get(
     "/health/posture",
     rateLimiter.middleware,
+    // codeql[js/missing-rate-limiting] rateLimiter.middleware guards this route
     createPeerPostureHandler({
       service: "search",
       checks: () => searchPostureChecks(config),
