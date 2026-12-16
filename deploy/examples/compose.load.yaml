@@ -1,0 +1,159 @@
+# Optional overlay: run a second identical Runtime replica behind one
+# load-balanced entry point, with the shared Redis a multi-replica deployment
+# needs (ADR 0074, WS20-T11). Apply it on top of `compose.yaml` and
+# `compose.images.yaml`, which keep providing the first replica, Postgres, the
+# model mock, the flows and every other service:
+#
+#   docker compose --env-file .env.example -f compose.yaml \
+#     -f compose.images.yaml -f compose.load.yaml up -d --wait
+#
+# Then point the load runner (`scripts/load/run.ts`) at the balancer:
+#
+#   bun run scripts/load/run.ts --server http://127.0.0.1:3010 \
+#     --model quickstart --rps 4 --duration 30
+#
+# Against the quickstart model mock this is a FUNCTION TEST of the runner and
+# the multi-replica wiring, not a measurement: the mock answers instantly and
+# deterministically, so the numbers say nothing about real throughput. Real
+# numbers need real models (docs/BENCHMARKS.md).
+#
+# The published images (`compose.images.yaml`) are the intended base: a load
+# run should exercise the release artifact, and the second replica is defined
+# against those images (see `runtime-2` below). Applying this overlay to a
+# source-built `compose.yaml` alone still starts - the second replica pulls
+# the published image of `ATF_VERSION` - but then the two replicas can run
+# different code, which is fine for wiring checks and wrong for measurements.
+#
+# Why Redis: without it, rate limiting, concurrency limits, thread locks,
+# idempotency and approvals live in each process's memory, so two replicas
+# silently multiply every limit and diverge (the production gate says the same,
+# see `REDIS_URL` in docs/CONFIGURATION.md). A quickstart never needs this - one
+# replica is correct there - which is why Redis only appears in this overlay
+# and not in `compose.yaml`.
+#
+# Why `extends` and not `deploy.replicas`: a replica set shares one DNS name,
+# and Docker's embedded DNS answers a single address per lookup, so a balancer
+# pointed at `runtime` alone was measured sending every request to one
+# container - the quickstart box then claims two replicas while testing one.
+# Two service names give the balancer two upstreams to spread over, and
+# `extends` keeps them one definition so the replicas cannot drift apart when
+# the quickstart changes. Which replica served what stays visible in
+# `docker logs` of each container.
+services:
+  redis:
+    # Pinned to a digest like the quickstart router in `compose.images.yaml`:
+    # an unpinned tag would let an unrelated upstream move under a
+    # measurement run.
+    image: redis:7.2.10-alpine@sha256:395ccd7ee4db0867de0d0410f4712a9e0331cff9fdbd864f71ec0f7982d3ffe6
+    # Pure in-memory: no RDB, no AOF, no volume. A load test measures the
+    # Runtime, and persisting the coordination state between `down` and `up`
+    # would only make a re-run differ from the first one for no reason.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    # The official image's entrypoint drops from root to `redis` via gosu,
+    # which a `cap_drop: ALL` container refuses ("failed switching to
+    # \"redis\": operation not permitted"). Starting as the unprivileged user
+    # directly skips the drop - cleaner than re-adding SETUID/SETGID the way
+    # Postgres needs them, because Redis with persistence off writes nothing
+    # that needs an owned data directory.
+    user: redis
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 256M
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  runtime:
+    environment:
+      # Both replicas declare the same replica count so per-deployment logic
+      # (webhook throttles, cluster state) behaves as a two-replica install.
+      REPLICAS: "2"
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # The second replica: `extends` reuses the whole `runtime` definition from
+  # `compose.yaml` - build, entrypoint, environment, volumes, healthcheck -
+  # and only the fields below differ. Mappings merge (the environment
+  # additions land on top of the base), sequences replace (the host port below
+  # is the only port this replica publishes). `extends` reads `compose.yaml`
+  # itself, not this overlay, so the two settings the first replica gets above
+  # have to be repeated here.
+  runtime-2:
+    extends:
+      file: compose.yaml
+      service: runtime
+    # `extends` re-imports `build:` and the source-build entrypoint from
+    # `compose.yaml`, and an overlay applied BEFORE this file
+    # (`compose.images.yaml`, which resets both on `runtime`) cannot win
+    # against them - `extends` is resolved when this file loads. So this
+    # service states the published-image form itself: the same `!reset` and
+    # the same entrypoint `compose.images.yaml` uses for `runtime`, with the
+    # image resolved through the same `ATF_VERSION` (never a second hardcoded
+    # version). The result is identical whether or not `compose.images.yaml`
+    # is applied, which is what keeps the two replicas on one artifact.
+    build: !reset null
+    image: ghcr.io/abillify/atf-runtime:${ATF_VERSION:?set ATF_VERSION in deploy/examples/.env.example}
+    entrypoint:
+      ["/usr/local/bin/bun", "--env-file=/keys/receipt-seed.env", "run", "src/index.ts"]
+    environment:
+      REPLICAS: "2"
+      REDIS_URL: redis://redis:6379
+    # Publishes no host port. `extends` MERGES sequence values, so a plain
+    # list here would ADD to the inherited `3000:3000` - and the duplicate
+    # would collide with the first replica's published port; `!reset` on the
+    # other hand discards the whole node, so there is no way to replace the
+    # inherited mapping with a different one. Zero published ports is also the
+    # honest shape: the balancer reaches this replica over the compose
+    # network, and "is this replica actually serving?" is a
+    # `docker logs atf-quickstart-runtime-2` question, not a curl one.
+    ports: !reset null
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # Load balancer for the two replicas - the single `--server` the load runner
+  # is pointed at. Deliberately not the browser router from
+  # `compose.images.yaml`: no Control routes, no per-namespace rules, just the
+  # streaming proxy the runner's `/v1/chat/completions` requests need.
+  load-router:
+    # Same pinned Caddy as the quickstart router in `compose.images.yaml`.
+    image: caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    volumes:
+      - ./Caddyfile.load:/etc/caddy/Caddyfile:ro
+    ports:
+      - "${ATF_LOAD_ROUTER_PORT:-3010}:8080"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # The upstream Caddy binary carries `cap_net_bind_service` and a kernel
+    # refuses to exec it with an empty permitted set - same reason as the
+    # router in `compose.images.yaml`.
+    cap_add:
+      - NET_BIND_SERVICE
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 256M
+    depends_on:
+      runtime:
+        condition: service_healthy
+      runtime-2:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 30

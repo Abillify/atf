@@ -1,0 +1,17 @@
+# Load balancer for the two-replica stack (`compose.load.yaml`). The two
+# upstreams are the two Runtime services by name - each resolves to exactly
+# one container - and Caddy's default `random` policy spreads requests across
+# them. Nothing else is routed: this file exists for the
+# `/v1/chat/completions` requests of `scripts/load/run.ts`, not for browsers
+# (the quickstart router in `compose.images.yaml` is that file).
+#
+# `flush_interval -1` keeps responses unbuffered so the runner's
+# time-to-first-token measures the Runtime rather than Caddy's buffer.
+#
+# TLS and authentication are off, as in the whole quickstart family: loopback
+# use only.
+:8080 {
+        reverse_proxy runtime:3000 runtime-2:3000 {
+                flush_interval -1
+        }
+}

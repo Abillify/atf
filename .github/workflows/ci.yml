@@ -909,6 +909,22 @@ jobs:
           docker compose --env-file deploy/examples/.env.example \
             -f deploy/examples/compose.yaml config --quiet
 
+      # The load overlay (`compose.load.yaml`) is documentation you can run, and
+      # its `extends`/`!reset` interplay with both other overlays is exactly the
+      # kind of thing that breaks silently. Merged-config validation only - the
+      # multi-replica stack itself needs published images and runs on a real box,
+      # not in this job.
+      - name: Load overlay merges cleanly
+        run: |
+          set -euo pipefail
+          docker compose --env-file deploy/examples/.env.example \
+            -f deploy/examples/compose.yaml \
+            -f deploy/examples/compose.load.yaml config --quiet
+          docker compose --env-file deploy/examples/.env.example \
+            -f deploy/examples/compose.yaml \
+            -f deploy/examples/compose.images.yaml \
+            -f deploy/examples/compose.load.yaml config --quiet
+
       - name: Start the stack
         run: |
           docker compose --env-file deploy/examples/.env.example \

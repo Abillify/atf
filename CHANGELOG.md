@@ -46,6 +46,13 @@ releases:
   up as latency instead of a shifted schedule; the auth token is never
   written to the report. Against the quickstart model mock it is a function
   test of the stack, not a measurement.
+- **Deploy** (ADR 0074): `deploy/examples/compose.load.yaml` is a quickstart
+  overlay that runs a second Runtime replica behind a digest-pinned Caddy
+  balancer on port 3010, with the shared Redis multi-replica coordination
+  needs. The replica is an `extends` of the `runtime` service rather than a
+  `deploy.replicas` set because Docker's DNS answers a replica set with one
+  address per lookup, which measured as every request hitting one container.
+  `deploy/examples/Caddyfile.load` is its two-upstream proxy.
 
 ## [0.39.0] - 2026-12-16
 
