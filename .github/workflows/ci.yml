@@ -308,6 +308,96 @@ jobs:
         if: matrix.workspace == '@atf/runtime'
         run: bun run coverage:security
 
+  # ADR 0064 promises a gVisor isolation tier (SANDBOX_ISOLATION=gvisor), but
+  # every other lane runs without runsc, so the tier's integration test skipped
+  # everywhere and the promise was never executed. This job installs runsc from
+  # the official gVisor apt repository - signing key verified against its
+  # fingerprint before it is trusted, package pinned to an exact version from a
+  # release date channel - registers it with the Docker daemon, builds the
+  # minimal sandbox image, and runs ONLY docker-backend.gvisor.integration.
+  # test.ts. That test self-skips when runsc is missing, which would make the
+  # job green without proving anything, so a skip is detected in the JUnit
+  # report and fails the job (same rule as the c2pa-reference suite). Kata is
+  # deliberately not tested here - ADR 0074 decision 7 explains why.
+  sandbox-gvisor:
+    name: Sandbox under gVisor
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # Read from the gVisor install docs and the repository's apt Packages
+      # index on 2026-12-16 (external specs are read, not recalled). The date
+      # channel keeps the exact point release installable; the package pin is
+      # what fixes the version, the channel pin keeps apt honest about it.
+      GVISOR_CHANNEL: "20261207"
+      GVISOR_VERSION: "20261207.4"
+      # Fingerprint of https://gvisor.dev/archive.key, read from the key
+      # itself on 2026-12-16 (gpg --show-keys --with-colons). The docs record
+      # a key rotation on 2021-07-13, so a future rotation must change this
+      # constant in a deliberate commit - never trust-on-first-use.
+      GVISOR_KEY_FPR: 6F1DF85E3A71C24918E727D56FC6D554E32BD943
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Assert exact checkout
+        run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Install runsc from the pinned gVisor apt repository
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y apt-transport-https ca-certificates curl gnupg
+          curl -fsSL https://gvisor.dev/archive.key -o "$RUNNER_TEMP/gvisor-archive.key"
+          fpr="$(gpg --show-keys --with-colons "$RUNNER_TEMP/gvisor-archive.key" \
+            | awk -F: '/^fpr:/ { print $10; exit }')"
+          if [ "$fpr" != "$GVISOR_KEY_FPR" ]; then
+            echo "::error::gVisor archive key fingerprint is $fpr, expected $GVISOR_KEY_FPR"
+            exit 1
+          fi
+          sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg \
+            "$RUNNER_TEMP/gvisor-archive.key"
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases $GVISOR_CHANNEL main" \
+            | sudo tee /etc/apt/sources.list.d/gvisor.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y "runsc=$GVISOR_VERSION"
+          runsc --version
+      - name: Register runsc with the Docker daemon
+        run: |
+          set -euo pipefail
+          # `runsc install` merges the runtime entry into the existing
+          # /etc/docker/daemon.json (backing the file up first); the restart
+          # is what makes the daemon re-read it.
+          sudo runsc install
+          sudo systemctl restart docker
+          # Fail here rather than in the test: if the runtime did not take
+          # effect, this container proves it in seconds.
+          docker run --rm --runtime=runsc hello-world
+      - run: bun install --frozen-lockfile
+      - name: Build the sandbox test image
+        run: docker build -f deploy/examples/Dockerfile.sandbox -t atf-sandbox-test:latest deploy/examples
+      - name: gVisor integration test (must not skip)
+        working-directory: apps/runtime
+        env:
+          ATF_TEST_SANDBOX_IMAGE: atf-sandbox-test:latest
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/gvisor-junit.xml"
+          bun test ./src/sandbox/__tests__/docker-backend.gvisor.integration.test.ts \
+            --reporter=junit --reporter-outfile="$report"
+          # bun exits 0 on a skip, so a green step alone proves nothing: the
+          # test must have run exactly once and skipped zero times.
+          if grep -q '<skipped' "$report"; then
+            echo "::error::the gVisor test skipped even though runsc was installed - the tier is not actually exercised"
+            exit 1
+          fi
+          grep -q 'tests="1"' "$report" || {
+            echo "::error::the gVisor test did not run (expected exactly one test)"
+            exit 1
+          }
+
   # ADR 0071: the C2PA manifests the runtime builds must be
   # accepted by the C2PA reference implementation, and a tampered asset must
   # come back Invalid with assertion.dataHash.mismatch. The c2patool binary

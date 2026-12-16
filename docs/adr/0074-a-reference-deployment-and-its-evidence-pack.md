@@ -97,6 +97,33 @@ per-run). None of these is a service configuration knob, so a CLI flag is the
 right home; the signing key reuses `EVIDENCE_SIGNING_KEY`. A new variable would
 create a second source of truth with no consumer outside one script run.
 
+**7. The gVisor tier is verified in CI; Kata is not, and cannot be.** The CI
+job `sandbox-gvisor` installs `runsc` from the official gVisor apt repository
+following the install guide (read 2026-12-16, not recalled): the archive
+signing key is downloaded and its fingerprint checked against a pinned
+constant *before* it is dearmored into the keyring — trust is established
+deliberately, never on first use — and the package is pinned to an exact
+version (`runsc=20261207.4`) from the matching release date channel, because
+the `release` channel silently moves to newer point releases. `runsc install`
+registers the runtime with the Docker daemon, a `hello-world` smoke run fails
+the job immediately if it did not take effect, and only
+`docker-backend.gvisor.integration.test.ts` runs — against a minimal
+digest-pinned Python image (`deploy/examples/Dockerfile.sandbox`) supplied via
+`ATF_TEST_SANDBOX_IMAGE`. Because that test self-skips when `runsc` is absent,
+a skip would make the job green without exercising anything, so the job parses
+the JUnit report and fails on any skipped test (the rule
+`c2pa-reference` already uses). gVisor works on GitHub-hosted runners because
+its default `systrap` platform needs no hardware virtualization — the runner
+*is* a VM, and gVisor's production guide is explicit that a userspace platform
+is the right choice inside one. Kata Containers is the alternative ADR 0064
+names for the same tier, and it is deliberately not verified here: Kata runs
+each container in a micro-VM, which needs nested hardware virtualization
+(`/dev/kvm`), and GitHub-hosted runners do not expose it — there is no
+configuration that changes this. The kata tier therefore stays what it was:
+implemented, unit-tested at the argument level, and verified only on operator
+hardware that provides `/dev/kvm` (WS20-M06). This is a statement about where
+the evidence can be produced, not a preference between the two runtimes.
+
 ## Consequences
 
 - New pure module `apps/runtime/src/compliance/reference-pack.ts` (manifest
@@ -114,4 +141,5 @@ create a second source of truth with no consumer outside one script run.
 - The manual side (rolling out `ATF_PROFILE=production`, enabling TSA/C2PA/
   SPIFFE/DPoP where sensible, running the measurements) stays with the operator
   (WS20-M01…M06); this repository only provides the tools, the example
-  production configuration, the measurement runbook and the CI job for gVisor.
+  production configuration, the measurement runbook and the CI job for gVisor
+  (decision 7).

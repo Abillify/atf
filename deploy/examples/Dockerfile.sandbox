@@ -1,0 +1,13 @@
+# syntax=docker/dockerfile:1
+# Minimal sandbox image for the gVisor CI tier (ADR 0064, ADR 0074).
+#
+# The Runtime runs every sandbox script as `docker run <flags> <image>
+# python3 <file> <args...>` — the interpreter is the command, so this image
+# must NOT define an ENTRYPOINT: an entrypoint would receive "python3" as its
+# argument instead of the script. Python only: the gVisor tier's probe script
+# is Python, and every interpreter added here is attack surface the tier does
+# not execute. The backend runs containers as the numeric user 1000:1000,
+# which needs no passwd entry, and mounts the session workspace at /workspace
+# itself, so no directories or users are created here either. Digest-pinned
+# like every other image in this repository.
+FROM python:3.14.2-slim@sha256:1a3c6dbfd2173971abba880c3cc2ec4643690901f6ad6742d0827bae6cefc925

@@ -53,6 +53,18 @@ releases:
   `deploy.replicas` set because Docker's DNS answers a replica set with one
   address per lookup, which measured as every request hitting one container.
   `deploy/examples/Caddyfile.load` is its two-upstream proxy.
+- **CI** (ADR 0074): the `sandbox-gvisor` job verifies the gVisor isolation
+  tier (ADR 0064) on real `runsc` instead of letting its integration test skip
+  in every lane. It installs `runsc` from the official gVisor apt repository —
+  signing-key fingerprint checked against a pinned constant before the key is
+  trusted, package pinned to an exact version from a release date channel —
+  registers it with the Docker daemon, smoke-runs `hello-world` under
+  `--runtime=runsc`, builds the minimal digest-pinned
+  `deploy/examples/Dockerfile.sandbox`, and runs only
+  `docker-backend.gvisor.integration.test.ts`; a skip in the JUnit report
+  fails the job, so green means the tier actually executed. Kata is not
+  covered: its micro-VMs need nested hardware virtualization, which
+  GitHub-hosted runners do not expose (ADR 0074 decision 7).
 
 ### Docs
 
