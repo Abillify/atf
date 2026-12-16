@@ -81,6 +81,16 @@ releases:
   always names the snapshot it came from. All cells are `TODO(human)` until
   the reference run verifies; the "Not measured" rows point at the section.
 
+### Changed
+
+- **Docs** (ADR 0074, decision D-10): `docs/STABILITY.md` drops the rule that
+  a new experimental feature is accepted only if it replaces one on the list
+  or closes a reported gap — the list stays a promise to decide, new features
+  still arrive experimental and off by default. The rule that a new
+  environment variable needs a reason stays: it is independent of the other
+  and enforced by the release process. The section on leaving the list now
+  names the reference evidence pack as the evidence for criteria 1 and 3.
+
 ## [0.39.0] - 2026-12-16
 
 ### Compatible with

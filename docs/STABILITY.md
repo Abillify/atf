@@ -109,8 +109,13 @@ It becomes **stable** when all of these hold:
 It is **removed** when it has been on this list for four minor releases and nobody runs it. The
 removal is announced one release ahead in [DEPRECATIONS.md](DEPRECATIONS.md).
 
-A new experimental feature is accepted only if it replaces one on this list, or closes a gap a
-deployment has reported. A new environment variable needs a reason why a default, a flow field or
+A reference-deployment evidence pack (ADR 0074) is how criteria 1 and 3 get
+evidence: the pack records that the feature ran in the reference deployment's
+production profile, and the measurements published under "Results: reference
+deployment" in [BENCHMARKS.md](BENCHMARKS.md) are the numbers criterion 3 asks
+for.
+
+A new environment variable needs a reason why a default, a flow field or
 an existing variable does not do.
 
 ## Pre-1.0 versions
