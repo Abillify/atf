@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  expandInstanceFlow,
   expandTemplate,
   ExtendsSchema,
   FlowTemplateFileSchema,
@@ -504,6 +505,124 @@ describe("instance patches on an expanded template", () => {
     applyIncludePatches(expanded, { research: { config: { maxToolSteps: 20 } } });
     const node = (expanded.nodes as Record<string, unknown>[])[0];
     expect(node.config).toEqual({ maxToolSteps: 20 });
+  });
+});
+
+describe("expandInstanceFlow (instance overlay, ADR 0075 decision 5)", () => {
+  const params: Record<string, TemplateParamDecl> = {
+    collection: decl({ required: true }),
+    max_steps: decl({ type: "integer", default: 12 }),
+  };
+  const templateSource = () =>
+    source(params, {
+      nodes: [
+        {
+          id: "research",
+          type: "llm",
+          config: { maxToolSteps: "{{params.max_steps}}" },
+        },
+      ],
+      metadata: { owner: "template", version: "1.0.0" },
+    });
+
+  test("instance id, metadata and patches overlay the expansion", () => {
+    const r = expandInstanceFlow(templateSource(), {
+      id: "acme-research",
+      extends: { template: "research-assistant@^1.2", params: { collection: "acme" } },
+      metadata: { version: "3.0.0" },
+      patches: { research: { config: { maxToolSteps: 20 } } },
+    });
+    const raw = ok(r).raw;
+    expect(raw.id).toBe("acme-research");
+    // metadata merges: instance wins per key, template keys survive.
+    expect(raw.metadata).toEqual({ owner: "template", version: "3.0.0" });
+    // extends and patches are consumed before validation.
+    expect(raw).not.toHaveProperty("extends");
+    expect(raw).not.toHaveProperty("patches");
+    const node = (raw.nodes as Record<string, unknown>[])[0];
+    expect(node.config).toEqual({ maxToolSteps: 20 });
+    expect((r as { provenance: unknown }).provenance).toEqual({
+      templateId: "research-assistant",
+      version: "1.2.0",
+      sha256: "a".repeat(64),
+    });
+  });
+
+  test("instance variables and nodeDefaults win over the template body", () => {
+    const src = source(params, {
+      nodes: [{ id: "n", type: "llm" }],
+      variables: { topic: { default: "template-topic" } },
+      nodeDefaults: { llm: { temperature: 0.2 } },
+    });
+    const r = expandInstanceFlow(src, {
+      id: "inst",
+      extends: { template: "research-assistant@^1.2", params: { collection: "acme" } },
+      variables: { topic: { default: "instance-topic" } },
+    });
+    const raw = ok(r).raw;
+    expect(raw.variables).toEqual({ topic: { default: "instance-topic" } });
+    expect(raw.nodeDefaults).toEqual({ llm: { temperature: 0.2 } });
+  });
+
+  test("provenance is returned, not written into metadata (digest stays clean)", () => {
+    const r = expandInstanceFlow(templateSource(), {
+      id: "inst",
+      extends: { template: "research-assistant@^1.2", params: { collection: "acme" } },
+    });
+    const raw = ok(r).raw;
+    expect((raw.metadata as Record<string, unknown>)).not.toHaveProperty(
+      TEMPLATE_PROVENANCE_KEY,
+    );
+    expect((r as { provenance: { templateId: string } }).provenance.templateId).toBe(
+      "research-assistant",
+    );
+  });
+
+  test("malformed extends block is reported with paths", () => {
+    const r = expandInstanceFlow(templateSource(), {
+      id: "inst",
+      extends: { template: "research-assistant" },
+    });
+    expect((r as { errors: string[] }).errors[0]).toContain("extends.template");
+  });
+
+  test("parameter errors propagate as load errors", () => {
+    const r = expandInstanceFlow(templateSource(), {
+      id: "inst",
+      extends: { template: "research-assistant@^1.2", params: {} },
+    });
+    expect((r as { errors: string[] }).errors).toContain(
+      "extends.params.collection: required",
+    );
+  });
+
+  test("patch for an unknown node is a load error, not a throw", () => {
+    const r = expandInstanceFlow(templateSource(), {
+      id: "inst",
+      extends: { template: "research-assistant@^1.2", params: { collection: "acme" } },
+      patches: { nope: { config: {} } },
+    });
+    expect((r as { errors: string[] }).errors[0]).toContain(
+      "patch targets unknown node nope",
+    );
+  });
+
+  test("instance and template objects are never mutated", () => {
+    const src = templateSource();
+    const instance = {
+      id: "inst",
+      extends: { template: "research-assistant@^1.2", params: { collection: "acme" } },
+      patches: { research: { config: { maxToolSteps: 20 } } },
+    };
+    expandInstanceFlow(src, instance);
+    expect(src.file.flow.nodes).toEqual([
+      {
+        id: "research",
+        type: "llm",
+        config: { maxToolSteps: "{{params.max_steps}}" },
+      },
+    ]);
+    expect(instance.patches).toEqual({ research: { config: { maxToolSteps: 20 } } });
   });
 });
 

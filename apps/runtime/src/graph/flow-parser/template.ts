@@ -21,6 +21,7 @@
 
 import { z } from "zod";
 import { compareSemVer, RELEASE_SEMVER_RE } from "../../eval/flow-release.js";
+import { applyIncludePatches } from "./normalize.js";
 
 // ---------------------------------------------------------------------------
 // Error type
@@ -462,6 +463,72 @@ export function expandTemplate(
       sha256: source.sha256,
     },
   };
+}
+
+/**
+ * Full expansion of an instance flow file that carries `extends` — the pure
+ * half of ADR 0075 decision 5, called by the loader before the existing
+ * pipeline. Order (fixed): expand the template body, overlay the instance's
+ * own top-level fields over it (`id`, `metadata` merged, `variables`,
+ * `nodeDefaults`, and any other instance key win), apply the instance's
+ * `patches` (same semantics as `$include.patches`), then strip `extends` and
+ * `patches` and record provenance under {@link TEMPLATE_PROVENANCE_KEY}.
+ *
+ * The instance and template objects are never mutated. A malformed `extends`,
+ * a parameter error, or a patch for an unknown node id returns `{ errors }`
+ * so the loader records a load failure rather than throwing.
+ */
+export function expandInstanceFlow(
+  source: TemplateSource,
+  instanceRaw: Record<string, unknown>,
+): TemplateExpansion {
+  const parsedExtends = ExtendsSchema.safeParse(instanceRaw.extends);
+  if (!parsedExtends.success) {
+    return {
+      errors: parsedExtends.error.issues.map(
+        (i) => `extends.${i.path.join(".") || "<root>"}: ${i.message}`,
+      ),
+    };
+  }
+  const expanded = expandTemplate(source, parsedExtends.data);
+  if ("errors" in expanded) return expanded;
+
+  const { patches, extends: _drop, ...instanceFields } = instanceRaw;
+  const merged: Record<string, unknown> = { ...expanded.raw };
+  for (const [key, value] of Object.entries(instanceFields)) {
+    if (key === "metadata") {
+      const baseMeta =
+        typeof merged.metadata === "object" &&
+        merged.metadata !== null &&
+        !Array.isArray(merged.metadata)
+          ? (merged.metadata as Record<string, unknown>)
+          : {};
+      const overMeta =
+        typeof value === "object" && value !== null && !Array.isArray(value)
+          ? (value as Record<string, unknown>)
+          : {};
+      merged.metadata = { ...baseMeta, ...overMeta };
+    } else {
+      merged[key] = value;
+    }
+  }
+
+  if (patches !== undefined) {
+    try {
+      applyIncludePatches(merged, patches);
+    } catch (error) {
+      return {
+        errors: [
+          error instanceof Error ? error.message : String(error),
+        ],
+      };
+    }
+  }
+
+  // Provenance is returned, not written into `metadata` here: recording it
+  // under TEMPLATE_PROVENANCE_KEY (and excluding it from the flow digest) is
+  // WS21-T08's job, so this step never changes the digest on its own.
+  return { raw: merged, provenance: expanded.provenance };
 }
 
 // ---------------------------------------------------------------------------
