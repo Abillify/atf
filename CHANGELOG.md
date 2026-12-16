@@ -18,6 +18,19 @@ releases:
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-16
+
+### Compatible with
+
+This release runs beside ATF services on `0.39.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md),
+which is generated from the same constants the runtime peer check (`PEER_HEALTH_URLS`)
+applies. Nothing below is marked **breaking**: every service starts and serves unchanged
+on its existing configuration. The operator-role separation for row level security adds
+an optional hardening step, described in
+[docs/UPGRADE.md](docs/UPGRADE.md#operator-role-separation-for-row-level-security).
+
 ### Security
 
 - **Search / Extract** (ADR 0061, amendment): cross-tenant maintenance is bound to a
@@ -3773,7 +3786,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.38.0...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.39.0...HEAD
+[0.39.0]: https://github.com/Abillify/atf/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/Abillify/atf/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/Abillify/atf/compare/v0.36.1...v0.37.0
 [0.36.1]: https://github.com/Abillify/atf/compare/v0.36.0...v0.36.1
