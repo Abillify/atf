@@ -37,7 +37,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
-    "@babel/parser": "8.1.2",
+    "@babel/parser": "8.1.6",
     "@playwright/test": "1.66.0",
     "@tailwindcss/postcss": "4.3.5",
     "@testing-library/jest-dom": "8.0.0",
