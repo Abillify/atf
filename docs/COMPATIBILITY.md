@@ -25,10 +25,10 @@ A contract-major mismatch flips the Runtime's readiness to `not_ready`.
 
 | Service | Version | Contracts spoken |
 | --- | --- | --- |
-| `runtime` | 0.38.0 | `atf-transaction`, `atf-evidence-action`, `atf-identity-principal`, `atf-erasure`, `atf-mcp` |
-| `search` | 0.38.0 | `atf-transaction`, `atf-extract`, `atf-erasure`, `atf-mcp` |
-| `extract` | 0.38.0 | `atf-extract`, `atf-erasure` |
-| `gate` | 0.38.0 | `atf-transaction`, `atf-evidence-action`, `atf-identity-principal`, `atf-erasure`, `atf-mcp` |
+| `runtime` | 0.39.0 | `atf-transaction`, `atf-evidence-action`, `atf-identity-principal`, `atf-erasure`, `atf-mcp` |
+| `search` | 0.39.0 | `atf-transaction`, `atf-extract`, `atf-erasure`, `atf-mcp` |
+| `extract` | 0.39.0 | `atf-extract`, `atf-erasure` |
+| `gate` | 0.39.0 | `atf-transaction`, `atf-evidence-action`, `atf-identity-principal`, `atf-erasure`, `atf-mcp` |
 
 `apps/control` ships on the same product version but has no peer to
 check and no health endpoint of its own, so it is not part of the
