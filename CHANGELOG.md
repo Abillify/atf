@@ -38,6 +38,14 @@ releases:
   `groundedness.ts --answers` reads — so one live run feeds groundedness
   scoring without a second pass. Replies that errored stay out of the map
   and surface as missing answers there, never as empty ones.
+- **Tooling** (ADR 0074): `scripts/load/run.ts` is an open-loop load runner
+  for a running Runtime — `--server`, `--model`, `--rps`, `--duration`,
+  `--concurrency` — reporting p50/p95/p99 latency, the error rate and token
+  totals as JSON under `reports/load/` (gitignored). A saturated concurrency
+  cap drops a scheduled tick rather than queueing it, so slow responses show
+  up as latency instead of a shifted schedule; the auth token is never
+  written to the report. Against the quickstart model mock it is a function
+  test of the stack, not a measurement.
 
 ## [0.39.0] - 2026-12-16
 
