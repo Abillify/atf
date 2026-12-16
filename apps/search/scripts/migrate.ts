@@ -12,19 +12,26 @@
  *
  *   bun run migrate                     # POSTGRES_URL from the environment
  *   POSTGRES_URL=... bun run migrate    # explicit connection string
+ *   POSTGRES_OPERATOR_URL=... bun run migrate  # as the separate operator role
  *
  * Only the DDL-relevant variables are read — `POSTGRES_URL` plus the index
  * shaping knobs that collection migrations embed into their DDL
  * (`VECTOR_HALF_PRECISION`, `HNSW_M`, `HNSW_EF_CONSTRUCTION`, with the same
- * defaults as `src/config.ts`) and `TENANT_RLS_ENABLED` (ADR 0061, same
- * default) — so a migration Job needs the database secret and nothing else;
+ * defaults as `src/config.ts`), `TENANT_RLS_ENABLED` (ADR 0061, same
+ * default) and `POSTGRES_OPERATOR_URL` (operator-role separation: the
+ * migration then connects as that role and reconciles every tenant table's
+ * policies to it) — so a migration Job needs the database secret and nothing else;
  * no embedding endpoint or auth configuration is required.
  * Exit code 0 on success (including "already up to date"), 1 otherwise.
  */
 import { Pool } from "pg";
 import { pino } from "pino";
 import { runMigrations } from "../src/migrations.js";
-import { setTenantRlsEnabled } from "../src/tenant-rls.js";
+import {
+  registerOperatorPool,
+  setTenantRlsEnabled,
+  setTenantRlsOperatorRole,
+} from "../src/tenant-rls.js";
 
 function parseBool(name: string, fallback: boolean): boolean {
   const raw = (process.env[name] ?? "").trim().toLowerCase();
@@ -62,9 +69,20 @@ const halfPrecision = parseBool("VECTOR_HALF_PRECISION", false);
 // tenant isolation policies, so the CLI honours the same flag as the service.
 setTenantRlsEnabled(parseBool("TENANT_RLS_ENABLED", true));
 
+// ADR 0061, operator-role separation: with POSTGRES_OPERATOR_URL the
+// migration runs as the operator role, and the policies it (re)creates admit
+// only that role beyond the tenant predicate. Without it the legacy
+// single-role policies are kept.
+const operatorUrl = (process.env["POSTGRES_OPERATOR_URL"] ?? "").trim();
+
 // max 1: the migrator pins a single connection for the advisory lock.
-const pool = new Pool({ connectionString: postgresUrl, max: 1 });
+const pool = new Pool({ connectionString: operatorUrl || postgresUrl, max: 1 });
 try {
+  if (operatorUrl) {
+    registerOperatorPool(pool, pool);
+    const who = await pool.query<{ role: string }>("SELECT current_user::text AS role");
+    setTenantRlsOperatorRole(who.rows[0]?.role ?? "");
+  }
   await runMigrations(pool, logger, {
     ddlConfig: {
       vecType: halfPrecision ? "halfvec" : "vector",

@@ -499,9 +499,62 @@ async function ensureIdentifiersTableLocked(client: PoolClient): Promise<void> {
 
 // ─── Collection config table DDL ──────────────────────────────────────────────
 
+/** Every column `ensureCollectionConfigTableLocked` creates or backfills. */
+const COLLECTION_CONFIG_COLUMNS = [
+  "collection_table",
+  "schema_version",
+  "fts_language",
+  "sparse_enabled",
+  "sparse_vocab_size",
+  "quantization",
+  "vector_size",
+  "allowed_users",
+  "allowed_groups",
+  "created",
+  "updated_at",
+  "embedding_model",
+  "embedding_model_revision",
+  "index_build_version",
+  "index_algorithm",
+  "index_parameters",
+  "quantization_building",
+] as const;
+
+/**
+ * True when `table` exists and has every column in `columns`. A catalog read:
+ * no lock, no DDL, allowed for any role that can see the catalog.
+ */
+export async function tableHasColumns(
+  client: Pick<PoolClient, "query">,
+  table: string,
+  columns: readonly string[],
+): Promise<boolean> {
+  const res = await client.query<{ n: number }>(
+    `SELECT count(*)::int AS n
+       FROM pg_attribute
+      WHERE attrelid = to_regclass($1)
+        AND attname = ANY($2::text[])
+        AND NOT attisdropped`,
+    [table, [...columns]],
+  );
+  return Number(res.rows[0]?.n ?? 0) === columns.length;
+}
+
+/**
+ * Ensure the collection registry table. Called on read paths (ACL lookups,
+ * collection meta), so the current schema is detected from the catalog first
+ * and the DDL — which takes the schema-DDL advisory lock and table locks —
+ * only runs when something is missing. That keeps the read path lock-free
+ * and lets it run on an application role that may not execute DDL at all
+ * (operator-role separation, ADR 0061); the DDL itself belongs to the
+ * migration or operator path.
+ */
 export async function ensureCollectionConfigTable(
   client: PoolClient,
 ): Promise<void> {
+  if (await tableHasColumns(client, "vs_collection_config", COLLECTION_CONFIG_COLUMNS)) {
+    return;
+  }
   await withSchemaDdlLock(client, () => ensureCollectionConfigTableLocked(client));
 }
 

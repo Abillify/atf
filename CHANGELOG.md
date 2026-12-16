@@ -18,6 +18,41 @@ releases:
 
 ## [Unreleased]
 
+### Security
+
+- **Search / Extract** (ADR 0061, amendment): cross-tenant maintenance is bound to a
+  database role instead of the `app.operator_scope` GUC. Any session can set that GUC,
+  including the application role itself, which opened every row to a compromised
+  application connection or an injected statement.
+  - **Policies.** With the new `POSTGRES_OPERATOR_URL` (Search) and
+    `EXTRACT_DATABASE_OPERATOR_URL` (Extract), every protected table carries two
+    policies: a tenant policy without an operator arm, and an `atf_operator_access`
+    policy bound to the operator role.
+  - **Maintenance paths** (migrations, DDL, TTL cleaner, stats flush, batch claiming,
+    injection backfill, Extract workers, retention, erasure) run on a separate operator
+    pool. An operator transaction on an application connection throws
+    `OperatorConnectionRequiredError` rather than silently matching zero rows.
+  - **Startup checks.** Startup refuses an application role that is the operator role,
+    is a member of it, or owns a protected table or the schema. It also refuses policy
+    drift, which `MIGRATE_ON_START` reconciles instead. Both refusals apply when
+    `TENANT_RLS_REQUIRED` is true.
+  - **Faster tenant predicate.** The tenant GUC is evaluated once per statement through
+    a scalar sub-select.
+  - **No action needed to keep running.** Without an operator URL the previous policy
+    stays, and the service warns at startup. Migration steps are in
+    [docs/UPGRADE.md](docs/UPGRADE.md#operator-role-separation-for-row-level-security).
+
+### Changed
+
+- **Search**: the posture check `rls` reports `warn` instead of `ok` while row level
+  security is required but no `POSTGRES_OPERATOR_URL` is configured.
+- **Extract**: the posture report gains an `rls` check when a database is configured.
+- **Search / Extract**: `rls:setup --create-app-role` re-applies the grants when the
+  role already exists, and `--app-role <name>` names a role other than the default.
+- **Search**: reading a collection's configuration no longer issues DDL when the table
+  is current. A non-owner application role no longer fails on its first collection
+  read.
+
 ## [0.38.0] - 2026-12-15
 
 ### Compatible with

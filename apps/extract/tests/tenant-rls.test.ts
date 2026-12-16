@@ -89,12 +89,13 @@ describe("extract RLS policy statements", () => {
     );
     expect(joined).toContain(`CREATE POLICY ${EXTRACT_RLS_POLICY_NAME} ON extract.jobs`);
     // The predicate matches the column that actually exists on jobs and the
-    // operator arm; both via transaction-safe current_setting(..., true).
+    // operator arm; both via transaction-safe current_setting(..., true),
+    // wrapped in a scalar sub-select so Postgres evaluates it once per statement.
     expect(joined).toContain(
-      "created_by_tenant = current_setting('app.current_tenant', true)",
+      "created_by_tenant = (SELECT current_setting('app.current_tenant', true))",
     );
     expect(joined).toContain(
-      "current_setting('app.operator_scope', true) = 'on'",
+      "(SELECT current_setting('app.operator_scope', true)) = 'on'",
     );
     // USING and WITH CHECK enforce the same rule (read = write).
     expect(joined).toContain("USING");
@@ -104,7 +105,7 @@ describe("extract RLS policy statements", () => {
   it("direct shape covers every declared column mapping", () => {
     for (const [table, column] of Object.entries(EXTRACT_RLS_DIRECT_TABLES)) {
       const joined = extractDirectRlsStatements(table).join("\n");
-      expect(joined).toContain(`${column} = current_setting('app.current_tenant', true)`);
+      expect(joined).toContain(`${column} = (SELECT current_setting('app.current_tenant', true))`);
     }
   });
 
@@ -122,7 +123,7 @@ describe("extract RLS policy statements", () => {
       expect(joined).toContain("FROM extract.jobs j");
       expect(joined).toContain(`j.id = ${table}.job_id`);
       expect(joined).toContain(
-        "j.created_by_tenant = current_setting('app.current_tenant', true)",
+        "j.created_by_tenant = (SELECT current_setting('app.current_tenant', true))",
       );
     }
   });
@@ -137,7 +138,7 @@ describe("extract RLS policy statements", () => {
     const direct = extractTenantRlsStatements("extract.uploads", {
       column: "created_by_tenant",
     }).join("\n");
-    expect(direct).toContain("created_by_tenant = current_setting");
+    expect(direct).toContain("created_by_tenant = (SELECT current_setting");
     const join = extractTenantRlsStatements("extract.docpass_state", {
       join: true,
     }).join("\n");

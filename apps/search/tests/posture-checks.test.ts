@@ -52,7 +52,14 @@ describe("searchPostureChecks", () => {
   });
 
   it("grades RLS: ok when required, warn when optional, fail when off under isolation", () => {
-    expect(check(cfg(), "rls")?.status).toBe("ok");
+    expect(
+      check(cfg({ postgresOperatorUrl: "postgres://maint@db.example.test/search" }), "rls")?.status,
+    ).toBe("ok");
+    // Required RLS without a separate operator role: the operator scope is a
+    // GUC the application role can set itself (ADR 0061).
+    const legacy = check(cfg(), "rls");
+    expect(legacy?.status).toBe("warn");
+    expect(legacy?.message).toContain("POSTGRES_OPERATOR_URL");
     expect(
       check(cfg({ tenantRlsRequired: false }), "rls")?.status,
     ).toBe("warn");

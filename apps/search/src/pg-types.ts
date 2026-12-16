@@ -53,6 +53,14 @@ export type HnswIterativeScanMode = "relaxed_order" | "strict_order" | "off";
 
 export interface PostgresClientConfig {
   connectionString: string;
+  /**
+   * Connection string of the separate operator role (`POSTGRES_OPERATOR_URL`,
+   * ADR 0061 operator-role separation). When set, every operator-scope
+   * transaction — schema DDL, retention, cross-tenant scans — runs on a pool
+   * of this role, and the policies admit only this role beyond the tenant
+   * predicate. Unset keeps the legacy single-role mode.
+   */
+  operatorConnectionString?: string;
   logger: pino.Logger;
   /**
    * Row level security on tenant-scoped tables (ADR 0061). When true (the

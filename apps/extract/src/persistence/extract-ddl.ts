@@ -34,7 +34,10 @@ import {
   EXTRACT_RLS_JOIN_TABLES,
   extractDirectRlsStatements,
   extractJoinRlsStatements,
+  findRlsPolicyDrift,
+  getTenantRlsOperatorRole,
   isTenantRlsEnabled,
+  operatorPoolFor,
   setOperatorScope,
 } from "../tenant-rls.js";
 
@@ -654,7 +657,9 @@ export async function runExtractMigrations(
   pool: Pool,
   logger: MigrationLogger,
 ): Promise<number> {
-  const client = await pool.connect();
+  // With operator-role separation the migration runs as the operator role
+  // (ADR 0061); callers pass a pool registered via registerOperatorPool.
+  const client = await operatorPoolFor(pool).connect();
   try {
     await client.query(`SET lock_timeout = '${EXTRACT_MIGRATION_LOCK_TIMEOUT}'`);
     await client.query(`SET statement_timeout = '${EXTRACT_MIGRATION_STATEMENT_TIMEOUT}'`);
@@ -663,7 +668,9 @@ export async function runExtractMigrations(
     ]);
     try {
       await ensureExtractSchema(client);
-      return await applyPendingMigrations(client, logger);
+      const version = await applyPendingMigrations(client, logger);
+      await reconcileExtractRlsPolicies(client, logger);
+      return version;
     } finally {
       await client.query(`SELECT pg_advisory_unlock($1)`, [
         EXTRACT_MIGRATION_LOCK_KEY.toString(),
@@ -671,6 +678,37 @@ export async function runExtractMigrations(
     }
   } finally {
     client.release();
+  }
+}
+
+/**
+ * Bring the policies of every existing protected table in line with the
+ * configured mode (ADR 0061, operator-role separation). The versioned step
+ * applies policies once; switching an existing deployment to a separate
+ * operator role happens later, so it is reconciled on every migration run.
+ * Only drifting tables are touched (DROP/CREATE POLICY takes an exclusive
+ * lock); legacy mode never drifts.
+ */
+async function reconcileExtractRlsPolicies(
+  client: PoolClient,
+  logger: MigrationLogger,
+): Promise<void> {
+  if (!isTenantRlsEnabled() || getTenantRlsOperatorRole() === null) return;
+  const drift = await findRlsPolicyDrift(client);
+  for (const { table, reason } of drift) {
+    const statements =
+      table in EXTRACT_RLS_DIRECT_TABLES
+        ? extractDirectRlsStatements(table)
+        : extractJoinRlsStatements(table);
+    await client.query("BEGIN");
+    try {
+      for (const statement of statements) await client.query(statement);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    }
+    logger.info({ table, reason }, "RLS: policies reconciled to operator-role separation");
   }
 }
 

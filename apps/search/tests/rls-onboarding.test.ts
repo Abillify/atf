@@ -258,7 +258,7 @@ describe("applyRlsOnboarding", () => {
     expect(state.statements.filter((s) => s.includes("ROW LEVEL SECURITY")).length).toBe(0);
   });
 
-  it("applies the four policy statements per existing table and skips missing ones", async () => {
+  it("applies the five legacy policy statements per existing table and skips missing ones", async () => {
     const state = healthyState({ collectionTables: ["vc_alpha"] });
     state.classRows.push(classRow("vc_alpha"));
     // vs_invocation_ledger not created yet:
@@ -267,10 +267,11 @@ describe("applyRlsOnboarding", () => {
 
     const ddl = state.statements.filter((s) => s.includes("ROW LEVEL SECURITY") || s.includes("POLICY"));
     const expectedTables = RLS_GLOBAL_TENANT_TABLES.length - 1 + 1; // minus ledger, plus vc_alpha
-    expect(ddl.length).toBe(expectedTables * 4);
+    // ENABLE, FORCE, DROP tenant policy, DROP operator policy, CREATE (legacy mode).
+    expect(ddl.length).toBe(expectedTables * 5);
     expect(state.statements.some((s) => s.includes('"vc_alpha"') && s.includes("ENABLE ROW LEVEL SECURITY"))).toBe(true);
     expect(state.statements.some((s) => s.includes("vs_invocation_ledger"))).toBe(false);
-    expect(result.statementsApplied).toBe(expectedTables * 4);
+    expect(result.statementsApplied).toBe(expectedTables * 5);
     expect(result.status.fullyEnforced).toBe(true);
   });
 
@@ -281,7 +282,7 @@ describe("applyRlsOnboarding", () => {
       createAppRole: true,
     });
     expect(result.statementsApplied).toBe(
-      RLS_GLOBAL_TENANT_TABLES.length * 4 + appRoleStatements(DEFAULT_SEARCH_APP_ROLE).length,
+      RLS_GLOBAL_TENANT_TABLES.length * 5 + appRoleStatements(DEFAULT_SEARCH_APP_ROLE).length,
     );
     expect(state.statements.some((s) => s.includes(`CREATE ROLE ${DEFAULT_SEARCH_APP_ROLE} LOGIN NOSUPERUSER NOBYPASSRLS`))).toBe(true);
     expect(state.statements.some((s) => s.includes("ALTER DEFAULT PRIVILEGES"))).toBe(true);

@@ -97,6 +97,13 @@ export interface OidcConfig {
 export interface ExtractDatabaseConfig {
   /** EXTRACT_DATABASE_URL — libpq connection string for the extract schema. */
   url: string;
+  /**
+   * EXTRACT_DATABASE_OPERATOR_URL — connection of a separate operator role for
+   * migrations and cross-tenant maintenance (ADR 0061, operator-role
+   * separation). When set, the row level security policies admit only this
+   * role beyond the tenant predicate. Unset keeps the legacy single-role mode.
+   */
+  operatorUrl?: string;
   /** EXTRACT_DB_POOL_MAX — max pooled connections. Default: 10. */
   poolMax: number;
   /**
@@ -900,6 +907,7 @@ export const EXTRACT_SECRET_VARS = [
   "OIDC_CLIENT_SECRET",
   "OIDC_SESSION_SECRET",
   "EXTRACT_DATABASE_URL",
+  "EXTRACT_DATABASE_OPERATOR_URL",
   "RATE_LIMIT_REDIS_URL",
 ] as const;
 
@@ -1167,8 +1175,10 @@ export function loadConfig(): Config {
   function parseDatabase(): ExtractDatabaseConfig | null {
     const url = optionalString("EXTRACT_DATABASE_URL");
     if (!url) return null;
+    const operatorUrl = optionalString("EXTRACT_DATABASE_OPERATOR_URL");
     return {
       url,
+      ...(operatorUrl ? { operatorUrl } : {}),
       poolMax: parseIntEnv("EXTRACT_DB_POOL_MAX", 10, { min: 1, max: 128 }),
       statementTimeoutMs: parseNonNegIntEnv(
         "EXTRACT_DB_STATEMENT_TIMEOUT_MS",

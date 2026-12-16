@@ -41,6 +41,7 @@ import {
 import {
 	getDbScope,
 	isTenantRlsEnabled,
+	registerOperatorPool,
 	setTenantGucs,
 } from "../tenant-rls.js";
 import type { JobListOptions, StageKey } from "./extract-queries.js";
@@ -602,6 +603,7 @@ export function createExtractStore(
 	logger: Logger,
 ): ExtractStore {
 	let pool: Pool | null = null;
+	let operatorPool: Pool | null = null;
 	let initPromise: Promise<void> | null = null;
 
 	function getPool(): Pool {
@@ -622,6 +624,33 @@ export function createExtractStore(
 		return pool;
 	}
 
+	/**
+	 * The pool for operator-scope work (ADR 0061, operator-role separation):
+	 * a small pool of the separate operator role when
+	 * EXTRACT_DATABASE_OPERATOR_URL is set, otherwise the application pool —
+	 * the legacy mode, where the operator scope is a GUC.
+	 */
+	function getOperatorPool(): Pool {
+		if (!config.operatorUrl) return getPool();
+		if (operatorPool === null) {
+			const appPool = getPool();
+			operatorPool = new Pool({
+				connectionString: config.operatorUrl,
+				max: Math.max(2, Math.min(4, config.poolMax)),
+				idleTimeoutMillis: 30_000,
+				connectionTimeoutMillis: 5_000,
+			});
+			operatorPool.on("error", (err) => {
+				logger.error(
+					{ err },
+					"Unexpected idle extract PostgreSQL operator client error",
+				);
+			});
+			registerOperatorPool(appPool, operatorPool);
+		}
+		return operatorPool;
+	}
+
 	/** Open + migrate exactly once, even under concurrent first calls. */
 	async function init(): Promise<void> {
 		if (initPromise === null) {
@@ -635,8 +664,9 @@ export function createExtractStore(
           );
           return;
         }
+        // DDL belongs to the operator role when one is configured.
         const version = await runExtractMigrations(
-          getPool(),
+          getOperatorPool(),
           toMigrationLogger(logger),
         );
         logger.info({ schemaVersion: version }, "Extract persistence ready");
@@ -665,9 +695,13 @@ export function createExtractStore(
 	 */
 	async function withClient<T>(
 		fn: (client: PoolClient) => Promise<T>,
+		opts: { operator?: boolean } = {},
 	): Promise<T> {
 		await init();
-		const client = await getPool().connect();
+		const client = await (opts.operator === true
+			? getOperatorPool()
+			: getPool()
+		).connect();
 		try {
 			if (config.statementTimeoutMs > 0) {
 				await client.query(
@@ -713,18 +747,21 @@ export function createExtractStore(
 		fn: (client: PoolClient) => Promise<T>,
 	): Promise<T> {
 		if (!isTenantRlsEnabled()) return withClient(fn);
-		return withClient(async (client) => {
-			await client.query("BEGIN");
-			try {
-				await enterScope(client);
-				const result = await fn(client);
-				await client.query("COMMIT");
-				return result;
-			} catch (err) {
-				await client.query("ROLLBACK").catch(() => {});
-				throw err;
-			}
-		});
+		return withClient(
+			async (client) => {
+				await client.query("BEGIN");
+				try {
+					await enterScope(client);
+					const result = await fn(client);
+					await client.query("COMMIT");
+					return result;
+				} catch (err) {
+					await client.query("ROLLBACK").catch(() => {});
+					throw err;
+				}
+			},
+			{ operator: getDbScope()?.operator === true },
+		);
 	}
 
 	async function run<Row>(query: q.Query): Promise<Row[]> {
@@ -761,18 +798,23 @@ export function createExtractStore(
 	 * relies on a real `SELECT … FOR UPDATE` row lock even when RLS is off.
 	 */
 	async function tx<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
-		return withClient(async (client) => {
-			await client.query("BEGIN");
-			try {
-				await enterScope(client);
-				const result = await fn(client);
-				await client.query("COMMIT");
-				return result;
-			} catch (err) {
-				await client.query("ROLLBACK").catch(() => {});
-				throw err;
-			}
-		});
+		// Operator scopes borrow from the operator role's pool (ADR 0061).
+		const operator = isTenantRlsEnabled() && getDbScope()?.operator === true;
+		return withClient(
+			async (client) => {
+				await client.query("BEGIN");
+				try {
+					await enterScope(client);
+					const result = await fn(client);
+					await client.query("COMMIT");
+					return result;
+				} catch (err) {
+					await client.query("ROLLBACK").catch(() => {});
+					throw err;
+				}
+			},
+			{ operator },
+		);
 	}
 
 	/**
@@ -1272,6 +1314,10 @@ export function createExtractStore(
     withTransaction: (fn) => tx(fn),
 
     async close() {
+      if (operatorPool !== null) {
+        await operatorPool.end();
+        operatorPool = null;
+      }
       if (pool !== null) {
         await pool.end();
         pool = null;

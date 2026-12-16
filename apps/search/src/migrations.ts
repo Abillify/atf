@@ -77,8 +77,12 @@ import {
   withSchemaDdlLock,
 } from "./collection-ddl.js";
 import { ensureAssetsTable, ensureRevisionSchema } from "./revision-schema.js";
+import { enumerateTenantTables } from "./rls-onboarding.js";
 import {
+  findRlsPolicyDrift,
+  getTenantRlsOperatorRole,
   isTenantRlsEnabled,
+  operatorPoolFor,
   RLS_GLOBAL_TENANT_TABLES,
   setOperatorScope,
 } from "./tenant-rls.js";
@@ -782,7 +786,9 @@ export async function runMigrations(
   logger: pino.Logger,
   config: MigrationRunnerConfig,
 ): Promise<void> {
-  const client = await pool.connect();
+  // With operator-role separation the migration runs as the operator role
+  // (ADR 0061): callers pass a pool registered via registerOperatorPool.
+  const client = await operatorPoolFor(pool).connect();
   try {
     // A blocked legacy table must fail the rollout with a clear error instead
     // of keeping every instance indefinitely behind the advisory lock.
@@ -811,6 +817,7 @@ export async function runMigrations(
 
       await runGlobalMigrations(client, logger);
       await runCollectionMigrations(client, logger, config.ddlConfig);
+      await reconcileTenantRlsPolicies(client, logger);
     } finally {
       await client.query(`SELECT pg_advisory_unlock($1)`, [
         MIGRATION_LOCK_KEY.toString(),
@@ -819,6 +826,32 @@ export async function runMigrations(
     }
   } finally {
     client.release();
+  }
+}
+
+// ─── Policy reconciliation (ADR 0061, operator-role separation) ───────────────
+
+/**
+ * Bring the policies of every existing tenant table in line with the
+ * configured mode after the versioned steps ran. The versioned v12 step
+ * applies policies once; switching an existing deployment to a separate
+ * operator role (`POSTGRES_OPERATOR_URL`) happens later, so it is reconciled
+ * here on every run. Only drifting tables are touched — `DROP/CREATE POLICY`
+ * takes an exclusive lock, so a converged database costs one catalog read.
+ * Legacy mode never drifts (see `findRlsPolicyDrift`).
+ */
+async function reconcileTenantRlsPolicies(
+  client: PoolClient,
+  logger: pino.Logger,
+): Promise<void> {
+  if (!isTenantRlsEnabled() || getTenantRlsOperatorRole() === null) return;
+  const tables = await enumerateTenantTables(client);
+  const drift = await findRlsPolicyDrift(client, tables);
+  for (const { table, reason } of drift) {
+    await withSchemaDdlLock(client, async () => {
+      await enableTenantRls(client, table);
+    });
+    logger.info({ table, reason }, "RLS: policies reconciled to operator-role separation");
   }
 }
 

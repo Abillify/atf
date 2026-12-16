@@ -33,7 +33,7 @@
 import type { Pool, PoolClient } from "pg";
 import type pino from "pino";
 import { ensureStatsTables } from "./collection-ddl.js";
-import { runInTenantTransaction } from "./tenant-rls.js";
+import { runInTenantTransaction, operatorPoolFor } from "./tenant-rls.js";
 
 const STATS_FLUSH_BATCH_SIZE = 100;
 
@@ -143,7 +143,8 @@ export function createStatsBuffer(
 
     let client: PoolClient | undefined;
     try {
-      client = await pool.connect();
+      // Operator pool (ADR 0061): every stats write and sweep spans tenants.
+      client = await operatorPoolFor(pool).connect();
       // The idempotent DDL runs on its OWN commits, outside the flush
       // transaction below: it must not be rolled back together with a failed
       // INSERT, which would leave `statsTablesReady` set against a table that
@@ -227,7 +228,8 @@ export function createStatsBuffer(
     if (statsRetentionDays <= 0) return;
     let client: PoolClient | undefined;
     try {
-      client = await pool.connect();
+      // Operator pool (ADR 0061): every stats write and sweep spans tenants.
+      client = await operatorPoolFor(pool).connect();
       await ensureStatsTablesOnce(client);
       // Retention spans every tenant's rows, so the sweep runs under the
       // explicit operator context (ADR 0061), never owner exemption. The

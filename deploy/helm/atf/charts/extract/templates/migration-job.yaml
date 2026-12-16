@@ -1,1 +1,1 @@
-{{- include "atf.migrationJob" (dict "ctx" . "name" "extract" "urlEnv" "EXTRACT_DATABASE_URL" "weight" 30) }}
+{{- include "atf.migrationJob" (dict "ctx" . "name" "extract" "urlEnv" "EXTRACT_DATABASE_URL" "operatorUrlEnv" "EXTRACT_DATABASE_OPERATOR_URL" "weight" 30) }}

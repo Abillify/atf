@@ -21,6 +21,12 @@
  * The setup must run as the table owner (the role that ran the migrations) —
  * `ALTER TABLE ... ENABLE/FORCE ROW LEVEL SECURITY` requires ownership.
  *
+ * Operator-role separation (ADR 0061): with `EXTRACT_DATABASE_OPERATOR_URL`
+ * (or `--operator-url`) the command connects as that role, reports policy
+ * drift, and setup binds maintenance to it instead of the self-assertable GUC.
+ * `--app-role <name>` names the application role to grant (default
+ * atf_extract_app); `--create-app-role` creates it when missing.
+ *
  * Exit codes: 0 = enforced (status) / applied and verified (setup);
  * 1 = gaps remain, plan printed without --confirm, or connection failure.
  */
@@ -31,7 +37,11 @@ import {
   DEFAULT_EXTRACT_APP_ROLE,
   type RlsOnboardingStatus,
 } from "../src/rls-onboarding.js";
-import { EXTRACT_RLS_POLICY_NAME } from "../src/tenant-rls.js";
+import {
+  EXTRACT_RLS_POLICY_NAME,
+  registerOperatorPool,
+  setTenantRlsOperatorRole,
+} from "../src/tenant-rls.js";
 
 const argv = process.argv.slice(2);
 const command = argv[0] ?? "status";
@@ -50,8 +60,17 @@ const fail = "\x1b[31m✖\x1b[0m";
 const bold = (s: string): string => `\x1b[1m${s}\x1b[0m`;
 const dim = (s: string): string => `\x1b[2m${s}\x1b[0m`;
 
+// ADR 0061, operator-role separation: with EXTRACT_DATABASE_OPERATOR_URL (or
+// --operator-url) the command connects as that role and status/setup work in
+// the separated mode — policies bound to that role, no GUC arm.
+const operatorUrl = (
+  flagValue("--operator-url") ?? process.env["EXTRACT_DATABASE_OPERATOR_URL"] ?? ""
+).trim();
 const databaseUrl =
-  flagValue("--database-url") ?? process.env["EXTRACT_DATABASE_URL"];
+  operatorUrl ||
+  (flagValue("--database-url") ?? process.env["EXTRACT_DATABASE_URL"]);
+// Name of the least-privilege application role (default atf_extract_app).
+const appRoleName = flagValue("--app-role") ?? DEFAULT_EXTRACT_APP_ROLE;
 if (!databaseUrl || databaseUrl.trim() === "") {
   console.error(
     `${fail} Set EXTRACT_DATABASE_URL or pass --database-url <postgres-connection-string>`,
@@ -71,6 +90,16 @@ function printRlsStatus(status: RlsOnboardingStatus): void {
       `  ${icon} ${t.table.padEnd(34)} ${gaps.length === 0 ? dim("ok") : dim(gaps.join(", "))}`,
     );
   }
+  for (const d of status.policyDrift) {
+    console.log(`  ${fail} ${d.table.padEnd(34)} ${dim(d.reason)}`);
+  }
+  console.log(
+    `  ${status.operatorRole ? ok : warn} operator scope ${
+      status.operatorRole
+        ? `bound to role ${status.operatorRole}`
+        : "is a GUC the connection role can set (no EXTRACT_DATABASE_OPERATOR_URL)"
+    }`,
+  );
   if (status.missingTables.length > 0) {
     console.log(
       `  ${dim("·")} ${dim(`${status.missingTables.length} tenant table(s) not in this database — migration 6 creates them with the policy on a fresh database`)}`,
@@ -121,10 +150,15 @@ function printRlsStatus(status: RlsOnboardingStatus): void {
 const pool = new Pool({ connectionString: databaseUrl.trim(), max: 1 });
 let exitCode = 1;
 try {
+  if (operatorUrl) {
+    registerOperatorPool(pool, pool);
+    const who = await pool.query<{ role: string }>("SELECT current_user::text AS role");
+    setTenantRlsOperatorRole(who.rows[0]?.role ?? "");
+  }
   const client = await pool.connect();
   try {
     if (command === "status") {
-      const status = await checkRlsOnboarding(client);
+      const status = await checkRlsOnboarding(client, { appRoleName });
       if (json) {
         console.log(JSON.stringify(status, null, 2));
       } else {
@@ -132,11 +166,10 @@ try {
       }
       exitCode = status.fullyEnforced && !status.roleBypassesRls ? 0 : 1;
     } else if (command === "setup") {
-      const before = await checkRlsOnboarding(client);
-      if (
-        before.fullyEnforced &&
-        (!createAppRole || before.appRoleConfigured)
-      ) {
+      const before = await checkRlsOnboarding(client, { appRoleName });
+      // With --create-app-role the grants are always (re)applied: they are
+      // idempotent, and an existing role is not proof that it holds them.
+      if (before.fullyEnforced && !createAppRole) {
         console.log(`${ok} RLS is already fully enforced — nothing to do.`);
         exitCode = 0;
       } else {
@@ -150,9 +183,9 @@ try {
             `      ${done ? dim("·") : "·"} ${t.table}${done ? dim(" (already enforced)") : ""}`,
           );
         }
-        if (createAppRole && !before.appRoleConfigured) {
+        if (createAppRole) {
           console.log(
-            `  - Create least-privilege role ${bold(DEFAULT_EXTRACT_APP_ROLE)} (LOGIN, NOSUPERUSER, NOBYPASSRLS) with read/write grants on the extract schema`,
+            `  - ${before.appRoleConfigured ? "Grant" : "Create"} least-privilege role ${bold(appRoleName)} (LOGIN, NOSUPERUSER, NOBYPASSRLS)${before.appRoleConfigured ? "" : " with"} read/write grants on the extract schema, including tables created later`,
           );
         }
         console.log(
@@ -168,6 +201,7 @@ try {
           const result = await applyRlsOnboarding(client, {
             confirm: true,
             createAppRole,
+            appRoleName,
           });
           console.log(`${ok} Applied ${result.statementsApplied} statement(s).\n`);
           printRlsStatus(result.status);
@@ -180,7 +214,7 @@ try {
       }
     } else {
       console.error(
-        `Usage: bun run scripts/rls.ts <status|setup> [--json] [--confirm] [--create-app-role] [--database-url <url>]`,
+        `Usage: bun run scripts/rls.ts <status|setup> [--json] [--confirm] [--create-app-role] [--app-role <name>] [--database-url <url>] [--operator-url <url>]`,
       );
       exitCode = 1;
     }

@@ -36,6 +36,14 @@ export interface UiBffConfig {
 export interface Config {
   postgresUrl: string; // POSTGRES_URL (required)
   /**
+   * Connection of a separate operator role for schema DDL, migrations and
+   * cross-tenant maintenance (ADR 0061, operator-role separation). When set,
+   * the row level security policies admit only this role beyond the tenant
+   * predicate, so the application role of POSTGRES_URL can no longer widen
+   * its access by setting the operator GUC. `null` keeps the legacy mode.
+   */
+  postgresOperatorUrl: string | null; // POSTGRES_OPERATOR_URL (optional)
+  /**
    * Apply schema migrations during boot. Unset means: true outside
    * production, false when NODE_ENV=production — a
    * production rollout runs the standalone `bun run migrate` command as a
@@ -997,6 +1005,7 @@ export const SEARCH_SECRET_VARS = [
   "MONITOR_TOKEN",
   "STATS_QUERY_PEPPER",
   "POSTGRES_URL",
+  "POSTGRES_OPERATOR_URL",
   "RATE_LIMIT_REDIS_URL",
 ] as const;
 
@@ -1232,6 +1241,7 @@ export function loadConfig(): Config {
 
   // ── Required fields ─────────────────────────────────────────────────────────
   const postgresUrl = requireString("POSTGRES_URL");
+  const postgresOperatorUrl = optionalString("POSTGRES_OPERATOR_URL");
   const embedUrl = requireString("EMBED_URL");
   const embedModel = requireString("EMBED_MODEL");
   const embedModelRevision =
@@ -1993,6 +2003,7 @@ export function loadConfig(): Config {
 
   return {
     postgresUrl,
+    postgresOperatorUrl,
     migrateOnStart,
     defaultCollection,
     embedUrl,

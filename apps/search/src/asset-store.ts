@@ -46,7 +46,7 @@ import { collectionTableName } from "./collection-ddl.js";
 import { normalizeReference } from "./postgres-client.js";
 import { SqlParams, buildAccessSql } from "./query-builder.js";
 import { ensureRevisionSchema } from "./revision-schema.js";
-import { runInTenantTransaction } from "./tenant-rls.js";
+import { runInTenantTransaction, operatorPoolFor } from "./tenant-rls.js";
 import {
   type AssetVariant,
   generateDerivedVariants,
@@ -580,7 +580,7 @@ export function createAssetStore(pool: Pool, config: AssetStoreConfig): AssetSto
 
   return {
     async ensureSchema(): Promise<void> {
-      const client = await pool.connect();
+      const client = await operatorPoolFor(pool).connect();
       try {
         // vs_assets plus vs_revisions (PUT validates the bound revision), in one
         // transaction under the shared schema-DDL advisory lock. Schema DDL is
