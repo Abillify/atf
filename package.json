@@ -50,7 +50,7 @@
 		"atf-verify:test": "bun test ./scripts/atf-verify.test.ts ./scripts/atf-verify-c2pa.test.ts ./scripts/atf-witness.test.ts",
 		"atf-verify:typecheck": "tsc --noEmit -p scripts/tsconfig.json",
 		"atf-doctor": "bun run scripts/atf-doctor.ts",
-		"atf-doctor:test": "bun test ./scripts/atf-doctor.test.ts",
+		"atf-doctor:test": "bun test ./scripts/atf-doctor.test.ts ./scripts/atf-doctor-production-example.test.ts",
 		"atf-config": "bun run scripts/atf-config.ts",
 		"atf-config:test": "bun test ./scripts/atf-config.test.ts ./scripts/atf-config-example.test.ts",
 		"flow-reference": "bun run apps/runtime/scripts/generate-flow-reference.ts",
