@@ -75,6 +75,11 @@ releases:
   anonymise before publishing, and the `docs/benchmarks/<date>-<sha>/`
   layout a published artefact must follow. Linked from the "Not measured"
   section and the runbook index.
+- **Docs** (ADR 0074): `docs/BENCHMARKS.md` gained "Results: reference
+  deployment" — the table every reference measurement lands in, with the
+  evidence-pack manifest digest as a required column, so a published number
+  always names the snapshot it came from. All cells are `TODO(human)` until
+  the reference run verifies; the "Not measured" rows point at the section.
 
 ## [0.39.0] - 2026-12-16
 

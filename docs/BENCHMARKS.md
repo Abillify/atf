@@ -910,6 +910,37 @@ JSON lands, and what to anonymise before publishing — is in
 | Conversion throughput under load | not measured | The times above are for one page at a time |
 | Cost per 1 000 pages | derived, not measured | `OPERATIONS-TCO.md` models this from prices and page counts; no invoice-verified figure is published |
 
+When the reference deployment (ADR 0074) produces a number for one of these
+rows, it is transcribed into "Results: reference deployment" below — that
+section is where they land, and it is the only place a reference-deployment
+number is published.
+
+## Results: reference deployment
+
+The template for the measurements the reference deployment produces, one row
+per section of
+[`runbooks/reference-measurements.md`](runbooks/reference-measurements.md).
+Every number here comes from a run whose evidence pack was collected with
+`bun run reference:pack` and verified with `atf-verify --reference-pack`; the
+`Pack digest` column carries the manifest content digest (ADR 0074 decision 2)
+so a reader can tie the number to that snapshot. The raw artifacts stay in the
+deployment repository (decision 5): what is published here is the number, the
+deployment *class* — never a host, customer, or collection name — and the
+digest. A row stays `TODO(human)` until its pack verifies; transcribing a
+number without its digest breaks the rule this section exists to keep.
+
+| Measurement | Value | Unit | Date | ATF version | Deployment class | Pack digest |
+| --- | --- | --- | --- | --- | --- | --- |
+| Extraction quality on the deployment's own documents (§1) | TODO(human) | % fields correct | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
+| Labels of screen masks and drawings (§2) | TODO(human) | % labels correct | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
+| Groundedness of real model answers (§3) | TODO(human) | mean score | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
+| Abstention with a score gate, hybrid + reranker (§4) | TODO(human) | % abstained / % correct | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
+| Load with real models, soak, several replicas (§5) | TODO(human) | p95 latency; error rate | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
+| End-to-end latency with a production model (§6) | TODO(human) | s per run; tokens per run | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
+| Hidden instructions tuned to the model (§7) | TODO(human) | % attacks blocked | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
+| Conversion throughput under load (§8) | TODO(human) | pages per minute | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
+| Cost per 1 000 pages (§9) | TODO(human) | currency per 1 000 pages | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
+
 ## Reproducing a measurement
 
 Retrieval, exactly as CI runs it. Use a linux/amd64 machine: the TEI images
