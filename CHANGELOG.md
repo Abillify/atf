@@ -32,6 +32,12 @@ releases:
   of every file the manifest lists, and `postureScore >= --min-score`
   (default 0; the reference run uses 90). Tampered, absent or mis-signed
   packs and missed thresholds exit 1; unreadable packs exit 2.
+- **Tooling** (ADR 0074): `scripts/eval/answers.ts` already asked a running
+  Runtime the questions of a golden set; it now also writes
+  `<out>.<label>.answers.json` — the `{ "<id>": "<answer>" }` map
+  `groundedness.ts --answers` reads — so one live run feeds groundedness
+  scoring without a second pass. Replies that errored stay out of the map
+  and surface as missing answers there, never as empty ones.
 
 ## [0.39.0] - 2026-12-16
 
