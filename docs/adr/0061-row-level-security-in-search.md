@@ -208,3 +208,73 @@ requirement in this ADR.
 - The threat model's Search row for threat E can state the honest residual once this
   lands: a missing application predicate no longer leaks, because the database refuses
   the rows.
+
+## Amendment (2026-12-16): operator-role separation
+
+**Problem.** The operator arm of the policy above trusts a GUC. `set_config` needs no
+privilege, so the application role can run
+`SELECT set_config('app.operator_scope', 'on', true)` itself, and every policy then
+passes. Row level security still catches a forgotten tenant predicate, but it does not
+contain a compromised application connection or an SQL injection that can issue a
+statement of its own. The same holds for Extract, whose policies follow this ADR.
+
+**Decision.** Cross-tenant maintenance is bound to a database role instead of a GUC.
+With a separate operator connection configured (`POSTGRES_OPERATOR_URL` for Search,
+`EXTRACT_DATABASE_OPERATOR_URL` for Extract), every protected table carries two
+permissive policies:
+
+```sql
+CREATE POLICY atf_tenant_isolation ON "<t>"
+  USING (tenant_id = (SELECT current_setting('app.current_tenant', true)))
+  WITH CHECK (tenant_id = (SELECT current_setting('app.current_tenant', true)));
+CREATE POLICY atf_operator_access ON "<t>" TO "<operator role>"
+  USING (true) WITH CHECK (true);
+```
+
+- **Roles.** The operator role owns the schema and the tables and runs migrations, DDL
+  and the cross-tenant jobs (revision TTL cleaner, stats flush and retention, batch
+  claiming, injection backfill, the Extract workers, retention sweep and erasure). The
+  application role is a non-owner with DML grants only. A non-owner cannot
+  `ALTER TABLE … NO FORCE ROW LEVEL SECURITY`, cannot drop a policy, and cannot
+  `SET ROLE` to a role it is not a member of. Because of that, the application
+  connection has no way back to unrestricted rows.
+- **Wrapping the tenant GUC.** The tenant GUC is wrapped in a scalar sub-select. That
+  makes PostgreSQL evaluate it once per statement (an InitPlan) rather than once per row.
+  Legacy mode uses the same wrapping.
+- **Operator pool.** The services open a small operator pool and register it for the
+  application pool. Every maintenance path takes its connection from that pool.
+- **Loud failure.** An operator-scope transaction on an application connection throws
+  `OperatorConnectionRequiredError`. A missed call site therefore fails loudly instead of
+  silently matching zero rows.
+- **Startup checks.** Startup refuses an ineffective separation when `TENANT_RLS_REQUIRED`
+  is true and warns otherwise. The separation is ineffective when the application role is
+  the operator role, is a member of it, owns a protected table, or owns the schema.
+- **Policy drift.** Startup also compares the live policies with the configured mode
+  through `pg_policies`. Drift means a leftover GUC arm, a missing operator policy, or an
+  operator policy bound to another role. With `MIGRATE_ON_START=true` the migration
+  reconciles only the drifting tables, under the schema-DDL advisory lock. Otherwise
+  drift refuses the start when `TENANT_RLS_REQUIRED` is true.
+- **Making read paths DDL-free.** Search's `ensureCollectionConfigTable` now returns
+  early, via a catalog lookup, when the table already has every column.
+  `CREATE … IF NOT EXISTS` and `ADD COLUMN IF NOT EXISTS` need ownership even when they
+  change nothing, so before this change a non-owner application role failed on the
+  first collection read.
+
+**Legacy mode.** Without an operator connection the single policy keeps the GUC arm,
+and existing deployments keep working unchanged. The service logs a startup warning,
+and the Search posture check `rls` reports `warn` instead of `ok`. The upgrade path is
+in [UPGRADE.md](../UPGRADE.md#operator-role-separation-for-row-level-security).
+
+**Consequences.**
+
+- A deployment needs two database roles and two connection strings per service.
+- The `rls:setup --create-app-role --app-role <name>` command re-applies the grants and
+  default privileges. Tables the operator role creates later stay reachable to the
+  application role.
+- Each service holds one more small pool (two to four connections).
+- Verification:
+  - `tenant-rls-operator-role.integration.test.ts` in Search proves against PostgreSQL
+    that the application role sees and changes no foreign rows with the GUC set, and
+    cannot remove `FORCE`, drop a policy, or assume the operator role.
+  - The unit suites of both services pin the policy text, the connection refusal, the
+    drift classification, and the separation messages.

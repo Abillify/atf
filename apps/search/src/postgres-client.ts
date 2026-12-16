@@ -21,6 +21,8 @@ import type { PostgresClient, PostgresClientConfig, PostgresResponse } from "./p
 import { createEngineDetection } from "./pg-engine-detect.js";
 import type { PgFactoryCtx } from "./pg-factory-ctx.js";
 import {
+  operatorPoolFor,
+  registerOperatorPool,
   runInTenantTransaction,
   setTenantRlsEnabled,
 } from "./tenant-rls.js";
@@ -127,6 +129,23 @@ export function createPostgresClient(
   pool.on("error", (err) => {
     logger.error({ err }, "Unexpected idle PostgreSQL client error");
   });
+
+  // Operator-role separation (ADR 0061): maintenance and cross-tenant paths
+  // borrow from a small pool of the separate operator role. Registered on the
+  // application pool, so every store that only knows `pool` reaches it via
+  // `operatorPoolFor(pool)`.
+  if (config.operatorConnectionString) {
+    const operatorPool = new Pool({
+      connectionString: config.operatorConnectionString,
+      max: Math.max(2, Math.min(4, poolMax)),
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 2_000,
+    });
+    operatorPool.on("error", (err) => {
+      logger.error({ err }, "Unexpected idle PostgreSQL operator client error");
+    });
+    registerOperatorPool(pool, operatorPool);
+  }
 
   // Lexicon cache for query-side compound splitting (FTS_COMPOUND_SPLIT);
   // only consulted when ftsCompoundSplit is on.
@@ -314,7 +333,9 @@ export function createPostgresClient(
     }
     let client: PoolClient;
     try {
-      client = await pool.connect();
+      // Operator scopes run on the operator role's pool (ADR 0061); in the
+      // legacy single-role mode operatorPoolFor(pool) is `pool` itself.
+      client = await (scope.operator === true ? operatorPoolFor(pool) : pool).connect();
     } catch (cause) {
       logger.error({ cause }, "PostgreSQL connection failed");
       return {

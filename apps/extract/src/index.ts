@@ -114,7 +114,11 @@ import { buildOpenApiSpec } from "./openapi.js";
 import { getPrincipal } from "./request-principal.js";
 import {
   checkConnectionRlsRole,
+  checkOperatorSeparation,
+  findRlsPolicyDrift,
+  operatorSeparationErrorMessage,
   rlsRoleErrorMessage,
+  setTenantRlsOperatorRole,
   runWithDbScope,
   setTenantRlsEnabled,
 } from "./tenant-rls.js";
@@ -1721,6 +1725,63 @@ async function main(): Promise<void> {
     } finally {
       await rolePool.end().catch(() => undefined);
     }
+  }
+
+  // ADR 0061, operator-role separation. With EXTRACT_DATABASE_OPERATOR_URL
+  // the policies admit maintenance only for that role: resolve its name
+  // before the (lazy) migration runs, and check that the application role has
+  // no way back to its rights (same role, membership, table or schema
+  // ownership). Without it the operator scope is a GUC the application role
+  // can set itself — say so once.
+  if (config.database !== null && config.tenantRlsEnabled && config.database.operatorUrl) {
+    const opPool = new PgPool({ connectionString: config.database.operatorUrl, max: 1 });
+    const appPool = new PgPool({ connectionString: config.database.url, max: 1 });
+    try {
+      const who = await opPool.query<{ role: string }>("SELECT current_user::text AS role");
+      const operatorRole = who.rows[0]?.role ?? "";
+      setTenantRlsOperatorRole(operatorRole);
+      const problem = operatorSeparationErrorMessage(
+        await checkOperatorSeparation(appPool, operatorRole),
+        operatorRole,
+      );
+      if (problem && config.tenantRlsRequired) {
+        logger.error(problem + "; aborting startup");
+        process.exit(1);
+      } else if (problem) {
+        logger.warn(problem);
+      } else {
+        logger.info({ operatorRole }, "RLS: operator-role separation active");
+      }
+      // With MIGRATE_ON_START the store's first operation reconciles drift
+      // before it runs; without it the migration Job must have done so.
+      if (config.database.migrateOnStart === false) {
+        const drift = await findRlsPolicyDrift(opPool);
+        if (drift.length > 0) {
+          const msg =
+            `RLS: ${drift.length} extract table(s) do not carry the operator-role ` +
+            "policies yet; run `bun run migrate` with EXTRACT_DATABASE_OPERATOR_URL set";
+          if (config.tenantRlsRequired) {
+            logger.error({ drift }, msg + "; aborting startup");
+            process.exit(1);
+          }
+          logger.warn({ drift }, msg);
+        }
+      }
+    } catch (err) {
+      logger.error({ err }, "RLS operator-role check failed; aborting startup");
+      process.exit(1);
+    } finally {
+      await opPool.end().catch(() => undefined);
+      await appPool.end().catch(() => undefined);
+    }
+  } else if (config.database !== null && config.tenantRlsEnabled) {
+    logger.warn(
+      "RLS: no EXTRACT_DATABASE_OPERATOR_URL — maintenance paths assert the " +
+        "operator scope through a GUC the application role can set itself, so " +
+        "row level security protects against a forgotten tenant predicate but " +
+        "not against SQL injection. Configure a separate operator role " +
+        "(docs/UPGRADE.md, \"Operator-role separation for row level security\").",
+    );
   }
 
   const { app, cleanup, tracer } = createApp(config, {

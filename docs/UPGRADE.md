@@ -89,6 +89,64 @@ the production readiness report warns when either is explicitly downgraded.
 Expect more approval prompts in production flows that read external content:
 that is the point of the change.
 
+## Operator-role separation for row level security
+
+Unreleased, Search and Extract ([ADR 0061, amendment of 2026-12-16](adr/0061-row-level-security-in-search.md#amendment-2026-12-16-operator-role-separation)).
+Nothing breaks if you do nothing. Without an operator connection, the policies keep
+their operator arm. That arm is a GUC the application role can set itself, so the
+service now logs a startup warning, and the Search posture check `rls` reports `warn`.
+Row level security then catches a forgotten tenant predicate, but not a compromised
+application connection. Do the following to close that gap.
+
+1. **Create two roles per service database.**
+   - An operator role (for example `atf_search_maint`) owns the schema and the tables.
+   - The application role is a non-owner. It must not be a superuser, must not have
+     `BYPASSRLS`, and must not be a member of the operator role.
+2. **Hand ownership to the operator role.** This applies to an existing database whose
+   tables belong to the application role. Run as a superuser or the current owner:
+
+   ```sql
+   -- Search: tables live in schema public. Extract: use schema extract.
+   ALTER SCHEMA public OWNER TO atf_search_maint;
+   REASSIGN OWNED BY atf_search_app TO atf_search_maint;  -- only if the app role owned them
+   ```
+
+   `REASSIGN OWNED` moves every object the application role owns in the current
+   database. Run it per database, and only when that role owns nothing else you want to
+   keep.
+3. **Migrate as the operator.** Run `POSTGRES_OPERATOR_URL=<operator url> bun run migrate`
+   in `apps/search`, and `EXTRACT_DATABASE_OPERATOR_URL=<operator url> bun run migrate`
+   in `apps/extract`. The migration rewrites the policies of every protected table:
+   - it removes the GUC arm;
+   - it adds an `atf_operator_access` policy bound to the operator role.
+4. **Grant the application role.**
+   - Run `bun run rls:setup --confirm --create-app-role --app-role <app role>` with the
+     operator URL set.
+   - The command grants DML on every existing table, plus default privileges for tables
+     the operator role creates later.
+   - It re-applies the grants when the role already exists.
+   - Creating a missing role needs `CREATEROLE` on the operator connection. Otherwise
+     create the role beforehand (step 1).
+5. **Point the service at both connections.**
+
+   | Service | Application connection | Operator connection |
+   | --- | --- | --- |
+   | Search | `POSTGRES_URL` | `POSTGRES_OPERATOR_URL` |
+   | Extract | `EXTRACT_DATABASE_URL` | `EXTRACT_DATABASE_OPERATOR_URL` |
+
+   Both operator variables accept a `_FILE` pointer.
+
+At startup the service checks the application connection:
+- it must not be the operator role;
+- it must not be a member of the operator role;
+- it must own neither a protected table nor the schema.
+
+It also compares the live policies with the configured mode. With `TENANT_RLS_REQUIRED=true`
+(the default), a failed check refuses the start with the reason. Drift left by a skipped
+migration is repaired automatically when `MIGRATE_ON_START=true`. Check the result with
+`bun run rls:status` (with the operator URL set): every table should be `ok`, and the line
+`operator scope bound to role <operator role>` should appear.
+
 ## Generic upgrade procedure
 
 1. Read the release notes of every skipped version (especially the

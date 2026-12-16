@@ -76,8 +76,15 @@ import { runMigrations } from "./migrations.js";
 import { registerFtsLanguages } from "./collection-ddl.js";
 import {
   checkConnectionRlsRole,
+  checkOperatorSeparation,
+  findRlsPolicyDrift,
+  getTenantRlsOperatorRole,
+  operatorSeparationErrorMessage,
+  registerOperatorPool,
   rlsRoleErrorMessage,
+  setTenantRlsOperatorRole,
 } from "./tenant-rls.js";
+import { enumerateTenantTables } from "./rls-onboarding.js";
 import { createCircuitBreaker } from "./retry.js";
 import { createIngestHandler } from "./handlers/ingest.js";
 import { createIngestBatchHandler } from "./handlers/ingest-batch.js";
@@ -903,6 +910,22 @@ export function createApp(
   revisionPool.on("error", (err) => {
     logger.error({ err }, "Unexpected idle revision pool client error");
   });
+  // Operator-role separation (ADR 0061): the revision stores' maintenance
+  // paths (schema ensure, TTL reaper, batch claims) borrow from this pool.
+  const revisionOperatorPool = config.postgresOperatorUrl
+    ? new PgPool({
+        connectionString: config.postgresOperatorUrl,
+        max: 2,
+        idleTimeoutMillis: 30_000,
+        connectionTimeoutMillis: 2_000,
+      })
+    : null;
+  if (revisionOperatorPool) {
+    revisionOperatorPool.on("error", (err) => {
+      logger.error({ err }, "Unexpected idle revision operator pool client error");
+    });
+    registerOperatorPool(revisionPool, revisionOperatorPool);
+  }
   const revisionStore = createRevisionStore(revisionPool);
   const documentSourceHandlers = createDocumentSourceHandlers(revisionPool, {
     identity: {
@@ -1819,6 +1842,9 @@ export function createApp(
     void revisionPool.end().catch((err) => {
       logger.error({ err }, "Error closing revision pool");
     });
+    void revisionOperatorPool?.end().catch((err) => {
+      logger.error({ err }, "Error closing revision operator pool");
+    });
   }
 
   // Exposed for the startup embedding-fallback canary in main(); null when no
@@ -1923,6 +1949,9 @@ async function main(): Promise<void> {
 
   const postgresClient = createPostgresClient({
     connectionString: config.postgresUrl,
+    ...(config.postgresOperatorUrl
+      ? { operatorConnectionString: config.postgresOperatorUrl }
+      : {}),
     logger,
     efSearch: config.hnswEfSearch,
     hnswIterativeScan: config.hnswIterativeScan,
@@ -2005,6 +2034,47 @@ async function main(): Promise<void> {
     }
   }
 
+  // ADR 0061, operator-role separation. With POSTGRES_OPERATOR_URL the
+  // policies admit maintenance only for that role, so its name is resolved
+  // before any DDL runs, and the application role is checked for every way
+  // back to the operator's rights (same role, membership, table ownership).
+  // Without it the operator scope is a GUC the application role can set
+  // itself: isolation then holds against a forgotten tenant predicate, not
+  // against SQL injection — say so once at startup.
+  if (config.tenantRlsEnabled && config.postgresOperatorUrl) {
+    const opPool = new PgPool({ connectionString: config.postgresOperatorUrl, max: 1 });
+    const appPool = new PgPool({ connectionString: config.postgresUrl, max: 1 });
+    try {
+      const who = await opPool.query<{ role: string }>("SELECT current_user::text AS role");
+      const operatorRole = who.rows[0]?.role ?? "";
+      setTenantRlsOperatorRole(operatorRole);
+      const flags = await checkOperatorSeparation(appPool, operatorRole);
+      const problem = operatorSeparationErrorMessage(flags, operatorRole);
+      if (problem && config.tenantRlsRequired) {
+        logger.error(problem + "; aborting startup");
+        process.exit(1);
+      } else if (problem) {
+        logger.warn(problem);
+      } else {
+        logger.info({ operatorRole }, "RLS: operator-role separation active");
+      }
+    } catch (err) {
+      logger.error({ err }, "RLS operator-role check failed; aborting startup");
+      process.exit(1);
+    } finally {
+      await opPool.end().catch(() => undefined);
+      await appPool.end().catch(() => undefined);
+    }
+  } else if (config.tenantRlsEnabled) {
+    logger.warn(
+      "RLS: no POSTGRES_OPERATOR_URL — maintenance paths assert the operator " +
+        "scope through a GUC the application role can set itself, so row " +
+        "level security protects against a forgotten tenant predicate but " +
+        "not against SQL injection. Configure a separate operator role " +
+        "(docs/UPGRADE.md, \"Operator-role separation for row level security\").",
+    );
+  }
+
   // Run schema migrations before the HTTP server accepts any traffic.
   // Safe for multi-instance deployments: an advisory lock ensures only one
   // instance applies migrations; others wait and skip once the lock is released.
@@ -2014,9 +2084,11 @@ async function main(): Promise<void> {
     try {
       const { Pool } = await import("pg");
       const pool = new Pool({
-        connectionString: config.postgresUrl,
+        // Operator-role separation (ADR 0061): DDL belongs to the operator.
+        connectionString: config.postgresOperatorUrl ?? config.postgresUrl,
         max: 1, // migration runner needs only one connection
       });
+      if (config.postgresOperatorUrl) registerOperatorPool(pool, pool);
       try {
         await runMigrations(pool, logger, {
           ddlConfig: {
@@ -2040,6 +2112,39 @@ async function main(): Promise<void> {
       "MIGRATE_ON_START is disabled — schema migrations are not applied at boot; " +
         "run `bun run migrate` (or the migration Job) first",
     );
+  }
+
+  // ADR 0061: with operator-role separation every tenant table must carry the
+  // role-bound policies. A table still on the legacy GUC arm keeps the old
+  // bypass open, so drift is fatal under TENANT_RLS_REQUIRED. Migrations
+  // reconcile it (MIGRATE_ON_START or `bun run migrate`); this is the
+  // read-only check that the reconciliation actually happened.
+  const operatorRole = getTenantRlsOperatorRole();
+  if (config.tenantRlsEnabled && operatorRole !== null && config.postgresOperatorUrl) {
+    const pool = new PgPool({ connectionString: config.postgresOperatorUrl, max: 1 });
+    try {
+      const client = await pool.connect();
+      try {
+        const drift = await findRlsPolicyDrift(client, await enumerateTenantTables(client));
+        if (drift.length > 0) {
+          const msg =
+            `RLS: ${drift.length} tenant table(s) do not carry the operator-role ` +
+            "policies yet; run `bun run migrate` with POSTGRES_OPERATOR_URL set";
+          if (config.tenantRlsRequired) {
+            logger.error({ drift: drift.slice(0, 20) }, msg + "; aborting startup");
+            process.exit(1);
+          }
+          logger.warn({ drift: drift.slice(0, 20) }, msg);
+        }
+      } finally {
+        client.release();
+      }
+    } catch (err) {
+      logger.error({ err }, "RLS policy drift check failed; aborting startup");
+      process.exit(1);
+    } finally {
+      await pool.end().catch(() => undefined);
+    }
   }
 
   // Operator-installed text search configurations (FTS_EXTRA_LANGUAGES, e.g. a

@@ -38,6 +38,9 @@ import {
   EXTRACT_RLS_POLICY_NAME,
   extractDirectRlsStatements,
   extractJoinRlsStatements,
+  findRlsPolicyDrift,
+  getTenantRlsOperatorRole,
+  type RlsPolicyDrift,
   setOperatorScope,
   type RlsRoleFlags,
 } from "./tenant-rls.js";
@@ -102,6 +105,13 @@ export interface RlsOnboardingStatus {
   fullyEnforced: boolean;
   /** Privilege flags of the CURRENT connection role (ADR 0061 startup check). */
   role: RlsRoleFlags;
+  /**
+   * Operator role of the separated mode (`EXTRACT_DATABASE_OPERATOR_URL`), or
+   * `null` in the legacy single-role mode where the operator scope is a GUC.
+   */
+  operatorRole: string | null;
+  /** Tables whose policies do not match the separated mode yet. */
+  policyDrift: RlsPolicyDrift[];
   /** True when the connection role would bypass every policy. */
   roleBypassesRls: boolean;
   /** Name of the least-privilege application role this module manages. */
@@ -178,7 +188,9 @@ async function countTenantsBestEffort(
  */
 export async function checkRlsOnboarding(
   client: RlsQueryClient,
+  opts: { appRoleName?: string } = {},
 ): Promise<RlsOnboardingStatus> {
+  const appRoleName = opts.appRoleName ?? DEFAULT_EXTRACT_APP_ROLE;
   const candidates = enumerateTenantTables();
   const classRows = await existingTables(client, candidates);
   const policyRes = await client.query<{ tablename: string }>(
@@ -205,8 +217,11 @@ export async function checkRlsOnboarding(
       policyPresent: policyTables.has(bare),
     });
   }
+  const operatorRole = getTenantRlsOperatorRole();
+  const policyDrift = await findRlsPolicyDrift(client, operatorRole);
   const fullyEnforced =
     tables.length > 0 &&
+    policyDrift.length === 0 &&
     tables.every((t) => t.enabled && t.forced && t.policyPresent);
 
   const role = await checkConnectionRlsRole(client);
@@ -217,7 +232,7 @@ export async function checkRlsOnboarding(
     `SELECT EXISTS (
        SELECT 1 FROM pg_roles WHERE rolname = $1
      ) AS exists`,
-    [DEFAULT_EXTRACT_APP_ROLE],
+    [appRoleName],
   );
 
   const tenants = await countTenantsBestEffort(client);
@@ -227,8 +242,10 @@ export async function checkRlsOnboarding(
     missingTables,
     fullyEnforced,
     role,
+    operatorRole,
+    policyDrift,
     roleBypassesRls,
-    appRoleName: DEFAULT_EXTRACT_APP_ROLE,
+    appRoleName,
     appRoleConfigured: appRoleRes.rows[0]?.exists === true,
     multiTenantDetected: tenants.multiTenantDetected,
     tenantCount: tenants.tenantCount,
@@ -357,7 +374,9 @@ export async function applyRlsOnboarding(
     );
   }
 
-  const status = await checkRlsOnboarding(client);
+  const status = await checkRlsOnboarding(client, {
+    appRoleName: opts.appRoleName ?? DEFAULT_EXTRACT_APP_ROLE,
+  });
   if (!status.fullyEnforced) {
     opts.logger?.warn(
       {

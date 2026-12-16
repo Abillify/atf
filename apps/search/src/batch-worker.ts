@@ -78,7 +78,7 @@ import {
   type StoredUnitFacts,
 } from "./reembed-decision.js";
 import { blendVectors } from "./vector-utils.js";
-import { runInTenantTransaction } from "./tenant-rls.js";
+import { runInTenantTransaction, operatorPoolFor } from "./tenant-rls.js";
 import {
   applyContextualHeaders,
   DEFAULT_CONTEXT_HEADER_MAX_FRACTION,
@@ -712,7 +712,8 @@ export function createBatchWorker(
     ctx: { tenantId?: string; operator?: boolean },
     op: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
-    const client = await pool.connect();
+    // Operator contexts borrow from the operator role's pool (ADR 0061).
+    const client = await (ctx.operator === true ? operatorPoolFor(pool) : pool).connect();
     try {
       return await runInTenantTransaction(client, ctx, op);
     } finally {
@@ -764,14 +765,17 @@ export function createBatchWorker(
    * instead of immediately (no hot loop). A 'processing' batch whose lease has
    * expired is claimable again.
    */
-  async function claimBatch(client: PoolClient, now: Date): Promise<ClaimedBatchRow | null> {
+  async function claimBatch(now: Date): Promise<ClaimedBatchRow | null> {
     // The claim is a dispatch scan: when onlyTenantId is null it spans every
     // tenant, so it runs under an explicit operator context (ADR 0061). The
     // SKIP LOCKED semantics and the optional onlyTenantId SQL filter are
     // unchanged — the operator scope only makes the cross-tenant scan visible
     // once FORCE ROW LEVEL SECURITY removes owner exemption; the per-batch
     // processing that follows always runs under the batch's own tenant.
-    return runInTenantTransaction(client, { operator: true }, async (tx) => {
+    // Its own short transaction on an operator connection: the claim commits
+    // before the batch is processed, so the processing transaction below can
+    // run on a separate application connection under the batch's tenant.
+    return withPoolTx({ operator: true }, async (tx) => {
       const claim = await tx.query<Omit<ClaimedBatchRow, "lease_token">>(
         `SELECT b.tenant_id, b.collection, b.revision_id, b.seq, r.reference,
                 b.payload, b.page_start, b.page_end, r.late_chunking_alpha
@@ -849,7 +853,7 @@ export function createBatchWorker(
     let batch: ClaimedBatchRow | null = null;
     let outcome: TickOutcome;
     try {
-      batch = await claimBatch(client, now);
+      batch = await claimBatch(now);
       if (!batch) {
         outcome = { kind: "idle" };
       } else {

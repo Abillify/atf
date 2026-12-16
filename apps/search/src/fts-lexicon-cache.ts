@@ -19,7 +19,7 @@
 
 import type { Pool } from "pg";
 import type pino from "pino";
-import { runInTenantTransaction } from "./tenant-rls.js";
+import { operatorPoolFor, runInTenantTransaction } from "./tenant-rls.js";
 
 /** How long a built lexicon stays valid. */
 export const LEXICON_TTL_MS = 3_600_000;
@@ -76,7 +76,8 @@ export async function loadLexicon(
   pool: Pool,
   table: string,
 ): Promise<Set<string>> {
-  const client = await pool.connect();
+  // Operator pool (ADR 0061): the read spans every tenant's rows.
+  const client = await operatorPoolFor(pool).connect();
   try {
     const res = await runInTenantTransaction(client, { operator: true }, (tx) =>
       tx.query(

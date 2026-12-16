@@ -36,10 +36,11 @@ describe("InvocationLedger", () => {
     const responses = [
       { rows: [], rowCount: 0 }, // CREATE TABLE
       { rows: [], rowCount: 0 }, // CREATE INDEX
-      // ADR 0061: the four tenant-isolation policy statements.
+      // ADR 0061: the five tenant-isolation policy statements (legacy mode).
       { rows: [], rowCount: 0 }, // ENABLE ROW LEVEL SECURITY
       { rows: [], rowCount: 0 }, // FORCE ROW LEVEL SECURITY
-      { rows: [], rowCount: 0 }, // DROP POLICY IF EXISTS
+      { rows: [], rowCount: 0 }, // DROP POLICY IF EXISTS atf_tenant_isolation
+      { rows: [], rowCount: 0 }, // DROP POLICY IF EXISTS atf_operator_access
       { rows: [], rowCount: 0 }, // CREATE POLICY
       { rows: [], rowCount: 2 }, // retention sweep
       { rows: [{ key: "key", fingerprint: "fp", state: "pending", result: null, updated_at: new Date(), inserted: true }], rowCount: 1 },
@@ -63,19 +64,20 @@ describe("InvocationLedger", () => {
     expect(calls[2].sql).toContain("ENABLE ROW LEVEL SECURITY");
     expect(calls[3].sql).toContain("FORCE ROW LEVEL SECURITY");
     expect(calls[4].sql).toContain("DROP POLICY IF EXISTS atf_tenant_isolation");
-    expect(calls[5].sql).toContain("CREATE POLICY atf_tenant_isolation");
-    expect(calls[6].sql).toContain("expires_at <= now()");
-    expect(calls[7].sql).toContain("ON CONFLICT (tenant_id, key) DO UPDATE");
+    expect(calls[5].sql).toContain("DROP POLICY IF EXISTS atf_operator_access");
+    expect(calls[6].sql).toContain("CREATE POLICY atf_tenant_isolation");
+    expect(calls[7].sql).toContain("expires_at <= now()");
+    expect(calls[8].sql).toContain("ON CONFLICT (tenant_id, key) DO UPDATE");
     // ADR 0061: DDL and the retention sweep run under the explicit
     // operator scope; claims carry the caller's tenant.
     expect(calls[0].scope?.operator).toBe(true);
     expect(calls[0].scope?.tenantId).toBeUndefined();
     expect(calls[2].scope?.operator).toBe(true);
-    expect(calls[6].scope?.operator).toBe(true);
-    expect(calls[7].scope?.tenantId).toBe("acme");
-    expect(calls[7].scope?.operator).toBeUndefined();
+    expect(calls[7].scope?.operator).toBe(true);
+    expect(calls[8].scope?.tenantId).toBe("acme");
+    expect(calls[8].scope?.operator).toBeUndefined();
     // the claim writes the scope's tenant into the row.
-    expect(calls[7].params?.[3]).toBe("acme");
+    expect(calls[8].params?.[3]).toBe("acme");
   });
 
   it("uses fingerprint/state compare-and-transition and fails on conflicts", async () => {

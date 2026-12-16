@@ -14,15 +14,22 @@
  *
  *   bun run migrate                            # EXTRACT_DATABASE_URL from env
  *   EXTRACT_DATABASE_URL=... bun run migrate   # explicit connection string
+ *   EXTRACT_DATABASE_OPERATOR_URL=... bun run migrate  # as the operator role
  *
- * Only `EXTRACT_DATABASE_URL` is read — no vision model or Search
+ * With `EXTRACT_DATABASE_OPERATOR_URL` (ADR 0061, operator-role separation)
+ * the migration connects as that role and reconciles every protected table's
+ * policies to it. Only these database variables are read — no vision model or Search
  * configuration — so a migration Job needs the database secret and nothing
  * else. Exit code 0 on success (including "already up to date"), 1 otherwise.
  */
 import { Pool } from "pg";
 import pino from "pino";
 import { runExtractMigrations } from "../src/persistence/index.js";
-import { setTenantRlsEnabled } from "../src/tenant-rls.js";
+import {
+  registerOperatorPool,
+  setTenantRlsEnabled,
+  setTenantRlsOperatorRole,
+} from "../src/tenant-rls.js";
 
 function parseBool(name: string, fallback: boolean): boolean {
   const raw = (process.env[name] ?? "").trim().toLowerCase();
@@ -47,9 +54,16 @@ const logger = pino({
 // tenant isolation policies, so the CLI honours the same flag as the service.
 setTenantRlsEnabled(parseBool("TENANT_RLS_ENABLED", true));
 
+const operatorUrl = (process.env["EXTRACT_DATABASE_OPERATOR_URL"] ?? "").trim();
+
 // max 1: the migrator pins a single connection for the advisory lock.
-const pool = new Pool({ connectionString: url, max: 1 });
+const pool = new Pool({ connectionString: operatorUrl || url, max: 1 });
 try {
+  if (operatorUrl) {
+    registerOperatorPool(pool, pool);
+    const who = await pool.query<{ role: string }>("SELECT current_user::text AS role");
+    setTenantRlsOperatorRole(who.rows[0]?.role ?? "");
+  }
   const version = await runExtractMigrations(pool, logger);
   logger.info({ schemaVersion: version }, "Extract schema migration finished");
 } catch (err) {

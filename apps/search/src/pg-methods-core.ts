@@ -24,6 +24,7 @@ import {
 import type { CircuitBreakerStatus, DocumentPoint, PostgresResponse, SearchFilter } from "./pg-types.js";
 
 import type { PgFactoryCtx } from "./pg-factory-ctx.js";
+import { operatorPoolFor } from "./tenant-rls.js";
 
 export function createCoreMethods(ctx: PgFactoryCtx) {
   /**
@@ -1019,7 +1020,9 @@ export function createCoreMethods(ctx: PgFactoryCtx) {
 
     async close(): Promise<void> {
       await statsBuffer.close();
+      const operatorPool = operatorPoolFor(pool);
       await pool.end();
+      if (operatorPool !== pool) await operatorPool.end();
     },
   };
 }

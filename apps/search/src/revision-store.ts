@@ -67,7 +67,7 @@ import {
   type RecordValidationIssue,
 } from "@atf/extract-contract";
 import { ensureRevisionSchema } from "./revision-schema.js";
-import { runInTenantTransaction } from "./tenant-rls.js";
+import { runInTenantTransaction, operatorPoolFor, withOperatorTransaction } from "./tenant-rls.js";
 import type { RowAcl } from "./access-scope.js";
 import { collectionTableName } from "./collection-ddl.js";
 import {
@@ -374,14 +374,16 @@ export function createRevisionStore(pool: Pool): RevisionStore {
   // once per store instance, under the shared schema-DDL advisory lock (and
   // only when a catalog check finds something missing).
   let schemaReady: Promise<void> | null = null;
-  function ensureReady(client: PoolClient): Promise<void> {
+  function ensureReady(): Promise<void> {
     if (!schemaReady) {
       // Schema maintenance legitimately spans tenants — the asset backfill
       // reads every collection's document_assets — so it runs under the
       // explicit operator context instead of relying on owner exemption,
-      // which FORCE ROW LEVEL SECURITY removes (ADR 0061).
-      schemaReady = runInTenantTransaction(client, { operator: true }, () =>
-        ensureRevisionSchema(client, { skipIfCurrent: true }),
+      // which FORCE ROW LEVEL SECURITY removes (ADR 0061). It borrows its own
+      // operator connection: with operator-role separation the application
+      // connection of the caller may neither run DDL nor see other tenants.
+      schemaReady = withOperatorTransaction<void, PoolClient>(pool, (opClient) =>
+        ensureRevisionSchema(opClient, { skipIfCurrent: true }),
       ).catch((err: unknown) => {
         schemaReady = null;
         throw err;
@@ -424,7 +426,7 @@ export function createRevisionStore(pool: Pool): RevisionStore {
       });
     }
     try {
-      await ensureReady(client);
+      await ensureReady();
       return ok(await runInTenantTransaction(client, { tenantId: tid }, fn));
     } catch (cause) {
       if (cause instanceof RevisionStoreThrow) return fail(cause.error);
@@ -449,7 +451,7 @@ export function createRevisionStore(pool: Pool): RevisionStore {
   ): Promise<RevisionStoreResult<T>> {
     let client: PoolClient;
     try {
-      client = await pool.connect();
+      client = await operatorPoolFor(pool).connect();
     } catch (cause) {
       return fail({
         status: 503,
@@ -458,7 +460,7 @@ export function createRevisionStore(pool: Pool): RevisionStore {
       });
     }
     try {
-      await ensureReady(client);
+      await ensureReady();
       return ok(await runInTenantTransaction(client, { operator: true }, fn));
     } catch (cause) {
       if (cause instanceof RevisionStoreThrow) return fail(cause.error);
@@ -474,12 +476,7 @@ export function createRevisionStore(pool: Pool): RevisionStore {
 
   return {
     async ensureSchema(): Promise<void> {
-      const client = await pool.connect();
-      try {
-        await ensureReady(client);
-      } finally {
-        client.release();
-      }
+      await ensureReady();
     },
 
     async createRevision(input): Promise<RevisionStoreResult<CreatedRevision>> {
@@ -1252,7 +1249,7 @@ export async function finalizePendingCommits(
   const limit = options.limit ?? 10;
   // The candidate scan legitimately spans tenants: explicit operator context
   // (ADR 0061). Each finalizeRevision below then runs under the row's tenant.
-  const rows = await withPoolClient(pool, (client) =>
+  const rows = await withPoolClient(operatorPoolFor(pool), (client) =>
     runInTenantTransaction(client, { operator: true }, () =>
       client.query<{ tenant_id: string; collection: string; revision_id: string }>(
         `SELECT r.tenant_id, r.collection, r.revision_id FROM ${REVISIONS} r

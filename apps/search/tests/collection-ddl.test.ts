@@ -87,8 +87,27 @@ describe("collection DDL", () => {
     expect(queries.join("\n")).toContain("vc_legacy_temporal_version_idx");
   });
 
-  it("bumps the current schema version to 16 for the injection score column", () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe(16);
+  it("bumps the current schema version to 17 for the temporal root index", () => {
+    expect(CURRENT_SCHEMA_VERSION).toBe(17);
+  });
+
+  it("adds the temporal root index in the schema-17 migration", async () => {
+    const migration = COLLECTION_MIGRATIONS.find((step) => step.toVersion === 17);
+    expect(migration).toBeDefined();
+    if (!migration) throw new Error("schema 17 migration missing");
+    const queries: string[] = [];
+    await migration.up(
+      { query: async (sql: string) => { queries.push(sql); return { rows: [] }; } } as never,
+      "vc_legacy",
+      meta,
+      {} as never,
+    );
+    // Additive index keyed on the temporal root so the valid_at version
+    // subquery is an index scan, not an O(n^2) re-scan. No data rewrite, no
+    // policy change.
+    const all = queries.join("\n");
+    expect(all).toContain('"vc_legacy_temporal_root_idx"');
+    expect(all).toContain("COALESCE(chunk->>'root_document_id', base_ref)");
   });
 
   it("adds the nullable injection_score column in the schema-16 migration", async () => {

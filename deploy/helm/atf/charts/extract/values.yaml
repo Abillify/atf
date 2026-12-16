@@ -58,6 +58,12 @@ serviceAccount:
 # TENANT_RLS_REQUIRED=true for any deployment that separates tenants. Only a
 # genuinely single-tenant install may set TENANT_RLS_REQUIRED=false in
 # extraEnv. See docs/UPGRADE.md "Extract row level security".
+# Operator-role separation (ADR 0061 amendment): add EXTRACT_DATABASE_OPERATOR_URL to the
+# same Secret, pointing at the role that owns the tables. Both the service and
+# the migration Job pick it up; EXTRACT_DATABASE_URL then names a non-owner role.
+# Without it the service warns that the operator scope is a GUC the
+# application role can set itself. See docs/UPGRADE.md "Operator-role
+# separation for row level security".
 config:
   # Wire SEARCH_URL to the Search Service of this release automatically.
   # Set false (and provide SEARCH_URL via extraEnv) when Search runs

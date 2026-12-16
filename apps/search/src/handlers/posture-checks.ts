@@ -20,6 +20,11 @@ export interface SearchPostureConfig {
   tenantRlsEnabled: boolean;
   tenantRlsRequired: boolean;
   tenantIsolationEnabled: boolean;
+  /**
+   * POSTGRES_OPERATOR_URL (ADR 0061, operator-role separation). Optional so
+   * callers that predate it score as the legacy single-role mode.
+   */
+  postgresOperatorUrl?: string | null;
   tls: ServerTlsConfig | null;
 }
 
@@ -61,11 +66,19 @@ export function searchPostureChecks(
   checks.push(
     config.tenantRlsEnabled
       ? config.tenantRlsRequired
-        ? {
-            id: "rls",
-            status: "ok",
-            message: "tenant RLS enabled and required",
-          }
+        ? config.postgresOperatorUrl
+          ? {
+              id: "rls",
+              status: "ok",
+              message:
+                "tenant RLS enabled and required; maintenance bound to a separate operator role",
+            }
+          : {
+              id: "rls",
+              status: "warn",
+              message:
+                "tenant RLS enabled and required, but without POSTGRES_OPERATOR_URL the operator scope is a GUC the application role can set itself (no protection against SQL injection)",
+            }
         : {
             id: "rls",
             status: "warn",

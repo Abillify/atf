@@ -44,7 +44,7 @@
  */
 
 import { mapWithConcurrency } from "./concurrency.js";
-import { runInTenantTransaction, type TenantTxClient } from "./tenant-rls.js";
+import { runInTenantTransaction, type TenantTxClient, operatorPoolFor } from "./tenant-rls.js";
 import type { InjectionClassifierClient } from "./injection-classifier-client.js";
 
 /** Minimal single-connection query surface (a pg `PoolClient` satisfies it). */
@@ -370,7 +370,9 @@ export async function runInjectionBackfill(
     failed: 0,
   };
 
-  const client = await pool.connect();
+  // A cross-tenant maintenance job: the whole run uses the operator role's
+  // pool (ADR 0061); its per-tenant writes keep their tenant predicates.
+  const client = await operatorPoolFor(pool).connect();
   try {
     const tables = await listCollectionTables(client);
     for (const table of tables) {

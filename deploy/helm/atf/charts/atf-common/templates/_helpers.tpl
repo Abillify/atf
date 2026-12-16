@@ -772,6 +772,10 @@ Parameters (dict):
   ctx      subchart root context
   name     component name (runtime | search | extract)
   urlEnv   environment variable the migrator reads (DATABASE_URL | POSTGRES_URL | EXTRACT_DATABASE_URL)
+  operatorUrlEnv  optional: the operator-role connection (POSTGRES_OPERATOR_URL |
+           EXTRACT_DATABASE_OPERATOR_URL, ADR 0061 operator-role separation). It is
+           read from the same Secret as an optional key, so the migration runs as
+           the owner role once the key exists and as urlEnv's role until then.
   weight   hook weight, so several migration Jobs run in a defined order
 */}}
 {{- define "atf.migrationJob" -}}
@@ -829,6 +833,14 @@ spec:
                 secretKeyRef:
                   name: {{ required (printf "%s.migration.enabled requires global.secrets.%s to name a Secret containing %s" $c $c .urlEnv) $secretName | quote }}
                   key: {{ .urlEnv | quote }}
+            {{- with .operatorUrlEnv }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName | quote }}
+                  key: {{ . | quote }}
+                  optional: true
+            {{- end }}
             {{- with $ctx.Values.migration.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
