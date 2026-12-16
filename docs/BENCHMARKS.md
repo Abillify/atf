@@ -894,6 +894,10 @@ is the price to beat.
 
 ## Not measured
 
+How to measure each of these rows — command, expected duration, where the
+JSON lands, and what to anonymise before publishing — is in
+[`runbooks/reference-measurements.md`](runbooks/reference-measurements.md).
+
 | What | Status | What it would take |
 | --- | --- | --- |
 | Extraction quality on documents of your own | not measured | A quality set (kind `customer`, kept out of the public tree) plus `--produced` records, see `../scripts/eval/README.md`. The measurement above uses clean pages |

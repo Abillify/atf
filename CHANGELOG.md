@@ -54,6 +54,16 @@ releases:
   address per lookup, which measured as every request hitting one container.
   `deploy/examples/Caddyfile.load` is its two-upstream proxy.
 
+### Docs
+
+- **Docs** (ADR 0074): `docs/runbooks/reference-measurements.md` is the
+  step-by-step procedure for every "Not measured" row of `docs/BENCHMARKS.md`
+  — the command, the expected duration (mock vs. real model, as an order of
+  magnitude), where the JSON lands (`reports/`, gitignored), what to
+  anonymise before publishing, and the `docs/benchmarks/<date>-<sha>/`
+  layout a published artefact must follow. Linked from the "Not measured"
+  section and the runbook index.
+
 ## [0.39.0] - 2026-12-16
 
 ### Compatible with
