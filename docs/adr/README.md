@@ -84,6 +84,7 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0072 | [AG-UI: an open event stream for governed agent frontends](0072-ag-ui-event-stream.md) | Accepted — implemented |
 | 0073 | [Ingest-time injection classification](0073-ingest-time-injection-classification.md) | Accepted |
 | 0074 | [A reference deployment and its evidence pack](0074-a-reference-deployment-and-its-evidence-pack.md) | Proposed |
+| 0075 | [Flow templates with typed parameters](0075-flow-templates-with-typed-parameters.md) | Proposed |
 
 ## Conventions
 
