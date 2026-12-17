@@ -3,7 +3,7 @@
 
 # Flow cookbook
 
-Fourteen patterns, one per recipe, each with the failure mode it prevents. [FLOWS.md](FLOWS.md)
+Fifteen patterns, one per recipe, each with the failure mode it prevents. [FLOWS.md](FLOWS.md)
 is the reference — every field, bound and operator. This document is the other half: which
 settings belong together, what a field does when the thing it depends on is missing, and why a
 recipe is wired the way it is.
@@ -15,14 +15,18 @@ passes the flow validator in CI:
 ```bash
 cd apps/runtime
 bun run scripts/cli.ts validate ../../deploy/examples/flows/cookbook/ --require-version
-# 14 file(s) checked — 14 valid, 0 invalid, 0 warning(s)
+# 15 file(s) checked — 15 valid, 0 invalid, 0 warning(s)
 ```
 
 `validate --lint` adds hints that never change the exit code: the same long tool list on several
-nodes, `rerank: true` while `RERANK_TIME_BUDGET_MS` is unset, a missing `metadata.version`,
-`nodeDefaults` for a type no node has, and — with `--tools <inventory.json>` (and `--tool-authz`,
-default `<flows-dir>/tool-authz.json`) — a write tool next to a retrieval node that no
-`argumentRules` entry covers. Without `--lint` the output is exactly as before.
+nodes, the same argument pinned on several exact `toolArgs` entries, the same literal repeated
+through the node configurations, `rerank: true` while `RERANK_TIME_BUDGET_MS` is unset, a missing
+`metadata.version`, `nodeDefaults` for a type no node has, and — with `--tools <inventory.json>`
+(and `--tool-authz`, default `<flows-dir>/tool-authz.json`) — a write tool next to a retrieval
+node that no `argumentRules` entry covers. Across files it also reports two flows that are ≥80%
+similar once node ids and literals are normalised away as candidates for a shared template
+([Recipe 15](#recipe-15-from-copied-flows-to-a-template)). Without `--lint` the output is exactly
+as before.
 
 So a snippet here is not a fragment that merely looks right. If a field changes, the recipe
 stops validating, and CI says so — which is the reason the recipes exist as files rather than
@@ -944,6 +948,156 @@ loops, conditions, functions and the usual string, array and object methods are.
 
 ---
 
+## Recipe 15 — from copied flows to a template
+
+📄 [`15-handbook-template.yaml`](../deploy/examples/flows/cookbook/15-handbook-template.yaml)
+with [`templates/handbook-answer.template.yaml`](../deploy/examples/flows/cookbook/templates/handbook-answer.template.yaml)
+
+**Problem.** The third customer asks for "the same assistant, but our handbook". The third copy
+of the flow exists, the shared parts have already drifted by one `topK`, and every future fix has
+three files. [Recipe 06](#recipe-06-sub-flows-and-prompt-files) merges fragments *into* a flow;
+this is the other direction — one flow body, many thin instances, with the per-customer parts
+declared and *typed* ([ADR-0075](adr/0075-flow-templates-with-typed-parameters.md)).
+
+**Before.** Two flows that differ only in their id, name and collection:
+
+```yaml
+id: acme-handbook
+name: ACME Handbook Assistant
+metadata:
+  version: 1.0.0
+nodes:
+  - id: retrieve
+    type: retrieval
+    config:
+      collection: acme_handbook
+      topK: 6
+  - id: answer
+    type: llm
+    llm: { provider: openai, model: gpt-4o }
+    systemPrompt: "Answer using only the retrieved sources. … Tone: neutral."
+edges:
+  - { source: retrieve, target: answer }
+```
+
+`globex-handbook.yaml` is the same file with `globex_handbook` in it. `validate --lint` says so
+across files — the pair is compared after normalising node ids and literals away (this output is
+verbatim, paths shortened):
+
+```text
+⚠ WARN   [flows[acme-handbook.yaml,globex-handbook.yaml]] [lint template-candidate]
+  acme-handbook.yaml and globex-handbook.yaml are 100% similar after normalising node IDs
+  and literals — consider extracting a shared template under flows/templates/ with typed
+  params (ADR 0075)
+```
+
+**After, step 1 — the template.** The shared body moves to
+`<flows-dir>/templates/handbook-answer.template.yaml`; the parts that differ become declared
+parameters. A `*.template.yaml` under `templates/` is never registered as a flow — it is a source
+the loader expands instances against.
+
+```yaml
+template:
+  id: cb-handbook-answer
+  version: 1.0.0
+  params:
+    # No default on purpose: an instance that forgot its collection would otherwise
+    # read some other customer's store. Required means the load fails instead.
+    collection: { type: string, required: true }
+    top_k: { type: integer, default: 6, minimum: 1, maximum: 20 }
+    tone: { type: string, default: neutral, enum: [neutral, concise, formal] }
+flow:
+  # No `id` here — the id belongs to the instance.
+  name: Handbook Answer Assistant
+  nodeDefaults:
+    llm: { llm: { shortcut: structured } }
+  nodes:
+    - id: retrieve
+      type: retrieval
+      config:
+        collection: "{{params.collection}}"
+        # Whole-value placeholder: topK receives the integer 6, not the string "6".
+        topK: "{{params.top_k}}"
+    - id: answer
+      type: llm
+      tools: [vectorsearch/search, vectorsearch/get]
+      config:
+        toolArgs:
+          # Wildcard key, parameterised value: ONE entry pins `collection` for every
+          # vectorsearch tool the node calls — and substitution reaches this deep.
+          "vectorsearch/*": { collection: "{{params.collection}}" }
+      systemPrompt: >-
+        Answer using only the retrieved sources. … Tone: {{params.tone}}.
+  edges:
+    - { source: retrieve, target: answer }
+```
+
+**After, step 2 — the instance.** The whole customer file is the difference:
+
+```yaml
+id: acme-handbook
+name: ACME Handbook Assistant
+metadata:
+  version: 1.0.0
+extends:
+  # "<template-id>@<version-range>": the highest satisfying template version wins,
+  # so a patch release arrives with the next reload and a breaking one does not.
+  template: cb-handbook-answer@^1.0
+  params:
+    collection: acme_handbook
+    top_k: 8
+patches:
+  retrieve:
+    config:
+      # Reaches into an expanded node the template does not expose as a parameter —
+      # deliberately not a param, because no other customer needs it.
+      minScore: 0.45
+```
+
+The loader expands the template, overlays the instance's own top-level keys (`id`, `metadata`,
+`variables`, `nodeDefaults` — the instance wins), applies `patches` (objects deep-merge, arrays
+replace, `null` deletes), and registers the result. The checked file is this same instance under
+the `cb-` id the cookbook uses for every recipe, with `tone: concise`. `validate` mirrors the
+expansion exactly: validating the instance file validates the expansion, which is why CI catches
+a broken template edit even though the template file itself is not a flow.
+
+**How the pieces are meant to divide.** A *param* is a knob the template author expects every
+customer to set — declared, typed, validated at load (`top_k: 0` fails with the instance's name
+in the error). A *patch* is one customer's exception the author refuses to generalise into a
+param. `nodeDefaults` lives in the shared body and applies to the expanded nodes, so a tool list
+or shortcut every instance shares is written once; `{{params.*}}` resolves inside it like
+anywhere else. The wildcard `toolArgs` key `vectorsearch/*` belongs in the template for the same
+reason as anywhere else: pinning the collection per exact ref repeats the pin per tool, and
+`validate --lint` (`repeated-tool-args`) says so — unlike exact entries a wildcard argument
+applies only to tools whose input schema declares the argument.
+
+**Pitfalls.**
+
+- **A whole-value placeholder keeps its type; an embedded one must be a string or a number.**
+  `topK: "{{params.top_k}}"` stays an integer. `"Tone: {{params.tone}}"` works because `tone` is
+  a string; embedding a boolean or a `string[]` in a longer string is a load error, not
+  `[object Object]` in a prompt.
+- **An instance needs its own `metadata.version`.** It is the instance's release, not the
+  template's — adopting a new template version is a change to the instance and bumps it.
+- **A patch naming a node the expansion did not produce is a load error.** Renaming a node in
+  the template cannot silently leave stale patches behind — the instance fails loudly.
+- **One level only.** A template never extends another template, and `params` resolve at load
+  time: the request path never sees them (unlike `{{vars.*}}`, which stays request-overridable).
+- **`template-candidate` skips instances on purpose.** Two thin instances of one template are
+  near-identical by construction; the rule compares the copied *sources*, so the hint disappears
+  once the family exists.
+- **Provenance is recorded, not inlined.** The loaded flow carries the template's id, version
+  and content hash under `metadata.$templateProvenance`; it is excluded from the flow digest, so
+  re-expanding an unchanged template never looks like a flow change.
+
+**Reference.** [Flow fields — `extends` / `patches`](FLOWS.md#flow-fields) ·
+[`flow-template.schema.json`](../apps/runtime/schemas/flow-template.schema.json) ·
+[ADR-0075](adr/0075-flow-templates-with-typed-parameters.md) ·
+[`deploy/examples/flows/templates/`](../deploy/examples/flows/templates/) — the shipped
+two-node family the quickstart examples expand to
+
+---
+
 ## Field coverage
 
 Every field a recipe uses appears in [FLOWS.md](FLOWS.md) or, for the three keys below, in the
@@ -955,6 +1109,7 @@ document named there. Worth keeping as a check when a recipe changes:
 | `engines`, `modelPresets`, `shortcuts` (in `model-shortcuts.yaml`) | [Flows directory](FLOWS.md#flows-directory) describes the file; model pools in [CAPABILITIES.md](CAPABILITIES.md) |
 | `pricing` (in `model-shortcuts.yaml`) | [Flow fields — `pricing`](FLOWS.md#flow-fields) names it as the central prices the flow-level block overrides |
 | `variables.*`, `config.fallback.<field>`, `config.toolArgs.<server>/<tool>` | User-defined by design; the mechanism is in [Variables, constants and calculations](FLOWS.md#variables-constants-and-calculations) and [`llm` — `toolArgs`](FLOWS.md#llm-llm) |
+| `template` (in `*.template.yaml`) | The generated [`flow-template.schema.json`](../apps/runtime/schemas/flow-template.schema.json); the semantics in [ADR-0075](adr/0075-flow-templates-with-typed-parameters.md) |
 
 The remaining 150-odd keys are matched against the generated reference by name, which is what
 `bun run flow-reference:check` protects: change a field in the catalog or the schema and the

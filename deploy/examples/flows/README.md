@@ -157,7 +157,7 @@ extend. They are expansion sources rather than flows, so they carry no `id` - th
 id belongs to the instance - and are validated through the instances that use them
 plus [`apps/runtime/schemas/flow-template.schema.json`](../../../apps/runtime/schemas/flow-template.schema.json).
 
-[`cookbook/`](cookbook/) holds twelve single-pattern flows — the files behind
+[`cookbook/`](cookbook/) holds fifteen single-pattern flows — the files behind
 [`docs/FLOW-COOKBOOK.md`](../../../docs/FLOW-COOKBOOK.md). They are **not** loaded by this
 stack: the flow collector scans `FLOWS_DIR` one level deep and does not recurse, so the
 directory is invisible to a running Runtime while CI validates all of it as its own flow root.
