@@ -527,6 +527,12 @@ export async function runAttemptStream(ctx: AttemptStreamCtx): Promise<void> {
       attemptUsage.promptTokens += finite(stepUsage?.inputTokens);
       attemptUsage.completionTokens += finite(stepUsage?.outputTokens);
       attemptUsage.totalTokens += finite(stepUsage?.totalTokens);
+      // WS-22-T04d: remember each step's reason, in stream order, for
+      // `gen_ai.response.finish_reasons` on the per-call chat span.
+      const stepFinishReason = (part as { finishReason?: unknown }).finishReason;
+      if (typeof stepFinishReason === "string") {
+        attemptUsage.finishReasons.push(stepFinishReason);
+      }
       // A step the provider cut off at its output limit: the answer ends
       // mid-thought. Reported so operators — and `config.cascade` — can see it.
       if ((part as { finishReason?: unknown }).finishReason === "length") {
