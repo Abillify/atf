@@ -147,6 +147,37 @@ migration is repaired automatically when `MIGRATE_ON_START=true`. Check the resu
 `bun run rls:status` (with the operator URL set): every table should be `ok`, and the line
 `operator scope bound to role <operator role>` should appear.
 
+## Unreleased: trace span names follow the OpenTelemetry GenAI conventions
+
+Runtime ([ADR 0076](adr/0076-agent-and-tool-spans-after-the-opentelemetry-genai-conventions.md)).
+The flow engine renames its spans to the OpenTelemetry GenAI conventions
+(semantic-conventions-genai v0.1.0) so GenAI-aware backends (Langfuse, Datadog
+LLM Observability, Grafana AI Observability) recognise agent, workflow, tool and
+retrieval spans without custom mapping. Nothing in your flows changes — only the
+span names your dashboards, alert rules and saved queries filter on.
+
+| Old name | New name | Applies to |
+| --- | --- | --- |
+| `flow <flowId>` | `invoke_workflow <flowId>` | the flow span of every execution |
+| `node <nodeId>` | `invoke_agent <flowId>/<nodeId>` | `agent-harness` nodes, `llm` nodes with `tools` |
+| `node <nodeId>` | `execute_tool <server/tool>` | `tool` nodes (first declared tool ref) |
+| `node <nodeId>` | `retrieval` | `retrieval` nodes |
+| `node <nodeId>` | `plan <nodeId>` | `plan` nodes |
+| `node <nodeId>` | `<type> <nodeId>` (e.g. `llm answer`, `router triage`) | all other node types |
+
+The attributes `aiperator.flow_id`, `aiperator.node_id`,
+`aiperator.execution_id` and `aiperator.tenant_id` are unchanged.
+
+1. **Update saved queries.** Anything matching the literal span names
+   `flow …` or `node …` returns nothing after the upgrade. Prefer filtering on
+   `aiperator.node_id` / `aiperator.flow_id`, which are rename-stable, or on
+   `gen_ai.operation.name` (`invoke_workflow`, `invoke_agent`, `execute_tool`,
+   `retrieval`, `plan`) for GenAI-aware grouping.
+2. **Update alert rules** whose expressions match span names in the same way.
+3. No action is needed for trace export itself: endpoints, sampling and the
+   egress guard are unchanged, and the old names are not kept anywhere (no
+   legacy attribute, no flag).
+
 ## Generic upgrade procedure
 
 1. Read the release notes of every skipped version (especially the

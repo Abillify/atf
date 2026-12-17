@@ -130,6 +130,17 @@ releases:
 
 ### Changed
 
+- **Runtime** (ADR 0076): **Breaking** — trace span names follow the
+  OpenTelemetry GenAI conventions (semantic-conventions-genai v0.1.0). The
+  flow span `flow <flowId>` becomes `invoke_workflow <flowId>`; node spans
+  `node <nodeId>` become per-type names: `invoke_agent <flowId>/<nodeId>`
+  (agent-harness, `llm` with tools), `execute_tool <server/tool>` (tool),
+  `retrieval` (retrieval), `plan <nodeId>` (plan), and `<type> <nodeId>` for
+  everything else (`llm` without tools, `classifier`, `router`, …). Dashboards
+  and alert rules that filter on span names must be updated; filtering on
+  `aiperator.flow_id` / `aiperator.node_id` is rename-stable and recommended.
+  See `docs/UPGRADE.md` ("Trace span names follow the OpenTelemetry GenAI
+  conventions"). No legacy attribute and no feature flag keeps the old names.
 - **Docs** (ADR 0074, decision D-10): `docs/STABILITY.md` drops the rule that
   a new experimental feature is accepted only if it replaces one on the list
   or closes a reported gap — the list stays a promise to decide, new features
