@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { lintFlow, REPEATED_TOOL_LIST_MIN } from "../flow-lint.js";
+import { lintFlow, REPEATED_TOOL_ARGS_MIN, REPEATED_TOOL_LIST_MIN } from "../flow-lint.js";
 import { ToolAuthzPolicySchema } from "../tool-authz.js";
 import { parseToolInventory } from "../../policy/policy-prove.js";
 
@@ -33,6 +33,67 @@ describe("repeated-tool-list", () => {
     expect(lintFlow(flow([{ id: "x", type: "llm", tools: LONG.slice(0, 3) }, { id: "y", type: "llm", tools: LONG.slice(0, 3) }]))).toEqual([]);
     expect(lintFlow(flow([{ id: "x", type: "llm", tools: LONG }]))).toEqual([]);
     expect(lintFlow(flow([{ id: "x", type: "llm", tools: LONG }, { id: "y", type: "llm", tools: [...LONG.slice(0, 3), "b/9"] }]))).toEqual([]);
+  });
+});
+
+describe("repeated-tool-args", () => {
+  const node = (toolArgs: Record<string, Record<string, unknown>>) =>
+    flow([{ id: "x", type: "llm", config: { toolArgs } }]);
+  test("three exact entries of one server pinning the same argument and value", () => {
+    const f = lintFlow(
+      node({
+        "vs/search": { collection: "docs" },
+        "vs/get": { collection: "docs" },
+        "vs/list": { collection: "docs", limit: 5 },
+      }),
+    );
+    expect(f).toHaveLength(1);
+    expect(f[0]).toMatchObject({ rule: "repeated-tool-args", path: "nodes[x].config.toolArgs" });
+    expect(f[0]?.message).toContain('"vs/*"');
+    // The message must explain the wildcard difference (declared arguments only).
+    expect(f[0]?.message).toMatch(/declared|input schema/);
+  });
+  test("two entries, other servers, wildcard keys and differing values do not count", () => {
+    expect(REPEATED_TOOL_ARGS_MIN).toBe(3);
+    expect(
+      lintFlow(node({ "vs/a": { collection: "docs" }, "vs/b": { collection: "docs" } })),
+    ).toEqual([]);
+    expect(
+      lintFlow(
+        node({ "vs/a": { collection: "docs" }, "vs/b": { collection: "docs" }, "crm/c": { collection: "docs" } }),
+      ),
+    ).toEqual([]);
+    expect(
+      lintFlow(
+        node({ "vs/a": { collection: "docs" }, "vs/b": { collection: "docs" }, "vs/c": { collection: "other" } }),
+      ),
+    ).toEqual([]);
+    // A server wildcard already in place is the fix, not a finding.
+    expect(
+      lintFlow(
+        node({ "vs/*": { collection: "docs" }, "vs/a": { collection: "docs" }, "vs/b": { collection: "docs" }, "vs/c": { collection: "docs" } }),
+      ),
+    ).toEqual([]);
+  });
+  test("nested values compare by structure and one entry never counts twice", () => {
+    expect(
+      lintFlow(
+        node({
+          "vs/a": { filter: { tag: "x" } },
+          "vs/b": { filter: { tag: "x" } },
+          "vs/c": { filter: { tag: "y" } },
+        }),
+      ),
+    ).toEqual([]);
+    const f = lintFlow(
+      node({
+        "vs/a": { filter: { tag: "x" } },
+        "vs/b": { filter: { tag: "x" } },
+        "vs/c": { filter: { tag: "x" } },
+      }),
+    );
+    expect(f).toHaveLength(1);
+    expect(f[0]?.message).toContain("filter");
   });
 });
 

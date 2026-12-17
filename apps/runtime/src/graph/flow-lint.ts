@@ -8,6 +8,8 @@
  * still unexpanded) and point at configuration the author probably wants to
  * shorten or tighten:
  *   - `repeated-tool-list`: the same long tool list on several nodes;
+ *   - `repeated-tool-args`: the same argument pinned on several exact `toolArgs`
+ *     entries of one server, where a `"<server>/*"` entry would do;
  *   - `rerank-budget`: explicit `rerank: true` while `RERANK_TIME_BUDGET_MS` is unset;
  *   - `missing-version`: no `metadata.version`;
  *   - `untrusted-write-tool`: a retrieval node together with a write tool that no
@@ -40,6 +42,9 @@ export interface LintOptions {
 /** A tool list this long, repeated, is worth sharing. */
 export const REPEATED_TOOL_LIST_MIN = 4;
 
+/** Exact `toolArgs` entries of one server pinning one argument alike, worth a wildcard. */
+export const REPEATED_TOOL_ARGS_MIN = 3;
+
 type Loose = Record<string, unknown>;
 
 const isObject = (v: unknown): v is Loose => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -52,6 +57,15 @@ function toolList(node: Loose): string[] | undefined {
   return Array.isArray(node.tools) && node.tools.every((t) => typeof t === "string")
     ? (node.tools as string[])
     : undefined;
+}
+
+/** Whether a `toolArgs` key is a wildcard (`"*"` or `"<server>/*"`) rather than an exact ref. */
+const isWildcardToolArgsKey = (key: string): boolean => key === "*" || key.endsWith("/*");
+
+/** Server part of a tool ref, mirroring `tool-args-merge.ts` (`server/tool` -> `server`). */
+function serverOfToolRef(ref: string): string {
+  const slash = ref.indexOf("/");
+  return slash > 0 ? ref.slice(0, slash) : ref;
 }
 
 /** Whether `rerank: true` appears anywhere inside `value`. */
@@ -105,6 +119,54 @@ export function lintFlow(source: unknown, opts: LintOptions = {}): LintFinding[]
       path: `nodes[${ids.join(",")}]`,
       message: `${ids.length} nodes (${ids.join(", ")}) carry the same ${tools.length} tools; share the list with \`nodeDefaults\` or a YAML anchor`,
     });
+  }
+
+  // The same argument pinned on several exact toolArgs entries of one server.
+  for (const node of nodes) {
+    const config = isObject(node.config) ? node.config : undefined;
+    const toolArgs = config !== undefined && isObject(config.toolArgs) ? config.toolArgs : undefined;
+    if (toolArgs === undefined) continue;
+    const byServer = new Map<string, Array<{ ref: string; args: Loose }>>();
+    // Arguments a wildcard of this node already pins; the fix is in place when
+    // the value matches, so the exact entries are duplicates, not a hint case.
+    const wildcardPins = new Set<string>();
+    for (const [ref, args] of Object.entries(toolArgs)) {
+      if (!isObject(args)) continue;
+      if (isWildcardToolArgsKey(ref)) {
+        for (const [arg, value] of Object.entries(args)) {
+          wildcardPins.add(`${ref}\u0000${arg}\u0000${JSON.stringify(value) ?? "undefined"}`);
+        }
+        continue;
+      }
+      const server = serverOfToolRef(ref);
+      byServer.set(server, [...(byServer.get(server) ?? []), { ref, args }]);
+    }
+    const pinnedByWildcard = (server: string, arg: string, value: string): boolean =>
+      wildcardPins.has(`${server}/*\u0000${arg}\u0000${value}`) || wildcardPins.has(`*\u0000${arg}\u0000${value}`);
+    for (const [server, entries] of byServer) {
+      if (entries.length < REPEATED_TOOL_ARGS_MIN) continue;
+      // (argument, value) pairs and the exact refs pinning them; values compare
+      // by their JSON form, so nested pins count as the same value.
+      const shared = new Map<string, { value: string; refs: string[] }>();
+      for (const entry of entries) {
+        for (const [arg, value] of Object.entries(entry.args)) {
+          const key = `${arg}\u0000${JSON.stringify(value) ?? "undefined"}`;
+          const hit = shared.get(key) ?? { value: JSON.stringify(value) ?? "undefined", refs: [] };
+          if (!hit.refs.includes(entry.ref)) hit.refs.push(entry.ref);
+          shared.set(key, hit);
+        }
+      }
+      for (const [key, hit] of shared) {
+        if (hit.refs.length < REPEATED_TOOL_ARGS_MIN) continue;
+        const arg = key.slice(0, key.indexOf("\u0000"));
+        if (pinnedByWildcard(server, arg, hit.value)) continue;
+        findings.push({
+          rule: "repeated-tool-args",
+          path: `nodes[${String(node.id)}].config.toolArgs`,
+          message: `${hit.refs.length} exact \`toolArgs\` entries (${hit.refs.join(", ")}) pin \`${arg}\` to the same value (${hit.value}); move it to \`"${server}/*"\` once — unlike exact entries a wildcard applies only to tools whose input schema declares \`${arg}\``,
+        });
+      }
+    }
   }
 
   // Explicit rerank without a time budget.
