@@ -10,6 +10,8 @@
  *   - `repeated-tool-list`: the same long tool list on several nodes;
  *   - `repeated-tool-args`: the same argument pinned on several exact `toolArgs`
  *     entries of one server, where a `"<server>/*"` entry would do;
+ *   - `repeated-literal`: the same literal string on many places in the node
+ *     configurations, where a `variables` entry or a template `params` entry fits;
  *   - `rerank-budget`: explicit `rerank: true` while `RERANK_TIME_BUDGET_MS` is unset;
  *   - `missing-version`: no `metadata.version`;
  *   - `untrusted-write-tool`: a retrieval node together with a write tool that no
@@ -45,6 +47,12 @@ export const REPEATED_TOOL_LIST_MIN = 4;
 /** Exact `toolArgs` entries of one server pinning one argument alike, worth a wildcard. */
 export const REPEATED_TOOL_ARGS_MIN = 3;
 
+/** How often one literal string may appear in the node configs before it is worth naming. */
+export const REPEATED_LITERAL_MIN = 5;
+
+/** Strings shorter than this are too incidental to name (field values like `id`, `top`). */
+export const REPEATED_LITERAL_MIN_LENGTH = 3;
+
 type Loose = Record<string, unknown>;
 
 const isObject = (v: unknown): v is Loose => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -66,6 +74,27 @@ const isWildcardToolArgsKey = (key: string): boolean => key === "*" || key.endsW
 function serverOfToolRef(ref: string): string {
   const slash = ref.indexOf("/");
   return slash > 0 ? ref.slice(0, slash) : ref;
+}
+
+/**
+ * Collect every string value inside `value` with its path (objects by key,
+ * arrays by index). Strings that already carry a `{{...}}` expression are
+ * skipped: they are parameterised, which is exactly what the hint suggests.
+ */
+function collectStrings(value: unknown, path: string, out: Array<{ path: string; text: string }>): void {
+  if (typeof value === "string") {
+    if (!value.includes("{{")) out.push({ path, text: value });
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, i) => {
+      collectStrings(item, `${path}[${i}]`, out);
+    });
+    return;
+  }
+  if (isObject(value)) {
+    for (const [key, child] of Object.entries(value)) collectStrings(child, `${path}.${key}`, out);
+  }
 }
 
 /** Whether `rerank: true` appears anywhere inside `value`. */
@@ -167,6 +196,28 @@ export function lintFlow(source: unknown, opts: LintOptions = {}): LintFinding[]
         });
       }
     }
+  }
+
+  // The same literal repeated through the node configurations.
+  const literalHits = new Map<string, string[]>();
+  for (const node of nodes) {
+    const config = isObject(node.config) ? node.config : undefined;
+    if (config === undefined) continue;
+    const found: Array<{ path: string; text: string }> = [];
+    collectStrings(config, `nodes[${String(node.id)}].config`, found);
+    for (const { path, text } of found) {
+      if (text.length < REPEATED_LITERAL_MIN_LENGTH) continue;
+      literalHits.set(text, [...(literalHits.get(text) ?? []), path]);
+    }
+  }
+  for (const [text, paths] of literalHits) {
+    if (paths.length < REPEATED_LITERAL_MIN) continue;
+    const shown = text.length > 60 ? `${text.slice(0, 57)}...` : text;
+    findings.push({
+      rule: "repeated-literal",
+      path: paths.slice(0, 3).join(", "),
+      message: `"${shown}" appears ${paths.length} times in the node configurations (${paths.slice(0, 3).join(", ")}${paths.length > 3 ? ", ..." : ""}); write it once as a \`variables\` entry (or a template \`params\` entry) and reference it with \`{{vars.*}}\``,
+    });
   }
 
   // Explicit rerank without a time budget.

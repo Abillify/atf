@@ -6,7 +6,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { lintFlow, REPEATED_TOOL_ARGS_MIN, REPEATED_TOOL_LIST_MIN } from "../flow-lint.js";
+import {
+  lintFlow,
+  REPEATED_LITERAL_MIN,
+  REPEATED_LITERAL_MIN_LENGTH,
+  REPEATED_TOOL_ARGS_MIN,
+  REPEATED_TOOL_LIST_MIN,
+} from "../flow-lint.js";
 import { ToolAuthzPolicySchema } from "../tool-authz.js";
 import { parseToolInventory } from "../../policy/policy-prove.js";
 
@@ -94,6 +100,45 @@ describe("repeated-tool-args", () => {
     );
     expect(f).toHaveLength(1);
     expect(f[0]?.message).toContain("filter");
+  });
+});
+
+describe("repeated-literal", () => {
+  test("the same string five times across node configs, first three paths named", () => {
+    const f = lintFlow(
+      flow([
+        { id: "a", type: "llm", config: { collection: "knowledge_base", other: 1 } },
+        { id: "b", type: "llm", config: { queries: ["knowledge_base", "knowledge_base"] } },
+        { id: "c", type: "retrieval", config: { nested: { collection: "knowledge_base" } } },
+        { id: "d", type: "llm", config: { collection: "knowledge_base" } },
+      ]),
+    );
+    expect(f).toHaveLength(1);
+    expect(f[0]).toMatchObject({ rule: "repeated-literal" });
+    expect(f[0]?.path).toBe(
+      "nodes[a].config.collection, nodes[b].config.queries[0], nodes[b].config.queries[1]",
+    );
+    expect(f[0]?.message).toContain("knowledge_base");
+    expect(f[0]?.message).toContain("5 times");
+    // The hint must name both ways out: variables and template params.
+    expect(f[0]?.message).toMatch(/variables/);
+    expect(f[0]?.message).toMatch(/params/);
+  });
+  test("four occurrences, short strings and {{...}} expressions do not count", () => {
+    expect(REPEATED_LITERAL_MIN).toBe(5);
+    expect(REPEATED_LITERAL_MIN_LENGTH).toBe(3);
+    const rep = (n: number, text = "knowledge_base") =>
+      flow([{ id: "a", type: "llm", config: { list: Array.from({ length: n }, () => text) } }]);
+    expect(lintFlow(rep(4))).toEqual([]);
+    expect(lintFlow(rep(6, "ab"))).toEqual([]);
+    // A string carrying a placeholder is parameterised already.
+    expect(
+      lintFlow(
+        flow([
+          { id: "a", type: "llm", config: { q: "{{vars.col}}", r: "{{vars.col}}", s: "{{vars.col}}", t: "{{vars.col}}", u: "{{vars.col}}" } },
+        ]),
+      ),
+    ).toEqual([]);
   });
 });
 
