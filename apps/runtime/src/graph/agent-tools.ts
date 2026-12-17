@@ -263,13 +263,28 @@ async function fetchCollectionStats(
   serverName: string,
   collection: string,
   ctx: RequestContext,
+  /**
+   * `execute_tool` span runner for the probe call (WS-22 / ADR 0076). The
+   * capability probe is one of the four span-less MCP dispatch paths, so it
+   * gets its own span parented to the node that triggered the build.
+   */
+  toolSpan?: import("./graph-engine/tool-spans.js").ToolSpanRunner,
+  nodeId?: string,
 ): Promise<string> {
-  const result = await mcpWrapper.callTool(
-    serverName,
-    "collection_stats",
-    { collection },
-    ctx,
-  );
+  const call = async () =>
+    await mcpWrapper.callTool(
+      serverName,
+      "collection_stats",
+      { collection },
+      ctx,
+    );
+  const result =
+    toolSpan !== undefined && nodeId !== undefined
+      ? await toolSpan.run(
+          { toolRef: `${serverName}/collection_stats`, nodeId },
+          call,
+        )
+      : await call();
   if (result.isError === true) {
     throw new Error("collection_stats returned an error result");
   }
@@ -327,6 +342,13 @@ export async function buildAiTools(
       args: Record<string, unknown>,
       execute: () => Promise<unknown>,
     ) => Promise<unknown>;
+    /**
+     * Per-execution `execute_tool` span runner (WS-22 / ADR 0076). When set,
+     * every model tool call gets an `execute_tool` span parented to the node
+     * span, with the result classified into `atf.tool.outcome` (ok / error /
+     * policy-denied / approval-pending). Absent → no span, unchanged behavior.
+     */
+    toolSpan?: import("./graph-engine/tool-spans.js").ToolSpanRunner;
     /**
      * Run-scoped reference-handle registry (see `ref-handles.ts`). When set
      * (a node with `config.refHandles: true`), every tool result is scanned
@@ -458,6 +480,10 @@ export async function buildAiTools(
       : undefined;
   })();
   const stickyStore = opts?.stickyArgs ?? new Map<string, unknown>();
+  // Per-execution `execute_tool` span runner (WS-22 / ADR 0076), bound to the
+  // node span of `node.id`. Undefined → every call site below keeps its
+  // original, span-less shape.
+  const toolSpan = opts?.toolSpan;
   const toolContext = parseToolContextConfig(
     node.config as Record<string, unknown> | undefined,
   );
@@ -518,7 +544,14 @@ export async function buildAiTools(
           serverName,
           pinnedCollection,
           () =>
-            fetchCollectionStats(mcpWrapper, serverName, pinnedCollection, ctx),
+            fetchCollectionStats(
+              mcpWrapper,
+              serverName,
+              pinnedCollection,
+              ctx,
+              toolSpan,
+              node.id,
+            ),
         );
         const hiddenCapability = shouldHideTool(bareName, caps);
         if (hiddenCapability !== undefined) {
@@ -547,26 +580,11 @@ export async function buildAiTools(
     // decision is relayed once (APPROVAL_RELAY_LOCAL_DECISION, default on)
     // instead of asking the same human twice for the same call.
 
-    // `ToolSet`'s value union requires INPUT/OUTPUT to be `any`/`never` (it is
-    // a heterogeneous record of differently-shaped tools), so the concretely
-    // typed `Tool<Record<string, unknown>, unknown, never>` built by `tool()`
-    // is cast to `ToolSet[string]` at the point of insertion — the standard
-    // AI SDK pattern for a dynamically-keyed tool map (see the `metaTool`
-    // assignment below, which does the same for the same reason).
-    tools[key] = tool<Record<string, unknown>, unknown, never>({
-      description: filtered.description ?? `MCP tool ${toolRef}`,
-      inputSchema: jsonSchema<Record<string, unknown>>({
-        type: "object",
-        properties: filtered.inputSchema.properties as Record<string, never>,
-        ...(filtered.inputSchema.required
-          ? { required: filtered.inputSchema.required }
-          : {}),
-      }),
-      // Preserve MCP image content as an actual AI SDK file/image part in the
-      // next agent step instead of JSON-stringifying the base64 payload.
-      toModelOutput: ({ output }) =>
-        mcpToolResultToModelOutput(sanitizeToolResultOutput(output)),
-      execute: async (
+    // The dispatch body is a named function so the `execute_tool` span
+    // (WS-22 / ADR 0076) can wrap it from the OUTSIDE at the `tool()` call
+    // below: every guard return (policy denial, pending approval, parameter
+    // errors) then lands inside the span too, not just the MCP call.
+    const executeDispatch = async (
         modelArgs: Record<string, unknown>,
         toolOptions: ToolExecutionOptions<never>,
       ): Promise<unknown> => {
@@ -1419,7 +1437,45 @@ export async function buildAiTools(
               executePrepared,
             )
           : executePrepared();
-      },
+      };
+    // `ToolSet`'s value union requires INPUT/OUTPUT to be `any`/`never` (it is
+    // a heterogeneous record of differently-shaped tools), so the concretely
+    // typed `Tool<Record<string, unknown>, unknown, never>` built by `tool()`
+    // is cast to `ToolSet[string]` at the point of insertion — the standard
+    // AI SDK pattern for a dynamically-keyed tool map (see the `metaTool`
+    // assignment in `agent-tools-client.ts`, which does the same for the same
+    // reason).
+    tools[key] = tool<Record<string, unknown>, unknown, never>({
+      description: filtered.description ?? `MCP tool ${toolRef}`,
+      inputSchema: jsonSchema<Record<string, unknown>>({
+        type: "object",
+        properties: filtered.inputSchema.properties as Record<string, never>,
+        ...(filtered.inputSchema.required
+          ? { required: filtered.inputSchema.required }
+          : {}),
+      }),
+      // Preserve MCP image content as an actual AI SDK file/image part in the
+      // next agent step instead of JSON-stringifying the base64 payload.
+      toModelOutput: ({ output }) =>
+        mcpToolResultToModelOutput(sanitizeToolResultOutput(output)),
+      // One `execute_tool` span per model tool call (WS-22 / ADR 0076),
+      // parented to the node span of `node.id`. Without a runner the dispatch
+      // is wired through unchanged — no allocation, no closure.
+      execute:
+        toolSpan !== undefined
+          ? (
+              modelArgs: Record<string, unknown>,
+              toolOptions: ToolExecutionOptions<never>,
+            ) =>
+              toolSpan.run(
+                {
+                  toolRef,
+                  nodeId: node.id,
+                  callId: toolOptions.toolCallId,
+                },
+                () => executeDispatch(modelArgs, toolOptions),
+              )
+          : executeDispatch,
     }) as ToolSet[string];
   }
 

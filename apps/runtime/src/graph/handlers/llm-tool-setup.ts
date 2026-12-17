@@ -267,6 +267,11 @@ export async function setupLlmTools(params: {
           ...(loopGuardedExecuteToolCall !== undefined
             ? { executeToolCall: loopGuardedExecuteToolCall }
             : {}),
+          // WS-22 / ADR 0076: every model tool call gets an `execute_tool`
+          // span under the node span (absent when tracing is off).
+          ...(runtime.toolSpan !== undefined
+            ? { toolSpan: runtime.toolSpan }
+            : {}),
           // T14.9: external guardrail providers for the tool_input/tool_output
           // directions of the agent tool loop (no-op when unset).
           ...(runtime.externalGuardrails !== undefined
