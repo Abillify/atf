@@ -108,6 +108,7 @@ import {
   setGenAiResponseAttributes,
 } from "../../observability/gen-ai-semconv.js";
 import { createLlmCallSpanTracker } from "./llm-call-spans.js";
+import { createToolSpanRunner } from "./tool-spans.js";
 import { makeErrorChunk, makeTokenChunk, batchBySerializedBytes } from "../exec-runtime.js";
 import { TopicGuardEvaluator, TOPIC_GUARD_DEFAULT_REFUSAL } from "../topic-guard.js";
 import type {
@@ -898,6 +899,16 @@ class GraphEngineServiceImpl implements GraphEngineService {
       pricing: pricingOverrides,
     });
 
+    // WS-22-T05: one shared `execute_tool` span runner per execution (ADR 0076).
+    // The span-less MCP dispatch paths (agent-loop execute, collection_stats
+    // probe, code-mode bridge, tool-context retrieval) wrap their callTool call
+    // with it; the `tool` node is not wrapped (its node span already names the
+    // tool). Created once here so every handler shares one instance.
+    const toolSpans = createToolSpanRunner({
+      tracer: this.tracer,
+      spanManager,
+    });
+
     // Per-execution handler for `node.config.errorStrategy` (Req. 5.2). Bound to
     // THIS run's span manager, so it must be created here and handed to the
     // compiled nodes via the runtime rather than baked in at compile time
@@ -1256,6 +1267,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
             onNodeDiagnostic: st.recordNodeDiagnostic,
           }
         : {}),
+      toolSpan: toolSpans,
       setGenAiAttributes: (nodeId, req, res) => {
         // WS-22-T04: pair this report into a per-call `chat <model>` child span
         // (ADR 0076). The node-level sums written below stay untouched so the

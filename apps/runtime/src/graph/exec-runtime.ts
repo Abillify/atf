@@ -459,6 +459,17 @@ export interface ExecRuntime {
     req?: GenAiRequest,
     res?: GenAiResponse,
   ) => void;
+  /**
+   * Per-execution `execute_tool` span runner (WS-22 / ADR 0076). The four
+   * span-less MCP dispatch paths (the agent-loop `execute`, the
+   * `collection_stats` capability probe, the code-mode bridge and the
+   * tool-context retrieval helper) wrap their `callTool` call with this so each
+   * tool call becomes an `execute_tool` child of its node span with an
+   * `atf.tool.outcome`. Absent (or a no-op tracer) → the dispatch runs
+   * unchanged. The `tool` NODE is not wrapped — its node span already carries
+   * the `execute_tool` name.
+   */
+  toolSpan?: import("./graph-engine/tool-spans.js").ToolSpanRunner;
   usage: UsageAccumulator;
   /**
    * Per-execution token / tool-call / wall-clock budget, present only
