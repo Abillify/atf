@@ -56,13 +56,31 @@ function recordingSpan(): { span: Span; attrs: Record<string, unknown> } {
 /** Enabled tracer recording the name + attributes of every started span. */
 function recordingTracer(): {
   tracer: Tracer;
-  started: { name: string; attributes: Record<string, unknown> }[];
+  started: {
+    name: string;
+    attributes: Record<string, unknown>;
+    startTime?: number;
+    kind?: string;
+    parent?: unknown;
+  }[];
 } {
-  const started: { name: string; attributes: Record<string, unknown> }[] = [];
+  const started: {
+    name: string;
+    attributes: Record<string, unknown>;
+    startTime?: number;
+    kind?: string;
+    parent?: unknown;
+  }[] = [];
   const tracer: Tracer = {
     enabled: true,
     startSpan(name, opts) {
-      started.push({ name, attributes: { ...(opts?.attributes ?? {}) } });
+      started.push({
+        name,
+        attributes: { ...(opts?.attributes ?? {}) },
+        ...(opts?.startTime !== undefined ? { startTime: opts.startTime } : {}),
+        ...(opts?.kind !== undefined ? { kind: opts.kind } : {}),
+        ...(opts?.parent !== undefined ? { parent: opts.parent } : {}),
+      });
       const { span } = recordingSpan();
       return span;
     },
@@ -158,6 +176,53 @@ describe("startLlmSpan", () => {
     });
     expect(span).toBeDefined();
     span.end();
+  });
+
+  it("names the span chat <model> with client kind and request attributes", () => {
+    const { tracer, started } = recordingTracer();
+    startLlmSpan(tracer, {
+      provider: "openai",
+      model: "gpt-4o",
+      temperature: 0.2,
+      maxTokens: 512,
+    });
+    expect(started[0]?.name).toBe("chat gpt-4o");
+    expect(started[0]?.kind).toBe("client");
+    expect(started[0]?.attributes[GEN_AI_ATTRS.operationName]).toBe("chat");
+    expect(started[0]?.attributes[GEN_AI_ATTRS.providerName]).toBe("openai");
+    expect(started[0]?.attributes[GEN_AI_ATTRS.requestModel]).toBe("gpt-4o");
+    expect(started[0]?.attributes[GEN_AI_ATTRS.requestTemperature]).toBe(0.2);
+    expect(started[0]?.attributes[GEN_AI_ATTRS.requestMaxTokens]).toBe(512);
+    // Retired attribute: must not come back (ADR 0076).
+    expect(started[0]?.attributes["gen_ai.system"]).toBeUndefined();
+  });
+
+  it("backdates the span to req.startedAt so a late child keeps its duration", () => {
+    const { tracer, started } = recordingTracer();
+    const startedAt = 1_700_000_000_000;
+    startLlmSpan(tracer, {
+      provider: "openai",
+      model: "gpt-4o",
+      startedAt,
+    });
+    expect(started[0]?.startTime).toBe(startedAt);
+  });
+
+  it("omits startTime when the call start is unknown", () => {
+    const { tracer, started } = recordingTracer();
+    startLlmSpan(tracer, { provider: "openai", model: "gpt-4o" });
+    expect(started[0]?.startTime).toBeUndefined();
+  });
+
+  it("passes the parent context through to the tracer", () => {
+    const { tracer, started } = recordingTracer();
+    const parent = {
+      traceId: "a".repeat(32),
+      spanId: "b".repeat(16),
+      sampled: true,
+    };
+    startLlmSpan(tracer, { provider: "openai", model: "gpt-4o" }, parent);
+    expect(started[0]?.parent).toBe(parent);
   });
 });
 

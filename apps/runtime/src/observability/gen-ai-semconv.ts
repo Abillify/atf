@@ -117,6 +117,14 @@ export interface GenAiRequest {
   operation?: GenAiOperation;
   temperature?: number;
   maxTokens?: number;
+  /**
+   * Unix ms when the provider call actually started. A `chat` child span is
+   * usually built after the call has returned (the response carries the
+   * usage), so without this the span would show a near-zero duration. Call
+   * sites that report request and response in one call (after the call) pass
+   * the time they captured before starting it.
+   */
+  startedAt?: number;
 }
 
 export interface GenAiResponse {
@@ -145,21 +153,35 @@ export function genAiSpanName(
   return `${operation} ${model}`;
 }
 
-/** Sets the request-side `gen_ai.*` attributes on a span. */
-export function setGenAiRequestAttributes(span: Span, req: GenAiRequest): void {
+/**
+ * The request-side `gen_ai.*` attributes for a call, as a record. Shared by
+ * {@link setGenAiRequestAttributes} (writing onto an existing span) and
+ * {@link startLlmSpan} (handing them to the tracer at creation), so both paths
+ * produce exactly the same attribute set.
+ */
+export function genAiRequestAttributes(
+  req: GenAiRequest,
+): Record<string, string | number> {
   const operation = req.operation ?? "chat";
   const system = genAiSystem(req.provider);
-  // gen_ai.system was removed from the GenAI registry in semconv v1.45.0;
-  // writing it alongside provider.name only doubles the attribute (ADR 0076).
-  span.setAttribute(GEN_AI_ATTRS.providerName, system);
-  span.setAttribute(GEN_AI_ATTRS.operationName, operation);
-  span.setAttribute(GEN_AI_ATTRS.requestModel, req.model);
-  if (req.temperature !== undefined) {
-    span.setAttribute(GEN_AI_ATTRS.requestTemperature, req.temperature);
-  }
-  if (req.maxTokens !== undefined) {
-    span.setAttribute(GEN_AI_ATTRS.requestMaxTokens, req.maxTokens);
-  }
+  return {
+    // gen_ai.system was removed from the GenAI registry in semconv v1.45.0;
+    // writing it alongside provider.name only doubles the attribute (ADR 0076).
+    [GEN_AI_ATTRS.providerName]: system,
+    [GEN_AI_ATTRS.operationName]: operation,
+    [GEN_AI_ATTRS.requestModel]: req.model,
+    ...(req.temperature !== undefined
+      ? { [GEN_AI_ATTRS.requestTemperature]: req.temperature }
+      : {}),
+    ...(req.maxTokens !== undefined
+      ? { [GEN_AI_ATTRS.requestMaxTokens]: req.maxTokens }
+      : {}),
+  };
+}
+
+/** Sets the request-side `gen_ai.*` attributes on a span. */
+export function setGenAiRequestAttributes(span: Span, req: GenAiRequest): void {
+  span.setAttributes(genAiRequestAttributes(req));
 }
 
 /** Sets the response-side `gen_ai.*` attributes on a span. */
@@ -200,6 +222,10 @@ export function setGenAiResponseAttributes(
  * Starts a GenAI-convention LLM span (client kind, conventional name + request
  * attributes). Returns the no-op span when tracing is disabled, so callers can
  * use it unconditionally.
+ *
+ * When `req.startedAt` is set the span is backdated to it: the call is usually
+ * reported once its response (and therefore its usage) is known, which would
+ * otherwise produce a `chat` span with a duration of ~0 ms.
  */
 export function startLlmSpan(
   tracer: Tracer,
@@ -209,9 +235,10 @@ export function startLlmSpan(
   const operation = req.operation ?? "chat";
   const span = tracer.startSpan(genAiSpanName(operation, req.model), {
     kind: "client",
+    attributes: genAiRequestAttributes(req),
     ...(parent !== undefined ? { parent } : {}),
+    ...(req.startedAt !== undefined ? { startTime: req.startedAt } : {}),
   });
-  setGenAiRequestAttributes(span, req);
   return span;
 }
 
