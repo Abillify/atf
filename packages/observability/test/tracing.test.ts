@@ -201,6 +201,31 @@ describe("createTracer — enabled with OTLP endpoint", () => {
     await tracer.shutdown();
   });
 
+  test("startTime backdates the span so a late-created child carries real duration", async () => {
+    const { tracer, calls } = makeTracer();
+    const parent = tracer.startSpan("parent", { kind: "server" });
+    // The provider call ran 1500 ms and already returned; the GenAI child span
+    // is only created now, so it must be backdated to the call's start.
+    const callStartedAt = Date.now() - 1500;
+    tracer
+      .startSpan("chat gpt-4o", {
+        parent: parent.spanContext(),
+        kind: "client",
+        startTime: callStartedAt,
+      })
+      .end();
+    parent.end();
+    await tracer.flush();
+    const child = exportedSpans(calls).find((s) => s["name"] === "chat gpt-4o");
+    const start = BigInt(child?.["startTimeUnixNano"] as string);
+    const end = BigInt(child?.["endTimeUnixNano"] as string);
+    const durationMs = Number(end - start) / 1_000_000;
+    // ~1500 ms, not the ~0 ms a span created after the call would show.
+    expect(durationMs).toBeGreaterThanOrEqual(1400);
+    expect(durationMs).toBeLessThan(5000);
+    await tracer.shutdown();
+  });
+
   test("maxBatch triggers an automatic flush", async () => {
     const calls: { url: string; body: unknown }[] = [];
     const tracer = createTracer(

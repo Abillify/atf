@@ -182,10 +182,20 @@ class RealSpan implements Span {
     parentSpanId: string | undefined,
     attributes: Record<string, AttributeValue>,
     private readonly onEnd: (span: FinishedSpan) => void,
+    /**
+     * Backdated start time (Unix ms). Lets a span created *after* the work it
+     * describes — e.g. a GenAI `chat` child span opened once a provider call
+     * has already returned — carry that call's real duration instead of a
+     * zero-length one. Defaults to "now".
+     */
+    startTimeMs?: number,
   ) {
     this.ctx = ctx;
     this.parentSpanId = parentSpanId;
-    this.startNano = nowUnixNano();
+    this.startNano =
+      typeof startTimeMs === "number" && Number.isFinite(startTimeMs)
+        ? BigInt(Math.floor(startTimeMs)) * 1_000_000n
+        : nowUnixNano();
     this.name = name;
     Object.assign(this.attributes, attributes);
   }
@@ -249,6 +259,11 @@ export interface StartSpanOptions {
   /** Parent context — when omitted a new root trace is started. */
   parent?: SpanContext;
   attributes?: Record<string, AttributeValue>;
+  /**
+   * Backdated start time (Unix ms) for spans that describe work which already
+   * happened before the span object is created. Ignored by the no-op tracer.
+   */
+  startTime?: number;
 }
 
 export interface Tracer {
@@ -327,6 +342,7 @@ class BatchingTracer implements Tracer {
       parent?.spanId,
       opts?.attributes ?? {},
       (span) => this.enqueue(span),
+      opts?.startTime,
     );
   }
 
