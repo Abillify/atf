@@ -534,6 +534,8 @@ export function createClassifierNodeHandler(
             }
           | undefined;
         let structuredObject: Record<string, unknown> | undefined;
+        /** Provider finish reason of this attempt (WS-22-T04d). */
+        let genFinishReason: string | undefined;
 
         if (useGenerateObject) {
           // Native structured output (schema-enforced) for cloud providers.
@@ -561,6 +563,7 @@ export function createClassifierNodeHandler(
           });
           structuredObject = objResult.object as Record<string, unknown>;
           genUsage = objResult.usage;
+          genFinishReason = objResult.finishReason;
           text = JSON.stringify(objResult.object);
         } else {
           const genResult = await generateText({
@@ -584,6 +587,7 @@ export function createClassifierNodeHandler(
           });
           text = genResult.text;
           genUsage = genResult.usage;
+          genFinishReason = genResult.finishReason;
           // Schema-validated object from the enforced output (JSON path).
           // Undefined on the XML path.
           structuredObject =
@@ -642,6 +646,9 @@ export function createClassifierNodeHandler(
           {
             inputTokens: promptTokens,
             outputTokens: completionTokens,
+            ...(genFinishReason !== undefined
+              ? { finishReasons: [genFinishReason] }
+              : {}),
           },
         );
         const cost = estimateCost(
