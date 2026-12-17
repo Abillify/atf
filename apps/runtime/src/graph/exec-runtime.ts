@@ -109,7 +109,7 @@ export interface UsageAccumulator {
    * actually stable across turns. Prompt-cache hit rate cannot be inferred from
    * `promptTokens` — an unstable system prefix bills the same token count, it
    * just re-prefills them. Surfaced as `prompt_tokens_details.cached_tokens`
-   * (OpenAI-compatible) and as a `gen_ai.usage.cache_read_input_tokens` span
+   * (OpenAI-compatible) and as a `gen_ai.usage.cache_read.input_tokens` span
    * attribute.
    */
   cachedPromptTokens?: number;

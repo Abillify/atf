@@ -139,6 +139,11 @@ releases:
   everything else (`llm` without tools, `classifier`, `router`, …). Dashboards
   and alert rules that filter on span names must be updated; filtering on
   `aiperator.flow_id` / `aiperator.node_id` is rename-stable and recommended.
+  Two GenAI attribute changes ship with the same rename: the retired
+  `gen_ai.system` is no longer emitted (`gen_ai.provider.name` carries the
+  value alone, matching semconv v1.45.0), and the cache-token attribute moves
+  to the spec spelling `gen_ai.usage.cache_read.input_tokens` (was
+  `gen_ai.usage.cache_read_input_tokens`).
   See `docs/UPGRADE.md` ("Trace span names follow the OpenTelemetry GenAI
   conventions"). No legacy attribute and no feature flag keeps the old names.
 - **Docs** (ADR 0074, decision D-10): `docs/STABILITY.md` drops the rule that

@@ -166,7 +166,13 @@ span names your dashboards, alert rules and saved queries filter on.
 | `node <nodeId>` | `<type> <nodeId>` (e.g. `llm answer`, `router triage`) | all other node types |
 
 The attributes `aiperator.flow_id`, `aiperator.node_id`,
-`aiperator.execution_id` and `aiperator.tenant_id` are unchanged.
+`aiperator.execution_id` and `aiperator.tenant_id` are unchanged. Two GenAI
+attributes change with the same release: the retired `gen_ai.system` is no
+longer emitted — `gen_ai.provider.name` carries its value alone, matching
+semconv v1.45.0 where `gen_ai.system` left the registry — and the cache-token
+attribute moves to the spec spelling `gen_ai.usage.cache_read.input_tokens`
+(previously `gen_ai.usage.cache_read_input_tokens`). Queries on either old
+attribute name need the same one-line update as the span names.
 
 1. **Update saved queries.** Anything matching the literal span names
    `flow …` or `node …` returns nothing after the upgrade. Prefer filtering on
