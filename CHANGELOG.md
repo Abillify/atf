@@ -112,6 +112,17 @@ releases:
   under 2 s). `docs/FLOW-COOKBOOK.md` gained the recipe "From copied flows
   to a template" walking through the migration with wildcards and
   `nodeDefaults`.
+- **Runtime** (ADR 0076): every provider call now gets its own `chat <model>`
+  CLIENT child span under the node span, carrying that call's tokens, cache-read
+  tokens, estimated cost and — where the provider path reports them — finish
+  reasons. Previously a node that ran a tool or candidate loop collapsed every
+  call's usage into one node-level sum, so an individual call's latency and cost
+  were invisible. The node-level sums stay exactly as before for the existing
+  dashboards; the per-call spans are additive detail. A span is backdated to the
+  moment its request was reported, so a call reported only once its response is
+  known still shows its real duration; a call that never reported usage is
+  closed at flow end rather than dropped. New module
+  `apps/runtime/src/graph/graph-engine/llm-call-spans.ts`.
 
 ### Docs
 

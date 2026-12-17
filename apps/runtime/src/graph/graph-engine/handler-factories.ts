@@ -107,6 +107,7 @@ import {
   setGenAiRequestAttributes,
   setGenAiResponseAttributes,
 } from "../../observability/gen-ai-semconv.js";
+import { createLlmCallSpanTracker } from "./llm-call-spans.js";
 import { makeErrorChunk, makeTokenChunk, batchBySerializedBytes } from "../exec-runtime.js";
 import { TopicGuardEvaluator, TOPIC_GUARD_DEFAULT_REFUSAL } from "../topic-guard.js";
 import type {
@@ -887,6 +888,16 @@ class GraphEngineServiceImpl implements GraphEngineService {
       parentContext: ctx.traceContext,
     });
 
+    // WS-22-T04: pair the request/response reports of `setGenAiAttributes` into
+    // one `chat <model>` CLIENT child per provider call (ADR 0076). The node
+    // sums written by `setGenAiAttributes` stay untouched for the dashboards;
+    // this adds the per-call detail alongside them.
+    const llmCallSpans = createLlmCallSpanTracker({
+      tracer: this.tracer,
+      spanManager,
+      pricing: pricingOverrides,
+    });
+
     // Per-execution handler for `node.config.errorStrategy` (Req. 5.2). Bound to
     // THIS run's span manager, so it must be created here and handed to the
     // compiled nodes via the runtime rather than baked in at compile time
@@ -1246,6 +1257,10 @@ class GraphEngineServiceImpl implements GraphEngineService {
           }
         : {}),
       setGenAiAttributes: (nodeId, req, res) => {
+        // WS-22-T04: pair this report into a per-call `chat <model>` child span
+        // (ADR 0076). The node-level sums written below stay untouched so the
+        // existing dashboards keep working; this adds the per-call detail.
+        llmCallSpans.note(nodeId, req, res);
         if (
           req !== undefined &&
           req.provider !== undefined &&
@@ -1906,6 +1921,11 @@ class GraphEngineServiceImpl implements GraphEngineService {
         throw err;
       }
     } finally {
+      // WS-22-T04: close any provider call that never reported usage so the
+      // tracker holds nothing open past the execution. A span is only emitted
+      // while its node span is still alive; this is the safety net that keeps
+      // the tracker's map from outliving the run.
+      llmCallSpans.sweepAll();
       // Only clear a timer we own; `executeFlow` clears the one it created.
       if (timer !== undefined) clearTimeout(timer);
       unregisterApprovalProgress();
