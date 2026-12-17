@@ -12,6 +12,7 @@
  */
 
 import { describe, test, expect, afterEach, beforeEach } from "bun:test";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -247,6 +248,114 @@ describe("prompt package loader mount (ADR 0075 WS21-T17)", () => {
     const failure = failures.find((f) => f.file === "prompts/tone/package.yaml");
     if (failure === undefined) throw new Error("expected a manifest load failure");
     expect(failure.reason).toContain("does not match");
+  });
+
+  // WS21-T18: every resolved package file is recorded under
+  // `metadata.$promptPackageVersions` (name, resolved version, file, SHA-256
+  // of the raw bytes) — the source the debug trace and the AI-BOM read.
+
+  test("a resolved include records name, version, file and sha256", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pkgload-"));
+    const content = "Be concise.";
+    writePackage("tone@1.4.2", { name: "tone", version: "1.4.2" }, {
+      "de/style.md": content,
+    });
+    writeFlow("acme.json", "#[[pkg:tone@^1/de/style.md]]");
+
+    const service = createFlowParserService(tmpDir);
+    await service.start();
+    const flow = service.getRegistry().get("acme");
+    await service.stop();
+
+    if (flow === undefined) throw new Error("expected the flow to load");
+    const expected = createHash("sha256").update(content).digest("hex");
+    expect(
+      (flow.metadata as Record<string, unknown>).$promptPackageVersions,
+    ).toEqual([{ name: "tone", version: "1.4.2", file: "de/style.md", sha256: expected }]);
+  });
+
+  test("the version is the resolved one, not the range; duplicates collapse", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pkgload-"));
+    writePackage("tone@1.0.0", { name: "tone", version: "1.0.0" }, {
+      "a.md": "a",
+      "b.md": "b",
+    });
+    // Same file twice (one entry), plus a second file (sorted by file).
+    writeFlow(
+      "acme.json",
+      "#[[pkg:tone@^1.0/a.md]] #[[pkg:tone@^1.0/a.md]] #[[pkg:tone@^1.0/b.md]]",
+    );
+
+    const service = createFlowParserService(tmpDir);
+    await service.start();
+    const flow = service.getRegistry().get("acme");
+    await service.stop();
+
+    if (flow === undefined) throw new Error("expected the flow to load");
+    const recorded = (
+      (flow.metadata as Record<string, unknown>).$promptPackageVersions as Array<{
+        name: string;
+        version: string;
+        file: string;
+      }>
+    ).map(({ name, version, file }) => `${name}@${version}/${file}`);
+    expect(recorded).toEqual(["tone@1.0.0/a.md", "tone@1.0.0/b.md"]);
+  });
+
+  test("a package include inside a merged sub-flow is recorded too", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pkgload-"));
+    writePackage("tone", { name: "tone", version: "2.1.0" }, {
+      "style.md": "Be concise.",
+    });
+    fs.writeFileSync(
+      path.join(tmpDir, "guard.json"),
+      JSON.stringify({
+        nodes: [
+          { id: "guard-node", type: "llm", systemPrompt: "#[[pkg:tone@^2/style.md]]" },
+        ],
+        edges: [],
+      }),
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, "parent.json"),
+      JSON.stringify({
+        id: "parent",
+        name: "Parent",
+        metadata: { version: "1.0.0", $include: { subflows: ["guard.json"] } },
+        nodes: [{ id: "router", type: "router" }],
+        edges: [{ source: "router", target: "guard-node" }],
+      }),
+    );
+
+    const service = createFlowParserService(tmpDir);
+    await service.start();
+    const flow = service.getRegistry().get("parent");
+    await service.stop();
+
+    if (flow === undefined) throw new Error("expected the parent flow to load");
+    expect(
+      (flow.metadata as Record<string, unknown>).$promptPackageVersions,
+    ).toEqual([
+      {
+        name: "tone",
+        version: "2.1.0",
+        file: "style.md",
+        sha256: createHash("sha256").update("Be concise.").digest("hex"),
+      },
+    ]);
+  });
+
+  test("a failed package load records nothing — the flow never registers", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pkgload-"));
+    writePackage("tone", { name: "tone", version: "1.0.0" }, { "style.md": "x" });
+    writeFlow("acme.json", "#[[pkg:tone@^9/style.md]]");
+
+    const service = createFlowParserService(tmpDir);
+    await service.start();
+    const flow = service.getRegistry().get("acme");
+    await service.stop();
+
+    expect(flow).toBeUndefined();
   });
 
   test("loose prompt files (#[[file:…]]) keep working next to packages", async () => {

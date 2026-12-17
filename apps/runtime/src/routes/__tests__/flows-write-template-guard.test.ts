@@ -300,6 +300,9 @@ nodes:
         version: "1.0",
         $templateProvenance: { id: "research", version: "1.0.0", sha256: "a".repeat(64) },
         $includeOrigins: { "guard-node": "subflows/x.yaml" },
+        $promptPackageVersions: [
+          { name: "tone", version: "1.0.0", file: "style.md", sha256: "b".repeat(64) },
+        ],
       },
     });
     const res = await app.request(
@@ -310,5 +313,6 @@ nodes:
     const raw = fs.readFileSync(path.join(tmpDir, "instance.yaml"), "utf-8");
     expect(raw).not.toContain("$templateProvenance");
     expect(raw).not.toContain("$includeOrigins");
+    expect(raw).not.toContain("$promptPackageVersions");
   });
 });

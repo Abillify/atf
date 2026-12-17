@@ -14,7 +14,10 @@
 import { createHash } from "node:crypto";
 import { canonicalizeForBundleHash } from "../observability/evidence-bundle.js";
 import type { FlowDefinition } from "../types/flow.js";
-import type { DebugSubflowVersion } from "../types/debug-trace.js";
+import type {
+  DebugPromptPackageVersion,
+  DebugSubflowVersion,
+} from "../types/debug-trace.js";
 
 /** Metadata that never changes behaviour (layout, prose) or is load-time bookkeeping. */
 const NON_BEHAVIOURAL_METADATA = new Set([
@@ -24,10 +27,20 @@ const NON_BEHAVIOURAL_METADATA = new Set([
   "$includeEdgeOrigins",
   "$subflowVersions",
   "$templateProvenance",
+  "$promptPackageVersions",
 ]);
 
 /** Load-time bookkeeping key holding `relPath -> declared sub-flow version`. */
 export const SUBFLOW_VERSIONS_KEY = "$subflowVersions";
+
+/**
+ * Load-time bookkeeping key holding the prompt-package files a `#[[pkg:…]]`
+ * include resolved to (ADR 0075, WS21-T18): an array of
+ * `{ name, version, file, sha256 }`. Written by the parser next to
+ * `$subflowVersions`; excluded from the digest like the other bookkeeping
+ * keys, because the inlined prompt content is already part of the digest.
+ */
+export const PROMPT_PACKAGE_VERSIONS_KEY = "$promptPackageVersions";
 
 /** `sha256:<hex>` over the canonical form of the executed flow definition. */
 export function computeFlowDigest(flow: FlowDefinition): string {
@@ -51,6 +64,37 @@ export function subflowVersionsOf(flow: FlowDefinition): DebugSubflowVersion[] {
       version: typeof version === "string" ? version : null,
     }))
     .sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/**
+ * Prompt-package files the flow included via `#[[pkg:…]]` (ADR 0075,
+ * WS21-T18), each with the version its range resolved to and the SHA-256 of
+ * the file bytes that were inlined. Written by the parser under
+ * {@link PROMPT_PACKAGE_VERSIONS_KEY}; malformed entries are dropped rather
+ * than trusted. Sorted by package name, then file path.
+ */
+export function promptPackageVersionsOf(
+  flow: FlowDefinition,
+): DebugPromptPackageVersion[] {
+  const raw = (flow.metadata as Record<string, unknown> | undefined)?.[
+    PROMPT_PACKAGE_VERSIONS_KEY
+  ];
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (e): e is DebugPromptPackageVersion =>
+        e !== null &&
+        typeof e === "object" &&
+        typeof (e as DebugPromptPackageVersion).name === "string" &&
+        typeof (e as DebugPromptPackageVersion).version === "string" &&
+        typeof (e as DebugPromptPackageVersion).file === "string" &&
+        typeof (e as DebugPromptPackageVersion).sha256 === "string",
+    )
+    .map(({ name, version, file, sha256 }) => ({ name, version, file, sha256 }))
+    .sort(
+      (a, b) =>
+        a.name.localeCompare(b.name) || a.file.localeCompare(b.file),
+    );
 }
 
 /**

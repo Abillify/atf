@@ -138,6 +138,7 @@ import { createRunState, startDebugTrace } from "./run-state.js";
 import { nodeIdOfStateKey } from "./node-instance.js";
 import {
   computeFlowDigest,
+  promptPackageVersionsOf,
   subflowVersionsOf,
   templateProvenanceOf,
 } from "../flow-revision.js";
@@ -757,6 +758,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
     const flowDigest = computeFlowDigest(flowDef);
     const subflowVersions = subflowVersionsOf(flowDef);
     const templateProvenance = templateProvenanceOf(flowDef);
+    const promptPackageVersions = promptPackageVersionsOf(flowDef);
     // Progress is explicitly opt-in per node. This keeps ordinary chat flows
     // unchanged while Deep-Research flows can expose safe, server-authored
     // lifecycle updates instead of provider/model chain-of-thought.
@@ -1062,6 +1064,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       flowDigest,
       subflowVersions,
       templateProvenance,
+      promptPackageVersions,
       ctx,
       messages,
     });

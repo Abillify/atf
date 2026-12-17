@@ -47,6 +47,7 @@ const BOOKKEEPING_KEYS = new Set([
   "$includeOrigins",
   "$includeEdgeOrigins",
   "$subflowVersions",
+  "$promptPackageVersions",
 ]);
 
 export type TemplateWriteDecision =

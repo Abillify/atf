@@ -17,6 +17,7 @@ import type { RequestContext } from "../../types/monitoring.js";
 import { createFlowParserService } from "../flow-parser.js";
 import {
   computeFlowDigest,
+  promptPackageVersionsOf,
   subflowVersionsOf,
   templateProvenanceOf,
 } from "../flow-revision.js";
@@ -93,6 +94,48 @@ describe("templateProvenanceOf", () => {
       version: "1.2.0",
       sha256: "abc123",
     });
+  });
+});
+
+describe("promptPackageVersionsOf", () => {
+  test("returns [] without bookkeeping", () => {
+    expect(promptPackageVersionsOf(base())).toEqual([]);
+    expect(
+      promptPackageVersionsOf(base({ metadata: { $promptPackageVersions: "nope" } })),
+    ).toEqual([]);
+  });
+
+  test("drops malformed entries and sorts by name then file", () => {
+    const f = base({
+      metadata: {
+        $promptPackageVersions: [
+          { name: "tone", version: "1.0.0", file: "b.md", sha256: "bb" },
+          { name: "tone", version: "1.0.0", file: "a.md", sha256: "aa" },
+          { name: "legal", version: "2.0.0", file: "x.md", sha256: "cc" },
+          { name: "broken", version: 1 },
+        ],
+      },
+    });
+    expect(promptPackageVersionsOf(f)).toEqual([
+      { name: "legal", version: "2.0.0", file: "x.md", sha256: "cc" },
+      { name: "tone", version: "1.0.0", file: "a.md", sha256: "aa" },
+      { name: "tone", version: "1.0.0", file: "b.md", sha256: "bb" },
+    ]);
+  });
+
+  test("the bookkeeping key does not change the flow digest", () => {
+    const without = computeFlowDigest(base());
+    const withBookkeeping = computeFlowDigest(
+      base({
+        metadata: {
+          version: "1.0.0",
+          $promptPackageVersions: [
+            { name: "tone", version: "1.0.0", file: "a.md", sha256: "aa" },
+          ],
+        },
+      }),
+    );
+    expect(withBookkeeping).toBe(without);
   });
 });
 
@@ -261,6 +304,68 @@ describe("debug trace revision identity", () => {
     expect(trace?.template_id).toBe("research-assistant");
     expect(trace?.template_version).toBe("1.2.0");
     expect(trace?.template_sha256).toBe("deadbeef");
+  });
+
+  test("prompt-package provenance is recorded next to the digest (WS21-T18)", async () => {
+    const flow = base({
+      id: "pkg-flow",
+      metadata: {
+        version: "1.1.0",
+        $promptPackageVersions: [
+          { name: "tone", version: "1.4.2", file: "de/style.md", sha256: "cafe01" },
+        ],
+      },
+    });
+    const map = new Map([[flow.id, flow]]);
+    const flowRegistry: FlowRegistry = {
+      get: (id) => map.get(id),
+      list: () => [...map.values()],
+    };
+    const debugStore = new InMemoryDebugTraceStore();
+    const engine = createGraphEngine(baseConfig, {
+      flowRegistry,
+      llmProviderFactory: capturingLlm(["ok"], {}),
+    });
+    engine.setDebugStore?.(debugStore);
+    const ctx: RequestContext = { ssoToken: "a.b.c", executionId: "exec-pkg-1" };
+    await engine.executeFlow(
+      "pkg-flow",
+      [{ role: "user", content: "hi" }],
+      ctx,
+      async () => {},
+      async () => {},
+      undefined,
+    );
+    const trace = debugStore.getTrace("exec-pkg-1");
+    expect(trace?.prompt_package_versions).toEqual([
+      { name: "tone", version: "1.4.2", file: "de/style.md", sha256: "cafe01" },
+    ]);
+  });
+
+  test("a flow without package includes omits prompt_package_versions", async () => {
+    const flow = base({ id: "no-pkg-flow" });
+    const map = new Map([[flow.id, flow]]);
+    const flowRegistry: FlowRegistry = {
+      get: (id) => map.get(id),
+      list: () => [...map.values()],
+    };
+    const debugStore = new InMemoryDebugTraceStore();
+    const engine = createGraphEngine(baseConfig, {
+      flowRegistry,
+      llmProviderFactory: capturingLlm(["ok"], {}),
+    });
+    engine.setDebugStore?.(debugStore);
+    const ctx: RequestContext = { ssoToken: "a.b.c", executionId: "exec-nopkg-1" };
+    await engine.executeFlow(
+      "no-pkg-flow",
+      [{ role: "user", content: "hi" }],
+      ctx,
+      async () => {},
+      async () => {},
+      undefined,
+    );
+    const trace = debugStore.getTrace("exec-nopkg-1");
+    expect(trace?.prompt_package_versions).toBeUndefined();
   });
 
   test("a flow without a template omits the template fields", async () => {

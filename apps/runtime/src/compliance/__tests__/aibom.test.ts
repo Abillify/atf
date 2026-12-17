@@ -306,6 +306,57 @@ describe("buildFlowAibom", () => {
     ).toBe(false);
   });
 
+  test("prompt-package provenance becomes a data component per file (WS21-T18)", () => {
+    const flow = sampleFlow();
+    flow.metadata = {
+      ...flow.metadata,
+      $promptPackageVersions: [
+        { name: "tone", version: "1.4.2", file: "de/style.md", sha256: "d".repeat(64) },
+        { name: "tone", version: "1.4.2", file: "de/style.md", sha256: "d".repeat(64) },
+        { name: "legal", version: "2.0.0", file: "x.md", sha256: "e".repeat(64) },
+      ],
+    };
+    const doc = FlowAibomSchema.parse(buildFlowAibom({ flow, timestamp: TS }));
+    const pkgs = doc.components.filter((c) =>
+      c["bom-ref"]?.startsWith("atf:prompt-package:"),
+    );
+    // Duplicates collapse; every resolved file becomes exactly one component.
+    expect(pkgs).toHaveLength(2);
+    const tone = doc.components.find(
+      (c) => c["bom-ref"] === "atf:prompt-package:tone@1.4.2:de/style.md",
+    );
+    expect(tone?.type).toBe("data");
+    expect(tone?.version).toBe("1.4.2");
+    expect(tone?.hashes?.[0]?.alg).toBe("SHA-256");
+    expect(tone?.hashes?.[0]?.content).toBe("d".repeat(64));
+    expect(
+      tone?.properties?.find((p) => p.name === "atf:prompt_package_name")?.value,
+    ).toBe("tone");
+    expect(
+      tone?.properties?.find((p) => p.name === "atf:prompt_package_version")
+        ?.value,
+    ).toBe("1.4.2");
+    expect(
+      tone?.properties?.find((p) => p.name === "atf:prompt_package_file")?.value,
+    ).toBe("de/style.md");
+    const flowDeps = doc.dependencies[0];
+    expect(flowDeps?.dependsOn).toContain(
+      "atf:prompt-package:tone@1.4.2:de/style.md",
+    );
+    expect(flowDeps?.dependsOn).toContain("atf:prompt-package:legal@2.0.0:x.md");
+  });
+
+  test("a flow without package includes has no prompt-package component", () => {
+    const doc = FlowAibomSchema.parse(
+      buildFlowAibom({ flow: sampleFlow(), timestamp: TS }),
+    );
+    expect(
+      doc.components.some((c) =>
+        c["bom-ref"]?.startsWith("atf:prompt-package:"),
+      ),
+    ).toBe(false);
+  });
+
   test("dependencies hang every component off the flow and are complete", () => {
     const doc = FlowAibomSchema.parse(buildFlowAibom({ flow: sampleFlow(), timestamp: TS }));
     expect(doc.dependencies).toHaveLength(1);

@@ -46,6 +46,7 @@ import {
 } from "../observability/evidence-key.js";
 import {
   computeFlowDigest,
+  promptPackageVersionsOf,
   subflowVersionsOf,
   templateProvenanceOf,
 } from "../graph/flow-revision.js";
@@ -424,6 +425,29 @@ export function buildFlowAibom(input: AibomInput): Record<string, unknown> {
     });
   }
   dependsOn.push(...subflowRefs.sort());
+
+  // --- Prompt packages (ADR 0075, WS21-T18): every `#[[pkg:…]]` file the
+  // flow inlined, with the version its range resolved to and the SHA-256 of
+  // the file bytes. Like prompts, the content never travels in the document.
+  const pkgRefs: string[] = [];
+  for (const pkg of promptPackageVersionsOf(flow)) {
+    const ref = `atf:prompt-package:${pkg.name}@${pkg.version}:${pkg.file}`;
+    if (pkgRefs.includes(ref)) continue;
+    pkgRefs.push(ref);
+    components.push({
+      type: "data",
+      name: `prompt-package:${pkg.name}@${pkg.version}/${pkg.file}`,
+      "bom-ref": ref,
+      version: pkg.version,
+      hashes: [{ alg: "SHA-256", content: pkg.sha256 }],
+      properties: [
+        { name: "atf:prompt_package_name", value: pkg.name },
+        { name: "atf:prompt_package_version", value: pkg.version },
+        { name: "atf:prompt_package_file", value: pkg.file },
+      ],
+    });
+  }
+  dependsOn.push(...pkgRefs.sort());
 
   // --- Flow template (ADR 0075, WS21-T08): the template file an instance was
   // expanded from, identified by the SHA-256 of its raw bytes. Like prompts,

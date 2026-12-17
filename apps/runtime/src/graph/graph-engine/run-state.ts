@@ -17,6 +17,7 @@ import type {
   DebugClassifierOutput,
   DebugNodeDiagnostic,
   DebugNodeAttemptContext,
+  DebugPromptPackageVersion,
   DebugSubflowVersion,
 } from "../../types/debug-trace.js";
 import type { DebugTraceStore } from "../../monitoring/debug-trace-store.js";
@@ -223,6 +224,8 @@ export function startDebugTrace(deps: {
   flowDigest?: string | null;
   subflowVersions?: DebugSubflowVersion[];
   templateProvenance?: { id: string; version: string; sha256: string };
+  /** Prompt-package files the flow included via `#[[pkg:…]]` (WS21-T18). */
+  promptPackageVersions?: DebugPromptPackageVersion[];
   ctx: RequestContext;
   messages: ChatMessage[];
 }) {
@@ -234,6 +237,7 @@ export function startDebugTrace(deps: {
     flowDigest,
     subflowVersions,
     templateProvenance,
+    promptPackageVersions,
     ctx,
     messages,
   } = deps;
@@ -253,6 +257,10 @@ export function startDebugTrace(deps: {
               template_version: templateProvenance.version,
               template_sha256: templateProvenance.sha256,
             }
+          : {}),
+        ...(promptPackageVersions !== undefined &&
+        promptPackageVersions.length > 0
+          ? { prompt_package_versions: promptPackageVersions }
           : {}),
         status: "running",
         started_at: new Date().toISOString(),
