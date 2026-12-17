@@ -636,6 +636,9 @@ export function createLlmNodeHandler(
         runtime.setGenAiAttributes?.(node.id, undefined, {
           inputTokens: hit.usage.promptTokens,
           outputTokens: hit.usage.completionTokens,
+          ...(hit.finishReason !== undefined
+            ? { finishReasons: [hit.finishReason] }
+            : {}),
         });
         return { currentNodeId: node.id, messages: [new AIMessage(hit.text)] };
       };
@@ -658,6 +661,9 @@ export function createLlmNodeHandler(
         runtime.setGenAiAttributes?.(node.id, undefined, {
           inputTokens: hit.usage.promptTokens,
           outputTokens: hit.usage.completionTokens,
+          ...(hit.finishReason !== undefined
+            ? { finishReasons: [hit.finishReason] }
+            : {}),
         });
         return { currentNodeId: node.id, messages: [new AIMessage(hit.text)] };
       };

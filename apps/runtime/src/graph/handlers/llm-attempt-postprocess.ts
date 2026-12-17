@@ -1229,6 +1229,11 @@ export async function postprocessAttempt(
         completionTokens: attemptUsage.completionTokens,
         totalTokens: attemptUsage.totalTokens,
       },
+      // The reason of the LAST step is the one that ended the answer, so a
+      // cache hit replays the reason the live call would have reported.
+      ...(attemptUsage.finishReasons.length > 0
+        ? { finishReason: attemptUsage.finishReasons.at(-1) }
+        : {}),
     };
     if (exactCache !== undefined && cacheKeyInput !== undefined) {
       await exactCache.set(cacheKeyInput, cachedValue);
