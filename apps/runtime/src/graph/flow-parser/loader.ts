@@ -409,8 +409,21 @@ async function loadFlowFileAsync(
  * reports in the debug trace. Throws with the validation reason.
  */
 export function resolveFlowFile(filePath: string): FlowDefinition {
-  const raw = parseFlowFile(filePath);
+  let raw: unknown = parseFlowFile(filePath);
   const fileName = path.basename(filePath);
+  // ADR 0075: the same expansion `registerParsedFlow` performs — an `extends`
+  // instance resolves against `<dir>/templates/` before the pipeline, so the
+  // digest, the AI-BOM and the release diff see what the runtime registers.
+  if (typeof raw === "object" && raw !== null && "extends" in raw) {
+    const expansion = loadTemplateRegistry(path.dirname(filePath)).expandInstance(
+      raw as Record<string, unknown>,
+    );
+    if ("errors" in expansion) {
+      throw new Error(`${fileName}: ${expansion.errors.join("; ")}`);
+    }
+    raw = expansion.raw;
+    recordTemplateProvenance(expansion.raw, expansion.provenance);
+  }
   if (typeof raw === "object" && raw !== null) {
     resolveFlowIncludes(raw as Record<string, unknown>, path.dirname(filePath), fileName);
   }
@@ -459,6 +472,31 @@ function isProductionProfile(env: Record<string, string | undefined> = process.e
   } catch {
     return false;
   }
+}
+
+/**
+ * WS21-T08 (ADR 0075 decision 7): record the template an instance was
+ * expanded from in the RUNTIME metadata only — the editable source form is
+ * cloned before this, so the bookkeeping key never travels back into a flow
+ * file. `flow-revision.ts` excludes the key from the flow digest, like
+ * `$subflowVersions`; debug trace and AI-BOM read it there.
+ */
+function recordTemplateProvenance(
+  raw: Record<string, unknown>,
+  templateProvenance: TemplateProvenance,
+): void {
+  const meta =
+    typeof raw.metadata === "object" &&
+    raw.metadata !== null &&
+    !Array.isArray(raw.metadata)
+      ? (raw.metadata as Record<string, unknown>)
+      : {};
+  raw.metadata = meta;
+  meta[TEMPLATE_PROVENANCE_KEY] = {
+    id: templateProvenance.templateId,
+    version: templateProvenance.version,
+    sha256: templateProvenance.sha256,
+  };
 }
 
 /**
@@ -512,25 +550,8 @@ function registerParsedFlow(  raw: unknown,
     }
   }
 
-  // WS21-T08 (ADR 0075 decision 7): record the template an instance was
-  // expanded from in the RUNTIME metadata only — the editable source form
-  // above is cloned before this, so the bookkeeping key never travels back
-  // into a flow file. `flow-revision.ts` excludes the key from the flow
-  // digest, like `$subflowVersions`; debug trace and AI-BOM read it there.
   if (templateProvenance !== undefined && typeof raw === "object" && raw !== null) {
-    const rawObj = raw as Record<string, unknown>;
-    const meta =
-      typeof rawObj.metadata === "object" &&
-      rawObj.metadata !== null &&
-      !Array.isArray(rawObj.metadata)
-        ? (rawObj.metadata as Record<string, unknown>)
-        : {};
-    rawObj.metadata = meta;
-    meta[TEMPLATE_PROVENANCE_KEY] = {
-      id: templateProvenance.templateId,
-      version: templateProvenance.version,
-      sha256: templateProvenance.sha256,
-    };
+    recordTemplateProvenance(raw as Record<string, unknown>, templateProvenance);
   }
 
   const result = validateFlowSource(

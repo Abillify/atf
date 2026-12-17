@@ -50,6 +50,7 @@ import {
   loadModelShortcuts,
   resolveModelShortcuts,
 } from "../src/graph/flow-parser/model-shortcuts.js";
+import { loadTemplateRegistry } from "../src/graph/flow-parser/template-registry.js";
 import {
   ProviderInstancesSchema,
   setProviderRegistry,
@@ -453,7 +454,17 @@ export function validateFlowFile(
 
   const flowsDir = findFlowsDir(filePath);
   const fileName = path.relative(flowsDir, filePath);
-  const source = raw as Record<string, unknown>;
+  let source = raw as Record<string, unknown>;
+  // ADR 0075: mirror the loader — an `extends` instance is expanded against
+  // `<flowsDir>/templates/` before the pipeline, so the CLI validates exactly
+  // what the runtime would register. A failed expansion is this file's error.
+  if ("extends" in source) {
+    const expansion = loadTemplateRegistry(flowsDir).expandInstance(source);
+    if ("errors" in expansion) {
+      return invalidReport(expansion.errors.map((message) => ({ path: "extends", message })));
+    }
+    source = expansion.raw;
+  }
   // A sub-flow node skipped on an ID collision is only a JSON log line in the
   // parser; count it as this file's warning so the summary shows it.
   const includeWarnings: FlowIssue[] = [];
