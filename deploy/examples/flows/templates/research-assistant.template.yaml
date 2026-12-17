@@ -1,0 +1,56 @@
+# Flow template (ADR 0075): one flow family, many customer instances. The
+# instances in the directory above (`acme-research.yaml`,
+# `globex-research.yaml`) extend this file via
+# `extends: { template: "research-assistant@^1.0", params: { ... } }` and are
+# expanded at load time; this file itself is never registered as a flow.
+#
+# A whole-value placeholder keeps its type (`topK: "{{params.top_k}}"` stays an
+# integer); a placeholder embedded in a longer string must be a string or a
+# number. Unknown parameters and unresolved placeholders fail the instance load.
+template:
+  id: research-assistant
+  version: 1.0.0
+  description: >-
+    Retrieve from one collection, then answer from the retrieved chunks only.
+    The per-customer parts are the collection, how many chunks to inject, and
+    the answer tone - everything else is shared.
+  params:
+    # No default: a research assistant without a known collection would read
+    # the wrong store, so every instance must name one.
+    collection:
+      type: string
+      required: true
+    top_k:
+      type: integer
+      default: 6
+      minimum: 1
+      maximum: 20
+    tone:
+      type: string
+      default: neutral
+      enum: [neutral, concise, formal]
+
+flow:
+  name: Research Assistant
+  description: >-
+    Grounded answer over one Search collection, generated from the
+    research-assistant template.
+  dataClasses:
+    - internal
+  nodes:
+    - id: retrieve
+      type: retrieval
+      label: Grounding
+      config:
+        collection: "{{params.collection}}"
+        topK: "{{params.top_k}}"
+    - id: answer
+      type: llm
+      label: Answer from sources
+      systemPrompt: >-
+        Answer using only the retrieved sources. Cite them with bracketed
+        numbers such as [1]; if they do not contain the answer, say so.
+        Tone: {{params.tone}}.
+  edges:
+    - source: retrieve
+      target: answer

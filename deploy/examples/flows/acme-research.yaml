@@ -1,0 +1,14 @@
+# Template instance (ADR 0075): the whole file is the per-customer difference.
+# The flow body comes from `templates/research-assistant.template.yaml`; the
+# range picks the highest template version that satisfies it, and every
+# parameter not passed here uses its declared default (`top_k: 6`,
+# `tone: neutral`).
+
+id: acme-research
+name: ACME Research Assistant
+metadata:
+  version: 1.0.0
+extends:
+  template: research-assistant@^1.0
+  params:
+    collection: acme_handbook
