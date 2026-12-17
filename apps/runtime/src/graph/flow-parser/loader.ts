@@ -40,6 +40,7 @@ import {
   loadTemplateRegistry,
   type TemplateRegistry,
 } from "./template-registry.js";
+import { loadPromptPackageRegistry } from "./prompt-package-registry.js";
 import {
   isTemplateFileName,
   TEMPLATE_PROVENANCE_KEY,
@@ -624,6 +625,8 @@ class FlowParserServiceImpl implements FlowParserService {
   private templateRegistry: TemplateRegistry | null = null;
   /** Template files currently recorded as broken, for ledger cleanup. */
   private templateProblemFiles = new Set<string>();
+  /** Prompt package manifests currently recorded as broken (ADR 0075). */
+  private promptPackageProblemFiles = new Set<string>();
 
   constructor(
     private readonly flowsDir: string,
@@ -654,6 +657,25 @@ class FlowParserServiceImpl implements FlowParserService {
     }
     this.templateProblemFiles = current;
     this.templateRegistry = registry;
+  }
+
+  /**
+   * Report broken prompt-package manifests (ADR 0075, WS21-T17) in the
+   * load-failure ledger, mirroring {@link refreshTemplates}. The include
+   * resolution itself scans lazily; this only surfaces WHY a package is
+   * unusable (a broken manifest) instead of leaving flows to report
+   * "package not found" without a cause.
+   */
+  private refreshPromptPackages(): void {
+    const registry = loadPromptPackageRegistry(this.flowsDir);
+    const current = new Set(registry.problems.map((p) => p.fileName));
+    for (const name of this.promptPackageProblemFiles) {
+      if (!current.has(name)) clearFlowLoadFailure(name);
+    }
+    for (const problem of registry.problems) {
+      logValidationError(problem.fileName, problem.reason);
+    }
+    this.promptPackageProblemFiles = current;
   }
 
   /**
@@ -702,6 +724,8 @@ class FlowParserServiceImpl implements FlowParserService {
 
     // Templates must exist before the first instance loads (ADR 0075).
     this.refreshTemplates();
+    // Broken package manifests are reported up front, like broken templates.
+    this.refreshPromptPackages();
 
     // Load all existing flow files, skipping reserved names
     const files = fs.readdirSync(this.flowsDir);
@@ -753,6 +777,9 @@ class FlowParserServiceImpl implements FlowParserService {
           relToFlowsDir.startsWith(`subflows${path.sep}`));
 
       if (isIncludeFile) {
+        // A changed file under prompts/ may be a package manifest: refresh the
+        // package ledger before re-validating (ADR 0075, WS21-T17).
+        this.refreshPromptPackages();
         this._reloadAllFlows();
         return;
       }
@@ -860,6 +887,8 @@ class FlowParserServiceImpl implements FlowParserService {
           relToFlowsDir.startsWith(`subflows${path.sep}`));
       if (isIncludeFile) {
         // A removed include can break the flows that use it: re-validate all.
+        // A removed package manifest also clears its ledger entry (ADR 0075).
+        this.refreshPromptPackages();
         this._reloadAllFlows();
         this.options.onFlowChange?.();
         return;

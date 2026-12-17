@@ -21,6 +21,15 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { FlowDefinition } from "../../types/flow.js";
 import { parseFlowFile } from "../../util/parse-flow-file.js";
+import {
+  PKG_INCLUDE_RE,
+  parsePkgRef,
+  resolvePkgInclude,
+} from "./prompt-package.js";
+import {
+  loadPromptPackageRegistry,
+  type PromptPackageRegistry,
+} from "./prompt-package-registry.js";
 
 // ---------------------------------------------------------------------------
 // Prompt File Includes
@@ -33,9 +42,61 @@ import { parseFlowFile } from "../../util/parse-flow-file.js";
 const PROMPT_INCLUDE_RE = /#\[\[file:([^\]]+)\]\]/g;
 
 /**
+ * Resolves `#[[pkg:<name>@<range>/<file>]]` markers inside a single string
+ * (ADR 0075, WS21-T17). Unlike `#[[file:…]]`, a package include is an
+ * explicit versioned dependency: an unknown package, an unsatisfied range,
+ * a missing file or a path escaping the package throws a
+ * {@link FlowIncludeError} — the flow does not load with silently dropped
+ * prompt content (fail-closed). Nested markers in the loaded file resolve
+ * recursively up to `maxDepth`.
+ */
+function resolvePkgString(
+  text: string,
+  flowsDir: string,
+  packages: () => PromptPackageRegistry,
+  fileName: string,
+  depth: number,
+  maxDepth: number,
+): string {
+  if (depth > maxDepth) return text;
+  return text.replace(PKG_INCLUDE_RE, (_match, body: string) => {
+    const ref = parsePkgRef(body);
+    if ("error" in ref) throw new FlowIncludeError(ref.error);
+    const registry = packages();
+    const resolved = resolvePkgInclude(
+      ref,
+      registry.available(),
+      (name, version) => registry.get(name, version),
+      (dir, ...parts) => path.resolve(dir, ...parts),
+      (p) => path.normalize(p),
+    );
+    if ("error" in resolved) throw new FlowIncludeError(resolved.error);
+    let included: string;
+    try {
+      included = fs.readFileSync(resolved.filePath, "utf-8");
+    } catch (err) {
+      throw new FlowIncludeError(
+        `prompt package file "${ref.file}" of "${ref.name}@${resolved.pkg.manifest.version}" could not be read: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+    return resolvePromptString(
+      included,
+      flowsDir,
+      fileName,
+      depth + 1,
+      maxDepth,
+      packages,
+    );
+  });
+}
+
+/**
  * Resolves `#[[file:<relPath>]]` markers inside a single string.
  * `relPath` is resolved relative to `flowsDir`.
  * Nested includes in the loaded file are resolved recursively up to `maxDepth`.
+ * Package markers (`#[[pkg:…]]`) resolve first, against `packages`.
  */
 function resolvePromptString(
   text: string,
@@ -43,9 +104,11 @@ function resolvePromptString(
   fileName: string,
   depth: number,
   maxDepth: number,
+  packages: () => PromptPackageRegistry,
 ): string {
   if (depth > maxDepth) return text;
-  return text.replace(PROMPT_INCLUDE_RE, (_match, relPath: string) => {
+  const withPkgs = resolvePkgString(text, flowsDir, packages, fileName, depth, maxDepth);
+  return withPkgs.replace(PROMPT_INCLUDE_RE, (_match, relPath: string) => {
     const absPath = path.resolve(flowsDir, relPath.trim());
     try {
       const included = fs.readFileSync(absPath, "utf-8");
@@ -55,6 +118,7 @@ function resolvePromptString(
         relPath.trim(),
         depth + 1,
         maxDepth,
+        packages,
       );
     } catch (err) {
       process.stderr.write(
@@ -82,6 +146,13 @@ function resolvePromptIncludes(
 ): void {
   const nodes = raw.nodes;
   if (!Array.isArray(nodes)) return;
+  // The package registry is scanned lazily and memoised for this flow file:
+  // a flow with no `#[[pkg:…]]` marker (direct or nested in a `file:` include)
+  // never touches `prompts/`, so existing flows are completely unaffected. The
+  // per-dir mtime cache inside the registry keeps repeated scans cheap.
+  let packagesCache: PromptPackageRegistry | undefined;
+  const packages = (): PromptPackageRegistry =>
+    (packagesCache ??= loadPromptPackageRegistry(flowsDir));
   for (const node of nodes) {
     if (typeof node !== "object" || node === null) continue;
     const n = node as Record<string, unknown>;
@@ -93,6 +164,7 @@ function resolvePromptIncludes(
         fileName,
         0,
         5,
+        packages,
       );
     }
 
@@ -108,6 +180,7 @@ function resolvePromptIncludes(
             fileName,
             0,
             5,
+            packages,
           );
         }
       }
