@@ -10,7 +10,7 @@
 import { describe, test, expect } from "bun:test";
 import { createFlowSpanManager } from "../graph-engine/spans.js";
 import { createTracer } from "../../observability/tracing.js";
-import type { SpanContext } from "../../observability/tracing.js";
+import type { Span, SpanContext, Tracer } from "../../observability/tracing.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -24,6 +24,57 @@ function noopTracer() {
 /** Creates a real (enabled) tracer without an endpoint (logs spans only). */
 function enabledTracer() {
   return createTracer({ tracingEnabled: true, otelServiceName: "test" });
+}
+
+interface StartedSpan {
+  name: string;
+  attributes: Record<string, string | number | boolean>;
+}
+
+/**
+ * A minimal enabled tracer that records every `startSpan` call (name and
+ * initial attributes) without exporting. Used to assert span naming.
+ */
+function recordingTracer(): {
+  tracer: Tracer;
+  started: StartedSpan[];
+} {
+  const started: StartedSpan[] = [];
+  let counter = 0;
+  const ctx = (id: number): SpanContext => ({
+    traceId: "a".repeat(31) + id.toString(16),
+    spanId: "b".repeat(15) + id.toString(16),
+    sampled: true,
+  });
+  const tracer: Tracer = {
+    enabled: true,
+    startSpan(name, opts) {
+      counter += 1;
+      const attributes: Record<string, string | number | boolean> = {
+        ...(opts?.attributes ?? {}),
+      };
+      started.push({ name, attributes });
+      const self: Span = {
+        spanContext: () => ctx(counter),
+        setAttribute(key, value) {
+          attributes[key] = value;
+          return self;
+        },
+        setAttributes(attrs) {
+          Object.assign(attributes, attrs);
+          return self;
+        },
+        setStatus: () => self,
+        recordException: () => self,
+        updateName: () => self,
+        end: () => {},
+      };
+      return self;
+    },
+    flush: () => Promise.resolve(),
+    shutdown: () => Promise.resolve(),
+  };
+  return { tracer, started };
 }
 
 // ---------------------------------------------------------------------------
@@ -187,12 +238,104 @@ describe("FlowSpanManager", () => {
     });
 
     // Should not throw when passing extra attributes.
-    const span = mgr.startNodeSpan("node-typed", {
-      "aiperator.node_type": "llm",
-    });
+    const span = mgr.startNodeSpan(
+      "node-typed",
+      { nodeType: "llm" },
+      { "aiperator.node_type": "llm" },
+    );
     expect(span).toBeDefined();
 
     mgr.endNodeSpan("node-typed", "ok");
+    mgr.endFlow("ok");
+  });
+
+  // -------------------------------------------------------------------------
+  // Span names after the OTel GenAI conventions (ADR 0076, WS22-T02a)
+  // -------------------------------------------------------------------------
+
+  test("flow span is named invoke_workflow with operation/agent attributes", () => {
+    const { tracer, started } = recordingTracer();
+    const mgr = createFlowSpanManager(tracer, {
+      flowId: "support-flow",
+      executionId: "exec-names",
+    });
+
+    expect(started[0]?.name).toBe("invoke_workflow support-flow");
+    expect(started[0]?.attributes["gen_ai.operation.name"]).toBe(
+      "invoke_workflow",
+    );
+    expect(started[0]?.attributes["gen_ai.agent.name"]).toBe("support-flow");
+    // Rename-stable attributes are unchanged (D-15: no legacy name anywhere).
+    expect(started[0]?.attributes["aiperator.flow_id"]).toBe("support-flow");
+
+    mgr.endFlow("ok");
+  });
+
+  test("node span names follow the ADR 0076 type table", () => {
+    const { tracer, started } = recordingTracer();
+    const mgr = createFlowSpanManager(tracer, {
+      flowId: "f",
+      executionId: "e",
+    });
+
+    mgr.startNodeSpan("agent", { nodeType: "agent-harness" });
+    mgr.startNodeSpan("loop", { nodeType: "llm", tools: ["crm/lookup"] });
+    mgr.startNodeSpan("plain", { nodeType: "llm" });
+    mgr.startNodeSpan("classify", { nodeType: "classifier" });
+    mgr.startNodeSpan("call", { nodeType: "tool", tools: ["crm/lookup"] });
+    mgr.startNodeSpan("search", { nodeType: "retrieval" });
+    mgr.startNodeSpan("planner", { nodeType: "plan" });
+    mgr.startNodeSpan("branch", { nodeType: "router" });
+    mgr.startNodeSpan("custom", { nodeType: "acme-handler" });
+    mgr.startNodeSpan("unknown-type");
+
+    // started[0] is the flow span; the node spans follow in call order.
+    expect(started.slice(1).map((s) => s.name)).toEqual([
+      "invoke_agent f/agent",
+      "invoke_agent f/loop",
+      "llm plain",
+      "classifier classify",
+      "execute_tool crm/lookup",
+      "retrieval",
+      "plan planner",
+      "router branch",
+      "acme-handler custom",
+      "node unknown-type",
+    ]);
+
+    // Structural containers (plain llm, classifier, router) carry no
+    // gen_ai.operation.name — GenAI backends must not count them as calls.
+    const byName = new Map(started.map((s) => [s.name, s.attributes]));
+    expect(byName.get("llm plain")?.["gen_ai.operation.name"]).toBeUndefined();
+    expect(
+      byName.get("classifier classify")?.["gen_ai.operation.name"],
+    ).toBeUndefined();
+    expect(byName.get("invoke_agent f/loop")?.["gen_ai.agent.name"]).toBe(
+      "f/loop",
+    );
+    expect(byName.get("execute_tool crm/lookup")?.["gen_ai.tool.name"]).toBe(
+      "crm/lookup",
+    );
+    expect(byName.get("retrieval")?.["gen_ai.operation.name"]).toBe(
+      "retrieval",
+    );
+    // aiperator.node_id stays the rename-stable grouping filter.
+    expect(byName.get("retrieval")?.["aiperator.node_id"]).toBe("search");
+
+    mgr.endFlow("ok");
+  });
+
+  test("tool node without declared tools falls back to the node id", () => {
+    const { tracer, started } = recordingTracer();
+    const mgr = createFlowSpanManager(tracer, {
+      flowId: "f",
+      executionId: "e",
+    });
+
+    mgr.startNodeSpan("lookup", { nodeType: "tool" });
+    expect(started[1]?.name).toBe("execute_tool lookup");
+
+    mgr.endNodeSpan("lookup", "ok");
     mgr.endFlow("ok");
   });
 

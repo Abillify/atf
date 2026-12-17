@@ -327,16 +327,16 @@ export function createNodeLifecycle(deps: {
       nodeSequences.set(stateKey, st.nodeSequence);
 
       const nodeType = nodeTypes.get(nodeId);
-      const progress = (
-        resolvedFlow.nodes.find((node) => node.id === nodeId)?.config as
-          | {
-              progress?: {
-                start?: unknown;
-                complete?: unknown;
-                error?: unknown;
-              };
-            }
-          | undefined
+      const flowNode = resolvedFlow.nodes.find((node) => node.id === nodeId);
+      const progress = (flowNode?.config as
+        | {
+            progress?: {
+              start?: unknown;
+              complete?: unknown;
+              error?: unknown;
+            };
+          }
+        | undefined
       )?.progress;
       const progressStart =
         typeof progress?.start === "string" && progress.start.trim().length > 0
@@ -356,7 +356,10 @@ export function createNodeLifecycle(deps: {
                   : "⚙️";
         void emitReasoningStep(`${icon} ${label}…\n`);
       }
-      spanManager.startNodeSpan(nodeId);
+      spanManager.startNodeSpan(nodeId, {
+        ...(nodeType !== undefined ? { nodeType } : {}),
+        ...(flowNode?.tools !== undefined ? { tools: flowNode.tools } : {}),
+      });
       // Live progress in the debug trace: register the node as "running" the
       // moment it starts, so GET /monitoring/debug/:id shows what a long run
       // is doing right now instead of only the nodes that already finished.

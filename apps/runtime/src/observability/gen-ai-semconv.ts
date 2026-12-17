@@ -32,6 +32,13 @@ export const GEN_AI_ATTRS = {
   /** `gen_ai.provider.name`: the current name of the attribute `gen_ai.system` carried. */
   providerName: "gen_ai.provider.name",
   operationName: "gen_ai.operation.name",
+  /** `gen_ai.agent.name`: stable, low-cardinality agent identifier
+   *  (`<flowId>` on the flow span, `<flowId>/<nodeId>` on agent nodes).
+   *  `gen_ai.agent.id` is not set — ATF agents have no provider-assigned id
+   *  and the attribute does not belong on internal spans (ADR 0076). */
+  agentName: "gen_ai.agent.name",
+  /** `gen_ai.tool.name`: the MCP tool ref (`server/tool`) a tool span names. */
+  toolName: "gen_ai.tool.name",
   requestModel: "gen_ai.request.model",
   requestTemperature: "gen_ai.request.temperature",
   requestMaxTokens: "gen_ai.request.max_tokens",

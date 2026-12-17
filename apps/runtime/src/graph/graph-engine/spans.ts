@@ -11,6 +11,13 @@
  */
 
 import type { Tracer, Span, SpanContext } from "../../observability/tracing.js";
+import {
+  flowSpanNaming,
+  nodeSpanNaming,
+  type NodeSpanInfo,
+} from "./span-names.js";
+
+export type { NodeSpanInfo };
 
 // ---------------------------------------------------------------------------
 // Types
@@ -40,9 +47,16 @@ export interface NodeSpanAttributes {
  *   flow span (root or child of caller trace)
  *     └── node span per node transition
  *
+ * Span names follow the OpenTelemetry GenAI conventions (ADR 0076): the flow
+ * span is `invoke_workflow <flowId>`, node spans are named per node type
+ * (`invoke_agent <flowId>/<nodeId>`, `execute_tool <server/tool>`,
+ * `retrieval`, `plan <nodeId>`, `<type> <nodeId>`). The mapping lives in
+ * `span-names.ts`; `aiperator.*` attributes are unchanged and remain the
+ * rename-stable filter for dashboards.
+ *
  * Usage:
  *   const mgr = createFlowSpanManager(tracer, opts);
- *   mgr.startNodeSpan(nodeId);           // on node entry
+ *   mgr.startNodeSpan(nodeId, { nodeType }); // on node entry
  *   mgr.getNodeSpan(nodeId);             // access mid-execution
  *   mgr.endNodeSpan(nodeId, "ok");       // on success
  *   mgr.endNodeSpan(nodeId, "error", m); // on failure
@@ -52,9 +66,14 @@ export interface FlowSpanManager {
   /** The top-level flow span's context for child propagation. */
   readonly flowSpanContext: SpanContext;
 
-  /** Starts a child span for a node transition. */
+  /**
+   * Starts a child span for a node transition. The node type and its tool
+   * refs determine the span name per ADR 0076 (see `span-names.ts`); omit
+   * them only where they are genuinely unknown (structural `node <nodeId>`).
+   */
   startNodeSpan(
     nodeId: string,
+    info?: NodeSpanInfo,
     attributes?: Record<string, string | number | boolean>,
   ): Span;
 
@@ -96,7 +115,8 @@ class FlowSpanManagerImpl implements FlowSpanManager {
   constructor(tracer: Tracer, opts: FlowSpanOptions) {
     this.tracer = tracer;
     this.flowId = opts.flowId;
-    this.flowSpan = tracer.startSpan(`flow ${opts.flowId}`, {
+    const naming = flowSpanNaming(opts.flowId);
+    this.flowSpan = tracer.startSpan(naming.name, {
       kind: "internal",
       ...(opts.parentContext !== undefined
         ? { parent: opts.parentContext }
@@ -107,6 +127,7 @@ class FlowSpanManagerImpl implements FlowSpanManager {
         ...(opts.tenantId !== undefined
           ? { "aiperator.tenant_id": opts.tenantId }
           : {}),
+        ...naming.attributes,
       },
     });
   }
@@ -117,14 +138,17 @@ class FlowSpanManagerImpl implements FlowSpanManager {
 
   startNodeSpan(
     nodeId: string,
+    info?: NodeSpanInfo,
     attributes?: Record<string, string | number | boolean>,
   ): Span {
-    const span = this.tracer.startSpan(`node ${nodeId}`, {
+    const naming = nodeSpanNaming(this.flowId, nodeId, info ?? {});
+    const span = this.tracer.startSpan(naming.name, {
       kind: "internal",
       parent: this.flowSpan.spanContext(),
       attributes: {
         "aiperator.flow_id": this.flowId,
         "aiperator.node_id": nodeId,
+        ...naming.attributes,
         ...(attributes ?? {}),
       },
     });
