@@ -873,6 +873,8 @@ export async function buildAiTools(
           outboundArgs,
           ctx,
           opts?.signal,
+          toolSpan,
+          node.id,
         );
         outboundArgs = contextualized.args;
         await opts?.onEffectiveToolArgs?.(
@@ -1354,6 +1356,8 @@ export async function buildAiTools(
             content,
             ctx,
             opts?.signal,
+            toolSpan,
+            node.id,
           );
           // Search labels its stored text itself; a `suspected` label taints the
           // run even when the runtime's own regex scan misses the payload.

@@ -3,6 +3,7 @@
 
 import type { McpWrapperService } from "../mcp/mcp-wrapper.js";
 import type { RequestContext } from "../types/monitoring.js";
+import type { ToolSpanRunner } from "./graph-engine/tool-spans.js";
 
 export interface ToolContextStage {
   match: string[];
@@ -144,17 +145,34 @@ async function retrieve(
   ctx: RequestContext,
   signal: AbortSignal | undefined,
   result?: unknown,
+  /**
+   * `execute_tool` span runner (WS-22 / ADR 0076): the context-retrieval
+   * helper is one of the four span-less MCP dispatch paths, so its own
+   * `callTool` gets a span of its own (nested under the caller's span when
+   * the caller has one). Absent → no span, unchanged behavior.
+   */
+  toolSpan?: ToolSpanRunner,
+  nodeId?: string,
 ): Promise<unknown> {
-  return (await mcp.callTool(
-    config.server,
-    config.tool,
-    {
-      ...stageConfig.arguments,
-      query: render(stageConfig.queryTemplate, toolRef, args, result, stageConfig.maxResultChars),
-    },
-    ctx,
-    signal !== undefined ? { signal } : undefined,
-  )).content;
+  const call = async () =>
+    (
+      await mcp.callTool(
+        config.server,
+        config.tool,
+        {
+          ...stageConfig.arguments,
+          query: render(stageConfig.queryTemplate, toolRef, args, result, stageConfig.maxResultChars),
+        },
+        ctx,
+        signal !== undefined ? { signal } : undefined,
+      )
+    ).content;
+  return toolSpan !== undefined && nodeId !== undefined
+    ? await toolSpan.run(
+        { toolRef: `${config.server}/${config.tool}`, nodeId },
+        call,
+      )
+    : await call();
 }
 
 export async function enrichToolArguments(
@@ -164,11 +182,13 @@ export async function enrichToolArguments(
   args: Record<string, unknown>,
   ctx: RequestContext,
   signal?: AbortSignal,
+  toolSpan?: ToolSpanRunner,
+  nodeId?: string,
 ): Promise<{ args: Record<string, unknown>; evidence?: unknown }> {
   const pre = config?.pre;
   if (config === undefined || pre === undefined || !pre.match.some((pattern) => matches(pattern, toolRef)) || toolRef === `${config.server}/${config.tool}`) return { args };
   try {
-    const evidence = await retrieve(mcp, config, pre, toolRef, args, ctx, signal);
+    const evidence = await retrieve(mcp, config, pre, toolRef, args, ctx, signal, undefined, toolSpan, nodeId);
     const handle = extractEvidenceHandle(evidence);
     if (pre.handleArgument !== undefined && handle === undefined && pre.required) throw new Error("VectorSearch returned no evidence handle");
     return {
@@ -189,11 +209,13 @@ export async function groundToolResult(
   result: unknown,
   ctx: RequestContext,
   signal?: AbortSignal,
+  toolSpan?: ToolSpanRunner,
+  nodeId?: string,
 ): Promise<unknown> {
   const post = config?.post;
   if (config === undefined || post === undefined || !post.match.some((pattern) => matches(pattern, toolRef)) || toolRef === `${config.server}/${config.tool}`) return result;
   try {
-    const evidence = await retrieve(mcp, config, post, toolRef, args, ctx, signal, result);
+    const evidence = await retrieve(mcp, config, post, toolRef, args, ctx, signal, result, toolSpan, nodeId);
     if (!post.appendEvidence) return result;
     return { result, evidence, evidenceHandle: extractEvidenceHandle(evidence) };
   } catch (error) {

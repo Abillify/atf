@@ -524,6 +524,8 @@ export function createToolNodeHandler(
             args,
             runtime.ctx,
             runtime.signal,
+            runtime.toolSpan,
+            node.id,
           );
           const callArgs = contextualized.args;
           // Report the final server-bound args so the live graph and the
@@ -654,6 +656,8 @@ export function createToolNodeHandler(
             result.content,
             runtime.ctx,
             runtime.signal,
+            runtime.toolSpan,
+            node.id,
           );
           // The Search service scans stored text itself and labels its
           // responses; a `suspected` label taints the run even when the
