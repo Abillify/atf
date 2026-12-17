@@ -61,6 +61,10 @@ export function createRateLimiter(options: {
               {},
               "rate limiter backed by shared Redis store",
             ),
+          // Resolve `redis` from this app's node_modules — the kit's own
+          // bare import fails in images where dependencies live under
+          // apps/search (ERR_MODULE_NOT_FOUND).
+          importRedis: () => import("redis"),
         })
       : null;
   const limiter = createRateLimitMiddleware({

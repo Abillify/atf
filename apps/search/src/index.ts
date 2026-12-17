@@ -303,6 +303,10 @@ export function createApp(
           redisUrl: config.rateLimitRedisUrl,
           onError: (err) =>
             logger.warn({ error: String(err) }, "DPoP replay store error"),
+          // Resolve `redis` from this app's node_modules — the kit's own
+          // bare import fails in images where dependencies live under
+          // apps/search (ERR_MODULE_NOT_FOUND).
+          importRedis: () => import("redis"),
         })
       : createMemoryDpopReplayCache();
 

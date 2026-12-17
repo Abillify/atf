@@ -312,12 +312,26 @@ describe("memory replay cache", () => {
 describe("redis replay cache", () => {
   it("maps SET NX results to fresh/replay", async () => {
     const calls: { key: string; px: number }[] = [];
-    let issued = false;
+    // Mirrors the real `redis` client: the options-object form maps its keys
+    // onto the command arguments, so only the uppercase NX/PX are flags. A
+    // lowercase `nx` is sent as an unknown argument and ignored — the SET then
+    // overwrites and reports "OK" every time, which would silently disable
+    // replay detection. Asserting on the uppercase shape is the regression
+    // guard for that (prod incident 2026-12-17).
+    const stored = new Map<string, string>();
     const client = {
-      async set(key: string, _value: string, options: { nx: true; px: number }) {
-        calls.push({ key, px: options.px });
-        if (issued) return null;
-        issued = true;
+      async set(
+        key: string,
+        value: string,
+        options: { NX: true; PX: number },
+      ): Promise<unknown> {
+        calls.push({ key, px: options.PX });
+        if (options.NX !== true) {
+          stored.set(key, value);
+          return "OK";
+        }
+        if (stored.has(key)) return null;
+        stored.set(key, value);
         return "OK";
       },
     };

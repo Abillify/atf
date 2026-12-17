@@ -142,6 +142,10 @@ export async function buildApp(
           keyPrefix: `${transactionConfig.redisPrefix ?? "mcpgate:transaction:"}dpop:jti:`,
           onError: (err) =>
             logger.warn("DPoP replay store error", { error: String(err) }),
+          // Resolve `redis` from this app's node_modules: the Gate image
+          // installs dependencies under apps/gate, where the kit's own
+          // bare import would fail with ERR_MODULE_NOT_FOUND.
+          importRedis: () => import("redis"),
         })
       : createMemoryDpopReplayCache();
   const transactionFabric = new TransactionFabric(

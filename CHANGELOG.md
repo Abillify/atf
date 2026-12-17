@@ -99,6 +99,30 @@ releases:
   and enforced by the release process. The section on leaving the list now
   names the reference evidence pack as the evidence for criteria 1 and 3.
 
+### Fixed
+
+- **Security-kit / Gate / Search / Extract**: the lazy Redis factories
+  (`createLazyRedisDpopReplayCache`, `createLazyRedisRateLimitBackend`) load
+  the `redis` package with a bare dynamic import, which resolves relative to
+  the kit's own source. In the container images — where `bun install --filter`
+  installs app dependencies under the app's `node_modules` — that resolution
+  fails even though `redis` ships in the image, so every DPoP proof
+  verification answered "the \"redis\" package is not installed" and every
+  transaction-enforced tool call failed (prod incident 2026-12-17: all Taiga
+  tool calls on the 0.39.0 Gate). Both factories take an optional
+  `importRedis` loader; the Gate, Search and Extract now pass a thunk defined
+  in their own code so resolution starts at the caller's module URL. The
+  default stays the bare import for single-package installs.
+- **Security-kit**: the Redis DPoP replay cache called `SET` with the option
+  keys `{ nx, px }`. The `redis` package maps the options-object keys onto the
+  command arguments, so the lowercase form is not the NX flag — it is silently
+  dropped, every `SET` overwrote, and the replay cache reported every proof as
+  fresh: replay detection was inactive whenever the Redis backend was in use.
+  The call and the `RedisSetNxClient` shape now use the uppercase `NX`/`PX`
+  the client understands (the Gate's approval and webhook replay stores
+  already did), and the unit-test fake mirrors the real argument mapping
+  instead of ignoring the options.
+
 ## [0.39.0] - 2026-12-16
 
 ### Compatible with

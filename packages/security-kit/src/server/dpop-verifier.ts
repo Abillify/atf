@@ -156,12 +156,19 @@ export function createMemoryDpopReplayCache(
   };
 }
 
-/** Structural shape of the `redis` client calls the replay backend needs (v4/v5). */
+/**
+ * Structural shape of the `redis` client calls the replay backend needs
+ * (v4/v5/v6). The option keys are the uppercase Redis argument names, which is
+ * what the `redis` package's options-object form expects: it maps the keys of
+ * the options object straight onto the command, so `{ nx: true }` is NOT the
+ * NX flag — it is silently dropped and the `SET` overwrites unconditionally,
+ * which would make the replay cache accept every replay.
+ */
 export interface RedisSetNxClient {
   set(
     key: string,
     value: string,
-    options: { nx: true; px: number },
+    options: { NX: true; PX: number },
   ): Promise<unknown>;
 }
 
@@ -198,8 +205,8 @@ export function createRedisDpopReplayCache(
       const ttlMs = Math.max(expiresAtMs - Date.now(), 1);
       try {
         const result = await client.set(`${keyPrefix}${jti}`, "1", {
-          nx: true,
-          px: ttlMs,
+          NX: true,
+          PX: ttlMs,
         });
         // redis v4/v5 resolve to "OK" when the key was absent, null when it existed.
         return result === "OK";
@@ -219,6 +226,17 @@ export interface LazyRedisDpopReplayCacheOptions extends RedisDpopReplayCacheOpt
   redisUrl: string;
   /** Called once after the client connects successfully. */
   onConnect?: () => void;
+  /**
+   * Loader for the `redis` package. The kit keeps no dependency on it, so the
+   * default bare `import("redis")` resolves relative to THIS file — which
+   * fails in container images that install app dependencies into the app's
+   * own `node_modules` (e.g. the Gate image, where `redis` lives under
+   * `apps/gate/node_modules` and is unreachable from
+   * `packages/security-kit`). Services in that layout must pass a thunk
+   * defined in their own code — `importRedis: () => import("redis")` — so
+   * resolution starts at the caller's module URL instead.
+   */
+  importRedis?: () => Promise<unknown>;
 }
 
 export interface DpopReplayCacheWithClose extends DpopReplayCache {
@@ -230,7 +248,9 @@ export interface DpopReplayCacheWithClose extends DpopReplayCache {
  * Redis replay cache that connects lazily (first `remember()`), mirroring
  * {@link createLazyRedisRateLimitBackend}: server construction stays
  * synchronous and startup does not hard-depend on Redis. The `redis` package
- * is imported by name so the kit keeps no dependency on it.
+ * is imported by name so the kit keeps no dependency on it — see
+ * {@link LazyRedisDpopReplayCacheOptions.importRedis} for why services in
+ * monorepo container images must pass their own loader.
  */
 export function createLazyRedisDpopReplayCache(
   options: LazyRedisDpopReplayCacheOptions,
@@ -243,7 +263,9 @@ export function createLazyRedisDpopReplayCache(
         const redisName = "redis";
         let redisMod: RedisModuleLike;
         try {
-          redisMod = (await import(redisName)) as unknown as RedisModuleLike;
+          redisMod = (await (options.importRedis
+            ? options.importRedis()
+            : import(redisName))) as unknown as RedisModuleLike;
         } catch {
           throw new Error(
             `A Redis DPoP replay cache is configured but the "${redisName}" package is not installed. Install it with: bun add redis`,
