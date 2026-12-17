@@ -22,6 +22,11 @@
 import { z } from "zod";
 import { compareSemVer, RELEASE_SEMVER_RE } from "../../eval/flow-release.js";
 import { applyIncludePatches } from "./normalize.js";
+import { TEMPLATE_ID_RE } from "./template-id.js";
+
+// Re-exported for existing importers; the definition lives in the leaf
+// module `template-id.ts` (see the note there about the import cycle).
+export { TEMPLATE_ID_RE };
 
 // ---------------------------------------------------------------------------
 // Error type
@@ -52,9 +57,6 @@ export const TEMPLATE_PARAM_TYPES = [
   "string[]",
 ] as const;
 export type TemplateParamType = (typeof TEMPLATE_PARAM_TYPES)[number];
-
-/** Template ids are lowercase, file-name safe and must not contain `@`. */
-export const TEMPLATE_ID_RE = /^[a-z][a-z0-9._-]*$/;
 
 /**
  * One declared parameter. `required: true` together with `default` is a

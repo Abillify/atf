@@ -27,7 +27,14 @@
 
 import { z } from "zod";
 import { RELEASE_SEMVER_RE } from "../../eval/flow-release.js";
-import { TEMPLATE_ID_RE, resolveTemplateVersion } from "./template.js";
+// `TEMPLATE_ID_RE` comes from the leaf module `template-id.ts`, not from
+// `template.ts`: this module is used by `normalize.ts`, which `template.ts`
+// itself imports — reading the regex off `template.ts` at schema-definition
+// time hits a temporal-dead-zone error when an entry point evaluates
+// `prompt-package.ts` first. `resolveTemplateVersion` is only called at
+// runtime (never during module evaluation), so that import is cycle-safe.
+import { TEMPLATE_ID_RE } from "./template-id.js";
+import { resolveTemplateVersion } from "./template.js";
 
 /** Marker for a package include: `#[[pkg:<name>@<range>/<file>]]`. */
 export const PKG_INCLUDE_RE = /#\[\[pkg:([^\]]+)\]\]/g;
