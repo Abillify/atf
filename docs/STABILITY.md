@@ -92,6 +92,7 @@ Experimental features may change in a minor release; each change is listed in th
 | Post-quantum signature of the receipt log | `RECEIPT_PQ_SIGNING_KEY` (ADR 0059) |
 | Sessions of external agents | `EXTERNAL_AGENTS_FILE`, `/v1/agent-sessions` (ADR 0049) |
 | AG-UI event stream | `POST /v1/ag-ui` (ADR 0072) |
+| Flow templates and prompt packages | `extends` in a flow file, `templates/` and `prompts/` under `FLOWS_DIR`, `#[[pkg:…]]` prompt includes (ADR 0075) |
 
 ### How a feature leaves this list
 

@@ -53,6 +53,18 @@ adaptation. Embeddings, image generation and reranking are offered only as
   evaluated when the flow loads, in dependency order; cycles, unknown constants and calculation
   errors are validation errors. Variables supplied with a request are literals and are never
   evaluated.
+- **Flow templates (experimental, ADR 0075).** A flow family that would
+  otherwise be copied per tenant is written once as a template under
+  `FLOWS_DIR/templates/` with typed, validated `params`, and instantiated
+  per tenant by a short file with `extends` and optional `patches`.
+  Parameters are checked at load and cannot be overridden per request; the
+  template's id, version and SHA-256 appear in the debug trace and the
+  AI-BOM. Prompt text can come from versioned prompt packages under
+  `FLOWS_DIR/prompts/`, included with `#[[pkg:<name>@<range>/<file>]]` and
+  recorded with name, version and hash the same way. Flow lint rules
+  (`repeated-tool-args`, `repeated-literal`, `template-candidate`) point at
+  flows that would benefit. See the cookbook recipe "From copied flows to a
+  template".
 - **Node types.** Thirteen built-ins: `llm` (streaming call with an optional agent tool loop),
   `tool` (deterministic MCP calls), `router` (edge evaluation without a model), `classifier`
   (structured JSON output that routing conditions can read), `parallel` (conditional

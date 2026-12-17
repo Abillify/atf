@@ -73,6 +73,45 @@ releases:
   fails the job, so green means the tier actually executed. Kata is not
   covered: its micro-VMs need nested hardware virtualization, which
   GitHub-hosted runners do not expose (ADR 0074 decision 7).
+- **Runtime** (ADR 0075): flow templates with typed parameters. A template
+  lives under `FLOWS_DIR/templates/` as `<name>.template.yaml` (validated
+  against the new `apps/runtime/schemas/flow-template.schema.json`) and
+  declares typed `params` (`string`, `integer`, `number`, `boolean`,
+  `string[]`, enums via `enum: [...]`) with `required`, `default`, `pattern`,
+  `minimum`/`maximum` and `minLength`/`maxLength` checks. A flow file
+  instantiates it with `extends: { id, version, params }` plus optional
+  top-level `patches` (same shape as `$include.patches`); the loader expands
+  the instance before the normal pipeline, so `flow_digest` covers the
+  expanded definition and a request can never override `params`. Version
+  ranges resolve to the highest matching template, one level of nesting only.
+  Provenance (`template_id`, `template_version`, `template_sha256`) appears
+  in the debug trace and as a `data` component in the flow AI-BOM; template
+  files hot-reload like subflows, and a broken template keeps dependants on
+  their last valid revision. Studio writes to an instance refuse canvas
+  saves that would inline the expansion (409 "edit the template or add a
+  patch") while `params`, `patches` and instance metadata stay editable.
+  `deploy/examples/flows/templates/` ships a `research-assistant` template
+  with two instances. Experimental, off unless a flow uses `extends`
+  (docs/STABILITY.md).
+- **Runtime** (ADR 0075): versioned prompt packages. A package is a folder
+  `FLOWS_DIR/prompts/<name>@<version>/` with a `package.yaml` (`name`,
+  `version`, `description`); flow prompts include its files with
+  `#[[pkg:<name>@<range>/<file>]]` next to the existing `#[[file:…]]`,
+  resolved to the highest matching version. Every included file is recorded
+  with name, version and SHA-256 in the debug trace
+  (`prompt_package_versions`) and in the AI-BOM
+  (`atf:prompt-package:<name>@<version>:<file>`); a missing version, a
+  missing file or a path escaping the package (`../`) fails the flow load.
+- **Runtime / tooling** (ADR 0075): three flow-lint rules make the reuse
+  levers visible — `repeated-tool-args` (an argument pinned on three or
+  more exact `toolArgs` entries of one server belongs in `"<server>/*"`),
+  `repeated-literal` (the same string five or more times in node configs
+  suggests `variables` or template `params`, with the first paths named)
+  and `template-candidate` (two flow files whose normalised nodes match by
+  ≥ 80 % suggest a shared template; the CLI compares up to 50 files well
+  under 2 s). `docs/FLOW-COOKBOOK.md` gained the recipe "From copied flows
+  to a template" walking through the migration with wildcards and
+  `nodeDefaults`.
 
 ### Docs
 
