@@ -67,7 +67,16 @@ function richFlow(): FlowDefinition {
     id: "claims-flow",
     name: "Claims",
     description: "Answers claims questions",
-    metadata: { version: "3.1" },
+    // WS21-T08: the flow extends a template, so the AI-BOM carries a template
+    // component (loader bookkeeping key, excluded from the flow digest).
+    metadata: {
+      version: "3.1",
+      $templateProvenance: {
+        id: "research-assistant",
+        version: "1.2.0",
+        sha256: "c".repeat(64),
+      },
+    },
     dataClasses: ["personal"],
     nodes: [
       {
@@ -132,6 +141,26 @@ function expectInvalid(doc: unknown, pathFragment: string): SchemaIssue[] {
 describe("flow AI-BOM against the official CycloneDX 1.6 schema", () => {
   test("the generated document validates", () => {
     expectValid(richAibom());
+  });
+
+  test("the template component validates and hangs off the flow", () => {
+    const doc = richAibom();
+    expectValid(doc);
+    const components = doc.components as Array<Record<string, unknown>>;
+    const template = components.find(
+      (c) => c["bom-ref"] === "atf:template:research-assistant",
+    );
+    expect(template?.type).toBe("data");
+    expect(template?.hashes).toEqual([
+      { alg: "SHA-256", content: "c".repeat(64) },
+    ]);
+    const dependencies = doc.dependencies as Array<{
+      ref: string;
+      dependsOn?: string[];
+    }>;
+    expect(dependencies[0]?.dependsOn).toContain(
+      "atf:template:research-assistant",
+    );
   });
 
   test("the signed document validates, signature included (JSF)", () => {

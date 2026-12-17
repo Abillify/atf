@@ -44,7 +44,11 @@ import {
   verifyEvidenceBytes,
   type Ed25519EvidenceKey,
 } from "../observability/evidence-key.js";
-import { computeFlowDigest, subflowVersionsOf } from "../graph/flow-revision.js";
+import {
+  computeFlowDigest,
+  subflowVersionsOf,
+  templateProvenanceOf,
+} from "../graph/flow-revision.js";
 import { collectFlowLlmConfigs } from "../graph/flow-capabilities.js";
 import { getModelCapabilities } from "../graph/model-capabilities.js";
 import type { FlowDefinition } from "../types/flow.js";
@@ -420,6 +424,29 @@ export function buildFlowAibom(input: AibomInput): Record<string, unknown> {
     });
   }
   dependsOn.push(...subflowRefs.sort());
+
+  // --- Flow template (ADR 0075, WS21-T08): the template file an instance was
+  // expanded from, identified by the SHA-256 of its raw bytes. Like prompts,
+  // the template content never travels in the document.
+  const template = templateProvenanceOf(flow);
+  if (template !== undefined) {
+    const ref = `atf:template:${template.id}`;
+    components.push({
+      type: "data",
+      name: `template:${template.id}`,
+      "bom-ref": ref,
+      version: template.version,
+      hashes: [
+        { alg: "SHA-256", content: bareHex(template.sha256) ?? sha256Hex(template.sha256) },
+      ],
+      properties: [
+        { name: "atf:template_id", value: template.id },
+        { name: "atf:template_version", value: template.version },
+      ],
+      data: [{ type: "definition", name: `template:${template.id}` }],
+    });
+    dependsOn.push(ref);
+  }
 
   // --- Eval evidence: bench set as data component, receipt as
   // external reference.

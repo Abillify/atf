@@ -271,6 +271,41 @@ describe("buildFlowAibom", () => {
     expect(bench?.hashes?.[0]?.content).toBe("b".repeat(64));
   });
 
+  test("template provenance becomes a data component with the file hash", () => {
+    const flow = sampleFlow();
+    flow.metadata = {
+      ...flow.metadata,
+      $templateProvenance: {
+        id: "research-assistant",
+        version: "1.2.0",
+        sha256: "c".repeat(64),
+      },
+    };
+    const doc = FlowAibomSchema.parse(buildFlowAibom({ flow, timestamp: TS }));
+    const template = doc.components.find(
+      (c) => c["bom-ref"] === "atf:template:research-assistant",
+    );
+    expect(template?.type).toBe("data");
+    expect(template?.version).toBe("1.2.0");
+    expect(template?.hashes?.[0]?.content).toBe("c".repeat(64));
+    expect(
+      template?.properties?.find((p) => p.name === "atf:template_version")
+        ?.value,
+    ).toBe("1.2.0");
+    expect(template?.data?.[0]?.type).toBe("definition");
+    const flowDeps = doc.dependencies[0];
+    expect(flowDeps?.dependsOn).toContain("atf:template:research-assistant");
+  });
+
+  test("a flow without a template has no template component", () => {
+    const doc = FlowAibomSchema.parse(
+      buildFlowAibom({ flow: sampleFlow(), timestamp: TS }),
+    );
+    expect(
+      doc.components.some((c) => c["bom-ref"]?.startsWith("atf:template:")),
+    ).toBe(false);
+  });
+
   test("dependencies hang every component off the flow and are complete", () => {
     const doc = FlowAibomSchema.parse(buildFlowAibom({ flow: sampleFlow(), timestamp: TS }));
     expect(doc.dependencies).toHaveLength(1);
