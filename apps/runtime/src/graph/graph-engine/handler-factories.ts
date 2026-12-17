@@ -107,6 +107,7 @@ import {
   setGenAiRequestAttributes,
   setGenAiResponseAttributes,
 } from "../../observability/gen-ai-semconv.js";
+import { createDelegationSpanRegistry } from "./delegation-spans.js";
 import { createLlmCallSpanTracker } from "./llm-call-spans.js";
 import { createToolSpanRunner } from "./tool-spans.js";
 import { makeErrorChunk, makeTokenChunk, batchBySerializedBytes } from "../exec-runtime.js";
@@ -893,10 +894,22 @@ class GraphEngineServiceImpl implements GraphEngineService {
     // one `chat <model>` CLIENT child per provider call (ADR 0076). The node
     // sums written by `setGenAiAttributes` stay untouched for the dashboards;
     // this adds the per-call detail alongside them.
+    // WS-22-T06: one delegation (transfer) span registry per execution
+    // (ADR 0076). The harness `runDelegation` opens a refined
+    // `execute_tool delegate` span per delegation instance; the `chat` and
+    // `execute_tool` producers below look it up by state key so a delegated
+    // instance's spans hang under its transfer span instead of the plain node
+    // span. Created first so both producers and the runtime share one.
+    const delegationSpans = createDelegationSpanRegistry({
+      tracer: this.tracer,
+      spanManager,
+    });
+
     const llmCallSpans = createLlmCallSpanTracker({
       tracer: this.tracer,
       spanManager,
       pricing: pricingOverrides,
+      delegationSpan: delegationSpans,
     });
 
     // WS-22-T05: one shared `execute_tool` span runner per execution (ADR 0076).
@@ -907,6 +920,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
     const toolSpans = createToolSpanRunner({
       tracer: this.tracer,
       spanManager,
+      delegationSpan: delegationSpans,
     });
 
     // Per-execution handler for `node.config.errorStrategy` (Req. 5.2). Bound to
@@ -1268,6 +1282,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
           }
         : {}),
       toolSpan: toolSpans,
+      delegationSpan: delegationSpans,
       setGenAiAttributes: (nodeId, req, res) => {
         // WS-22-T04: pair this report into a per-call `chat <model>` child span
         // (ADR 0076). The node-level sums written below stay untouched so the

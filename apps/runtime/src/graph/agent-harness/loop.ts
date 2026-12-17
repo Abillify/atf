@@ -25,6 +25,7 @@ import {
 } from "../exec-runtime.js";
 import { buildClassificationNamespaces } from "../classification-access.js";
 import { isExecutionBudgetExceededError } from "../execution-budget.js";
+import { nodeInstanceOf } from "../graph-engine/node-instance.js";
 import type { AgentState, ExecRuntime } from "../graph-engine.js";
 import { baseMessagesToModelMessages } from "../message-mapping.js";
 import type {
@@ -194,6 +195,9 @@ export function createAgentHarnessNodeHandler(
       node,
       nodeMap,
       registry: _testOverrides?.registry,
+      // WS-22-T06: when this harness is itself a delegation instance, its
+      // transfer span is the parent of the delegations it issues below.
+      parentInstance: nodeInstanceOf(config),
     });
 
     // --- Parse config ---

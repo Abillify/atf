@@ -11,6 +11,7 @@ import { GEN_AI_ATTRS } from "../../../observability/gen-ai-semconv.js";
 import type { Span, Tracer } from "../../../observability/tracing.js";
 import type { FlowSpanManager } from "../spans.js";
 import { createLlmCallSpanTracker } from "../llm-call-spans.js";
+import { createDelegationSpanRegistry } from "../delegation-spans.js";
 
 /** A started span captured by the recording tracer. */
 interface RecordedSpan {
@@ -38,6 +39,7 @@ function harness(opts?: {
 } {
   const nodeSpans = opts?.nodeSpans ?? {};
   const started: RecordedSpan[] = [];
+  let counter = 0;
   const nodeContext = {
     traceId: "a".repeat(32),
     spanId: "b".repeat(16),
@@ -58,8 +60,12 @@ function harness(opts?: {
           : {}),
       };
       started.push(rec);
+      counter += 1;
       const span: Span = {
-        spanContext: () => nodeContext,
+        spanContext: () => ({
+          ...nodeContext,
+          spanId: `llm${counter}`.padEnd(16, "0"),
+        }),
         setAttribute(key, value) {
           rec.attributes[key] = value;
           return this;
@@ -283,5 +289,29 @@ describe("createLlmCallSpanTracker", () => {
       "chat gpt-4o",
       "chat gpt-4o-mini",
     ]);
+  });
+
+  it("parents chat spans to an open delegation transfer span", () => {
+    const { tracer, spanManager, started, nodeContext } = harness();
+    const delegationSpan = createDelegationSpanRegistry({ tracer, spanManager });
+    delegationSpan.open({
+      parentStateKey: "harness",
+      target: "worker",
+      instance: "t1",
+    });
+    const transferContext = delegationSpan.parentFor("worker#t1");
+    expect(transferContext).toBeDefined();
+    expect(transferContext).not.toEqual(nodeContext);
+    const tracker = createLlmCallSpanTracker({ tracer, spanManager, delegationSpan });
+    tracker.note("worker#t1", { provider: "openai", model: "gpt-4o" });
+    tracker.note("worker#t1", undefined, { inputTokens: 5, outputTokens: 5 });
+    // started[0] is the transfer span, started[1] the chat span under it.
+    expect(started).toHaveLength(2);
+    expect(started[1]?.name).toBe("chat gpt-4o");
+    expect(started[1]?.parent).toEqual(transferContext);
+    // Outside the delegation instance the node span is the parent again.
+    tracker.note("other", { provider: "openai", model: "gpt-4o" });
+    tracker.note("other", undefined, { inputTokens: 1, outputTokens: 1 });
+    expect(started[2]?.parent).toEqual(nodeContext);
   });
 });

@@ -284,6 +284,48 @@ export function startToolSpan(tracer: Tracer, opts: ToolSpanOptions): Span {
   return span;
 }
 
+/** Inputs for {@link startTransferSpan}. */
+export interface TransferSpanOptions {
+  /** The agent the transfer goes to — becomes
+   *  `gen_ai.transfer.target.name` (the delegation target node id). */
+  target: string;
+  /** Provider tool-call id, when the transfer came from a model response. */
+  callId?: string;
+  /** Parent span context (the agent span the delegation was issued from). */
+  parent?: SpanContext;
+}
+
+/**
+ * Starts the refined `execute_tool delegate` span per ADR 0076: the spec
+ * forbids a second span for an agent transfer that happens through a tool
+ * call, so a harness delegation is an `execute_tool` span with the
+ * `gen_ai.transfer.*` refinement instead of a nested `invoke_agent`. The
+ * delegated instance's own spans (its `chat` and `execute_tool` children)
+ * attach to this span. `transfer.mode` is `return_to_caller` because the
+ * harness waits for the delegated result. Returns the no-op span when
+ * tracing is disabled. Content is never written (ADR 0076 "No content, ever").
+ */
+export function startTransferSpan(
+  tracer: Tracer,
+  opts: TransferSpanOptions,
+): Span {
+  const span = tracer.startSpan("execute_tool delegate", {
+    kind: "internal",
+    ...(opts.parent !== undefined ? { parent: opts.parent } : {}),
+    attributes: {
+      [GEN_AI_ATTRS.operationName]: "execute_tool",
+      [GEN_AI_ATTRS.toolName]: "delegate",
+      ...(opts.callId !== undefined
+        ? { [GEN_AI_ATTRS.toolCallId]: opts.callId }
+        : {}),
+      [GEN_AI_ATTRS.toolType]: "function",
+      [GEN_AI_ATTRS.transferMode]: "return_to_caller",
+      [GEN_AI_ATTRS.transferTargetName]: opts.target,
+    },
+  });
+  return span;
+}
+
 /** Inputs for {@link startAgentSpan}. */
 export interface AgentSpanOptions {
   /** Stable agent name: `<flowId>` or `<flowId>/<nodeId>` (ADR 0076). */

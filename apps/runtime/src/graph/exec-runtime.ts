@@ -470,6 +470,14 @@ export interface ExecRuntime {
    * the `execute_tool` name.
    */
   toolSpan?: import("./graph-engine/tool-spans.js").ToolSpanRunner;
+  /**
+   * Per-execution registry of active harness-delegation transfer spans
+   * (WS-22-T06 / ADR 0076). The harness `runDelegation` opens one refined
+   * `execute_tool delegate` span per delegation instance; the `chat` and
+   * `execute_tool` producers parent their spans to it while the instance is
+   * live. Absent (or a no-op tracer) → spans stay under the node span.
+   */
+  delegationSpan?: import("./graph-engine/delegation-spans.js").DelegationSpanRegistry;
   usage: UsageAccumulator;
   /**
    * Per-execution token / tool-call / wall-clock budget, present only

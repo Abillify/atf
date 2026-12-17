@@ -40,6 +40,7 @@ import {
   startLlmSpan,
 } from "../../observability/gen-ai-semconv.js";
 import type { Tracer } from "../../observability/tracing.js";
+import type { DelegationSpanRegistry } from "./delegation-spans.js";
 import { nodeIdOfStateKey } from "./node-instance.js";
 import type { FlowSpanManager } from "./spans.js";
 
@@ -77,6 +78,12 @@ export interface LlmCallSpanTrackerDeps {
   pricing?: Record<string, ModelPrice>;
   /** Clock injection point for deterministic tests. */
   now?: () => number;
+  /**
+   * WS-22-T06: when the provider call runs inside a harness delegation
+   * instance, its parent is the delegation's transfer span, not the plain
+   * node span. Absent → the node span stays the parent (unchanged).
+   */
+  delegationSpan?: DelegationSpanRegistry;
 }
 
 /**
@@ -86,7 +93,7 @@ export interface LlmCallSpanTrackerDeps {
 export function createLlmCallSpanTracker(
   deps: LlmCallSpanTrackerDeps,
 ): LlmCallSpanTracker {
-  const { tracer, spanManager, pricing } = deps;
+  const { tracer, spanManager, pricing, delegationSpan } = deps;
   const now = deps.now ?? Date.now;
   const pending = new Map<string, PendingCall>();
 
@@ -107,19 +114,20 @@ export function createLlmCallSpanTracker(
     // that carries the model) there is no name to give it.
     const model = req?.model ?? res.model;
     if (model === undefined) return;
-    const parentSpan = spanManager.getNodeSpan(nodeIdOfStateKey(stateKey));
-    if (parentSpan === undefined) return;
+    // WS-22-T06: inside a delegation instance the transfer span is the parent;
+    // otherwise (or when the instance already closed) the node span. Still no
+    // parent at all → skip, matching the pre-existing node-span behaviour.
+    const parent =
+      delegationSpan?.parentFor(stateKey) ??
+      spanManager.getNodeSpan(nodeIdOfStateKey(stateKey))?.spanContext();
+    if (parent === undefined) return;
 
     const request: GenAiRequest = req ?? {
       provider: "",
       model,
       startedAt,
     };
-    const span = startLlmSpan(
-      tracer,
-      { ...request, startedAt },
-      parentSpan.spanContext(),
-    );
+    const span = startLlmSpan(tracer, { ...request, startedAt }, parent);
     setGenAiResponseAttributes(span, res);
     // Cost is estimated from the call's own usage so a tool-loop node shows a
     // per-call figure, not just the node total. Cache-read tokens feed the

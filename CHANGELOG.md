@@ -123,6 +123,18 @@ releases:
   known still shows its real duration; a call that never reported usage is
   closed at flow end rather than dropped. New module
   `apps/runtime/src/graph/graph-engine/llm-call-spans.ts`.
+- **Runtime** (ADR 0076): every agent-harness delegation instance now gets a
+  refined `execute_tool delegate` transfer span
+  (`gen_ai.transfer.mode=return_to_caller`,
+  `gen_ai.transfer.target.name=<target>`) under the delegating node span, and
+  the delegated instance's `chat` and `execute_tool` spans parent to it — a
+  nested harness's own delegations nest the same way. The span carries the
+  delegation outcome (`atf.tool.outcome`: `ok`, `error` with the stable code
+  `delegation_failed`, or `policy-denied` for a taint-gate refusal, which
+  stays status-ok); never the task, result or failure message. Previously the
+  instance's spans hung off the target's node span with no indication that
+  they arrived through a delegation. Absent tracing the registry allocates
+  nothing. New module `apps/runtime/src/graph/graph-engine/delegation-spans.ts`.
 
 ### Docs
 

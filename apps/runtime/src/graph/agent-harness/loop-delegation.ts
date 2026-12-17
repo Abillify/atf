@@ -16,7 +16,11 @@
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
 import { resolveAssistantScope } from "../../assistants/types.js";
 import type { FlowNode } from "../../types/flow.js";
-import { NODE_INSTANCE_KEY } from "../graph-engine/node-instance.js";
+import {
+  NODE_INSTANCE_KEY,
+  nodeStateKey,
+} from "../graph-engine/node-instance.js";
+import type { ToolOutcome } from "../graph-engine/tool-spans.js";
 import type { AgentState, ExecRuntime } from "../graph-engine.js";
 import { harnessTaintGateForRuntime } from "./loop-taint.js";
 import { delegate } from "./tools.js";
@@ -43,6 +47,13 @@ export interface DelegationRunnerDeps {
   node: FlowNode;
   nodeMap: Map<string, FlowNode>;
   registry?: DelegationRegistry;
+  /**
+   * WS-22-T06: the delegation instance this harness itself runs in, when it
+   * is one (`nodeInstanceOf(config)` of the harness handler). Delegations
+   * issued below parent their transfer spans to the enclosing instance's
+   * transfer span instead of the plain node span.
+   */
+  parentInstance?: string;
 }
 
 /**
@@ -53,6 +64,7 @@ export const createDelegationRunner = ({
   node,
   nodeMap,
   registry,
+  parentInstance,
 }: DelegationRunnerDeps): {
   runDelegation: (
     target: string,
@@ -110,12 +122,29 @@ export const createDelegationRunner = ({
     delegateState: AgentState,
     delegateConfig: LangGraphRunnableConfig,
   ): Promise<{ update: Partial<AgentState>; ok: boolean }> => {
+    // WS-22-T06 / ADR 0076: every delegation instance gets a refined
+    // `execute_tool delegate` transfer span (NOT a nested invoke_agent — the
+    // spec forbids a second span for a tool-call transfer). The delegated
+    // instance's chat/tool spans parent to it while it is open. Absent
+    // registry (or tracing off) → zero cost.
+    const delegationSpan = runtime.delegationSpan;
+    const instanceKey = nodeStateKey(target, taskKey);
+    delegationSpan?.open({
+      parentStateKey: nodeStateKey(node.id, parentInstance),
+      target,
+      instance: taskKey,
+    });
+    const closeSpan = (outcome: ToolOutcome): void => {
+      delegationSpan?.close(instanceKey, outcome);
+    };
     // Opt-in harness taint enforcement: a tainted run may only delegate to a
     // verifiably read-only target without an approval (ADR-0047 §6). Denied or
     // unapprovable delegations never reach the target handler.
     if (taintGate !== undefined) {
       const decision = await taintGate.check(target, taskKey);
       if (!decision.allowed) {
+        // A governance refusal, not a fault: policy-denied, no error.type.
+        closeSpan("policy-denied");
         return {
           update: {
             errors: [
@@ -141,7 +170,7 @@ export const createDelegationRunner = ({
     };
     try {
       if (durableBinding === undefined) {
-        return await delegate(
+        const result = await delegate(
           target,
           delegateState,
           configWithInstance,
@@ -154,6 +183,8 @@ export const createDelegationRunner = ({
             delegation_id: taskKey,
           },
         );
+        closeSpan(result.ok ? "ok" : "error");
+        return result;
       }
       const workerId = runtime.ctx.executionId;
       const child = await durableBinding.runStore.startClaimed(
@@ -205,6 +236,7 @@ export const createDelegationRunner = ({
           error,
           workerId,
         );
+        closeSpan(result.ok ? "ok" : "error");
         return result;
       } finally {
         clearInterval(heartbeat);
@@ -213,6 +245,7 @@ export const createDelegationRunner = ({
       // Lifecycle and durable-store failures are operational details. Convert
       // them at this boundary so the generic graph/route catch cannot expose
       // connection strings, endpoints, or payload excerpts.
+      closeSpan("error");
       return delegationFailure(target);
     }
   };

@@ -36,6 +36,7 @@ import {
   startToolSpan,
 } from "../../observability/gen-ai-semconv.js";
 import type { Tracer } from "../../observability/tracing.js";
+import type { DelegationSpanRegistry } from "./delegation-spans.js";
 import { nodeIdOfStateKey } from "./node-instance.js";
 import type { FlowSpanManager } from "./spans.js";
 
@@ -128,6 +129,12 @@ export interface ToolSpanRunner {
 export interface ToolSpanRunnerDeps {
   tracer: Tracer;
   spanManager: FlowSpanManager;
+  /**
+   * WS-22-T06: when the tool call runs inside a harness delegation instance,
+   * its parent is the delegation's transfer span, not the plain node span.
+   * Absent → the node span stays the parent (unchanged behaviour).
+   */
+  delegationSpan?: DelegationSpanRegistry;
 }
 
 /**
@@ -138,18 +145,22 @@ export interface ToolSpanRunnerDeps {
 export function createToolSpanRunner(
   deps: ToolSpanRunnerDeps,
 ): ToolSpanRunner {
-  const { tracer, spanManager } = deps;
+  const { tracer, spanManager, delegationSpan } = deps;
   return {
     async run<T>(opts: ToolSpanRunOptions, fn: () => Promise<T>): Promise<T> {
       if (!tracer.enabled) return fn();
-      const parentSpan = spanManager.getNodeSpan(nodeIdOfStateKey(opts.nodeId));
+      // WS-22-T06: inside a delegation instance the transfer span is the
+      // parent; otherwise (or when the instance already closed) the node span.
+      const parent =
+        delegationSpan?.parentFor(opts.nodeId) ??
+        spanManager
+          .getNodeSpan(nodeIdOfStateKey(opts.nodeId))
+          ?.spanContext();
       const span = startToolSpan(tracer, {
         toolRef: opts.toolRef,
         ...(opts.callId !== undefined ? { callId: opts.callId } : {}),
         ...(opts.toolType !== undefined ? { toolType: opts.toolType } : {}),
-        ...(parentSpan !== undefined
-          ? { parent: parentSpan.spanContext() }
-          : {}),
+        ...(parent !== undefined ? { parent } : {}),
       });
       try {
         const result = await fn();
