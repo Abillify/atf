@@ -39,6 +39,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { isFlowFileExtension, parseFlowFile, resolveConfigFile } from "../src/util/parse-flow-file.js";
 import { validateFlow } from "../src/graph/flow-validator.js";
 import { lintFlow, type LintOptions } from "../src/graph/flow-lint.js";
+import { lintFlowSet } from "../src/graph/flow-lint-cross.js";
 import { validateFlowSource } from "../src/graph/flow-parser/validate.js";
 import { verdictOf, type UserVerdict } from "../src/eval/auto-eval.js";
 import type { ExecutionFeedback } from "../src/feedback/execution-feedback.js";
@@ -645,6 +646,35 @@ function lintFlowFile(file: string, options: LintOptions): FlowIssue[] {
   return lintFlow(raw, options).map((f) => ({ path: f.path, message: `[lint ${f.rule}] ${f.message}` }));
 }
 
+/** Parse one flow file for the cross-file lint; unreadable files simply do not take part. */
+function loadFlowSourceForCrossLint(file: string): unknown {
+  try {
+    return parseFlowFile(file);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * WS21-T14: `template-candidate` needs every file at once, so it runs over the
+ * whole collected set instead of per file. Each finding is attached to the
+ * first file of its pair, which keeps the per-file report shape (and the
+ * `--json` array) unchanged while naming both files in the message.
+ */
+function crossFlowLintWarnings(files: readonly string[]): Map<string, FlowIssue[]> {
+  const byFile = new Map<string, FlowIssue[]>();
+  const entries = files
+    .map((file) => ({ file, source: loadFlowSourceForCrossLint(file) }))
+    .filter((e) => e.source !== null && typeof e.source === "object" && !Array.isArray(e.source));
+  for (const finding of lintFlowSet(entries)) {
+    const issue: FlowIssue = { path: finding.path, message: `[lint ${finding.rule}] ${finding.message}` };
+    const list = byFile.get(finding.files[0]);
+    if (list) list.push(issue);
+    else byFile.set(finding.files[0], [issue]);
+  }
+  return byFile;
+}
+
 /** validate: check flow files offline without a running server. */
 async function cmdValidate(args: ParsedArgs): Promise<number> {
   const [target] = args.positional;
@@ -699,13 +729,17 @@ async function cmdValidate(args: ParsedArgs): Promise<number> {
   // told the likely cause once instead of per file.
   let missingProviders = false;
   const results: Array<{ file: string; valid: boolean; errors: number; warnings: number }> = [];
+  // The cross-file lint sees the whole set at once; computed once, attached per file.
+  const crossWarnings = args.lint ? crossFlowLintWarnings(files) : undefined;
 
   for (const file of files) {
     const report = validateFlowFile(file);
     if (!process.env.PROVIDERS && report.errors.some((e) => e.message === PROVIDER_UNRESOLVED_MESSAGE)) {
       missingProviders = true;
     }
-    if (args.lint) report.warnings.push(...lintFlowFile(file, lintOptions));
+    if (args.lint) {
+      report.warnings.push(...lintFlowFile(file, lintOptions), ...(crossWarnings?.get(file) ?? []));
+    }
     if (args.requireVersion) {
       const problem = flowVersionProblem(loadFlowFile(file));
       if (problem !== undefined) {
