@@ -16,6 +16,10 @@
  *   - auditRules:  which actions must always be audited and at what verbosity.
  *   - modelRules:  which models / providers are allowed or blocked per tenant /
  *                  data-classification context.
+ *   - informationFlow: static information-flow analysis settings (WS-23,
+ *                  ADR 0077): forbidden data classes, per-collection classes
+ *                  and load-time enforcement mode. Consumed by the pre-deploy
+ *                  IFC analyzer, not by the request path.
  *
  * The loader validates the schema when a policy file is present. A malformed
  * file is rejected by the loader, which currently disables the policy and
@@ -139,6 +143,39 @@ const ModelRuleSchema = z.object({
   description: z.string().optional(),
 });
 
+/**
+ * Static information-flow configuration (WS-23, ADR 0077). Consumed by the
+ * pre-deploy IFC analyzer (`compliance/ifc/analyze.ts`), not by the runtime
+ * request path. Absent means "no information-flow policy configured": the
+ * analyzer then applies the D-17 defaults and `enforcement: off`, and flow
+ * loading behaves exactly as before this field existed.
+ */
+const InformationFlowSchema = z
+  .object({
+    /**
+     * Data classes that must not reach a sink (egress tool, non-approved
+     * provider, memory write, external agent) without a release
+     * (declassification). Optional: when absent, the analyzer applies the
+     * D-17 default (every class except `public` and `internal`).
+     */
+    forbiddenClasses: z.array(DataClassSchema).optional(),
+    /**
+     * Optional data classes per retrieval collection name. A retrieval node
+     * reading one of these collections sources the listed classes; a
+     * collection not listed here sources `flow.dataClasses` (fail safe).
+     */
+    collections: z
+      .record(z.string().min(1), z.array(DataClassSchema))
+      .optional(),
+    /**
+     * When flow definitions are loaded: `off` = no analysis, `warn` = log
+     * violations, `enforce` = refuse to register a violating flow
+     * (fail closed). Default `off` keeps existing deployments unchanged.
+     */
+    enforcement: z.enum(["off", "warn", "enforce"]).default("off"),
+  })
+  .strict();
+
 const PolicyScopeSchema = z.object({
   /**
    * Tenant id this scope covers. "*" = all tenants; supports the same
@@ -197,6 +234,8 @@ export const CompliancePolicySchema = z.object({
   retentionRules: z.array(RetentionRuleSchema).optional(),
   auditRules: z.array(AuditRuleSchema).optional(),
   modelRules: z.array(ModelRuleSchema).optional(),
+  /** Static information-flow analysis configuration (WS-23, ADR 0077). */
+  informationFlow: InformationFlowSchema.optional(),
 });
 
 export type CompliancePolicy = z.infer<typeof CompliancePolicySchema>;
@@ -207,3 +246,4 @@ export type RetentionRule = z.infer<typeof RetentionRuleSchema>;
 export type AuditRule = z.infer<typeof AuditRuleSchema>;
 export type ModelRule = z.infer<typeof ModelRuleSchema>;
 export type ProviderRegion = z.infer<typeof ProviderRegionSchema>;
+export type InformationFlow = z.infer<typeof InformationFlowSchema>;
