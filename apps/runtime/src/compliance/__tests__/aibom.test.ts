@@ -103,6 +103,31 @@ describe("buildFlowAibom", () => {
     expect(digestProp?.value).toBe(flowDigest);
   });
 
+  test("ifcProofDigest becomes atf:ifc-proof-digest on the flow component", () => {
+    const proofDigest = `sha256:${"c".repeat(64)}`;
+    const doc = FlowAibomSchema.parse(
+      buildFlowAibom({
+        flow: sampleFlow(),
+        timestamp: TS,
+        ifcProofDigest: proofDigest,
+      }),
+    );
+    expect(
+      doc.metadata.component.properties?.find(
+        (p) => p.name === "atf:ifc-proof-digest",
+      )?.value,
+    ).toBe(proofDigest);
+    // Without the input the property is absent — existing documents unchanged.
+    const plain = FlowAibomSchema.parse(
+      buildFlowAibom({ flow: sampleFlow(), timestamp: TS }),
+    );
+    expect(
+      plain.metadata.component.properties?.some(
+        (p) => p.name === "atf:ifc-proof-digest",
+      ),
+    ).toBe(false);
+  });
+
   test("models carry provider, protocol and local flag — never keys or URLs", () => {
     const doc = buildFlowAibom({ flow: sampleFlow(), timestamp: TS });
     const parsed = FlowAibomSchema.parse(doc);

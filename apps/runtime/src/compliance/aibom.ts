@@ -169,6 +169,12 @@ export interface AibomInput {
   policies?: AibomPolicyDigests;
   /** Last release receipt for this flow, when one exists. */
   release?: AibomReleaseRef;
+  /**
+   * Content digest (`ifcProofContentDigest`) of the signed information-flow
+   * proof (WS23-T07/T09) for this flow revision. Appears as the
+   * `atf:ifc-proof-digest` property on the flow component when present.
+   */
+  ifcProofDigest?: string;
 }
 
 type CdxHash = { alg: "SHA-256"; content: string };
@@ -516,6 +522,9 @@ export function buildFlowAibom(input: AibomInput): Record<string, unknown> {
     properties: [
       { name: "atf:flow_digest", value: flowDigest },
       ...hashProp("atf:flow_version", flowVersion),
+      ...(input.ifcProofDigest !== undefined
+        ? [{ name: "atf:ifc-proof-digest", value: input.ifcProofDigest }]
+        : []),
     ],
   };
 
