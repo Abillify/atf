@@ -164,8 +164,12 @@ function collectProcessors(
  * Assesses one (data class × provider) pair against the policy's dataRules.
  * A local provider is always permitted (data stays on-prem). When no dataRule
  * exists for the class, it is "unregulated" (permitted, but flagged).
+ *
+ * Exported for the static information-flow analysis (WS-23, ADR 0077), which
+ * checks the same residency rule per (class × provider) without building a
+ * full RoPA entry.
  */
-function assessResidency(
+export function assessResidency(
   dataClass: DataClass,
   provider: string,
   local: boolean,
