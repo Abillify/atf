@@ -105,6 +105,11 @@ import {
 } from "./compliance/aibom.js";
 import { COMPLIANCE_NONE_MARKER, sha256Canonical } from "./receipts/receipt-builder.js";
 import { computeFlowDigest } from "./graph/flow-revision.js";
+import {
+  createIfcLoadGate,
+  ifcEnforcementMode,
+} from "./compliance/ifc/load-gate.js";
+import type { IfcToolInfo } from "./compliance/ifc/analyze.js";
 import { buildObservability } from "./bootstrap/observability.js";
 import { buildCache } from "./bootstrap/cache.js";
 import { buildMcp } from "./bootstrap/mcp.js";
@@ -479,6 +484,15 @@ if (import.meta.main) {
     | import("./graph/trigger-scheduler.js").TriggerScheduler
     | undefined;
 
+  // IFC load gate (WS23-T12, ADR 0077 §8): the facts the gate reads are not
+  // built yet when the parser starts — the tool inventory arrives with MCP
+  // (step 8), the approval gate with the guardrails (step 9), the policy with
+  // the routes (step 11). Until the inventory exists the gate stays unarmed
+  // and flows load unchecked; the deferred pass after the routes wiring
+  // re-runs the load pipeline once every fact is in place.
+  let ifcToolInventory: IfcToolInfo[] | undefined;
+  let ifcApprovalGateActive = false;
+
   const flowParserService = createFlowParserService(config.flowsDir, {
     onDispatchChange: () => flowDispatcher.reload(),
     onAccessChange: () => flowAuthorizer.reload(),
@@ -502,10 +516,32 @@ if (import.meta.main) {
     onComplianceChange: () => {
       compliancePolicyLoaderRef?.reload();
       graphEngine.setCompliancePolicy?.(compliancePolicyLoaderRef?.policy);
+      // The IFC enforcement mode lives in the policy — a reload re-checks
+      // every flow file against the new mode (WS23-T12).
+      void flowParserService.reloadFlows();
     },
     onShadowChange: () => {
       shadowModeServiceRef?.reload(loadShadowConfig(config.flowsDir));
     },
+    ifcGate: () =>
+      ifcToolInventory === undefined
+        ? undefined
+        : createIfcLoadGate({
+            ...(compliancePolicyLoaderRef?.policy !== undefined
+              ? { policy: compliancePolicyLoaderRef.policy }
+              : {}),
+            tools: ifcToolInventory,
+            approvalGateActive: ifcApprovalGateActive,
+            globalApprovalPatterns: config.approvalRequireTools ?? [],
+            piiVault: {
+              enabled: config.piiVaultEnabled === true,
+              detokenizeTools: config.piiVaultDetokenizeTools ?? [],
+            },
+            localProviders: new Set(config.localProviders ?? ["ollama"]),
+            ...(config.providerRegions !== undefined
+              ? { providerRegions: config.providerRegions }
+              : {}),
+          }),
   });
   await flowParserService.start();
   const fileRegistry = flowParserService.getRegistry();
@@ -570,6 +606,9 @@ if (import.meta.main) {
   // 8. MCP
   const { mcpWrapper, knownToolIds, toolGroupSummarizer, toolInventory } =
     await buildMcp(config, logger);
+  // The IFC gate analyses against the inventory MCP actually loaded — the
+  // same list the runtime can call, not the list a flow file names.
+  ifcToolInventory = toolInventory;
 
   // 8b. Approver-rule production scan (ADR 0060 point 8).
   // Needs the loaded flows and the discovered tool inventory, so it runs
@@ -686,6 +725,9 @@ if (import.meta.main) {
     approvalGate,
     groundednessGate,
   } = guardrails;
+  // A proof that releases classes through approval rules is only sound while
+  // the gate actually pauses those calls (WS23-T12 precondition check).
+  ifcApprovalGateActive = approvalGate !== undefined;
 
   // 11. Monitoring service
   const pubsub =
@@ -1608,6 +1650,26 @@ if (import.meta.main) {
       dbFlowSource,
     });
   triggerSchedulerRef = triggerScheduler;
+
+  // IFC deferred initial pass (WS23-T12, ADR 0077 §8): the parser loaded the
+  // flows before the compliance policy, the tool inventory and the approval-
+  // gate state existed, so the gate was unarmed for that first pass. Now that
+  // every fact is in place, re-run the load pipeline before the first request
+  // is served — under `enforce` a violating flow is refused here (load-failure
+  // ledger, readiness degraded); `warn` logs it and keeps it registered.
+  if (ifcEnforcementMode(compliancePolicyLoaderRef?.policy) !== "off") {
+    await flowParserService.reloadFlows();
+    const ifcBlocked = getFlowLoadFailures().filter((f) =>
+      f.reason.startsWith("IFC (ADR 0077)"),
+    );
+    if (ifcBlocked.length > 0) {
+      logger.error(
+        "IFC enforcement (informationFlow.enforcement) refused flows at load — " +
+          "see the flow-load-failure ledger on /health/ready",
+        { files: ifcBlocked.map((f) => f.file), count: ifcBlocked.length },
+      );
+    }
+  }
 
   // COMPLIANCE_POLICY_REQUIRED: residency and data-class rules only exist when
   // compliance-policy.yaml loaded. Production without one refuses to start;

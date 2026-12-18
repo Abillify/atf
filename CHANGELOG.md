@@ -20,6 +20,20 @@ releases:
 
 ### Added
 
+- **Runtime** (ADR 0077): static information-flow verification now guards the
+  running deployment, not just the pre-deploy proof. With
+  `informationFlow.enforcement` in `compliance-policy.yaml`, every flow is
+  analysed as it loads (same `proveFlow` analysis as `flows prove-flow`, so
+  the verdicts cannot drift): `warn` logs violating flows and registers them,
+  `enforce` refuses them — they land in the flow-load-failure ledger like any
+  other load error, so `/health/ready` reports `flow_load: degraded` and the
+  flow is never executable. The check runs against the live deployment facts
+  (the MCP tool inventory, the approval-gate state, the PII-vault and
+  provider configuration); a proof that releases classes through approval
+  rules is refused under `enforce` while the approval gate is inactive. A
+  policy hot-reload re-checks every flow, and a flow that was registered
+  under a looser policy is un-registered when the policy tightens. Default
+  `off` — no behaviour change without the policy field.
 - **Deploy** (ADR 0074): `deploy/examples/production/atf.yaml` is a
   production-profile example manifest — OIDC on every edge, multi-tenancy
   with the separate RLS operator connections (ADR 0061), secrets only as
