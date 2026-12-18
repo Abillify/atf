@@ -68,6 +68,12 @@ import {
   referencePackContentDigest,
   signReferencePackManifest,
 } from "../apps/runtime/src/compliance/reference-pack.ts";
+import { proveFlow } from "../apps/runtime/src/compliance/ifc/prove-flow.ts";
+import {
+  ifcProofContentDigest,
+  signIfcProof,
+} from "../apps/runtime/src/compliance/ifc/sign.ts";
+import type { IfcProof } from "../apps/runtime/src/compliance/ifc/analyze.ts";
 import { computeFlowDigest } from "../apps/runtime/src/graph/flow-revision.ts";
 
 const CLI = join(import.meta.dir, "atf-verify.ts");
@@ -403,7 +409,7 @@ describe("atf-verify CLI", () => {
     const r1 = await runCli([]);
     expect(r1.exit).toBe(2);
     expect(r1.stderr).toContain(
-      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom, --reference-pack or --c2pa is required",
+      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom, --reference-pack, --ifc-proof or --c2pa is required",
     );
     const a = await makeArtifacts("r-usage");
     const r2 = await runCli(["--receipt", a.receiptPath, "--jwks", "/nope/x"]);
@@ -1829,6 +1835,166 @@ describe("atf-verify --policy-proof", () => {
     const r = await runCli(["--policy-proof", a.proofPath, "--bundle", a.proofPath, "--jwks", a.jwksPath]);
     expect(r.exit).toBe(2);
     expect(r.stderr).toContain("cannot be combined");
+  });
+});
+
+// --- atf-verify --ifc-proof (WS23-T09, ADR 0077) ---------------------------
+
+async function makeIfcProofArtifacts(
+  label: string,
+  opts: { gate?: boolean } = {},
+): Promise<{
+  dir: string;
+  proofPath: string;
+  jwksPath: string;
+  proof: IfcProof;
+  flowDigest: string;
+}> {
+  const dir = await mkdtemp(join(tmpdir(), "atf-verify-ifc-proof-"));
+  const key = parseEvidenceSigningKey(SEED_B64);
+  if (key === undefined) throw new Error("fixture signing key missing");
+  const flowDef = {
+    id: `acme/ifc-${label}`,
+    name: `acme/ifc-${label}`,
+    dataClasses: ["personal"],
+    nodes: [
+      {
+        id: "answer",
+        type: "llm",
+        llm: { provider: "ollama", model: "local" },
+        tools: ["crm/update"],
+        ...(opts.gate
+          ? { config: { requiresApproval: ["crm/update"] } }
+          : {}),
+      },
+    ],
+    edges: [],
+  } as unknown as FlowDefinition;
+  const flowDigest = computeFlowDigest(flowDef);
+  const proof = signIfcProof(
+    proveFlow({
+      flow: flowDef,
+      flowDigest,
+      tools: [{ id: "crm/update", annotations: { readOnlyHint: false } }],
+      createdAt: "2026-12-18T12:00:00.000Z",
+    }),
+    key,
+  );
+  const proofPath = join(dir, "ifc-proof.json");
+  await writeFile(proofPath, JSON.stringify(proof));
+  const jwksPath = join(dir, "jwks.json");
+  await writeFile(jwksPath, JSON.stringify({ keys: [{ ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" }] }));
+  return { dir, proofPath, jwksPath, proof, flowDigest };
+}
+
+describe("atf-verify --ifc-proof", () => {
+  it("verifies a genuine proof whose verdict is holds (exit 0)", async () => {
+    const a = await makeIfcProofArtifacts("ok", { gate: true });
+    const r = await runCli(["--ifc-proof", a.proofPath, "--jwks", a.jwksPath, "--json"]);
+    expect(r.exit).toBe(0);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      mode: string;
+      verdict: string;
+      signature_valid: boolean;
+      flow_id: string;
+      content_digest: string;
+      flow_digest: string;
+      sinks: Array<{ status: string }>;
+    };
+    expect(report).toMatchObject({
+      valid: true,
+      mode: "ifc-proof",
+      verdict: "holds",
+      signature_valid: true,
+      flow_id: "acme/ifc-ok",
+      flow_digest: a.flowDigest,
+    });
+    // The content digest is the stable binding of WS23-T10: it equals
+    // ifcProofContentDigest of the same document.
+    expect(report.content_digest).toBe(ifcProofContentDigest(a.proof));
+    const text = await runCli(["--ifc-proof", a.proofPath, "--jwks", a.jwksPath]);
+    expect(text.stdout).toContain("RESULT: VALID");
+  });
+
+  it("a genuine proof of a violated flow is not valid (exit 1) but its signature is", async () => {
+    const a = await makeIfcProofArtifacts("bad");
+    const r = await runCli(["--ifc-proof", a.proofPath, "--jwks", a.jwksPath, "--json"]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as { valid: boolean; verdict: string; signature_valid: boolean; violated_count: number; errors: string[] };
+    expect(report).toMatchObject({ valid: false, verdict: "violated", signature_valid: true, violated_count: 1 });
+    expect(report.errors.join(" ")).toContain('verdict is "violated"');
+  });
+
+  it("fails when the verdict was edited after signing (exit 1)", async () => {
+    const a = await makeIfcProofArtifacts("tampered");
+    const tampered = { ...a.proof, verdict: "holds" } as IfcProof;
+    const path = join(a.dir, "tampered.json");
+    await writeFile(path, JSON.stringify(tampered));
+    const r = await runCli(["--ifc-proof", path, "--jwks", a.jwksPath]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+    expect(r.stderr).toContain("signature does not verify against this key");
+  });
+
+  it("binds to a flow digest with --flow-digest (match yes / mismatch no)", async () => {
+    const a = await makeIfcProofArtifacts("bind", { gate: true });
+    const good = await runCli(["--ifc-proof", a.proofPath, "--jwks", a.jwksPath, "--flow-digest", a.flowDigest, "--json"]);
+    expect(good.exit).toBe(0);
+    const g = JSON.parse(good.stdout) as { digest_match: boolean };
+    expect(g.digest_match).toBe(true);
+    const bad = await runCli(["--ifc-proof", a.proofPath, "--jwks", a.jwksPath, "--flow-digest", "sha256:other"]);
+    expect(bad.exit).toBe(1);
+    expect(bad.stdout).toContain("RESULT: INVALID");
+    expect(bad.stderr).toContain("flow digest does not match");
+  });
+
+  it("rejects an unsigned proof and a wrong schema as input errors (exit 2)", async () => {
+    const a = await makeIfcProofArtifacts("inputs", { gate: true });
+    const { signature: _s, ...unsigned } = a.proof;
+    const unsignedPath = join(a.dir, "unsigned.json");
+    await writeFile(unsignedPath, JSON.stringify(unsigned));
+    const u = await runCli(["--ifc-proof", unsignedPath, "--jwks", a.jwksPath, "--json"]);
+    expect(u.exit).toBe(1);
+    const ur = JSON.parse(u.stdout) as { valid: boolean; signature_valid: boolean; errors: string[] };
+    expect(ur.valid).toBe(false);
+    expect(ur.errors.join(" ")).toContain("not signed");
+    const wrongPath = join(a.dir, "wrong.json");
+    await writeFile(wrongPath, JSON.stringify({ ...a.proof, schema: "atf.something-else" }));
+    const w = await runCli(["--ifc-proof", wrongPath, "--jwks", a.jwksPath]);
+    expect(w.exit).toBe(2);
+    expect(w.stderr).toContain('no "schema" of "atf.ifc-proof/1"');
+  });
+
+  it("rejects a structurally invalid document (unknown class, extra field)", async () => {
+    const a = await makeIfcProofArtifacts("schema", { gate: true });
+    const badClass = { ...a.proof, forbiddenClasses: ["topsecret"] } as unknown as IfcProof;
+    const p1 = join(a.dir, "bad-class.json");
+    await writeFile(p1, JSON.stringify(badClass));
+    const r1 = await runCli(["--ifc-proof", p1, "--jwks", a.jwksPath, "--json"]);
+    expect(r1.exit).toBe(1);
+    const j1 = JSON.parse(r1.stdout) as { errors: string[] };
+    expect(j1.errors.join(" ")).toContain("not a valid IFC proof");
+    const extra = { ...a.proof, hacked: true } as unknown as IfcProof;
+    const p2 = join(a.dir, "extra-field.json");
+    await writeFile(p2, JSON.stringify(extra));
+    const r2 = await runCli(["--ifc-proof", p2, "--jwks", a.jwksPath]);
+    expect(r2.exit).toBe(1);
+    expect(r2.stderr).toContain("not a valid IFC proof");
+  });
+
+  it("--flow-digest alone is a usage error; modes cannot be combined", async () => {
+    const a = await makeIfcProofArtifacts("usage", { gate: true });
+    // With no mode at all, the missing-mode error wins (exit 2 either way).
+    const u0 = await runCli(["--jwks", a.jwksPath, "--flow-digest", "sha256:x"]);
+    expect(u0.exit).toBe(2);
+    // With another mode selected, the flag-specific error names --ifc-proof.
+    const u = await runCli(["--policy-proof", a.proofPath, "--flow-digest", "sha256:x", "--jwks", a.jwksPath]);
+    expect(u.exit).toBe(2);
+    expect(u.stderr).toContain("--flow-digest is only valid with --ifc-proof");
+    const c = await runCli(["--ifc-proof", a.proofPath, "--policy-proof", a.proofPath, "--jwks", a.jwksPath]);
+    expect(c.exit).toBe(2);
+    expect(c.stderr).toContain("cannot be combined");
   });
 });
 

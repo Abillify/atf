@@ -85,6 +85,15 @@
  *                     and its stable content digest (ADR-0069 D6) is reported.
  *                     With --receipt, the digest is additionally checked against
  *                     the aibom_digest bound into that receipt.
+ *   --ifc-proof <file>
+ *                     Signed static information-flow proof (JSON with
+ *                     "schema": "atf.ifc-proof/1", written by
+ *                     "flows prove-flow --signing-key-file", ADR 0077): the
+ *                     Ed25519 signature over the canonical JSON document
+ *                     without its "signature" member is verified offline, the
+ *                     document is schema-checked, and the exit code is 0 only
+ *                     when the verdict is "holds". With --flow-digest, the
+ *                     proof is additionally bound to that flow revision.
  *   --c2pa <image>    Image carrying C2PA content credentials (PNG/JPEG/WebP):
  *                     the pinned `c2patool` reference implementation validates
  *                     the manifest and the asset's integrity (ADR-0071), and
@@ -203,6 +212,15 @@ import {
   ReferencePackManifestSchema,
   verifyReferencePackSignature,
 } from "../apps/runtime/src/compliance/reference-pack.ts";
+import {
+  IfcProofSchema,
+  IFC_PROOF_SCHEMA_ID,
+  type IfcProof,
+} from "../apps/runtime/src/compliance/ifc/analyze.ts";
+import {
+  ifcProofContentDigest,
+  verifyIfcProofSignature,
+} from "../apps/runtime/src/compliance/ifc/sign.ts";
 import { ATF_RECEIPT_ASSERTION_LABEL } from "../apps/runtime/src/compliance/c2pa-manifest.ts";
 import { decodeReceiptPayload } from "../apps/runtime/src/receipts/receipt-builder.ts";
 
@@ -223,6 +241,8 @@ Usage:
              [options]
   atf-verify --aibom <file> --jwks <url|file> [--receipt <file>] [options]
   atf-verify --reference-pack <dir> --jwks <url|file> [--min-score <n>]
+             [options]
+  atf-verify --ifc-proof <file> --jwks <url|file> [--flow-digest <d>]
              [options]
   atf-verify --c2pa <image> [--manifest <store>] [--receipt <file>
              --jwks <url|file>] [options]
@@ -278,6 +298,15 @@ Modes (exactly one is required):
                     in the manifest is re-hashed and compared, and the
                     postureScore must reach --min-score. Parts the manifest
                     records as missing are reported but not required on disk.
+  --ifc-proof <file>  Signed static information-flow proof (JSON with
+                    "schema": "atf.ifc-proof/1", written by "atf flows
+                    prove-flow --signing-key-file", ADR 0077): the Ed25519
+                    signature over the canonical JSON document without its
+                    "signature" member is verified offline and the document
+                    is schema-checked. The exit code is 0 only when the
+                    verdict is "holds". Combine with --flow-digest to bind
+                    the proof to a specific flow revision. An unsigned proof
+                    is rejected.
   --c2pa <image>      Image with C2PA content credentials (PNG/JPEG/WebP, as
                     marked by the Runtime with C2PA_MODE=embed; with
                     --manifest, the unmodified asset plus the external
@@ -329,6 +358,9 @@ Options:
   --min-score <n>   Minimum postureScore a reference pack must reach
                     (default 0; the reference run uses 90 per ADR 0074).
                     --reference-pack mode only.
+  --flow-digest <d> Required flow digest the --ifc-proof document must carry
+                    (binds the proof to one flow revision, ADR 0077).
+                    --ifc-proof mode only.
   --tsa             Verify the artifact's RFC 3161 timestamp tokens offline
                     (ADR 0068). Needs --tsa-anchors, and one of: --anchor
                     (with --audit-export; the newest anchor's tokens are
@@ -367,6 +399,7 @@ type Mode =
   | "audit-export"
   | "aibom"
   | "reference-pack"
+  | "ifc-proof"
   | "c2pa";
 
 interface CliOptions {
@@ -380,6 +413,9 @@ interface CliOptions {
   auditExport?: string;
   aibom?: string;
   referencePack?: string;
+  ifcProof?: string;
+  /** Required flow digest for `--ifc-proof` (ADR 0077 binding). */
+  flowDigest?: string;
   c2pa?: string;
   manifest?: string;
   anchor?: string;
@@ -439,6 +475,12 @@ function parseArgs(argv: readonly string[]): CliOptions {
         break;
       case "--reference-pack":
         opts.referencePack = needValue(arg, argv[++i]);
+        break;
+      case "--ifc-proof":
+        opts.ifcProof = needValue(arg, argv[++i]);
+        break;
+      case "--flow-digest":
+        opts.flowDigest = needValue(arg, argv[++i]);
         break;
       case "--c2pa":
         opts.c2pa = needValue(arg, argv[++i]);
@@ -520,6 +562,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
     opts.auditExport !== undefined ? "--audit-export" : undefined,
     opts.aibom !== undefined ? "--aibom" : undefined,
     opts.referencePack !== undefined ? "--reference-pack" : undefined,
+    opts.ifcProof !== undefined ? "--ifc-proof" : undefined,
     opts.c2pa !== undefined ? "--c2pa" : undefined,
   ].filter((flag): flag is string => flag !== undefined);
   // The AI-BOM and C2PA modes are the modes that consume a second mode flag
@@ -537,7 +580,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
   }
   if (modeFlags.length === 0) {
     throw new UsageError(
-      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom, --reference-pack or --c2pa is required",
+      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom, --reference-pack, --ifc-proof or --c2pa is required",
     );
   }
   if (opts.proof !== undefined && opts.receipt === undefined) {
@@ -588,6 +631,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
   if (opts.minScore !== undefined && opts.referencePack === undefined) {
     throw new UsageError("--min-score is only valid with --reference-pack");
   }
+  if (opts.flowDigest !== undefined && opts.ifcProof === undefined) {
+    throw new UsageError("--flow-digest is only valid with --ifc-proof");
+  }
   // A chain-only audit export verification needs no key, and a C2PA image
   // without a receipt cross-check is verified by the c2patool binary, not by
   // a JWKS; every other mode verifies a signature and needs a JWKS.
@@ -615,9 +661,11 @@ function parseArgs(argv: readonly string[]): CliOptions {
                   ? "aibom"
                   : opts.referencePack !== undefined
                     ? "reference-pack"
-                    : opts.c2pa !== undefined
-                      ? "c2pa"
-                      : "receipt",
+                    : opts.ifcProof !== undefined
+                      ? "ifc-proof"
+                      : opts.c2pa !== undefined
+                        ? "c2pa"
+                        : "receipt",
     jwks: opts.jwks ?? "",
     tsa: opts.tsa === true,
     minScore: opts.minScore ?? 0,
@@ -642,6 +690,8 @@ function parseArgs(argv: readonly string[]): CliOptions {
       : {}),
     ...(opts.aibom !== undefined ? { aibom: opts.aibom } : {}),
     ...(opts.referencePack !== undefined ? { referencePack: opts.referencePack } : {}),
+    ...(opts.ifcProof !== undefined ? { ifcProof: opts.ifcProof } : {}),
+    ...(opts.flowDigest !== undefined ? { flowDigest: opts.flowDigest } : {}),
     ...(opts.c2pa !== undefined ? { c2pa: opts.c2pa } : {}),
     ...(opts.manifest !== undefined ? { manifest: opts.manifest } : {}),
     ...(opts.anchor !== undefined ? { anchor: opts.anchor } : {}),
@@ -2775,6 +2825,238 @@ function printAibomText(report: AibomVerifyReport, opts: CliOptions): void {
 }
 
 // -------------------------------------------------------------------------
+// Static information-flow proof (ADR 0077, WS23-T09)
+// -------------------------------------------------------------------------
+
+interface IfcProofVerifyReport {
+  valid: boolean;
+  mode: "ifc-proof";
+  flow_id: string | null;
+  verdict: string | null;
+  content_digest: string | null;
+  /** The `flowDigest` the proof carries. */
+  flow_digest: string | null;
+  /** The `--flow-digest` the caller required; null without it. */
+  expected_flow_digest: string | null;
+  /** Null without --flow-digest; otherwise whether both digests are equal. */
+  digest_match: boolean | null;
+  created_at: string | null;
+  sinks: Array<{
+    node_id: string;
+    kind: string;
+    ref: string;
+    status: string;
+    reaching_classes: string[];
+  }>;
+  violated_count: number;
+  algorithm: string | null;
+  kid: string | null;
+  signature_valid: boolean;
+  verifier: string | null;
+  errors: string[];
+}
+
+/**
+ * Load an `atf.ifc-proof/1` document. Structural problems (unreadable, not
+ * JSON, wrong `schema`, malformed signature member) are input errors
+ * (exit 2); a well-formed document may still fail verification (exit 1).
+ * An absent signature is NOT a structural problem — it makes the document
+ * invalid, mirroring the citation-impact and AI-BOM modes.
+ */
+async function loadIfcProofFile(path: string): Promise<Record<string, unknown>> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch {
+    throw new UsageError(`cannot read IFC proof file: ${path}`);
+  }
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    throw new UsageError(`IFC proof file is not valid JSON: ${path}`);
+  }
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) {
+    throw new UsageError(`IFC proof file is not a document object: ${path}`);
+  }
+  const top = doc as Record<string, unknown>;
+  if (top.schema !== IFC_PROOF_SCHEMA_ID) {
+    throw new UsageError(
+      `IFC proof file has no "schema" of "${IFC_PROOF_SCHEMA_ID}": ${path}`,
+    );
+  }
+  const signature = top.signature;
+  if (signature !== undefined) {
+    if (
+      signature === null ||
+      typeof signature !== "object" ||
+      Array.isArray(signature) ||
+      typeof (signature as Record<string, unknown>).sig !== "string"
+    ) {
+      throw new UsageError(`IFC proof file has a malformed "signature" member: ${path}`);
+    }
+  }
+  return top;
+}
+
+async function runIfcProof(opts: CliOptions): Promise<IfcProofVerifyReport> {
+  const doc = await loadIfcProofFile(opts.ifcProof ?? "");
+  const signature = doc.signature as
+    | { alg?: unknown; kid?: unknown; sig?: string }
+    | undefined;
+
+  const jwks = await loadJwks(opts.jwks);
+  const kid = opts.kid ?? (typeof signature?.kid === "string" ? signature.kid : undefined);
+  const jwk = selectKey(jwks.keys, kid);
+  let publicKeyRaw: Uint8Array;
+  try {
+    publicKeyRaw = jwkToEd25519RawKey(jwk);
+  } catch {
+    throw new UsageError(`JWKS key "${jwk.kid ?? "?"}" is not a usable Ed25519 public key`);
+  }
+
+  const errors: string[] = [];
+
+  // The document must satisfy the atf.ifc-proof/1 schema before any of its
+  // fields are trusted — same gate as the reference-pack manifest.
+  const parsed = IfcProofSchema.safeParse(doc);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      const at = issue.path.length > 0 ? ` at ${issue.path.join(".")}` : "";
+      errors.push(`document is not a valid IFC proof${at}: ${issue.message}`);
+    }
+  }
+
+  // Signature over the canonical JSON without the "signature" member
+  // (mirrors signIfcProof). Unsigned fails, like every other mode. The
+  // verifier never throws: a bad signature is an error, not an exception.
+  let signatureValid = false;
+  if (signature === undefined) {
+    errors.push("IFC proof is not signed");
+  } else {
+    if (signature.alg !== undefined && signature.alg !== "EdDSA") {
+      errors.push(`unsupported signature algorithm: ${String(signature.alg)}`);
+    }
+    try {
+      signatureValid = verifyIfcProofSignature(
+        doc as unknown as IfcProof,
+        publicKeyRaw,
+      );
+    } catch {
+      signatureValid = false;
+    }
+    if (!signatureValid) {
+      errors.push("signature does not verify against this key");
+    }
+  }
+
+  // Stable content digest (mirrors aibomContentDigest): independent of the
+  // signature and the generation timestamp — this is what the AI-BOM
+  // property of WS23-T10 binds to.
+  const contentDigest = parsed.success
+    ? ifcProofContentDigest(parsed.data)
+    : null;
+
+  // Optional binding to a flow revision (ADR 0077): the proof's own
+  // flowDigest must equal the digest the caller supplied.
+  const flowDigest =
+    parsed.success && typeof parsed.data.flowDigest === "string"
+      ? parsed.data.flowDigest
+      : null;
+  let digestMatch: boolean | null = null;
+  if (opts.flowDigest !== undefined) {
+    digestMatch = flowDigest !== null && flowDigest === opts.flowDigest;
+    if (!digestMatch) {
+      errors.push(
+        `flow digest does not match: proof ${flowDigest ?? "undeterminable"} != expected ${opts.flowDigest}`,
+      );
+    }
+  }
+
+  // The proof is genuine but attests a violation: like the policy-proof
+  // mode, a genuine "violated" verdict is reported honestly — signature
+  // valid, document invalid.
+  const verdict = parsed.success ? parsed.data.verdict : null;
+  if (signatureValid && parsed.success && verdict !== "holds") {
+    errors.push(`the proof is genuine but its verdict is "${verdict ?? "?"}", not "holds"`);
+  }
+
+  const sinks =
+    parsed.success && Array.isArray(parsed.data.sinks)
+      ? parsed.data.sinks.map((s) => ({
+          node_id: s.nodeId,
+          kind: s.sink.kind,
+          ref: s.sink.ref,
+          status: s.status,
+          reaching_classes: [...s.reachingClasses],
+        }))
+      : [];
+
+  return {
+    valid: signatureValid && parsed.success && verdict === "holds" && errors.length === 0,
+    mode: "ifc-proof",
+    flow_id: parsed.success ? parsed.data.flowId : null,
+    verdict,
+    content_digest: contentDigest,
+    flow_digest: flowDigest,
+    expected_flow_digest: opts.flowDigest ?? null,
+    digest_match: digestMatch,
+    created_at: parsed.success ? parsed.data.createdAt : null,
+    sinks,
+    violated_count: sinks.filter((s) => s.status === "violated").length,
+    algorithm: typeof signature?.alg === "string" ? signature.alg : "EdDSA",
+    kid: kid ?? null,
+    signature_valid: signatureValid,
+    verifier: opts.jwks,
+    errors,
+  };
+}
+
+function printIfcProofText(report: IfcProofVerifyReport, opts: CliOptions): void {
+  const line = (label: string, value: string): string =>
+    `  ${label.padEnd(14)}${value}`;
+  console.log("ATF information-flow proof verification (offline)");
+  console.log("");
+  console.log(line("proof:", opts.ifcProof ?? "-"));
+  console.log(line("flow:", report.flow_id ?? "-"));
+  console.log(line("flow digest:", report.flow_digest ?? "-"));
+  if (opts.flowDigest !== undefined) {
+    console.log(line("expected:", opts.flowDigest));
+    console.log(
+      line(
+        "digest match:",
+        report.digest_match === null ? "-" : report.digest_match ? "YES" : "NO",
+      ),
+    );
+  }
+  console.log(line("content:", report.content_digest ?? "-"));
+  console.log(line("created:", report.created_at ?? "-"));
+  console.log(line("verdict:", report.verdict ?? "-"));
+  for (const s of report.sinks) {
+    console.log(
+      line(
+        `  ${s.node_id}:`,
+        `${s.kind} ${s.ref} — ${s.status} (${s.reaching_classes.join(",")})`,
+      ),
+    );
+  }
+  if (report.violated_count > 0) {
+    console.log(line("violated:", String(report.violated_count)));
+  }
+  console.log(line("algorithm:", report.algorithm ?? "-"));
+  console.log("");
+  console.log(line("jwks:", report.verifier ?? "-"));
+  console.log(line("kid:", report.kid ?? "-"));
+  console.log(line("signature:", report.signature_valid ? "VALID" : "INVALID"));
+  if (report.errors.length > 0) {
+    console.log("");
+    for (const e of report.errors) console.error(`  ! ${e}`);
+  }
+  console.log("");
+  console.log(`RESULT: ${report.valid ? "VALID" : "INVALID"}`);
+}
+
+// -------------------------------------------------------------------------
 // Reference evidence pack (ADR 0074)
 // -------------------------------------------------------------------------
 
@@ -3623,6 +3905,15 @@ async function main(): Promise<number> {
       console.log(JSON.stringify(report, null, 2));
     } else {
       printReferencePackText(report, opts);
+    }
+    return report.valid ? EXIT_VALID : EXIT_INVALID;
+  }
+  if (opts.mode === "ifc-proof") {
+    const report = await runIfcProof(opts);
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      printIfcProofText(report, opts);
     }
     return report.valid ? EXIT_VALID : EXIT_INVALID;
   }

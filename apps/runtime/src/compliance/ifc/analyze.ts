@@ -24,6 +24,9 @@
  */
 
 import { createHash } from "node:crypto";
+
+import { z } from "zod";
+
 import { canonicalizeForBundleHash } from "../../observability/evidence-bundle.js";
 import { approvalPatternMatches } from "../../graph/approver-rule.js";
 import {
@@ -76,6 +79,66 @@ export interface IfcProof {
   createdAt: string;
   signature?: { alg: "EdDSA"; kid: string; sig: string };
 }
+
+/**
+ * Runtime schema for `atf.ifc-proof/1` documents (WS23-T09): mirrors the
+ * TypeScript type above so an offline verifier (`scripts/atf-verify.ts
+ * --ifc-proof`) can reject a document that parses but is not a genuine
+ * proof, same gate as `PolicyProofSchema` / `FlowAibomSchema`. Structural
+ * only — the analysis invariants (verdict vs. sink statuses) are the
+ * analyzer's job and are re-checked by the verifier separately.
+ */
+export const IfcProofSchema = z
+  .object({
+    schema: z.literal(IFC_PROOF_SCHEMA_ID),
+    flowId: z.string().min(1),
+    flowDigest: z.string().min(1),
+    policyDigest: z.string().min(1),
+    toolInventoryDigest: z.string().min(1),
+    forbiddenClasses: z.array(z.enum(DATA_CLASSES)),
+    verdict: z.enum(["holds", "violated"]),
+    sinks: z.array(
+      z
+        .object({
+          nodeId: z.string().min(1),
+          sink: z
+            .object({
+              kind: z.enum([
+                "tool",
+                "provider",
+                "memory",
+                "external-agent",
+                "callback",
+              ]),
+              ref: z.string().min(1),
+            })
+            .strict(),
+          reachingClasses: z.array(z.enum(DATA_CLASSES)),
+          status: z.enum(["allowed", "declassified", "violated"]),
+          declassifiedBy: z
+            .object({
+              kind: z.enum(["approval", "pii-vault"]),
+              ref: z.string().min(1),
+            })
+            .strict()
+            .optional(),
+          witness: z.array(z.string()).optional(),
+        })
+        .strict(),
+    ),
+    assumptions: z.array(z.string()),
+    runtimePreconditions: z.array(z.string()),
+    createdAt: z.string().min(1),
+    signature: z
+      .object({
+        alg: z.literal("EdDSA"),
+        kid: z.string().min(1),
+        sig: z.string().min(1),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
 
 // ---------------------------------------------------------------------------
 // Analysis inputs
