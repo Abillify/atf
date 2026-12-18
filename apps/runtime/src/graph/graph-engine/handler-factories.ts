@@ -883,11 +883,16 @@ class GraphEngineServiceImpl implements GraphEngineService {
 
     // --- Distributed tracing: one flow span (child of the inbound caller
     // trace when present), with a child span per executed node. ---
+    // WS-22-T07: the real session id (request `conversation_id` or the
+    // `x-session-id` header, same source as the gateway session scope above)
+    // goes on the flow span as `gen_ai.conversation.id`. Without a session the
+    // attribute stays absent — the execution id is not a substitute (ADR 0076).
     const spanManager: FlowSpanManager = createFlowSpanManager(this.tracer, {
       flowId,
       executionId,
       tenantId: ctx.clientId,
       parentContext: ctx.traceContext,
+      conversationId: conversationStickyKey(ctx).conversation,
     });
 
     // WS-22-T04: pair the request/response reports of `setGenAiAttributes` into

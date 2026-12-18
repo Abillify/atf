@@ -135,6 +135,13 @@ releases:
   instance's spans hung off the target's node span with no indication that
   they arrived through a delegation. Absent tracing the registry allocates
   nothing. New module `apps/runtime/src/graph/graph-engine/delegation-spans.ts`.
+- **Runtime** (ADR 0076): the flow span now carries
+  `gen_ai.conversation.id` when the request supplied a conversation
+  (`conversation_id` request parameter or the `x-session-id` header — the same
+  source the gateway session header uses), so external LLM-observability
+  backends can group executions of one conversation into a single thread.
+  Requests without a session emit no attribute: the execution id is not a
+  substitute and stays in `aiperator.execution_id`.
 
 ### Docs
 

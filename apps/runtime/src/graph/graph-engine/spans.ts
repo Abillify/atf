@@ -11,6 +11,7 @@
  */
 
 import type { Tracer, Span, SpanContext } from "../../observability/tracing.js";
+import { GEN_AI_ATTRS } from "../../observability/gen-ai-semconv.js";
 import {
   flowSpanNaming,
   nodeSpanNaming,
@@ -29,6 +30,13 @@ export interface FlowSpanOptions {
   tenantId?: string;
   /** Incoming trace context (e.g. from W3C traceparent) for parent linking. */
   parentContext?: SpanContext;
+  /**
+   * Real conversation/session id of the execution (WS22-T07, ADR 0076).
+   * Emitted on the flow span as `gen_ai.conversation.id`. Undefined when the
+   * request carried no session — the execution id is NOT a substitute and
+   * never goes here (it already lives in `aiperator.execution_id`).
+   */
+  conversationId?: string;
 }
 
 export interface NodeSpanAttributes {
@@ -126,6 +134,9 @@ class FlowSpanManagerImpl implements FlowSpanManager {
         "aiperator.execution_id": opts.executionId,
         ...(opts.tenantId !== undefined
           ? { "aiperator.tenant_id": opts.tenantId }
+          : {}),
+        ...(opts.conversationId !== undefined
+          ? { [GEN_AI_ATTRS.conversationId]: opts.conversationId }
           : {}),
         ...naming.attributes,
       },

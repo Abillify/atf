@@ -271,6 +271,41 @@ describe("FlowSpanManager", () => {
     mgr.endFlow("ok");
   });
 
+  // -------------------------------------------------------------------------
+  // gen_ai.conversation.id on the flow span (WS22-T07, ADR 0076)
+  // -------------------------------------------------------------------------
+
+  test("flow span carries gen_ai.conversation.id when a session id exists", () => {
+    const { tracer, started } = recordingTracer();
+    const mgr = createFlowSpanManager(tracer, {
+      flowId: "support-flow",
+      executionId: "exec-conv",
+      conversationId: "sess-42",
+    });
+
+    expect(started[0]?.attributes["gen_ai.conversation.id"]).toBe("sess-42");
+    // The execution id stays in its own attribute, never in the conversation id.
+    expect(started[0]?.attributes["aiperator.execution_id"]).toBe("exec-conv");
+
+    mgr.endFlow("ok");
+  });
+
+  test("flow span omits gen_ai.conversation.id without a session", () => {
+    const { tracer, started } = recordingTracer();
+    const mgr = createFlowSpanManager(tracer, {
+      flowId: "support-flow",
+      executionId: "exec-no-session",
+    });
+
+    // No session on the request: the attribute must be absent — not the
+    // execution id, not an empty string (ADR 0076).
+    expect(
+      "gen_ai.conversation.id" in (started[0]?.attributes ?? {}),
+    ).toBe(false);
+
+    mgr.endFlow("ok");
+  });
+
   test("node span names follow the ADR 0076 type table", () => {
     const { tracer, started } = recordingTracer();
     const mgr = createFlowSpanManager(tracer, {
