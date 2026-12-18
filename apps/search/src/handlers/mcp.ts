@@ -63,6 +63,7 @@ import {
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { NOOP_TRACER, parseTraceparent, type Tracer } from "@atf/observability";
 import {
   AccessDeniedError,
   accessScopeForMcp,
@@ -102,7 +103,9 @@ import {
   type TransactionConfig,
 } from "../transaction-context.js";
 import { getUsageContext } from "../usage-context.js";
+import { traceContextStorage } from "../trace-context.js";
 import { newActivityId } from "./activity-stream.js";
+import { runWithToolSpan } from "./mcp-tool-spans.js";
 import { registerNavigationTools } from "./mcp-nav.js";
 import type { McpToolContext } from "./mcp-tool-ctx.js";
 import { registerRetrieveForAnswerTool } from "./mcp-retrieve-for-answer-tool.js";
@@ -243,6 +246,12 @@ export interface McpHandlerOptions {
    * Null/omitted (Extract not configured) disables the region zoom path only.
    */
   renderCache?: import("../render-cache.js").RenderCache | null;
+  /**
+   * Service tracer for server-side `execute_tool` spans (WS-22-T10, ADR 0076).
+   * Omitted = no-op tracer: dispatches run span-less with zero cost, exactly
+   * like the Runtime's tool-span runner with tracing disabled.
+   */
+  tracer?: Tracer;
 }
 
 // ─── Per-session transport store ──────────────────────────────────────────────
@@ -340,6 +349,16 @@ function buildMcpServer(opts: McpHandlerOptions): McpServer {
   // One registration boundary guarantees identical Fabric scope and idempotency
   // semantics for every tool, including tools added later.
   const rawTool = server.tool.bind(server);
+  // WS-22-T10 (ADR 0076): every dispatch through this boundary gets a
+  // server-side `execute_tool` span with the Runtime's attribute names
+  // (`gen_ai.tool.name` = `<server>/<tool>`, `atf.tool.outcome`, `error.type`
+  // only on genuine failures, never content). Both transports share this
+  // boundary — the stateful SDK session and the stateless 2026 endpoint, whose
+  // `tools[name].handler` reads the wrapped registration — so one wrapper
+  // covers both. The parent is the HTTP server span via the trace-context
+  // store; with tracing disabled the dispatch runs span-less (zero cost).
+  const tracer = opts.tracer ?? NOOP_TRACER;
+  const serverRef = opts.serviceName ?? "vectorsearch";
   server.tool = ((...registration: unknown[]) => {
     const tool = String(registration[0]);
     const handlerIndex = registration.length - 1;
@@ -347,7 +366,7 @@ function buildMcpServer(opts: McpHandlerOptions): McpServer {
       args: unknown,
       extra: unknown,
     ) => Promise<unknown>;
-    registration[handlerIndex] = async (args: unknown, extra: unknown) => {
+    const dispatch = async (args: unknown, extra: unknown) => {
       const scope = accessScopeForMcp();
       // Re-evaluate against the current verified request principal immediately
       // before every invocation; session state is never an authorization grant.
@@ -428,6 +447,21 @@ function buildMcpServer(opts: McpHandlerOptions): McpServer {
         throw cause;
       }
     };
+    registration[handlerIndex] = tracer.enabled
+      ? (args: unknown, extra: unknown) => {
+          const inbound = traceContextStorage.getStore()?.traceparent;
+          const parent =
+            inbound !== undefined ? parseTraceparent(inbound) : undefined;
+          return runWithToolSpan(
+            tracer,
+            {
+              toolRef: `${serverRef}/${tool}`,
+              ...(parent !== undefined ? { parent } : {}),
+            },
+            () => dispatch(args, extra),
+          );
+        }
+      : dispatch;
     const annotations = SEARCH_TOOL_ANNOTATIONS[tool];
     if (annotations === undefined) {
       throw new Error(

@@ -148,6 +148,17 @@ releases:
   is never affected — and the flow span carries the number of dropped spans in
   `atf.spans_dropped`, so a runaway tool loop is visible without flooding the
   collector.
+- **Search** (ADR 0076): the MCP server now emits a server-side
+  `execute_tool <server>/<tool>` span per tool dispatch — on both the stateful
+  `/mcp` session transport and the stateless 2026 endpoint, through their one
+  shared registration boundary — with the Runtime's attribute names
+  (`gen_ai.operation.name`, `gen_ai.tool.name`, `gen_ai.tool.type`,
+  `atf.tool.outcome`; `error.type` only on genuine failures, never the error
+  message). A scope or transaction refusal is `policy-denied` and stays
+  status-ok; the parent is the HTTP server span via the trace-context store,
+  so a direct MCP client joins the caller's trace even without the Runtime in
+  front. With `TRACING_ENABLED=false` the dispatch runs span-less at zero cost.
+  New module `apps/search/src/handlers/mcp-tool-spans.ts`.
 
 ### Docs
 

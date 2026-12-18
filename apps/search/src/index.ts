@@ -1126,6 +1126,9 @@ export function createApp(
     },
     authzEnforcement: config.authzEnforcement,
     ...(invocationLedger !== undefined ? { invocationLedger } : {}),
+    // WS-22-T10 (ADR 0076): server-side execute_tool spans per MCP tool call,
+    // parented to the HTTP server span via the trace-context store.
+    tracer,
   };
   const mcpHandlers = createMcpHandlers(mcpOptions);
   const mcp2026Handlers = createMcp2026Handlers(mcpOptions, config.mcp2026Path);
