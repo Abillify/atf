@@ -6,8 +6,8 @@
  *
  * Consumes the normalised graph from `graph.ts` plus the deployment inputs
  * (compliance policy, tool inventory, effective approver rules, PII-vault
- * configuration) and produces an `atf.ifc-proof/1` document WITHOUT
- * signature (signing is WS23-T07). The analysis is a monotone may-analysis
+ * configuration) and produces an unsigned `atf.ifc-proof/1` document
+ * (signing and the content digest: `sign.ts`, WS23-T07). The analysis is a monotone may-analysis
  * over the powerset of `DataClass` (union as join): everything in a node's
  * context flows into its successors, router conditions are NOT evaluated, so
  * findings are sound over-approximations (no false negatives, false
