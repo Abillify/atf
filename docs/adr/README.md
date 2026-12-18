@@ -86,6 +86,7 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0074 | [A reference deployment and its evidence pack](0074-a-reference-deployment-and-its-evidence-pack.md) | Proposed |
 | 0075 | [Flow templates with typed parameters](0075-flow-templates-with-typed-parameters.md) | Proposed |
 | 0076 | [Agent and tool spans after the OpenTelemetry GenAI conventions](0076-agent-and-tool-spans-after-the-opentelemetry-genai-conventions.md) | Proposed |
+| 0077 | [Static information-flow verification of flows](0077-static-information-flow-verification-of-flows.md) | Proposed |
 
 ## Conventions
 
