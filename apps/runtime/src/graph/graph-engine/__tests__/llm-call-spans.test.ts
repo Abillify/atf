@@ -99,6 +99,8 @@ function harness(opts?: {
       nodeSpans[nodeId] === false
         ? undefined
         : ({ spanContext: () => nodeContext } as Span),
+    // WS-22-T08: unlimited budget by default; budget tests override.
+    tryAcquireChildSpan: () => true,
   } as unknown as FlowSpanManager;
 
   return { tracer, spanManager, started, nodeContext };

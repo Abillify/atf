@@ -306,6 +306,52 @@ describe("FlowSpanManager", () => {
     mgr.endFlow("ok");
   });
 
+  // -------------------------------------------------------------------------
+  // Child-span budget (WS22-T08, ADR 0076)
+  // -------------------------------------------------------------------------
+
+  test("child-span budget: 2000 children pass, further ones drop and count", () => {
+    const { tracer, started } = recordingTracer();
+    const mgr = createFlowSpanManager(tracer, {
+      flowId: "flow-budget",
+      executionId: "exec-budget",
+    });
+
+    for (let i = 0; i < 2000; i += 1) {
+      expect(mgr.tryAcquireChildSpan()).toBe(true);
+    }
+    // Bound reached: further children are refused and counted on the flow span.
+    expect(mgr.tryAcquireChildSpan()).toBe(false);
+    expect(mgr.tryAcquireChildSpan()).toBe(false);
+    expect(started[0]?.attributes["atf.spans_dropped"]).toBe(2);
+
+    mgr.endFlow("ok");
+  });
+
+  test("startNodeSpan returns a no-op span past the budget", () => {
+    const { tracer, started } = recordingTracer();
+    const mgr = createFlowSpanManager(tracer, {
+      flowId: "flow-budget",
+      executionId: "exec-budget",
+    });
+
+    // Exhaust the budget with node spans (each startNodeSpan takes a slot).
+    for (let i = 0; i < 2000; i += 1) {
+      const span = mgr.startNodeSpan(`n${i}`);
+      expect(span).toBeDefined();
+    }
+    const before = started.length;
+    const dropped = mgr.startNodeSpan("over-budget");
+    // No real span is started for the over-budget node …
+    expect(started.length).toBe(before);
+    // … but the API stays total (a no-op span is returned) and closing it is a
+    // no-op.
+    expect(dropped).toBeDefined();
+    expect(() => mgr.endNodeSpan("over-budget", "ok")).not.toThrow();
+
+    mgr.endFlow("ok");
+  });
+
   test("node span names follow the ADR 0076 type table", () => {
     const { tracer, started } = recordingTracer();
     const mgr = createFlowSpanManager(tracer, {

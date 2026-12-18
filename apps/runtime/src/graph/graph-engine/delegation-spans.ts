@@ -104,6 +104,10 @@ export function createDelegationSpanRegistry(
     open(opts) {
       // Zero cost with tracing off: no span, no attribute object, no map entry.
       if (!tracer.enabled) return;
+      // WS-22-T08: past the per-execution child-span bound no transfer span
+      // opens; close() on the unknown key stays a no-op and parentFor falls
+      // back to the node span, so the instance's own spans still parent.
+      if (!spanManager.tryAcquireChildSpan()) return;
       const parent = parentFor(opts.parentStateKey);
       const span = startTransferSpan(tracer, {
         target: opts.target,

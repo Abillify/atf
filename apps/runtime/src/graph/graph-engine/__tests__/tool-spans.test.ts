@@ -11,6 +11,11 @@ import { GEN_AI_ATTRS } from "../../../observability/gen-ai-semconv.js";
 import type { Span, Tracer } from "../../../observability/tracing.js";
 import type { FlowSpanManager } from "../spans.js";
 import {
+  createFlowSpanManager,
+  MAX_CHILD_SPANS_PER_EXECUTION,
+  SPANS_DROPPED_ATTR,
+} from "../spans.js";
+import {
   classifyToolOutcome,
   createToolSpanRunner,
   TOOL_OUTCOME_ATTR,
@@ -93,6 +98,8 @@ function harness(opts?: {
       opts?.missingNodeSpan === true
         ? undefined
         : ({ spanContext: () => nodeContext } as Span),
+    // WS-22-T08: unlimited budget by default; budget tests override.
+    tryAcquireChildSpan: () => true,
   } as unknown as FlowSpanManager;
   return { tracer, spanManager, started, nodeContext };
 }
@@ -266,5 +273,87 @@ describe("createToolSpanRunner", () => {
     for (const value of Object.values(span.attributes)) {
       expect(String(value)).not.toContain("SECRET-CANARY-7731");
     }
+  });
+
+  it("caps child spans at the bound over 2500 tool calls and counts drops (WS22-T08)", async () => {
+    // Real FlowSpanManager over a recording tracer, so the drop counter lands
+    // on the flow span exactly as in production.
+    const started: RecordedSpan[] = [];
+    let counter = 0;
+    const nodeContext = {
+      traceId: "a".repeat(32),
+      spanId: "b".repeat(16),
+      sampled: true,
+    };
+    const tracer: Tracer = {
+      enabled: true,
+      startSpan(name, spanOpts) {
+        const rec: RecordedSpan = {
+          name,
+          attributes: { ...(spanOpts?.attributes ?? {}) },
+          ended: false,
+        };
+        started.push(rec);
+        counter += 1;
+        const span: Span = {
+          spanContext: () => ({
+            ...nodeContext,
+            spanId: `s${counter}`.padEnd(16, "0"),
+          }),
+          setAttribute(k, v) {
+            rec.attributes[k] = v;
+            return this;
+          },
+          setAttributes(a) {
+            Object.assign(rec.attributes, a);
+            return this;
+          },
+          setStatus() {
+            return this;
+          },
+          recordException() {
+            return this;
+          },
+          updateName() {
+            return this;
+          },
+          end: () => {
+            rec.ended = true;
+          },
+        };
+        return span;
+      },
+      flush: async () => {},
+      shutdown: async () => {},
+    };
+    const spanManager = createFlowSpanManager(tracer, {
+      flowId: "loop-flow",
+      executionId: "loop-exec",
+    });
+    // One node span consumes the first budget slot.
+    spanManager.startNodeSpan("loop", { nodeType: "llm" });
+    const runner = createToolSpanRunner({ tracer, spanManager });
+
+    // Fake tool: 2500 dispatches, each returning ok.
+    for (let i = 0; i < 2500; i += 1) {
+      const result = await runner.run(
+        { toolRef: "fake/tool", nodeId: "loop" },
+        async () => ({ ok: true }),
+      );
+      expect(result).toEqual({ ok: true });
+    }
+
+    // started[0] is the flow span, started[1] the node span; the tool spans
+    // follow. Only the remaining budget (MAX - 1 node span) produced tool spans.
+    const toolSpans = started.filter(
+      (s) => s.name === "execute_tool fake/tool",
+    );
+    expect(toolSpans).toHaveLength(MAX_CHILD_SPANS_PER_EXECUTION - 1);
+    // The flow span carries the number of dropped child spans.
+    expect(started[0]?.attributes[SPANS_DROPPED_ATTR]).toBe(
+      2500 - (MAX_CHILD_SPANS_PER_EXECUTION - 1),
+    );
+
+    spanManager.endFlow("ok");
   });
 });

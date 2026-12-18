@@ -97,6 +97,8 @@ function managerWith(nodeContext: SpanContext | undefined): FlowSpanManager {
       nodeContext === undefined
         ? undefined
         : ({ spanContext: () => nodeContext } as Span),
+    // WS-22-T08: unlimited budget by default; budget tests override.
+    tryAcquireChildSpan: () => true,
   } as unknown as FlowSpanManager;
 }
 

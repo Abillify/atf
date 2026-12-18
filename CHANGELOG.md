@@ -142,6 +142,12 @@ releases:
   backends can group executions of one conversation into a single thread.
   Requests without a session emit no attribute: the execution id is not a
   substitute and stays in `aiperator.execution_id`.
+- **Runtime** (ADR 0076): a flow execution emits at most 2000 child spans
+  (node, `chat`, `execute_tool` and delegation transfer spans together). Past
+  the bound no new spans are created — the tool dispatch or model call itself
+  is never affected — and the flow span carries the number of dropped spans in
+  `atf.spans_dropped`, so a runaway tool loop is visible without flooding the
+  collector.
 
 ### Docs
 

@@ -149,6 +149,10 @@ export function createToolSpanRunner(
   return {
     async run<T>(opts: ToolSpanRunOptions, fn: () => Promise<T>): Promise<T> {
       if (!tracer.enabled) return fn();
+      // WS-22-T08: past the per-execution child-span bound the dispatch runs
+      // span-less (the flow span counts the drop); the call itself is never
+      // affected by the budget.
+      if (!spanManager.tryAcquireChildSpan()) return fn();
       // WS-22-T06: inside a delegation instance the transfer span is the
       // parent; otherwise (or when the instance already closed) the node span.
       const parent =

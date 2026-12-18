@@ -121,6 +121,11 @@ export function createLlmCallSpanTracker(
       delegationSpan?.parentFor(stateKey) ??
       spanManager.getNodeSpan(nodeIdOfStateKey(stateKey))?.spanContext();
     if (parent === undefined) return;
+    // WS-22-T08: past the per-execution child-span bound the call's span is
+    // dropped (the flow span counts it); checked after the parent lookup so a
+    // call that would not have produced a span anyway does not inflate the
+    // drop counter.
+    if (!spanManager.tryAcquireChildSpan()) return;
 
     const request: GenAiRequest = req ?? {
       provider: "",

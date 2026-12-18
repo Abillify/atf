@@ -11,6 +11,7 @@
  */
 
 import type { Tracer, Span, SpanContext } from "../../observability/tracing.js";
+import { NOOP_TRACER } from "../../observability/tracing.js";
 import { GEN_AI_ATTRS } from "../../observability/gen-ai-semconv.js";
 import {
   flowSpanNaming,
@@ -19,6 +20,23 @@ import {
 } from "./span-names.js";
 
 export type { NodeSpanInfo };
+
+// ---------------------------------------------------------------------------
+// Child-span budget (WS22-T08, ADR 0076)
+// ---------------------------------------------------------------------------
+
+/**
+ * Upper bound for child spans of one flow execution. A runaway tool loop must
+ * not emit unbounded spans into the collector; beyond this bound no new child
+ * spans are created and the flow span carries the drop count in
+ * {@link SPANS_DROPPED_ATTR}. Generously above any real flow: node spans are
+ * bounded by node transitions, `chat`/`execute_tool` spans by real model and
+ * tool calls.
+ */
+export const MAX_CHILD_SPANS_PER_EXECUTION = 2000;
+
+/** Flow-span attribute counting child spans dropped at the bound. */
+export const SPANS_DROPPED_ATTR = "atf.spans_dropped";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -103,6 +121,17 @@ export interface FlowSpanManager {
   recordFlowException(err: unknown): void;
 
   /**
+   * Reserve one child-span slot of the per-execution budget (WS22-T08).
+   * Returns `true` (and counts the slot) while the execution stays under
+   * {@link MAX_CHILD_SPANS_PER_EXECUTION}; from the bound on returns `false`
+   * and increments `atf.spans_dropped` on the flow span. Callers that receive
+   * `false` must run without a span. `startNodeSpan` reserves its own slot;
+   * the WS-22 registries (`tool-spans.ts`, `llm-call-spans.ts`,
+   * `delegation-spans.ts`) reserve theirs before starting a span.
+   */
+  tryAcquireChildSpan(): boolean;
+
+  /**
    * Ends the flow span. Automatically ends any dangling node spans.
    * @param status - "ok" or "error"
    */
@@ -119,6 +148,10 @@ class FlowSpanManagerImpl implements FlowSpanManager {
   private readonly tracer: Tracer;
   private readonly flowId: string;
   private ended = false;
+  /** Child spans started (or reserved) for this execution (WS22-T08). */
+  private childSpans = 0;
+  /** Child spans refused at the budget bound (WS22-T08). */
+  private spansDropped = 0;
 
   constructor(tracer: Tracer, opts: FlowSpanOptions) {
     this.tracer = tracer;
@@ -147,11 +180,27 @@ class FlowSpanManagerImpl implements FlowSpanManager {
     return this.flowSpan.spanContext();
   }
 
+  tryAcquireChildSpan(): boolean {
+    if (this.childSpans >= MAX_CHILD_SPANS_PER_EXECUTION) {
+      this.spansDropped += 1;
+      this.flowSpan.setAttribute(SPANS_DROPPED_ATTR, this.spansDropped);
+      return false;
+    }
+    this.childSpans += 1;
+    return true;
+  }
+
   startNodeSpan(
     nodeId: string,
     info?: NodeSpanInfo,
     attributes?: Record<string, string | number | boolean>,
   ): Span {
+    // Budget exhausted (WS22-T08): a no-op span keeps the API total; the node
+    // is not registered, so endNodeSpan stays a no-op and child producers
+    // either reserve their own slot or run span-less.
+    if (!this.tryAcquireChildSpan()) {
+      return NOOP_TRACER.startSpan("span_dropped");
+    }
     const naming = nodeSpanNaming(this.flowId, nodeId, info ?? {});
     const span = this.tracer.startSpan(naming.name, {
       kind: "internal",
