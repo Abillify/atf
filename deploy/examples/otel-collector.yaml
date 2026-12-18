@@ -1,0 +1,36 @@
+# Minimal OpenTelemetry Collector config for the tracing overlay
+# (`compose.tracing.yaml`). It receives OTLP/HTTP from the ATF services and
+# prints each span to the collector's own log, so `docker logs
+# atf-quickstart-otel-collector-1` shows the GenAI span tree without any
+# backend. Swap the `debug` exporter for `otlp`, `otlphttp` or a vendor
+# exporter to ship spans somewhere real.
+#
+# The ATF services export OTLP/HTTP JSON to `<endpoint>/v1/traces`, which is
+# the path the OTLP HTTP receiver serves on 4318 — so the endpoint each
+# service is given is `http://otel-collector:4318/v1/traces` (the full path,
+# not just the host:port; the services do not append it themselves).
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch:
+
+exporters:
+  # `debug` writes one line per span to stdout. `detailed` also lists the
+  # attributes, which is the point here — the GenAI attributes
+  # (`gen_ai.operation.name`, `gen_ai.tool.name`, `atf.tool.outcome`, …) are
+  # what you want to eyeball. ATF never writes prompt/response/tool content
+  # into a span (ADR 0076 §3), so this log stays free of customer data.
+  debug:
+    verbosity: detailed
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]

@@ -177,6 +177,19 @@ releases:
   evidence-pack manifest digest as a required column, so a published number
   always names the snapshot it came from. All cells are `TODO(human)` until
   the reference run verifies; the "Not measured" rows point at the section.
+- **Docs** (ADR 0076): `docs/METRICS-AND-RETENTION.md` has a "Traces in
+  GenAI-aware backends" section — the enablement variables (the endpoint is
+  the full `/v1/traces` URL; enabled without one logs spans instead of
+  exporting), the span tree with the `execute_tool`/`tools/call` naming rule
+  and why counting tool calls must filter one side, the attribute reference
+  (`gen_ai.*`, `mcp.*`, `atf.tool.outcome`, `error.type`,
+  `atf.spans_dropped`), the no-content rule, and the Egress Guard consequence
+  for the Runtime's export. `deploy/examples/compose.tracing.yaml` is a
+  quickstart overlay that runs a digest-pinned OpenTelemetry Collector
+  (`otel-collector.yaml`, OTLP/HTTP on 4318, `debug` exporter) with Runtime,
+  Search and Extract pointed at it, so the span tree prints to one log
+  without a tracing backend; the examples README gained the matching section
+  and `docs/CAPABILITIES.md` names the GenAI conventions under Observability.
 
 ### Changed
 

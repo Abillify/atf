@@ -1216,7 +1216,12 @@ settings are listed in [CONFIGURATION.md](CONFIGURATION.md) under `ROCKETCHAT_*`
 
 - **OpenTelemetry traces** and **Prometheus metrics**, with metrics endpoint authentication
   controlled separately from the API (`METRICS_ENABLED`, `METRICS_AUTH`,
-  `OTEL_EXPORTER_OTLP_ENDPOINT`).
+  `OTEL_EXPORTER_OTLP_ENDPOINT`). Traces follow the OpenTelemetry GenAI conventions
+  ([ADR 0076](adr/0076-agent-and-tool-spans-after-the-opentelemetry-genai-conventions.md)):
+  `invoke_workflow`/`invoke_agent`/`chat`/`execute_tool` on the Runtime, `tools/call` on the
+  Search MCP server, with a tool-outcome attribute and no prompt, response or tool content in
+  any span — off by default (`TRACING_ENABLED`), zero cost when off.
+  [METRICS-AND-RETENTION.md](METRICS-AND-RETENTION.md#traces-in-genai-aware-backends).
 - **Structured logs** with redaction of configured fields.
 - **Debug traces.** Per-execution traces including the resolved flow version, node timings,
   model calls, and policy decisions, with per-field text budgets so a trace cannot grow
