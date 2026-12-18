@@ -4,41 +4,38 @@
 /**
  * handlers/mcp-tool-spans.ts
  *
- * Server-side `execute_tool` spans for every MCP tool dispatch (WS-22-T10,
- * ADR 0076).
+ * Server-side MCP spans for every tool dispatch (WS-22-T10, ADR 0076 §5).
  *
  * The Runtime already wraps each tool call it makes in an `execute_tool` span
  * (`apps/runtime/src/graph/graph-engine/tool-spans.ts`). A client that talks
  * to this MCP server directly — without the Runtime in front — produced no
- * tool-level telemetry at all, so a GenAI-aware backend saw the HTTP server
- * span but not which tool ran or how it ended. This module closes that gap
- * with the same span name (`execute_tool vectorsearch/<tool>`) and the same
- * attribute names as the Runtime side (ADR 0076): `gen_ai.operation.name`,
- * `gen_ai.tool.name`, `gen_ai.tool.type` and the ATF-namespaced
- * `atf.tool.outcome` (`ok` | `error` | `policy-denied` | `approval-pending`).
- * A genuine failure additionally sets `error.type` to a stable code — never
- * the error message, which can carry user data ("No content, ever").
+ * tool-level telemetry at all, so a backend saw the HTTP server span but not
+ * which tool ran or how it ended. This module closes that gap following the
+ * `mcp.server` convention (ADR 0076 §5): span name `tools/call <tool>`, kind
+ * SERVER, attributes `mcp.method.name` and `mcp.tool.name` — deliberately
+ * **not** a custom ATF `execute_tool` name, so a GenAI-aware backend that
+ * also sees the Runtime's client-side `execute_tool` span counts one tool
+ * call, not two. The outcome model is shared with the Runtime (ADR 0076 §2):
+ * the ATF-namespaced `atf.tool.outcome` (`ok` | `error` | `policy-denied` |
+ * `approval-pending`) and, for genuine failures only, `error.type` set to a
+ * stable code — never the error message, which can carry user data ("No
+ * content, ever").
  *
- * The attribute names and the outcome model are duplicated from the Runtime's
- * `gen-ai-semconv.ts` / `graph-engine/tool-spans.ts` on purpose:
- * apps/search must not import from apps/runtime, and the shared contract is
- * ADR 0076 itself, not a module.
+ * The outcome model is duplicated from the Runtime's `gen-ai-semconv.ts` /
+ * `graph-engine/tool-spans.ts` on purpose: apps/search must not import from
+ * apps/runtime, and the shared contract is ADR 0076 itself, not a module.
  */
 
 import type { SpanContext, Tracer } from "@atf/observability";
 import { AccessDeniedError } from "../access-scope.js";
 import { isTransactionError } from "../transaction-context.js";
 
-/** Tool category per the GenAI conventions (same values as the Runtime). */
-export type GenAiToolType = "function" | "extension" | "datastore";
-
 /** The `atf.tool.outcome` attribute key (ATF-namespaced, ADR 0076 §2). */
 export const TOOL_OUTCOME_ATTR = "atf.tool.outcome";
 
-/** The GenAI attribute keys this module writes (names per ADR 0076). */
-const GEN_AI_OPERATION = "gen_ai.operation.name";
-const GEN_AI_TOOL_NAME = "gen_ai.tool.name";
-const GEN_AI_TOOL_TYPE = "gen_ai.tool.type";
+/** The MCP-convention attribute keys this module writes (ADR 0076 §5). */
+const MCP_METHOD_NAME = "mcp.method.name";
+const MCP_TOOL_NAME = "mcp.tool.name";
 const ERROR_TYPE = "error.type";
 
 /** The four tool outcomes ADR 0076 defines. */
@@ -102,33 +99,30 @@ export function thrownOutcome(err: unknown): {
 
 /** Inputs to {@link runWithToolSpan}. */
 export interface SearchToolSpanOptions {
-  /** The MCP tool ref (`server/tool`) — becomes `gen_ai.tool.name`. */
-  toolRef: string;
+  /** The MCP tool name — becomes `mcp.tool.name` and the span-name suffix. */
+  toolName: string;
   /** Parent span context (the HTTP server span), when tracing is active. */
   parent?: SpanContext;
-  /** Tool category; defaults to `extension` (MCP server tool). */
-  toolType?: GenAiToolType;
 }
 
 /**
- * Starts an `execute_tool` span (ADR 0076: INTERNAL kind, name
- * `execute_tool {gen_ai.tool.name}`), runs the dispatch, records
- * `atf.tool.outcome` and — only for genuine failures — `error.type`, then
- * ends the span. The dispatch's result and thrown errors pass through
- * unchanged; content (arguments, results, messages) is never written.
+ * Starts a `tools/call <tool>` span (ADR 0076 §5: MCP-server convention,
+ * SERVER kind), runs the dispatch, records `atf.tool.outcome` and — only for
+ * genuine failures — `error.type`, then ends the span. The dispatch's result
+ * and thrown errors pass through unchanged; content (arguments, results,
+ * messages) is never written.
  */
 export async function runWithToolSpan<T>(
   tracer: Tracer,
   opts: SearchToolSpanOptions,
   fn: () => Promise<T>,
 ): Promise<T> {
-  const span = tracer.startSpan(`execute_tool ${opts.toolRef}`, {
-    kind: "internal",
+  const span = tracer.startSpan(`tools/call ${opts.toolName}`, {
+    kind: "server",
     ...(opts.parent !== undefined ? { parent: opts.parent } : {}),
     attributes: {
-      [GEN_AI_OPERATION]: "execute_tool",
-      [GEN_AI_TOOL_NAME]: opts.toolRef,
-      [GEN_AI_TOOL_TYPE]: opts.toolType ?? "extension",
+      [MCP_METHOD_NAME]: "tools/call",
+      [MCP_TOOL_NAME]: opts.toolName,
     },
   });
   try {
@@ -146,11 +140,14 @@ export async function runWithToolSpan<T>(
   } catch (err) {
     const { outcome, code } = thrownOutcome(err);
     span.setAttribute(TOOL_OUTCOME_ATTR, outcome);
-    span.setAttribute(ERROR_TYPE, code);
-    // A refusal is not a fault: policy-denied spans keep status ok
-    // (ADR 0076 §2, same rule as the Runtime wrapper).
-    if (outcome === "error") span.setStatus("error");
-    else span.setStatus("ok");
+    // A refusal is not a fault: policy-denied spans keep status ok and carry
+    // no error.type (ADR 0076 §2, same rule as the Runtime wrapper).
+    if (outcome === "error") {
+      span.setAttribute(ERROR_TYPE, code);
+      span.setStatus("error");
+    } else {
+      span.setStatus("ok");
+    }
     span.end();
     throw err;
   }

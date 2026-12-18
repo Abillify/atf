@@ -2,11 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * WS-22-T10 (ADR 0076): the Search MCP server emits a server-side
- * `execute_tool` span per tool dispatch with the Runtime's attribute names.
+ * WS-22-T10 (ADR 0076 §5): the Search MCP server emits a server-side
+ * `tools/call <tool>` span (MCP-server convention, SERVER kind — deliberately
+ * not an `execute_tool` name, which would double-count the Runtime's
+ * client-side span) per tool dispatch, with the shared outcome model.
  * Uses the in-memory tracer from `@atf/observability/testing` (a real tracer
  * whose OTLP export is captured), so the spans are exactly what an external
- * GenAI-aware backend would receive.
+ * backend would receive.
  */
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -80,7 +82,7 @@ async function stopServer(client: Client, close: () => void) {
   );
 }
 
-describe("Search MCP execute_tool spans (WS-22-T10)", () => {
+describe("Search MCP tools/call spans (WS-22-T10)", () => {
   let tracerHandle: ReturnType<typeof createInMemoryTracer>;
   let client: Client;
   let closeHandlers: () => void;
@@ -107,18 +109,19 @@ describe("Search MCP execute_tool spans (WS-22-T10)", () => {
     await stopServer(client, closeHandlers);
   });
 
-  it("emits an execute_tool span with GenAI attributes for a successful call", async () => {
+  it("emits a tools/call span with MCP attributes for a successful call", async () => {
     tracerHandle.reset();
     await client.callTool({ name: "list_collections", arguments: {} });
     await tracerHandle.tracer.flush();
-    const spans = tracerHandle.spans().filter((s) => s.name.startsWith("execute_tool "));
+    const spans = tracerHandle.spans().filter((s) => s.name.startsWith("tools/call "));
     expect(spans).toHaveLength(1);
     const span = spans[0];
-    expect(span.name).toBe("execute_tool vectorsearch/list_collections");
-    expect(span.kind).toBe("internal");
-    expect(span.attributes["gen_ai.operation.name"]).toBe("execute_tool");
-    expect(span.attributes["gen_ai.tool.name"]).toBe("vectorsearch/list_collections");
-    expect(span.attributes["gen_ai.tool.type"]).toBe("extension");
+    expect(span.name).toBe("tools/call list_collections");
+    expect(span.kind).toBe("server");
+    expect(span.attributes["mcp.method.name"]).toBe("tools/call");
+    expect(span.attributes["mcp.tool.name"]).toBe("list_collections");
+    // Not a GenAI execute_tool span — the Runtime's client side owns that name.
+    expect(span.attributes["gen_ai.operation.name"]).toBeUndefined();
     expect(span.attributes["atf.tool.outcome"]).toBe("ok");
     expect(span.status).toBe("ok");
     expect(span.attributes["error.type"]).toBeUndefined();
@@ -134,7 +137,7 @@ describe("Search MCP execute_tool spans (WS-22-T10)", () => {
     await tracerHandle.tracer.flush();
     const span = tracerHandle
       .spans()
-      .find((s) => s.name === "execute_tool vectorsearch/list_collections");
+      .find((s) => s.name === "tools/call list_collections");
     expect(span).toBeDefined();
     expect(span?.attributes["atf.tool.outcome"]).toBe("error");
     expect(span?.attributes["error.type"]).toBe("_OTHER");
@@ -157,7 +160,50 @@ describe("Search MCP execute_tool spans (WS-22-T10)", () => {
   });
 });
 
-describe("Search MCP execute_tool spans with tracing disabled", () => {
+describe("Search MCP tools/call spans for a policy denial (WS-22-T10)", () => {
+  let tracerHandle: ReturnType<typeof createInMemoryTracer>;
+  let client: Client;
+  let closeHandlers: () => void;
+
+  beforeAll(async () => {
+    tracerHandle = createInMemoryTracer({ serviceName: "vectorsearch-test" });
+    const handlers = createMcpHandlers({
+      embeddingClient: { embed: vi.fn() },
+      postgresClient: stubPostgres(),
+      sparseClient: null,
+      queryCache: null,
+      logger,
+      transactionConfig: { enforcement: "off" },
+      // Principal without a tenant claim → requireAuthorization fails closed.
+      authzEnforcement: "required",
+      tracer: tracerHandle.tracer,
+    } as never);
+    closeHandlers = handlers.close;
+    client = await startServer(handlers);
+  });
+
+  afterAll(async () => {
+    await stopServer(client, closeHandlers);
+  });
+
+  it("records policy-denied as status ok without error.type", async () => {
+    tracerHandle.reset();
+    await client
+      .callTool({ name: "list_collections", arguments: {} })
+      .catch(() => undefined);
+    await tracerHandle.tracer.flush();
+    const span = tracerHandle
+      .spans()
+      .find((s) => s.name === "tools/call list_collections");
+    expect(span).toBeDefined();
+    expect(span?.attributes["atf.tool.outcome"]).toBe("policy-denied");
+    // A refusal is not a fault (ADR 0076 §2): no error.type, status stays ok.
+    expect(span?.attributes["error.type"]).toBeUndefined();
+    expect(span?.status).toBe("ok");
+  });
+});
+
+describe("Search MCP tools/call spans with tracing disabled", () => {
   let tracerHandle: ReturnType<typeof createInMemoryTracer>;
   let client: Client;
   let closeHandlers: () => void;
