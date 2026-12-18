@@ -132,6 +132,11 @@ import {
 } from "../src/graph/cedar/smt-invariants.js";
 import { collectCalls, suggestPolicy, type RecordedCall } from "../src/policy/policy-suggest.js";
 import { resolvePolicyChain } from "../src/compliance/policy-resolver.js";
+import { proveFlow } from "../src/compliance/ifc/prove-flow.js";
+import {
+  ifcProofContentDigest,
+  signIfcProof,
+} from "../src/compliance/ifc/sign.js";
 import {
   parseInvariantFile,
   parseToolInventory,
@@ -224,6 +229,8 @@ interface ParsedArgs {
   jobOut?: string;
   /** policy prove: compliance policy (default `<flows-dir>/compliance-policy.*`). */
   compliancePolicyFile?: string;
+  /** flows prove-flow: compliance policy file (default `<flows-dir>/compliance-policy.*`). */
+  policyFile?: string;
   /** policy prove: providers that count as local. */
   localProviders?: string;
   /** policy prove: the runtime's APPROVAL_REQUIRE_TOOLS. */
@@ -287,6 +294,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (a === "--cedar" && i + 1 < args.length) { result.cedarExportDir = args[++i] ?? ""; i++; continue; }
     if (a === "--traces" && i + 1 < args.length) { result.tracesPath = args[++i] ?? ""; i++; continue; }
     if (a === "--compliance-policy" && i + 1 < args.length) { result.compliancePolicyFile = args[++i] ?? ""; i++; continue; }
+    if (a === "--policy" && i + 1 < args.length) { result.policyFile = args[++i] ?? ""; i++; continue; }
     if (a === "--local-providers" && i + 1 < args.length) { result.localProviders = args[++i] ?? ""; i++; continue; }
     if (a === "--approval-require-tools" && i + 1 < args.length) { result.approvalRequireTools = args[++i] ?? ""; i++; continue; }
     if (!result.command && !a.startsWith("-")) { result.command = a; i++; continue; }
@@ -2273,6 +2281,151 @@ async function cmdFlowsAibom(args: ParsedArgs): Promise<number> {
   return 0;
 }
 
+/**
+ * `flows prove-flow <flowId>`: the static information-flow proof
+ * (`atf.ifc-proof/1`, ADR 0077) of the flow revision in the flows directory.
+ * The whole analysis lives in `compliance/ifc/prove-flow.ts`; this command
+ * only loads the files. Exit 0 = holds, 1 = violated, 2 = usage or input
+ * error. Without `--tools` every tool counts as egress (fail safe) and the
+ * proof says so in `assumptions`. The deployment inputs (gating list, PII
+ * vault, local providers, provider regions) come from the same env the
+ * runtime reads, so the proof describes this deployment.
+ */
+async function cmdFlowsProveFlow(args: ParsedArgs): Promise<number> {
+  const usage = (message: string): number => {
+    console.error(`${fail} ${message}`);
+    return 2;
+  };
+  const flowId = args.positional[0];
+  if (!flowId) return usage("Usage: flows prove-flow <flowId> [--flows-dir <dir>] [--policy <file>] [--tools <tools-list.json>] [--signing-key-file <file>] [--out <file>]");
+  const flowsDir = args.flowsDir && args.flowsDir !== "" ? args.flowsDir : "flows";
+  if (!fs.existsSync(flowsDir) || !fs.statSync(flowsDir).isDirectory()) return usage(`Flows directory not found: ${flowsDir}`);
+
+  const flowPath = resolveConfigFile(flowsDir, flowId);
+  if (flowPath === null) return usage(`Flow file not found for ${flowId} in ${flowsDir}`);
+
+  // Named-provider flows only resolve when the provider registry is
+  // populated — same requirement as `validate` and `flows release`.
+  registerProvidersFromEnv();
+  let flow: FlowDefinition;
+  try {
+    flow = resolveFlowFile(flowPath);
+  } catch (err) {
+    return usage(`Flow ${flowId} does not resolve: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const flowDigest = computeFlowDigest(flow);
+
+  const readInput = (file: string, what: string): unknown => {
+    let text: string;
+    try {
+      text = fs.readFileSync(file, "utf8");
+    } catch {
+      throw new Error(`cannot read ${what}: ${file}`);
+    }
+    try {
+      return /\.ya?ml$/i.test(file) ? parseFlowFile(file) : JSON.parse(text);
+    } catch (err) {
+      throw new Error(`${what} is not valid: ${file} (${err instanceof Error ? err.message : String(err)})`);
+    }
+  };
+
+  // Compliance policy: explicit --policy, else compliance-policy.* in the
+  // flows directory. Absent = unregulated residency, D-17 default classes.
+  let policy: ReturnType<typeof resolvePolicyChain>["policy"] | undefined;
+  const policyFile = args.policyFile ?? resolveConfigFile(flowsDir, "compliance-policy") ?? undefined;
+  if (policyFile !== undefined) {
+    if (!fs.existsSync(policyFile)) return usage(`Policy file not found: ${policyFile}`);
+    try {
+      policy = resolvePolicyChain(flowsDir, policyFile).policy;
+    } catch (err) {
+      return usage(`Compliance policy is not valid: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // Tool inventory: absent = every tool is egress (fail safe, recorded in
+  // the proof's assumptions by the analyzer).
+  let tools: ReturnType<typeof parseToolInventory> = [];
+  if (args.toolsFile !== undefined && args.toolsFile !== "") {
+    try {
+      tools = parseToolInventory(readInput(args.toolsFile, "tool inventory"));
+    } catch (err) {
+      return usage(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  let signingKey: Ed25519EvidenceKey | undefined;
+  if (args.signingKeyFile !== undefined && args.signingKeyFile !== "") {
+    try {
+      signingKey = parseEvidenceSigningKey(fs.readFileSync(args.signingKeyFile, "utf8").trim());
+    } catch (err) {
+      return usage(`Failed to read signing key ${args.signingKeyFile}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (signingKey === undefined) return usage(`Signing key file ${args.signingKeyFile} is empty`);
+  }
+
+  // Deployment inputs, read the way the runtime reads them. A malformed
+  // PROVIDER_REGIONS value stays empty (residency then reports unverified)
+  // rather than failing the proof.
+  const globalApprovalPatterns = csv(args.approvalRequireTools).length > 0
+    ? csv(args.approvalRequireTools)
+    : csv(process.env["APPROVAL_REQUIRE_TOOLS"]);
+  const localFromOption = csv(args.localProviders);
+  const localFromEnv = csv(process.env["LOCAL_PROVIDERS"]);
+  const localProviders = new Set(localFromOption.length > 0 ? localFromOption : localFromEnv.length > 0 ? localFromEnv : ["ollama"]);
+  const providerRegions: Record<string, string> = {};
+  const regionsRaw = process.env["PROVIDER_REGIONS"];
+  if (regionsRaw !== undefined && regionsRaw.trim() !== "") {
+    try {
+      const parsed = JSON.parse(regionsRaw) as Record<string, unknown>;
+      if (parsed !== null && typeof parsed === "object") {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v === "string") providerRegions[k] = v;
+        }
+      }
+    } catch {
+      /* not JSON — residency checks fall back to unverified, like the runtime */
+    }
+  }
+  const piiVaultEnabled = process.env["PII_VAULT_ENABLED"] === "true" || process.env["PII_VAULT_ENABLED"] === "1";
+
+  let proof = proveFlow({
+    flow,
+    flowDigest,
+    ...(policy !== undefined ? { policy } : {}),
+    tools,
+    globalApprovalPatterns,
+    piiVault: {
+      enabled: piiVaultEnabled,
+      detokenizeTools: csv(process.env["PII_VAULT_DETOKENIZE_TOOLS"]),
+    },
+    localProviders,
+    ...(Object.keys(providerRegions).length > 0 ? { providerRegions } : {}),
+  });
+  if (signingKey !== undefined) proof = signIfcProof(proof, signingKey);
+
+  const digest = ifcProofContentDigest(proof);
+  if (args.out !== undefined && args.out !== "") {
+    try {
+      fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
+      fs.writeFileSync(args.out, `${JSON.stringify(proof, null, 2)}\n`, "utf8");
+    } catch (err) {
+      console.error(`${fail} Failed to write proof ${args.out}: ${err instanceof Error ? err.message : String(err)}`);
+      return 2;
+    }
+  }
+  if (args.json || args.out === undefined || args.out === "") {
+    console.log(JSON.stringify(proof, null, 2));
+  }
+  if (!args.json) {
+    const violated = proof.sinks.filter((s) => s.status === "violated");
+    for (const v of violated) {
+      console.error(`${fail} ${v.nodeId} → ${v.sink.kind}:${v.sink.ref} — ${v.reachingClasses.join(", ")} reaches it${v.witness !== undefined ? ` (witness: ${v.witness.join(" → ")})` : ""}`);
+    }
+    console.error(`${proof.verdict === "holds" ? ok : fail} IFC proof for ${flowId} (${flowDigest}) · verdict ${proof.verdict} · content digest ${digest}${args.out !== undefined && args.out !== "" ? ` · written to ${args.out}` : ""}${proof.signature !== undefined ? " · signed" : ""}`);
+  }
+  return proof.verdict === "holds" ? 0 : 1;
+}
+
 // ---------------------------------------------------------------------------
 // policy prove
 // ---------------------------------------------------------------------------
@@ -2751,6 +2904,7 @@ ${bold("Commands:")}
   ${bold("verify-bundle")} <bundle.json>      Verify a signed Evidence Bundle offline (--jwks Ed25519 / --secret legacy HMAC)
   ${bold("flows release")} <flowId>          Run a flow's bench file against a server as a release gate (--flows-dir, --base, --baseline; the flow's slo supplies thresholds the bench file omits)
   ${bold("aibom")} <flowId>                Build the CycloneDX 1.6 AI bill of materials of a flow revision (--flows-dir, --signing-key-file, --release-receipt, --out; also as "flows aibom")
+  ${bold("flows prove-flow")} <flowId>   Static information-flow proof of a flow revision (ADR 0077): exit 0 = holds, 1 = violated, 2 = input error (--flows-dir, --policy, --tools, --signing-key-file, --out)
   ${bold("citations impact")}               List past answers whose cited passages changed or disappeared (--since, --base-ref)
   ${bold("bench capture")}                 Turn executions into bench cases for flows release (--execution or --rejected, --out, --append, --allow-raw)
   ${bold("policy suggest")}               Suggest a tool policy in observe mode from exported debug traces (--traces, --tools, --out)
@@ -2775,6 +2929,7 @@ ${bold("Options:")}
   --signing-key-file <file>         Ed25519 key file used to sign the release receipt (flows release) or AI-BOM (aibom)
   --out <file>                      Path to write the release receipt (flows release) / AI-BOM (aibom) / citation impact report (citations impact) to
   --release-receipt <file>          Signed release receipt referenced as eval evidence (aibom)
+  --policy <file>                   Compliance policy file (flows prove-flow; default: compliance-policy.* in --flows-dir)
   --since <90d|RFC3339>             Start of the citation impact window (citations impact; default: 90d)
   --base-ref <ref>                  Restrict the citation impact to one document (citations impact)
   --execution <id>                  Execution to capture, repeatable (bench capture)
@@ -2782,13 +2937,13 @@ ${bold("Options:")}
   --append                          Add captured cases to an existing bench file (bench capture; without it an existing file is refused)
   --allow-raw                       Keep personal data in captured inputs (bench capture; refused without it)
   --invariants <file>               Invariants to check (policy prove)
-  --tools <file>                    Tool inventory with annotations, e.g. saved tools/list results (policy prove)
+  --tools <file>                    Tool inventory with annotations, e.g. saved tools/list results (policy prove, flows prove-flow)
   --tool-authz <file>, --compliance-policy <file>  Policies to check; default: tool-authz.json and compliance-policy.* in --flows-dir (policy prove)
   --cedar <dir>                       Output directory for the Cedar analysis bundle (policy export --cedar)
   --tool-authz-base <file>           Baseline policy (version N) for equivalence invariants (policy verify-smt)
   --job-out <file>                   Write the symbolic verifier job JSON instead of only running it (policy verify-smt)
   --local-providers <a,b>           Providers that count as local, default ollama (policy prove)
-  --approval-require-tools <a,b>    The runtime's APPROVAL_REQUIRE_TOOLS (policy prove)
+  --approval-require-tools <a,b>    The runtime's APPROVAL_REQUIRE_TOOLS (policy prove, flows prove-flow)
   --json                            Output raw JSON
   --help, -h                        Show this help
 
@@ -2811,6 +2966,7 @@ ${bold("Examples:")}
   bun run scripts/cli.ts flows release my-flow --flows-dir flows --server http://localhost:3000
   bun run scripts/cli.ts flows release my-flow --flows-dir flows --base origin/main --baseline release-receipt.json
   bun run scripts/cli.ts aibom my-flow --flows-dir flows --out my-flow.aibom.json
+  bun run scripts/cli.ts flows prove-flow my-flow --flows-dir flows --tools tools-list.json --out my-flow.ifc-proof.json
   bun run scripts/cli.ts citations impact --server https://aiperator.example.com --token sk-... --since 30d
   bun run scripts/cli.ts citations impact --base-ref doc-42 --out citation-impact.json
   bun run scripts/cli.ts bench capture --execution 0f2a... --out flows/bench/my-flow.bench.yaml
@@ -2870,8 +3026,10 @@ async function main(): Promise<void> {
         exitCode = await cmdFlowsRelease(args);
       } else if (sub === "aibom") {
         exitCode = await cmdFlowsAibom(args);
+      } else if (sub === "prove-flow") {
+        exitCode = await cmdFlowsProveFlow(args);
       } else {
-        console.error(`${fail} Unknown flows subcommand: ${sub ?? "(none)"} — expected "release" or "aibom"`);
+        console.error(`${fail} Unknown flows subcommand: ${sub ?? "(none)"} — expected "release", "aibom" or "prove-flow"`);
         showHelp();
         exitCode = 1;
       }
