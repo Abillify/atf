@@ -12,6 +12,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { resolveOperationalProfile } from "@atf/security-kit";
+import type { IfcLoadGate } from "../../compliance/ifc/load-gate.js";
 import type { FlowDefinition } from "../../types/flow.js";
 import { findUnknownConfigKeys } from "../flow-config-keys.js";
 import {
@@ -261,6 +262,15 @@ export interface FlowParserService {
   stop(): Promise<void>;
   /** Returns the FlowRegistry. */
   getRegistry(): FlowRegistry;
+  /**
+   * Re-run the load pipeline (including the IFC gate) for every flow file
+   * already indexed (WS23-T12). Used when deployment facts change after the
+   * initial load — the tool inventory arriving, a policy reload — so a flow
+   * that was registered while the gate was skipped, or under a looser policy,
+   * is re-checked and un-registered when it violates the current one.
+   * Resolves once every indexed file has been re-validated.
+   */
+  reloadFlows(): Promise<void>;
 }
 
 /** Options for createFlowParserService. */
@@ -276,6 +286,15 @@ export interface FlowParserOptions {
   onComplianceChange?: () => void;
   /** Called when shadow.yaml/.json changes on disk (shadow mode hot-reload). */
   onShadowChange?: () => void;
+  /**
+   * IFC load gate (WS23-T12, ADR 0077 §8): when the compliance policy sets
+   * `informationFlow.enforcement`, every flow is analysed before it is
+   * registered — `warn` logs violations, `enforce` refuses the flow (load
+   * failure, fail closed). The gate is supplied by the bootstrap because the
+   * facts it needs (tool inventory, approval-gate state) live there; the
+   * parser only asks it about each flow. Absent = no analysis (mode off).
+   */
+  ifcGate?: () => IfcLoadGate | undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -384,6 +403,7 @@ async function loadFlowFileAsync(
   fileOwner: Map<string, string>,
   templates: () => TemplateRegistry,
   isCurrent?: () => boolean,
+  ifcGate?: () => IfcLoadGate | undefined,
 ): Promise<void> {
   let raw: unknown;
 
@@ -399,7 +419,7 @@ async function loadFlowFileAsync(
   }
   if (isCurrent?.() === false) return;
 
-  registerParsedFlow(raw, filePath, fileName, registry, fileOwner, templates);
+  registerParsedFlow(raw, filePath, fileName, registry, fileOwner, templates, ifcGate);
 }
 
 /**
@@ -447,6 +467,7 @@ function loadFlowFile(
   registry: FlowRegistryImpl,
   fileOwner: Map<string, string>,
   templates: () => TemplateRegistry,
+  ifcGate?: () => IfcLoadGate | undefined,
 ): void {
   let raw: unknown;
 
@@ -457,7 +478,7 @@ function loadFlowFile(
     return;
   }
 
-  registerParsedFlow(raw, filePath, fileName, registry, fileOwner, templates);
+  registerParsedFlow(raw, filePath, fileName, registry, fileOwner, templates, ifcGate);
 }
 
 /**
@@ -505,12 +526,14 @@ function recordTemplateProvenance(
  * source form from a pristine copy, expands the runtime form, validates and
  * registers both.
  */
-function registerParsedFlow(  raw: unknown,
+function registerParsedFlow(
+  raw: unknown,
   filePath: string,
   fileName: string,
   registry: FlowRegistryImpl,
   fileOwner: Map<string, string>,
   templates: () => TemplateRegistry,
+  ifcGate?: () => IfcLoadGate | undefined,
 ): void {
   // ADR 0075 mount point: a flow file with `extends` is expanded against its
   // template BEFORE the existing pipeline (includes, variables, validation).
@@ -603,6 +626,43 @@ function registerParsedFlow(  raw: unknown,
     return;
   }
 
+  // IFC load gate (WS23-T12, ADR 0077 §8): after validation, before
+  // registration — a flow the current policy forbids must never be
+  // executable. `enforce` records a load failure (readiness goes degraded,
+  // same ledger as every other load error); `warn` logs and registers.
+  // A skipped check (inventory not loaded yet) registers the flow silently;
+  // the bootstrap re-runs the gate over all flows once the inventory exists.
+  const gate = ifcGate?.();
+  if (gate !== undefined && gate.mode !== "off") {
+    const verdict = gate.check(flow);
+    if (verdict.blocked) {
+      // A reload (policy tightened, inventory arrived) must also un-register
+      // a flow this file had registered under the previous facts.
+      if (fileOwner.get(flow.id) === fileName) {
+        registry.delete(flow.id);
+        fileOwner.delete(flow.id);
+      }
+      logValidationError(fileName, verdict.reason ?? "IFC analysis blocked this flow", {
+        ifcViolations: verdict.violations,
+        ifcPreconditionFailures: verdict.preconditionFailures,
+      });
+      return;
+    }
+    if (!verdict.skipped && verdict.reason !== undefined) {
+      process.stderr.write(
+        `${JSON.stringify({
+          level: "warn",
+          component: "flow-parser",
+          file: fileName,
+          flowId: flow.id,
+          ifcViolations: verdict.violations,
+          ifcPreconditionFailures: verdict.preconditionFailures,
+          msg: verdict.reason,
+        })}\n`,
+      );
+    }
+  }
+
   registry.set(flow.id, flow);
   clearFlowLoadFailure(fileName);
   if (source !== undefined) registry.setSource(flow.id, { definition: source, fileName });
@@ -692,17 +752,31 @@ class FlowParserServiceImpl implements FlowParserService {
     clearFlowLoadFailure(file);
   }
 
-  private _reloadAllFlows(): void {
-    for (const [fileName, filePath] of this.fileIndex) {
-      void loadFlowFileAsync(
-        filePath,
-        fileName,
-        this.registry,
-        this.fileOwner,
-        () => this.templates(),
-        () => this.fileIndex.has(fileName),
-      );
-    }
+  private _reloadAllFlows(): Promise<void> {
+    return Promise.all(
+      [...this.fileIndex].map(([fileName, filePath]) =>
+        loadFlowFileAsync(
+          filePath,
+          fileName,
+          this.registry,
+          this.fileOwner,
+          () => this.templates(),
+          () => this.fileIndex.has(fileName),
+          () => this.options.ifcGate?.(),
+        ),
+      ),
+    ).then(() => undefined);
+  }
+
+  /**
+   * Re-run the load pipeline for every indexed flow file (WS23-T12). The
+   * watcher path already re-validates on file changes; this is for changes to
+   * the deployment facts the IFC gate reads (tool inventory, policy) so a
+   * flow registered under skipped or looser facts is re-checked now.
+   * Resolves once every file has been re-validated and re-registered.
+   */
+  reloadFlows(): Promise<void> {
+    return this._reloadAllFlows();
   }
 
   async start(): Promise<void> {
@@ -743,8 +817,8 @@ class FlowParserServiceImpl implements FlowParserService {
       if (isTemplateFileName(file)) continue;
       const filePath = path.join(this.flowsDir, file);
       this.fileIndex.set(file, filePath);
-      loadFlowFile(filePath, file, this.registry, this.fileOwner, () =>
-        this.templates(),
+      loadFlowFile(filePath, file, this.registry, this.fileOwner, () => this.templates(), () =>
+        this.options.ifcGate?.(),
       );
     }
 
@@ -780,7 +854,7 @@ class FlowParserServiceImpl implements FlowParserService {
         // A changed file under prompts/ may be a package manifest: refresh the
         // package ledger before re-validating (ADR 0075, WS21-T17).
         this.refreshPromptPackages();
-        this._reloadAllFlows();
+        void this._reloadAllFlows();
         return;
       }
 
@@ -788,7 +862,7 @@ class FlowParserServiceImpl implements FlowParserService {
       // the registry and re-validates every flow, like an include change.
       if (isTemplatePath(relToFlowsDir) || isTemplateFileName(file)) {
         this.refreshTemplates();
-        this._reloadAllFlows();
+        void this._reloadAllFlows();
         return;
       }
 
@@ -849,7 +923,7 @@ class FlowParserServiceImpl implements FlowParserService {
       if (base === FLOW_CONSTANTS_BASE) {
         // Constants feed variable evaluation — re-expand every flow (the
         // constants cache invalidates by mtime).
-        this._reloadAllFlows();
+        void this._reloadAllFlows();
         this.options.onFlowChange?.();
         return;
       }
@@ -857,7 +931,7 @@ class FlowParserServiceImpl implements FlowParserService {
         // Shortcuts changed — every flow that references a shortcut must be
         // re-expanded. The shortcuts cache invalidates by mtime, so a plain
         // reload picks up the new definitions.
-        this._reloadAllFlows();
+        void this._reloadAllFlows();
         this.options.onFlowChange?.();
         return;
       }
@@ -868,6 +942,7 @@ class FlowParserServiceImpl implements FlowParserService {
         this.fileOwner,
         () => this.templates(),
         () => this.fileIndex.has(file),
+        () => this.options.ifcGate?.(),
       ).then(() => {
         this.options.onFlowChange?.();
       });
@@ -889,7 +964,7 @@ class FlowParserServiceImpl implements FlowParserService {
         // A removed include can break the flows that use it: re-validate all.
         // A removed package manifest also clears its ledger entry (ADR 0075).
         this.refreshPromptPackages();
-        this._reloadAllFlows();
+        void this._reloadAllFlows();
         this.options.onFlowChange?.();
         return;
       }
@@ -897,7 +972,7 @@ class FlowParserServiceImpl implements FlowParserService {
       // and re-validate all — never drop it as a (non-existent) flow.
       if (isTemplatePath(relToFlowsDir) || isTemplateFileName(file)) {
         this.refreshTemplates();
-        this._reloadAllFlows();
+        void this._reloadAllFlows();
         this.options.onFlowChange?.();
         return;
       }
