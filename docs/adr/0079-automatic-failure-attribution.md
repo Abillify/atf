@@ -48,12 +48,28 @@ Verified while writing this ADR (WS25-T01):
   `harness_budget_limit`, `transaction_budget_exceeded`, …).
   `bench-capture.ts` keeps that list as literals on purpose — a code that no
   longer exists simply never occurs; this ADR adopts the same convention.
-- Approval and policy outcomes surface as message-mapping codes
-  `approval_denied`, `approval_timeout`, `policy_denied`
-  (`graph/message-mapping.ts`) and `tool_denied_by_policy`
-  (`graph/handlers/llm-tool-setup.ts`). Whether each of these also lands in the
-  trace's diagnostics timeline is a WS25-T02 verification item; a rule whose
-  signal is not in the trace is dropped, not guessed (see Decision 5).
+- Approval and policy outcomes (verified in WS25-T02, three paths with
+  different trace reachability):
+  - `tool_denied_by_policy` (`graph/handlers/llm-tool-setup.ts`),
+    `tainted_write_tool_approval` (`graph/execution-taint.ts`) and
+    `argument_policy_decision` (`graph/provenance/enforce.ts`) are real
+    diagnostics-timeline codes; the latter two carry
+    `details.outcome: "approved" | "denied" | "no_gate"`, so a denial is
+    distinguishable from an approval and survives `metadata-only` logging.
+  - `approval_denied`, `approval_timeout` and `policy_denied`
+    (`graph/message-mapping.ts`) are engine denial envelopes for the model, not
+    diagnostic codes. They reach the trace as
+    `nodes[].tool_calls[].result.error.code` (the sanitizer passes the fixed
+    envelopes through unchanged) — metadata only under full content logging:
+    `stripToolCallContent` drops `result` entirely under `metadata-only`.
+    A plain human approval denial/timeout (no taint, no argument policy) emits
+    no diagnostic at all; its only trace evidence is that envelope plus the
+    free-text `errors[]` message (`"… was not approved …"`, `type:
+    "tool_error"`), which is not a stable code and is not matched.
+  - External guardrail blocks (`external_guardrail_blocked`,
+    `graph/agent-tools.ts`) are NOT attributable from the trace: the result is
+    not one of the fixed denial envelopes, so `sanitizeToolResultOutput`
+    collapses it to the generic `ToolExecutionError` before it is recorded.
 - User feedback (`feedback/execution-feedback.ts`) is keyed on the execution id
   with reason tags `wrong_data`, `incomplete`, `wrong_action`,
   `not_understood`, `too_long`, `wrong_language`, `slow`, `other`. It is
@@ -76,14 +92,14 @@ and the failing call is its symptom.
 
 | # | Class | Signals (diagnostic codes / trace facts / feedback reasons) |
 | --- | --- | --- |
-| 1 | `policy_block` | `approval_denied`, `approval_timeout`, `policy_denied`, `tool_denied_by_policy` |
+| 1 | `policy_block` | diagnostics `tool_denied_by_policy`, `tainted_write_tool_approval` / `argument_policy_decision` with `details.outcome` `denied` or `no_gate`; tool-call result envelopes `approval_denied`, `approval_timeout`, `policy_denied` (`nodes[].tool_calls[].result.error.code`, full content logging only) |
 | 2 | `budget_exhausted` | `budget_exceeded`, `harness_budget_limit`, `transaction_budget_exceeded` |
 | 3 | `tool_loop` | `tool_loop_blocked`, `repetition_aborted`; identical tool call ≥ 3× with byte-identical arguments |
 | 4 | `tool_error` | `tool_execution_failed`, `tool_result_error` |
-| 5 | `context_truncation` | `llm_output_length_limit`, `context_truncated`, `context_length_retry`; or history compressed and the answer then rejected `incomplete` |
+| 5 | `context_truncation` | `llm_output_length_limit`, `context_truncated`, `context_length_retry`; or `history_summarized` (history was compressed) and the answer then rejected `incomplete` |
 | 6 | `model_failure` | `empty_response`, `structured_output_failed`, `llm_provider_candidate_failed`, `text_tool_call_unrecoverable` |
-| 7 | `hallucination` | node `groundedness` below threshold; `answer_sources_check` failure with citations out of range |
-| 8 | `retrieval_miss` | `answer_sources_check` failure or search with no/weak hits, combined with feedback `wrong_data`/`incomplete` and no rule 1-6 signal |
+| 7 | `hallucination` | node `groundedness.passed === false` (the threshold itself is not in the trace — `passed` is the gate's own verdict); `citation_marker_out_of_range` (cited `[n]` outside the registered range) |
+| 8 | `retrieval_miss` | `answer_sources_check` with non-empty `details.unresolved_markers`, or search with no/weak hits (`retrieval/` tool call, full content logging only), combined with feedback `wrong_data`/`incomplete` and no rule 1-6 signal |
 | 9 | `intent_mismatch` | feedback `not_understood` or `wrong_language` with no other signal |
 | 10 | `unknown` | none of the above |
 
@@ -133,9 +149,12 @@ ages out of the buffer, its attribution ages out with it. Consequence: the
 answer to "how often did we see `tool_loop` last quarter?" is only available
 while traces are retained; that is the same contract the debug route already
 has, and raising it is a debug-store decision, not an attribution one.
-WS25-T02 verifies which of the signals above are actually present in
-`DebugTrace`; a rule whose signal provably never reaches the trace is dropped
-from the table (or derived from a signal that does), never kept as a fiction.
+WS25-T02 verified every signal against `DebugTrace` (see Context): the rule
+table above contains only signals that actually reach the trace, and the
+`policy_block` rule was rewritten to the codes and fields that exist — the
+plain approval-denial case is deliberately not attributed under
+`content_logging: "metadata-only"`, where its only evidence (the tool result
+envelope) is stripped.
 
 ### 6. Data protection
 
