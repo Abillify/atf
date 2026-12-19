@@ -73,6 +73,11 @@ import {
   ifcProofContentDigest,
   signIfcProof,
 } from "../apps/runtime/src/compliance/ifc/sign.ts";
+import {
+  serializeOscalSignatureFile,
+  signOscalDocument,
+} from "../apps/runtime/src/compliance/oscal/sign.ts";
+import { atfOscalUuid } from "../apps/runtime/src/compliance/oscal/uuid.ts";
 import type { IfcProof } from "../apps/runtime/src/compliance/ifc/analyze.ts";
 import { computeFlowDigest } from "../apps/runtime/src/graph/flow-revision.ts";
 
@@ -409,7 +414,7 @@ describe("atf-verify CLI", () => {
     const r1 = await runCli([]);
     expect(r1.exit).toBe(2);
     expect(r1.stderr).toContain(
-      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom, --reference-pack, --ifc-proof or --c2pa is required",
+      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom, --reference-pack, --ifc-proof, --oscal or --c2pa is required",
     );
     const a = await makeArtifacts("r-usage");
     const r2 = await runCli(["--receipt", a.receiptPath, "--jwks", "/nope/x"]);
@@ -3178,5 +3183,174 @@ describe("atf-verify --reference-pack", () => {
     expect(badMinScore.stderr).toContain(
       "--min-score must be a number between 0 and 100",
     );
+  });
+});
+
+// --- atf-verify --oscal (WS24-T11, ADR 0078 decision 6) --------------------
+
+async function makeOscalArtifacts(
+  label: string,
+): Promise<{
+  dir: string;
+  docPath: string;
+  sigPath: string;
+  jwksPath: string;
+  documentJson: string;
+}> {
+  const dir = await mkdtemp(join(tmpdir(), "atf-verify-oscal-"));
+  const key = parseEvidenceSigningKey(SEED_B64);
+  if (key === undefined) throw new Error("fixture signing key missing");
+  // A minimal OSCAL catalog-shaped document (the CLI does not schema-check
+  // the document itself — the export tests do that against the official
+  // schemas; here the detached signature is what matters).
+  const documentJson = JSON.stringify({
+    catalog: {
+      uuid: atfOscalUuid(`atf:catalog:test-${label}`),
+      metadata: {
+        title: `test catalog ${label}`,
+        "last-modified": "2026-12-19T10:00:00Z",
+        version: "1.0.0",
+        "oscal-version": "1.2.3",
+      },
+      controls: [],
+    },
+  });
+  const docPath = join(dir, "catalog.json");
+  await writeFile(docPath, documentJson);
+  const signature = signOscalDocument(key, documentJson);
+  const sigPath = join(dir, "catalog.json.sig.json");
+  await writeFile(sigPath, serializeOscalSignatureFile(signature));
+  const jwksPath = join(dir, "jwks.json");
+  await writeFile(
+    jwksPath,
+    JSON.stringify({ keys: [{ ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" }] }),
+  );
+  return { dir, docPath, sigPath, jwksPath, documentJson };
+}
+
+describe("atf-verify --oscal", () => {
+  it("verifies a genuine document against its sibling .sig.json (exit 0)", async () => {
+    const a = await makeOscalArtifacts("ok");
+    // Default sibling discovery: no --sig given.
+    const r = await runCli(["--oscal", a.docPath, "--jwks", a.jwksPath, "--json"]);
+    expect(r.exit).toBe(0);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      mode: string;
+      model: string;
+      uuid: string;
+      document_version: string;
+      signature_valid: boolean;
+      signature_file: string;
+    };
+    expect(report).toMatchObject({
+      valid: true,
+      mode: "oscal",
+      model: "catalog",
+      uuid: atfOscalUuid("atf:catalog:test-ok"),
+      document_version: "1.0.0",
+      signature_valid: true,
+      signature_file: `${a.docPath}.sig.json`,
+    });
+    const text = await runCli(["--oscal", a.docPath, "--sig", a.sigPath, "--jwks", a.jwksPath]);
+    expect(text.stdout).toContain("RESULT: VALID");
+  });
+
+  it("fails when a byte of the document changed after signing (exit 1)", async () => {
+    const a = await makeOscalArtifacts("tampered");
+    const tammed = a.documentJson.replace("test catalog tampered", "test catalog evil");
+    const path = join(a.dir, "tampered.json");
+    await writeFile(path, tammed);
+    const r = await runCli(["--oscal", path, "--sig", a.sigPath, "--jwks", a.jwksPath, "--json"]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as { valid: boolean; signature_valid: boolean; errors: string[] };
+    expect(report).toMatchObject({ valid: false, signature_valid: false });
+    expect(report.errors.join(" ")).toContain("signature does not verify against this key");
+  });
+
+  it("fails when the signature was made by a different key (exit 1)", async () => {
+    const a = await makeOscalArtifacts("wrong-key");
+    const other = parseEvidenceSigningKey(Buffer.alloc(32, 9).toString("base64"));
+    if (other === undefined) throw new Error("other signing key missing");
+    const jwksPath = join(a.dir, "other-jwks.json");
+    await writeFile(
+      jwksPath,
+      JSON.stringify({ keys: [{ ...other.jwk, kid: other.kid, alg: "EdDSA", use: "sig" }] }),
+    );
+    // Without --kid the kid recorded in the signature selects no key here
+    // (input error, exit 2); with --kid the foreign key is selected and the
+    // signature itself fails (exit 1).
+    const noMatch = await runCli([
+      "--oscal",
+      a.docPath,
+      "--sig",
+      a.sigPath,
+      "--jwks",
+      jwksPath,
+    ]);
+    expect(noMatch.exit).toBe(2);
+    expect(noMatch.stderr).toContain("no JWKS key with kid");
+    const r = await runCli([
+      "--oscal",
+      a.docPath,
+      "--sig",
+      a.sigPath,
+      "--jwks",
+      jwksPath,
+      "--kid",
+      other.kid,
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+  });
+
+  it("rejects a missing signature file or unknown model as input errors (exit 2)", async () => {
+    const a = await makeOscalArtifacts("inputs");
+    const missing = await runCli([
+      "--oscal",
+      a.docPath,
+      "--sig",
+      join(a.dir, "absent.json.sig.json"),
+      "--jwks",
+      a.jwksPath,
+    ]);
+    expect(missing.exit).toBe(2);
+    expect(missing.stderr).toContain("cannot read OSCAL signature file");
+
+    const notOscal = join(a.dir, "not-oscal.json");
+    await writeFile(notOscal, JSON.stringify({ something: { uuid: "x" } }));
+    const r = await runCli(["--oscal", notOscal, "--sig", a.sigPath, "--jwks", a.jwksPath]);
+    expect(r.exit).toBe(2);
+    expect(r.stderr).toContain("none of the top-level models");
+
+    const badSig = join(a.dir, "bad.sig.json");
+    await writeFile(badSig, JSON.stringify({ algorithm: "RSA", value: "!!!" }));
+    const r2 = await runCli(["--oscal", a.docPath, "--sig", badSig, "--jwks", a.jwksPath]);
+    expect(r2.exit).toBe(2);
+    expect(r2.stderr).toContain("not a detached Ed25519 signature");
+  });
+
+  it("rejects --sig without --oscal and --oscal combined with another mode (exit 2)", async () => {
+    const a = await makeOscalArtifacts("usage");
+    const stray = await runCli([
+      "--receipt",
+      a.docPath,
+      "--sig",
+      a.sigPath,
+      "--jwks",
+      a.jwksPath,
+    ]);
+    expect(stray.exit).toBe(2);
+    expect(stray.stderr).toContain("--sig is only valid with --oscal");
+    const combined = await runCli([
+      "--oscal",
+      a.docPath,
+      "--receipt",
+      a.docPath,
+      "--jwks",
+      a.jwksPath,
+    ]);
+    expect(combined.exit).toBe(2);
+    expect(combined.stderr).toContain("cannot be combined");
   });
 });

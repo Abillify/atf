@@ -94,6 +94,12 @@
  *                     document is schema-checked, and the exit code is 0 only
  *                     when the verdict is "holds". With --flow-digest, the
  *                     proof is additionally bound to that flow revision.
+ *   --oscal <file>    OSCAL 1.x document (ADR 0078 decision 6): the Ed25519
+ *                     signature over the canonical JSON of the document is
+ *                     verified offline against the detached signature file
+ *                     given by --sig (default: <file>.sig.json). The
+ *                     signature never rides inside the document, keeping the
+ *                     OSCAL file schema-valid for third-party tooling.
  *   --c2pa <image>    Image carrying C2PA content credentials (PNG/JPEG/WebP):
  *                     the pinned `c2patool` reference implementation validates
  *                     the manifest and the asset's integrity (ADR-0071), and
@@ -221,6 +227,12 @@ import {
   ifcProofContentDigest,
   verifyIfcProofSignature,
 } from "../apps/runtime/src/compliance/ifc/sign.ts";
+import {
+  isOscalDetachedSignature,
+  oscalSignatureFileName,
+  verifyOscalDocumentSignature,
+  type OscalDetachedSignature,
+} from "../apps/runtime/src/compliance/oscal/sign.ts";
 import { ATF_RECEIPT_ASSERTION_LABEL } from "../apps/runtime/src/compliance/c2pa-manifest.ts";
 import { decodeReceiptPayload } from "../apps/runtime/src/receipts/receipt-builder.ts";
 
@@ -244,6 +256,7 @@ Usage:
              [options]
   atf-verify --ifc-proof <file> --jwks <url|file> [--flow-digest <d>]
              [options]
+  atf-verify --oscal <file> [--sig <file>] --jwks <url|file> [options]
   atf-verify --c2pa <image> [--manifest <store>] [--receipt <file>
              --jwks <url|file>] [options]
 
@@ -307,6 +320,16 @@ Modes (exactly one is required):
                     verdict is "holds". Combine with --flow-digest to bind
                     the proof to a specific flow revision. An unsigned proof
                     is rejected.
+  --oscal <file>      OSCAL 1.x document (catalog, component-definition or
+                    assessment-results, ADR 0078 decision 6): the Ed25519
+                    signature over the canonical JSON of the document is
+                    verified offline against the detached signature file
+                    given by --sig (default: <file>.sig.json, the sibling
+                    written by the OSCAL export). The signature never rides
+                    inside the document, so the OSCAL file stays schema-valid
+                    against the official schema. A missing or unreadable
+                    signature file is an input error (exit 2); a signature
+                    that does not verify fails (exit 1).
   --c2pa <image>      Image with C2PA content credentials (PNG/JPEG/WebP, as
                     marked by the Runtime with C2PA_MODE=embed; with
                     --manifest, the unmodified asset plus the external
@@ -361,6 +384,8 @@ Options:
   --flow-digest <d> Required flow digest the --ifc-proof document must carry
                     (binds the proof to one flow revision, ADR 0077).
                     --ifc-proof mode only.
+  --sig <file>      Detached signature file for --oscal (default:
+                    <file>.sig.json next to the document). --oscal mode only.
   --tsa             Verify the artifact's RFC 3161 timestamp tokens offline
                     (ADR 0068). Needs --tsa-anchors, and one of: --anchor
                     (with --audit-export; the newest anchor's tokens are
@@ -400,6 +425,7 @@ type Mode =
   | "aibom"
   | "reference-pack"
   | "ifc-proof"
+  | "oscal"
   | "c2pa";
 
 interface CliOptions {
@@ -416,6 +442,9 @@ interface CliOptions {
   ifcProof?: string;
   /** Required flow digest for `--ifc-proof` (ADR 0077 binding). */
   flowDigest?: string;
+  oscal?: string;
+  /** Detached signature file for `--oscal` (default `<oscal>.sig.json`). */
+  sig?: string;
   c2pa?: string;
   manifest?: string;
   anchor?: string;
@@ -481,6 +510,12 @@ function parseArgs(argv: readonly string[]): CliOptions {
         break;
       case "--flow-digest":
         opts.flowDigest = needValue(arg, argv[++i]);
+        break;
+      case "--oscal":
+        opts.oscal = needValue(arg, argv[++i]);
+        break;
+      case "--sig":
+        opts.sig = needValue(arg, argv[++i]);
         break;
       case "--c2pa":
         opts.c2pa = needValue(arg, argv[++i]);
@@ -563,6 +598,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
     opts.aibom !== undefined ? "--aibom" : undefined,
     opts.referencePack !== undefined ? "--reference-pack" : undefined,
     opts.ifcProof !== undefined ? "--ifc-proof" : undefined,
+    opts.oscal !== undefined ? "--oscal" : undefined,
     opts.c2pa !== undefined ? "--c2pa" : undefined,
   ].filter((flag): flag is string => flag !== undefined);
   // The AI-BOM and C2PA modes are the modes that consume a second mode flag
@@ -580,7 +616,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
   }
   if (modeFlags.length === 0) {
     throw new UsageError(
-      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom, --reference-pack, --ifc-proof or --c2pa is required",
+      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom, --reference-pack, --ifc-proof, --oscal or --c2pa is required",
     );
   }
   if (opts.proof !== undefined && opts.receipt === undefined) {
@@ -634,6 +670,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
   if (opts.flowDigest !== undefined && opts.ifcProof === undefined) {
     throw new UsageError("--flow-digest is only valid with --ifc-proof");
   }
+  if (opts.sig !== undefined && opts.oscal === undefined) {
+    throw new UsageError("--sig is only valid with --oscal");
+  }
   // A chain-only audit export verification needs no key, and a C2PA image
   // without a receipt cross-check is verified by the c2patool binary, not by
   // a JWKS; every other mode verifies a signature and needs a JWKS.
@@ -663,9 +702,11 @@ function parseArgs(argv: readonly string[]): CliOptions {
                     ? "reference-pack"
                     : opts.ifcProof !== undefined
                       ? "ifc-proof"
-                      : opts.c2pa !== undefined
-                        ? "c2pa"
-                        : "receipt",
+                      : opts.oscal !== undefined
+                        ? "oscal"
+                        : opts.c2pa !== undefined
+                          ? "c2pa"
+                          : "receipt",
     jwks: opts.jwks ?? "",
     tsa: opts.tsa === true,
     minScore: opts.minScore ?? 0,
@@ -692,6 +733,8 @@ function parseArgs(argv: readonly string[]): CliOptions {
     ...(opts.referencePack !== undefined ? { referencePack: opts.referencePack } : {}),
     ...(opts.ifcProof !== undefined ? { ifcProof: opts.ifcProof } : {}),
     ...(opts.flowDigest !== undefined ? { flowDigest: opts.flowDigest } : {}),
+    ...(opts.oscal !== undefined ? { oscal: opts.oscal } : {}),
+    ...(opts.sig !== undefined ? { sig: opts.sig } : {}),
     ...(opts.c2pa !== undefined ? { c2pa: opts.c2pa } : {}),
     ...(opts.manifest !== undefined ? { manifest: opts.manifest } : {}),
     ...(opts.anchor !== undefined ? { anchor: opts.anchor } : {}),
@@ -3057,6 +3100,158 @@ function printIfcProofText(report: IfcProofVerifyReport, opts: CliOptions): void
 }
 
 // -------------------------------------------------------------------------
+// OSCAL export with detached signature (ADR 0078 decision 6, WS24-T11)
+// -------------------------------------------------------------------------
+
+interface OscalVerifyReport {
+  valid: boolean;
+  mode: "oscal";
+  document: string;
+  signature_file: string;
+  /** Which OSCAL top-level model the document carries. */
+  model: string | null;
+  /** metadata.version of the document, when present. */
+  document_version: string | null;
+  /** uuid of the document root, when present. */
+  uuid: string | null;
+  algorithm: string | null;
+  kid: string | null;
+  signature_valid: boolean;
+  verifier: string | null;
+  errors: string[];
+}
+
+const OSCAL_MODELS = [
+  "catalog",
+  "component-definition",
+  "assessment-results",
+] as const;
+
+/**
+ * Verify an OSCAL document against its detached Ed25519 signature
+ * (ADR 0078 decision 6): the signature file (`--sig`, default
+ * `<document>.sig.json`) carries `{ algorithm, keyId, value }`; the signed
+ * bytes are the canonical JSON of the document as read from disk. Structural
+ * problems (unreadable document or signature file, non-JSON, unknown top-
+ * level model, malformed signature member) are input errors (exit 2); a
+ * signature that does not verify fails verification (exit 1). The document
+ * itself is not schema-validated here — the official OSCAL schemas are
+ * validated by the export tests, and third-party tooling consumes the
+ * document unchanged.
+ */
+async function runOscal(opts: CliOptions): Promise<OscalVerifyReport> {
+  const documentPath = opts.oscal ?? "";
+  const signaturePath = opts.sig ?? oscalSignatureFileName(documentPath);
+  let documentText: string;
+  try {
+    documentText = await readFile(documentPath, "utf8");
+  } catch {
+    throw new UsageError(`cannot read OSCAL document: ${documentPath}`);
+  }
+  let document: unknown;
+  try {
+    document = JSON.parse(documentText);
+  } catch {
+    throw new UsageError(`OSCAL document is not valid JSON: ${documentPath}`);
+  }
+  if (document === null || typeof document !== "object" || Array.isArray(document)) {
+    throw new UsageError(`OSCAL document is not an object: ${documentPath}`);
+  }
+  const doc = document as Record<string, unknown>;
+  const model = OSCAL_MODELS.find((m) => doc[m] !== undefined);
+  if (model === undefined) {
+    throw new UsageError(
+      `OSCAL document has none of the top-level models ${OSCAL_MODELS.map((m) => `"${m}"`).join(", ")}: ${documentPath}`,
+    );
+  }
+  const root = doc[model] as Record<string, unknown>;
+  const metadata =
+    root.metadata !== null && typeof root.metadata === "object"
+      ? (root.metadata as Record<string, unknown>)
+      : {};
+
+  let signatureText: string;
+  try {
+    signatureText = await readFile(signaturePath, "utf8");
+  } catch {
+    throw new UsageError(`cannot read OSCAL signature file: ${signaturePath}`);
+  }
+  let signatureDoc: unknown;
+  try {
+    signatureDoc = JSON.parse(signatureText);
+  } catch {
+    throw new UsageError(
+      `OSCAL signature file is not valid JSON: ${signaturePath}`,
+    );
+  }
+  if (!isOscalDetachedSignature(signatureDoc)) {
+    throw new UsageError(
+      `OSCAL signature file is not a detached Ed25519 signature: ${signaturePath}`,
+    );
+  }
+  const signature: OscalDetachedSignature = signatureDoc;
+
+  const jwks = await loadJwks(opts.jwks);
+  const kid = opts.kid ?? signature.keyId;
+  const jwk = selectKey(jwks.keys, kid);
+  let publicKeyRaw: Uint8Array;
+  try {
+    publicKeyRaw = jwkToEd25519RawKey(jwk);
+  } catch {
+    throw new UsageError(`JWKS key "${jwk.kid ?? "?"}" is not a usable Ed25519 public key`);
+  }
+
+  const errors: string[] = [];
+  const signatureValid = verifyOscalDocumentSignature(
+    publicKeyRaw,
+    documentText,
+    signature,
+  );
+  if (!signatureValid) {
+    errors.push("signature does not verify against this key");
+  }
+
+  return {
+    valid: signatureValid,
+    mode: "oscal",
+    document: documentPath,
+    signature_file: signaturePath,
+    model,
+    document_version:
+      typeof metadata.version === "string" ? metadata.version : null,
+    uuid: typeof root.uuid === "string" ? root.uuid : null,
+    algorithm: signature.algorithm,
+    kid: kid ?? null,
+    signature_valid: signatureValid,
+    verifier: opts.jwks,
+    errors,
+  };
+}
+
+function printOscalText(report: OscalVerifyReport): void {
+  const line = (label: string, value: string): string =>
+    `  ${label.padEnd(14)}${value}`;
+  console.log("ATF OSCAL document verification (offline, detached signature)");
+  console.log("");
+  console.log(line("document:", report.document));
+  console.log(line("model:", report.model ?? "-"));
+  console.log(line("uuid:", report.uuid ?? "-"));
+  console.log(line("version:", report.document_version ?? "-"));
+  console.log(line("signature:", report.signature_file));
+  console.log(line("algorithm:", report.algorithm ?? "-"));
+  console.log("");
+  console.log(line("jwks:", report.verifier ?? "-"));
+  console.log(line("kid:", report.kid ?? "-"));
+  console.log(line("signature:", report.signature_valid ? "VALID" : "INVALID"));
+  if (report.errors.length > 0) {
+    console.log("");
+    for (const e of report.errors) console.error(`  ! ${e}`);
+  }
+  console.log("");
+  console.log(`RESULT: ${report.valid ? "VALID" : "INVALID"}`);
+}
+
+// -------------------------------------------------------------------------
 // Reference evidence pack (ADR 0074)
 // -------------------------------------------------------------------------
 
@@ -3914,6 +4109,15 @@ async function main(): Promise<number> {
       console.log(JSON.stringify(report, null, 2));
     } else {
       printIfcProofText(report, opts);
+    }
+    return report.valid ? EXIT_VALID : EXIT_INVALID;
+  }
+  if (opts.mode === "oscal") {
+    const report = await runOscal(opts);
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      printOscalText(report);
     }
     return report.valid ? EXIT_VALID : EXIT_INVALID;
   }
