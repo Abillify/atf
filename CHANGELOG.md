@@ -39,6 +39,15 @@ releases:
   warn for `off`/`warn` modes or while the load gate refuses flows. Scored
   `medium` on purpose — a refused flow already fails the critical `flow_load`
   check, so one incident moves the score once, not twice.
+- **Runtime** (ADR 0077): `GET /admin/flows/:id/ifc-proof` (WS23-T14) serves
+  the `atf.ifc-proof/1` document for the flow revision the runtime executes
+  (published > draft > file), computed from the same live facts the load gate
+  uses (policy, tool inventory, approval patterns, PII vault, providers) via
+  the shared `proveFlowFromContext` — served proof and load-time verdict
+  cannot drift. Signed with the Ed25519 evidence key when configured; the
+  stable content digest is returned in `X-IFC-Proof-Digest` (mirrors
+  `X-AIBOM-Digest`). Admin scope like `aibom`; 501 while the tool inventory
+  has not loaded rather than proving against a guessed inventory.
 - **Deploy** (ADR 0074): `deploy/examples/production/atf.yaml` is a
   production-profile example manifest — OIDC on every edge, multi-tenancy
   with the separate RLS operator connections (ADR 0061), secrets only as

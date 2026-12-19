@@ -10630,6 +10630,52 @@
         ]
       }
     },
+    "/admin/flows/{id}/ifc-proof": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Administrative endpoint",
+        "operationId": "get__admin_flows_id_ifc_proof",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/monitoring/ticket": {
       "post": {
         "tags": [

@@ -116,6 +116,34 @@ export function ifcEnforcementMode(
 }
 
 /**
+ * Run the proof for one flow against the live deployment facts — the exact
+ * `proveFlow` mapping the load gate uses, exposed for the admin proof route
+ * (`GET /admin/flows/:id/ifc-proof`, WS23-T14) so the served proof and the
+ * load-time verdict are computed identically and cannot drift. Mode
+ * independent: the proof is useful under `off` too (pre-deploy check).
+ * Requires a loaded inventory (`context.tools`).
+ */
+export function proveFlowFromContext(
+  context: IfcLoadGateContext,
+  flow: FlowDefinition,
+): IfcProof {
+  return proveFlow({
+    flow,
+    flowDigest: computeFlowDigest(flow),
+    ...(context.policy !== undefined ? { policy: context.policy } : {}),
+    tools: context.tools ?? [],
+    globalApprovalPatterns: context.globalApprovalPatterns ?? [],
+    ...(context.piiVault !== undefined ? { piiVault: context.piiVault } : {}),
+    ...(context.localProviders !== undefined
+      ? { localProviders: context.localProviders }
+      : {}),
+    ...(context.providerRegions !== undefined
+      ? { providerRegions: context.providerRegions }
+      : {}),
+  });
+}
+
+/**
  * Build a gate from the live deployment facts. The mode is read from the
  * policy on every `check`, so a policy hot-reload takes effect without
  * rebuilding the gate — the caller only needs fresh context values.
@@ -142,20 +170,7 @@ export function createIfcLoadGate(
             "(analysis runs once the MCP inventory is available)",
         };
       }
-      const proof = proveFlow({
-        flow,
-        flowDigest: computeFlowDigest(flow),
-        ...(context.policy !== undefined ? { policy: context.policy } : {}),
-        tools: context.tools,
-        globalApprovalPatterns: context.globalApprovalPatterns ?? [],
-        ...(context.piiVault !== undefined ? { piiVault: context.piiVault } : {}),
-        ...(context.localProviders !== undefined
-          ? { localProviders: context.localProviders }
-          : {}),
-        ...(context.providerRegions !== undefined
-          ? { providerRegions: context.providerRegions }
-          : {}),
-      });
+      const proof = proveFlowFromContext(context, flow);
 
       const violations: IfcLoadViolation[] = proof.sinks
         .filter((s) => s.status === "violated")

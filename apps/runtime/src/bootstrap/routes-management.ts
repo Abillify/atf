@@ -27,6 +27,7 @@ import type { CanaryManager } from "../graph/canary.js";
 import { createErasureOrchestrator } from "../compliance/erasure-orchestrator.js";
 import type { CompliancePolicyLoader } from "../compliance/policy-loader.js";
 import type { CompliancePolicy } from "../compliance/policy-schema.js";
+import type { IfcLoadGateContext } from "../compliance/ifc/load-gate.js";
 import {
   ed25519ReceiptKey,
   hmacReceiptKey,
@@ -163,6 +164,12 @@ export interface ManagementRouteDeps {
   modelQuality: EngineResult["modelQuality"];
   /** Lazy read of the compliance policy for the flows router + simulation. */
   getCompliancePolicy: () => CompliancePolicy | undefined;
+  /**
+   * Live IFC facts snapshot (policy, tool inventory, approval gate, PII
+   * vault, providers) for `GET /admin/flows/:id/ifc-proof` (WS23-T14).
+   * `undefined` while the tool inventory has not loaded yet.
+   */
+  getIfcFacts?: () => IfcLoadGateContext | undefined;
   /** Hands the constructed policy loader back to the composition root. */
   onCompliancePolicyLoader: (loader: CompliancePolicyLoader) => void;
   retentionService: ObservabilityResult["retentionService"];
@@ -274,6 +281,7 @@ export async function registerManagementRoutes(
     executionAdmission,
     modelQuality,
     getCompliancePolicy,
+    getIfcFacts,
     onCompliancePolicyLoader,
     retentionService,
     auditAnchor,
@@ -969,6 +977,7 @@ export async function registerManagementRoutes(
       auditLog,
       appConfig: config,
       getCompliancePolicy,
+      ...(getIfcFacts !== undefined ? { getIfcFacts } : {}),
       // the AI-BOM `approver-rules` component digests the approver-rule
       // effective resolution — the same view the monitoring report shows.
       getApproverRuleIdentity: () => approverRuleIdentityView(approvalRuleScanInput()),

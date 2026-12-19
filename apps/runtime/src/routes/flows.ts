@@ -46,6 +46,7 @@ import { registerFlowCrudRoutes } from "./flows-routes-crud.js";
 import { registerFlowInspectRoutes } from "./flows-routes-inspect.js";
 import { registerFlowOpsRoutes } from "./flows-routes-ops.js";
 import { registerFlowAibomRoutes } from "./flows-routes-aibom.js";
+import { registerFlowIfcProofRoutes } from "./flows-routes-ifc-proof.js";
 
 export type { FlowsRouterDeps } from "./flows-context.js";
 export type { FlowWriteRequest, FlowListEntry } from "./flows-shared.js";
@@ -60,5 +61,6 @@ export function createFlowsRouter(deps: FlowsRouterDeps): Hono {
   registerFlowInspectRoutes(router, fc);
   registerFlowOpsRoutes(router, fc);
   registerFlowAibomRoutes(router, fc);
+  registerFlowIfcProofRoutes(router, fc);
   return router;
 }

@@ -14,6 +14,7 @@ import type { FlowStore } from "../graph/flow-store.js";
 import type { DbFlowSource } from "../graph/flow-registry-composite.js";
 import type { StudioTestRegistry } from "../graph/flow-registry-studio.js";
 import type { CompliancePolicy } from "../compliance/policy-schema.js";
+import type { IfcLoadGateContext } from "../compliance/ifc/load-gate.js";
 import type { SimulationDeps } from "../graph/graph-engine/simulate.js";
 import type { AbManager } from "../graph/flow-ab.js";
 import type { AppConfig } from "../config/index.js";
@@ -76,6 +77,13 @@ export interface FlowsRouterDeps {
   /** Current compliance policy reader for read-only release assessment. */
   getCompliancePolicy?: () => CompliancePolicy | undefined;
   /**
+   * Live IFC facts snapshot (policy, tool inventory, approval gate, PII
+   * vault, providers) for `GET /admin/flows/:id/ifc-proof` (ADR 0077,
+   * WS23-T14). `undefined` = not wired; a `undefined` snapshot = facts not
+   * loaded yet (the route returns 501 rather than guessing an inventory).
+   */
+  getIfcFacts?: () => IfcLoadGateContext | undefined;
+  /**
    * Effective approver-rule identity (ADR 0060 / ADR 0069): the
    * canonical ADR 0060 view the `approver-rules` component of
    * `GET /admin/flows/:id/aibom` digests. When absent the component stays
@@ -110,6 +118,7 @@ export interface FlowsContext {
   flowsDir: string | undefined;
   appConfig: AppConfig | undefined;
   getCompliancePolicy: (() => CompliancePolicy | undefined) | undefined;
+  getIfcFacts: (() => IfcLoadGateContext | undefined) | undefined;
   getApproverRuleIdentity: (() => unknown) | undefined;
   evidenceKey: Ed25519EvidenceKey | undefined;
   authRequired: boolean;
@@ -145,6 +154,7 @@ export function createFlowsContext(deps: FlowsRouterDeps): FlowsContext {
     getCompliancePolicy,
     evidenceKey,
   } = deps;
+  const getIfcFacts = deps.getIfcFacts;
   const getApproverRuleIdentity = deps.getApproverRuleIdentity;
   const authRequired = deps.authRequired ?? false;
   const sourceDir = deps.sourceDir ?? flowsDir;
@@ -237,6 +247,7 @@ export function createFlowsContext(deps: FlowsRouterDeps): FlowsContext {
     flowsDir,
     appConfig,
     getCompliancePolicy,
+    getIfcFacts,
     getApproverRuleIdentity,
     evidenceKey,
     authRequired,

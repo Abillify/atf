@@ -109,6 +109,7 @@ import {
   createIfcLoadGate,
   ifcEnforcementMode,
   IFC_LOAD_FAILURE_PREFIX,
+  type IfcLoadGateContext,
 } from "./compliance/ifc/load-gate.js";
 import type { IfcToolInfo } from "./compliance/ifc/analyze.js";
 import { buildObservability } from "./bootstrap/observability.js";
@@ -494,6 +495,33 @@ if (import.meta.main) {
   let ifcToolInventory: IfcToolInfo[] | undefined;
   let ifcApprovalGateActive = false;
 
+  /**
+   * Snapshot of the live IFC facts (policy, tool inventory, approval gate,
+   * PII vault, provider configuration). Shared by the load gate and
+   * `GET /admin/flows/:id/ifc-proof` (WS23-T14) so the served proof and the
+   * load-time verdict are computed from identical facts. `undefined` while
+   * the tool inventory has not loaded yet.
+   */
+  const ifcLiveFacts = (): IfcLoadGateContext | undefined =>
+    ifcToolInventory === undefined
+      ? undefined
+      : {
+          ...(compliancePolicyLoaderRef?.policy !== undefined
+            ? { policy: compliancePolicyLoaderRef.policy }
+            : {}),
+          tools: ifcToolInventory,
+          approvalGateActive: ifcApprovalGateActive,
+          globalApprovalPatterns: config.approvalRequireTools ?? [],
+          piiVault: {
+            enabled: config.piiVaultEnabled === true,
+            detokenizeTools: config.piiVaultDetokenizeTools ?? [],
+          },
+          localProviders: new Set(config.localProviders ?? ["ollama"]),
+          ...(config.providerRegions !== undefined
+            ? { providerRegions: config.providerRegions }
+            : {}),
+        };
+
   const flowParserService = createFlowParserService(config.flowsDir, {
     onDispatchChange: () => flowDispatcher.reload(),
     onAccessChange: () => flowAuthorizer.reload(),
@@ -524,25 +552,10 @@ if (import.meta.main) {
     onShadowChange: () => {
       shadowModeServiceRef?.reload(loadShadowConfig(config.flowsDir));
     },
-    ifcGate: () =>
-      ifcToolInventory === undefined
-        ? undefined
-        : createIfcLoadGate({
-            ...(compliancePolicyLoaderRef?.policy !== undefined
-              ? { policy: compliancePolicyLoaderRef.policy }
-              : {}),
-            tools: ifcToolInventory,
-            approvalGateActive: ifcApprovalGateActive,
-            globalApprovalPatterns: config.approvalRequireTools ?? [],
-            piiVault: {
-              enabled: config.piiVaultEnabled === true,
-              detokenizeTools: config.piiVaultDetokenizeTools ?? [],
-            },
-            localProviders: new Set(config.localProviders ?? ["ollama"]),
-            ...(config.providerRegions !== undefined
-              ? { providerRegions: config.providerRegions }
-              : {}),
-          }),
+    ifcGate: () => {
+      const facts = ifcLiveFacts();
+      return facts === undefined ? undefined : createIfcLoadGate(facts);
+    },
   });
   await flowParserService.start();
   const fileRegistry = flowParserService.getRegistry();
@@ -1632,6 +1645,9 @@ if (import.meta.main) {
       executionAdmission,
       modelQuality,
       getCompliancePolicy: () => compliancePolicyLoaderRef?.policy,
+      // Live IFC facts for GET /admin/flows/:id/ifc-proof (WS23-T14) — the
+      // same snapshot the load gate is built from.
+      getIfcFacts: ifcLiveFacts,
       onCompliancePolicyLoader: (loader) => {
         compliancePolicyLoaderRef = loader;
       },
