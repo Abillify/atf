@@ -39,6 +39,7 @@ vectors, the local run of 2026-11-11 measures only the scorers themselves.
 | [`benchmarks/2026-12-13-9e6466c1/`](benchmarks/2026-12-13-9e6466c1/) | `9e6466c1` (on `feat/sota-hardening`, unreleased) | 2026-12-13 | Row level security: recall and latency, RLS on vs off, two tenants (JSON), local machine, shared embedding server |
 | [`benchmarks/2026-12-14-e5ff5047/`](benchmarks/2026-12-14-e5ff5047/) | `e5ff5047` (on `feat/sota-hardening`, unreleased) | 2026-12-14 | Ingest-time injection classification: regex vs classifier vs both, precision/recall (JSON), local machine, local OpenAI-compatible classifier. The classifier endpoint is recorded as `127.0.0.1` here; the run reached it over the LAN, which is not a published address |
 | [`benchmarks/2026-12-14-054623b2/`](benchmarks/2026-12-14-054623b2/) | `054623b2` (on `feat/sota-hardening`, unreleased) | 2026-12-14 | Multi-hop entity-graph prototype: extraction report (tokens, entities, relations) and fusion reports per seed-kind variant (JSON), local machine, local OpenAI-compatible answer model |
+| [`benchmarks/2026-12-19-ceb52417/`](benchmarks/2026-12-19-ceb52417/) | `ceb52417` (on `feat/sota-next`, unreleased) | 2026-12-19 | Static information-flow analysis: per-flow `proveFlow()` timings over the shipped example flows (JSON), local machine, no model |
 
 `810a20b824e60ccde82e278a4a69e5473f1ba609` (shortened to `810a20b8` throughout)
 is the `v0.25.6` release commit and the base of the branch this document was
@@ -892,6 +893,34 @@ non-reasoning extraction model, or with the seed discipline built into ingest �
 that is the measured starting point, and the 3.43 M tokens per 1 000 pages floor
 is the price to beat.
 
+## Results: static information-flow analysis
+
+`apps/runtime/scripts/ifc-bench.ts` (WS23-T16, ADR 0077): the per-flow cost of
+`proveFlow()` — the static IFC proof the load gate and
+`GET /admin/flows/:id/ifc-proof` run — over all 27 shipped example flows
+(`deploy/examples/flows/` plus its cookbook), bare deployment (no tool
+inventory, no approval list, no PII vault), 20 timed reps after one warm-up,
+only the analysis timed. The target is < 1 s per flow; the analysis runs at
+flow load, so it must stay far away from that. Raw file: `ifc-bench.json` in
+[`benchmarks/2026-12-19-ceb52417/`](benchmarks/2026-12-19-ceb52417/); the flow
+set, the scenario and the exit code are pinned by
+`apps/runtime/scripts/__tests__/ifc-bench.test.ts`.
+
+| Metric | Value |
+| --- | --- |
+| Flows measured | 27 |
+| Slowest flow (median) | 0.056 ms (`06-request-pipeline`, 14 nodes) |
+| All 27 together (sum of medians) | 0.438 ms |
+| Slowest first call (cold, per flow) | 0.857 ms (`05-support-assistant`) |
+| Target | < 1 000 ms per flow — met with ~4 orders of magnitude of margin |
+
+The verdicts match `ifc-example-flows.test.ts`: the same three flows violate
+under the bare scenario. The numbers are per-call medians on an Apple M4 Pro;
+even the cold first call of the worst flow stays below one millisecond, so the
+proof cannot be a load-time bottleneck at this flow scale. A flow near the
+product ceilings (100 nodes, 500 edges) was not measured — the examples are
+the shipped set, and the analysis is a single graph pass over them.
+
 ## Not measured
 
 How to measure each of these rows — command, expected duration, where the
@@ -989,6 +1018,15 @@ bun run eval:extract-quality       # synthetic quality set against produced-samp
 
 Add `--out <prefix> --label <name>` to `eval:extract-quality` to get the JSON
 file the tables above were read from.
+
+Static information-flow analysis, no model needed (from `apps/runtime/`):
+
+```bash
+bun run scripts/ifc-bench.ts --reps 20 --out ifc-bench.json
+```
+
+The JSON names its environment (platform, arch, Bun version) and the scenario;
+exit 0 means every flow stayed under the 1 s target.
 
 ## Limits
 
