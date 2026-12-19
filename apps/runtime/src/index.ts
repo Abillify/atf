@@ -145,6 +145,11 @@ import {
   postureMinScoreViolation,
 } from "./compliance/posture.js";
 import { startPostureMonitor } from "./compliance/posture-monitor.js";
+import {
+  ControlStatusTracker,
+  observeControlStatuses,
+} from "./compliance/control-status.js";
+import { buildOscalSources } from "./compliance/oscal/export-context.js";
 import { createPeerPostureChecker } from "./observability/peer-posture.js";
 import { createPeerVersionsChecker } from "./observability/peer-versions.js";
 import { SERVICE_CONTRACTS, SERVICE_VERSION } from "./service-info.js";
@@ -1756,10 +1761,23 @@ if (import.meta.main) {
   }
   // ADR 0078 (WS24-T13): continuous control monitoring recomputes the posture
   // report on a fixed cadence (15 min, no setting — see ADR for why) so drift
-  // surfaces without an operator asking. onReport is the seam where per-control
-  // change events hook in; a failed round only logs and keeps the timer alive.
+  // surfaces without an operator asking. A failed round never kills the timer:
+  // the previous report stays served and the failure is logged.
+  // WS24-T14: each round additionally derives the per-control finding status
+  // (same derivation as the OSCAL export); a control whose status CHANGED
+  // writes one audit entry `compliance.control_status_changed` — unchanged
+  // rounds write nothing — and the tracker feeds the
+  // `atf_compliance_control_status` gauge.
+  const controlStatusTracker = new ControlStatusTracker();
+  metrics.setControlStatusProbe?.(() => controlStatusTracker.series());
   const stopPostureMonitor = startPostureMonitor({
     report: currentPostureReport,
+    onReport: (report) =>
+      observeControlStatuses(report, {
+        tracker: controlStatusTracker,
+        sources: () => buildOscalSources(config, compliancePolicyLoaderRef),
+        ...(auditLog !== undefined ? { auditLog } : {}),
+      }),
     onError: (error) =>
       logger.warn(
         `Posture recomputation failed, keeping the previous report: ${

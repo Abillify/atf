@@ -142,18 +142,24 @@ the OSCAL file stays schema-valid against the official schema with
 `additionalProperties: false`. Verification is `atf-verify` (ADR 0030)
 learning one more file kind.
 
-**7. Continuous monitoring without a new table.** After each posture
-evaluation, the runtime emits one audit-log entry with the dotted action
-`compliance.oscal_posture` and `details` containing the check statuses
-(id → status) plus the posture score. The hash-chained audit log is the
-history: change detection compares the status map against the previous
-`compliance.oscal_posture` entry (queryable by action prefix), a difference
-fires the existing alerting module (`alerting/`, one alert per transition
-passing → failing and vice versa), and `observability/metrics.ts` gains one
-gauge `atf_oscal_posture_score` plus one counter
-`atf_oscal_posture_transitions_total{check}`. No new table, no new store:
-the audit log already provides ordering, tamper evidence, retention and
-tenant scoping.
+**7. Continuous monitoring without a new table.** The posture monitor
+(`compliance/posture-monitor.ts`) recomputes the posture report on a fixed
+15-minute interval; after each round `compliance/control-status.ts` derives
+the finding status of every framework control with the SAME rule the
+assessment-results export uses (`deriveFindingStatus`: all assigned checks
+ok → satisfied, any fail/weakened/missing → not-satisfied, no assignment →
+not-applicable). A control whose status CHANGED since the previous round
+writes one audit-log entry with the dotted action
+`compliance.control_status_changed` (`details`: framework, control, old and
+new status, score); unchanged rounds write nothing, so the hash-chained log
+is a transition history, not a heartbeat. `observability/metrics.ts` gains
+one gauge `atf_compliance_control_status{framework,control}` (1 = satisfied,
+0 = not-satisfied; not-applicable controls carry no series — absence is the
+signal), read on render from the tracker. Transitions additionally reach an
+`onChange` hook, the seam an alerting rule (a control falling to
+not-satisfied) can attach to without the monitor knowing about alerting.
+No new table, no new store: the audit log already provides ordering, tamper
+evidence, retention and tenant scoping.
 The evaluation cadence is a fixed 15-minute interval in code
 (`DEFAULT_POSTURE_MONITOR_INTERVAL_MS`, `compliance/posture-monitor.ts`),
 not a setting: no existing configuration governs LOCAL recomputation

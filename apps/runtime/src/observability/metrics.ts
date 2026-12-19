@@ -164,6 +164,19 @@ export interface Metrics {
       checks: readonly { id: string; status: "ok" | "warn" | "fail" }[];
     },
   ): void;
+  /**
+   * Source of `atf_compliance_control_status` (ADR 0078 decision 7,
+   * WS24-T14): the per-control finding status the control-status tracker
+   * holds after the last posture-monitor round. 1 = satisfied,
+   * 0 = not-satisfied; not-applicable controls carry no series.
+   */
+  setControlStatusProbe?(
+    probe: () => readonly {
+      framework: string;
+      control: string;
+      satisfied: boolean;
+    }[],
+  ): void;
   /** Prometheus text exposition format. */
   render(): string;
   /** Compact JSON summary for the dashboard. */
@@ -360,6 +373,27 @@ class MetricsRegistry implements Metrics {
       })
     | undefined;
 
+  /**
+   * Source of `atf_compliance_control_status` (ADR 0078 decision 7,
+   * WS24-T14): the tracker's current per-control finding status.
+   */
+  setControlStatusProbe(
+    probe: () => readonly {
+      framework: string;
+      control: string;
+      satisfied: boolean;
+    }[],
+  ): void {
+    this.controlStatusProbe = probe;
+  }
+  private controlStatusProbe:
+    | (() => readonly {
+        framework: string;
+        control: string;
+        satisfied: boolean;
+      }[])
+    | undefined;
+
   // ----- rendering -------------------------------------------------------
 
   render(): string {
@@ -390,6 +424,23 @@ class MetricsRegistry implements Metrics {
           "atf_posture_check",
           c.status === "ok" ? 1 : c.status === "warn" ? 0.5 : 0,
           { id: c.id, status: c.status },
+        );
+      }
+    }
+    if (this.controlStatusProbe !== undefined) {
+      // Same stale-series rule as atf_posture_check: drop the previous
+      // render's series first, so a control removed by a mapping-file
+      // hot-reload disappears instead of emitting forever.
+      for (const key of [...this.gauges.keys()]) {
+        if (key.startsWith("atf_compliance_control_status{")) {
+          this.gauges.delete(key);
+        }
+      }
+      for (const c of this.controlStatusProbe()) {
+        this.setGauge(
+          "atf_compliance_control_status",
+          c.satisfied ? 1 : 0,
+          { framework: c.framework, control: c.control },
         );
       }
     }
@@ -620,6 +671,7 @@ class NoopMetrics implements Metrics {
   setFlowLoadFailureProbe(): void {}
   setAuditForwardLagProbe(): void {}
   setPostureProbe(): void {}
+  setControlStatusProbe(): void {}
   render(): string {
     return "";
   }

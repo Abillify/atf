@@ -231,6 +231,14 @@ releases:
   recomputation and the configuration surface stays closed until WS-27
   (rationale in the ADR). A failed round keeps the previous report and the
   timer alive; the monitor stops with the runtime's shutdown sequence.
+- **Runtime** (ADR 0078): each monitor round derives the finding status of
+  every framework control (same rule as the OSCAL assessment-results export)
+  and reports transitions: a control whose status changes writes one
+  audit-log entry `compliance.control_status_changed` (framework, control,
+  old and new status) — unchanged rounds write nothing — and the new gauge
+  `atf_compliance_control_status{framework,control}` (1 = satisfied,
+  0 = not-satisfied, not-applicable carries no series) tracks the current
+  state. New module `compliance/control-status.ts`.
 
 ### Docs
 

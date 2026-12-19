@@ -76,7 +76,7 @@ export interface AssessmentResultsInput {
 const EvidenceIdSchema = z.string().regex(/^[a-z][a-z0-9-]*$/);
 
 /** Honest three-way status the plan asks for; OSCAL state is two-way. */
-type FindingStatus = "satisfied" | "not-satisfied" | "not-applicable";
+export type FindingStatus = "satisfied" | "not-satisfied" | "not-applicable";
 
 interface DerivedFinding {
   status: FindingStatus;

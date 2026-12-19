@@ -85,6 +85,7 @@ value; histograms expose `_bucket`, `_count` and `_sum` series per metric.
 | aiperator_untrusted_source_total | runtime | counter | Untrusted-source detections. | info |
 | atf_posture_score | runtime | gauge | Governance posture score, 0–100: weighted over the active posture checks, read fresh on every scrape. | warn below team threshold; `POSTURE_MIN_SCORE` can enforce it at startup |
 | atf_posture_check | runtime | gauge | One series per posture check, labelled `id` and current `status`; value is the score factor (ok=1, warn=0.5, fail=0). | `atf_posture_check == 0` on a critical check |
+| atf_compliance_control_status | runtime | gauge | Per framework control, labelled `framework` and `control`; 1 = satisfied, 0 = not-satisfied. Derived from the posture report on every monitor round (ADR 0078); not-applicable controls carry no series. | `atf_compliance_control_status == 0` on an in-scope control |
 | mcpgate_connections_total | gate | counter | MCP sessions established. | — |
 | mcpgate_disconnections_total | gate | counter | MCP sessions closed. | — |
 | mcpgate_auth_failures_total | gate | counter | Failed authentication attempts. | — |
