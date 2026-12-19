@@ -19,9 +19,13 @@
  *
  * Formats: `date-time` and `uri` are enforced strictly (the strict `uri` is
  * load-bearing — the JSF `algorithm` oneOf only yields exactly-one match for
- * `"Ed25519"` when a bare token is rejected as a URI); `idn-email` and
- * `iri-reference` are accepted leniently, which matches how CycloneDX uses
- * them (no assertion our documents rely on).
+ * `"Ed25519"` when a bare token is rejected as a URI); `idn-email`,
+ * `iri-reference`, `email` and `uri-reference` are accepted leniently. The
+ * latter two appear in the vendored OSCAL schemas (WS-24): OSCAL applies its
+ * own `pattern` alongside them (`EmailAddressDatatype` = `^.+@.+$`,
+ * `URIReferenceDatatype` = any RFC 3986 §4.1 reference, which the validator's
+ * `pattern` keyword already enforces), so the `format` keyword adds no
+ * assertion our documents rely on beyond what `pattern` checks.
  *
  * This is intentionally NOT a general-purpose validator: unknown keywords are
  * ignored (draft-07 semantics), `$ref` siblings are ignored, and no
@@ -79,8 +83,12 @@ function checkFormat(value: string, format: string): boolean {
       return URI_RE.test(value);
     case "idn-email":
     case "iri-reference":
-      // Lenient by design — see header. CycloneDX applies these to fields our
-      // AI-BOM either omits or fills with URN/IRI values that pass anyway.
+    case "email":
+    case "uri-reference":
+      // Lenient by design — see header. CycloneDX applies the first two to
+      // fields our AI-BOM either omits or fills with URN/IRI values that pass
+      // anyway; OSCAL pairs `email`/`uri-reference` with their own `pattern`,
+      // which this validator enforces separately.
       return true;
     default:
       return true; // unknown formats are annotations, not assertions
