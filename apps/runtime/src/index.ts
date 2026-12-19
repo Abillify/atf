@@ -138,6 +138,7 @@ import { closeEndpointLoadShared } from "./graph/endpoint-load.js";
 import { adaptiveRoutingRefusal } from "./graph/adaptive-governance.js";
 import { adaptiveRouter } from "./graph/adaptive-router.js";
 import { startApprovalBacklogWatcher } from "./alerting/approval-backlog-watcher.js";
+import { alertControlNotSatisfied } from "./alerting/control-status-alert.js";
 import {
   buildPostureReport,
   formatPostureStartupLine,
@@ -1767,7 +1768,10 @@ if (import.meta.main) {
   // (same derivation as the OSCAL export); a control whose status CHANGED
   // writes one audit entry `compliance.control_status_changed` — unchanged
   // rounds write nothing — and the tracker feeds the
-  // `atf_compliance_control_status` gauge.
+  // `atf_compliance_control_status` gauge. WS24-T15: the onChange seam feeds
+  // the alerting rule — a control falling to not-satisfied emits
+  // `control_not_satisfied` on the ALERT_SINKS dispatcher (no-op without
+  // sinks, cooldown per framework:control).
   const controlStatusTracker = new ControlStatusTracker();
   metrics.setControlStatusProbe?.(() => controlStatusTracker.series());
   const stopPostureMonitor = startPostureMonitor({
@@ -1777,6 +1781,7 @@ if (import.meta.main) {
         tracker: controlStatusTracker,
         sources: () => buildOscalSources(config, compliancePolicyLoaderRef),
         ...(auditLog !== undefined ? { auditLog } : {}),
+        onChange: alertControlNotSatisfied,
       }),
     onError: (error) =>
       logger.warn(

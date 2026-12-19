@@ -1061,7 +1061,10 @@ provider.
   plus the tenant cap thresholds of `BUDGET_ALERT_THRESHOLDS`), a provider that rests after a
   rate-limit answer or whose circuit breaker opened, an endpoint that turned congested (overload
   queue), an SLO breach, an approval backlog (20 waiting or one older than 30 minutes), an erasure
-  that failed or only partly succeeded, and a compliance policy that became invalid. A sink may
+  that failed or only partly succeeded, a compliance policy that became invalid, and a framework
+  control that fell to not-satisfied during continuous control monitoring (cooldown per
+  framework and control; recovery is silent — the `atf_compliance_control_status` gauge shows it).
+  A sink may
   limit itself to event types and a minimum severity and sets its own cooldown (default 15
   minutes per event type and subject). Payloads carry identifiers and numbers only; content-like
   fields are dropped and the rest is redacted like log output. There is no e-mail sink, as the

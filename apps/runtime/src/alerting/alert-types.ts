@@ -16,6 +16,7 @@ export const ALERT_EVENT_TYPES = [
   "approval_backlog",
   "erasure_failed",
   "compliance_policy_invalid",
+  "control_not_satisfied",
 ] as const;
 export type AlertEventType = (typeof ALERT_EVENT_TYPES)[number];
 

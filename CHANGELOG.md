@@ -239,6 +239,12 @@ releases:
   `atf_compliance_control_status{framework,control}` (1 = satisfied,
   0 = not-satisfied, not-applicable carries no series) tracks the current
   state. New module `compliance/control-status.ts`.
+- **Runtime** (ADR 0078): the alerting module gained the matching rule — a
+  framework control that falls to not-satisfied emits the new event type
+  `control_not_satisfied` on the `ALERT_SINKS` dispatcher (warning, cooldown
+  per `framework:control`, identifiers only). Recovery stays silent; the
+  gauge and the audit trail show it. Without `ALERT_SINKS` the rule is a
+  no-op. New module `alerting/control-status-alert.ts`.
 
 ### Docs
 

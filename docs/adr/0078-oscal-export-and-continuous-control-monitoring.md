@@ -156,10 +156,12 @@ is a transition history, not a heartbeat. `observability/metrics.ts` gains
 one gauge `atf_compliance_control_status{framework,control}` (1 = satisfied,
 0 = not-satisfied; not-applicable controls carry no series — absence is the
 signal), read on render from the tracker. Transitions additionally reach an
-`onChange` hook, the seam an alerting rule (a control falling to
-not-satisfied) can attach to without the monitor knowing about alerting.
-No new table, no new store: the audit log already provides ordering, tamper
-evidence, retention and tenant scoping.
+`onChange` hook, and the alerting module attaches the rule there: a control
+falling to not-satisfied emits `control_not_satisfied` on the `ALERT_SINKS`
+dispatcher (warning, cooldown per `framework:control`, identifiers only;
+recovery is silent — the gauge shows it), so the monitor itself stays
+unaware of alerting. No new table, no new store: the audit log already
+provides ordering, tamper evidence, retention and tenant scoping.
 The evaluation cadence is a fixed 15-minute interval in code
 (`DEFAULT_POSTURE_MONITOR_INTERVAL_MS`, `compliance/posture-monitor.ts`),
 not a setting: no existing configuration governs LOCAL recomputation

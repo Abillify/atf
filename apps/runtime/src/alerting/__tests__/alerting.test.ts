@@ -27,6 +27,7 @@ import {
 } from "../alert-dispatcher.js";
 import { AlertSinksSchema } from "../alert-types.js";
 import { checkApprovalBacklog } from "../approval-backlog-watcher.js";
+import { alertControlNotSatisfied } from "../control-status-alert.js";
 import { ProviderInstancesSchema, setProviderRegistry } from "../../config/providers.js";
 import { recordProviderResponse, resetProviderCooldowns } from "../../graph/provider-cooldown.js";
 import { createProviderCircuitBreaker } from "../../graph/provider-circuit-breaker.js";
@@ -495,6 +496,63 @@ describe("event types", () => {
       createCompliancePolicyLoader(dir);
       await settle();
       expect(sent[0]?.body).toMatchObject({ severity: "critical", fields: { enforcing_last_valid: false } });
+    });
+  });
+
+  describe("control_not_satisfied", () => {
+    const fall = {
+      framework: "eu-ai-act",
+      control: "eu-ai-act-art-12",
+      from: "satisfied",
+      to: "not-satisfied",
+    };
+
+    test("a control falling to not-satisfied emits one warning", async () => {
+      const { sent } = install([webhook()]);
+      alertControlNotSatisfied(fall);
+      await settle();
+      expect(types(sent)).toEqual(["control_not_satisfied"]);
+      expect(sent[0]?.body).toMatchObject({
+        severity: "warning",
+        key: "eu-ai-act:eu-ai-act-art-12",
+        fields: {
+          framework: "eu-ai-act",
+          control: "eu-ai-act-art-12",
+          from: "satisfied",
+          to: "not-satisfied",
+        },
+      });
+    });
+
+    test("recovery and other transitions are silent", async () => {
+      const { sent } = install([webhook()]);
+      alertControlNotSatisfied({ ...fall, from: "not-satisfied", to: "satisfied" });
+      alertControlNotSatisfied({ ...fall, from: "not-applicable", to: "satisfied" });
+      await settle();
+      expect(sent).toEqual([]);
+    });
+
+    test("without sinks the rule is a no-op", async () => {
+      install([]);
+      expect(alertingActive()).toBe(false);
+      expect(() => alertControlNotSatisfied(fall)).not.toThrow();
+      await settle();
+    });
+
+    test("cooldown is per framework:control, not shared across controls", async () => {
+      let now = 1_000_000;
+      const { sent } = install([webhook({ cooldownMs: 60_000 })], () => now);
+      alertControlNotSatisfied(fall);
+      alertControlNotSatisfied(fall);
+      await settle();
+      expect(sent).toHaveLength(1);
+      alertControlNotSatisfied({ ...fall, control: "eu-ai-act-art-10" });
+      await settle();
+      expect(sent).toHaveLength(2);
+      now += 61_000;
+      alertControlNotSatisfied(fall);
+      await settle();
+      expect(sent).toHaveLength(3);
     });
   });
 });
