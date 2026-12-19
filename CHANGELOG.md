@@ -34,6 +34,11 @@ releases:
   policy hot-reload re-checks every flow, and a flow that was registered
   under a looser policy is un-registered when the policy tightens. Default
   `off` — no behaviour change without the policy field.
+- **Runtime** (ADR 0077): the governance posture report gains the
+  `information_flow` check (WS23-T13): ok under `enforce` with no refusals,
+  warn for `off`/`warn` modes or while the load gate refuses flows. Scored
+  `medium` on purpose — a refused flow already fails the critical `flow_load`
+  check, so one incident moves the score once, not twice.
 - **Deploy** (ADR 0074): `deploy/examples/production/atf.yaml` is a
   production-profile example manifest — OIDC on every edge, multi-tenancy
   with the separate RLS operator connections (ADR 0061), secrets only as

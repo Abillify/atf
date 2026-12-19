@@ -1396,6 +1396,16 @@ Present once the approver-rule startup scan has run: it judges every declared ap
 against this deployment (verifiable approvers, `min>1` without a shared store, …).
 All enforceable → ok; findings to review → warn; a rule that cannot be enforced → fail.
 
+#### Check: information_flow
+
+Present once the bootstrap wires the IFC facts (ADR 0077, WS23-T13). Reports the
+effective `informationFlow.enforcement` mode of the compliance policy and the
+flows the load gate currently refuses: `enforce` with no refusals → ok; `off` or
+`warn` → warn (the static information-flow proof is not enforced at load);
+refusals under `enforce` → warn naming the count (those flows already fail the
+critical `flow_load` check, so this check stays `medium` — one incident moves
+the score once, not twice).
+
 #### Check: sandbox
 
 `SANDBOX_ENABLED=false` → ok: no code-execution surface outside a sandbox (tools

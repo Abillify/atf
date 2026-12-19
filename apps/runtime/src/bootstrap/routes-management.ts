@@ -1276,6 +1276,8 @@ export async function registerManagementRoutes(
     const { createPostureRouter } = await import("../routes/posture.js");
     const { getFlowLoadFailures } =
       await import("../graph/flow-parser/validate.js");
+    const { ifcEnforcementMode, IFC_LOAD_FAILURE_PREFIX } =
+      await import("../compliance/ifc/load-gate.js");
     app.route(
       "/",
       createPostureRouter({
@@ -1284,6 +1286,12 @@ export async function registerManagementRoutes(
         operatorAuth,
         policyLoaded: () => compliancePolicyLoader.hasPolicy,
         flowLoadFailures: () => getFlowLoadFailures().length,
+        informationFlow: () => ({
+          mode: ifcEnforcementMode(compliancePolicyLoader.policy),
+          refusalCount: getFlowLoadFailures().filter((f) =>
+            f.reason.startsWith(IFC_LOAD_FAILURE_PREFIX),
+          ).length,
+        }),
         ...(deps.peerVersions !== undefined
           ? { peerVersions: deps.peerVersions }
           : {}),

@@ -96,6 +96,11 @@ export const POSTURE_CHECK_WEIGHTS: Record<string, PostureSeverity> = {
   sandbox: "medium",
   token_algorithm: "high",
   manifest_overrides: "medium",
+  // ADR 0077: deliberately `medium`, not `high` — under `enforce` a violating
+  // flow is refused at load and already fails the critical `flow_load` check,
+  // so a higher weight here would double-count one incident and shift every
+  // existing deployment's score (justified in ADR 0077).
+  information_flow: "medium",
 };
 
 /** Weight of one check id; unknown ids score as `medium` (see above). */
@@ -238,6 +243,21 @@ export interface PostureContext {
     /** Short finding texts (already human readable, from the scan). */
     details: readonly string[];
   };
+  /**
+   * Static information-flow enforcement state (ADR 0077, WS23-T13). Absent
+   * when the bootstrap has not wired the IFC facts (e.g. CLI local mode)
+   * — then no `information_flow` check is reported.
+   */
+  informationFlow?: {
+    /** Effective `informationFlow.enforcement` mode from the policy. */
+    mode: "off" | "warn" | "enforce";
+    /**
+     * Flows currently refused by the IFC load gate (ledger entries the
+     * gate wrote). Under `enforce` these flows are not registered; the
+     * critical `flow_load` check already fails for them.
+     */
+    refusalCount: number;
+  };
 }
 
 /** Witness freshness window in anchor intervals (Assumption: N=3). */
@@ -256,8 +276,10 @@ function worst(a: PostureStatus, b: PostureStatus): PostureStatus {
  * Checks (in order): evidence key, anchors, timestamps, independent witness,
  * egress, taint, disclosure, policy, receipts, shared state, flow load, audit
  * pseudonym pepper, PII vault, approval gate, authentication mode, replicas,
- * transport (TLS mode and sender binding), peer versions (ADR 0066, present
- * only when `ctx.peerVersions` is provided), manifest overrides (ADR 0065 §5).
+ * transport (TLS mode and sender binding), information-flow enforcement
+ * (ADR 0077, present only when `ctx.informationFlow` is provided), peer
+ * versions (ADR 0066, present only when `ctx.peerVersions` is provided),
+ * manifest overrides (ADR 0065 §5).
  *
  * Every check carries its score weight and the report carries the weighted
  * 0–100 score from {@link computePostureScore}.
@@ -713,6 +735,27 @@ export function buildPostureReport(
           : warningCount > 0
             ? `${warningCount} approver rule finding(s) to review: ${details.join("; ")}`
             : "Every declared approver rule is enforceable in this deployment (approver-rule scan).",
+    });
+  }
+
+  // ── Information-flow enforcement (ADR 0077) ──────────────────────
+  // The load gate (WS23-T12) refuses violating flows under `enforce`; those
+  // refusals already fail the critical `flow_load` check above, so this check
+  // reports the MODE (weight `medium`, see POSTURE_CHECK_WEIGHTS) instead of
+  // doubling the penalty. Absent when no IFC facts are wired.
+  if (ctx.informationFlow !== undefined) {
+    const { mode, refusalCount } = ctx.informationFlow;
+    checks.push({
+      id: "information_flow",
+      weight: postureCheckWeight("information_flow"),
+      area: "compliance",
+      status: mode === "enforce" && refusalCount === 0 ? "ok" : "warn",
+      message:
+        mode !== "enforce"
+          ? `informationFlow.enforcement is '${mode}' — flows load without the static information-flow proof being enforced (ADR 0077). Set enforcement=enforce to refuse violating flows at load.`
+          : refusalCount > 0
+            ? `${refusalCount} flow(s) refused at load by information-flow enforcement (ADR 0077) — see the flow-load-failure ledger for the violated sinks.`
+            : "Information-flow enforcement is active (ADR 0077) — every registered flow passed the static information-flow analysis at load.",
     });
   }
 

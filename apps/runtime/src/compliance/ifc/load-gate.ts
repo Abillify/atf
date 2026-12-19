@@ -43,6 +43,13 @@ import { proveFlow } from "./prove-flow.js";
 
 export type IfcEnforcementMode = "off" | "warn" | "enforce";
 
+/**
+ * Prefix of every flow-load-failure ledger reason this gate writes
+ * (`validate.ts` ledger). Readers (posture check, startup summary) count
+ * IFC refusals by this prefix instead of repeating the literal.
+ */
+export const IFC_LOAD_FAILURE_PREFIX = "IFC (ADR 0077)";
+
 /** Live deployment facts the gate checks proofs against. */
 export interface IfcLoadGateContext {
   /** Resolved compliance policy; absent = no policy → enforcement off. */
@@ -192,7 +199,7 @@ export function createIfcLoadGate(
         );
       }
       parts.push(...preconditionFailures);
-      const reason = `IFC (ADR 0077): flow '${flow.id}' — ${parts.join("; ")}`;
+      const reason = `${IFC_LOAD_FAILURE_PREFIX}: flow '${flow.id}' — ${parts.join("; ")}`;
       return {
         mode,
         blocked: mode === "enforce",

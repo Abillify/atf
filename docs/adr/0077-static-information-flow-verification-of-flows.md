@@ -186,6 +186,13 @@ own trust story.
   proves a property of *all* executions of a flow revision before it is
   deployed. They share the data-class vocabulary and complement, not replace,
   each other.
+- The posture check `information_flow` (WS23-T13) is scored `medium`, not
+  `high`: under `enforce` a violating flow is refused at load, which already
+  fails the *critical* `flow_load` check — a higher weight here would
+  double-count one incident and shift every existing deployment's score for a
+  state the critical check reports louder. `off`/`warn` modes are operator
+  choice reported as `warn`, consistent with how ADR 0068 treats optional
+  controls.
 - New module(s) live under `apps/runtime/src/compliance/` (analysis, proof
   builder) per the ≤600-line module rule; the loader/registration work is
   WS23-T03+.

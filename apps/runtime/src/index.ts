@@ -108,6 +108,7 @@ import { computeFlowDigest } from "./graph/flow-revision.js";
 import {
   createIfcLoadGate,
   ifcEnforcementMode,
+  IFC_LOAD_FAILURE_PREFIX,
 } from "./compliance/ifc/load-gate.js";
 import type { IfcToolInfo } from "./compliance/ifc/analyze.js";
 import { buildObservability } from "./bootstrap/observability.js";
@@ -1660,7 +1661,7 @@ if (import.meta.main) {
   if (ifcEnforcementMode(compliancePolicyLoaderRef?.policy) !== "off") {
     await flowParserService.reloadFlows();
     const ifcBlocked = getFlowLoadFailures().filter((f) =>
-      f.reason.startsWith("IFC (ADR 0077)"),
+      f.reason.startsWith(IFC_LOAD_FAILURE_PREFIX),
     );
     if (ifcBlocked.length > 0) {
       logger.error(
@@ -1691,9 +1692,16 @@ if (import.meta.main) {
   // the warn the peer checker already reports, never as a startup failure.
   const currentPostureReport = () => {
     const approverRules = approverRuleScan;
+    const flowFailures = getFlowLoadFailures();
     return buildPostureReport(config, {
       compliancePolicyLoaded: compliancePolicyLoaderRef?.policy !== undefined,
-      flowLoadFailures: getFlowLoadFailures().length,
+      flowLoadFailures: flowFailures.length,
+      informationFlow: {
+        mode: ifcEnforcementMode(compliancePolicyLoaderRef?.policy),
+        refusalCount: flowFailures.filter((f) =>
+          f.reason.startsWith(IFC_LOAD_FAILURE_PREFIX),
+        ).length,
+      },
       ...(peerVersions !== undefined
         ? { peerVersions: peerVersions.report() }
         : {}),
