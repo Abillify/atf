@@ -273,6 +273,20 @@ releases:
   Search and Extract pointed at it, so the span tree prints to one log
   without a tracing backend; the examples README gained the matching section
   and `docs/CAPABILITIES.md` names the GenAI conventions under Observability.
+- **Docs** (ADR 0078): `docs/compliance/nist-ai-rmf.md` maps the NIST AI RMF
+  1.0 to ATF mechanisms — all 72 subcategories of the vendored official
+  catalog, 25 supported with the setting and artefact that make each one
+  checkable, 47 named as organisational processes the deploying organisation
+  carries. Subcategory ids are exact (the catalog is vendored verbatim), so
+  the file needs no `TODO(human)` column; it states plainly that the AI RMF
+  is voluntary guidance with no conformity scheme and that ATF claims no
+  conformance. `docs/compliance/README.md` gained the matching Files row and
+  a "Machine-readable: the OSCAL export" section (routes, CLI, detached
+  signatures, continuous monitoring, which frameworks are modeled and why the
+  others are not); `docs/EU-AI-ACT.md` references both, `docs/CAPABILITIES.md`
+  documents the OSCAL export under Compliance and evidence, and the
+  `docs/STABILITY.md` Experimental row now covers the monitor, the audit
+  action, the gauge and the alert type alongside the export.
 
 ### Changed
 

@@ -778,6 +778,17 @@ the security value of the control depends on knowing which paths it does not cov
 - **Compliance dossier.** A single generated document collects the active policy, the audit
   chain verification result, executed erasures, retention windows, evaluation results, and
   the red-team posture score, with references to the architecture decisions behind them.
+- **OSCAL export.** The same state leaves the system in NIST OSCAL 1.2.3 JSON for auditors with an
+  OSCAL toolchain: `GET /admin/compliance/oscal/component-definition` (one ATF component with
+  `control-implementations` per framework) and `GET /admin/compliance/oscal/assessment-results`
+  (generated from the current posture report), or `bun run scripts/cli.ts compliance oscal --out
+  <dir>` for files. Each file gets a detached Ed25519 signature (`<file>.sig.json`,
+  `atf-verify --oscal`) so the documents stay schema-valid against the official schemas; every UUID
+  is UUIDv5 under a fixed namespace, so two exports of the same state differ only in timestamps and
+  a diff shows real changes. A posture monitor recomputes the report every 15 minutes: a framework
+  control whose status changed writes one `compliance.control_status_changed` audit entry and moves
+  the `atf_compliance_control_status` gauge; a fall to not-satisfied also emits a
+  `control_not_satisfied` alert on `ALERT_SINKS` (ADR 0078).
 - **Reference evidence pack.** `bun run reference:pack` collects what a deployment can prove
   about itself at one point in time — the posture report, the compliance dossier, the AI-BOM of
   every loaded flow revision, and the `/health` version/compatibility info — into a directory

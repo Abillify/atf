@@ -6,7 +6,9 @@
 > the use case, not on ATF. It maps obligations to the controls ATF provides, says what ATF does **not**
 > do, and points at the evidence each control produces. Companion documents:
 > [DSFA-VORLAGE.md](DSFA-VORLAGE.md) (Art. 35 GDPR), [VVT-VORLAGE.md](VVT-VORLAGE.md) (Art. 30 GDPR),
-> [THREAT-MODEL.md](THREAT-MODEL.md).
+> [THREAT-MODEL.md](THREAT-MODEL.md). For the voluntary NIST AI RMF and the other frameworks beyond
+> the AI Act, see [compliance/README.md](compliance/README.md) — the AI RMF mapping is
+> [compliance/nist-ai-rmf.md](compliance/nist-ai-rmf.md).
 
 ## 1. Who is who
 
@@ -143,6 +145,7 @@ your context and language, remains your process.
 | Was personal data erased | Signed erasure receipts (`GET /v1/me/data/erasures/{id}`); receipts carry pseudonymous hashes (SHA-256 of tenant id and identifier — pseudonymous personal data, not anonymous), never the identifier |
 | How good is the flow | Eval run history per dataset, shown in the dossier |
 | Was a flow version tested before release | Ed25519-signed release receipts from `bun run scripts/cli.ts flows release` (in `apps/runtime`) (bench gate over recorded conversations, SemVer check, baseline comparison) prove that a specific flow version and digest passed its bench; third parties verify them offline with `atf-verify --release-receipt <file> --jwks <url|file>` || What is a flow built from | Per-flow AI-BOM in CycloneDX 1.6 (ADR 0069): models with provider and protocol, prompt file paths with SHA-256 hashes (content never embedded), retrieval collections, tools, policy digests, last release receipt — Ed25519-signed at `GET /admin/flows/:id/aibom` or `cli.ts aibom`, verified offline with `atf-verify --aibom <file> --jwks <url\|file>`; decision receipts optionally carry the AI-BOM content digest, so one execution's provenance ties to one inventory || Which controls are active | Governance posture report — `GET /monitoring/posture` or `cli.ts posture` scores evidence key, anchors, egress, taint, disclosure, policy, receipts, shared state, flow load, audit pseudonym pepper, PII vault, approval gate, authentication mode and replicas as ok/warn/fail, and embeds the production-gate result |
+| The same state, machine-readable | OSCAL 1.2.3 export — `GET /admin/compliance/oscal/component-definition` and `GET /admin/compliance/oscal/assessment-results`, or `cli.ts compliance oscal --out <dir>` with detached Ed25519 signatures (`atf-verify --oscal`); the EU AI Act catalog behind it is ATF-owned with the article ids of the table above (ADR 0078, [compliance/README.md](compliance/README.md#machine-readable-the-oscal-export)) |
 | Everything in one place | `GET /admin/compliance/dossier?format=json\|markdown` |
 
 ## 5. Switches that make the controls binding
