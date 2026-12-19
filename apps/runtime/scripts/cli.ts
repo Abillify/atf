@@ -1199,6 +1199,118 @@ async function cmdPosture(args: ParsedArgs): Promise<number> {
 }
 
 /**
+ * `compliance oscal --out <dir>`: write the OSCAL 1.2.3 export triple
+ * (WS24-T12, ADR 0078 decision 5) for a customer's GRC tooling:
+ *
+ *   <dir>/oscal/component-definition.json   — mechanisms + config facts
+ *   <dir>/oscal/assessment-results.json     — posture observations/findings
+ *   <dir>/oscal/assessment-plan.json        — the static check-suite plan
+ *
+ * The documents are assembled by `compliance/oscal/export-context.ts` — the
+ * exact code path `GET /admin/compliance/oscal/*` serves — so a file export
+ * and a live fetch can never disagree. With `--signing-key-file` each
+ * document also gets a detached Ed25519 signature sibling
+ * (`<name>.json.sig.json`, WS24-T11) over the canonical form of the file
+ * that was written. Local mode reads the environment (FLOWS_DIR,
+ * EVIDENCE_SIGNING_KEY, …); `--flows-dir` overrides FLOWS_DIR. Exit 0 on
+ * success, 1 on a usage, load, or write error.
+ */
+async function cmdComplianceOscal(args: ParsedArgs): Promise<number> {
+  const outDir = args.out;
+  if (!outDir || outDir === "") {
+    console.error(`${fail} compliance oscal requires --out <dir>`);
+    return 2;
+  }
+  if (args.flowsDir) process.env.FLOWS_DIR = args.flowsDir;
+  const { loadConfig } = await import("../src/config/index.js");
+  const config = loadConfig();
+  const { createCompliancePolicyLoader } = await import(
+    "../src/compliance/policy-loader.js"
+  );
+  const {
+    buildOscalAssessmentPlan,
+    exportAssessmentResults,
+    exportComponentDefinition,
+  } = await import("../src/compliance/oscal/export-context.js");
+  const {
+    oscalSignatureFileName,
+    serializeOscalSignatureFile,
+    signOscalDocument,
+  } = await import("../src/compliance/oscal/sign.js");
+
+  let signingKey: Ed25519EvidenceKey | undefined;
+  if (args.signingKeyFile !== undefined && args.signingKeyFile !== "") {
+    try {
+      signingKey = parseEvidenceSigningKey(
+        fs.readFileSync(args.signingKeyFile, "utf8").trim(),
+      );
+    } catch (err) {
+      console.error(`${fail} Failed to read signing key ${args.signingKeyFile}: ${err instanceof Error ? err.message : String(err)}`);
+      return 1;
+    }
+    if (signingKey === undefined) {
+      console.error(`${fail} Signing key file ${args.signingKeyFile} is empty`);
+      return 1;
+    }
+  }
+
+  const policyLoader = createCompliancePolicyLoader(config.flowsDir);
+  let documents: Record<string, Record<string, unknown>>;
+  try {
+    const facts = {
+      config,
+      policyLoader,
+      ...(config.evidenceSigningKey !== undefined
+        ? {
+            // The runtime's own key material must parse or the export fails
+            // loudly — a half-configured evidence key must not silently drop
+            // the JWKS evidence source.
+            evidenceKey: parseEvidenceSigningKey(config.evidenceSigningKey),
+          }
+        : {}),
+    };
+    documents = {
+      "component-definition.json": exportComponentDefinition(facts),
+      "assessment-results.json": exportAssessmentResults(facts),
+      "assessment-plan.json": buildOscalAssessmentPlan(),
+    };
+  } catch (err) {
+    console.error(`${fail} OSCAL export failed: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+
+  const oscalDir = path.join(outDir, "oscal");
+  try {
+    fs.mkdirSync(oscalDir, { recursive: true });
+    for (const [name, document] of Object.entries(documents)) {
+      const filePath = path.join(oscalDir, name);
+      const text = `${JSON.stringify(document, null, 2)}\n`;
+      fs.writeFileSync(filePath, text, "utf8");
+      if (signingKey !== undefined) {
+        const signature = signOscalDocument(signingKey, text);
+        fs.writeFileSync(
+          oscalSignatureFileName(filePath),
+          serializeOscalSignatureFile(signature),
+          "utf8",
+        );
+      }
+    }
+  } catch (err) {
+    console.error(`${fail} Could not write the OSCAL export to ${oscalDir}: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+
+  if (args.json) {
+    console.log(JSON.stringify({ outDir: oscalDir, files: Object.keys(documents), signed: signingKey !== undefined }));
+  } else {
+    console.log(
+      `${ok} OSCAL export written to ${bold(oscalDir)} — component-definition, assessment-results, assessment-plan${signingKey !== undefined ? " (each with a detached .sig.json)" : ""}`,
+    );
+  }
+  return 0;
+}
+
+/**
  * citations impact: list past answers whose cited passages changed or
  * disappeared in a newer document revision. Fetches the signed report from
  * `GET /monitoring/citation-impact` (the Runtime checks the cited chunks
@@ -2906,6 +3018,7 @@ ${bold("Commands:")}
   ${bold("aibom")} <flowId>                Build the CycloneDX 1.6 AI bill of materials of a flow revision (--flows-dir, --signing-key-file, --release-receipt, --out; also as "flows aibom")
   ${bold("flows prove-flow")} <flowId>   Static information-flow proof of a flow revision (ADR 0077): exit 0 = holds, 1 = violated, 2 = input error (--flows-dir, --policy, --tools, --signing-key-file, --out)
   ${bold("citations impact")}               List past answers whose cited passages changed or disappeared (--since, --base-ref)
+  ${bold("compliance oscal")}              Write the OSCAL 1.2.3 export (component-definition, assessment-results, assessment-plan; ADR 0078) to --out <dir>, optionally signed (--signing-key-file)
   ${bold("bench capture")}                 Turn executions into bench cases for flows release (--execution or --rejected, --out, --append, --allow-raw)
   ${bold("policy suggest")}               Suggest a tool policy in observe mode from exported debug traces (--traces, --tools, --out)
   ${bold("policy prove")}                 Check invariants over tools, flows and policies by bounded enumeration (--invariants, --flows-dir, --tools, --signing-key-file, --out)
@@ -2927,7 +3040,7 @@ ${bold("Options:")}
   --base <git-ref>                  Fail when the flow changed but metadata.version was not raised vs this ref (flows release)
   --baseline <receipt.json>         Previous release receipt; its pass rate must not be undercut (flows release)
   --signing-key-file <file>         Ed25519 key file used to sign the release receipt (flows release) or AI-BOM (aibom)
-  --out <file>                      Path to write the release receipt (flows release) / AI-BOM (aibom) / citation impact report (citations impact) to
+  --out <file>                      Path to write the release receipt (flows release) / AI-BOM (aibom) / citation impact report (citations impact) / OSCAL export directory (compliance oscal) to
   --release-receipt <file>          Signed release receipt referenced as eval evidence (aibom)
   --policy <file>                   Compliance policy file (flows prove-flow; default: compliance-policy.* in --flows-dir)
   --since <90d|RFC3339>             Start of the citation impact window (citations impact; default: 90d)
@@ -2969,6 +3082,8 @@ ${bold("Examples:")}
   bun run scripts/cli.ts flows prove-flow my-flow --flows-dir flows --tools tools-list.json --out my-flow.ifc-proof.json
   bun run scripts/cli.ts citations impact --server https://aiperator.example.com --token sk-... --since 30d
   bun run scripts/cli.ts citations impact --base-ref doc-42 --out citation-impact.json
+  bun run scripts/cli.ts compliance oscal --out compliance-export --flows-dir flows
+  bun run scripts/cli.ts compliance oscal --out compliance-export --signing-key-file evidence-key.pem
   bun run scripts/cli.ts bench capture --execution 0f2a... --out flows/bench/my-flow.bench.yaml
   bun run scripts/cli.ts bench capture --execution 0f2a... --execution 7c9b... --out flows/bench/my-flow.bench.yaml --append
   bun run scripts/cli.ts keys generate --purpose transaction --out transaction-signing-key.pem
@@ -3041,6 +3156,17 @@ async function main(): Promise<void> {
         exitCode = await cmdCitationsImpact(args);
       } else {
         console.error(`${fail} Unknown citations subcommand: ${sub ?? "(none)"} — expected "impact"`);
+        showHelp();
+        exitCode = 1;
+      }
+      break;
+    }
+    case "compliance": {
+      const sub = args.positional.shift();
+      if (sub === "oscal") {
+        exitCode = await cmdComplianceOscal(args);
+      } else {
+        console.error(`${fail} Unknown compliance subcommand: ${sub ?? "(none)"} — expected "oscal"`);
         showHelp();
         exitCode = 1;
       }

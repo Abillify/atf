@@ -9238,6 +9238,80 @@
         "x-enabled-when": "retentionService !== undefined"
       }
     },
+    "/admin/compliance/oscal/component-definition": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Data-retention compliance",
+        "operationId": "get__admin_compliance_oscal_component_definition",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "retentionService !== undefined"
+      }
+    },
+    "/admin/compliance/oscal/assessment-results": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Data-retention compliance",
+        "operationId": "get__admin_compliance_oscal_assessment_results",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "retentionService !== undefined"
+      }
+    },
     "/flows": {
       "get": {
         "tags": [

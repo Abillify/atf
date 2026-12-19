@@ -837,6 +837,33 @@ export async function registerManagementRoutes(
       ...(logger !== undefined ? { logger } : {}),
       ...(receiptKey !== undefined ? { receiptKey } : {}),
     });
+    // OSCAL export facts (WS24-T12, ADR 0078): the same live sources the
+    // posture route uses, so the export can never show a different state
+    // than /monitoring/posture.
+    const { getFlowLoadFailures } =
+      await import("../graph/flow-parser/validate.js");
+    const { ifcEnforcementMode, IFC_LOAD_FAILURE_PREFIX } =
+      await import("../compliance/ifc/load-gate.js");
+    const oscalExport = {
+      config,
+      ...(evidenceKey !== undefined ? { evidenceKey } : {}),
+      flowLoadFailures: () => getFlowLoadFailures().length,
+      informationFlow: () => ({
+        mode: ifcEnforcementMode(compliancePolicyLoader.policy),
+        refusalCount: getFlowLoadFailures().filter((f) =>
+          f.reason.startsWith(IFC_LOAD_FAILURE_PREFIX),
+        ).length,
+      }),
+      ...(deps.peerVersions !== undefined
+        ? { peerVersions: deps.peerVersions }
+        : {}),
+      ...(deps.peerPosture !== undefined
+        ? { peerPosture: deps.peerPosture }
+        : {}),
+      ...(deps.approverRules !== undefined
+        ? { approverRules: deps.approverRules }
+        : {}),
+    };
     app.route(
       "/",
       createComplianceRouter({
@@ -877,6 +904,7 @@ export async function registerManagementRoutes(
               : "all",
           multimodalMode: config.piiVaultMultimodalMode ?? "off",
         },
+        oscalExport,
       }),
     );
     logger.info(

@@ -202,6 +202,27 @@ releases:
   trace-context store, so a direct MCP client joins the caller's trace even
   without the Runtime in front. With `TRACING_ENABLED=false` the dispatch runs
   span-less at zero cost. New module `apps/search/src/handlers/mcp-tool-spans.ts`.
+- **Runtime** (ADR 0078): ATF exports its governance state as OSCAL 1.2.3.
+  `GET /admin/compliance/oscal/component-definition` describes the runtime as
+  a component with its mechanisms — the EU AI Act catalog (an ATF-authored
+  mapping of the articles to the posture controls), the vendored official
+  NIST AI RMF catalog and any customer framework declared under
+  `oscal.mappings` in `compliance-policy.yaml` — plus boolean-only
+  configuration facts, never secrets.
+  `GET /admin/compliance/oscal/assessment-results` turns the live governance
+  posture report into observations and per-control findings (a control
+  without assigned checks is `not-applicable`, never silently satisfied),
+  referencing a static assessment plan; both carry an `X-OSCAL-Digest` header
+  over the canonical form so two fetches can be compared. UUIDs are v5 over
+  fixed names, so exports of the same state are diffable. A declared mapping
+  file that is missing or invalid fails the request with
+  `oscal_export_error` rather than silently dropping the framework. The same
+  documents export to files with `bun run scripts/cli.ts compliance oscal
+  --out <dir>`, optionally signing each with a detached Ed25519 sibling
+  (`<name>.json.sig.json`, verifiable with
+  `atf-verify --oscal <file> --sig <sig>`). Admin scope like the rest of
+  `/admin/compliance`; documents validate against the vendored official OSCAL
+  schemas. New modules under `apps/runtime/src/compliance/oscal/`.
 
 ### Docs
 
