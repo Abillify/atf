@@ -485,3 +485,121 @@ function contextEvidence(
   }
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// Aggregation (WS25-T05)
+// ---------------------------------------------------------------------------
+
+/** One attributed execution — the unit the aggregate counts over. */
+export interface AttributionRecord {
+  executionId: string;
+  flowId: string;
+  attribution: ExecutionAttribution;
+}
+
+/** How often one class occurred in a group, with example executions. */
+export interface ClassBreakdown {
+  class: FailureClass;
+  count: number;
+  /** Share of the group's executions (0..1), rounded to four decimals. */
+  share: number;
+  /** Up to {@link MAX_EXAMPLE_EXECUTION_IDS} example ids, input order. */
+  exampleExecutionIds: string[];
+}
+
+/** Per-node slice of a flow summary: where in the graph the class showed up. */
+export interface NodeAttributionSummary {
+  nodeId: string;
+  /** Executions with at least one evidence entry on this node. */
+  executions: number;
+  classes: ClassBreakdown[];
+}
+
+/** Per-flow slice: class counts over executions plus the node breakdown. */
+export interface FlowAttributionSummary {
+  flowId: string;
+  executions: number;
+  classes: ClassBreakdown[];
+  nodes: NodeAttributionSummary[];
+}
+
+/** Example ids per class and group — enough to open a trace, not a dump. */
+export const MAX_EXAMPLE_EXECUTION_IDS = 5;
+
+/**
+ * Aggregate attributed executions per flow and, within a flow, per node.
+ * Pure and deterministic: classes are ordered by count (descending), ties by
+ * class name; flows and nodes by id. A node counts an execution once per
+ * class even when several evidence entries name it; evidence without a node
+ * (feedback-only) counts in the flow view only.
+ */
+export function aggregateAttributions(
+  records: readonly AttributionRecord[],
+): FlowAttributionSummary[] {
+  const byFlow = new Map<string, AttributionRecord[]>();
+  for (const record of records) {
+    const list = byFlow.get(record.flowId);
+    if (list === undefined) byFlow.set(record.flowId, [record]);
+    else list.push(record);
+  }
+  const out: FlowAttributionSummary[] = [];
+  for (const flowId of [...byFlow.keys()].sort()) {
+    const flowRecords = byFlow.get(flowId) ?? [];
+    const nodeRecords = new Map<string, AttributionRecord[]>();
+    for (const record of flowRecords) {
+      const nodeIds = new Set(
+        record.attribution.evidence
+          .map((e) => e.nodeId)
+          .filter((id): id is string => id !== undefined),
+      );
+      for (const nodeId of nodeIds) {
+        const list = nodeRecords.get(nodeId);
+        if (list === undefined) nodeRecords.set(nodeId, [record]);
+        else list.push(record);
+      }
+    }
+    out.push({
+      flowId,
+      executions: flowRecords.length,
+      classes: breakdown(flowRecords, (r) => [r.attribution.class], flowRecords.length),
+      nodes: [...nodeRecords.keys()].sort().map((nodeId) => {
+        const list = nodeRecords.get(nodeId) ?? [];
+        return {
+          nodeId,
+          executions: list.length,
+          // Each record contributes its single class once per node it has
+          // evidence on — `breakdown` dedupes by execution id.
+          classes: breakdown(list, (r) => [r.attribution.class], list.length),
+        };
+      }),
+    });
+  }
+  return out;
+}
+
+/** Count `classesOf(record)` per record into an ordered breakdown. */
+function breakdown(
+  records: readonly AttributionRecord[],
+  classesOf: (record: AttributionRecord) => FailureClass[],
+  total: number,
+): ClassBreakdown[] {
+  const counts = new Map<FailureClass, Set<string>>();
+  for (const record of records) {
+    for (const klass of classesOf(record)) {
+      const ids = counts.get(klass);
+      if (ids === undefined) counts.set(klass, new Set([record.executionId]));
+      else ids.add(record.executionId);
+    }
+  }
+  return [...counts.entries()]
+    .sort(
+      (a, b) =>
+        b[1].size - a[1].size || a[0].localeCompare(b[0]),
+    )
+    .map(([klass, ids]) => ({
+      class: klass,
+      count: ids.size,
+      share: total > 0 ? Math.round((ids.size / total) * 10_000) / 10_000 : 0,
+      exampleExecutionIds: [...ids].slice(0, MAX_EXAMPLE_EXECUTION_IDS),
+    }));
+}

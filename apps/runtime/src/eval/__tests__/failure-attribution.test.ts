@@ -7,9 +7,12 @@
  */
 import { describe, expect, it } from "bun:test";
 import {
+  aggregateAttributions,
   attributeExecution,
   ATTRIBUTION_RULES,
   FAILURE_CLASSES,
+  MAX_EXAMPLE_EXECUTION_IDS,
+  type AttributionRecord,
 } from "../failure-attribution.js";
 import type {
   DebugNodeDiagnostic,
@@ -446,5 +449,80 @@ describe("attributeExecution — evidence and determinism", () => {
   it("the rule table covers every class except unknown exactly once", () => {
     const classes = ATTRIBUTION_RULES.map((rule) => rule.ruleId.slice(0, rule.ruleId.indexOf("/")));
     expect(classes).toEqual(FAILURE_CLASSES.filter((c) => c !== "unknown"));
+  });
+});
+
+function record(executionId: string, flowId: string, t: DebugTrace, f?: ReturnType<typeof down>): AttributionRecord {
+  return { executionId, flowId, attribution: attributeExecution(t, f) };
+}
+
+describe("aggregateAttributions", () => {
+  const loopTrace = trace({ nodes: [node({ node_id: "agent", diagnostics: [diagnostic("tool_loop_blocked")] })] });
+  const errTrace = trace({ nodes: [node({ node_id: "agent", diagnostics: [diagnostic("tool_execution_failed")] })] });
+
+  it("counts classes per flow with shares and example ids", () => {
+    const records = [
+      record("e1", "flow-a", loopTrace),
+      record("e2", "flow-a", loopTrace),
+      record("e3", "flow-a", errTrace),
+    ];
+    const [summary] = aggregateAttributions(records);
+    expect(summary?.flowId).toBe("flow-a");
+    expect(summary?.executions).toBe(3);
+    expect(summary?.classes).toEqual([
+      {
+        class: "tool_loop",
+        count: 2,
+        share: 0.6667,
+        exampleExecutionIds: ["e1", "e2"],
+      },
+      {
+        class: "tool_error",
+        count: 1,
+        share: 0.3333,
+        exampleExecutionIds: ["e3"],
+      },
+    ]);
+  });
+
+  it("breaks the flow view down per node", () => {
+    // The node view follows the attribution's evidence: a record is one
+    // class, so two classes on two nodes come from two executions.
+    const records = [
+      record("e1", "flow-a", trace({
+        nodes: [node({ node_id: "agent", diagnostics: [diagnostic("tool_loop_blocked")] })],
+      })),
+      record("e2", "flow-a", trace({
+        nodes: [node({ node_id: "answer", diagnostics: [diagnostic("empty_response")] })],
+      })),
+    ];
+    const [summary] = aggregateAttributions(records);
+    expect(summary?.nodes.map((n) => n.nodeId)).toEqual(["agent", "answer"]);
+    expect(summary?.nodes[0]?.classes[0]?.class).toBe("tool_loop");
+    expect(summary?.nodes[1]?.classes[0]?.class).toBe("model_failure");
+  });
+
+  it("feedback-only evidence (no nodeId) counts in the flow view only", () => {
+    const records = [record("e1", "flow-a", trace(), down(["not_understood"]))];
+    const [summary] = aggregateAttributions(records);
+    expect(summary?.classes[0]?.class).toBe("intent_mismatch");
+    expect(summary?.nodes).toEqual([]);
+  });
+
+  it("caps example ids at five but keeps the full count", () => {
+    const records = Array.from({ length: 7 }, (_, i) => record(`e${i}`, "flow-a", loopTrace));
+    const [summary] = aggregateAttributions(records);
+    const klass = summary?.classes[0];
+    expect(klass?.count).toBe(7);
+    expect(klass?.exampleExecutionIds.length).toBe(MAX_EXAMPLE_EXECUTION_IDS);
+  });
+
+  it("separates flows and orders them by id", () => {
+    const records = [record("e1", "z", errTrace), record("e2", "a", errTrace)];
+    expect(aggregateAttributions(records).map((s) => s.flowId)).toEqual(["a", "z"]);
+  });
+
+  it("returns nothing for no records", () => {
+    expect(aggregateAttributions([])).toEqual([]);
   });
 });
