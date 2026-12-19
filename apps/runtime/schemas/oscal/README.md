@@ -53,3 +53,30 @@ gate (npm packages only) is unaffected.
   schema-compatible.
 - Times: `DateTimeWithTimezoneDatatype` — ISO 8601 **with** a timezone offset
   (`Z` is fine); naive timestamps fail.
+
+## Vendored NIST AI RMF catalog (WS24-T05a)
+
+Besides the three schemas, this directory also carries the **official** NIST
+OSCAL catalog for the AI Risk Management Framework, so ATF does not have to
+retype it (decision D-16; the plan's fallback catalog is not needed).
+
+- File: `NIST_AI-RMF_v1_catalog.json` — the AI RMF 1.0 (NIST AI 100-1)
+  catalog, `metadata.oscal-version` `v1.2.3` (NIST's own content uses the
+  `v`-prefixed form; the schema accepts it), four groups (GOVERN, MANAGE, MAP,
+  MEASURE) with 19 top-level controls and their subcontrols (ids like
+  `GOVERN_1.1`).
+- Source: `usnistgov/oscal-content`, path
+  `nist.gov/AI100-1/ver1/json/NIST_AI-RMF_v1_catalog.json`, pinned to commit
+  `5006f18c8047643eaa70e35dd0d20a58bcc41856` (2026-10-22), downloaded
+  2026-12-19. The `main` bytes equal the pinned bytes.
+- SHA-256 of the vendored bytes:
+  `09de09ecd15f861c4ec05aa192872dc2faafc3bef41c4bc57e19247e84f92545`.
+- The sibling `NIST_AI-RMF_v1_catalog-min.json` is byte-for-byte the same
+  content (whitespace only), so only the canonical file is vendored.
+- License: same as the OSCAL schemas above — U.S. public domain / CC0 1.0
+  (`LICENSE.md` of `usnistgov/oscal-content`); the CC0 text is already in
+  `licenses/CC0-1.0.txt`. The catalog prose is NIST's own framework text,
+  freely redistributable, unlike ISO/IEC 42001 clause text.
+- The Generative AI Profile (NIST AI 600-1) is **not** published as an OSCAL
+  catalog in `usnistgov/oscal-content` (checked 2026-12-19: no `AI600-1`
+  path); ATF therefore does not model it as OSCAL.

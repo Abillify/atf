@@ -80,8 +80,18 @@ together in one release commit.
   `eu-ai-act-art-<n>` (TokenDatatype-safe), titles are **paraphrased**, never
   quoted from the regulation text. The catalog is data
   (`compliance/oscal/catalogs/eu-ai-act.yaml`), not code.
-- `nist-ai-rmf`: only if NIST publishes an official OSCAL catalog (WS24-T05a
-  checks); otherwise an ATF-owned catalog in the same style.
+- `nist-ai-rmf`: NIST **does** publish an official OSCAL catalog for the AI
+  RMF 1.0 (NIST AI 100-1), so ATF vendors it verbatim rather than retyping it
+  (WS24-T05a). It lives at `schemas/oscal/NIST_AI-RMF_v1_catalog.json` with
+  provenance and SHA-256 in the README there. Verified 2026-12-19:
+  `usnistgov/oscal-content`, `nist.gov/AI100-1/ver1/json/`, OSCAL 1.2.3, four
+  groups (GOVERN/MANAGE/MAP/MEASURE). License is the same U.S. public domain /
+  CC0 1.0 as the OSCAL schemas (the CC0 text is already in `licenses/`), and
+  unlike ISO/IEC 42001 the framework prose is freely redistributable. The
+  Generative AI Profile (NIST AI 600-1) is **not** published as OSCAL, so it
+  is not modeled. ATF's own mapping of AI RMF subcontrols to ATF controls is
+  data (`compliance/oscal/catalogs/nist-ai-rmf.yaml`), keeping the vendored
+  catalog untouched.
 
 ISO/IEC 42001 is **not** modeled as an OSCAL catalog. It remains a mapping
 file (`docs/compliance/iso-42001.md` style, clause numbers as `TODO(human)`
