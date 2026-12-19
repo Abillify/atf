@@ -976,6 +976,7 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
     "Flows beschreiben, wie Anfragen durch Nodes und Kanten geleitet werden. Einen im Studio anlegen oder eine Flow-JSON-Datei importieren.",
   "flowsTab.forDurabilityToAuthorFlows":
     "für Dauerhaftigkeit), um Flows online zu bearbeiten.",
+  "flowsTab.ifc": "IFC",
   "flowsTab.import": "Importieren",
   "flowsTab.importFlowJSON": "Flow-JSON importieren",
   "flowsTab.inspect": "Ansehen",
@@ -990,6 +991,8 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
   "flowsTab.replace": "Ersetzen",
   "flowsTab.replaceExistingFlow": "Bestehenden Flow ersetzen",
   "flowsTab.runs": "Läufe",
+  "flowsTab.showTheInformationFlow":
+    "Statischen Informationsfluss-Beweis (ADR 0077) dieses Flows anzeigen",
   "flowsTab.source": "Quelle",
   "flowsTab.statsTimeRange": "Zeitraum der Statistik",
   "flowsTab.status": "Status",
@@ -1092,6 +1095,29 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
   "headersTable.header": "Header",
   "headersTable.value": "Wert",
   "history.loadingExecutionHistory": "Ausführungsverlauf wird geladen",
+  "ifcProof.assumptions": "Annahmen",
+  "ifcProof.computedForTheFlowRevision":
+    "Statischer Informationsfluss-Beweis (atf.ifc-proof/1) für die Revision, die die Runtime aktuell ausführt.",
+  "ifcProof.created": "Erstellt",
+  "ifcProof.declassifiedBy": "deklassifiziert durch {kind}: {ref}",
+  "ifcProof.flowDigest": "Flow-Digest",
+  "ifcProof.forbiddenClasses": "Verbotene Klassen",
+  "ifcProof.informationFlowProof": "Informationsfluss-Beweis",
+  "ifcProof.loading": "Wird geladen…",
+  "ifcProof.node": "Node",
+  "ifcProof.noForbiddenClassReaches":
+    "Keine verbotene Datenklasse erreicht eine Senke.",
+  "ifcProof.policyDigest": "Policy-Digest",
+  "ifcProof.reachingClasses": "Erreichende Klassen",
+  "ifcProof.refresh": "Aktualisieren",
+  "ifcProof.runtimePreconditions": "Laufzeit-Vorbedingungen",
+  "ifcProof.signedWithKey": "Signiert mit Schlüssel {kid}",
+  "ifcProof.sink": "Senke",
+  "ifcProof.status": "Status",
+  "ifcProof.toolInventoryDigest": "Tool-Inventar-Digest",
+  "ifcProof.unsignedWithoutAnEvidence":
+    "Nicht signiert — kein Evidence-Schlüssel konfiguriert",
+  "ifcProof.verdict": "Urteil",
   "jobs.loadingJobs": "Jobs werden geladen",
   "jobsPanel.aJobWhoseExecutingReplica":
     ") aktiv ist, wird ein Job, dessen ausführende Replica abgestürzt ist, automatisch bis zu einer begrenzten Anzahl von Versuchen wiederholt — unten sichtbar als",

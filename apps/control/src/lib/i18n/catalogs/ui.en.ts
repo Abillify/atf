@@ -950,6 +950,7 @@ export const uiEn = {
     "Flows describe how requests are routed through nodes and edges. Create one in Studio or import a flow JSON file.",
   "flowsTab.forDurabilityToAuthorFlows":
     "for durability) to author flows online.",
+  "flowsTab.ifc": "IFC",
   "flowsTab.import": "Import",
   "flowsTab.importFlowJSON": "Import flow JSON",
   "flowsTab.inspect": "Inspect",
@@ -964,6 +965,8 @@ export const uiEn = {
   "flowsTab.replace": "Replace",
   "flowsTab.replaceExistingFlow": "Replace existing flow",
   "flowsTab.runs": "Runs",
+  "flowsTab.showTheInformationFlow":
+    "Show the static information-flow proof (ADR 0077) of this flow",
   "flowsTab.source": "Source",
   "flowsTab.statsTimeRange": "Stats time range",
   "flowsTab.status": "Status",
@@ -1063,6 +1066,29 @@ export const uiEn = {
   "headersTable.header": "Header",
   "headersTable.value": "Value",
   "history.loadingExecutionHistory": "Loading execution history",
+  "ifcProof.assumptions": "Assumptions",
+  "ifcProof.computedForTheFlowRevision":
+    "Static information-flow proof (atf.ifc-proof/1) for the revision the runtime currently executes.",
+  "ifcProof.created": "Created",
+  "ifcProof.declassifiedBy": "declassified by {kind}: {ref}",
+  "ifcProof.flowDigest": "Flow digest",
+  "ifcProof.forbiddenClasses": "Forbidden classes",
+  "ifcProof.informationFlowProof": "Information-flow proof",
+  "ifcProof.loading": "Loading…",
+  "ifcProof.node": "Node",
+  "ifcProof.noForbiddenClassReaches":
+    "No forbidden data class reaches any sink.",
+  "ifcProof.policyDigest": "Policy digest",
+  "ifcProof.reachingClasses": "Reaching classes",
+  "ifcProof.refresh": "Refresh",
+  "ifcProof.runtimePreconditions": "Runtime preconditions",
+  "ifcProof.signedWithKey": "Signed with key {kid}",
+  "ifcProof.sink": "Sink",
+  "ifcProof.status": "Status",
+  "ifcProof.toolInventoryDigest": "Tool inventory digest",
+  "ifcProof.unsignedWithoutAnEvidence":
+    "Unsigned — no evidence key configured",
+  "ifcProof.verdict": "Verdict",
   "jobs.loadingJobs": "Loading jobs",
   "jobsPanel.aJobWhoseExecutingReplica":
     "), a job whose executing replica crashed is automatically retried up to a bounded number of attempts — visible below as",

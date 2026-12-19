@@ -27,6 +27,7 @@ import type { FlowDefinition, FlowListEntry } from "../types/flow";
 import { translate } from "../lib/i18n";
 import { downloadAuthenticated } from "../lib/authenticated-download";
 import { backendUrl } from "../lib/backend-url";
+import { FlowIfcProofDialog } from "./FlowIfcProofDialog";
 
 export interface FlowsTabProps {
   token?: string;
@@ -97,6 +98,8 @@ export function FlowsTab({
   });
   const [busyId, setBusyId] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // ADR 0077 / WS23-T15: flow whose IFC proof dialog is open (null = closed).
+  const [ifcFlowId, setIfcFlowId] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [range, setRange] = useState<StatsRange>("1d");
   // Req 9.5: confirmations through the dialog primitive instead of window.confirm.
@@ -407,6 +410,22 @@ export function FlowsTab({
                       >
                         {translate("flowsTab.aibom")}
                       </Button>
+                      {/* Static information-flow proof (ADR 0077). The route
+                          requires flows:write like the AI-BOM, so the button
+                          rides the same admin gate. */}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setIfcFlowId(f.id)}
+                        disabled={!writeGate.allowed}
+                        title={
+                          writeGate.allowed
+                            ? translate("flowsTab.showTheInformationFlow")
+                            : writeGate.title
+                        }
+                      >
+                        {translate("flowsTab.ifc")}
+                      </Button>
                       {actions.onlineEditing &&
                         f.source === "online" &&
                         f.editable && (
@@ -429,6 +448,11 @@ export function FlowsTab({
           </TableBody>
         </Table>
       )}
+      <FlowIfcProofDialog
+        flowId={ifcFlowId}
+        {...(token !== undefined ? { token } : {})}
+        onClose={() => setIfcFlowId(null)}
+      />
     </section>
   );
 }
