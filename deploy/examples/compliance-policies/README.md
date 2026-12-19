@@ -13,6 +13,7 @@ advice.
 | `gdpr-baseline.yaml` | Base policy: EU data residency for personal data, a global legacy-model block, audit verbosity for approvals. |
 | `local-only-personal.yaml` | Extends the baseline: personal data may only go to on-premise/self-hosted providers. |
 | `approve-writing-tools.yaml` | Requires human approval for every write/delete tool, scoped to one flow family. |
+| `iso-iec-42001.mapping.example.yaml` | Customer framework mapping for the OSCAL export (ADR 0078): assigns ISO/IEC 42001 topics to ATF controls. Referenced from `oscal.mappings` in a policy, **not** a policy document itself. Clause numbers are `TODO(human)` — fill them in from your licensed standard. |
 
 ## Inheritance and scoping
 

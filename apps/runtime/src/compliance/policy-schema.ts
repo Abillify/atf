@@ -176,6 +176,37 @@ const InformationFlowSchema = z
   })
   .strict();
 
+const OscalMappingRefSchema = z
+  .object({
+    /**
+     * Framework the mapping file covers, e.g. "iso-iec-42001". Lowercase
+     * kebab-case by convention; the OSCAL export uses it as the framework
+     * reference of the generated implemented-requirements.
+     */
+    framework: z.string().min(1),
+    /**
+     * Mapping file path, resolved relative to this policy file's directory
+     * (same rule as `extends`: the target must stay inside the flows
+     * directory). The file assigns the framework's control ids to ATF
+     * controls; see compliance/oscal/mapping-schema.ts for its format and
+     * deploy/examples/compliance-policies/iso-iec-42001.mapping.example.yaml
+     * for a template (WS24-T06, ADR 0078).
+     */
+    file: z.string().min(1),
+  })
+  .strict();
+
+const OscalSectionSchema = z
+  .object({
+    /**
+     * Customer framework mappings consumed by the OSCAL component-definition
+     * export (WS-24, ADR 0078). Purely declarative: nothing on the request
+     * path reads this section, a malformed entry is a load-time schema error.
+     */
+    mappings: z.array(OscalMappingRefSchema).min(1),
+  })
+  .strict();
+
 const PolicyScopeSchema = z.object({
   /**
    * Tenant id this scope covers. "*" = all tenants; supports the same
@@ -236,6 +267,12 @@ export const CompliancePolicySchema = z.object({
   modelRules: z.array(ModelRuleSchema).optional(),
   /** Static information-flow analysis configuration (WS-23, ADR 0077). */
   informationFlow: InformationFlowSchema.optional(),
+  /**
+   * Customer framework mappings for the OSCAL export (WS24-T06, ADR 0078).
+   * Optional and additive: a policy without it exports only the built-in
+   * frameworks (EU AI Act catalog, NIST AI RMF mapping).
+   */
+  oscal: OscalSectionSchema.optional(),
 });
 
 export type CompliancePolicy = z.infer<typeof CompliancePolicySchema>;
@@ -247,3 +284,5 @@ export type AuditRule = z.infer<typeof AuditRuleSchema>;
 export type ModelRule = z.infer<typeof ModelRuleSchema>;
 export type ProviderRegion = z.infer<typeof ProviderRegionSchema>;
 export type InformationFlow = z.infer<typeof InformationFlowSchema>;
+export type OscalSection = z.infer<typeof OscalSectionSchema>;
+export type OscalMappingRef = z.infer<typeof OscalMappingRefSchema>;

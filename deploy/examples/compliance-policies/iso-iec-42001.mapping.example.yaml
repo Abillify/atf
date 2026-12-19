@@ -1,0 +1,167 @@
+# Customer framework mapping template: ISO/IEC 42001 (synthetic example).
+#
+# Format: WS24-T06, ADR 0078. Referenced from compliance-policy.yaml via
+#
+#   oscal:
+#     mappings:
+#       - framework: iso-iec-42001
+#         file: ./iso-iec-42001.mapping.example.yaml
+#
+# and consumed by the OSCAL component-definition export (WS24-T08). The ISO
+# standard text is NOT redistributed here: `control_id` carries a placeholder
+# until the operator fills in the clause numbers from their licensed copy
+# (TODO(human)), and `topic` is a short paraphrase, never a quotation. The
+# topics mirror docs/compliance/iso-iec-42001.md; adapt, extend or drop rows
+# to your certification scope. Not legal advice.
+framework: iso-iec-42001
+title: ISO/IEC 42001 AI management system - ATF control mapping
+version: "1"
+description: >-
+  Orientation mapping for a customer's ISO/IEC 42001 certification scope.
+  Clause numbers are placeholders (TODO(human)) because the standard text is
+  under copyright; fill them in from the licensed standard. Statuses describe
+  what the ATF software supports, not what the certified organisation does.
+mappings:
+  # --- Management-system topics (docs/compliance/iso-iec-42001.md section 2) -
+  - control_id: TODO(human)
+    topic: AI policy and objectives
+    status: partial
+    rationale: >-
+      The AI policy is a document of the operating organisation; ATF enforces a
+      machine-readable subset of it as policy-as-code (model/provider/data
+      rules, approvals, retention, audit).
+    capabilities: [compliance-and-evidence]
+    evidence:
+      - "GET /admin/compliance-policy (loaded policy, loadError, stale)"
+  - control_id: TODO(human)
+    topic: Roles, responsibilities and accountability
+    status: partial
+    rationale: >-
+      ATF enforces the separation of duties it can (an approval cannot be
+      resolved by its requester, resolver identity comes from the token);
+      naming governance owners is organisational.
+    posture_checks: [approver_rules]
+    capabilities: [human-in-the-loop-approvals, multi-tenancy-and-identity]
+    evidence:
+      - "audit entries for each approval decision"
+  - control_id: TODO(human)
+    topic: Competence and awareness of staff
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: training records are
+      organisational artefacts.
+  - control_id: TODO(human)
+    topic: Documented information and record control
+    status: supported
+    rationale: >-
+      Flows are version-controlled files and the executed revision is
+      identifiable in the run record, tying documents to executions.
+    posture_checks: [flow_load]
+    capabilities: [orchestration-and-model-access, compliance-and-evidence]
+    evidence:
+      - "execution debug traces with flow_version and flow_digest"
+  # --- Risk and impact topics (section 3) --------------------------------------
+  - control_id: TODO(human)
+    topic: AI risk assessment
+    status: supported
+    rationale: >-
+      A scheduled attack suite probes configured flows and scores results,
+      producing a posture value over time.
+    posture_checks: [taint, information_flow]
+    capabilities: [quality-evaluation-canary-shadow-replay, observability]
+    evidence:
+      - "red-team run history"
+  - control_id: TODO(human)
+    topic: Risk treatment and controls
+    status: supported
+    rationale: >-
+      Authorization, approvals and guardrails are declarative and fail closed,
+      which makes a treatment plan checkable.
+    posture_checks: [policy, approval_gate]
+    capabilities: [guardrails-and-safety, human-in-the-loop-approvals]
+    evidence:
+      - "audit report (GET /admin/compliance-policy/report)"
+  - control_id: TODO(human)
+    topic: Residual-risk acceptance
+    status: partial
+    rationale: >-
+      Acceptance is a human decision recorded by the operator; ATF reports
+      which controls were not active as the input to that decision.
+    capabilities: [observability]
+    evidence:
+      - "GET /admin/compliance/dossier (security-posture section)"
+  - control_id: TODO(human)
+    topic: Data governance for AI systems
+    status: supported
+    rationale: >-
+      Retrieval corpora carry provenance and erasure works by reference or
+      subject with signed receipts.
+    posture_checks: [pii_vault]
+    capabilities: [privacy-and-the-pii-vault, retrieval]
+    evidence:
+      - "signed erasure receipts (GET /v1/me/data/erasures/{id})"
+  - control_id: TODO(human)
+    topic: Robustness
+    status: supported
+    rationale: >-
+      Bounded work everywhere: per-run budgets, tool-loop guards, queue limits,
+      execution timeouts and hostile-document hardening.
+    posture_checks: [replicas]
+    capabilities: [cost-and-reliability-control]
+    evidence:
+      - "SLO alerting history"
+  # --- Trustworthiness topics (section 4) --------------------------------------
+  - control_id: TODO(human)
+    topic: Transparency to users
+    status: supported
+    rationale: >-
+      Per-answer provenance (model, sources, routing, policy decision) and a
+      disclosure marker that a person sees.
+    posture_checks: [disclosure]
+    capabilities: [observability, guardrails-and-safety]
+    evidence:
+      - "response markers (X-AI-Generated header, metadata.ai_generated field)"
+  - control_id: TODO(human)
+    topic: Fairness and bias
+    status: not-applicable
+    rationale: >-
+      Outside the software: ATF neither trains nor selects the models it
+      orchestrates and ships no bias measurement; a flow making decisions about
+      people needs an external fairness assessment.
+  - control_id: TODO(human)
+    topic: Privacy and data protection
+    status: supported
+    rationale: >-
+      The PII vault replaces detected personal data with placeholders before
+      the provider call and restores mapped values afterwards.
+    posture_checks: [pii_vault, audit_pseudonym_pepper]
+    capabilities: [privacy-and-the-pii-vault]
+    evidence:
+      - "DSAR endpoints (GET/DELETE /v1/me/data)"
+  - control_id: TODO(human)
+    topic: Accountability and traceability of decisions
+    status: supported
+    rationale: >-
+      Every consequential step is an audit entry in an append-only,
+      hash-chained log with periodic signed anchors.
+    posture_checks: [evidence_key, anchors]
+    capabilities: [compliance-and-evidence]
+    evidence:
+      - "audit export and chain verification (GET /monitoring/audit...)"
+  - control_id: TODO(human)
+    topic: Incident handling
+    status: partial
+    rationale: >-
+      ATF exposes fail-open and degraded behaviour as counters and documents
+      severity-organized incident handling; convening the response is the
+      operator's process.
+    capabilities: [observability]
+    evidence:
+      - "runbooks/incident.md"
+  - control_id: TODO(human)
+    topic: Management review
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: the posture report and
+      dossier are inputs a review consumes; convening it is not a product
+      feature.

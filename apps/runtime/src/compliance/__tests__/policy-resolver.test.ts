@@ -393,8 +393,11 @@ describe("shipped policy template library (deploy/examples/compliance-policies)"
   );
 
   it("every template resolves and validates through the schema", () => {
-    const files = readdirSync(templatesDir).filter((f) =>
-      /\.(yaml|yml|json)$/.test(f),
+    // `*.mapping.*` files are framework mappings (WS24-T06, ADR 0078), not
+    // policy documents — they validate against FrameworkMappingFileSchema in
+    // oscal-customer-mapping.test.ts instead.
+    const files = readdirSync(templatesDir).filter(
+      (f) => /\.(yaml|yml|json)$/.test(f) && !f.includes(".mapping."),
     );
     expect(files.length).toBeGreaterThanOrEqual(3);
     for (const file of files) {
