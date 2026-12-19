@@ -874,6 +874,20 @@ provider.
   authorizer before it is reported. The `atf-cedar-smt-verify/1` report can be Ed25519-signed
   and is shown in the compliance dossier; examples live in
   `deploy/examples/policy-verification/`, the verifier tool in `tools/cedar-verify/`.
+- **Static information-flow proof (experimental).** Where `policy prove` checks invariants over
+  the deployment as a whole, the IFC proof (ADR 0077) answers the per-flow question before
+  rollout: can a data class that must not leave the controlled boundary (everything but
+  `public`/`internal`) reach a tool, provider, memory or agent sink without an effective
+  approval? A may-analysis over the flow graph treats undeclared data as top (fail safe) and
+  releases classes only through approval rules the deployment actually enforces or the PII
+  vault's tokenization. `bun run scripts/cli.ts flows prove-flow <flowId>` (in `apps/runtime`)
+  prints the `atf.ifc-proof/1` document — verdict, per-sink reaching classes, witness paths,
+  declassifications, assumptions — exit 0 holds / 1 violated. With
+  `informationFlow.enforcement: warn|enforce` in the compliance policy the same analysis runs
+  at every flow load against the live deployment facts; `enforce` refuses a violating flow
+  before it becomes executable. `GET /admin/flows/:id/ifc-proof` serves the current proof,
+  signed with the evidence key when configured; the Control flows page shows it. The analysis
+  costs well under a millisecond per flow ([BENCHMARKS.md](BENCHMARKS.md#results-static-information-flow-analysis)).
 - **Observe first (experimental).** `"mode": "observe"` in `tool-authz.json` evaluates the policy
   without refusing anything and counts what it would have refused
   (`aiperator_tool_authz_observed_total`). `bun run scripts/cli.ts policy suggest --traces <file|dir>`

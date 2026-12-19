@@ -48,6 +48,18 @@ releases:
   stable content digest is returned in `X-IFC-Proof-Digest` (mirrors
   `X-AIBOM-Digest`). Admin scope like `aibom`; 501 while the tool inventory
   has not loaded rather than proving against a guessed inventory.
+- **Control** (ADR 0077): the flows page shows the information-flow proof
+  (WS23-T15). A per-row IFC button (same `flows:write` admin gate as AI-BOM)
+  opens a dialog with the verdict, forbidden classes, the flow/policy/tool
+  digests, the sink table with witness paths and declassifications, the
+  assumptions and runtime preconditions, and the signing state. The runtime's
+  error message (e.g. the 501 while the tool inventory loads) is surfaced as
+  written.
+- **Runtime** (ADR 0077): `scripts/ifc-bench.ts` measures the analysis over
+  all shipped example flows (WS23-T16). Slowest median 0.056 ms against the
+  < 1 s per-flow target — the proof cannot be a load-time bottleneck at this
+  scale. Numbers and raw JSON: `docs/BENCHMARKS.md`
+  ("Results: static information-flow analysis").
 - **Deploy** (ADR 0074): `deploy/examples/production/atf.yaml` is a
   production-profile example manifest — OIDC on every edge, multi-tenancy
   with the separate RLS operator connections (ADR 0061), secrets only as
