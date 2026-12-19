@@ -154,6 +154,16 @@ gauge `atf_oscal_posture_score` plus one counter
 `atf_oscal_posture_transitions_total{check}`. No new table, no new store:
 the audit log already provides ordering, tamper evidence, retention and
 tenant scoping.
+The evaluation cadence is a fixed 15-minute interval in code
+(`DEFAULT_POSTURE_MONITOR_INTERVAL_MS`, `compliance/posture-monitor.ts`),
+not a setting: no existing configuration governs LOCAL recomputation
+(`posturePeerIntervalMs` paces remote peer probes, `auditAnchorIntervalMs`
+paces anchoring — reusing either would couple unrelated cadences), and the
+configuration surface stays closed until WS-27. 15 minutes matches the
+order of the other safety loops (peer probes 5 min, backlog watch 1 min)
+while keeping the recomputation cost negligible; drift between two operator
+actions surfaces within one interval. A failed round never kills the timer:
+the previous report stays served and the failure is logged.
 
 **8. Boundaries.** The export is a point-in-time rendering of state this
 system already proves; it asserts nothing beyond what the posture checks and

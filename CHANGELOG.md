@@ -223,6 +223,14 @@ releases:
   `atf-verify --oscal <file> --sig <sig>`). Admin scope like the rest of
   `/admin/compliance`; documents validate against the vendored official OSCAL
   schemas. New modules under `apps/runtime/src/compliance/oscal/`.
+- **Runtime** (ADR 0078): continuous control monitoring now recomputes the
+  governance posture report on a fixed 15-minute cadence
+  (`compliance/posture-monitor.ts`) instead of only on demand, so control
+  drift surfaces without an operator asking. The interval is a constant in
+  code, not a setting — no existing configuration governs local
+  recomputation and the configuration surface stays closed until WS-27
+  (rationale in the ADR). A failed round keeps the previous report and the
+  timer alive; the monitor stops with the runtime's shutdown sequence.
 
 ### Docs
 

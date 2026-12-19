@@ -144,6 +144,7 @@ import {
   postureCriticalFailures,
   postureMinScoreViolation,
 } from "./compliance/posture.js";
+import { startPostureMonitor } from "./compliance/posture-monitor.js";
 import { createPeerPostureChecker } from "./observability/peer-posture.js";
 import { createPeerVersionsChecker } from "./observability/peer-versions.js";
 import { SERVICE_CONTRACTS, SERVICE_VERSION } from "./service-info.js";
@@ -1753,6 +1754,19 @@ if (import.meta.main) {
       logger.warn(`${violation} (warning only outside the production profile)`);
     }
   }
+  // ADR 0078 (WS24-T13): continuous control monitoring recomputes the posture
+  // report on a fixed cadence (15 min, no setting — see ADR for why) so drift
+  // surfaces without an operator asking. onReport is the seam where per-control
+  // change events hook in; a failed round only logs and keeps the timer alive.
+  const stopPostureMonitor = startPostureMonitor({
+    report: currentPostureReport,
+    onError: (error) =>
+      logger.warn(
+        `Posture recomputation failed, keeping the previous report: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      ),
+  });
   // 14. HTTP Server — plain HTTP by default; TLS_CERT_FILE + TLS_KEY_FILE
   // switch the listener to HTTPS, TLS_CLIENT_CA_FILE additionally requires
   // client certificates (mTLS, ADR 0070). Bun.serve reads its TLS material
@@ -1830,6 +1844,8 @@ if (import.meta.main) {
       // Write the last adaptive-routing changes before the database closes.
       () => adaptivePersistence?.stop(),
       () => stopApprovalBacklogWatcher?.(),
+      // ADR 0078 (WS24-T13): stop the posture recomputation interval.
+      () => stopPostureMonitor(),
       // ADR 0066: stop the peer version probe interval.
       () => peerVersions?.stop(),
       // stop the peer posture probe interval.
