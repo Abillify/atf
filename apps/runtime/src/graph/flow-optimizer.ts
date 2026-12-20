@@ -7,9 +7,8 @@
  * Closes the feedback loop between production traffic, quality evaluation, and
  * flow configuration. The optimizer mines recent production snapshots into an
  * eval dataset, generates improved prompt variants for a target node via an LLM,
- * evaluates each variant against the dataset using a judge, and — when a variant
- * clears a configurable improvement threshold — publishes it as a draft and
- * optionally registers it as a canary candidate for live traffic validation.
+ * evaluates each variant against the dataset using a judge, and reports the
+ * winner when it clears a configurable improvement threshold.
  *
  * Architecture:
  *
@@ -21,17 +20,15 @@
  *                                                           ▼
  *   ┌─────────────────┐    ┌──────────────────┐    ┌─────────────────┐
  *   │  FlowStore      │◀───│  PromptVariant   │◀───│  PromptVariant  │
- *   │ (saveDraft +    │    │  Generator       │    │  Generator LLM  │
- *   │  publish)       │    └──────────────────┘    └─────────────────┘
+ *   │ (stageVersion)  │    │  Generator       │    │  Generator LLM  │
+ *   │                 │    └──────────────────┘    └─────────────────┘
  *   └─────────────────┘
  *
- * The optimizer never modifies the live `published` definition directly — it
- * saves a draft and lets the operator confirm via the existing flows API, or
- * auto-promotes to a canary when `autoPromote` is enabled in the config.
- * Auto-promotion writes the winning variant's definition back as a new published
- * version via the FlowStore, which the composite registry picks up on the next
- * poll (≤10 s). The old stable version is preserved in version history for
- * instant rollback.
+ * The optimizer never changes the live `published` definition on its own
+ * (ADR 0012, amendment). With `autoPromote` it stages the winner as an
+ * unpublished version and hands it to the candidate release: release gate →
+ * signed receipt → canary. Publishing it takes a human, through `promote()`
+ * or by rolling forward to the staged version with the flows API.
  *
  * All I/O is injected, so the core logic is fully unit-testable with fakes.
  *
@@ -130,14 +127,17 @@ export interface OptimizerConfig {
   maxSamples?: number;
   /**
    * Minimum improvement in avg judge score over the current baseline for a
-   * variant to be auto-promoted (when `autoPromote` is true). E.g. 0.05 = 5 pp
+   * variant to be proposed as a canary (when `autoPromote` is true). E.g. 0.05 = 5 pp
    * improvement required. Default 0.05.
    */
   minScoreImprovement?: number;
   /**
-   * When true, a variant that clears `minScoreImprovement` is automatically
-   * saved as a draft and published to the flow store, making it live on the
-   * next registry poll. Default false (manual promotion via API).
+   * When true, the winning variant is handed to the candidate release
+   * ({@link FlowOptimizer.setCandidateRelease}): it is stored as an
+   * unpublished version, has to pass the release gate and then gets canary
+   * traffic. The published version never changes without a human — that is
+   * what {@link FlowOptimizer.promote} is for. Default false (the winner is
+   * only reported).
    *
    * Governance guard: auto-promotion is refused (the run is marked "skipped")
    * when the judge model is the SAME model as the one being optimized. An
@@ -271,17 +271,17 @@ export interface OptimizerConfig {
    * candidate is still evaluated on ALL bench cases and a per-case Pareto
    * front is recorded on the run (`reflectivePareto`). If the reflective
    * generation fails, the run falls back to the default generation so it
-   * still produces candidates. Promotion is unchanged: draft + optional
-   * canary/auto-promote guards, never automatic publishing beyond them.
+   * still produces candidates. Release works as for every other run.
    */
   strategy?: "default" | "reflective";
   /**
    * Selection objectives (WS-26, ADR-0012 amendment). Default
    * `["quality"]` keeps the classic scalar-max selection byte-for-byte.
-   * `["quality", "cost", "latency"]` switches on the multi-objective rule:
-   * the run records a Pareto front over all candidates and the promotion
-   * winner is the knee point of that front (see `optimizer-pareto.ts`),
-   * never a candidate whose quality falls below `qualityTolerance`.
+   * Adding `"cost"` and/or `"latency"` switches on the multi-objective rule:
+   * the run records a Pareto front over all candidates and picks the one with
+   * the best sum of quality gain and relative savings against the baseline
+   * (see `optimizer-pareto.ts`). It must reach `minScoreImprovement`, and its
+   * quality must not fall below the baseline by more than `qualityTolerance`.
    */
   objectives?: ObjectiveName[];
   /**
@@ -389,10 +389,20 @@ export interface OptimizationRun {
   /** The baseline flow's current system prompt for the target node (for a before/after diff). */
   baselineSystemPrompt?: string;
   variants: VariantEvalResult[];
-  /** Label of the promoted variant (when one was auto- or manually promoted). */
+  /** Label of the variant a human published through {@link FlowOptimizer.promote}. */
   promotedVariant?: string;
   /** Published version number after promotion. */
   promotedVersion?: number;
+  /** Label of the variant an `autoPromote` run proposed for a canary. */
+  candidateVariant?: string;
+  /** Stored, unpublished version the candidate was staged as. */
+  candidateVersion?: number;
+  /** True when the candidate passed the release gate and gets canary traffic. */
+  canaryRegistered?: boolean;
+  /** Id of the signed release receipt the canary entry references. */
+  releaseReceiptId?: string;
+  /** Why the candidate did not become a canary. */
+  canaryGateReason?: string;
   /** Node ids the run was scoped to (partial / sub-graph optimization), if any. */
   scopeNodeIds?: string[];
   /** Analysis of the seed trace (when `analysisExecutionId` was provided). */
@@ -429,7 +439,7 @@ export interface OptimizationRun {
    */
   objectiveFront?: ParetoCandidate[];
   /**
-   * Knee-point winner of {@link objectiveFront} (WS-26). `"baseline"` means
+   * Best trade-off on {@link objectiveFront} (WS-26). `"baseline"` means
    * no candidate beat doing nothing — nothing is promoted on that account.
    */
   objectiveWinner?: string;
@@ -445,7 +455,39 @@ export interface OptimizationRun {
   error?: string;
 }
 
+/** A staged candidate that is to be released to canary traffic. */
+export interface CandidateReleaseRequest {
+  flowId: string;
+  /** Version the candidate was staged as (see `FlowStore.stageVersion`). */
+  candidateVersion: number;
+  /** The candidate in source form, exactly as stored. */
+  definition: FlowDefinition;
+  /** The live revision the candidate was derived from. */
+  parent: FlowDefinition;
+  /** The change as `metadata.$include.patches`, when it came from a field search. */
+  patch?: Record<string, Record<string, unknown>>;
+  optimizerRun: OptimizationRun;
+}
+
+export type CandidateReleaseOutcome =
+  | { ok: true; receiptId: string }
+  | { ok: false; reason: string };
+
+/**
+ * Takes a candidate through the release gate and registers it as a canary.
+ * `ok: false` means it gets no traffic.
+ */
+export type CandidateRelease = (
+  request: CandidateReleaseRequest,
+) => Promise<CandidateReleaseOutcome>;
+
 export interface FlowOptimizer {
+  /**
+   * Wires the release path of `autoPromote` runs. It is built later than the
+   * optimizer (it needs the canary manager and the evidence key). Without it
+   * such runs only report their winner.
+   */
+  setCandidateRelease(release: CandidateRelease): void;
   /**
    * Runs one full optimization cycle synchronously (awaits completion).
    * Returns the final run record. Used by the synchronous API path and tests.
@@ -603,6 +645,7 @@ export function computeParetoFront(
 class FlowOptimizerImpl implements FlowOptimizer {
   /** In-memory run registry (bounded to 100 entries per optimizer instance). */
   private readonly runs = new Map<string, OptimizationRun>();
+  private candidateRelease: CandidateRelease | undefined;
   private readonly runOrder: string[] = [];
   private readonly MAX_RUNS = 100;
 
@@ -653,17 +696,23 @@ class FlowOptimizerImpl implements FlowOptimizer {
   }
 
   /**
-   * The flow's current definition: the online version (published, else
-   * draft) or — for a flow that only exists as a file — the file.
+   * The flow's current definition: what is live (published online, else the
+   * file). A draft only counts when nothing is live, because the baseline is
+   * measured on the live flow and unpublished edits must not travel along
+   * with a variant.
    */
   private async loadFlow(flowId: string): Promise<FlowDefinition | undefined> {
     const record = await this.flowStore.get(flowId);
-    return record?.published ?? record?.draft ?? this.fileFlows?.(flowId) ?? undefined;
+    return record?.published ?? this.fileFlows?.(flowId) ?? record?.draft ?? undefined;
   }
 
   // -------------------------------------------------------------------------
   // Public API
   // -------------------------------------------------------------------------
+
+  setCandidateRelease(release: CandidateRelease): void {
+    this.candidateRelease = release;
+  }
 
   /** Creates + registers a fresh run record for a config. */
   private createRun(config: OptimizerConfig): OptimizationRun {
@@ -1605,12 +1654,12 @@ class FlowOptimizerImpl implements FlowOptimizer {
 
       // --- 6d. Multi-objective Pareto front (WS-26, ADR-0012 amendment) ---
       // Only when the run opts into cost/latency objectives: record the
-      // front over baseline + all evaluated candidates and pick the knee
-      // point. With the default `objectives: ["quality"]` nothing here runs
+      // front over baseline + all evaluated candidates and pick the best
+      // trade-off. With the default `objectives: ["quality"]` nothing here runs
       // and the classic selection in section 7 is untouched.
       if (multiObjective && run.baselineVector !== undefined) {
         const candidates: ParetoCandidate[] = variantResults.flatMap((v) =>
-          v.error === undefined && v.vector !== undefined
+          v.error === undefined && v.avgScore !== undefined && v.vector !== undefined
             ? [{ label: v.label, vector: v.vector }]
             : [],
         );
@@ -1618,7 +1667,11 @@ class FlowOptimizerImpl implements FlowOptimizer {
           "baseline",
           run.baselineVector,
           candidates,
-          { qualityTolerance: config.qualityTolerance ?? 0 },
+          {
+            objectives,
+            qualityTolerance: config.qualityTolerance ?? 0,
+            minImprovement: config.minScoreImprovement ?? 0.05,
+          },
         );
         run.objectiveFront = selection.front;
         run.objectiveWinner = selection.winner;
@@ -1626,7 +1679,12 @@ class FlowOptimizerImpl implements FlowOptimizer {
         // baseline with its vector and a dominated flag — the front is the
         // rows with dominated=false. Candidates the tolerance filter dropped
         // still appear, so the table explains why they lost.
-        run.paretoTable = paretoTable("baseline", run.baselineVector, candidates);
+        run.paretoTable = paretoTable(
+          "baseline",
+          run.baselineVector,
+          candidates,
+          objectives,
+        );
         this.logger?.info("Optimizer: multi-objective Pareto selection", {
           front: selection.front.map((f) => f.label),
           winner: selection.winner,
@@ -1634,22 +1692,28 @@ class FlowOptimizerImpl implements FlowOptimizer {
         });
       }
 
-      // --- 7. Auto-promote if configured ----------------------------------
+      // --- 7. Release the winner to a canary if configured ----------------
       if (config.autoPromote === true) {
         run.status = "promoting";
         const minImprovement = config.minScoreImprovement ?? 0.05;
         const baseline = run.baselineScore ?? 0;
         const pairwiseMode = config.judgeMode === "pairwise";
 
-        // Multi-objective runs (WS-26) promote the knee-point winner of the
-        // recorded front — the quality tolerance already replaced the
-        // minScoreImprovement bar there, and `"baseline"` winning means
-        // "change nothing". Classic runs keep the scalar selection below.
+        // Multi-objective runs (WS-26) take the winner of the recorded front:
+        // the quality tolerance and the improvement bar were applied there,
+        // and `"baseline"` winning means "change nothing". In pairwise mode
+        // the candidate must also not lose more comparisons than it wins;
+        // ties are fine, a cheaper candidate is expected to answer alike.
+        // Classic runs keep the scalar selection below.
         const winner = multiObjective
           ? run.objectiveWinner !== undefined &&
             run.objectiveWinner !== "baseline"
             ? variantResults.find(
-                (v) => v.label === run.objectiveWinner && v.error === undefined,
+                (v) =>
+                  v.label === run.objectiveWinner &&
+                  v.error === undefined &&
+                  (!pairwiseMode ||
+                    (v.pairwise !== undefined && v.pairwise.wins >= v.pairwise.losses)),
               )
             : undefined
           : variantResults
@@ -1668,24 +1732,7 @@ class FlowOptimizerImpl implements FlowOptimizer {
           )[0];
 
         if (winner !== undefined) {
-          const promoted = await this.promoteVariant(
-            config.flowId,
-            flowDef,
-            run.targetNodeId,
-            winner,
-            "optimizer",
-          );
-          run.promotedVariant = winner.label;
-          run.promotedVersion = promoted.version;
-          this.logger?.info("Optimizer: variant auto-promoted", {
-            label: winner.label,
-            score: winner.avgScore,
-            improvement:
-              winner.avgScore !== undefined
-                ? winner.avgScore - baseline
-                : undefined,
-            version: promoted.version,
-          });
+          await this.releaseCandidate(run, flowDef, winner, fieldSearch);
         } else {
           this.logger?.info(
             "Optimizer: no variant cleared the improvement threshold",
@@ -1776,20 +1823,68 @@ class FlowOptimizerImpl implements FlowOptimizer {
   // Internal helpers
   // -------------------------------------------------------------------------
 
-  private async promoteVariant(
-    flowId: string,
-    baseFlow: FlowDefinition,
-    targetNodeId: string,
+  /**
+   * Stages the winner as an unpublished version and asks the candidate release
+   * to put it on canary traffic. Every way this can fail leaves the live flow
+   * untouched and records the reason on the run.
+   */
+  private async releaseCandidate(
+    run: OptimizationRun,
+    liveFlow: FlowDefinition,
     winner: VariantEvalResult,
-    by: string,
-  ): Promise<{ version: number }> {
-    const newDef = this.buildPromotedDefinition(baseFlow, targetNodeId, winner);
-    // Restore the original flow id so it is live.
-    const publishDef: FlowDefinition = { ...newDef, id: flowId };
-
-    await this.flowStore.saveDraft(flowId, publishDef, by);
-    const record = await this.flowStore.publish(flowId, by);
-    return { version: record.version };
+    fieldSearch: boolean,
+  ): Promise<void> {
+    run.candidateVariant = winner.label;
+    let outcome: CandidateReleaseOutcome;
+    if (this.candidateRelease === undefined) {
+      outcome = { ok: false, reason: "no candidate release is wired in this runtime" };
+    } else {
+      try {
+        const definition: FlowDefinition = {
+          ...this.buildPromotedDefinition(liveFlow, run.targetNodeId, winner),
+          id: run.flowId,
+        };
+        const staged = await this.flowStore.stageVersion(
+          run.flowId,
+          definition,
+          "optimizer:candidate",
+        );
+        run.candidateVersion = staged.version;
+        outcome = await this.candidateRelease({
+          flowId: run.flowId,
+          candidateVersion: staged.version,
+          definition,
+          parent: liveFlow,
+          ...(fieldSearch && winner.edit !== undefined
+            ? { patch: includePatchFromEdits([winner.edit]) }
+            : {}),
+          optimizerRun: run,
+        });
+      } catch (err) {
+        outcome = {
+          ok: false,
+          reason: `candidate release failed: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+    if (outcome.ok) {
+      run.canaryRegistered = true;
+      run.releaseReceiptId = outcome.receiptId;
+      this.logger?.info("Optimizer: candidate released to canary", {
+        flowId: run.flowId,
+        label: winner.label,
+        version: run.candidateVersion,
+        receiptId: outcome.receiptId,
+      });
+    } else {
+      run.canaryGateReason = outcome.reason;
+      this.logger?.warn("Optimizer: candidate not released to canary", {
+        flowId: run.flowId,
+        label: winner.label,
+        version: run.candidateVersion,
+        reason: outcome.reason,
+      });
+    }
   }
 
   /**

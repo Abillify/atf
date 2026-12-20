@@ -24,6 +24,7 @@
  * Pure: no I/O, no env, no clock beyond the injected `createdAt`.
  */
 
+import { policyFlowId } from "../../graph/versioned-flow-id.js";
 import {
   nodeEntryPatterns,
   normalizeNodeApprovalEntries,
@@ -120,7 +121,7 @@ export function collectApprovalRules(
     if (!scoped) {
       policy.approvalRules.forEach((rule, index) => {
         if (rule.flows !== undefined && rule.flows.length > 0) {
-          if (!rule.flows.includes(flow.id)) return;
+          if (!rule.flows.includes(policyFlowId(flow.id))) return;
         }
         if (rule.exemptRoles !== undefined && rule.exemptRoles.length > 0) {
           assumptions.push(

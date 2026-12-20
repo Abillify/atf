@@ -11,6 +11,7 @@
  */
 
 import { describe, test, expect } from "bun:test";
+import { acceptCandidates, stagedCandidate } from "./optimizer-release-helpers.js";
 import type { LanguageModel } from "ai";
 import { createFlowOptimizer } from "../flow-optimizer.js";
 import { InMemoryFlowStore } from "../flow-store.js";
@@ -130,6 +131,7 @@ describe("FlowOptimizer — structural variants", () => {
       generatorModel: makeModel(STRUCTURAL_RESPONSE),
     });
 
+    acceptCandidates(optimizer);
     const run = await optimizer.run({
       flowId: "pipe",
       targetNodeId: "resp",
@@ -151,20 +153,17 @@ describe("FlowOptimizer — structural variants", () => {
     const firstEditNode = editNodes[0];
     if (firstEditNode === undefined) throw new Error("expected a first edit node");
     expect(firstEditNode.maxTokens).toBe(8192);
-    expect(run.promotedVariant).toBe("raise-tokens");
+    expect(run.candidateVariant).toBe("raise-tokens");
 
-    // Promotion applied the edit to the FULL flow; clf preserved untouched.
-    const rec = await flowStore.get("pipe");
-    if (rec === undefined || rec.published === undefined || rec.published === null) {
-      throw new Error("expected the flow record and its published definition");
-    }
-    const resp = rec.published.nodes.find((n) => n.id === "resp");
+    // The candidate carries the edit in the FULL flow; clf preserved untouched.
+    const candidate = await stagedCandidate(flowStore, run);
+    const resp = candidate.nodes.find((n) => n.id === "resp");
     if (resp === undefined) throw new Error("expected the resp node to exist");
     if (resp.llm === undefined || resp.llm.parameters === undefined) {
       throw new Error("expected resp.llm.parameters to be defined");
     }
     expect(resp.llm.parameters.maxTokens).toBe(8192);
-    expect(rec.published.nodes.some((n) => n.id === "clf")).toBe(true);
+    expect(candidate.nodes.some((n) => n.id === "clf")).toBe(true);
   });
 
   test("structural mode does not require a targetNodeId even with multiple LLM nodes", async () => {
@@ -353,6 +352,7 @@ describe("FlowOptimizer — seed edits (create-variant-from-suggestion)", () => 
       generatorModel: throwingGenerator,
     });
 
+    acceptCandidates(optimizer);
     const run = await optimizer.run({
       flowId: "pipe",
       targetNodeId: "resp",
@@ -376,14 +376,11 @@ describe("FlowOptimizer — seed edits (create-variant-from-suggestion)", () => 
     const firstEditNode = editNodes[0];
     if (firstEditNode === undefined) throw new Error("expected a first edit node");
     expect(firstEditNode.maxTokens).toBe(8192);
-    expect(run.promotedVariant).toBe("suggestion-1");
+    expect(run.candidateVariant).toBe("suggestion-1");
 
-    // Promotion applied the seeded edit to the full flow.
-    const rec = await flowStore.get("pipe");
-    if (rec === undefined || rec.published === undefined || rec.published === null) {
-      throw new Error("expected the flow record and its published definition");
-    }
-    const resp = rec.published.nodes.find((n) => n.id === "resp");
+    // The candidate carries the seeded edit to the full flow.
+    const candidate = await stagedCandidate(flowStore, run);
+    const resp = candidate.nodes.find((n) => n.id === "resp");
     if (resp === undefined) throw new Error("expected the resp node to exist");
     if (resp.llm === undefined || resp.llm.parameters === undefined) {
       throw new Error("expected resp.llm.parameters to be defined");
@@ -457,6 +454,7 @@ describe("FlowOptimizer — a flow that only exists as a file (FLOWS_DIR)", () =
       generatorModel: makeModel(STRUCTURAL_RESPONSE),
       ...(fileFlows ? { fileFlows } : {}),
     });
+    acceptCandidates(optimizer);
     return {
       flowStore,
       result: optimizer.run({
@@ -471,13 +469,19 @@ describe("FlowOptimizer — a flow that only exists as a file (FLOWS_DIR)", () =
     };
   };
 
-  test("is optimized from the file, and the promoted variant is published online", async () => {
+  test("is optimized from the file, and nothing goes online without a human", async () => {
     const { flowStore, result } = run((id) => (id === "pipe" ? PIPE_FLOW : undefined));
     const r = await result;
     expect(r.status).toBe("done");
-    expect(r.promotedVariant).toBe("raise-tokens");
-    const rec = await flowStore.get("pipe");
-    expect(rec?.published?.nodes.find((n) => n.id === "resp")?.llm?.parameters?.maxTokens).toBe(8192);
+    expect(r.candidateVariant).toBe("raise-tokens");
+    const tokens = (def: FlowDefinition | null | undefined) =>
+      def?.nodes.find((n) => n.id === "resp")?.llm?.parameters?.maxTokens;
+    expect(tokens(await stagedCandidate(flowStore, r))).toBe(8192);
+    // No online flow appears that would shadow the file.
+    expect(await flowStore.listAll()).toEqual([]);
+    // A human can make the candidate live from the history.
+    const live = await flowStore.rollback("pipe", r.candidateVersion ?? 0, "alice");
+    expect(tokens(live.published)).toBe(8192);
   });
 
   test("without the file source it is skipped with a clear reason", async () => {

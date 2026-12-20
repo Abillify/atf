@@ -913,6 +913,10 @@ export interface AppConfig {
   optimizerScheduleIntervalMs?: number;
   optimizerScheduleMinNewSamples?: number;
   optimizerScheduleCooldownMs?: number;
+  /**
+   * Release the winner of a scheduled run as a canary, after the signed release
+   * gate. The scheduler never publishes a version. Default true.
+   */
   optimizerScheduleAutoPromote?: boolean;
   optimizerScheduleVariantCount?: number;
   optimizerScheduleMinScoreImprovement?: number;
@@ -926,15 +930,15 @@ export interface AppConfig {
   optimizerJudgeMode?: "single" | "pairwise";
   /**
    * When true (the safe default), the Continuous Safety & Quality Autopilot
-   * never auto-promotes an optimized variant — it runs the full cycle and
-   * surfaces the recommendation, but a human must call the optimizer's
-   * `promote()` explicitly. Set to false to let the autopilot promote
-   * automatically (subject to the judge≠candidate self-grading guard and the
-   * drift-guard promotion cap). The production-readiness gate treats an
+   * never releases an optimized variant as a canary — it runs the full cycle
+   * and surfaces the recommendation, but a human must call the optimizer's
+   * `promote()` explicitly. Set to false to let the autopilot release canaries
+   * automatically (subject to the signed release gate, the judge≠candidate
+   * self-grading guard and the drift-guard cap). It never publishes a version. The production-readiness gate treats an
    * active autopilot with this unset as fatal in `production`.
    */
   autopilotRequireApproval?: boolean;
-  /** Max automatic promotions per flow within `autopilotDriftWindowMs`. Default 3. */
+  /** Max automatic canary releases per flow within `autopilotDriftWindowMs`. Default 3. */
   autopilotMaxAutoPromotionsPerWindow?: number;
   /** Rolling window (ms) the drift-guard promotion count is measured over. Default 86400000 (24h). */
   autopilotDriftWindowMs?: number;

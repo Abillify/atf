@@ -65,10 +65,10 @@ describe("AutopilotPanel — governance display", () => {
     await waitFor(() =>
       expect(screen.getByText("Human approval required")).toBeInTheDocument(),
     );
-    expect(screen.getByText(/max 3 auto-promotion\(s\) \/ 24h/)).toBeInTheDocument();
+    expect(screen.getByText(/max 3 automatic canary release\(s\) \/ 24h/)).toBeInTheDocument();
   });
 
-  test("shows auto-promote-enabled badge when governance is relaxed", async () => {
+  test("shows the automatic-canary badge when governance is relaxed", async () => {
     mockFetchSequence([
       { body: { runs: [] } },
       {
@@ -83,9 +83,9 @@ describe("AutopilotPanel — governance display", () => {
     ]);
     renderPanel(<AutopilotPanel />);
     await waitFor(() =>
-      expect(screen.getByText("Auto-promote enabled")).toBeInTheDocument(),
+      expect(screen.getByText("Automatic canary enabled")).toBeInTheDocument(),
     );
-    expect(screen.getByText(/max 5 auto-promotion\(s\) \/ 12h/)).toBeInTheDocument();
+    expect(screen.getByText(/max 5 automatic canary release\(s\) \/ 12h/)).toBeInTheDocument();
   });
 
   test("does not render a governance badge when /autopilot/config fails", async () => {
@@ -97,7 +97,7 @@ describe("AutopilotPanel — governance display", () => {
       ).toBeInTheDocument(),
     );
     expect(screen.queryByText("Human approval required")).not.toBeInTheDocument();
-    expect(screen.queryByText("Auto-promote enabled")).not.toBeInTheDocument();
+    expect(screen.queryByText("Automatic canary enabled")).not.toBeInTheDocument();
   });
 
   test("loads without a token when operator auth is open (AUTHN_MODE=disabled)", async () => {
@@ -155,5 +155,23 @@ describe("AutopilotPanel — governance display", () => {
     expect(screen.queryByLabelText("Flow for manual autopilot trigger")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Flow ID for manual autopilot trigger")).not.toBeInTheDocument();
     expect(screen.getByText("support-pii")).toBeInTheDocument();
+  });
+
+  test("shows the canary version, and why a candidate was not released", async () => {
+    const base = { flowId: "helpdesk", trigger: "manual", startedAt: new Date().toISOString(), status: "done" };
+    mockFetchSequence([
+      {
+        body: {
+          runs: [
+            { ...base, id: "a", candidateVersion: 4, canaryRegistered: true },
+            { ...base, id: "b", candidateVersion: 5, canaryGateReason: "no bench file" },
+          ],
+        },
+      },
+    ]);
+    renderPanel(<AutopilotPanel />);
+    await waitFor(() => expect(screen.getByText(/canary ↗ v4/)).toBeInTheDocument());
+    expect(screen.getByText("Not released to canary: no bench file")).toBeInTheDocument();
+    expect(screen.queryByText(/v5/)).not.toBeInTheDocument();
   });
 });

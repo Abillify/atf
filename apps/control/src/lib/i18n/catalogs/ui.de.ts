@@ -115,17 +115,18 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
   "auth.signInToAiperator": "Bei Aiperator anmelden",
   "auth.signInWithSSO": "Mit SSO anmelden",
   "autopilot.closedFeedbackLoopRedTeam":
-    "Geschlossener Regelkreis: Red-Team-Umgehung erkannt → Optimizer erzeugt gehärtete Prompt-Varianten → beste Variante wird automatisch übernommen → Canary-Rollout mit automatischem Rollback bei Regression.",
+    "Geschlossener Regelkreis: Red-Team-Umgehung erkannt → Optimizer erzeugt gehärtete Prompt-Varianten → beste Variante besteht das signierte Release-Gate → Canary-Rollout mit automatischem Rollback bei Regression.",
   "autopilot.continuousSafetyQualityAutopilot":
     "Kontinuierlicher Safety- & Quality-Autopilot",
   "autopilot.loading": "Wird geladen…",
   "autopilot.loadingAutopilot": "Autopilot wird geladen",
-  "autopilotPanel.autoPromoteEnabled": "Automatische Übernahme aktiv",
+  "autopilotPanel.autoPromoteEnabled": "Automatischer Canary aktiv",
   "autopilotPanel.autopilot": "🔄 Autopilot",
   "autopilotPanel.canary": "Canary ↗",
+  "autopilotPanel.canaryRefused": "Nicht als Canary freigegeben: {reason}",
   "autopilotPanel.chosenInTheStudioS": "Im Flow-Picker des Studios gewählt",
   "autopilotPanel.driftGuardMaxMaxAutoPromotionsPerWindowAuto":
-    "Drift-Schutz: max. {maxAutoPromotionsPerWindow} automatische Übernahme(n) /",
+    "Drift-Schutz: max. {maxAutoPromotionsPerWindow} automatische Canary-Freigabe(n) /",
   "autopilotPanel.flowForManualAutopilotTrigger":
     "Flow für manuellen Autopilot-Start",
   "autopilotPanel.flowIDForManualAutopilot":
@@ -1398,9 +1399,12 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
   "optimizePanel.withTheSuggestedModelThen":
     "mit dem vorgeschlagenen Modell, dann hinzufügen zu",
   "optimizer.loadingOptimizer": "Optimizer wird geladen",
-  "optimizerPanel.autoPromoteWinner": "Gewinner automatisch übernehmen",
+  "optimizerPanel.autoPromoteWinner": "Gewinner als Canary freigeben",
   "optimizerPanel.baseline": "Ausgangsbasis",
   "optimizerPanel.baselineSystemPrompt": "System-Prompt der Ausgangsbasis",
+  "optimizerPanel.canaryCandidate": "Canary: {variant} (v{version})",
+  "optimizerPanel.canaryRefused":
+    "{variant} wurde nicht als Canary freigegeben: {reason}",
   "optimizerPanel.collapse": "Einklappen",
   "optimizerPanel.eGImproveFactualPrecision":
     "z. B. Faktentreue bei deutschen Rechtstexten verbessern",

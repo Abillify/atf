@@ -38,6 +38,7 @@ import { createFlowAuthorizer } from "./graph/flow-authorizer.js";
 import { createGuardrailPolicy } from "./graph/guardrail-policy.js";
 import { FlowPiiDetectorResolver } from "./graph/pii-detector.js";
 import { createCanaryManager } from "./graph/canary.js";
+import { createCanaryCandidates, type CanaryCandidates } from "./graph/canary-candidates.js";
 import { createSloRegistry, parseSloTargets } from "./graph/slo.js";
 import { parseFlowFile, resolveConfigFile } from "./util/parse-flow-file.js";
 import {
@@ -543,10 +544,14 @@ if (import.meta.main) {
   };
 
   let dbFlowSource: ReturnType<typeof createDbFlowSource> | undefined;
+  let canaryCandidates: CanaryCandidates | undefined;
   const flowParserService = createFlowParserService(config.flowsDir, {
     onDispatchChange: () => flowDispatcher.reload(),
     onAccessChange: () => flowAuthorizer.reload(),
-    onCanaryChange: () => canaryManager.reload(),
+    onCanaryChange: () => {
+      canaryManager.reload();
+      void canaryCandidates?.refresh();
+    },
     onGuardrailsChange: () => guardrailPolicy.reload(),
     onExperimentsChange: () => {
       void abManager?.reload();
@@ -603,23 +608,29 @@ if (import.meta.main) {
       );
     }
 
-    abManager = createAbManager(
+    const resolveStoredVersion = async (flow: string, version: number) => {
+      const versions = await flowStoreForAb.listVersions(flow);
+      const def = versions.find((v) => v.version === version)?.definition;
+      return def !== undefined
+        ? materializeStoredFlow(def, config.flowsDir, logger)
+        : undefined;
+    };
+    const activeAbManager = createAbManager(config.flowsDir, resolveStoredVersion, logger);
+    abManager = activeAbManager;
+    const activeCandidates = createCanaryCandidates(
       config.flowsDir,
-      async (flow, version) => {
-        const versions = await flowStoreForAb.listVersions(flow);
-        const def = versions.find((v) => v.version === version)?.definition;
-        return def !== undefined
-          ? materializeStoredFlow(def, config.flowsDir, logger)
-          : undefined;
-      },
+      resolveStoredVersion,
       logger,
     );
-    const activeAbManager = abManager;
-    await activeAbManager.reload();
+    canaryCandidates = activeCandidates;
+    await Promise.all([activeAbManager.reload(), activeCandidates.refresh()]);
+    // Always wrapped: experiments and canaries can appear while the runtime is
+    // up, and their versions must be runnable then.
+    flowRegistry = createVersionedRegistry(
+      flowRegistry,
+      (id) => activeAbManager.resolveVersioned(id) ?? activeCandidates.get(id),
+    );
     if (activeAbManager.enabled) {
-      flowRegistry = createVersionedRegistry(flowRegistry, (id) =>
-        activeAbManager.resolveVersioned(id),
-      );
       logger.info("A/B experiments enabled", {
         experiments: activeAbManager.status().length,
       });
@@ -639,6 +650,8 @@ if (import.meta.main) {
       ),
     });
   }
+
+  canaryManager.setCandidateCheck((id) => flowRegistry.get(id) !== undefined);
 
   // 8. MCP
   const { mcpWrapper, knownToolIds, toolGroupSummarizer, toolInventory } =
@@ -1664,6 +1677,9 @@ if (import.meta.main) {
       feedbackStore,
       benchExecutor: replayExecutor,
       canaryManager,
+      ...(canaryCandidates !== undefined
+        ? { refreshCanaryCandidates: () => canaryCandidates?.refresh() ?? Promise.resolve() }
+        : {}),
       flowOptimizer,
       traceAnalyzer,
       debugTraceStore,

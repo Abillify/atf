@@ -319,7 +319,9 @@ export async function registerInferenceRoutes(
   // passed to both — keeping their admission/execution behaviour identical.
   const inferenceRouterOptions = {
     mediaStore,
-    ...(config.mediaBaseUrl !== undefined ? { mediaBaseUrl: config.mediaBaseUrl } : {}),
+    ...(config.mediaBaseUrl !== undefined
+      ? { mediaBaseUrl: config.mediaBaseUrl }
+      : {}),
     admission: executionAdmission,
     costTracker: budgetService,
     metrics,
@@ -328,7 +330,7 @@ export async function registerInferenceRoutes(
     limitEnforcer: tokenLimitEnforcer,
     authorizer: flowAuthorizer,
     flowScopeClaims: config.flowScopeClaims,
-    ...(canaryManager.enabled ? { canaryManager } : {}),
+    canaryManager,
     ...(replayService !== undefined ? { replayService } : {}),
     ...(canaryJudge !== undefined ? { canaryJudge } : {}),
     modelQuality,
@@ -379,7 +381,7 @@ export async function registerInferenceRoutes(
     // runs are suppressed unless the operator set `allow` explicitly.
     memoryCaptureOnTaint: config.memoryCaptureOnTaint ?? "skip",
     debugTraceStore,
-    ...(abManager?.enabled ? { abManager } : {}),
+    ...(abManager !== undefined ? { abManager } : {}),
     captureRequestTokens: config.debugCaptureRequestTokens,
     shadowModeService,
     // Lazy — the real loader is constructed later (Compliance Policy-as-Code

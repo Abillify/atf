@@ -17,14 +17,14 @@
  *  - `paretoFront(candidates)`: the non-dominated set, input order preserved.
  *  - `selectByObjectives(...)`: drop candidates whose quality falls more than
  *    `qualityTolerance` (default 0 — no regression) below the baseline, then
- *    pick the *knee* point of the remaining front: the candidate maximising
- *    the combined cost-and-latency saving per unit of quality,
- *    `(costBase - cost + (latencyBase - latency) / latencyScale) /
- *     (max(quality, qualityBase) - quality + eps)`.
- *    `latencyScale` (default 1000 ms) normalises milliseconds to the cost
- *    order of magnitude so the two savings are addable; the baseline itself
- *    competes as a candidate, so "change nothing" always wins when no
- *    candidate is genuinely better.
+ *    pick the candidate on the front with the highest {@link objectiveScore}:
+ *    the quality gain plus the relative cost and latency savings, all measured
+ *    against the baseline. The baseline scores 0 and a candidate has to beat
+ *    it by `minImprovement`, so "change nothing" wins unless a candidate is
+ *    measurably better.
+ *
+ * Only the objectives the run selected count. Quality always does: the
+ * tolerance filter depends on it.
  *
  * Pure module: no I/O, no LLM, no `any` at module boundaries. The per-case
  * front of the reflective strategy (`computeParetoFront` in
@@ -73,17 +73,31 @@ export interface ParetoCandidate {
   vector: ObjectiveVector;
 }
 
+/** Every objective, the default of all functions below. */
+export const ALL_OBJECTIVES: readonly ObjectiveName[] = ["quality", "cost", "latency"];
+
+/** The vector as "higher is better" values, reduced to the selected objectives. */
+function comparable(v: ObjectiveVector, objectives: readonly ObjectiveName[]): number[] {
+  return [
+    v.quality,
+    ...(objectives.includes("cost") ? [-v.cost] : []),
+    ...(objectives.includes("latency") ? [-v.latencyP95] : []),
+  ];
+}
+
 /**
- * True when `a` dominates `b`: at least as good on every objective and
- * strictly better on at least one. Two equal vectors dominate each other in
- * neither direction.
+ * True when `a` dominates `b`: at least as good on every selected objective
+ * and strictly better on at least one. Two equal vectors dominate each other
+ * in neither direction.
  */
-export function dominates(a: ObjectiveVector, b: ObjectiveVector): boolean {
-  const noWorse =
-    a.quality >= b.quality && a.cost <= b.cost && a.latencyP95 <= b.latencyP95;
-  const strictlyBetter =
-    a.quality > b.quality || a.cost < b.cost || a.latencyP95 < b.latencyP95;
-  return noWorse && strictlyBetter;
+export function dominates(
+  a: ObjectiveVector,
+  b: ObjectiveVector,
+  objectives: readonly ObjectiveName[] = ALL_OBJECTIVES,
+): boolean {
+  const other = comparable(b, objectives);
+  const diffs = comparable(a, objectives).map((value, i) => value - (other[i] ?? 0));
+  return diffs.every((d) => d >= 0) && diffs.some((d) => d > 0);
 }
 
 /**
@@ -93,9 +107,44 @@ export function dominates(a: ObjectiveVector, b: ObjectiveVector): boolean {
  */
 export function paretoFront(
   candidates: readonly ParetoCandidate[],
+  objectives: readonly ObjectiveName[] = ALL_OBJECTIVES,
 ): ParetoCandidate[] {
   return candidates.filter(
-    (c) => !candidates.some((other) => other !== c && dominates(other.vector, c.vector)),
+    (c) =>
+      !candidates.some(
+        (other) => other !== c && dominates(other.vector, c.vector, objectives),
+      ),
+  );
+}
+
+/**
+ * Saving relative to the baseline: 0.5 = half, -1 = twice as much. Without a
+ * baseline value there is nothing to relate to, so any increase counts as
+ * doubling (a free model replaced by a paid one is never a small change).
+ */
+function relativeSaving(baseline: number, value: number): number {
+  if (baseline > 0) return (baseline - value) / baseline;
+  return value > 0 ? -1 : 0;
+}
+
+/**
+ * How much better than the baseline a vector is: quality gain in judge-score
+ * points plus the relative saving of every selected objective. Relative values
+ * need no unit conversion between dollars and milliseconds. The baseline
+ * itself scores 0.
+ */
+export function objectiveScore(
+  baseline: ObjectiveVector,
+  v: ObjectiveVector,
+  objectives: readonly ObjectiveName[] = ALL_OBJECTIVES,
+): number {
+  return (
+    v.quality -
+    baseline.quality +
+    (objectives.includes("cost") ? relativeSaving(baseline.cost, v.cost) : 0) +
+    (objectives.includes("latency")
+      ? relativeSaving(baseline.latencyP95, v.latencyP95)
+      : 0)
   );
 }
 
@@ -109,7 +158,7 @@ export interface ParetoTableRow {
   cost: number;
   /** 95th percentile latency in ms — lower is better. */
   latencyP95: number;
-  /** True when another row dominates this one on all three objectives. */
+  /** True when another row dominates this one on the selected objectives. */
   dominated: boolean;
 }
 
@@ -125,6 +174,7 @@ export function paretoTable(
   baselineLabel: string,
   baseline: ObjectiveVector,
   candidates: readonly ParetoCandidate[],
+  objectives: readonly ObjectiveName[] = ALL_OBJECTIVES,
 ): ParetoTableRow[] {
   const rows: ParetoCandidate[] = [
     { label: baselineLabel, vector: baseline },
@@ -135,7 +185,9 @@ export function paretoTable(
     quality: r.vector.quality,
     cost: r.vector.cost,
     latencyP95: r.vector.latencyP95,
-    dominated: rows.some((other) => other !== r && dominates(other.vector, r.vector)),
+    dominated: rows.some(
+      (other) => other !== r && dominates(other.vector, r.vector, objectives),
+    ),
   }));
 }
 
@@ -146,34 +198,30 @@ export interface ParetoSelectionOptions {
    * compete. Default 0 — any quality regression disqualifies.
    */
   qualityTolerance?: number;
+  /** Objectives that count. Default all three; quality always counts. */
+  objectives?: readonly ObjectiveName[];
   /**
-   * Milliseconds mapped onto one unit of cost when summing the two savings
-   * at the knee point. Default 1000.
+   * {@link objectiveScore} a candidate needs to replace the baseline, so
+   * measurement noise alone does not change a flow. Default 0.05.
    */
-  latencyScaleMs?: number;
-  /**
-   * Smoothing constant of the knee ratio so a candidate matching the
-   * baseline's quality is still ranked by its savings. Default 1e-9.
-   */
-  eps?: number;
+  minImprovement?: number;
 }
 
 /** Outcome of {@link selectByObjectives}. */
 export interface ParetoSelection {
   /** The non-dominated set after the tolerance filter (baseline included). */
   front: ParetoCandidate[];
-  /** Label of the knee-point winner, or undefined when nothing competes. */
-  winner?: string;
+  /** Label of the winner; the baseline label when no candidate is better. */
+  winner: string;
   /** Candidates dropped by the quality tolerance, in input order. */
   rejectedByTolerance: ParetoCandidate[];
 }
 
 /**
  * The selection rule from ADR-0012 (amendment 2026-12-20): filter by
- * `qualityTolerance`, compute the front over what remains (the baseline
- * included, so "change nothing" competes), and pick the knee point —
- * largest combined cost and latency saving per unit of quality. The winner
- * may be the baseline label; the caller treats that as "no change".
+ * `qualityTolerance`, compute the front over what remains (baseline
+ * included), and pick the highest {@link objectiveScore}. Ties go to the
+ * candidate listed first.
  */
 export function selectByObjectives(
   baselineLabel: string,
@@ -181,38 +229,24 @@ export function selectByObjectives(
   candidates: readonly ParetoCandidate[],
   options: ParetoSelectionOptions = {},
 ): ParetoSelection {
-  const qualityTolerance = options.qualityTolerance ?? 0;
-  const latencyScaleMs = options.latencyScaleMs ?? 1000;
-  const eps = options.eps ?? 1e-9;
+  const objectives = options.objectives ?? ALL_OBJECTIVES;
+  const minQuality = baseline.quality - (options.qualityTolerance ?? 0);
 
-  const rejectedByTolerance = candidates.filter(
-    (c) => c.vector.quality < baseline.quality - qualityTolerance,
+  const rejectedByTolerance = candidates.filter((c) => c.vector.quality < minQuality);
+  const eligible = candidates.filter((c) => c.vector.quality >= minQuality);
+  const front = paretoFront(
+    [{ label: baselineLabel, vector: baseline }, ...eligible],
+    objectives,
   );
-  const eligible = candidates.filter(
-    (c) => c.vector.quality >= baseline.quality - qualityTolerance,
-  );
 
-  const withBaseline: ParetoCandidate[] = [
-    { label: baselineLabel, vector: baseline },
-    ...eligible,
-  ];
-  const front = paretoFront(withBaseline);
-
-  let winner: string | undefined;
-  let bestRatio = Number.NEGATIVE_INFINITY;
+  let winner = baselineLabel;
+  let best = 0;
   for (const c of front) {
-    const saving =
-      baseline.cost -
-      c.vector.cost +
-      (baseline.latencyP95 - c.vector.latencyP95) / latencyScaleMs;
-    const qualityLoss =
-      Math.max(c.vector.quality, baseline.quality) - c.vector.quality + eps;
-    const ratio = saving / qualityLoss;
-    if (ratio > bestRatio) {
-      bestRatio = ratio;
+    const score = objectiveScore(baseline, c.vector, objectives);
+    if (score >= (options.minImprovement ?? 0.05) && score > best) {
+      best = score;
       winner = c.label;
     }
   }
-
-  return { front, ...(winner !== undefined ? { winner } : {}), rejectedByTolerance };
+  return { front, winner, rejectedByTolerance };
 }

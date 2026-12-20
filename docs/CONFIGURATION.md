@@ -85,8 +85,8 @@ Source of truth: `apps/runtime/src/config/schema.ts`.
 | `AUTHN_MODE` | enum | no | — | one of `disabled`, `token`, `oidc`, `token_or_oidc`; Unified request authentication mode. (`authnMode`) |
 | `AUTHZ_ENABLED` | boolean | no | — | Global switch for business authorization (policy/RBAC/ACL/approval), not integrity checks. (`authzEnabled`) |
 | `AUTOPILOT_DRIFT_WINDOW_MS` | number | no | `86400000` | Rolling window (ms) the drift-guard promotion count is measured over. (`autopilotDriftWindowMs`) |
-| `AUTOPILOT_MAX_AUTO_PROMOTIONS_PER_WINDOW` | number | no | `3` | Max automatic promotions per flow within `autopilotDriftWindowMs`. (`autopilotMaxAutoPromotionsPerWindow`) |
-| `AUTOPILOT_REQUIRE_APPROVAL` | boolean | no | — | When true (the safe default), the Continuous Safety & Quality Autopilot never auto-promotes an optimized variant — it runs the full cycle and surfaces the recommendation, but a human must call the optimizer's `promote()` explicitly. (`autopilotRequireApproval`) |
+| `AUTOPILOT_MAX_AUTO_PROMOTIONS_PER_WINDOW` | number | no | `3` | Max automatic canary releases per flow within `autopilotDriftWindowMs`. (`autopilotMaxAutoPromotionsPerWindow`) |
+| `AUTOPILOT_REQUIRE_APPROVAL` | boolean | no | — | When true (the safe default), the Continuous Safety & Quality Autopilot never releases an optimized variant as a canary — it runs the full cycle and surfaces the recommendation, but a human must call the optimizer's `promote()` explicitly. (`autopilotRequireApproval`) |
 | `BATCH_API_ENABLED` | boolean | no | — | Mounts the OpenAI-compatible Batch API (`/v1/files`, `/v1/batches`). (`batchApiEnabled`) |
 | `BUDGET_ALERT_THRESHOLDS` | string | no | — | — |
 | `BUDGET_ALERT_WEBHOOK_URL` | string | no | — | — |
@@ -262,7 +262,7 @@ Source of truth: `apps/runtime/src/config/schema.ts`.
 | `OPTIMIZER_GENERATOR_MODEL` | JSON | no | — | — |
 | `OPTIMIZER_JUDGE_MODE` | enum | no | — | one of `single`, `pairwise`; Judge comparison mode for autopilot-started optimizer runs (T2.3). (`optimizerJudgeMode`) |
 | `OPTIMIZER_JUDGE_MODEL` | JSON | no | — | — |
-| `OPTIMIZER_SCHEDULE_AUTO_PROMOTE` | boolean | no | — | — |
+| `OPTIMIZER_SCHEDULE_AUTO_PROMOTE` | boolean | no | — | Release the winner of a scheduled run as a canary, after the signed release gate. (`optimizerScheduleAutoPromote`) |
 | `OPTIMIZER_SCHEDULE_COOLDOWN_MS` | number | no | — | — |
 | `OPTIMIZER_SCHEDULE_ENABLED` | boolean | no | — | — |
 | `OPTIMIZER_SCHEDULE_FLOWS` | list | no | — | — |

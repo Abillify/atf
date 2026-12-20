@@ -7272,7 +7272,7 @@
             "bearerAuth": []
           }
         ],
-        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled"
+        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled || flowOptimizer !== undefined"
       }
     },
     "/monitoring/approval-rules": {
@@ -7309,7 +7309,7 @@
             "bearerAuth": []
           }
         ],
-        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled"
+        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled || flowOptimizer !== undefined"
       }
     },
     "/monitoring/approvals/{id}/widget": {
@@ -7356,7 +7356,7 @@
             "bearerAuth": []
           }
         ],
-        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled"
+        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled || flowOptimizer !== undefined"
       }
     },
     "/monitoring/approvals/{id}/decide": {
@@ -7403,7 +7403,7 @@
             "bearerAuth": []
           }
         ],
-        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled"
+        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled || flowOptimizer !== undefined"
       }
     },
     "/monitoring/approvals/{id}": {
@@ -7460,7 +7460,7 @@
             "bearerAuth": []
           }
         ],
-        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled"
+        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled || flowOptimizer !== undefined"
       }
     },
     "/monitoring/replay": {
@@ -7507,7 +7507,7 @@
             "bearerAuth": []
           }
         ],
-        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled"
+        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled || flowOptimizer !== undefined"
       }
     },
     "/monitoring/canary": {
@@ -7544,7 +7544,7 @@
             "bearerAuth": []
           }
         ],
-        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled"
+        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled || flowOptimizer !== undefined"
       }
     },
     "/mcp/servers": {

@@ -19,16 +19,17 @@ import * as path from "node:path";
 import {
   createCanaryReleaseGate,
   releaseReceiptFileName,
-  type CanaryGateContext,
 } from "../canary-release-gate.js";
 import {
   FlowReleaseReceiptSchema,
   verifyReleaseReceiptSignature,
 } from "../../eval/flow-release.js";
 import type { FlowExecutor } from "../../eval/eval-runner.js";
-import type { OptimizationRun } from "../../graph/flow-optimizer.js";
+import type {
+  CandidateReleaseRequest,
+  OptimizationRun,
+} from "../../graph/flow-optimizer.js";
 import { computeFlowDigest } from "../../graph/flow-revision.js";
-import type { FlowStore, FlowVersionRecord } from "../../graph/flow-store.js";
 import { parseEvidenceSigningKey } from "../../observability/evidence-key.js";
 import {
   MLDSA65_ALG,
@@ -52,37 +53,38 @@ function flowDef(version: string | undefined, marker: string): FlowDefinition {
 }
 
 const parentDef = flowDef("1.1.0", "parent");
-const publishedDef = flowDef("1.2.0", "candidate");
+const candidateDef = flowDef("1.2.0", "candidate");
 
-function fakeFlowStore(opts: {
-  published?: FlowDefinition | null;
-  versions?: FlowVersionRecord[];
-} = {}): FlowStore {
-  const published = opts.published === undefined ? publishedDef : opts.published;
+/** Registry that knows only what the gate registers (nothing is published). */
+function ephemeralFlows() {
+  const flows = new Map<string, FlowDefinition>();
   return {
-    async get() {
-      return published === null
-        ? undefined
-        : { id: "demo", published, version: 2 } as never;
+    flows,
+    registerFlow: (def: FlowDefinition) => {
+      flows.set(def.id, def);
+      return () => {
+        flows.delete(def.id);
+      };
     },
-    async listVersions() {
-      return opts.versions ?? [
-        { flowId: "demo", version: 1, definition: parentDef },
-        { flowId: "demo", version: 2, definition: publishedDef },
-      ] as FlowVersionRecord[];
-    },
-  } as unknown as FlowStore;
+  };
 }
+const { registerFlow } = ephemeralFlows();
 
 /** Echo executor: answers with the last user message, so `contains` passes. */
 const echoExecutor: FlowExecutor = async (_flowId, messages) => ({
   response: String(messages[messages.length - 1]?.content ?? ""),
 });
 
-function makeCtx(overrides: Partial<OptimizationRun> = {}): CanaryGateContext {
+function makeCtx(
+  overrides: Partial<OptimizationRun> = {},
+  request: Partial<CandidateReleaseRequest> = {},
+): CandidateReleaseRequest {
   return {
     flowId: "demo",
     candidateVersion: 2,
+    definition: candidateDef,
+    parent: parentDef,
+    patch: { responder: { temperature: 0.2 } },
     optimizerRun: {
       id: "opt-1",
       flowId: "demo",
@@ -91,15 +93,18 @@ function makeCtx(overrides: Partial<OptimizationRun> = {}): CanaryGateContext {
       status: "done",
       sampleCount: 10,
       variants: [],
-      promotedVersion: 2,
-      promotedVariant: "v1",
-      fieldPatches: { responder: { temperature: 0.2 } },
+      candidateVersion: 2,
+      candidateVariant: "v1",
       objectiveFront: [
-        { label: "baseline", vector: { quality: 0.7, cost: 2, latencyP95: 900 } },
+        {
+          label: "baseline",
+          vector: { quality: 0.7, cost: 2, latencyP95: 900 },
+        },
         { label: "v1", vector: { quality: 0.8, cost: 1, latencyP95: 700 } },
       ],
       ...overrides,
     } as OptimizationRun,
+    ...request,
   };
 }
 
@@ -140,7 +145,7 @@ describe("canary release gate — passing gate", () => {
     const flowsDir = makeFlowsDir();
     const gate = createCanaryReleaseGate({
       flowsDir,
-      flowStore: fakeFlowStore(),
+      registerFlow,
       executor: echoExecutor,
       evidenceKey: key,
     });
@@ -164,7 +169,7 @@ describe("canary release gate — passing gate", () => {
     expect(receipt.receiptId).toBe(outcome.receiptId);
     expect(receipt.flowId).toBe("demo");
     expect(receipt.flowVersion).toBe("1.2.0");
-    expect(receipt.flowDigest).toBe(computeFlowDigest(publishedDef));
+    expect(receipt.flowDigest).toBe(computeFlowDigest(candidateDef));
     expect(receipt.results.passRate).toBe(1);
     // ADR 0012 amendment extensions:
     expect(receipt.objectiveVector).toEqual({ quality: 0.8, cost: 1, latencyP95: 700 });
@@ -188,7 +193,7 @@ describe("canary release gate — passing gate", () => {
     const flowsDir = makeFlowsDir();
     const gate = createCanaryReleaseGate({
       flowsDir,
-      flowStore: fakeFlowStore(),
+      registerFlow,
       executor: echoExecutor,
       evidenceKey: key,
       evidencePqKey: pqKey,
@@ -224,13 +229,13 @@ describe("canary release gate — passing gate", () => {
     const flowsDir = makeFlowsDir();
     const gate = createCanaryReleaseGate({
       flowsDir,
-      flowStore: fakeFlowStore({ versions: [] }),
+      registerFlow,
       executor: echoExecutor,
       evidenceKey: key,
     });
 
     const outcome = await gate(
-      makeCtx({ objectiveFront: undefined, fieldPatches: undefined }),
+      makeCtx({ objectiveFront: undefined }, { patch: undefined }),
     );
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
@@ -244,7 +249,6 @@ describe("canary release gate — passing gate", () => {
     );
     expect(receipt.receiptId).toBe(outcome.receiptId);
     expect(receipt.objectiveVector).toBeUndefined();
-    expect(receipt.parentDigest).toBeUndefined();
     expect(receipt.patch).toBeUndefined();
   });
 });
@@ -257,7 +261,7 @@ describe("canary release gate — fail closed", () => {
   test("without an evidence signing key the candidate is refused", async () => {
     const gate = createCanaryReleaseGate({
       flowsDir: makeFlowsDir(),
-      flowStore: fakeFlowStore(),
+      registerFlow,
       executor: echoExecutor,
     });
 
@@ -271,7 +275,7 @@ describe("canary release gate — fail closed", () => {
   test("without a bench executor the candidate is refused", async () => {
     const gate = createCanaryReleaseGate({
       flowsDir: makeFlowsDir(),
-      flowStore: fakeFlowStore(),
+      registerFlow,
       evidenceKey: key,
     });
 
@@ -285,7 +289,7 @@ describe("canary release gate — fail closed", () => {
   test("without a bench file the candidate is refused", async () => {
     const gate = createCanaryReleaseGate({
       flowsDir: makeFlowsDir({ bench: false }),
-      flowStore: fakeFlowStore(),
+      registerFlow,
       executor: echoExecutor,
       evidenceKey: key,
     });
@@ -307,7 +311,7 @@ describe("canary release gate — fail closed", () => {
     );
     const gate = createCanaryReleaseGate({
       flowsDir,
-      flowStore: fakeFlowStore(),
+      registerFlow,
       executor: echoExecutor,
       evidenceKey: key,
     });
@@ -322,7 +326,7 @@ describe("canary release gate — fail closed", () => {
     // Executor returns nothing → the `contains` case fails → passRate 0 < 1.
     const gate = createCanaryReleaseGate({
       flowsDir: makeFlowsDir(),
-      flowStore: fakeFlowStore(),
+      registerFlow,
       executor: async () => ({ response: "wrong answer" }),
       evidenceKey: key,
     });
@@ -337,28 +341,50 @@ describe("canary release gate — fail closed", () => {
   test("a flow without metadata.version cannot be certified", async () => {
     const gate = createCanaryReleaseGate({
       flowsDir: makeFlowsDir(),
-      flowStore: fakeFlowStore({ published: flowDef(undefined, "candidate") }),
+      registerFlow,
       executor: echoExecutor,
       evidenceKey: key,
     });
 
-    const outcome = await gate(makeCtx());
+    const outcome = await gate(
+      makeCtx({}, { definition: flowDef(undefined, "candidate") }),
+    );
     expect(outcome.ok).toBe(false);
     if (outcome.ok) return;
     expect(outcome.reason).toContain("metadata.version");
   });
 
-  test("a flow without a published definition is refused", async () => {
+  test("without a way to run an unpublished candidate it is refused", async () => {
     const gate = createCanaryReleaseGate({
       flowsDir: makeFlowsDir(),
-      flowStore: fakeFlowStore({ published: null }),
       executor: echoExecutor,
       evidenceKey: key,
     });
-
     const outcome = await gate(makeCtx());
-    expect(outcome.ok).toBe(false);
-    if (outcome.ok) return;
-    expect(outcome.reason).toContain("no published definition");
+    expect(outcome).toMatchObject({ ok: false });
+    if (!outcome.ok) expect(outcome.reason).toContain("unpublished candidate");
+  });
+});
+
+describe("canary release gate — what is tested", () => {
+  test("the bench runs the staged candidate, never the live flow", async () => {
+    const { flows, registerFlow: register } = ephemeralFlows();
+    const executed: Array<{ id: string; prompt: unknown }> = [];
+    const gate = createCanaryReleaseGate({
+      flowsDir: makeFlowsDir(),
+      registerFlow: register,
+      executor: async (flowId, messages) => {
+        const node = flows.get(flowId)?.nodes[0] as
+          | { data?: { prompt?: string } }
+          | undefined;
+        executed.push({ id: flowId, prompt: node?.data?.prompt });
+        return echoExecutor(flowId, messages);
+      },
+      evidenceKey: key,
+    });
+    expect((await gate(makeCtx())).ok).toBe(true);
+    expect(executed).toEqual([{ id: "demo@2", prompt: "candidate" }]);
+    // The temporary registration is gone, also when the bench fails.
+    expect(flows.size).toBe(0);
   });
 });

@@ -987,25 +987,26 @@ provider.
   baseline included — on a three-dimensional objective vector (mean judge score, mean cost,
   nearest-rank p95 latency, from the executor's reported cost and latency), records the
   Pareto front (`objectiveFront`) and a full result table (`paretoTable`: candidate, quality,
-  cost, latency, dominated yes/no), and auto-promotion follows the knee point of the front —
-  the largest combined cost and latency saving per unit of quality — instead of the scalar
-  score bar. `qualityTolerance` (default 0) drops candidates whose quality falls more than
+  cost, latency, dominated yes/no), and selects the front candidate with the highest sum of
+  quality gain and relative cost and latency savings against the baseline, instead of the
+  scalar score bar. `qualityTolerance` (default 0) drops candidates whose quality falls more than
   the tolerance below the baseline before the front is computed; a candidate may win with
   zero score improvement when it dominates on cost or latency, and `"baseline"` winning
   means "change nothing". With the default `objectives` (quality only) none of this runs and
   the classic selection is untouched.
-- **Release-gated canary (experimental).** Before the autopilot registers a promoted
-  candidate as a canary, a release gate (ADR 0012, amendment) runs the flow's bench file
-  (`flows/bench/<flowId>.bench.yaml`) against the published candidate and, on a pass, issues
-  an Ed25519-signed release receipt under `<FLOWS_DIR>/receipts/` — the same receipt the CLI's
-  `flows release` issues, extended with the winner's objective vector, the parent revision
-  digest and the field patch. The canary entry in `canary.yaml` carries the receipt id, and a
-  canary rollback records an audit event naming both the reason and the receipt. Fail closed:
-  a missing `EVIDENCE_SIGNING_KEY`, a missing or invalid bench file, or a failing threshold
-  means no canary (the promotion itself stands); the refusal reason is recorded on the
-  autopilot run.
-- **Autopilot governance.** Automated promotion is bounded by a drift guard, a per-window
-  promotion cap, and an optional approval requirement (`AUTOPILOT_*`).
+- **Release-gated canary (experimental).** The optimizer never publishes on its own. With
+  `autoPromote` — in a manual run, the scheduler or the autopilot — the winner is stored as an
+  unpublished version, and a release gate (ADR 0012, amendment) runs the flow's bench file
+  (`flows/bench/<flowId>.bench.yaml`) against it. On a pass it issues an Ed25519-signed release
+  receipt under `<FLOWS_DIR>/receipts/` — the same receipt the CLI's `flows release` issues,
+  extended with the winner's objective vector, the parent revision digest and the field patch —
+  and the candidate gets 10 % of the traffic through `canary.yaml`, which carries the receipt
+  id. An operator publishes it with `promote` or rolls it back; a canary rollback records an
+  audit event naming both the reason and the receipt. A canary entry written by hand is never
+  replaced. Fail closed: a missing `EVIDENCE_SIGNING_KEY`, a missing or invalid bench file, or a
+  failing threshold means no canary and no change for users; the reason is recorded on the run.
+- **Autopilot governance.** Automatic canary releases are bounded by a drift guard, a per-window
+  cap, and an optional approval requirement (`AUTOPILOT_*`).
 
 ## Cost and reliability control
 

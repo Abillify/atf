@@ -199,6 +199,8 @@ export interface CanaryStatusEntry {
   rolledBack: boolean;
   stable: CanaryStats;
   canary: CanaryStats;
+  /** Release receipt of an automatically registered candidate; manual ones have none. */
+  receiptId?: string;
 }
 
 export interface CanaryManager {
@@ -220,6 +222,12 @@ export interface CanaryManager {
   status(): CanaryStatusEntry[];
   /** Reload the policy from disk (hot-reload hook). */
   reload(): void;
+  /**
+   * Tells the manager how to check that a candidate can run at all. Traffic
+   * for one that cannot goes to the stable flow instead of failing. Without a
+   * check every candidate counts as runnable.
+   */
+  setCandidateCheck(isRunnable: (flowId: string) => boolean): void;
 }
 
 /**
@@ -251,6 +259,9 @@ function withDefaults(d: CanaryDeployment): ResolvedDeployment {
 
 class CanaryManagerImpl implements CanaryManager {
   private byFlow = new Map<string, DeploymentState>();
+  private isRunnable: (flowId: string) => boolean = () => true;
+  /** Candidates already reported as not runnable, to log each one once. */
+  private readonly reported = new Set<string>();
 
   constructor(
     private readonly flowsDir: string,
@@ -293,10 +304,30 @@ class CanaryManagerImpl implements CanaryManager {
     if (state.rolledBack || state.deployment.trafficPercent <= 0) {
       return { flowId: requestedFlow, variant: "stable", active: true };
     }
-    const inCanary = bucketOf(routingKey) < state.deployment.trafficPercent;
-    return inCanary
-      ? { flowId: state.deployment.candidate, variant: "canary", active: true }
-      : { flowId: requestedFlow, variant: "stable", active: true };
+    const { candidate, trafficPercent } = state.deployment;
+    if (bucketOf(routingKey) >= trafficPercent || !this.canRun(requestedFlow, candidate)) {
+      return { flowId: requestedFlow, variant: "stable", active: true };
+    }
+    return { flowId: candidate, variant: "canary", active: true };
+  }
+
+  setCandidateCheck(isRunnable: (flowId: string) => boolean): void {
+    this.isRunnable = isRunnable;
+  }
+
+  private canRun(flow: string, candidate: string): boolean {
+    if (this.isRunnable(candidate)) {
+      this.reported.delete(candidate);
+      return true;
+    }
+    if (!this.reported.has(candidate)) {
+      this.reported.add(candidate);
+      this.logger?.warn("Canary candidate cannot run — serving the stable flow", {
+        flow,
+        candidate,
+      });
+    }
+    return false;
   }
 
   record(
@@ -355,6 +386,9 @@ class CanaryManagerImpl implements CanaryManager {
       rolledBack: s.rolledBack,
       stable: { ...s.stable },
       canary: { ...s.canary },
+      ...(s.deployment.receiptId !== undefined
+        ? { receiptId: s.deployment.receiptId }
+        : {}),
     }));
   }
 

@@ -184,6 +184,28 @@ attribute name need the same one-line update as the span names.
    egress guard are unchanged, and the old names are not kept anywhere (no
    legacy attribute, no flag).
 
+## Unreleased: the optimizer releases canaries instead of publishing
+
+Runtime ([ADR 0012](adr/0012-self-optimizing-flow-loop-canary-gated-promotion.md), amendment).
+Until now `autoPromote` published the winning variant to all traffic. This also applied to
+scheduled runs, where `OPTIMIZER_SCHEDULE_AUTO_PROMOTE` is on by default. Now the winner is
+stored as an unpublished version, has to pass a release gate, and gets 10 % of the traffic as
+a canary. Only an operator publishes it, with `POST /optimizer/runs/:id/promote`.
+
+If you run the optimizer with automatic promotion, or the autopilot with
+`AUTOPILOT_REQUIRE_APPROVAL=false`:
+
+1. Set `EVIDENCE_SIGNING_KEY`. The gate signs a release receipt for every canary.
+2. Add a bench file `flows/bench/<flowId>.bench.yaml` for every flow that should improve itself.
+3. Make sure the Runtime can write to `FLOWS_DIR`; it keeps `canary.yaml` and `receipts/` there.
+
+Without these the optimizer still evaluates variants, but releases none and records the reason
+as `canaryGateReason` on the run. There is no setting that restores automatic publishing.
+
+On an optimizer run, `promotedVariant` and `promotedVersion` are now set only by a manual
+promotion; the automatic result is in `candidateVariant`, `candidateVersion` and
+`canaryRegistered`.
+
 ## Generic upgrade procedure
 
 1. Read the release notes of every skipped version (especially the

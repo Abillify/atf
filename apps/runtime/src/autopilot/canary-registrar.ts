@@ -4,8 +4,7 @@
 /**
  * Canary Registrar (`src/autopilot/canary-registrar.ts`)
  *
- * Implements the {@link CanaryRegistrar} contract for the Autopilot engine.
- * When a promoted version should be rolled out as a canary, this module
+ * When a candidate passed the release gate (`candidate-release.ts`), this module
  * writes (or updates) the runtime canary policy so that the existing
  * `CanaryManager` picks it up on the next hot-reload without a server restart.
  *
@@ -19,10 +18,23 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { stringify as stringifyYaml, parse as parseYaml } from "yaml";
+import { stringify as stringifyYaml } from "yaml";
 import type { CanaryManager } from "../graph/canary.js";
 import type { Logger } from "../observability/logger.js";
-import type { CanaryRegistrar } from "./autopilot-engine.js";
+import { versionedFlowId } from "../graph/versioned-flow-id.js";
+import { parseFlowFile, resolveConfigFile } from "../util/parse-flow-file.js";
+
+/**
+ * Registers a candidate version as a canary deployment so that a share of the
+ * live traffic goes to it. Only called after the release gate passed.
+ */
+export type CanaryRegistrar = (opts: {
+  flowId: string;
+  candidateVersion: number;
+  trafficPercent: number;
+  /** Id of the signed release receipt gating this registration. */
+  receiptId: string;
+}) => Promise<void>;
 
 interface CanaryFileEntry {
   flow: string;
@@ -44,7 +56,10 @@ interface CanaryFile {
  * Builds a {@link CanaryRegistrar} that:
  *   1. Resolves the candidate flow id as `<flowId>@<version>` (the versioned
  *      id scheme used by the A/B / versioned registry overlay).
- *   2. Upserts the canary entry in `<flowsDir>/canary.yaml`.
+ *   2. Upserts the canary entry in the canary config of the flows directory
+ *      (`canary.yaml` unless another format already exists). A file that
+ *      cannot be read is an error, never a reason to start over: it holds the
+ *      operator's other deployments.
  *   3. Calls `canaryManager.reload()` so the change takes effect immediately
  *      without a file-watcher delay.
  */
@@ -54,23 +69,17 @@ export function createCanaryFileRegistrar(
   logger?: Logger,
 ): CanaryRegistrar {
   return async ({ flowId, candidateVersion, trafficPercent, receiptId }) => {
-    const candidateId = `${flowId}@${candidateVersion}`;
-    const filePath = path.join(flowsDir, "canary.yaml");
+    const candidateId = versionedFlowId(flowId, candidateVersion);
+    const existingFile = resolveConfigFile(flowsDir, "canary");
+    const filePath = existingFile ?? path.join(flowsDir, "canary.yaml");
 
-    // Load existing policy (or start fresh).
     let policy: CanaryFile = { deployments: [] };
-    try {
-      const raw = await fs.promises.readFile(filePath, "utf-8");
-      const parsed = parseYaml(raw) as CanaryFile | null;
-      if (
-        parsed !== null &&
-        typeof parsed === "object" &&
-        Array.isArray(parsed.deployments)
-      ) {
-        policy = parsed;
+    if (existingFile !== null) {
+      const parsed = parseFlowFile(existingFile) as Partial<CanaryFile> | null;
+      if (!Array.isArray(parsed?.deployments)) {
+        throw new Error(`${existingFile} has no "deployments" list — not overwriting it`);
       }
-    } catch {
-      // File doesn't exist yet or is malformed — start with empty policy.
+      policy = { ...parsed, deployments: parsed.deployments };
     }
 
     // Upsert the entry for this flow.
@@ -83,7 +92,7 @@ export function createCanaryFileRegistrar(
       maxErrorRateDelta: 0.05,
       minScoreDelta: 0.05,
       autoRollback: true,
-      ...(receiptId !== undefined ? { receiptId } : {}),
+      receiptId,
     };
 
     if (existing >= 0) {
@@ -98,7 +107,9 @@ export function createCanaryFileRegistrar(
       await fs.promises.mkdir(flowsDir, { recursive: true });
       await fs.promises.writeFile(
         tmpPath,
-        stringifyYaml(policy, { lineWidth: 120 }),
+        filePath.endsWith(".json")
+          ? `${JSON.stringify(policy, null, 2)}\n`
+          : stringifyYaml(policy, { lineWidth: 120 }),
         "utf-8",
       );
       await fs.promises.rename(tmpPath, filePath);

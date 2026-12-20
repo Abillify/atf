@@ -15,6 +15,7 @@
 import { describe, test, expect } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { acceptCandidates, stagedCandidate } from "./optimizer-release-helpers.js";
 import type { LanguageModel } from "ai";
 import { createFlowOptimizer } from "../flow-optimizer.js";
 import { InMemoryFlowStore } from "../flow-store.js";
@@ -224,6 +225,7 @@ describe("FlowOptimizer — bounded field search (T6.2)", () => {
       generatorModel: forbiddenModel,
     });
 
+    acceptCandidates(optimizer);
     const run = await optimizer.run({
       flowId: "tuned-flow",
       fieldSearch: true,
@@ -233,18 +235,16 @@ describe("FlowOptimizer — bounded field search (T6.2)", () => {
     });
 
     expect(run.status).toBe("done");
-    expect(run.promotedVariant).toBe("f-search-topK-8");
-    const record = await flowStore.get("tuned-flow");
-    const published = record?.published;
-    if (published == null) throw new Error("expected a published flow");
-    // The promoted flow validates and carries the winning field value —
+    expect(run.candidateVariant).toBe("f-search-topK-8");
+    const candidate = await stagedCandidate(flowStore, run);
+    // The candidate validates and carries the winning field value —
     // while everything else (ids, prompts, the non-whitelisted temperature)
     // is exactly as before.
-    expect(validateFlow(published).valid).toBe(true);
-    expect(published.id).toBe("tuned-flow");
-    const search = published.nodes.find((n) => n.id === "search");
+    expect(validateFlow(candidate).valid).toBe(true);
+    expect(candidate.id).toBe("tuned-flow");
+    const search = candidate.nodes.find((n) => n.id === "search");
     expect(search?.config?.["topK"]).toBe(8);
-    const responder = published.nodes.find((n) => n.id === "responder");
+    const responder = candidate.nodes.find((n) => n.id === "responder");
     expect(responder?.config?.["temperature"]).toBe(0.3);
     expect(responder?.systemPrompt).toBe("Answer the question.");
     // The draft history still contains the untouched original as its base.
@@ -286,6 +286,7 @@ describe("FlowOptimizer — bounded field search (T6.2)", () => {
       generatorModel: forbiddenModel,
     });
 
+    acceptCandidates(optimizer);
     const run = await optimizer.run({
       flowId: cookbookFlow.id,
       fieldSearch: true,
@@ -299,15 +300,13 @@ describe("FlowOptimizer — bounded field search (T6.2)", () => {
     expect(run.fieldPatches).toEqual({
       research: { config: { maxToolSteps: 16 } },
     });
-    expect(run.promotedVariant).toBe("f-research-maxToolSteps-16");
-    const record = await flowStore.get(cookbookFlow.id);
-    const published = record?.published;
-    if (published == null) throw new Error("expected a published flow");
+    expect(run.candidateVariant).toBe("f-research-maxToolSteps-16");
+    const candidate = await stagedCandidate(flowStore, run);
     // The draft is a valid flow carrying the winning value — every other
     // knob (budgets, churn guard, prompts, tools) is untouched.
-    expect(validateFlow(published).valid).toBe(true);
-    expect(published.id).toBe("cb-tool-loop-budget");
-    const research = published.nodes.find((n) => n.id === "research");
+    expect(validateFlow(candidate).valid).toBe(true);
+    expect(candidate.id).toBe("cb-tool-loop-budget");
+    const research = candidate.nodes.find((n) => n.id === "research");
     expect(research?.config?.["maxToolSteps"]).toBe(16);
     expect(research?.config?.["toolResultBudget"]).toEqual({
       perResultChars: 4000,

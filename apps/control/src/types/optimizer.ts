@@ -56,6 +56,14 @@ export interface OptimizationRun {
   variants: VariantEvalResult[];
   promotedVariant?: string;
   promotedVersion?: number;
+  /** Variant an auto-canary run proposed, staged as an unpublished version. */
+  candidateVariant?: string;
+  candidateVersion?: number;
+  /** The candidate passed the release gate and gets canary traffic. */
+  canaryRegistered?: boolean;
+  releaseReceiptId?: string;
+  /** Why the candidate did not become a canary. */
+  canaryGateReason?: string;
   error?: string;
 }
 

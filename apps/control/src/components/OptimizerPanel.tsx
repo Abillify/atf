@@ -274,6 +274,14 @@ function RunCard({
               → {run.promotedVariant} (v{run.promotedVersion})
             </Badge>
           )}
+          {run.canaryRegistered === true && (
+            <Badge variant="secondary">
+              {translate("optimizerPanel.canaryCandidate", {
+                variant: run.candidateVariant ?? "",
+                version: run.candidateVersion ?? "",
+              })}
+            </Badge>
+          )}
         </div>
       </button>
 
@@ -282,6 +290,14 @@ function RunCard({
           {run.error && (
             <p className="mb-2 rounded bg-danger-soft px-2 py-1 text-xs text-danger">
               {run.error}
+            </p>
+          )}
+          {run.canaryGateReason !== undefined && (
+            <p className="mb-2 rounded bg-warning-soft px-2 py-1 text-xs text-warning">
+              {translate("optimizerPanel.canaryRefused", {
+                variant: run.candidateVariant ?? "",
+                reason: run.canaryGateReason,
+              })}
             </p>
           )}
           {run.status === "skipped" && !run.error && (

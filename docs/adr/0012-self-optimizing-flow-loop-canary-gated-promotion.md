@@ -53,7 +53,9 @@ pipeline per `OptimizerConfig`:
    the live array *before* the loop starts, so a poll of `getRun()` observes
    variants appear one at a time — live progress rather than an all-or-nothing
    result at the end.
-6. **Promote (optional)** — when `autoPromote === true`, the highest-scoring
+6. **Promote (optional)** — *superseded by the amendment below: a candidate is
+   staged and released as a canary, never published by the loop.* Originally:
+   when `autoPromote === true`, the highest-scoring
    variant that clears `avgScore - baseline >= minScoreImprovement` (default
    0.05) is selected; `promoteVariant()` writes it back as a new **published**
    version via `flowStore.saveDraft()` + `flowStore.publish()`, restoring the
@@ -117,8 +119,8 @@ its own.
   (e.g. two checkpoints of the same base model from different providers) is
   not caught — the guard is a specific, verifiable check, not a general
   bias detector.
-- Auto-promotion writes directly to the flow store's published version; it
-  does not by itself put the new version behind a canary ramp. Gradual
+- *(Superseded by the amendment below.)* Auto-promotion writes directly to the
+  flow store's published version; it does not by itself put the new version behind a canary ramp. Gradual
   traffic shifting on a promoted version is a separate concern, wired by the
   autopilot's `CanaryRegistrar` when the optimizer is driven through the
   autopilot loop (ADR-0008) rather than by the optimizer or its scheduler
@@ -140,9 +142,9 @@ that and searches the whole `OPTIMIZABLE_FIELDS` whitelist every run.
 
 **Decision.** Three additions, all inside the existing loop — no new autonomy
 (owner decision D-20, 2026-12-16): the optimizer may act autonomously only up
-to the canary, and only with a signed release receipt; full promotion
-(canary → stable) stays exactly as bound by `autoPromote` and the canary rules
-today.
+to the canary, and only with a signed release receipt. Publishing
+(canary → stable) is an operator action: `autoPromote` proposes a canary and
+publishes nothing.
 
 1. **Objective vector and Pareto selection.** A candidate is scored on the
    vector `{ quality, cost, latencyP95 }` (mean judge score, mean cost, p95
@@ -151,11 +153,14 @@ today.
    one; ties dominate nothing), `paretoFront(candidates)`, and the run-level
    selection: candidates whose quality falls more than `qualityTolerance`
    (default `0` — no regression) below the baseline are dropped, and from the
-   remainder the *knee* point wins — the non-dominated candidate with the
-   largest combined cost-and-latency saving per unit of quality, i.e.
-   maximising `(cost_base − cost + latency_base − latency) /
-   (max(quality, quality_base) − quality + ε)` over the front, with the
-   baseline itself as a candidate so "change nothing" always competes.
+   non-dominated remainder the candidate with the highest score wins: quality
+   gain plus relative cost saving plus relative latency saving, each saving
+   measured against the baseline value (a baseline of 0 turns any increase
+   into −1). The baseline scores 0 and takes part, and a winner must beat it
+   by `minScoreImprovement`, so "change nothing" always competes. A candidate
+   without a judge score is not eligible. Savings are relative because cost
+   and latency have different units; adding dollars to milliseconds would let
+   latency decide alone.
    The option `objectives` defaults to `["quality"]`, which reproduces the
    existing byte-identical behaviour; only `["quality", "cost", "latency"]`
    switches the Pareto selection on. The run records the front alongside the
@@ -172,13 +177,37 @@ today.
    `CLASS_OPTIMIZABLE_FIELDS` for that class. Without an attribution the run
    behaves exactly as before.
 
-**Governance chain.** Before a candidate is registered as a canary it must
-clear the release gate of `eval/flow-release.ts` against the flow's bench
-file. Only on a pass is a signed release receipt created — the existing
-`FlowReleaseReceipt` (Ed25519, JWKS-verifiable), extended with the candidate's
-objective vector, the digest of the parent revision and the patch — and the
-canary registration references the receipt id. Missing evidence key or missing
-bench file: **no canary** (fail closed), with the reason recorded on the run.
-A canary rollback emits an audit event carrying the receipt id and the
-rollback reason, so every autonomous step is attributable end to end:
-bench gate → signed receipt → canary → rollback-as-audit-event.
+**Governance chain.** One path leads from the optimizer to live traffic, and
+every caller takes it — a manual run with `autoPromote`, the scheduler and the
+autopilot:
+
+1. **Stage.** The winner is stored as the next version of the flow
+   (`FlowStore.stageVersion`). The published version does not change.
+2. **Gate.** `eval/flow-release.ts` runs the flow's bench file against exactly
+   that staged version. Only on a pass is a signed release receipt created —
+   the existing `FlowReleaseReceipt` (Ed25519, JWKS-verifiable), extended with
+   the candidate's objective vector, the digest of the parent revision and the
+   patch.
+3. **Canary.** `canary.yaml` gets an entry for the staged version with 10 % of
+   the traffic and the receipt id. An entry without a receipt id was written by
+   an operator and is never replaced. An unreadable canary file is an error and
+   is not overwritten.
+4. **Publish.** An operator calls `promote()`, or rolls the canary back. A
+   canary rollback emits an audit event with the receipt id and the reason.
+
+Fail closed: without an evidence key, a valid bench file or a passing gate
+there is **no canary and no published change**; the reason is recorded on the
+run (`canaryGateReason`). If a canary names a version the runtime cannot
+resolve, the stable version answers.
+
+Versioned ids (`flow@2`) and A/B ids keep the policy of their flow: flow
+access, approval rules and token limits match on the flow id without the
+suffix. Otherwise a canary would run under weaker rules than the version it is
+meant to replace.
+
+**First implementation, corrected before release.** The gate originally ran
+after the winner had been published, and only in the autopilot: the scheduler
+published at 100 % without a gate, and a refused gate left the change live.
+The canary version could not be resolved at run time, so it never answered a
+request. The selection used a knee point that added cost and latency in their
+raw units and could divide by ε.

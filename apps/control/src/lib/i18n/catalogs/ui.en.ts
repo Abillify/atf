@@ -114,17 +114,18 @@ export const uiEn = {
   "auth.signInToAiperator": "Sign in to Aiperator",
   "auth.signInWithSSO": "Sign in with SSO",
   "autopilot.closedFeedbackLoopRedTeam":
-    "Closed feedback loop: Red-Team bypass detected → Optimizer generates hardened prompt variants → best variant auto-promoted → Canary rollout with automatic rollback on regression.",
+    "Closed feedback loop: Red-Team bypass detected → Optimizer generates hardened prompt variants → best variant clears the signed release gate → Canary rollout with automatic rollback on regression.",
   "autopilot.continuousSafetyQualityAutopilot":
     "Continuous Safety & Quality Autopilot",
   "autopilot.loading": "Loading…",
   "autopilot.loadingAutopilot": "Loading autopilot",
-  "autopilotPanel.autoPromoteEnabled": "Auto-promote enabled",
+  "autopilotPanel.autoPromoteEnabled": "Automatic canary enabled",
   "autopilotPanel.autopilot": "🔄 Autopilot",
   "autopilotPanel.canary": "canary ↗",
+  "autopilotPanel.canaryRefused": "Not released to canary: {reason}",
   "autopilotPanel.chosenInTheStudioS": "Chosen in the Studio's flow picker",
   "autopilotPanel.driftGuardMaxMaxAutoPromotionsPerWindowAuto":
-    "drift-guard: max {maxAutoPromotionsPerWindow} auto-promotion(s) /",
+    "drift-guard: max {maxAutoPromotionsPerWindow} automatic canary release(s) /",
   "autopilotPanel.flowForManualAutopilotTrigger":
     "Flow for manual autopilot trigger",
   "autopilotPanel.flowIDForManualAutopilot":
@@ -1362,9 +1363,11 @@ export const uiEn = {
   "optimizePanel.withTheSuggestedModelThen":
     "with the suggested model, then add to",
   "optimizer.loadingOptimizer": "Loading optimizer",
-  "optimizerPanel.autoPromoteWinner": "Auto-promote winner",
+  "optimizerPanel.autoPromoteWinner": "Release winner as canary",
   "optimizerPanel.baseline": "Baseline",
   "optimizerPanel.baselineSystemPrompt": "Baseline system prompt",
+  "optimizerPanel.canaryCandidate": "canary: {variant} (v{version})",
+  "optimizerPanel.canaryRefused": "{variant} was not released to canary: {reason}",
   "optimizerPanel.collapse": "Collapse",
   "optimizerPanel.eGImproveFactualPrecision":
     "e.g. Improve factual precision for German legal text",

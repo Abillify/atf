@@ -783,7 +783,7 @@ describe("checkProductionReadiness — autopilot governance", () => {
       w.includes("AUTOPILOT_REQUIRE_APPROVAL"),
     );
     expect(warn).toBeDefined();
-    expect(warn).toContain("automatically PUBLISH");
+    expect(warn).toContain("automatically route canary traffic");
   });
 
   test("no warning when autopilot is not active (red-team or optimizer disabled)", () => {

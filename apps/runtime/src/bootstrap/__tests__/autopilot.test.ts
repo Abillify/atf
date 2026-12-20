@@ -28,7 +28,6 @@ import type { Logger } from "../../observability/logger.js";
 import type { RedTeamEngine, RedTeamRun } from "../../security/red-team-engine.js";
 import type { FlowOptimizer, OptimizationRun } from "../../graph/flow-optimizer.js";
 import type { FlowStore } from "../../graph/flow-store.js";
-import type { CanaryManager } from "../../graph/canary.js";
 import type { OperatorAuthorizer } from "../../middleware/operator-rbac.js";
 import type { MonitoringServiceInterface } from "../../monitoring/monitoring-service.js";
 import type { ModelQualityRegistry } from "../../graph/model-quality.js";
@@ -65,7 +64,6 @@ const fakeOperatorAuth = {
     actor: { name: "test-operator", role: "admin" as const, via: "open" as const },
   }),
 } as unknown as OperatorAuthorizer;
-const fakeCanaryManager = { enabled: false, status: () => [] } as unknown as CanaryManager;
 const fakeModelQuality = { snapshot: () => [] } as unknown as ModelQualityRegistry;
 
 function fakeMonitoringService(): MonitoringServiceInterface {
@@ -91,7 +89,6 @@ describe("buildAutopilot — inactive path", () => {
       operatorAuth: fakeOperatorAuth,
       monitoringService: fakeMonitoringService(),
       modelQuality: fakeModelQuality,
-      canaryManager: fakeCanaryManager,
       redTeamEngine: undefined,
       flowOptimizer: undefined,
       flowStore: undefined,
@@ -117,7 +114,6 @@ describe("buildAutopilot — inactive path", () => {
       operatorAuth: fakeOperatorAuth,
       monitoringService: fakeMonitoringService(),
       modelQuality: fakeModelQuality,
-      canaryManager: fakeCanaryManager,
       redTeamEngine: fakeRedTeam,
       flowOptimizer: undefined,
       flowStore: {} as FlowStore,
@@ -132,6 +128,7 @@ describe("buildAutopilot — active path", () => {
   function makeFakeOptimizer(): FlowOptimizer {
     const runs = new Map<string, OptimizationRun>();
     return {
+      setCandidateRelease() {},
       start(cfg) {
         const run: OptimizationRun = {
           id: "opt-1",
@@ -189,7 +186,6 @@ describe("buildAutopilot — active path", () => {
       operatorAuth: fakeOperatorAuth,
       monitoringService: fakeMonitoringService(),
       modelQuality: fakeModelQuality,
-      canaryManager: fakeCanaryManager,
       redTeamEngine: fakeRedTeam,
       flowOptimizer: makeFakeOptimizer(),
       flowStore: {} as FlowStore,

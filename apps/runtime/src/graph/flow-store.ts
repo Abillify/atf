@@ -14,6 +14,8 @@
  *   publish    → validated draft becomes the live `published` definition,
  *                version is bumped and the prior state appended to history
  *   rollback   → re-publish a past version
+ *   stage      → append a version to the history WITHOUT publishing it: a
+ *                candidate for a canary, which `rollback` can make live later
  *
  * Drafts are NAMED and a flow can hold several at once: every flow always has
  * the implicit working draft {@link DEFAULT_DRAFT_ID} (the `flows.draft`
@@ -129,7 +131,16 @@ export interface FlowStore {
   /** All currently-published definitions (consumed by the composite registry). */
   listPublished(): Promise<FlowDefinition[]>;
   listVersions(id: string): Promise<FlowVersionRecord[]>;
-  /** Re-publishes a past version (as a new version). */
+  /**
+   * Appends `definition` to the version history without publishing it. The
+   * live version, drafts and the flow list stay as they are. Works for a flow
+   * that only exists as a file, too.
+   */
+  stageVersion(id: string, definition: FlowDefinition, by?: string): Promise<FlowVersionRecord>;
+  /**
+   * Re-publishes a version from the history (as a new version) — a past one
+   * or a staged candidate.
+   */
   rollback(id: string, version: number, by?: string): Promise<FlowRecord>;
 }
 
@@ -256,7 +267,7 @@ export class InMemoryFlowStore implements FlowStore {
           : `Flow "${id}" has no draft "${draftId}" to publish`,
         "no_draft",
       );
-    const version = existing.version + 1;
+    const version = this.nextVersion(id);
     const rec: FlowRecord = {
       ...existing,
       name: source.name,
@@ -316,13 +327,34 @@ export class InMemoryFlowStore implements FlowStore {
     );
   }
 
+  /** Staged versions count, so a number is never used twice. */
+  private nextVersion(id: string): number {
+    const history = (this.versions.get(id) ?? []).map((v) => v.version);
+    return Math.max(this.flows.get(id)?.version ?? 0, ...history) + 1;
+  }
+
+  async stageVersion(
+    id: string,
+    definition: FlowDefinition,
+    by?: string,
+  ): Promise<FlowVersionRecord> {
+    const record: FlowVersionRecord = {
+      flowId: id,
+      version: this.nextVersion(id),
+      definition,
+      publishedAt: new Date().toISOString(),
+      publishedBy: by ?? null,
+    };
+    this.versions.set(id, [...(this.versions.get(id) ?? []), record]);
+    return { ...record };
+  }
+
   async rollback(
     id: string,
     version: number,
     by?: string,
   ): Promise<FlowRecord> {
-    const existing = this.flows.get(id);
-    if (existing === undefined)
+    if (!this.flows.has(id) && !this.versions.has(id))
       throw new FlowStoreError(`Flow "${id}" not found`, "not_found");
     const target = (this.versions.get(id) ?? []).find(
       (v) => v.version === version,
@@ -332,7 +364,7 @@ export class InMemoryFlowStore implements FlowStore {
         `Flow "${id}" has no version ${version}`,
         "no_version",
       );
-    const newVersion = existing.version + 1;
+    const newVersion = this.nextVersion(id);
     // A rollback also resets the default draft to the rolled-back definition.
     const rollbackNow = new Date().toISOString();
     this.draftsFor(id).set(DEFAULT_DRAFT_ID, {
@@ -343,7 +375,7 @@ export class InMemoryFlowStore implements FlowStore {
       updatedBy: by ?? null,
     });
     const rec: FlowRecord = {
-      ...existing,
+      id,
       name: target.definition.name,
       draft: target.definition,
       published: target.definition,
@@ -590,7 +622,7 @@ export class PostgresFlowStore implements FlowStore {
           : `Flow "${id}" has no draft "${draftId}" to publish`,
         "no_draft",
       );
-    const version = existing.version + 1;
+    const version = await this.nextVersion(id, existing.version);
     await this.db.query(
       `UPDATE flows
           SET published = $2, name = $3, version = $4,
@@ -663,27 +695,66 @@ export class PostgresFlowStore implements FlowStore {
     }));
   }
 
+  /** Staged versions count, so a number is never used twice. */
+  private async nextVersion(id: string, current: number): Promise<number> {
+    const rows = await this.db.query<{ max: number | string | null }>(
+      `SELECT MAX(version) AS max FROM flow_versions WHERE flow_id = $1`,
+      [id],
+    );
+    return Math.max(current, Number(rows[0]?.max ?? 0)) + 1;
+  }
+
+  async stageVersion(
+    id: string,
+    definition: FlowDefinition,
+    by?: string,
+  ): Promise<FlowVersionRecord> {
+    // Numbered inside the statement: the primary key rejects a concurrent
+    // writer that got the same number instead of losing one of the two.
+    const rows = await this.db.query<VersionRow>(
+      `INSERT INTO flow_versions (flow_id, version, definition, published_by)
+         VALUES ($1, GREATEST(
+                  COALESCE((SELECT MAX(version) FROM flow_versions WHERE flow_id = $1), 0),
+                  COALESCE((SELECT version FROM flows WHERE id = $1), 0)
+                ) + 1, $2, $3)
+       RETURNING flow_id, version, definition, published_at, published_by`,
+      [id, JSON.stringify(definition), by ?? null],
+    );
+    const row = rows[0];
+    if (row === undefined) throw new Error(`Failed to stage a version of flow "${id}".`);
+    return {
+      flowId: row.flow_id,
+      version: Number(row.version),
+      definition,
+      publishedAt: toIso(row.published_at),
+      publishedBy: row.published_by,
+    };
+  }
+
   async rollback(
     id: string,
     version: number,
     by?: string,
   ): Promise<FlowRecord> {
     const existing = await this.get(id);
-    if (existing === undefined)
-      throw new FlowStoreError(`Flow "${id}" not found`, "not_found");
     const versions = await this.listVersions(id);
+    if (existing === undefined && versions.length === 0)
+      throw new FlowStoreError(`Flow "${id}" not found`, "not_found");
     const target = versions.find((v) => v.version === version);
     if (target === undefined)
       throw new FlowStoreError(
         `Flow "${id}" has no version ${version}`,
         "no_version",
       );
-    const newVersion = existing.version + 1;
+    const newVersion = await this.nextVersion(id, existing?.version ?? 0);
+    // A flow that only exists as a file has staged versions but no row yet.
     await this.db.query(
-      `UPDATE flows
-          SET published = $2, draft = $2, name = $3, version = $4,
-              updated_by = $5, updated_at = now()
-        WHERE id = $1`,
+      `INSERT INTO flows (id, published, draft, name, version, updated_by)
+         VALUES ($1, $2, $2, $3, $4, $5)
+       ON CONFLICT (id) DO UPDATE
+         SET published = EXCLUDED.published, draft = EXCLUDED.draft,
+             name = EXCLUDED.name, version = EXCLUDED.version,
+             updated_by = EXCLUDED.updated_by, updated_at = now()`,
       [
         id,
         JSON.stringify(target.definition),

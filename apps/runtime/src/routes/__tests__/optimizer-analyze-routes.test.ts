@@ -38,6 +38,7 @@ function stubOptimizer(): FlowOptimizer {
   };
   return {
     run: async () => run,
+    setCandidateRelease() {},
     start: () => run,
     promote: async () => run,
     getRun: () => run,

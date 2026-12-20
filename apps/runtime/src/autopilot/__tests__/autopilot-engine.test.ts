@@ -37,7 +37,8 @@ import type { RedTeamRun } from "../../security/red-team-engine.js";
 
 /** A FlowOptimizer fake whose `start()` resolves the run synchronously (no polling delay). */
 function makeFakeOptimizer(opts: {
-  promotedVersion?: number;
+  /** What the candidate release left on the optimizer run. */
+  outcome?: Partial<OptimizationRun>;
   status?: OptimizationRun["status"];
   capturedAutoPromote?: { value?: boolean };
   capturedJudgeModelId?: { value?: { provider: string; model: string } };
@@ -45,6 +46,7 @@ function makeFakeOptimizer(opts: {
   const runs = new Map<string, OptimizationRun>();
   let seq = 0;
   return {
+    setCandidateRelease() {},
     start(config) {
       if (opts.capturedAutoPromote !== undefined) {
         opts.capturedAutoPromote.value = config.autoPromote;
@@ -61,9 +63,7 @@ function makeFakeOptimizer(opts: {
         status: opts.status ?? "done",
         sampleCount: 10,
         variants: [],
-        ...(opts.promotedVersion !== undefined
-          ? { promotedVersion: opts.promotedVersion, promotedVariant: "v1" }
-          : {}),
+        ...opts.outcome,
       };
       runs.set(id, run);
       return run;
@@ -86,6 +86,14 @@ function makeFakeOptimizer(opts: {
 }
 
 const fakeFlowStore = {} as FlowStore;
+
+/** A run whose candidate passed the gate and became a canary. */
+const RELEASED: Partial<OptimizationRun> = {
+  candidateVariant: "v1",
+  candidateVersion: 2,
+  canaryRegistered: true,
+  releaseReceiptId: "rcpt-1",
+};
 
 /** Fast-poll config for tests — avoids waiting out the 2s production backoff. */
 const FAST_POLL = { optimizerPollInitialDelayMs: 5 };
@@ -150,7 +158,7 @@ describe("AutopilotEngine — requireHumanApproval", () => {
     const captured: { value?: boolean } = {};
     const optimizer = makeFakeOptimizer({
       capturedAutoPromote: captured,
-      promotedVersion: 2,
+      outcome: RELEASED,
     });
     const autopilot = createAutopilotEngine(
       { optimizer, flowStore: fakeFlowStore },
@@ -164,8 +172,7 @@ describe("AutopilotEngine — requireHumanApproval", () => {
   });
 
   test("a run with requireHumanApproval=true can still surface a recommendation without publishing", async () => {
-    // The fake optimizer never sets promotedVersion when autoPromote is false
-    // (mirrors the real FlowOptimizer, which only promotes when autoPromote is true).
+    // Without autoPromote the real FlowOptimizer proposes no candidate either.
     const optimizer = makeFakeOptimizer({});
     const autopilot = createAutopilotEngine(
       { optimizer, flowStore: fakeFlowStore },
@@ -177,7 +184,7 @@ describe("AutopilotEngine — requireHumanApproval", () => {
 
     expect(finished.status).toBe("done");
     expect(finished.canaryRegistered).toBeUndefined();
-    expect(finished.promotedVersion).toBeUndefined();
+    expect(finished.candidateVersion).toBeUndefined();
   });
 });
 
@@ -188,13 +195,11 @@ describe("AutopilotEngine — requireHumanApproval", () => {
 describe("AutopilotEngine — drift-guard circuit breaker", () => {
   test("trips after maxAutoPromotionsPerWindow automatic promotions for the same flow", async () => {
     const history: AutopilotRunHistory = new InMemoryAutopilotRunHistory();
-    const optimizer = makeFakeOptimizer({ promotedVersion: 2 });
-    const canaryRegistrar = async () => {};
+    const optimizer = makeFakeOptimizer({ outcome: RELEASED });
     const autopilot = createAutopilotEngine(
       {
         optimizer,
         flowStore: fakeFlowStore,
-        canaryRegistrar,
         history,
       },
       {
@@ -225,10 +230,9 @@ describe("AutopilotEngine — drift-guard circuit breaker", () => {
 
   test("does not trip for a different flow (per-flow window)", async () => {
     const history: AutopilotRunHistory = new InMemoryAutopilotRunHistory();
-    const optimizer = makeFakeOptimizer({ promotedVersion: 2 });
-    const canaryRegistrar = async () => {};
+    const optimizer = makeFakeOptimizer({ outcome: RELEASED });
     const autopilot = createAutopilotEngine(
-      { optimizer, flowStore: fakeFlowStore, canaryRegistrar, history },
+      { optimizer, flowStore: fakeFlowStore, history },
       { requireHumanApproval: false, maxAutoPromotionsPerWindow: 1, ...FAST_POLL },
     );
 
@@ -273,10 +277,9 @@ describe("AutopilotEngine — drift-guard circuit breaker", () => {
       promotedVersion: 1,
     });
 
-    const optimizer = makeFakeOptimizer({ promotedVersion: 2 });
-    const canaryRegistrar = async () => {};
+    const optimizer = makeFakeOptimizer({ outcome: RELEASED });
     const autopilot = createAutopilotEngine(
-      { optimizer, flowStore: fakeFlowStore, canaryRegistrar, history },
+      { optimizer, flowStore: fakeFlowStore, history },
       {
         requireHumanApproval: false,
         maxAutoPromotionsPerWindow: 1,
@@ -346,13 +349,11 @@ describe("AutopilotEngine — judge-model pass-through", () => {
 describe("AutopilotEngine — durable run history", () => {
   test("every cycle is recorded in the injected history, matching the in-memory registry", async () => {
     const history: AutopilotRunHistory = new InMemoryAutopilotRunHistory();
-    const optimizer = makeFakeOptimizer({ promotedVersion: 2 });
-    const canaryRegistrar = async () => {};
+    const optimizer = makeFakeOptimizer({ outcome: RELEASED });
     const autopilot = createAutopilotEngine(
       {
         optimizer,
         flowStore: fakeFlowStore,
-        canaryRegistrar,
         history,
       },
       { requireHumanApproval: false, ...FAST_POLL },
@@ -421,110 +422,55 @@ describe("AutopilotEngine — red-team trigger (regression)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Canary release gate (ADR 0012, amendment)
+// Outcome of the candidate release (ADR 0012, amendment)
 // ---------------------------------------------------------------------------
 
-describe("AutopilotEngine — canary release gate", () => {
-  test("a passing gate forwards the receipt id to the registrar", async () => {
-    const optimizer = makeFakeOptimizer({ promotedVersion: 2 });
-    const captured: { receiptId?: string } = {};
+describe("AutopilotEngine — outcome of the candidate release", () => {
+  const cycle = async (
+    optimizer: FlowOptimizer,
+    cfg: Parameters<typeof createAutopilotEngine>[1] = {},
+  ) => {
     const autopilot = createAutopilotEngine(
-      {
-        optimizer,
-        flowStore: fakeFlowStore,
-        canaryRegistrar: async (opts) => {
-          captured.receiptId = opts.receiptId;
-        },
-        canaryGate: async () => ({ ok: true, receiptId: "rcpt-1" }),
-      },
-      { requireHumanApproval: false, ...FAST_POLL },
+      { optimizer, flowStore: fakeFlowStore },
+      { requireHumanApproval: false, ...FAST_POLL, ...cfg },
     );
-
     const run = await autopilot.triggerManual("flow-a");
-    const finished = await waitForTerminal(autopilot, run.id);
+    return waitForTerminal(autopilot, run.id);
+  };
 
-    expect(finished.status).toBe("done");
-    expect(finished.canaryRegistered).toBe(true);
-    expect(finished.releaseReceiptId).toBe("rcpt-1");
+  test("a released candidate is recorded with version and receipt, not as a promotion", async () => {
+    const finished = await cycle(makeFakeOptimizer({ outcome: RELEASED }));
+    expect(finished).toMatchObject({
+      status: "done",
+      candidateVersion: 2,
+      canaryRegistered: true,
+      releaseReceiptId: "rcpt-1",
+    });
+    expect(finished.promotedVersion).toBeUndefined();
     expect(finished.canaryGateReason).toBeUndefined();
-    expect(captured.receiptId).toBe("rcpt-1");
   });
 
-  test("a refusing gate withholds the canary and records the reason", async () => {
-    const optimizer = makeFakeOptimizer({ promotedVersion: 2 });
-    let registrarCalls = 0;
-    const autopilot = createAutopilotEngine(
-      {
-        optimizer,
-        flowStore: fakeFlowStore,
-        canaryRegistrar: async () => {
-          registrarCalls++;
-        },
-        canaryGate: async () => ({
-          ok: false,
-          reason: "no bench file for flow \"flow-a\" — canary registration refused (fail closed)",
-        }),
-      },
-      { requireHumanApproval: false, ...FAST_POLL },
+  test("a refused candidate is recorded with the reason", async () => {
+    const finished = await cycle(
+      makeFakeOptimizer({
+        outcome: { candidateVariant: "v1", candidateVersion: 2, canaryGateReason: "no bench file" },
+      }),
     );
-
-    const run = await autopilot.triggerManual("flow-a");
-    const finished = await waitForTerminal(autopilot, run.id);
-
-    // The promotion itself stands; only the canary is withheld.
-    expect(finished.status).toBe("done");
-    expect(finished.promotedVersion).toBe(2);
+    expect(finished).toMatchObject({
+      status: "done",
+      candidateVersion: 2,
+      canaryGateReason: "no bench file",
+    });
     expect(finished.canaryRegistered).toBeUndefined();
-    expect(finished.releaseReceiptId).toBeUndefined();
-    expect(finished.canaryGateReason).toContain("no bench file");
-    expect(registrarCalls).toBe(0);
   });
 
-  test("an unexpected gate error also refuses the canary (fail closed)", async () => {
-    const optimizer = makeFakeOptimizer({ promotedVersion: 2 });
-    let registrarCalls = 0;
-    const autopilot = createAutopilotEngine(
-      {
-        optimizer,
-        flowStore: fakeFlowStore,
-        canaryRegistrar: async () => {
-          registrarCalls++;
-        },
-        canaryGate: async () => {
-          throw new Error("receipt storage unavailable");
-        },
-      },
-      { requireHumanApproval: false, ...FAST_POLL },
+  test("an optimizer run that is still going after the timeout is an error", async () => {
+    const finished = await cycle(
+      makeFakeOptimizer({ status: "evaluating", outcome: RELEASED }),
+      { optimizerTimeoutMs: 20 },
     );
-
-    const run = await autopilot.triggerManual("flow-a");
-    const finished = await waitForTerminal(autopilot, run.id);
-
-    expect(finished.status).toBe("done");
+    expect(finished.status).toBe("error");
+    expect(finished.error).toContain("did not finish");
     expect(finished.canaryRegistered).toBeUndefined();
-    expect(finished.canaryGateReason).toContain("receipt storage unavailable");
-    expect(registrarCalls).toBe(0);
-  });
-
-  test("without a wired gate the registrar is called without a receipt id", async () => {
-    const optimizer = makeFakeOptimizer({ promotedVersion: 2 });
-    const captured: { receiptId?: string | null } = { receiptId: null };
-    const autopilot = createAutopilotEngine(
-      {
-        optimizer,
-        flowStore: fakeFlowStore,
-        canaryRegistrar: async (opts) => {
-          captured.receiptId = opts.receiptId;
-        },
-      },
-      { requireHumanApproval: false, ...FAST_POLL },
-    );
-
-    const run = await autopilot.triggerManual("flow-a");
-    const finished = await waitForTerminal(autopilot, run.id);
-
-    expect(finished.canaryRegistered).toBe(true);
-    expect(finished.releaseReceiptId).toBeUndefined();
-    expect(captured.receiptId).toBeUndefined();
   });
 });

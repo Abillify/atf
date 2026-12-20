@@ -1982,6 +1982,17 @@ export const MIGRATIONS: readonly Migration[] = [
          ADD COLUMN IF NOT EXISTS canary_gate_reason TEXT`,
     ],
   },
+  {
+    version: 64,
+    name: "autopilot_runs.candidate_version (ADR 0012 amendment)",
+    statements: [
+      // The autopilot no longer publishes: the winner is staged as an
+      // unpublished version. promoted_version keeps the history of runs from
+      // before that change.
+      `ALTER TABLE autopilot_runs
+         ADD COLUMN IF NOT EXISTS candidate_version INTEGER`,
+    ],
+  },
 ];
 export const LATEST_SCHEMA_VERSION: number = MIGRATIONS.reduce(
   (max, m) => Math.max(m.version, max),

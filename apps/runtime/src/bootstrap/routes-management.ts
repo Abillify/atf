@@ -165,6 +165,8 @@ export interface ManagementRouteDeps {
    */
   benchExecutor?: import("../eval/eval-runner.js").FlowExecutor;
   canaryManager: CanaryManager;
+  /** Resolves the candidate versions `canary.yaml` names; absent without a flow store. */
+  refreshCanaryCandidates?: () => Promise<void>;
   flowOptimizer: EngineResult["flowOptimizer"];
   traceAnalyzer: EngineResult["traceAnalyzer"];
   debugTraceStore: EngineResult["debugTraceStore"];
@@ -208,12 +210,18 @@ export interface ManagementRouteDeps {
    * Latest peer version state for the posture report (ADR 0066 decision 4).
    * Present only when PEER_HEALTH_URLS is configured.
    */
-  peerVersions?: () => { status: "ok" | "warn" | "fail"; details: readonly string[] };
+  peerVersions?: () => {
+    status: "ok" | "warn" | "fail";
+    details: readonly string[];
+  };
   /**
    * Latest peer posture probe state for the posture report's
    * `peer_posture` check. Present only when POSTURE_PEER_URLS is configured.
    */
-  peerPosture?: () => { status: "ok" | "warn" | "fail"; details: readonly string[] };
+  peerPosture?: () => {
+    status: "ok" | "warn" | "fail";
+    details: readonly string[];
+  };
   /**
    * Latest approver-rule scan result for the posture
    * report's `approver_rules` check. Absent = no scan reported.
@@ -284,6 +292,7 @@ export async function registerManagementRoutes(
     feedbackStore,
     benchExecutor,
     canaryManager,
+    refreshCanaryCandidates,
     flowOptimizer,
     traceAnalyzer,
     debugTraceStore,
@@ -620,14 +629,16 @@ export async function registerManagementRoutes(
   if (
     approvalGate !== undefined ||
     replayService !== undefined ||
-    canaryManager.enabled
+    canaryManager.enabled ||
+    flowOptimizer !== undefined
   ) {
     app.route(
       "/",
       createControlRouter({
         ...(approvalGate !== undefined ? { approvalGate } : {}),
         ...(replayService !== undefined ? { replayService } : {}),
-        ...(canaryManager.enabled ? { canaryManager } : {}),
+        // Always: canary.yaml can appear while the runtime is up.
+        canaryManager,
         authRequired: config.monitoringAuthRequired,
         approvalFrameAncestors:
           (config.approvalFrameAncestors?.length ?? 0) > 0
@@ -644,7 +655,8 @@ export async function registerManagementRoutes(
           config.approvalRequireDifferentApprover ?? false,
         // GET /monitoring/approval-rules: rebuilt per request so
         // a flow reload or tool-authz hot-reload is reflected immediately.
-        approvalRuleReport: () => buildApprovalRuleReport(approvalRuleScanInput()),
+        approvalRuleReport: () =>
+          buildApprovalRuleReport(approvalRuleScanInput()),
         operatorAuth,
         auditLog,
       }),
@@ -934,13 +946,35 @@ export async function registerManagementRoutes(
   // module for the canary registrar, judge-model resolution, the
   // red-team-run hook, the `/autopilot/*` router, and the health-signal
   // poller.
-  const { buildAutopilot } = await import("../bootstrap/autopilot.js");
-  // Post-quantum companion for the autopilot's release receipts (ADR 0080):
+  const { buildAutopilot, wireCandidateRelease } =
+    await import("../bootstrap/autopilot.js");
+  // Post-quantum companion for the optimizer's release receipts (ADR 0080):
   // only meaningful with an evidence key — the gate fails closed without one.
   const autopilotPqKey =
     evidenceKey !== undefined
       ? parseEvidencePqSigningKey(config.evidencePqSigningKey)
       : undefined;
+  if (flowOptimizer !== undefined) {
+    wireCandidateRelease({
+      flowsDir: config.flowsDir,
+      logger,
+      auditLog,
+      canaryManager,
+      flowOptimizer,
+      flowRegistry,
+      ...(refreshCanaryCandidates !== undefined
+        ? { refreshCandidates: refreshCanaryCandidates }
+        : {}),
+      ...(benchExecutor !== undefined ? { benchExecutor } : {}),
+      ...(evidenceKey !== undefined ? { evidenceKey } : {}),
+      // Post-quantum companion for release receipts (ADR 0080): parsed from
+      // config here, like the AI-BOM's key. Only takes effect alongside an
+      // evidence key; a malformed value fails the start loudly.
+      ...(autopilotPqKey !== undefined
+        ? { evidencePqKey: autopilotPqKey }
+        : {}),
+    });
+  }
   await buildAutopilot({
     config,
     app,
@@ -950,16 +984,9 @@ export async function registerManagementRoutes(
     operatorAuth,
     monitoringService,
     modelQuality,
-    canaryManager,
     redTeamEngine,
     flowOptimizer,
     flowStore,
-    ...(benchExecutor !== undefined ? { benchExecutor } : {}),
-    ...(evidenceKey !== undefined ? { evidenceKey } : {}),
-    // Post-quantum companion for release receipts (ADR 0080): parsed from
-    // config here, like the AI-BOM's key. Only takes effect alongside an
-    // evidence key; a malformed value fails the start loudly.
-    ...(autopilotPqKey !== undefined ? { evidencePqKey: autopilotPqKey } : {}),
   });
 
   // ── Optimizer Scheduler (autonomous periodic optimization) ────────────────

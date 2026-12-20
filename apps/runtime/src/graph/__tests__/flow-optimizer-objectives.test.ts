@@ -10,7 +10,7 @@
  *  - default (`objectives` omitted or `["quality"]`): no front/winner is
  *    recorded and the classic scalar promotion gate is untouched;
  *  - `["quality","cost","latency"]`: the run records the Pareto front over
- *    baseline + candidates and auto-promotion follows the knee-point winner
+ *    baseline + candidates and the canary candidate is the objective winner
  *    even with zero score improvement (the cheap variant dominates on
  *    cost/latency at equal quality).
  *
@@ -19,6 +19,7 @@
  */
 
 import { describe, test, expect } from "bun:test";
+import { acceptCandidates, stagedCandidate } from "./optimizer-release-helpers.js";
 import type { LanguageModel } from "ai";
 import { createFlowOptimizer, type FlowOptimizer } from "../flow-optimizer.js";
 import { InMemoryFlowStore } from "../flow-store.js";
@@ -137,7 +138,7 @@ describe("FlowOptimizer — multi-objective selection (WS-26)", () => {
     expect(run.objectiveFront).toBeUndefined();
     expect(run.objectiveWinner).toBeUndefined();
     // Constant judge score → no minScoreImprovement → classic path promotes nothing.
-    expect(run.promotedVariant).toBeUndefined();
+    expect(run.candidateVariant).toBeUndefined();
     const record = await flowStore.get("test-flow");
     expect(record?.published?.nodes[0]?.systemPrompt).toBe("Answer the question.");
   });
@@ -153,11 +154,12 @@ describe("FlowOptimizer — multi-objective selection (WS-26)", () => {
     expect(run.status).toBe("done");
     expect(run.objectiveFront).toBeUndefined();
     expect(run.objectiveWinner).toBeUndefined();
-    expect(run.promotedVariant).toBeUndefined();
+    expect(run.candidateVariant).toBeUndefined();
   });
 
-  test("quality+cost+latency: front recorded, knee winner promoted despite zero score gain", async () => {
+  test("quality+cost+latency: front recorded, winner promoted despite zero score gain", async () => {
     const { optimizer, flowStore } = await makeOptimizer();
+    acceptCandidates(optimizer);
     const run = await optimizer.run({
       flowId: "test-flow",
       minSamples: 5,
@@ -191,12 +193,10 @@ describe("FlowOptimizer — multi-objective selection (WS-26)", () => {
       latencyP95: 100,
       dominated: false,
     });
-    // Promotion follows the knee winner even though the score gain is 0.
-    expect(run.promotedVariant).toBe("cheap");
-    const record = await flowStore.get("test-flow");
-    expect(record?.published?.nodes[0]?.systemPrompt).toBe(
-      "Answer the question briefly.",
-    );
+    // The winner is proposed even though the score gain is 0.
+    expect(run.candidateVariant).toBe("cheap");
+    const staged = await stagedCandidate(flowStore, run);
+    expect(staged.nodes[0]?.systemPrompt).toBe("Answer the question briefly.");
   });
 
   test("quality regression below tolerance: candidate rejected, baseline wins, nothing promoted", async () => {
@@ -229,13 +229,13 @@ describe("FlowOptimizer — multi-objective selection (WS-26)", () => {
     // The cheap candidate loses quality → rejected by the tolerance filter.
     // "expensive" runs the baseline answer with the baseline cost/latency, so
     // it ties the baseline vector (ties dominate nothing) and both stay on the
-    // front — with zero savings the baseline keeps the knee, nothing promotes.
+    // front — with zero savings the baseline wins, nothing promotes.
     expect(run.objectiveWinner).toBe("baseline");
     expect(run.objectiveFront?.map((f) => f.label)).toEqual([
       "baseline",
       "expensive",
     ]);
-    expect(run.promotedVariant).toBeUndefined();
+    expect(run.candidateVariant).toBeUndefined();
     const record = await flowStore.get("test-flow");
     expect(record?.published?.nodes[0]?.systemPrompt).toBe("Answer the question.");
   });
@@ -268,6 +268,6 @@ describe("FlowOptimizer — multi-objective selection (WS-26)", () => {
     expect(run.status).toBe("done");
     // 0.9 − 0.4 = 0.5 ≤ 0.6 tolerance → cheap competes and wins on savings.
     expect(run.objectiveWinner).toBe("cheap");
-    expect(run.promotedVariant).toBe("cheap");
+    expect(run.candidateVariant).toBe("cheap");
   });
 });

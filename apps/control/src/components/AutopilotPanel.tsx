@@ -6,7 +6,7 @@
  * AutopilotPanel — Dashboard panel for the Continuous Safety & Quality Autopilot.
  *
  * Shows:
- *  - Recent autopilot runs (status, trigger, bypass rate, promoted version)
+ *  - Recent autopilot runs (status, trigger, bypass rate, canary candidate)
  *  - Manual trigger button
  *  - Live status polling (refreshes every 5 s while any run is in progress)
  *
@@ -46,7 +46,12 @@ interface AutopilotRun {
   bypassRate?: number;
   optimizerRunId?: string;
   canaryRegistered?: boolean;
+  /** Staged, unpublished version of the winning variant. */
+  candidateVersion?: number;
+  /** Only on runs from before the autopilot stopped publishing on its own. */
   promotedVersion?: number;
+  /** Why the candidate did not become a canary. */
+  canaryGateReason?: string;
   optimizationGoal?: string;
   error?: string;
 }
@@ -111,9 +116,18 @@ function RunRow({ run }: { run: AutopilotRun }) {
           <span className="text-success">→ v{run.promotedVersion}</span>
         )}
         {run.canaryRegistered === true && (
-          <span className="text-copilot">{translate("autopilotPanel.canary")}</span>
+          <span className="text-copilot">
+            {translate("autopilotPanel.canary")}
+            {run.candidateVersion !== undefined ? ` v${run.candidateVersion}` : ""}
+          </span>
         )}
       </div>
+
+      {run.canaryGateReason !== undefined && (
+        <p className="text-warning text-[10px]">
+          {translate("autopilotPanel.canaryRefused", { reason: run.canaryGateReason })}
+        </p>
+      )}
 
       {run.error && (
         <p className="text-danger text-[10px]">{run.error}</p>

@@ -25,23 +25,24 @@ releases:
   (`objectives: ["quality", "cost", "latency"]`): every candidate — the baseline
   included — is scored on a three-dimensional vector (mean judge score, mean cost,
   nearest-rank p95 latency), the run records the Pareto front and a full result
-  table (`paretoTable`: candidate, quality, cost, latency, dominated), and
-  auto-promotion follows the knee point of the front instead of the scalar score
-  bar; `qualityTolerance` (default 0) filters candidates whose quality falls below
-  the baseline first, and `"baseline"` winning means "change nothing". Field search
+  table (`paretoTable`: candidate, quality, cost, latency, dominated), and the
+  winner is the front candidate with the highest sum of quality gain and relative
+  cost and latency savings against the baseline; `qualityTolerance` (default 0)
+  filters candidates whose quality falls below the baseline first, and
+  `"baseline"` winning means "change nothing". Field search
   gained compound candidates (`compound: { maxFields }`): multi-node candidates
   composed from the best single-field winners, one whitelisted field per node,
   recorded as one `metadata.$include.patches` patch; and attribution steering
   (`targetFromAttribution: true`), which restricts the grid to the fields the
-  dominant WS-25 failure class of the flow maps to. Before a promoted candidate
-  becomes a canary, a release gate runs the flow's bench file against the
-  published candidate and, on a pass, issues an Ed25519-signed release receipt
+  dominant WS-25 failure class of the flow maps to. A winning candidate
+  is stored as an unpublished version; a release gate runs the flow's bench file
+  against it and, on a pass, issues an Ed25519-signed release receipt
   under `<FLOWS_DIR>/receipts/` — the CLI receipt extended with the winner's
   objective vector, the parent revision digest and the patch; the `canary.yaml`
   entry carries the receipt id and a canary rollback records an audit event
   naming the reason and the receipt. Fail closed: a missing `EVIDENCE_SIGNING_KEY`,
-  a missing or invalid bench file, or a failing threshold means no canary (the
-  promotion itself stands), with the reason recorded on the autopilot run.
+  a missing or invalid bench file, or a failing threshold means no canary and no
+  change for users, with the reason recorded on the run.
   Experimental ([STABILITY.md](docs/STABILITY.md#experimental)).
 - **Runtime** (ADR 0079): automatic failure attribution over the debug-trace
   window (WS-25). `GET /monitoring/failure-attribution` classifies resident
@@ -382,6 +383,13 @@ releases:
   `gen_ai.usage.cache_read_input_tokens`).
   See `docs/UPGRADE.md` ("Trace span names follow the OpenTelemetry GenAI
   conventions"). No legacy attribute and no feature flag keeps the old names.
+- **Runtime** (ADR 0012, amendment): **Breaking** — the optimizer no longer
+  publishes on its own. `autoPromote` (manual run, scheduler, autopilot) stores
+  the winner as an unpublished version and releases it as a 10 % canary after the
+  signed release gate; only an operator publishes it. Without
+  `EVIDENCE_SIGNING_KEY` or a bench file there is no canary and the run records
+  the reason. Migration 64 adds `autopilot_runs.candidate_version`. See
+  `docs/UPGRADE.md` ("the optimizer releases canaries instead of publishing").
 - **Docs** (ADR 0074, decision D-10): `docs/STABILITY.md` drops the rule that
   a new experimental feature is accepted only if it replaces one on the list
   or closes a reported gap — the list stays a promise to decide, new features
@@ -392,6 +400,16 @@ releases:
 
 ### Fixed
 
+- **Runtime**: a canary version (`flow@2` in `canary.yaml`) is now resolved and
+  executed. The runtime only knew published versions, so such an entry never
+  answered a request. If a version cannot be resolved, the stable flow answers.
+- **Runtime**: flow access, approval rules and token limits that name a flow also
+  apply to its canary and A/B versions. They compared the full id before, so a
+  rule for `flow` did not match `flow@2`.
+- **Runtime**: replay runs report token usage and cost. The optimizer's cost
+  objective and the token thresholds of a bench file had no data in production.
+- **Runtime**: an unreadable `canary.yaml` is an error and is no longer
+  overwritten when a canary is registered.
 - **Runtime**: flow template parameters named like a property of
   `Object.prototype` (`constructor`, `toString`) are treated as unknown unless
   the template declares them.

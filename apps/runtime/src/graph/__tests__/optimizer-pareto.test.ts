@@ -7,7 +7,7 @@
  *
  * Covers: dominance (incl. ties and mixed trade-offs), the front (empty,
  * single, all-equal, trade-off chains), and the selection rule
- * (qualityTolerance, knee point, baseline-beats-all, baseline label wins).
+ * (qualityTolerance, score, selected objectives, minImprovement).
  */
 
 import { describe, test, expect } from "bun:test";
@@ -98,14 +98,12 @@ describe("selectByObjectives", () => {
 
   test("exact baseline quality with equal cost/latency: baseline wins (no savings)", () => {
     const sel = selectByObjectives("baseline", base, [c("same", 0.8, 2, 200)]);
-    // "same" is dominated? No — equal vectors dominate nothing, both are on the
-    // front; savings are 0 for both, and the baseline comes first with a
-    // strictly greater ratio only via eps ordering. Either way the winner must
-    // not be a change that saves nothing.
+    // Equal vectors dominate nothing, so both are on the front, but a change
+    // that improves nothing must not win.
     expect(sel.winner).toBe("baseline");
   });
 
-  test("knee point: largest combined saving per quality unit wins", () => {
+  test("the largest combined gain wins", () => {
     // Both candidates keep quality at the baseline level; the one saving more
     // cost+latency wins.
     const sel = selectByObjectives("baseline", base, [
@@ -116,15 +114,60 @@ describe("selectByObjectives", () => {
     expect(sel.winner).toBe("big");
   });
 
-  test("latencyScaleMs normalises ms onto cost units", () => {
-    // Saving: 0.5 cost + 1000ms/1000 = 1.5 total (default scale).
-    const def = selectByObjectives("baseline", base, [c("x", 0.8, 1.5, 200)]);
-    expect(def.winner).toBe("x");
-    // With scale 1ms-per-unit the same latency saving dwarfs cost: still x.
-    const scaled = selectByObjectives("baseline", base, [c("x", 0.8, 1.5, 200)], {
-      latencyScaleMs: 1,
+  test("a pure quality gain wins", () => {
+    const sel = selectByObjectives("baseline", base, [c("better", 0.95, 2, 200)]);
+    expect(sel.winner).toBe("better");
+  });
+
+  test("a large quality gain beats a marginally cheaper candidate", () => {
+    const sel = selectByObjectives("baseline", base, [
+      c("better", 1, 2, 200),
+      c("cheaper", 0.8, 1.9, 200),
+    ]);
+    expect(sel.winner).toBe("better");
+  });
+
+  test("a small quality gain does not justify ten times the cost", () => {
+    const sel = selectByObjectives("baseline", base, [c("pricey", 0.9, 20, 200)]);
+    expect(sel.winner).toBe("baseline");
+  });
+
+  test("savings are relative: the unit of cost does not decide", () => {
+    // Half the cost at 10 % more latency, in dollars and in micro-dollars.
+    for (const unit of [1, 1e-6]) {
+      const sel = selectByObjectives("baseline", v(0.8, 2 * unit, 2000), [
+        c("cheap", 0.8, unit, 2200),
+        c("fast", 0.8, 2 * unit, 1800),
+      ]);
+      expect(sel.winner).toBe("cheap");
+    }
+  });
+
+  test("objectives that were not selected do not count", () => {
+    const slowButCheap = [c("slow", 0.8, 1, 2000)];
+    expect(selectByObjectives("baseline", base, slowButCheap).winner).toBe("baseline");
+    const costOnly = selectByObjectives("baseline", base, slowButCheap, {
+      objectives: ["quality", "cost"],
     });
-    expect(scaled.winner).toBe("x");
+    expect(costOnly.winner).toBe("slow");
+    // Ignoring latency, the candidate dominates the baseline.
+    expect(costOnly.front.map((x) => x.label)).toEqual(["slow"]);
+  });
+
+  test("minImprovement keeps noise from changing the flow", () => {
+    const noise = [c("noise", 0.81, 1.98, 199)];
+    expect(selectByObjectives("baseline", base, noise).winner).toBe("baseline");
+    expect(
+      selectByObjectives("baseline", base, noise, { minImprovement: 0 }).winner,
+    ).toBe("noise");
+  });
+
+  test("a free baseline: any cost counts as doubling", () => {
+    const free = v(0.8, 0, 200);
+    expect(selectByObjectives("baseline", free, [c("paid", 0.95, 0.01, 200)]).winner).toBe(
+      "baseline",
+    );
+    expect(selectByObjectives("baseline", free, [c("free", 0.95, 0, 200)]).winner).toBe("free");
   });
 
   test("empty candidate list: baseline wins, nothing rejected", () => {

@@ -56,6 +56,7 @@ function makeFakeOptimizer(): FlowOptimizer & {
     runCalls,
     startCalls,
     promoteCalls,
+    setCandidateRelease() {},
     async run(config) {
       runCalls.push(config);
       return makeRun({ status: "done" });
