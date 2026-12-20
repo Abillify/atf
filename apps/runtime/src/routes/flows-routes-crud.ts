@@ -463,6 +463,13 @@ export function registerFlowCrudRoutes(router: Hono, fc: FlowsContext): void {
         400,
       );
     }
+    const refusal = fc.ifcRefusal(source);
+    if (refusal !== undefined) {
+      return ctx.json(
+        { error: { message: refusal, type: "information_flow_violation" }, validation },
+        400,
+      );
+    }
     // Publishing over a same-id file flow takes precedence over it — record
     // that in the audit trail and response so the override is never silent
     // (ADR 0034).

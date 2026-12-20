@@ -18,6 +18,8 @@ import type { Hono } from "hono";
 import { IfcProofSchema } from "../compliance/ifc/analyze.js";
 import { proveFlowFromContext } from "../compliance/ifc/load-gate.js";
 import { ifcProofContentDigest, signIfcProof } from "../compliance/ifc/sign.js";
+import { computeFlowDigest } from "../graph/flow-revision.js";
+import type { FlowDefinition } from "../types/flow.js";
 import type { FlowsContext } from "./flows-context.js";
 
 export function registerFlowIfcProofRoutes(router: Hono, fc: FlowsContext): void {
@@ -59,7 +61,13 @@ export function registerFlowIfcProofRoutes(router: Hono, fc: FlowsContext): void
         501,
       );
     }
-    const proof = proveFlowFromContext(facts, flow);
+    // Online flows are stored in source form. The analysis needs what runs, so
+    // model shortcuts and includes are expanded first; the digest stays the one
+    // of the stored revision, which the AI-BOM and release receipts name too.
+    const proof = {
+      ...proveFlowFromContext(facts, fc.expandForValidation(flow) as FlowDefinition),
+      flowDigest: computeFlowDigest(flow),
+    };
     // Defensive: the analysis output must satisfy the published schema.
     const parsed = IfcProofSchema.safeParse(proof);
     if (!parsed.success) {

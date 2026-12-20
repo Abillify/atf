@@ -76,8 +76,18 @@ releases:
   provider configuration); a proof that releases classes through approval
   rules is refused under `enforce` while the approval gate is inactive. A
   policy hot-reload re-checks every flow, and a flow that was registered
-  under a looser policy is un-registered when the policy tightens. Default
-  `off` — no behaviour change without the policy field.
+  under a looser policy is un-registered when the policy tightens. Online
+  flows are refused at publish, rollback and simulation
+  (`information_flow_violation`), and execution admission refuses every other
+  violating definition: canary and A/B versions, Studio test runs, optimizer
+  variants. Default `off` — no behaviour change without the policy field.
+- **Runtime** (ADR 0077, amendment): the proof covers every model a node can
+  call (classifier, plan, agent harness, pools, cascades, plugin node types)
+  and the deployment's `DEFAULT_LLM`, `FALLBACK_LLM` and `FALLBACK_CHAIN`,
+  which `flows prove-flow` reads from the environment. It also follows the
+  edges a flow file does not draw (parallel retrieval, harness targets,
+  fallback nodes, loops) and collections read through tools. Before, such
+  flows could be reported as `holds` although a forbidden class reached a sink.
 - **Runtime** (ADR 0077): the governance posture report gains the
   `information_flow` check (WS23-T13): ok under `enforce` with no refusals,
   warn for `off`/`warn` modes or while the load gate refuses flows. Scored

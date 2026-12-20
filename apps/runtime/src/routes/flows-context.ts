@@ -14,7 +14,11 @@ import type { FlowStore } from "../graph/flow-store.js";
 import type { DbFlowSource } from "../graph/flow-registry-composite.js";
 import type { StudioTestRegistry } from "../graph/flow-registry-studio.js";
 import type { CompliancePolicy } from "../compliance/policy-schema.js";
-import type { IfcLoadGateContext } from "../compliance/ifc/load-gate.js";
+import type { FlowDefinition } from "../types/flow.js";
+import {
+  createIfcLoadGate,
+  type IfcLoadGateContext,
+} from "../compliance/ifc/load-gate.js";
 import type { SimulationDeps } from "../graph/graph-engine/simulate.js";
 import type { AbManager } from "../graph/flow-ab.js";
 import type { AppConfig } from "../config/index.js";
@@ -133,6 +137,8 @@ export interface FlowsContext {
   authRequired: boolean;
   sourceDir: string | undefined;
   expandForValidation: (def: unknown) => unknown;
+  /** Why the information-flow policy refuses `def` (ADR 0077); undefined = it does not. */
+  ifcRefusal: (def: FlowDefinition) => string | undefined;
   operatorAuth: OperatorAuthorizer;
   logger: import("../observability/logger.js").Logger | undefined;
   guard: (
@@ -176,6 +182,14 @@ export function createFlowsContext(deps: FlowsRouterDeps): FlowsContext {
    */
   const expandForValidation = (def: unknown): unknown =>
     sourceDir !== undefined ? expandFlowSource(def, sourceDir) : def;
+  const ifcRefusal = (def: FlowDefinition): string | undefined => {
+    const facts = getIfcFacts?.();
+    if (facts === undefined) return undefined;
+    const verdict = createIfcLoadGate(facts).check(
+      expandForValidation(def) as FlowDefinition,
+    );
+    return verdict.blocked ? verdict.reason : undefined;
+  };
   const operatorAuth =
     deps.operatorAuth ?? createOperatorAuthorizer({ authRequired });
   const logger = deps.logger;
@@ -264,6 +278,7 @@ export function createFlowsContext(deps: FlowsRouterDeps): FlowsContext {
     authRequired,
     sourceDir,
     expandForValidation,
+    ifcRefusal,
     operatorAuth,
     logger,
     guard,

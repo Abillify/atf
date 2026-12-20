@@ -16,23 +16,18 @@
  * de-duplicated), which is what lets the proof be digest-bound and the
  * determinism test in WS23-T06 pass.
  *
- * What counts as a source / sink was verified in WS23-T02 against
- * `docs/FLOWS.md`, `graph/node-type-catalog.ts` and the node handlers:
+ * What counts as a source / sink per node lives in `node-facts.ts`. In short:
  *
- *   - `llm`      — provider sink (`llm.provider`, plus `overrides[].llm`);
- *                  tool sinks for `tools`, `overrides[].tools` and
- *                  `config.codeMode.tools` (the sandbox RPC bridge, ADR 0048).
- *   - `tool`     — tool sinks for `tools` and `overrides[].tools`.
- *   - `retrieval`— a SOURCE (the collection's chunks enter the flow); the
- *                  platform vector store is not an egress sink.
- *   - `memory`   — a SOURCE (recall-only; `graph/handlers/memory.ts` never
- *                  writes). Durable writes happen in `assistant-learn`.
- *   - `assistant-learn` — a MEMORY SINK (durable preference/turn writes).
- *   - `parallel` — fan-out/merge: expanded into per-child edges (no sink of its
- *                  own; `ragProfiles` collections are recorded as sources).
- *   - `agent-harness` — delegation to `config.allowlist` nodes of the SAME flow
- *                  (internal, not an A2A sink); expanded conservatively.
- *   - `trigger`  — inbound (webhook/scheduler); no outbound field exists today.
+ *   - Provider sinks: every node that can call a model — `llm`, `classifier`,
+ *     `plan`, the `agent-harness` planner and narrator, the RAG compression of
+ *     `parallel`, and unknown (plugin) types — with every model it can fall
+ *     back to, the deployment's default and fallback models included.
+ *   - Tool sinks: the tools a node lists, plus the calls the runtime makes for
+ *     it outside the approval gate (`toolContext`, asset fetches).
+ *   - Sources: `retrieval`, `parallel` RAG profiles, and collections read
+ *     through search tools; `memory` and `assistant-context` recall memory.
+ *   - `assistant-learn` is a MEMORY SINK (durable preference/turn writes).
+ *   - `trigger` is inbound (webhook/scheduler); no outbound field exists.
  *
  * Sink kinds `external-agent` and `callback` are declared for forward
  * compatibility but are never produced: A2A is server-only
@@ -45,6 +40,12 @@
 
 import type { DataClass, FlowDefinition, FlowNode } from "../../types/flow.js";
 import { parallelChildId } from "../../types/flow.js";
+import {
+  type IfcDeploymentModels,
+  nodeCollectionReads,
+  nodeProviders,
+  nodeTools,
+} from "./node-facts.js";
 
 /** The synthetic node id that represents the user request entering the flow. */
 export const IFC_INPUT_NODE = "input";
@@ -68,8 +69,19 @@ export interface IfcSink {
 export interface IfcSource {
   nodeId: string;
   kind: "input" | "retrieval" | "memory-read";
-  /** Collection name for retrieval sources; undefined otherwise. */
+  /**
+   * Collection name for retrieval sources. Absent on a retrieval source =
+   * chosen at run time, so it may be any collection.
+   */
   collection?: string;
+}
+
+/** A sink attached to the node that can write to it. */
+export interface IfcGraphSink {
+  nodeId: string;
+  sink: IfcSink;
+  /** Called by the runtime outside the approval gate: no approval releases it. */
+  ungated?: true;
 }
 
 /** A node in the normalised graph (analysis only needs id + type). */
@@ -96,7 +108,9 @@ export interface IfcGraph {
   /** Sources, sorted by (nodeId, kind, collection). */
   sources: IfcSource[];
   /** Sinks, sorted by (nodeId, kind, ref). */
-  sinks: Array<{ nodeId: string; sink: IfcSink }>;
+  sinks: IfcGraphSink[];
+  /** Nodes that can run on the deployment's default or fallback models. */
+  deploymentModelNodes: string[];
 }
 
 /** Collect unique, trimmed, sorted strings from any number of optional lists. */
@@ -113,102 +127,48 @@ function collectStrings(lists: Array<readonly unknown[] | undefined>): string[] 
   return [...out].sort();
 }
 
-/**
- * Every tool ref a node may invoke: its static `tools`, the `tools` of any
- * `overrides` entry, and — for `llm` nodes — `config.codeMode.tools` when code
- * mode is enabled (the sandbox calls these over the RPC bridge, ADR 0048).
- */
-function nodeToolRefs(node: FlowNode): string[] {
-  const overrideTools = (node.overrides ?? []).map((o) => o.tools);
-  const codeModeTools = readCodeModeTools(node.config);
-  return collectStrings([node.tools, ...overrideTools, codeModeTools]);
-}
-
-/** Read `config.codeMode.tools` when `enabled === true` (mirrors code-mode.ts). */
-function readCodeModeTools(
-  config: Record<string, unknown> | undefined,
-): readonly unknown[] | undefined {
-  const raw = config?.["codeMode"];
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return undefined;
-  }
-  const record = raw as Record<string, unknown>;
-  if (record["enabled"] !== true) return undefined;
-  return Array.isArray(record["tools"]) ? record["tools"] : undefined;
-}
-
-/** Every provider a node may call: `llm.provider` plus `overrides[].llm`. */
-function nodeProviders(node: FlowNode): string[] {
-  const providers: string[] = [];
-  if (node.llm?.provider) providers.push(node.llm.provider);
-  for (const o of node.overrides ?? []) {
-    if (o.llm?.provider) providers.push(o.llm.provider);
-  }
-  return [...new Set(providers)].sort();
-}
-
-/** The collection a `retrieval` node reads (`config.collection`). */
-function retrievalCollection(node: FlowNode): string | undefined {
-  const c = node.config?.["collection"];
-  return typeof c === "string" && c.trim().length > 0 ? c.trim() : undefined;
-}
-
-/**
- * Collections a `parallel` node's `config.ragProfiles` may retrieve from
- * (`profiles.*` and `shared`). Defensive: malformed shapes yield nothing.
- */
-function ragProfileCollections(node: FlowNode): string[] {
-  const profiles = node.config?.["ragProfiles"];
-  if (typeof profiles !== "object" || profiles === null) return [];
-  const record = profiles as Record<string, unknown>;
-  const found = new Set<string>();
-  const addSources = (sources: unknown): void => {
-    if (!Array.isArray(sources)) return;
-    for (const s of sources) {
-      if (typeof s === "object" && s !== null) {
-        const col = (s as Record<string, unknown>)["collection"];
-        if (typeof col === "string" && col.trim().length > 0) {
-          found.add(col.trim());
-        }
-      }
-    }
-  };
-  const named = record["profiles"];
-  if (typeof named === "object" && named !== null) {
-    for (const list of Object.values(named as Record<string, unknown>)) {
-      addSources(list);
-    }
-  }
-  addSources(record["shared"]);
-  return [...found].sort();
-}
-
 /** Child node ids of a `parallel` node. */
 function parallelChildren(node: FlowNode): string[] {
   return (node.parallelNodes ?? []).map((entry) => parallelChildId(entry));
 }
 
-/** Delegation targets of an `agent-harness` node (`config.allowlist`). */
-function harnessAllowlist(node: FlowNode): string[] {
+/**
+ * Nodes an `agent-harness` can run: its `config.allowlist` and the reviewer in
+ * `config.verification.target`, which is not on the allowlist.
+ */
+function harnessTargets(node: FlowNode): string[] {
   const raw = node.config?.["allowlist"];
-  return Array.isArray(raw) ? collectStrings([raw]) : [];
+  const verification = node.config?.["verification"] as
+    | { target?: unknown }
+    | null
+    | undefined;
+  return collectStrings([Array.isArray(raw) ? raw : [], [verification?.target]]);
 }
 
 /**
  * Build the normalised data-flow graph for a loaded flow definition.
  *
- * Expansion rules (all conservative — they only ever ADD flow, never remove
- * it, so the may-analysis stays sound):
+ * Expansion rules (they only ever ADD flow, never remove it, so the
+ * may-analysis stays sound; they are applied until nothing changes, so the
+ * order of nodes in the file does not matter):
  *
- *   - `parallel` P with children C: incoming edges to P are rerouted to each
- *     child, outgoing edges from P are reachable from each child (fan-out +
- *     merge). P itself leaves the main path (it has no sink).
- *   - `agent-harness` H with allowlist T: keep H's own edges, add H→t for each
- *     delegated target, and make each target reach H's successors (the
- *     delegated result flows downstream).
- *   - A synthetic INPUT node points at every node with no incoming edge.
+ *   - `parallel` P with children C: whatever reaches P reaches each child, and
+ *     each child reaches P's successors. P keeps its own edges because its RAG
+ *     results flow to the successors too. The children do NOT get P's RAG
+ *     results: the handler runs both side by side on the same input state.
+ *   - `agent-harness` H with targets T: H→t and t→H. Every finding goes back
+ *     into the harness state, so it reaches the planner, every later target
+ *     and H's successors.
+ *   - `config.fallbackNodeId` F of node N: F runs in N's place, so N→F and
+ *     F reaches N's successors.
+ *   - The synthetic INPUT node points at every entry. A cycle without a free
+ *     entry, or any other node the walk does not reach, gets an INPUT edge of
+ *     its own: a node that runs sees the user request.
  */
-export function buildIfcGraph(flow: FlowDefinition): IfcGraph {
+export function buildIfcGraph(
+  flow: FlowDefinition,
+  models?: IfcDeploymentModels,
+): IfcGraph {
   const nodeById = new Map<string, FlowNode>();
   for (const node of flow.nodes) {
     if (!nodeById.has(node.id)) nodeById.set(node.id, node);
@@ -216,59 +176,79 @@ export function buildIfcGraph(flow: FlowDefinition): IfcGraph {
 
   // Seed edges from the definition, dropping any endpoint that is unknown
   // (the parser rejects these, but the graph must not invent nodes).
-  const edgeSet = new Set<string>();
-  const addEdge = (from: string, to: string): void => {
-    if (from === to) return;
-    if (!nodeById.has(from) || !nodeById.has(to)) return;
-    edgeSet.add(`${from}\u0000${to}`);
+  const successors = new Map<string, Set<string>>([[IFC_INPUT_NODE, new Set()]]);
+  for (const id of nodeById.keys()) successors.set(id, new Set());
+  const addEdge = (from: string, to: string): boolean => {
+    const targets = successors.get(from);
+    if (from === to || targets === undefined || !nodeById.has(to) || targets.has(to)) {
+      return false;
+    }
+    targets.add(to);
+    return true;
   };
-  for (const edge of flow.edges) {
-    addEdge(edge.source, edge.target);
-  }
+  for (const edge of flow.edges) addEdge(edge.source, edge.target);
 
-  // Expand parallel and agent-harness nodes.
-  const incoming = (id: string): string[] =>
-    [...edgeSet]
-      .map((e) => e.split("\u0000"))
-      .filter(([, to]) => to === id)
-      .map(([from]) => from);
-  const outgoing = (id: string): string[] =>
-    [...edgeSet]
-      .map((e) => e.split("\u0000"))
-      .filter(([from]) => from === id)
-      .map(([, to]) => to);
-
+  // Nodes another node runs. They are not entries of their own.
+  const children = new Map<string, string[]>();
+  const targets = new Map<string, string[]>();
+  const fallbacks = new Map<string, string>();
+  const inline = new Set<string>();
   for (const node of nodeById.values()) {
-    if (node.type === "parallel") {
-      const children = parallelChildren(node).filter((c) => nodeById.has(c));
-      if (children.length === 0) continue;
-      const ins = incoming(node.id);
-      const outs = outgoing(node.id);
-      for (const e of [...edgeSet]) {
-        const [from, to] = e.split("\u0000");
-        if (to === node.id || from === node.id) edgeSet.delete(e);
-      }
-      for (const child of children) {
-        for (const from of ins) addEdge(from, child);
-        for (const to of outs) addEdge(child, to);
-      }
-    } else if (node.type === "agent-harness") {
-      const targets = harnessAllowlist(node).filter((t) => nodeById.has(t));
-      const outs = outgoing(node.id);
-      for (const target of targets) {
-        addEdge(node.id, target);
-        for (const to of outs) addEdge(target, to);
-      }
+    if (node.type === "parallel") children.set(node.id, parallelChildren(node));
+    if (node.type === "agent-harness") targets.set(node.id, harnessTargets(node));
+    const fallback = node.config?.["fallbackNodeId"];
+    if (typeof fallback === "string") fallbacks.set(node.id, fallback);
+    for (const id of [
+      ...(children.get(node.id) ?? []),
+      ...(targets.get(node.id) ?? []),
+      ...(typeof fallback === "string" ? [fallback] : []),
+    ]) {
+      if (id !== node.id) inline.add(id);
     }
   }
+  const hasIncoming = new Set([...successors.values()].flatMap((s) => [...s]));
+  for (const id of nodeById.keys()) {
+    if (!hasIncoming.has(id) && !inline.has(id)) addEdge(IFC_INPUT_NODE, id);
+  }
 
-  // Entry nodes = no incoming edge (after expansion).
-  const hasIncoming = new Set<string>(
-    [...edgeSet].map((e) => e.split("\u0000")[1] as string),
-  );
-  const entries = [...nodeById.keys()].filter((id) => !hasIncoming.has(id));
-  for (const entry of entries) {
-    edgeSet.add(`${IFC_INPUT_NODE}\u0000${entry}`);
+  const expand = (): void => {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      const add = (from: string, to: string): void => {
+        if (addEdge(from, to)) changed = true;
+      };
+      for (const [owner, ids] of children) {
+        for (const child of ids) {
+          for (const [from, outs] of successors) if (outs.has(owner)) add(from, child);
+          for (const to of successors.get(owner) ?? []) add(child, to);
+        }
+      }
+      for (const [owner, ids] of targets) {
+        for (const target of ids) {
+          add(owner, target);
+          add(target, owner);
+        }
+      }
+      for (const [owner, fallback] of fallbacks) {
+        add(owner, fallback);
+        for (const to of successors.get(owner) ?? []) add(fallback, to);
+      }
+    }
+  };
+  expand();
+
+  const reached = (): Set<string> => {
+    const seen = new Set([IFC_INPUT_NODE]);
+    for (const id of seen) for (const to of successors.get(id) ?? []) seen.add(to);
+    return seen;
+  };
+  let seen = reached();
+  for (const id of nodeById.keys()) {
+    if (seen.has(id)) continue;
+    addEdge(IFC_INPUT_NODE, id);
+    expand();
+    seen = reached();
   }
 
   // Nodes: real nodes + the synthetic INPUT node.
@@ -277,11 +257,8 @@ export function buildIfcGraph(flow: FlowDefinition): IfcGraph {
     ...[...nodeById.values()].map((n) => ({ id: n.id, type: n.type })),
   ].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
-  const edges: IfcEdge[] = [...edgeSet]
-    .map((e) => {
-      const [from, to] = e.split("\u0000");
-      return { from: from as string, to: to as string };
-    })
+  const edges: IfcEdge[] = [...successors]
+    .flatMap(([from, outs]) => [...outs].map((to) => ({ from, to })))
     .sort((a, b) =>
       a.from === b.from
         ? a.to < b.to
@@ -299,19 +276,11 @@ export function buildIfcGraph(flow: FlowDefinition): IfcGraph {
     { nodeId: IFC_INPUT_NODE, kind: "input" as const },
   ];
   for (const node of nodeById.values()) {
-    if (node.type === "retrieval") {
-      const collection = retrievalCollection(node);
-      sources.push(
-        collection
-          ? { nodeId: node.id, kind: "retrieval", collection }
-          : { nodeId: node.id, kind: "retrieval" },
-      );
-    } else if (node.type === "memory") {
+    if (node.type === "memory" || node.type === "assistant-context") {
       sources.push({ nodeId: node.id, kind: "memory-read" });
-    } else if (node.type === "parallel") {
-      for (const collection of ragProfileCollections(node)) {
-        sources.push({ nodeId: node.id, kind: "retrieval", collection });
-      }
+    }
+    for (const read of nodeCollectionReads(node)) {
+      sources.push({ nodeId: node.id, kind: "retrieval", ...read });
     }
   }
   sources.sort(
@@ -322,20 +291,22 @@ export function buildIfcGraph(flow: FlowDefinition): IfcGraph {
   );
 
   // Sinks.
-  const sinks: Array<{ nodeId: string; sink: IfcSink }> = [];
+  const sinks: IfcGraphSink[] = [];
+  const deploymentModelNodes: string[] = [];
   for (const node of nodeById.values()) {
-    if (node.type === "llm") {
-      for (const provider of nodeProviders(node)) {
-        sinks.push({ nodeId: node.id, sink: { kind: "provider", ref: provider } });
-      }
-      for (const tool of nodeToolRefs(node)) {
-        sinks.push({ nodeId: node.id, sink: { kind: "tool", ref: tool } });
-      }
-    } else if (node.type === "tool") {
-      for (const tool of nodeToolRefs(node)) {
-        sinks.push({ nodeId: node.id, sink: { kind: "tool", ref: tool } });
-      }
-    } else if (node.type === "assistant-learn") {
+    const { providers, usesDeploymentModels } = nodeProviders(node, models);
+    if (usesDeploymentModels) deploymentModelNodes.push(node.id);
+    for (const ref of providers) {
+      sinks.push({ nodeId: node.id, sink: { kind: "provider", ref } });
+    }
+    for (const { ref, ungated } of nodeTools(node)) {
+      sinks.push({
+        nodeId: node.id,
+        sink: { kind: "tool", ref },
+        ...(ungated === true ? { ungated } : {}),
+      });
+    }
+    if (node.type === "assistant-learn") {
       sinks.push({ nodeId: node.id, sink: { kind: "memory", ref: node.id } });
     }
   }
@@ -353,6 +324,7 @@ export function buildIfcGraph(flow: FlowDefinition): IfcGraph {
     edges,
     sources,
     sinks,
+    deploymentModelNodes: deploymentModelNodes.sort(),
   };
 }
 

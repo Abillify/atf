@@ -38,6 +38,7 @@ import {
   type IfcToolInfo,
 } from "./analyze.js";
 import { buildIfcGraph } from "./graph.js";
+import type { IfcDeploymentModels } from "./node-facts.js";
 
 export interface ProveFlowInput {
   /** The resolved flow definition (what the runtime would register). */
@@ -55,6 +56,11 @@ export interface ProveFlowInput {
   localProviders?: ReadonlySet<string>;
   /** Provider → configured region, for residency checks. */
   providerRegions?: Record<string, string>;
+  /**
+   * The deployment's default and fallback models. Absent = not known: a node
+   * without a model of its own is then an unresolved provider (fail safe).
+   */
+  deploymentModels?: IfcDeploymentModels;
   /** Injectable clock for deterministic tests. */
   createdAt?: string;
 }
@@ -147,7 +153,7 @@ export function proveFlow(input: ProveFlowInput): IfcProof {
     input.globalApprovalPatterns ?? [],
   );
   const proof = analyzeIfc({
-    graph: buildIfcGraph(input.flow),
+    graph: buildIfcGraph(input.flow, input.deploymentModels),
     flowDigest: input.flowDigest,
     ...(input.policy !== undefined ? { policy: input.policy } : {}),
     tools: input.tools ?? [],

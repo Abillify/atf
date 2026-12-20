@@ -19,7 +19,9 @@
  *     `flows prove-flow` computes when the deployment env is empty, and it is
  *     the fail-safe reading of each flow file alone.
  *  2. EXAMPLE STACK — the inputs `deploy/examples/compose.yaml` actually sets:
- *     `APPROVAL_REQUIRE_TOOLS=gate/ticket_create` and `PII_VAULT_ENABLED=true`.
+ *     `APPROVAL_REQUIRE_TOOLS=gate/ticket_create` and `PII_VAULT_ENABLED=true`,
+ *     plus the annotation ATF Search serves for `retrieve_evidence`
+ *     (`SEARCH_TOOL_ANNOTATIONS` in `apps/search/src/handlers/mcp.ts`).
  *
  * Expected violations under BARE (exactly these, no others):
  *
@@ -37,6 +39,10 @@
  *    (`config.requiresApproval`), so it stays declassified in both scenarios;
  *    the READ tool is never gated anywhere, and only the stack's PII vault
  *    (tokenization before the model/tool sees the value) releases it.
+ *    `file_ticket`→`vectorsearch/retrieve_evidence` is the evidence lookup of
+ *    `config.toolContext`: the runtime sends the ticket arguments to it without
+ *    asking anybody, so neither an approval nor the vault releases it. It is
+ *    fine only because ATF Search declares the tool read-only.
  *
  * Under the EXAMPLE STACK all example flows hold — which is the shipped
  * promise: the examples are compliant with the stack that ships next to them.
@@ -55,7 +61,7 @@ import {
 import { clearTemplateRegistryCache } from "../../graph/flow-parser/template-registry.js";
 import { isTemplateFileName } from "../../graph/flow-parser/template.js";
 import { computeFlowDigest } from "../../graph/flow-revision.js";
-import type { IfcProof } from "../ifc/analyze.js";
+import type { IfcProof, IfcToolInfo } from "../ifc/analyze.js";
 import { proveFlow } from "../ifc/prove-flow.js";
 import { isFlowFileExtension } from "../../util/parse-flow-file.js";
 
@@ -112,6 +118,8 @@ interface Deployment {
   globalApprovalPatterns: readonly string[];
   /** `PII_VAULT_ENABLED` of the deployment. */
   piiVaultEnabled: boolean;
+  /** Tools of the live inventory; a tool not listed counts as egress. */
+  tools?: readonly IfcToolInfo[];
 }
 
 const BARE: Deployment = { globalApprovalPatterns: [], piiVaultEnabled: false };
@@ -119,6 +127,12 @@ const BARE: Deployment = { globalApprovalPatterns: [], piiVaultEnabled: false };
 const EXAMPLE_STACK: Deployment = {
   globalApprovalPatterns: ["gate/ticket_create"],
   piiVaultEnabled: true,
+  tools: [
+    {
+      id: "vectorsearch/retrieve_evidence",
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+  ],
 };
 
 function proveDir(dir: string, deployment: Deployment): Map<string, IfcProof> {
@@ -130,9 +144,9 @@ function proveDir(dir: string, deployment: Deployment): Map<string, IfcProof> {
       proveFlow({
         flow,
         flowDigest: computeFlowDigest(flow),
-        // No tool inventory: every tool counts as egress (fail safe), which
+        // Without an inventory every tool counts as egress (fail safe), which
         // is also what the CLI does without --tools.
-        tools: [],
+        tools: deployment.tools ?? [],
         globalApprovalPatterns: deployment.globalApprovalPatterns,
         piiVault: {
           enabled: deployment.piiVaultEnabled,
@@ -200,6 +214,7 @@ describe("example flows through the IFC analysis (deploy/examples/flows)", () =>
       "act->gate/ticket_create",
     ]);
     expect(violatedSinks(mustProof(proofs, "cb-approval-write-tool"))).toEqual([
+      "file_ticket->vectorsearch/retrieve_evidence",
       "look_up->gate/ticket_lookup",
     ]);
     // Every violation carries personal data and a witness path (ADR 0077 §6).
@@ -259,6 +274,7 @@ describe("example flows through the IFC analysis (deploy/examples/flows)", () =>
       "assist->gate/ticket_lookup",
     ]);
     expect(violatedSinks(mustProof(proofs, "cb-approval-write-tool"))).toEqual([
+      "file_ticket->vectorsearch/retrieve_evidence",
       "look_up->gate/ticket_lookup",
     ]);
   });

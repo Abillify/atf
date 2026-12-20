@@ -94,6 +94,15 @@ export function registerFlowOpsRoutes(router: Hono, fc: FlowsContext): void {
           : DEFAULT_MAX_COST_USD,
       ),
     );
+    // A simulation runs the draft against real snapshots without going through
+    // execution admission, so the information-flow policy is checked here.
+    const refusal = fc.ifcRefusal(rec.draft);
+    if (refusal !== undefined) {
+      return ctx.json(
+        { error: { message: refusal, type: "information_flow_violation" } },
+        400,
+      );
+    }
 
     try {
       const report = await simulateFlow(
@@ -168,6 +177,17 @@ export function registerFlowOpsRoutes(router: Hono, fc: FlowsContext): void {
       );
     }
     try {
+      const target = (await fc.store.listVersions(id)).find(
+        (v) => v.version === body.version,
+      );
+      const refusal =
+        target !== undefined ? fc.ifcRefusal(target.definition) : undefined;
+      if (refusal !== undefined) {
+        return ctx.json(
+          { error: { message: refusal, type: "information_flow_violation" } },
+          400,
+        );
+      }
       const record = await fc.store.rollback(id, body.version, actor.name);
       await fc.dbSource?.refresh();
       // A rollback re-publishes online, keeping a same-id file flow shadowed —

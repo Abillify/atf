@@ -199,3 +199,48 @@ own trust story.
 - Experimental until the reference deployment (WS-20) carries a proof: a row
   under Experimental in `docs/STABILITY.md` and a `## [Unreleased]` CHANGELOG
   entry accompany the implementation tasks, not this ADR.
+
+## Amendment 2026-12-20: what the graph has to contain
+
+A review found flows for which the proof said `holds` although a forbidden
+class reached a sink. The lattice and the fixpoint were right; the graph they
+ran on was incomplete. The claim "no false negatives" therefore depends on
+these rules, which the implementation now follows
+(`compliance/ifc/node-facts.ts`, `compliance/ifc/graph.ts`; every rule has a
+case in `ifc-soundness.test.ts`):
+
+1. **Every model a node can call is a provider sink**, not only `node.llm` of
+   an `llm` node: classifier, plan and agent-harness models, pool candidates,
+   cascade, summariser, compression and media models, and models of node types
+   registered by a plugin. Model configurations are recognised by shape, so a
+   new model field is covered without touching the analysis.
+2. **Models the flow file does not name** come from the deployment:
+   `DEFAULT_LLM` for a node without a model, `FALLBACK_LLM` and
+   `FALLBACK_CHAIN` for nodes that can fall back. If the model cannot be
+   determined, the sink is `unresolved-model` and a forbidden class reaching it
+   is a violation. A proof computed with these values names them in
+   `runtimePreconditions`.
+3. **Edges nobody drew are still edges**: a `parallel` node passes its own
+   retrieval results on next to its children; an agent harness receives every
+   result back and can hand it to any other target, including the verifier; a
+   `fallbackNodeId` runs with the input of the failed node; a loop without a
+   free entry still receives the user request.
+4. **Collections read through tools are sources**, like those of a `retrieval`
+   node. A collection that is only chosen at run time may be any annotated one.
+5. **A call that does not pass the approval gate cannot be released by it.**
+   `config.toolContext` lookups and asset fetches run without asking anybody,
+   so neither an approver rule nor the PII vault declassifies them.
+
+**Enforcement covers every way a definition becomes runnable.** The load gate
+only sees flow files. Under `enforce`, online flows are refused at publish,
+rollback and simulation (400 `information_flow_violation`), and execution
+admission refuses every remaining case (403 `compliance`): online flows, canary
+and A/B versions, Studio test runs and optimizer variants. A violating online
+flow appears in the load-failure ledger as `online:<id>`. It stays registered,
+because dropping it would silently serve an older file flow with the same id.
+
+**Outside the model.** Models the deployment runs next to a flow — input
+guardrail, groundedness judge, memory extraction, image description, the canary
+and optimizer judges — are not nodes of the flow graph. The proof says nothing
+about them; their providers have to be approved for the same data classes
+separately.

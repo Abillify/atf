@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import {
   ifcProofContentDigest,
@@ -31,7 +31,15 @@ const cli = join(import.meta.dir, "..", "cli.ts");
 async function runCli(
   ...argv: string[]
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  return runCliWithEnv({}, ...argv);
+}
+
+async function runCliWithEnv(
+  env: Record<string, string>,
+  ...argv: string[]
+): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   const proc = Bun.spawn(["bun", "run", cli, ...argv], {
+    env: { ...process.env, DEFAULT_LLM: "", FALLBACK_LLM: "", FALLBACK_CHAIN: "", ...env },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -224,4 +232,61 @@ describe("flows prove-flow: --out and --signing-key-file", () => {
       ifcProofContentDigest(proof),
     );
   });
+});
+
+describe("flows prove-flow: models of the deployment", () => {
+  const NO_MODEL = [
+    "id: prove-me",
+    "name: Prove me",
+    "dataClasses: [confidential]",
+    "nodes:",
+    "  - id: answer",
+    "    type: llm",
+    "edges: []",
+    "",
+  ].join("\n");
+  const CLOUD = '{"provider":"openai","model":"gpt"}';
+  const LOCAL = '{"provider":"ollama","model":"local"}';
+
+  function setup(): string {
+    writeFlow("prove-me.yaml", NO_MODEL);
+    const policy = join(flowsDir, "..", `${basename(flowsDir)}-policy.yaml`);
+    writeFileSync(
+      policy,
+      'version: "1"\ndataRules:\n  - dataClass: confidential\n    allowedProviders:\n      - provider: ollama\n',
+    );
+    return policy;
+  }
+
+  async function verdict(env: Record<string, string>): Promise<{ code: number; refs: string[] }> {
+    const policy = setup();
+    try {
+      const { stdout, exitCode } = await runCliWithEnv(
+        env, "flows", "prove-flow", "prove-me", "--flows-dir", flowsDir, "--policy", policy,
+      );
+      const refs = exitCode === 2
+        ? []
+        : (JSON.parse(stdout) as IfcProof).sinks
+            .filter((s) => s.status === "violated")
+            .map((s) => s.sink.ref);
+      return { code: exitCode, refs };
+    } finally {
+      rmSync(policy, { force: true });
+    }
+  }
+
+  it("uses DEFAULT_LLM for a node without a model", async () => {
+    expect(await verdict({ DEFAULT_LLM: CLOUD })).toEqual({ code: 1, refs: ["openai"] });
+    expect(await verdict({ DEFAULT_LLM: LOCAL })).toEqual({ code: 0, refs: [] });
+  }, 30_000);
+
+  it("includes FALLBACK_LLM and FALLBACK_CHAIN", async () => {
+    for (const env of [{ FALLBACK_LLM: CLOUD }, { FALLBACK_CHAIN: `[${CLOUD}]` }]) {
+      expect(await verdict({ DEFAULT_LLM: LOCAL, ...env })).toEqual({ code: 1, refs: ["openai"] });
+    }
+  }, 30_000);
+
+  it("rejects a malformed value instead of ignoring it", async () => {
+    expect((await verdict({ DEFAULT_LLM: "{nope" })).code).toBe(2);
+  }, 30_000);
 });

@@ -29,6 +29,15 @@ import type { FlowRegistry } from "./flow-parser.js";
 import type { FlowStore } from "./flow-store.js";
 import type { Logger } from "../observability/logger.js";
 import { materializeFlowSource } from "./flow-parser.js";
+import {
+  clearFlowLoadFailure,
+  getFlowLoadFailures,
+  recordFlowLoadFailure,
+} from "./flow-parser/validate.js";
+import type { IfcLoadGate } from "../compliance/ifc/load-gate.js";
+
+/** Ledger name prefix of flows that come from the online store. */
+const ONLINE_PREFIX = "online:";
 
 /**
  * Online flows are stored in the editor's SOURCE form (model shortcuts,
@@ -72,6 +81,7 @@ class DbFlowSourceImpl implements DbFlowSource {
     private readonly store: FlowStore,
     private readonly logger?: Logger,
     private readonly flowsDir?: string,
+    private readonly ifcGate?: () => IfcLoadGate | undefined,
   ) {}
 
   get(id: string): FlowDefinition | undefined {
@@ -91,10 +101,37 @@ class DbFlowSourceImpl implements DbFlowSource {
           materializeStoredFlow(f, this.flowsDir, this.logger),
         ]),
       );
+      this.checkInformationFlow();
     } catch (err) {
       this.logger?.warn("Failed to refresh online flow snapshot", {
         error: err instanceof Error ? err.message : String(err),
       });
+    }
+  }
+
+  /**
+   * Reports online flows the information-flow policy refuses (ADR 0077) in the
+   * same load-failure ledger as flow files, so readiness and the posture
+   * report see them. The refusal itself happens at execution admission. The
+   * flow stays in the snapshot on purpose: dropping it would silently serve an
+   * older file flow with the same id instead.
+   */
+  private checkInformationFlow(): void {
+    const gate = this.ifcGate?.();
+    const refused = new Set<string>();
+    if (gate !== undefined) {
+      for (const flow of this.snapshot.values()) {
+        const verdict = gate.check(flow);
+        if (!verdict.blocked) continue;
+        refused.add(`${ONLINE_PREFIX}${flow.id}`);
+        recordFlowLoadFailure(
+          `${ONLINE_PREFIX}${flow.id}`,
+          verdict.reason ?? "IFC analysis blocked this flow",
+        );
+      }
+    }
+    for (const { file } of getFlowLoadFailures()) {
+      if (file.startsWith(ONLINE_PREFIX) && !refused.has(file)) clearFlowLoadFailure(file);
     }
   }
 
@@ -119,8 +156,10 @@ export function createDbFlowSource(
   logger?: Logger,
   /** Flows directory for shortcut/prompt-include expansion (read-only). */
   flowsDir?: string,
+  /** Live information-flow gate (ADR 0077); absent = not checked. */
+  ifcGate?: () => IfcLoadGate | undefined,
 ): DbFlowSource {
-  return new DbFlowSourceImpl(store, logger, flowsDir);
+  return new DbFlowSourceImpl(store, logger, flowsDir, ifcGate);
 }
 
 /**

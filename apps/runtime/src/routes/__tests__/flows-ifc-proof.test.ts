@@ -25,6 +25,9 @@ import {
   MLDSA65_ALG,
   parseEvidencePqSigningKey,
 } from "../../observability/evidence-key-pq.js";
+import { computeFlowDigest } from "../../graph/flow-revision.js";
+import { InMemoryFlowStore } from "../../graph/flow-store.js";
+import type { CompliancePolicy } from "../../compliance/policy-schema.js";
 import type { FlowRegistry } from "../../graph/flow-parser.js";
 import type { FlowDefinition } from "../../types/flow.js";
 
@@ -260,5 +263,75 @@ describe("GET /admin/flows/:id/ifc-proof", () => {
       "/admin/flows/ifc-auth/ifc-proof?token=secret-token",
     );
     expect(withToken.status).toBe(200);
+  });
+});
+
+describe("online flows under `enforcement: enforce`", () => {
+  const JSON_HEADERS = { "content-type": "application/json" };
+  const NO_FILES: FlowRegistry = { get: () => undefined, list: () => [] };
+  const enforcing = (mode: "off" | "enforce" = "enforce") =>
+    facts({
+      policy: {
+        version: "1",
+        informationFlow: { enforcement: mode },
+      } as unknown as CompliancePolicy,
+    });
+
+  async function expectRefused(res: Response): Promise<void> {
+    expect(res.status).toBe(400);
+    const doc = (await res.json()) as { error: { type: string; message: string } };
+    expect(doc.error.type).toBe("information_flow_violation");
+    expect(doc.error.message).toContain("crm/update");
+  }
+
+  test("publish refuses a violating draft and leaves the live version alone", async () => {
+    const flowStore = new InMemoryFlowStore();
+    await flowStore.saveDraft("on", localOnlyFlow("on"));
+    await flowStore.publish("on");
+    await flowStore.saveDraft("on", writeToolFlow("on"));
+    const a = app({ fileRegistry: NO_FILES, store: flowStore, getIfcFacts: () => enforcing() });
+    const publish = () =>
+      a.request("/flows/on/publish", {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: "{}",
+      });
+    await expectRefused(await publish());
+    expect((await flowStore.get("on"))?.version).toBe(1);
+
+    await flowStore.saveDraft("on", localOnlyFlow("on"));
+    expect((await publish()).status).toBe(200);
+  });
+
+  test("rollback refuses a version the policy does not allow any more", async () => {
+    const flowStore = new InMemoryFlowStore();
+    await flowStore.saveDraft("on", writeToolFlow("on"));
+    await flowStore.publish("on");
+    await flowStore.saveDraft("on", localOnlyFlow("on"));
+    await flowStore.publish("on");
+    let mode: "off" | "enforce" = "enforce";
+    const a = app({ fileRegistry: NO_FILES, store: flowStore, getIfcFacts: () => enforcing(mode) });
+    const rollback = () =>
+      a.request("/flows/on/rollback", {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ version: 1 }),
+      });
+    await expectRefused(await rollback());
+    expect((await flowStore.get("on"))?.version).toBe(2);
+    mode = "off";
+    expect((await rollback()).status).toBe(200);
+  });
+
+  test("the proof names the digest of the stored revision", async () => {
+    const flowStore = new InMemoryFlowStore();
+    const flow = localOnlyFlow("on");
+    await flowStore.saveDraft("on", flow);
+    await flowStore.publish("on");
+    const a = app({ fileRegistry: NO_FILES, store: flowStore, getIfcFacts: () => facts() });
+    const res = await a.request("/admin/flows/on/ifc-proof");
+    const doc = (await res.json()) as IfcProof;
+    expect(doc.flowDigest).toBe(computeFlowDigest(flow));
+    expect(doc.verdict).toBe("holds");
   });
 });

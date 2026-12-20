@@ -136,6 +136,10 @@ import {
 import { collectCalls, suggestPolicy, type RecordedCall } from "../src/policy/policy-suggest.js";
 import { resolvePolicyChain } from "../src/compliance/policy-resolver.js";
 import { proveFlow } from "../src/compliance/ifc/prove-flow.js";
+import type { IfcDeploymentModels } from "../src/compliance/ifc/node-facts.js";
+import { LlmConfigSchema } from "../src/config/index.js";
+import type { LlmConfig } from "../src/types/flow.js";
+import { z } from "zod";
 import {
   ifcProofContentDigest,
   signIfcProof,
@@ -2596,7 +2600,7 @@ async function cmdFlowsAibom(args: ParsedArgs): Promise<number> {
  * only loads the files. Exit 0 = holds, 1 = violated, 2 = usage or input
  * error. Without `--tools` every tool counts as egress (fail safe) and the
  * proof says so in `assumptions`. The deployment inputs (gating list, PII
- * vault, local providers, provider regions) come from the same env the
+ * vault, local providers, provider regions, default and fallback models) come from the same env the
  * runtime reads, so the proof describes this deployment.
  */
 async function cmdFlowsProveFlow(args: ParsedArgs): Promise<number> {
@@ -2694,6 +2698,31 @@ async function cmdFlowsProveFlow(args: ParsedArgs): Promise<number> {
       /* not JSON — residency checks fall back to unverified, like the runtime */
     }
   }
+  // Models the flow file does not name. Unlike a region, a malformed value is
+  // an input error: the proof would otherwise miss a provider.
+  let deploymentModels: IfcDeploymentModels;
+  try {
+    const modelFromEnv = <T>(name: string, schema: z.ZodType<T>): T | undefined => {
+      const raw = process.env[name];
+      if (raw === undefined || raw.trim() === "") return undefined;
+      try {
+        return schema.parse(JSON.parse(raw));
+      } catch {
+        throw new Error(`${name} is not a valid model configuration`);
+      }
+    };
+    const defaultLlm = modelFromEnv<LlmConfig>("DEFAULT_LLM", LlmConfigSchema);
+    const fallbackLlm = modelFromEnv<LlmConfig>("FALLBACK_LLM", LlmConfigSchema);
+    deploymentModels = {
+      ...(defaultLlm !== undefined ? { defaultLlm } : {}),
+      fallbackLlms: [
+        ...(fallbackLlm !== undefined ? [fallbackLlm] : []),
+        ...(modelFromEnv<LlmConfig[]>("FALLBACK_CHAIN", z.array(LlmConfigSchema)) ?? []),
+      ],
+    };
+  } catch (err) {
+    return usage(err instanceof Error ? err.message : String(err));
+  }
   const piiVaultEnabled = process.env["PII_VAULT_ENABLED"] === "true" || process.env["PII_VAULT_ENABLED"] === "1";
 
   let proof = proveFlow({
@@ -2708,6 +2737,7 @@ async function cmdFlowsProveFlow(args: ParsedArgs): Promise<number> {
     },
     localProviders,
     ...(Object.keys(providerRegions).length > 0 ? { providerRegions } : {}),
+    deploymentModels,
   });
   if (signingKey !== undefined) proof = signIfcProof(proof, signingKey);
 

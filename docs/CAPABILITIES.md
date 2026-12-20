@@ -908,7 +908,11 @@ provider.
   declassifications, assumptions — exit 0 holds / 1 violated. With
   `informationFlow.enforcement: warn|enforce` in the compliance policy the same analysis runs
   at every flow load against the live deployment facts; `enforce` refuses a violating flow
-  before it becomes executable. `GET /admin/flows/:id/ifc-proof` serves the current proof,
+  before it becomes executable. Online flows are refused at publish, rollback and simulation,
+  and execution admission refuses any other violating definition (canary and A/B versions,
+  Studio test runs). The proof covers every model a flow node can call, including the
+  deployment's default and fallback models; models that run next to the flow (input guardrail,
+  groundedness judge, memory extraction, image description) are outside it. `GET /admin/flows/:id/ifc-proof` serves the current proof,
   signed with the evidence key when configured; the Control flows page shows it. The analysis
   costs well under a millisecond per flow ([BENCHMARKS.md](BENCHMARKS.md#results-static-information-flow-analysis)).
 - **Observe first (experimental).** `"mode": "observe"` in `tool-authz.json` evaluates the policy

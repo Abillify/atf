@@ -81,7 +81,7 @@ describe("buildIfcGraph", () => {
     expect(edgePairs(g)).toContain(`${IFC_INPUT_NODE}->gate`);
   });
 
-  test("parallel: incoming rerouted to children, children reach successors", () => {
+  test("parallel: children run next to the node, both reach the successors", () => {
     const g = buildIfcGraph(
       flow(
         "par",
@@ -102,9 +102,10 @@ describe("buildIfcGraph", () => {
     // fan's outgoing edge to merge is reachable from each child...
     expect(pairs).toContain("left->merge");
     expect(pairs).toContain("right->merge");
-    // ...and the fan node itself is no longer on the main path.
-    expect(pairs).not.toContain("fan->merge");
-    // children have no incoming besides expansion -> they are entries.
+    // ...and the node keeps its own edge: its RAG results flow on as well.
+    expect(pairs).toContain("fan->merge");
+    // The children run on the same input state, without the RAG results.
+    expect(pairs).not.toContain("fan->left");
     expect(pairs).toContain(`${IFC_INPUT_NODE}->left`);
     expect(pairs).toContain(`${IFC_INPUT_NODE}->right`);
   });
@@ -137,7 +138,7 @@ describe("buildIfcGraph", () => {
     expect(cols).toEqual(["common", "docs-a", "docs-b"]);
   });
 
-  test("agent-harness: allowlist delegation edges added, targets reach successors", () => {
+  test("agent-harness: results go back to the harness and on to its successors", () => {
     const g = buildIfcGraph(
       flow(
         "harness",
@@ -155,7 +156,7 @@ describe("buildIfcGraph", () => {
     );
     const pairs = edgePairs(g);
     expect(pairs).toContain("h->worker");
-    expect(pairs).toContain("worker->after");
+    expect(pairs).toContain("worker->h");
     expect(pairs).toContain("h->after");
   });
 
@@ -172,11 +173,8 @@ describe("buildIfcGraph", () => {
     );
     expect(edgePairs(g)).toContain("a->b");
     expect(edgePairs(g)).toContain("b->a");
-    // Neither node has a free incoming (both are in the cycle), so input has
-    // no entry edge — the graph still builds (no infinite loop).
-    expect(edgePairs(g).some((p) => p.startsWith(`${IFC_INPUT_NODE}->`))).toBe(
-      false,
-    );
+    // Neither node is a free entry, but the first one runs and sees the request.
+    expect(edgePairs(g)).toContain(`${IFC_INPUT_NODE}->a`);
   });
 
   test("sub-flow merged as ordinary nodes: sinks inside are discovered", () => {

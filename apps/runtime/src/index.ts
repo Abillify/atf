@@ -527,8 +527,22 @@ if (import.meta.main) {
           ...(config.providerRegions !== undefined
             ? { providerRegions: config.providerRegions }
             : {}),
+          deploymentModels: {
+            ...(config.defaultLlm !== undefined
+              ? { defaultLlm: config.defaultLlm }
+              : {}),
+            fallbackLlms: [
+              ...(config.fallbackLlm !== undefined ? [config.fallbackLlm] : []),
+              ...(config.fallbackChain ?? []),
+            ],
+          },
         };
+  const ifcGate = () => {
+    const facts = ifcLiveFacts();
+    return facts === undefined ? undefined : createIfcLoadGate(facts);
+  };
 
+  let dbFlowSource: ReturnType<typeof createDbFlowSource> | undefined;
   const flowParserService = createFlowParserService(config.flowsDir, {
     onDispatchChange: () => flowDispatcher.reload(),
     onAccessChange: () => flowAuthorizer.reload(),
@@ -555,24 +569,26 @@ if (import.meta.main) {
       // The IFC enforcement mode lives in the policy — a reload re-checks
       // every flow file against the new mode (WS23-T12).
       void flowParserService.reloadFlows();
+      void dbFlowSource?.refresh();
     },
     onShadowChange: () => {
       shadowModeServiceRef?.reload(loadShadowConfig(config.flowsDir));
     },
-    ifcGate: () => {
-      const facts = ifcLiveFacts();
-      return facts === undefined ? undefined : createIfcLoadGate(facts);
-    },
+    ifcGate,
   });
   await flowParserService.start();
   const fileRegistry = flowParserService.getRegistry();
 
   // 7d. Online flow store + composite registry
-  let dbFlowSource: ReturnType<typeof createDbFlowSource> | undefined;
   let flowRegistry = fileRegistry;
   if (config.flowEditorEnabled === true && flowStore !== undefined) {
     const flowStoreForAb = flowStore;
-    dbFlowSource = createDbFlowSource(flowStoreForAb, logger, config.flowsDir);
+    dbFlowSource = createDbFlowSource(
+      flowStoreForAb,
+      logger,
+      config.flowsDir,
+      ifcGate,
+    );
     await dbFlowSource.refresh();
     dbFlowSource.startPolling(10_000);
     flowRegistry = createCompositeRegistry(fileRegistry, dbFlowSource);
@@ -1304,6 +1320,7 @@ if (import.meta.main) {
     defaultLlm: config.defaultLlm,
     fallbackLlm: config.fallbackLlm,
     fallbackChain: config.fallbackChain,
+    ifcGate,
   });
   _engineResult.setReplayAdmission(executionAdmission);
 
@@ -1684,6 +1701,7 @@ if (import.meta.main) {
   // ledger, readiness degraded); `warn` logs it and keeps it registered.
   if (ifcEnforcementMode(compliancePolicyLoaderRef?.policy) !== "off") {
     await flowParserService.reloadFlows();
+    await dbFlowSource?.refresh();
     const ifcBlocked = getFlowLoadFailures().filter((f) =>
       f.reason.startsWith(IFC_LOAD_FAILURE_PREFIX),
     );

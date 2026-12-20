@@ -15,8 +15,10 @@
  *
  * Fail-safe defaults, each recorded in `assumptions`: a flow without
  * `dataClasses` carries all classes; an unannotated retrieval collection
- * falls back to the flow classes; a tool missing from the inventory or
- * without annotations counts as egress (D-17).
+ * falls back to the flow classes; a collection chosen at run time may be any
+ * annotated one; a tool missing from the inventory or without annotations
+ * counts as egress (D-17); a model that cannot be resolved is permitted for
+ * no regulated class.
  *
  * Pure: no I/O, no clock beyond the optional injected `createdAt`.
  * Deterministic: identical inputs produce a byte-identical document apart
@@ -25,10 +27,7 @@
 
 import { createHash } from "node:crypto";
 
-import { z } from "zod";
-
 import { canonicalizeForBundleHash } from "../../observability/evidence-bundle.js";
-import type { EvidenceSignature } from "../../observability/evidence-key-pq.js";
 import { approvalPatternMatches } from "../../graph/approver-rule.js";
 import {
   assessResidency,
@@ -37,130 +36,20 @@ import {
 import type { CompliancePolicy } from "../policy-schema.js";
 import { DATA_CLASSES, type DataClass } from "../../types/flow.js";
 import type { IfcGraph, IfcSink } from "./graph.js";
+import { IFC_UNRESOLVED_MODEL } from "./node-facts.js";
+import {
+  IFC_PROOF_SCHEMA_ID,
+  type IfcProof,
+  type IfcProofSinkEntry,
+} from "./proof-schema.js";
 
-// ---------------------------------------------------------------------------
-// Proof document type (ADR 0077 §7) — signing added in WS23-T07
-// ---------------------------------------------------------------------------
-
-export const IFC_PROOF_SCHEMA_ID = "atf.ifc-proof/1";
-
-export type IfcSinkStatus = "allowed" | "declassified" | "violated";
-
-export interface IfcProofSinkEntry {
-  nodeId: string;
-  sink: IfcSink;
-  /** Forbidden classes that may reach this sink (sorted). */
-  reachingClasses: DataClass[];
-  status: IfcSinkStatus;
-  /** Set when `status === "declassified"`. */
-  declassifiedBy?: { kind: "approval" | "pii-vault"; ref: string };
-  /**
-   * Shortest witness path from a source carrying a reaching class to this
-   * sink, e.g. `["input", "node:retrieve", "edge:retrieve->answer",
-   * "node:answer", "tool:crm/update"]`. Edges leaving the synthetic input
-   * node are not labelled.
-   */
-  witness?: string[];
-}
-
-export interface IfcProof {
-  schema: typeof IFC_PROOF_SCHEMA_ID;
-  flowId: string;
-  /** `computeFlowDigest` of the analysed flow definition. */
-  flowDigest: string;
-  /** `sha256:` over the canonical compliance policy (or `null`). */
-  policyDigest: string;
-  /** `sha256:` over the canonical tool-inventory snapshot. */
-  toolInventoryDigest: string;
-  forbiddenClasses: DataClass[];
-  verdict: "holds" | "violated";
-  sinks: IfcProofSinkEntry[];
-  assumptions: string[];
-  runtimePreconditions: string[];
-  createdAt: string;
-  signature?: { alg: "EdDSA"; kid: string; sig: string };
-  /**
-   * Hybrid envelope (ADR 0080, WS27-T08): present only when the proof was
-   * signed with an ML-DSA-65 companion key. EdDSA entry first, ML-DSA-65
-   * second, both over the same canonical bytes the `signature` member
-   * covers. Never part of the signing bytes or the content digest.
-   */
-  signatures?: EvidenceSignature[];
-}
-
-/**
- * Runtime schema for `atf.ifc-proof/1` documents (WS23-T09): mirrors the
- * TypeScript type above so an offline verifier (`scripts/atf-verify.ts
- * --ifc-proof`) can reject a document that parses but is not a genuine
- * proof, same gate as `PolicyProofSchema` / `FlowAibomSchema`. Structural
- * only — the analysis invariants (verdict vs. sink statuses) are the
- * analyzer's job and are re-checked by the verifier separately.
- */
-export const IfcProofSchema = z
-  .object({
-    schema: z.literal(IFC_PROOF_SCHEMA_ID),
-    flowId: z.string().min(1),
-    flowDigest: z.string().min(1),
-    policyDigest: z.string().min(1),
-    toolInventoryDigest: z.string().min(1),
-    forbiddenClasses: z.array(z.enum(DATA_CLASSES)),
-    verdict: z.enum(["holds", "violated"]),
-    sinks: z.array(
-      z
-        .object({
-          nodeId: z.string().min(1),
-          sink: z
-            .object({
-              kind: z.enum([
-                "tool",
-                "provider",
-                "memory",
-                "external-agent",
-                "callback",
-              ]),
-              ref: z.string().min(1),
-            })
-            .strict(),
-          reachingClasses: z.array(z.enum(DATA_CLASSES)),
-          status: z.enum(["allowed", "declassified", "violated"]),
-          declassifiedBy: z
-            .object({
-              kind: z.enum(["approval", "pii-vault"]),
-              ref: z.string().min(1),
-            })
-            .strict()
-            .optional(),
-          witness: z.array(z.string()).optional(),
-        })
-        .strict(),
-    ),
-    assumptions: z.array(z.string()),
-    runtimePreconditions: z.array(z.string()),
-    createdAt: z.string().min(1),
-    signature: z
-      .object({
-        alg: z.literal("EdDSA"),
-        kid: z.string().min(1),
-        sig: z.string().min(1),
-      })
-      .strict()
-      .optional(),
-    // Hybrid envelope (ADR 0080): free alg strings so a future third
-    // algorithm does not break this gate (verification rule 5).
-    signatures: z
-      .array(
-        z
-          .object({
-            alg: z.string().min(1),
-            kid: z.string().min(1),
-            sig: z.string().min(1),
-          })
-          .strict(),
-      )
-      .min(1)
-      .optional(),
-  })
-  .strict();
+export {
+  IFC_PROOF_SCHEMA_ID,
+  IfcProofSchema,
+  type IfcProof,
+  type IfcProofSinkEntry,
+  type IfcSinkStatus,
+} from "./proof-schema.js";
 
 // ---------------------------------------------------------------------------
 // Analysis inputs
@@ -428,14 +317,22 @@ export function analyzeIfc(input: IfcAnalysisInput): IfcProof {
   const collectionClasses = (
     collection: string | undefined,
   ): ReadonlySet<DataClass> => {
-    if (collection !== undefined && collections?.[collection] !== undefined) {
+    if (collection === undefined) {
+      // Chosen at run time: any collection the policy annotates, or one it
+      // does not (which carries the flow classes).
+      const annotated = Object.values(collections ?? {});
+      if (annotated.length === 0) return flowClasses;
+      assumptions.add(
+        "a retrieval without a fixed collection is treated as reading every collection annotated in informationFlow.collections (fail safe)",
+      );
+      return new Set([...flowClasses, ...annotated.flat()]);
+    }
+    if (collections !== undefined && Object.hasOwn(collections, collection)) {
       return new Set(collections[collection]);
     }
-    if (collection !== undefined) {
-      assumptions.add(
-        `collection ${collection} is not annotated in informationFlow.collections: retrieval sources the flow data classes (fail safe)`,
-      );
-    }
+    assumptions.add(
+      `collection ${collection} is not annotated in informationFlow.collections: retrieval sources the flow data classes (fail safe)`,
+    );
     return flowClasses;
   };
 
@@ -547,7 +444,12 @@ export function analyzeIfc(input: IfcAnalysisInput): IfcProof {
   let approvalDeclassifiedCount = 0;
   let piiDeclassifiedCount = 0;
 
-  for (const { nodeId, sink } of graph.sinks) {
+  for (const { nodeId, sink, ungated } of graph.sinks) {
+    if (sink.kind === "provider" && sink.ref === IFC_UNRESOLVED_MODEL) {
+      assumptions.add(
+        `node ${nodeId} can call a model whose provider is not known (no own model and no DEFAULT_LLM given): permitted for no regulated class (fail safe)`,
+      );
+    }
     const atNode = classes.get(nodeId) ?? new Set<DataClass>();
     const reaching = sortedClasses(atNode).filter((c) => forbidden.has(c));
     const entry: IfcProofSinkEntry = {
@@ -559,13 +461,21 @@ export function analyzeIfc(input: IfcAnalysisInput): IfcProof {
     if (reaching.length > 0) {
       if (sink.kind === "tool") {
         if (isEgressTool(toolById.get(sink.ref), sink.ref, assumptions)) {
-          const approval = approvalDeclassification(nodeId, sink.ref);
+          // The runtime makes an ungated call itself: nobody is asked, and its
+          // arguments are outside the PII vault boundary of the agent loop.
+          const approval =
+            ungated === true
+              ? undefined
+              : approvalDeclassification(nodeId, sink.ref);
           if (approval !== undefined) {
             entry.status = "declassified";
             entry.declassifiedBy = approval;
             approvalDeclassifiedCount += 1;
           } else {
-            const pii = piiDeclassification(sink.ref, reaching);
+            const pii =
+              ungated === true
+                ? undefined
+                : piiDeclassification(sink.ref, reaching);
             if (pii !== undefined) {
               entry.status = "declassified";
               entry.declassifiedBy = pii;
@@ -611,6 +521,11 @@ export function analyzeIfc(input: IfcAnalysisInput): IfcProof {
     "the per-node tool allowlist is enforced at runtime",
     "the live tool inventory matches toolInventoryDigest of this proof",
   ];
+  if (graph.deploymentModelNodes.length > 0) {
+    runtimePreconditions.push(
+      `DEFAULT_LLM, FALLBACK_LLM and FALLBACK_CHAIN are the ones this proof was computed with (used by ${graph.deploymentModelNodes.join(", ")})`,
+    );
+  }
   if (approvalDeclassifiedCount > 0) {
     runtimePreconditions.push(
       `the approval gate is active (proof relies on ${String(approvalDeclassifiedCount)} approval-based declassification(s))`,

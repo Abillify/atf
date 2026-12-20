@@ -39,6 +39,7 @@ import { computeFlowDigest } from "../../graph/flow-revision.js";
 import type { FlowDefinition } from "../../types/flow.js";
 import type { CompliancePolicy } from "../policy-schema.js";
 import type { IfcPiiVaultConfig, IfcProof, IfcToolInfo } from "./analyze.js";
+import type { IfcDeploymentModels } from "./node-facts.js";
 import { proveFlow } from "./prove-flow.js";
 
 export type IfcEnforcementMode = "off" | "warn" | "enforce";
@@ -73,6 +74,8 @@ export interface IfcLoadGateContext {
   localProviders?: ReadonlySet<string>;
   /** Provider → configured region, for residency checks. */
   providerRegions?: Record<string, string>;
+  /** `DEFAULT_LLM`, `FALLBACK_LLM` and `FALLBACK_CHAIN` of the deployment. */
+  deploymentModels?: IfcDeploymentModels;
 }
 
 /** A violated sink, reduced to what a log line or load error needs. */
@@ -139,6 +142,9 @@ export function proveFlowFromContext(
       : {}),
     ...(context.providerRegions !== undefined
       ? { providerRegions: context.providerRegions }
+      : {}),
+    ...(context.deploymentModels !== undefined
+      ? { deploymentModels: context.deploymentModels }
       : {}),
   });
 }
