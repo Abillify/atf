@@ -1075,11 +1075,13 @@ export async function registerManagementRoutes(
   // Failure attribution over the same debug-trace window (ADR 0079, WS25-T06):
   // same guard (monitoring:read), tenant-scoped to the caller's verified JWT.
   // Computed on demand — no store, no table; feedback joins when available.
+  // ?refine=true (WS25-T07) uses the trace analyzer for `unknown` only.
   app.route(
     "/",
     createFailureAttributionRouter({
       debugStore: debugTraceStore,
       ...(feedbackStore !== undefined ? { feedbackStore } : {}),
+      ...(traceAnalyzer !== undefined ? { traceAnalyzer } : {}),
       authRequired: config.monitoringAuthRequired,
       operatorAuth,
     }),

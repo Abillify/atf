@@ -31,6 +31,13 @@
  * Candidates are attributed with the deterministic rule table; the class
  * may still be `unknown` — that is the honest baseline.
  *
+ * Refinement (`?refine=true`, ADR 0079 Decision 4, WS25-T07): for executions
+ * the deterministic rules left `unknown`, the existing trace analyzer may add
+ * an advisory `refined_hint`. The class stays `unknown` — refinement never
+ * changes a counted number, so aggregation is identical with and without it.
+ * Opt-in per request, one analyzer call per unknown execution; a failed call
+ * leaves that execution unrefined and is reported in `window.refine_errors`.
+ *
  * No `any` at module boundaries.
  */
 
@@ -43,6 +50,7 @@ import {
 } from "../middleware/operator-rbac.js";
 import { resolveTenantClaim } from "../middleware/auth.js";
 import type { ExecutionFeedbackStore } from "../feedback/execution-feedback.js";
+import type { TraceAnalysis, TraceAnalyzer } from "../graph/trace-analyzer.js";
 import type { DebugTrace } from "../types/debug-trace.js";
 import {
   aggregateAttributions,
@@ -55,6 +63,8 @@ export interface FailureAttributionRouterDeps {
   debugStore: DebugTraceStore;
   /** Absent ≡ no feedback join: selection uses trace signals only. */
   feedbackStore?: ExecutionFeedbackStore;
+  /** Needed for `?refine=true`; absent ≡ refinement unavailable (503). */
+  traceAnalyzer?: TraceAnalyzer;
   authRequired?: boolean;
   operatorAuth?: OperatorAuthorizer;
 }
@@ -68,6 +78,22 @@ export function traceTenantId(trace: DebugTrace): string {
   );
 }
 
+/**
+ * Advisory LLM hint for an `unknown` execution (ADR 0079 Decision 4). The
+ * analyzer's findings are the evidence; the class is never taken from here.
+ */
+interface RefinedHint {
+  summary: string;
+  root_cause?: string;
+  findings: {
+    category: string;
+    severity: string;
+    node_id?: string;
+    observation: string;
+    evidence?: string;
+  }[];
+}
+
 /** One candidate execution with its attribution and joined feedback. */
 interface AttributionView {
   execution_id: string;
@@ -77,6 +103,23 @@ interface AttributionView {
   finished_at: string | null;
   attribution: ExecutionAttribution;
   feedback?: { rating: string; reasons: string[] };
+  /** Present only with `refine=true` on an `unknown` execution. */
+  refined_hint?: RefinedHint;
+}
+
+/** Narrows a TraceAnalysis to the advisory hint shape. */
+function toRefinedHint(analysis: TraceAnalysis): RefinedHint {
+  return {
+    summary: analysis.summary,
+    ...(analysis.rootCause !== undefined ? { root_cause: analysis.rootCause } : {}),
+    findings: analysis.findings.map((f) => ({
+      category: f.category,
+      severity: f.severity,
+      ...(f.nodeId !== undefined ? { node_id: f.nodeId } : {}),
+      observation: f.observation,
+      ...(f.evidence !== undefined ? { evidence: f.evidence } : {}),
+    })),
+  };
 }
 
 /** Merged feedback view: rating is always known when rows exist. */
@@ -99,7 +142,7 @@ export function createFailureAttributionRouter(
   deps: FailureAttributionRouterDeps,
 ): Hono {
   const router = new Hono();
-  const { debugStore, feedbackStore } = deps;
+  const { debugStore, feedbackStore, traceAnalyzer } = deps;
   const authRequired = deps.authRequired ?? false;
   const operatorAuth =
     deps.operatorAuth ?? createOperatorAuthorizer({ authRequired });
@@ -119,6 +162,21 @@ export function createFailureAttributionRouter(
           },
         },
         401,
+      );
+    }
+
+    // Refinement is opt-in per request and needs an analyzer (LLM).
+    const refine = ctx.req.query("refine") === "true";
+    if (refine && traceAnalyzer === undefined) {
+      return ctx.json(
+        {
+          error: {
+            message:
+              "refine=true requires a trace analyzer (a configured analysis model)",
+            type: "not_configured",
+          },
+        },
+        503,
       );
     }
 
@@ -195,12 +253,33 @@ export function createFailureAttributionRouter(
       });
     }
 
+    // LLM refinement of `unknown` only — the class is never changed here, so
+    // the aggregate above is byte-identical with and without refine.
+    let refined = 0;
+    let refineErrors = 0;
+    if (refine && traceAnalyzer !== undefined) {
+      for (const view of executions) {
+        if (view.attribution.class !== "unknown") continue;
+        try {
+          const analysis = await traceAnalyzer.analyze(view.execution_id);
+          if (analysis !== undefined) {
+            view.refined_hint = toRefinedHint(analysis);
+            refined += 1;
+          }
+        } catch {
+          // A failing model call must not lose the deterministic attribution.
+          refineErrors += 1;
+        }
+      }
+    }
+
     return ctx.json({
       window: {
         traces_scanned: window.length,
         candidates: candidates.length,
         returned: executions.length,
         tenant_scoped: callerTenant !== undefined,
+        ...(refine ? { refined, refine_errors: refineErrors } : {}),
       },
       executions,
       summary: aggregateAttributions(records),

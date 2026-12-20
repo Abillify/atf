@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 /**
- * Integration tests for the failure-attribution route (ADR 0079, WS25-T06).
+ * Integration tests for the failure-attribution route (ADR 0079, WS25-T06/T07).
  * The headline contract is tenant separation: a caller whose verified JWT
  * names tenant A must never see tenant B's executions — ids included.
  */
@@ -10,6 +10,10 @@ import { Hono } from "hono";
 import { createFailureAttributionRouter } from "../failure-attribution.js";
 import { createOperatorAuthorizer } from "../../middleware/operator-rbac.js";
 import type { JwtVerifier } from "../../middleware/jwt-verifier.js";
+import type {
+  TraceAnalysis,
+  TraceAnalyzer,
+} from "../../graph/trace-analyzer.js";
 import { InMemoryDebugTraceStore } from "../../monitoring/debug-trace-store.js";
 import {
   InMemoryExecutionFeedbackStore,
@@ -80,6 +84,7 @@ function buildStore(traces: DebugTrace[]): InMemoryDebugTraceStore {
 function appWith(
   debugStore: InMemoryDebugTraceStore,
   feedbackStore?: InMemoryExecutionFeedbackStore,
+  traceAnalyzer?: TraceAnalyzer,
 ): Hono {
   const app = new Hono();
   app.route(
@@ -87,10 +92,51 @@ function appWith(
     createFailureAttributionRouter({
       debugStore,
       ...(feedbackStore !== undefined ? { feedbackStore } : {}),
+      ...(traceAnalyzer !== undefined ? { traceAnalyzer } : {}),
       operatorAuth,
     }),
   );
   return app;
+}
+
+/** Stub analyzer recording which executions it was asked about (WS25-T07). */
+function stubAnalyzer(opts: { fail?: boolean } = {}) {
+  const calls: string[] = [];
+  const analyzer: TraceAnalyzer = {
+    async analyze(executionId: string): Promise<TraceAnalysis | undefined> {
+      calls.push(executionId);
+      if (opts.fail === true) throw new Error("model unavailable");
+      return {
+        executionId,
+        flowId: "my-flow",
+        status: "error",
+        summary: "Antwort passt nicht zur gestellten Frage",
+        rootCause: "Formulierung des Prompts mehrdeutig",
+        findings: [
+          {
+            category: "logic",
+            severity: "warn",
+            nodeId: "answer",
+            observation: "Antwort ignoriert die Zeitangabe der Frage",
+            evidence: "keine Fehlerdiagnostik im Trace",
+          },
+        ],
+        suggestions: [],
+        metrics: {
+          nodeCount: 1,
+          totalLatencyMs: 2000,
+          totalCost: 0,
+          totalTokens: 15,
+          errorNodeCount: 0,
+          diagnosticCounts: { info: 0, warn: 0, error: 0 },
+          toolCallCount: 0,
+          toolErrorCount: 0,
+          groundednessFailures: 0,
+        },
+      };
+    },
+  };
+  return { analyzer, calls };
 }
 
 const asA = { Authorization: `Bearer ${JWT_A}` };
@@ -103,8 +149,19 @@ interface ResponseBody {
     candidates: number;
     returned: number;
     tenant_scoped: boolean;
+    refined?: number;
+    refine_errors?: number;
   };
-  executions: { execution_id: string; flow_id: string }[];
+  executions: {
+    execution_id: string;
+    flow_id: string;
+    attribution?: { class: string; ruleId: string };
+    refined_hint?: {
+      summary: string;
+      root_cause?: string;
+      findings: { node_id?: string; observation: string }[];
+    };
+  }[];
   summary: { flowId: string; executions: number }[];
 }
 
@@ -292,5 +349,100 @@ describe("GET /monitoring/failure-attribution — selection", () => {
     const summary = body.summary[0];
     expect(summary?.flowId).toBe("my-flow");
     expect(summary?.executions).toBe(1);
+  });
+});
+
+describe("GET /monitoring/failure-attribution — refine=true (WS25-T07)", () => {
+  /** One `unknown` (error, no signals) and one `tool_loop` execution. */
+  const store = () =>
+    buildStore([
+      trace("77777777-0000-4000-8000-000000000001", {}),
+      trace("77777777-0000-4000-8000-000000000002", {}, {
+        nodes: [
+          node({
+            diagnostics: [
+              {
+                at: "2026-12-20T10:00:01.000Z",
+                level: "warn",
+                code: "tool_loop_blocked",
+                message: "loop",
+              },
+            ],
+          }),
+        ],
+      }),
+    ]);
+
+  it("ohne refine ruft der Analyzer nie", async () => {
+    const { analyzer, calls } = stubAnalyzer();
+    const { body } = await get(appWith(store(), undefined, analyzer), asShared);
+    expect(calls).toEqual([]);
+    expect(body.window.refined).toBeUndefined();
+    for (const exec of body.executions) expect(exec.refined_hint).toBeUndefined();
+  });
+
+  it("verfeinert nur unknown und laesst die Klasse unveraendert", async () => {
+    const { analyzer, calls } = stubAnalyzer();
+    const { res, body } = await get(
+      appWith(store(), undefined, analyzer),
+      asShared,
+      "?refine=true",
+    );
+    expect(res.status).toBe(200);
+    // Only the unknown execution is sent to the model — never a classified one.
+    expect(calls).toEqual(["77777777-0000-4000-8000-000000000001"]);
+    const unknown = body.executions.find(
+      (e) => e.execution_id === "77777777-0000-4000-8000-000000000001",
+    );
+    const loop = body.executions.find(
+      (e) => e.execution_id === "77777777-0000-4000-8000-000000000002",
+    );
+    expect(unknown?.attribution?.class).toBe("unknown");
+    expect(unknown?.refined_hint?.summary).toContain("Antwort passt nicht");
+    expect(unknown?.refined_hint?.root_cause).toBe(
+      "Formulierung des Prompts mehrdeutig",
+    );
+    expect(unknown?.refined_hint?.findings[0]?.node_id).toBe("answer");
+    // The hint is advisory: the counted class stays unknown, tool_loop untouched.
+    expect(loop?.attribution?.class).toBe("tool_loop");
+    expect(loop?.refined_hint).toBeUndefined();
+    expect(body.window.refined).toBe(1);
+    expect(body.window.refine_errors).toBe(0);
+  });
+
+  it("Aggregation ist mit und ohne refine identisch", async () => {
+    const { analyzer } = stubAnalyzer();
+    const plain = await get(appWith(store()), asShared);
+    const refined = await get(
+      appWith(store(), undefined, analyzer),
+      asShared,
+      "?refine=true",
+    );
+    expect(refined.body.summary).toEqual(plain.body.summary);
+  });
+
+  it("ein Modellfehler laesst die deterministische Attribution erhalten", async () => {
+    const { analyzer } = stubAnalyzer({ fail: true });
+    const { res, body } = await get(
+      appWith(store(), undefined, analyzer),
+      asShared,
+      "?refine=true",
+    );
+    expect(res.status).toBe(200);
+    const unknown = body.executions.find(
+      (e) => e.execution_id === "77777777-0000-4000-8000-000000000001",
+    );
+    expect(unknown?.attribution?.class).toBe("unknown");
+    expect(unknown?.refined_hint).toBeUndefined();
+    expect(body.window.refined).toBe(0);
+    expect(body.window.refine_errors).toBe(1);
+  });
+
+  it("refine=true ohne konfigurierten Analyzer ist 503", async () => {
+    const res = await appWith(store()).request(
+      "/monitoring/failure-attribution?refine=true",
+      { headers: asShared },
+    );
+    expect(res.status).toBe(503);
   });
 });
