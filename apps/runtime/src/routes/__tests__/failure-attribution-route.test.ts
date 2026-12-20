@@ -199,7 +199,7 @@ describe("GET /monitoring/failure-attribution — tenant separation", () => {
     expect(res.status).toBe(401);
   });
 
-  it("Mandant A sieht keine Ausführungen von Mandant B", async () => {
+  it("Tenant A sieht keine Ausführungen von Tenant B", async () => {
     const { res, body } = await get(appWith(store()), asA);
     expect(res.status).toBe(200);
     expect(body.window.tenant_scoped).toBe(true);
@@ -209,7 +209,7 @@ describe("GET /monitoring/failure-attribution — tenant separation", () => {
     expect(JSON.stringify(body)).not.toContain("00000000-0000");
   });
 
-  it("Mandant B sieht nur die eigenen Ausführungen", async () => {
+  it("Tenant B sieht nur die eigenen Ausführungen", async () => {
     const { body } = await get(appWith(store()), asB);
     expect(ids(body)).toEqual(["bbbbbbbb-0000-4000-8000-000000000001"]);
   });
