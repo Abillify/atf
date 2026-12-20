@@ -74,6 +74,7 @@ import {
   includePatchFromEdits,
   type SingleFieldWinner,
 } from "./field-search.js";
+import { attributionSteering } from "../eval/attribution-steering.js";
 import {
   buildObjectiveVector,
   selectByObjectives,
@@ -249,6 +250,16 @@ export interface OptimizerConfig {
    */
   compound?: { maxFields?: number };
   /**
+   * Attribution steering (WS-26, T05): read the flow's dominant failure
+   * class from the WS-25 attribution module (in-process over the debug
+   * trace window — not over HTTP) and restrict {@link fieldSearch} to the
+   * fields that class maps to in `CLASS_OPTIMIZABLE_FIELDS` (WS25-T10).
+   * Without attribution — no traces, no failure candidates, or a class
+   * that is not a knob problem — the run behaves exactly as without this
+   * option. Requires `fieldSearch: true`; default off.
+   */
+  targetFromAttribution?: boolean;
+  /**
    * Variant-generation strategy (T6.1). Omitted / `"default"` keeps the
    * classic behaviour byte-for-byte (prompt rewrites, or structural variants
    * when `allowStructural` is set). `"reflective"` (GEPA-style) first
@@ -397,6 +408,12 @@ export interface OptimizationRun {
    * cleared the improvement bar.
    */
   fieldPatches?: Record<string, Record<string, unknown>>;
+  /**
+   * Attribution steering actually applied to this run (WS-26, T05): the
+   * dominant failure class and the field keys it restricted the search to.
+   * Absent when steering was off or found nothing to steer by.
+   */
+  attributionSteering?: { class: string; fieldKeys: string[]; executions: number };
   /** LLM's root-cause diagnosis of the failed baseline cases (T6.1, reflective runs). */
   reflectiveDiagnosis?: string;
   /** Per-case Pareto front over baseline + candidates (T6.1, reflective runs). */
@@ -1003,6 +1020,60 @@ class FlowOptimizerImpl implements FlowOptimizer {
         : totalFieldBudget;
       /** Field-search candidate label → node it tunes (for compound planning). */
       const fieldNodeByLabel = new Map<string, string>();
+      // Attribution steering (WS-26, T05): the flow's dominant failure class
+      // (WS-25 module, computed in-process over the debug trace window — not
+      // over HTTP) narrows the grid to the fields that class addresses
+      // (`CLASS_OPTIMIZABLE_FIELDS`, WS25-T10). Fail open: no store, no
+      // attributed failures, or a class that is not a knob problem all keep
+      // the unrestricted search — "without attribution, behave as before".
+      let steeringFieldKeys: readonly string[] | undefined;
+      if (fieldSearch && config.targetFromAttribution === true) {
+        if (this.debugTraceStore === undefined) {
+          this.logger?.warn(
+            "Optimizer: targetFromAttribution requested but no debug trace store wired — field search stays unrestricted",
+            { flowId: config.flowId },
+          );
+        } else {
+          try {
+            const steering = await attributionSteering(
+              config.flowId,
+              this.debugTraceStore,
+              this.feedbackStore,
+            );
+            if (steering === undefined) {
+              this.logger?.info(
+                "Optimizer: attribution found no failure candidates — field search stays unrestricted",
+                { flowId: config.flowId },
+              );
+            } else if (steering.fieldKeys.length === 0) {
+              this.logger?.info(
+                "Optimizer: dominant failure class is not a knob problem — field search stays unrestricted",
+                { flowId: config.flowId, class: steering.class },
+              );
+            } else {
+              steeringFieldKeys = steering.fieldKeys;
+              run.attributionSteering = {
+                class: steering.class,
+                fieldKeys: [...steering.fieldKeys],
+                executions: steering.executions,
+              };
+              this.logger?.info("Optimizer: field search steered by attribution", {
+                flowId: config.flowId,
+                class: steering.class,
+                fieldKeys: [...steering.fieldKeys],
+              });
+            }
+          } catch (err) {
+            this.logger?.warn(
+              "Optimizer: attribution steering failed — field search stays unrestricted",
+              {
+                flowId: config.flowId,
+                error: err instanceof Error ? err.message : String(err),
+              },
+            );
+          }
+        }
+      }
       let variants: GeneratedVariant[] = [];
       try {
         if (requestedCount <= 0) {
@@ -1011,15 +1082,21 @@ class FlowOptimizerImpl implements FlowOptimizer {
         } else if (fieldSearch) {
           const candidates = planFieldCandidates(evalBaseFlow, {
             maxCandidates: singleFieldBudget,
+            ...(steeringFieldKeys !== undefined ? { fieldKeys: steeringFieldKeys } : {}),
           });
           if (candidates.length === 0) {
             return this.finishRun(
               run,
               "skipped",
-              "Field search found nothing to tune: no node of this flow sets a whitelisted field " +
-                "(maxToolSteps, toolResultBudget.*, toolLoopGuard.churn*, " +
-                "historyCompression.thresholdRatio, retrieval topK). " +
-                "Fields that are unset run on the deployment default and are not optimized.",
+              steeringFieldKeys !== undefined
+                ? `Field search steered by attribution (class "${run.attributionSteering?.class ?? "?"}") ` +
+                  `found nothing to tune: no node of this flow sets one of the mapped fields ` +
+                  `(${[...steeringFieldKeys].join(", ")}). Unset fields run on the deployment ` +
+                  `default and are not optimized.`
+                : "Field search found nothing to tune: no node of this flow sets a whitelisted field " +
+                  "(maxToolSteps, toolResultBudget.*, toolLoopGuard.churn*, " +
+                  "historyCompression.thresholdRatio, retrieval topK). " +
+                  "Fields that are unset run on the deployment default and are not optimized.",
             );
           }
           for (const candidate of candidates) {

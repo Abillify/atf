@@ -20,9 +20,15 @@ import { createFlowOptimizer } from "../flow-optimizer.js";
 import { InMemoryFlowStore } from "../flow-store.js";
 import { validateFlow } from "../flow-validator.js";
 import { resolveFlowFile } from "../flow-parser/loader.js";
+import { InMemoryDebugTraceStore } from "../../monitoring/debug-trace-store.js";
 import type { ReplayStore, ExecutionSnapshot } from "../replay.js";
 import type { FlowExecutor, Judge } from "../../eval/eval-runner.js";
 import type { FlowDefinition } from "../../types/flow.js";
+import type {
+  DebugNodeDiagnostic,
+  DebugNodeTrace,
+  DebugTrace,
+} from "../../types/debug-trace.js";
 
 /** Flow with two whitelisted fields SET, plus one unset field and a
  * non-whitelisted knob that must never be touched. */
@@ -515,5 +521,209 @@ describe("FlowOptimizer — compound candidates (WS-26, T04)", () => {
     expect(run.status).toBe("done");
     // Only one node has a whitelisted field → nothing to combine.
     expect(run.variants.some((v) => v.label.startsWith("c-"))).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Attribution steering (WS-26, T05)
+// ---------------------------------------------------------------------------
+
+function steerDiagnostic(code: string): DebugNodeDiagnostic {
+  return { at: "2026-12-20T10:00:01.000Z", level: "warn", code, message: code };
+}
+
+function steerNode(overrides: Partial<DebugNodeTrace> = {}): DebugNodeTrace {
+  return {
+    node_id: "responder",
+    node_type: "llm",
+    status: "completed",
+    started_at: "2026-12-20T10:00:00.000Z",
+    finished_at: "2026-12-20T10:00:02.000Z",
+    latency_ms: 2000,
+    tool_calls: [],
+    ...overrides,
+  };
+}
+
+let steerSeq = 0;
+function steerTrace(overrides: Partial<DebugTrace> = {}): DebugTrace {
+  steerSeq += 1;
+  return {
+    execution_id: `steer-${steerSeq}`,
+    flow_id: "tuned-flow",
+    status: "error",
+    started_at: "2026-12-20T10:00:00.000Z",
+    finished_at: "2026-12-20T10:00:04.000Z",
+    context: {},
+    input_messages: [{ role: "user", content: "question" }],
+    nodes: [steerNode()],
+    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    errors: [],
+    ...overrides,
+  };
+}
+
+function loopTraceStore(count: number): InMemoryDebugTraceStore {
+  const store = new InMemoryDebugTraceStore();
+  for (let i = 0; i < count; i++) {
+    store.startTrace(
+      steerTrace({ nodes: [steerNode({ diagnostics: [steerDiagnostic("tool_loop_blocked")] })] }),
+    );
+  }
+  return store;
+}
+
+describe("FlowOptimizer — attribution steering (WS-26, T05)", () => {
+  test("dominant tool_loop restricts the grid to the mapped fields", async () => {
+    const flowStore = await makeStore();
+    const optimizer = createFlowOptimizer({
+      replayStore: makeReplayStore(snapshots),
+      flowStore,
+      executor: echoingExecutor,
+      judge: judgePicking("f-responder-maxToolSteps-8"),
+      generatorModel: forbiddenModel,
+      debugTraceStore: loopTraceStore(3),
+    });
+
+    const run = await optimizer.run({
+      flowId: "tuned-flow",
+      fieldSearch: true,
+      targetFromAttribution: true,
+      fieldSearchMaxCandidates: 24,
+      minSamples: 5,
+    });
+
+    expect(run.status).toBe("done");
+    // tool_loop maps to the churn knobs + maxToolSteps; only maxToolSteps is
+    // set on this flow, so topK candidates must not appear at all.
+    expect(run.variants.length).toBeGreaterThan(0);
+    for (const v of run.variants) {
+      expect(v.label).toMatch(/^f-responder-maxToolSteps-\d+$/);
+    }
+    // The steering actually applied is recorded on the run.
+    expect(run.attributionSteering).toEqual({
+      class: "tool_loop",
+      fieldKeys: [
+        "toolLoopGuard.churnWarnAt",
+        "toolLoopGuard.churnBlockAt",
+        "maxToolSteps",
+      ],
+      executions: 3,
+    });
+    // The winner flows through the existing field-search machinery.
+    expect(run.fieldSearchWinner).toBe("f-responder-maxToolSteps-8");
+    expect(run.fieldPatches).toEqual({ responder: { config: { maxToolSteps: 8 } } });
+  });
+
+  test("no traces in the window → behaves exactly like an unsteered run", async () => {
+    const flowStore = await makeStore();
+    const optimizer = createFlowOptimizer({
+      replayStore: makeReplayStore(snapshots),
+      flowStore,
+      executor: flatExecutor,
+      judge: failingJudge,
+      generatorModel: forbiddenModel,
+      debugTraceStore: new InMemoryDebugTraceStore(),
+    });
+
+    const run = await optimizer.run({
+      flowId: "tuned-flow",
+      fieldSearch: true,
+      targetFromAttribution: true,
+      fieldSearchMaxCandidates: 4,
+      minSamples: 5,
+    });
+
+    expect(run.status).toBe("done");
+    // Unrestricted round-robin over both fields — same as the T6.2 baseline.
+    const fields = run.variants.map((v) =>
+      v.label.startsWith("f-responder-") ? "maxToolSteps" : "topK",
+    );
+    expect(fields).toEqual(["maxToolSteps", "topK", "maxToolSteps", "topK"]);
+    expect(run.attributionSteering).toBeUndefined();
+  });
+
+  test("dominant class without a field mapping → unrestricted, nothing recorded", async () => {
+    const flowStore = await makeStore();
+    const store = new InMemoryDebugTraceStore();
+    for (let i = 0; i < 3; i++) {
+      store.startTrace(
+        steerTrace({
+          nodes: [steerNode({ diagnostics: [steerDiagnostic("tool_denied_by_policy")] })],
+        }),
+      );
+    }
+    const optimizer = createFlowOptimizer({
+      replayStore: makeReplayStore(snapshots),
+      flowStore,
+      executor: flatExecutor,
+      judge: failingJudge,
+      generatorModel: forbiddenModel,
+      debugTraceStore: store,
+    });
+
+    const run = await optimizer.run({
+      flowId: "tuned-flow",
+      fieldSearch: true,
+      targetFromAttribution: true,
+      fieldSearchMaxCandidates: 4,
+      minSamples: 5,
+    });
+
+    expect(run.status).toBe("done");
+    // policy_block is not a knob problem — the grid stays unrestricted.
+    const fields = run.variants.map((v) =>
+      v.label.startsWith("f-responder-") ? "maxToolSteps" : "topK",
+    );
+    expect(fields).toEqual(["maxToolSteps", "topK", "maxToolSteps", "topK"]);
+    expect(run.attributionSteering).toBeUndefined();
+  });
+
+  test("without a debug trace store the search stays unrestricted", async () => {
+    const flowStore = await makeStore();
+    const optimizer = createFlowOptimizer({
+      replayStore: makeReplayStore(snapshots),
+      flowStore,
+      executor: flatExecutor,
+      judge: failingJudge,
+      generatorModel: forbiddenModel,
+    });
+
+    const run = await optimizer.run({
+      flowId: "tuned-flow",
+      fieldSearch: true,
+      targetFromAttribution: true,
+      fieldSearchMaxCandidates: 4,
+      minSamples: 5,
+    });
+
+    expect(run.status).toBe("done");
+    expect(run.variants.some((v) => v.label.startsWith("f-search-topK-"))).toBe(true);
+    expect(run.attributionSteering).toBeUndefined();
+  });
+
+  test("steering off by default — traces alone do not restrict anything", async () => {
+    const flowStore = await makeStore();
+    const optimizer = createFlowOptimizer({
+      replayStore: makeReplayStore(snapshots),
+      flowStore,
+      executor: flatExecutor,
+      judge: failingJudge,
+      generatorModel: forbiddenModel,
+      debugTraceStore: loopTraceStore(3),
+    });
+
+    const run = await optimizer.run({
+      flowId: "tuned-flow",
+      fieldSearch: true,
+      fieldSearchMaxCandidates: 4,
+      minSamples: 5,
+    });
+
+    expect(run.status).toBe("done");
+    // tool_loop traces exist, but without targetFromAttribution the grid is
+    // the classic unrestricted one.
+    expect(run.variants.some((v) => v.label.startsWith("f-search-topK-"))).toBe(true);
+    expect(run.attributionSteering).toBeUndefined();
   });
 });

@@ -203,6 +203,38 @@ describe("planFieldCandidates", () => {
     }
   });
 
+  test("fieldKeys restricts the search to the mapped fields (WS-26, T05)", () => {
+    const flow = flowWith([
+      {
+        id: "responder",
+        type: "llm",
+        config: { maxToolSteps: 4, "toolResultBudget.perResultChars": 8000 },
+      },
+      { id: "search", type: "retrieval", config: { topK: 4 } },
+    ]);
+    // Only the tool-loop knobs — maxToolSteps, not the budget or topK.
+    const candidates = planFieldCandidates(flow, {
+      maxCandidates: 100,
+      fieldKeys: ["toolLoopGuard.churnWarnAt", "toolLoopGuard.churnBlockAt", "maxToolSteps"],
+    });
+    expect(candidates.length).toBeGreaterThan(0);
+    for (const c of candidates) expect(c.fieldKey).toBe("maxToolSteps");
+  });
+
+  test("fieldKeys can only narrow the whitelist, never extend it", () => {
+    const flow = flowWith([
+      { id: "responder", type: "llm", config: { maxToolSteps: 4 } },
+    ]);
+    // A key outside OPTIMIZABLE_FIELDS matches nothing → empty, not a new knob.
+    expect(
+      planFieldCandidates(flow, { maxCandidates: 100, fieldKeys: ["temperature"] }),
+    ).toEqual([]);
+    // An empty fieldKeys set matches nothing either.
+    expect(
+      planFieldCandidates(flow, { maxCandidates: 100, fieldKeys: [] }),
+    ).toEqual([]);
+  });
+
   test("a non-integer ratio field yields fractional candidates within 0.5–0.9", () => {
     const flow = flowWith([
       {

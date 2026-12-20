@@ -58,6 +58,7 @@ import {
   type AttributionRecord,
   type ExecutionAttribution,
 } from "../eval/failure-attribution.js";
+import { mergeAttributionFeedback } from "../eval/attribution-steering.js";
 
 export interface FailureAttributionRouterDeps {
   debugStore: DebugTraceStore;
@@ -120,22 +121,6 @@ function toRefinedHint(analysis: TraceAnalysis): RefinedHint {
       ...(f.evidence !== undefined ? { evidence: f.evidence } : {}),
     })),
   };
-}
-
-/** Merged feedback view: rating is always known when rows exist. */
-type MergedFeedback = { rating: "up" | "down"; reasons: string[] };
-
-/**
- * Merge the feedback rows one execution carries (one per rating user) into
- * the single view attribution reads: `down` wins over `up`, reasons union.
- */
-function mergeFeedback(
-  rows: { rating: string; reasons: readonly string[] }[],
-): MergedFeedback | undefined {
-  if (rows.length === 0) return undefined;
-  const reasons = [...new Set(rows.flatMap((r) => r.reasons))];
-  const rating: "up" | "down" = rows.some((r) => r.rating === "down") ? "down" : "up";
-  return { rating, reasons };
 }
 
 export function createFailureAttributionRouter(
@@ -232,7 +217,7 @@ export function createFailureAttributionRouter(
     const records: AttributionRecord[] = [];
     for (const trace of candidates.slice(0, limit)) {
       const rows = feedbackByExecution.get(trace.execution_id) ?? [];
-      const feedback = mergeFeedback(rows);
+      const feedback = mergeAttributionFeedback(rows);
       const attribution = attributeExecution(trace, feedback);
       const flowIdOfRecord = trace.flow_id ?? "unknown";
       executions.push({

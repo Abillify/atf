@@ -147,6 +147,13 @@ export interface PlanFieldCandidatesOptions {
   maxCandidates?: number;
   /** Restrict the search to these node ids. Default: every node. */
   nodeIds?: readonly string[];
+  /**
+   * Restrict the search to these whitelist keys (WS-26, T05: attribution
+   * steering narrows the grid to the fields the dominant failure class
+   * addresses). Keys outside `OPTIMIZABLE_FIELDS` match nothing, so this
+   * can only narrow the whitelist, never extend it. Default: every field.
+   */
+  fieldKeys?: readonly string[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -221,12 +228,15 @@ export function planFieldCandidates(
   const maxCandidates = Math.max(0, options.maxCandidates ?? 8);
   const nodeFilter =
     options.nodeIds !== undefined ? new Set(options.nodeIds) : undefined;
+  const fieldFilter =
+    options.fieldKeys !== undefined ? new Set(options.fieldKeys) : undefined;
   const groups: FieldCandidate[][] = [];
   const usedLabels = new Set<string>();
 
   for (const node of flow.nodes) {
     if (nodeFilter !== undefined && !nodeFilter.has(node.id)) continue;
     for (const field of OPTIMIZABLE_FIELDS) {
+      if (fieldFilter !== undefined && !fieldFilter.has(field.key)) continue;
       if (!field.nodeTypes.includes(node.type)) continue;
       const current = getConfigNumber(node, field.key);
       if (current === undefined) continue; // unset → deployment default, not ours to change

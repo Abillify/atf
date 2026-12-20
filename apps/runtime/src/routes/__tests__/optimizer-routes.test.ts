@@ -198,6 +198,24 @@ describe("optimizer routes", () => {
     expect(at(opt.runCalls, 3).compound).toBeUndefined();
   });
 
+  test("targetFromAttribution is forwarded only when true", async () => {
+    const opt = makeFakeOptimizer();
+    const a = app(opt);
+    await a.request("/optimizer/flow-1/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetFromAttribution: true }),
+    });
+    expect(at(opt.runCalls, 0).targetFromAttribution).toBe(true);
+    await a.request("/optimizer/flow-1/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetFromAttribution: "yes" }),
+    });
+    // Only a real boolean enables steering — anything else keeps the default.
+    expect(at(opt.runCalls, 1).targetFromAttribution).toBeUndefined();
+  });
+
   test("GET /:flowId/runs lists runs for the flow", async () => {
     const a = app(makeFakeOptimizer());
     const res = await a.request("/optimizer/flow-1/runs");

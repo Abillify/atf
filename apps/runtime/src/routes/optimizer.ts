@@ -558,6 +558,11 @@ export function createOptimizerRouter(deps: OptimizerRouterDeps): Hono {
             },
           }
         : {}),
+      // Attribution steering (WS-26, T05). Only effective together with
+      // fieldSearch; without attribution the run behaves as before. Default off.
+      ...(body.targetFromAttribution === true
+        ? { targetFromAttribution: true }
+        : {}),
       // Multi-objective selection (WS-26, ADR-0012 amendment). Default stays
       // the classic quality-only selection — cost/latency are opt-in per run.
       ...(Array.isArray(body.objectives) &&
