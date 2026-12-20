@@ -561,6 +561,31 @@ describe("loadConfig() — valid configurations", () => {
     }
   });
 
+  test("EVIDENCE_PQ_SIGNING_KEY is off unless configured (ADR 0080)", () => {
+    delete process.env.EVIDENCE_PQ_SIGNING_KEY;
+    delete process.env.EVIDENCE_PQ_SIGNING_KEY_FILE;
+    // Unset is the default state and must stay indistinguishable from before
+    // the feature existed: no key, so artefacts keep signing Ed25519 only.
+    expect(expectConfigSuccess().evidencePqSigningKey).toBeUndefined();
+
+    const dir = mkdtempSync(join(tmpdir(), "atf-pq-key-"));
+    try {
+      const keyFile = join(dir, "evidence-pq-key");
+      writeFileSync(keyFile, Buffer.alloc(32, 7).toString("base64"));
+      const config = expectConfigSuccess({
+        EVIDENCE_PQ_SIGNING_KEY_FILE: keyFile,
+      });
+      expect(config.evidencePqSigningKey).toBe(
+        Buffer.alloc(32, 7).toString("base64"),
+      );
+      expect(process.env.EVIDENCE_PQ_SIGNING_KEY_FILE).toBeUndefined();
+    } finally {
+      delete process.env.EVIDENCE_PQ_SIGNING_KEY;
+      delete process.env.EVIDENCE_PQ_SIGNING_KEY_FILE;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("rejects plain http: service links in production", () => {
     const links = JSON.stringify([
       { name: "Search", kind: "search", url: "http://search.internal" },

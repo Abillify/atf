@@ -86,6 +86,7 @@ export const RUNTIME_SECRET_VARS = [
   "RECEIPT_PQ_SIGNING_KEY",
   "EVIDENCE_BUNDLE_SECRET",
   "EVIDENCE_SIGNING_KEY",
+  "EVIDENCE_PQ_SIGNING_KEY",
   "C2PA_SIGNING_KEY",
   "JWT_SECRET",
   "OIDC_CLIENT_SECRET",
@@ -456,6 +457,9 @@ export function loadConfig(): AppConfig {
     evidenceBundleSecret: env.EVIDENCE_BUNDLE_SECRET,
     ...(env.EVIDENCE_SIGNING_KEY !== undefined
       ? { evidenceSigningKey: env.EVIDENCE_SIGNING_KEY }
+      : {}),
+    ...(env.EVIDENCE_PQ_SIGNING_KEY !== undefined
+      ? { evidencePqSigningKey: env.EVIDENCE_PQ_SIGNING_KEY }
       : {}),
     // RFC 3161 timestamping (ADR 0068). `tsaUrls` is [] when unset, so
     // the feature is off and nothing downstream changes (ADR 0068).

@@ -420,6 +420,16 @@ export interface AppConfig {
    */
   evidenceSigningKey?: string;
   /**
+   * Post-quantum companion to `EVIDENCE_SIGNING_KEY` (ADR 0080): ML-DSA-65,
+   * base64 of the 32-byte seed. When set, signed evidence artefacts gain an
+   * additive `signatures[]` envelope with Ed25519 and ML-DSA-65 over the same
+   * canonical bytes, and the public key is published as an extra
+   * `kty: "AKP"` entry in the evidence JWKS. Unset = no behavioural change;
+   * artefacts are byte-identical to today's. Kept separate from
+   * `RECEIPT_PQ_SIGNING_KEY` per D-19 (one key per purpose).
+   */
+  evidencePqSigningKey?: string;
+  /**
    * RFC 3161 TSA endpoints (`TSA_URLS`, comma-separated). Empty/unset =
    * timestamps off — anchoring, witness and bundles then behave exactly as
    * without the feature (ADR 0068 (d)). When set, every anchor is stamped at
@@ -1835,6 +1845,18 @@ export const EnvSchema = z.object({
   // published at /.well-known/atf-evidence-jwks.json for offline third-party
   // verification.
   EVIDENCE_SIGNING_KEY: z.string().min(16).optional(),
+  // Post-quantum companion to EVIDENCE_SIGNING_KEY (ADR 0080): ML-DSA-65,
+  // base64 of the 32-byte seed — the only private representation RFC 9964 §4
+  // allows, and the same format RECEIPT_PQ_SIGNING_KEY uses. When set, signed
+  // evidence artefacts gain an additive `signatures[]` envelope carrying
+  // Ed25519 and ML-DSA-65 over the same canonical bytes, and the public key is
+  // published as an extra `kty: "AKP"` entry in the evidence JWKS. Unset means
+  // no behavioural change at all: artefacts look exactly as they do today, so
+  // this is off by default and long-retention evidence is the reason to enable
+  // it. Deliberately separate from RECEIPT_PQ_SIGNING_KEY (D-19, one key per
+  // purpose) — sharing it would couple the SCITT log root's rotation to every
+  // evidence artefact.
+  EVIDENCE_PQ_SIGNING_KEY: z.string().min(16).optional(),
   // RFC 3161 timestamping (ADR 0068). Comma-separated TSA endpoints;
   // empty/unset = feature off and every artefact stays byte-identical to an
   // untimestamped deployment. Any RFC 3161 TSA works — free, self-operated
