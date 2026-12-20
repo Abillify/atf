@@ -7,7 +7,7 @@ Date: 2026-12-16
 
 ## Status
 
-Proposed. Implementation is WS-21 of the current plan. The feature is
+Accepted. Implemented as WS-21 of the current plan. The feature is
 experimental and purely additive (docs/STABILITY.md): flows that do not use
 `extends` are parsed exactly as before, and no new environment variable is
 introduced.

@@ -7,7 +7,7 @@ Date: 2026-12-18
 
 ## Status
 
-Proposed. Implementation is WS-23 of the current plan. The feature is purely
+Accepted. Implemented as WS-23 of the current plan. The feature is purely
 additive (docs/STABILITY.md): nothing is analysed or enforced until a proof is
 explicitly requested, and no existing behaviour changes. The only new
 environment variable in the whole workstream is `EVIDENCE_PQ_SIGNING_KEY`

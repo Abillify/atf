@@ -7,10 +7,12 @@ Date: 2026-12-17
 
 ## Status
 
-Proposed. Implementation is WS-22 of the current plan. This ADR renames
+Accepted. Implemented as WS-22 of the current plan. This ADR renames
 existing spans (decision D-15: immediate rename, no transition help) and is
 therefore a **breaking change** for dashboards and alerts that filter on span
-names. Everything else is additive or off by default.
+names (docs/UPGRADE.md, "Unreleased: trace span names follow the
+OpenTelemetry GenAI conventions"). Everything else is additive or off by
+default.
 
 ## Context
 

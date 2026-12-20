@@ -14,11 +14,25 @@ open is the implementation.
   once they have proven themselves in use.
 - **Measured numbers.** [docs/BENCHMARKS.md](docs/BENCHMARKS.md) still lacks extraction
   quality on real documents, groundedness of live model answers and a chosen abstention
-  gate; these need measurements, not code.
+  gate; these need measurements, not code. Same for the multi-objective optimizer: its
+  Pareto selection needs a run on a real flow with a real judge
+  ([ADR 0012, amendment](docs/adr/0012-self-optimizing-flow-loop-canary-gated-promotion.md)).
+- **Reference deployment**
+  ([ADR 0074](docs/adr/0074-a-reference-deployment-and-its-evidence-pack.md)): bring a
+  real deployment to the production profile (`atf-doctor` at zero fatal, OIDC, RLS
+  operator roles, evidence key, gVisor), turn on RFC-3161 timestamps where they fit, and
+  run `bun run reference:pack` with `atf-verify --reference-pack --min-score 90` against
+  it. The tooling is in place; the deployment is the open half.
 - **Knowledge base in Control**
   ([ADR 0037](docs/adr/0037-knowledge-management-in-control.md)): a read-only view of
   collections, documents and extraction jobs through a Runtime proxy, scoped to one
   tenant and audited.
+- **Sandbox containment verified on real gVisor**
+  ([ADR 0064](docs/adr/0064-sandbox-isolation-tiers-and-runner-sidecar.md)): the CI job
+  `sandbox-gvisor` now installs a pinned `runsc` and runs the gVisor integration test, so
+  the tier is exercised in CI; what is left is its first green run on GitHub and
+  containment on a production node that registers gVisor. Kata stays out — it needs
+  nested virtualisation the runners do not have (ADR 0074 decision 7).
 
 ## Next
 
@@ -37,11 +51,6 @@ open is the implementation.
 - **More chat channels** ([ADR 0041](docs/adr/0041-channel-interface-derived-from-rocketchat.md)):
   lift the channel interface out of the Rocket.Chat integration, then Slack, then
   Microsoft Teams.
-- **Sandbox isolation verified on real gVisor or Kata infrastructure**
-  ([ADR 0064](docs/adr/0064-sandbox-isolation-tiers-and-runner-sidecar.md)): the
-  production default is `SANDBOX_ISOLATION=gvisor` and the startup probe refuses a
-  missing tier, but containment on a node that actually provides gVisor or Kata has
-  not been exercised yet — it needs a CI node or deployment that registers one.
 
 ## Later
 

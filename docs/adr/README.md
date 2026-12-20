@@ -84,11 +84,11 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0072 | [AG-UI: an open event stream for governed agent frontends](0072-ag-ui-event-stream.md) | Accepted — implemented |
 | 0073 | [Ingest-time injection classification](0073-ingest-time-injection-classification.md) | Accepted |
 | 0074 | [A reference deployment and its evidence pack](0074-a-reference-deployment-and-its-evidence-pack.md) | Proposed |
-| 0075 | [Flow templates with typed parameters](0075-flow-templates-with-typed-parameters.md) | Proposed |
-| 0076 | [Agent and tool spans after the OpenTelemetry GenAI conventions](0076-agent-and-tool-spans-after-the-opentelemetry-genai-conventions.md) | Proposed |
-| 0077 | [Static information-flow verification of flows](0077-static-information-flow-verification-of-flows.md) | Proposed |
+| 0075 | [Flow templates with typed parameters](0075-flow-templates-with-typed-parameters.md) | Accepted |
+| 0076 | [Agent and tool spans after the OpenTelemetry GenAI conventions](0076-agent-and-tool-spans-after-the-opentelemetry-genai-conventions.md) | Accepted |
+| 0077 | [Static information-flow verification of flows](0077-static-information-flow-verification-of-flows.md) | Accepted |
 | 0078 | [OSCAL export and continuous control monitoring](0078-oscal-export-and-continuous-control-monitoring.md) | Proposed |
-| 0079 | [Automatic failure attribution](0079-automatic-failure-attribution.md) | Proposed |
+| 0079 | [Automatic failure attribution](0079-automatic-failure-attribution.md) | Accepted |
 | 0080 | [Hybrid post-quantum signatures for long-lived evidence](0080-hybrid-post-quantum-signatures-for-long-lived-evidence.md) | Accepted |
 
 ## Conventions

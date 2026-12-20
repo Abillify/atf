@@ -7,7 +7,7 @@ Date: 2026-12-20
 
 ## Status
 
-Proposed. Implementation is WS-25 of the current plan. The feature is purely
+Accepted. Implemented as WS-25 of the current plan. The feature is purely
 additive (docs/STABILITY.md): attribution is computed on demand from data ATF
 already records, nothing is enforced, and no existing behaviour changes. No new
 environment variable and no new database table are introduced.
