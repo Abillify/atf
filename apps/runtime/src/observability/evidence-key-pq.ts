@@ -45,11 +45,7 @@ import {
 
 import { base64UrlEncode } from "@atf/security-kit";
 
-import {
-  signEvidenceBytes,
-  verifyEvidenceBytes,
-  type Ed25519EvidenceKey,
-} from "./evidence-key";
+import { signEvidenceBytes, verifyEvidenceBytes } from "./evidence-key";
 
 /**
  * PKCS#8 DER prefix for an ML-DSA-65 private key wrapping a raw 32-byte seed:
@@ -93,7 +89,7 @@ export interface MlDsaEvidencePublicJwk {
 /**
  * A parsed ML-DSA-65 evidence signing key: the private half for signing and
  * the public half (raw bytes + JWK + thumbprint `kid`) for publishing and
- * verification. Mirrors {@link Ed25519EvidenceKey}.
+ * verification. Mirrors `Ed25519EvidenceKey` in `evidence-key.ts`.
  */
 export interface MlDsaEvidenceKey {
   /** The private key, ready for `sign(null, bytes, privateKey)`. */
@@ -185,10 +181,11 @@ export function evidencePqPublicKeyFromRaw(publicKeyRaw: Uint8Array): KeyObject 
  * Sign arbitrary evidence bytes with the post-quantum key. Returns a base64url
  * ML-DSA-65 signature (3309 bytes). The bytes are signed directly — no
  * pre-hashing, empty context — as RFC 9964 §5 requires; a pre-hashed payload
- * would produce a signature no conforming verifier accepts.
+ * would produce a signature no conforming verifier accepts. Accepts any object
+ * carrying a private `KeyObject`, not only a full {@link MlDsaEvidenceKey}.
  */
 export function signEvidencePqBytes(
-  key: MlDsaEvidenceKey,
+  key: { readonly privateKey: KeyObject },
   data: string | Uint8Array,
 ): string {
   const bytes =
@@ -231,6 +228,19 @@ export interface EvidenceSignature {
 }
 
 /**
+ * The minimum a hybrid signer needs from a key: a private `KeyObject` for
+ * `sign(null, bytes, key)` and the `kid` to record. `Ed25519EvidenceKey` and
+ * `MlDsaEvidenceKey` satisfy this structurally, and so do artefacts that keep
+ * their own key union (the erasure receipt's `Ed25519`/`HS256` type) — they
+ * pass their parsed private key and thumbprint without depending on the
+ * evidence-key module's shape.
+ */
+export interface HybridSignKey {
+  readonly privateKey: KeyObject;
+  readonly kid: string;
+}
+
+/**
  * Build the hybrid `signatures[]` envelope over `data`: EdDSA first, then
  * ML-DSA-65 when a post-quantum key is supplied. Both signatures cover the
  * SAME bytes, which the caller must pass unchanged — re-canonicalising would
@@ -244,8 +254,8 @@ export interface EvidenceSignature {
 export function signHybrid(
   data: string | Uint8Array,
   keys: {
-    readonly ed25519: Ed25519EvidenceKey;
-    readonly pq?: MlDsaEvidenceKey;
+    readonly ed25519: HybridSignKey;
+    readonly pq?: HybridSignKey;
   },
 ): EvidenceSignature[] {
   const signatures: EvidenceSignature[] = [
