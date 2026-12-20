@@ -147,7 +147,7 @@ migration is repaired automatically when `MIGRATE_ON_START=true`. Check the resu
 `bun run rls:status` (with the operator URL set): every table should be `ok`, and the line
 `operator scope bound to role <operator role>` should appear.
 
-## Unreleased: trace span names follow the OpenTelemetry GenAI conventions
+## 0.39 → 0.40: trace span names follow the OpenTelemetry GenAI conventions
 
 Runtime ([ADR 0076](adr/0076-agent-and-tool-spans-after-the-opentelemetry-genai-conventions.md)).
 The flow engine renames its spans to the OpenTelemetry GenAI conventions
@@ -184,7 +184,7 @@ attribute name need the same one-line update as the span names.
    egress guard are unchanged, and the old names are not kept anywhere (no
    legacy attribute, no flag).
 
-## Unreleased: the optimizer releases canaries instead of publishing
+## 0.39 → 0.40: the optimizer releases canaries instead of publishing
 
 Runtime ([ADR 0012](adr/0012-self-optimizing-flow-loop-canary-gated-promotion.md), amendment).
 Until now `autoPromote` published the winning variant to all traffic. This also applied to
