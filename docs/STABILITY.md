@@ -96,6 +96,9 @@ Experimental features may change in a minor release; each change is listed in th
 | Sessions of external agents | `EXTERNAL_AGENTS_FILE`, `/v1/agent-sessions` (ADR 0049) |
 | AG-UI event stream | `POST /v1/ag-ui` (ADR 0072) |
 | Flow templates and prompt packages | `extends` in a flow file, `templates/` and `prompts/` under `FLOWS_DIR`, `#[[pkg:…]]` prompt includes (ADR 0075) |
+| Multi-objective optimizer selection | `objectives`, `qualityTolerance`, `paretoTable` on an optimizer run (ADR 0012, amendment) |
+| Compound and attribution-steered field search | `compound: { maxFields }`, `targetFromAttribution: true` on an optimizer run (with `fieldSearch`) |
+| Release-gated canary registration | the release gate before every canary, `EVIDENCE_SIGNING_KEY`, `flows/bench/<flowId>.bench.yaml`, the `receiptId` field of a `canary.yaml` deployment (ADR 0012, amendment) |
 
 ### How a feature leaves this list
 

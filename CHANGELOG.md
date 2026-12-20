@@ -20,6 +20,29 @@ releases:
 
 ### Added
 
+- **Runtime** (ADR 0012, amendment): the self-optimizing loop optimizes under
+  governance (WS-26). An optimizer run can opt into multi-objective selection
+  (`objectives: ["quality", "cost", "latency"]`): every candidate — the baseline
+  included — is scored on a three-dimensional vector (mean judge score, mean cost,
+  nearest-rank p95 latency), the run records the Pareto front and a full result
+  table (`paretoTable`: candidate, quality, cost, latency, dominated), and
+  auto-promotion follows the knee point of the front instead of the scalar score
+  bar; `qualityTolerance` (default 0) filters candidates whose quality falls below
+  the baseline first, and `"baseline"` winning means "change nothing". Field search
+  gained compound candidates (`compound: { maxFields }`): multi-node candidates
+  composed from the best single-field winners, one whitelisted field per node,
+  recorded as one `metadata.$include.patches` patch; and attribution steering
+  (`targetFromAttribution: true`), which restricts the grid to the fields the
+  dominant WS-25 failure class of the flow maps to. Before a promoted candidate
+  becomes a canary, a release gate runs the flow's bench file against the
+  published candidate and, on a pass, issues an Ed25519-signed release receipt
+  under `<FLOWS_DIR>/receipts/` — the CLI receipt extended with the winner's
+  objective vector, the parent revision digest and the patch; the `canary.yaml`
+  entry carries the receipt id and a canary rollback records an audit event
+  naming the reason and the receipt. Fail closed: a missing `EVIDENCE_SIGNING_KEY`,
+  a missing or invalid bench file, or a failing threshold means no canary (the
+  promotion itself stands), with the reason recorded on the autopilot run.
+  Experimental ([STABILITY.md](docs/STABILITY.md#experimental)).
 - **Runtime** (ADR 0079): automatic failure attribution over the debug-trace
   window (WS-25). `GET /monitoring/failure-attribution` classifies resident
   executions into ten failure classes (`tool_loop`, `context_truncation`,

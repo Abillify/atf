@@ -958,7 +958,36 @@ provider.
   `toolResultBudget.*`, `toolLoopGuard.churn*`, `historyCompression.thresholdRatio`, retrieval
   `topK`) with hard bounds, scored on the same bench without any LLM call; the winner is recorded
   as a `metadata.$include.patches` patch (`fieldPatches`) so applying it keeps the flow file's
-  comments and structure.
+  comments and structure. A compound run (`compound: { maxFields: 3 }`, with `fieldSearch`)
+  goes one step past single knobs: from the best single-field winners it composes
+  multi-node candidates — one whitelisted field per node, at most `maxFields` per candidate —
+  evaluates them on the same bench, and records the winner as one patch spanning all its
+  nodes. A run can also let the failure attribution (WS-25) pick what to fix:
+  `targetFromAttribution: true` reads the dominant failure class of the flow from
+  `GET /monitoring/failure-attribution` and restricts the field grid to the fields that
+  class maps to, so tuning targets the observed problem instead of every knob.
+- **Multi-objective optimization (experimental).** `objectives: ["quality", "cost",
+  "latency"]` on an optimizer run (ADR 0012, amendment) scores every candidate — the
+  baseline included — on a three-dimensional objective vector (mean judge score, mean cost,
+  nearest-rank p95 latency, from the executor's reported cost and latency), records the
+  Pareto front (`objectiveFront`) and a full result table (`paretoTable`: candidate, quality,
+  cost, latency, dominated yes/no), and auto-promotion follows the knee point of the front —
+  the largest combined cost and latency saving per unit of quality — instead of the scalar
+  score bar. `qualityTolerance` (default 0) drops candidates whose quality falls more than
+  the tolerance below the baseline before the front is computed; a candidate may win with
+  zero score improvement when it dominates on cost or latency, and `"baseline"` winning
+  means "change nothing". With the default `objectives` (quality only) none of this runs and
+  the classic selection is untouched.
+- **Release-gated canary (experimental).** Before the autopilot registers a promoted
+  candidate as a canary, a release gate (ADR 0012, amendment) runs the flow's bench file
+  (`flows/bench/<flowId>.bench.yaml`) against the published candidate and, on a pass, issues
+  an Ed25519-signed release receipt under `<FLOWS_DIR>/receipts/` — the same receipt the CLI's
+  `flows release` issues, extended with the winner's objective vector, the parent revision
+  digest and the field patch. The canary entry in `canary.yaml` carries the receipt id, and a
+  canary rollback records an audit event naming both the reason and the receipt. Fail closed:
+  a missing `EVIDENCE_SIGNING_KEY`, a missing or invalid bench file, or a failing threshold
+  means no canary (the promotion itself stands); the refusal reason is recorded on the
+  autopilot run.
 - **Autopilot governance.** Automated promotion is bounded by a drift guard, a per-window
   promotion cap, and an optional approval requirement (`AUTOPILOT_*`).
 
