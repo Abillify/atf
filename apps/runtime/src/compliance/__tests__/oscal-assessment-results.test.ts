@@ -152,7 +152,12 @@ interface OscalResult {
   observations: Record<string, unknown>[];
   findings: Record<string, unknown>[];
   "reviewed-controls": {
-    "control-selections": { "include-controls": { "control-id": string }[] }[];
+    "control-selections": {
+      "include-controls"?: { "control-id": string }[];
+      "exclude-controls"?: { "control-id": string }[];
+      remarks?: string;
+    }[];
+    remarks?: string;
   };
 }
 
@@ -231,15 +236,15 @@ describe("OSCAL assessment-results export (WS24-T09)", () => {
     ]);
   });
 
-  test("reviewed-controls include every mapped control of every source", () => {
+  test("reviewed-controls include the assessed controls of every source", () => {
     const result = resultOf(doc);
     const selections = result["reviewed-controls"]["control-selections"];
     expect(selections.length).toBe(2);
     const included = selections.flatMap((s) =>
-      s["include-controls"].map((c) => c["control-id"]),
+      (s["include-controls"] ?? []).map((c) => c["control-id"]),
     );
     expect(included).toContain("eu-ai-act-art-12");
-    expect(included).toContain("clause-1");
+    expect(included).toContain("clause-2");
   });
 
   test("all-ok checks satisfy the control, reason pass", () => {
@@ -271,23 +276,62 @@ describe("OSCAL assessment-results export (WS24-T09)", () => {
     expect(finding.remarks).toContain("evidence_key");
   });
 
-  test("a control without assigned checks is not-applicable, never verified", () => {
-    const src = sources();
-    const unassigned = src
+  test("a control without assigned checks gets no finding and is listed as excluded", () => {
+    const unassessed = sources()
       .flatMap((s) => s.requirements)
-      .find((r) => r.posture_checks.length === 0);
-    expect(unassigned).toBeDefined();
-    const finding = findingFor(resultOf(doc), (unassigned as { control_id: string }).control_id);
-    const target = targetStatus(finding);
-    // OSCAL 1.2.3 has no not-applicable state: vacuously satisfied with
-    // reason other, honest value in the atf-finding-status prop.
-    expect(target.state).toBe("satisfied");
-    expect(target.reason).toBe("other");
-    expect(target.props).toContainEqual({
-      name: "atf-finding-status",
-      value: "not-applicable",
+      .filter((r) => r.posture_checks.length === 0)
+      .map((r) => r.control_id);
+    expect(unassessed.length).toBeGreaterThan(0);
+    const result = resultOf(doc);
+    const withFinding = result.findings.map(
+      (f) => (f.target as { "target-id": string })["target-id"],
+    );
+    const selections = result["reviewed-controls"]["control-selections"];
+    const included = selections.flatMap((s) => s["include-controls"] ?? []);
+    const excluded = selections.flatMap((s) => s["exclude-controls"] ?? []);
+    for (const id of unassessed) {
+      expect(withFinding).not.toContain(id);
+      expect(included).not.toContainEqual({ "control-id": id });
+      expect(excluded).toContainEqual({ "control-id": id });
+    }
+    expect(included.length).toBe(withFinding.length);
+    for (const selection of selections) {
+      if (selection["exclude-controls"] === undefined) continue;
+      expect(selection.remarks).toContain("not assessed");
+    }
+  });
+
+  test("a framework without any assigned check claims nothing and stays schema-valid", () => {
+    const bare = buildOscalAssessmentResults({
+      ...baseInput(),
+      sources: sources().map((s) => ({
+        ...s,
+        requirements: s.requirements.map((r) => ({ ...r, posture_checks: [] })),
+      })),
+      report: reportWith(new Map()),
+      check_evidence: {},
     });
-    expect(finding.remarks).toContain("not-applicable");
+    expect(arValidator.validate(bare)).toEqual([]);
+    expect(resultOf(bare).findings).toBeUndefined();
+    expect(JSON.stringify(bare)).not.toContain('"satisfied"');
+  });
+
+  test("one framework without assigned checks is named as not assessed", () => {
+    const [first, second] = sources();
+    const mixed = buildOscalAssessmentResults({
+      ...baseInput(),
+      sources: [
+        first,
+        {
+          ...second,
+          requirements: second.requirements.map((r) => ({ ...r, posture_checks: [] })),
+        },
+      ],
+    });
+    expect(arValidator.validate(mixed)).toEqual([]);
+    const reviewed = resultOf(mixed)["reviewed-controls"];
+    expect(reviewed["control-selections"].length).toBe(1);
+    expect(reviewed.remarks).toContain(second.title);
   });
 
   test("a warn counts against the control (fail-closed), reason other", () => {

@@ -265,7 +265,8 @@ releases:
   configuration facts, never secrets.
   `GET /admin/compliance/oscal/assessment-results` turns the live governance
   posture report into observations and per-control findings (a control
-  without assigned checks is `not-applicable`, never silently satisfied),
+  without assigned checks was not assessed: it gets no finding and is listed
+  under `exclude-controls`),
   referencing a static assessment plan; both carry an `X-OSCAL-Digest` header
   over the canonical form so two fetches can be compared. UUIDs are v5 over
   fixed names, so exports of the same state are diffable. A declared mapping

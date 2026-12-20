@@ -13,19 +13,17 @@
  * chain check) as `evidence_sources` and wires them per check.
  *
  * Shape (ADR 0078 decision 4): one `result` per run carrying one
- * `observation` per posture check and one `finding` per mapped control.
+ * `observation` per posture check and one `finding` per assessed control.
  * The finding status is derived from the checks assigned to the control:
  * all assigned checks `ok` → satisfied; any `fail` (or an assigned check
- * that did not run) → not-satisfied; no assignment → not-applicable with
- * a reason. Fail-closed: a check that is missing from the report counts
+ * that did not run) → not-satisfied. Fail-closed: a check that is missing from the report counts
  * against the control, never for it.
  *
- * OSCAL 1.2.3 deviation, documented deliberately: `finding.target.status
- * .state` knows only `satisfied` / `not-satisfied` — there is no
- * `not-applicable` state. ATF therefore marks a not-applicable control as
- * vacuously `satisfied` with reason `other` and carries the honest value
- * in the prop `atf-finding-status` plus the reason in `remarks`, so an
- * auditor's tooling never reads "verified" where nothing was verified.
+ * A control without an assigned posture check was not assessed and gets no
+ * finding. `finding.target.status.state` knows only `satisfied` /
+ * `not-satisfied`, and a GRC tool reads the state, not an ATF prop, so any
+ * finding would claim a result that nobody checked. Such controls are
+ * listed under `exclude-controls` of the reviewed controls, with a remark.
  * `target.target-id` is a TokenDatatype and cannot carry the
  * implemented-requirement UUID; ATF points at the framework control id
  * and links the requirement via the prop
@@ -75,13 +73,11 @@ export interface AssessmentResultsInput {
 
 const EvidenceIdSchema = z.string().regex(/^[a-z][a-z0-9-]*$/);
 
-/** Honest three-way status the plan asks for; OSCAL state is two-way. */
+/** Three-way status for ATF's own views; OSCAL exports no `not-applicable`. */
 export type FindingStatus = "satisfied" | "not-satisfied" | "not-applicable";
 
 interface DerivedFinding {
   status: FindingStatus;
-  /** OSCAL `target.status.state` after the not-applicable mapping. */
-  state: "satisfied" | "not-satisfied";
   /** OSCAL `target.status.reason`: pass / fail / other. */
   reason: "pass" | "fail" | "other";
   remarks: string;
@@ -102,7 +98,6 @@ export function deriveFindingStatus(
   if (assignedCheckIds.length === 0) {
     return {
       status: "not-applicable",
-      state: "satisfied",
       reason: "other",
       remarks:
         `Control "${controlId}" has no ATF posture check assigned; nothing ` +
@@ -113,7 +108,6 @@ export function deriveFindingStatus(
   if (missing.length > 0) {
     return {
       status: "not-satisfied",
-      state: "not-satisfied",
       reason: "other",
       remarks:
         `Assigned posture checks did not run in this report: ` +
@@ -125,7 +119,6 @@ export function deriveFindingStatus(
   if (failed.length > 0) {
     return {
       status: "not-satisfied",
-      state: "not-satisfied",
       reason: "fail",
       remarks: `Failing posture checks: ${failed.map((c) => `${c.id} (${c.message})`).join("; ")}.`,
     };
@@ -134,7 +127,6 @@ export function deriveFindingStatus(
   if (warned.length > 0) {
     return {
       status: "not-satisfied",
-      state: "not-satisfied",
       reason: "other",
       remarks:
         `Posture checks are weakened, not proven: ` +
@@ -143,7 +135,6 @@ export function deriveFindingStatus(
   }
   return {
     status: "satisfied",
-    state: "satisfied",
     reason: "pass",
     remarks: `All assigned posture checks are ok: ${assignedCheckIds.join(", ")}.`,
   };
@@ -184,6 +175,71 @@ function observationForCheck(
   return observation;
 }
 
+/** Only a control with an assigned posture check has an assessment result. */
+function isAssessed(
+  requirement: OscalFrameworkSource["requirements"][number],
+): boolean {
+  return requirement.posture_checks.length > 0;
+}
+
+const NOT_ASSESSED_REMARK =
+  "The excluded controls were not assessed: no ATF posture check is assigned " +
+  "to them. This export makes no statement about them.";
+
+/**
+ * Which controls this run assessed, and which it did not. A selection must
+ * name an include list (OSCAL), so a framework without a single assessed
+ * control has none and is named in the remarks. If that holds for every
+ * framework, one selection includes all controls and excludes each of them.
+ */
+function reviewedControls(
+  sources: readonly OscalFrameworkSource[],
+): Record<string, unknown> {
+  const ids = (
+    requirements: OscalFrameworkSource["requirements"],
+  ): { "control-id": string }[] =>
+    [...new Set(requirements.map((requirement) => requirement.control_id))].map(
+      (id) => ({ "control-id": id }),
+    );
+  const unassessed = (source: OscalFrameworkSource) =>
+    ids(source.requirements.filter((requirement) => !isAssessed(requirement)));
+
+  const reviewed = sources.filter((s) => s.requirements.some(isAssessed));
+  if (reviewed.length === 0) {
+    const all = ids(sources.flatMap((source) => source.requirements));
+    return {
+      "control-selections": [
+        {
+          description: "No control was assessed by this run.",
+          "include-all": {},
+          ...(all.length > 0 ? { "exclude-controls": all } : {}),
+          remarks: NOT_ASSESSED_REMARK,
+        },
+      ],
+    };
+  }
+  const skipped = sources.filter((source) => !reviewed.includes(source));
+  return {
+    "control-selections": reviewed.map((source) => {
+      const excluded = unassessed(source);
+      return {
+        description: `Controls of ${source.title} reviewed by this run.`,
+        "include-controls": ids(source.requirements.filter(isAssessed)),
+        ...(excluded.length > 0
+          ? { "exclude-controls": excluded, remarks: NOT_ASSESSED_REMARK }
+          : {}),
+      };
+    }),
+    ...(skipped.length > 0
+      ? {
+          remarks:
+            `Not assessed, because no ATF posture check is assigned to any of ` +
+            `their controls: ${skipped.map((s) => s.title).join(", ")}.`,
+        }
+      : {}),
+  };
+}
+
 /**
  * Build the OSCAL 1.2.3 assessment-results document. Deterministic for
  * equal inputs (all uuids are UUIDv5, ADR 0078 decision 5).
@@ -220,7 +276,7 @@ export function buildOscalAssessmentResults(
 
   const findings: Record<string, unknown>[] = [];
   for (const source of input.sources) {
-    for (const requirement of source.requirements) {
+    for (const requirement of source.requirements.filter(isAssessed)) {
       const derived = deriveFindingStatus(
         requirement.control_id,
         requirement.posture_checks,
@@ -229,7 +285,7 @@ export function buildOscalAssessmentResults(
       const target: Record<string, unknown> = {
         type: "statement-id",
         "target-id": requirement.control_id,
-        status: { state: derived.state, reason: derived.reason },
+        status: { state: derived.status, reason: derived.reason },
         props: [
           { name: "atf-framework", value: source.framework },
           { name: "atf-finding-status", value: derived.status },
@@ -266,13 +322,6 @@ export function buildOscalAssessmentResults(
     }
   }
 
-  const controlSelections = input.sources.map((source) => ({
-    description: `Controls of ${source.title} reviewed by this run.`,
-    "include-controls": source.requirements.map((requirement) => ({
-      "control-id": requirement.control_id,
-    })),
-  }));
-
   return {
     "assessment-results": {
       uuid: atfOscalUuid("atf:assessment-results"),
@@ -285,7 +334,8 @@ export function buildOscalAssessmentResults(
           "Generated from the ATF governance posture report at assessment " +
           "end. Findings are derived from the posture checks assigned to " +
           "each control (ADR 0078 decision 4); a control without assigned " +
-          "checks is not-applicable, never silently satisfied.",
+          "checks was not assessed: it has no finding and is listed under " +
+          "exclude-controls.",
       },
       "import-ap": { href: input.import_ap_href },
       results: [
@@ -299,9 +349,10 @@ export function buildOscalAssessmentResults(
             `${input.report.checks.length} checks.`,
           start: input.assessment_start,
           end: input.assessment_end,
-          "reviewed-controls": { "control-selections": controlSelections },
-          observations,
-          findings,
+          "reviewed-controls": reviewedControls(input.sources),
+          // OSCAL requires minItems 1 for both arrays.
+          ...(observations.length > 0 ? { observations } : {}),
+          ...(findings.length > 0 ? { findings } : {}),
         },
       ],
     },

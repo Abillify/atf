@@ -111,11 +111,17 @@ auditor cannot verify from an artifact on this system is at most `partial`.
 **4. Assessment-results.** Generated from the **current posture report**
 (`buildPostureReport`): one `result` per run, `start`/`end` from the evaluation
 window, one `observation` per posture check that produced evidence, one
-`finding` per failing check with `target.status.state` `satisfied` /
+`finding` per assessed control with `target.status.state` `satisfied` /
 `not-satisfied` pointing at the implemented-requirement
 (`target.type: "statement-id"`). `import-ap` references an assessment plan
 that is itself a static, vendored file describing the posture-check suite —
 the plan changes only when the check suite changes.
+
+A control without an assigned posture check gets **no finding**. OSCAL's state
+knows only `satisfied` and `not-satisfied`, and a GRC tool reads the state, not
+an ATF-specific prop, so any finding would claim a result nobody checked. Such
+controls are listed under `exclude-controls` of `reviewed-controls`, with a
+remark that they were not assessed.
 
 **5. Stable UUIDs.** Every `uuid` in every generated document is
 **UUIDv5** derived from a fixed name string under a fixed, documented

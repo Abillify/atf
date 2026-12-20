@@ -100,7 +100,7 @@ toolchain does not retype it ([ADR 0078](../adr/0078-oscal-export-and-continuous
 | What | Where | Notes |
 | --- | --- | --- |
 | Component definition | `GET /admin/compliance/oscal/component-definition` | one ATF component with `control-implementations` per framework; status is at most `partial` wherever an auditor cannot verify from an artefact on the system |
-| Assessment results | `GET /admin/compliance/oscal/assessment-results` | generated from the current posture report: one observation per posture check that produced evidence, one finding per failing check (`satisfied` / `not-satisfied`) |
+| Assessment results | `GET /admin/compliance/oscal/assessment-results` | generated from the current posture report: one observation per posture check that produced evidence, one finding per assessed control (`satisfied` / `not-satisfied`). A control without an assigned posture check was not assessed: it has no finding and is listed under `exclude-controls` |
 | File export | `bun run scripts/cli.ts compliance oscal --out <dir>` | writes each document plus a detached `oscal/<name>.json.sig.json` signature (Ed25519, `EVIDENCE_SIGNING_KEY`), verified with `atf-verify --oscal` — the signature never enters the JSON, so the documents stay schema-valid |
 | Continuous monitoring | audit log, `atf_compliance_control_status`, `ALERT_SINKS` | the posture report is recomputed every 15 minutes; a framework control whose status changed writes one `compliance.control_status_changed` audit entry, and a fall to not-satisfied emits a `control_not_satisfied` alert (recovery is silent — the gauge shows it) |
 
