@@ -1887,7 +1887,7 @@
             }
           }
         },
-        "x-enabled-when": "evidenceKey !== undefined || erasureJwksKey !== undefined"
+        "x-enabled-when": "evidenceKey !== undefined || erasureJwksKey !== undefined || evidencePqKey !== undefined"
       }
     },
     "/.well-known/atf-jwks.json": {
@@ -7271,7 +7271,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled"
       }
     },
     "/monitoring/approval-rules": {
@@ -7307,7 +7308,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled"
       }
     },
     "/monitoring/approvals/{id}/widget": {
@@ -7353,7 +7355,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled"
       }
     },
     "/monitoring/approvals/{id}/decide": {
@@ -7399,7 +7402,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled"
       }
     },
     "/monitoring/approvals/{id}": {
@@ -7455,7 +7459,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled"
       }
     },
     "/monitoring/replay": {
@@ -7501,7 +7506,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled"
       }
     },
     "/monitoring/canary": {
@@ -7537,7 +7543,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "x-enabled-when": "approvalGate !== undefined || replayService !== undefined || canaryManager.enabled"
       }
     },
     "/mcp/servers": {
@@ -11851,7 +11858,8 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-enabled-when": "config.oidcIssuer !== undefined && config.oidcClientId !== undefined && config.oidcClientSecret !== undefined && config.oidcSessionSecret !== undefined"
       }
     },
     "/monitoring/auth/login": {
@@ -11887,7 +11895,8 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-enabled-when": "config.oidcIssuer !== undefined && config.oidcClientId !== undefined && config.oidcClientSecret !== undefined && config.oidcSessionSecret !== undefined"
       }
     },
     "/monitoring/auth/callback": {
@@ -11923,7 +11932,8 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-enabled-when": "config.oidcIssuer !== undefined && config.oidcClientId !== undefined && config.oidcClientSecret !== undefined && config.oidcSessionSecret !== undefined"
       }
     },
     "/monitoring/auth/refresh": {
@@ -11959,7 +11969,8 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-enabled-when": "config.oidcIssuer !== undefined && config.oidcClientId !== undefined && config.oidcClientSecret !== undefined && config.oidcSessionSecret !== undefined"
       }
     },
     "/monitoring/auth/logout": {
@@ -12005,7 +12016,8 @@
           {
             "sessionCookie": []
           }
-        ]
+        ],
+        "x-enabled-when": "config.oidcIssuer !== undefined && config.oidcClientId !== undefined && config.oidcClientSecret !== undefined && config.oidcSessionSecret !== undefined"
       }
     },
     "/integrations/rocketchat/events": {
@@ -12676,7 +12688,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "x-enabled-when": "redTeamEngine === undefined || flowOptimizer === undefined || flowStore === undefined"
       },
       "post": {
         "tags": [
@@ -12720,7 +12733,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "x-enabled-when": "redTeamEngine === undefined || flowOptimizer === undefined || flowStore === undefined"
       },
       "put": {
         "tags": [
@@ -12764,7 +12778,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "x-enabled-when": "redTeamEngine === undefined || flowOptimizer === undefined || flowStore === undefined"
       },
       "delete": {
         "tags": [
@@ -12798,7 +12813,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "x-enabled-when": "redTeamEngine === undefined || flowOptimizer === undefined || flowStore === undefined"
       },
       "patch": {
         "tags": [
@@ -12842,7 +12858,8 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "x-enabled-when": "redTeamEngine === undefined || flowOptimizer === undefined || flowStore === undefined"
       }
     },
     "/autopilot/runs": {

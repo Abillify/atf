@@ -138,19 +138,29 @@ function parseBootstrapMounts(file: string): Mount[] {
     const ifStart = code.match(/\bif\s*\(/);
     let consumed = 0;
     if (ifStart) {
-      // Collect a possibly multi-line if condition up to its `) {`.
+      // Collect a possibly multi-line if condition up to its `) {`. The
+      // opening paren is part of the match, so the balance starts at 1 —
+      // a line ending exactly at `if (` must keep collecting.
       let cond = code.slice((ifStart.index as number) + 4);
       let j = i;
-      let parens = countChar(cond, "(") - countChar(cond, ")");
+      let parens = 1 + countChar(cond, "(") - countChar(cond, ")");
       while (parens > 0 && j + 1 < lines.length) {
         j++;
-        const next = stripForBraces(lines[j]!);
+        const next = stripForBraces(lines[j] ?? "");
         cond += " " + next;
         parens += countChar(next, "(") - countChar(next, ")");
       }
-      cond = cond.replace(/\)\s*\{?\s*$/, "").trim();
+      cond = cond.replace(/\)\s*\{?\s*$/, "").replace(/\s+/g, " ").trim();
       blockStack.push({ kind: "if", cond: cond || null, depth });
       consumed = j - i;
+      // The lines folded into the condition are skipped below, so their
+      // braces must reach the depth counter here — the `{` of the closing
+      // `) {` included. Without it the entry pops one nesting level too
+      // early and mounts inside the block lose their condition.
+      for (let k = i + 1; k <= j; k++) {
+        const c = stripForBraces(lines[k] ?? "");
+        depth += countChar(c, "{") - countChar(c, "}");
+      }
     } else if (/\{\s*$/.test(code)) {
       blockStack.push({ kind: "other", cond: null, depth });
     }
