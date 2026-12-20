@@ -34,9 +34,15 @@
  * auth-broken or broken server must not silently produce an all-missing pack
  * that looks collectable.
  *
+ * With `--pq-signing-key-file` the manifest additionally carries the hybrid
+ * `signatures[]` envelope of ADR 0080 (EdDSA + ML-DSA-65 over the same
+ * canonical bytes); without it the manifest stays Ed25519-only, byte-identical
+ * to the pre-PQ form.
+ *
  * Usage:
  *   reference-pack --server <url> --out <dir> --signing-key-file <pem>
- *                  [--token <jwt>] [--allow-http] [--help]
+ *                  [--pq-signing-key-file <seed>] [--token <jwt>]
+ *                  [--allow-http] [--help]
  *
  * The token is `--token` or the existing `ATF_TOKEN` environment convention
  * (same as `atf-witness`); it is never logged. The signing key is the
@@ -59,6 +65,7 @@ import {
 } from "../apps/runtime/src/compliance/reference-pack.ts";
 import { POSTURE_CHECK_WEIGHTS } from "../apps/runtime/src/compliance/posture.ts";
 import { parseEvidenceSigningKey } from "../apps/runtime/src/observability/evidence-key.ts";
+import { parseEvidencePqSigningKey } from "../apps/runtime/src/observability/evidence-key-pq.ts";
 
 /** Usage/input problems: no pack is written. */
 export class PackUsageError extends Error {}
@@ -236,6 +243,11 @@ export async function collectReferencePack(
 /**
  * Write the signed manifest and every present part into `outDir`
  * (`manifest.json`, `manifest.sig.json`, one file per present part).
+ *
+ * `manifest.sig.json` is the detached signature: the `signature` member, plus
+ * the hybrid `signatures[]` envelope when the manifest carries one (ADR 0080)
+ * — so the detached file never loses a signature that `manifest.json` has.
+ * Pre-PQ readers keep finding `algorithm`/`keyId`/`value` at the top level.
  */
 export async function writeReferencePack(
   outDir: string,
@@ -254,9 +266,13 @@ export async function writeReferencePack(
   await writeFile(`${outDir}/manifest.json`, `${JSON.stringify(manifest, null, 2)}\n`, {
     mode: 0o644,
   });
+  const detached =
+    manifest.signatures === undefined
+      ? manifest.signature
+      : { ...manifest.signature, signatures: manifest.signatures };
   await writeFile(
     `${outDir}/manifest.sig.json`,
-    `${JSON.stringify(manifest.signature, null, 2)}\n`,
+    `${JSON.stringify(detached, null, 2)}\n`,
     { mode: 0o644 },
   );
 }
@@ -265,14 +281,19 @@ const USAGE = `reference-pack — collect a signed reference evidence pack (ADR 
 
 Usage:
   reference-pack --server <url> --out <dir> --signing-key-file <pem>
-                 [--token <jwt>] [--allow-http] [--help]
+                 [--pq-signing-key-file <seed>] [--token <jwt>]
+                 [--allow-http] [--help]
 
-  --server             Runtime base URL (https unless --allow-http)
-  --out                output directory for the pack
-  --signing-key-file   Ed25519 evidence key (PEM PKCS#8 or base64 seed),
-                       same formats as EVIDENCE_SIGNING_KEY — never logged
-  --token              bearer token; default: ATF_TOKEN environment variable
-  --allow-http         permit a plain-http --server (local testing only)
+  --server               Runtime base URL (https unless --allow-http)
+  --out                  output directory for the pack
+  --signing-key-file     Ed25519 evidence key (PEM PKCS#8 or base64 seed),
+                         same formats as EVIDENCE_SIGNING_KEY — never logged
+  --pq-signing-key-file  ML-DSA-65 companion key (base64 32-byte seed, same
+                         format as EVIDENCE_PQ_SIGNING_KEY). When set, the
+                         manifest carries the hybrid signatures[] envelope
+                         (ADR 0080); without it it stays Ed25519-only
+  --token                bearer token; default: ATF_TOKEN environment variable
+  --allow-http           permit a plain-http --server (local testing only)
 
 Parts the server answers 404 for are recorded as missing, not fatal.
 Exit codes: 0 = pack written, 2 = usage or input error.`;
@@ -283,6 +304,7 @@ async function main(): Promise<number> {
       server: { type: "string" },
       out: { type: "string" },
       "signing-key-file": { type: "string" },
+      "pq-signing-key-file": { type: "string" },
       token: { type: "string" },
       "allow-http": { type: "boolean" },
       help: { type: "boolean" },
@@ -317,13 +339,33 @@ async function main(): Promise<number> {
   if (key === undefined) {
     throw new PackUsageError("--signing-key-file is empty");
   }
+  // Post-quantum companion (ADR 0080): optional, read from a file like the
+  // Ed25519 key — never from argv. A malformed seed is a usage error.
+  let pqKey: ReturnType<typeof parseEvidencePqSigningKey>;
+  if (values["pq-signing-key-file"] !== undefined) {
+    let pqSeed: string;
+    try {
+      pqSeed = readFileSync(values["pq-signing-key-file"], "utf8");
+    } catch {
+      throw new PackUsageError(
+        `cannot read --pq-signing-key-file: ${values["pq-signing-key-file"]}`,
+      );
+    }
+    try {
+      pqKey = parseEvidencePqSigningKey(pqSeed.trim());
+    } catch (err) {
+      throw new PackUsageError(
+        err instanceof Error ? err.message : "--pq-signing-key-file is invalid",
+      );
+    }
+  }
   const token = values.token ?? process.env.ATF_TOKEN;
 
   const { manifest, parts } = await collectReferencePack(
     { server: values.server, ...(token !== undefined ? { token } : {}) },
     new Date().toISOString(),
   );
-  const signed = signReferencePackManifest(manifest, key);
+  const signed = signReferencePackManifest(manifest, key, pqKey);
   await writeReferencePack(values.out, signed, parts);
 
   const missing = parts.filter((p) => "missing" in p).map((p) => p.name);

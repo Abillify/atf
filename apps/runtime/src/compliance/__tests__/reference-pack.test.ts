@@ -6,6 +6,10 @@ import { randomBytes } from "node:crypto";
 
 import { parseEvidenceSigningKey } from "../../observability/evidence-key.js";
 import {
+  MLDSA65_ALG,
+  parseEvidencePqSigningKey,
+} from "../../observability/evidence-key-pq.js";
+import {
   buildReferencePackManifest,
   referencePackContentDigest,
   referencePackSigningBytes,
@@ -17,6 +21,10 @@ import {
 } from "../reference-pack.js";
 
 const SEED_B64 = Buffer.from(randomBytes(32)).toString("base64");
+// Fixed ML-DSA-65 seed (bytes 200-i) for the hybrid fixtures (ADR 0080).
+const PQ_SEED_B64 = Buffer.from(
+  Array.from({ length: 32 }, (_, i) => 200 - i),
+).toString("base64");
 
 function sampleFiles(): ReferencePackFileInput[] {
   return [
@@ -146,5 +154,100 @@ describe("signing and verification (ADR 0074 decision 2)", () => {
       ReferencePackManifestSchema.safeParse({ ...signed, schema: "atf.reference-pack/2" })
         .success,
     ).toBe(false);
+  });
+});
+
+describe("hybrid signing (ADR 0080, WS27-T08)", () => {
+  const key = parseEvidenceSigningKey(SEED_B64);
+  if (!key) throw new Error("key parse failed");
+  const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+  if (!pqKey) throw new Error("PQ key parse failed");
+
+  test("with the PQ key both signatures are present over the same bytes", () => {
+    const signed = signReferencePackManifest(build(), key, pqKey);
+    expect(signed.signatures?.map((s) => s.alg)).toEqual(["EdDSA", MLDSA65_ALG]);
+    expect(signed.signatures?.[0]?.kid).toBe(key.kid);
+    expect(signed.signatures?.[1]?.kid).toBe(pqKey.kid);
+    expect(ReferencePackManifestSchema.safeParse(signed).success).toBe(true);
+    expect(
+      verifyReferencePackSignature(signed, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        pqKid: pqKey.kid,
+        requirePq: true,
+      }),
+    ).toBe(true);
+    // The content digest binds neither signature form (decision 2).
+    expect(referencePackContentDigest(signed)).toBe(
+      referencePackContentDigest(signReferencePackManifest(build(), key)),
+    );
+  });
+
+  test("without the PQ key the manifest keeps the Ed25519-only shape", () => {
+    const signed = signReferencePackManifest(build(), key);
+    expect(signed.signatures).toBeUndefined();
+    expect(JSON.stringify(signed)).not.toContain("signatures");
+    expect(verifyReferencePackSignature(signed, key.publicKeyRaw)).toBe(true);
+  });
+
+  test("a tampered manifest fails both signature forms at once", () => {
+    const signed = signReferencePackManifest(build(), key, pqKey);
+    const tampered = { ...signed, postureScore: 42 };
+    expect(
+      verifyReferencePackSignature(tampered, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+      }),
+    ).toBe(false);
+  });
+
+  test("a present-but-invalid PQ entry fails despite the valid Ed25519 one", () => {
+    const signed = signReferencePackManifest(build(), key, pqKey);
+    const signers = signed.signatures;
+    if (signers === undefined) throw new Error("fixture envelope missing");
+    const broken = {
+      ...signed,
+      signatures: [
+        signers[0] as (typeof signers)[number],
+        {
+          alg: MLDSA65_ALG,
+          kid: pqKey.kid,
+          sig: Buffer.alloc(3309, 5).toString("base64url"),
+        },
+      ],
+    };
+    expect(
+      verifyReferencePackSignature(broken, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        pqKid: pqKey.kid,
+      }),
+    ).toBe(false);
+  });
+
+  test("a PQ envelope without a PQ verification key fails (no downgrade)", () => {
+    const signed = signReferencePackManifest(build(), key, pqKey);
+    expect(verifyReferencePackSignature(signed, key.publicKeyRaw)).toBe(false);
+  });
+
+  test("requirePq demands a valid PQ entry", () => {
+    const edOnly = signReferencePackManifest(build(), key);
+    expect(
+      verifyReferencePackSignature(edOnly, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        requirePq: true,
+      }),
+    ).toBe(false);
+  });
+
+  test("a JSON round-trip keeps the hybrid manifest verifiable", () => {
+    const signed = signReferencePackManifest(build(), key, pqKey);
+    const restored = ReferencePackManifestSchema.parse(
+      JSON.parse(JSON.stringify(signed)),
+    );
+    expect(
+      verifyReferencePackSignature(restored, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        pqKid: pqKey.kid,
+        requirePq: true,
+      }),
+    ).toBe(true);
   });
 });

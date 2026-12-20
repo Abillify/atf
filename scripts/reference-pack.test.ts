@@ -9,6 +9,10 @@ import { join } from "node:path";
 
 import { parseEvidenceSigningKey } from "../apps/runtime/src/observability/evidence-key.ts";
 import {
+  MLDSA65_ALG,
+  parseEvidencePqSigningKey,
+} from "../apps/runtime/src/observability/evidence-key-pq.ts";
+import {
   ReferencePackManifestSchema,
   signReferencePackManifest,
   verifyReferencePackSignature,
@@ -21,6 +25,10 @@ import {
 } from "./reference-pack.ts";
 
 const SEED_B64 = Buffer.from(randomBytes(32)).toString("base64");
+// Fixed ML-DSA-65 seed (bytes 200-i) for the hybrid fixtures (ADR 0080).
+const PQ_SEED_B64 = Buffer.from(
+  Array.from({ length: 32 }, (_, i) => 200 - i),
+).toString("base64");
 const CREATED_AT = "2026-12-16T10:00:00.000Z";
 
 /** The parsed evidence key — parseEvidenceSigningKey throws only on bad input. */
@@ -206,6 +214,8 @@ describe("writeReferencePack", () => {
       const sig = JSON.parse(await readFile(join(dir, "manifest.sig.json"), "utf8"));
       expect(sig.algorithm).toBe("Ed25519");
       expect(sig.value).toBe(written.signature.value);
+      // Without a PQ key the detached file has no envelope (byte-identical shape).
+      expect(sig.signatures).toBeUndefined();
 
       // Every present part exists on disk with the exact served bytes.
       for (const part of parts) {
@@ -213,6 +223,43 @@ describe("writeReferencePack", () => {
           expect(await readFile(join(dir, part.name), "utf8")).toBe(part.body);
         }
       }
+    } finally {
+      fake.stop();
+    }
+  });
+
+  test("with a PQ key the manifest and the detached file carry both signatures", async () => {
+    // ADR 0080 / WS27-T08: signReferencePackManifest with the companion key;
+    // writeReferencePack must not lose the envelope in manifest.sig.json.
+    const dir = await mkdtemp(join(tmpdir(), "atf-refpack-"));
+    const fake = startFakeServer(fullRoutes());
+    try {
+      const key = evidenceKey();
+      const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+      if (pqKey === undefined) throw new Error("PQ test key must parse");
+      const { manifest, parts } = await collectReferencePack({ server: fake.url }, CREATED_AT);
+      const signed = signReferencePackManifest(manifest, key, pqKey);
+      await writeReferencePack(dir, signed, parts);
+
+      const written = JSON.parse(await readFile(join(dir, "manifest.json"), "utf8"));
+      expect(written.signatures?.map((s: { alg: string }) => s.alg)).toEqual([
+        "EdDSA",
+        MLDSA65_ALG,
+      ]);
+      expect(
+        verifyReferencePackSignature(written, key.publicKeyRaw, {
+          pqPublicKey: pqKey.publicKeyRaw,
+          pqKid: pqKey.kid,
+          requirePq: true,
+        }),
+      ).toBe(true);
+
+      const sig = JSON.parse(await readFile(join(dir, "manifest.sig.json"), "utf8"));
+      expect(sig.algorithm).toBe("Ed25519");
+      expect(sig.value).toBe(written.signature.value);
+      // The detached file carries the same envelope — no signature is only
+      // ever in one of the two files.
+      expect(sig.signatures).toEqual(written.signatures);
     } finally {
       fake.stop();
     }
@@ -287,8 +334,77 @@ describe("writeReferencePack", () => {
       const written = JSON.parse(await readFile(join(dir, "pack", "manifest.json"), "utf8"));
       const key = evidenceKey();
       expect(verifyReferencePackSignature(written, key.publicKeyRaw)).toBe(true);
+      // Without --pq-signing-key-file the CLI stays Ed25519-only (ADR 0080).
+      expect(written.signatures).toBeUndefined();
       // The token must not appear anywhere in stdout.
       expect(proc.stdout).not.toContain("secret");
+    } finally {
+      fake.stop();
+    }
+  });
+
+  test("CLI end to end with --pq-signing-key-file writes a hybrid pack", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "atf-refpack-cli-pq-"));
+    const keyFile = join(dir, "key.pem");
+    await writeFile(keyFile, SEED_B64);
+    const pqKeyFile = join(dir, "pq-key.txt");
+    await writeFile(pqKeyFile, PQ_SEED_B64);
+    const fake = startFakeServer(fullRoutes());
+    try {
+      const proc = await runCli([
+        "--server",
+        fake.url,
+        "--allow-http",
+        "--out",
+        join(dir, "pack"),
+        "--signing-key-file",
+        keyFile,
+        "--pq-signing-key-file",
+        pqKeyFile,
+      ]);
+      expect(proc.stderr).toBe("");
+      expect(proc.exitCode).toBe(0);
+      const written = JSON.parse(await readFile(join(dir, "pack", "manifest.json"), "utf8"));
+      const key = evidenceKey();
+      const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+      if (pqKey === undefined) throw new Error("PQ test key must parse");
+      expect(written.signatures?.map((s: { alg: string }) => s.alg)).toEqual([
+        "EdDSA",
+        MLDSA65_ALG,
+      ]);
+      expect(
+        verifyReferencePackSignature(written, key.publicKeyRaw, {
+          pqPublicKey: pqKey.publicKeyRaw,
+          pqKid: pqKey.kid,
+          requirePq: true,
+        }),
+      ).toBe(true);
+    } finally {
+      fake.stop();
+    }
+  });
+
+  test("CLI: a malformed --pq-signing-key-file is a usage error", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "atf-refpack-cli-badpq-"));
+    const keyFile = join(dir, "key.pem");
+    await writeFile(keyFile, SEED_B64);
+    const badPq = join(dir, "bad-pq.txt");
+    await writeFile(badPq, "not-a-32-byte-seed");
+    const fake = startFakeServer(fullRoutes());
+    try {
+      const proc = await runCli([
+        "--server",
+        fake.url,
+        "--allow-http",
+        "--out",
+        join(dir, "pack"),
+        "--signing-key-file",
+        keyFile,
+        "--pq-signing-key-file",
+        badPq,
+      ]);
+      expect(proc.exitCode).toBe(2);
+      expect(proc.stderr).toContain("ML-DSA-65");
     } finally {
       fake.stop();
     }

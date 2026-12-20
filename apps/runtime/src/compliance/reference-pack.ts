@@ -37,6 +37,12 @@ import {
   verifyEvidenceBytes,
   type Ed25519EvidenceKey,
 } from "../observability/evidence-key.js";
+import {
+  signHybrid,
+  verifyHybrid,
+  type EvidenceSignature,
+  type MlDsaEvidenceKey,
+} from "../observability/evidence-key-pq.js";
 import { sha256Hex } from "../receipts/receipt-builder.js";
 
 /** Schema identifier of the manifest format (ADR 0074 decision 1). */
@@ -78,6 +84,13 @@ export interface ReferencePackManifest {
   /** Failing critical posture check ids (empty = D-11 bar met). */
   criticalFailures: string[];
   signature?: { algorithm: "Ed25519"; keyId?: string; value: string };
+  /**
+   * Hybrid post-quantum envelope (ADR 0080): EdDSA + ML-DSA-65 over the SAME
+   * canonical bytes as `signature`. Present only when the collector was given
+   * a PQ signing key; absent otherwise, so pre-PQ manifests stay
+   * byte-identical. Neither field ever enters the content digest.
+   */
+  signatures?: EvidenceSignature[];
 }
 
 /** Signature member shape — same shape as the AI-BOM signature (ADR 0069). */
@@ -125,6 +138,20 @@ export const ReferencePackManifestSchema = z
     postureScore: z.number().min(0).max(100),
     criticalFailures: z.array(z.string().min(1)),
     signature: SignatureSchema.optional(),
+    // Generic ADR 0080 envelope. The alg stays a free string so a future
+    // third algorithm parses; verification ignores unknown entries (rule 5).
+    signatures: z
+      .array(
+        z
+          .object({
+            alg: z.string().min(1),
+            kid: z.string().min(1),
+            sig: z.string().min(1),
+          })
+          .strict(),
+      )
+      .min(1)
+      .optional(),
   })
   .strict();
 
@@ -194,7 +221,8 @@ export function buildReferencePackManifest(input: {
 export function referencePackSigningBytes(
   manifest: ReferencePackManifest | Record<string, unknown>,
 ): string {
-  const { signature: _signature, ...unsigned } = manifest;
+  const { signature: _signature, signatures: _signatures, ...unsigned } =
+    manifest;
   return canonicalJson(unsigned);
 }
 
@@ -208,37 +236,77 @@ export function referencePackSigningBytes(
 export function referencePackContentDigest(
   manifest: ReferencePackManifest | Record<string, unknown>,
 ): string {
-  const { signature: _signature, createdAt: _createdAt, ...rest } = manifest;
+  const {
+    signature: _signature,
+    signatures: _signatures,
+    createdAt: _createdAt,
+    ...rest
+  } = manifest;
   return `sha256:${sha256Hex(canonicalJson(rest))}`;
 }
 
-/** Add the Ed25519 signature member (mirrors `signFlowAibom`). */
+/**
+ * Add the Ed25519 signature member (mirrors `signFlowAibom`). With a
+ * post-quantum companion key the manifest additionally carries the additive
+ * `signatures[]` envelope of ADR 0080 over the same canonical bytes; without
+ * one it stays byte-identical to the Ed25519-only form.
+ */
 export function signReferencePackManifest(
   manifest: ReferencePackManifest,
   key: Ed25519EvidenceKey,
+  pqKey?: MlDsaEvidenceKey,
 ): ReferencePackManifest {
+  const bytes = referencePackSigningBytes(manifest);
   return {
     ...manifest,
     signature: {
       algorithm: "Ed25519",
       keyId: key.kid,
-      value: signEvidenceBytes(key, referencePackSigningBytes(manifest)),
+      value: signEvidenceBytes(key, bytes),
     },
+    ...(pqKey !== undefined
+      ? { signatures: signHybrid(bytes, { ed25519: key, pq: pqKey }) }
+      : {}),
   };
 }
 
-/** Verify the manifest signature against a raw public key. Never throws. */
+/**
+ * Verify the manifest signature against a raw public key. Never throws.
+ *
+ * When the manifest carries the hybrid `signatures[]` envelope it is verified
+ * too, fail-closed (ADR 0080): a present-but-invalid ML-DSA-65 entry — or one
+ * without a PQ verification key — fails the manifest even though the legacy
+ * Ed25519 member is valid. The envelope's EdDSA entry is pinned to
+ * `signature.keyId`. `requirePq` demands a valid PQ entry.
+ */
 export function verifyReferencePackSignature(
   manifest: ReferencePackManifest | Record<string, unknown>,
   publicKey: Uint8Array,
+  options: {
+    pqPublicKey?: Uint8Array;
+    pqKid?: string;
+    requirePq?: boolean;
+  } = {},
 ): boolean {
   const parsed = ReferencePackManifestSchema.safeParse(manifest);
   if (!parsed.success) return false;
   const signature = parsed.data.signature;
   if (signature === undefined) return false;
-  return verifyEvidenceBytes(
-    publicKey,
-    referencePackSigningBytes(manifest),
-    signature.value,
-  );
+  const bytes = referencePackSigningBytes(manifest);
+  if (!verifyEvidenceBytes(publicKey, bytes, signature.value)) return false;
+  return verifyHybrid(bytes, parsed.data.signatures, {
+    ed25519: {
+      publicKey,
+      ...(signature.keyId !== undefined ? { kid: signature.keyId } : {}),
+    },
+    ...(options.pqPublicKey !== undefined
+      ? {
+          pq: {
+            publicKey: options.pqPublicKey,
+            ...(options.pqKid !== undefined ? { kid: options.pqKid } : {}),
+          },
+        }
+      : {}),
+    ...(options.requirePq !== undefined ? { requirePq: options.requirePq } : {}),
+  }).valid;
 }
