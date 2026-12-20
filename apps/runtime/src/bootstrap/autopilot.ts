@@ -33,6 +33,8 @@ import type { MonitoringServiceInterface } from "../monitoring/monitoring-servic
 import type { ModelQualityRegistry } from "../graph/model-quality.js";
 import type { AutopilotEngine } from "../autopilot/autopilot-engine.js";
 import type { AuthContext } from "../middleware/auth.js";
+import type { FlowExecutor } from "../eval/eval-runner.js";
+import type { Ed25519EvidenceKey } from "../observability/evidence-key.js";
 
 export interface AutopilotBuildOptions {
   config: AppConfig;
@@ -50,6 +52,14 @@ export interface AutopilotBuildOptions {
   flowOptimizer: FlowOptimizer | undefined;
   /** Defined only when a durable or in-memory flow store is configured. */
   flowStore: FlowStore | undefined;
+  /**
+   * Executor the canary release gate runs bench cases with (the in-process
+   * replay executor). Absent → the gate fails closed: no canary (ADR 0012,
+   * amendment).
+   */
+  benchExecutor?: FlowExecutor;
+  /** Ed25519 evidence key for signing release receipts. Absent → fail closed. */
+  evidenceKey?: Ed25519EvidenceKey;
 }
 
 export interface AutopilotBuildResult {
@@ -77,6 +87,8 @@ export async function buildAutopilot(
     redTeamEngine,
     flowOptimizer,
     flowStore,
+    benchExecutor,
+    evidenceKey,
   } = opts;
 
   if (
@@ -111,12 +123,28 @@ export async function buildAutopilot(
   const { createAutopilotRunHistory } = await import(
     "../autopilot/autopilot-run-history.js"
   );
+  const { createCanaryReleaseGate } = await import(
+    "../autopilot/canary-release-gate.js"
+  );
 
   const canaryRegistrar = createCanaryFileRegistrar(
     config.flowsDir,
     canaryManager,
     logger,
   );
+
+  // Release gate before every canary registration (ADR 0012, amendment):
+  // the candidate must clear the flow's bench file and earn a signed
+  // receipt. Always constructed — a missing executor or signing key makes
+  // the gate refuse every candidate (fail closed) instead of letting
+  // ungated canaries through.
+  const canaryGate = createCanaryReleaseGate({
+    flowsDir: config.flowsDir,
+    flowStore,
+    ...(benchExecutor !== undefined ? { executor: benchExecutor } : {}),
+    ...(evidenceKey !== undefined ? { evidenceKey } : {}),
+    logger,
+  });
 
   const autopilotJudgeModelConfig =
     config.optimizerJudgeModel ?? config.canaryJudgeModel ?? config.defaultLlm;
@@ -137,6 +165,7 @@ export async function buildAutopilot(
           }
         : {}),
       history: createAutopilotRunHistory(database, logger),
+      canaryGate,
     },
     {
       bypassRateThreshold: config.redTeamAutoTuneCeiling ?? 0.1,

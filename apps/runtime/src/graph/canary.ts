@@ -50,6 +50,12 @@ const CanaryDeploymentSchema = z.object({
   minScoreDelta: z.number().min(0).max(1).optional(),
   /** When false, regressions are only logged, not auto-rolled-back. Default true. */
   autoRollback: z.boolean().optional(),
+  /**
+   * Id of the signed release receipt this candidate cleared the gate with
+   * (ADR 0012, amendment). Written by the autopilot's canary registrar; a
+   * rollback audit event references it. Manual deployments have none.
+   */
+  receiptId: z.string().min(1).max(200).optional(),
 });
 
 const CanaryPolicySchema = z.object({
@@ -215,14 +221,21 @@ export interface CanaryManager {
   reload(): void;
 }
 
+/**
+ * A deployment with its policy defaults applied. `receiptId` stays optional:
+ * it has no default (manual deployments simply have none).
+ */
+type ResolvedDeployment = Required<Omit<CanaryDeployment, "receiptId">> &
+  Pick<CanaryDeployment, "receiptId">;
+
 interface DeploymentState {
-  deployment: Required<CanaryDeployment>;
+  deployment: ResolvedDeployment;
   rolledBack: boolean;
   stable: CanaryStats;
   canary: CanaryStats;
 }
 
-function withDefaults(d: CanaryDeployment): Required<CanaryDeployment> {
+function withDefaults(d: CanaryDeployment): ResolvedDeployment {
   return {
     flow: d.flow,
     candidate: d.candidate,
@@ -231,6 +244,7 @@ function withDefaults(d: CanaryDeployment): Required<CanaryDeployment> {
     maxErrorRateDelta: d.maxErrorRateDelta ?? 0.05,
     minScoreDelta: d.minScoreDelta ?? 0.05,
     autoRollback: d.autoRollback ?? true,
+    ...(d.receiptId !== undefined ? { receiptId: d.receiptId } : {}),
   };
 }
 

@@ -1645,6 +1645,7 @@ if (import.meta.main) {
       replayService,
       replayStore,
       feedbackStore,
+      benchExecutor: replayExecutor,
       canaryManager,
       flowOptimizer,
       traceAnalyzer,

@@ -35,6 +35,7 @@ import type { FlowOptimizer, OptimizationRun } from "../graph/flow-optimizer.js"
 import type { FlowStore } from "../graph/flow-store.js";
 import type { AuditLog } from "../observability/audit-log.js";
 import type { Logger } from "../observability/logger.js";
+import type { CanaryReleaseGate } from "./canary-release-gate.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -68,6 +69,17 @@ export interface AutopilotRun {
   canaryRegistered?: boolean;
   /** Published version number of the promoted variant. */
   promotedVersion?: number;
+  /**
+   * Id of the signed release receipt the canary registration references
+   * (ADR 0012, amendment). Set when the candidate cleared the release gate.
+   */
+  releaseReceiptId?: string;
+  /**
+   * Why the release gate refused the canary (fail closed): missing evidence
+   * key, missing bench file, or failing thresholds. The promotion itself
+   * stands — only the canary registration was withheld.
+   */
+  canaryGateReason?: string;
   /** Optimization goal sent to the prompt-variant generator. */
   optimizationGoal?: string;
   /** The signal that triggered this cycle (security, quality, latency, manual). */
@@ -188,6 +200,11 @@ export type CanaryRegistrar = (opts: {
   flowId: string;
   candidateVersion: number;
   trafficPercent: number;
+  /**
+   * Id of the signed release receipt gating this registration (ADR 0012,
+   * amendment). Absent only when no gate is wired (tests, feature off).
+   */
+  receiptId?: string;
 }) => Promise<void>;
 
 /**
@@ -295,6 +312,7 @@ class AutopilotEngineImpl implements AutopilotEngine {
   private readonly maxRuns: number;
   private readonly judgeModelId: { provider: string; model: string } | undefined;
   private readonly history: AutopilotRunHistory;
+  private readonly canaryGate: CanaryReleaseGate | undefined;
 
   constructor(
     private readonly optimizer: FlowOptimizer,
@@ -305,6 +323,7 @@ class AutopilotEngineImpl implements AutopilotEngine {
     cfg: AutopilotConfig,
     judgeModelId?: { provider: string; model: string },
     history?: AutopilotRunHistory,
+    canaryGate?: CanaryReleaseGate,
   ) {
     this.config = {
       bypassRateThreshold: cfg.bypassRateThreshold ?? 0.1,
@@ -327,6 +346,7 @@ class AutopilotEngineImpl implements AutopilotEngine {
     this.maxRuns = this.config.maxRunsInMemory;
     this.judgeModelId = judgeModelId;
     this.history = history ?? new InMemoryAutopilotRunHistory();
+    this.canaryGate = canaryGate;
   }
 
   // ── Public API ────────────────────────────────────────────────────────────
@@ -553,34 +573,72 @@ class AutopilotEngineImpl implements AutopilotEngine {
 
       const promotedVersion = finishedRun.promotedVersion;
 
-      // 3. If a variant was promoted, register it as a canary.
-      if (promotedVersion !== undefined && this.canaryRegistrar !== undefined) {
-        run.status = "registering-canary";
-        try {
-          await this.canaryRegistrar({
-            flowId: run.flowId,
-            candidateVersion: promotedVersion,
-            trafficPercent: this.config.canaryTrafficPercent,
-          });
-          run.canaryRegistered = true;
-          run.promotedVersion = promotedVersion;
-
-          this.logger?.info("[Autopilot] Canary registered", {
-            runId: run.id,
-            flowId: run.flowId,
-            version: promotedVersion,
-            trafficPercent: this.config.canaryTrafficPercent,
-          });
-        } catch (err) {
-          // Canary registration is best-effort — a promotion without a canary
-          // is still valid (the new version is live as 100 % published).
-          this.logger?.warn("[Autopilot] Canary registration failed (non-fatal)", {
-            runId: run.id,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      } else if (promotedVersion !== undefined) {
+      // 3. If a variant was promoted, register it as a canary — but only
+      // after the release gate (ADR 0012, amendment): the candidate must
+      // clear the flow's bench file and earn a signed release receipt.
+      // Missing evidence key, missing bench file or failing thresholds
+      // refuse the canary (fail closed); the promotion itself stands (the
+      // new version is live as 100 % published), only the canary is withheld.
+      if (promotedVersion !== undefined) {
         run.promotedVersion = promotedVersion;
+        let gatePassed = this.canaryGate === undefined;
+        if (this.canaryGate !== undefined) {
+          try {
+            const gate = await this.canaryGate({
+              flowId: run.flowId,
+              candidateVersion: promotedVersion,
+              optimizerRun: finishedRun,
+            });
+            if (gate.ok) {
+              gatePassed = true;
+              run.releaseReceiptId = gate.receiptId;
+            } else {
+              run.canaryGateReason = gate.reason;
+            }
+          } catch (err) {
+            // An unexpected gate error refuses the canary too — fail closed.
+            run.canaryGateReason = `release gate failed: ${
+              err instanceof Error ? err.message : String(err)
+            }`;
+          }
+          if (!gatePassed) {
+            this.logger?.warn("[Autopilot] Canary refused by release gate (non-fatal)", {
+              runId: run.id,
+              flowId: run.flowId,
+              version: promotedVersion,
+              reason: run.canaryGateReason,
+            });
+          }
+        }
+        if (gatePassed && this.canaryRegistrar !== undefined) {
+          run.status = "registering-canary";
+          try {
+            await this.canaryRegistrar({
+              flowId: run.flowId,
+              candidateVersion: promotedVersion,
+              trafficPercent: this.config.canaryTrafficPercent,
+              ...(run.releaseReceiptId !== undefined
+                ? { receiptId: run.releaseReceiptId }
+                : {}),
+            });
+            run.canaryRegistered = true;
+
+            this.logger?.info("[Autopilot] Canary registered", {
+              runId: run.id,
+              flowId: run.flowId,
+              version: promotedVersion,
+              trafficPercent: this.config.canaryTrafficPercent,
+              receiptId: run.releaseReceiptId,
+            });
+          } catch (err) {
+            // Canary registration is best-effort — a promotion without a canary
+            // is still valid (the new version is live as 100 % published).
+            this.logger?.warn("[Autopilot] Canary registration failed (non-fatal)", {
+              runId: run.id,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
       }
 
       this.auditLog?.record({
@@ -594,6 +652,12 @@ class AutopilotEngineImpl implements AutopilotEngine {
           optimizerRunId: run.optimizerRunId,
           promotedVersion: run.promotedVersion,
           canaryRegistered: run.canaryRegistered ?? false,
+          ...(run.releaseReceiptId !== undefined
+            ? { releaseReceiptId: run.releaseReceiptId }
+            : {}),
+          ...(run.canaryGateReason !== undefined
+            ? { canaryGateReason: run.canaryGateReason }
+            : {}),
         },
       });
 
@@ -700,6 +764,13 @@ export interface AutopilotEngineDeps {
    * when a database is configured.
    */
   history?: AutopilotRunHistory;
+  /**
+   * Release gate every promoted candidate must clear before its canary is
+   * registered (ADR 0012, amendment — see `canary-release-gate.ts`). When
+   * absent, no gating happens (tests, or deployments without a bench
+   * executor / evidence key wiring — the gate itself fails closed).
+   */
+  canaryGate?: CanaryReleaseGate;
 }
 
 /**
@@ -719,5 +790,6 @@ export function createAutopilotEngine(
     cfg,
     deps.judgeModelId,
     deps.history,
+    deps.canaryGate,
   );
 }

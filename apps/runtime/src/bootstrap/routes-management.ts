@@ -157,6 +157,12 @@ export interface ManagementRouteDeps {
   replayService: EngineResult["replayService"];
   replayStore: EngineResult["replayStore"];
   feedbackStore: EngineResult["feedbackStore"];
+  /**
+   * In-process replay executor, forwarded to the autopilot's canary release
+   * gate (ADR 0012, amendment) so bench cases run against the just-published
+   * candidate. Absent → the gate fails closed (no canary).
+   */
+  benchExecutor?: import("../eval/eval-runner.js").FlowExecutor;
   canaryManager: CanaryManager;
   flowOptimizer: EngineResult["flowOptimizer"];
   traceAnalyzer: EngineResult["traceAnalyzer"];
@@ -275,6 +281,7 @@ export async function registerManagementRoutes(
     replayService,
     replayStore,
     feedbackStore,
+    benchExecutor,
     canaryManager,
     flowOptimizer,
     traceAnalyzer,
@@ -933,6 +940,8 @@ export async function registerManagementRoutes(
     redTeamEngine,
     flowOptimizer,
     flowStore,
+    ...(benchExecutor !== undefined ? { benchExecutor } : {}),
+    ...(evidenceKey !== undefined ? { evidenceKey } : {}),
   });
 
   // ── Optimizer Scheduler (autonomous periodic optimization) ────────────────

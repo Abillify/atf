@@ -32,6 +32,8 @@ interface CanaryFileEntry {
   maxErrorRateDelta?: number;
   minScoreDelta?: number;
   autoRollback?: boolean;
+  /** Id of the signed release receipt gating this candidate (ADR 0012, amendment). */
+  receiptId?: string;
 }
 
 interface CanaryFile {
@@ -51,7 +53,7 @@ export function createCanaryFileRegistrar(
   canaryManager: CanaryManager,
   logger?: Logger,
 ): CanaryRegistrar {
-  return async ({ flowId, candidateVersion, trafficPercent }) => {
+  return async ({ flowId, candidateVersion, trafficPercent, receiptId }) => {
     const candidateId = `${flowId}@${candidateVersion}`;
     const filePath = path.join(flowsDir, "canary.yaml");
 
@@ -81,6 +83,7 @@ export function createCanaryFileRegistrar(
       maxErrorRateDelta: 0.05,
       minScoreDelta: 0.05,
       autoRollback: true,
+      ...(receiptId !== undefined ? { receiptId } : {}),
     };
 
     if (existing >= 0) {
@@ -111,6 +114,7 @@ export function createCanaryFileRegistrar(
       flowId,
       candidateId,
       trafficPercent,
+      receiptId,
       file: filePath,
     });
   };

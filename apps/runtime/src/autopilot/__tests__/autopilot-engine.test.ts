@@ -419,3 +419,112 @@ describe("AutopilotEngine — red-team trigger (regression)", () => {
     expect(run0.bypassRate).toBe(0.5);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Canary release gate (ADR 0012, amendment)
+// ---------------------------------------------------------------------------
+
+describe("AutopilotEngine — canary release gate", () => {
+  test("a passing gate forwards the receipt id to the registrar", async () => {
+    const optimizer = makeFakeOptimizer({ promotedVersion: 2 });
+    const captured: { receiptId?: string } = {};
+    const autopilot = createAutopilotEngine(
+      {
+        optimizer,
+        flowStore: fakeFlowStore,
+        canaryRegistrar: async (opts) => {
+          captured.receiptId = opts.receiptId;
+        },
+        canaryGate: async () => ({ ok: true, receiptId: "rcpt-1" }),
+      },
+      { requireHumanApproval: false, ...FAST_POLL },
+    );
+
+    const run = await autopilot.triggerManual("flow-a");
+    const finished = await waitForTerminal(autopilot, run.id);
+
+    expect(finished.status).toBe("done");
+    expect(finished.canaryRegistered).toBe(true);
+    expect(finished.releaseReceiptId).toBe("rcpt-1");
+    expect(finished.canaryGateReason).toBeUndefined();
+    expect(captured.receiptId).toBe("rcpt-1");
+  });
+
+  test("a refusing gate withholds the canary and records the reason", async () => {
+    const optimizer = makeFakeOptimizer({ promotedVersion: 2 });
+    let registrarCalls = 0;
+    const autopilot = createAutopilotEngine(
+      {
+        optimizer,
+        flowStore: fakeFlowStore,
+        canaryRegistrar: async () => {
+          registrarCalls++;
+        },
+        canaryGate: async () => ({
+          ok: false,
+          reason: "no bench file for flow \"flow-a\" — canary registration refused (fail closed)",
+        }),
+      },
+      { requireHumanApproval: false, ...FAST_POLL },
+    );
+
+    const run = await autopilot.triggerManual("flow-a");
+    const finished = await waitForTerminal(autopilot, run.id);
+
+    // The promotion itself stands; only the canary is withheld.
+    expect(finished.status).toBe("done");
+    expect(finished.promotedVersion).toBe(2);
+    expect(finished.canaryRegistered).toBeUndefined();
+    expect(finished.releaseReceiptId).toBeUndefined();
+    expect(finished.canaryGateReason).toContain("no bench file");
+    expect(registrarCalls).toBe(0);
+  });
+
+  test("an unexpected gate error also refuses the canary (fail closed)", async () => {
+    const optimizer = makeFakeOptimizer({ promotedVersion: 2 });
+    let registrarCalls = 0;
+    const autopilot = createAutopilotEngine(
+      {
+        optimizer,
+        flowStore: fakeFlowStore,
+        canaryRegistrar: async () => {
+          registrarCalls++;
+        },
+        canaryGate: async () => {
+          throw new Error("receipt storage unavailable");
+        },
+      },
+      { requireHumanApproval: false, ...FAST_POLL },
+    );
+
+    const run = await autopilot.triggerManual("flow-a");
+    const finished = await waitForTerminal(autopilot, run.id);
+
+    expect(finished.status).toBe("done");
+    expect(finished.canaryRegistered).toBeUndefined();
+    expect(finished.canaryGateReason).toContain("receipt storage unavailable");
+    expect(registrarCalls).toBe(0);
+  });
+
+  test("without a wired gate the registrar is called without a receipt id", async () => {
+    const optimizer = makeFakeOptimizer({ promotedVersion: 2 });
+    const captured: { receiptId?: string | null } = { receiptId: null };
+    const autopilot = createAutopilotEngine(
+      {
+        optimizer,
+        flowStore: fakeFlowStore,
+        canaryRegistrar: async (opts) => {
+          captured.receiptId = opts.receiptId;
+        },
+      },
+      { requireHumanApproval: false, ...FAST_POLL },
+    );
+
+    const run = await autopilot.triggerManual("flow-a");
+    const finished = await waitForTerminal(autopilot, run.id);
+
+    expect(finished.canaryRegistered).toBe(true);
+    expect(finished.releaseReceiptId).toBeUndefined();
+    expect(captured.receiptId).toBeUndefined();
+  });
+});

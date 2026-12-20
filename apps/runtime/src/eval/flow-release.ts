@@ -556,11 +556,41 @@ export interface FlowReleaseReceipt {
   results: ReleaseStats;
   thresholds: ReleaseReceiptThresholds;
   createdAt: string;
+  /**
+   * Stable identifier other artefacts (a canary registration, a rollback
+   * audit event) can point at instead of copying the receipt. Optional:
+   * receipts written before ADR 0012 (amendment) have none.
+   */
+  receiptId?: string;
+  /**
+   * The objective vector the candidate won with (quality/cost/latency),
+   * recorded by the autopilot gate that registers a canary (ADR 0012,
+   * amendment). CLI-issued receipts have none.
+   */
+  objectiveVector?: ReleaseObjectiveVector;
+  /**
+   * `sha256:<hex>` digest of the parent revision the candidate was patched
+   * onto, so the exact delta a receipt certifies is reconstructible.
+   */
+  parentDigest?: string;
+  /**
+   * The field-level patch of the winning candidate, keyed by node id
+   * (the optimizer's `$include.patches` shape). Same JSON as the
+   * optimization run records.
+   */
+  patch?: Record<string, Record<string, unknown>>;
   signature: {
     alg: typeof RELEASE_RECEIPT_ALG;
     kid: string;
     value: string;
   };
+}
+
+/** The optimisation objective vector a canary receipt records. */
+export interface ReleaseObjectiveVector {
+  quality: number;
+  cost: number;
+  latencyP95: number;
 }
 
 /**
@@ -621,6 +651,18 @@ export const FlowReleaseReceiptSchema = z
       })
       .strict(),
     createdAt: z.string().min(1),
+    // Optional: receipts written before ADR 0012 (amendment) stay valid.
+    receiptId: z.string().min(1).max(200).optional(),
+    objectiveVector: z
+      .object({
+        quality: z.number().finite(),
+        cost: z.number().finite(),
+        latencyP95: z.number().finite(),
+      })
+      .strict()
+      .optional(),
+    parentDigest: z.string().min(1).optional(),
+    patch: z.record(z.string().min(1), z.record(z.string(), z.unknown())).optional(),
     signature: z
       .object({
         alg: z.literal(RELEASE_RECEIPT_ALG),
@@ -654,6 +696,10 @@ export interface ReleaseReceiptInput {
   results: ReleaseStats;
   thresholds: ReleaseReceiptThresholds;
   createdAt: string;
+  receiptId?: string;
+  objectiveVector?: ReleaseObjectiveVector;
+  parentDigest?: string;
+  patch?: Record<string, Record<string, unknown>>;
 }
 
 /**
@@ -678,6 +724,12 @@ export function buildReleaseReceipt(
     results: input.results,
     thresholds: input.thresholds,
     createdAt: input.createdAt,
+    ...(input.receiptId !== undefined ? { receiptId: input.receiptId } : {}),
+    ...(input.objectiveVector !== undefined
+      ? { objectiveVector: input.objectiveVector }
+      : {}),
+    ...(input.parentDigest !== undefined ? { parentDigest: input.parentDigest } : {}),
+    ...(input.patch !== undefined ? { patch: input.patch } : {}),
   };
 }
 
