@@ -151,6 +151,33 @@ algorithms over the **same** canonical bytes that the legacy field covers:
   re-canonicalizes an artifact, because that would change the digest the
   legacy Ed25519 signature covers and invalidate existing artifacts.
 
+### Deviation: the AI-BOM uses JSF multisignature, not `signatures[]`
+
+The flow AI-BOM is a CycloneDX 1.6 document, whose root schema is
+`additionalProperties: false` — a generic top-level `signatures` array is
+invalid there, and its `signature` member is a `$ref` to JSF 0.82, which
+allows exactly three shapes: a simple `signer`, a `{ "signers": [...] }`
+multisignature, or a `{ "chain": [...] }`. The AI-BOM therefore deviates from
+the envelope above in two ways, both forced by the standard rather than
+chosen:
+
+- With the PQ key configured the AI-BOM switches from the simple signer to
+  the JSF **multisignature**: `signature.signers` holds the Ed25519 signer
+  first and the ML-DSA-65 signer second, over the same canonical bytes as
+  before (the document minus its `signature` member). This is the one place
+  where "legacy fields stay readable" does not hold: a pre-PQ reader that
+  reads `signature.value` directly must understand `signers[]` once PQ
+  signing is enabled. Without the PQ key the document stays byte-identical
+  to the simple-signer form, so the switch only happens together with the
+  key rollout.
+- The JSF `algorithm` member is a JWA enum or a `format: uri` string, and
+  `ML-DSA-65` is neither (RFC 9964 registers the JWK type, not a JWA alg).
+  The PQ signer therefore names its algorithm with the URI
+  `urn:atf:alg:ml-dsa-65`, validated against the official CycloneDX/JSF
+  schema in the tests. Verification applies the same rules as
+  `verifyHybrid`: Ed25519 signer required and must verify, a present PQ
+  signer must verify (no downgrade), unknown algorithms are ignored.
+
 ## Verification rules
 
 `verifyHybrid(bytes, envelope, { requirePq })`, synchronous, fail-closed:

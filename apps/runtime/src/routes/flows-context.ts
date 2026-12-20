@@ -25,6 +25,7 @@ import {
 } from "../middleware/operator-rbac.js";
 import type { AuditLog } from "../observability/audit-log.js";
 import type { Ed25519EvidenceKey } from "../observability/evidence-key.js";
+import type { MlDsaEvidenceKey } from "../observability/evidence-key-pq.js";
 
 export interface FlowsRouterDeps {
   /** File-based flows (read-only here). */
@@ -97,6 +98,13 @@ export interface FlowsRouterDeps {
    */
   evidenceKey?: Ed25519EvidenceKey;
   /**
+   * Post-quantum companion key (EVIDENCE_PQ_SIGNING_KEY, ADR 0080). When set
+   * alongside `evidenceKey`, the AI-BOM gains the JSF multisignature member
+   * (Ed25519 + ML-DSA-65 over the same canonical bytes). Ignored without an
+   * `evidenceKey` — there is nothing to extend.
+   */
+  evidencePqKey?: MlDsaEvidenceKey;
+  /**
    * Collaborators for `POST /flows/:id/simulate` (counterfactual impact
    * simulation — runs a draft against real historical snapshots). When
    * absent (or `appConfig` is absent), the endpoint returns 501: it needs a
@@ -121,6 +129,7 @@ export interface FlowsContext {
   getIfcFacts: (() => IfcLoadGateContext | undefined) | undefined;
   getApproverRuleIdentity: (() => unknown) | undefined;
   evidenceKey: Ed25519EvidenceKey | undefined;
+  evidencePqKey: MlDsaEvidenceKey | undefined;
   authRequired: boolean;
   sourceDir: string | undefined;
   expandForValidation: (def: unknown) => unknown;
@@ -153,6 +162,7 @@ export function createFlowsContext(deps: FlowsRouterDeps): FlowsContext {
     appConfig,
     getCompliancePolicy,
     evidenceKey,
+    evidencePqKey,
   } = deps;
   const getIfcFacts = deps.getIfcFacts;
   const getApproverRuleIdentity = deps.getApproverRuleIdentity;
@@ -250,6 +260,7 @@ export function createFlowsContext(deps: FlowsRouterDeps): FlowsContext {
     getIfcFacts,
     getApproverRuleIdentity,
     evidenceKey,
+    evidencePqKey,
     authRequired,
     sourceDir,
     expandForValidation,

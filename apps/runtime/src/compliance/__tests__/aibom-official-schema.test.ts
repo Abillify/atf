@@ -29,8 +29,10 @@ import { randomBytes } from "node:crypto";
 
 import type { FlowDefinition } from "../../types/flow.js";
 import { parseEvidenceSigningKey } from "../../observability/evidence-key.js";
+import { parseEvidencePqSigningKey } from "../../observability/evidence-key-pq.js";
 import { computeFlowDigest } from "../../graph/flow-revision.js";
 import {
+  AIBOM_PQ_ALGORITHM,
   aibomSerialNumberFromDigest,
   buildFlowAibom,
   signFlowAibom,
@@ -57,6 +59,10 @@ const validator = createJsonSchemaValidator(bomSchema, {
 });
 
 const SEED_B64 = Buffer.from(randomBytes(32)).toString("base64");
+// Fixed ML-DSA-65 seed (bytes 200-i), matching the PQ fixtures elsewhere.
+const PQ_SEED_B64 = Buffer.from(
+  Array.from({ length: 32 }, (_, i) => 200 - i),
+).toString("base64");
 const signingKey = parseEvidenceSigningKey(SEED_B64);
 if (!signingKey) throw new Error("test seed key must parse");
 const TS = "2026-12-14T10:00:00.000Z";
@@ -169,6 +175,38 @@ describe("flow AI-BOM against the official CycloneDX 1.6 schema", () => {
     const sig = signed.signature as Record<string, unknown>;
     expect(sig.algorithm).toBe("Ed25519");
     expect(typeof sig.keyId).toBe("string");
+  });
+
+  test("the hybrid multisignature validates against JSF (ADR 0080)", () => {
+    const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+    if (pqKey === undefined) throw new Error("test PQ seed key must parse");
+    const signed = signFlowAibom(richAibom(), signingKey, pqKey);
+    expectValid(signed);
+    const sig = signed.signature as {
+      signers: Array<Record<string, unknown>>;
+    };
+    expect(sig.signers.map((s) => s.algorithm)).toEqual([
+      "Ed25519",
+      AIBOM_PQ_ALGORITHM,
+    ]);
+    // The PQ algorithm passes the JSF URI branch — a bare "ML-DSA-65" would
+    // match neither the JWA enum nor format:uri and fail the oneOf.
+    expect(sig.signers[1]?.keyId).toBe(pqKey.kid);
+  });
+
+  test('a bare "ML-DSA-65" signer algorithm is invalid — JSF wants a URI', () => {
+    const signed = signFlowAibom(richAibom(), signingKey);
+    const tampered = {
+      ...signed,
+      signature: {
+        signers: [
+          signed.signature,
+          { algorithm: "ML-DSA-65", value: "aGk" },
+        ],
+      },
+    };
+    const issues = expectInvalid(tampered, "$.signature");
+    expect(issues.length).toBeGreaterThan(0);
   });
 
   test("a minimal document (no optional members) validates", () => {

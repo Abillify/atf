@@ -6,8 +6,10 @@ import { randomBytes } from "node:crypto";
 
 import type { FlowDefinition } from "../../types/flow.js";
 import { parseEvidenceSigningKey } from "../../observability/evidence-key.js";
+import { parseEvidencePqSigningKey } from "../../observability/evidence-key-pq.js";
 import { computeFlowDigest } from "../../graph/flow-revision.js";
 import {
+  AIBOM_PQ_ALGORITHM,
   AIBOM_UNRESOLVED,
   aibomContentDigest,
   aibomSerialNumberFromDigest,
@@ -20,6 +22,11 @@ import {
 } from "../aibom.js";
 
 const SEED_B64 = Buffer.from(randomBytes(32)).toString("base64");
+// Fixed ML-DSA-65 seed for the hybrid tests (ADR 0080): bytes 200-i, matching
+// the PQ fixture in evidence-bundle.test.ts.
+const PQ_SEED_B64 = Buffer.from(
+  Array.from({ length: 32 }, (_, i) => 200 - i),
+).toString("base64");
 
 function sampleFlow(): FlowDefinition {
   return {
@@ -473,6 +480,139 @@ describe("signing (ADR-0069 decision 5)", () => {
         },
         key.publicKeyRaw,
       ),
+    ).toBe(false);
+  });
+});
+
+describe("hybrid signing (ADR 0080, WS27-T08)", () => {
+  const signDoc = (pq = false) => {
+    const key = parseEvidenceSigningKey(SEED_B64);
+    if (key === undefined) throw new Error("expected a key");
+    const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+    if (pqKey === undefined) throw new Error("expected a PQ key");
+    const doc = buildFlowAibom({ flow: sampleFlow(), timestamp: TS });
+    return {
+      key,
+      pqKey,
+      signed: signFlowAibom(doc, key, pq ? pqKey : undefined),
+    };
+  };
+
+  test("without the PQ key the document keeps the simple signer form", () => {
+    const { key, signed } = signDoc(false);
+    expect(FlowAibomSchema.safeParse(signed).success).toBe(true);
+    expect(signed.signature).toEqual({
+      algorithm: "Ed25519",
+      keyId: key.kid,
+      value: expect.any(String),
+    });
+    expect(verifyFlowAibomSignature(signed, key.publicKeyRaw)).toBe(true);
+  });
+
+  test("with the PQ key both signers are present and verify", () => {
+    const { key, pqKey, signed } = signDoc(true);
+    expect(FlowAibomSchema.safeParse(signed).success).toBe(true);
+    const signature = signed.signature as {
+      signers: Array<{ algorithm: string; keyId: string; value: string }>;
+    };
+    expect(Array.isArray(signature.signers)).toBe(true);
+    expect(signature.signers.map((s) => s.algorithm)).toEqual([
+      "Ed25519",
+      AIBOM_PQ_ALGORITHM,
+    ]);
+    expect(signature.signers[0]?.keyId).toBe(key.kid);
+    expect(signature.signers[1]?.keyId).toBe(pqKey.kid);
+    expect(
+      verifyFlowAibomSignature(signed, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+      }),
+    ).toBe(true);
+  });
+
+  test("a PQ-signed document does NOT verify on Ed25519 alone", () => {
+    const { key, signed } = signDoc(true);
+    // Fail-closed: the present ML-DSA-65 signer must verify; without the PQ
+    // public key the artifact is rejected, never downgraded.
+    expect(verifyFlowAibomSignature(signed, key.publicKeyRaw)).toBe(false);
+  });
+
+  test("a tampered PQ signer fails even when Ed25519 is valid", () => {
+    const { key, pqKey, signed } = signDoc(true);
+    const tampered = structuredClone(signed) as Record<string, unknown>;
+    const signature = tampered.signature as {
+      signers: Array<{ value: string }>;
+    };
+    const pqSigner = signature.signers[1];
+    if (pqSigner === undefined) throw new Error("missing PQ signer");
+    pqSigner.value = Buffer.from(randomBytes(3309)).toString("base64url");
+    expect(
+      verifyFlowAibomSignature(tampered, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+      }),
+    ).toBe(false);
+  });
+
+  test("a tampered document fails both signers", () => {
+    const { key, pqKey, signed } = signDoc(true);
+    const tampered = structuredClone(signed) as Record<string, unknown>;
+    const metadata = tampered.metadata as Record<string, unknown>;
+    const component = metadata.component as Record<string, unknown>;
+    component.name = "other-flow";
+    expect(
+      verifyFlowAibomSignature(tampered, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+      }),
+    ).toBe(false);
+  });
+
+  test("a wrong PQ public key fails; a wrong PQ kid fails", () => {
+    const { key, pqKey, signed } = signDoc(true);
+    const other = parseEvidencePqSigningKey(
+      Buffer.from(randomBytes(32)).toString("base64"),
+    );
+    if (other === undefined) throw new Error("expected a second PQ key");
+    expect(
+      verifyFlowAibomSignature(signed, key.publicKeyRaw, {
+        pqPublicKey: other.publicKeyRaw,
+      }),
+    ).toBe(false);
+    expect(
+      verifyFlowAibomSignature(signed, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        pqKid: other.kid,
+      }),
+    ).toBe(false);
+  });
+
+  test("requirePq rejects an Ed25519-only document", () => {
+    const { key, pqKey, signed } = signDoc(false);
+    expect(
+      verifyFlowAibomSignature(signed, key.publicKeyRaw, { requirePq: true }),
+    ).toBe(false);
+    const hybrid = signDoc(true).signed;
+    expect(
+      verifyFlowAibomSignature(hybrid, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        requirePq: true,
+      }),
+    ).toBe(true);
+  });
+
+  test("an unknown signer algorithm is ignored, not rejected (rule 5)", () => {
+    const { key, pqKey, signed } = signDoc(true);
+    const unknownAlg = structuredClone(signed) as Record<string, unknown>;
+    const signers = (unknownAlg.signature as { signers: Array<Record<string, unknown>> })
+      .signers;
+    signers[1] = { ...signers[1], algorithm: "urn:atf:alg:ml-dsa-44" };
+    // The unknown signer is skipped; the document verifies on its Ed25519
+    // signer alone — a future third algorithm must not break today's verifier.
+    expect(verifyFlowAibomSignature(unknownAlg, key.publicKeyRaw)).toBe(true);
+    // But it no longer satisfies requirePq: no valid ML-DSA-65 signer remains.
+    expect(
+      verifyFlowAibomSignature(unknownAlg, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        requirePq: true,
+      }),
     ).toBe(false);
   });
 });

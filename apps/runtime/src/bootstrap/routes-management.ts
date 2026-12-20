@@ -1003,6 +1003,13 @@ export async function registerManagementRoutes(
       });
     }
   }
+  // Post-quantum companion for the AI-BOM (ADR 0080): parsed where the flows
+  // router is wired, like the explain bundle does. Only meaningful with an
+  // evidence key — without one the AI-BOM is unsigned anyway.
+  const flowsPqKey =
+    evidenceKey !== undefined
+      ? parseEvidencePqSigningKey(config.evidencePqSigningKey)
+      : undefined;
   app.route(
     "/",
     createFlowsRouter({
@@ -1028,6 +1035,7 @@ export async function registerManagementRoutes(
       // effective resolution — the same view the monitoring report shows.
       getApproverRuleIdentity: () => approverRuleIdentityView(approvalRuleScanInput()),
       ...(evidenceKey !== undefined ? { evidenceKey } : {}),
+      ...(flowsPqKey !== undefined ? { evidencePqKey: flowsPqKey } : {}),
       ...(replayStore !== undefined
         ? {
             simulation: {

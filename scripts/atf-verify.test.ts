@@ -25,6 +25,7 @@ import {
   parseEvidenceSigningKey,
   type Ed25519EvidenceKey,
 } from "../apps/runtime/src/observability/evidence-key.ts";
+import { parseEvidencePqSigningKey } from "../apps/runtime/src/observability/evidence-key-pq.ts";
 import {
   buildEvidenceBundle,
   signEvidenceBundle,
@@ -84,6 +85,10 @@ import { computeFlowDigest } from "../apps/runtime/src/graph/flow-revision.ts";
 const CLI = join(import.meta.dir, "atf-verify.ts");
 // A fixed 32-byte Ed25519 seed (base64) so the kid is deterministic.
 const SEED_B64 = Buffer.alloc(32, 7).toString("base64");
+// A fixed ML-DSA-65 seed (bytes 200-i) for the post-quantum fixtures (ADR 0080).
+const PQ_SEED_B64 = Buffer.from(
+  Array.from({ length: 32 }, (_, i) => 200 - i),
+).toString("base64");
 
 function fixturePayload(receiptId: string): DecisionReceiptPayload {
   return {
@@ -2237,10 +2242,13 @@ interface AibomArtifacts {
 
 async function makeAibomArtifacts(
   label: string,
+  pq = false,
 ): Promise<AibomArtifacts> {
   const dir = await mkdtemp(join(tmpdir(), `atf-verify-aibom-${label}-`));
   const key = parseEvidenceSigningKey(SEED_B64);
   if (key === undefined) throw new Error("fixture signing key missing");
+  const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+  if (pqKey === undefined) throw new Error("fixture PQ signing key missing");
   const flow = aibomFixtureFlow();
   const doc = signFlowAibom(
     buildFlowAibom({
@@ -2249,12 +2257,14 @@ async function makeAibomArtifacts(
       serialNumber: aibomSerialNumberFromDigest(computeFlowDigest(flow)),
     }),
     key,
+    pq ? pqKey : undefined,
   );
   const aibomPath = join(dir, "aibom.json");
   await writeFile(aibomPath, JSON.stringify(doc));
   // The JWKS carries both keys the mode can encounter: the AI-BOM evidence
   // key (picked via signature.keyId) and the receipt COSE key (picked via the
-  // protected header kid) for --receipt cross-checks.
+  // protected header kid) for --receipt cross-checks. With pq the post-quantum
+  // AKP entry (ADR 0080, WS27-T07) is published too, as the runtime JWKS does.
   const receiptKey = await parseReceiptSigningKey(SEED_B64);
   const jwksPath = join(dir, "jwks.json");
   await writeFile(
@@ -2263,6 +2273,9 @@ async function makeAibomArtifacts(
       keys: [
         { ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" },
         { ...receiptKey.jwk, kid: receiptKey.kid, alg: "EdDSA", use: "sig" },
+        ...(pq
+          ? [{ ...pqKey.jwk, kid: pqKey.kid, use: "sig" }]
+          : []),
       ],
     }),
   );
@@ -2464,6 +2477,56 @@ describe("atf-verify --aibom", () => {
     const sig = await runCli(["--aibom", badSig, "--jwks", a.jwksPath]);
     expect(sig.exit).toBe(2);
     expect(sig.stderr).toContain('malformed "signature" member');
+  });
+
+  it("verifies a hybrid multisignature AI-BOM (exit 0, ADR 0080)", async () => {
+    const a = await makeAibomArtifacts("hybrid", true);
+    const signers = (a.doc.signature as {
+      signers: Array<{ algorithm: string }>;
+    }).signers;
+    expect(signers.map((s) => s.algorithm)).toEqual([
+      "Ed25519",
+      "urn:atf:alg:ml-dsa-65",
+    ]);
+    const r = await runCli(["--aibom", a.aibomPath, "--jwks", a.jwksPath, "--json"]);
+    expect(r.exit).toBe(0);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      content_digest: string | null;
+      signature_valid: boolean;
+    };
+    expect(report.valid).toBe(true);
+    expect(report.content_digest).toBe(a.contentDigest);
+    expect(report.signature_valid).toBe(true);
+  });
+
+  it("fails a hybrid AI-BOM whose PQ signer is tampered (exit 1)", async () => {
+    const a = await makeAibomArtifacts("hybrid-tamper", true);
+    const tampered = JSON.parse(JSON.stringify(a.doc)) as {
+      signature: { signers: Array<{ value: string }> };
+    };
+    tampered.signature.signers[1].value = Buffer.alloc(3309, 5).toString("base64url");
+    const path = join(a.dir, "hybrid-tampered.json");
+    await writeFile(path, JSON.stringify(tampered));
+    const r = await runCli(["--aibom", path, "--jwks", a.jwksPath]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+    expect(r.stderr).toContain("post-quantum signature does not verify");
+  });
+
+  it("fails a hybrid AI-BOM when the JWKS lacks the PQ key (exit 1)", async () => {
+    const a = await makeAibomArtifacts("hybrid-nokey", true);
+    // Strip the AKP entry: a present PQ signer without a PQ key to check it
+    // against is an error, never a downgrade to Ed25519-only.
+    const jwks = JSON.parse(await readFile(a.jwksPath, "utf8")) as {
+      keys: Array<{ kty?: string }>;
+    };
+    jwks.keys = jwks.keys.filter((k) => k.kty !== "AKP");
+    const jwksPath = join(a.dir, "jwks-no-akp.json");
+    await writeFile(jwksPath, JSON.stringify(jwks));
+    const r = await runCli(["--aibom", a.aibomPath, "--jwks", jwksPath]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
   });
 });
 

@@ -45,6 +45,11 @@ import {
   type Ed25519EvidenceKey,
 } from "../observability/evidence-key.js";
 import {
+  signEvidencePqBytes,
+  verifyEvidencePqBytes,
+  type MlDsaEvidenceKey,
+} from "../observability/evidence-key-pq.js";
+import {
   computeFlowDigest,
   promptPackageVersionsOf,
   subflowVersionsOf,
@@ -628,18 +633,58 @@ const ExternalReferenceSchema = z
   .strict();
 
 /**
- * Signature member: JSF shape over Ed25519 (same key as evidence bundles).
- * JSF requires the explicit Ed* algorithm name — unlike JWA/JWS it does not
- * allow the generic "EdDSA" — so the official CycloneDX 1.6 schema (which
- * embeds jsf-0.82) only accepts "Ed25519" here.
+ * JSF algorithm identifier for the post-quantum signature (ADR 0080). JSF
+ * (jsf-0.82, embedded in CycloneDX 1.6) enumerates only the classic JWA names
+ * and requires anything else to be expressed as a URI — `ML-DSA-65` (the RFC
+ * 9964 JOSE name) is not in that enum and a bare string fails the strict
+ * `format: uri` branch. `urn:atf:alg:ml-dsa-65` names exactly the scheme this
+ * repository produces: pure ML-DSA-65 (FIPS 204), empty context, raw
+ * 3309-byte signature, base64url-encoded in `value`.
  */
-export const AibomSignatureSchema = z
+export const AIBOM_PQ_ALGORITHM = "urn:atf:alg:ml-dsa-65";
+
+/**
+ * One JSF signer entry. The algorithm is a free string here — the official
+ * CycloneDX schema already restricts it to the JWA enum or a URI, and the
+ * verification loop applies ADR 0080 rule 5: `Ed25519` and
+ * {@link AIBOM_PQ_ALGORITHM} are verified, anything else is ignored so a
+ * future third algorithm does not break today's verifier.
+ */
+const AibomSignerSchema = z
   .object({
-    algorithm: z.literal("Ed25519"),
+    algorithm: z.string().min(1),
     keyId: z.string().min(1).optional(),
     value: z.string().min(1),
   })
   .strict();
+
+/**
+ * Signature member: JSF shape over Ed25519 (same key as evidence bundles).
+ * JSF requires the explicit Ed* algorithm name — unlike JWA/JWS it does not
+ * allow the generic "EdDSA" — so the official CycloneDX 1.6 schema (which
+ * embeds jsf-0.82) only accepts "Ed25519" here.
+ *
+ * With a post-quantum key configured the member switches to the JSF
+ * *multisignature* form `{ signers: [ed25519, ml-dsa-65] }` — the generic
+ * additive `signatures[]` envelope of ADR 0080 is not available for this
+ * artifact because the CycloneDX 1.6 root is `additionalProperties: false`
+ * and `signature` is the only signature member the standard allows. The
+ * deviation (shape switch instead of an added field, so pre-PQ readers of
+ * `signature.value` must understand `signers[]`) is recorded in ADR 0080.
+ * Without the PQ key the document keeps the simple signer form and stays
+ * byte-identical.
+ */
+export const AibomSignatureSchema = z.union([
+  AibomSignerSchema,
+  z
+    .object({
+      signers: z.array(AibomSignerSchema).min(1),
+    })
+    .strict(),
+]);
+
+/** A parsed signature member: simple signer or JSF multisignature. */
+export type AibomSignature = z.infer<typeof AibomSignatureSchema>;
 
 /** A flow AI-BOM document as produced by {@link buildFlowAibom}. */
 export const FlowAibomSchema = z
@@ -704,25 +749,84 @@ export function aibomContentDigest(doc: Record<string, unknown>): string {
 export function signFlowAibom(
   doc: Record<string, unknown>,
   key: Ed25519EvidenceKey,
+  pqKey?: MlDsaEvidenceKey,
 ): Record<string, unknown> {
+  const bytes = aibomSigningBytes(doc);
+  const ed25519Signer = {
+    algorithm: "Ed25519",
+    keyId: key.kid,
+    value: signEvidenceBytes(key, bytes),
+  } as const;
+  if (pqKey === undefined) {
+    return { ...doc, signature: ed25519Signer };
+  }
+  // JSF multisignature (ADR 0080): both signers cover the SAME canonical
+  // bytes as the legacy simple signer; Ed25519 first, ML-DSA-65 second.
   return {
     ...doc,
     signature: {
-      algorithm: "Ed25519",
-      keyId: key.kid,
-      value: signEvidenceBytes(key, aibomSigningBytes(doc)),
+      signers: [
+        ed25519Signer,
+        {
+          algorithm: AIBOM_PQ_ALGORITHM,
+          keyId: pqKey.kid,
+          value: signEvidencePqBytes(pqKey, bytes),
+        },
+      ],
     },
   };
+}
+
+/**
+ * Options for {@link verifyFlowAibomSignature} (ADR 0080). Mirrors the
+ * fail-closed rules of `verifyHybrid`: a present ML-DSA-65 signer must verify
+ * (an artifact signed with a PQ key cannot be accepted on Ed25519 alone),
+ * `requirePq` additionally demands its presence.
+ */
+export interface AibomVerifyOptions {
+  /** Raw 1952-byte ML-DSA-65 public key of the PQ evidence key. */
+  pqPublicKey?: Uint8Array;
+  /** Expected PQ `kid`; when set, a mismatching signer entry fails. */
+  pqKid?: string;
+  /** Require a valid ML-DSA-65 signer, not merely tolerate one. */
+  requirePq?: boolean;
 }
 
 /** Verify the AI-BOM signature against a public key. Never throws. */
 export function verifyFlowAibomSignature(
   doc: Record<string, unknown>,
   publicKey: Uint8Array,
+  options: AibomVerifyOptions = {},
 ): boolean {
   const parsed = FlowAibomSchema.safeParse(doc);
   if (!parsed.success) return false;
   const signature = parsed.data.signature;
   if (signature === undefined) return false;
-  return verifyEvidenceBytes(publicKey, aibomSigningBytes(doc), signature.value);
+  const bytes = aibomSigningBytes(doc);
+  const signers = "signers" in signature ? signature.signers : [signature];
+  let edFound = false;
+  let pqValid = false;
+  for (const signer of signers) {
+    if (signer.algorithm === "Ed25519") {
+      edFound = true;
+      if (!verifyEvidenceBytes(publicKey, bytes, signer.value)) return false;
+    } else if (signer.algorithm === AIBOM_PQ_ALGORITHM) {
+      // A present ML-DSA-65 signer must verify — never a downgrade (rule 2).
+      if (options.pqPublicKey === undefined) return false;
+      if (options.pqKid !== undefined && signer.keyId !== options.pqKid) {
+        return false;
+      }
+      if (!verifyEvidencePqBytes(options.pqPublicKey, bytes, signer.value)) {
+        return false;
+      }
+      pqValid = true;
+    }
+    // Unknown algorithm: ignored, not rejected (rule 5) — a future third
+    // algorithm must not break today's verifier.
+  }
+  // The Ed25519 signer is the legacy member's replacement: without one there
+  // is nothing this verifier is configured to check.
+  if (!edFound) return false;
+  if (options.requirePq === true && !pqValid) return false;
+  return true;
 }

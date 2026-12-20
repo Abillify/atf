@@ -179,6 +179,7 @@ import {
   createPublicKey,
   verify as ed25519Verify,
 } from "node:crypto";
+import { verifyEvidencePqBytes } from "../apps/runtime/src/observability/evidence-key-pq.ts";
 import type { ErasureReceiptEnvelope } from "../apps/runtime/src/compliance/erasure-receipt.ts";
 import {
   ERASURE_RECEIPT_TYPE,
@@ -209,6 +210,7 @@ import {
   type CitationImpactReport,
 } from "../apps/runtime/src/compliance/citation-impact.ts";
 import {
+  AIBOM_PQ_ALGORITHM,
   aibomContentDigest,
   aibomSigningBytes,
   FlowAibomSchema,
@@ -2694,12 +2696,22 @@ async function loadAibomFile(path: string): Promise<Record<string, unknown>> {
   }
   const signature = (doc as Record<string, unknown>).signature;
   if (signature !== undefined) {
-    if (
-      signature === null ||
-      typeof signature !== "object" ||
-      Array.isArray(signature) ||
-      typeof (signature as Record<string, unknown>).value !== "string"
-    ) {
+    if (signature === null || typeof signature !== "object" || Array.isArray(signature)) {
+      throw new UsageError(`AI-BOM file has a malformed "signature" member: ${path}`);
+    }
+    // Two JSF shapes are well-formed (ADR 0080): the simple signer
+    // (`value` present) and the multisignature (`signers[]`). Anything else
+    // is a structural input error.
+    const sig = signature as Record<string, unknown>;
+    const isMultisignature =
+      Array.isArray(sig.signers) &&
+      sig.signers.every(
+        (s) =>
+          s !== null &&
+          typeof s === "object" &&
+          typeof (s as Record<string, unknown>).value === "string",
+      );
+    if (typeof sig.value !== "string" && !isMultisignature) {
       throw new UsageError(`AI-BOM file has a malformed "signature" member: ${path}`);
     }
   }
@@ -2708,9 +2720,24 @@ async function loadAibomFile(path: string): Promise<Record<string, unknown>> {
 
 async function runAibom(opts: CliOptions): Promise<AibomVerifyReport> {
   const doc = await loadAibomFile(opts.aibom ?? "");
-  const signature = doc.signature as
-    | { algorithm?: unknown; keyId?: unknown; value?: string }
+  // JSF shape (ADR 0080): the simple signer form or the multisignature form
+  // `{ signers: [...] }`. Normalise both to a signer list; unknown
+  // algorithms are ignored downstream (rule 5), so a future third signer
+  // does not break this verifier.
+  const rawSignature = doc.signature as
+    | { algorithm?: unknown; keyId?: unknown; value?: string; signers?: unknown }
     | undefined;
+  type AibomSigner = { algorithm?: unknown; keyId?: unknown; value: string };
+  const signers: AibomSigner[] =
+    rawSignature === undefined
+      ? []
+      : Array.isArray(rawSignature.signers)
+        ? (rawSignature.signers as AibomSigner[])
+        : [rawSignature];
+  const signature = signers.find(
+    (s) => s.algorithm === undefined || s.algorithm === "Ed25519",
+  );
+  const pqSigner = signers.find((s) => s.algorithm === AIBOM_PQ_ALGORITHM);
 
   const jwks = await loadJwks(opts.jwks);
   const kid = opts.kid ?? (typeof signature?.keyId === "string" ? signature.keyId : undefined);
@@ -2727,27 +2754,63 @@ async function runAibom(opts: CliOptions): Promise<AibomVerifyReport> {
   // "signature" member, exactly as produced by signFlowAibom(). An unsigned
   // document is rejected (exit 1), same as the citation-impact mode.
   let signatureValid = false;
-  if (signature === undefined) {
+  if (rawSignature === undefined) {
     errors.push("AI-BOM is not signed");
   } else {
     // JSF (the shape CycloneDX 1.6 mandates for `signature`) uses the explicit
-    // Ed* name, not the generic JWA "EdDSA".
-    if (signature.algorithm !== undefined && signature.algorithm !== "Ed25519") {
-      errors.push(`unsupported signature algorithm: ${String(signature.algorithm)}`);
-    }
+    // Ed* name, not the generic JWA "EdDSA". Signers with an unknown
+    // algorithm are ignored, not rejected (rule 5 of ADR 0080).
     const signingBytes = Buffer.from(aibomSigningBytes(doc), "utf8");
-    try {
-      signatureValid = ed25519Verify(
-        null,
-        signingBytes,
-        publicKey,
-        Buffer.from(signature.value ?? "", "base64url"),
-      );
-    } catch {
+    if (signature === undefined) {
+      // Multisignature without an Ed25519 signer: this verifier is built
+      // around the evidence key and has nothing to check the document against.
+      errors.push("AI-BOM has no Ed25519 signer");
       signatureValid = false;
+    } else {
+      try {
+        signatureValid = ed25519Verify(
+          null,
+          signingBytes,
+          publicKey,
+          Buffer.from(signature.value ?? "", "base64url"),
+        );
+      } catch {
+        signatureValid = false;
+      }
+      if (!signatureValid) {
+        errors.push("signature does not verify against this key");
+      }
     }
-    if (!signatureValid) {
-      errors.push("signature does not verify against this key");
+    // Post-quantum signer (ADR 0080): present means it MUST verify — a
+    // broken or keyless PQ signer fails the document, never a downgrade to
+    // "valid on Ed25519 alone".
+    if (pqSigner !== undefined) {
+      const pqKid = typeof pqSigner.keyId === "string" ? pqSigner.keyId : undefined;
+      let pqValid = false;
+      try {
+        const pqJwk = selectKey(jwks.keys, pqKid);
+        if (pqJwk.kty !== "AKP" || typeof pqJwk.pub !== "string") {
+          errors.push(
+            `JWKS key "${pqJwk.kid ?? pqKid ?? "?"}" is not a ML-DSA-65 (AKP) public key`,
+          );
+        } else {
+          pqValid = verifyEvidencePqBytes(
+            base64UrlDecode(pqJwk.pub),
+            signingBytes,
+            pqSigner.value,
+          );
+        }
+      } catch (err) {
+        errors.push(
+          err instanceof UsageError
+            ? err.message
+            : "post-quantum signature could not be verified",
+        );
+      }
+      if (!pqValid && !errors.some((e) => e.includes("ML-DSA-65"))) {
+        errors.push("post-quantum signature does not verify against this key");
+      }
+      signatureValid = signatureValid && pqValid;
     }
   }
 

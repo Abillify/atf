@@ -83,7 +83,9 @@ export function registerFlowAibomRoutes(router: Hono, fc: FlowsContext): void {
       },
     });
     const signed =
-      fc.evidenceKey !== undefined ? signFlowAibom(doc, fc.evidenceKey) : doc;
+      fc.evidenceKey !== undefined
+        ? signFlowAibom(doc, fc.evidenceKey, fc.evidencePqKey)
+        : doc;
     return ctx.json(signed, 200, {
       "X-AIBOM-Digest": aibomContentDigest(signed),
     });
