@@ -202,6 +202,33 @@ chosen:
 that is how an auditor asserts a delivered artifact is post-quantum protected
 rather than merely Ed25519-signed.
 
+### Why the posture reports PQ as information, never as a deduction (WS27-T10)
+
+The `evidence_key` posture check reports whether `EVIDENCE_PQ_SIGNING_KEY` is
+active — but a deployment without it stays `ok` and keeps its score. Three
+reasons, deliberately:
+
+1. **Ed25519-only remains a supported configuration.** This ADR is additive
+   (docs/STABILITY.md): flipping the posture to `warn` the moment a key is
+   optional would make the "unset = no behavioural change" promise false in
+   the one place operators actually look.
+2. **The threat is future-dated and operator-owned.** PQ signing defends
+   against harvest-now-decrypt-later over a multi-year retention window. How
+   much of that risk an operator accepts — and when the second key material
+   lands in their secret store — is a deployment decision, not a capability
+   gap of the running system. The posture scores what the system does, not
+   which future-risk posture the operator chose.
+3. **Enforcement already exists where it belongs.** An auditor who needs PQ
+   uses `atf-verify --require-pq` (exit 1 on absence) or a delivery gate
+   around it; making the generic posture a second, blunt enforcement point
+   would penalise every deployment that has not rolled out the key yet
+   without giving the auditor anything the flag does not.
+
+The message therefore names PQ as active (hybrid, ADR 0080) or as not enabled
+(informational), and notes when `EVIDENCE_PQ_SIGNING_KEY` is set without
+`EVIDENCE_SIGNING_KEY` — there the hybrid envelope is never emitted, so the
+key silently does nothing.
+
 ## Key handling (D-19)
 
 `EVIDENCE_PQ_SIGNING_KEY` / `EVIDENCE_PQ_SIGNING_KEY_FILE`, one key per purpose

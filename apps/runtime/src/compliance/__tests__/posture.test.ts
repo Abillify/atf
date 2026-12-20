@@ -104,6 +104,44 @@ describe("buildPostureReport", () => {
       );
       expect(check(report, "evidence_key").status).toBe("fail");
     });
+    // WS27-T10 (ADR 0080): the posture reports whether post-quantum signing
+    // is active — information only, never a warn and never a score deduction.
+    it("reports hybrid PQ signing as active information (ADR 0080)", () => {
+      const report = buildPostureReport(
+        config({ evidencePqSigningKey: "cHFzZWVkZm9ycG9zdHVyZXRlc3RzMDAwMDA=" }),
+        ctx(),
+      );
+      const c = check(report, "evidence_key");
+      expect(c.status).toBe("ok");
+      expect(c.message).toContain("ML-DSA-65");
+      expect(c.message).toContain("hybrid post-quantum signatures");
+    });
+    it("names PQ as not enabled, without warning or deduction", () => {
+      const withPq = buildPostureReport(
+        config({ evidencePqSigningKey: "cHFzZWVkZm9ycG9zdHVyZXRlc3RzMDAwMDA=" }),
+        ctx(),
+      );
+      const withoutPq = buildPostureReport(config(), ctx());
+      const c = check(withoutPq, "evidence_key");
+      expect(c.status).toBe("ok");
+      expect(c.message).toContain("not enabled");
+      // Informational: identical score and check count with and without PQ.
+      expect(withoutPq.score).toBe(withPq.score);
+      expect(withoutPq.summary).toEqual(withPq.summary);
+    });
+    it("notes that a PQ key without Ed25519 has no effect", () => {
+      const report = buildPostureReport(
+        config({
+          evidenceSigningKey: undefined,
+          auditAnchorSecret: "hmac",
+          evidencePqSigningKey: "cHFzZWVkZm9ycG9zdHVyZXRlc3RzMDAwMDA=",
+        }),
+        ctx(),
+      );
+      const c = check(report, "evidence_key");
+      expect(c.status).toBe("warn");
+      expect(c.message).toContain("has no effect without EVIDENCE_SIGNING_KEY");
+    });
   });
 
   describe("anchors", () => {

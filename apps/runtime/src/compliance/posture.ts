@@ -291,7 +291,12 @@ export function buildPostureReport(
   const checks: PostureCheck[] = [];
   const isProd = config.appEnv === "production";
 
-  // ── Evidence key (ADR 0030) ──────────────────────────────────────────────
+  // ── Evidence key (ADR 0030, hybrid PQ per ADR 0080) ──────────────────────
+  // The post-quantum key is reported as information only — never a warn or a
+  // score deduction. ADR 0080 keeps PQ off by default and purely additive:
+  // Ed25519 alone is still the supported baseline, the harvest-now-decrypt-
+  // later window is an operator risk decision, and a warn would penalise
+  // every deployment that has not rolled out the second key material yet.
   if (config.evidenceSigningKey !== undefined) {
     checks.push({
       id: "evidence_key",
@@ -299,7 +304,9 @@ export function buildPostureReport(
       area: "evidence",
       status: "ok",
       message:
-        "EVIDENCE_SIGNING_KEY (Ed25519) is configured — anchors, Evidence Bundles and Erasure Receipts are signed for offline third-party verification via the evidence JWKS.",
+        config.evidencePqSigningKey !== undefined
+          ? "EVIDENCE_SIGNING_KEY (Ed25519) and EVIDENCE_PQ_SIGNING_KEY (ML-DSA-65) are configured — anchors, Evidence Bundles and Erasure Receipts carry hybrid post-quantum signatures (ADR 0080) for offline third-party verification via the evidence JWKS."
+          : "EVIDENCE_SIGNING_KEY (Ed25519) is configured — anchors, Evidence Bundles and Erasure Receipts are signed for offline third-party verification via the evidence JWKS. Post-quantum signing (EVIDENCE_PQ_SIGNING_KEY, ML-DSA-65, ADR 0080) is not enabled — informational, not a deduction; enable it to protect long-retention evidence against future quantum forgeries.",
     });
   } else if (
     config.auditAnchorSecret !== undefined ||
@@ -311,7 +318,10 @@ export function buildPostureReport(
       area: "evidence",
       status: "warn",
       message:
-        "The evidence chain is signed with an HMAC shared secret only — third parties cannot verify it independently. Configure EVIDENCE_SIGNING_KEY (Ed25519, ADR 0030).",
+        "The evidence chain is signed with an HMAC shared secret only — third parties cannot verify it independently. Configure EVIDENCE_SIGNING_KEY (Ed25519, ADR 0030)." +
+        (config.evidencePqSigningKey !== undefined
+          ? " EVIDENCE_PQ_SIGNING_KEY is set but has no effect without EVIDENCE_SIGNING_KEY — the hybrid envelope (ADR 0080) is emitted only on the Ed25519 path."
+          : ""),
     });
   } else {
     checks.push({
