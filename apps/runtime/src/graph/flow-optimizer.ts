@@ -77,10 +77,12 @@ import {
 import { attributionSteering } from "../eval/attribution-steering.js";
 import {
   buildObjectiveVector,
+  paretoTable,
   selectByObjectives,
   type ObjectiveName,
   type ObjectiveVector,
   type ParetoCandidate,
+  type ParetoTableRow,
 } from "./optimizer-pareto.js";
 import type { DebugTraceStore } from "../monitoring/debug-trace-store.js";
 import type { LanguageModel } from "ai";
@@ -433,6 +435,13 @@ export interface OptimizationRun {
   objectiveWinner?: string;
   /** Objective vector of the baseline eval pass (WS-26). */
   baselineVector?: ObjectiveVector;
+  /**
+   * Run-result Pareto table (WS-26, T09): baseline + every evaluated
+   * candidate with its objective vector and a `dominated` flag — the full
+   * front view, not just the non-dominated set. Recorded together with
+   * {@link objectiveFront} when `objectives` includes cost/latency.
+   */
+  paretoTable?: ParetoTableRow[];
   error?: string;
 }
 
@@ -1613,6 +1622,11 @@ class FlowOptimizerImpl implements FlowOptimizer {
         );
         run.objectiveFront = selection.front;
         run.objectiveWinner = selection.winner;
+        // Full result table (T09): every evaluated candidate plus the
+        // baseline with its vector and a dominated flag — the front is the
+        // rows with dominated=false. Candidates the tolerance filter dropped
+        // still appear, so the table explains why they lost.
+        run.paretoTable = paretoTable("baseline", run.baselineVector, candidates);
         this.logger?.info("Optimizer: multi-objective Pareto selection", {
           front: selection.front.map((f) => f.label),
           winner: selection.winner,

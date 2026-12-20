@@ -14,6 +14,7 @@ import { describe, test, expect } from "bun:test";
 import {
   dominates,
   paretoFront,
+  paretoTable,
   selectByObjectives,
   type ObjectiveVector,
   type ParetoCandidate,
@@ -140,5 +141,50 @@ describe("selectByObjectives", () => {
     ]);
     expect(sel.front.map((x) => x.label)).toEqual(["dom"]);
     expect(sel.winner).toBe("dom");
+  });
+});
+
+describe("paretoTable", () => {
+  const base = v(0.8, 2, 200);
+
+  test("baseline first, candidates in input order, one row each", () => {
+    const rows = paretoTable("baseline", base, [c("a", 0.9, 1, 100), c("b", 0.7, 3, 300)]);
+    expect(rows.map((r) => r.candidate)).toEqual(["baseline", "a", "b"]);
+    // "a" dominates the baseline on every objective, so the baseline row is
+    // marked dominated here.
+    expect(rows[0]).toEqual({
+      candidate: "baseline",
+      quality: 0.8,
+      cost: 2,
+      latencyP95: 200,
+      dominated: true,
+    });
+  });
+
+  test("dominated flag marks rows another row beats on all objectives", () => {
+    // "a" dominates the baseline (better everywhere); "b" is dominated by
+    // the baseline; "t" trades quality against cost and stays on the front.
+    const rows = paretoTable("baseline", base, [
+      c("a", 0.9, 1, 100),
+      c("b", 0.7, 3, 300),
+      c("t", 0.95, 3, 100),
+    ]);
+    expect(rows.map((r) => [r.candidate, r.dominated])).toEqual([
+      ["baseline", true],
+      ["a", false],
+      ["b", true],
+      ["t", false],
+    ]);
+  });
+
+  test("equal vectors are not dominated (ties stay on the front)", () => {
+    const rows = paretoTable("baseline", base, [c("clone", 0.8, 2, 200)]);
+    expect(rows.map((r) => r.dominated)).toEqual([false, false]);
+  });
+
+  test("empty candidate list yields just the baseline row", () => {
+    expect(paretoTable("baseline", base, [])).toEqual([
+      { candidate: "baseline", quality: 0.8, cost: 2, latencyP95: 200, dominated: false },
+    ]);
   });
 });

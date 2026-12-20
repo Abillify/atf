@@ -176,6 +176,21 @@ describe("FlowOptimizer — multi-objective selection (WS-26)", () => {
     // cost and latency, so it dominates the baseline; expensive is dominated.
     expect(run.objectiveFront?.map((f) => f.label)).toEqual(["cheap"]);
     expect(run.objectiveWinner).toBe("cheap");
+    // Result table (T09): baseline first, then both candidates, each with
+    // its vector and its dominated flag — front rows are dominated=false.
+    expect(run.paretoTable?.map((r) => r.candidate)).toEqual([
+      "baseline",
+      "cheap",
+      "expensive",
+    ]);
+    expect(run.paretoTable?.map((r) => r.dominated)).toEqual([true, false, true]);
+    expect(run.paretoTable?.[1]).toEqual({
+      candidate: "cheap",
+      quality: 0.9,
+      cost: 0.001,
+      latencyP95: 100,
+      dominated: false,
+    });
     // Promotion follows the knee winner even though the score gain is 0.
     expect(run.promotedVariant).toBe("cheap");
     const record = await flowStore.get("test-flow");

@@ -99,6 +99,46 @@ export function paretoFront(
   );
 }
 
+/** One row of the run-result Pareto table (WS-26, T09). */
+export interface ParetoTableRow {
+  /** Candidate label; the baseline appears under its baseline label. */
+  candidate: string;
+  /** Mean judge score in [0,1] — higher is better. */
+  quality: number;
+  /** Mean cost per case — lower is better. */
+  cost: number;
+  /** 95th percentile latency in ms — lower is better. */
+  latencyP95: number;
+  /** True when another row dominates this one on all three objectives. */
+  dominated: boolean;
+}
+
+/**
+ * Result table over the baseline and all evaluated candidates (WS-26, T09):
+ * one row per entry with its objective vector and a `dominated` flag, so a
+ * consumer can render the full Pareto analysis — front rows say "no",
+ * dominated rows say "yes". The baseline is the first row, candidates keep
+ * their input order. Dominance is pairwise over the table's own rows
+ * ({@link dominates}); equal vectors dominate nothing, so ties stay "no".
+ */
+export function paretoTable(
+  baselineLabel: string,
+  baseline: ObjectiveVector,
+  candidates: readonly ParetoCandidate[],
+): ParetoTableRow[] {
+  const rows: ParetoCandidate[] = [
+    { label: baselineLabel, vector: baseline },
+    ...candidates,
+  ];
+  return rows.map((r) => ({
+    candidate: r.label,
+    quality: r.vector.quality,
+    cost: r.vector.cost,
+    latencyP95: r.vector.latencyP95,
+    dominated: rows.some((other) => other !== r && dominates(other.vector, r.vector)),
+  }));
+}
+
 /** Options for {@link selectByObjectives}. */
 export interface ParetoSelectionOptions {
   /**
