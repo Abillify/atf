@@ -78,6 +78,13 @@
  *                     anchors in --tsa-anchors. Fail-closed: every token must
  *                     verify, and an artifact without tokens fails the check.
  *                     Without --tsa nothing about the output changes (ADR 0068).
+ *   --require-pq      With a hybrid-capable artifact mode (bundle, erasure
+ *                     receipt, release receipt, anchored audit export, AI-BOM,
+ *                     reference pack, IFC proof, OSCAL): demand a valid
+ *                     ML-DSA-65 entry in the hybrid envelope (ADR 0080).
+ *                     Without it, hybrid artifacts still verify on their
+ *                     Ed25519 signature; a present-but-broken post-quantum
+ *                     signature always fails.
  *   --aibom <file>    Signed flow AI-BOM (CycloneDX 1.6, the body of
  *                     GET /admin/flows/{id}/aibom): the Ed25519 signature over
  *                     the canonical JSON document without its "signature"
@@ -179,7 +186,12 @@ import {
   createPublicKey,
   verify as ed25519Verify,
 } from "node:crypto";
-import { verifyEvidencePqBytes } from "../apps/runtime/src/observability/evidence-key-pq.ts";
+import {
+  MLDSA65_ALG,
+  verifyEvidencePqBytes,
+  verifyHybrid,
+  type EvidenceSignature,
+} from "../apps/runtime/src/observability/evidence-key-pq.ts";
 import type { ErasureReceiptEnvelope } from "../apps/runtime/src/compliance/erasure-receipt.ts";
 import {
   ERASURE_RECEIPT_TYPE,
@@ -198,6 +210,7 @@ import {
   FlowReleaseReceiptSchema,
   RELEASE_RECEIPT_TYPE,
   releaseReceiptSigningBytes,
+  verifyReleaseReceiptSignature,
 } from "../apps/runtime/src/eval/flow-release.ts";
 import {
   type SignedPolicyProof,
@@ -217,6 +230,7 @@ import {
 } from "../apps/runtime/src/compliance/aibom.ts";
 import {
   referencePackContentDigest,
+  referencePackSigningBytes,
   ReferencePackManifestSchema,
   verifyReferencePackSignature,
 } from "../apps/runtime/src/compliance/reference-pack.ts";
@@ -227,6 +241,7 @@ import {
 } from "../apps/runtime/src/compliance/ifc/analyze.ts";
 import {
   ifcProofContentDigest,
+  ifcProofSigningBytes,
   verifyIfcProofSignature,
 } from "../apps/runtime/src/compliance/ifc/sign.ts";
 import {
@@ -388,6 +403,16 @@ Options:
                     --ifc-proof mode only.
   --sig <file>      Detached signature file for --oscal (default:
                     <file>.sig.json next to the document). --oscal mode only.
+  --require-pq      Demand a valid ML-DSA-65 signature in the artifact's
+                    hybrid envelope (ADR 0080). Without it, a hybrid
+                    artifact still verifies on its Ed25519 signature (a
+                    present-but-broken post-quantum signature always fails,
+                    never a downgrade). With it, an artifact signed Ed25519
+                    only fails as "post-quantum signature required but
+                    absent". Valid with --bundle, --erasure-receipt,
+                    --release-receipt, --anchor (and --audit-export),
+                    --aibom, --reference-pack, --ifc-proof and --oscal; a
+                    usage error elsewhere.
   --tsa             Verify the artifact's RFC 3161 timestamp tokens offline
                     (ADR 0068). Needs --tsa-anchors, and one of: --anchor
                     (with --audit-export; the newest anchor's tokens are
@@ -465,6 +490,13 @@ interface CliOptions {
   tsaPolicy?: string;
   /** Minimum postureScore for `--reference-pack` (ADR 0074 decision 3). */
   minScore: number;
+  /**
+   * Demand a valid ML-DSA-65 entry in the hybrid envelope (ADR 0080,
+   * WS27-T09). Only the eight hybrid-capable artifact modes accept it; the
+   * SCITT receipt log, the policy proof, the citation-impact report and C2PA
+   * have no hybrid envelope, so it is a usage error there.
+   */
+  requirePq?: boolean;
   json: boolean;
   help: boolean;
 }
@@ -558,6 +590,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
         opts.minScore = parsed;
         break;
       }
+      case "--require-pq":
+        opts.requirePq = true;
+        break;
       case "--tsa":
         opts.tsa = true;
         break;
@@ -586,6 +621,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
       help: true,
       tsa: false,
       minScore: 0,
+      requirePq: false,
     };
   }
   // Exactly one mode flag is required.
@@ -675,6 +711,28 @@ function parseArgs(argv: readonly string[]): CliOptions {
   if (opts.sig !== undefined && opts.oscal === undefined) {
     throw new UsageError("--sig is only valid with --oscal");
   }
+  // Post-quantum enforcement (ADR 0080, WS27-T09) applies to the eight
+  // artifacts whose signer emits the hybrid `signatures[]` envelope. The
+  // Decision_Receipt is signed by the separate SCITT log root
+  // (RECEIPT_PQ_SIGNING_KEY, verified via COSE/ES256 — not this flag), the
+  // policy proof and citation-impact report have no hybrid envelope at all,
+  // and C2PA signatures belong to the c2patool trust model.
+  if (opts.requirePq === true) {
+    const hybridCapable =
+      opts.bundle !== undefined ||
+      opts.erasureReceipt !== undefined ||
+      opts.releaseReceipt !== undefined ||
+      (opts.auditExport !== undefined && opts.anchor !== undefined) ||
+      opts.aibom !== undefined ||
+      opts.referencePack !== undefined ||
+      opts.ifcProof !== undefined ||
+      opts.oscal !== undefined;
+    if (!hybridCapable) {
+      throw new UsageError(
+        "--require-pq is only valid with --bundle, --erasure-receipt, --release-receipt, --anchor (and --audit-export), --aibom, --reference-pack, --ifc-proof or --oscal",
+      );
+    }
+  }
   // A chain-only audit export verification needs no key, and a C2PA image
   // without a receipt cross-check is verified by the c2patool binary, not by
   // a JWKS; every other mode verifies a signature and needs a JWKS.
@@ -712,6 +770,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
     jwks: opts.jwks ?? "",
     tsa: opts.tsa === true,
     minScore: opts.minScore ?? 0,
+    requirePq: opts.requirePq === true,
     json: opts.json === true,
     help: false,
     ...(opts.receipt !== undefined ? { receipt: opts.receipt } : {}),
@@ -1236,6 +1295,68 @@ function selectKey(keys: readonly JwkEntry[], kid: string | undefined): JwkEntry
   throw new UsageError(
     "receipt has no kid; pass --kid or provide a single-key JWKS",
   );
+}
+
+/** The ML-DSA-65 entry of a hybrid `signatures[]` envelope, if any. */
+function findPqEntry(
+  signatures: readonly EvidenceSignature[] | undefined,
+): EvidenceSignature | undefined {
+  return signatures?.find((entry) => entry.alg === MLDSA65_ALG);
+}
+
+/**
+ * Resolve the post-quantum verification key for an envelope entry (ADR 0080,
+ * WS27-T09): the JWKS entry with the entry's kid, which must be an RFC 9964
+ * `AKP` key. A missing or mismatched key is a verification failure (exit 1),
+ * never a downgrade to Ed25519-only — same rule as the AI-BOM mode.
+ */
+function pqKeyFromJwks(
+  jwks: Jwks,
+  kid: string,
+  errors: string[],
+): Uint8Array | undefined {
+  try {
+    const pqJwk = selectKey(jwks.keys, kid);
+    if (pqJwk.kty !== "AKP" || typeof pqJwk.pub !== "string") {
+      errors.push(
+        `JWKS key "${pqJwk.kid ?? kid}" is not a ML-DSA-65 (AKP) public key`,
+      );
+      return undefined;
+    }
+    return base64UrlDecode(pqJwk.pub);
+  } catch (err) {
+    errors.push(
+      err instanceof UsageError
+        ? err.message
+        : `post-quantum key "${kid}" could not be read from the JWKS`,
+    );
+    return undefined;
+  }
+}
+
+/**
+ * The PQ options to hand a module verifier (ADR 0080): the resolved PQ key
+ * when the envelope carries an ML-DSA-65 entry, plus `requirePq` when asked
+ * for. Without a PQ entry and without `--require-pq` the result is empty and
+ * the module verifier behaves exactly as before this flag existed.
+ */
+function pqVerifyOptions(
+  opts: CliOptions,
+  jwks: Jwks,
+  signatures: readonly EvidenceSignature[] | undefined,
+  errors: string[],
+): {
+  pqPublicKey?: Uint8Array;
+  pqKid?: string;
+  requirePq?: boolean;
+} {
+  const entry = findPqEntry(signatures);
+  const pqPublicKey =
+    entry !== undefined ? pqKeyFromJwks(jwks, entry.kid, errors) : undefined;
+  return {
+    ...(pqPublicKey !== undefined ? { pqPublicKey, pqKid: entry?.kid } : {}),
+    ...(opts.requirePq === true ? { requirePq: true } : {}),
+  };
 }
 
 /** The receipt payload is a string-keyed CBOR map; decode it for display. */
@@ -2092,8 +2213,13 @@ async function runBundle(opts: CliOptions): Promise<BundleReport> {
     throw new UsageError(`JWKS key "${jwk.kid ?? "?"}" is not an OKP/Ed25519 key`);
   }
 
-  const check = verifyEvidenceBundle(signed, rawKey);
   const errors: string[] = [];
+  // Hybrid envelope (ADR 0080, WS27-T09): when the bundle carries a
+  // ML-DSA-65 entry, its JWKS key must be present and verify; --require-pq
+  // demands a valid entry. A missing PQ key is a verification failure
+  // (exit 1), never a silent downgrade to Ed25519-only.
+  const pqOptions = pqVerifyOptions(opts, jwks, signed.signatures, errors);
+  const check = verifyEvidenceBundle(signed, rawKey, pqOptions);
   // Distinguish the failure reasons for a human-readable report: the content
   // hash check is independent of the signature, so report both when the
   // bundle is broken.
@@ -2106,7 +2232,22 @@ async function runBundle(opts: CliOptions): Promise<BundleReport> {
       errors.push("content does not match its recorded content hash");
     } else {
       signatureValid = false;
-      errors.push("signature does not verify against this key");
+      // The module verifier reports pass/fail only, so re-run verifyHybrid
+      // over the same bytes the envelope covers to name the reason (missing
+      // PQ key, unknown kid, requirePq) in the report.
+      const hybrid = verifyHybrid(signed.contentHash, signed.signatures, {
+        ed25519: { publicKey: rawKey },
+        ...(pqOptions.pqPublicKey !== undefined
+          ? { pq: { publicKey: pqOptions.pqPublicKey } }
+          : {}),
+        ...(pqOptions.requirePq === true ? { requirePq: true } : {}),
+      });
+      const details = hybrid.errors.filter((e) => !errors.includes(e));
+      if (details.length > 0) {
+        errors.push(...details);
+      } else {
+        errors.push("signature does not verify against this key");
+      }
     }
   }
 
@@ -2195,6 +2336,22 @@ async function runErasureReceipt(opts: CliOptions): Promise<ErasureReceiptReport
   if (!signatureValid) {
     errors.push("signature does not verify against this key");
   }
+  // Hybrid envelope (ADR 0080, WS27-T09): the module's verifyReceipt needs
+  // the signing key struct, so the CLI checks the envelope directly — a
+  // present ML-DSA-65 entry must verify against its JWKS key, --require-pq
+  // demands a valid one. Fail-closed, never a downgrade to Ed25519-only.
+  const pqEntry = findPqEntry(envelope.signatures);
+  const pqPublicKey =
+    pqEntry !== undefined ? pqKeyFromJwks(jwks, pqEntry.kid, errors) : undefined;
+  const hybrid = verifyHybrid(signingBytes, envelope.signatures, {
+    ed25519: { publicKey, ...(kid !== undefined ? { kid } : {}) },
+    ...(pqPublicKey !== undefined
+      ? { pq: { publicKey: pqPublicKey, kid: pqEntry?.kid } }
+      : {}),
+    ...(opts.requirePq === true ? { requirePq: true } : {}),
+  });
+  for (const e of hybrid.errors) errors.push(e);
+  signatureValid = signatureValid && hybrid.valid;
 
   // The payload must additionally satisfy the contract schema, so a receipt
   // that verifies but attests something malformed is still rejected.
@@ -2405,6 +2562,12 @@ async function runReleaseReceipt(opts: CliOptions): Promise<ReleaseReceiptReport
   }
 
   const errors: string[] = [];
+  // Hybrid envelope (ADR 0080, WS27-T09): a present ML-DSA-65 entry must
+  // verify against its JWKS key, --require-pq demands a valid one. The
+  // module verifier reports pass/fail only, so the PQ key resolution errors
+  // land in `errors` here and a failed hybrid check reads as the generic
+  // signature failure below.
+  const pqOptions = pqVerifyOptions(opts, jwks, receipt.signatures, errors);
   // The signature covers the canonical JSON bytes of the receipt without its
   // "signature" field, exactly as produced by signReleaseReceipt().
   const signingBytes = Buffer.from(releaseReceiptSigningBytes(receipt), "utf8");
@@ -2422,6 +2585,15 @@ async function runReleaseReceipt(opts: CliOptions): Promise<ReleaseReceiptReport
   if (!signatureValid) {
     errors.push("signature does not verify against this key");
   }
+  const hybridValid = verifyReleaseReceiptSignature(
+    receipt,
+    publicKey,
+    pqOptions,
+  );
+  if (!hybridValid && signatureValid) {
+    errors.push("hybrid signature envelope does not verify against these keys");
+  }
+  signatureValid = signatureValid && hybridValid;
 
   // The document must additionally satisfy the receipt schema, so a receipt
   // that verifies but attests something malformed is still rejected.
@@ -2811,6 +2983,11 @@ async function runAibom(opts: CliOptions): Promise<AibomVerifyReport> {
         errors.push("post-quantum signature does not verify against this key");
       }
       signatureValid = signatureValid && pqValid;
+    } else if (opts.requirePq === true) {
+      // WS27-T09: --require-pq demands a ML-DSA-65 signer; an Ed25519-only
+      // AI-BOM fails instead of quietly passing on its legacy signature.
+      errors.push("post-quantum signature required but absent");
+      signatureValid = false;
     }
   }
 
@@ -3043,16 +3220,45 @@ async function runIfcProof(opts: CliOptions): Promise<IfcProofVerifyReport> {
     if (signature.alg !== undefined && signature.alg !== "EdDSA") {
       errors.push(`unsupported signature algorithm: ${String(signature.alg)}`);
     }
+    // Hybrid envelope (ADR 0080, WS27-T09): a present ML-DSA-65 entry must
+    // verify against its JWKS key, --require-pq demands a valid one. The
+    // module verifier reports pass/fail only, so on failure the CLI re-runs
+    // verifyHybrid over the same bytes to name the reason in the report.
+    const docSignatures = (doc as { signatures?: readonly EvidenceSignature[] })
+      .signatures;
+    const pqOptions = pqVerifyOptions(opts, jwks, docSignatures, errors);
     try {
       signatureValid = verifyIfcProofSignature(
         doc as unknown as IfcProof,
         publicKeyRaw,
+        undefined,
+        pqOptions,
       );
     } catch {
       signatureValid = false;
     }
     if (!signatureValid) {
-      errors.push("signature does not verify against this key");
+      const hybrid = verifyHybrid(ifcProofSigningBytes(doc as unknown as IfcProof), docSignatures, {
+        ed25519: {
+          publicKey: publicKeyRaw,
+          ...(typeof signature.kid === "string" ? { kid: signature.kid } : {}),
+        },
+        ...(pqOptions.pqPublicKey !== undefined
+          ? {
+              pq: {
+                publicKey: pqOptions.pqPublicKey,
+                ...(pqOptions.pqKid !== undefined ? { kid: pqOptions.pqKid } : {}),
+              },
+            }
+          : {}),
+        ...(pqOptions.requirePq === true ? { requirePq: true } : {}),
+      });
+      const details = hybrid.errors.filter((e) => !errors.includes(e));
+      if (details.length > 0) {
+        errors.push(...details);
+      } else {
+        errors.push("signature does not verify against this key");
+      }
     }
   }
 
@@ -3265,12 +3471,17 @@ async function runOscal(opts: CliOptions): Promise<OscalVerifyReport> {
   }
 
   const errors: string[] = [];
+  // Hybrid envelope (ADR 0080, WS27-T09): a present ML-DSA-65 entry in the
+  // detached signature file must verify against its JWKS key, --require-pq
+  // demands a valid one. Fail-closed, never a downgrade to Ed25519-only.
+  const pqOptions = pqVerifyOptions(opts, jwks, signature.signatures, errors);
   const signatureValid = verifyOscalDocumentSignature(
     publicKeyRaw,
     documentText,
     signature,
+    pqOptions,
   );
-  if (!signatureValid) {
+  if (!signatureValid && errors.length === 0) {
     errors.push("signature does not verify against this key");
   }
 
@@ -3403,13 +3614,51 @@ async function runReferencePack(opts: CliOptions): Promise<ReferencePackVerifyRe
     if (signature.algorithm !== undefined && signature.algorithm !== "Ed25519") {
       errors.push(`unsupported signature algorithm: ${String(signature.algorithm)}`);
     }
+    // Hybrid envelope (ADR 0080, WS27-T09): a present ML-DSA-65 entry must
+    // verify against its JWKS key, --require-pq demands a valid one. The
+    // module verifier reports pass/fail only, so on failure the CLI re-runs
+    // verifyHybrid over the same bytes to name the reason in the report.
+    const pqOptions = pqVerifyOptions(
+      opts,
+      jwks,
+      manifest.signatures as readonly EvidenceSignature[] | undefined,
+      errors,
+    );
     try {
-      signatureValid = verifyReferencePackSignature(manifest, publicKeyRaw);
+      signatureValid = verifyReferencePackSignature(manifest, publicKeyRaw, pqOptions);
     } catch {
       signatureValid = false;
     }
     if (!signatureValid) {
-      errors.push("signature does not verify against this key");
+      const hybrid = verifyHybrid(
+        referencePackSigningBytes(manifest),
+        manifest.signatures as readonly EvidenceSignature[] | undefined,
+        {
+          ed25519: {
+            publicKey: publicKeyRaw,
+            ...(typeof signature.keyId === "string"
+              ? { kid: signature.keyId }
+              : {}),
+          },
+          ...(pqOptions.pqPublicKey !== undefined
+            ? {
+                pq: {
+                  publicKey: pqOptions.pqPublicKey,
+                  ...(pqOptions.pqKid !== undefined
+                    ? { kid: pqOptions.pqKid }
+                    : {}),
+                },
+              }
+            : {}),
+          ...(pqOptions.requirePq === true ? { requirePq: true } : {}),
+        },
+      );
+      const details = hybrid.errors.filter((e) => !errors.includes(e));
+      if (details.length > 0) {
+        errors.push(...details);
+      } else {
+        errors.push("signature does not verify against this key");
+      }
     }
   }
 
@@ -3900,7 +4149,10 @@ async function runAuditExport(opts: CliOptions): Promise<AuditExportReport> {
     );
   }
   const tip = records.find((rec) => rec.id === anchor.uptoId);
-  const result = verifyAuditAnchor(anchor, tip, publicKey);
+  // Hybrid envelope (ADR 0080, WS27-T09): a present ML-DSA-65 entry must
+  // verify against its JWKS key, --require-pq demands a valid one.
+  const pqOptions = pqVerifyOptions(opts, jwks, anchor.signatures, errors);
+  const result = verifyAuditAnchor(anchor, tip, publicKey, pqOptions);
   report.anchor_status = result.valid ? "valid" : "invalid";
   if (!result.valid) {
     errors.push(`anchor for record ${anchor.uptoId} is invalid (${result.reason ?? "unknown"})`);
