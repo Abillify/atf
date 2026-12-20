@@ -16,16 +16,16 @@
     },
     "component": {
       "type": "application",
-      "bom-ref": "pkg:npm/aiperator-trust-fabric@0.39.0",
+      "bom-ref": "pkg:npm/aiperator-trust-fabric@0.40.0",
       "group": "Abillify Technology GmbH",
       "name": "aiperator-trust-fabric",
-      "version": "0.39.0",
+      "version": "0.40.0",
       "licenses": [
         {
           "expression": "Elastic-2.0"
         }
       ],
-      "purl": "pkg:npm/aiperator-trust-fabric@0.39.0"
+      "purl": "pkg:npm/aiperator-trust-fabric@0.40.0"
     },
     "properties": [
       {
@@ -46,7 +46,7 @@
       },
       {
         "name": "atf:bun-lock:sha256",
-        "value": "930f4e7906c03ae20967c6dbbb36d0d6c2e601a49f431ddbefa43642f9972c21"
+        "value": "40b01760a2dad493a3272999735d81debb5c426a67758326ada06740e24d3d46"
       },
       {
         "name": "atf:cargo-lock:sha256",
