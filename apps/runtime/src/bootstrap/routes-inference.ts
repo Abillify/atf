@@ -63,6 +63,7 @@ import {
   parseEvidenceSigningKey,
   type Ed25519EvidenceKey,
 } from "../observability/evidence-key.js";
+import { parseEvidencePqSigningKey } from "../observability/evidence-key-pq.js";
 import { createReceiptsRouter } from "../routes/receipts.js";
 import { createResponsesRouter } from "../routes/responses.js";
 import { createMessagesRouter } from "../routes/messages.js";
@@ -581,12 +582,21 @@ export async function registerInferenceRoutes(
   // offline without any shared secret. A malformed erasure key fails the
   // start loudly, like the evidence key.
   const erasureJwksKey = parseEvidenceSigningKey(config.erasureReceiptSigningKey);
-  if (evidenceKey !== undefined || erasureJwksKey !== undefined) {
+  // Post-quantum companion (ADR 0080): published as an extra AKP/ML-DSA-65
+  // entry so the ML-DSA half of the hybrid envelope verifies from this same
+  // document. A malformed PQ key fails the start loudly, like the others.
+  const evidencePqKey = parseEvidencePqSigningKey(config.evidencePqSigningKey);
+  if (
+    evidenceKey !== undefined ||
+    erasureJwksKey !== undefined ||
+    evidencePqKey !== undefined
+  ) {
     app.route(
       "/",
       createEvidenceJwksRouter(
         evidenceKey,
         erasureJwksKey !== undefined ? [erasureJwksKey] : [],
+        evidencePqKey,
       ),
     );
     logger.info(
