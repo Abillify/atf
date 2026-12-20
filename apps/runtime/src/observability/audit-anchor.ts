@@ -45,6 +45,7 @@ import {
   type AuditLog,
 } from "./audit-log.js";
 import type { Ed25519EvidenceKey } from "./evidence-key.js";
+import type { MlDsaEvidenceKey } from "./evidence-key-pq.js";
 import type { Logger } from "./logger.js";
 import type { TsaStamper } from "./audit-timestamp.js";
 
@@ -121,10 +122,17 @@ export interface AuditAnchorServiceOptions {
   tsaRequired?: boolean;
   /** Restamp retry interval in ms. Default 15 min. */
   restampIntervalMs?: number;
+  /**
+   * Post-quantum companion key (ADR 0080). When set alongside an Ed25519
+   * `key`, every anchor gains the additive `signatures[]` envelope; unset
+   * leaves anchors byte-identical to before. Ignored for the HMAC secret.
+   */
+  pqKey?: MlDsaEvidenceKey;
 }
 
 class AuditAnchorServiceImpl implements AuditAnchorService {
   private readonly key: Ed25519EvidenceKey | string;
+  private readonly pqKey: MlDsaEvidenceKey | undefined;
   private readonly intervalMs: number;
   private readonly filePath: string | undefined;
   private readonly logger: Logger | undefined;
@@ -151,6 +159,7 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
     opts: AuditAnchorServiceOptions,
   ) {
     this.key = opts.key;
+    this.pqKey = opts.pqKey;
     this.intervalMs = opts.intervalMs ?? 6 * 60 * 60_000;
     this.filePath = opts.filePath;
     this.logger = opts.logger;
@@ -171,7 +180,7 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
     try {
       const tip = await this.tip();
       if (tip === undefined) return undefined; // empty chain — nothing to anchor
-      const anchor = signAuditAnchor(tip, this.key);
+      const anchor = signAuditAnchor(tip, this.key, this.pqKey);
       // RFC 3161 stamping (ADR 0068). Only ever runs with a configured
       // stamper; without TSA_URLS the anchor object is untouched, so anchors
       // stay byte-identical to an untimestamped deployment (ADR 0068).
@@ -314,6 +323,9 @@ class AuditAnchorServiceImpl implements AuditAnchorService {
         anchor,
         rec !== undefined ? { id: rec.id, hash: rec.hash } : undefined,
         this.key,
+        this.pqKey !== undefined
+          ? { pqPublicKey: this.pqKey.publicKeyRaw }
+          : {},
       );
       this.lastVerified = result.valid;
       this.lastReason = result.reason;
@@ -398,6 +410,7 @@ export function createAuditAnchorService(
     stamper?: TsaStamper;
     tsaRequired?: boolean;
     restampIntervalMs?: number;
+    pqKey?: MlDsaEvidenceKey;
   },
 ): AuditAnchorService | undefined {
   const key =
@@ -410,6 +423,7 @@ export function createAuditAnchorService(
   }
   return new AuditAnchorServiceImpl(auditLog, {
     key,
+    ...(opts.pqKey !== undefined ? { pqKey: opts.pqKey } : {}),
     ...(opts.intervalMs !== undefined ? { intervalMs: opts.intervalMs } : {}),
     ...(opts.filePath !== undefined ? { filePath: opts.filePath } : {}),
     ...(opts.logger !== undefined ? { logger: opts.logger } : {}),

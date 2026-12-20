@@ -25,6 +25,12 @@ import {
   verifyEvidenceBytes,
   type Ed25519EvidenceKey,
 } from "./evidence-key.js";
+import {
+  signHybrid,
+  verifyHybrid,
+  type EvidenceSignature,
+  type MlDsaEvidenceKey,
+} from "./evidence-key-pq.js";
 import type { Logger } from "./logger.js";
 
 export interface AuditEntry {
@@ -368,6 +374,13 @@ export interface AuditChainAnchor {
    * replaces, so the original (possibly failed) attempt history stays visible.
    */
   timestamps?: AnchorTimestamp[];
+  /**
+   * Hybrid post-quantum envelope (ADR 0080): EdDSA + ML-DSA-65 over the SAME
+   * `tipHash` bytes as {@link signature}. Present only when
+   * `EVIDENCE_PQ_SIGNING_KEY` is configured and the anchor is Ed25519-signed;
+   * absent otherwise, so pre-PQ anchors stay byte-identical.
+   */
+  signatures?: EvidenceSignature[];
 }
 
 /**
@@ -388,6 +401,7 @@ export interface AuditChainAnchor {
 export function signAuditAnchor(
   tip: Pick<AuditRecord, "id" | "hash">,
   secretOrKey: string | Ed25519EvidenceKey,
+  pqKey?: MlDsaEvidenceKey,
 ): AuditChainAnchor {
   if (typeof secretOrKey === "string") {
     const signature = createHmac("sha256", secretOrKey)
@@ -407,6 +421,14 @@ export function signAuditAnchor(
     anchoredAt: new Date().toISOString(),
     alg: "ed25519",
     kid: secretOrKey.kid,
+    ...(pqKey !== undefined
+      ? {
+          signatures: signHybrid(tip.hash, {
+            ed25519: secretOrKey,
+            pq: pqKey,
+          }),
+        }
+      : {}),
   };
 }
 
@@ -428,6 +450,10 @@ export function verifyAuditAnchor(
   anchor: AuditChainAnchor,
   currentTipAtAnchorId: Pick<AuditRecord, "id" | "hash"> | undefined,
   secretOrKey: string | Ed25519EvidenceKey | Uint8Array,
+  options: {
+    readonly pqPublicKey?: Uint8Array;
+    readonly requirePq?: boolean;
+  } = {},
 ): {
   valid: boolean;
   reason?: "record_not_found" | "hash_mismatch" | "signature_mismatch";
@@ -458,6 +484,22 @@ export function verifyAuditAnchor(
       return { valid: false, reason: "signature_mismatch" };
     }
     if (!verifyEvidenceBytes(publicKey, anchor.tipHash, anchor.signature)) {
+      return { valid: false, reason: "signature_mismatch" };
+    }
+    // Hybrid envelope (ADR 0080), fail-closed: a present-but-invalid ML-DSA-65
+    // entry, or a missing one under requirePq, is a signature mismatch even
+    // though the Ed25519 signature above is valid. The EdDSA entry's kid is
+    // checked against the anchor's own kid (already validated above); the PQ
+    // entry is checked against the supplied public key only, since a raw
+    // verifier key carries no kid.
+    const hybrid = verifyHybrid(anchor.tipHash, anchor.signatures, {
+      ed25519: { publicKey, ...(anchor.kid !== undefined ? { kid: anchor.kid } : {}) },
+      ...(options.pqPublicKey !== undefined
+        ? { pq: { publicKey: options.pqPublicKey } }
+        : {}),
+      ...(options.requirePq !== undefined ? { requirePq: options.requirePq } : {}),
+    });
+    if (!hybrid.valid) {
       return { valid: false, reason: "signature_mismatch" };
     }
     return { valid: true };
