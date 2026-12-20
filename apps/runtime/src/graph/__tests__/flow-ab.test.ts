@@ -17,10 +17,10 @@ import {
   reportVariant,
   emptyVariantStats,
   createAbManager,
-  versionedFlowId,
   type VersionResolver,
 } from "../flow-ab.js";
 import { createVersionedRegistry } from "../flow-registry-composite.js";
+import { versionedFlowId } from "../versioned-flow-id.js";
 import type { FlowDefinition } from "../../types/flow.js";
 import type { FlowRegistry } from "../flow-parser.js";
 

@@ -29,6 +29,12 @@ import {
   signEvidenceBytes,
   verifyEvidenceBytes,
 } from "../observability/evidence-key.js";
+import {
+  signHybrid,
+  verifyHybrid,
+  type EvidenceSignature,
+  type MlDsaEvidenceKey,
+} from "../observability/evidence-key-pq.js";
 
 /** SemVer shape accepted by the release gate (same as the CLI's SEMVER_RE). */
 export const RELEASE_SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -556,11 +562,48 @@ export interface FlowReleaseReceipt {
   results: ReleaseStats;
   thresholds: ReleaseReceiptThresholds;
   createdAt: string;
+  /**
+   * Stable identifier other artefacts (a canary registration, a rollback
+   * audit event) can point at instead of copying the receipt. Optional:
+   * receipts written before ADR 0012 (amendment) have none.
+   */
+  receiptId?: string;
+  /**
+   * The objective vector the candidate won with (quality/cost/latency),
+   * recorded by the autopilot gate that registers a canary (ADR 0012,
+   * amendment). CLI-issued receipts have none.
+   */
+  objectiveVector?: ReleaseObjectiveVector;
+  /**
+   * `sha256:<hex>` digest of the parent revision the candidate was patched
+   * onto, so the exact delta a receipt certifies is reconstructible.
+   */
+  parentDigest?: string;
+  /**
+   * The field-level patch of the winning candidate, keyed by node id
+   * (the optimizer's `$include.patches` shape). Same JSON as the
+   * optimization run records.
+   */
+  patch?: Record<string, Record<string, unknown>>;
   signature: {
     alg: typeof RELEASE_RECEIPT_ALG;
     kid: string;
     value: string;
   };
+  /**
+   * Hybrid post-quantum envelope (ADR 0080): EdDSA + ML-DSA-65 over the SAME
+   * canonical bytes as {@link signature} (the receipt without both signature
+   * fields). Present only when `EVIDENCE_PQ_SIGNING_KEY` is configured;
+   * absent otherwise, so pre-PQ receipts stay byte-identical.
+   */
+  signatures?: EvidenceSignature[];
+}
+
+/** The optimisation objective vector a canary receipt records. */
+export interface ReleaseObjectiveVector {
+  quality: number;
+  cost: number;
+  latencyP95: number;
 }
 
 /**
@@ -621,6 +664,18 @@ export const FlowReleaseReceiptSchema = z
       })
       .strict(),
     createdAt: z.string().min(1),
+    // Optional: receipts written before ADR 0012 (amendment) stay valid.
+    receiptId: z.string().min(1).max(200).optional(),
+    objectiveVector: z
+      .object({
+        quality: z.number().finite(),
+        cost: z.number().finite(),
+        latencyP95: z.number().finite(),
+      })
+      .strict()
+      .optional(),
+    parentDigest: z.string().min(1).optional(),
+    patch: z.record(z.string().min(1), z.record(z.string(), z.unknown())).optional(),
     signature: z
       .object({
         alg: z.literal(RELEASE_RECEIPT_ALG),
@@ -628,6 +683,20 @@ export const FlowReleaseReceiptSchema = z
         value: z.string().min(1),
       })
       .strict(),
+    // Hybrid envelope (ADR 0080): the alg stays a free string so a future
+    // third algorithm parses (verification ignores unknown entries).
+    signatures: z
+      .array(
+        z
+          .object({
+            alg: z.string().min(1),
+            kid: z.string().min(1),
+            sig: z.string().min(1),
+          })
+          .strict(),
+      )
+      .min(1)
+      .optional(),
   })
   .strict();
 
@@ -654,6 +723,10 @@ export interface ReleaseReceiptInput {
   results: ReleaseStats;
   thresholds: ReleaseReceiptThresholds;
   createdAt: string;
+  receiptId?: string;
+  objectiveVector?: ReleaseObjectiveVector;
+  parentDigest?: string;
+  patch?: Record<string, Record<string, unknown>>;
 }
 
 /**
@@ -663,7 +736,7 @@ export interface ReleaseReceiptInput {
  */
 export function buildReleaseReceipt(
   input: ReleaseReceiptInput,
-): Omit<FlowReleaseReceipt, "signature"> {
+): Omit<FlowReleaseReceipt, "signature" | "signatures"> {
   return {
     type: RELEASE_RECEIPT_TYPE,
     version: RELEASE_RECEIPT_VERSION,
@@ -678,34 +751,58 @@ export function buildReleaseReceipt(
     results: input.results,
     thresholds: input.thresholds,
     createdAt: input.createdAt,
+    ...(input.receiptId !== undefined ? { receiptId: input.receiptId } : {}),
+    ...(input.objectiveVector !== undefined
+      ? { objectiveVector: input.objectiveVector }
+      : {}),
+    ...(input.parentDigest !== undefined ? { parentDigest: input.parentDigest } : {}),
+    ...(input.patch !== undefined ? { patch: input.patch } : {}),
   };
 }
 
 /**
  * Canonical bytes covered by the signature: the receipt without its
- * `signature` field, canonicalized exactly like evidence bundles
- * (`canonicalJson`). Verifiers must reproduce these bytes identically.
+ * `signature` and `signatures` fields, canonicalized exactly like evidence
+ * bundles (`canonicalJson`). Verifiers must reproduce these bytes
+ * identically. Excluding `signatures` keeps the hybrid envelope from signing
+ * over itself; receipts without the field (every pre-PQ receipt) produce the
+ * exact same bytes as before ADR 0080.
  */
 export function releaseReceiptSigningBytes(
-  receipt: Omit<FlowReleaseReceipt, "signature"> | FlowReleaseReceipt,
+  receipt:
+    | Omit<FlowReleaseReceipt, "signature" | "signatures">
+    | FlowReleaseReceipt,
 ): string {
-  const { signature: _signature, ...unsigned } = receipt as FlowReleaseReceipt;
+  const {
+    signature: _signature,
+    signatures: _signatures,
+    ...unsigned
+  } = receipt as FlowReleaseReceipt;
   return canonicalizeForBundleHash(unsigned);
 }
 
 /**
  * Signs a release receipt with an Ed25519 evidence key. The signature
- * covers the canonical bytes of the receipt without the `signature` field;
+ * covers the canonical bytes of the receipt without its signature fields;
  * the result satisfies {@link FlowReleaseReceiptSchema}.
+ *
+ * With a post-quantum key the receipt additionally carries the additive
+ * `signatures[]` envelope of ADR 0080 — EdDSA and ML-DSA-65 over the SAME
+ * bytes as the legacy `signature`. Without it the receipt stays
+ * byte-identical to the pre-PQ form.
  */
 export function signReleaseReceipt(
-  unsigned: Omit<FlowReleaseReceipt, "signature">,
+  unsigned: Omit<FlowReleaseReceipt, "signature" | "signatures">,
   key: Ed25519EvidenceKey,
+  pqKey?: MlDsaEvidenceKey,
 ): FlowReleaseReceipt {
-  const value = signEvidenceBytes(key, releaseReceiptSigningBytes(unsigned));
+  const bytes = releaseReceiptSigningBytes(unsigned);
   return {
     ...unsigned,
-    signature: { alg: RELEASE_RECEIPT_ALG, kid: key.kid, value },
+    signature: { alg: RELEASE_RECEIPT_ALG, kid: key.kid, value: signEvidenceBytes(key, bytes) },
+    ...(pqKey !== undefined
+      ? { signatures: signHybrid(bytes, { ed25519: key, pq: pqKey }) }
+      : {}),
   };
 }
 
@@ -713,14 +810,40 @@ export function signReleaseReceipt(
  * Verifies the Ed25519 signature of a release receipt against a public key
  * (raw 32 bytes or a KeyObject). Never throws; malformed signatures simply
  * verify as `false`.
+ *
+ * When the receipt carries the hybrid `signatures[]` envelope (ADR 0080) it
+ * is verified too, fail-closed: a present-but-invalid ML-DSA-65 entry, or a
+ * present entry with no PQ key to check it against, fails the receipt even
+ * though the legacy Ed25519 signature is valid. Pass `pqPublicKey` to verify
+ * against a post-quantum key and `requirePq` to demand one.
  */
 export function verifyReleaseReceiptSignature(
   receipt: FlowReleaseReceipt,
   publicKey: Uint8Array | KeyObject,
+  options: {
+    readonly pqPublicKey?: Uint8Array;
+    readonly pqKid?: string;
+    readonly requirePq?: boolean;
+  } = {},
 ): boolean {
-  return verifyEvidenceBytes(
-    publicKey,
-    releaseReceiptSigningBytes(receipt),
-    receipt.signature.value,
-  );
+  const bytes = releaseReceiptSigningBytes(receipt);
+  if (!verifyEvidenceBytes(publicKey, bytes, receipt.signature.value)) {
+    return false;
+  }
+  // The envelope's EdDSA entry must carry the same kid as the legacy field —
+  // both are written by the same signer over the same bytes.
+  return verifyHybrid(bytes, receipt.signatures, {
+    ed25519: { publicKey, kid: receipt.signature.kid },
+    ...(options.pqPublicKey !== undefined
+      ? {
+          pq: {
+            publicKey: options.pqPublicKey,
+            ...(options.pqKid !== undefined ? { kid: options.pqKid } : {}),
+          },
+        }
+      : {}),
+    ...(options.requirePq !== undefined
+      ? { requirePq: options.requirePq }
+      : {}),
+  }).valid;
 }

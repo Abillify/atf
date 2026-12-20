@@ -240,6 +240,59 @@ that. Scope is the Gate and the Runtime→Gate hop; Search, Extract and Control
 stay plain HTTP in this overlay. The Kubernetes path (SPIFFE helper sidecars,
 exec probes under mTLS) is the Helm chart — see `DEPLOYMENT.md`.
 
+## Two Runtime replicas under load
+
+[`compose.load.yaml`](compose.load.yaml) adds a second identical Runtime
+replica, the shared Redis a multi-replica deployment needs (`REDIS_URL` in
+[`docs/CONFIGURATION.md`](../../docs/CONFIGURATION.md): without it, rate limits, thread
+locks, idempotency and approvals live per-process and two replicas diverge),
+and a Caddy balancer on port 3010 in front of both. Apply it over the
+published images — a load run should exercise the release artifact:
+
+```bash
+docker compose --env-file deploy/examples/.env.example \
+  -f deploy/examples/compose.yaml -f deploy/examples/compose.images.yaml \
+  -f deploy/examples/compose.load.yaml up -d --wait
+bun run scripts/load/run.ts --server http://127.0.0.1:3010 \
+  --model quickstart --rps 4 --duration 30
+```
+
+Which replica served which request is visible per container
+(`docker logs atf-quickstart-runtime-1`), and the balancer spreads over both
+because they are two service names — a `deploy.replicas` replica set shares
+one DNS name, and Docker's DNS answers one address per lookup, which measured
+as every request hitting a single container. Against the model mock this is a
+function test of the runner and the wiring, not a measurement: the mock
+answers instantly, so the numbers say nothing about real throughput
+([`docs/BENCHMARKS.md`](../../docs/BENCHMARKS.md)).
+
+## Traces in an OpenTelemetry collector
+
+[`compose.tracing.yaml`](compose.tracing.yaml) starts a minimal OpenTelemetry
+Collector ([`otel-collector.yaml`](otel-collector.yaml): OTLP/HTTP receiver on
+4318, `debug` exporter) and points the Runtime, Search and Extract at it, so
+the GenAI span tree of
+[ADR 0076](../../docs/adr/0076-agent-and-tool-spans-after-the-opentelemetry-genai-conventions.md)
+— `invoke_workflow` → `invoke_agent` → `chat`/`execute_tool`, with the Search
+MCP server's `tools/call` spans underneath — prints to one log:
+
+```bash
+docker compose --env-file .env.example -f compose.yaml \
+  -f compose.tracing.yaml up -d --wait
+# run a flow (e.g. the tour), then read the spans:
+docker logs atf-quickstart-otel-collector-1
+```
+
+The Runtime exports through its Egress Guard, so the overlay adds
+`otel-collector` to `EGRESS_ALLOW_PRIVATE_HOSTS` (repeating the base entries —
+Compose replaces that key rather than merging it). Spans carry names,
+attributes and timings only: ATF never writes prompt, response or tool content
+into a span, so the collector log stays free of customer data. Swap the
+`debug` exporter for `otlp`/`otlphttp` or a vendor exporter to ship the tree
+to a real backend; the services do not change. See
+[`docs/METRICS-AND-RETENTION.md`](../../docs/METRICS-AND-RETENTION.md#traces-in-genai-aware-backends)
+for the attribute reference.
+
 ## Stop
 
 Repeat the `-f` flags you started with, otherwise Compose treats the stack as a

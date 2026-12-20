@@ -46,6 +46,10 @@ export function registerTransactionTools(opts: McpToolContext): void {
     authorize,
     emitQueryActivity,
   } = opts;
+  // Accepted verification algorithms (config default: HS256 only, matching
+  // transaction-context.ts when `algorithms` is absent).
+  const transactionAlgorithms: readonly string[] =
+    opts.transactionConfig.algorithms ?? ["HS256"];
 
   server.tool(
     "transaction_capabilities",
@@ -55,13 +59,18 @@ export function registerTransactionTools(opts: McpToolContext): void {
       schemaVersion: "v1",
       service: "vectorsearch",
       enforcement: opts.transactionConfig.enforcement,
+      // The algorithms this verifier actually accepts (config.ts resolves the
+      // TRANSACTION_ALGORITHMS default from the secret / JWKS in play). The
+      // Runtime intersects this list with its signing algorithm (ADR 0063),
+      // so a verifier that dropped HS256 must not advertise it here.
+      signingAlgorithms: transactionAlgorithms,
       token: {
         locations: [
           "params._meta[transaction/token]",
           "X-Transaction-Token",
         ],
         compatibilityAliases: ["params._meta[aiperator/transactionToken]"],
-        algorithm: "HS256",
+        algorithm: transactionAlgorithms[0] ?? "HS256",
         issuer: opts.transactionConfig.issuer,
         audience: opts.transactionConfig.audience,
         maxTtlSeconds: opts.transactionConfig.maxTtlSeconds,

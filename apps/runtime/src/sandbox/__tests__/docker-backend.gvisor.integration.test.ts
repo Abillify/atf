@@ -13,7 +13,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ContainerSandboxBackend } from "../docker-backend.js";
@@ -51,6 +51,9 @@ describe("gVisor tier end-to-end", () => {
     `runs a script under runsc (${skipReason})`,
     async () => {
       const workspace = mkdtempSync(path.join(tmpdir(), "atf-gvisor-ws-"));
+      // mkdtemp creates 0700 owned by the test user; the container runs as
+      // 1000:1000 and must be able to traverse the bind-mounted workspace.
+      chmodSync(workspace, 0o755);
       const scripts = path.join(workspace, "scripts");
       mkdirSync(scripts, { recursive: true });
       writeFileSync(

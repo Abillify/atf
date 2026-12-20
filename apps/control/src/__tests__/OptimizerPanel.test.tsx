@@ -163,4 +163,51 @@ describe("OptimizerPanel", () => {
     expect(screen.queryByText("Promote")).not.toBeInTheDocument();
     expect(screen.getByText("promoted")).toBeInTheDocument();
   });
+
+  test("marks the recommended variant until it is promoted", () => {
+    const show = (over: Partial<OptimizationRun>) =>
+      render(
+        <OptimizerPanel
+          flows={flows}
+          selectedFlowId="helpdesk"
+          onSelectFlow={noop}
+          runs={[doneRun({ recommendedVariant: "more-direct", ...over })]}
+          onRun={noop}
+          onPromote={noop}
+        />,
+      );
+    const { unmount } = show({});
+    fireEvent.click(screen.getByText("opt-1"));
+    expect(screen.getByText("recommended")).toBeInTheDocument();
+    unmount();
+    show({ promotedVariant: "more-direct", promotedVersion: 2 });
+    fireEvent.click(screen.getByText("opt-1"));
+    expect(screen.queryByText("recommended")).not.toBeInTheDocument();
+  });
+
+  test("a canary candidate is not shown as promoted and can still be promoted", () => {
+    const show = (over: Partial<OptimizationRun>) =>
+      render(
+        <OptimizerPanel
+          flows={flows}
+          selectedFlowId="helpdesk"
+          onSelectFlow={noop}
+          runs={[doneRun({ candidateVariant: "more-direct", candidateVersion: 3, ...over })]}
+          onRun={noop}
+          onPromote={noop}
+        />,
+      );
+    const { unmount } = show({ canaryRegistered: true });
+    expect(screen.getByText("canary: more-direct (v3)")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("opt-1"));
+    expect(screen.getByRole("button", { name: "Promote" })).toBeInTheDocument();
+    unmount();
+
+    show({ canaryGateReason: "release gate failed" });
+    expect(screen.queryByText(/^canary:/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("opt-1"));
+    expect(
+      screen.getByText("more-direct was not released to canary: release gate failed"),
+    ).toBeInTheDocument();
+  });
 });

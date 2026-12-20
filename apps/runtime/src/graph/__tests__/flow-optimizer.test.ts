@@ -14,8 +14,10 @@
  */
 
 import { describe, test, expect } from "bun:test";
+import { acceptCandidates, stagedCandidate } from "./optimizer-release-helpers.js";
 import type { LanguageModel } from "ai";
 import { createFlowOptimizer, type FlowOptimizer } from "../flow-optimizer.js";
+import type { CandidateRelease } from "../flow-optimizer.js";
 import {
   applyVariant,
   generatePromptVariants,
@@ -486,6 +488,7 @@ describe("FlowOptimizer.run", () => {
       ]),
     });
 
+    acceptCandidates(optimizer);
     const run = await optimizer.run({
       flowId: "test-flow",
       targetNodeId: "responder",
@@ -495,15 +498,73 @@ describe("FlowOptimizer.run", () => {
     });
 
     expect(run.status).toBe("done");
-    expect(run.promotedVariant).toBeDefined();
-    expect(run.promotedVersion).toBeGreaterThan(1);
-
-    // The flow store should have the new promoted version.
+    expect(run).toMatchObject({
+      candidateVariant: "better-prompt",
+      candidateVersion: 2,
+      canaryRegistered: true,
+      releaseReceiptId: "receipt-1",
+    });
+    const staged = await stagedCandidate(flowStore, run);
+    expect(staged.id).toBe("test-flow");
+    expect(staged.nodes[0]?.systemPrompt).toBe("Much better system prompt.");
+    // The live flow is exactly what it was.
     const record = await flowStore.get("test-flow");
-    expect(record?.version).toBeGreaterThan(1);
-    expect(record?.published?.nodes[0]?.systemPrompt).toBe(
-      "Much better system prompt.",
+    expect(record?.version).toBe(1);
+    expect(record?.published).toEqual(BASE_FLOW);
+    expect(record?.draft).toEqual(BASE_FLOW);
+  });
+
+  test("a candidate that is not released stays stored, unpublished and explained", async () => {
+    const releases: Array<[CandidateRelease | undefined, string]> = [
+      [undefined, "no candidate release is wired"],
+      [async () => ({ ok: false, reason: "release gate failed" }), "release gate failed"],
+      [
+        async () => {
+          throw new Error("disk full");
+        },
+        "disk full",
+      ],
+    ];
+    for (const [release, reason] of releases) {
+      const { optimizer, flowStore } = await makeOptimizer(
+        Array.from({ length: 10 }, (_, i) => makeSnapshot(i)),
+        0.95,
+      );
+      if (release !== undefined) optimizer.setCandidateRelease(release);
+      const run = await optimizer.run({
+        flowId: "test-flow",
+        targetNodeId: "responder",
+        minSamples: 5,
+        minScoreImprovement: 0,
+        autoPromote: true,
+      });
+      expect(run.status).toBe("done");
+      expect(run.canaryRegistered).toBeUndefined();
+      expect(run.canaryGateReason).toContain(reason);
+      expect((await flowStore.get("test-flow"))?.version).toBe(1);
+      // Without a release path nothing is even staged.
+      expect(await flowStore.listVersions("test-flow")).toHaveLength(
+        release === undefined ? 1 : 2,
+      );
+    }
+  });
+
+  test("unpublished draft edits do not travel along with a variant", async () => {
+    const { optimizer, flowStore } = await makeOptimizer(
+      Array.from({ length: 10 }, (_, i) => makeSnapshot(i)),
+      0.95,
     );
+    await flowStore.saveDraft("test-flow", { ...BASE_FLOW, name: "work in progress" });
+    const requests = acceptCandidates(optimizer);
+    await optimizer.run({
+      flowId: "test-flow",
+      targetNodeId: "responder",
+      minSamples: 5,
+      minScoreImprovement: 0,
+      autoPromote: true,
+    });
+    expect(requests[0]?.definition.name).toBe(BASE_FLOW.name);
+    expect(requests[0]?.parent).toEqual(BASE_FLOW);
   });
 
   test("refuses auto-promotion when the judge model is the same as the candidate model (self-grading guard)", async () => {
@@ -586,7 +647,7 @@ describe("FlowOptimizer.run", () => {
     });
 
     expect(run.status).toBe("done");
-    expect(run.promotedVariant).toBeDefined();
+    expect(run.candidateVariant).toBeDefined();
   });
 
   test("does not auto-promote when improvement is below threshold", async () => {
@@ -604,7 +665,7 @@ describe("FlowOptimizer.run", () => {
     });
 
     expect(run.status).toBe("done");
-    expect(run.promotedVariant).toBeUndefined();
+    expect(run.candidateVariant).toBeUndefined();
     // Version should not have changed.
     const afterRecord = await flowStore.get("test-flow");
     expect(afterRecord?.version).toBe(initialVersion);
@@ -758,6 +819,7 @@ describe("FlowOptimizer pairwise judge mode", () => {
       return verdict("b"); // the variant (responseB) wins every case
     };
     const { optimizer, flowStore } = await makeOptimizerWithPairwise(snapshots, pairwiseJudge);
+    acceptCandidates(optimizer);
     const run = await optimizer.run({
       flowId: "test-flow",
       minSamples: 5,
@@ -766,7 +828,7 @@ describe("FlowOptimizer pairwise judge mode", () => {
       judgeMode: "pairwise",
     });
     expect(run.status).toBe("done");
-    expect(run.promotedVariant).toBe("better-prompt");
+    expect(run.candidateVariant).toBe("better-prompt");
     const variant = run.variants[0];
     expect(variant?.pairwise).toEqual({ wins: calls.length, losses: 0, ties: 0 });
     expect(variant?.pairwiseWinRate).toBe(1);
@@ -777,8 +839,8 @@ describe("FlowOptimizer pairwise judge mode", () => {
       expect(c.responseB).toBe("The answer is 42.");
       expect(c.messages.length).toBeGreaterThan(0);
     }
-    const record = await flowStore.get("test-flow");
-    expect(record?.published?.nodes[0]?.systemPrompt).toBe("Much better system prompt.");
+    const staged = await stagedCandidate(flowStore, run);
+    expect(staged.nodes[0]?.systemPrompt).toBe("Much better system prompt.");
   });
 
   test("ties block auto-promotion even though the score bar is cleared", async () => {
@@ -797,7 +859,7 @@ describe("FlowOptimizer pairwise judge mode", () => {
       judgeMode: "pairwise",
     });
     expect(run.status).toBe("done");
-    expect(run.promotedVariant).toBeUndefined();
+    expect(run.candidateVariant).toBeUndefined();
     expect(run.variants[0]?.pairwiseWinRate).toBe(0);
     expect(run.variants[0]?.pairwise?.ties).toBeGreaterThan(0);
     const record = await flowStore.get("test-flow");
@@ -819,7 +881,7 @@ describe("FlowOptimizer pairwise judge mode", () => {
       autoPromote: true,
     });
     expect(run.status).toBe("done");
-    expect(run.promotedVariant).toBe("better-prompt");
+    expect(run.candidateVariant).toBe("better-prompt");
     expect(pairwiseCalls).toBe(0);
     expect(run.variants[0]?.pairwise).toBeUndefined();
   });

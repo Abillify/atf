@@ -3,9 +3,10 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Writes the generated flow configuration reference (`docs/FLOWS.md`) and the
- * flow JSON Schema (`apps/runtime/schemas/flow.schema.json`), or checks both
- * are current (`--check`, CI). Content comes from
+ * Writes the generated flow configuration reference (`docs/FLOWS.md`), the
+ * flow JSON Schema (`apps/runtime/schemas/flow.schema.json`) and the flow
+ * template JSON Schema (`apps/runtime/schemas/flow-template.schema.json`), or
+ * checks all three are current (`--check`, CI). Content comes from
  * `src/graph/flow-reference.ts` and `src/graph/flow-parser/json-schema-export.ts`.
  *
  * Usage (from the repository root):
@@ -15,7 +16,10 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { buildFlowJsonSchema } from "../src/graph/flow-parser/json-schema-export.js";
+import {
+  buildFlowJsonSchema,
+  buildFlowTemplateJsonSchema,
+} from "../src/graph/flow-parser/json-schema-export.js";
 import { buildFlowReferenceMarkdown } from "../src/graph/flow-reference.js";
 
 const root = path.join(import.meta.dirname, "..", "..", "..");
@@ -24,6 +28,10 @@ const artifacts: Array<{ file: string; content: string }> = [
   {
     file: path.join(root, "apps", "runtime", "schemas", "flow.schema.json"),
     content: `${JSON.stringify(buildFlowJsonSchema(), null, 2)}\n`,
+  },
+  {
+    file: path.join(root, "apps", "runtime", "schemas", "flow-template.schema.json"),
+    content: `${JSON.stringify(buildFlowTemplateJsonSchema(), null, 2)}\n`,
   },
 ];
 

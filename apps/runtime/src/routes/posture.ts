@@ -48,6 +48,11 @@ export interface PostureRouterDeps {
   approverRules?: () =>
     | { fatalCount: number; warningCount: number; details: readonly string[] }
     | undefined;
+  /**
+   * Current IFC enforcement facts (ADR 0077, WS23-T13). Absent = not wired;
+   * then the `information_flow` posture check is not reported.
+   */
+  informationFlow?: () => { mode: "off" | "warn" | "enforce"; refusalCount: number };
 }
 
 export function createPostureRouter(deps: PostureRouterDeps): Hono {
@@ -66,6 +71,7 @@ export function createPostureRouter(deps: PostureRouterDeps): Hono {
       return ctx.json({ error: { message: "Unauthorized posture access." } }, 401);
     }
     const approverRules = deps.approverRules?.();
+    const informationFlow = deps.informationFlow?.();
     const report = buildPostureReport(deps.config, {
       compliancePolicyLoaded: deps.policyLoaded?.() ?? false,
       flowLoadFailures: deps.flowLoadFailures?.() ?? 0,
@@ -76,6 +82,7 @@ export function createPostureRouter(deps: PostureRouterDeps): Hono {
         ? { peerPosture: deps.peerPosture() }
         : {}),
       ...(approverRules !== undefined ? { approverRules } : {}),
+      ...(informationFlow !== undefined ? { informationFlow } : {}),
     });
     if (ctx.req.query("format") === "table") {
       return ctx.text(formatPostureReportAsTable(report));

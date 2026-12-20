@@ -1,0 +1,572 @@
+# SPDX-License-Identifier: Elastic-2.0
+# SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
+
+# ATF mapping of NIST AI RMF 1.0 subcategories to ATF controls (WS24-T05b,
+# ADR 0078 decision D-16).
+#
+# The framework itself is NOT retyped here: NIST publishes an official OSCAL
+# catalog for the AI RMF (vendored verbatim at
+# apps/runtime/schemas/oscal/NIST_AI-RMF_v1_catalog.json, provenance and
+# SHA-256 in the README there). This file only carries ATF's own assessment:
+# for every subcategory id of that catalog it records whether an ATF software
+# mechanism genuinely supports the subcategory ("supported") or whether the
+# subcategory is an organisational process the software cannot carry
+# ("not-applicable", with the reason). The mapping is an engineering
+# assessment, not legal advice, and needs human review (PRUEFUNG-ARTUR).
+#
+# Field meanings:
+#   id               subcategory id exactly as in the vendored catalog
+#                    (e.g. "GOVERN_1.1"), never invented
+#   status           "supported" | "not-applicable"
+#   rationale        why supported / why outside the software, one sentence
+#   posture_checks   ids from POSTURE_CHECK_WEIGHTS in compliance/posture.ts
+#                    (only for status "supported")
+#   capabilities     anchor slugs of headings in docs/CAPABILITIES.md
+#                    (only for status "supported")
+#   evidence         endpoints or artifacts an auditor can check
+#                    (only for status "supported")
+
+framework: nist-ai-rmf
+title: NIST AI RMF 1.0 (NIST AI 100-1) - ATF control mapping
+version: "1"
+source: >-
+  Vendored official OSCAL catalog of the NIST AI RMF (AI 100-1); see
+  apps/runtime/schemas/oscal/README.md for provenance.
+catalog: ../../../../schemas/oscal/NIST_AI-RMF_v1_catalog.json
+catalog_sha256: 09de09ecd15f861c4ec05aa192872dc2faafc3bef41c4bc57e19247e84f92545
+description: >-
+  Orientation mapping of AI RMF subcategories to ATF software mechanisms, not
+  legal advice and not a claim of conformance. Subcategories that describe
+  organisational processes (policy, training, roles, governance decisions) are
+  marked not-applicable for the software; the deploying organisation carries
+  them. ATF supports a subcategory only where a concrete mechanism (posture
+  check, documented capability, auditable artifact) backs the claim.
+mappings:
+  # --- GOVERN: mostly organisational governance, outside the software -------
+  - id: GOVERN_1.1
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: understanding and
+      documenting legal and regulatory requirements is the deploying
+      organisation's duty; ATF ships orientation docs (docs/EU-AI-ACT.md) but
+      carries no role.
+  - id: GOVERN_1.2
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: integrating characteristics
+      into organisational policies and procedures is not a software function.
+  - id: GOVERN_1.3
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: deciding the needed level
+      of risk management from risk tolerance is a management decision.
+  - id: GOVERN_1.4
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: ATF documents its own
+      controls (dossier, ADRs) but the organisation's risk management process
+      and its outcomes are established by the operator.
+  - id: GOVERN_1.5
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: planning periodic review
+      and assigning roles is governance work; ATF's continuous posture
+      monitoring (WS-24) supports it but does not replace the process.
+  - id: GOVERN_1.6
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: maintaining an AI system
+      inventory is an organisational task.
+  - id: GOVERN_1.7
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: decommissioning planning is
+      an operator duty; ATF's erasure receipts only support the data side.
+  - id: GOVERN_2.1
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: documenting roles,
+      responsibilities and communication lines is governance work.
+  - id: GOVERN_2.2
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: AI risk management training
+      of personnel cannot be provided by software.
+  - id: GOVERN_2.3
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: executive responsibility
+      for risk decisions is a human and legal matter.
+  - id: GOVERN_3.1
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: composing diverse decision
+      teams is an organisational measure.
+  - id: GOVERN_3.2
+    status: supported
+    rationale: >-
+      ATF enforces differentiated human-AI roles technically: approval gates
+      require a distinct human approver per policy, approver rules bind who may
+      approve, and every decision is written to the audit log.
+    posture_checks: [approval_gate, approver_rules]
+    capabilities: [human-in-the-loop-approvals, multi-tenancy-and-identity]
+    evidence:
+      - "audit entries for each approval decision"
+      - "compliance dossier (GET /admin/compliance/dossier?format=json)"
+  - id: GOVERN_4.1
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: fostering a safety-first
+      mindset is a cultural measure, not a software control.
+  - id: GOVERN_4.2
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: teams documenting and
+      communicating risks is organisational work; ATF's red-team reports and
+      threat model feed it but do not perform it.
+  - id: GOVERN_4.3
+    status: supported
+    rationale: >-
+      ATF provides the technical basis for AI testing and incident
+      identification: a red-team engine with attack registry, posture scoring,
+      observability and alerting, and documented incident handling.
+    posture_checks: [taint, information_flow]
+    capabilities: [quality-evaluation-canary-shadow-replay, observability]
+    evidence:
+      - "red-team run history"
+      - "runbooks/incident.md"
+      - "docs/THREAT-MODEL.md"
+  - id: GOVERN_5.1
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: collecting and prioritising
+      external feedback is an organisational channel.
+  - id: GOVERN_5.2
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: adjudicating feedback and
+      folding it into design is a human process.
+  - id: GOVERN_6.1
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: third-party risk policies
+      (including IP infringement) are operator policy; ATF's supply-chain
+      artifacts (SBOM, AI-BOM, license audit) only provide inputs.
+  - id: GOVERN_6.2
+    status: supported
+    rationale: >-
+      ATF carries contingency mechanisms for third-party and infrastructure
+      failures: replica and peer posture/version checks, health monitoring and
+      alerting, and documented incident runbooks.
+    posture_checks: [replicas, peer_versions, peer_posture]
+    capabilities: [cost-and-reliability-control, observability]
+    evidence:
+      - "SLO alerting history"
+      - "runbooks/incident.md"
+
+  # --- MANAGE: risk-response management, largely organisational -------------
+  - id: MANAGE_1.1
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: deciding whether the system
+      achieves its purpose and should proceed is a management decision.
+  - id: MANAGE_1.2
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: prioritising risk treatment
+      is a management decision.
+  - id: MANAGE_1.3
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: developing and documenting
+      risk responses is organisational work.
+  - id: MANAGE_1.4
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: documenting negative
+      residual risks for acquirers and users is a documentation duty of the
+      provider.
+  - id: MANAGE_2.1
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: resourcing risk management
+      and weighing non-AI alternatives is a management decision.
+  - id: MANAGE_2.2
+    status: supported
+    rationale: >-
+      ATF provides mechanisms that sustain the value of deployed flows:
+      evaluation, canary, shadow and replay against pinned baselines, plus SLO
+      monitoring and alerting.
+    posture_checks: []
+    capabilities: [quality-evaluation-canary-shadow-replay, observability]
+    evidence:
+      - "dossier model-quality and security-posture sections"
+      - "SLO alerting history"
+  - id: MANAGE_2.3
+    status: supported
+    rationale: >-
+      ATF supports respond-and-recover for newly known risks: red-team findings
+      become taint rules and guardrail updates, flows are versioned and can be
+      rolled back as an audited action, incident handling is documented.
+    posture_checks: [taint, flow_load]
+    capabilities: [guardrails-and-safety]
+    evidence:
+      - "red-team run history"
+      - "runbooks/incident.md"
+      - "flow publishing as a regulated, audited action"
+  - id: MANAGE_2.4
+    status: supported
+    rationale: >-
+      ATF implements deactivation paths for misbehaving systems: approval gates
+      can hold any regulated step, policy and guardrails can block tool use and
+      outputs, and flows can be disabled centrally with the change audited.
+    posture_checks: [approval_gate, policy]
+    capabilities: [human-in-the-loop-approvals, guardrails-and-safety]
+    evidence:
+      - "audit entries for each approval decision"
+      - "flow publishing as a regulated, audited action"
+  - id: MANAGE_3.1
+    status: supported
+    rationale: >-
+      ATF monitors third-party exposure continuously: egress guard on outbound
+      tool and model traffic, peer version and peer posture checks, all
+      reflected in the posture report.
+    posture_checks: [egress, peer_versions, peer_posture]
+    capabilities: [governed-tool-and-data-access, observability]
+    evidence:
+      - "GET /admin/compliance/dossier (security-posture section)"
+  - id: MANAGE_3.2
+    status: supported
+    rationale: >-
+      ATF treats connected models as monitored components: model identity and
+      version are recorded per execution, model quality is tracked in the
+      dossier, and canary/replay detect regressions after model changes.
+    posture_checks: []
+    capabilities: [orchestration-and-model-access, quality-evaluation-canary-shadow-replay]
+    evidence:
+      - "dossier model-quality and security-posture sections"
+      - "execution debug traces with flow_version and flow_digest"
+  - id: MANAGE_4.1
+    status: supported
+    rationale: >-
+      ATF implements post-deployment monitoring: per-execution traces and
+      explain endpoints, posture recomputation, and alerting on degradation;
+      user feedback capture itself stays with the operator's application.
+    posture_checks: []
+    capabilities: [observability]
+    evidence:
+      - "explain endpoints under /monitoring/"
+      - "GET /admin/compliance/dossier (security-posture section)"
+  - id: MANAGE_4.2
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: continual-improvement
+      programmes with stakeholder engagement are operator processes.
+  - id: MANAGE_4.3
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: communicating incidents to
+      affected communities is an operator duty; ATF only supplies the audit
+      trail to substantiate them.
+
+  # --- MAP: context and impact mapping, largely organisational --------------
+  - id: MAP_1.1
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: defining intended purpose,
+      norms and prospective harms is a scoping activity of the provider.
+  - id: MAP_1.2
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: assembling interdisciplinary
+      competencies is an organisational measure.
+  - id: MAP_1.3
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: documenting mission and
+      goals is organisational work.
+  - id: MAP_1.4
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: defining business value is
+      a business decision.
+  - id: MAP_1.5
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: determining risk tolerances
+      is a management decision.
+  - id: MAP_1.6
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: eliciting system
+      requirements from stakeholders is an analysis activity.
+  - id: MAP_2.1
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: defining the task and
+      implementation method is a design decision by the flow author.
+  - id: MAP_2.2
+    status: supported
+    rationale: >-
+      ATF surfaces knowledge limits and keeps humans in the loop over outputs:
+      retrieval-grounded answers with citations, explain endpoints exposing
+      which sources and steps produced an output, and approval gates for
+      regulated actions.
+    posture_checks: [approval_gate]
+    capabilities: [retrieval, observability, human-in-the-loop-approvals]
+    evidence:
+      - "explain report (GET /monitoring/explain/{executionId})"
+  - id: MAP_2.3
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: identifying TEVV and
+      scientific-integrity considerations is an assessment activity.
+  - id: MAP_3.1
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: examining benefits is an
+      assessment the provider performs.
+  - id: MAP_3.2
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: assessing costs of AI errors
+      is an organisational analysis.
+  - id: MAP_3.3
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: specifying the application
+      scope is a product decision; ATF's flow definitions implement a scope but
+      do not define it.
+  - id: MAP_3.4
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: operator proficiency
+      processes are training and enablement, not software.
+  - id: MAP_3.5
+    status: supported
+    rationale: >-
+      ATF makes human oversight enforceable and auditable: approval gates with
+      per-policy approver rules, documented in CAPABILITIES, with every
+      oversight decision recorded in the hash-chained audit log.
+    posture_checks: [approval_gate, approver_rules, evidence_key]
+    capabilities: [human-in-the-loop-approvals, compliance-and-evidence]
+    evidence:
+      - "audit entries for each approval decision"
+      - "audit export and chain verification (GET /monitoring/audit...)"
+  - id: MAP_4.1
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: mapping legal risks of
+      components and third-party data is a legal analysis; ATF's SBOM and
+      AI-BOM only enumerate the components.
+  - id: MAP_4.2
+    status: supported
+    rationale: >-
+      ATF provides internal risk controls for system components including
+      third-party model and tool endpoints: egress guard, tool sandboxing,
+      taint propagation and policy enforcement, all posture-checked.
+    posture_checks: [egress, sandbox, taint, policy]
+    capabilities: [governed-tool-and-data-access, guardrails-and-safety]
+    evidence:
+      - "GET /admin/compliance/dossier (security-posture section)"
+  - id: MAP_5.1
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: judging likelihood and
+      magnitude of impacts is an assessment activity.
+  - id: MAP_5.2
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: engaging AI actors and
+      integrating their feedback is an organisational practice.
+
+  # --- MEASURE: measurement of risks and trustworthiness --------------------
+  - id: MEASURE_1.1
+    status: supported
+    rationale: >-
+      ATF ships concrete measurement approaches: the governance posture score
+      with weighted checks per flow and the evaluation harness with pinned
+      metrics; selecting which risks to measure stays with the operator.
+    posture_checks: []
+    capabilities: [observability, quality-evaluation-canary-shadow-replay]
+    evidence:
+      - "GET /admin/compliance/dossier (security-posture section)"
+  - id: MEASURE_1.2
+    status: supported
+    rationale: >-
+      ATF reassesses control effectiveness continuously: the posture report is
+      recomputed on a schedule (WS-24) and control status changes are recorded
+      in the audit log and as metrics.
+    posture_checks: []
+    capabilities: [observability]
+    evidence:
+      - "GET /admin/compliance/dossier (security-posture section)"
+  - id: MEASURE_1.3
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: engaging independent
+      assessors or second-line experts is an organisational measure.
+  - id: MEASURE_2.1
+    status: supported
+    rationale: >-
+      ATF documents its TEVV tooling: the evaluation stack, red-team attack
+      registry and replay harness are described in the docs and their runs are
+      recorded with digests.
+    posture_checks: []
+    capabilities: [quality-evaluation-canary-shadow-replay]
+    evidence:
+      - "red-team run history"
+      - "docs/BENCHMARKS.md"
+  - id: MEASURE_2.2
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: evaluations involving human
+      subjects and their protections are the responsibility of the operator.
+  - id: MEASURE_2.3
+    status: supported
+    rationale: >-
+      ATF measures and demonstrates performance criteria quantitatively:
+      evaluation runs with thresholds gate flow changes, canary and shadow
+      compare candidates before rollout.
+    posture_checks: []
+    capabilities: [quality-evaluation-canary-shadow-replay]
+    evidence:
+      - "dossier model-quality and security-posture sections"
+  - id: MEASURE_2.4
+    status: supported
+    rationale: >-
+      ATF measures and documents the behaviour of flows and their components:
+      flow validation at load, per-flow static information-flow proofs (ADR
+      0077) and per-execution traces.
+    posture_checks: [flow_load, information_flow]
+    capabilities: [observability]
+    evidence:
+      - "per-flow information-flow proof (ADR 0077)"
+      - "execution debug traces with flow_version and flow_digest"
+  - id: MEASURE_2.5
+    status: not-applicable
+    rationale: >-
+      Outside the software: validity and reliability of the underlying model
+      and the limits of its generalizability are properties of the model, not
+      of the ATF runtime.
+  - id: MEASURE_2.6
+    status: supported
+    rationale: >-
+      ATF evaluates safety risks regularly: recurring red-team runs against the
+      attack registry, guardrails (PII, blocked patterns, tool-egress DLP) and
+      the taint rule after prompt-injection findings, reflected in the posture.
+    posture_checks: [taint, egress, disclosure]
+    capabilities: [guardrails-and-safety, quality-evaluation-canary-shadow-replay]
+    evidence:
+      - "red-team run history"
+      - "GET /admin/compliance/dossier (security-posture section)"
+  - id: MEASURE_2.7
+    status: supported
+    rationale: >-
+      ATF evaluates and documents security and resilience: published threat
+      model, supply-chain checks, transport and replica posture checks, and
+      red-team verification of the attack surface.
+    posture_checks: [transport, replicas, evidence_key]
+    capabilities: [compliance-and-evidence, observability]
+    evidence:
+      - "docs/THREAT-MODEL.md"
+      - "audit report (GET /admin/compliance-policy/report)"
+  - id: MEASURE_2.8
+    status: supported
+    rationale: >-
+      ATF addresses transparency and accountability measurably: signed evidence
+      chain, disclosure markers on generated content, receipts and a
+      hash-chained audit log that third parties can verify offline.
+    posture_checks: [evidence_key, anchors, disclosure, receipts]
+    capabilities: [compliance-and-evidence]
+    evidence:
+      - "compliance dossier (GET /admin/compliance/dossier?format=json)"
+      - "audit export and chain verification (GET /monitoring/audit...)"
+      - "response markers (X-AI-Generated header, metadata.ai_generated field)"
+  - id: MEASURE_2.9
+    status: supported
+    rationale: >-
+      ATF supports interpretation of outputs in context: retrieval citations
+      tie answers to sources, and the explain endpoint reconstructs which steps
+      and inputs produced an output. Model-internal explanation stays with the
+      model.
+    posture_checks: []
+    capabilities: [retrieval, observability]
+    evidence:
+      - "explain report (GET /monitoring/explain/{executionId})"
+  - id: MEASURE_2.10
+    status: supported
+    rationale: >-
+      ATF examines and controls privacy risk concretely: PII vault with
+      pseudonymised audit data, disclosure/DLP checks, DSAR endpoints and
+      signed erasure receipts.
+    posture_checks: [pii_vault, audit_pseudonym_pepper, disclosure]
+    capabilities: [privacy-and-the-pii-vault]
+    evidence:
+      - "DSAR endpoints (GET/DELETE /v1/me/data)"
+      - "signed erasure receipts (GET /v1/me/data/erasures/{id})"
+  - id: MEASURE_2.11
+    status: not-applicable
+    rationale: >-
+      Outside the software: fairness and bias of model outputs are properties
+      of the model and its training data; ATF neither trains nor selects the
+      models it orchestrates.
+  - id: MEASURE_2.12
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: environmental impact of
+      model training is determined by model choice and infrastructure the
+      operator selects.
+  - id: MEASURE_2.13
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: evaluating the
+      effectiveness of the organisation's TEVV programme is a meta-assessment
+      the operator performs.
+  - id: MEASURE_3.1
+    status: supported
+    rationale: >-
+      ATF tracks emerging risks continuously: posture recomputation with status
+      changes in the audit log, alerting on degradation, and red-team findings
+      fed back into guardrails and taint rules.
+    posture_checks: []
+    capabilities: [observability, guardrails-and-safety]
+    evidence:
+      - "red-team run history"
+      - "GET /admin/compliance/dossier (security-posture section)"
+  - id: MEASURE_3.2
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: choosing risk-tracking
+      approaches for hard-to-assess settings is a methodological decision.
+  - id: MEASURE_3.3
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: end-user complaint and
+      appeal channels belong to the deploying application and organisation.
+  - id: MEASURE_4.1
+    status: supported
+    rationale: >-
+      ATF connects measurement to the deployment context: posture is computed
+      per flow against the active configuration and deployment profile, not in
+      the abstract.
+    posture_checks: [flow_load, auth_mode]
+    capabilities: [observability]
+    evidence:
+      - "GET /admin/compliance/dossier (security-posture section)"
+  - id: MEASURE_4.2
+    status: supported
+    rationale: >-
+      ATF records measurement results in verifiable form: posture history in
+      the hash-chained audit log, metrics exposed for monitoring, and the
+      compliance dossier as a machine-readable summary (OSCAL export, WS-24).
+    posture_checks: [evidence_key]
+    capabilities: [compliance-and-evidence, observability]
+    evidence:
+      - "compliance dossier (GET /admin/compliance/dossier?format=json)"
+      - "audit export and chain verification (GET /monitoring/audit...)"
+  - id: MEASURE_4.3
+    status: not-applicable
+    rationale: >-
+      Organisational process, outside the software: judging performance changes
+      based on consultation with affected actors is an organisational practice.

@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: Elastic-2.0
+# SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
+
+# Flow template behind Recipe 15 of docs/FLOW-COOKBOOK.md (ADR 0075): the shape
+# two copied handbook flows shared, with the per-customer parts declared as
+# typed params. A `*.template.yaml` under `templates/` is never registered as a
+# flow — it is a source the loader expands instances against. What CI validates
+# is the instance one level up (`15-handbook-template.yaml`), which expands
+# against this file because the cookbook directory is its own flow root.
+#
+# A whole-value placeholder keeps its type (`topK: "{{params.top_k}}"` stays an
+# integer); a placeholder embedded in a longer string must be a string or a
+# number. Unknown params and unresolved placeholders fail the instance load —
+# fail closed, never a flow that silently reads the wrong store.
+template:
+  id: cb-handbook-answer
+  version: 1.0.0
+  description: >-
+    Retrieve from one handbook collection, then answer from the retrieved
+    chunks only. What differs per customer: the collection, how many chunks
+    to inject, and the answer tone. Everything else is shared and owned here.
+  params:
+    # No default on purpose: an instance that forgot its collection would
+    # otherwise read some other customer's store. Required means the load fails
+    # instead, naming the instance file.
+    collection:
+      type: string
+      required: true
+    top_k:
+      type: integer
+      default: 6
+      minimum: 1
+      maximum: 20
+    tone:
+      type: string
+      default: neutral
+      enum: [neutral, concise, formal]
+flow:
+  # No `id` here: the id belongs to the instance, which is what the registry
+  # keys on. The flow block is the shared body, placeholders and all.
+  name: Handbook Answer Assistant
+  description: >-
+    Grounded answer over one handbook collection, generated from the
+    cb-handbook-answer template.
+  dataClasses:
+    - internal
+  # One setting for every node of a type, carried by the template so no
+  # instance repeats it: `nodeDefaults` is an ordinary flow-level key, so
+  # `{{params.*}}` resolves inside it and it applies to the expanded nodes.
+  nodeDefaults:
+    llm:
+      llm: { shortcut: structured }
+  nodes:
+    - id: retrieve
+      type: retrieval
+      label: Grounding
+      config:
+        # Whole-value placeholder: `topK` receives the integer 6, not the
+        # string "6" — quoting the placeholder would put a string into a
+        # numeric field and the schema check would fail the instance.
+        collection: "{{params.collection}}"
+        topK: "{{params.top_k}}"
+    - id: answer
+      type: llm
+      label: Answer from sources
+      # The answering node may refine the search; `server/*` admits every tool
+      # of that server, so a tool added to vectorsearch needs no flow change.
+      tools:
+        - vectorsearch/search
+        - vectorsearch/get
+      config:
+        toolArgs:
+          # Wildcard key, parameterised value: ONE entry pins `collection` for
+          # every vectorsearch tool this node calls, and the placeholder makes
+          # the pin per-customer. Substitution reaches this deep — `{{params.*}}`
+          # is resolved over the whole flow body, not just node config scalars.
+          # Unlike the exact refs it replaces, a wildcard argument applies only
+          # to tools whose input schema declares `collection`.
+          "vectorsearch/*":
+            collection: "{{params.collection}}"
+      # Embedded placeholder: inside a longer string only strings and numbers
+      # may appear. A boolean or a string[] embedded this way is a load error,
+      # not a "[object Object]" in a prompt.
+      systemPrompt: >-
+        Answer using only the retrieved sources. Cite them with bracketed
+        numbers such as [1]; if they do not contain the answer, say so.
+        Tone: {{params.tone}}.
+  edges:
+    - source: retrieve
+      target: answer

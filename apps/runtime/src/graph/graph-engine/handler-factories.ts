@@ -107,6 +107,9 @@ import {
   setGenAiRequestAttributes,
   setGenAiResponseAttributes,
 } from "../../observability/gen-ai-semconv.js";
+import { createDelegationSpanRegistry } from "./delegation-spans.js";
+import { createLlmCallSpanTracker } from "./llm-call-spans.js";
+import { createToolSpanRunner } from "./tool-spans.js";
 import { makeErrorChunk, makeTokenChunk, batchBySerializedBytes } from "../exec-runtime.js";
 import { TopicGuardEvaluator, TOPIC_GUARD_DEFAULT_REFUSAL } from "../topic-guard.js";
 import type {
@@ -136,7 +139,12 @@ import { CitationRegistry } from "./citation-registry.js";
 import { buildCitationIndexRows } from "../../compliance/citation-index.js";
 import { createRunState, startDebugTrace } from "./run-state.js";
 import { nodeIdOfStateKey } from "./node-instance.js";
-import { computeFlowDigest, subflowVersionsOf } from "../flow-revision.js";
+import {
+  computeFlowDigest,
+  promptPackageVersionsOf,
+  subflowVersionsOf,
+  templateProvenanceOf,
+} from "../flow-revision.js";
 import { createToolCallbacks } from "./run-tool-callbacks.js";
 import { createNodeLifecycle } from "./run-node-lifecycle.js";
 import type { ExecutionEventMeta } from "../../monitoring/execution-store.js";
@@ -752,6 +760,8 @@ class GraphEngineServiceImpl implements GraphEngineService {
     // Revision identity beyond the declared version (see flow-revision.ts).
     const flowDigest = computeFlowDigest(flowDef);
     const subflowVersions = subflowVersionsOf(flowDef);
+    const templateProvenance = templateProvenanceOf(flowDef);
+    const promptPackageVersions = promptPackageVersionsOf(flowDef);
     // Progress is explicitly opt-in per node. This keeps ordinary chat flows
     // unchanged while Deep-Research flows can expose safe, server-authored
     // lifecycle updates instead of provider/model chain-of-thought.
@@ -873,11 +883,49 @@ class GraphEngineServiceImpl implements GraphEngineService {
 
     // --- Distributed tracing: one flow span (child of the inbound caller
     // trace when present), with a child span per executed node. ---
+    // WS-22-T07: the real session id (request `conversation_id` or the
+    // `x-session-id` header, same source as the gateway session scope above)
+    // goes on the flow span as `gen_ai.conversation.id`. Without a session the
+    // attribute stays absent — the execution id is not a substitute (ADR 0076).
     const spanManager: FlowSpanManager = createFlowSpanManager(this.tracer, {
       flowId,
       executionId,
       tenantId: ctx.clientId,
       parentContext: ctx.traceContext,
+      conversationId: conversationStickyKey(ctx).conversation,
+    });
+
+    // WS-22-T04: pair the request/response reports of `setGenAiAttributes` into
+    // one `chat <model>` CLIENT child per provider call (ADR 0076). The node
+    // sums written by `setGenAiAttributes` stay untouched for the dashboards;
+    // this adds the per-call detail alongside them.
+    // WS-22-T06: one delegation (transfer) span registry per execution
+    // (ADR 0076). The harness `runDelegation` opens a refined
+    // `execute_tool delegate` span per delegation instance; the `chat` and
+    // `execute_tool` producers below look it up by state key so a delegated
+    // instance's spans hang under its transfer span instead of the plain node
+    // span. Created first so both producers and the runtime share one.
+    const delegationSpans = createDelegationSpanRegistry({
+      tracer: this.tracer,
+      spanManager,
+    });
+
+    const llmCallSpans = createLlmCallSpanTracker({
+      tracer: this.tracer,
+      spanManager,
+      pricing: pricingOverrides,
+      delegationSpan: delegationSpans,
+    });
+
+    // WS-22-T05: one shared `execute_tool` span runner per execution (ADR 0076).
+    // The span-less MCP dispatch paths (agent-loop execute, collection_stats
+    // probe, code-mode bridge, tool-context retrieval) wrap their callTool call
+    // with it; the `tool` node is not wrapped (its node span already names the
+    // tool). Created once here so every handler shares one instance.
+    const toolSpans = createToolSpanRunner({
+      tracer: this.tracer,
+      spanManager,
+      delegationSpan: delegationSpans,
     });
 
     // Per-execution handler for `node.config.errorStrategy` (Req. 5.2). Bound to
@@ -1056,6 +1104,8 @@ class GraphEngineServiceImpl implements GraphEngineService {
       flowVersion,
       flowDigest,
       subflowVersions,
+      templateProvenance,
+      promptPackageVersions,
       ctx,
       messages,
     });
@@ -1236,7 +1286,13 @@ class GraphEngineServiceImpl implements GraphEngineService {
             onNodeDiagnostic: st.recordNodeDiagnostic,
           }
         : {}),
+      toolSpan: toolSpans,
+      delegationSpan: delegationSpans,
       setGenAiAttributes: (nodeId, req, res) => {
+        // WS-22-T04: pair this report into a per-call `chat <model>` child span
+        // (ADR 0076). The node-level sums written below stay untouched so the
+        // existing dashboards keep working; this adds the per-call detail.
+        llmCallSpans.note(nodeId, req, res);
         if (
           req !== undefined &&
           req.provider !== undefined &&
@@ -1897,6 +1953,11 @@ class GraphEngineServiceImpl implements GraphEngineService {
         throw err;
       }
     } finally {
+      // WS-22-T04: close any provider call that never reported usage so the
+      // tracker holds nothing open past the execution. A span is only emitted
+      // while its node span is still alive; this is the safety net that keeps
+      // the tracker's map from outliving the run.
+      llmCallSpans.sweepAll();
       // Only clear a timer we own; `executeFlow` clears the one it created.
       if (timer !== undefined) clearTimeout(timer);
       unregisterApprovalProgress();

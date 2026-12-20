@@ -1,6 +1,6 @@
 {
 	"name": "aiperator-trust-fabric",
-	"version": "0.39.0",
+	"version": "0.40.0",
 	"private": true,
 	"description": "Self-hosted AI orchestration with policy, approvals, PII controls, audit evidence, retrieval, and governed MCP tools",
 	"author": "Abillify Technology GmbH <info@abillify.me>",
@@ -46,11 +46,12 @@
 		"eval:typecheck": "tsc --noEmit -p scripts/eval/tsconfig.json",
 		"atf-verify": "bun run scripts/atf-verify.ts",
 		"atf-witness": "bun run scripts/atf-witness.ts",
+		"reference:pack": "bun run scripts/reference-pack.ts",
 		"atf-verify:build": "bun build --compile scripts/atf-verify.ts --outfile dist/bin/atf-verify",
 		"atf-verify:test": "bun test ./scripts/atf-verify.test.ts ./scripts/atf-verify-c2pa.test.ts ./scripts/atf-witness.test.ts",
 		"atf-verify:typecheck": "tsc --noEmit -p scripts/tsconfig.json",
 		"atf-doctor": "bun run scripts/atf-doctor.ts",
-		"atf-doctor:test": "bun test ./scripts/atf-doctor.test.ts",
+		"atf-doctor:test": "bun test ./scripts/atf-doctor.test.ts ./scripts/atf-doctor-production-example.test.ts",
 		"atf-config": "bun run scripts/atf-config.ts",
 		"atf-config:test": "bun test ./scripts/atf-config.test.ts ./scripts/atf-config-example.test.ts",
 		"flow-reference": "bun run apps/runtime/scripts/generate-flow-reference.ts",
@@ -112,6 +113,6 @@
 	},
 	"engines": {
 		"bun": ">=1.4.4 <2",
-		"node": ">=26.12.1 <27"
+		"node": ">=26.15.1 <27"
 	}
 }

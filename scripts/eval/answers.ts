@@ -12,6 +12,11 @@
  *     [--base-url http://127.0.0.1:3000] [--token <t>] [--concurrency 1] [--repeat 1] \
  *     [--out <prefix>] [--label run]
  *
+ * Writes `<out>.<label>.json` (score + load report), `<out>.<label>.replies.json`
+ * (every reply) and `<out>.<label>.answers.json` — the `{ "<id>": "<answer>" }`
+ * map `groundedness.ts --answers` reads, so a live run here feeds groundedness
+ * scoring without a second pass over the replies (ADR 0074, WS20-T10).
+ *
  * The flow must reply `NO_ANSWER` when it cannot answer and cite as `[1]`
  * (`scripts/eval/docs-set/flows/docs-answers.yaml`).
  */
@@ -97,6 +102,18 @@ export function quantile(values: readonly number[], q: number): number | null {
 	if (values.length === 0) return null;
 	const sorted = [...values].sort((a, b) => a - b);
 	return sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)] ?? null;
+}
+
+/**
+ * The reply texts keyed by question id — the format `groundedness.ts --answers`
+ * expects. Replies that errored are left out on purpose: a failed request must
+ * show up as a *missing* answer there, never as an empty one. With `--repeat`
+ * the last reply per id wins.
+ */
+export function answerMap(replies: readonly Reply[]): Record<string, string> {
+	const answers: Record<string, string> = {};
+	for (const r of replies) if (r.error === undefined) answers[r.id] = r.text;
+	return answers;
 }
 
 async function ask(
@@ -204,6 +221,7 @@ async function main(): Promise<void> {
 	await mkdir(dirname(args.out), { recursive: true });
 	await Bun.write(`${args.out}.${args.label}.json`, `${JSON.stringify(report, null, "\t")}\n`);
 	await Bun.write(`${args.out}.${args.label}.replies.json`, `${JSON.stringify(replies, null, "\t")}\n`);
+	await Bun.write(`${args.out}.${args.label}.answers.json`, `${JSON.stringify(answerMap(replies), null, "\t")}\n`);
 	console.log(JSON.stringify(report, null, 2));
 }
 

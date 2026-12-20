@@ -19,11 +19,17 @@ import {
   type AuditRecord,
 } from "../audit-log.js";
 import { parseEvidenceSigningKey } from "../evidence-key.js";
+import { parseEvidencePqSigningKey } from "../evidence-key-pq.js";
 import type { Database } from "../../db/database.js";
 
 /** base64-encoded 32-byte Ed25519 seed for the evidence-key anchor tests. */
 const SEED_B64 = Buffer.from(
   Array.from({ length: 32 }, (_, i) => i + 1),
+).toString("base64");
+
+/** base64-encoded 32-byte ML-DSA-65 seed for the post-quantum anchor tests. */
+const PQ_SEED_B64 = Buffer.from(
+  Array.from({ length: 32 }, (_, i) => 200 - i),
 ).toString("base64");
 
 describe("InMemoryAuditLog", () => {
@@ -891,5 +897,87 @@ describe("external anchoring", () => {
     const result = verifyAuditAnchor(anchor, { id: 7, hash: "rewritten" }, key);
     expect(result.valid).toBe(false);
     expect(result.reason).toBe("hash_mismatch");
+  });
+
+  it("adds a hybrid envelope when a PQ key is supplied", () => {
+    const key = parseEvidenceSigningKey(SEED_B64);
+    const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+    if (key === undefined || pqKey === undefined)
+      throw new Error("expected keys");
+    const tip = { id: 9, hash: "pq-tip-hash" };
+    const anchor = signAuditAnchor(tip, key, pqKey);
+    expect(anchor.signatures).toBeDefined();
+    expect(anchor.signatures?.map((s) => s.alg)).toEqual([
+      "EdDSA",
+      "ML-DSA-65",
+    ]);
+    expect(
+      verifyAuditAnchor(anchor, tip, key, {
+        pqPublicKey: pqKey.publicKeyRaw,
+      }).valid,
+    ).toBe(true);
+  });
+
+  it("stays byte-identical without a PQ key", () => {
+    const key = parseEvidenceSigningKey(SEED_B64);
+    if (key === undefined) throw new Error("expected a key");
+    const tip = { id: 9, hash: "no-pq-tip" };
+    const anchor = signAuditAnchor(tip, key);
+    expect(anchor.signatures).toBeUndefined();
+    expect(verifyAuditAnchor(anchor, tip, key).valid).toBe(true);
+  });
+
+  it("rejects a tampered PQ signature even though Ed25519 is valid", () => {
+    const key = parseEvidenceSigningKey(SEED_B64);
+    const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+    if (key === undefined || pqKey === undefined)
+      throw new Error("expected keys");
+    const tip = { id: 10, hash: "tamper-tip" };
+    const anchor = signAuditAnchor(tip, key, pqKey);
+    if (anchor.signatures === undefined) throw new Error("expected envelope");
+    const tampered = anchor.signatures.map((s) =>
+      s.alg === "ML-DSA-65"
+        ? { ...s, sig: Buffer.from(s.sig, "base64url").subarray(0, 10).toString("base64url") }
+        : s,
+    );
+    const result = verifyAuditAnchor(
+      { ...anchor, signatures: tampered },
+      tip,
+      key,
+      { pqPublicKey: pqKey.publicKeyRaw },
+    );
+    expect(result.valid).toBe(false);
+    expect(result.reason).toBe("signature_mismatch");
+  });
+
+  it("rejects a PQ-signed anchor verified without the PQ key", () => {
+    const key = parseEvidenceSigningKey(SEED_B64);
+    const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+    if (key === undefined || pqKey === undefined)
+      throw new Error("expected keys");
+    const tip = { id: 11, hash: "missing-pq-verifier" };
+    const anchor = signAuditAnchor(tip, key, pqKey);
+    // Fail-closed: the envelope carries ML-DSA-65 but no PQ key is supplied.
+    const result = verifyAuditAnchor(anchor, tip, key);
+    expect(result.valid).toBe(false);
+    expect(result.reason).toBe("signature_mismatch");
+  });
+
+  it("enforces requirePq on a legacy (envelope-less) anchor", () => {
+    const key = parseEvidenceSigningKey(SEED_B64);
+    const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+    if (key === undefined || pqKey === undefined)
+      throw new Error("expected keys");
+    const tip = { id: 12, hash: "legacy-anchor-require-pq" };
+    const anchor = signAuditAnchor(tip, key);
+    expect(
+      verifyAuditAnchor(anchor, tip, key, { requirePq: true }).valid,
+    ).toBe(false);
+    expect(
+      verifyAuditAnchor(anchor, tip, key, {
+        requirePq: true,
+        pqPublicKey: pqKey.publicKeyRaw,
+      }).valid,
+    ).toBe(false);
   });
 });

@@ -10,6 +10,10 @@
  * poller — lives in one focused, independently readable module instead of a
  * ~200-line inline block.
  *
+ * It also wires the candidate release of the optimizer
+ * ({@link wireCandidateRelease}). That part does not depend on the autopilot:
+ * scheduled and HTTP-started optimizer runs go through the same gate.
+ *
  * Activation: only when `redTeamEngine`, `flowOptimizer`, and `flowStore` are
  * all defined (mirrors the original inline condition — the autopilot loop
  * needs all three subsystems). When inactive, a stub `/autopilot/*` router is
@@ -28,11 +32,19 @@ import type { RedTeamEngine } from "../security/red-team-engine.js";
 import type { FlowOptimizer } from "../graph/flow-optimizer.js";
 import type { FlowStore } from "../graph/flow-store.js";
 import type { CanaryManager } from "../graph/canary.js";
+import type { FlowRegistry } from "../graph/flow-parser.js";
+import { supportsEphemeralFlows } from "../graph/flow-registry-studio.js";
+import { createCandidateRelease } from "../autopilot/candidate-release.js";
+import { createCanaryFileRegistrar } from "../autopilot/canary-registrar.js";
+import { createCanaryReleaseGate } from "../autopilot/canary-release-gate.js";
 import type { OperatorAuthorizer } from "../middleware/operator-rbac.js";
 import type { MonitoringServiceInterface } from "../monitoring/monitoring-service.js";
 import type { ModelQualityRegistry } from "../graph/model-quality.js";
 import type { AutopilotEngine } from "../autopilot/autopilot-engine.js";
 import type { AuthContext } from "../middleware/auth.js";
+import type { FlowExecutor } from "../eval/eval-runner.js";
+import type { Ed25519EvidenceKey } from "../observability/evidence-key.js";
+import type { MlDsaEvidenceKey } from "../observability/evidence-key-pq.js";
 
 export interface AutopilotBuildOptions {
   config: AppConfig;
@@ -43,13 +55,68 @@ export interface AutopilotBuildOptions {
   operatorAuth: OperatorAuthorizer;
   monitoringService: MonitoringServiceInterface;
   modelQuality: ModelQualityRegistry;
-  canaryManager: CanaryManager;
   /** Defined only when RED_TEAM_ENABLED=true (see bootstrap red-team wiring). */
   redTeamEngine: RedTeamEngine | undefined;
   /** Defined only when OPTIMIZER_ENABLED=true and a generator/judge model resolved. */
   flowOptimizer: FlowOptimizer | undefined;
   /** Defined only when a durable or in-memory flow store is configured. */
   flowStore: FlowStore | undefined;
+}
+
+export interface CandidateReleaseOptions {
+  flowsDir: string;
+  logger: Logger;
+  auditLog: AuditLog | undefined;
+  canaryManager: CanaryManager;
+  flowOptimizer: FlowOptimizer;
+  /** Runs the candidate for the bench cases without publishing it. */
+  flowRegistry: FlowRegistry;
+  /** Makes a newly registered candidate version runnable. */
+  refreshCandidates?: () => Promise<void>;
+  /**
+   * Executor the release gate runs bench cases with (the in-process replay
+   * executor). Absent → the gate fails closed: no canary.
+   */
+  benchExecutor?: FlowExecutor;
+  /** Ed25519 evidence key for signing release receipts. Absent → fail closed. */
+  evidenceKey?: Ed25519EvidenceKey;
+  /**
+   * Post-quantum companion key (ADR 0080): release receipts then carry the
+   * hybrid `signatures[]` envelope. Absent → Ed25519-only, byte-identical.
+   */
+  evidencePqKey?: MlDsaEvidenceKey;
+}
+
+/**
+ * Gives the optimizer its only way to live traffic: release gate → signed
+ * receipt → canary (ADR 0012, amendment). Always wired when the optimizer
+ * exists. A missing executor, signing key or registry makes the gate refuse
+ * every candidate instead of letting an ungated one through.
+ */
+export function wireCandidateRelease(opts: CandidateReleaseOptions): void {
+  const { flowsDir, logger, canaryManager, flowRegistry } = opts;
+  const gate = createCanaryReleaseGate({
+    flowsDir,
+    logger,
+    ...(supportsEphemeralFlows(flowRegistry)
+      ? { registerFlow: (def) => flowRegistry.registerEphemeral(def) }
+      : {}),
+    ...(opts.benchExecutor !== undefined ? { executor: opts.benchExecutor } : {}),
+    ...(opts.evidenceKey !== undefined ? { evidenceKey: opts.evidenceKey } : {}),
+    ...(opts.evidencePqKey !== undefined ? { evidencePqKey: opts.evidencePqKey } : {}),
+  });
+  opts.flowOptimizer.setCandidateRelease(
+    createCandidateRelease({
+      gate,
+      registrar: createCanaryFileRegistrar(flowsDir, canaryManager, logger),
+      canaryManager,
+      logger,
+      ...(opts.refreshCandidates !== undefined
+        ? { refreshCandidates: opts.refreshCandidates }
+        : {}),
+      ...(opts.auditLog !== undefined ? { auditLog: opts.auditLog } : {}),
+    }),
+  );
 }
 
 export interface AutopilotBuildResult {
@@ -73,7 +140,6 @@ export async function buildAutopilot(
     operatorAuth,
     monitoringService,
     modelQuality,
-    canaryManager,
     redTeamEngine,
     flowOptimizer,
     flowStore,
@@ -101,22 +167,11 @@ export async function buildAutopilot(
     return { autopilotEngine: undefined };
   }
 
-  const { createAutopilotEngine } = await import(
-    "../autopilot/autopilot-engine.js"
-  );
-  const { createCanaryFileRegistrar } = await import(
-    "../autopilot/canary-registrar.js"
-  );
+  const { createAutopilotEngine } =
+    await import("../autopilot/autopilot-engine.js");
   const { createAutopilotRouter } = await import("../routes/autopilot.js");
-  const { createAutopilotRunHistory } = await import(
-    "../autopilot/autopilot-run-history.js"
-  );
-
-  const canaryRegistrar = createCanaryFileRegistrar(
-    config.flowsDir,
-    canaryManager,
-    logger,
-  );
+  const { createAutopilotRunHistory } =
+    await import("../autopilot/autopilot-run-history.js");
 
   const autopilotJudgeModelConfig =
     config.optimizerJudgeModel ?? config.canaryJudgeModel ?? config.defaultLlm;
@@ -125,7 +180,6 @@ export async function buildAutopilot(
     {
       optimizer: flowOptimizer,
       flowStore,
-      canaryRegistrar,
       auditLog,
       logger,
       ...(autopilotJudgeModelConfig !== undefined
@@ -141,7 +195,6 @@ export async function buildAutopilot(
     {
       bypassRateThreshold: config.redTeamAutoTuneCeiling ?? 0.1,
       minScoreImprovement: config.optimizerScheduleMinScoreImprovement ?? 0.05,
-      canaryTrafficPercent: 10,
       requireHumanApproval: config.autopilotRequireApproval ?? true,
       maxAutoPromotionsPerWindow:
         config.autopilotMaxAutoPromotionsPerWindow ?? 3,

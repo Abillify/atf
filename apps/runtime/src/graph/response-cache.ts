@@ -41,6 +41,14 @@ export interface CachedResponse {
     completionTokens: number;
     totalTokens: number;
   };
+  /**
+   * Finish reason the provider gave when the cached answer was generated
+   * (WS-22-T04d). The LAST reason of the originating call — for a tool loop
+   * that is the reason of the final answering step. Absent on entries written
+   * before this field existed and when the provider reported nothing, so a
+   * cache hit stays distinguishable from a concrete reason.
+   */
+  finishReason?: string;
 }
 
 /** Pluggable cache backend. */

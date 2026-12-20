@@ -8,6 +8,10 @@
  * still unexpanded) and point at configuration the author probably wants to
  * shorten or tighten:
  *   - `repeated-tool-list`: the same long tool list on several nodes;
+ *   - `repeated-tool-args`: the same argument pinned on several exact `toolArgs`
+ *     entries of one server, where a `"<server>/*"` entry would do;
+ *   - `repeated-literal`: the same literal string on many places in the node
+ *     configurations, where a `variables` entry or a template `params` entry fits;
  *   - `rerank-budget`: explicit `rerank: true` while `RERANK_TIME_BUDGET_MS` is unset;
  *   - `missing-version`: no `metadata.version`;
  *   - `untrusted-write-tool`: a retrieval node together with a write tool that no
@@ -40,6 +44,15 @@ export interface LintOptions {
 /** A tool list this long, repeated, is worth sharing. */
 export const REPEATED_TOOL_LIST_MIN = 4;
 
+/** Exact `toolArgs` entries of one server pinning one argument alike, worth a wildcard. */
+export const REPEATED_TOOL_ARGS_MIN = 3;
+
+/** How often one literal string may appear in the node configs before it is worth naming. */
+export const REPEATED_LITERAL_MIN = 5;
+
+/** Strings shorter than this are too incidental to name (field values like `id`, `top`). */
+export const REPEATED_LITERAL_MIN_LENGTH = 3;
+
 type Loose = Record<string, unknown>;
 
 const isObject = (v: unknown): v is Loose => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -52,6 +65,36 @@ function toolList(node: Loose): string[] | undefined {
   return Array.isArray(node.tools) && node.tools.every((t) => typeof t === "string")
     ? (node.tools as string[])
     : undefined;
+}
+
+/** Whether a `toolArgs` key is a wildcard (`"*"` or `"<server>/*"`) rather than an exact ref. */
+const isWildcardToolArgsKey = (key: string): boolean => key === "*" || key.endsWith("/*");
+
+/** Server part of a tool ref, mirroring `tool-args-merge.ts` (`server/tool` -> `server`). */
+function serverOfToolRef(ref: string): string {
+  const slash = ref.indexOf("/");
+  return slash > 0 ? ref.slice(0, slash) : ref;
+}
+
+/**
+ * Collect every string value inside `value` with its path (objects by key,
+ * arrays by index). Strings that already carry a `{{...}}` expression are
+ * skipped: they are parameterised, which is exactly what the hint suggests.
+ */
+function collectStrings(value: unknown, path: string, out: Array<{ path: string; text: string }>): void {
+  if (typeof value === "string") {
+    if (!value.includes("{{")) out.push({ path, text: value });
+    return;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((item, i) => {
+      collectStrings(item, `${path}[${i}]`, out);
+    });
+    return;
+  }
+  if (isObject(value)) {
+    for (const [key, child] of Object.entries(value)) collectStrings(child, `${path}.${key}`, out);
+  }
 }
 
 /** Whether `rerank: true` appears anywhere inside `value`. */
@@ -104,6 +147,76 @@ export function lintFlow(source: unknown, opts: LintOptions = {}): LintFinding[]
       rule: "repeated-tool-list",
       path: `nodes[${ids.join(",")}]`,
       message: `${ids.length} nodes (${ids.join(", ")}) carry the same ${tools.length} tools; share the list with \`nodeDefaults\` or a YAML anchor`,
+    });
+  }
+
+  // The same argument pinned on several exact toolArgs entries of one server.
+  for (const node of nodes) {
+    const config = isObject(node.config) ? node.config : undefined;
+    const toolArgs = config !== undefined && isObject(config.toolArgs) ? config.toolArgs : undefined;
+    if (toolArgs === undefined) continue;
+    const byServer = new Map<string, Array<{ ref: string; args: Loose }>>();
+    // Arguments a wildcard of this node already pins; the fix is in place when
+    // the value matches, so the exact entries are duplicates, not a hint case.
+    const wildcardPins = new Set<string>();
+    for (const [ref, args] of Object.entries(toolArgs)) {
+      if (!isObject(args)) continue;
+      if (isWildcardToolArgsKey(ref)) {
+        for (const [arg, value] of Object.entries(args)) {
+          wildcardPins.add(`${ref}\u0000${arg}\u0000${JSON.stringify(value) ?? "undefined"}`);
+        }
+        continue;
+      }
+      const server = serverOfToolRef(ref);
+      byServer.set(server, [...(byServer.get(server) ?? []), { ref, args }]);
+    }
+    const pinnedByWildcard = (server: string, arg: string, value: string): boolean =>
+      wildcardPins.has(`${server}/*\u0000${arg}\u0000${value}`) || wildcardPins.has(`*\u0000${arg}\u0000${value}`);
+    for (const [server, entries] of byServer) {
+      if (entries.length < REPEATED_TOOL_ARGS_MIN) continue;
+      // (argument, value) pairs and the exact refs pinning them; values compare
+      // by their JSON form, so nested pins count as the same value.
+      const shared = new Map<string, { value: string; refs: string[] }>();
+      for (const entry of entries) {
+        for (const [arg, value] of Object.entries(entry.args)) {
+          const key = `${arg}\u0000${JSON.stringify(value) ?? "undefined"}`;
+          const hit = shared.get(key) ?? { value: JSON.stringify(value) ?? "undefined", refs: [] };
+          if (!hit.refs.includes(entry.ref)) hit.refs.push(entry.ref);
+          shared.set(key, hit);
+        }
+      }
+      for (const [key, hit] of shared) {
+        if (hit.refs.length < REPEATED_TOOL_ARGS_MIN) continue;
+        const arg = key.slice(0, key.indexOf("\u0000"));
+        if (pinnedByWildcard(server, arg, hit.value)) continue;
+        findings.push({
+          rule: "repeated-tool-args",
+          path: `nodes[${String(node.id)}].config.toolArgs`,
+          message: `${hit.refs.length} exact \`toolArgs\` entries (${hit.refs.join(", ")}) pin \`${arg}\` to the same value (${hit.value}); move it to \`"${server}/*"\` once — unlike exact entries a wildcard applies only to tools whose input schema declares \`${arg}\``,
+        });
+      }
+    }
+  }
+
+  // The same literal repeated through the node configurations.
+  const literalHits = new Map<string, string[]>();
+  for (const node of nodes) {
+    const config = isObject(node.config) ? node.config : undefined;
+    if (config === undefined) continue;
+    const found: Array<{ path: string; text: string }> = [];
+    collectStrings(config, `nodes[${String(node.id)}].config`, found);
+    for (const { path, text } of found) {
+      if (text.length < REPEATED_LITERAL_MIN_LENGTH) continue;
+      literalHits.set(text, [...(literalHits.get(text) ?? []), path]);
+    }
+  }
+  for (const [text, paths] of literalHits) {
+    if (paths.length < REPEATED_LITERAL_MIN) continue;
+    const shown = text.length > 60 ? `${text.slice(0, 57)}...` : text;
+    findings.push({
+      rule: "repeated-literal",
+      path: paths.slice(0, 3).join(", "),
+      message: `"${shown}" appears ${paths.length} times in the node configurations (${paths.slice(0, 3).join(", ")}${paths.length > 3 ? ", ..." : ""}); write it once as a \`variables\` entry (or a template \`params\` entry) and reference it with \`{{vars.*}}\``,
     });
   }
 

@@ -12,6 +12,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { resolveOperationalProfile } from "@atf/security-kit";
+import type { IfcLoadGate } from "../../compliance/ifc/load-gate.js";
 import type { FlowDefinition } from "../../types/flow.js";
 import { findUnknownConfigKeys } from "../flow-config-keys.js";
 import {
@@ -35,6 +36,17 @@ import {
   INCLUDE_EDGE_ORIGINS_KEY,
   INCLUDE_PATCHES_KEY,
 } from "./normalize.js";
+import {
+  isTemplatePath,
+  loadTemplateRegistry,
+  type TemplateRegistry,
+} from "./template-registry.js";
+import { loadPromptPackageRegistry } from "./prompt-package-registry.js";
+import {
+  isTemplateFileName,
+  TEMPLATE_PROVENANCE_KEY,
+  type TemplateProvenance,
+} from "./template.js";
 
 /**
  * Drops source-form-only bookkeeping from a clone headed for the runtime and
@@ -250,6 +262,15 @@ export interface FlowParserService {
   stop(): Promise<void>;
   /** Returns the FlowRegistry. */
   getRegistry(): FlowRegistry;
+  /**
+   * Re-run the load pipeline (including the IFC gate) for every flow file
+   * already indexed (WS23-T12). Used when deployment facts change after the
+   * initial load — the tool inventory arriving, a policy reload — so a flow
+   * that was registered while the gate was skipped, or under a looser policy,
+   * is re-checked and un-registered when it violates the current one.
+   * Resolves once every indexed file has been re-validated.
+   */
+  reloadFlows(): Promise<void>;
 }
 
 /** Options for createFlowParserService. */
@@ -265,6 +286,15 @@ export interface FlowParserOptions {
   onComplianceChange?: () => void;
   /** Called when shadow.yaml/.json changes on disk (shadow mode hot-reload). */
   onShadowChange?: () => void;
+  /**
+   * IFC load gate (WS23-T12, ADR 0077 §8): when the compliance policy sets
+   * `informationFlow.enforcement`, every flow is analysed before it is
+   * registered — `warn` logs violations, `enforce` refuses the flow (load
+   * failure, fail closed). The gate is supplied by the bootstrap because the
+   * facts it needs (tool inventory, approval-gate state) live there; the
+   * parser only asks it about each flow. Absent = no analysis (mode off).
+   */
+  ifcGate?: () => IfcLoadGate | undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -371,7 +401,9 @@ async function loadFlowFileAsync(
   fileName: string,
   registry: FlowRegistryImpl,
   fileOwner: Map<string, string>,
+  templates: () => TemplateRegistry,
   isCurrent?: () => boolean,
+  ifcGate?: () => IfcLoadGate | undefined,
 ): Promise<void> {
   let raw: unknown;
 
@@ -387,7 +419,7 @@ async function loadFlowFileAsync(
   }
   if (isCurrent?.() === false) return;
 
-  registerParsedFlow(raw, filePath, fileName, registry, fileOwner);
+  registerParsedFlow(raw, filePath, fileName, registry, fileOwner, templates, ifcGate);
 }
 
 /**
@@ -398,8 +430,21 @@ async function loadFlowFileAsync(
  * reports in the debug trace. Throws with the validation reason.
  */
 export function resolveFlowFile(filePath: string): FlowDefinition {
-  const raw = parseFlowFile(filePath);
+  let raw: unknown = parseFlowFile(filePath);
   const fileName = path.basename(filePath);
+  // ADR 0075: the same expansion `registerParsedFlow` performs — an `extends`
+  // instance resolves against `<dir>/templates/` before the pipeline, so the
+  // digest, the AI-BOM and the release diff see what the runtime registers.
+  if (typeof raw === "object" && raw !== null && "extends" in raw) {
+    const expansion = loadTemplateRegistry(path.dirname(filePath)).expandInstance(
+      raw as Record<string, unknown>,
+    );
+    if ("errors" in expansion) {
+      throw new Error(`${fileName}: ${expansion.errors.join("; ")}`);
+    }
+    raw = expansion.raw;
+    recordTemplateProvenance(expansion.raw, expansion.provenance);
+  }
   if (typeof raw === "object" && raw !== null) {
     resolveFlowIncludes(raw as Record<string, unknown>, path.dirname(filePath), fileName);
   }
@@ -421,6 +466,8 @@ function loadFlowFile(
   fileName: string,
   registry: FlowRegistryImpl,
   fileOwner: Map<string, string>,
+  templates: () => TemplateRegistry,
+  ifcGate?: () => IfcLoadGate | undefined,
 ): void {
   let raw: unknown;
 
@@ -431,7 +478,7 @@ function loadFlowFile(
     return;
   }
 
-  registerParsedFlow(raw, filePath, fileName, registry, fileOwner);
+  registerParsedFlow(raw, filePath, fileName, registry, fileOwner, templates, ifcGate);
 }
 
 /**
@@ -450,16 +497,62 @@ function isProductionProfile(env: Record<string, string | undefined> = process.e
 }
 
 /**
+ * WS21-T08 (ADR 0075 decision 7): record the template an instance was
+ * expanded from in the RUNTIME metadata only — the editable source form is
+ * cloned before this, so the bookkeeping key never travels back into a flow
+ * file. `flow-revision.ts` excludes the key from the flow digest, like
+ * `$subflowVersions`; debug trace and AI-BOM read it there.
+ */
+function recordTemplateProvenance(
+  raw: Record<string, unknown>,
+  templateProvenance: TemplateProvenance,
+): void {
+  const meta =
+    typeof raw.metadata === "object" &&
+    raw.metadata !== null &&
+    !Array.isArray(raw.metadata)
+      ? (raw.metadata as Record<string, unknown>)
+      : {};
+  raw.metadata = meta;
+  meta[TEMPLATE_PROVENANCE_KEY] = {
+    id: templateProvenance.templateId,
+    version: templateProvenance.version,
+    sha256: templateProvenance.sha256,
+  };
+}
+
+/**
  * Shared post-parse step of the sync and async loaders: builds the editable
  * source form from a pristine copy, expands the runtime form, validates and
  * registers both.
  */
-function registerParsedFlow(  raw: unknown,
+function registerParsedFlow(
+  raw: unknown,
   filePath: string,
   fileName: string,
   registry: FlowRegistryImpl,
   fileOwner: Map<string, string>,
+  templates: () => TemplateRegistry,
+  ifcGate?: () => IfcLoadGate | undefined,
 ): void {
+  // ADR 0075 mount point: a flow file with `extends` is expanded against its
+  // template BEFORE the existing pipeline (includes, variables, validation).
+  // The expansion replaces the raw form; `extends`/`patches` are consumed.
+  // Everything below — and every consumer of a registered flow — only ever
+  // sees the expanded form. A flow without `extends` is untouched.
+  let templateProvenance: TemplateProvenance | undefined;
+  if (typeof raw === "object" && raw !== null && "extends" in raw) {
+    const expansion = templates().expandInstance(
+      raw as Record<string, unknown>,
+    );
+    if ("errors" in expansion) {
+      logValidationError(fileName, expansion.errors.join("; "));
+      return;
+    }
+    raw = expansion.raw;
+    templateProvenance = expansion.provenance;
+  }
+
   let source: Record<string, unknown> | undefined;
   if (typeof raw === "object" && raw !== null) {
     try {
@@ -479,6 +572,10 @@ function registerParsedFlow(  raw: unknown,
       }
       throw error;
     }
+  }
+
+  if (templateProvenance !== undefined && typeof raw === "object" && raw !== null) {
+    recordTemplateProvenance(raw as Record<string, unknown>, templateProvenance);
   }
 
   const result = validateFlowSource(
@@ -529,6 +626,43 @@ function registerParsedFlow(  raw: unknown,
     return;
   }
 
+  // IFC load gate (WS23-T12, ADR 0077 §8): after validation, before
+  // registration — a flow the current policy forbids must never be
+  // executable. `enforce` records a load failure (readiness goes degraded,
+  // same ledger as every other load error); `warn` logs and registers.
+  // A skipped check (inventory not loaded yet) registers the flow silently;
+  // the bootstrap re-runs the gate over all flows once the inventory exists.
+  const gate = ifcGate?.();
+  if (gate !== undefined && gate.mode !== "off") {
+    const verdict = gate.check(flow);
+    if (verdict.blocked) {
+      // A reload (policy tightened, inventory arrived) must also un-register
+      // a flow this file had registered under the previous facts.
+      if (fileOwner.get(flow.id) === fileName) {
+        registry.delete(flow.id);
+        fileOwner.delete(flow.id);
+      }
+      logValidationError(fileName, verdict.reason ?? "IFC analysis blocked this flow", {
+        ifcViolations: verdict.violations,
+        ifcPreconditionFailures: verdict.preconditionFailures,
+      });
+      return;
+    }
+    if (!verdict.skipped && verdict.reason !== undefined) {
+      process.stderr.write(
+        `${JSON.stringify({
+          level: "warn",
+          component: "flow-parser",
+          file: fileName,
+          flowId: flow.id,
+          ifcViolations: verdict.violations,
+          ifcPreconditionFailures: verdict.preconditionFailures,
+          msg: verdict.reason,
+        })}\n`,
+      );
+    }
+  }
+
   registry.set(flow.id, flow);
   clearFlowLoadFailure(fileName);
   if (source !== undefined) registry.setSource(flow.id, { definition: source, fileName });
@@ -547,11 +681,62 @@ class FlowParserServiceImpl implements FlowParserService {
   private readonly fileOwner = new Map<string, string>();
   private readonly fileIndex = new Map<string, string>();
   private watcher: import("chokidar").FSWatcher | null = null;
+  /** Templates under `<flowsDir>/templates/` (ADR 0075); null = not scanned. */
+  private templateRegistry: TemplateRegistry | null = null;
+  /** Template files currently recorded as broken, for ledger cleanup. */
+  private templateProblemFiles = new Set<string>();
+  /** Prompt package manifests currently recorded as broken (ADR 0075). */
+  private promptPackageProblemFiles = new Set<string>();
 
   constructor(
     private readonly flowsDir: string,
     private readonly options: FlowParserOptions = {},
   ) {}
+
+  /** The template registry, scanned on first use (per-file mtime cache). */
+  private templates(): TemplateRegistry {
+    if (this.templateRegistry === null) {
+      this.templateRegistry = loadTemplateRegistry(this.flowsDir);
+    }
+    return this.templateRegistry;
+  }
+
+  /**
+   * Re-scan `templates/` after a change: refresh the registry, report files
+   * that no longer parse as load failures, and clear failures of files that
+   * are fixed or gone. Mirrors how broken include files surface.
+   */
+  private refreshTemplates(): void {
+    const registry = loadTemplateRegistry(this.flowsDir);
+    const current = new Set(registry.problems.map((p) => p.fileName));
+    for (const name of this.templateProblemFiles) {
+      if (!current.has(name)) clearFlowLoadFailure(name);
+    }
+    for (const problem of registry.problems) {
+      logValidationError(problem.fileName, problem.reason);
+    }
+    this.templateProblemFiles = current;
+    this.templateRegistry = registry;
+  }
+
+  /**
+   * Report broken prompt-package manifests (ADR 0075, WS21-T17) in the
+   * load-failure ledger, mirroring {@link refreshTemplates}. The include
+   * resolution itself scans lazily; this only surfaces WHY a package is
+   * unusable (a broken manifest) instead of leaving flows to report
+   * "package not found" without a cause.
+   */
+  private refreshPromptPackages(): void {
+    const registry = loadPromptPackageRegistry(this.flowsDir);
+    const current = new Set(registry.problems.map((p) => p.fileName));
+    for (const name of this.promptPackageProblemFiles) {
+      if (!current.has(name)) clearFlowLoadFailure(name);
+    }
+    for (const problem of registry.problems) {
+      logValidationError(problem.fileName, problem.reason);
+    }
+    this.promptPackageProblemFiles = current;
+  }
 
   /**
    * Forget everything a flow file contributed: its registered flow(s), the
@@ -567,16 +752,31 @@ class FlowParserServiceImpl implements FlowParserService {
     clearFlowLoadFailure(file);
   }
 
-  private _reloadAllFlows(): void {
-    for (const [fileName, filePath] of this.fileIndex) {
-      void loadFlowFileAsync(
-        filePath,
-        fileName,
-        this.registry,
-        this.fileOwner,
-        () => this.fileIndex.has(fileName),
-      );
-    }
+  private _reloadAllFlows(): Promise<void> {
+    return Promise.all(
+      [...this.fileIndex].map(([fileName, filePath]) =>
+        loadFlowFileAsync(
+          filePath,
+          fileName,
+          this.registry,
+          this.fileOwner,
+          () => this.templates(),
+          () => this.fileIndex.has(fileName),
+          () => this.options.ifcGate?.(),
+        ),
+      ),
+    ).then(() => undefined);
+  }
+
+  /**
+   * Re-run the load pipeline for every indexed flow file (WS23-T12). The
+   * watcher path already re-validates on file changes; this is for changes to
+   * the deployment facts the IFC gate reads (tool inventory, policy) so a
+   * flow registered under skipped or looser facts is re-checked now.
+   * Resolves once every file has been re-validated and re-registered.
+   */
+  reloadFlows(): Promise<void> {
+    return this._reloadAllFlows();
   }
 
   async start(): Promise<void> {
@@ -596,6 +796,11 @@ class FlowParserServiceImpl implements FlowParserService {
     // file, also for per-request resolution (applyFlowVariables).
     setFlowConstantsDir(this.flowsDir);
 
+    // Templates must exist before the first instance loads (ADR 0075).
+    this.refreshTemplates();
+    // Broken package manifests are reported up front, like broken templates.
+    this.refreshPromptPackages();
+
     // Load all existing flow files, skipping reserved names
     const files = fs.readdirSync(this.flowsDir);
     for (const file of files) {
@@ -607,9 +812,14 @@ class FlowParserServiceImpl implements FlowParserService {
       // config samples (some multi-document, some not flows at all) and must
       // never be parsed as live flows.
       if (isExampleFile(base)) continue;
+      // Template files (`*.template.yaml|json`) are expansion sources, never
+      // live flows — same rule as the `templates/` directory itself.
+      if (isTemplateFileName(file)) continue;
       const filePath = path.join(this.flowsDir, file);
       this.fileIndex.set(file, filePath);
-      loadFlowFile(filePath, file, this.registry, this.fileOwner);
+      loadFlowFile(filePath, file, this.registry, this.fileOwner, () => this.templates(), () =>
+        this.options.ifcGate?.(),
+      );
     }
 
     // Requirement 3.2: file watcher — detects new/changed files within 10s
@@ -619,6 +829,7 @@ class FlowParserServiceImpl implements FlowParserService {
         this.flowsDir,
         path.join(this.flowsDir, "prompts"),
         path.join(this.flowsDir, "subflows"),
+        path.join(this.flowsDir, "templates"),
       ],
       {
         persistent: false,
@@ -640,7 +851,18 @@ class FlowParserServiceImpl implements FlowParserService {
           relToFlowsDir.startsWith(`subflows${path.sep}`));
 
       if (isIncludeFile) {
-        this._reloadAllFlows();
+        // A changed file under prompts/ may be a package manifest: refresh the
+        // package ledger before re-validating (ADR 0075, WS21-T17).
+        this.refreshPromptPackages();
+        void this._reloadAllFlows();
+        return;
+      }
+
+      // Template files are expansion sources, never flows: a change re-scans
+      // the registry and re-validates every flow, like an include change.
+      if (isTemplatePath(relToFlowsDir) || isTemplateFileName(file)) {
+        this.refreshTemplates();
+        void this._reloadAllFlows();
         return;
       }
 
@@ -701,7 +923,7 @@ class FlowParserServiceImpl implements FlowParserService {
       if (base === FLOW_CONSTANTS_BASE) {
         // Constants feed variable evaluation — re-expand every flow (the
         // constants cache invalidates by mtime).
-        this._reloadAllFlows();
+        void this._reloadAllFlows();
         this.options.onFlowChange?.();
         return;
       }
@@ -709,7 +931,7 @@ class FlowParserServiceImpl implements FlowParserService {
         // Shortcuts changed — every flow that references a shortcut must be
         // re-expanded. The shortcuts cache invalidates by mtime, so a plain
         // reload picks up the new definitions.
-        this._reloadAllFlows();
+        void this._reloadAllFlows();
         this.options.onFlowChange?.();
         return;
       }
@@ -718,7 +940,9 @@ class FlowParserServiceImpl implements FlowParserService {
         file,
         this.registry,
         this.fileOwner,
+        () => this.templates(),
         () => this.fileIndex.has(file),
+        () => this.options.ifcGate?.(),
       ).then(() => {
         this.options.onFlowChange?.();
       });
@@ -738,7 +962,17 @@ class FlowParserServiceImpl implements FlowParserService {
           relToFlowsDir.startsWith(`subflows${path.sep}`));
       if (isIncludeFile) {
         // A removed include can break the flows that use it: re-validate all.
-        this._reloadAllFlows();
+        // A removed package manifest also clears its ledger entry (ADR 0075).
+        this.refreshPromptPackages();
+        void this._reloadAllFlows();
+        this.options.onFlowChange?.();
+        return;
+      }
+      // A removed template can break the instances that extend it: re-scan
+      // and re-validate all — never drop it as a (non-existent) flow.
+      if (isTemplatePath(relToFlowsDir) || isTemplateFileName(file)) {
+        this.refreshTemplates();
+        void this._reloadAllFlows();
         this.options.onFlowChange?.();
         return;
       }

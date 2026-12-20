@@ -32,6 +32,7 @@
 
 import crypto from "node:crypto";
 import type { Database } from "../db/database.js";
+import { policyFlowId } from "../graph/versioned-flow-id.js";
 import { alertingActive, emitAlert } from "../alerting/alert-dispatcher.js";
 
 // ---------------------------------------------------------------------------
@@ -716,7 +717,10 @@ function appendFilter(filter: UsageFilter, params: unknown[]): string {
     filter.scopeId !== ""
   ) {
     params.push(filter.scopeId);
-    clauses.push(`flow_id = $${params.length}`);
+    // A canary or A/B version runs as `<flow>@<version>` but uses up the limit
+    // of its flow.
+    const param = `$${params.length}`;
+    clauses.push(`(flow_id = ${param} OR starts_with(flow_id, ${param} || '@'))`);
   }
   if (
     filter.scopeType === "tenant" &&
@@ -1123,7 +1127,9 @@ function scopeApplies(
     case "user":
       return request.userId !== undefined && limit.scopeId === request.userId;
     case "flow":
-      return request.flowId !== undefined && limit.scopeId === request.flowId;
+      return (
+        request.flowId !== undefined && limit.scopeId === policyFlowId(request.flowId)
+      );
     case "tenant":
       return (
         request.tenantId !== undefined && limit.scopeId === request.tenantId

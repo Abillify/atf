@@ -529,6 +529,8 @@ export function createToolBridge(deps: {
         outboundArgs,
         runtime.ctx,
         runtime.signal,
+        runtime.toolSpan,
+        node.id,
       );
       const callArgs = contextualized.args;
       await runtime.onToolEffectiveArgs?.(
@@ -565,15 +567,26 @@ export function createToolBridge(deps: {
       }
 
       const { serverName, bareName } = splitToolRef(toolRef);
-      const result = await mcpWrapper.callTool(
-        serverName,
-        bareName,
-        wireCallArgs,
-        runtime.ctx,
-        runtime.signal !== undefined
-          ? { signal: runtime.signal, invocationId: toolCallId }
-          : { invocationId: toolCallId },
-      );
+      // One `execute_tool` span per bridge call (WS-22 / ADR 0076), parented
+      // to the node span — the code-mode bridge is one of the four span-less
+      // MCP dispatch paths the ADR closes.
+      const callOnce = async () =>
+        await mcpWrapper.callTool(
+          serverName,
+          bareName,
+          wireCallArgs,
+          runtime.ctx,
+          runtime.signal !== undefined
+            ? { signal: runtime.signal, invocationId: toolCallId }
+            : { invocationId: toolCallId },
+        );
+      const result =
+        runtime.toolSpan !== undefined
+          ? await runtime.toolSpan.run(
+              { toolRef, nodeId: node.id, callId: toolCallId },
+              callOnce,
+            )
+          : await callOnce();
       const execTimeSec = (Date.now() - startMs) / 1000;
 
       if (result.isError === true) {
@@ -595,6 +608,8 @@ export function createToolBridge(deps: {
         result.content,
         runtime.ctx,
         runtime.signal,
+        runtime.toolSpan,
+        node.id,
       );
       markTaintFromSearchLabels(runtime, node.id, toolRef, groundedContent);
       markTaintFromUntrustedSource(

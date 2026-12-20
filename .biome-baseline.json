@@ -1035,13 +1035,6 @@
       "rule": "lint/style/noNonNullAssertion",
       "severity": "warning",
       "file": "apps/runtime/scripts/generate-route-reference.ts",
-      "hash": "6a33a3017a1e528d",
-      "count": 1
-    },
-    {
-      "rule": "lint/style/noNonNullAssertion",
-      "severity": "warning",
-      "file": "apps/runtime/scripts/generate-route-reference.ts",
       "hash": "6edd99e2df808eae",
       "count": 2
     },
@@ -1107,13 +1100,6 @@
       "file": "apps/runtime/src/route-catalog.ts",
       "hash": "690c3d3615517f11",
       "count": 2
-    },
-    {
-      "rule": "lint/style/noNonNullAssertion",
-      "severity": "warning",
-      "file": "apps/runtime/src/route-catalog.ts",
-      "hash": "6a33a3017a1e528d",
-      "count": 1
     },
     {
       "rule": "lint/style/noNonNullAssertion",

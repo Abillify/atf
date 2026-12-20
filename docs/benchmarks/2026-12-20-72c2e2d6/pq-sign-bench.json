@@ -1,0 +1,181 @@
+{
+  "schema": "atf.pq-sign-bench/1",
+  "generatedAt": "2026-12-20T16:40:23.777Z",
+  "environment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "bun": "1.4.4",
+    "node": "v26.3.0"
+  },
+  "scenario": "Synchronous node:crypto path of the evidence modules (ADR 0080). Key generation once outside the loop; verification uses the public API with raw public key bytes, as atf-verify does. Sign/verify medians over --reps timed calls after a warm-up.",
+  "reps": 1000,
+  "sizes": {
+    "ed25519PublicKeyBytes": 32,
+    "ed25519SignatureBytes": 64,
+    "mlDsa65PublicKeyBytes": 1952,
+    "mlDsa65SignatureBytes": 3309
+  },
+  "measurements": [
+    {
+      "operation": "ed25519-sign",
+      "payloadBytes": 64,
+      "medianMs": 0.0076,
+      "minMs": 0.0073,
+      "maxMs": 0.0145,
+      "allOk": true
+    },
+    {
+      "operation": "ed25519-verify",
+      "payloadBytes": 64,
+      "medianMs": 0.0213,
+      "minMs": 0.0205,
+      "maxMs": 0.1094,
+      "allOk": true
+    },
+    {
+      "operation": "ml-dsa-65-sign",
+      "payloadBytes": 64,
+      "medianMs": 0.129,
+      "minMs": 0.051,
+      "maxMs": 1.0597,
+      "allOk": true
+    },
+    {
+      "operation": "ml-dsa-65-verify",
+      "payloadBytes": 64,
+      "medianMs": 0.0411,
+      "minMs": 0.0383,
+      "maxMs": 0.6131,
+      "allOk": true
+    },
+    {
+      "operation": "hybrid-sign",
+      "payloadBytes": 64,
+      "medianMs": 0.1354,
+      "minMs": 0.0588,
+      "maxMs": 0.9495,
+      "allOk": true
+    },
+    {
+      "operation": "hybrid-verify",
+      "payloadBytes": 64,
+      "medianMs": 0.0605,
+      "minMs": 0.0592,
+      "maxMs": 0.4711,
+      "allOk": true
+    },
+    {
+      "operation": "ed25519-sign",
+      "payloadBytes": 1024,
+      "medianMs": 0.0086,
+      "minMs": 0.0085,
+      "maxMs": 0.0236,
+      "allOk": true
+    },
+    {
+      "operation": "ed25519-verify",
+      "payloadBytes": 1024,
+      "medianMs": 0.0217,
+      "minMs": 0.0215,
+      "maxMs": 0.0758,
+      "allOk": true
+    },
+    {
+      "operation": "ml-dsa-65-sign",
+      "payloadBytes": 1024,
+      "medianMs": 0.1302,
+      "minMs": 0.0523,
+      "maxMs": 0.8037,
+      "allOk": true
+    },
+    {
+      "operation": "ml-dsa-65-verify",
+      "payloadBytes": 1024,
+      "medianMs": 0.0409,
+      "minMs": 0.0395,
+      "maxMs": 0.5342,
+      "allOk": true
+    },
+    {
+      "operation": "hybrid-sign",
+      "payloadBytes": 1024,
+      "medianMs": 0.1392,
+      "minMs": 0.0615,
+      "maxMs": 0.966,
+      "allOk": true
+    },
+    {
+      "operation": "hybrid-verify",
+      "payloadBytes": 1024,
+      "medianMs": 0.0641,
+      "minMs": 0.0612,
+      "maxMs": 0.5265,
+      "allOk": true
+    },
+    {
+      "operation": "ed25519-sign",
+      "payloadBytes": 32768,
+      "medianMs": 0.0481,
+      "minMs": 0.0455,
+      "maxMs": 0.4012,
+      "allOk": true
+    },
+    {
+      "operation": "ed25519-verify",
+      "payloadBytes": 32768,
+      "medianMs": 0.0409,
+      "minMs": 0.0403,
+      "maxMs": 0.348,
+      "allOk": true
+    },
+    {
+      "operation": "ml-dsa-65-sign",
+      "payloadBytes": 32768,
+      "medianMs": 0.1665,
+      "minMs": 0.09,
+      "maxMs": 0.8965,
+      "allOk": true
+    },
+    {
+      "operation": "ml-dsa-65-verify",
+      "payloadBytes": 32768,
+      "medianMs": 0.0795,
+      "minMs": 0.0767,
+      "maxMs": 0.4574,
+      "allOk": true
+    },
+    {
+      "operation": "hybrid-sign",
+      "payloadBytes": 32768,
+      "medianMs": 0.2173,
+      "minMs": 0.1365,
+      "maxMs": 4.7626,
+      "allOk": true
+    },
+    {
+      "operation": "hybrid-verify",
+      "payloadBytes": 32768,
+      "medianMs": 0.1231,
+      "minMs": 0.1181,
+      "maxMs": 0.8693,
+      "allOk": true
+    }
+  ],
+  "summary": [
+    {
+      "payloadBytes": 64,
+      "signRatio": 17,
+      "verifyRatio": 1.9
+    },
+    {
+      "payloadBytes": 1024,
+      "signRatio": 15.1,
+      "verifyRatio": 1.9
+    },
+    {
+      "payloadBytes": 32768,
+      "signRatio": 3.5,
+      "verifyRatio": 1.9
+    }
+  ]
+}

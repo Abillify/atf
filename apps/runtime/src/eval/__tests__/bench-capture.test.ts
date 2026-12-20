@@ -202,6 +202,115 @@ describe("captureBenchCase", () => {
   });
 });
 
+describe("captureBenchCase — fromAttribution (WS25-T08)", () => {
+  /** A looping run: the same tool called three times. */
+  function loopingTrace(): DebugTrace {
+    return trace({
+      nodes: [
+        node({
+          tool_calls: [
+            { id: "t1", name: "crm/lookup", arguments: { id: 1 }, result: null, is_error: false, called_at: "2026-10-20T10:00:01.000Z" },
+            { id: "t2", name: "crm/lookup", arguments: { id: 1 }, result: null, is_error: false, called_at: "2026-10-20T10:00:02.000Z" },
+            { id: "t3", name: "crm/lookup", arguments: { id: 1 }, result: null, is_error: false, called_at: "2026-10-20T10:00:03.000Z" },
+          ],
+          diagnostics: [
+            { at: "2026-10-20T10:00:03.500Z", level: "warn", code: "tool_loop_blocked", message: "loop guard fired" },
+          ],
+        }),
+      ],
+    });
+  }
+
+  it("tool_loop caps each tool at the observed call count", () => {
+    const result = captureBenchCase(loopingTrace(), { fromAttribution: "tool_loop" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const assertions = result.captured.benchCase.assert ?? [];
+    expect(assertions).toContainEqual({ type: "toolCalled", name: "crm/lookup", max: 3 });
+    // The loop's own diagnostic codes are asserted even though the run hit them.
+    expect(assertions).toContainEqual({ type: "noDiagnostic", code: "tool_loop_blocked" });
+    expect(result.captured.comment).toContain("failure class tool_loop");
+    expect(result.captured.comment).toContain("fail until the flow is fixed");
+  });
+
+  it("context_truncation asserts noDiagnostic for its defining codes, hit or not", () => {
+    const result = captureBenchCase(
+      trace({
+        nodes: [
+          node({
+            diagnostics: [
+              { at: "2026-10-20T10:00:01.000Z", level: "error", code: "llm_output_length_limit", message: "cut off" },
+            ],
+          }),
+        ],
+      }),
+      { fromAttribution: "context_truncation" },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const codes = (result.captured.benchCase.assert ?? [])
+      .filter((a) => a.type === "noDiagnostic")
+      .map((a) => (a as { code: string }).code);
+    // The code the failing run DID hit is asserted too — the case must fail
+    // until the flow is fixed. And it comes first, never dropped by the cap.
+    expect(codes[0]).toBe("llm_output_length_limit");
+    expect(codes).toContain("context_truncated");
+    expect(codes).toContain("context_length_retry");
+  });
+
+  it("retrieval_miss pins the search call the failing run recorded", () => {
+    const result = captureBenchCase(
+      trace({
+        nodes: [
+          node({
+            tool_calls: [
+              { id: "t1", name: "retrieval/docs", arguments: { q: "x" }, result: { chunks: [] }, is_error: false, called_at: "2026-10-20T10:00:01.000Z" },
+            ],
+          }),
+        ],
+      }),
+      { fromAttribution: "retrieval_miss" },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const assertions = result.captured.benchCase.assert ?? [];
+    expect(assertions).toContainEqual({ type: "toolCalled", name: "retrieval/docs" });
+    // retrieval_miss has no diagnostic signature — nothing is invented.
+    expect(assertions.some((a) => a.type === "noDiagnostic" && (a as { code: string }).code.startsWith("retrieval"))).toBe(false);
+  });
+
+  it("retrieval_miss without a recorded search call warns instead of inventing one", () => {
+    // The class can fire on unresolved citation markers alone.
+    const result = captureBenchCase(trace(), { fromAttribution: "retrieval_miss" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.warnings.join("\n")).toContain("recorded no search tool call");
+  });
+
+  it("the personal-data rules are unchanged for targeted capture", () => {
+    const result = captureBenchCase(
+      trace({ input_messages: [{ role: "user", content: "Mail john@example.com the report" }] }),
+      { fromAttribution: "tool_error" },
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toContain("contains personal data");
+    expect(result.error).toContain("--allow-raw");
+  });
+
+  it("rejected wins over fromAttribution — a rejection captures the rejection", () => {
+    const result = captureBenchCase(trace(), {
+      fromAttribution: "tool_loop",
+      rejected: { rating: "down", reasons: ["wrong_data"], comments: [], votes: 1 },
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.captured.benchCase.id).toStartWith("rejected-");
+    // No tool_loop ceiling on a rejection case.
+    expect((result.captured.benchCase.assert ?? []).some((a) => "max" in a)).toBe(false);
+  });
+});
+
 describe("renderBenchFile / appendCapturedCases", () => {
   function captured(id: string, executionId: string) {
     const result = captureBenchCase(

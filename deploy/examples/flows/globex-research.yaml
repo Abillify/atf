@@ -1,0 +1,21 @@
+# Template instance (ADR 0075) with a `patches` block: parameters cover the
+# declared per-customer knobs; a patch reaches into an expanded node the
+# template does not expose as a parameter. Patches deep-merge objects (arrays
+# replace, `null` deletes a key) and must name a node the expansion produced —
+# an unknown node id fails the load.
+
+id: globex-research
+name: Globex Research Assistant
+metadata:
+  version: 1.0.0
+extends:
+  template: research-assistant@^1.0
+  params:
+    collection: globex_policies
+    tone: formal
+patches:
+  retrieve:
+    config:
+      # Globex only trusts strong matches; `minScore` is deliberately not a
+      # template parameter because no other customer needs it.
+      minScore: 0.45

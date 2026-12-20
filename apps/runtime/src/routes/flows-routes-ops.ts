@@ -21,6 +21,7 @@ import type { Hono } from "hono";
 import type { FlowsContext } from "./flows-context.js";
 import type { FlowWriteRequest } from "./flows-shared.js";
 import * as flowsShared from "./flows-shared.js";
+import { guardTemplateInstanceWrite } from "./flow-write-template-guard.js";
 
 export function registerFlowOpsRoutes(router: Hono, fc: FlowsContext): void {
   // -------------------------------------------------------------------------
@@ -93,6 +94,15 @@ export function registerFlowOpsRoutes(router: Hono, fc: FlowsContext): void {
           : DEFAULT_MAX_COST_USD,
       ),
     );
+    // A simulation runs the draft against real snapshots without going through
+    // execution admission, so the information-flow policy is checked here.
+    const refusal = fc.ifcRefusal(rec.draft);
+    if (refusal !== undefined) {
+      return ctx.json(
+        { error: { message: refusal, type: "information_flow_violation" } },
+        400,
+      );
+    }
 
     try {
       const report = await simulateFlow(
@@ -167,6 +177,17 @@ export function registerFlowOpsRoutes(router: Hono, fc: FlowsContext): void {
       );
     }
     try {
+      const target = (await fc.store.listVersions(id)).find(
+        (v) => v.version === body.version,
+      );
+      const refusal =
+        target !== undefined ? fc.ifcRefusal(target.definition) : undefined;
+      if (refusal !== undefined) {
+        return ctx.json(
+          { error: { message: refusal, type: "information_flow_violation" } },
+          400,
+        );
+      }
       const record = await fc.store.rollback(id, body.version, actor.name);
       await fc.dbSource?.refresh();
       // A rollback re-publishes online, keeping a same-id file flow shadowed —
@@ -338,32 +359,8 @@ export function registerFlowOpsRoutes(router: Hono, fc: FlowsContext): void {
         throw err;
       }
 
-      // Req. 22.3: validate before writing.
-      const validation = validateFlow(
-        fc.expandForValidation(req.definition),
-        fc.knownToolIds,
-      );
-      if (!validation.valid) {
-        return ctx.json(
-          {
-            error: {
-              message:
-                "Flow definition failed validation and cannot be written.",
-              type: "invalid_request_error",
-            },
-            validation,
-          },
-          400,
-        );
-      }
-
-      // Include-aware split (see flow-parser/normalize.ts's $includeOrigins):
-      // when the incoming definition was composed via `$include.subflows`,
-      // write each sub-flow's nodes/edges back to the file they came from
-      // instead of flattening them into the parent — a no-op for the
-      // overwhelming majority of flows, which don't use includes at all.
-      // Read the current file once: it serves both the conflict check below and
-      // the comment-preserving merge further down.
+      // Read the current file once: it serves the template-instance guard
+      // below, the conflict check and the comment-preserving merge further down.
       let currentContent: string | null = null;
       try {
         currentContent = await fs.promises.readFile(targetPath, "utf-8");
@@ -386,11 +383,77 @@ export function registerFlowOpsRoutes(router: Hono, fc: FlowsContext): void {
         }
       }
 
-      // Split the definition AS SUBMITTED (source form, schema-checked above via
-      // its expansion) so sub-flow files keep their shortcuts/variables too.
-      let definitionToWrite: unknown = req.definition;
+      // ADR 0075 decision 8: a file whose current content (or submission)
+      // extends a template must never receive the expansion back — the Studio
+      // edits the instance, not the expansion. Node/edge changes are refused
+      // with 409 ("edit the template or add a patch"); the instance's own
+      // metadata, variables, nodeDefaults, extends.params and patches stay
+      // editable and are what gets written.
+      const templateGuard = guardTemplateInstanceWrite(
+        fc.flowsDir,
+        existingFile ?? `${req.id}.${format}`,
+        req.definition,
+        existingParent,
+      );
+      if (templateGuard.kind === "blocked") {
+        return ctx.json(
+          {
+            error: {
+              message: templateGuard.message,
+              type:
+                templateGuard.status === 409
+                  ? "conflict_error"
+                  : "invalid_request_error",
+            },
+          },
+          templateGuard.status,
+        );
+      }
+
+      // Req. 22.3: validate before writing — for an accepted template-instance
+      // write the expansion of the instance (the submission itself is the
+      // instance form or the expanded canvas, neither of which validates as a
+      // standalone flow the way the file's expansion does), otherwise the
+      // definition as submitted.
+      const validation = validateFlow(
+        fc.expandForValidation(
+          templateGuard.kind === "instance-write"
+            ? templateGuard.expanded
+            : req.definition,
+        ),
+        fc.knownToolIds,
+      );
+      if (!validation.valid) {
+        return ctx.json(
+          {
+            error: {
+              message:
+                "Flow definition failed validation and cannot be written.",
+              type: "invalid_request_error",
+            },
+            validation,
+          },
+          400,
+        );
+      }
+
+      // Include-aware split (see flow-parser/normalize.ts's $includeOrigins):
+      // when the incoming definition was composed via `$include.subflows`,
+      // write each sub-flow's nodes/edges back to the file they came from
+      // instead of flattening them into the parent — a no-op for the
+      // overwhelming majority of flows, which don't use includes at all.
+      // A template-instance write replaces the whole content with the
+      // instance form and never splits.
+      let definitionToWrite: unknown =
+        templateGuard.kind === "instance-write"
+          ? templateGuard.content
+          : req.definition;
       const submitted = req.definition as FlowDefinition;
-      if (Array.isArray(submitted.nodes) && Array.isArray(submitted.edges)) {
+      if (
+        templateGuard.kind !== "instance-write" &&
+        Array.isArray(submitted.nodes) &&
+        Array.isArray(submitted.edges)
+      ) {
         const origins = flowsShared.parseIncludeOrigins(submitted);
         if (origins !== undefined) {
           try {

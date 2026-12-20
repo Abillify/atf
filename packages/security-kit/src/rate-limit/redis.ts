@@ -137,6 +137,17 @@ export interface LazyRedisBackendOptions {
   onError?: (err: unknown) => void;
   /** Called once after the client connects successfully. */
   onConnect?: () => void;
+  /**
+   * Loader for the `redis` package. The kit keeps no dependency on it, so the
+   * default bare `import("redis")` resolves relative to THIS file — which
+   * fails in container images that install app dependencies into the app's
+   * own `node_modules` (e.g. the Gate image, where `redis` lives under
+   * `apps/gate/node_modules` and is unreachable from
+   * `packages/security-kit`). Services in that layout must pass a thunk
+   * defined in their own code — `importRedis: () => import("redis")` — so
+   * resolution starts at the caller's module URL instead.
+   */
+  importRedis?: () => Promise<unknown>;
 }
 
 export interface LazyRedisRateLimitBackend extends RateLimitBackend {
@@ -152,7 +163,9 @@ export interface LazyRedisRateLimitBackend extends RateLimitBackend {
  *
  * The `redis` package is imported dynamically by name so the kit itself keeps
  * no dependency on it; services that set a Redis URL must install it
- * (`bun add redis` / it ships in their image).
+ * (`bun add redis` / it ships in their image) — and in monorepo container
+ * images where the dependency resolves only from the app's own
+ * `node_modules`, pass {@link LazyRedisBackendOptions.importRedis}.
  */
 export function createLazyRedisRateLimitBackend(
   options: LazyRedisBackendOptions,
@@ -168,7 +181,9 @@ export function createLazyRedisRateLimitBackend(
         const redisName = "redis";
         let redisMod: RedisModuleLike;
         try {
-          redisMod = (await import(redisName)) as unknown as RedisModuleLike;
+          redisMod = (await (options.importRedis
+            ? options.importRedis()
+            : import(redisName))) as unknown as RedisModuleLike;
         } catch {
           throw new Error(
             `A Redis rate limit backend is configured but the "${redisName}" package is not installed. Install it with: bun add redis`,

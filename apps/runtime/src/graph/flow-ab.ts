@@ -28,6 +28,7 @@ import { z } from "zod";
 import type { FlowDefinition } from "../types/flow.js";
 import type { Logger } from "../observability/logger.js";
 import { parseFlowFile, resolveConfigFile } from "../util/parse-flow-file.js";
+import { versionedFlowId } from "./versioned-flow-id.js";
 
 const EXPERIMENTS_FILE = "experiments";
 
@@ -214,10 +215,6 @@ export interface AbManager {
   resolveVersioned(id: string): FlowDefinition | undefined;
   /** Reloads policy + re-resolves version definitions. */
   reload(): Promise<void>;
-}
-
-export function versionedFlowId(flow: string, version: number): string {
-  return `${flow}@${version}`;
 }
 
 interface ExperimentState {

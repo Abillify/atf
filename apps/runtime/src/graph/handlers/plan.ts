@@ -114,7 +114,11 @@ function account(
   node: FlowNode,
   llm: LlmConfig,
   prompt: string,
-  answer: { text: string; usage?: { inputTokens?: number; outputTokens?: number } },
+  answer: {
+    text: string;
+    usage?: { inputTokens?: number; outputTokens?: number };
+    finishReason?: string;
+  },
 ): void {
   // Local providers often report no usage.
   const count = (reported: number | undefined, text: string): number =>
@@ -130,7 +134,13 @@ function account(
   runtime.setGenAiAttributes?.(
     node.id,
     { provider: llm.provider, model: llm.model, operation: "chat" },
-    { inputTokens: promptTokens, outputTokens: completionTokens },
+    {
+      inputTokens: promptTokens,
+      outputTokens: completionTokens,
+      ...(answer.finishReason !== undefined
+        ? { finishReasons: [answer.finishReason] }
+        : {}),
+    },
   );
   const cost = estimateCost(
     llm.provider,

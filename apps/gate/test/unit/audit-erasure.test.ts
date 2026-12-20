@@ -141,11 +141,8 @@ describe("AuditSink · sink-level redaction (Req 2.8)", () => {
       type: "tool_call",
       meta: { query: { bindings: ["alice@example.com"] } },
     });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    const meta = parsedLines(config.file as string)[0]?.meta as Record<
-      string,
-      Record<string, unknown>
-    >;
+    const lines = await waitForParsedLines(config.file as string, 1);
+    const meta = lines[0]?.meta as Record<string, Record<string, unknown>>;
     expect(meta.query?.bindings).toEqual(["alice@example.com"]);
   });
 
@@ -157,8 +154,8 @@ describe("AuditSink · sink-level redaction (Req 2.8)", () => {
     const bus = new MonitorBus(10);
     sink.attach(bus);
     bus.publish({ type: "tool_call", meta: { kept: 1 } });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    const meta = parsedLines(config.file as string)[0]?.meta as Record<string, unknown>;
+    const lines = await waitForParsedLines(config.file as string, 1);
+    const meta = lines[0]?.meta as Record<string, unknown>;
     expect(meta).toEqual({ kept: 1 });
   });
 });

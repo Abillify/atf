@@ -1,6 +1,6 @@
 {
   "name": "@atf/extract",
-  "version": "0.39.0",
+  "version": "0.40.0",
   "private": true,
   "description": "Document-to-Markdown extraction service: PDF, Word, Excel and image formats to the canonical atf-extract contract, with direct Search ingest",
   "author": "Abillify Technology GmbH <info@abillify.me>",
@@ -20,7 +20,7 @@
   },
   "engines": {
     "bun": ">=1.4.4 <2",
-    "node": ">=26.12.1 <27"
+    "node": ">=26.15.1 <27"
   },
   "dependencies": {
     "@atf/canonical-json": "workspace:1.0.1",

@@ -36,6 +36,7 @@ import {
   renderEvidenceBundleMarkdown,
 } from "../observability/evidence-bundle.js";
 import type { Ed25519EvidenceKey } from "../observability/evidence-key.js";
+import type { MlDsaEvidenceKey } from "../observability/evidence-key-pq.js";
 import {
   createOperatorAuthorizer,
   type OperatorAuthorizer,
@@ -58,6 +59,12 @@ export interface ExplainRouterDeps {
    * `evidenceBundleSecret`.
    */
   evidenceBundleKey?: Ed25519EvidenceKey;
+  /**
+   * Post-quantum companion key (`EVIDENCE_PQ_SIGNING_KEY`, ADR 0080). When set
+   * alongside `evidenceBundleKey`, bundles gain the additive `signatures[]`
+   * envelope; unset leaves them byte-identical. Ignored on the HMAC path.
+   */
+  evidenceBundlePqKey?: MlDsaEvidenceKey;
   /**
    * HMAC secret for signing `GET /monitoring/explain/:executionId/bundle`. Falls
    * back to `AUDIT_ANCHOR_SECRET` when unset (see the route handler) so a
@@ -202,7 +209,12 @@ export function createExplainRouter(deps: ExplainRouterDeps): Hono {
         ? { auditAnchor: auditAnchorStatus }
         : {}),
     });
-    const signed = signEvidenceBundle(bundle, signingKey);
+    const signed = signEvidenceBundle(
+      bundle,
+      signingKey,
+      // PQ envelope only alongside an Ed25519 key — the HMAC path never gets it.
+      typeof signingKey === "string" ? undefined : deps.evidenceBundlePqKey,
+    );
 
     if (ctx.req.query("format") === "markdown") {
       const markdown = renderEvidenceBundleMarkdown(signed);

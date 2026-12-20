@@ -640,9 +640,9 @@ export function checkProductionReadiness(
   if (isProd && autopilotActive && config.autopilotRequireApproval === false) {
     warnings.push(
       "AUTOPILOT_REQUIRE_APPROVAL=false in production — the Continuous Safety & Quality " +
-        "Autopilot may automatically PUBLISH new flow versions (prompt/model changes) without " +
-        "human review, subject only to the judge≠candidate self-grading guard and the " +
-        `drift-guard cap (${config.autopilotMaxAutoPromotionsPerWindow ?? 3} promotions / ` +
+        "Autopilot may automatically route canary traffic to new flow versions (prompt/model changes) without " +
+        "human review, subject only to the signed release gate, the judge≠candidate self-grading guard and the " +
+        `drift-guard cap (${config.autopilotMaxAutoPromotionsPerWindow ?? 3} canary releases / ` +
         `${Math.round((config.autopilotDriftWindowMs ?? 86_400_000) / 3_600_000)}h). ` +
         "Confirm this is intentional; the safer default is to leave AUTOPILOT_REQUIRE_APPROVAL unset " +
         "(or true) and promote manually via POST /optimizer/runs/:id/promote after reviewing each recommendation.",

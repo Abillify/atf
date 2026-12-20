@@ -52,6 +52,7 @@ function makeFakeOptimizer(): FlowOptimizer & {
   return {
     started,
     runs,
+    setCandidateRelease() {},
     nextStatus: "done" as OptimizationRun["status"],
     start(config) {
       started.push(config);

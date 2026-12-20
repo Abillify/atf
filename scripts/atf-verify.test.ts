@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -25,6 +25,7 @@ import {
   parseEvidenceSigningKey,
   type Ed25519EvidenceKey,
 } from "../apps/runtime/src/observability/evidence-key.ts";
+import { parseEvidencePqSigningKey } from "../apps/runtime/src/observability/evidence-key-pq.ts";
 import {
   buildEvidenceBundle,
   signEvidenceBundle,
@@ -63,11 +64,31 @@ import {
   buildFlowAibom,
   signFlowAibom,
 } from "../apps/runtime/src/compliance/aibom.ts";
+import {
+  buildReferencePackManifest,
+  referencePackContentDigest,
+  signReferencePackManifest,
+} from "../apps/runtime/src/compliance/reference-pack.ts";
+import { proveFlow } from "../apps/runtime/src/compliance/ifc/prove-flow.ts";
+import {
+  ifcProofContentDigest,
+  signIfcProof,
+} from "../apps/runtime/src/compliance/ifc/sign.ts";
+import {
+  serializeOscalSignatureFile,
+  signOscalDocument,
+} from "../apps/runtime/src/compliance/oscal/sign.ts";
+import { atfOscalUuid } from "../apps/runtime/src/compliance/oscal/uuid.ts";
+import type { IfcProof } from "../apps/runtime/src/compliance/ifc/analyze.ts";
 import { computeFlowDigest } from "../apps/runtime/src/graph/flow-revision.ts";
 
 const CLI = join(import.meta.dir, "atf-verify.ts");
 // A fixed 32-byte Ed25519 seed (base64) so the kid is deterministic.
 const SEED_B64 = Buffer.alloc(32, 7).toString("base64");
+// A fixed ML-DSA-65 seed (bytes 200-i) for the post-quantum fixtures (ADR 0080).
+const PQ_SEED_B64 = Buffer.from(
+  Array.from({ length: 32 }, (_, i) => 200 - i),
+).toString("base64");
 
 function fixturePayload(receiptId: string): DecisionReceiptPayload {
   return {
@@ -398,7 +419,7 @@ describe("atf-verify CLI", () => {
     const r1 = await runCli([]);
     expect(r1.exit).toBe(2);
     expect(r1.stderr).toContain(
-      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom or --c2pa is required",
+      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom, --reference-pack, --ifc-proof, --oscal or --c2pa is required",
     );
     const a = await makeArtifacts("r-usage");
     const r2 = await runCli(["--receipt", a.receiptPath, "--jwks", "/nope/x"]);
@@ -410,6 +431,24 @@ describe("atf-verify CLI", () => {
     const r4 = await runCli(["--bundle", "/nope/b", "--check-sources", "/nope/s"]);
     expect(r4.exit).toBe(2);
     expect(r4.stderr).toContain("--check-sources is only valid with --receipt");
+    // --require-pq (ADR 0080) is limited to the eight hybrid-capable modes:
+    // the SCITT receipt, policy proof, citation impact and C2PA have no
+    // hybrid envelope, and a chain-only audit export carries no anchor
+    // signature to enforce.
+    const requirePqUsage = [
+      ["--receipt", a.receiptPath],
+      ["--policy-proof", "/nope/p"],
+      ["--citation-impact", "/nope/c"],
+      ["--c2pa", "/nope/i.jpg"],
+      ["--audit-export", "/nope/a.jsonl"],
+    ];
+    for (const argv of requirePqUsage) {
+      const rq = await runCli([...argv, "--require-pq"]);
+      expect(rq.exit).toBe(2);
+      expect(rq.stderr).toContain(
+        "--require-pq is only valid with --bundle, --erasure-receipt",
+      );
+    }
   });
 
   // -------------------------------------------------------------------------
@@ -827,13 +866,22 @@ interface BundleArtifacts {
 }
 
 /** Build and sign an Ed25519 Evidence Bundle and write the bundle JSON plus
- * the evidence JWKS a holder would download. */
-async function makeBundleArtifacts(executionId: string): Promise<BundleArtifacts> {
+ * the evidence JWKS a holder would download. With `pq` the bundle carries the
+ * hybrid ML-DSA-65 envelope too (ADR 0080, WS27-T09) and the JWKS publishes
+ * the AKP entry as the runtime JWKS does. */
+async function makeBundleArtifacts(
+  executionId: string,
+  pq = false,
+): Promise<BundleArtifacts> {
   const key = parseEvidenceSigningKey(SEED_B64);
   if (key === undefined) throw new Error("fixture: evidence key parse failed");
+  const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+  if (pq && pqKey === undefined)
+    throw new Error("fixture: PQ key parse failed");
   const signed = signEvidenceBundle(
     buildEvidenceBundle(fixtureCard(executionId), { now: () => 1_767_225_600_000 }),
     key,
+    pq ? pqKey : undefined,
   );
   const dir = await mkdtemp(join(tmpdir(), "atf-verify-bundle-"));
   const bundlePath = join(dir, "bundle.json");
@@ -842,7 +890,12 @@ async function makeBundleArtifacts(executionId: string): Promise<BundleArtifacts
   await writeFile(
     jwksPath,
     JSON.stringify({
-      keys: [{ ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" }],
+      keys: [
+        { ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" },
+        ...(pq && pqKey !== undefined
+          ? [{ ...pqKey.jwk, kid: pqKey.kid, use: "sig" }]
+          : []),
+      ],
     }),
   );
   return { dir, bundlePath, jwksPath, kid: key.kid, signed };
@@ -915,6 +968,48 @@ describe("atf-verify --bundle", () => {
     expect(r.stderr).toContain('no JWKS key with kid "unknown-kid"');
   });
 
+  it("accepts --require-pq on a hybrid bundle (exit 0, ADR 0080)", async () => {
+    const a = await makeBundleArtifacts("exec-bundle-pq", true);
+    const r = await runCli([
+      "--bundle",
+      a.bundlePath,
+      "--jwks",
+      a.jwksPath,
+      "--require-pq",
+    ]);
+    expect(r.exit).toBe(0);
+    expect(r.stdout).toContain("RESULT: VALID");
+  });
+
+  it("fails --require-pq on an Ed25519-only bundle (exit 1)", async () => {
+    const a = await makeBundleArtifacts("exec-bundle-pq-absent");
+    const r = await runCli([
+      "--bundle",
+      a.bundlePath,
+      "--jwks",
+      a.jwksPath,
+      "--require-pq",
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+    expect(r.stderr).toContain("post-quantum signature required but absent");
+  });
+
+  it("fails a hybrid bundle whose JWKS lacks the PQ key (exit 1)", async () => {
+    const a = await makeBundleArtifacts("exec-bundle-pq-nokey", true);
+    // Strip the AKP entry: a present PQ signature without a PQ key to check
+    // it against is an error, never a downgrade to Ed25519-only.
+    const jwks = JSON.parse(await readFile(a.jwksPath, "utf8")) as {
+      keys: Array<{ kty?: string }>;
+    };
+    jwks.keys = jwks.keys.filter((k) => k.kty !== "AKP");
+    const jwksPath = join(a.dir, "jwks-no-akp.json");
+    await writeFile(jwksPath, JSON.stringify(jwks));
+    const r = await runCli(["--bundle", a.bundlePath, "--jwks", jwksPath]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+  });
+
   it("rejects mode-flag misuse (exit 2)", async () => {
     const a = await makeBundleArtifacts("exec-bundle-modes");
     const both = await runCli([
@@ -962,7 +1057,10 @@ function fixtureErasurePayload(receiptId: string): ErasureReceiptPayload {
   };
 }
 
-async function makeErasureArtifacts(label: string): Promise<{
+async function makeErasureArtifacts(
+  label: string,
+  pq = false,
+): Promise<{
   dir: string;
   receiptId: string;
   receiptPath: string;
@@ -974,18 +1072,31 @@ async function makeErasureArtifacts(label: string): Promise<{
   const receiptId = fixtureReceiptId(label);
   const key = ed25519ReceiptKey(SEED_B64);
   if (key === undefined) throw new Error("fixture signing key missing");
-  const envelope = signReceipt(fixtureErasurePayload(receiptId), key);
+  const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+  if (pq && pqKey === undefined)
+    throw new Error("fixture PQ signing key missing");
+  const envelope = signReceipt(
+    fixtureErasurePayload(receiptId),
+    key,
+    pq ? pqKey : undefined,
+  );
   const receiptPath = join(dir, "receipt.json");
   await writeFile(receiptPath, JSON.stringify(envelope));
   // The Ed25519 receipt kid is the same thumbprint as the evidence key, so a
-  // single-key evidence JWKS verifies the receipt.
+  // single-key evidence JWKS verifies the receipt. With pq the post-quantum
+  // AKP entry (ADR 0080, WS27-T09) is published too, as the runtime JWKS does.
   const evidenceKey = parseEvidenceSigningKey(SEED_B64);
   if (evidenceKey === undefined) throw new Error("fixture JWKS key missing");
   const jwksPath = join(dir, "jwks.json");
   await writeFile(
     jwksPath,
     JSON.stringify({
-      keys: [{ ...evidenceKey.jwk, kid: evidenceKey.kid, alg: "EdDSA", use: "sig" }],
+      keys: [
+        { ...evidenceKey.jwk, kid: evidenceKey.kid, alg: "EdDSA", use: "sig" },
+        ...(pq && pqKey !== undefined
+          ? [{ ...pqKey.jwk, kid: pqKey.kid, use: "sig" }]
+          : []),
+      ],
     }),
   );
   return { dir, receiptId, receiptPath, jwksPath, kid: evidenceKey.kid, envelope };
@@ -1063,6 +1174,53 @@ describe("atf-verify --erasure-receipt", () => {
     expect(r.exit).toBe(1);
     expect(r.stdout).toContain("RESULT: INVALID");
     expect(r.stderr).toContain("signature does not verify against this key");
+  });
+
+  it("accepts --require-pq on a hybrid receipt (exit 0, ADR 0080)", async () => {
+    const a = await makeErasureArtifacts("erasure-pq", true);
+    const r = await runCli([
+      "--erasure-receipt",
+      a.receiptPath,
+      "--jwks",
+      a.jwksPath,
+      "--require-pq",
+    ]);
+    expect(r.exit).toBe(0);
+    expect(r.stdout).toContain("RESULT: VALID");
+  });
+
+  it("fails --require-pq on an Ed25519-only receipt (exit 1)", async () => {
+    const a = await makeErasureArtifacts("erasure-pq-absent");
+    const r = await runCli([
+      "--erasure-receipt",
+      a.receiptPath,
+      "--jwks",
+      a.jwksPath,
+      "--require-pq",
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+    expect(r.stderr).toContain("post-quantum signature required but absent");
+  });
+
+  it("fails a hybrid receipt whose JWKS lacks the PQ key (exit 1)", async () => {
+    const a = await makeErasureArtifacts("erasure-pq-nokey", true);
+    // Strip the AKP entry: a present PQ signature without a PQ key to check
+    // it against is an error, never a downgrade to Ed25519-only.
+    const jwks = JSON.parse(await readFile(a.jwksPath, "utf8")) as {
+      keys: Array<{ kty?: string }>;
+    };
+    jwks.keys = jwks.keys.filter((k) => k.kty !== "AKP");
+    const jwksPath = join(a.dir, "jwks-no-akp.json");
+    await writeFile(jwksPath, JSON.stringify(jwks));
+    const r = await runCli([
+      "--erasure-receipt",
+      a.receiptPath,
+      "--jwks",
+      jwksPath,
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
   });
 
   it("fails on a schema-invalid payload even with a valid signature (exit 1)", async () => {
@@ -1161,7 +1319,10 @@ describe("atf-verify --erasure-receipt", () => {
   });
 });
 
-async function makeReleaseArtifacts(label: string): Promise<{
+async function makeReleaseArtifacts(
+  label: string,
+  pq = false,
+): Promise<{
   dir: string;
   receiptPath: string;
   jwksPath: string;
@@ -1171,6 +1332,9 @@ async function makeReleaseArtifacts(label: string): Promise<{
   const dir = await mkdtemp(join(tmpdir(), "atf-verify-release-"));
   const key = parseEvidenceSigningKey(SEED_B64);
   if (key === undefined) throw new Error("fixture signing key missing");
+  const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+  if (pq && pqKey === undefined)
+    throw new Error("fixture PQ signing key missing");
   const receipt = signReleaseReceipt(
     buildReleaseReceipt({
       flowId: `flow-${label}`,
@@ -1184,6 +1348,7 @@ async function makeReleaseArtifacts(label: string): Promise<{
       createdAt: "2026-02-22T12:00:00.000Z",
     }),
     key,
+    pq ? pqKey : undefined,
   );
   const receiptPath = join(dir, "release-receipt.json");
   await writeFile(receiptPath, JSON.stringify(receipt));
@@ -1191,7 +1356,12 @@ async function makeReleaseArtifacts(label: string): Promise<{
   await writeFile(
     jwksPath,
     JSON.stringify({
-      keys: [{ ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" }],
+      keys: [
+        { ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" },
+        ...(pq && pqKey !== undefined
+          ? [{ ...pqKey.jwk, kid: pqKey.kid, use: "sig" }]
+          : []),
+      ],
     }),
   );
   return { dir, receiptPath, jwksPath, kid: key.kid, receipt };
@@ -1261,6 +1431,55 @@ describe("atf-verify --release-receipt", () => {
     expect(r.exit).toBe(1);
     expect(r.stdout).toContain("RESULT: INVALID");
     expect(r.stderr).toContain("signature does not verify against this key");
+  });
+
+  it("accepts --require-pq on a hybrid release receipt (exit 0, ADR 0080)", async () => {
+    const a = await makeReleaseArtifacts("release-pq", true);
+    const r = await runCli([
+      "--release-receipt",
+      a.receiptPath,
+      "--jwks",
+      a.jwksPath,
+      "--require-pq",
+    ]);
+    expect(r.exit).toBe(0);
+    expect(r.stdout).toContain("RESULT: VALID");
+  });
+
+  it("fails --require-pq on an Ed25519-only release receipt (exit 1)", async () => {
+    const a = await makeReleaseArtifacts("release-pq-absent");
+    const r = await runCli([
+      "--release-receipt",
+      a.receiptPath,
+      "--jwks",
+      a.jwksPath,
+      "--require-pq",
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+    expect(r.stderr).toContain(
+      "hybrid signature envelope does not verify against these keys",
+    );
+  });
+
+  it("fails a hybrid release receipt whose JWKS lacks the PQ key (exit 1)", async () => {
+    const a = await makeReleaseArtifacts("release-pq-nokey", true);
+    // Strip the AKP entry: a present PQ signature without a PQ key to check
+    // it against is an error, never a downgrade to Ed25519-only.
+    const jwks = JSON.parse(await readFile(a.jwksPath, "utf8")) as {
+      keys: Array<{ kty?: string }>;
+    };
+    jwks.keys = jwks.keys.filter((k) => k.kty !== "AKP");
+    const jwksPath = join(a.dir, "jwks-no-akp.json");
+    await writeFile(jwksPath, JSON.stringify(jwks));
+    const r = await runCli([
+      "--release-receipt",
+      a.receiptPath,
+      "--jwks",
+      jwksPath,
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
   });
 
   it("fails on a schema-invalid document even with a valid signature (exit 1)", async () => {
@@ -1360,14 +1579,21 @@ interface AuditArtifacts {
   kid: string;
   records: AuditRecord[];
   key: Ed25519EvidenceKey;
+  /** Post-quantum key of the fixture seed; published in the JWKS only when
+   * the artifacts were built with `pq` (ADR 0080, WS27-T09). */
+  pqKey: NonNullable<ReturnType<typeof parseEvidencePqSigningKey>>;
 }
 
 /**
  * Build an audit-log export the way GET /monitoring/audit/export?format=jsonl
  * serves it (JSONL from InMemoryAuditLog.list(), newest first) plus a JWKS
- * file for anchor verification.
+ * file for anchor verification. With `pq` the JWKS also publishes the AKP
+ * entry, as the runtime JWKS does once a PQ key is configured.
  */
-async function makeAuditArtifacts(label: string): Promise<AuditArtifacts> {
+async function makeAuditArtifacts(
+  label: string,
+  pq = false,
+): Promise<AuditArtifacts> {
   const log = new InMemoryAuditLog();
   for (let i = 0; i < 5; i++) {
     log.record({
@@ -1386,13 +1612,20 @@ async function makeAuditArtifacts(label: string): Promise<AuditArtifacts> {
   await writeFile(exportPath, body);
   const key = parseEvidenceSigningKey(SEED_B64);
   if (key === undefined) throw new Error("fixture signing key missing");
+  const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+  if (pqKey === undefined) throw new Error("fixture PQ signing key missing");
   const jwksPath = join(dir, "jwks.json");
   await writeFile(
     jwksPath,
-    JSON.stringify({ keys: [{ ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" }] }),
+    JSON.stringify({
+      keys: [
+        { ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" },
+        ...(pq ? [{ ...pqKey.jwk, kid: pqKey.kid, use: "sig" }] : []),
+      ],
+    }),
   );
   const records = newestFirst.toReversed();
-  return { dir, exportPath, jwksPath, kid: key.kid, records, key };
+  return { dir, exportPath, jwksPath, kid: key.kid, records, key, pqKey };
 }
 
 describe("atf-verify --audit-export", () => {
@@ -1464,6 +1697,75 @@ describe("atf-verify --audit-export", () => {
     expect(r.exit).toBe(0);
     expect(r.stdout).toContain("RESULT: VALID");
     expect(r.stdout).toContain("anchor:       valid");
+  });
+
+  it("accepts --require-pq on a hybrid anchor (exit 0, ADR 0080)", async () => {
+    const a = await makeAuditArtifacts("anchor-pq", true);
+    const tip = a.records[a.records.length - 1];
+    if (tip === undefined) throw new Error("fixture missing tip");
+    const anchor = signAuditAnchor(tip, a.key, a.pqKey);
+    const anchorPath = join(a.dir, "anchors.jsonl");
+    await writeFile(anchorPath, JSON.stringify(anchor) + "\n");
+    const r = await runCli([
+      "--audit-export",
+      a.exportPath,
+      "--anchor",
+      anchorPath,
+      "--jwks",
+      a.jwksPath,
+      "--require-pq",
+    ]);
+    expect(r.exit).toBe(0);
+    expect(r.stdout).toContain("RESULT: VALID");
+    expect(r.stdout).toContain("anchor:       valid");
+  });
+
+  it("fails --require-pq on an Ed25519-only anchor (exit 1)", async () => {
+    const a = await makeAuditArtifacts("anchor-pq-absent");
+    const tip = a.records[a.records.length - 1];
+    if (tip === undefined) throw new Error("fixture missing tip");
+    const anchor = signAuditAnchor(tip, a.key);
+    const anchorPath = join(a.dir, "anchors.jsonl");
+    await writeFile(anchorPath, JSON.stringify(anchor) + "\n");
+    const r = await runCli([
+      "--audit-export",
+      a.exportPath,
+      "--anchor",
+      anchorPath,
+      "--jwks",
+      a.jwksPath,
+      "--require-pq",
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+    expect(r.stderr).toContain("anchor for record");
+  });
+
+  it("fails a hybrid anchor whose JWKS lacks the PQ key (exit 1)", async () => {
+    const a = await makeAuditArtifacts("anchor-pq-nokey", true);
+    const tip = a.records[a.records.length - 1];
+    if (tip === undefined) throw new Error("fixture missing tip");
+    const anchor = signAuditAnchor(tip, a.key, a.pqKey);
+    const anchorPath = join(a.dir, "anchors.jsonl");
+    await writeFile(anchorPath, JSON.stringify(anchor) + "\n");
+    // Strip the AKP entry: a present PQ signature without a PQ key to check
+    // it against is an error, never a downgrade to Ed25519-only.
+    const jwks = JSON.parse(await readFile(a.jwksPath, "utf8")) as {
+      keys: Array<{ kty?: string }>;
+    };
+    jwks.keys = jwks.keys.filter((k) => k.kty !== "AKP");
+    const jwksPath = join(a.dir, "jwks-no-akp.json");
+    await writeFile(jwksPath, JSON.stringify(jwks));
+    const r = await runCli([
+      "--audit-export",
+      a.exportPath,
+      "--anchor",
+      anchorPath,
+      "--jwks",
+      jwksPath,
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
   });
 
   it("fails when the chain was rewritten after the anchor (exit 1)", async () => {
@@ -1827,6 +2129,222 @@ describe("atf-verify --policy-proof", () => {
   });
 });
 
+// --- atf-verify --ifc-proof (WS23-T09, ADR 0077) ---------------------------
+
+async function makeIfcProofArtifacts(
+  label: string,
+  opts: { gate?: boolean; pq?: boolean } = {},
+): Promise<{
+  dir: string;
+  proofPath: string;
+  jwksPath: string;
+  proof: IfcProof;
+  flowDigest: string;
+}> {
+  const dir = await mkdtemp(join(tmpdir(), "atf-verify-ifc-proof-"));
+  const key = parseEvidenceSigningKey(SEED_B64);
+  if (key === undefined) throw new Error("fixture signing key missing");
+  const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+  if (opts.pq && pqKey === undefined)
+    throw new Error("fixture PQ signing key missing");
+  const flowDef = {
+    id: `acme/ifc-${label}`,
+    name: `acme/ifc-${label}`,
+    dataClasses: ["personal"],
+    nodes: [
+      {
+        id: "answer",
+        type: "llm",
+        llm: { provider: "ollama", model: "local" },
+        tools: ["crm/update"],
+        ...(opts.gate
+          ? { config: { requiresApproval: ["crm/update"] } }
+          : {}),
+      },
+    ],
+    edges: [],
+  } as unknown as FlowDefinition;
+  const flowDigest = computeFlowDigest(flowDef);
+  const proof = signIfcProof(
+    proveFlow({
+      flow: flowDef,
+      flowDigest,
+      tools: [{ id: "crm/update", annotations: { readOnlyHint: false } }],
+      createdAt: "2026-12-18T12:00:00.000Z",
+    }),
+    key,
+    opts.pq ? pqKey : undefined,
+  );
+  const proofPath = join(dir, "ifc-proof.json");
+  await writeFile(proofPath, JSON.stringify(proof));
+  const jwksPath = join(dir, "jwks.json");
+  await writeFile(
+    jwksPath,
+    JSON.stringify({
+      keys: [
+        { ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" },
+        ...(opts.pq && pqKey !== undefined
+          ? [{ ...pqKey.jwk, kid: pqKey.kid, use: "sig" }]
+          : []),
+      ],
+    }),
+  );
+  return { dir, proofPath, jwksPath, proof, flowDigest };
+}
+
+describe("atf-verify --ifc-proof", () => {
+  it("verifies a genuine proof whose verdict is holds (exit 0)", async () => {
+    const a = await makeIfcProofArtifacts("ok", { gate: true });
+    const r = await runCli(["--ifc-proof", a.proofPath, "--jwks", a.jwksPath, "--json"]);
+    expect(r.exit).toBe(0);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      mode: string;
+      verdict: string;
+      signature_valid: boolean;
+      flow_id: string;
+      content_digest: string;
+      flow_digest: string;
+      sinks: Array<{ status: string }>;
+    };
+    expect(report).toMatchObject({
+      valid: true,
+      mode: "ifc-proof",
+      verdict: "holds",
+      signature_valid: true,
+      flow_id: "acme/ifc-ok",
+      flow_digest: a.flowDigest,
+    });
+    // The content digest is the stable binding of WS23-T10: it equals
+    // ifcProofContentDigest of the same document.
+    expect(report.content_digest).toBe(ifcProofContentDigest(a.proof));
+    const text = await runCli(["--ifc-proof", a.proofPath, "--jwks", a.jwksPath]);
+    expect(text.stdout).toContain("RESULT: VALID");
+  });
+
+  it("a genuine proof of a violated flow is not valid (exit 1) but its signature is", async () => {
+    const a = await makeIfcProofArtifacts("bad");
+    const r = await runCli(["--ifc-proof", a.proofPath, "--jwks", a.jwksPath, "--json"]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as { valid: boolean; verdict: string; signature_valid: boolean; violated_count: number; errors: string[] };
+    expect(report).toMatchObject({ valid: false, verdict: "violated", signature_valid: true, violated_count: 1 });
+    expect(report.errors.join(" ")).toContain('verdict is "violated"');
+  });
+
+  it("fails when the verdict was edited after signing (exit 1)", async () => {
+    const a = await makeIfcProofArtifacts("tampered");
+    const tampered = { ...a.proof, verdict: "holds" } as IfcProof;
+    const path = join(a.dir, "tampered.json");
+    await writeFile(path, JSON.stringify(tampered));
+    const r = await runCli(["--ifc-proof", path, "--jwks", a.jwksPath]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+    expect(r.stderr).toContain("signature does not verify against this key");
+  });
+
+  it("binds to a flow digest with --flow-digest (match yes / mismatch no)", async () => {
+    const a = await makeIfcProofArtifacts("bind", { gate: true });
+    const good = await runCli(["--ifc-proof", a.proofPath, "--jwks", a.jwksPath, "--flow-digest", a.flowDigest, "--json"]);
+    expect(good.exit).toBe(0);
+    const g = JSON.parse(good.stdout) as { digest_match: boolean };
+    expect(g.digest_match).toBe(true);
+    const bad = await runCli(["--ifc-proof", a.proofPath, "--jwks", a.jwksPath, "--flow-digest", "sha256:other"]);
+    expect(bad.exit).toBe(1);
+    expect(bad.stdout).toContain("RESULT: INVALID");
+    expect(bad.stderr).toContain("flow digest does not match");
+  });
+
+  it("accepts --require-pq on a hybrid proof (exit 0, ADR 0080)", async () => {
+    const a = await makeIfcProofArtifacts("pq", { gate: true, pq: true });
+    const r = await runCli([
+      "--ifc-proof",
+      a.proofPath,
+      "--jwks",
+      a.jwksPath,
+      "--require-pq",
+    ]);
+    expect(r.exit).toBe(0);
+    expect(r.stdout).toContain("RESULT: VALID");
+  });
+
+  it("fails --require-pq on an Ed25519-only proof (exit 1)", async () => {
+    const a = await makeIfcProofArtifacts("pq-absent", { gate: true });
+    const r = await runCli([
+      "--ifc-proof",
+      a.proofPath,
+      "--jwks",
+      a.jwksPath,
+      "--require-pq",
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+    expect(r.stderr).toContain("post-quantum signature required but absent");
+  });
+
+  it("fails a hybrid proof whose JWKS lacks the PQ key (exit 1)", async () => {
+    const a = await makeIfcProofArtifacts("pq-nokey", { gate: true, pq: true });
+    // Strip the AKP entry: a present PQ signature without a PQ key to check
+    // it against is an error, never a downgrade to Ed25519-only.
+    const jwks = JSON.parse(await readFile(a.jwksPath, "utf8")) as {
+      keys: Array<{ kty?: string }>;
+    };
+    jwks.keys = jwks.keys.filter((k) => k.kty !== "AKP");
+    const jwksPath = join(a.dir, "jwks-no-akp.json");
+    await writeFile(jwksPath, JSON.stringify(jwks));
+    const r = await runCli(["--ifc-proof", a.proofPath, "--jwks", jwksPath]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+  });
+
+  it("rejects an unsigned proof and a wrong schema as input errors (exit 2)", async () => {
+    const a = await makeIfcProofArtifacts("inputs", { gate: true });
+    const { signature: _s, ...unsigned } = a.proof;
+    const unsignedPath = join(a.dir, "unsigned.json");
+    await writeFile(unsignedPath, JSON.stringify(unsigned));
+    const u = await runCli(["--ifc-proof", unsignedPath, "--jwks", a.jwksPath, "--json"]);
+    expect(u.exit).toBe(1);
+    const ur = JSON.parse(u.stdout) as { valid: boolean; signature_valid: boolean; errors: string[] };
+    expect(ur.valid).toBe(false);
+    expect(ur.errors.join(" ")).toContain("not signed");
+    const wrongPath = join(a.dir, "wrong.json");
+    await writeFile(wrongPath, JSON.stringify({ ...a.proof, schema: "atf.something-else" }));
+    const w = await runCli(["--ifc-proof", wrongPath, "--jwks", a.jwksPath]);
+    expect(w.exit).toBe(2);
+    expect(w.stderr).toContain('no "schema" of "atf.ifc-proof/1"');
+  });
+
+  it("rejects a structurally invalid document (unknown class, extra field)", async () => {
+    const a = await makeIfcProofArtifacts("schema", { gate: true });
+    const badClass = { ...a.proof, forbiddenClasses: ["topsecret"] } as unknown as IfcProof;
+    const p1 = join(a.dir, "bad-class.json");
+    await writeFile(p1, JSON.stringify(badClass));
+    const r1 = await runCli(["--ifc-proof", p1, "--jwks", a.jwksPath, "--json"]);
+    expect(r1.exit).toBe(1);
+    const j1 = JSON.parse(r1.stdout) as { errors: string[] };
+    expect(j1.errors.join(" ")).toContain("not a valid IFC proof");
+    const extra = { ...a.proof, hacked: true } as unknown as IfcProof;
+    const p2 = join(a.dir, "extra-field.json");
+    await writeFile(p2, JSON.stringify(extra));
+    const r2 = await runCli(["--ifc-proof", p2, "--jwks", a.jwksPath]);
+    expect(r2.exit).toBe(1);
+    expect(r2.stderr).toContain("not a valid IFC proof");
+  });
+
+  it("--flow-digest alone is a usage error; modes cannot be combined", async () => {
+    const a = await makeIfcProofArtifacts("usage", { gate: true });
+    // With no mode at all, the missing-mode error wins (exit 2 either way).
+    const u0 = await runCli(["--jwks", a.jwksPath, "--flow-digest", "sha256:x"]);
+    expect(u0.exit).toBe(2);
+    // With another mode selected, the flag-specific error names --ifc-proof.
+    const u = await runCli(["--policy-proof", a.proofPath, "--flow-digest", "sha256:x", "--jwks", a.jwksPath]);
+    expect(u.exit).toBe(2);
+    expect(u.stderr).toContain("--flow-digest is only valid with --ifc-proof");
+    const c = await runCli(["--ifc-proof", a.proofPath, "--policy-proof", a.proofPath, "--jwks", a.jwksPath]);
+    expect(c.exit).toBe(2);
+    expect(c.stderr).toContain("cannot be combined");
+  });
+});
+
 describe("a Transparent Statement (RFC 9943)", () => {
   it("is verified together with the proofs it holds", async () => {
     const key = await parseReceiptSigningKey(SEED_B64);
@@ -2061,10 +2579,13 @@ interface AibomArtifacts {
 
 async function makeAibomArtifacts(
   label: string,
+  pq = false,
 ): Promise<AibomArtifacts> {
   const dir = await mkdtemp(join(tmpdir(), `atf-verify-aibom-${label}-`));
   const key = parseEvidenceSigningKey(SEED_B64);
   if (key === undefined) throw new Error("fixture signing key missing");
+  const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+  if (pqKey === undefined) throw new Error("fixture PQ signing key missing");
   const flow = aibomFixtureFlow();
   const doc = signFlowAibom(
     buildFlowAibom({
@@ -2073,12 +2594,14 @@ async function makeAibomArtifacts(
       serialNumber: aibomSerialNumberFromDigest(computeFlowDigest(flow)),
     }),
     key,
+    pq ? pqKey : undefined,
   );
   const aibomPath = join(dir, "aibom.json");
   await writeFile(aibomPath, JSON.stringify(doc));
   // The JWKS carries both keys the mode can encounter: the AI-BOM evidence
   // key (picked via signature.keyId) and the receipt COSE key (picked via the
-  // protected header kid) for --receipt cross-checks.
+  // protected header kid) for --receipt cross-checks. With pq the post-quantum
+  // AKP entry (ADR 0080, WS27-T07) is published too, as the runtime JWKS does.
   const receiptKey = await parseReceiptSigningKey(SEED_B64);
   const jwksPath = join(dir, "jwks.json");
   await writeFile(
@@ -2087,6 +2610,9 @@ async function makeAibomArtifacts(
       keys: [
         { ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" },
         { ...receiptKey.jwk, kid: receiptKey.kid, alg: "EdDSA", use: "sig" },
+        ...(pq
+          ? [{ ...pqKey.jwk, kid: pqKey.kid, use: "sig" }]
+          : []),
       ],
     }),
   );
@@ -2288,6 +2814,83 @@ describe("atf-verify --aibom", () => {
     const sig = await runCli(["--aibom", badSig, "--jwks", a.jwksPath]);
     expect(sig.exit).toBe(2);
     expect(sig.stderr).toContain('malformed "signature" member');
+  });
+
+  it("verifies a hybrid multisignature AI-BOM (exit 0, ADR 0080)", async () => {
+    const a = await makeAibomArtifacts("hybrid", true);
+    const signers = (a.doc.signature as {
+      signers: Array<{ algorithm: string }>;
+    }).signers;
+    expect(signers.map((s) => s.algorithm)).toEqual([
+      "Ed25519",
+      "urn:atf:alg:ml-dsa-65",
+    ]);
+    const r = await runCli(["--aibom", a.aibomPath, "--jwks", a.jwksPath, "--json"]);
+    expect(r.exit).toBe(0);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      content_digest: string | null;
+      signature_valid: boolean;
+    };
+    expect(report.valid).toBe(true);
+    expect(report.content_digest).toBe(a.contentDigest);
+    expect(report.signature_valid).toBe(true);
+  });
+
+  it("fails a hybrid AI-BOM whose PQ signer is tampered (exit 1)", async () => {
+    const a = await makeAibomArtifacts("hybrid-tamper", true);
+    const tampered = JSON.parse(JSON.stringify(a.doc)) as {
+      signature: { signers: Array<{ value: string }> };
+    };
+    tampered.signature.signers[1].value = Buffer.alloc(3309, 5).toString("base64url");
+    const path = join(a.dir, "hybrid-tampered.json");
+    await writeFile(path, JSON.stringify(tampered));
+    const r = await runCli(["--aibom", path, "--jwks", a.jwksPath]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+    expect(r.stderr).toContain("post-quantum signature does not verify");
+  });
+
+  it("fails a hybrid AI-BOM when the JWKS lacks the PQ key (exit 1)", async () => {
+    const a = await makeAibomArtifacts("hybrid-nokey", true);
+    // Strip the AKP entry: a present PQ signer without a PQ key to check it
+    // against is an error, never a downgrade to Ed25519-only.
+    const jwks = JSON.parse(await readFile(a.jwksPath, "utf8")) as {
+      keys: Array<{ kty?: string }>;
+    };
+    jwks.keys = jwks.keys.filter((k) => k.kty !== "AKP");
+    const jwksPath = join(a.dir, "jwks-no-akp.json");
+    await writeFile(jwksPath, JSON.stringify(jwks));
+    const r = await runCli(["--aibom", a.aibomPath, "--jwks", jwksPath]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+  });
+
+  it("accepts --require-pq on a hybrid AI-BOM (exit 0, ADR 0080)", async () => {
+    const a = await makeAibomArtifacts("pq-required", true);
+    const r = await runCli([
+      "--aibom",
+      a.aibomPath,
+      "--jwks",
+      a.jwksPath,
+      "--require-pq",
+    ]);
+    expect(r.exit).toBe(0);
+    expect(r.stdout).toContain("RESULT: VALID");
+  });
+
+  it("fails --require-pq on an Ed25519-only AI-BOM (exit 1)", async () => {
+    const a = await makeAibomArtifacts("pq-absent");
+    const r = await runCli([
+      "--aibom",
+      a.aibomPath,
+      "--jwks",
+      a.jwksPath,
+      "--require-pq",
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+    expect(r.stderr).toContain("post-quantum signature required but absent");
   });
 });
 
@@ -2727,5 +3330,569 @@ describe("atf-verify --tsa", () => {
     ]);
     expect(badPem.exit).toBe(2);
     expect(badPem.stderr).toContain("holds no PEM certificate");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// --reference-pack (ADR 0074)
+// ---------------------------------------------------------------------------
+
+interface PackArtifacts {
+  dir: string;
+  jwksPath: string;
+  kid: string;
+  contentDigest: string;
+}
+
+/**
+ * Build a signed reference pack in a temp dir: three present parts, one part
+ * the deployment did not serve (`missing: true`), a signed manifest and a
+ * JWKS holding the collecting key. `postureScore` defaults to 95.
+ */
+async function makePackArtifacts(
+  label: string,
+  opts: { postureScore?: number; pq?: boolean } = {},
+): Promise<PackArtifacts> {
+  const dir = await mkdtemp(join(tmpdir(), `atf-verify-pack-${label}-`));
+  const key = parseEvidenceSigningKey(SEED_B64);
+  if (key === undefined) throw new Error("fixture signing key missing");
+  const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+  if (opts.pq && pqKey === undefined)
+    throw new Error("fixture PQ signing key missing");
+  const postureScore = opts.postureScore ?? 95;
+  const parts: Record<string, string> = {
+    "posture.json": JSON.stringify({ score: postureScore, checks: [] }),
+    "dossier.json": JSON.stringify({ generated_at: "2026-12-14T10:00:00.000Z" }),
+    "version.json": JSON.stringify({ version: "9.9.9" }),
+  };
+  const manifest = signReferencePackManifest(
+    buildReferencePackManifest({
+      createdAt: "2026-12-14T10:00:00.000Z",
+      atfVersion: "9.9.9",
+      postureScore,
+      criticalFailures: [],
+      files: [
+        ...Object.entries(parts).map(([name, body]) => ({ name, bytes: body })),
+        // Honest absence (ADR 0074 decision 1): reported, never required.
+        { name: "aibom-gone.json", missing: true },
+      ],
+    }),
+    key,
+    opts.pq ? pqKey : undefined,
+  );
+  for (const [name, body] of Object.entries(parts)) {
+    await writeFile(join(dir, name), body);
+  }
+  await writeFile(join(dir, "manifest.json"), JSON.stringify(manifest));
+  const jwksPath = join(dir, "jwks.json");
+  await writeFile(
+    jwksPath,
+    JSON.stringify({
+      keys: [
+        { ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" },
+        ...(opts.pq && pqKey !== undefined
+          ? [{ ...pqKey.jwk, kid: pqKey.kid, use: "sig" }]
+          : []),
+      ],
+    }),
+  );
+  return {
+    dir,
+    jwksPath,
+    kid: key.kid,
+    contentDigest: referencePackContentDigest(manifest),
+  };
+}
+
+describe("atf-verify --reference-pack", () => {
+  it("verifies a valid signed pack (exit 0)", async () => {
+    const a = await makePackArtifacts("ok");
+    const r = await runCli([
+      "--reference-pack",
+      a.dir,
+      "--jwks",
+      a.jwksPath,
+      "--json",
+    ]);
+    expect(r.exit).toBe(0);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      mode: string;
+      atf_version: string;
+      content_digest: string;
+      posture_score: number;
+      min_score: number;
+      files_present: number;
+      files_missing: number;
+      hash_mismatches: string[];
+      absent_files: string[];
+      kid: string;
+      signature_valid: boolean;
+      errors: string[];
+    };
+    expect(report.valid).toBe(true);
+    expect(report.mode).toBe("reference-pack");
+    expect(report.atf_version).toBe("9.9.9");
+    expect(report.content_digest).toBe(a.contentDigest);
+    expect(report.posture_score).toBe(95);
+    expect(report.min_score).toBe(0);
+    expect(report.files_present).toBe(3);
+    expect(report.files_missing).toBe(1);
+    expect(report.hash_mismatches).toEqual([]);
+    expect(report.absent_files).toEqual([]);
+    expect(report.kid).toBe(a.kid);
+    expect(report.signature_valid).toBe(true);
+    expect(report.errors).toEqual([]);
+  });
+
+  it("prints a human-readable report", async () => {
+    const a = await makePackArtifacts("text");
+    const r = await runCli(["--reference-pack", a.dir, "--jwks", a.jwksPath]);
+    expect(r.exit).toBe(0);
+    expect(r.stdout).toContain("RESULT: VALID");
+    expect(r.stdout).toContain("3 present, 1 missing");
+  });
+
+  it("fails on a tampered file (exit 1)", async () => {
+    const a = await makePackArtifacts("tamper");
+    await writeFile(join(a.dir, "posture.json"), '{"score":0,"checks":[]}');
+    const r = await runCli([
+      "--reference-pack",
+      a.dir,
+      "--jwks",
+      a.jwksPath,
+      "--json",
+    ]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      signature_valid: boolean;
+      hash_mismatches: string[];
+      errors: string[];
+    };
+    expect(report.valid).toBe(false);
+    // The manifest itself is untouched — only the file hash fails.
+    expect(report.signature_valid).toBe(true);
+    expect(report.hash_mismatches).toEqual(["posture.json"]);
+    expect(report.errors.join(" ")).toContain("file hash mismatch for posture.json");
+  });
+
+  it("fails when a hashed file is absent from disk (exit 1)", async () => {
+    const a = await makePackArtifacts("absent");
+    await unlink(join(a.dir, "dossier.json"));
+    const r = await runCli([
+      "--reference-pack",
+      a.dir,
+      "--jwks",
+      a.jwksPath,
+      "--json",
+    ]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      absent_files: string[];
+      errors: string[];
+    };
+    expect(report.valid).toBe(false);
+    expect(report.absent_files).toEqual(["dossier.json"]);
+    expect(report.errors.join(" ")).toContain(
+      "file listed in the manifest is absent: dossier.json",
+    );
+  });
+
+  it("fails when the JWKS holds a different key (exit 1)", async () => {
+    const a = await makePackArtifacts("wrong-key");
+    const other = parseEvidenceSigningKey(Buffer.alloc(32, 9).toString("base64"));
+    if (other === undefined) throw new Error("fixture signing key missing");
+    // Same kid, different key material: the kid lookup succeeds and the
+    // signature check is what fails (a JWKS without the kid would be a
+    // usage error, not a verification failure).
+    const otherJwks = join(a.dir, "other-jwks.json");
+    await writeFile(
+      otherJwks,
+      JSON.stringify({
+        keys: [{ ...other.jwk, kid: a.kid, alg: "EdDSA", use: "sig" }],
+      }),
+    );
+    const r = await runCli([
+      "--reference-pack",
+      a.dir,
+      "--jwks",
+      otherJwks,
+      "--json",
+    ]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      signature_valid: boolean;
+      errors: string[];
+    };
+    expect(report.valid).toBe(false);
+    expect(report.signature_valid).toBe(false);
+    expect(report.errors.join(" ")).toContain(
+      "signature does not verify against this key",
+    );
+  });
+
+  it("accepts --require-pq on a hybrid pack (exit 0, ADR 0080)", async () => {
+    const a = await makePackArtifacts("pq", { pq: true });
+    const r = await runCli([
+      "--reference-pack",
+      a.dir,
+      "--jwks",
+      a.jwksPath,
+      "--require-pq",
+    ]);
+    expect(r.exit).toBe(0);
+    expect(r.stdout).toContain("RESULT: VALID");
+  });
+
+  it("fails --require-pq on an Ed25519-only pack (exit 1)", async () => {
+    const a = await makePackArtifacts("pq-absent");
+    const r = await runCli([
+      "--reference-pack",
+      a.dir,
+      "--jwks",
+      a.jwksPath,
+      "--require-pq",
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+    expect(r.stderr).toContain("post-quantum signature required but absent");
+  });
+
+  it("fails a hybrid pack whose JWKS lacks the PQ key (exit 1)", async () => {
+    const a = await makePackArtifacts("pq-nokey", { pq: true });
+    // Strip the AKP entry: a present PQ signature without a PQ key to check
+    // it against is an error, never a downgrade to Ed25519-only.
+    const jwks = JSON.parse(await readFile(a.jwksPath, "utf8")) as {
+      keys: Array<{ kty?: string }>;
+    };
+    jwks.keys = jwks.keys.filter((k) => k.kty !== "AKP");
+    const jwksPath = join(a.dir, "jwks-no-akp.json");
+    await writeFile(jwksPath, JSON.stringify(jwks));
+    const r = await runCli(["--reference-pack", a.dir, "--jwks", jwksPath]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+  });
+
+  it("enforces --min-score (below fails, at the score passes)", async () => {
+    const a = await makePackArtifacts("score");
+    const below = await runCli([
+      "--reference-pack",
+      a.dir,
+      "--jwks",
+      a.jwksPath,
+      "--min-score",
+      "96",
+      "--json",
+    ]);
+    expect(below.exit).toBe(1);
+    const report = JSON.parse(below.stdout) as {
+      valid: boolean;
+      signature_valid: boolean;
+      min_score: number;
+      errors: string[];
+    };
+    expect(report.valid).toBe(false);
+    // The pack itself is intact — only the threshold is missed.
+    expect(report.signature_valid).toBe(true);
+    expect(report.min_score).toBe(96);
+    expect(report.errors.join(" ")).toContain(
+      "posture score 95 is below the required minimum 96",
+    );
+    const at = await runCli([
+      "--reference-pack",
+      a.dir,
+      "--jwks",
+      a.jwksPath,
+      "--min-score",
+      "95",
+    ]);
+    expect(at.exit).toBe(0);
+    expect(at.stdout).toContain("RESULT: VALID");
+  });
+
+  it("rejects usage errors (exit 2)", async () => {
+    const a = await makePackArtifacts("usage");
+    const noManifest = await runCli([
+      "--reference-pack",
+      join(a.dir, "nope"),
+      "--jwks",
+      a.jwksPath,
+    ]);
+    expect(noManifest.exit).toBe(2);
+    expect(noManifest.stderr).toContain("cannot read reference pack manifest");
+
+    const notJson = join(a.dir, "broken-pack");
+    // Bun.write creates the parent directory.
+    await Bun.write(`${notJson}/manifest.json`, "not json");
+    const badJson = await runCli([
+      "--reference-pack",
+      notJson,
+      "--jwks",
+      a.jwksPath,
+    ]);
+    expect(badJson.exit).toBe(2);
+    expect(badJson.stderr).toContain("not valid JSON");
+
+    const strayMinScore = await runCli([
+      "--receipt",
+      "/nope/r.json",
+      "--jwks",
+      a.jwksPath,
+      "--min-score",
+      "90",
+    ]);
+    expect(strayMinScore.exit).toBe(2);
+    expect(strayMinScore.stderr).toContain(
+      "--min-score is only valid with --reference-pack",
+    );
+
+    const badMinScore = await runCli([
+      "--reference-pack",
+      a.dir,
+      "--jwks",
+      a.jwksPath,
+      "--min-score",
+      "101",
+    ]);
+    expect(badMinScore.exit).toBe(2);
+    expect(badMinScore.stderr).toContain(
+      "--min-score must be a number between 0 and 100",
+    );
+  });
+});
+
+// --- atf-verify --oscal (WS24-T11, ADR 0078 decision 6) --------------------
+
+async function makeOscalArtifacts(
+  label: string,
+  pq = false,
+): Promise<{
+  dir: string;
+  docPath: string;
+  sigPath: string;
+  jwksPath: string;
+  documentJson: string;
+}> {
+  const dir = await mkdtemp(join(tmpdir(), "atf-verify-oscal-"));
+  const key = parseEvidenceSigningKey(SEED_B64);
+  if (key === undefined) throw new Error("fixture signing key missing");
+  const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+  if (pq && pqKey === undefined)
+    throw new Error("fixture PQ signing key missing");
+  // A minimal OSCAL catalog-shaped document (the CLI does not schema-check
+  // the document itself — the export tests do that against the official
+  // schemas; here the detached signature is what matters).
+  const documentJson = JSON.stringify({
+    catalog: {
+      uuid: atfOscalUuid(`atf:catalog:test-${label}`),
+      metadata: {
+        title: `test catalog ${label}`,
+        "last-modified": "2026-12-19T10:00:00Z",
+        version: "1.0.0",
+        "oscal-version": "1.2.3",
+      },
+      controls: [],
+    },
+  });
+  const docPath = join(dir, "catalog.json");
+  await writeFile(docPath, documentJson);
+  const signature = signOscalDocument(key, documentJson, pq ? pqKey : undefined);
+  const sigPath = join(dir, "catalog.json.sig.json");
+  await writeFile(sigPath, serializeOscalSignatureFile(signature));
+  const jwksPath = join(dir, "jwks.json");
+  await writeFile(
+    jwksPath,
+    JSON.stringify({
+      keys: [
+        { ...key.jwk, kid: key.kid, alg: "EdDSA", use: "sig" },
+        ...(pq && pqKey !== undefined
+          ? [{ ...pqKey.jwk, kid: pqKey.kid, use: "sig" }]
+          : []),
+      ],
+    }),
+  );
+  return { dir, docPath, sigPath, jwksPath, documentJson };
+}
+
+describe("atf-verify --oscal", () => {
+  it("verifies a genuine document against its sibling .sig.json (exit 0)", async () => {
+    const a = await makeOscalArtifacts("ok");
+    // Default sibling discovery: no --sig given.
+    const r = await runCli(["--oscal", a.docPath, "--jwks", a.jwksPath, "--json"]);
+    expect(r.exit).toBe(0);
+    const report = JSON.parse(r.stdout) as {
+      valid: boolean;
+      mode: string;
+      model: string;
+      uuid: string;
+      document_version: string;
+      signature_valid: boolean;
+      signature_file: string;
+    };
+    expect(report).toMatchObject({
+      valid: true,
+      mode: "oscal",
+      model: "catalog",
+      uuid: atfOscalUuid("atf:catalog:test-ok"),
+      document_version: "1.0.0",
+      signature_valid: true,
+      signature_file: `${a.docPath}.sig.json`,
+    });
+    const text = await runCli(["--oscal", a.docPath, "--sig", a.sigPath, "--jwks", a.jwksPath]);
+    expect(text.stdout).toContain("RESULT: VALID");
+  });
+
+  it("fails when a byte of the document changed after signing (exit 1)", async () => {
+    const a = await makeOscalArtifacts("tampered");
+    const tammed = a.documentJson.replace("test catalog tampered", "test catalog evil");
+    const path = join(a.dir, "tampered.json");
+    await writeFile(path, tammed);
+    const r = await runCli(["--oscal", path, "--sig", a.sigPath, "--jwks", a.jwksPath, "--json"]);
+    expect(r.exit).toBe(1);
+    const report = JSON.parse(r.stdout) as { valid: boolean; signature_valid: boolean; errors: string[] };
+    expect(report).toMatchObject({ valid: false, signature_valid: false });
+    expect(report.errors.join(" ")).toContain("signature does not verify against this key");
+  });
+
+  it("fails when the signature was made by a different key (exit 1)", async () => {
+    const a = await makeOscalArtifacts("wrong-key");
+    const other = parseEvidenceSigningKey(Buffer.alloc(32, 9).toString("base64"));
+    if (other === undefined) throw new Error("other signing key missing");
+    const jwksPath = join(a.dir, "other-jwks.json");
+    await writeFile(
+      jwksPath,
+      JSON.stringify({ keys: [{ ...other.jwk, kid: other.kid, alg: "EdDSA", use: "sig" }] }),
+    );
+    // Without --kid the kid recorded in the signature selects no key here
+    // (input error, exit 2); with --kid the foreign key is selected and the
+    // signature itself fails (exit 1).
+    const noMatch = await runCli([
+      "--oscal",
+      a.docPath,
+      "--sig",
+      a.sigPath,
+      "--jwks",
+      jwksPath,
+    ]);
+    expect(noMatch.exit).toBe(2);
+    expect(noMatch.stderr).toContain("no JWKS key with kid");
+    const r = await runCli([
+      "--oscal",
+      a.docPath,
+      "--sig",
+      a.sigPath,
+      "--jwks",
+      jwksPath,
+      "--kid",
+      other.kid,
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+  });
+
+  it("accepts --require-pq on a hybrid document (exit 0, ADR 0080)", async () => {
+    const a = await makeOscalArtifacts("pq", true);
+    const r = await runCli([
+      "--oscal",
+      a.docPath,
+      "--sig",
+      a.sigPath,
+      "--jwks",
+      a.jwksPath,
+      "--require-pq",
+    ]);
+    expect(r.exit).toBe(0);
+    expect(r.stdout).toContain("RESULT: VALID");
+  });
+
+  it("fails --require-pq on an Ed25519-only document (exit 1)", async () => {
+    const a = await makeOscalArtifacts("pq-absent");
+    const r = await runCli([
+      "--oscal",
+      a.docPath,
+      "--sig",
+      a.sigPath,
+      "--jwks",
+      a.jwksPath,
+      "--require-pq",
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+    expect(r.stderr).toContain("signature does not verify against this key");
+  });
+
+  it("fails a hybrid document whose JWKS lacks the PQ key (exit 1)", async () => {
+    const a = await makeOscalArtifacts("pq-nokey", true);
+    // Strip the AKP entry: a present PQ signature without a PQ key to check
+    // it against is an error, never a downgrade to Ed25519-only.
+    const jwks = JSON.parse(await readFile(a.jwksPath, "utf8")) as {
+      keys: Array<{ kty?: string }>;
+    };
+    jwks.keys = jwks.keys.filter((k) => k.kty !== "AKP");
+    const jwksPath = join(a.dir, "jwks-no-akp.json");
+    await writeFile(jwksPath, JSON.stringify(jwks));
+    const r = await runCli([
+      "--oscal",
+      a.docPath,
+      "--sig",
+      a.sigPath,
+      "--jwks",
+      jwksPath,
+    ]);
+    expect(r.exit).toBe(1);
+    expect(r.stdout).toContain("RESULT: INVALID");
+  });
+
+  it("rejects a missing signature file or unknown model as input errors (exit 2)", async () => {
+    const a = await makeOscalArtifacts("inputs");
+    const missing = await runCli([
+      "--oscal",
+      a.docPath,
+      "--sig",
+      join(a.dir, "absent.json.sig.json"),
+      "--jwks",
+      a.jwksPath,
+    ]);
+    expect(missing.exit).toBe(2);
+    expect(missing.stderr).toContain("cannot read OSCAL signature file");
+
+    const notOscal = join(a.dir, "not-oscal.json");
+    await writeFile(notOscal, JSON.stringify({ something: { uuid: "x" } }));
+    const r = await runCli(["--oscal", notOscal, "--sig", a.sigPath, "--jwks", a.jwksPath]);
+    expect(r.exit).toBe(2);
+    expect(r.stderr).toContain("none of the top-level models");
+
+    const badSig = join(a.dir, "bad.sig.json");
+    await writeFile(badSig, JSON.stringify({ algorithm: "RSA", value: "!!!" }));
+    const r2 = await runCli(["--oscal", a.docPath, "--sig", badSig, "--jwks", a.jwksPath]);
+    expect(r2.exit).toBe(2);
+    expect(r2.stderr).toContain("not a detached Ed25519 signature");
+  });
+
+  it("rejects --sig without --oscal and --oscal combined with another mode (exit 2)", async () => {
+    const a = await makeOscalArtifacts("usage");
+    const stray = await runCli([
+      "--receipt",
+      a.docPath,
+      "--sig",
+      a.sigPath,
+      "--jwks",
+      a.jwksPath,
+    ]);
+    expect(stray.exit).toBe(2);
+    expect(stray.stderr).toContain("--sig is only valid with --oscal");
+    const combined = await runCli([
+      "--oscal",
+      a.docPath,
+      "--receipt",
+      a.docPath,
+      "--jwks",
+      a.jwksPath,
+    ]);
+    expect(combined.exit).toBe(2);
+    expect(combined.stderr).toContain("cannot be combined");
   });
 });

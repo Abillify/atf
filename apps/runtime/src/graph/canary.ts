@@ -26,6 +26,7 @@
 
 import crypto from "node:crypto";
 import { z } from "zod";
+import type { AuditLog } from "../observability/audit-log.js";
 import type { Logger } from "../observability/logger.js";
 import { parseFlowFile, resolveConfigFile } from "../util/parse-flow-file.js";
 
@@ -50,6 +51,12 @@ const CanaryDeploymentSchema = z.object({
   minScoreDelta: z.number().min(0).max(1).optional(),
   /** When false, regressions are only logged, not auto-rolled-back. Default true. */
   autoRollback: z.boolean().optional(),
+  /**
+   * Id of the signed release receipt this candidate cleared the gate with
+   * (ADR 0012, amendment). Written by the autopilot's canary registrar; a
+   * rollback audit event references it. Manual deployments have none.
+   */
+  receiptId: z.string().min(1).max(200).optional(),
 });
 
 const CanaryPolicySchema = z.object({
@@ -192,6 +199,8 @@ export interface CanaryStatusEntry {
   rolledBack: boolean;
   stable: CanaryStats;
   canary: CanaryStats;
+  /** Release receipt of an automatically registered candidate; manual ones have none. */
+  receiptId?: string;
 }
 
 export interface CanaryManager {
@@ -213,16 +222,29 @@ export interface CanaryManager {
   status(): CanaryStatusEntry[];
   /** Reload the policy from disk (hot-reload hook). */
   reload(): void;
+  /**
+   * Tells the manager how to check that a candidate can run at all. Traffic
+   * for one that cannot goes to the stable flow instead of failing. Without a
+   * check every candidate counts as runnable.
+   */
+  setCandidateCheck(isRunnable: (flowId: string) => boolean): void;
 }
 
+/**
+ * A deployment with its policy defaults applied. `receiptId` stays optional:
+ * it has no default (manual deployments simply have none).
+ */
+type ResolvedDeployment = Required<Omit<CanaryDeployment, "receiptId">> &
+  Pick<CanaryDeployment, "receiptId">;
+
 interface DeploymentState {
-  deployment: Required<CanaryDeployment>;
+  deployment: ResolvedDeployment;
   rolledBack: boolean;
   stable: CanaryStats;
   canary: CanaryStats;
 }
 
-function withDefaults(d: CanaryDeployment): Required<CanaryDeployment> {
+function withDefaults(d: CanaryDeployment): ResolvedDeployment {
   return {
     flow: d.flow,
     candidate: d.candidate,
@@ -231,15 +253,20 @@ function withDefaults(d: CanaryDeployment): Required<CanaryDeployment> {
     maxErrorRateDelta: d.maxErrorRateDelta ?? 0.05,
     minScoreDelta: d.minScoreDelta ?? 0.05,
     autoRollback: d.autoRollback ?? true,
+    ...(d.receiptId !== undefined ? { receiptId: d.receiptId } : {}),
   };
 }
 
 class CanaryManagerImpl implements CanaryManager {
   private byFlow = new Map<string, DeploymentState>();
+  private isRunnable: (flowId: string) => boolean = () => true;
+  /** Candidates already reported as not runnable, to log each one once. */
+  private readonly reported = new Set<string>();
 
   constructor(
     private readonly flowsDir: string,
     private readonly logger?: Logger,
+    private readonly auditLog?: AuditLog,
   ) {
     this.load();
   }
@@ -277,10 +304,30 @@ class CanaryManagerImpl implements CanaryManager {
     if (state.rolledBack || state.deployment.trafficPercent <= 0) {
       return { flowId: requestedFlow, variant: "stable", active: true };
     }
-    const inCanary = bucketOf(routingKey) < state.deployment.trafficPercent;
-    return inCanary
-      ? { flowId: state.deployment.candidate, variant: "canary", active: true }
-      : { flowId: requestedFlow, variant: "stable", active: true };
+    const { candidate, trafficPercent } = state.deployment;
+    if (bucketOf(routingKey) >= trafficPercent || !this.canRun(requestedFlow, candidate)) {
+      return { flowId: requestedFlow, variant: "stable", active: true };
+    }
+    return { flowId: candidate, variant: "canary", active: true };
+  }
+
+  setCandidateCheck(isRunnable: (flowId: string) => boolean): void {
+    this.isRunnable = isRunnable;
+  }
+
+  private canRun(flow: string, candidate: string): boolean {
+    if (this.isRunnable(candidate)) {
+      this.reported.delete(candidate);
+      return true;
+    }
+    if (!this.reported.has(candidate)) {
+      this.reported.add(candidate);
+      this.logger?.warn("Canary candidate cannot run — serving the stable flow", {
+        flow,
+        candidate,
+      });
+    }
+    return false;
   }
 
   record(
@@ -312,6 +359,22 @@ class CanaryManagerImpl implements CanaryManager {
         candidate: state.deployment.candidate,
         reason: verdict.reason,
       });
+      // ADR 0012 (amendment): every rollback of a gated candidate is an
+      // audit event carrying the release receipt id it was registered with
+      // (manual deployments have none) and the rollback reason.
+      this.auditLog?.record({
+        actor: "system",
+        role: "system",
+        action: "canary.rollback",
+        target: flow,
+        details: {
+          candidate: state.deployment.candidate,
+          reason: verdict.reason,
+          ...(state.deployment.receiptId !== undefined
+            ? { receiptId: state.deployment.receiptId }
+            : {}),
+        },
+      });
     }
   }
 
@@ -323,6 +386,9 @@ class CanaryManagerImpl implements CanaryManager {
       rolledBack: s.rolledBack,
       stable: { ...s.stable },
       canary: { ...s.canary },
+      ...(s.deployment.receiptId !== undefined
+        ? { receiptId: s.deployment.receiptId }
+        : {}),
     }));
   }
 
@@ -338,10 +404,16 @@ class CanaryManagerImpl implements CanaryManager {
  * Builds a {@link CanaryManager}. Always returns a manager (cheap when no
  * policy file exists — `enabled` is then false and `select` is a pass-through),
  * so the hot-reload wiring can be set up unconditionally like the dispatcher.
+ *
+ * When an {@link AuditLog} is given, every auto-rollback emits a
+ * `canary.rollback` audit event with the rollback reason and, for candidates
+ * registered through the release gate, the release receipt id (ADR 0012,
+ * amendment).
  */
 export function createCanaryManager(
   flowsDir: string,
   logger?: Logger,
+  auditLog?: AuditLog,
 ): CanaryManager {
-  return new CanaryManagerImpl(flowsDir, logger);
+  return new CanaryManagerImpl(flowsDir, logger, auditLog);
 }

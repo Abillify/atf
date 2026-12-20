@@ -27,6 +27,10 @@ import {
   type ErasureReceiptKey,
 } from "../erasure-receipt.js";
 import { parseEvidenceSigningKey } from "../../observability/evidence-key.js";
+import {
+  parseEvidencePqSigningKey,
+  type MlDsaEvidenceKey,
+} from "../../observability/evidence-key-pq.js";
 import type { ErasureOperation } from "../erasure-orchestrator.js";
 
 function operation(overrides: Partial<ErasureOperation> = {}): ErasureOperation {
@@ -50,6 +54,15 @@ function edKey(): ErasureReceiptKey {
   const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
   const parsed = ed25519ReceiptKey(pem);
   if (parsed === undefined) throw new Error("expected an Ed25519 receipt key");
+  return parsed;
+}
+
+/** Deterministic post-quantum companion key (ADR 0080). */
+function pqKey(): MlDsaEvidenceKey {
+  const parsed = parseEvidencePqSigningKey(
+    Buffer.alloc(32, 7).toString("base64"),
+  );
+  if (parsed === undefined) throw new Error("expected a PQ receipt key");
   return parsed;
 }
 
@@ -178,6 +191,61 @@ describe("signReceipt / verifyReceipt", () => {
     expect(
       createSignedReceipt(operation({ results: [] }), edKey()),
     ).toBeUndefined();
+  });
+
+  // --- Hybrid post-quantum envelope (ADR 0080) -----------------------------
+
+  it("without a PQ key the envelope has no signatures field (byte-identical)", () => {
+    const key = edKey();
+    const envelope = signReceipt(payloadOf(operation()), key);
+    expect(envelope).not.toHaveProperty("signatures");
+    expect(verifyReceipt(envelope, key)).toBe(true);
+  });
+
+  it("with a PQ key the envelope carries EdDSA + ML-DSA-65 and verifies", () => {
+    const key = edKey();
+    const pq = pqKey();
+    const envelope = signReceipt(payloadOf(operation()), key, pq);
+    if (envelope.signatures === undefined)
+      throw new Error("expected a hybrid envelope");
+    expect(envelope.signatures.map((s) => s.alg)).toEqual([
+      "EdDSA",
+      "ML-DSA-65",
+    ]);
+    expect(verifyReceipt(envelope, key, { pqKey: pq })).toBe(true);
+    // The legacy signature field is still present and valid on its own.
+    expect(envelope.signature).toBeDefined();
+  });
+
+  it("a tampered PQ entry fails verification even with a valid legacy signature", () => {
+    const key = edKey();
+    const pq = pqKey();
+    const envelope = signReceipt(payloadOf(operation()), key, pq);
+    if (envelope.signatures === undefined)
+      throw new Error("expected a hybrid envelope");
+    const tampered = {
+      ...envelope,
+      signatures: envelope.signatures.map((s) =>
+        s.alg === "ML-DSA-65"
+          ? { ...s, sig: Buffer.alloc(3309).toString("base64url") }
+          : s,
+      ),
+    };
+    expect(verifyReceipt(tampered, key, { pqKey: pq })).toBe(false);
+  });
+
+  it("requirePq rejects a legacy envelope without the array", () => {
+    const key = edKey();
+    const envelope = signReceipt(payloadOf(operation()), key);
+    expect(verifyReceipt(envelope, key)).toBe(true);
+    expect(verifyReceipt(envelope, key, { requirePq: true })).toBe(false);
+  });
+
+  it("an HS256 receipt never gets the hybrid array", () => {
+    const key = requireKey(hmacReceiptKey("anchor-secret-0123456789"));
+    const envelope = signReceipt(payloadOf(operation()), key, pqKey());
+    expect(envelope).not.toHaveProperty("signatures");
+    expect(verifyReceipt(envelope, key)).toBe(true);
   });
 });
 

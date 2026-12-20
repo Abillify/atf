@@ -48,6 +48,7 @@
 import { z } from "zod";
 import type { FlowDefinition } from "../types/flow.js";
 import type { RequestContext } from "../types/monitoring.js";
+import { policyFlowId } from "./versioned-flow-id.js";
 import { evaluateConditionExpression } from "./condition-evaluator.js";
 import type { Logger } from "../observability/logger.js";
 import { parseFlowFile, resolveConfigFile } from "../util/parse-flow-file.js";
@@ -271,7 +272,7 @@ export function decideFlowAccess(
   authorizationEnabled = true,
 ): AccessDecision {
   if (!authorizationEnabled) return { allowed: true };
-  const policyDecision = authorizer?.authorize(flow.id, ctx) ?? { allowed: true };
+  const policyDecision = authorizer?.authorize(policyFlowId(flow.id), ctx) ?? { allowed: true };
   if (!policyDecision.allowed) return policyDecision;
   return decideRequiredScopes(flow.requiredScopes, ctx, claimSources);
 }

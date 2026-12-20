@@ -109,7 +109,7 @@ export interface UsageAccumulator {
    * actually stable across turns. Prompt-cache hit rate cannot be inferred from
    * `promptTokens` — an unstable system prefix bills the same token count, it
    * just re-prefills them. Surfaced as `prompt_tokens_details.cached_tokens`
-   * (OpenAI-compatible) and as a `gen_ai.usage.cache_read_input_tokens` span
+   * (OpenAI-compatible) and as a `gen_ai.usage.cache_read.input_tokens` span
    * attribute.
    */
   cachedPromptTokens?: number;
@@ -459,6 +459,25 @@ export interface ExecRuntime {
     req?: GenAiRequest,
     res?: GenAiResponse,
   ) => void;
+  /**
+   * Per-execution `execute_tool` span runner (WS-22 / ADR 0076). The four
+   * span-less MCP dispatch paths (the agent-loop `execute`, the
+   * `collection_stats` capability probe, the code-mode bridge and the
+   * tool-context retrieval helper) wrap their `callTool` call with this so each
+   * tool call becomes an `execute_tool` child of its node span with an
+   * `atf.tool.outcome`. Absent (or a no-op tracer) → the dispatch runs
+   * unchanged. The `tool` NODE is not wrapped — its node span already carries
+   * the `execute_tool` name.
+   */
+  toolSpan?: import("./graph-engine/tool-spans.js").ToolSpanRunner;
+  /**
+   * Per-execution registry of active harness-delegation transfer spans
+   * (WS-22-T06 / ADR 0076). The harness `runDelegation` opens one refined
+   * `execute_tool delegate` span per delegation instance; the `chat` and
+   * `execute_tool` producers parent their spans to it while the instance is
+   * live. Absent (or a no-op tracer) → spans stay under the node span.
+   */
+  delegationSpan?: import("./graph-engine/delegation-spans.js").DelegationSpanRegistry;
   usage: UsageAccumulator;
   /**
    * Per-execution token / tool-call / wall-clock budget, present only

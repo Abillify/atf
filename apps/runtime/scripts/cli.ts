@@ -39,6 +39,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { isFlowFileExtension, parseFlowFile, resolveConfigFile } from "../src/util/parse-flow-file.js";
 import { validateFlow } from "../src/graph/flow-validator.js";
 import { lintFlow, type LintOptions } from "../src/graph/flow-lint.js";
+import { lintFlowSet } from "../src/graph/flow-lint-cross.js";
 import { validateFlowSource } from "../src/graph/flow-parser/validate.js";
 import { verdictOf, type UserVerdict } from "../src/eval/auto-eval.js";
 import type { ExecutionFeedback } from "../src/feedback/execution-feedback.js";
@@ -50,6 +51,7 @@ import {
   loadModelShortcuts,
   resolveModelShortcuts,
 } from "../src/graph/flow-parser/model-shortcuts.js";
+import { loadTemplateRegistry } from "../src/graph/flow-parser/template-registry.js";
 import {
   ProviderInstancesSchema,
   setProviderRegistry,
@@ -68,6 +70,8 @@ import {
   renderBenchFile,
   type CapturedBenchCase,
 } from "../src/eval/bench-capture.js";
+import { FAILURE_CLASSES, type FailureClass } from "../src/eval/failure-attribution.js";
+import { renderAttributionTicket, type TicketExecution } from "../src/eval/attribution-ticket.js";
 import type { DebugTrace } from "../src/types/debug-trace.js";
 import {
   calibrationReport,
@@ -103,6 +107,7 @@ import {
   parseEvidenceSigningKey,
   type Ed25519EvidenceKey,
 } from "../src/observability/evidence-key.js";
+import { parseEvidencePqSigningKey } from "../src/observability/evidence-key-pq.js";
 import {
   aibomContentDigest,
   aibomSerialNumberFromDigest,
@@ -130,6 +135,15 @@ import {
 } from "../src/graph/cedar/smt-invariants.js";
 import { collectCalls, suggestPolicy, type RecordedCall } from "../src/policy/policy-suggest.js";
 import { resolvePolicyChain } from "../src/compliance/policy-resolver.js";
+import { proveFlow } from "../src/compliance/ifc/prove-flow.js";
+import type { IfcDeploymentModels } from "../src/compliance/ifc/node-facts.js";
+import { LlmConfigSchema } from "../src/config/index.js";
+import type { LlmConfig } from "../src/types/flow.js";
+import { z } from "zod";
+import {
+  ifcProofContentDigest,
+  signIfcProof,
+} from "../src/compliance/ifc/sign.js";
 import {
   parseInvariantFile,
   parseToolInventory,
@@ -186,6 +200,12 @@ interface ParsedArgs {
   baseline?: string;
   /** flows release: Ed25519 key file used to sign the release receipt. */
   signingKeyFile?: string;
+  /**
+   * compliance oscal: ML-DSA-65 companion key file (base64 32-byte seed,
+   * ADR 0080). Only the OSCAL export reads it; the other signing commands
+   * stay Ed25519-only.
+   */
+  pqSigningKeyFile?: string;
   /** flows release: path the release receipt is written to. */
   out?: string;
   /** flows aibom: release receipt file referenced as eval evidence in the AI-BOM. */
@@ -198,6 +218,14 @@ interface ParsedArgs {
   executions: string[];
   /** bench capture: capture the answers of this flow that users rated down. */
   rejectedFlow?: string;
+  /** bench capture: capture executions attributed to this failure class (ADR 0079). */
+  fromAttribution?: string;
+  /** bench capture: flow to select from with --from-attribution. */
+  attributionFlow?: string;
+  /** bench capture: max cases to capture with --from-attribution. */
+  captureLimit?: number;
+  /** attribution ticket: Markdown file to write the ticket to. */
+  ticketFile?: string;
   /** bench capture: append to an existing bench file instead of failing. */
   append: boolean;
   /** bench capture: allow personal data in the captured input. */
@@ -222,6 +250,8 @@ interface ParsedArgs {
   jobOut?: string;
   /** policy prove: compliance policy (default `<flows-dir>/compliance-policy.*`). */
   compliancePolicyFile?: string;
+  /** flows prove-flow: compliance policy file (default `<flows-dir>/compliance-policy.*`). */
+  policyFile?: string;
   /** policy prove: providers that count as local. */
   localProviders?: string;
   /** policy prove: the runtime's APPROVAL_REQUIRE_TOOLS. */
@@ -267,12 +297,22 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (a === "--base" && i + 1 < args.length) { result.base = args[++i] ?? ""; i++; continue; }
     if (a === "--baseline" && i + 1 < args.length) { result.baseline = args[++i] ?? ""; i++; continue; }
     if (a === "--signing-key-file" && i + 1 < args.length) { result.signingKeyFile = args[++i] ?? ""; i++; continue; }
+    if (a === "--pq-signing-key-file" && i + 1 < args.length) { result.pqSigningKeyFile = args[++i] ?? ""; i++; continue; }
     if (a === "--out" && i + 1 < args.length) { result.out = args[++i] ?? ""; i++; continue; }
     if (a === "--release-receipt" && i + 1 < args.length) { result.releaseReceiptFile = args[++i] ?? ""; i++; continue; }
     if (a === "--since" && i + 1 < args.length) { result.since = args[++i] ?? ""; i++; continue; }
     if (a === "--base-ref" && i + 1 < args.length) { result.baseRef = args[++i] ?? ""; i++; continue; }
     if (a === "--execution" && i + 1 < args.length) { result.executions.push(args[++i] ?? ""); i++; continue; }
     if (a === "--rejected" && i + 1 < args.length) { result.rejectedFlow = args[++i] ?? ""; i++; continue; }
+    if (a === "--from-attribution" && i + 1 < args.length) { result.fromAttribution = args[++i] ?? ""; i++; continue; }
+    if (a === "--flow" && i + 1 < args.length) { result.attributionFlow = args[++i] ?? ""; i++; continue; }
+    if (a === "--ticket" && i + 1 < args.length) { result.ticketFile = args[++i] ?? ""; i++; continue; }
+    if (a === "--limit" && i + 1 < args.length) {
+      const n = Number.parseInt(args[++i] ?? "", 10);
+      if (Number.isFinite(n) && n > 0) result.captureLimit = n;
+      i++;
+      continue;
+    }
     if (a === "--append") { result.append = true; i++; continue; }
     if (a === "--allow-raw") { result.allowRaw = true; i++; continue; }
     if (a === "--labels" && i + 1 < args.length) { result.labels = args[++i] ?? ""; i++; continue; }
@@ -285,6 +325,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (a === "--cedar" && i + 1 < args.length) { result.cedarExportDir = args[++i] ?? ""; i++; continue; }
     if (a === "--traces" && i + 1 < args.length) { result.tracesPath = args[++i] ?? ""; i++; continue; }
     if (a === "--compliance-policy" && i + 1 < args.length) { result.compliancePolicyFile = args[++i] ?? ""; i++; continue; }
+    if (a === "--policy" && i + 1 < args.length) { result.policyFile = args[++i] ?? ""; i++; continue; }
     if (a === "--local-providers" && i + 1 < args.length) { result.localProviders = args[++i] ?? ""; i++; continue; }
     if (a === "--approval-require-tools" && i + 1 < args.length) { result.approvalRequireTools = args[++i] ?? ""; i++; continue; }
     if (!result.command && !a.startsWith("-")) { result.command = a; i++; continue; }
@@ -453,7 +494,17 @@ export function validateFlowFile(
 
   const flowsDir = findFlowsDir(filePath);
   const fileName = path.relative(flowsDir, filePath);
-  const source = raw as Record<string, unknown>;
+  let source = raw as Record<string, unknown>;
+  // ADR 0075: mirror the loader — an `extends` instance is expanded against
+  // `<flowsDir>/templates/` before the pipeline, so the CLI validates exactly
+  // what the runtime would register. A failed expansion is this file's error.
+  if ("extends" in source) {
+    const expansion = loadTemplateRegistry(flowsDir).expandInstance(source);
+    if ("errors" in expansion) {
+      return invalidReport(expansion.errors.map((message) => ({ path: "extends", message })));
+    }
+    source = expansion.raw;
+  }
   // A sub-flow node skipped on an ID collision is only a JSON log line in the
   // parser; count it as this file's warning so the summary shows it.
   const includeWarnings: FlowIssue[] = [];
@@ -634,6 +685,35 @@ function lintFlowFile(file: string, options: LintOptions): FlowIssue[] {
   return lintFlow(raw, options).map((f) => ({ path: f.path, message: `[lint ${f.rule}] ${f.message}` }));
 }
 
+/** Parse one flow file for the cross-file lint; unreadable files simply do not take part. */
+function loadFlowSourceForCrossLint(file: string): unknown {
+  try {
+    return parseFlowFile(file);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * WS21-T14: `template-candidate` needs every file at once, so it runs over the
+ * whole collected set instead of per file. Each finding is attached to the
+ * first file of its pair, which keeps the per-file report shape (and the
+ * `--json` array) unchanged while naming both files in the message.
+ */
+function crossFlowLintWarnings(files: readonly string[]): Map<string, FlowIssue[]> {
+  const byFile = new Map<string, FlowIssue[]>();
+  const entries = files
+    .map((file) => ({ file, source: loadFlowSourceForCrossLint(file) }))
+    .filter((e) => e.source !== null && typeof e.source === "object" && !Array.isArray(e.source));
+  for (const finding of lintFlowSet(entries)) {
+    const issue: FlowIssue = { path: finding.path, message: `[lint ${finding.rule}] ${finding.message}` };
+    const list = byFile.get(finding.files[0]);
+    if (list) list.push(issue);
+    else byFile.set(finding.files[0], [issue]);
+  }
+  return byFile;
+}
+
 /** validate: check flow files offline without a running server. */
 async function cmdValidate(args: ParsedArgs): Promise<number> {
   const [target] = args.positional;
@@ -688,13 +768,17 @@ async function cmdValidate(args: ParsedArgs): Promise<number> {
   // told the likely cause once instead of per file.
   let missingProviders = false;
   const results: Array<{ file: string; valid: boolean; errors: number; warnings: number }> = [];
+  // The cross-file lint sees the whole set at once; computed once, attached per file.
+  const crossWarnings = args.lint ? crossFlowLintWarnings(files) : undefined;
 
   for (const file of files) {
     const report = validateFlowFile(file);
     if (!process.env.PROVIDERS && report.errors.some((e) => e.message === PROVIDER_UNRESOLVED_MESSAGE)) {
       missingProviders = true;
     }
-    if (args.lint) report.warnings.push(...lintFlowFile(file, lintOptions));
+    if (args.lint) {
+      report.warnings.push(...lintFlowFile(file, lintOptions), ...(crossWarnings?.get(file) ?? []));
+    }
     if (args.requireVersion) {
       const problem = flowVersionProblem(loadFlowFile(file));
       if (problem !== undefined) {
@@ -1146,6 +1230,147 @@ async function cmdPosture(args: ParsedArgs): Promise<number> {
 }
 
 /**
+ * `compliance oscal --out <dir>`: write the OSCAL 1.2.3 export triple
+ * (WS24-T12, ADR 0078 decision 5) for a customer's GRC tooling:
+ *
+ *   <dir>/oscal/component-definition.json   — mechanisms + config facts
+ *   <dir>/oscal/assessment-results.json     — posture observations/findings
+ *   <dir>/oscal/assessment-plan.json        — the static check-suite plan
+ *
+ * The documents are assembled by `compliance/oscal/export-context.ts` — the
+ * exact code path `GET /admin/compliance/oscal/*` serves — so a file export
+ * and a live fetch can never disagree. With `--signing-key-file` each
+ * document also gets a detached Ed25519 signature sibling
+ * (`<name>.json.sig.json`, WS24-T11) over the canonical form of the file
+ * that was written. Local mode reads the environment (FLOWS_DIR,
+ * EVIDENCE_SIGNING_KEY, …); `--flows-dir` overrides FLOWS_DIR. Exit 0 on
+ * success, 1 on a usage, load, or write error.
+ */
+async function cmdComplianceOscal(args: ParsedArgs): Promise<number> {
+  const outDir = args.out;
+  if (!outDir || outDir === "") {
+    console.error(`${fail} compliance oscal requires --out <dir>`);
+    return 2;
+  }
+  if (args.flowsDir) process.env.FLOWS_DIR = args.flowsDir;
+  const { loadConfig } = await import("../src/config/index.js");
+  const config = loadConfig();
+  const { createCompliancePolicyLoader } = await import(
+    "../src/compliance/policy-loader.js"
+  );
+  const {
+    buildOscalAssessmentPlan,
+    exportAssessmentResults,
+    exportComponentDefinition,
+  } = await import("../src/compliance/oscal/export-context.js");
+  const {
+    oscalSignatureFileName,
+    serializeOscalSignatureFile,
+    signOscalDocument,
+  } = await import("../src/compliance/oscal/sign.js");
+
+  let signingKey: Ed25519EvidenceKey | undefined;
+  if (args.signingKeyFile !== undefined && args.signingKeyFile !== "") {
+    try {
+      signingKey = parseEvidenceSigningKey(
+        fs.readFileSync(args.signingKeyFile, "utf8").trim(),
+      );
+    } catch (err) {
+      console.error(`${fail} Failed to read signing key ${args.signingKeyFile}: ${err instanceof Error ? err.message : String(err)}`);
+      return 1;
+    }
+    if (signingKey === undefined) {
+      console.error(`${fail} Signing key file ${args.signingKeyFile} is empty`);
+      return 1;
+    }
+  }
+
+  // ADR 0080 (WS27-T08): optional ML-DSA-65 companion key. The OSCAL
+  // document itself never changes — only the detached .sig.json gains the
+  // hybrid envelope — so third-party schema validity is untouched. Like the
+  // Ed25519 key it comes from a file, never from argv.
+  let pqSigningKey: ReturnType<typeof parseEvidencePqSigningKey>;
+  if (args.pqSigningKeyFile !== undefined && args.pqSigningKeyFile !== "") {
+    let pqSeed: string;
+    try {
+      pqSeed = fs.readFileSync(args.pqSigningKeyFile, "utf8").trim();
+    } catch (err) {
+      console.error(`${fail} Failed to read PQ signing key ${args.pqSigningKeyFile}: ${err instanceof Error ? err.message : String(err)}`);
+      return 1;
+    }
+    try {
+      pqSigningKey = parseEvidencePqSigningKey(pqSeed);
+    } catch (err) {
+      console.error(`${fail} Invalid ML-DSA-65 signing key in ${args.pqSigningKeyFile}: ${err instanceof Error ? err.message : String(err)}`);
+      return 1;
+    }
+    if (pqSigningKey === undefined) {
+      console.error(`${fail} PQ signing key file ${args.pqSigningKeyFile} is empty`);
+      return 1;
+    }
+    if (signingKey === undefined) {
+      console.error(`${fail} --pq-signing-key-file needs --signing-key-file (hybrid signatures keep Ed25519)`);
+      return 2;
+    }
+  }
+
+  const policyLoader = createCompliancePolicyLoader(config.flowsDir);
+  let documents: Record<string, Record<string, unknown>>;
+  try {
+    const facts = {
+      config,
+      policyLoader,
+      ...(config.evidenceSigningKey !== undefined
+        ? {
+            // The runtime's own key material must parse or the export fails
+            // loudly — a half-configured evidence key must not silently drop
+            // the JWKS evidence source.
+            evidenceKey: parseEvidenceSigningKey(config.evidenceSigningKey),
+          }
+        : {}),
+    };
+    documents = {
+      "component-definition.json": exportComponentDefinition(facts),
+      "assessment-results.json": exportAssessmentResults(facts),
+      "assessment-plan.json": buildOscalAssessmentPlan(),
+    };
+  } catch (err) {
+    console.error(`${fail} OSCAL export failed: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+
+  const oscalDir = path.join(outDir, "oscal");
+  try {
+    fs.mkdirSync(oscalDir, { recursive: true });
+    for (const [name, document] of Object.entries(documents)) {
+      const filePath = path.join(oscalDir, name);
+      const text = `${JSON.stringify(document, null, 2)}\n`;
+      fs.writeFileSync(filePath, text, "utf8");
+      if (signingKey !== undefined) {
+        const signature = signOscalDocument(signingKey, text, pqSigningKey);
+        fs.writeFileSync(
+          oscalSignatureFileName(filePath),
+          serializeOscalSignatureFile(signature),
+          "utf8",
+        );
+      }
+    }
+  } catch (err) {
+    console.error(`${fail} Could not write the OSCAL export to ${oscalDir}: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+
+  if (args.json) {
+    console.log(JSON.stringify({ outDir: oscalDir, files: Object.keys(documents), signed: signingKey !== undefined }));
+  } else {
+    console.log(
+      `${ok} OSCAL export written to ${bold(oscalDir)} — component-definition, assessment-results, assessment-plan${signingKey !== undefined ? " (each with a detached .sig.json)" : ""}`,
+    );
+  }
+  return 0;
+}
+
+/**
  * citations impact: list past answers whose cited passages changed or
  * disappeared in a newer document revision. Fetches the signed report from
  * `GET /monitoring/citation-impact` (the Runtime checks the cited chunks
@@ -1272,16 +1497,36 @@ async function cmdCitationsImpact(args: ParsedArgs): Promise<number> {
  * inputs containing personal data unless `--allow-raw` is given, and writes
  * (or, with `--append`, extends) a bench file validated against the bench
  * contract BEFORE anything is written.
+ *
+ * `--from-attribution <klasse>` (ADR 0079, WS25-T08) selects the executions
+ * the failure-attribution route reports for one class
+ * (`GET /monitoring/failure-attribution`, `--flow`/`--since`/`--limit`) and
+ * captures them with the class's targeted assertions — the recorded bad run
+ * becomes a case that fails until the flow is fixed. The personal-data rules
+ * are the same as for every other capture.
  */
 async function cmdBenchCapture(args: ParsedArgs): Promise<number> {
   const { rejectedFlow } = args;
-  if ((args.executions.length === 0) === (rejectedFlow === undefined)) {
-    console.error(`${fail} bench capture requires either --execution <id> (repeatable) or --rejected <flowId>, and --out <file>`);
+  const modes = [args.executions.length > 0, rejectedFlow !== undefined, args.fromAttribution !== undefined].filter(Boolean).length;
+  if (modes !== 1) {
+    console.error(`${fail} bench capture requires exactly one of --execution <id> (repeatable), --rejected <flowId> or --from-attribution <klasse>, and --out <file>`);
     return 1;
   }
   if (!args.out) {
     console.error(`${fail} bench capture requires --out <FLOWS_DIR>/bench/<flowId>.bench.yaml`);
     return 1;
+  }
+
+  // The class to capture targeted cases for; `unknown` has no targeted
+  // assertion to encode and is refused rather than captured as a plain case.
+  let attributionClass: FailureClass | undefined;
+  if (args.fromAttribution !== undefined) {
+    const known = FAILURE_CLASSES.filter((c) => c !== "unknown");
+    if (!known.includes(args.fromAttribution as FailureClass)) {
+      console.error(`${fail} --from-attribution expects one of: ${known.join(", ")}`);
+      return 1;
+    }
+    attributionClass = args.fromAttribution as FailureClass;
   }
 
   // Answers users rated down, with what they said about them.
@@ -1309,8 +1554,39 @@ async function cmdBenchCapture(args: ParsedArgs): Promise<number> {
     }
   }
 
+  // Executions the attribution route reports for one class (WS25-T08). The
+  // route returns every class mixed; selection by class and the --limit cap
+  // happen here so one class never starves on another's candidates.
+  const attributionIds: string[] = [];
+  if (attributionClass !== undefined) {
+    const query = new URLSearchParams({ limit: "200" });
+    if (args.attributionFlow !== undefined) query.set("flowId", args.attributionFlow);
+    if (args.since) query.set("since", args.since);
+    const url = `${args.server}/monitoring/failure-attribution?${query}`;
+    const { status, data } = await api("GET", url, args.token);
+    const rows = (data as { executions?: Array<{ execution_id: string; attribution?: { class?: string } }> } | null)?.executions;
+    if (status !== 200 || !Array.isArray(rows)) {
+      console.error(`${fail} Could not load the failure attribution from ${url} (HTTP ${status})`);
+      return 1;
+    }
+    const known = fs.existsSync(args.out)
+      ? capturedExecutions(fs.readFileSync(args.out, "utf8"))
+      : new Set<string>();
+    const limit = args.captureLimit ?? 10;
+    for (const row of rows) {
+      if (attributionIds.length >= limit) break;
+      if (row.attribution?.class !== attributionClass) continue;
+      if (known.has(row.execution_id)) continue;
+      attributionIds.push(row.execution_id);
+    }
+    if (attributionIds.length === 0) {
+      console.log(`${ok} No new executions attributed to ${bold(attributionClass)}`);
+      return 0;
+    }
+  }
+
   const traces: DebugTrace[] = [];
-  for (const executionId of [...args.executions, ...verdicts.keys()]) {
+  for (const executionId of [...args.executions, ...verdicts.keys(), ...attributionIds]) {
     const url = `${args.server}/monitoring/debug/${encodeURIComponent(executionId)}`;
     const { status, data } = await api("GET", url, args.token);
     if (status !== 200) {
@@ -1319,8 +1595,8 @@ async function cmdBenchCapture(args: ParsedArgs): Promise<number> {
         (data as { error?: { message?: string } }).error?.message
           ? `: ${(data as { error: { message?: string } }).error.message}`
           : "";
-      // A trace lives shorter than a rating.
-      if (status === 404 && verdicts.has(executionId)) {
+      // A trace lives shorter than a rating or an attribution window.
+      if (status === 404 && (verdicts.has(executionId) || attributionIds.includes(executionId))) {
         console.error(`${warn} Skipped ${executionId}: its trace is gone`);
         continue;
       }
@@ -1346,8 +1622,12 @@ async function cmdBenchCapture(args: ParsedArgs): Promise<number> {
     const result = captureBenchCase(trace, {
       allowRaw: args.allowRaw,
       ...(rejected !== undefined ? { rejected } : {}),
+      ...(attributionClass !== undefined ? { fromAttribution: attributionClass } : {}),
     });
-    if (!result.ok && rejected !== undefined) {
+    // Auto-selected sources (ratings, attribution) skip a refused execution —
+    // one personal-data hit must not kill the whole batch. Explicit
+    // --execution ids still abort (below): the operator asked for that one.
+    if (!result.ok && (rejected !== undefined || attributionClass !== undefined)) {
       console.error(`${warn} Skipped ${result.error}`);
       continue;
     }
@@ -1404,6 +1684,91 @@ async function cmdBenchCapture(args: ParsedArgs): Promise<number> {
   }
   console.log(`${ok} Captured ${captured.length} bench case(s) for flow ${bold(flowId)} → ${args.out}`);
   console.log(dim("Review the expectations before using the file with `flows release`."));
+  return 0;
+}
+
+/**
+ * attribution ticket: write a Markdown work item from the failure-attribution
+ * route (ADR 0079, WS25-T09) — class, frequency, affected nodes, evidence,
+ * execution ids and the WS-26 field-search suggestion. The ticket is built
+ * from trace metadata only and re-scanned for deterministic PII before it is
+ * written; there is no GitHub or Jira integration, the operator decides where
+ * the file goes.
+ */
+async function cmdAttributionTicket(args: ParsedArgs): Promise<number> {
+  if (!args.ticketFile) {
+    console.error(`${fail} attribution ticket requires --ticket <file.md> (--flow <id>, --since <timestamp>)`);
+    return 1;
+  }
+  const query = new URLSearchParams({ limit: "200" });
+  if (args.attributionFlow !== undefined) query.set("flowId", args.attributionFlow);
+  if (args.since) query.set("since", args.since);
+  const url = `${args.server}/monitoring/failure-attribution?${query}`;
+  const { status, data } = await api("GET", url, args.token);
+  const body = data as {
+    window?: { traces_scanned?: number };
+    executions?: Array<{
+      execution_id: string;
+      flow_id: string;
+      attribution?: {
+        class?: string;
+        ruleId?: string;
+        evidence?: Array<{ nodeId?: string; signal?: string; detail?: string }>;
+      };
+    }>;
+  } | null;
+  const rows = body?.executions;
+  if (status !== 200 || !Array.isArray(rows)) {
+    console.error(`${fail} Could not load the failure attribution from ${url} (HTTP ${status})`);
+    return 1;
+  }
+
+  // The ticket title names one flow: the queried one, or the only one present.
+  const flowIds = [...new Set(rows.map((row) => row.flow_id).filter((f) => f !== ""))];
+  const flowId = args.attributionFlow ?? (flowIds.length === 1 ? flowIds[0] : undefined);
+  if (flowId === undefined) {
+    console.error(`${fail} The window covers ${flowIds.length} flows — pass --flow <id> to pick one.`);
+    return 1;
+  }
+
+  const executions: TicketExecution[] = [];
+  for (const row of rows) {
+    if (row.attribution === undefined) continue;
+    if (args.attributionFlow !== undefined && row.flow_id !== args.attributionFlow) continue;
+    executions.push({
+      executionId: row.execution_id,
+      class: (row.attribution.class ?? "unknown") as FailureClass,
+      ruleId: row.attribution.ruleId ?? "unknown",
+      evidence: (row.attribution.evidence ?? []).map((e) => ({
+        ...(e.nodeId !== undefined ? { nodeId: e.nodeId } : {}),
+        signal: e.signal ?? "signal",
+        detail: e.detail ?? "",
+      })),
+    });
+  }
+
+  let text: string;
+  try {
+    text = renderAttributionTicket({
+      flowId,
+      executions,
+      ...(body.window?.traces_scanned !== undefined ? { tracesScanned: body.window.traces_scanned } : {}),
+      ...(args.since !== undefined ? { since: args.since } : {}),
+      generatedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.error(`${fail} Refusing to write ${args.ticketFile}: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+  try {
+    fs.mkdirSync(path.dirname(path.resolve(args.ticketFile)), { recursive: true });
+    fs.writeFileSync(args.ticketFile, text);
+  } catch (err) {
+    console.error(`${fail} Could not write ${args.ticketFile}: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+  console.log(`${ok} Ticket for ${bold(flowId)} (${executions.length} attributed execution(s)) → ${args.ticketFile}`);
+  console.log(dim("Trace metadata only — no message content. File it where your team tracks work."));
   return 0;
 }
 
@@ -2228,6 +2593,177 @@ async function cmdFlowsAibom(args: ParsedArgs): Promise<number> {
   return 0;
 }
 
+/**
+ * `flows prove-flow <flowId>`: the static information-flow proof
+ * (`atf.ifc-proof/1`, ADR 0077) of the flow revision in the flows directory.
+ * The whole analysis lives in `compliance/ifc/prove-flow.ts`; this command
+ * only loads the files. Exit 0 = holds, 1 = violated, 2 = usage or input
+ * error. Without `--tools` every tool counts as egress (fail safe) and the
+ * proof says so in `assumptions`. The deployment inputs (gating list, PII
+ * vault, local providers, provider regions, default and fallback models) come from the same env the
+ * runtime reads, so the proof describes this deployment.
+ */
+async function cmdFlowsProveFlow(args: ParsedArgs): Promise<number> {
+  const usage = (message: string): number => {
+    console.error(`${fail} ${message}`);
+    return 2;
+  };
+  const flowId = args.positional[0];
+  if (!flowId) return usage("Usage: flows prove-flow <flowId> [--flows-dir <dir>] [--policy <file>] [--tools <tools-list.json>] [--signing-key-file <file>] [--out <file>]");
+  const flowsDir = args.flowsDir && args.flowsDir !== "" ? args.flowsDir : "flows";
+  if (!fs.existsSync(flowsDir) || !fs.statSync(flowsDir).isDirectory()) return usage(`Flows directory not found: ${flowsDir}`);
+
+  const flowPath = resolveConfigFile(flowsDir, flowId);
+  if (flowPath === null) return usage(`Flow file not found for ${flowId} in ${flowsDir}`);
+
+  // Named-provider flows only resolve when the provider registry is
+  // populated — same requirement as `validate` and `flows release`.
+  registerProvidersFromEnv();
+  let flow: FlowDefinition;
+  try {
+    flow = resolveFlowFile(flowPath);
+  } catch (err) {
+    return usage(`Flow ${flowId} does not resolve: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const flowDigest = computeFlowDigest(flow);
+
+  const readInput = (file: string, what: string): unknown => {
+    let text: string;
+    try {
+      text = fs.readFileSync(file, "utf8");
+    } catch {
+      throw new Error(`cannot read ${what}: ${file}`);
+    }
+    try {
+      return /\.ya?ml$/i.test(file) ? parseFlowFile(file) : JSON.parse(text);
+    } catch (err) {
+      throw new Error(`${what} is not valid: ${file} (${err instanceof Error ? err.message : String(err)})`);
+    }
+  };
+
+  // Compliance policy: explicit --policy, else compliance-policy.* in the
+  // flows directory. Absent = unregulated residency, D-17 default classes.
+  let policy: ReturnType<typeof resolvePolicyChain>["policy"] | undefined;
+  const policyFile = args.policyFile ?? resolveConfigFile(flowsDir, "compliance-policy") ?? undefined;
+  if (policyFile !== undefined) {
+    if (!fs.existsSync(policyFile)) return usage(`Policy file not found: ${policyFile}`);
+    try {
+      policy = resolvePolicyChain(flowsDir, policyFile).policy;
+    } catch (err) {
+      return usage(`Compliance policy is not valid: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // Tool inventory: absent = every tool is egress (fail safe, recorded in
+  // the proof's assumptions by the analyzer).
+  let tools: ReturnType<typeof parseToolInventory> = [];
+  if (args.toolsFile !== undefined && args.toolsFile !== "") {
+    try {
+      tools = parseToolInventory(readInput(args.toolsFile, "tool inventory"));
+    } catch (err) {
+      return usage(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  let signingKey: Ed25519EvidenceKey | undefined;
+  if (args.signingKeyFile !== undefined && args.signingKeyFile !== "") {
+    try {
+      signingKey = parseEvidenceSigningKey(fs.readFileSync(args.signingKeyFile, "utf8").trim());
+    } catch (err) {
+      return usage(`Failed to read signing key ${args.signingKeyFile}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (signingKey === undefined) return usage(`Signing key file ${args.signingKeyFile} is empty`);
+  }
+
+  // Deployment inputs, read the way the runtime reads them. A malformed
+  // PROVIDER_REGIONS value stays empty (residency then reports unverified)
+  // rather than failing the proof.
+  const globalApprovalPatterns = csv(args.approvalRequireTools).length > 0
+    ? csv(args.approvalRequireTools)
+    : csv(process.env["APPROVAL_REQUIRE_TOOLS"]);
+  const localFromOption = csv(args.localProviders);
+  const localFromEnv = csv(process.env["LOCAL_PROVIDERS"]);
+  const localProviders = new Set(localFromOption.length > 0 ? localFromOption : localFromEnv.length > 0 ? localFromEnv : ["ollama"]);
+  const providerRegions: Record<string, string> = {};
+  const regionsRaw = process.env["PROVIDER_REGIONS"];
+  if (regionsRaw !== undefined && regionsRaw.trim() !== "") {
+    try {
+      const parsed = JSON.parse(regionsRaw) as Record<string, unknown>;
+      if (parsed !== null && typeof parsed === "object") {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v === "string") providerRegions[k] = v;
+        }
+      }
+    } catch {
+      /* not JSON — residency checks fall back to unverified, like the runtime */
+    }
+  }
+  // Models the flow file does not name. Unlike a region, a malformed value is
+  // an input error: the proof would otherwise miss a provider.
+  let deploymentModels: IfcDeploymentModels;
+  try {
+    const modelFromEnv = <T>(name: string, schema: z.ZodType<T>): T | undefined => {
+      const raw = process.env[name];
+      if (raw === undefined || raw.trim() === "") return undefined;
+      try {
+        return schema.parse(JSON.parse(raw));
+      } catch {
+        throw new Error(`${name} is not a valid model configuration`);
+      }
+    };
+    const defaultLlm = modelFromEnv<LlmConfig>("DEFAULT_LLM", LlmConfigSchema);
+    const fallbackLlm = modelFromEnv<LlmConfig>("FALLBACK_LLM", LlmConfigSchema);
+    deploymentModels = {
+      ...(defaultLlm !== undefined ? { defaultLlm } : {}),
+      fallbackLlms: [
+        ...(fallbackLlm !== undefined ? [fallbackLlm] : []),
+        ...(modelFromEnv<LlmConfig[]>("FALLBACK_CHAIN", z.array(LlmConfigSchema)) ?? []),
+      ],
+    };
+  } catch (err) {
+    return usage(err instanceof Error ? err.message : String(err));
+  }
+  const piiVaultEnabled = process.env["PII_VAULT_ENABLED"] === "true" || process.env["PII_VAULT_ENABLED"] === "1";
+
+  let proof = proveFlow({
+    flow,
+    flowDigest,
+    ...(policy !== undefined ? { policy } : {}),
+    tools,
+    globalApprovalPatterns,
+    piiVault: {
+      enabled: piiVaultEnabled,
+      detokenizeTools: csv(process.env["PII_VAULT_DETOKENIZE_TOOLS"]),
+    },
+    localProviders,
+    ...(Object.keys(providerRegions).length > 0 ? { providerRegions } : {}),
+    deploymentModels,
+  });
+  if (signingKey !== undefined) proof = signIfcProof(proof, signingKey);
+
+  const digest = ifcProofContentDigest(proof);
+  if (args.out !== undefined && args.out !== "") {
+    try {
+      fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
+      fs.writeFileSync(args.out, `${JSON.stringify(proof, null, 2)}\n`, "utf8");
+    } catch (err) {
+      console.error(`${fail} Failed to write proof ${args.out}: ${err instanceof Error ? err.message : String(err)}`);
+      return 2;
+    }
+  }
+  if (args.json || args.out === undefined || args.out === "") {
+    console.log(JSON.stringify(proof, null, 2));
+  }
+  if (!args.json) {
+    const violated = proof.sinks.filter((s) => s.status === "violated");
+    for (const v of violated) {
+      console.error(`${fail} ${v.nodeId} → ${v.sink.kind}:${v.sink.ref} — ${v.reachingClasses.join(", ")} reaches it${v.witness !== undefined ? ` (witness: ${v.witness.join(" → ")})` : ""}`);
+    }
+    console.error(`${proof.verdict === "holds" ? ok : fail} IFC proof for ${flowId} (${flowDigest}) · verdict ${proof.verdict} · content digest ${digest}${args.out !== undefined && args.out !== "" ? ` · written to ${args.out}` : ""}${proof.signature !== undefined ? " · signed" : ""}`);
+  }
+  return proof.verdict === "holds" ? 0 : 1;
+}
+
 // ---------------------------------------------------------------------------
 // policy prove
 // ---------------------------------------------------------------------------
@@ -2706,8 +3242,11 @@ ${bold("Commands:")}
   ${bold("verify-bundle")} <bundle.json>      Verify a signed Evidence Bundle offline (--jwks Ed25519 / --secret legacy HMAC)
   ${bold("flows release")} <flowId>          Run a flow's bench file against a server as a release gate (--flows-dir, --base, --baseline; the flow's slo supplies thresholds the bench file omits)
   ${bold("aibom")} <flowId>                Build the CycloneDX 1.6 AI bill of materials of a flow revision (--flows-dir, --signing-key-file, --release-receipt, --out; also as "flows aibom")
+  ${bold("flows prove-flow")} <flowId>   Static information-flow proof of a flow revision (ADR 0077): exit 0 = holds, 1 = violated, 2 = input error (--flows-dir, --policy, --tools, --signing-key-file, --out)
   ${bold("citations impact")}               List past answers whose cited passages changed or disappeared (--since, --base-ref)
-  ${bold("bench capture")}                 Turn executions into bench cases for flows release (--execution or --rejected, --out, --append, --allow-raw)
+  ${bold("compliance oscal")}              Write the OSCAL 1.2.3 export (component-definition, assessment-results, assessment-plan; ADR 0078) to --out <dir>, optionally signed (--signing-key-file)
+  ${bold("bench capture")}                 Turn executions into bench cases for flows release (--execution, --rejected or --from-attribution, --out, --append, --allow-raw)
+  ${bold("attribution ticket")}           Write a Markdown work item from the failure attribution (--ticket <file.md>, --flow, --since; trace metadata only, no message content)
   ${bold("policy suggest")}               Suggest a tool policy in observe mode from exported debug traces (--traces, --tools, --out)
   ${bold("policy prove")}                 Check invariants over tools, flows and policies by bounded enumeration (--invariants, --flows-dir, --tools, --signing-key-file, --out)
   ${bold("policy export --cedar")}        Write the tool policy as a Cedar bundle (policy sets + schema) for symbolic verification (--tool-authz)
@@ -2728,22 +3267,27 @@ ${bold("Options:")}
   --base <git-ref>                  Fail when the flow changed but metadata.version was not raised vs this ref (flows release)
   --baseline <receipt.json>         Previous release receipt; its pass rate must not be undercut (flows release)
   --signing-key-file <file>         Ed25519 key file used to sign the release receipt (flows release) or AI-BOM (aibom)
-  --out <file>                      Path to write the release receipt (flows release) / AI-BOM (aibom) / citation impact report (citations impact) to
+  --out <file>                      Path to write the release receipt (flows release) / AI-BOM (aibom) / citation impact report (citations impact) / OSCAL export directory (compliance oscal) to
   --release-receipt <file>          Signed release receipt referenced as eval evidence (aibom)
+  --policy <file>                   Compliance policy file (flows prove-flow; default: compliance-policy.* in --flows-dir)
   --since <90d|RFC3339>             Start of the citation impact window (citations impact; default: 90d)
   --base-ref <ref>                  Restrict the citation impact to one document (citations impact)
   --execution <id>                  Execution to capture, repeatable (bench capture)
   --rejected <flowId>               Capture the answers users rated down (bench capture; --since <timestamp>); they block a release until reviewed
+  --from-attribution <klasse>       Capture executions the failure attribution reports for one class (bench capture; ADR 0079: targeted assertions that fail until the flow is fixed; --flow, --since, --limit)
+  --flow <id>                       Restrict --from-attribution to one flow (bench capture, attribution ticket)
+  --limit <n>                       Max cases to capture with --from-attribution (bench capture; default 10)
+  --ticket <file.md>                Write the attribution ticket here (attribution ticket)
   --append                          Add captured cases to an existing bench file (bench capture; without it an existing file is refused)
   --allow-raw                       Keep personal data in captured inputs (bench capture; refused without it)
   --invariants <file>               Invariants to check (policy prove)
-  --tools <file>                    Tool inventory with annotations, e.g. saved tools/list results (policy prove)
+  --tools <file>                    Tool inventory with annotations, e.g. saved tools/list results (policy prove, flows prove-flow)
   --tool-authz <file>, --compliance-policy <file>  Policies to check; default: tool-authz.json and compliance-policy.* in --flows-dir (policy prove)
   --cedar <dir>                       Output directory for the Cedar analysis bundle (policy export --cedar)
   --tool-authz-base <file>           Baseline policy (version N) for equivalence invariants (policy verify-smt)
   --job-out <file>                   Write the symbolic verifier job JSON instead of only running it (policy verify-smt)
   --local-providers <a,b>           Providers that count as local, default ollama (policy prove)
-  --approval-require-tools <a,b>    The runtime's APPROVAL_REQUIRE_TOOLS (policy prove)
+  --approval-require-tools <a,b>    The runtime's APPROVAL_REQUIRE_TOOLS (policy prove, flows prove-flow)
   --json                            Output raw JSON
   --help, -h                        Show this help
 
@@ -2766,10 +3310,16 @@ ${bold("Examples:")}
   bun run scripts/cli.ts flows release my-flow --flows-dir flows --server http://localhost:3000
   bun run scripts/cli.ts flows release my-flow --flows-dir flows --base origin/main --baseline release-receipt.json
   bun run scripts/cli.ts aibom my-flow --flows-dir flows --out my-flow.aibom.json
+  bun run scripts/cli.ts flows prove-flow my-flow --flows-dir flows --tools tools-list.json --out my-flow.ifc-proof.json
   bun run scripts/cli.ts citations impact --server https://aiperator.example.com --token sk-... --since 30d
   bun run scripts/cli.ts citations impact --base-ref doc-42 --out citation-impact.json
+  bun run scripts/cli.ts compliance oscal --out compliance-export --flows-dir flows
+  bun run scripts/cli.ts compliance oscal --out compliance-export --signing-key-file evidence-key.pem
+  bun run scripts/cli.ts compliance oscal --out compliance-export --signing-key-file evidence-key.pem --pq-signing-key-file ml-dsa-key.txt
   bun run scripts/cli.ts bench capture --execution 0f2a... --out flows/bench/my-flow.bench.yaml
   bun run scripts/cli.ts bench capture --execution 0f2a... --execution 7c9b... --out flows/bench/my-flow.bench.yaml --append
+  bun run scripts/cli.ts bench capture --from-attribution tool_loop --flow my-flow --limit 5 --out flows/bench/my-flow.bench.yaml --append
+  bun run scripts/cli.ts attribution ticket --flow my-flow --since 2026-10-20T00:00:00Z --ticket tickets/my-flow.md
   bun run scripts/cli.ts keys generate --purpose transaction --out transaction-signing-key.pem
 `);
 }
@@ -2825,8 +3375,10 @@ async function main(): Promise<void> {
         exitCode = await cmdFlowsRelease(args);
       } else if (sub === "aibom") {
         exitCode = await cmdFlowsAibom(args);
+      } else if (sub === "prove-flow") {
+        exitCode = await cmdFlowsProveFlow(args);
       } else {
-        console.error(`${fail} Unknown flows subcommand: ${sub ?? "(none)"} — expected "release" or "aibom"`);
+        console.error(`${fail} Unknown flows subcommand: ${sub ?? "(none)"} — expected "release", "aibom" or "prove-flow"`);
         showHelp();
         exitCode = 1;
       }
@@ -2843,12 +3395,34 @@ async function main(): Promise<void> {
       }
       break;
     }
+    case "compliance": {
+      const sub = args.positional.shift();
+      if (sub === "oscal") {
+        exitCode = await cmdComplianceOscal(args);
+      } else {
+        console.error(`${fail} Unknown compliance subcommand: ${sub ?? "(none)"} — expected "oscal"`);
+        showHelp();
+        exitCode = 1;
+      }
+      break;
+    }
     case "bench": {
       const sub = args.positional.shift();
       if (sub === "capture") {
         exitCode = await cmdBenchCapture(args);
       } else {
         console.error(`${fail} Unknown bench subcommand: ${sub ?? "(none)"} — expected "capture"`);
+        showHelp();
+        exitCode = 1;
+      }
+      break;
+    }
+    case "attribution": {
+      const sub = args.positional.shift();
+      if (sub === "ticket") {
+        exitCode = await cmdAttributionTicket(args);
+      } else {
+        console.error(`${fail} Unknown attribution subcommand: ${sub ?? "(none)"} — expected "ticket"`);
         showHelp();
         exitCode = 1;
       }

@@ -59,6 +59,7 @@ Experimental features may change in a minor release; each change is listed in th
 | Citation index and impact report | `CITATION_INDEX_ENABLED`, `GET /monitoring/citation-impact`, `POST /v2/citations/check` |
 | Flow service objectives | the `slo` field of a flow |
 | Bench cases from executions, also from answers users rejected | `bun run scripts/cli.ts bench capture` |
+| Automatic failure attribution | `GET /monitoring/failure-attribution`, `bun run scripts/cli.ts bench capture --from-attribution`, `bun run scripts/cli.ts attribution ticket` (ADR 0079) |
 | SharePoint source of the Outpost | source type `sharepoint` |
 | Output format of `atf-doctor` | the table and the `--json` document |
 | Trust-proxy mode | `PROXY_MODELS`, `POST /v1/messages`, the `trust-proxy` preset |
@@ -66,6 +67,8 @@ Experimental features may change in a minor release; each change is listed in th
 | Batch API | `BATCH_API_ENABLED`, `/v1/files`, `/v1/batches` |
 | Visual page retrieval | `VISUAL_EMBED_URL`, `POST /v2/visual/pages`, `POST /v2/visual/search`, `DELETE /v2/visual/documents/{ref}` (ADR 0050) |
 | Policy proofs | `bun run scripts/cli.ts policy prove`, the `atf.policy-proof` document, `atf-verify --policy-proof` |
+| Static information-flow proof and enforcement at flow load, online publish and execution admission | `informationFlow.enforcement` in `compliance-policy.yaml` (`warn` / `enforce`, default `off`), `bun run scripts/cli.ts flows prove-flow`, `GET /admin/flows/:id/ifc-proof`, the `atf.ifc-proof/1` document, the Control flows page (ADR 0077) |
+| OSCAL export and continuous control monitoring | `GET /admin/compliance/oscal/component-definition`, `GET /admin/compliance/oscal/assessment-results`, `bun run scripts/cli.ts compliance oscal --out <dir>`, `oscal.mappings` in `compliance-policy.yaml`, the `<file>.sig.json` detached signature and `atf-verify --oscal`, the 15-minute posture monitor with the `compliance.control_status_changed` audit action, the `atf_compliance_control_status` gauge and the `control_not_satisfied` alert type (ADR 0078) |
 | Symbolic policy verification | `bun run scripts/cli.ts policy verify-smt`, the `atf-cedar-smt-verify/1` document, `CEDAR_VERIFY_REPORT`, `ATF_CEDAR_VERIFY_BIN`, `ATF_CEDAR_VERIFY_SOLVER` (ADR 0067) |
 | Cedar tool-authorization engine | `TOOL_AUTHZ_ENGINE=cedar` (ADR 0051) |
 | Bitemporal memory consolidation | `MEMORY_CONSOLIDATION=on`, `GET /v1/me/memory`, `DELETE /v1/me/memory/{id}` (ADR 0052) |
@@ -90,8 +93,14 @@ Experimental features may change in a minor release; each change is listed in th
 | Plan before data | node type `plan` (ADR 0058) |
 | Research proof in receipts | the `research` field of a Decision_Receipt (ADR 0057) |
 | Post-quantum signature of the receipt log | `RECEIPT_PQ_SIGNING_KEY` (ADR 0059) |
+| Post-quantum signature of the evidence artefacts | `EVIDENCE_PQ_SIGNING_KEY`, the `ML-DSA-65` entry of the `signatures[]` envelope, `atf-verify --require-pq` (ADR 0080) |
 | Sessions of external agents | `EXTERNAL_AGENTS_FILE`, `/v1/agent-sessions` (ADR 0049) |
 | AG-UI event stream | `POST /v1/ag-ui` (ADR 0072) |
+| Flow templates and prompt packages | `extends` in a flow file, `templates/` and `prompts/` under `FLOWS_DIR`, `#[[pkg:…]]` prompt includes (ADR 0075) |
+| Multi-objective optimizer selection | `objectives`, `qualityTolerance`, `paretoTable` on an optimizer run (ADR 0012, amendment) |
+| Compound and attribution-steered field search | `compound: { maxFields }`, `targetFromAttribution: true` on an optimizer run (with `fieldSearch`) |
+| Release-gated canary registration | the release gate before every canary, `EVIDENCE_SIGNING_KEY`, `flows/bench/<flowId>.bench.yaml`, the `receiptId` field of a `canary.yaml` deployment, the `optimizer_recommendation` alert (ADR 0012, amendment) |
+| Reference evidence pack | `bun run reference:pack`, the `atf.reference-pack/1` manifest, `atf-verify --reference-pack` (ADR 0074) |
 
 ### How a feature leaves this list
 
@@ -109,8 +118,13 @@ It becomes **stable** when all of these hold:
 It is **removed** when it has been on this list for four minor releases and nobody runs it. The
 removal is announced one release ahead in [DEPRECATIONS.md](DEPRECATIONS.md).
 
-A new experimental feature is accepted only if it replaces one on this list, or closes a gap a
-deployment has reported. A new environment variable needs a reason why a default, a flow field or
+A reference-deployment evidence pack (ADR 0074) is how criteria 1 and 3 get
+evidence: the pack records that the feature ran in the reference deployment's
+production profile, and the measurements published under "Results: reference
+deployment" in [BENCHMARKS.md](BENCHMARKS.md) are the numbers criterion 3 asks
+for.
+
+A new environment variable needs a reason why a default, a flow field or
 an existing variable does not do.
 
 ## Pre-1.0 versions

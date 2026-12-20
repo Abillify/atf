@@ -130,7 +130,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createProxyEndpointsRouter` | — (full paths) | `proxyEndpoints is set && proxyEndpoints.length > 0` | POST `/v1/embeddings`<br/>POST `/v1/images/generations`<br/>POST `/v1/rerank` |
 | `createReceiptsRouter` | — (full paths) | `receiptsEnabled && receiptStore is set` | GET `/v1/receipts`<br/>GET `/v1/receipts/:id`<br/>GET `/v1/receipts/:id/:form{proof|scitt}`<br/>GET `/v1/transparency/:what{head|consistency}` |
 | `createReceiptJwksRouter` | — (full paths) | `receiptsEnabled && receiptStore is set` | GET `/.well-known/atf-receipt-jwks.json` |
-| `createEvidenceJwksRouter` | — (full paths) | `evidenceKey is set || erasureJwksKey is set` | GET `/.well-known/atf-evidence-jwks.json` |
+| `createEvidenceJwksRouter` | — (full paths) | `evidenceKey is set || erasureJwksKey is set || evidencePqKey is set` | GET `/.well-known/atf-evidence-jwks.json` |
 | `createAtfJwksRouter` | — (full paths) | always | GET `/.well-known/atf-jwks.json` |
 | `createFlowMcpRouter` | — (full paths) | always | ALL `/mcp` |
 | `createA2aRouter` | — (full paths) | `a2aEnabled` | GET `/.well-known/agent-card.json`<br/>POST `/a2a` |
@@ -148,23 +148,24 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createPiiVaultRouter` | — (full paths) | always | GET `/admin/pii-vault/status` |
 | `createEvalRouter` | — (full paths) | always | GET `/eval/cases`<br/>POST `/eval/cases`<br/>DELETE `/eval/cases/:id` |
 | `createTenantsRouter` | — (full paths) | `tenantManagementEnabled` | POST `/admin/tenants`<br/>GET `/admin/tenants`<br/>GET `/admin/tenants/:id`<br/>PATCH `/admin/tenants/:id`<br/>DELETE `/admin/tenants/:id`<br/>POST `/admin/tenants/:id/keys`<br/>GET `/admin/tenants/:id/keys`<br/>DELETE `/admin/tenants/:id/keys/:kid`<br/>GET `/admin/tenants/:id/usage`<br/>GET `/admin/tenants/:id/usage/summary`<br/>GET `/admin/tenants/:id/usage/export`<br/>GET `/admin/tenants/:id/provider-keys`<br/>PUT `/admin/tenants/:id/provider-keys/:provider`<br/>DELETE `/admin/tenants/:id/provider-keys/:provider` |
-| `createControlRouter` | — (full paths) | always | GET `/monitoring/approvals`<br/>GET `/monitoring/approval-rules`<br/>GET `/monitoring/approvals/:id/widget`<br/>GET `/monitoring/approvals/:id/decide`<br/>POST `/monitoring/approvals/:id`<br/>POST `/monitoring/replay`<br/>GET `/monitoring/canary` |
+| `createControlRouter` | — (full paths) | `approvalGate is set || replayService is set || canaryManager.enabled || flowOptimizer is set` | GET `/monitoring/approvals`<br/>GET `/monitoring/approval-rules`<br/>GET `/monitoring/approvals/:id/widget`<br/>GET `/monitoring/approvals/:id/decide`<br/>POST `/monitoring/approvals/:id`<br/>POST `/monitoring/replay`<br/>GET `/monitoring/canary` |
 | `createMcpRouter` | — (full paths) | `mcpServers.length > 0` | GET `/mcp/servers`<br/>POST `/mcp/:server/reconnect` |
 | `createFeedbackRouter` | — (full paths) | `feedbackStore is set` | POST `/v1/feedback`<br/>GET `/v1/feedback/:executionId`<br/>DELETE `/v1/feedback/:executionId` |
 | `createOptimizerRouter` | `/optimizer` | always | GET `/optimizer/feedback`<br/>GET `/optimizer/feedback/summary`<br/>GET `/optimizer/routing-advice`<br/>POST `/optimizer/routing-advice`<br/>POST `/optimizer/analyze/:executionId`<br/>POST `/optimizer/:flowId/run`<br/>GET `/optimizer/:flowId/runs`<br/>GET `/optimizer/runs/:runId`<br/>POST `/optimizer/runs/:runId/promote` |
 | `createCompliancePolicyRouter` | `/admin/compliance-policy` | always | GET `/admin/compliance-policy/`<br/>POST `/admin/compliance-policy/evaluate`<br/>GET `/admin/compliance-policy/report`<br/>GET `/admin/compliance-policy/report.csv` |
 | `createPolicyReplayRouter` | `/admin/policy-replay` | always | POST `/admin/policy-replay/`<br/>POST `/admin/policy-replay/stream` |
 | `createEvalRunsRouter` | — (full paths) | always | POST `/admin/eval/matrix-runs`<br/>GET `/admin/eval/matrix-runs`<br/>GET `/admin/eval/matrix-runs/:id`<br/>GET `/admin/eval/matrix-runs/:runId/cells/:cellId/trace`<br/>POST `/admin/eval/runs`<br/>GET `/admin/eval/runs` |
-| `createComplianceRouter` | — (full paths) | `retentionService is set` | GET `/admin/compliance/status`<br/>POST `/admin/compliance/sweep`<br/>POST `/admin/compliance/forget`<br/>POST `/admin/compliance/erasures/:id/retry`<br/>GET `/admin/compliance/dossier`<br/>GET `/admin/compliance/audit-anchor`<br/>POST `/admin/compliance/audit-anchor`<br/>GET `/admin/compliance/ropa`<br/>GET `/v1/me/data`<br/>GET `/v1/me/memory`<br/>DELETE `/v1/me/memory/:id`<br/>DELETE `/v1/me/data`<br/>GET `/v1/me/data/erasures/:id` |
-| `createFlowsRouter` | — (full paths) | always | GET `/flows`<br/>GET `/flows/subflows`<br/>GET `/flows/subflows/content`<br/>POST `/flows/subflows/write`<br/>GET `/flows/prompts/content`<br/>POST `/flows/prompts/write`<br/>GET `/flows/node-types`<br/>POST `/flows/variables/evaluate`<br/>POST `/flows/expressions/evaluate`<br/>GET `/flows/experiments`<br/>POST `/flows/validate`<br/>POST `/flows/expressions/copilot`<br/>POST `/flows/:id/copilot`<br/>GET `/flows/:id`<br/>POST `/flows/:id/test-run`<br/>PUT `/flows/:id/draft`<br/>GET `/flows/:id/drafts`<br/>PUT `/flows/:id/drafts/:draftId`<br/>DELETE `/flows/:id/drafts/:draftId`<br/>POST `/flows/:id/publish`<br/>DELETE `/flows/:id`<br/>GET `/flows/:id/capabilities`<br/>GET `/flows/:id/compatibility`<br/>GET `/flows/:id/passport`<br/>GET `/flows/diff/compare`<br/>GET `/flows/:id/diff`<br/>POST `/flows/:id/simulate`<br/>GET `/flows/:id/versions`<br/>POST `/flows/:id/rollback`<br/>GET `/admin/flows/:id/aibom` |
+| `createComplianceRouter` | — (full paths) | `retentionService is set` | GET `/admin/compliance/status`<br/>POST `/admin/compliance/sweep`<br/>POST `/admin/compliance/forget`<br/>POST `/admin/compliance/erasures/:id/retry`<br/>GET `/admin/compliance/dossier`<br/>GET `/admin/compliance/audit-anchor`<br/>POST `/admin/compliance/audit-anchor`<br/>GET `/admin/compliance/ropa`<br/>GET `/v1/me/data`<br/>GET `/v1/me/memory`<br/>DELETE `/v1/me/memory/:id`<br/>DELETE `/v1/me/data`<br/>GET `/v1/me/data/erasures/:id`<br/>GET `/admin/compliance/oscal/component-definition`<br/>GET `/admin/compliance/oscal/assessment-results` |
+| `createFlowsRouter` | — (full paths) | always | GET `/flows`<br/>GET `/flows/subflows`<br/>GET `/flows/subflows/content`<br/>POST `/flows/subflows/write`<br/>GET `/flows/prompts/content`<br/>POST `/flows/prompts/write`<br/>GET `/flows/node-types`<br/>POST `/flows/variables/evaluate`<br/>POST `/flows/expressions/evaluate`<br/>GET `/flows/experiments`<br/>POST `/flows/validate`<br/>POST `/flows/expressions/copilot`<br/>POST `/flows/:id/copilot`<br/>GET `/flows/:id`<br/>POST `/flows/:id/test-run`<br/>PUT `/flows/:id/draft`<br/>GET `/flows/:id/drafts`<br/>PUT `/flows/:id/drafts/:draftId`<br/>DELETE `/flows/:id/drafts/:draftId`<br/>POST `/flows/:id/publish`<br/>DELETE `/flows/:id`<br/>GET `/flows/:id/capabilities`<br/>GET `/flows/:id/compatibility`<br/>GET `/flows/:id/passport`<br/>GET `/flows/diff/compare`<br/>GET `/flows/:id/diff`<br/>POST `/flows/:id/simulate`<br/>GET `/flows/:id/versions`<br/>POST `/flows/:id/rollback`<br/>GET `/admin/flows/:id/aibom`<br/>GET `/admin/flows/:id/ifc-proof` |
 | `createMonitoringRouter` | — (full paths) | always | POST `/monitoring/ticket`<br/>GET `/monitoring/events/buffer`<br/>GET `/monitoring/history`<br/>GET `/monitoring/history/facets`<br/>GET `/monitoring/flow-stats`<br/>GET `/monitoring/usage`<br/>GET `/monitoring/history/:id`<br/>DELETE `/monitoring/history`<br/>GET `/monitoring/audit`<br/>GET `/monitoring/audit/export`<br/>GET `/monitoring/audit/verify`<br/>GET `/monitoring/events` |
 | `createFlowHealthRouter` | — (full paths) | always | GET `/monitoring/flow-health` |
 | `createDebugRouter` | — (full paths) | always | GET `/monitoring/debug`<br/>GET `/monitoring/debug/:executionId/sample`<br/>GET `/monitoring/debug/:executionId` |
+| `createFailureAttributionRouter` | — (full paths) | always | GET `/monitoring/failure-attribution` |
 | `createExplainRouter` | — (full paths) | always | GET `/monitoring/explain/:executionId`<br/>GET `/monitoring/explain/:executionId/bundle` |
 | `createMetricsRouter` | — (full paths) | `metricsEnabled ?? true` | GET `/metrics`<br/>GET `/monitoring/metrics` |
 | `createLimitsRouter` | — (full paths) | always | GET `/monitoring/limits`<br/>POST `/monitoring/limits`<br/>PUT `/monitoring/limits/:id`<br/>DELETE `/monitoring/limits/:id`<br/>GET `/monitoring/usage/timeseries`<br/>GET `/monitoring/usage/models` |
-| `createOidcAuthRouter` | — (full paths) | always | GET `/monitoring/auth/config`<br/>GET `/monitoring/auth/login`<br/>GET `/monitoring/auth/callback`<br/>GET `/monitoring/auth/refresh`<br/>POST `/monitoring/auth/logout` |
-| (direct) | / | always | GET /monitoring/auth/config |
+| `createOidcAuthRouter` | — (full paths) | `oidcIssuer is set && oidcClientId is set && oidcClientSecret is set && oidcSessionSecret is set` | GET `/monitoring/auth/config`<br/>GET `/monitoring/auth/login`<br/>GET `/monitoring/auth/callback`<br/>GET `/monitoring/auth/refresh`<br/>POST `/monitoring/auth/logout` |
+| (direct) | / | `oidcIssuer is set && oidcClientId is set && oidcClientSecret is set && oidcSessionSecret is set` | GET /monitoring/auth/config |
 | `createRocketChatRouter` | — (full paths) | `assistantsResult?.rocketChat is set` | POST `/integrations/rocketchat/events` |
 | `createRocketChatConnectRouter` | — (full paths) | `connectReady && delegation is set` | GET `/connect/rocketchat/:requestId{[0-9a-fA-F-]+}`<br/>GET `/connect/rocketchat/callback`<br/>POST `/connect/rocketchat/complete` |
 | `createSloRouter` | — (full paths) | always | GET `/monitoring/slo` |
@@ -174,7 +175,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createFinopsRouter` | — (full paths) | always | GET `/admin/finops/forecast/:tenantId`<br/>GET `/admin/finops/co2`<br/>GET `/admin/finops/savings` |
 | `createShadowRouter` | — (full paths) | always | GET `/monitoring/shadow`<br/>GET `/monitoring/shadow/comparisons`<br/>GET `/monitoring/shadow/:flowId` |
 | `createTriggersRouter` | — (full paths) | always | POST `/triggers/:flowId`<br/>GET `/triggers` |
-| `stubRouter` | `/autopilot` | always | _stub router (503 until configured)_ |
+| `stubRouter` | `/autopilot` | `redTeamEngine === undefined || flowOptimizer === undefined || flowStore === undefined` | _stub router (503 until configured)_ |
 | `createAutopilotRouter` | `/autopilot` | always | GET `/autopilot/runs`<br/>GET `/autopilot/runs/flow/:flowId`<br/>GET `/autopilot/runs/:id`<br/>POST `/autopilot/trigger`<br/>GET `/autopilot/config` |
 <!-- END GENERATED: runtime route groups -->
 
@@ -553,7 +554,7 @@ store (ADR 0031).
 ## Toolchain
 
 Bun 1.4.4 is the repository toolchain, the task runner, and the runtime for Bun-native
-services. Node.js 26 (at least 26.12.1) is the single supported Node major and the runtime for
+services. Node.js 26 (at least 26.15.1) is the single supported Node major and the runtime for
 Node-backed artifacts. TypeScript 7.0.2 is pinned as a workspace dependency. There is no separate build
 orchestrator; Bun workspaces and `--filter` provide it.
 

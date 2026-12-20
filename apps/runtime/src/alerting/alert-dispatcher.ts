@@ -9,9 +9,8 @@
  * `emitAlert` returns immediately, so an unconfigured deployment pays nothing
  * and behaves exactly as before.
  *
- * Sinks: a generic JSON webhook and a Slack-compatible incoming webhook. There
- * is no e-mail sink: the runtime ships no SMTP client and none is added for
- * this.
+ * Sinks: a generic JSON webhook, a Slack-compatible incoming webhook and e-mail
+ * over SMTP (`smtp-client.ts`).
  *
  * Every event is deduplicated per sink by (event type, key) for a cooldown, so
  * a flapping provider produces one message, not a stream. Payloads never carry
@@ -21,12 +20,20 @@
  * `@atf/security-kit`.
  *
  * Delivery is fire-and-forget over the egress guard with a short timeout;
- * failures are logged and never reach the caller.
+ * failures are logged and never reach the caller. E-mail is retried after a
+ * temporary failure, because greylisting servers refuse the first attempt.
  */
 
 import { redactLogFields, redactLogString } from "@atf/security-kit";
 import type { Logger } from "../observability/logger.js";
-import type { AlertEventType, AlertSeverity, AlertSinkConfig } from "./alert-types.js";
+import type {
+  AlertEventType,
+  AlertSeverity,
+  AlertSinkConfig,
+  EmailAlertSinkConfig,
+  HttpAlertSinkConfig,
+} from "./alert-types.js";
+import { type MailMessage, PermanentSmtpError, sendMail } from "./smtp-client.js";
 import { egressFetch } from "../security/egress.js";
 
 const SEVERITY_RANK: Record<AlertSeverity, number> = { info: 0, warning: 1, critical: 2 };
@@ -84,8 +91,26 @@ export function prepareAlert(event: AlertEvent, at: Date): PreparedAlert {
   };
 }
 
-/** The request body for a sink. */
-export function renderAlert(sink: AlertSinkConfig, alert: PreparedAlert): unknown {
+/** The mail for an e-mail sink: the summary, then one line per field. */
+export function renderAlertMail(sink: EmailAlertSinkConfig, alert: PreparedAlert): MailMessage {
+  const fields = Object.entries(alert.fields).map(([k, v]) => `${k}: ${String(v)}`);
+  return {
+    from: sink.from,
+    to: sink.to,
+    subject: `[ATF] ${alert.type}: ${alert.key}`,
+    text: [
+      alert.summary,
+      "",
+      ...fields,
+      ...(fields.length > 0 ? [""] : []),
+      `Severity: ${alert.severity}`,
+      `Time: ${alert.at}`,
+    ].join("\n"),
+  };
+}
+
+/** The request body for a webhook or Slack sink. */
+export function renderAlert(sink: HttpAlertSinkConfig, alert: PreparedAlert): unknown {
   if (sink.type === "slack") {
     const fields = Object.entries(alert.fields)
       .map(([k, v]) => `${k}: ${String(v)}`)
@@ -102,10 +127,20 @@ export type AlertFetch = (
   init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal },
 ) => Promise<{ ok: boolean; status?: number }>;
 
+export type AlertMailer = (
+  sink: EmailAlertSinkConfig,
+  message: MailMessage,
+) => Promise<{ rejected: number }>;
+
+/** Waits before the second and third attempt of an e-mail. */
+const MAIL_RETRY_DELAYS_MS: readonly number[] = [60_000, 10 * 60_000];
+
 export interface AlertDispatcherOptions {
   sinks: readonly AlertSinkConfig[];
   logger?: Pick<Logger, "warn"> | undefined;
   fetchFn?: AlertFetch;
+  mailer?: AlertMailer;
+  mailRetryDelaysMs?: readonly number[];
   clock?: () => number;
   timeoutMs?: number;
 }
@@ -116,9 +151,11 @@ export class AlertDispatcher {
   private readonly lastSent = new Map<string, number>();
   private readonly clock: () => number;
   private readonly fetchFn: AlertFetch;
+  private readonly mailer: AlertMailer;
 
   constructor(private readonly options: AlertDispatcherOptions) {
     this.clock = options.clock ?? Date.now;
+    this.mailer = options.mailer ?? sendMail;
     this.fetchFn =
       options.fetchFn ??
       ((url, init) => egressFetch(url, init) as unknown as Promise<{ ok: boolean; status?: number }>);
@@ -158,6 +195,10 @@ export class AlertDispatcher {
 
   private async deliver(sink: AlertSinkConfig, alert: PreparedAlert, slot: string): Promise<void> {
     try {
+      if (sink.type === "email") {
+        await this.deliverMail(sink, alert);
+        return;
+      }
       const response = await this.fetchFn(sink.url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -173,6 +214,31 @@ export class AlertDispatcher {
         type: alert.type,
         error: error instanceof Error ? error.message : String(error),
       });
+    }
+  }
+
+  private async deliverMail(sink: EmailAlertSinkConfig, alert: PreparedAlert): Promise<void> {
+    const message = renderAlertMail(sink, alert);
+    const delays = this.options.mailRetryDelaysMs ?? MAIL_RETRY_DELAYS_MS;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const { rejected } = await this.mailer(sink, message);
+        if (rejected > 0) {
+          this.options.logger?.warn("Alert e-mail refused for some recipients", {
+            sink: sink.name ?? sink.type,
+            type: alert.type,
+            rejected,
+            recipients: sink.to.length,
+          });
+        }
+        return;
+      } catch (error) {
+        const delay = delays[attempt];
+        if (delay === undefined || error instanceof PermanentSmtpError) throw error;
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, delay).unref();
+        });
+      }
     }
   }
 }

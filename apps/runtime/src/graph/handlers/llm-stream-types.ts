@@ -59,6 +59,13 @@ export interface LlmAttemptUsage {
   completionTokens: number;
   totalTokens: number;
   cachedPromptTokens: number | undefined;
+  /**
+   * Finish reason of each streamed step, in order (WS-22-T04d). Feeds
+   * `gen_ai.response.finish_reasons` on the per-call `chat` span; stays
+   * empty when no step reported one, so "provider reports nothing" stays
+   * distinguishable from a concrete reason.
+   */
+  finishReasons: string[];
 }
 
 /**

@@ -19,12 +19,18 @@ import {
 } from "../evidence-bundle.js";
 import type { ExplainCard } from "../explain.js";
 import { parseEvidenceSigningKey } from "../evidence-key.js";
+import { parseEvidencePqSigningKey } from "../evidence-key-pq.js";
 
 const SECRET = "a-shared-signing-secret-at-least-16-chars";
 
 /** base64-encoded 32-byte Ed25519 seed for the asymmetric tests. */
 const SEED_B64 = Buffer.from(
   Array.from({ length: 32 }, (_, i) => i + 1),
+).toString("base64");
+
+/** base64-encoded 32-byte ML-DSA-65 seed for the post-quantum tests. */
+const PQ_SEED_B64 = Buffer.from(
+  Array.from({ length: 32 }, (_, i) => 200 - i),
 ).toString("base64");
 
 function baseCard(over: Partial<ExplainCard> = {}): ExplainCard {
@@ -227,6 +233,87 @@ describe("signEvidenceBundle / verifyEvidenceBundle", () => {
     expect(result.valid).toBe(false);
     if (result.valid) throw new Error("expected verification to fail");
     expect(result.reason).toBe("content_hash_mismatch");
+  });
+
+  // ── Hybrid post-quantum envelope (ADR 0080, WS27-T08) ──────────────────
+
+  it("adds the hybrid signatures[] envelope when a PQ key is supplied", () => {
+    const key = parseEvidenceSigningKey(SEED_B64);
+    const pq = parseEvidencePqSigningKey(PQ_SEED_B64);
+    if (key === undefined || pq === undefined)
+      throw new Error("expected keys");
+    const signed = signEvidenceBundle(buildEvidenceBundle(baseCard()), key, pq);
+    expect(signed.signatures).toBeDefined();
+    expect(signed.signatures?.map((s) => s.alg)).toEqual([
+      "EdDSA",
+      "ML-DSA-65",
+    ]);
+    expect(signed.signatures?.[0]?.kid).toBe(key.kid);
+    expect(signed.signatures?.[1]?.kid).toBe(pq.kid);
+    // Both signatures cover the same contentHash the legacy field carries.
+    expect(verifyEvidenceBundle(signed, key, { pqPublicKey: pq.publicKeyRaw }).valid).toBe(true);
+  });
+
+  it("stays byte-identical (no signatures field) without a PQ key", () => {
+    const key = parseEvidenceSigningKey(SEED_B64);
+    if (key === undefined) throw new Error("expected a key");
+    const signed = signEvidenceBundle(buildEvidenceBundle(baseCard()), key);
+    expect(signed.signatures).toBeUndefined();
+    expect(verifyEvidenceBundle(signed, key).valid).toBe(true);
+  });
+
+  it("fails when the PQ entry is tampered, even though Ed25519 is valid", () => {
+    const key = parseEvidenceSigningKey(SEED_B64);
+    const pq = parseEvidencePqSigningKey(PQ_SEED_B64);
+    if (key === undefined || pq === undefined)
+      throw new Error("expected keys");
+    const signed = signEvidenceBundle(buildEvidenceBundle(baseCard()), key, pq);
+    const tampered = {
+      ...signed,
+      signatures: signed.signatures?.map((s) =>
+        s.alg === "ML-DSA-65" ? { ...s, sig: "AAAA" } : s,
+      ),
+    };
+    const result = verifyEvidenceBundle(tampered, key, {
+      pqPublicKey: pq.publicKeyRaw,
+    });
+    expect(result.valid).toBe(false);
+    if (result.valid) throw new Error("expected verification to fail");
+    expect(result.reason).toBe("signature_mismatch");
+  });
+
+  it("fails a PQ-signed bundle verified without the PQ key", () => {
+    const key = parseEvidenceSigningKey(SEED_B64);
+    const pq = parseEvidencePqSigningKey(PQ_SEED_B64);
+    if (key === undefined || pq === undefined)
+      throw new Error("expected keys");
+    const signed = signEvidenceBundle(buildEvidenceBundle(baseCard()), key, pq);
+    // A verifier that only knows Ed25519 cannot clear the present PQ entry.
+    expect(verifyEvidenceBundle(signed, key).valid).toBe(false);
+  });
+
+  it("requirePq demands the PQ entry on a legacy bundle", () => {
+    const key = parseEvidenceSigningKey(SEED_B64);
+    const pq = parseEvidencePqSigningKey(PQ_SEED_B64);
+    if (key === undefined || pq === undefined)
+      throw new Error("expected keys");
+    const signed = signEvidenceBundle(buildEvidenceBundle(baseCard()), key);
+    expect(verifyEvidenceBundle(signed, key).valid).toBe(true);
+    expect(
+      verifyEvidenceBundle(signed, key, {
+        pqPublicKey: pq.publicKeyRaw,
+        requirePq: true,
+      }).valid,
+    ).toBe(false);
+  });
+
+  it("never adds the hybrid envelope to an HMAC bundle", () => {
+    const pq = parseEvidencePqSigningKey(PQ_SEED_B64);
+    if (pq === undefined) throw new Error("expected a PQ key");
+    const signed = signEvidenceBundle(buildEvidenceBundle(baseCard()), SECRET);
+    expect(signed.algorithm).toBe("hmac-sha256");
+    expect(signed.signatures).toBeUndefined();
+    expect(verifyEvidenceBundle(signed, SECRET).valid).toBe(true);
   });
 });
 

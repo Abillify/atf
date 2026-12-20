@@ -41,7 +41,7 @@ When set, the autopilot still runs the full mining → generate → evaluate cyc
 — `this.optimizer.start({ ..., autoPromote: !this.config.requireHumanApproval,
 ... })` — so the recommendation is visible on the dashboard (`GET
 /autopilot/runs/:id`), but `autoPromote` is passed as `false`, so the optimizer
-never calls `FlowStore.publish()` itself. A human must call the optimizer's
+never releases a canary itself. A human must call the optimizer's
 `promote(runId, variantLabel)` explicitly (`POST
 /optimizer/runs/:runId/promote`) to make a variant live.
 
@@ -83,15 +83,15 @@ read path can evolve independently:
 `createAutopilotRunHistory(database, logger)` in `autopilot-run-history.ts`
 selects Postgres when a database is configured, else falls back to in-memory.
 
-### Canary registration is separate from promotion
+### The autopilot releases canaries, it does not publish
 
-A promoted version is published unconditionally; canary registration
-(`CanaryRegistrar`, implemented by `createCanaryFileRegistrar` in
-`src/autopilot/canary-registrar.ts`) is best-effort on top of that — it upserts
-`canary.yaml` in `FLOWS_DIR` and calls `canaryManager.reload()`. A registration
-failure is logged and swallowed (`run.canaryRegistered` stays `false`); the
-promotion itself is not rolled back, since a 100%-published version without a
-canary ramp is still a valid, if less gradual, deployment.
+*Changed 2026-12-20 ([ADR 0012](0012-self-optimizing-flow-loop-canary-gated-promotion.md),
+amendment).* The earlier decision published a promoted version
+unconditionally and treated the canary as best effort on top. Now the winner is
+staged, has to pass the signed release gate, and only then receives canary
+traffic. The published version stays as it is until an operator promotes the
+candidate. If the gate refuses or the canary cannot be registered, nothing
+changes for users and the run records the reason.
 
 ## Consequences
 

@@ -355,11 +355,13 @@ export async function splitByIncludeOrigin(
     $includeEdgeOrigins: _omitEdges,
     $subflowVersions: _omitVersions,
     $includePatches: _omitPatches,
+    $promptPackageVersions: _omitPkgVersions,
     ...restMetadata
   } = (definition.metadata ?? {}) as Record<string, unknown>;
   void _omit;
   void _omitEdges;
   void _omitVersions;
+  void _omitPkgVersions;
   // The patches live on in the parent's own `$include` directive (kept below).
   void _omitPatches;
 

@@ -147,6 +147,68 @@ migration is repaired automatically when `MIGRATE_ON_START=true`. Check the resu
 `bun run rls:status` (with the operator URL set): every table should be `ok`, and the line
 `operator scope bound to role <operator role>` should appear.
 
+## 0.39 → 0.40: trace span names follow the OpenTelemetry GenAI conventions
+
+Runtime ([ADR 0076](adr/0076-agent-and-tool-spans-after-the-opentelemetry-genai-conventions.md)).
+The flow engine renames its spans to the OpenTelemetry GenAI conventions
+(semantic-conventions-genai v0.1.0) so GenAI-aware backends (Langfuse, Datadog
+LLM Observability, Grafana AI Observability) recognise agent, workflow, tool and
+retrieval spans without custom mapping. Nothing in your flows changes — only the
+span names your dashboards, alert rules and saved queries filter on.
+
+| Old name | New name | Applies to |
+| --- | --- | --- |
+| `flow <flowId>` | `invoke_workflow <flowId>` | the flow span of every execution |
+| `node <nodeId>` | `invoke_agent <flowId>/<nodeId>` | `agent-harness` nodes, `llm` nodes with `tools` |
+| `node <nodeId>` | `execute_tool <server/tool>` | `tool` nodes (first declared tool ref) |
+| `node <nodeId>` | `retrieval` | `retrieval` nodes |
+| `node <nodeId>` | `plan <nodeId>` | `plan` nodes |
+| `node <nodeId>` | `<type> <nodeId>` (e.g. `llm answer`, `router triage`) | all other node types |
+
+The attributes `aiperator.flow_id`, `aiperator.node_id`,
+`aiperator.execution_id` and `aiperator.tenant_id` are unchanged. Two GenAI
+attributes change with the same release: the retired `gen_ai.system` is no
+longer emitted — `gen_ai.provider.name` carries its value alone, matching
+semconv v1.45.0 where `gen_ai.system` left the registry — and the cache-token
+attribute moves to the spec spelling `gen_ai.usage.cache_read.input_tokens`
+(previously `gen_ai.usage.cache_read_input_tokens`). Queries on either old
+attribute name need the same one-line update as the span names.
+
+1. **Update saved queries.** Anything matching the literal span names
+   `flow …` or `node …` returns nothing after the upgrade. Prefer filtering on
+   `aiperator.node_id` / `aiperator.flow_id`, which are rename-stable, or on
+   `gen_ai.operation.name` (`invoke_workflow`, `invoke_agent`, `execute_tool`,
+   `retrieval`, `plan`) for GenAI-aware grouping.
+2. **Update alert rules** whose expressions match span names in the same way.
+3. No action is needed for trace export itself: endpoints, sampling and the
+   egress guard are unchanged, and the old names are not kept anywhere (no
+   legacy attribute, no flag).
+
+## 0.39 → 0.40: the optimizer releases canaries instead of publishing
+
+Runtime ([ADR 0012](adr/0012-self-optimizing-flow-loop-canary-gated-promotion.md), amendment).
+Until now `autoPromote` published the winning variant to all traffic. This also applied to
+scheduled runs, where `OPTIMIZER_SCHEDULE_AUTO_PROMOTE` is on by default. Now the winner is
+stored as an unpublished version, has to pass a release gate, and gets 10 % of the traffic as
+a canary. Only an operator publishes it, with `POST /optimizer/runs/:id/promote`.
+
+If you run the optimizer with automatic promotion, or the autopilot with
+`AUTOPILOT_REQUIRE_APPROVAL=false`:
+
+1. Set `EVIDENCE_SIGNING_KEY`. The gate signs a release receipt for every canary.
+2. Add a bench file `flows/bench/<flowId>.bench.yaml` for every flow that should improve itself.
+3. Make sure the Runtime can write to `FLOWS_DIR`; it keeps `canary.yaml` and `receipts/` there.
+4. Add an e-mail sink for `optimizer_recommendation` to `ALERT_SINKS`, so somebody learns that a
+   recommendation waits for promotion (example in
+   [CAPABILITIES.md](CAPABILITIES.md#cost-and-reliability-control), "Central alerting").
+
+Without these the optimizer still evaluates variants, but releases none and records the reason
+as `canaryGateReason` on the run. There is no setting that restores automatic publishing.
+
+On an optimizer run, `promotedVariant` and `promotedVersion` are now set only by a manual
+promotion; the automatic result is in `candidateVariant`, `candidateVersion` and
+`canaryRegistered`.
+
 ## Generic upgrade procedure
 
 1. Read the release notes of every skipped version (especially the

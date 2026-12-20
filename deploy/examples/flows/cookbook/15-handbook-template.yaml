@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Elastic-2.0
+# SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
+
+# Recipe 15 of docs/FLOW-COOKBOOK.md (ADR 0075): the whole file is the
+# per-customer difference. The flow body comes from
+# templates/handbook-answer.template.yaml — a `*.template.yaml` under
+# `templates/` is never registered as a flow, and the CLI finds it because the
+# cookbook directory is this file's flow root. Validating this file validates
+# the expansion, exactly as the runtime loader would register it.
+
+id: cb-handbook-template
+name: Cookbook — from copied flows to a template (instance)
+metadata:
+  # Instances need their own version: it is the instance's release, not the
+  # template's. A template change does not bump it; adopting one does.
+  version: 1.0.0
+extends:
+  # "<template-id>@<version-range>": the loader picks the highest template
+  # version that satisfies the range, so a patch release of the template
+  # arrives with the next reload and a breaking one does not.
+  template: cb-handbook-answer@^1.0
+  params:
+    # The only required param: which handbook this customer's assistant reads.
+    collection: acme_handbook
+    # Omitted params use the declared defaults (top_k: 6, tone: neutral);
+    # passing top_k: 8 here stays an integer through the expansion.
+    top_k: 8
+    tone: concise
+patches:
+  retrieve:
+    config:
+      # A patch reaches into an expanded node the template does not expose as
+      # a parameter — deliberately not a param, because no other customer
+      # needs it. Objects deep-merge, arrays replace, null deletes; a patch
+      # naming a node the expansion did not produce is a load error.
+      minScore: 0.45

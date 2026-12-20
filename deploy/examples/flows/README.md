@@ -12,10 +12,11 @@ cd apps/runtime
 bun run scripts/cli.ts validate ../../deploy/examples/flows/
 ```
 
-Ten flows, one directory, loadable as they are. This is the default `FLOWS_DIR`
-for the Runtime in `compose.yaml`, so a fresh quickstart has all ten without any
-further setup. They are ordered by what they add. Each is safe to run; none contains credentials or
-customer data.
+Twelve flows, one directory, loadable as they are — ten written directly and
+two generated from a template (see [`templates/`](templates/) below). This is
+the default `FLOWS_DIR` for the Runtime in `compose.yaml`, so a fresh quickstart
+has all twelve without any further setup. They are ordered by what they add.
+Each is safe to run; none contains credentials or customer data.
 
 | Flow | Demonstrates | Requires beyond the quickstart |
 | --- | --- | --- |
@@ -29,6 +30,8 @@ customer data.
 | [`08-first-assistant.yaml`](08-first-assistant.yaml) | The walkthrough flow of [docs/tutorials/first-assistant.md](../../../docs/tutorials/first-assistant.md): a `retrieval` node against the Runtime's own store, a conditional edge into a write tool, then the trace and signed receipt for that same run | The `compose.rag.yaml` overlay (it sets `RAG_ENABLED` and `EMBEDDING_MODEL`) plus one ingest call - `retrieval` reads the Runtime's in-memory store, which the quickstart keeps switched off because every flow above retrieves through Search |
 | [`09-topic-guard.yaml`](09-topic-guard.yaml) | The flow-level `topicGuard` block: allow/deny example sentences decide by embedding similarity whether the flow answers at all - a refusal never reaches the model | `EMBEDDING_MODEL` (the `compose.rag.yaml` overlay sets it); without it the flow logs a warning and runs unguarded rather than failing |
 | [`10-payment-quorum.yaml`](10-payment-quorum.yaml) | A per-tool approver rule the flow declares itself: `requiresApproval: [{ tool, approval: { approvers: { min: 2 } } }]` - two distinct verified people must approve the write, deny-wins (ADR 0060) | Nothing to set up - the quickstart Gate ships `gate/payment_settle` over a second demo table. The open reviewer plane refuses the approve with 403 `sign_in_required` by design; two verified operator identities complete the quorum |
+| [`acme-research.yaml`](acme-research.yaml) | A template instance: the whole file is the per-customer difference - `extends: { template: "research-assistant@^1.0", params: { collection: acme_handbook } }` (ADR 0075) | Nothing - expands to the two-node retrieve-and-answer flow at load time |
+| [`globex-research.yaml`](globex-research.yaml) | The same template with a second parameter set plus a `patches` block that reaches into an expanded node the template does not expose (`retrieve.config.minScore`) | Nothing - same expansion, patched |
 
 The quickstart starts Search and Gate, and Gate arrives with the tools above over
 preloaded demo tables - `04` and `10` run against them as is. A `seed` service posts
@@ -121,9 +124,40 @@ The twelve built-in node types: `llm`, `tool`, `router`, `classifier`, `parallel
 `memory`, `agent-harness`, `transform`, `trigger`, `assistant-context`, `assistant-learn`. Any
 other string resolves through the plugin node-handler registry.
 
-## One subdirectory: `cookbook/`
+**Templates** carry the flow you would otherwise copy per customer. A template file
+lives in [`templates/`](templates/) and declares typed parameters; an instance file
+in this directory names nothing but the difference:
 
-[`cookbook/`](cookbook/) holds twelve single-pattern flows — the files behind
+```yaml
+id: acme-research          # required, unique - the id clients request
+name: ACME Research Assistant
+metadata:
+  version: 1.0.0
+extends:
+  template: research-assistant@^1.0   # highest version satisfying the range
+  params:
+    collection: acme_handbook         # every other param keeps its default
+patches:                              # optional: reach into an expanded node
+  retrieve:
+    config: { minScore: 0.45 }
+```
+
+Expansion happens at load time: the template body is copied, `{{params.*}}` is
+substituted (a whole-value placeholder keeps its type, so `topK: "{{params.top_k}}"`
+stays an integer), the instance's own fields are overlaid, and `patches` are
+deep-merged node by node. An unknown parameter, an unsatisfied version range or a
+patch for a node the expansion did not produce fails the instance's load - a flow
+never registers half-expanded. `templates/` itself is never scanned for flows, and
+the template a flow came from is recorded in its debug trace and AI-BOM.
+
+## Two subdirectories: `templates/` and `cookbook/`
+
+[`templates/`](templates/) holds the `*.template.yaml` files the instances above
+extend. They are expansion sources rather than flows, so they carry no `id` - the
+id belongs to the instance - and are validated through the instances that use them
+plus [`apps/runtime/schemas/flow-template.schema.json`](../../../apps/runtime/schemas/flow-template.schema.json).
+
+[`cookbook/`](cookbook/) holds fifteen single-pattern flows — the files behind
 [`docs/FLOW-COOKBOOK.md`](../../../docs/FLOW-COOKBOOK.md). They are **not** loaded by this
 stack: the flow collector scans `FLOWS_DIR` one level deep and does not recurse, so the
 directory is invisible to a running Runtime while CI validates all of it as its own flow root.

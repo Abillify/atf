@@ -420,6 +420,16 @@ export interface AppConfig {
    */
   evidenceSigningKey?: string;
   /**
+   * Post-quantum companion to `EVIDENCE_SIGNING_KEY` (ADR 0080): ML-DSA-65,
+   * base64 of the 32-byte seed. When set, signed evidence artefacts gain an
+   * additive `signatures[]` envelope with Ed25519 and ML-DSA-65 over the same
+   * canonical bytes, and the public key is published as an extra
+   * `kty: "AKP"` entry in the evidence JWKS. Unset = no behavioural change;
+   * artefacts are byte-identical to today's. Kept separate from
+   * `RECEIPT_PQ_SIGNING_KEY` per D-19 (one key per purpose).
+   */
+  evidencePqSigningKey?: string;
+  /**
    * RFC 3161 TSA endpoints (`TSA_URLS`, comma-separated). Empty/unset =
    * timestamps off — anchoring, witness and bundles then behave exactly as
    * without the feature (ADR 0068 (d)). When set, every anchor is stamped at
@@ -493,7 +503,7 @@ export interface AppConfig {
    * routing, caching and cascades saved. Unset: no savings report.
    */
   finopsBaselineModel?: string;
-  /** Alert sinks (webhook, Slack-compatible) for operational events (`ALERT_SINKS`). */
+  /** Alert sinks (webhook, Slack-compatible, e-mail) for operational events (`ALERT_SINKS`). */
   alertSinks?: import("../alerting/alert-types.js").AlertSinkConfig[];
   /** Mounts the OpenAI-compatible Batch API (`/v1/files`, `/v1/batches`). Experimental. Default off. */
   batchApiEnabled?: boolean;
@@ -903,6 +913,10 @@ export interface AppConfig {
   optimizerScheduleIntervalMs?: number;
   optimizerScheduleMinNewSamples?: number;
   optimizerScheduleCooldownMs?: number;
+  /**
+   * Release the winner of a scheduled run as a canary, after the signed release
+   * gate. The scheduler never publishes a version. Default true.
+   */
   optimizerScheduleAutoPromote?: boolean;
   optimizerScheduleVariantCount?: number;
   optimizerScheduleMinScoreImprovement?: number;
@@ -916,15 +930,15 @@ export interface AppConfig {
   optimizerJudgeMode?: "single" | "pairwise";
   /**
    * When true (the safe default), the Continuous Safety & Quality Autopilot
-   * never auto-promotes an optimized variant — it runs the full cycle and
-   * surfaces the recommendation, but a human must call the optimizer's
-   * `promote()` explicitly. Set to false to let the autopilot promote
-   * automatically (subject to the judge≠candidate self-grading guard and the
-   * drift-guard promotion cap). The production-readiness gate treats an
+   * never releases an optimized variant as a canary — it runs the full cycle
+   * and surfaces the recommendation, but a human must call the optimizer's
+   * `promote()` explicitly. Set to false to let the autopilot release canaries
+   * automatically (subject to the signed release gate, the judge≠candidate
+   * self-grading guard and the drift-guard cap). It never publishes a version. The production-readiness gate treats an
    * active autopilot with this unset as fatal in `production`.
    */
   autopilotRequireApproval?: boolean;
-  /** Max automatic promotions per flow within `autopilotDriftWindowMs`. Default 3. */
+  /** Max automatic canary releases per flow within `autopilotDriftWindowMs`. Default 3. */
   autopilotMaxAutoPromotionsPerWindow?: number;
   /** Rolling window (ms) the drift-guard promotion count is measured over. Default 86400000 (24h). */
   autopilotDriftWindowMs?: number;
@@ -1835,6 +1849,18 @@ export const EnvSchema = z.object({
   // published at /.well-known/atf-evidence-jwks.json for offline third-party
   // verification.
   EVIDENCE_SIGNING_KEY: z.string().min(16).optional(),
+  // Post-quantum companion to EVIDENCE_SIGNING_KEY (ADR 0080): ML-DSA-65,
+  // base64 of the 32-byte seed — the only private representation RFC 9964 §4
+  // allows, and the same format RECEIPT_PQ_SIGNING_KEY uses. When set, signed
+  // evidence artefacts gain an additive `signatures[]` envelope carrying
+  // Ed25519 and ML-DSA-65 over the same canonical bytes, and the public key is
+  // published as an extra `kty: "AKP"` entry in the evidence JWKS. Unset means
+  // no behavioural change at all: artefacts look exactly as they do today, so
+  // this is off by default and long-retention evidence is the reason to enable
+  // it. Deliberately separate from RECEIPT_PQ_SIGNING_KEY (D-19, one key per
+  // purpose) — sharing it would couple the SCITT log root's rotation to every
+  // evidence artefact.
+  EVIDENCE_PQ_SIGNING_KEY: z.string().min(16).optional(),
   // RFC 3161 timestamping (ADR 0068). Comma-separated TSA endpoints;
   // empty/unset = feature off and every artefact stays byte-identical to an
   // untimestamped deployment. Any RFC 3161 TSA works — free, self-operated

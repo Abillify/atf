@@ -860,6 +860,8 @@ export async function runCandidateLoop(
          * regression signal and must not be hidden behind a default 0.
          */
         cachedPromptTokens: undefined as number | undefined,
+        /** Per-step finish reasons, filled by the attempt stream (T04d). */
+        finishReasons: [] as string[],
       };
       let attemptAccounted = false;
       const accountAttempt = (outcome: "ok" | "error"): void => {
@@ -927,6 +929,9 @@ export async function runCandidateLoop(
           outputTokens: attemptUsage.completionTokens,
           ...(attemptUsage.cachedPromptTokens !== undefined
             ? { cachedInputTokens: attemptUsage.cachedPromptTokens }
+            : {}),
+          ...(attemptUsage.finishReasons.length > 0
+            ? { finishReasons: attemptUsage.finishReasons }
             : {}),
         });
 

@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: Elastic-2.0
+# SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
+
+# Gate configuration for the production-profile example (atf.yaml next to it).
+#
+# The deployment mounts this directory at the Gate's `configDir` (the manifest
+# declares `/config`); `MCPGATE_CONFIG_DIR` in the rendered `gate-prod.env`
+# points at the same place. `${VAR}` / `${VAR:-default}` placeholders are
+# resolved by the Gate loader from the environment — including the ADR 0040
+# `NAME_FILE` pointers, so `${MCPGATE_APPROVAL_SIGNING_KEY}` picks up the file
+# content behind `MCPGATE_APPROVAL_SIGNING_KEY_FILE`.
+#
+# The rendered `gate-prod.config.yaml` fragment (server.trustProxy,
+# tenantIsolation.enabled, auth.mode oauth) states the settings the manifest
+# already declares; this file carries them too so the Gate is self-contained,
+# plus everything the manifest cannot express: the outbound allowlist, the
+# approval rules and the monitor.
+
+server:
+  host: 0.0.0.0
+  port: 3000
+  # Behind the TLS-terminating proxy (tls.mode: terminated-by-proxy): the
+  # public URL must be https — the production gate refuses http:// here —
+  # and forwarded headers are trusted.
+  publicUrl: ${PUBLIC_URL:-https://gate.example.test}
+  trustProxy: true
+  # SSRF guard for http/mcp tools: an empty allowlist is a production fatal.
+  # List only the hosts tools legitimately call; enforce the boundary in the
+  # egress proxy as well.
+  outbound:
+    allowedHosts:
+      - search.example.test
+      - extract.example.test
+      - runtime.example.test
+
+# OIDC on every request. The audience is the manifest's identity.audiences
+# entry for this Gate (== services.gate[].transactionAudience), so ID tokens
+# minted for other services are refused here.
+auth:
+  mode: oauth
+  oauth:
+    issuer: https://idp.example.test
+    # The Gate resolves signing keys either by discovery or an explicit JWKS
+    # URI; one of the two is required by the config schema.
+    discoveryUrl: https://idp.example.test/.well-known/openid-configuration
+    jwksUri: https://idp.example.test/.well-known/jwks.json
+    audience: atf-gate
+
+# Scope checks on tool calls (default on; stated because the production gate
+# makes it fatal when off).
+authorization:
+  enabled: true
+
+# Tenant allowlist per issuer — a token whose tenant claim is not listed for
+# its verified issuer is refused. Keys must be configured issuers.
+tenantIsolation:
+  enabled: true
+  issuerTenants:
+    "https://idp.example.test":
+      - acme
+      - globex
+
+policies:
+  # Deny by default; tools are reachable only through the rules below.
+  defaultEffect: deny
+  rules:
+    # Read-only tools run unattended.
+    - effect: allow
+      match:
+        access: read
+    # Write tools pause in the approval queue (ADR 0060): a person decides.
+    - effect: approval
+      match:
+        access: write
+  approval:
+    ttlMs: 300000
+    maxPending: 1000
+    # Separation of duties: the principal that requested an approval cannot
+    # resolve it — a different principal of the same tenant holding
+    # `approvals:resolve` must. Mirrors APPROVAL_REQUIRE_DIFFERENT_APPROVER
+    # on the Runtime.
+    requireDifferentApprover: true
+    # Ed25519 PKCS#8 PEM (>= 32 chars). With approval rules present, an
+    # unset signing key is a production fatal: queued approvals could be
+    # forged or replayed. Resolved from
+    # MCPGATE_APPROVAL_SIGNING_KEY(_FILE) — see the README to generate it.
+    signingKey: ${MCPGATE_APPROVAL_SIGNING_KEY}
+
+# The monitoring dashboard shows live tool arguments and results. In
+# production it must not use a static token — only external OIDC — and its
+# playground (out-of-band tool execution) is forbidden. This reference ships
+# it disabled; to enable it, configure monitoring.oidc (discoveryUrl +
+# clientId + clientSecretEnv + https redirectUri), list the monitoring
+# groups in requiredGroups, and keep playground disabled:
+#
+#   monitoring:
+#     enabled: true
+#     oidc:
+#       issuer: https://idp.example.test
+#       discoveryUrl: https://idp.example.test/.well-known/openid-configuration
+#       clientId: atf-gate-monitor
+#       clientSecretEnv: ATF_GATE_MONITOR_CLIENT_SECRET
+#       redirectUri: https://gate.example.test/monitor/callback
+#       requiredGroups:
+#         - atf-operators
+#     playground:
+#       enabled: false
+monitoring:
+  enabled: false

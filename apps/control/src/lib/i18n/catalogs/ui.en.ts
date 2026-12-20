@@ -114,17 +114,18 @@ export const uiEn = {
   "auth.signInToAiperator": "Sign in to Aiperator",
   "auth.signInWithSSO": "Sign in with SSO",
   "autopilot.closedFeedbackLoopRedTeam":
-    "Closed feedback loop: Red-Team bypass detected → Optimizer generates hardened prompt variants → best variant auto-promoted → Canary rollout with automatic rollback on regression.",
+    "Closed feedback loop: Red-Team bypass detected → Optimizer generates hardened prompt variants → best variant clears the signed release gate → Canary rollout with automatic rollback on regression.",
   "autopilot.continuousSafetyQualityAutopilot":
     "Continuous Safety & Quality Autopilot",
   "autopilot.loading": "Loading…",
   "autopilot.loadingAutopilot": "Loading autopilot",
-  "autopilotPanel.autoPromoteEnabled": "Auto-promote enabled",
+  "autopilotPanel.autoPromoteEnabled": "Automatic canary enabled",
   "autopilotPanel.autopilot": "🔄 Autopilot",
   "autopilotPanel.canary": "canary ↗",
+  "autopilotPanel.canaryRefused": "Not released to canary: {reason}",
   "autopilotPanel.chosenInTheStudioS": "Chosen in the Studio's flow picker",
   "autopilotPanel.driftGuardMaxMaxAutoPromotionsPerWindowAuto":
-    "drift-guard: max {maxAutoPromotionsPerWindow} auto-promotion(s) /",
+    "drift-guard: max {maxAutoPromotionsPerWindow} automatic canary release(s) /",
   "autopilotPanel.flowForManualAutopilotTrigger":
     "Flow for manual autopilot trigger",
   "autopilotPanel.flowIDForManualAutopilot":
@@ -950,6 +951,7 @@ export const uiEn = {
     "Flows describe how requests are routed through nodes and edges. Create one in Studio or import a flow JSON file.",
   "flowsTab.forDurabilityToAuthorFlows":
     "for durability) to author flows online.",
+  "flowsTab.ifc": "IFC",
   "flowsTab.import": "Import",
   "flowsTab.importFlowJSON": "Import flow JSON",
   "flowsTab.inspect": "Inspect",
@@ -964,6 +966,8 @@ export const uiEn = {
   "flowsTab.replace": "Replace",
   "flowsTab.replaceExistingFlow": "Replace existing flow",
   "flowsTab.runs": "Runs",
+  "flowsTab.showTheInformationFlow":
+    "Show the static information-flow proof (ADR 0077) of this flow",
   "flowsTab.source": "Source",
   "flowsTab.statsTimeRange": "Stats time range",
   "flowsTab.status": "Status",
@@ -1063,6 +1067,29 @@ export const uiEn = {
   "headersTable.header": "Header",
   "headersTable.value": "Value",
   "history.loadingExecutionHistory": "Loading execution history",
+  "ifcProof.assumptions": "Assumptions",
+  "ifcProof.computedForTheFlowRevision":
+    "Static information-flow proof (atf.ifc-proof/1) for the revision the runtime currently executes.",
+  "ifcProof.created": "Created",
+  "ifcProof.declassifiedBy": "declassified by {kind}: {ref}",
+  "ifcProof.flowDigest": "Flow digest",
+  "ifcProof.forbiddenClasses": "Forbidden classes",
+  "ifcProof.informationFlowProof": "Information-flow proof",
+  "ifcProof.loading": "Loading…",
+  "ifcProof.node": "Node",
+  "ifcProof.noForbiddenClassReaches":
+    "No forbidden data class reaches any sink.",
+  "ifcProof.policyDigest": "Policy digest",
+  "ifcProof.reachingClasses": "Reaching classes",
+  "ifcProof.refresh": "Refresh",
+  "ifcProof.runtimePreconditions": "Runtime preconditions",
+  "ifcProof.signedWithKey": "Signed with key {kid}",
+  "ifcProof.sink": "Sink",
+  "ifcProof.status": "Status",
+  "ifcProof.toolInventoryDigest": "Tool inventory digest",
+  "ifcProof.unsignedWithoutAnEvidence":
+    "Unsigned — no evidence key configured",
+  "ifcProof.verdict": "Verdict",
   "jobs.loadingJobs": "Loading jobs",
   "jobsPanel.aJobWhoseExecutingReplica":
     "), a job whose executing replica crashed is automatically retried up to a bounded number of attempts — visible below as",
@@ -1336,9 +1363,11 @@ export const uiEn = {
   "optimizePanel.withTheSuggestedModelThen":
     "with the suggested model, then add to",
   "optimizer.loadingOptimizer": "Loading optimizer",
-  "optimizerPanel.autoPromoteWinner": "Auto-promote winner",
+  "optimizerPanel.autoPromoteWinner": "Release winner as canary",
   "optimizerPanel.baseline": "Baseline",
   "optimizerPanel.baselineSystemPrompt": "Baseline system prompt",
+  "optimizerPanel.canaryCandidate": "canary: {variant} (v{version})",
+  "optimizerPanel.canaryRefused": "{variant} was not released to canary: {reason}",
   "optimizerPanel.collapse": "Collapse",
   "optimizerPanel.eGImproveFactualPrecision":
     "e.g. Improve factual precision for German legal text",
@@ -1359,6 +1388,7 @@ export const uiEn = {
   "optimizerPanel.promote": "Promote",
   "optimizerPanel.prompt": "Prompt:",
   "optimizerPanel.requires": "Requires",
+  "optimizerPanel.recommended": "recommended",
   "optimizerPanel.runOptimization": "Run optimization",
   "optimizerPanel.runSkipped": "Run skipped.",
   "optimizerPanel.score": "Score",

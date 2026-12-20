@@ -56,6 +56,7 @@ function makeFakeOptimizer(): FlowOptimizer & {
     runCalls,
     startCalls,
     promoteCalls,
+    setCandidateRelease() {},
     async run(config) {
       runCalls.push(config);
       return makeRun({ status: "done" });
@@ -166,6 +167,54 @@ describe("optimizer routes", () => {
     });
     // Only a real boolean enables the search — anything else keeps the default.
     expect(at(opt.runCalls, 1).fieldSearch).toBeUndefined();
+  });
+
+  test("compound is forwarded with maxFields clamped to 2–8", async () => {
+    const opt = makeFakeOptimizer();
+    const a = app(opt);
+    await a.request("/optimizer/flow-1/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ compound: { maxFields: 99 } }),
+    });
+    expect(at(opt.runCalls, 0).compound).toEqual({ maxFields: 8 });
+    await a.request("/optimizer/flow-1/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ compound: { maxFields: 1 } }),
+    });
+    expect(at(opt.runCalls, 1).compound).toEqual({ maxFields: 2 });
+    await a.request("/optimizer/flow-1/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ compound: {} }),
+    });
+    expect(at(opt.runCalls, 2).compound).toEqual({});
+    await a.request("/optimizer/flow-1/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ compound: "yes" }),
+    });
+    // Only an object enables compounds — anything else keeps the default.
+    expect(at(opt.runCalls, 3).compound).toBeUndefined();
+  });
+
+  test("targetFromAttribution is forwarded only when true", async () => {
+    const opt = makeFakeOptimizer();
+    const a = app(opt);
+    await a.request("/optimizer/flow-1/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetFromAttribution: true }),
+    });
+    expect(at(opt.runCalls, 0).targetFromAttribution).toBe(true);
+    await a.request("/optimizer/flow-1/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetFromAttribution: "yes" }),
+    });
+    // Only a real boolean enables steering — anything else keeps the default.
+    expect(at(opt.runCalls, 1).targetFromAttribution).toBeUndefined();
   });
 
   test("GET /:flowId/runs lists runs for the flow", async () => {

@@ -147,6 +147,13 @@ export interface PlanFieldCandidatesOptions {
   maxCandidates?: number;
   /** Restrict the search to these node ids. Default: every node. */
   nodeIds?: readonly string[];
+  /**
+   * Restrict the search to these whitelist keys (WS-26, T05: attribution
+   * steering narrows the grid to the fields the dominant failure class
+   * addresses). Keys outside `OPTIMIZABLE_FIELDS` match nothing, so this
+   * can only narrow the whitelist, never extend it. Default: every field.
+   */
+  fieldKeys?: readonly string[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -221,12 +228,15 @@ export function planFieldCandidates(
   const maxCandidates = Math.max(0, options.maxCandidates ?? 8);
   const nodeFilter =
     options.nodeIds !== undefined ? new Set(options.nodeIds) : undefined;
+  const fieldFilter =
+    options.fieldKeys !== undefined ? new Set(options.fieldKeys) : undefined;
   const groups: FieldCandidate[][] = [];
   const usedLabels = new Set<string>();
 
   for (const node of flow.nodes) {
     if (nodeFilter !== undefined && !nodeFilter.has(node.id)) continue;
     for (const field of OPTIMIZABLE_FIELDS) {
+      if (fieldFilter !== undefined && !fieldFilter.has(field.key)) continue;
       if (!field.nodeTypes.includes(node.type)) continue;
       const current = getConfigNumber(node, field.key);
       if (current === undefined) continue; // unset → deployment default, not ours to change
@@ -269,6 +279,100 @@ export function planFieldCandidates(
       if (out.length >= maxCandidates) break;
     }
     if (!took) break;
+  }
+  return out;
+}
+
+/**
+ * A measured single-field winner fed into compound planning (WS-26, T04):
+ * the candidate that was evaluated, and by how much it beat the baseline.
+ * Only candidates produced by {@link planFieldCandidates} may enter — that
+ * is what keeps every compound candidate inside the field whitelist.
+ */
+export interface SingleFieldWinner {
+  nodeId: string;
+  label: string;
+  /** Score improvement over the baseline (may be ≤ 0; planning drops those). */
+  improvement: number;
+  /** The evaluated single-field structural edit. */
+  edit: StructuralEdit;
+  summary: string;
+}
+
+/** A multi-node candidate built from single-field winners (WS-26, T04). */
+export interface CompoundCandidate {
+  /** Stable label (`c-<node>+<node>…`), unique per combination. */
+  label: string;
+  /** Combined edit: one node edit per participating node, each a whitelisted configPatch. */
+  edit: StructuralEdit;
+  /** Node ids touched, in greedy order. */
+  nodeIds: string[];
+  /** Number of fields changed (== nodeIds.length; one field per node). */
+  fieldCount: number;
+  /** Human summary joining the participating single-field summaries. */
+  summary: string;
+}
+
+export interface PlanCompoundOptions {
+  /** Upper bound on fields per compound candidate. Default 3, clamped 2–8. */
+  maxFields?: number;
+  /** Upper bound on returned compound candidates. Default 3. */
+  maxCandidates?: number;
+}
+
+/**
+ * Plans compound candidates from measured single-field winners (WS-26, T04,
+ * ADR-0012 amendment): at most one winner per node (the best), only winners
+ * that actually improved over the baseline, sorted greedily by improvement.
+ * The output is the cumulative prefix chain — the two strongest nodes, then
+ * +1 node, up to `maxFields` — so the caller evaluates a small greedy ladder
+ * instead of the exponential combination space. Because every input edit is
+ * a whitelisted single-field patch from {@link planFieldCandidates} and each
+ * node contributes exactly one field, no field outside the whitelist can
+ * enter a compound candidate. Fewer than two improving nodes → no compounds.
+ *
+ * Pure: no I/O, no evaluation — the caller scores the returned candidates on
+ * the same bench as the single-field ones.
+ */
+export function planCompoundCandidates(
+  winners: readonly SingleFieldWinner[],
+  options: PlanCompoundOptions = {},
+): CompoundCandidate[] {
+  const maxFields = Math.max(2, Math.min(8, Math.floor(options.maxFields ?? 3)));
+  const maxCandidates = Math.max(0, Math.floor(options.maxCandidates ?? 3));
+  // Best improving winner per node — a compound never stacks two fields of
+  // the same node (their interaction is unmodelled and the budget is small).
+  const bestPerNode = new Map<string, SingleFieldWinner>();
+  for (const w of winners) {
+    if (w.improvement <= 0) continue;
+    const prev = bestPerNode.get(w.nodeId);
+    if (prev === undefined || w.improvement > prev.improvement) {
+      bestPerNode.set(w.nodeId, w);
+    }
+  }
+  const ordered = [...bestPerNode.values()].sort(
+    (a, b) => b.improvement - a.improvement || a.label.localeCompare(b.label),
+  );
+  if (ordered.length < 2) return [];
+  const out: CompoundCandidate[] = [];
+  for (
+    let size = 2;
+    size <= Math.min(maxFields, ordered.length) && out.length < maxCandidates;
+    size++
+  ) {
+    const parts = ordered.slice(0, size);
+    const nodeIds = parts.map((p) => p.nodeId);
+    const label = `c-${nodeIds.join("+")}`.slice(0, 64);
+    out.push({
+      label,
+      edit: {
+        summary: parts.map((p) => p.summary).join(" + "),
+        nodes: parts.flatMap((p) => p.edit.nodes ?? []),
+      },
+      nodeIds,
+      fieldCount: size,
+      summary: parts.map((p) => p.summary).join(" + "),
+    });
   }
   return out;
 }

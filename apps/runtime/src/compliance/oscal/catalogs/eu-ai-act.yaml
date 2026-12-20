@@ -1,0 +1,287 @@
+# SPDX-License-Identifier: Elastic-2.0
+# SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
+
+# ATF-owned EU AI Act control catalog (ADR 0078, decision D-16).
+#
+# Why this file exists: the OSCAL catalog export (WS-24) needs the covered
+# articles as data, not prose, so an auditor can machine-read which ATF
+# controls back which obligation. The content mirrors the mapping table and
+# sections of docs/EU-AI-ACT.md — titles are paraphrases, never quotations
+# from the regulation text. `compliance/oscal/catalog.ts` (WS24-T07) converts
+# this file to OSCAL 1.2.3 catalog JSON; tests (WS24-T05) verify every
+# posture_checks id exists in compliance/posture.ts and every capabilities
+# anchor exists as a heading in docs/CAPABILITIES.md.
+#
+# Field meanings:
+#   id               stable control id (OSCAL TokenDatatype-safe), never reused
+#   applies          "high-risk" (binds high-risk systems only) or "always"
+#   duty             paraphrased obligation, one sentence
+#   atf_support      what ATF provides towards the duty ("" = nothing)
+#   posture_checks   ids from POSTURE_CHECK_WEIGHTS in compliance/posture.ts
+#   capabilities     anchor slugs of headings in docs/CAPABILITIES.md
+#   evidence         endpoints or artifacts an auditor can hand to a third party
+#   operator_duties  what stays with the provider/deployer (never ATF)
+
+framework: eu-ai-act
+title: EU Artificial Intelligence Act (Regulation (EU) 2024/1689) - ATF control mapping
+version: "1"
+source: docs/EU-AI-ACT.md
+description: >-
+  Orientation mapping, not legal advice. Whether a system is high-risk and
+  who carries which duty depends on the deployment and use case; ATF is a
+  software component and carries neither role.
+controls:
+  - id: eu-ai-act-art-4
+    title: AI literacy of operating staff
+    applies: always
+    duty: >-
+      Persons operating and using an AI system on behalf of an organisation
+      need sufficient AI literacy.
+    atf_support: ""
+    posture_checks: []
+    capabilities: []
+    evidence: []
+    operator_duties: >-
+      Training of the people operating and using the system.
+
+  - id: eu-ai-act-art-9
+    title: Continuous risk management over the lifecycle
+    applies: high-risk
+    duty: >-
+      A documented, continuous risk-management process across the lifecycle of
+      a high-risk system.
+    atf_support: >-
+      Red-team engine with attack registry and posture score per flow; tool
+      authorization and approvals; guardrails (PII, blocked patterns,
+      tool-egress DLP); taint rule after prompt-injection findings; static
+      information-flow proof of flows (ADR 0077).
+    posture_checks: [taint, egress, approval_gate, information_flow]
+    capabilities: [guardrails-and-safety, governed-tool-and-data-access]
+    evidence:
+      - "GET /admin/compliance/dossier (security-posture section)"
+      - red-team run history
+      - per-flow information-flow proof (ADR 0077)
+    operator_duties: >-
+      The risk assessment, the residual-risk decision, and testing against the
+      operator's intended purpose.
+
+  - id: eu-ai-act-art-10
+    title: Data and data governance quality
+    applies: high-risk
+    duty: >-
+      Training, validation and test data must meet quality, relevance and
+      bias-examination requirements.
+    atf_support: >-
+      Retrieval corpora carry provenance (source digest, revision, collection
+      ACL); erasure by reference or subject with signed receipts; retention
+      settings bound the lifetime of extracted content.
+    posture_checks: [pii_vault, receipts, audit_pseudonym_pepper]
+    capabilities: [privacy-and-the-pii-vault, retrieval, document-extraction]
+    evidence:
+      - Extract job records
+      - Search document metadata
+      - "signed erasure receipts (GET /v1/me/data/erasures/{id})"
+    operator_duties: >-
+      Choice and curation of the corpus and bias checks; ATF does not train
+      models.
+
+  - id: eu-ai-act-art-12
+    title: Automatic record-keeping (logging)
+    applies: high-risk
+    duty: >-
+      High-risk systems must log events automatically over their lifetime.
+    atf_support: >-
+      Hash-chained append-only audit log with external anchors; execution
+      debug traces carrying flow_version, flow_digest and subflow_versions;
+      decision provenance via the explainability card (ADR 0017).
+    posture_checks: [evidence_key, anchors, timestamps, independent_witness]
+    capabilities: [compliance-and-evidence, observability]
+    evidence:
+      - audit export and chain verification (GET /monitoring/audit...)
+      - 'dossier section "audit trail integrity"'
+    operator_duties: >-
+      Retention period (at least six months for deployers of high-risk
+      systems) and off-host anchor storage.
+
+  - id: eu-ai-act-art-13
+    title: Transparency and instructions for deployers
+    applies: high-risk
+    duty: >-
+      High-risk systems must come with instructions enabling deployers to
+      understand capabilities and limits.
+    atf_support: >-
+      The shipped documentation set and the per-flow explainability card
+      (why this answer, which model, which sources).
+    posture_checks: []
+    capabilities: [compliance-and-evidence, operator-interface]
+    evidence:
+      - FLOWS.md and ADR 0017
+      - explain endpoints under /monitoring/
+    operator_duties: >-
+      Instructions for the operator's own system and accuracy figures for the
+      operator's purpose.
+
+  - id: eu-ai-act-art-14
+    title: Human oversight
+    applies: high-risk
+    duty: >-
+      Natural persons must be able to oversee, intervene in and override a
+      high-risk system.
+    atf_support: >-
+      Human approval for consequential tools (requiresApproval, fail-closed on
+      timeout); operator approval queue on a separate operator plane;
+      abstention via MIN_RERANK_SCORE.
+    posture_checks: [approval_gate, approver_rules]
+    capabilities: [human-in-the-loop-approvals]
+    evidence:
+      - audit entries for each approval decision
+    operator_duties: >-
+      Naming and training the overseeing people; deciding which tools are
+      consequential.
+
+  - id: eu-ai-act-art-15
+    title: Accuracy, robustness and cybersecurity
+    applies: high-risk
+    duty: >-
+      High-risk systems must reach declared accuracy levels and be resilient
+      against manipulation.
+    atf_support: >-
+      Eval harness with run history per dataset (quotable pass rates);
+      red-team posture score; prod-gates refusing insecure configuration;
+      STRIDE threat model; prompt-injection defences (data fencing in Extract
+      prompts, content_trust in Search results).
+    posture_checks: [taint, auth_mode, transport]
+    capabilities:
+      - quality-evaluation-canary-shadow-replay
+      - guardrails-and-safety
+    evidence:
+      - dossier model-quality and security-posture sections
+      - docs/THREAT-MODEL.md
+    operator_duties: >-
+      Test sets representing the operator's use, acceptance thresholds and
+      penetration tests.
+
+  - id: eu-ai-act-art-25
+    title: Deployer becoming provider through modification
+    applies: high-risk
+    duty: >-
+      A distributor, importer or deployer is treated as provider if it names,
+      substantially modifies a high-risk system or changes its intended purpose.
+    atf_support: >-
+      Flow versioning and audit trail (flow_version, flow_digest) show who
+      changed what, supporting the boundary assessment.
+    posture_checks: [flow_load]
+    capabilities: [compliance-and-evidence]
+    evidence:
+      - flow publishing as a regulated, audited action
+      - execution debug traces with flow_version and flow_digest
+    operator_duties: >-
+      Judging whether a re-purposed flow shifts provider duties onto the
+      operator.
+
+  - id: eu-ai-act-art-26
+    title: Deployer duties in use
+    applies: high-risk
+    duty: >-
+      Deployers must use the system per instructions, monitor it, keep logs
+      and inform affected persons.
+    atf_support: >-
+      Monitoring, SLO and alerting, audit export and DSAR self-service for
+      data subjects.
+    posture_checks: [policy, receipts, pii_vault]
+    capabilities: [observability, privacy-and-the-pii-vault]
+    evidence:
+      - "audit report (GET /admin/compliance-policy/report)"
+      - "DSAR endpoints (GET/DELETE /v1/me/data)"
+    operator_duties: >-
+      Informing works councils, workers and affected persons; incident
+      reporting to the provider or authority.
+
+  - id: eu-ai-act-art-27
+    title: Fundamental-rights impact assessment
+    applies: high-risk
+    duty: >-
+      Certain deployers must run a fundamental-rights impact assessment before
+      first use of a high-risk system.
+    atf_support: >-
+      Technical inputs: compliance dossier, data-class and residency rules
+      from compliance-policy.yaml, audit trail and explainability cards.
+    posture_checks: [policy]
+    capabilities: [compliance-and-evidence]
+    evidence:
+      - "compliance dossier (GET /admin/compliance/dossier?format=json)"
+    operator_duties: >-
+      The assessment itself, performed with the operator's data-protection
+      officer.
+
+  - id: eu-ai-act-art-50
+    title: Transparency towards users and machine-readable marking
+    applies: always
+    duty: >-
+      People must know they interact with an AI system; synthetic content
+      must be marked machine-readably.
+    atf_support: >-
+      AI_DISCLOSURE marks successful completions as AI-generated (header or
+      field, header by default); generated images carry C2PA Content
+      Credentials when C2PA_MODE is enabled (ADR 0071). No notice or
+      watermark inside the text itself, no invisible watermark in images.
+    posture_checks: [disclosure]
+    capabilities: [guardrails-and-safety, orchestration-and-model-access]
+    evidence:
+      - response markers (X-AI-Generated header, metadata.ai_generated field)
+      - C2PA manifests verified offline with atf-verify --c2pa
+    operator_duties: >-
+      Disclosure in the user interface or channel the operator runs; keeping
+      the marker through the operator's delivery chain where Art. 50(2) applies.
+
+  - id: eu-ai-act-art-72
+    title: Post-market monitoring
+    applies: high-risk
+    duty: >-
+      Providers of high-risk systems run a post-market monitoring plan;
+      deployers feed it by monitoring operation.
+    atf_support: >-
+      Hash-chained audit log, explain reports, SLO alerting and the incident
+      runbook as the operational building blocks.
+    posture_checks: []
+    capabilities: [observability, compliance-and-evidence]
+    evidence:
+      - "explain report (GET /monitoring/explain/{executionId})"
+      - SLO alerting history
+    operator_duties: >-
+      The monitoring plan itself and the reporting process to authorities.
+
+  - id: eu-ai-act-art-73
+    title: Serious-incident reporting
+    applies: high-risk
+    duty: >-
+      Serious incidents and malfunctions must be reported to authorities on
+      tight deadlines.
+    atf_support: >-
+      The same building blocks as Art. 72: hash-chained audit log, explain
+      report, SLO alerting and the incident runbook.
+    posture_checks: []
+    capabilities: [observability, compliance-and-evidence]
+    evidence:
+      - "explain report (GET /monitoring/explain/{executionId})"
+      - runbooks/incident.md
+    operator_duties: >-
+      Deciding which events count as serious incidents and to whom they are
+      reported.
+
+  - id: eu-ai-act-art-86
+    title: Right to explanation of decisions
+    applies: high-risk
+    duty: >-
+      Persons affected by decisions based on a high-risk system may ask why
+      the system contributed to the decision.
+    atf_support: >-
+      The decision-provenance explainability card records flow and version,
+      models, sources and approval steps for one execution.
+    posture_checks: []
+    capabilities: [compliance-and-evidence]
+    evidence:
+      - "explain report (GET /monitoring/explain/{executionId})"
+    operator_duties: >-
+      Serving the explanation to the affected person in the operator's context
+      and language.

@@ -536,6 +536,50 @@ export function createOptimizerRouter(deps: OptimizerRouterDeps): Hono {
             ),
           }
         : {}),
+      // Compound candidates (WS-26, T04). Only effective together with
+      // fieldSearch; maxFields clamped to 2–8. Default off.
+      ...(body.compound !== null && typeof body.compound === "object"
+        ? {
+            compound: {
+              ...(typeof (body.compound as { maxFields?: unknown }).maxFields ===
+              "number"
+                ? {
+                    maxFields: Math.max(
+                      2,
+                      Math.min(
+                        8,
+                        Math.floor(
+                          (body.compound as { maxFields: number }).maxFields,
+                        ),
+                      ),
+                    ),
+                  }
+                : {}),
+            },
+          }
+        : {}),
+      // Attribution steering (WS-26, T05). Only effective together with
+      // fieldSearch; without attribution the run behaves as before. Default off.
+      ...(body.targetFromAttribution === true
+        ? { targetFromAttribution: true }
+        : {}),
+      // Multi-objective selection (WS-26, ADR-0012 amendment). Default stays
+      // the classic quality-only selection — cost/latency are opt-in per run.
+      ...(Array.isArray(body.objectives) &&
+      body.objectives.length > 0 &&
+      body.objectives.every(
+        (o) => o === "quality" || o === "cost" || o === "latency",
+      )
+        ? { objectives: body.objectives as ("quality" | "cost" | "latency")[] }
+        : {}),
+      ...(typeof body.qualityTolerance === "number"
+        ? {
+            qualityTolerance: Math.max(
+              0,
+              Math.min(1, body.qualityTolerance),
+            ),
+          }
+        : {}),
     };
 
     auditLog?.record({

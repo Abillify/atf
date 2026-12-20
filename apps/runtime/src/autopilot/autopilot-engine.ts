@@ -14,14 +14,14 @@
  *   1. Red-team run completes (scheduled or manual).
  *   2. If bypass rate exceeds the posture threshold, the optimizer is triggered
  *      for the affected flow with a security-focused optimization goal.
- *   3. The optimizer mines recent snapshots, generates variants, evaluates
- *      them, and — when a winner clears `minScoreImprovement` — writes it as a
- *      new published version.
- *   4. The autopilot registers the new version as a canary candidate so live
- *      traffic is gradually shifted while the canary manager watches for errors
- *      and quality regressions. On regression: auto-rollback (existing canary
- *      logic). On stability: the canary "graduates" (operators can promote to
- *      100 % via the existing control route).
+ *   3. The optimizer mines recent snapshots, generates variants and evaluates
+ *      them. A winner is staged as an unpublished version and goes through the
+ *      candidate release (`candidate-release.ts`): release gate → signed
+ *      receipt → canary. The optimizer drives that for every caller, so the
+ *      autopilot only records the outcome.
+ *   4. The canary manager watches the candidate for errors and quality
+ *      regressions and rolls it back on regression. The live version stays the
+ *      stable one until a human publishes the candidate.
  *
  * All I/O is injected so the loop is fully unit-testable without timers,
  * network, or a real LLM. The engine only *coordinates* — it never calls any
@@ -35,6 +35,7 @@ import type { FlowOptimizer, OptimizationRun } from "../graph/flow-optimizer.js"
 import type { FlowStore } from "../graph/flow-store.js";
 import type { AuditLog } from "../observability/audit-log.js";
 import type { Logger } from "../observability/logger.js";
+import { CANDIDATE_TRAFFIC_PERCENT } from "./candidate-release.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -66,8 +67,24 @@ export interface AutopilotRun {
   optimizerRunId?: string;
   /** Whether a new canary was registered as a result. */
   canaryRegistered?: boolean;
-  /** Published version number of the promoted variant. */
+  /** Version the winning variant was staged as (not published). */
+  candidateVersion?: number;
+  /**
+   * Version published by the autopilot. Only runs recorded before the
+   * autopilot stopped publishing on its own have it.
+   */
   promotedVersion?: number;
+  /**
+   * Id of the signed release receipt the canary registration references
+   * (ADR 0012, amendment). Set when the candidate cleared the release gate.
+   */
+  releaseReceiptId?: string;
+  /**
+   * Why the release gate refused the canary (fail closed): missing evidence
+   * key, missing bench file, or failing thresholds. The candidate stays
+   * stored as an unpublished version and gets no traffic.
+   */
+  canaryGateReason?: string;
   /** Optimization goal sent to the prompt-variant generator. */
   optimizationGoal?: string;
   /** The signal that triggered this cycle (security, quality, latency, manual). */
@@ -89,11 +106,11 @@ export interface AutopilotConfig {
    */
   bypassRateThreshold?: number;
   /**
-   * Minimum score improvement for the optimizer to auto-promote a variant.
+   * Minimum score improvement for a variant to be proposed as a canary.
    * Default 0.05.
    */
   minScoreImprovement?: number;
-  /** Canary traffic percentage for the promoted variant. Default 10. */
+  /** Canary traffic percentage of a released candidate, for display. Default 10. */
   canaryTrafficPercent?: number;
   /**
    * Custom optimization goal injected into the prompt-variant generator when
@@ -138,7 +155,7 @@ export interface AutopilotConfig {
   // ── Governance guards ──────────────────────────────────────────────────────
 
   /**
-   * When true, the autopilot NEVER auto-promotes a variant — it still runs
+   * When true, the autopilot never puts a variant on traffic — it still runs
    * the full mining → generate → evaluate cycle so the recommendation is
    * available on the dashboard, but a human must call the optimizer's
    * `promote()` explicitly to make it live. This is the safe default in
@@ -149,9 +166,9 @@ export interface AutopilotConfig {
    */
   requireHumanApproval?: boolean;
   /**
-   * Drift-guard circuit breaker: the maximum number of AUTOMATIC promotions
-   * the autopilot may make for a single flow within `driftWindowMs`. Each
-   * individual promotion already clears `minScoreImprovement` over its own
+   * Drift-guard circuit breaker: the maximum number of AUTOMATIC canaries
+   * the autopilot may start for a single flow within `driftWindowMs`. Each
+   * individual candidate already clears `minScoreImprovement` over its own
    * immediate baseline, but a baseline re-measured fresh from recent
    * production traffic can itself have quietly drifted — a chain of locally
    * "improving" promotions can still walk a flow's overall quality the wrong
@@ -169,6 +186,8 @@ export interface AutopilotConfig {
    * optimizer without waiting out the production backoff. Default 2000.
    */
   optimizerPollInitialDelayMs?: number;
+  /** How long a cycle waits for its optimizer run. Default 1 800 000 (30 min). */
+  optimizerTimeoutMs?: number;
   /**
    * Judge comparison mode for the optimizer runs this autopilot starts (T2.3).
    * `"single"` (default, unchanged) grades with absolute judge scores only;
@@ -178,17 +197,6 @@ export interface AutopilotConfig {
    */
   judgeMode?: "single" | "pairwise";
 }
-
-/**
- * Registers a newly promoted flow version as a canary deployment so live
- * traffic is gradually shifted. Implementations write a canary entry to the
- * flows directory or an in-memory store — injected for testability.
- */
-export type CanaryRegistrar = (opts: {
-  flowId: string;
-  candidateVersion: number;
-  trafficPercent: number;
-}) => Promise<void>;
 
 /**
  * Durable record of autopilot runs, independent of the in-memory registry
@@ -299,7 +307,6 @@ class AutopilotEngineImpl implements AutopilotEngine {
   constructor(
     private readonly optimizer: FlowOptimizer,
     _flowStore: FlowStore,
-    private readonly canaryRegistrar: CanaryRegistrar | undefined,
     private readonly auditLog: AuditLog | undefined,
     private readonly logger: Logger | undefined,
     cfg: AutopilotConfig,
@@ -309,7 +316,7 @@ class AutopilotEngineImpl implements AutopilotEngine {
     this.config = {
       bypassRateThreshold: cfg.bypassRateThreshold ?? 0.1,
       minScoreImprovement: cfg.minScoreImprovement ?? 0.05,
-      canaryTrafficPercent: cfg.canaryTrafficPercent ?? 10,
+      canaryTrafficPercent: cfg.canaryTrafficPercent ?? CANDIDATE_TRAFFIC_PERCENT,
       securityOptimizationGoal:
         cfg.securityOptimizationGoal ?? DEFAULT_SECURITY_GOAL,
       maxRunsInMemory: cfg.maxRunsInMemory ?? 200,
@@ -322,6 +329,7 @@ class AutopilotEngineImpl implements AutopilotEngine {
       maxAutoPromotionsPerWindow: cfg.maxAutoPromotionsPerWindow ?? 3,
       driftWindowMs: cfg.driftWindowMs ?? 86_400_000,
       optimizerPollInitialDelayMs: cfg.optimizerPollInitialDelayMs ?? 2_000,
+      optimizerTimeoutMs: cfg.optimizerTimeoutMs ?? 1_800_000,
       judgeMode: cfg.judgeMode ?? "single",
     };
     this.maxRuns = this.config.maxRunsInMemory;
@@ -520,8 +528,8 @@ class AutopilotEngineImpl implements AutopilotEngine {
       // 1. Trigger the optimizer. Auto-promotion is gated by
       // `requireHumanApproval` (see the class doc): when true, the autopilot
       // still runs the FULL mining → generate → evaluate cycle so operators
-      // see the recommendation, but never writes a new published version
-      // itself — a human must call the optimizer's `promote()` explicitly.
+      // see the recommendation, but no candidate gets any traffic — a human
+      // must call the optimizer's `promote()` explicitly.
       const optRun = this.optimizer.start({
         flowId: run.flowId,
         autoPromote: !this.config.requireHumanApproval,
@@ -541,46 +549,38 @@ class AutopilotEngineImpl implements AutopilotEngine {
         optimizerRunId: optRun.id,
       });
 
-      // 2. Poll until the optimizer run finishes (max 10 min).
-      const finishedRun = await this.waitForOptimizer(optRun.id, 600_000);
+      // 2. Poll until the optimizer run finishes. It includes the bench run of
+      // the release gate. A run that is still going is an error here, never a
+      // success: its outcome is unknown.
+      const finishedRun = await this.waitForOptimizer(
+        optRun.id,
+        this.config.optimizerTimeoutMs,
+      );
 
       if (finishedRun === undefined || finishedRun.status === "error") {
-        return this.finish(run, "error", finishedRun?.error ?? "Optimizer run failed or timed out");
+        return this.finish(run, "error", finishedRun?.error ?? "Optimizer run was lost");
+      }
+      if (finishedRun.status !== "done" && finishedRun.status !== "skipped") {
+        return this.finish(
+          run,
+          "error",
+          `Optimizer run did not finish within ${Math.round(this.config.optimizerTimeoutMs / 60_000)} min (status: ${finishedRun.status})`,
+        );
       }
       if (finishedRun.status === "skipped") {
         return this.finish(run, "skipped", finishedRun.error ?? "Optimizer skipped (insufficient data)");
       }
 
-      const promotedVersion = finishedRun.promotedVersion;
-
-      // 3. If a variant was promoted, register it as a canary.
-      if (promotedVersion !== undefined && this.canaryRegistrar !== undefined) {
-        run.status = "registering-canary";
-        try {
-          await this.canaryRegistrar({
-            flowId: run.flowId,
-            candidateVersion: promotedVersion,
-            trafficPercent: this.config.canaryTrafficPercent,
-          });
-          run.canaryRegistered = true;
-          run.promotedVersion = promotedVersion;
-
-          this.logger?.info("[Autopilot] Canary registered", {
-            runId: run.id,
-            flowId: run.flowId,
-            version: promotedVersion,
-            trafficPercent: this.config.canaryTrafficPercent,
-          });
-        } catch (err) {
-          // Canary registration is best-effort — a promotion without a canary
-          // is still valid (the new version is live as 100 % published).
-          this.logger?.warn("[Autopilot] Canary registration failed (non-fatal)", {
-            runId: run.id,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      } else if (promotedVersion !== undefined) {
-        run.promotedVersion = promotedVersion;
+      // 3. Record what the candidate release did with the winner, if any.
+      if (finishedRun.candidateVersion !== undefined) {
+        run.candidateVersion = finishedRun.candidateVersion;
+      }
+      if (finishedRun.canaryRegistered === true) run.canaryRegistered = true;
+      if (finishedRun.releaseReceiptId !== undefined) {
+        run.releaseReceiptId = finishedRun.releaseReceiptId;
+      }
+      if (finishedRun.canaryGateReason !== undefined) {
+        run.canaryGateReason = finishedRun.canaryGateReason;
       }
 
       this.auditLog?.record({
@@ -592,8 +592,14 @@ class AutopilotEngineImpl implements AutopilotEngine {
           trigger: run.trigger,
           bypassRate: run.bypassRate,
           optimizerRunId: run.optimizerRunId,
-          promotedVersion: run.promotedVersion,
+          candidateVersion: run.candidateVersion,
           canaryRegistered: run.canaryRegistered ?? false,
+          ...(run.releaseReceiptId !== undefined
+            ? { releaseReceiptId: run.releaseReceiptId }
+            : {}),
+          ...(run.canaryGateReason !== undefined
+            ? { canaryGateReason: run.canaryGateReason }
+            : {}),
         },
       });
 
@@ -682,14 +688,12 @@ function sleep(ms: number): Promise<void> {
 export interface AutopilotEngineDeps {
   optimizer: FlowOptimizer;
   flowStore: FlowStore;
-  /** Optional — when absent, canary registration is skipped (promotion still happens). */
-  canaryRegistrar?: CanaryRegistrar;
   auditLog?: AuditLog;
   logger?: Logger;
   /**
    * Provider/model the optimizer's judge runs on. Passed through to every
    * optimizer run started by the autopilot so the self-grading guard (see
-   * `FlowOptimizer`) can refuse auto-promotion when the judge and the
+   * `FlowOptimizer`) can refuse a candidate when the judge and the
    * candidate model under optimization are the same.
    */
   judgeModelId?: { provider: string; model: string };
@@ -713,7 +717,6 @@ export function createAutopilotEngine(
   return new AutopilotEngineImpl(
     deps.optimizer,
     deps.flowStore,
-    deps.canaryRegistrar,
     deps.auditLog,
     deps.logger,
     cfg,

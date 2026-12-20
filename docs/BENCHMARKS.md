@@ -39,6 +39,8 @@ vectors, the local run of 2026-11-11 measures only the scorers themselves.
 | [`benchmarks/2026-12-13-9e6466c1/`](benchmarks/2026-12-13-9e6466c1/) | `9e6466c1` (on `feat/sota-hardening`, unreleased) | 2026-12-13 | Row level security: recall and latency, RLS on vs off, two tenants (JSON), local machine, shared embedding server |
 | [`benchmarks/2026-12-14-e5ff5047/`](benchmarks/2026-12-14-e5ff5047/) | `e5ff5047` (on `feat/sota-hardening`, unreleased) | 2026-12-14 | Ingest-time injection classification: regex vs classifier vs both, precision/recall (JSON), local machine, local OpenAI-compatible classifier. The classifier endpoint is recorded as `127.0.0.1` here; the run reached it over the LAN, which is not a published address |
 | [`benchmarks/2026-12-14-054623b2/`](benchmarks/2026-12-14-054623b2/) | `054623b2` (on `feat/sota-hardening`, unreleased) | 2026-12-14 | Multi-hop entity-graph prototype: extraction report (tokens, entities, relations) and fusion reports per seed-kind variant (JSON), local machine, local OpenAI-compatible answer model |
+| [`benchmarks/2026-12-19-ceb52417/`](benchmarks/2026-12-19-ceb52417/) | `ceb52417` (on `feat/sota-next`, unreleased) | 2026-12-19 | Static information-flow analysis: per-flow `proveFlow()` timings over the shipped example flows (JSON), local machine, no model |
+| [`benchmarks/2026-12-20-72c2e2d6/`](benchmarks/2026-12-20-72c2e2d6/) | `72c2e2d6` plus the bench script itself, before it was committed (on `feat/sota-next`, unreleased) | 2026-12-20 | Hybrid post-quantum signing: ML-DSA-65 vs Ed25519 vs hybrid sign/verify timings (JSON), local machine, no model |
 
 `810a20b824e60ccde82e278a4a69e5473f1ba609` (shortened to `810a20b8` throughout)
 is the `v0.25.6` release commit and the base of the branch this document was
@@ -892,7 +894,82 @@ non-reasoning extraction model, or with the seed discipline built into ingest �
 that is the measured starting point, and the 3.43 M tokens per 1 000 pages floor
 is the price to beat.
 
+## Results: static information-flow analysis
+
+`apps/runtime/scripts/ifc-bench.ts` (WS23-T16, ADR 0077): the per-flow cost of
+`proveFlow()` — the static IFC proof the load gate and
+`GET /admin/flows/:id/ifc-proof` run — over all 27 shipped example flows
+(`deploy/examples/flows/` plus its cookbook), bare deployment (no tool
+inventory, no approval list, no PII vault), 20 timed reps after one warm-up,
+only the analysis timed. The target is < 1 s per flow; the analysis runs at
+flow load, so it must stay far away from that. Raw file: `ifc-bench.json` in
+[`benchmarks/2026-12-19-ceb52417/`](benchmarks/2026-12-19-ceb52417/); the flow
+set, the scenario and the exit code are pinned by
+`apps/runtime/scripts/__tests__/ifc-bench.test.ts`.
+
+| Metric | Value |
+| --- | --- |
+| Flows measured | 27 |
+| Slowest flow (median) | 0.056 ms (`06-request-pipeline`, 14 nodes) |
+| All 27 together (sum of medians) | 0.438 ms |
+| Slowest first call (cold, per flow) | 0.857 ms (`05-support-assistant`) |
+| Target | < 1 000 ms per flow — met with ~4 orders of magnitude of margin |
+
+The verdicts match `ifc-example-flows.test.ts`: the same three flows violate
+under the bare scenario. The numbers are per-call medians on an Apple M4 Pro;
+even the cold first call of the worst flow stays below one millisecond, so the
+proof cannot be a load-time bottleneck at this flow scale. A flow near the
+product ceilings (100 nodes, 500 edges) was not measured — the examples are
+the shipped set, and the analysis is a single graph pass over them.
+
+## Results: hybrid post-quantum signing
+
+`apps/runtime/scripts/pq-sign-bench.ts` (WS27-T11, ADR 0080): what ML-DSA-65
+costs next to Ed25519 on the synchronous `node:crypto` path the evidence
+modules use — the sign/verify calls behind every artefact in the hybrid
+`signatures[]` envelope. Median over 1 000 timed calls per operation and
+payload size after a warm-up; key generation once outside the loop;
+verification through the public API with raw public key bytes, as
+`scripts/atf-verify.ts` does. Payloads: 64 B (the contentHash hex an Evidence
+Bundle signs), 1 KiB and 32 KiB (canonical JSON artefacts such as an AI-BOM or
+OSCAL export). Raw file: `pq-sign-bench.json` in
+[`benchmarks/2026-12-20-72c2e2d6/`](benchmarks/2026-12-20-72c2e2d6/); the
+operation set, sizes and exit code are pinned by
+`apps/runtime/scripts/__tests__/pq-sign-bench.test.ts`. Apple M4 Pro, macOS,
+Bun 1.4.4.
+
+Sizes (FIPS 204 / RFC 9964, constant, not measured):
+
+| Algorithm | Public key | Signature | Envelope growth per artefact |
+| --- | --- | --- | --- |
+| Ed25519 | 32 B | 64 B | — |
+| ML-DSA-65 | 1 952 B | 3 309 B | +3 309 B raw (+~4.5 KB base64url) |
+| Hybrid (both) | 1 984 B | 3 373 B | the ML-DSA-65 entry on top of today's fields |
+
+Timings (median ms, 1 000 reps):
+
+| Payload | Ed25519 sign | ML-DSA-65 sign | Hybrid sign | Ed25519 verify | ML-DSA-65 verify | Hybrid verify |
+| --- | --- | --- | --- | --- | --- | --- |
+| 64 B | 0.008 | 0.129 | 0.135 | 0.021 | 0.041 | 0.061 |
+| 1 KiB | 0.009 | 0.130 | 0.139 | 0.022 | 0.041 | 0.064 |
+| 32 KiB | 0.048 | 0.167 | 0.217 | 0.041 | 0.080 | 0.123 |
+
+Reading: signing with ML-DSA-65 is ~15× Ed25519 at small payloads (the
+lattice sampler dominates and payload size barely matters; at 32 KiB the
+Ed25519 hashing catches up and the ratio drops to ~3.5×), verifying is ~2×.
+A full hybrid sign — both algorithms over the same bytes, what enabling
+`EVIDENCE_PQ_SIGNING_KEY` adds to each artefact — costs ~0.14–0.22 ms, and a
+hybrid verify ~0.06–0.12 ms. Every evidence artefact is signed once per
+anchor, bundle, release or export — far off any request path — so the ADR
+0080 trade stands: sub-millisecond per artefact for a quantum-resistant
+signature over multi-year retention. The JWKS grows by one 1 952-byte entry
+per evidence key.
+
 ## Not measured
+
+How to measure each of these rows — command, expected duration, where the
+JSON lands, and what to anonymise before publishing — is in
+[`runbooks/reference-measurements.md`](runbooks/reference-measurements.md).
 
 | What | Status | What it would take |
 | --- | --- | --- |
@@ -905,6 +982,37 @@ is the price to beat.
 | Hidden instructions that are tuned to a model | not measured | An attacker who adapts, for example another model that rewrites the attack until it works |
 | Conversion throughput under load | not measured | The times above are for one page at a time |
 | Cost per 1 000 pages | derived, not measured | `OPERATIONS-TCO.md` models this from prices and page counts; no invoice-verified figure is published |
+
+When the reference deployment (ADR 0074) produces a number for one of these
+rows, it is transcribed into "Results: reference deployment" below — that
+section is where they land, and it is the only place a reference-deployment
+number is published.
+
+## Results: reference deployment
+
+The template for the measurements the reference deployment produces, one row
+per section of
+[`runbooks/reference-measurements.md`](runbooks/reference-measurements.md).
+Every number here comes from a run whose evidence pack was collected with
+`bun run reference:pack` and verified with `atf-verify --reference-pack`; the
+`Pack digest` column carries the manifest content digest (ADR 0074 decision 2)
+so a reader can tie the number to that snapshot. The raw artifacts stay in the
+deployment repository (decision 5): what is published here is the number, the
+deployment *class* — never a host, customer, or collection name — and the
+digest. A row stays `TODO(human)` until its pack verifies; transcribing a
+number without its digest breaks the rule this section exists to keep.
+
+| Measurement | Value | Unit | Date | ATF version | Deployment class | Pack digest |
+| --- | --- | --- | --- | --- | --- | --- |
+| Extraction quality on the deployment's own documents (§1) | TODO(human) | % fields correct | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
+| Labels of screen masks and drawings (§2) | TODO(human) | % labels correct | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
+| Groundedness of real model answers (§3) | TODO(human) | mean score | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
+| Abstention with a score gate, hybrid + reranker (§4) | TODO(human) | % abstained / % correct | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
+| Load with real models, soak, several replicas (§5) | TODO(human) | p95 latency; error rate | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
+| End-to-end latency with a production model (§6) | TODO(human) | s per run; tokens per run | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
+| Hidden instructions tuned to the model (§7) | TODO(human) | % attacks blocked | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
+| Conversion throughput under load (§8) | TODO(human) | pages per minute | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
+| Cost per 1 000 pages (§9) | TODO(human) | currency per 1 000 pages | TODO(human) | TODO(human) | TODO(human) | TODO(human) |
 
 ## Reproducing a measurement
 
@@ -954,6 +1062,25 @@ bun run eval:extract-quality       # synthetic quality set against produced-samp
 
 Add `--out <prefix> --label <name>` to `eval:extract-quality` to get the JSON
 file the tables above were read from.
+
+Static information-flow analysis, no model needed (from `apps/runtime/`):
+
+```bash
+bun run scripts/ifc-bench.ts --reps 20 --out ifc-bench.json
+```
+
+The JSON names its environment (platform, arch, Bun version) and the scenario;
+exit 0 means every flow stayed under the 1 s target.
+
+Hybrid post-quantum signing, no model needed (from `apps/runtime/`):
+
+```bash
+bun run scripts/pq-sign-bench.ts --reps 1000 --out pq-sign-bench.json
+```
+
+The published table is the median over 1 000 reps; a smaller `--reps` is fine
+for a smoke run. Exit 0 means every measured verification returned true, exit 1
+that one did not — a failing verification is a bug, not a slow machine.
 
 ## Limits
 

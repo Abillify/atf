@@ -104,6 +104,44 @@ describe("buildPostureReport", () => {
       );
       expect(check(report, "evidence_key").status).toBe("fail");
     });
+    // WS27-T10 (ADR 0080): the posture reports whether post-quantum signing
+    // is active — information only, never a warn and never a score deduction.
+    it("reports hybrid PQ signing as active information (ADR 0080)", () => {
+      const report = buildPostureReport(
+        config({ evidencePqSigningKey: "cHFzZWVkZm9ycG9zdHVyZXRlc3RzMDAwMDA=" }),
+        ctx(),
+      );
+      const c = check(report, "evidence_key");
+      expect(c.status).toBe("ok");
+      expect(c.message).toContain("ML-DSA-65");
+      expect(c.message).toContain("hybrid post-quantum signatures");
+    });
+    it("names PQ as not enabled, without warning or deduction", () => {
+      const withPq = buildPostureReport(
+        config({ evidencePqSigningKey: "cHFzZWVkZm9ycG9zdHVyZXRlc3RzMDAwMDA=" }),
+        ctx(),
+      );
+      const withoutPq = buildPostureReport(config(), ctx());
+      const c = check(withoutPq, "evidence_key");
+      expect(c.status).toBe("ok");
+      expect(c.message).toContain("not enabled");
+      // Informational: identical score and check count with and without PQ.
+      expect(withoutPq.score).toBe(withPq.score);
+      expect(withoutPq.summary).toEqual(withPq.summary);
+    });
+    it("notes that a PQ key without Ed25519 has no effect", () => {
+      const report = buildPostureReport(
+        config({
+          evidenceSigningKey: undefined,
+          auditAnchorSecret: "hmac",
+          evidencePqSigningKey: "cHFzZWVkZm9ycG9zdHVyZXRlc3RzMDAwMDA=",
+        }),
+        ctx(),
+      );
+      const c = check(report, "evidence_key");
+      expect(c.status).toBe("warn");
+      expect(c.message).toContain("has no effect without EVIDENCE_SIGNING_KEY");
+    });
   });
 
   describe("anchors", () => {
@@ -590,6 +628,50 @@ describe("posture score", () => {
       );
       expect(check(fail, "approver_rules").status).toBe("fail");
       expect(check(fail, "approver_rules").weight).toBe(2);
+    });
+  });
+
+  describe("information_flow (ADR 0077)", () => {
+    it("absent when no IFC facts are wired", () => {
+      const report = buildPostureReport(config(), ctx());
+      expect(
+        report.checks.find((c) => c.id === "information_flow"),
+      ).toBeUndefined();
+    });
+    it("ok for enforce with no refusals", () => {
+      const report = buildPostureReport(
+        config(),
+        ctx({ informationFlow: { mode: "enforce", refusalCount: 0 } }),
+      );
+      const c = check(report, "information_flow");
+      expect(c.status).toBe("ok");
+      expect(c.area).toBe("compliance");
+      // Weight stays small (medium=1): under enforce a violating flow already
+      // fails the critical flow_load check — a higher weight double-counts.
+      expect(c.weight).toBe(1);
+    });
+    it("warn when enforcement is off", () => {
+      const report = buildPostureReport(
+        config(),
+        ctx({ informationFlow: { mode: "off", refusalCount: 0 } }),
+      );
+      expect(check(report, "information_flow").status).toBe("warn");
+      expect(check(report, "information_flow").message).toContain("off");
+    });
+    it("warn when enforcement is warn-mode", () => {
+      const report = buildPostureReport(
+        config(),
+        ctx({ informationFlow: { mode: "warn", refusalCount: 0 } }),
+      );
+      expect(check(report, "information_flow").status).toBe("warn");
+    });
+    it("warn when enforce refuses flows", () => {
+      const report = buildPostureReport(
+        config(),
+        ctx({ informationFlow: { mode: "enforce", refusalCount: 2 } }),
+      );
+      expect(check(report, "information_flow").status).toBe("warn");
+      expect(check(report, "information_flow").message).toContain("2 flow(s)");
     });
   });
 

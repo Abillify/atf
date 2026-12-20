@@ -37,12 +37,15 @@ interface AutopilotRunRow {
   optimizer_run_id: string | null;
   canary_registered: boolean | null;
   promoted_version: number | string | null;
+  candidate_version: number | string | null;
   optimization_goal: string | null;
   trigger_signal: string | null;
   measured_error_rate: number | string | null;
   measured_p95_ms: number | string | null;
   measured_quality_score: number | string | null;
   error: string | null;
+  release_receipt_id: string | null;
+  canary_gate_reason: string | null;
 }
 
 function toIso(v: string | Date): string {
@@ -63,6 +66,8 @@ function rowToRun(r: AutopilotRunRow): AutopilotRun {
   if (r.canary_registered !== null) run.canaryRegistered = r.canary_registered;
   if (r.promoted_version !== null)
     run.promotedVersion = Number(r.promoted_version);
+  if (r.candidate_version !== null)
+    run.candidateVersion = Number(r.candidate_version);
   if (r.optimization_goal !== null) run.optimizationGoal = r.optimization_goal;
   if (r.trigger_signal !== null)
     run.triggerSignal = r.trigger_signal as AutopilotRun["triggerSignal"];
@@ -73,6 +78,8 @@ function rowToRun(r: AutopilotRunRow): AutopilotRun {
   if (r.measured_quality_score !== null)
     run.measuredQualityScore = Number(r.measured_quality_score);
   if (r.error !== null) run.error = r.error;
+  if (r.release_receipt_id !== null) run.releaseReceiptId = r.release_receipt_id;
+  if (r.canary_gate_reason !== null) run.canaryGateReason = r.canary_gate_reason;
   return run;
 }
 
@@ -92,8 +99,9 @@ export class PostgresAutopilotRunHistory implements AutopilotRunHistory {
            (id, flow_id, trigger, started_at, finished_at, status, bypass_rate,
             optimizer_run_id, canary_registered, promoted_version,
             optimization_goal, trigger_signal, measured_error_rate,
-            measured_p95_ms, measured_quality_score, error)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+            measured_p95_ms, measured_quality_score, error,
+            release_receipt_id, canary_gate_reason, candidate_version)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
          ON CONFLICT (id) DO UPDATE SET
            finished_at = EXCLUDED.finished_at,
            status = EXCLUDED.status,
@@ -104,7 +112,10 @@ export class PostgresAutopilotRunHistory implements AutopilotRunHistory {
            measured_error_rate = EXCLUDED.measured_error_rate,
            measured_p95_ms = EXCLUDED.measured_p95_ms,
            measured_quality_score = EXCLUDED.measured_quality_score,
-           error = EXCLUDED.error`,
+           error = EXCLUDED.error,
+           release_receipt_id = EXCLUDED.release_receipt_id,
+           canary_gate_reason = EXCLUDED.canary_gate_reason,
+           candidate_version = EXCLUDED.candidate_version`,
         [
           run.id,
           run.flowId,
@@ -122,6 +133,9 @@ export class PostgresAutopilotRunHistory implements AutopilotRunHistory {
           run.measuredP95Ms ?? null,
           run.measuredQualityScore ?? null,
           run.error ?? null,
+          run.releaseReceiptId ?? null,
+          run.canaryGateReason ?? null,
+          run.candidateVersion ?? null,
         ],
       );
     } catch (err) {
@@ -138,7 +152,8 @@ export class PostgresAutopilotRunHistory implements AutopilotRunHistory {
         `SELECT id, flow_id, trigger, started_at, finished_at, status, bypass_rate,
                 optimizer_run_id, canary_registered, promoted_version,
                 optimization_goal, trigger_signal, measured_error_rate,
-                measured_p95_ms, measured_quality_score, error
+                measured_p95_ms, measured_quality_score, error,
+                release_receipt_id, canary_gate_reason, candidate_version
            FROM autopilot_runs
           WHERE flow_id = $1
           ORDER BY started_at DESC

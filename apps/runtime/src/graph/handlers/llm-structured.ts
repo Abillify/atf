@@ -367,6 +367,8 @@ export async function runStructuredLlmOutput(
     try {
       let text = "";
       let genUsage: StructuredUsage | undefined;
+      /** Provider finish reason of this attempt (WS-22-T04d). */
+      let genFinishReason: string | undefined;
       /** Set when the payload came off a thrown NoObjectGeneratedError. */
       let salvaged: SalvagedGeneration | undefined;
 
@@ -385,6 +387,7 @@ export async function runStructuredLlmOutput(
               : {}),
           });
           genUsage = objResult.usage;
+          genFinishReason = objResult.finishReason;
           text = JSON.stringify(objResult.object);
         } else {
           const genResult = await generateText({
@@ -417,6 +420,7 @@ export async function runStructuredLlmOutput(
             text = genResult.text;
           }
           genUsage = genResult.usage;
+          genFinishReason = genResult.finishReason;
         }
       } catch (genErr) {
         // A strict-parse failure still carries the model's raw response. Keep it
@@ -434,6 +438,7 @@ export async function runStructuredLlmOutput(
         // that made the strict parse fail would just move the failure downstream.
         text = JSON.stringify(extracted);
         genUsage = candidate.usage;
+        genFinishReason = candidate.finishReason;
       }
 
       // Nothing usable came back — treat exactly like a thrown decode failure so
@@ -474,6 +479,9 @@ export async function runStructuredLlmOutput(
       runtime.setGenAiAttributes?.(node.id, undefined, {
         inputTokens: promptTokens,
         outputTokens: completionTokens,
+        ...(genFinishReason !== undefined
+          ? { finishReasons: [genFinishReason] }
+          : {}),
       });
 
       const cost = estimateCost(

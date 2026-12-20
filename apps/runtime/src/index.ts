@@ -38,6 +38,7 @@ import { createFlowAuthorizer } from "./graph/flow-authorizer.js";
 import { createGuardrailPolicy } from "./graph/guardrail-policy.js";
 import { FlowPiiDetectorResolver } from "./graph/pii-detector.js";
 import { createCanaryManager } from "./graph/canary.js";
+import { createCanaryCandidates, type CanaryCandidates } from "./graph/canary-candidates.js";
 import { createSloRegistry, parseSloTargets } from "./graph/slo.js";
 import { parseFlowFile, resolveConfigFile } from "./util/parse-flow-file.js";
 import {
@@ -105,6 +106,13 @@ import {
 } from "./compliance/aibom.js";
 import { COMPLIANCE_NONE_MARKER, sha256Canonical } from "./receipts/receipt-builder.js";
 import { computeFlowDigest } from "./graph/flow-revision.js";
+import {
+  createIfcLoadGate,
+  ifcEnforcementMode,
+  IFC_LOAD_FAILURE_PREFIX,
+  type IfcLoadGateContext,
+} from "./compliance/ifc/load-gate.js";
+import type { IfcToolInfo } from "./compliance/ifc/analyze.js";
 import { buildObservability } from "./bootstrap/observability.js";
 import { buildCache } from "./bootstrap/cache.js";
 import { buildMcp } from "./bootstrap/mcp.js";
@@ -131,12 +139,19 @@ import { closeEndpointLoadShared } from "./graph/endpoint-load.js";
 import { adaptiveRoutingRefusal } from "./graph/adaptive-governance.js";
 import { adaptiveRouter } from "./graph/adaptive-router.js";
 import { startApprovalBacklogWatcher } from "./alerting/approval-backlog-watcher.js";
+import { alertControlNotSatisfied } from "./alerting/control-status-alert.js";
 import {
   buildPostureReport,
   formatPostureStartupLine,
   postureCriticalFailures,
   postureMinScoreViolation,
 } from "./compliance/posture.js";
+import { startPostureMonitor } from "./compliance/posture-monitor.js";
+import {
+  ControlStatusTracker,
+  observeControlStatuses,
+} from "./compliance/control-status.js";
+import { buildOscalSources } from "./compliance/oscal/export-context.js";
 import { createPeerPostureChecker } from "./observability/peer-posture.js";
 import { createPeerVersionsChecker } from "./observability/peer-versions.js";
 import { SERVICE_CONTRACTS, SERVICE_VERSION } from "./service-info.js";
@@ -346,7 +361,7 @@ if (import.meta.main) {
   const flowAuthorizer = createFlowAuthorizer(config.flowsDir, logger);
   if (flowAuthorizer.hasPolicy())
     logger.info("Flow access policy loaded (access.json)");
-  const canaryManager = createCanaryManager(config.flowsDir, logger);
+  const canaryManager = createCanaryManager(config.flowsDir, logger, auditLog);
   if (canaryManager.enabled) {
     logger.info("Canary rollout policy loaded (canary.json)", {
       deployments: canaryManager.status().length,
@@ -479,10 +494,64 @@ if (import.meta.main) {
     | import("./graph/trigger-scheduler.js").TriggerScheduler
     | undefined;
 
+  // IFC load gate (WS23-T12, ADR 0077 §8): the facts the gate reads are not
+  // built yet when the parser starts — the tool inventory arrives with MCP
+  // (step 8), the approval gate with the guardrails (step 9), the policy with
+  // the routes (step 11). Until the inventory exists the gate stays unarmed
+  // and flows load unchecked; the deferred pass after the routes wiring
+  // re-runs the load pipeline once every fact is in place.
+  let ifcToolInventory: IfcToolInfo[] | undefined;
+  let ifcApprovalGateActive = false;
+
+  /**
+   * Snapshot of the live IFC facts (policy, tool inventory, approval gate,
+   * PII vault, provider configuration). Shared by the load gate and
+   * `GET /admin/flows/:id/ifc-proof` (WS23-T14) so the served proof and the
+   * load-time verdict are computed from identical facts. `undefined` while
+   * the tool inventory has not loaded yet.
+   */
+  const ifcLiveFacts = (): IfcLoadGateContext | undefined =>
+    ifcToolInventory === undefined
+      ? undefined
+      : {
+          ...(compliancePolicyLoaderRef?.policy !== undefined
+            ? { policy: compliancePolicyLoaderRef.policy }
+            : {}),
+          tools: ifcToolInventory,
+          approvalGateActive: ifcApprovalGateActive,
+          globalApprovalPatterns: config.approvalRequireTools ?? [],
+          piiVault: {
+            enabled: config.piiVaultEnabled === true,
+            detokenizeTools: config.piiVaultDetokenizeTools ?? [],
+          },
+          localProviders: new Set(config.localProviders ?? ["ollama"]),
+          ...(config.providerRegions !== undefined
+            ? { providerRegions: config.providerRegions }
+            : {}),
+          deploymentModels: {
+            ...(config.defaultLlm !== undefined
+              ? { defaultLlm: config.defaultLlm }
+              : {}),
+            fallbackLlms: [
+              ...(config.fallbackLlm !== undefined ? [config.fallbackLlm] : []),
+              ...(config.fallbackChain ?? []),
+            ],
+          },
+        };
+  const ifcGate = () => {
+    const facts = ifcLiveFacts();
+    return facts === undefined ? undefined : createIfcLoadGate(facts);
+  };
+
+  let dbFlowSource: ReturnType<typeof createDbFlowSource> | undefined;
+  let canaryCandidates: CanaryCandidates | undefined;
   const flowParserService = createFlowParserService(config.flowsDir, {
     onDispatchChange: () => flowDispatcher.reload(),
     onAccessChange: () => flowAuthorizer.reload(),
-    onCanaryChange: () => canaryManager.reload(),
+    onCanaryChange: () => {
+      canaryManager.reload();
+      void canaryCandidates?.refresh();
+    },
     onGuardrailsChange: () => guardrailPolicy.reload(),
     onExperimentsChange: () => {
       void abManager?.reload();
@@ -502,20 +571,29 @@ if (import.meta.main) {
     onComplianceChange: () => {
       compliancePolicyLoaderRef?.reload();
       graphEngine.setCompliancePolicy?.(compliancePolicyLoaderRef?.policy);
+      // The IFC enforcement mode lives in the policy — a reload re-checks
+      // every flow file against the new mode (WS23-T12).
+      void flowParserService.reloadFlows();
+      void dbFlowSource?.refresh();
     },
     onShadowChange: () => {
       shadowModeServiceRef?.reload(loadShadowConfig(config.flowsDir));
     },
+    ifcGate,
   });
   await flowParserService.start();
   const fileRegistry = flowParserService.getRegistry();
 
   // 7d. Online flow store + composite registry
-  let dbFlowSource: ReturnType<typeof createDbFlowSource> | undefined;
   let flowRegistry = fileRegistry;
   if (config.flowEditorEnabled === true && flowStore !== undefined) {
     const flowStoreForAb = flowStore;
-    dbFlowSource = createDbFlowSource(flowStoreForAb, logger, config.flowsDir);
+    dbFlowSource = createDbFlowSource(
+      flowStoreForAb,
+      logger,
+      config.flowsDir,
+      ifcGate,
+    );
     await dbFlowSource.refresh();
     dbFlowSource.startPolling(10_000);
     flowRegistry = createCompositeRegistry(fileRegistry, dbFlowSource);
@@ -530,23 +608,29 @@ if (import.meta.main) {
       );
     }
 
-    abManager = createAbManager(
+    const resolveStoredVersion = async (flow: string, version: number) => {
+      const versions = await flowStoreForAb.listVersions(flow);
+      const def = versions.find((v) => v.version === version)?.definition;
+      return def !== undefined
+        ? materializeStoredFlow(def, config.flowsDir, logger)
+        : undefined;
+    };
+    const activeAbManager = createAbManager(config.flowsDir, resolveStoredVersion, logger);
+    abManager = activeAbManager;
+    const activeCandidates = createCanaryCandidates(
       config.flowsDir,
-      async (flow, version) => {
-        const versions = await flowStoreForAb.listVersions(flow);
-        const def = versions.find((v) => v.version === version)?.definition;
-        return def !== undefined
-          ? materializeStoredFlow(def, config.flowsDir, logger)
-          : undefined;
-      },
+      resolveStoredVersion,
       logger,
     );
-    const activeAbManager = abManager;
-    await activeAbManager.reload();
+    canaryCandidates = activeCandidates;
+    await Promise.all([activeAbManager.reload(), activeCandidates.refresh()]);
+    // Always wrapped: experiments and canaries can appear while the runtime is
+    // up, and their versions must be runnable then.
+    flowRegistry = createVersionedRegistry(
+      flowRegistry,
+      (id) => activeAbManager.resolveVersioned(id) ?? activeCandidates.get(id),
+    );
     if (activeAbManager.enabled) {
-      flowRegistry = createVersionedRegistry(flowRegistry, (id) =>
-        activeAbManager.resolveVersioned(id),
-      );
       logger.info("A/B experiments enabled", {
         experiments: activeAbManager.status().length,
       });
@@ -567,9 +651,14 @@ if (import.meta.main) {
     });
   }
 
+  canaryManager.setCandidateCheck((id) => flowRegistry.get(id) !== undefined);
+
   // 8. MCP
   const { mcpWrapper, knownToolIds, toolGroupSummarizer, toolInventory } =
     await buildMcp(config, logger);
+  // The IFC gate analyses against the inventory MCP actually loaded — the
+  // same list the runtime can call, not the list a flow file names.
+  ifcToolInventory = toolInventory;
 
   // 8b. Approver-rule production scan (ADR 0060 point 8).
   // Needs the loaded flows and the discovered tool inventory, so it runs
@@ -686,6 +775,9 @@ if (import.meta.main) {
     approvalGate,
     groundednessGate,
   } = guardrails;
+  // A proof that releases classes through approval rules is only sound while
+  // the gate actually pauses those calls (WS23-T12 precondition check).
+  ifcApprovalGateActive = approvalGate !== undefined;
 
   // 11. Monitoring service
   const pubsub =
@@ -1241,6 +1333,7 @@ if (import.meta.main) {
     defaultLlm: config.defaultLlm,
     fallbackLlm: config.fallbackLlm,
     fallbackChain: config.fallbackChain,
+    ifcGate,
   });
   _engineResult.setReplayAdmission(executionAdmission);
 
@@ -1582,13 +1675,20 @@ if (import.meta.main) {
       replayService,
       replayStore,
       feedbackStore,
+      benchExecutor: replayExecutor,
       canaryManager,
+      ...(canaryCandidates !== undefined
+        ? { refreshCanaryCandidates: () => canaryCandidates?.refresh() ?? Promise.resolve() }
+        : {}),
       flowOptimizer,
       traceAnalyzer,
       debugTraceStore,
       executionAdmission,
       modelQuality,
       getCompliancePolicy: () => compliancePolicyLoaderRef?.policy,
+      // Live IFC facts for GET /admin/flows/:id/ifc-proof (WS23-T14) — the
+      // same snapshot the load gate is built from.
+      getIfcFacts: ifcLiveFacts,
       onCompliancePolicyLoader: (loader) => {
         compliancePolicyLoaderRef = loader;
       },
@@ -1608,6 +1708,27 @@ if (import.meta.main) {
       dbFlowSource,
     });
   triggerSchedulerRef = triggerScheduler;
+
+  // IFC deferred initial pass (WS23-T12, ADR 0077 §8): the parser loaded the
+  // flows before the compliance policy, the tool inventory and the approval-
+  // gate state existed, so the gate was unarmed for that first pass. Now that
+  // every fact is in place, re-run the load pipeline before the first request
+  // is served — under `enforce` a violating flow is refused here (load-failure
+  // ledger, readiness degraded); `warn` logs it and keeps it registered.
+  if (ifcEnforcementMode(compliancePolicyLoaderRef?.policy) !== "off") {
+    await flowParserService.reloadFlows();
+    await dbFlowSource?.refresh();
+    const ifcBlocked = getFlowLoadFailures().filter((f) =>
+      f.reason.startsWith(IFC_LOAD_FAILURE_PREFIX),
+    );
+    if (ifcBlocked.length > 0) {
+      logger.error(
+        "IFC enforcement (informationFlow.enforcement) refused flows at load — " +
+          "see the flow-load-failure ledger on /health/ready",
+        { files: ifcBlocked.map((f) => f.file), count: ifcBlocked.length },
+      );
+    }
+  }
 
   // COMPLIANCE_POLICY_REQUIRED: residency and data-class rules only exist when
   // compliance-policy.yaml loaded. Production without one refuses to start;
@@ -1629,9 +1750,16 @@ if (import.meta.main) {
   // the warn the peer checker already reports, never as a startup failure.
   const currentPostureReport = () => {
     const approverRules = approverRuleScan;
+    const flowFailures = getFlowLoadFailures();
     return buildPostureReport(config, {
       compliancePolicyLoaded: compliancePolicyLoaderRef?.policy !== undefined,
-      flowLoadFailures: getFlowLoadFailures().length,
+      flowLoadFailures: flowFailures.length,
+      informationFlow: {
+        mode: ifcEnforcementMode(compliancePolicyLoaderRef?.policy),
+        refusalCount: flowFailures.filter((f) =>
+          f.reason.startsWith(IFC_LOAD_FAILURE_PREFIX),
+        ).length,
+      },
       ...(peerVersions !== undefined
         ? { peerVersions: peerVersions.report() }
         : {}),
@@ -1667,6 +1795,36 @@ if (import.meta.main) {
       logger.warn(`${violation} (warning only outside the production profile)`);
     }
   }
+  // ADR 0078 (WS24-T13): continuous control monitoring recomputes the posture
+  // report on a fixed cadence (15 min, no setting — see ADR for why) so drift
+  // surfaces without an operator asking. A failed round never kills the timer:
+  // the previous report stays served and the failure is logged.
+  // WS24-T14: each round additionally derives the per-control finding status
+  // (same derivation as the OSCAL export); a control whose status CHANGED
+  // writes one audit entry `compliance.control_status_changed` — unchanged
+  // rounds write nothing — and the tracker feeds the
+  // `atf_compliance_control_status` gauge. WS24-T15: the onChange seam feeds
+  // the alerting rule — a control falling to not-satisfied emits
+  // `control_not_satisfied` on the ALERT_SINKS dispatcher (no-op without
+  // sinks, cooldown per framework:control).
+  const controlStatusTracker = new ControlStatusTracker();
+  metrics.setControlStatusProbe?.(() => controlStatusTracker.series());
+  const stopPostureMonitor = startPostureMonitor({
+    report: currentPostureReport,
+    onReport: (report) =>
+      observeControlStatuses(report, {
+        tracker: controlStatusTracker,
+        sources: () => buildOscalSources(config, compliancePolicyLoaderRef),
+        ...(auditLog !== undefined ? { auditLog } : {}),
+        onChange: alertControlNotSatisfied,
+      }),
+    onError: (error) =>
+      logger.warn(
+        `Posture recomputation failed, keeping the previous report: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      ),
+  });
   // 14. HTTP Server — plain HTTP by default; TLS_CERT_FILE + TLS_KEY_FILE
   // switch the listener to HTTPS, TLS_CLIENT_CA_FILE additionally requires
   // client certificates (mTLS, ADR 0070). Bun.serve reads its TLS material
@@ -1744,6 +1902,8 @@ if (import.meta.main) {
       // Write the last adaptive-routing changes before the database closes.
       () => adaptivePersistence?.stop(),
       () => stopApprovalBacklogWatcher?.(),
+      // ADR 0078 (WS24-T13): stop the posture recomputation interval.
+      () => stopPostureMonitor(),
       // ADR 0066: stop the peer version probe interval.
       () => peerVersions?.stop(),
       // stop the peer posture probe interval.

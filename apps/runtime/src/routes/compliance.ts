@@ -77,6 +77,10 @@ import {
 } from "@atf/erasure-contract";
 import type { ErasureReceiptEnvelope } from "../compliance/erasure-receipt.js";
 import type { FlowRegistry } from "../graph/flow-parser.js";
+import {
+  registerOscalExportRoutes,
+  type OscalExportRouteDeps,
+} from "./compliance-oscal.js";
 
 export interface ComplianceRouterDeps {
   retention: RetentionService;
@@ -142,6 +146,11 @@ export interface ComplianceRouterDeps {
   /** RoPA residency options: provider→region map and local-provider set. */
   providerRegions?: Record<string, string>;
   localProviders?: readonly string[];
+  /**
+   * Runtime facts for the OSCAL export routes (WS24-T12, ADR 0078). Absent =
+   * the `/admin/compliance/oscal/*` routes are not mounted.
+   */
+  oscalExport?: Omit<OscalExportRouteDeps, "guard">;
 }
 
 export function createComplianceRouter(deps: ComplianceRouterDeps): Hono {
@@ -1008,6 +1017,16 @@ export function createComplianceRouter(deps: ComplianceRouterDeps): Hono {
   });
 
   // Mount the DSAR router so its routes participate in the /v1/* auth gate.
+  // OSCAL export routes (WS24-T12): same Admin guard as the rest of
+  // /admin/compliance; documents assembled by the shared export context the
+  // `compliance oscal` CLI uses. Single-line call — the route-reference
+  // generator follows `register*(router, ...)` delegation line-orientated.
+  const oscalExportDeps =
+    deps.oscalExport === undefined
+      ? undefined
+      : { ...deps.oscalExport, guard: (ctx: Context) => guard(ctx) };
+  registerOscalExportRoutes(router, oscalExportDeps);
+
   router.route("/", dsarRouter);
 
   return router;

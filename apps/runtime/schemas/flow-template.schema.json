@@ -1,0 +1,1145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "template": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9._-]*$"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$"
+        },
+        "description": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "string",
+                  "integer",
+                  "number",
+                  "boolean",
+                  "string[]"
+                ]
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "default": {},
+              "enum": {
+                "type": "array",
+                "items": {}
+              },
+              "pattern": {
+                "type": "string"
+              },
+              "minimum": {
+                "type": "number"
+              },
+              "maximum": {
+                "type": "number"
+              },
+              "minLength": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "maxLength": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Declared parameters `{ <name>: { type, required?, default?, ... } }`; instances supply values through `extends.params`. Types: string, integer, number, boolean, string[]."
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ],
+      "additionalProperties": false,
+      "description": "Template header: a lowercase, file-name safe id, the released SemVer version instances pin against, and the declared parameters."
+    },
+    "flow": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Display name."
+        },
+        "description": {
+          "description": "What the flow does; shown in the Studio and model listing.",
+          "type": "string"
+        },
+        "priority": {
+          "description": "Queue priority 0–100 under a concurrency cap (default 50); higher runs first.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "variables": {
+          "description": "Named values referenced as `{{vars.<name>}}` in nodes and edges; overridable per request. Values may reference other variables, constants, `FLOW_PUBLIC_*` env and calculations.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "pricing": {
+          "description": "Prices per 1,000,000 prompt/completion tokens keyed by model; override the central prices of `model-shortcuts.yaml` for cost accounting.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "prompt": {
+                "type": "number",
+                "minimum": 0
+              },
+              "completion": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "prompt",
+              "completion"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "dataClasses": {
+          "description": "Data classes this flow processes; matched by the compliance policy's data rules.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "public",
+              "internal",
+              "confidential",
+              "personal",
+              "sensitive",
+              "financial",
+              "legal",
+              "health"
+            ]
+          }
+        },
+        "requiredScopes": {
+          "description": "OAuth/OIDC scopes a caller needs to discover and run this flow; all are required.",
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "\\S"
+          }
+        },
+        "recovery": {
+          "description": "Crash recovery of async runs: `retry` states whether re-running from the start is safe; `maxAttempts` (1–10) lowers the global ceiling.",
+          "type": "object",
+          "properties": {
+            "retry": {
+              "type": "boolean"
+            },
+            "maxAttempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            }
+          },
+          "required": [
+            "retry"
+          ],
+          "additionalProperties": false
+        },
+        "budgets": {
+          "description": "Per-execution budgets: once a limit is reached the execution stops before the next model or tool call and finishes with `finishReason: budget_exceeded`.",
+          "type": "object",
+          "properties": {
+            "maxTokens": {
+              "description": "Maximum total tokens (prompt + completion of all LLM calls) for one execution of the flow.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50000000
+            },
+            "maxToolCalls": {
+              "description": "Maximum total MCP/tool calls for one execution of the flow.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            },
+            "maxWallMs": {
+              "description": "Maximum wall-clock time in milliseconds since the execution started.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400000
+            }
+          },
+          "additionalProperties": false
+        },
+        "slo": {
+          "description": "Service objectives for this flow. The Runtime evaluates them over the last `window` executions per replica; breaches show in GET /monitoring/flow-health and as aiperator_flow_slo_breach_total.",
+          "type": "object",
+          "properties": {
+            "window": {
+              "description": "Number of recent executions to evaluate over, per replica (default 50).",
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 1000
+            },
+            "p50LatencyMs": {
+              "description": "Upper bound for the median (p50) end-to-end execution latency in milliseconds.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "p95LatencyMs": {
+              "description": "Upper bound for the 95th-percentile end-to-end execution latency in milliseconds.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "maxTokensP50": {
+              "description": "Upper bound for the median (p50) total tokens of an execution.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "maxErrorRate": {
+              "description": "Upper bound for the share of errored executions in the window (0–1).",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "topicGuard": {
+          "description": "Embedding-based topic guard: the latest user message is compared to the example sentences by cosine similarity. A deny match — or, with a non-empty allow list, no match at or above `threshold` (default 0.7) — is a violation: `refuse` (default) answers with `refuseMessage` before any node runs, `flag` records it and continues. Needs EMBEDDING_MODEL; without it or on embedding failure the guard fails open. Absent: no embedding call.",
+          "type": "object",
+          "properties": {
+            "allow": {
+              "minItems": 1,
+              "maxItems": 200,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            },
+            "deny": {
+              "minItems": 1,
+              "maxItems": 200,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            },
+            "threshold": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            },
+            "onViolation": {
+              "type": "string",
+              "enum": [
+                "refuse",
+                "flag"
+              ]
+            },
+            "refuseMessage": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            }
+          },
+          "additionalProperties": false
+        },
+        "nodes": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Unique within the flow; edges and other nodes refer to it."
+              },
+              "type": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A built-in node type (see the node types below) or a registered plugin type."
+              },
+              "label": {
+                "description": "Display name in the Studio and in traces.",
+                "type": "string"
+              },
+              "priority": {
+                "description": "Queue priority 0–100 of `llm`/`classifier` nodes; a flow's effective priority is the maximum of its own and its nodes'.",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "llm": {
+                "description": "The model of this node. In a flow file usually `{ shortcut: <name> }` from `model-shortcuts.yaml`, expanded to provider/model/parameters when the flow loads.",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "shortcut": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "A model shortcut from `model-shortcuts.yaml`, or a `{{vars.*}}` reference to one. Expanded to provider, model and the preset's parameters when the flow loads."
+                      },
+                      "parameters": {
+                        "description": "Override the preset's parameters (node-level values win).",
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {}
+                      }
+                    },
+                    "required": [
+                      "shortcut"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^\\{\\{\\s*vars\\.([\\w.-]+)\\s*\\}\\}$"
+                          }
+                        ],
+                        "description": "A `PROVIDERS` instance name, a built-in protocol name, or a `{{vars.*}}` reference."
+                      },
+                      "model": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "description": "Model id passed to the provider."
+                      },
+                      "parameters": {
+                        "description": "Generation parameters (temperature 0–2, maxTokens 1–65536, contextLength, reasoningEffort, chatTemplateKwargs, extraBody, visionInput, providerOptions); max. 20 keys.",
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {}
+                      },
+                      "charsPerToken": {
+                        "description": "Characters-per-token estimate (1–8) for context fitting and tool-result budgets on this node; overrides the `CHARS_PER_TOKEN` env default.",
+                        "type": "number",
+                        "minimum": 1,
+                        "maximum": 8
+                      },
+                      "pool": {
+                        "description": "Set by the parser when a pool shortcut is expanded; not written by hand.",
+                        "type": "object",
+                        "properties": {
+                          "strategy": {
+                            "type": "string",
+                            "enum": [
+                              "fallback",
+                              "round-robin",
+                              "weighted-round-robin",
+                              "random",
+                              "weighted-random",
+                              "least-used",
+                              "prefix-affinity",
+                              "complexity",
+                              "adaptive"
+                            ]
+                          },
+                          "candidates": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/$defs/__schema0"
+                            }
+                          },
+                          "sticky": {
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "execution",
+                              "conversation"
+                            ]
+                          },
+                          "complexity": {
+                            "type": "object",
+                            "properties": {
+                              "tiers": {
+                                "type": "object",
+                                "properties": {
+                                  "simple": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 10
+                                  },
+                                  "medium": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 10
+                                  },
+                                  "complex": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 10
+                                  },
+                                  "reasoning": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 10
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
+                              "keywords": {
+                                "type": "object",
+                                "properties": {
+                                  "simple": {
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 64
+                                    }
+                                  },
+                                  "medium": {
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 64
+                                    }
+                                  },
+                                  "complex": {
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 64
+                                    }
+                                  },
+                                  "reasoning": {
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 64
+                                    }
+                                  }
+                                },
+                                "additionalProperties": false
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "adaptive": {
+                            "type": "object",
+                            "properties": {
+                              "maxExploreShare": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1
+                              },
+                              "costWeight": {
+                                "type": "number",
+                                "minimum": 0
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "candidates"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "model"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "tools": {
+                "description": "MCP tool refs the node may call: `server/tool`, or `server/*` for all tools of a server; max. 50.",
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 128
+                }
+              },
+              "config": {
+                "description": "Type-specific settings; see the node type's settings table.",
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              },
+              "classifierSchema": {
+                "description": "Required for `classifier` nodes.",
+                "type": "object",
+                "properties": {
+                  "schema": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {},
+                    "description": "JSON Schema of the structured classification the model must return."
+                  },
+                  "classKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Schema field whose value becomes `classLabel` for routing."
+                  }
+                },
+                "required": [
+                  "schema",
+                  "classKey"
+                ],
+                "additionalProperties": false
+              },
+              "systemPrompt": {
+                "description": "System prompt; may include prompt files (`#[[file:prompts/x.md]]`) and runtime placeholders (`{{context.*}}`, `{{now.*}}`, …).",
+                "type": "string",
+                "maxLength": 65536
+              },
+              "overrides": {
+                "description": "Up to 20 variants of llm/tools/systemPrompt; all `when…` conditions of an entry must match, the first matching entry wins.",
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "whenClass": {
+                      "description": "Matches when `classLabel` equals this value.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "whenClaim": {
+                      "description": "Condition expression over the caller's token claims.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1024
+                    },
+                    "whenParam": {
+                      "description": "Condition expression over the request parameters.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1024
+                    },
+                    "whenPlan": {
+                      "description": "Matches the tenant plan.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "whenGroup": {
+                      "description": "Matches when the caller is in this group.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "whenLanguage": {
+                      "description": "Matches the request language.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "llm": {
+                      "description": "The model of this node. In a flow file usually `{ shortcut: <name> }` from `model-shortcuts.yaml`, expanded to provider/model/parameters when the flow loads.",
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "shortcut": {
+                              "type": "string",
+                              "minLength": 1,
+                              "description": "A model shortcut from `model-shortcuts.yaml`, or a `{{vars.*}}` reference to one. Expanded to provider, model and the preset's parameters when the flow loads."
+                            },
+                            "parameters": {
+                              "description": "Override the preset's parameters (node-level values win).",
+                              "type": "object",
+                              "propertyNames": {
+                                "type": "string"
+                              },
+                              "additionalProperties": {}
+                            }
+                          },
+                          "required": [
+                            "shortcut"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "provider": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                },
+                                {
+                                  "type": "string",
+                                  "pattern": "^\\{\\{\\s*vars\\.([\\w.-]+)\\s*\\}\\}$"
+                                }
+                              ],
+                              "description": "A `PROVIDERS` instance name, a built-in protocol name, or a `{{vars.*}}` reference."
+                            },
+                            "model": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256,
+                              "description": "Model id passed to the provider."
+                            },
+                            "parameters": {
+                              "description": "Generation parameters (temperature 0–2, maxTokens 1–65536, contextLength, reasoningEffort, chatTemplateKwargs, extraBody, visionInput, providerOptions); max. 20 keys.",
+                              "type": "object",
+                              "propertyNames": {
+                                "type": "string"
+                              },
+                              "additionalProperties": {}
+                            },
+                            "charsPerToken": {
+                              "description": "Characters-per-token estimate (1–8) for context fitting and tool-result budgets on this node; overrides the `CHARS_PER_TOKEN` env default.",
+                              "type": "number",
+                              "minimum": 1,
+                              "maximum": 8
+                            },
+                            "pool": {
+                              "description": "Set by the parser when a pool shortcut is expanded; not written by hand.",
+                              "type": "object",
+                              "properties": {
+                                "strategy": {
+                                  "type": "string",
+                                  "enum": [
+                                    "fallback",
+                                    "round-robin",
+                                    "weighted-round-robin",
+                                    "random",
+                                    "weighted-random",
+                                    "least-used",
+                                    "prefix-affinity",
+                                    "complexity",
+                                    "adaptive"
+                                  ]
+                                },
+                                "candidates": {
+                                  "minItems": 1,
+                                  "type": "array",
+                                  "items": {
+                                    "$ref": "#/$defs/__schema0"
+                                  }
+                                },
+                                "sticky": {
+                                  "type": "string",
+                                  "enum": [
+                                    "none",
+                                    "execution",
+                                    "conversation"
+                                  ]
+                                },
+                                "complexity": {
+                                  "type": "object",
+                                  "properties": {
+                                    "tiers": {
+                                      "type": "object",
+                                      "properties": {
+                                        "simple": {
+                                          "type": "integer",
+                                          "minimum": 1,
+                                          "maximum": 10
+                                        },
+                                        "medium": {
+                                          "type": "integer",
+                                          "minimum": 1,
+                                          "maximum": 10
+                                        },
+                                        "complex": {
+                                          "type": "integer",
+                                          "minimum": 1,
+                                          "maximum": 10
+                                        },
+                                        "reasoning": {
+                                          "type": "integer",
+                                          "minimum": 1,
+                                          "maximum": 10
+                                        }
+                                      },
+                                      "additionalProperties": false
+                                    },
+                                    "keywords": {
+                                      "type": "object",
+                                      "properties": {
+                                        "simple": {
+                                          "maxItems": 32,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64
+                                          }
+                                        },
+                                        "medium": {
+                                          "maxItems": 32,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64
+                                          }
+                                        },
+                                        "complex": {
+                                          "maxItems": 32,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64
+                                          }
+                                        },
+                                        "reasoning": {
+                                          "maxItems": 32,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64
+                                          }
+                                        }
+                                      },
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "additionalProperties": false
+                                },
+                                "adaptive": {
+                                  "type": "object",
+                                  "properties": {
+                                    "maxExploreShare": {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "maximum": 1
+                                    },
+                                    "costWeight": {
+                                      "type": "number",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "candidates"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "provider",
+                            "model"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "tools": {
+                      "description": "Replaces the node's tools.",
+                      "maxItems": 50,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    },
+                    "systemPrompt": {
+                      "description": "Replaces the node's system prompt.",
+                      "type": "string",
+                      "maxLength": 65536
+                    }
+                  },
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^_": {
+                      "description": "Annotation for readers; ignored by the parser."
+                    }
+                  }
+                }
+              },
+              "parallelNodes": {
+                "description": "Children of a `parallel` node: node ids, or `{ node, condition }` to run a child conditionally; max. 20.",
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "node": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Child node id."
+                        },
+                        "condition": {
+                          "description": "Condition expression; the child runs only when it is true.",
+                          "type": "string",
+                          "maxLength": 1024
+                        }
+                      },
+                      "required": [
+                        "node"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "required": [
+              "id",
+              "type"
+            ],
+            "additionalProperties": false,
+            "patternProperties": {
+              "^_": {
+                "description": "Annotation for readers; ignored by the parser."
+              }
+            }
+          },
+          "description": "The steps; 1–100. In a flow file optional when `metadata.$include` merges them in from sub-flows."
+        },
+        "edges": {
+          "minItems": 0,
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "Optional edge id.",
+                "type": "string"
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Id of the node the edge leaves."
+              },
+              "target": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Id of the node the edge enters."
+              },
+              "conditions": {
+                "description": "Condition expression. Empty: the edge is always followed. The conditional edges leaving a node are checked in file order and the first that is true is taken; if none is, the run ends.",
+                "type": "string",
+                "maxLength": 1024
+              },
+              "label": {
+                "description": "Display label in the Studio.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "target"
+            ],
+            "additionalProperties": false,
+            "patternProperties": {
+              "^_": {
+                "description": "Annotation for readers; ignored by the parser."
+              }
+            }
+          },
+          "description": "Connections between nodes; 0–500. The run starts at the first node; a node without an outgoing edge ends it. In a flow file optional when `metadata.$include` merges them in."
+        },
+        "nodeDefaults": {
+          "description": "Defaults per node type: `{ <type>: <partial node> }` (for example `llm: { llm: { shortcut: fast }, tools: [...] }`). Every node of that type starts from the defaults and its own fields win: objects merge recursively, arrays and scalars replace, `null` drops the default key. The partial node must not set `id` or `type`. Applies to nodes merged in from sub-flows too. Expanded at load; the runtime definition carries the effective nodes.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "metadata": {
+          "description": "Free-form. Known keys: `version` (appears as flow_version in debug traces, next to flow_digest, a hash of the executed definition, and subflow_versions), `ui` (Studio layout), `$include.subflows` (sub-flow files) with optional `$include.patches` (`{ <nodeId>: <partial node> }`, deep-merged into the included node: objects merge, arrays replace, `null` deletes a key; an unknown node id is a load error), `hidden` (true = omit from GET /v1/models; the flow stays loadable and dispatchable).",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        }
+      },
+      "additionalProperties": false,
+      "patternProperties": {
+        "^_": {
+          "description": "Annotation for readers; ignored by the parser."
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "nodes",
+            "edges"
+          ]
+        },
+        {
+          "required": [
+            "metadata"
+          ],
+          "properties": {
+            "metadata": {
+              "type": "object",
+              "required": [
+                "$include"
+              ]
+            }
+          }
+        }
+      ],
+      "description": "The reusable flow body, written like a flow file but without `id` (the instance supplies it) and without `extends` (templates never extend). Validated as a flow when an instance expands it."
+    }
+  },
+  "required": [
+    "template",
+    "flow"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            {
+              "type": "string",
+              "pattern": "^\\{\\{\\s*vars\\.([\\w.-]+)\\s*\\}\\}$"
+            }
+          ]
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "parameters": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "charsPerToken": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "weight": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "qualityTier": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "pool": {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "type": "string",
+              "enum": [
+                "fallback",
+                "round-robin",
+                "weighted-round-robin",
+                "random",
+                "weighted-random",
+                "least-used",
+                "prefix-affinity",
+                "complexity",
+                "adaptive"
+              ]
+            },
+            "candidates": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema0"
+              }
+            },
+            "sticky": {
+              "type": "string",
+              "enum": [
+                "none",
+                "execution",
+                "conversation"
+              ]
+            },
+            "complexity": {
+              "type": "object",
+              "properties": {
+                "tiers": {
+                  "type": "object",
+                  "properties": {
+                    "simple": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 10
+                    },
+                    "medium": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 10
+                    },
+                    "complex": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 10
+                    },
+                    "reasoning": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 10
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "keywords": {
+                  "type": "object",
+                  "properties": {
+                    "simple": {
+                      "maxItems": 32,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "medium": {
+                      "maxItems": 32,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "complex": {
+                      "maxItems": 32,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "reasoning": {
+                      "maxItems": 32,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "adaptive": {
+              "type": "object",
+              "properties": {
+                "maxExploreShare": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "costWeight": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "candidates"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "provider",
+        "model"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$id": "https://aiperator.dev/schemas/flow-template.schema.json",
+  "title": "aiperator Flow Template",
+  "description": "Structural schema for aiperator flow template files (flows/templates/*.template.yaml, ADR 0075). Generated from the Zod FlowTemplateFileSchema — do not edit by hand; run `bun run flow-reference`. Parameter semantics (required vs. default, constraint/type agreement, instance param values) are enforced at load time, not by this schema."
+}

@@ -55,6 +55,9 @@ describe("PostgresAutopilotRunHistory", () => {
             measured_p95_ms: 4000,
             measured_quality_score: 0.7,
             error: null,
+            release_receipt_id: "rcpt-1",
+            canary_gate_reason: null,
+            candidate_version: 3,
           },
         ] as unknown as T[];
       },
@@ -71,6 +74,7 @@ describe("PostgresAutopilotRunHistory", () => {
         optimizerRunId: "opt-1",
         canaryRegistered: true,
         promotedVersion: 2,
+        candidateVersion: 3,
         optimizationGoal: "improve robustness",
         triggerSignal: "error-rate",
         measuredErrorRate: 0.2,
@@ -85,6 +89,7 @@ describe("PostgresAutopilotRunHistory", () => {
     if (insert0 === undefined) throw new Error("expected an insert call");
     expect(insert0[0]).toBe("ap-1");
     expect(insert0[1]).toBe("flow-a");
+    expect(insert0.at(-1)).toBe(3);
 
     const list = await history.listByFlow("flow-a");
     expect(list).toHaveLength(1);
@@ -93,6 +98,8 @@ describe("PostgresAutopilotRunHistory", () => {
     expect(run0.id).toBe("ap-1");
     expect(run0.canaryRegistered).toBe(true);
     expect(run0.promotedVersion).toBe(2);
+    expect(run0.candidateVersion).toBe(3);
+    expect(run0.releaseReceiptId).toBe("rcpt-1");
     expect(run0.measuredErrorRate).toBe(0.2);
   });
 

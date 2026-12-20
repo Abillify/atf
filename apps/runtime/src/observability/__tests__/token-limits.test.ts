@@ -457,6 +457,23 @@ describe("TokenLimitEnforcer", () => {
     ).not.toBeNull();
   });
 
+  test("a flow limit also binds the canary and A/B versions of that flow", async () => {
+    const store = new InMemoryTokenLimitStore();
+    await store.upsert({
+      scopeType: "flow",
+      scopeId: "support",
+      period: "day",
+      limitTokens: 100,
+    });
+    const enforcer = new TokenLimitEnforcer(
+      new TokenLimitService(store, analyticsWithTokens(150)),
+    );
+    for (const flowId of ["support", "support@2"]) {
+      expect(await enforcer.check({ flowId })).not.toBeNull();
+    }
+    expect(await enforcer.check({ flowId: "support-eu" })).toBeNull();
+  });
+
   test("a model-specific limit only applies when the request uses that model", async () => {
     const store = new InMemoryTokenLimitStore();
     await store.upsert({

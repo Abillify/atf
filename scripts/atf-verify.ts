@@ -78,6 +78,13 @@
  *                     anchors in --tsa-anchors. Fail-closed: every token must
  *                     verify, and an artifact without tokens fails the check.
  *                     Without --tsa nothing about the output changes (ADR 0068).
+ *   --require-pq      With a hybrid-capable artifact mode (bundle, erasure
+ *                     receipt, release receipt, anchored audit export, AI-BOM,
+ *                     reference pack, IFC proof, OSCAL): demand a valid
+ *                     ML-DSA-65 entry in the hybrid envelope (ADR 0080).
+ *                     Without it, hybrid artifacts still verify on their
+ *                     Ed25519 signature; a present-but-broken post-quantum
+ *                     signature always fails.
  *   --aibom <file>    Signed flow AI-BOM (CycloneDX 1.6, the body of
  *                     GET /admin/flows/{id}/aibom): the Ed25519 signature over
  *                     the canonical JSON document without its "signature"
@@ -85,6 +92,21 @@
  *                     and its stable content digest (ADR-0069 D6) is reported.
  *                     With --receipt, the digest is additionally checked against
  *                     the aibom_digest bound into that receipt.
+ *   --ifc-proof <file>
+ *                     Signed static information-flow proof (JSON with
+ *                     "schema": "atf.ifc-proof/1", written by
+ *                     "flows prove-flow --signing-key-file", ADR 0077): the
+ *                     Ed25519 signature over the canonical JSON document
+ *                     without its "signature" member is verified offline, the
+ *                     document is schema-checked, and the exit code is 0 only
+ *                     when the verdict is "holds". With --flow-digest, the
+ *                     proof is additionally bound to that flow revision.
+ *   --oscal <file>    OSCAL 1.x document (ADR 0078 decision 6): the Ed25519
+ *                     signature over the canonical JSON of the document is
+ *                     verified offline against the detached signature file
+ *                     given by --sig (default: <file>.sig.json). The
+ *                     signature never rides inside the document, keeping the
+ *                     OSCAL file schema-valid for third-party tooling.
  *   --c2pa <image>    Image carrying C2PA content credentials (PNG/JPEG/WebP):
  *                     the pinned `c2patool` reference implementation validates
  *                     the manifest and the asset's integrity (ADR-0071), and
@@ -164,6 +186,12 @@ import {
   createPublicKey,
   verify as ed25519Verify,
 } from "node:crypto";
+import {
+  MLDSA65_ALG,
+  verifyEvidencePqBytes,
+  verifyHybrid,
+  type EvidenceSignature,
+} from "../apps/runtime/src/observability/evidence-key-pq.ts";
 import type { ErasureReceiptEnvelope } from "../apps/runtime/src/compliance/erasure-receipt.ts";
 import {
   ERASURE_RECEIPT_TYPE,
@@ -182,6 +210,7 @@ import {
   FlowReleaseReceiptSchema,
   RELEASE_RECEIPT_TYPE,
   releaseReceiptSigningBytes,
+  verifyReleaseReceiptSignature,
 } from "../apps/runtime/src/eval/flow-release.ts";
 import {
   type SignedPolicyProof,
@@ -194,10 +223,33 @@ import {
   type CitationImpactReport,
 } from "../apps/runtime/src/compliance/citation-impact.ts";
 import {
+  AIBOM_PQ_ALGORITHM,
   aibomContentDigest,
   aibomSigningBytes,
   FlowAibomSchema,
 } from "../apps/runtime/src/compliance/aibom.ts";
+import {
+  referencePackContentDigest,
+  referencePackSigningBytes,
+  ReferencePackManifestSchema,
+  verifyReferencePackSignature,
+} from "../apps/runtime/src/compliance/reference-pack.ts";
+import {
+  IfcProofSchema,
+  IFC_PROOF_SCHEMA_ID,
+  type IfcProof,
+} from "../apps/runtime/src/compliance/ifc/analyze.ts";
+import {
+  ifcProofContentDigest,
+  ifcProofSigningBytes,
+  verifyIfcProofSignature,
+} from "../apps/runtime/src/compliance/ifc/sign.ts";
+import {
+  isOscalDetachedSignature,
+  oscalSignatureFileName,
+  verifyOscalDocumentSignature,
+  type OscalDetachedSignature,
+} from "../apps/runtime/src/compliance/oscal/sign.ts";
 import { ATF_RECEIPT_ASSERTION_LABEL } from "../apps/runtime/src/compliance/c2pa-manifest.ts";
 import { decodeReceiptPayload } from "../apps/runtime/src/receipts/receipt-builder.ts";
 
@@ -217,6 +269,11 @@ Usage:
   atf-verify --audit-export <file> [--anchor <file>] [--jwks <url|file>]
              [options]
   atf-verify --aibom <file> --jwks <url|file> [--receipt <file>] [options]
+  atf-verify --reference-pack <dir> --jwks <url|file> [--min-score <n>]
+             [options]
+  atf-verify --ifc-proof <file> --jwks <url|file> [--flow-digest <d>]
+             [options]
+  atf-verify --oscal <file> [--sig <file>] --jwks <url|file> [options]
   atf-verify --c2pa <image> [--manifest <store>] [--receipt <file>
              --jwks <url|file>] [options]
 
@@ -263,6 +320,33 @@ Modes (exactly one is required):
                     independent, ADR-0069 D6) is reported; combine with
                     --receipt to check it against the aibom_digest a Decision_-
                     Receipt carries. An unsigned AI-BOM is rejected.
+  --reference-pack <dir>
+                    Reference evidence pack directory written by
+                    "bun run reference:pack" (ADR 0074): the Ed25519 signature
+                    over the canonical JSON manifest.json without its
+                    "signature" member is verified offline, every file listed
+                    in the manifest is re-hashed and compared, and the
+                    postureScore must reach --min-score. Parts the manifest
+                    records as missing are reported but not required on disk.
+  --ifc-proof <file>  Signed static information-flow proof (JSON with
+                    "schema": "atf.ifc-proof/1", written by "atf flows
+                    prove-flow --signing-key-file", ADR 0077): the Ed25519
+                    signature over the canonical JSON document without its
+                    "signature" member is verified offline and the document
+                    is schema-checked. The exit code is 0 only when the
+                    verdict is "holds". Combine with --flow-digest to bind
+                    the proof to a specific flow revision. An unsigned proof
+                    is rejected.
+  --oscal <file>      OSCAL 1.x document (catalog, component-definition or
+                    assessment-results, ADR 0078 decision 6): the Ed25519
+                    signature over the canonical JSON of the document is
+                    verified offline against the detached signature file
+                    given by --sig (default: <file>.sig.json, the sibling
+                    written by the OSCAL export). The signature never rides
+                    inside the document, so the OSCAL file stays schema-valid
+                    against the official schema. A missing or unreadable
+                    signature file is an input error (exit 2); a signature
+                    that does not verify fails (exit 1).
   --c2pa <image>      Image with C2PA content credentials (PNG/JPEG/WebP, as
                     marked by the Runtime with C2PA_MODE=embed; with
                     --manifest, the unmodified asset plus the external
@@ -311,6 +395,24 @@ Options:
                     C2PA_MODE=store). --c2pa mode only.
   --kid <kid>       Override the key id selected from the JWKS (default: the
                     kid in the artifact).
+  --min-score <n>   Minimum postureScore a reference pack must reach
+                    (default 0; the reference run uses 90 per ADR 0074).
+                    --reference-pack mode only.
+  --flow-digest <d> Required flow digest the --ifc-proof document must carry
+                    (binds the proof to one flow revision, ADR 0077).
+                    --ifc-proof mode only.
+  --sig <file>      Detached signature file for --oscal (default:
+                    <file>.sig.json next to the document). --oscal mode only.
+  --require-pq      Demand a valid ML-DSA-65 signature in the artifact's
+                    hybrid envelope (ADR 0080). Without it, a hybrid
+                    artifact still verifies on its Ed25519 signature (a
+                    present-but-broken post-quantum signature always fails,
+                    never a downgrade). With it, an artifact signed Ed25519
+                    only fails as "post-quantum signature required but
+                    absent". Valid with --bundle, --erasure-receipt,
+                    --release-receipt, --anchor (and --audit-export),
+                    --aibom, --reference-pack, --ifc-proof and --oscal; a
+                    usage error elsewhere.
   --tsa             Verify the artifact's RFC 3161 timestamp tokens offline
                     (ADR 0068). Needs --tsa-anchors, and one of: --anchor
                     (with --audit-export; the newest anchor's tokens are
@@ -348,6 +450,9 @@ type Mode =
   | "citation-impact"
   | "audit-export"
   | "aibom"
+  | "reference-pack"
+  | "ifc-proof"
+  | "oscal"
   | "c2pa";
 
 interface CliOptions {
@@ -360,6 +465,13 @@ interface CliOptions {
   citationImpact?: string;
   auditExport?: string;
   aibom?: string;
+  referencePack?: string;
+  ifcProof?: string;
+  /** Required flow digest for `--ifc-proof` (ADR 0077 binding). */
+  flowDigest?: string;
+  oscal?: string;
+  /** Detached signature file for `--oscal` (default `<oscal>.sig.json`). */
+  sig?: string;
   c2pa?: string;
   manifest?: string;
   anchor?: string;
@@ -376,6 +488,15 @@ interface CliOptions {
   tsaAnchors?: string;
   /** Required token policy OID (`--tsa-policy`). */
   tsaPolicy?: string;
+  /** Minimum postureScore for `--reference-pack` (ADR 0074 decision 3). */
+  minScore: number;
+  /**
+   * Demand a valid ML-DSA-65 entry in the hybrid envelope (ADR 0080,
+   * WS27-T09). Only the eight hybrid-capable artifact modes accept it; the
+   * SCITT receipt log, the policy proof, the citation-impact report and C2PA
+   * have no hybrid envelope, so it is a usage error there.
+   */
+  requirePq?: boolean;
   json: boolean;
   help: boolean;
 }
@@ -415,6 +536,21 @@ function parseArgs(argv: readonly string[]): CliOptions {
       case "--aibom":
         opts.aibom = needValue(arg, argv[++i]);
         break;
+      case "--reference-pack":
+        opts.referencePack = needValue(arg, argv[++i]);
+        break;
+      case "--ifc-proof":
+        opts.ifcProof = needValue(arg, argv[++i]);
+        break;
+      case "--flow-digest":
+        opts.flowDigest = needValue(arg, argv[++i]);
+        break;
+      case "--oscal":
+        opts.oscal = needValue(arg, argv[++i]);
+        break;
+      case "--sig":
+        opts.sig = needValue(arg, argv[++i]);
+        break;
       case "--c2pa":
         opts.c2pa = needValue(arg, argv[++i]);
         break;
@@ -445,6 +581,18 @@ function parseArgs(argv: readonly string[]): CliOptions {
       case "--kid":
         opts.kid = needValue(arg, argv[++i]);
         break;
+      case "--min-score": {
+        const raw = needValue(arg, argv[++i]);
+        const parsed = Number(raw);
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+          throw new UsageError("--min-score must be a number between 0 and 100");
+        }
+        opts.minScore = parsed;
+        break;
+      }
+      case "--require-pq":
+        opts.requirePq = true;
+        break;
       case "--tsa":
         opts.tsa = true;
         break;
@@ -466,7 +614,15 @@ function parseArgs(argv: readonly string[]): CliOptions {
     }
   }
   if (opts.help === true) {
-    return { mode: "receipt", jwks: "", json: false, help: true, tsa: false };
+    return {
+      mode: "receipt",
+      jwks: "",
+      json: false,
+      help: true,
+      tsa: false,
+      minScore: 0,
+      requirePq: false,
+    };
   }
   // Exactly one mode flag is required.
   const modeFlags = [
@@ -478,6 +634,9 @@ function parseArgs(argv: readonly string[]): CliOptions {
     opts.citationImpact !== undefined ? "--citation-impact" : undefined,
     opts.auditExport !== undefined ? "--audit-export" : undefined,
     opts.aibom !== undefined ? "--aibom" : undefined,
+    opts.referencePack !== undefined ? "--reference-pack" : undefined,
+    opts.ifcProof !== undefined ? "--ifc-proof" : undefined,
+    opts.oscal !== undefined ? "--oscal" : undefined,
     opts.c2pa !== undefined ? "--c2pa" : undefined,
   ].filter((flag): flag is string => flag !== undefined);
   // The AI-BOM and C2PA modes are the modes that consume a second mode flag
@@ -495,7 +654,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
   }
   if (modeFlags.length === 0) {
     throw new UsageError(
-      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom or --c2pa is required",
+      "--receipt, --bundle, --erasure-receipt, --release-receipt, --policy-proof, --citation-impact, --audit-export, --aibom, --reference-pack, --ifc-proof, --oscal or --c2pa is required",
     );
   }
   if (opts.proof !== undefined && opts.receipt === undefined) {
@@ -543,6 +702,37 @@ function parseArgs(argv: readonly string[]): CliOptions {
   if (opts.manifest !== undefined && opts.c2pa === undefined) {
     throw new UsageError("--manifest is only valid with --c2pa");
   }
+  if (opts.minScore !== undefined && opts.referencePack === undefined) {
+    throw new UsageError("--min-score is only valid with --reference-pack");
+  }
+  if (opts.flowDigest !== undefined && opts.ifcProof === undefined) {
+    throw new UsageError("--flow-digest is only valid with --ifc-proof");
+  }
+  if (opts.sig !== undefined && opts.oscal === undefined) {
+    throw new UsageError("--sig is only valid with --oscal");
+  }
+  // Post-quantum enforcement (ADR 0080, WS27-T09) applies to the eight
+  // artifacts whose signer emits the hybrid `signatures[]` envelope. The
+  // Decision_Receipt is signed by the separate SCITT log root
+  // (RECEIPT_PQ_SIGNING_KEY, verified via COSE/ES256 — not this flag), the
+  // policy proof and citation-impact report have no hybrid envelope at all,
+  // and C2PA signatures belong to the c2patool trust model.
+  if (opts.requirePq === true) {
+    const hybridCapable =
+      opts.bundle !== undefined ||
+      opts.erasureReceipt !== undefined ||
+      opts.releaseReceipt !== undefined ||
+      (opts.auditExport !== undefined && opts.anchor !== undefined) ||
+      opts.aibom !== undefined ||
+      opts.referencePack !== undefined ||
+      opts.ifcProof !== undefined ||
+      opts.oscal !== undefined;
+    if (!hybridCapable) {
+      throw new UsageError(
+        "--require-pq is only valid with --bundle, --erasure-receipt, --release-receipt, --anchor (and --audit-export), --aibom, --reference-pack, --ifc-proof or --oscal",
+      );
+    }
+  }
   // A chain-only audit export verification needs no key, and a C2PA image
   // without a receipt cross-check is verified by the c2patool binary, not by
   // a JWKS; every other mode verifies a signature and needs a JWKS.
@@ -568,11 +758,19 @@ function parseArgs(argv: readonly string[]): CliOptions {
                 ? "audit-export"
                 : opts.aibom !== undefined
                   ? "aibom"
-                  : opts.c2pa !== undefined
-                    ? "c2pa"
-                    : "receipt",
+                  : opts.referencePack !== undefined
+                    ? "reference-pack"
+                    : opts.ifcProof !== undefined
+                      ? "ifc-proof"
+                      : opts.oscal !== undefined
+                        ? "oscal"
+                        : opts.c2pa !== undefined
+                          ? "c2pa"
+                          : "receipt",
     jwks: opts.jwks ?? "",
     tsa: opts.tsa === true,
+    minScore: opts.minScore ?? 0,
+    requirePq: opts.requirePq === true,
     json: opts.json === true,
     help: false,
     ...(opts.receipt !== undefined ? { receipt: opts.receipt } : {}),
@@ -593,6 +791,11 @@ function parseArgs(argv: readonly string[]): CliOptions {
       ? { auditExport: opts.auditExport }
       : {}),
     ...(opts.aibom !== undefined ? { aibom: opts.aibom } : {}),
+    ...(opts.referencePack !== undefined ? { referencePack: opts.referencePack } : {}),
+    ...(opts.ifcProof !== undefined ? { ifcProof: opts.ifcProof } : {}),
+    ...(opts.flowDigest !== undefined ? { flowDigest: opts.flowDigest } : {}),
+    ...(opts.oscal !== undefined ? { oscal: opts.oscal } : {}),
+    ...(opts.sig !== undefined ? { sig: opts.sig } : {}),
     ...(opts.c2pa !== undefined ? { c2pa: opts.c2pa } : {}),
     ...(opts.manifest !== undefined ? { manifest: opts.manifest } : {}),
     ...(opts.anchor !== undefined ? { anchor: opts.anchor } : {}),
@@ -1038,8 +1241,12 @@ function printTsaLines(
   }
 }
 
-/** The DOM JsonWebKey type has no `kid`; JWKS entries always carry one. */
-type JwkEntry = JsonWebKey & { kid?: string };
+/**
+ * The DOM JsonWebKey type has no `kid`; JWKS entries always carry one. `pub`
+ * is the RFC 9964 public-key member of an ML-DSA `AKP` entry, which the DOM
+ * type does not model either.
+ */
+type JwkEntry = JsonWebKey & { kid?: string; pub?: string };
 
 interface Jwks {
   keys: JwkEntry[];
@@ -1092,6 +1299,68 @@ function selectKey(keys: readonly JwkEntry[], kid: string | undefined): JwkEntry
   throw new UsageError(
     "receipt has no kid; pass --kid or provide a single-key JWKS",
   );
+}
+
+/** The ML-DSA-65 entry of a hybrid `signatures[]` envelope, if any. */
+function findPqEntry(
+  signatures: readonly EvidenceSignature[] | undefined,
+): EvidenceSignature | undefined {
+  return signatures?.find((entry) => entry.alg === MLDSA65_ALG);
+}
+
+/**
+ * Resolve the post-quantum verification key for an envelope entry (ADR 0080,
+ * WS27-T09): the JWKS entry with the entry's kid, which must be an RFC 9964
+ * `AKP` key. A missing or mismatched key is a verification failure (exit 1),
+ * never a downgrade to Ed25519-only — same rule as the AI-BOM mode.
+ */
+function pqKeyFromJwks(
+  jwks: Jwks,
+  kid: string,
+  errors: string[],
+): Uint8Array | undefined {
+  try {
+    const pqJwk = selectKey(jwks.keys, kid);
+    if (pqJwk.kty !== "AKP" || typeof pqJwk.pub !== "string") {
+      errors.push(
+        `JWKS key "${pqJwk.kid ?? kid}" is not a ML-DSA-65 (AKP) public key`,
+      );
+      return undefined;
+    }
+    return base64UrlDecode(pqJwk.pub);
+  } catch (err) {
+    errors.push(
+      err instanceof UsageError
+        ? err.message
+        : `post-quantum key "${kid}" could not be read from the JWKS`,
+    );
+    return undefined;
+  }
+}
+
+/**
+ * The PQ options to hand a module verifier (ADR 0080): the resolved PQ key
+ * when the envelope carries an ML-DSA-65 entry, plus `requirePq` when asked
+ * for. Without a PQ entry and without `--require-pq` the result is empty and
+ * the module verifier behaves exactly as before this flag existed.
+ */
+function pqVerifyOptions(
+  opts: CliOptions,
+  jwks: Jwks,
+  signatures: readonly EvidenceSignature[] | undefined,
+  errors: string[],
+): {
+  pqPublicKey?: Uint8Array;
+  pqKid?: string;
+  requirePq?: boolean;
+} {
+  const entry = findPqEntry(signatures);
+  const pqPublicKey =
+    entry !== undefined ? pqKeyFromJwks(jwks, entry.kid, errors) : undefined;
+  return {
+    ...(pqPublicKey !== undefined ? { pqPublicKey, pqKid: entry?.kid } : {}),
+    ...(opts.requirePq === true ? { requirePq: true } : {}),
+  };
 }
 
 /** The receipt payload is a string-keyed CBOR map; decode it for display. */
@@ -1948,8 +2217,13 @@ async function runBundle(opts: CliOptions): Promise<BundleReport> {
     throw new UsageError(`JWKS key "${jwk.kid ?? "?"}" is not an OKP/Ed25519 key`);
   }
 
-  const check = verifyEvidenceBundle(signed, rawKey);
   const errors: string[] = [];
+  // Hybrid envelope (ADR 0080, WS27-T09): when the bundle carries a
+  // ML-DSA-65 entry, its JWKS key must be present and verify; --require-pq
+  // demands a valid entry. A missing PQ key is a verification failure
+  // (exit 1), never a silent downgrade to Ed25519-only.
+  const pqOptions = pqVerifyOptions(opts, jwks, signed.signatures, errors);
+  const check = verifyEvidenceBundle(signed, rawKey, pqOptions);
   // Distinguish the failure reasons for a human-readable report: the content
   // hash check is independent of the signature, so report both when the
   // bundle is broken.
@@ -1962,7 +2236,22 @@ async function runBundle(opts: CliOptions): Promise<BundleReport> {
       errors.push("content does not match its recorded content hash");
     } else {
       signatureValid = false;
-      errors.push("signature does not verify against this key");
+      // The module verifier reports pass/fail only, so re-run verifyHybrid
+      // over the same bytes the envelope covers to name the reason (missing
+      // PQ key, unknown kid, requirePq) in the report.
+      const hybrid = verifyHybrid(signed.contentHash, signed.signatures, {
+        ed25519: { publicKey: rawKey },
+        ...(pqOptions.pqPublicKey !== undefined
+          ? { pq: { publicKey: pqOptions.pqPublicKey } }
+          : {}),
+        ...(pqOptions.requirePq === true ? { requirePq: true } : {}),
+      });
+      const details = hybrid.errors.filter((e) => !errors.includes(e));
+      if (details.length > 0) {
+        errors.push(...details);
+      } else {
+        errors.push("signature does not verify against this key");
+      }
     }
   }
 
@@ -2051,6 +2340,22 @@ async function runErasureReceipt(opts: CliOptions): Promise<ErasureReceiptReport
   if (!signatureValid) {
     errors.push("signature does not verify against this key");
   }
+  // Hybrid envelope (ADR 0080, WS27-T09): the module's verifyReceipt needs
+  // the signing key struct, so the CLI checks the envelope directly — a
+  // present ML-DSA-65 entry must verify against its JWKS key, --require-pq
+  // demands a valid one. Fail-closed, never a downgrade to Ed25519-only.
+  const pqEntry = findPqEntry(envelope.signatures);
+  const pqPublicKey =
+    pqEntry !== undefined ? pqKeyFromJwks(jwks, pqEntry.kid, errors) : undefined;
+  const hybrid = verifyHybrid(signingBytes, envelope.signatures, {
+    ed25519: { publicKey, ...(kid !== undefined ? { kid } : {}) },
+    ...(pqPublicKey !== undefined
+      ? { pq: { publicKey: pqPublicKey, kid: pqEntry?.kid } }
+      : {}),
+    ...(opts.requirePq === true ? { requirePq: true } : {}),
+  });
+  for (const e of hybrid.errors) errors.push(e);
+  signatureValid = signatureValid && hybrid.valid;
 
   // The payload must additionally satisfy the contract schema, so a receipt
   // that verifies but attests something malformed is still rejected.
@@ -2261,6 +2566,12 @@ async function runReleaseReceipt(opts: CliOptions): Promise<ReleaseReceiptReport
   }
 
   const errors: string[] = [];
+  // Hybrid envelope (ADR 0080, WS27-T09): a present ML-DSA-65 entry must
+  // verify against its JWKS key, --require-pq demands a valid one. The
+  // module verifier reports pass/fail only, so the PQ key resolution errors
+  // land in `errors` here and a failed hybrid check reads as the generic
+  // signature failure below.
+  const pqOptions = pqVerifyOptions(opts, jwks, receipt.signatures, errors);
   // The signature covers the canonical JSON bytes of the receipt without its
   // "signature" field, exactly as produced by signReleaseReceipt().
   const signingBytes = Buffer.from(releaseReceiptSigningBytes(receipt), "utf8");
@@ -2278,6 +2589,15 @@ async function runReleaseReceipt(opts: CliOptions): Promise<ReleaseReceiptReport
   if (!signatureValid) {
     errors.push("signature does not verify against this key");
   }
+  const hybridValid = verifyReleaseReceiptSignature(
+    receipt,
+    publicKey,
+    pqOptions,
+  );
+  if (!hybridValid && signatureValid) {
+    errors.push("hybrid signature envelope does not verify against these keys");
+  }
+  signatureValid = signatureValid && hybridValid;
 
   // The document must additionally satisfy the receipt schema, so a receipt
   // that verifies but attests something malformed is still rejected.
@@ -2552,12 +2872,22 @@ async function loadAibomFile(path: string): Promise<Record<string, unknown>> {
   }
   const signature = (doc as Record<string, unknown>).signature;
   if (signature !== undefined) {
-    if (
-      signature === null ||
-      typeof signature !== "object" ||
-      Array.isArray(signature) ||
-      typeof (signature as Record<string, unknown>).value !== "string"
-    ) {
+    if (signature === null || typeof signature !== "object" || Array.isArray(signature)) {
+      throw new UsageError(`AI-BOM file has a malformed "signature" member: ${path}`);
+    }
+    // Two JSF shapes are well-formed (ADR 0080): the simple signer
+    // (`value` present) and the multisignature (`signers[]`). Anything else
+    // is a structural input error.
+    const sig = signature as Record<string, unknown>;
+    const isMultisignature =
+      Array.isArray(sig.signers) &&
+      sig.signers.every(
+        (s) =>
+          s !== null &&
+          typeof s === "object" &&
+          typeof (s as Record<string, unknown>).value === "string",
+      );
+    if (typeof sig.value !== "string" && !isMultisignature) {
       throw new UsageError(`AI-BOM file has a malformed "signature" member: ${path}`);
     }
   }
@@ -2566,9 +2896,26 @@ async function loadAibomFile(path: string): Promise<Record<string, unknown>> {
 
 async function runAibom(opts: CliOptions): Promise<AibomVerifyReport> {
   const doc = await loadAibomFile(opts.aibom ?? "");
-  const signature = doc.signature as
-    | { algorithm?: unknown; keyId?: unknown; value?: string }
+  // JSF shape (ADR 0080): the simple signer form or the multisignature form
+  // `{ signers: [...] }`. Normalise both to a signer list; unknown
+  // algorithms are ignored downstream (rule 5), so a future third signer
+  // does not break this verifier.
+  const rawSignature = doc.signature as
+    | { algorithm?: unknown; keyId?: unknown; value?: string; signers?: unknown }
     | undefined;
+  type AibomSigner = { algorithm?: unknown; keyId?: unknown; value: string };
+  const signers: AibomSigner[] =
+    rawSignature === undefined
+      ? []
+      : Array.isArray(rawSignature.signers)
+        ? (rawSignature.signers as AibomSigner[])
+        : // loadAibomFile rejects a signature without a string `value` unless
+          // it is a multisignature, so the simple form always carries one here.
+          [rawSignature as AibomSigner];
+  const signature = signers.find(
+    (s) => s.algorithm === undefined || s.algorithm === "Ed25519",
+  );
+  const pqSigner = signers.find((s) => s.algorithm === AIBOM_PQ_ALGORITHM);
 
   const jwks = await loadJwks(opts.jwks);
   const kid = opts.kid ?? (typeof signature?.keyId === "string" ? signature.keyId : undefined);
@@ -2585,27 +2932,68 @@ async function runAibom(opts: CliOptions): Promise<AibomVerifyReport> {
   // "signature" member, exactly as produced by signFlowAibom(). An unsigned
   // document is rejected (exit 1), same as the citation-impact mode.
   let signatureValid = false;
-  if (signature === undefined) {
+  if (rawSignature === undefined) {
     errors.push("AI-BOM is not signed");
   } else {
     // JSF (the shape CycloneDX 1.6 mandates for `signature`) uses the explicit
-    // Ed* name, not the generic JWA "EdDSA".
-    if (signature.algorithm !== undefined && signature.algorithm !== "Ed25519") {
-      errors.push(`unsupported signature algorithm: ${String(signature.algorithm)}`);
-    }
+    // Ed* name, not the generic JWA "EdDSA". Signers with an unknown
+    // algorithm are ignored, not rejected (rule 5 of ADR 0080).
     const signingBytes = Buffer.from(aibomSigningBytes(doc), "utf8");
-    try {
-      signatureValid = ed25519Verify(
-        null,
-        signingBytes,
-        publicKey,
-        Buffer.from(signature.value ?? "", "base64url"),
-      );
-    } catch {
+    if (signature === undefined) {
+      // Multisignature without an Ed25519 signer: this verifier is built
+      // around the evidence key and has nothing to check the document against.
+      errors.push("AI-BOM has no Ed25519 signer");
       signatureValid = false;
+    } else {
+      try {
+        signatureValid = ed25519Verify(
+          null,
+          signingBytes,
+          publicKey,
+          Buffer.from(signature.value ?? "", "base64url"),
+        );
+      } catch {
+        signatureValid = false;
+      }
+      if (!signatureValid) {
+        errors.push("signature does not verify against this key");
+      }
     }
-    if (!signatureValid) {
-      errors.push("signature does not verify against this key");
+    // Post-quantum signer (ADR 0080): present means it MUST verify — a
+    // broken or keyless PQ signer fails the document, never a downgrade to
+    // "valid on Ed25519 alone".
+    if (pqSigner !== undefined) {
+      const pqKid = typeof pqSigner.keyId === "string" ? pqSigner.keyId : undefined;
+      let pqValid = false;
+      try {
+        const pqJwk = selectKey(jwks.keys, pqKid);
+        if (pqJwk.kty !== "AKP" || typeof pqJwk.pub !== "string") {
+          errors.push(
+            `JWKS key "${pqJwk.kid ?? pqKid ?? "?"}" is not a ML-DSA-65 (AKP) public key`,
+          );
+        } else {
+          pqValid = verifyEvidencePqBytes(
+            base64UrlDecode(pqJwk.pub),
+            signingBytes,
+            pqSigner.value,
+          );
+        }
+      } catch (err) {
+        errors.push(
+          err instanceof UsageError
+            ? err.message
+            : "post-quantum signature could not be verified",
+        );
+      }
+      if (!pqValid && !errors.some((e) => e.includes("ML-DSA-65"))) {
+        errors.push("post-quantum signature does not verify against this key");
+      }
+      signatureValid = signatureValid && pqValid;
+    } else if (opts.requirePq === true) {
+      // WS27-T09: --require-pq demands a ML-DSA-65 signer; an Ed25519-only
+      // AI-BOM fails instead of quietly passing on its legacy signature.
+      errors.push("post-quantum signature required but absent");
+      signatureValid = false;
     }
   }
 
@@ -2712,6 +3100,666 @@ function printAibomText(report: AibomVerifyReport, opts: CliOptions): void {
       ),
     );
   }
+  console.log(line("algorithm:", report.algorithm ?? "-"));
+  console.log("");
+  console.log(line("jwks:", report.verifier ?? "-"));
+  console.log(line("kid:", report.kid ?? "-"));
+  console.log(line("signature:", report.signature_valid ? "VALID" : "INVALID"));
+  if (report.errors.length > 0) {
+    console.log("");
+    for (const e of report.errors) console.error(`  ! ${e}`);
+  }
+  console.log("");
+  console.log(`RESULT: ${report.valid ? "VALID" : "INVALID"}`);
+}
+
+// -------------------------------------------------------------------------
+// Static information-flow proof (ADR 0077, WS23-T09)
+// -------------------------------------------------------------------------
+
+interface IfcProofVerifyReport {
+  valid: boolean;
+  mode: "ifc-proof";
+  flow_id: string | null;
+  verdict: string | null;
+  content_digest: string | null;
+  /** The `flowDigest` the proof carries. */
+  flow_digest: string | null;
+  /** The `--flow-digest` the caller required; null without it. */
+  expected_flow_digest: string | null;
+  /** Null without --flow-digest; otherwise whether both digests are equal. */
+  digest_match: boolean | null;
+  created_at: string | null;
+  sinks: Array<{
+    node_id: string;
+    kind: string;
+    ref: string;
+    status: string;
+    reaching_classes: string[];
+  }>;
+  violated_count: number;
+  algorithm: string | null;
+  kid: string | null;
+  signature_valid: boolean;
+  verifier: string | null;
+  errors: string[];
+}
+
+/**
+ * Load an `atf.ifc-proof/1` document. Structural problems (unreadable, not
+ * JSON, wrong `schema`, malformed signature member) are input errors
+ * (exit 2); a well-formed document may still fail verification (exit 1).
+ * An absent signature is NOT a structural problem — it makes the document
+ * invalid, mirroring the citation-impact and AI-BOM modes.
+ */
+async function loadIfcProofFile(path: string): Promise<Record<string, unknown>> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch {
+    throw new UsageError(`cannot read IFC proof file: ${path}`);
+  }
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    throw new UsageError(`IFC proof file is not valid JSON: ${path}`);
+  }
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) {
+    throw new UsageError(`IFC proof file is not a document object: ${path}`);
+  }
+  const top = doc as Record<string, unknown>;
+  if (top.schema !== IFC_PROOF_SCHEMA_ID) {
+    throw new UsageError(
+      `IFC proof file has no "schema" of "${IFC_PROOF_SCHEMA_ID}": ${path}`,
+    );
+  }
+  const signature = top.signature;
+  if (signature !== undefined) {
+    if (
+      signature === null ||
+      typeof signature !== "object" ||
+      Array.isArray(signature) ||
+      typeof (signature as Record<string, unknown>).sig !== "string"
+    ) {
+      throw new UsageError(`IFC proof file has a malformed "signature" member: ${path}`);
+    }
+  }
+  return top;
+}
+
+async function runIfcProof(opts: CliOptions): Promise<IfcProofVerifyReport> {
+  const doc = await loadIfcProofFile(opts.ifcProof ?? "");
+  const signature = doc.signature as
+    | { alg?: unknown; kid?: unknown; sig?: string }
+    | undefined;
+
+  const jwks = await loadJwks(opts.jwks);
+  const kid = opts.kid ?? (typeof signature?.kid === "string" ? signature.kid : undefined);
+  const jwk = selectKey(jwks.keys, kid);
+  let publicKeyRaw: Uint8Array;
+  try {
+    publicKeyRaw = jwkToEd25519RawKey(jwk);
+  } catch {
+    throw new UsageError(`JWKS key "${jwk.kid ?? "?"}" is not a usable Ed25519 public key`);
+  }
+
+  const errors: string[] = [];
+
+  // The document must satisfy the atf.ifc-proof/1 schema before any of its
+  // fields are trusted — same gate as the reference-pack manifest.
+  const parsed = IfcProofSchema.safeParse(doc);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      const at = issue.path.length > 0 ? ` at ${issue.path.join(".")}` : "";
+      errors.push(`document is not a valid IFC proof${at}: ${issue.message}`);
+    }
+  }
+
+  // Signature over the canonical JSON without the "signature" member
+  // (mirrors signIfcProof). Unsigned fails, like every other mode. The
+  // verifier never throws: a bad signature is an error, not an exception.
+  let signatureValid = false;
+  if (signature === undefined) {
+    errors.push("IFC proof is not signed");
+  } else {
+    if (signature.alg !== undefined && signature.alg !== "EdDSA") {
+      errors.push(`unsupported signature algorithm: ${String(signature.alg)}`);
+    }
+    // Hybrid envelope (ADR 0080, WS27-T09): a present ML-DSA-65 entry must
+    // verify against its JWKS key, --require-pq demands a valid one. The
+    // module verifier reports pass/fail only, so on failure the CLI re-runs
+    // verifyHybrid over the same bytes to name the reason in the report.
+    const docSignatures = (doc as { signatures?: readonly EvidenceSignature[] })
+      .signatures;
+    const pqOptions = pqVerifyOptions(opts, jwks, docSignatures, errors);
+    try {
+      signatureValid = verifyIfcProofSignature(
+        doc as unknown as IfcProof,
+        publicKeyRaw,
+        undefined,
+        pqOptions,
+      );
+    } catch {
+      signatureValid = false;
+    }
+    if (!signatureValid) {
+      const hybrid = verifyHybrid(ifcProofSigningBytes(doc as unknown as IfcProof), docSignatures, {
+        ed25519: {
+          publicKey: publicKeyRaw,
+          ...(typeof signature.kid === "string" ? { kid: signature.kid } : {}),
+        },
+        ...(pqOptions.pqPublicKey !== undefined
+          ? {
+              pq: {
+                publicKey: pqOptions.pqPublicKey,
+                ...(pqOptions.pqKid !== undefined ? { kid: pqOptions.pqKid } : {}),
+              },
+            }
+          : {}),
+        ...(pqOptions.requirePq === true ? { requirePq: true } : {}),
+      });
+      const details = hybrid.errors.filter((e) => !errors.includes(e));
+      if (details.length > 0) {
+        errors.push(...details);
+      } else {
+        errors.push("signature does not verify against this key");
+      }
+    }
+  }
+
+  // Stable content digest (mirrors aibomContentDigest): independent of the
+  // signature and the generation timestamp — this is what the AI-BOM
+  // property of WS23-T10 binds to.
+  const contentDigest = parsed.success
+    ? ifcProofContentDigest(parsed.data)
+    : null;
+
+  // Optional binding to a flow revision (ADR 0077): the proof's own
+  // flowDigest must equal the digest the caller supplied.
+  const flowDigest =
+    parsed.success && typeof parsed.data.flowDigest === "string"
+      ? parsed.data.flowDigest
+      : null;
+  let digestMatch: boolean | null = null;
+  if (opts.flowDigest !== undefined) {
+    digestMatch = flowDigest !== null && flowDigest === opts.flowDigest;
+    if (!digestMatch) {
+      errors.push(
+        `flow digest does not match: proof ${flowDigest ?? "undeterminable"} != expected ${opts.flowDigest}`,
+      );
+    }
+  }
+
+  // The proof is genuine but attests a violation: like the policy-proof
+  // mode, a genuine "violated" verdict is reported honestly — signature
+  // valid, document invalid.
+  const verdict = parsed.success ? parsed.data.verdict : null;
+  if (signatureValid && parsed.success && verdict !== "holds") {
+    errors.push(`the proof is genuine but its verdict is "${verdict ?? "?"}", not "holds"`);
+  }
+
+  const sinks =
+    parsed.success && Array.isArray(parsed.data.sinks)
+      ? parsed.data.sinks.map((s) => ({
+          node_id: s.nodeId,
+          kind: s.sink.kind,
+          ref: s.sink.ref,
+          status: s.status,
+          reaching_classes: [...s.reachingClasses],
+        }))
+      : [];
+
+  return {
+    valid: signatureValid && parsed.success && verdict === "holds" && errors.length === 0,
+    mode: "ifc-proof",
+    flow_id: parsed.success ? parsed.data.flowId : null,
+    verdict,
+    content_digest: contentDigest,
+    flow_digest: flowDigest,
+    expected_flow_digest: opts.flowDigest ?? null,
+    digest_match: digestMatch,
+    created_at: parsed.success ? parsed.data.createdAt : null,
+    sinks,
+    violated_count: sinks.filter((s) => s.status === "violated").length,
+    algorithm: typeof signature?.alg === "string" ? signature.alg : "EdDSA",
+    kid: kid ?? null,
+    signature_valid: signatureValid,
+    verifier: opts.jwks,
+    errors,
+  };
+}
+
+function printIfcProofText(report: IfcProofVerifyReport, opts: CliOptions): void {
+  const line = (label: string, value: string): string =>
+    `  ${label.padEnd(14)}${value}`;
+  console.log("ATF information-flow proof verification (offline)");
+  console.log("");
+  console.log(line("proof:", opts.ifcProof ?? "-"));
+  console.log(line("flow:", report.flow_id ?? "-"));
+  console.log(line("flow digest:", report.flow_digest ?? "-"));
+  if (opts.flowDigest !== undefined) {
+    console.log(line("expected:", opts.flowDigest));
+    console.log(
+      line(
+        "digest match:",
+        report.digest_match === null ? "-" : report.digest_match ? "YES" : "NO",
+      ),
+    );
+  }
+  console.log(line("content:", report.content_digest ?? "-"));
+  console.log(line("created:", report.created_at ?? "-"));
+  console.log(line("verdict:", report.verdict ?? "-"));
+  for (const s of report.sinks) {
+    console.log(
+      line(
+        `  ${s.node_id}:`,
+        `${s.kind} ${s.ref} — ${s.status} (${s.reaching_classes.join(",")})`,
+      ),
+    );
+  }
+  if (report.violated_count > 0) {
+    console.log(line("violated:", String(report.violated_count)));
+  }
+  console.log(line("algorithm:", report.algorithm ?? "-"));
+  console.log("");
+  console.log(line("jwks:", report.verifier ?? "-"));
+  console.log(line("kid:", report.kid ?? "-"));
+  console.log(line("signature:", report.signature_valid ? "VALID" : "INVALID"));
+  if (report.errors.length > 0) {
+    console.log("");
+    for (const e of report.errors) console.error(`  ! ${e}`);
+  }
+  console.log("");
+  console.log(`RESULT: ${report.valid ? "VALID" : "INVALID"}`);
+}
+
+// -------------------------------------------------------------------------
+// OSCAL export with detached signature (ADR 0078 decision 6, WS24-T11)
+// -------------------------------------------------------------------------
+
+interface OscalVerifyReport {
+  valid: boolean;
+  mode: "oscal";
+  document: string;
+  signature_file: string;
+  /** Which OSCAL top-level model the document carries. */
+  model: string | null;
+  /** metadata.version of the document, when present. */
+  document_version: string | null;
+  /** uuid of the document root, when present. */
+  uuid: string | null;
+  algorithm: string | null;
+  kid: string | null;
+  signature_valid: boolean;
+  verifier: string | null;
+  errors: string[];
+}
+
+const OSCAL_MODELS = [
+  "catalog",
+  "component-definition",
+  "assessment-results",
+] as const;
+
+/**
+ * Verify an OSCAL document against its detached Ed25519 signature
+ * (ADR 0078 decision 6): the signature file (`--sig`, default
+ * `<document>.sig.json`) carries `{ algorithm, keyId, value }`; the signed
+ * bytes are the canonical JSON of the document as read from disk. Structural
+ * problems (unreadable document or signature file, non-JSON, unknown top-
+ * level model, malformed signature member) are input errors (exit 2); a
+ * signature that does not verify fails verification (exit 1). The document
+ * itself is not schema-validated here — the official OSCAL schemas are
+ * validated by the export tests, and third-party tooling consumes the
+ * document unchanged.
+ */
+async function runOscal(opts: CliOptions): Promise<OscalVerifyReport> {
+  const documentPath = opts.oscal ?? "";
+  const signaturePath = opts.sig ?? oscalSignatureFileName(documentPath);
+  let documentText: string;
+  try {
+    documentText = await readFile(documentPath, "utf8");
+  } catch {
+    throw new UsageError(`cannot read OSCAL document: ${documentPath}`);
+  }
+  let document: unknown;
+  try {
+    document = JSON.parse(documentText);
+  } catch {
+    throw new UsageError(`OSCAL document is not valid JSON: ${documentPath}`);
+  }
+  if (document === null || typeof document !== "object" || Array.isArray(document)) {
+    throw new UsageError(`OSCAL document is not an object: ${documentPath}`);
+  }
+  const doc = document as Record<string, unknown>;
+  const model = OSCAL_MODELS.find((m) => doc[m] !== undefined);
+  if (model === undefined) {
+    throw new UsageError(
+      `OSCAL document has none of the top-level models ${OSCAL_MODELS.map((m) => `"${m}"`).join(", ")}: ${documentPath}`,
+    );
+  }
+  const root = doc[model] as Record<string, unknown>;
+  const metadata =
+    root.metadata !== null && typeof root.metadata === "object"
+      ? (root.metadata as Record<string, unknown>)
+      : {};
+
+  let signatureText: string;
+  try {
+    signatureText = await readFile(signaturePath, "utf8");
+  } catch {
+    throw new UsageError(`cannot read OSCAL signature file: ${signaturePath}`);
+  }
+  let signatureDoc: unknown;
+  try {
+    signatureDoc = JSON.parse(signatureText);
+  } catch {
+    throw new UsageError(
+      `OSCAL signature file is not valid JSON: ${signaturePath}`,
+    );
+  }
+  if (!isOscalDetachedSignature(signatureDoc)) {
+    throw new UsageError(
+      `OSCAL signature file is not a detached Ed25519 signature: ${signaturePath}`,
+    );
+  }
+  const signature: OscalDetachedSignature = signatureDoc;
+
+  const jwks = await loadJwks(opts.jwks);
+  const kid = opts.kid ?? signature.keyId;
+  const jwk = selectKey(jwks.keys, kid);
+  let publicKeyRaw: Uint8Array;
+  try {
+    publicKeyRaw = jwkToEd25519RawKey(jwk);
+  } catch {
+    throw new UsageError(`JWKS key "${jwk.kid ?? "?"}" is not a usable Ed25519 public key`);
+  }
+
+  const errors: string[] = [];
+  // Hybrid envelope (ADR 0080, WS27-T09): a present ML-DSA-65 entry in the
+  // detached signature file must verify against its JWKS key, --require-pq
+  // demands a valid one. Fail-closed, never a downgrade to Ed25519-only.
+  const pqOptions = pqVerifyOptions(opts, jwks, signature.signatures, errors);
+  const signatureValid = verifyOscalDocumentSignature(
+    publicKeyRaw,
+    documentText,
+    signature,
+    pqOptions,
+  );
+  if (!signatureValid && errors.length === 0) {
+    errors.push("signature does not verify against this key");
+  }
+
+  return {
+    valid: signatureValid,
+    mode: "oscal",
+    document: documentPath,
+    signature_file: signaturePath,
+    model,
+    document_version:
+      typeof metadata.version === "string" ? metadata.version : null,
+    uuid: typeof root.uuid === "string" ? root.uuid : null,
+    algorithm: signature.algorithm,
+    kid: kid ?? null,
+    signature_valid: signatureValid,
+    verifier: opts.jwks,
+    errors,
+  };
+}
+
+function printOscalText(report: OscalVerifyReport): void {
+  const line = (label: string, value: string): string =>
+    `  ${label.padEnd(14)}${value}`;
+  console.log("ATF OSCAL document verification (offline, detached signature)");
+  console.log("");
+  console.log(line("document:", report.document));
+  console.log(line("model:", report.model ?? "-"));
+  console.log(line("uuid:", report.uuid ?? "-"));
+  console.log(line("version:", report.document_version ?? "-"));
+  console.log(line("signature:", report.signature_file));
+  console.log(line("algorithm:", report.algorithm ?? "-"));
+  console.log("");
+  console.log(line("jwks:", report.verifier ?? "-"));
+  console.log(line("kid:", report.kid ?? "-"));
+  console.log(line("signature:", report.signature_valid ? "VALID" : "INVALID"));
+  if (report.errors.length > 0) {
+    console.log("");
+    for (const e of report.errors) console.error(`  ! ${e}`);
+  }
+  console.log("");
+  console.log(`RESULT: ${report.valid ? "VALID" : "INVALID"}`);
+}
+
+// -------------------------------------------------------------------------
+// Reference evidence pack (ADR 0074)
+// -------------------------------------------------------------------------
+
+interface ReferencePackVerifyReport {
+  valid: boolean;
+  mode: "reference-pack";
+  dir: string;
+  atf_version: string | null;
+  created_at: string | null;
+  content_digest: string | null;
+  posture_score: number | null;
+  min_score: number;
+  critical_failures: string[];
+  files_present: number;
+  files_missing: number;
+  /** Manifest entries whose recorded hash the on-disk file did not match. */
+  hash_mismatches: string[];
+  /** Manifest entries with a hash that are not on disk. */
+  absent_files: string[];
+  algorithm: string | null;
+  kid: string | null;
+  signature_valid: boolean;
+  verifier: string | null;
+  errors: string[];
+}
+
+/**
+ * Verify a reference evidence pack directory (ADR 0074 decision 3): the
+ * manifest signature against the JWKS key, the hash of every file the
+ * manifest lists, and the posture score against `--min-score`. An unreadable
+ * or non-JSON manifest is an input error (exit 2); a well-formed manifest
+ * with a bad signature, a tampered or absent file, or a score below the
+ * threshold fails verification (exit 1). Parts the manifest records as
+ * `missing` are honest absence, not failure — they are reported, not hashed.
+ */
+async function runReferencePack(opts: CliOptions): Promise<ReferencePackVerifyReport> {
+  const dir = opts.referencePack ?? "";
+  let text: string;
+  try {
+    text = await readFile(`${dir}/manifest.json`, "utf8");
+  } catch {
+    throw new UsageError(`cannot read reference pack manifest: ${dir}/manifest.json`);
+  }
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    throw new UsageError(`reference pack manifest is not valid JSON: ${dir}/manifest.json`);
+  }
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) {
+    throw new UsageError(`reference pack manifest is not an object: ${dir}/manifest.json`);
+  }
+  const manifest = doc as Record<string, unknown>;
+  const signature = manifest.signature as
+    | { algorithm?: unknown; keyId?: unknown; value?: string }
+    | undefined;
+
+  const jwks = await loadJwks(opts.jwks);
+  const kid = opts.kid ?? (typeof signature?.keyId === "string" ? signature.keyId : undefined);
+  const jwk = selectKey(jwks.keys, kid);
+  let publicKeyRaw: Uint8Array;
+  try {
+    publicKeyRaw = jwkToEd25519RawKey(jwk);
+  } catch {
+    throw new UsageError(`JWKS key "${jwk.kid ?? "?"}" is not a usable Ed25519 public key`);
+  }
+
+  const errors: string[] = [];
+
+  // The manifest must satisfy the atf.reference-pack/1 schema before any of
+  // its fields are trusted — same gate the pure module applies.
+  const parsed = ReferencePackManifestSchema.safeParse(manifest);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      const at = issue.path.length > 0 ? ` at ${issue.path.join(".")}` : "";
+      errors.push(`manifest is not a valid reference pack manifest${at}: ${issue.message}`);
+    }
+  }
+
+  // Signature over the canonical JSON without the "signature" member
+  // (mirrors signReferencePackManifest). Unsigned fails, like every mode.
+  let signatureValid = false;
+  if (signature === undefined) {
+    errors.push("reference pack manifest is not signed");
+  } else {
+    if (signature.algorithm !== undefined && signature.algorithm !== "Ed25519") {
+      errors.push(`unsupported signature algorithm: ${String(signature.algorithm)}`);
+    }
+    // Hybrid envelope (ADR 0080, WS27-T09): a present ML-DSA-65 entry must
+    // verify against its JWKS key, --require-pq demands a valid one. The
+    // module verifier reports pass/fail only, so on failure the CLI re-runs
+    // verifyHybrid over the same bytes to name the reason in the report.
+    const pqOptions = pqVerifyOptions(
+      opts,
+      jwks,
+      manifest.signatures as readonly EvidenceSignature[] | undefined,
+      errors,
+    );
+    try {
+      signatureValid = verifyReferencePackSignature(manifest, publicKeyRaw, pqOptions);
+    } catch {
+      signatureValid = false;
+    }
+    if (!signatureValid) {
+      const hybrid = verifyHybrid(
+        referencePackSigningBytes(manifest),
+        manifest.signatures as readonly EvidenceSignature[] | undefined,
+        {
+          ed25519: {
+            publicKey: publicKeyRaw,
+            ...(typeof signature.keyId === "string"
+              ? { kid: signature.keyId }
+              : {}),
+          },
+          ...(pqOptions.pqPublicKey !== undefined
+            ? {
+                pq: {
+                  publicKey: pqOptions.pqPublicKey,
+                  ...(pqOptions.pqKid !== undefined
+                    ? { kid: pqOptions.pqKid }
+                    : {}),
+                },
+              }
+            : {}),
+          ...(pqOptions.requirePq === true ? { requirePq: true } : {}),
+        },
+      );
+      const details = hybrid.errors.filter((e) => !errors.includes(e));
+      if (details.length > 0) {
+        errors.push(...details);
+      } else {
+        errors.push("signature does not verify against this key");
+      }
+    }
+  }
+
+  // Re-hash every present file (only once the manifest is structurally
+  // sound — a malformed files list is not hashed against guesses).
+  const hashMismatches: string[] = [];
+  const absentFiles: string[] = [];
+  let filesPresent = 0;
+  let filesMissing = 0;
+  if (parsed.success) {
+    for (const file of parsed.data.files) {
+      if (file.missing === true) {
+        filesMissing++;
+        continue;
+      }
+      let fileBytes: Uint8Array;
+      try {
+        fileBytes = Buffer.from(await readFile(`${dir}/${file.name}`));
+      } catch {
+        absentFiles.push(file.name);
+        errors.push(`file listed in the manifest is absent: ${file.name}`);
+        continue;
+      }
+      filesPresent++;
+      const actual = createHash("sha256").update(fileBytes).digest("hex");
+      if (actual !== file.sha256) {
+        hashMismatches.push(file.name);
+        errors.push(
+          `file hash mismatch for ${file.name}: manifest ${file.sha256} != on disk ${actual}`,
+        );
+      }
+    }
+    if (parsed.data.postureScore < opts.minScore) {
+      errors.push(
+        `posture score ${parsed.data.postureScore} is below the required minimum ${opts.minScore}`,
+      );
+    }
+  }
+
+  return {
+    valid: signatureValid && parsed.success && errors.length === 0,
+    mode: "reference-pack",
+    dir,
+    atf_version: parsed.success ? parsed.data.atfVersion : null,
+    created_at: parsed.success ? parsed.data.createdAt : null,
+    content_digest: parsed.success ? referencePackContentDigest(manifest) : null,
+    posture_score: parsed.success ? parsed.data.postureScore : null,
+    min_score: opts.minScore,
+    critical_failures: parsed.success ? parsed.data.criticalFailures : [],
+    files_present: filesPresent,
+    files_missing: filesMissing,
+    hash_mismatches: hashMismatches,
+    absent_files: absentFiles,
+    algorithm:
+      typeof signature?.algorithm === "string" ? signature.algorithm : "Ed25519",
+    kid: kid ?? null,
+    signature_valid: signatureValid,
+    verifier: opts.jwks,
+    errors,
+  };
+}
+
+function printReferencePackText(
+  report: ReferencePackVerifyReport,
+  opts: CliOptions,
+): void {
+  const line = (label: string, value: string): string =>
+    `  ${label.padEnd(14)}${value}`;
+  console.log("ATF reference evidence pack verification (offline)");
+  console.log("");
+  console.log(line("pack:", report.dir));
+  console.log(line("atf version:", report.atf_version ?? "-"));
+  console.log(line("collected:", report.created_at ?? "-"));
+  console.log(line("digest:", report.content_digest ?? "-"));
+  console.log(
+    line(
+      "posture:",
+      report.posture_score === null
+        ? "-"
+        : `${report.posture_score} (min ${opts.minScore})`,
+    ),
+  );
+  console.log(line("critical:", report.critical_failures.join(",") || "none"));
+  console.log(
+    line(
+      "files:",
+      `${report.files_present} present, ${report.files_missing} missing` +
+        (report.hash_mismatches.length > 0
+          ? `, ${report.hash_mismatches.length} tampered`
+          : "") +
+        (report.absent_files.length > 0
+          ? `, ${report.absent_files.length} absent`
+          : ""),
+    ),
+  );
   console.log(line("algorithm:", report.algorithm ?? "-"));
   console.log("");
   console.log(line("jwks:", report.verifier ?? "-"));
@@ -3107,7 +4155,10 @@ async function runAuditExport(opts: CliOptions): Promise<AuditExportReport> {
     );
   }
   const tip = records.find((rec) => rec.id === anchor.uptoId);
-  const result = verifyAuditAnchor(anchor, tip, publicKey);
+  // Hybrid envelope (ADR 0080, WS27-T09): a present ML-DSA-65 entry must
+  // verify against its JWKS key, --require-pq demands a valid one.
+  const pqOptions = pqVerifyOptions(opts, jwks, anchor.signatures, errors);
+  const result = verifyAuditAnchor(anchor, tip, publicKey, pqOptions);
   report.anchor_status = result.valid ? "valid" : "invalid";
   if (!result.valid) {
     errors.push(`anchor for record ${anchor.uptoId} is invalid (${result.reason ?? "unknown"})`);
@@ -3361,6 +4412,33 @@ async function main(): Promise<number> {
       console.log(JSON.stringify(report, null, 2));
     } else {
       printAibomText(report, opts);
+    }
+    return report.valid ? EXIT_VALID : EXIT_INVALID;
+  }
+  if (opts.mode === "reference-pack") {
+    const report = await runReferencePack(opts);
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      printReferencePackText(report, opts);
+    }
+    return report.valid ? EXIT_VALID : EXIT_INVALID;
+  }
+  if (opts.mode === "ifc-proof") {
+    const report = await runIfcProof(opts);
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      printIfcProofText(report, opts);
+    }
+    return report.valid ? EXIT_VALID : EXIT_INVALID;
+  }
+  if (opts.mode === "oscal") {
+    const report = await runOscal(opts);
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      printOscalText(report);
     }
     return report.valid ? EXIT_VALID : EXIT_INVALID;
   }

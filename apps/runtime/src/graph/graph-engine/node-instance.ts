@@ -107,6 +107,17 @@ export function bindRuntimeToInstance(
     const genAi = runtime.setGenAiAttributes;
     bound.setGenAiAttributes = (id, req, res) => genAi(keyOf(id), req, res);
   }
+  // WS-22-T06: tool spans built by this instance's handler name their node
+  // with the plain node id; rewriting it to the state key lets the span
+  // runner find the instance's delegation (transfer) span as parent. Without
+  // a live transfer span the runner resolves the same node span as before.
+  if (runtime.toolSpan !== undefined) {
+    const toolSpan = runtime.toolSpan;
+    bound.toolSpan = {
+      run: (opts, fn) =>
+        toolSpan.run({ ...opts, nodeId: keyOf(opts.nodeId) }, fn),
+    };
+  }
   if (runtime.onProgress !== undefined) {
     const progress = runtime.onProgress;
     bound.onProgress = (id, value) => progress(keyOf(id), value);

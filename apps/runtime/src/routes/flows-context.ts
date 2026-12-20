@@ -14,6 +14,11 @@ import type { FlowStore } from "../graph/flow-store.js";
 import type { DbFlowSource } from "../graph/flow-registry-composite.js";
 import type { StudioTestRegistry } from "../graph/flow-registry-studio.js";
 import type { CompliancePolicy } from "../compliance/policy-schema.js";
+import type { FlowDefinition } from "../types/flow.js";
+import {
+  createIfcLoadGate,
+  type IfcLoadGateContext,
+} from "../compliance/ifc/load-gate.js";
 import type { SimulationDeps } from "../graph/graph-engine/simulate.js";
 import type { AbManager } from "../graph/flow-ab.js";
 import type { AppConfig } from "../config/index.js";
@@ -24,6 +29,7 @@ import {
 } from "../middleware/operator-rbac.js";
 import type { AuditLog } from "../observability/audit-log.js";
 import type { Ed25519EvidenceKey } from "../observability/evidence-key.js";
+import type { MlDsaEvidenceKey } from "../observability/evidence-key-pq.js";
 
 export interface FlowsRouterDeps {
   /** File-based flows (read-only here). */
@@ -76,6 +82,13 @@ export interface FlowsRouterDeps {
   /** Current compliance policy reader for read-only release assessment. */
   getCompliancePolicy?: () => CompliancePolicy | undefined;
   /**
+   * Live IFC facts snapshot (policy, tool inventory, approval gate, PII
+   * vault, providers) for `GET /admin/flows/:id/ifc-proof` (ADR 0077,
+   * WS23-T14). `undefined` = not wired; a `undefined` snapshot = facts not
+   * loaded yet (the route returns 501 rather than guessing an inventory).
+   */
+  getIfcFacts?: () => IfcLoadGateContext | undefined;
+  /**
    * Effective approver-rule identity (ADR 0060 / ADR 0069): the
    * canonical ADR 0060 view the `approver-rules` component of
    * `GET /admin/flows/:id/aibom` digests. When absent the component stays
@@ -88,6 +101,13 @@ export interface FlowsRouterDeps {
    * absent the AI-BOM is served unsigned.
    */
   evidenceKey?: Ed25519EvidenceKey;
+  /**
+   * Post-quantum companion key (EVIDENCE_PQ_SIGNING_KEY, ADR 0080). When set
+   * alongside `evidenceKey`, the AI-BOM gains the JSF multisignature member
+   * (Ed25519 + ML-DSA-65 over the same canonical bytes). Ignored without an
+   * `evidenceKey` — there is nothing to extend.
+   */
+  evidencePqKey?: MlDsaEvidenceKey;
   /**
    * Collaborators for `POST /flows/:id/simulate` (counterfactual impact
    * simulation — runs a draft against real historical snapshots). When
@@ -110,11 +130,15 @@ export interface FlowsContext {
   flowsDir: string | undefined;
   appConfig: AppConfig | undefined;
   getCompliancePolicy: (() => CompliancePolicy | undefined) | undefined;
+  getIfcFacts: (() => IfcLoadGateContext | undefined) | undefined;
   getApproverRuleIdentity: (() => unknown) | undefined;
   evidenceKey: Ed25519EvidenceKey | undefined;
+  evidencePqKey: MlDsaEvidenceKey | undefined;
   authRequired: boolean;
   sourceDir: string | undefined;
   expandForValidation: (def: unknown) => unknown;
+  /** Why the information-flow policy refuses `def` (ADR 0077); undefined = it does not. */
+  ifcRefusal: (def: FlowDefinition) => string | undefined;
   operatorAuth: OperatorAuthorizer;
   logger: import("../observability/logger.js").Logger | undefined;
   guard: (
@@ -144,7 +168,9 @@ export function createFlowsContext(deps: FlowsRouterDeps): FlowsContext {
     appConfig,
     getCompliancePolicy,
     evidenceKey,
+    evidencePqKey,
   } = deps;
+  const getIfcFacts = deps.getIfcFacts;
   const getApproverRuleIdentity = deps.getApproverRuleIdentity;
   const authRequired = deps.authRequired ?? false;
   const sourceDir = deps.sourceDir ?? flowsDir;
@@ -156,6 +182,14 @@ export function createFlowsContext(deps: FlowsRouterDeps): FlowsContext {
    */
   const expandForValidation = (def: unknown): unknown =>
     sourceDir !== undefined ? expandFlowSource(def, sourceDir) : def;
+  const ifcRefusal = (def: FlowDefinition): string | undefined => {
+    const facts = getIfcFacts?.();
+    if (facts === undefined) return undefined;
+    const verdict = createIfcLoadGate(facts).check(
+      expandForValidation(def) as FlowDefinition,
+    );
+    return verdict.blocked ? verdict.reason : undefined;
+  };
   const operatorAuth =
     deps.operatorAuth ?? createOperatorAuthorizer({ authRequired });
   const logger = deps.logger;
@@ -237,11 +271,14 @@ export function createFlowsContext(deps: FlowsRouterDeps): FlowsContext {
     flowsDir,
     appConfig,
     getCompliancePolicy,
+    getIfcFacts,
     getApproverRuleIdentity,
     evidenceKey,
+    evidencePqKey,
     authRequired,
     sourceDir,
     expandForValidation,
+    ifcRefusal,
     operatorAuth,
     logger,
     guard,

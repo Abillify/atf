@@ -17,10 +17,22 @@ import {
   hasLoadTimePlaceholders,
   type VariableContext,
 } from "./variable-values.js";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { FlowDefinition } from "../../types/flow.js";
+import type { DebugPromptPackageVersion } from "../../types/debug-trace.js";
 import { parseFlowFile } from "../../util/parse-flow-file.js";
+import {
+  PKG_INCLUDE_RE,
+  parsePkgRef,
+  resolvePkgInclude,
+} from "./prompt-package.js";
+import {
+  loadPromptPackageRegistry,
+  type PromptPackageRegistry,
+} from "./prompt-package-registry.js";
+import { PROMPT_PACKAGE_VERSIONS_KEY } from "../flow-revision.js";
 
 // ---------------------------------------------------------------------------
 // Prompt File Includes
@@ -33,9 +45,99 @@ import { parseFlowFile } from "../../util/parse-flow-file.js";
 const PROMPT_INCLUDE_RE = /#\[\[file:([^\]]+)\]\]/g;
 
 /**
+ * Mutable sink for prompt-package provenance (ADR 0075, WS21-T18): every
+ * `#[[pkg:…]]` file that resolves successfully appends one entry. The parser
+ * entry point records the collected entries under
+ * `metadata.$promptPackageVersions` (see `flow-revision.ts`), from where the
+ * debug trace and the AI-BOM read them. Duplicate includes of the same file
+ * collapse into one entry.
+ */
+type PkgProvenanceSink = DebugPromptPackageVersion[];
+
+/**
+ * Resolves `#[[pkg:<name>@<range>/<file>]]` markers inside a single string
+ * (ADR 0075, WS21-T17). Unlike `#[[file:…]]`, a package include is an
+ * explicit versioned dependency: an unknown package, an unsatisfied range,
+ * a missing file or a path escaping the package throws a
+ * {@link FlowIncludeError} — the flow does not load with silently dropped
+ * prompt content (fail-closed). Nested markers in the loaded file resolve
+ * recursively up to `maxDepth`. Each resolved file is recorded in
+ * `pkgProvenance` with the version the range resolved to and the SHA-256 of
+ * the raw file bytes (WS21-T18).
+ */
+function resolvePkgString(
+  text: string,
+  flowsDir: string,
+  packages: () => PromptPackageRegistry,
+  fileName: string,
+  depth: number,
+  maxDepth: number,
+  pkgProvenance?: PkgProvenanceSink,
+): string {
+  if (depth > maxDepth) return text;
+  return text.replace(PKG_INCLUDE_RE, (_match, body: string) => {
+    const ref = parsePkgRef(body);
+    if ("error" in ref) throw new FlowIncludeError(ref.error);
+    const registry = packages();
+    const resolved = resolvePkgInclude(
+      ref,
+      registry.available(),
+      (name, version) => registry.get(name, version),
+      (dir, ...parts) => path.resolve(dir, ...parts),
+      (p) => path.normalize(p),
+    );
+    if ("error" in resolved) throw new FlowIncludeError(resolved.error);
+    let included: string;
+    let sha256: string;
+    try {
+      // Read once as bytes: the SHA-256 in the provenance entry covers the
+      // exact bytes that were inlined (same raw-bytes rule as the template
+      // provenance in template-registry.ts).
+      const bytes = fs.readFileSync(resolved.filePath);
+      sha256 = createHash("sha256").update(bytes).digest("hex");
+      included = bytes.toString("utf-8");
+    } catch (err) {
+      throw new FlowIncludeError(
+        `prompt package file "${ref.file}" of "${ref.name}@${resolved.pkg.manifest.version}" could not be read: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+    if (pkgProvenance !== undefined) {
+      const entry: DebugPromptPackageVersion = {
+        name: ref.name,
+        version: resolved.pkg.manifest.version,
+        file: ref.file,
+        sha256,
+      };
+      if (
+        !pkgProvenance.some(
+          (e) =>
+            e.name === entry.name &&
+            e.version === entry.version &&
+            e.file === entry.file,
+        )
+      ) {
+        pkgProvenance.push(entry);
+      }
+    }
+    return resolvePromptString(
+      included,
+      flowsDir,
+      fileName,
+      depth + 1,
+      maxDepth,
+      packages,
+      pkgProvenance,
+    );
+  });
+}
+
+/**
  * Resolves `#[[file:<relPath>]]` markers inside a single string.
  * `relPath` is resolved relative to `flowsDir`.
  * Nested includes in the loaded file are resolved recursively up to `maxDepth`.
+ * Package markers (`#[[pkg:…]]`) resolve first, against `packages`.
  */
 function resolvePromptString(
   text: string,
@@ -43,9 +145,20 @@ function resolvePromptString(
   fileName: string,
   depth: number,
   maxDepth: number,
+  packages: () => PromptPackageRegistry,
+  pkgProvenance?: PkgProvenanceSink,
 ): string {
   if (depth > maxDepth) return text;
-  return text.replace(PROMPT_INCLUDE_RE, (_match, relPath: string) => {
+  const withPkgs = resolvePkgString(
+    text,
+    flowsDir,
+    packages,
+    fileName,
+    depth,
+    maxDepth,
+    pkgProvenance,
+  );
+  return withPkgs.replace(PROMPT_INCLUDE_RE, (_match, relPath: string) => {
     const absPath = path.resolve(flowsDir, relPath.trim());
     try {
       const included = fs.readFileSync(absPath, "utf-8");
@@ -55,6 +168,7 @@ function resolvePromptString(
         relPath.trim(),
         depth + 1,
         maxDepth,
+        packages,
       );
     } catch (err) {
       process.stderr.write(
@@ -79,9 +193,17 @@ function resolvePromptIncludes(
   raw: Record<string, unknown>,
   flowsDir: string,
   fileName: string,
+  pkgProvenance?: PkgProvenanceSink,
 ): void {
   const nodes = raw.nodes;
   if (!Array.isArray(nodes)) return;
+  // The package registry is scanned lazily and memoised for this flow file:
+  // a flow with no `#[[pkg:…]]` marker (direct or nested in a `file:` include)
+  // never touches `prompts/`, so existing flows are completely unaffected. The
+  // per-dir mtime cache inside the registry keeps repeated scans cheap.
+  let packagesCache: PromptPackageRegistry | undefined;
+  const packages = (): PromptPackageRegistry =>
+    (packagesCache ??= loadPromptPackageRegistry(flowsDir));
   for (const node of nodes) {
     if (typeof node !== "object" || node === null) continue;
     const n = node as Record<string, unknown>;
@@ -93,6 +215,8 @@ function resolvePromptIncludes(
         fileName,
         0,
         5,
+        packages,
+        pkgProvenance,
       );
     }
 
@@ -108,6 +232,8 @@ function resolvePromptIncludes(
             fileName,
             0,
             5,
+            packages,
+            pkgProvenance,
           );
         }
       }
@@ -257,6 +383,7 @@ function loadSubflowRaw(
   resolvePrompts = true,
   warnDuplicates = true,
   onWarning?: (reason: string) => void,
+  pkgProvenance?: PkgProvenanceSink,
 ): { nodes: unknown[]; edges: unknown[] } {
   const empty = { nodes: [], edges: [] };
   if (depth > maxDepth) {
@@ -299,7 +426,7 @@ function loadSubflowRaw(
     return empty;
   }
 
-  if (resolvePrompts) resolvePromptIncludes(raw, flowsDir, absPath);
+  if (resolvePrompts) resolvePromptIncludes(raw, flowsDir, absPath, pkgProvenance);
   resolveSubflowIncludes(
     raw,
     flowsDir,
@@ -312,6 +439,7 @@ function loadSubflowRaw(
     undefined,
     warnDuplicates,
     onWarning,
+    pkgProvenance,
   );
 
   const nodes = Array.isArray(raw.nodes) ? raw.nodes : [];
@@ -357,6 +485,8 @@ function resolveSubflowIncludes(
    * only writing the JSON log line.
    */
   onWarning?: (reason: string) => void,
+  /** Provenance sink for `#[[pkg:…]]` files resolved while merging (WS21-T18). */
+  pkgProvenance?: PkgProvenanceSink,
 ): void {
   const metadata = raw.metadata;
   if (typeof metadata !== "object" || metadata === null) return;
@@ -407,6 +537,7 @@ function resolveSubflowIncludes(
       resolvePrompts,
       warnDuplicates,
       onWarning,
+      pkgProvenance,
     );
 
     for (const node of subNodes) {
@@ -658,7 +789,13 @@ export function resolveFlowIncludes(
   fileName: string,
   onWarning?: (reason: string) => void,
 ): void {
-  resolvePromptIncludes(raw, flowsDir, fileName);
+  // WS21-T18: collect the provenance of every `#[[pkg:…]]` file resolved for
+  // this flow (own nodes, nodeDefaults and merged sub-flows) and record it
+  // under `metadata.$promptPackageVersions` — load-time bookkeeping like
+  // `$subflowVersions`, read by the debug trace and the AI-BOM, excluded from
+  // the flow digest and stripped before a flow is written back.
+  const pkgProvenance: PkgProvenanceSink = [];
+  resolvePromptIncludes(raw, flowsDir, fileName, pkgProvenance);
   // `nodeDefaults` hold partial nodes of their own: resolve their prompt
   // includes here, so the defaults are complete when they are applied later.
   const defaults = raw[NODE_DEFAULTS_KEY];
@@ -667,9 +804,21 @@ export function resolveFlowIncludes(
       { nodes: Object.values(defaults).filter(isPlainObject) },
       flowsDir,
       fileName,
+      pkgProvenance,
     );
   }
-  mergeSubflows(raw, flowsDir, fileName, true, onWarning);
+  mergeSubflows(raw, flowsDir, fileName, true, onWarning, pkgProvenance);
+  if (pkgProvenance.length > 0) {
+    const metadata = raw.metadata;
+    const meta =
+      typeof metadata === "object" && metadata !== null && !Array.isArray(metadata)
+        ? (metadata as Record<string, unknown>)
+        : {};
+    meta[PROMPT_PACKAGE_VERSIONS_KEY] = [...pkgProvenance].sort(
+      (a, b) => a.name.localeCompare(b.name) || a.file.localeCompare(b.file),
+    );
+    raw.metadata = meta;
+  }
 }
 
 /**
@@ -695,8 +844,9 @@ export function resolveFlowPromptIncludes(
   raw: Record<string, unknown>,
   flowsDir: string,
   fileName: string,
+  pkgProvenance?: PkgProvenanceSink,
 ): void {
-  resolvePromptIncludes(raw, flowsDir, fileName);
+  resolvePromptIncludes(raw, flowsDir, fileName, pkgProvenance);
 }
 
 /**
@@ -736,6 +886,7 @@ function mergeSubflows(
   fileName: string,
   resolvePrompts: boolean,
   onWarning?: (reason: string) => void,
+  pkgProvenance?: PkgProvenanceSink,
 ): void {
   const origins: Record<string, string> = {};
   // Edge origins are only needed to write a SOURCE form back (an edge between
@@ -757,6 +908,7 @@ function mergeSubflows(
     // Only the runtime merge warns about duplicate node IDs (see above).
     resolvePrompts,
     onWarning,
+    pkgProvenance,
   );
   if (
     Object.keys(origins).length > 0 ||

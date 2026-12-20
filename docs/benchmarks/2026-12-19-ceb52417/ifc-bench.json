@@ -1,0 +1,292 @@
+{
+  "schema": "atf.ifc-bench/1",
+  "generatedAt": "2026-12-19T10:43:25.959Z",
+  "environment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "bun": "1.4.4",
+    "node": "v26.3.0"
+  },
+  "scenario": "BARE deployment: no tool inventory (every tool is egress), no approval list, no PII vault. Only proveFlow() is timed; loading and digesting happen once before the timing loop.",
+  "reps": 20,
+  "targetMsPerFlow": 1000,
+  "flows": [
+    {
+      "flowId": "routed-support",
+      "file": "flows/02-routed-support.yaml",
+      "nodes": 4,
+      "verdict": "holds",
+      "firstMs": 0.04,
+      "medianMs": 0.021,
+      "minMs": 0.016,
+      "maxMs": 0.034
+    },
+    {
+      "flowId": "grounded-retrieval",
+      "file": "flows/03-grounded-retrieval.yaml",
+      "nodes": 2,
+      "verdict": "holds",
+      "firstMs": 0.06,
+      "medianMs": 0.011,
+      "minMs": 0.008,
+      "maxMs": 0.029
+    },
+    {
+      "flowId": "tool-use-with-approval",
+      "file": "flows/04-tool-use-with-approval.yaml",
+      "nodes": 2,
+      "verdict": "violated",
+      "firstMs": 0.143,
+      "medianMs": 0.016,
+      "minMs": 0.012,
+      "maxMs": 0.088
+    },
+    {
+      "flowId": "support-assistant",
+      "file": "flows/05-support-assistant.yaml",
+      "nodes": 3,
+      "verdict": "violated",
+      "firstMs": 0.857,
+      "medianMs": 0.043,
+      "minMs": 0.025,
+      "maxMs": 0.49
+    },
+    {
+      "flowId": "request-pipeline",
+      "file": "flows/06-request-pipeline.yaml",
+      "nodes": 14,
+      "verdict": "holds",
+      "firstMs": 0.266,
+      "medianMs": 0.056,
+      "minMs": 0.024,
+      "maxMs": 0.156
+    },
+    {
+      "flowId": "model-echo",
+      "file": "flows/07-model-echo.yaml",
+      "nodes": 1,
+      "verdict": "holds",
+      "firstMs": 0.017,
+      "medianMs": 0.011,
+      "minMs": 0.006,
+      "maxMs": 0.048
+    },
+    {
+      "flowId": "first-assistant",
+      "file": "flows/08-first-assistant.yaml",
+      "nodes": 3,
+      "verdict": "holds",
+      "firstMs": 0.023,
+      "medianMs": 0.046,
+      "minMs": 0.011,
+      "maxMs": 0.135
+    },
+    {
+      "flowId": "topic-guard",
+      "file": "flows/09-topic-guard.yaml",
+      "nodes": 1,
+      "verdict": "holds",
+      "firstMs": 0.012,
+      "medianMs": 0.005,
+      "minMs": 0.004,
+      "maxMs": 0.009
+    },
+    {
+      "flowId": "payment-quorum",
+      "file": "flows/10-payment-quorum.yaml",
+      "nodes": 1,
+      "verdict": "holds",
+      "firstMs": 0.029,
+      "medianMs": 0.012,
+      "minMs": 0.01,
+      "maxMs": 0.017
+    },
+    {
+      "flowId": "acme-research",
+      "file": "flows/acme-research.yaml",
+      "nodes": 2,
+      "verdict": "holds",
+      "firstMs": 0.04,
+      "medianMs": 0.011,
+      "minMs": 0.006,
+      "maxMs": 0.04
+    },
+    {
+      "flowId": "globex-research",
+      "file": "flows/globex-research.yaml",
+      "nodes": 2,
+      "verdict": "holds",
+      "firstMs": 0.045,
+      "medianMs": 0.007,
+      "minMs": 0.006,
+      "maxMs": 0.059
+    },
+    {
+      "flowId": "quickstart",
+      "file": "flows/quickstart.yaml",
+      "nodes": 1,
+      "verdict": "holds",
+      "firstMs": 0.012,
+      "medianMs": 0.006,
+      "minMs": 0.005,
+      "maxMs": 0.009
+    },
+    {
+      "flowId": "cb-classifier-routing",
+      "file": "cookbook/01-classifier-routing.yaml",
+      "nodes": 6,
+      "verdict": "holds",
+      "firstMs": 0.017,
+      "medianMs": 0.012,
+      "minMs": 0.01,
+      "maxMs": 0.024
+    },
+    {
+      "flowId": "cb-model-pool-sticky",
+      "file": "cookbook/02-model-pool-sticky.yaml",
+      "nodes": 3,
+      "verdict": "holds",
+      "firstMs": 0.017,
+      "medianMs": 0.023,
+      "minMs": 0.007,
+      "maxMs": 0.097
+    },
+    {
+      "flowId": "cb-cascade-cheap-to-strong",
+      "file": "cookbook/03-cascade-cheap-to-strong.yaml",
+      "nodes": 2,
+      "verdict": "holds",
+      "firstMs": 0.012,
+      "medianMs": 0.006,
+      "minMs": 0.005,
+      "maxMs": 0.015
+    },
+    {
+      "flowId": "cb-rag-citations",
+      "file": "cookbook/04-rag-citations.yaml",
+      "nodes": 3,
+      "verdict": "holds",
+      "firstMs": 0.038,
+      "medianMs": 0.015,
+      "minMs": 0.009,
+      "maxMs": 0.098
+    },
+    {
+      "flowId": "cb-tool-loop-budget",
+      "file": "cookbook/05-tool-loop-budget.yaml",
+      "nodes": 2,
+      "verdict": "holds",
+      "firstMs": 0.016,
+      "medianMs": 0.007,
+      "minMs": 0.005,
+      "maxMs": 0.046
+    },
+    {
+      "flowId": "cb-subflows-prompt-files",
+      "file": "cookbook/06-subflows-prompt-files.yaml",
+      "nodes": 4,
+      "verdict": "holds",
+      "firstMs": 0.057,
+      "medianMs": 0.015,
+      "minMs": 0.008,
+      "maxMs": 0.165
+    },
+    {
+      "flowId": "cb-variables-calculations",
+      "file": "cookbook/07-variables-calculations.yaml",
+      "nodes": 2,
+      "verdict": "holds",
+      "firstMs": 0.017,
+      "medianMs": 0.007,
+      "minMs": 0.005,
+      "maxMs": 0.011
+    },
+    {
+      "flowId": "cb-parallel-fanout",
+      "file": "cookbook/08-parallel-fanout.yaml",
+      "nodes": 6,
+      "verdict": "holds",
+      "firstMs": 0.063,
+      "medianMs": 0.021,
+      "minMs": 0.013,
+      "maxMs": 0.155
+    },
+    {
+      "flowId": "cb-approval-write-tool",
+      "file": "cookbook/09-approval-write-tool.yaml",
+      "nodes": 2,
+      "verdict": "violated",
+      "firstMs": 0.063,
+      "medianMs": 0.014,
+      "minMs": 0.008,
+      "maxMs": 0.077
+    },
+    {
+      "flowId": "cb-image-inspection",
+      "file": "cookbook/10-image-inspection.yaml",
+      "nodes": 4,
+      "verdict": "holds",
+      "firstMs": 0.026,
+      "medianMs": 0.012,
+      "minMs": 0.006,
+      "maxMs": 0.05
+    },
+    {
+      "flowId": "cb-small-local-model",
+      "file": "cookbook/11-small-local-model.yaml",
+      "nodes": 2,
+      "verdict": "holds",
+      "firstMs": 0.019,
+      "medianMs": 0.023,
+      "minMs": 0.012,
+      "maxMs": 0.157
+    },
+    {
+      "flowId": "cb-error-fallback",
+      "file": "cookbook/12-error-fallback.yaml",
+      "nodes": 5,
+      "verdict": "holds",
+      "firstMs": 0.051,
+      "medianMs": 0.014,
+      "minMs": 0.008,
+      "maxMs": 0.093
+    },
+    {
+      "flowId": "cb-quarantined-extraction",
+      "file": "cookbook/13-quarantined-extraction.yaml",
+      "nodes": 3,
+      "verdict": "holds",
+      "firstMs": 0.071,
+      "medianMs": 0.01,
+      "minMs": 0.005,
+      "maxMs": 0.067
+    },
+    {
+      "flowId": "cb-code-mode-research",
+      "file": "cookbook/14-code-mode-research.yaml",
+      "nodes": 2,
+      "verdict": "holds",
+      "firstMs": 0.014,
+      "medianMs": 0.006,
+      "minMs": 0.005,
+      "maxMs": 0.012
+    },
+    {
+      "flowId": "cb-handbook-template",
+      "file": "cookbook/15-handbook-template.yaml",
+      "nodes": 2,
+      "verdict": "holds",
+      "firstMs": 0.023,
+      "medianMs": 0.008,
+      "minMs": 0.005,
+      "maxMs": 0.107
+    }
+  ],
+  "summary": {
+    "flowCount": 27,
+    "slowestFlow": "flows/06-request-pipeline.yaml",
+    "slowestMedianMs": 0.056,
+    "totalMedianMs": 0.438,
+    "allUnderTarget": true
+  }
+}

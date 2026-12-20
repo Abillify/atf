@@ -21,6 +21,7 @@
  * graph lives here. The HTTP layer (Hono app + routes) stays in index.ts.
  */
 
+import { createReplayExecutor } from "./replay-executor.js";
 import type { AppConfig } from "../config/index.js";
 import type { FlowDefinition } from "../types/flow.js";
 import { supportsEphemeralFlows } from "../graph/flow-registry-studio.js";
@@ -43,7 +44,6 @@ import type {
   ToolEgressGuardrail,
 } from "../graph/output-guardrails.js";
 import type { FlowRegistry } from "../graph/flow-parser.js";
-import type { RequestContext } from "../types/monitoring.js";
 
 import {
   createGraphEngine,
@@ -75,12 +75,8 @@ import {
   type ReplayService,
 } from "../graph/replay.js";
 import { createLlmJudgeFromConfig } from "../eval/llm-judge.js";
-import {
-  requireExecutionAdmission,
-  type ExecutionAdmissionService,
-} from "../graph/execution-admission.js";
+import type { ExecutionAdmissionService } from "../graph/execution-admission.js";
 import type { Tracer } from "../observability/tracing.js";
-import { verifyExecutionContext } from "../graph/verified-execution-context.js";
 import { createProviderCircuitBreaker, type ProviderCircuitBreaker } from "../graph/provider-circuit-breaker.js";
 import {
   PostgresCitationIndexStore,
@@ -393,51 +389,10 @@ export async function buildEngine(
   }
 
   let replayAdmission: ExecutionAdmissionService | undefined;
-  const replayExecutor: ReplayExecutor = async (flowId, msgs, md) => {
-    const meta = { ...(md ?? {}) };
-    const token =
-      typeof meta.__token === "string" ? (meta.__token as string) : "";
-    delete meta.__token;
-    const hasVerifiedContext = Object.hasOwn(meta, "__verifiedContext");
-    const verified = hasVerifiedContext
-      ? verifyExecutionContext(meta.__verifiedContext, process.env.AGENT_TRANSACTION_SECRET)
-      : undefined;
-    delete meta.__verifiedContext;
-    if (hasVerifiedContext && verified === undefined) {
-      throw new Error("Replay execution context attestation is invalid or unavailable.");
-    }
-    const replayCtx: RequestContext = {
-      ssoToken: token,
-      executionId: crypto.randomUUID(),
-      // Replay and shadow runs re-execute for comparison only (see
-      // RequestContext.suppressSideEffects).
-      suppressSideEffects: true,
-      ...(verified?.claims !== undefined ? { claims: verified.claims } : {}),
-      ...(verified?.clientId !== undefined ? { clientId: verified.clientId } : {}),
-      ...(verified?.userId !== undefined ? { userId: verified.userId } : {}),
-      ...(verified?.userEmail !== undefined ? { userEmail: verified.userEmail } : {}),
-      ...(verified?.role !== undefined ? { role: verified.role } : {}),
-      ...(verified?.groups !== undefined ? { groups: verified.groups } : {}),
-      requestParams: meta,
-    };
-    if (replayAdmission === undefined) {
-      throw new Error("Replay execution admission has not been configured.");
-    }
-    await requireExecutionAdmission(replayAdmission, flowId, replayCtx);
-    let text = "";
-    await graphEngine.executeFlow(
-      flowId,
-      msgs,
-      replayCtx,
-      async (chunk) => {
-        const content = chunk.choices[0]?.delta?.content;
-        if (typeof content === "string") text += content;
-      },
-      async () => {},
-      undefined,
-    );
-    return { text };
-  };
+  const replayExecutor = createReplayExecutor({
+    graphEngine,
+    admission: () => replayAdmission,
+  });
 
   const replayService: ReplayService | undefined =
     replayStore !== undefined

@@ -24,6 +24,7 @@
  * No `any` at module boundaries.
  */
 
+import { policyFlowId } from "../graph/versioned-flow-id.js";
 import { globMatches } from "../util/glob.js";
 import type {
   ApprovalRule,
@@ -134,7 +135,7 @@ function scopeEntryMatches(
     if (!matchesGlob(scope.tenant, ctx.tenantId)) return false;
   }
   if (scope.flow !== undefined && ctx.flowId !== undefined) {
-    if (!matchesGlob(scope.flow, ctx.flowId)) return false;
+    if (!matchesGlob(scope.flow, policyFlowId(ctx.flowId))) return false;
   }
   if (scope.provider !== undefined && ctx.provider !== undefined) {
     if (!matchesGlob(scope.provider, ctx.provider)) return false;
@@ -182,7 +183,7 @@ function findMatchingApprovalRule(
     // the rule cannot apply — fail-safe: skip rather than over-trigger.
     if (rule.flows !== undefined && rule.flows.length > 0) {
       if (ctx.flowId === undefined) return false;
-      if (!rule.flows.includes(ctx.flowId)) return false;
+      if (!rule.flows.includes(policyFlowId(ctx.flowId))) return false;
     }
     // Role exemption.
     if (rule.exemptRoles !== undefined && ctx.role !== undefined) {

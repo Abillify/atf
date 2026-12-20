@@ -38,6 +38,23 @@ export interface DebugSubflowVersion {
   version: string | null;
 }
 
+/**
+ * One prompt-package file a `#[[pkg:…]]` include resolved to (ADR 0075,
+ * WS21-T18). The version is the package version the range resolved to — not
+ * the range as authored — and `sha256` is over the file's raw bytes at load
+ * time, so a trace names the exact prompt revision the flow ran with.
+ */
+export interface DebugPromptPackageVersion {
+  /** Package name, e.g. `tone`. */
+  name: string;
+  /** Resolved package version, e.g. `1.4.2`. */
+  version: string;
+  /** File path inside the package, as authored. */
+  file: string;
+  /** SHA-256 hex over the package file's raw bytes. */
+  sha256: string;
+}
+
 /** Full debug trace for one flow execution. */
 export interface DebugTrace {
   /** UUID correlating all events for this execution. */
@@ -55,6 +72,23 @@ export interface DebugTrace {
   flow_digest?: string | null;
   /** Sub-flow files merged into the flow and the version each declares. */
   subflow_versions?: DebugSubflowVersion[];
+  /**
+   * Flow template this flow was instantiated from (ADR 0075). Present only
+   * for a flow file that carries `extends`; the digest fields identify the
+   * exact template revision, so a trace shows which template produced it.
+   */
+  template_id?: string;
+  /** The template's declared `template.version`. */
+  template_version?: string;
+  /** SHA-256 hex over the template file's raw bytes. */
+  template_sha256?: string;
+  /**
+   * Prompt-package files the flow included via `#[[pkg:…]]` (ADR 0075,
+   * WS21-T18), each with the version its range resolved to and the SHA-256
+   * of the file bytes that were inlined. Absent for flows without package
+   * includes.
+   */
+  prompt_package_versions?: DebugPromptPackageVersion[];
   /** Overall execution status. */
   status: "running" | "completed" | "error";
   /** ISO-8601 timestamp when execution started. */

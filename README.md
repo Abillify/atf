@@ -7,9 +7,9 @@
 <p align="center">
   <a href="https://github.com/abillify/atf/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/abillify/atf/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: Elastic-2.0" src="https://img.shields.io/badge/license-Elastic--2.0-blue"></a>
-  <a href="CHANGELOG.md"><img alt="Release: 0.39.0" src="https://img.shields.io/badge/release-0.39.0-orange"></a>
+  <a href="CHANGELOG.md"><img alt="Release: 0.40.0" src="https://img.shields.io/badge/release-0.40.0-orange"></a>
   <img alt="Bun 1.4.4" src="https://img.shields.io/badge/bun-1.4.4-black">
-  <img alt="Node 26.12.1" src="https://img.shields.io/badge/node-26.12.1-brightgreen">
+  <img alt="Node 26.15.1" src="https://img.shields.io/badge/node-26.15.1-brightgreen">
   <img alt="TypeScript 7" src="https://img.shields.io/badge/typescript-7.0.2-3178c6">
   <a href="sbom.cdx.json"><img alt="SBOM: CycloneDX 1.6" src="https://img.shields.io/badge/SBOM-CycloneDX%201.6-informational"></a>
 </p>
@@ -33,7 +33,7 @@ deployable on its own. Five of them run as server services; the Extract Outpost 
 side — as a Docker daemon or a desktop app — and mirrors local folders and cloud storage into
 the platform.
 
-> **Project status:** ATF is at `0.39.0`: complete enough to evaluate the local service wiring
+> **Project status:** ATF is at `0.40.0`: complete enough to evaluate the local service wiring
 > end to end, but still pre-1.0. Governed capabilities require explicit configuration and
 > verification for each deployment. Contract packages already carry compatibility guarantees;
 > flow fields, environment variables, and HTTP routes may still change with documented
@@ -374,7 +374,7 @@ bun run build
 ```
 
 Bun 1.4.4 is the only package manager and task runner; npm, pnpm, and yarn are not supported.
-Node.js 26 (at least 26.12.1) is the supported Node major. Target one workspace with
+Node.js 26 (at least 26.15.1) is the supported Node major. Target one workspace with
 `bun run --filter @atf/runtime test`.
 
 The full list of gates CI runs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-gates).

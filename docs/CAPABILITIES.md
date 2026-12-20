@@ -53,6 +53,18 @@ adaptation. Embeddings, image generation and reranking are offered only as
   evaluated when the flow loads, in dependency order; cycles, unknown constants and calculation
   errors are validation errors. Variables supplied with a request are literals and are never
   evaluated.
+- **Flow templates (experimental, ADR 0075).** A flow family that would
+  otherwise be copied per tenant is written once as a template under
+  `FLOWS_DIR/templates/` with typed, validated `params`, and instantiated
+  per tenant by a short file with `extends` and optional `patches`.
+  Parameters are checked at load and cannot be overridden per request; the
+  template's id, version and SHA-256 appear in the debug trace and the
+  AI-BOM. Prompt text can come from versioned prompt packages under
+  `FLOWS_DIR/prompts/`, included with `#[[pkg:<name>@<range>/<file>]]` and
+  recorded with name, version and hash the same way. Flow lint rules
+  (`repeated-tool-args`, `repeated-literal`, `template-candidate`) point at
+  flows that would benefit. See the cookbook recipe "From copied flows to a
+  template".
 - **Node types.** Thirteen built-ins: `llm` (streaming call with an optional agent tool loop),
   `tool` (deterministic MCP calls), `router` (edge evaluation without a model), `classifier`
   (structured JSON output that routing conditions can read), `parallel` (conditional
@@ -763,9 +775,45 @@ the security value of the control depends on knowing which paths it does not cov
   verified with `--secret`) still works but is deprecated in favour of Ed25519. Signed
   envelopes carry an `alg`/`algorithm` field and verification branches on it strictly —
   never a silent fallback between algorithms.
+- **Post-quantum evidence (experimental).** With `EVIDENCE_PQ_SIGNING_KEY` (a base64
+  ML-DSA-65 seed, FIPS 204; ADR 0080) every artefact the evidence key signs — audit chain
+  anchors, Evidence Bundles, Erasure Receipts, per-flow AI-BOMs, release receipts, the
+  reference pack, the OSCAL export and the IFC proof — additionally carries an ML-DSA-65
+  signature over the same bytes in a hybrid `signatures[]` envelope. The JWKS gains an
+  RFC 9964 `AKP`/`ML-DSA-65` entry next to the Ed25519 one; verification never downgrades
+  (a PQ entry that is present must verify), and `atf-verify --require-pq` fails an artefact
+  that lacks a valid PQ signature. Off by default: without the key, artefacts sign
+  Ed25519-only exactly as before, and artefacts signed before it was enabled stay that way.
+  Cost: ~0.14–0.22 ms per hybrid sign and +3 309 B per artefact
+  ([BENCHMARKS.md](BENCHMARKS.md)); key generation and rotation:
+  [runbooks/evidence-pq-key.md](runbooks/evidence-pq-key.md).
 - **Compliance dossier.** A single generated document collects the active policy, the audit
   chain verification result, executed erasures, retention windows, evaluation results, and
   the red-team posture score, with references to the architecture decisions behind them.
+- **OSCAL export.** The same state leaves the system in NIST OSCAL 1.2.3 JSON for auditors with an
+  OSCAL toolchain: `GET /admin/compliance/oscal/component-definition` (one ATF component with
+  `control-implementations` per framework) and `GET /admin/compliance/oscal/assessment-results`
+  (generated from the current posture report), or `bun run scripts/cli.ts compliance oscal --out
+  <dir>` for files. Each file gets a detached Ed25519 signature (`<file>.sig.json`,
+  `atf-verify --oscal`) so the documents stay schema-valid against the official schemas; every UUID
+  is UUIDv5 under a fixed namespace, so two exports of the same state differ only in timestamps and
+  a diff shows real changes. A posture monitor recomputes the report every 15 minutes: a framework
+  control whose status changed writes one `compliance.control_status_changed` audit entry and moves
+  the `atf_compliance_control_status` gauge; a fall to not-satisfied also emits a
+  `control_not_satisfied` alert on `ALERT_SINKS` (ADR 0078).
+- **Reference evidence pack.** `bun run reference:pack` collects what a deployment can prove
+  about itself at one point in time — the posture report, the compliance dossier, the AI-BOM of
+  every loaded flow revision, and the `/health` version/compatibility info — into a directory
+  with an Ed25519-signed manifest (`atf.reference-pack/1`, signed with `EVIDENCE_SIGNING_KEY`,
+  no new configuration). A part the server does not have is recorded as `missing` rather than
+  failing the pack, so a partial pack stays honest and verifiable.
+  `atf-verify --reference-pack <dir> --jwks <url|file> --min-score 90` checks it offline: the
+  manifest signature, the hash of every file the manifest lists, and the posture-score bar
+  (ADR 0074). A pack proves the state at collection time and nothing after it, so a published
+  benchmark number names the pack digest it came from
+  ([BENCHMARKS.md](BENCHMARKS.md#results-reference-deployment));
+  [`deploy/examples/production/atf.yaml`](../deploy/examples/production/atf.yaml) is the
+  manifest a reference deployment is expected to render doctor-clean.
 - **Decision provenance.** An explainability card reconstructs why a given answer was
   produced: which model, which sources, which policy decisions, which routing choice.
 
@@ -849,6 +897,24 @@ provider.
   authorizer before it is reported. The `atf-cedar-smt-verify/1` report can be Ed25519-signed
   and is shown in the compliance dossier; examples live in
   `deploy/examples/policy-verification/`, the verifier tool in `tools/cedar-verify/`.
+- **Static information-flow proof (experimental).** Where `policy prove` checks invariants over
+  the deployment as a whole, the IFC proof (ADR 0077) answers the per-flow question before
+  rollout: can a data class that must not leave the controlled boundary (everything but
+  `public`/`internal`) reach a tool, provider, memory or agent sink without an effective
+  approval? A may-analysis over the flow graph treats undeclared data as top (fail safe) and
+  releases classes only through approval rules the deployment actually enforces or the PII
+  vault's tokenization. `bun run scripts/cli.ts flows prove-flow <flowId>` (in `apps/runtime`)
+  prints the `atf.ifc-proof/1` document — verdict, per-sink reaching classes, witness paths,
+  declassifications, assumptions — exit 0 holds / 1 violated. With
+  `informationFlow.enforcement: warn|enforce` in the compliance policy the same analysis runs
+  at every flow load against the live deployment facts; `enforce` refuses a violating flow
+  before it becomes executable. Online flows are refused at publish, rollback and simulation,
+  and execution admission refuses any other violating definition (canary and A/B versions,
+  Studio test runs). The proof covers every model a flow node can call, including the
+  deployment's default and fallback models; models that run next to the flow (input guardrail,
+  groundedness judge, memory extraction, image description) are outside it. `GET /admin/flows/:id/ifc-proof` serves the current proof,
+  signed with the evidence key when configured; the Control flows page shows it. The analysis
+  costs well under a millisecond per flow ([BENCHMARKS.md](BENCHMARKS.md#results-static-information-flow-analysis)).
 - **Observe first (experimental).** `"mode": "observe"` in `tool-authz.json` evaluates the policy
   without refusing anything and counts what it would have refused
   (`aiperator_tool_authz_observed_total`). `bun run scripts/cli.ts policy suggest --traces <file|dir>`
@@ -862,6 +928,19 @@ provider.
   <flowId>` it captures the answers users rated down instead; such a case blocks `flows release`
   until somebody has written an assertion the rejected answer fails. Bench files are
   committed expectations like any other code under review.
+- **Failure attribution (experimental).** `GET /monitoring/failure-attribution` classifies the
+  executions in the debug-trace window into ten failure classes (`tool_loop`,
+  `context_truncation`, `retrieval_miss`, `tool_error`, `policy_block`, `budget_exhausted`,
+  `model_failure`, `hallucination`, `intent_mismatch`, `unknown`) by a deterministic rule engine
+  over trace metadata — diagnostics codes, tool-call repetition, finish reasons, ratings — never
+  over message content (ADR 0079). Every class comes with evidence (node, signal, detail); an
+  attribution without evidence does not exist. `bun run scripts/cli.ts bench capture
+  --from-attribution <class>` turns the attributed executions into bench cases (the loop guard
+  assertion is set to the observed call count, nothing is invented), and `bun run scripts/cli.ts
+  attribution ticket --ticket <file.md>` renders a Markdown work item — classes by frequency,
+  affected nodes, evidence, execution ids, and the optimizer fields a fix would touch — which is
+  scanned for personal data and refuses to render on a hit. There is no GitHub or Jira
+  integration: the ticket is text the operator files where the team tracks work.
 - **Extract quality eval.** `bun run eval:extract-quality` scores Extract output against a
   golden set — character error rate, Heading-F1 (text and strict with level) and table TEDS
   (and TEDS-S) — with a gating mode (`--max-cer`, `--min-heading-f1`, `--min-teds`) and a
@@ -895,9 +974,41 @@ provider.
   `toolResultBudget.*`, `toolLoopGuard.churn*`, `historyCompression.thresholdRatio`, retrieval
   `topK`) with hard bounds, scored on the same bench without any LLM call; the winner is recorded
   as a `metadata.$include.patches` patch (`fieldPatches`) so applying it keeps the flow file's
-  comments and structure.
-- **Autopilot governance.** Automated promotion is bounded by a drift guard, a per-window
-  promotion cap, and an optional approval requirement (`AUTOPILOT_*`).
+  comments and structure. A compound run (`compound: { maxFields: 3 }`, with `fieldSearch`)
+  goes one step past single knobs: from the best single-field winners it composes
+  multi-node candidates — one whitelisted field per node, at most `maxFields` per candidate —
+  evaluates them on the same bench, and records the winner as one patch spanning all its
+  nodes. A run can also let the failure attribution (WS-25) pick what to fix:
+  `targetFromAttribution: true` reads the dominant failure class of the flow from
+  `GET /monitoring/failure-attribution` and restricts the field grid to the fields that
+  class maps to, so tuning targets the observed problem instead of every knob.
+- **Multi-objective optimization (experimental).** `objectives: ["quality", "cost",
+  "latency"]` on an optimizer run (ADR 0012, amendment) scores every candidate — the
+  baseline included — on a three-dimensional objective vector (mean judge score, mean cost,
+  nearest-rank p95 latency, from the executor's reported cost and latency), records the
+  Pareto front (`objectiveFront`) and a full result table (`paretoTable`: candidate, quality,
+  cost, latency, dominated yes/no), and selects the front candidate with the highest sum of
+  quality gain and relative cost and latency savings against the baseline, instead of the
+  scalar score bar. `qualityTolerance` (default 0) drops candidates whose quality falls more than
+  the tolerance below the baseline before the front is computed; a candidate may win with
+  zero score improvement when it dominates on cost or latency, and `"baseline"` winning
+  means "change nothing". With the default `objectives` (quality only) none of this runs and
+  the classic selection is untouched.
+- **Release-gated canary (experimental).** The optimizer never publishes on its own. With
+  `autoPromote` — in a manual run, the scheduler or the autopilot — the winner is stored as an
+  unpublished version, and a release gate (ADR 0012, amendment) runs the flow's bench file
+  (`flows/bench/<flowId>.bench.yaml`) against it. On a pass it issues an Ed25519-signed release
+  receipt under `<FLOWS_DIR>/receipts/` — the same receipt the CLI's `flows release` issues,
+  extended with the winner's objective vector, the parent revision digest and the field patch —
+  and the candidate gets 10 % of the traffic through `canary.yaml`, which carries the receipt
+  id. Publishing is always manual: an operator does it with `promote`, or rolls the canary back; a canary rollback records an
+  audit event naming both the reason and the receipt. A canary entry written by hand is never
+  replaced. Fail closed: a missing `EVIDENCE_SIGNING_KEY`, a missing or invalid bench file, or a
+  failing threshold means no canary and no change for users; the reason is recorded on the run.
+  Every run with a winner, with or without a canary, sends the alert `optimizer_recommendation`
+  (see Central alerting), so a scheduled recommendation does not go unnoticed.
+- **Autopilot governance.** Automatic canary releases are bounded by a drift guard, a per-window
+  cap, and an optional approval requirement (`AUTOPILOT_*`).
 
 ## Cost and reliability control
 
@@ -1017,16 +1128,27 @@ provider.
   (`cost_ledger.api_key_id`); `/monitoring/limits` reports usage per rule.
 - **FinOps accounting.** Usage and cost per tenant, day, and model, with forecasting and CO2
   accounting derived from configurable energy and grid-intensity factors.
-- **Central alerting.** `ALERT_SINKS` (JSON array) routes operational events to webhooks and
-  Slack-compatible incoming webhooks: budget thresholds (80 % and 100 % of a token or cost limit,
+- **Central alerting.** `ALERT_SINKS` (JSON array) routes operational events to webhooks,
+  Slack-compatible incoming webhooks and e-mail: budget thresholds (80 % and 100 % of a token or cost limit,
   plus the tenant cap thresholds of `BUDGET_ALERT_THRESHOLDS`), a provider that rests after a
   rate-limit answer or whose circuit breaker opened, an endpoint that turned congested (overload
   queue), an SLO breach, an approval backlog (20 waiting or one older than 30 minutes), an erasure
-  that failed or only partly succeeded, and a compliance policy that became invalid. A sink may
+  that failed or only partly succeeded, a compliance policy that became invalid, and a framework
+  control that fell to not-satisfied during continuous control monitoring (cooldown per
+  framework and control; recovery is silent — the `atf_compliance_control_status` gauge shows it), and an optimizer
+  recommendation that waits for a human (`optimizer_recommendation`, severity `info`, one per run).
+  A sink may
   limit itself to event types and a minimum severity and sets its own cooldown (default 15
   minutes per event type and subject). Payloads carry identifiers and numbers only; content-like
-  fields are dropped and the rest is redacted like log output. There is no e-mail sink, as the
-  runtime ships no SMTP client. Without `ALERT_SINKS` nothing is sent beyond today's
+  fields are dropped and the rest is redacted like log output. An e-mail sink sends plain
+  text through your SMTP relay:
+  `{"type":"email","url":"smtp://user:password@mail.example.org:587","from":"atf@example.org","to":["ops@example.org"],"events":["optimizer_recommendation"]}`.
+  `smtp://` upgrades with STARTTLS, `smtps://` uses TLS from the start, and special characters in
+  the login are percent-encoded. The certificate is always verified. A relay without TLS needs
+  `"allowPlaintext": true` and no login. The relay is subject to the egress policy, so an internal
+  one must be listed in `EGRESS_ALLOW_PRIVATE_HOSTS`. A temporary failure is retried after one and
+  after ten minutes; pending retries do not survive a restart. `ALERT_SINKS_FILE` keeps the
+  password out of the environment. Without `ALERT_SINKS` nothing is sent beyond today's
   `SLO_ALERT_WEBHOOK_URL` and `BUDGET_ALERT_WEBHOOK_URL`, which keep working unchanged.
 - **Batch API (experimental).** With `BATCH_API_ENABLED=true` the OpenAI-compatible `/v1/files`
   and `/v1/batches` accept a JSONL file of `POST /v1/chat/completions` requests (up to 1000 lines,
@@ -1191,7 +1313,12 @@ settings are listed in [CONFIGURATION.md](CONFIGURATION.md) under `ROCKETCHAT_*`
 
 - **OpenTelemetry traces** and **Prometheus metrics**, with metrics endpoint authentication
   controlled separately from the API (`METRICS_ENABLED`, `METRICS_AUTH`,
-  `OTEL_EXPORTER_OTLP_ENDPOINT`).
+  `OTEL_EXPORTER_OTLP_ENDPOINT`). Traces follow the OpenTelemetry GenAI conventions
+  ([ADR 0076](adr/0076-agent-and-tool-spans-after-the-opentelemetry-genai-conventions.md)):
+  `invoke_workflow`/`invoke_agent`/`chat`/`execute_tool` on the Runtime, `tools/call` on the
+  Search MCP server, with a tool-outcome attribute and no prompt, response or tool content in
+  any span — off by default (`TRACING_ENABLED`), zero cost when off.
+  [METRICS-AND-RETENTION.md](METRICS-AND-RETENTION.md#traces-in-genai-aware-backends).
 - **Structured logs** with redaction of configured fields.
 - **Debug traces.** Per-execution traces including the resolved flow version, node timings,
   model calls, and policy decisions, with per-field text budgets so a trace cannot grow
@@ -1365,6 +1492,16 @@ rests on application code alone), warn for a verified single-tenant database.
 Present once the approver-rule startup scan has run: it judges every declared approver rule
 against this deployment (verifiable approvers, `min>1` without a shared store, …).
 All enforceable → ok; findings to review → warn; a rule that cannot be enforced → fail.
+
+#### Check: information_flow
+
+Present once the bootstrap wires the IFC facts (ADR 0077, WS23-T13). Reports the
+effective `informationFlow.enforcement` mode of the compliance policy and the
+flows the load gate currently refuses: `enforce` with no refusals → ok; `off` or
+`warn` → warn (the static information-flow proof is not enforced at load);
+refusals under `enforce` → warn naming the count (those flows already fail the
+critical `flow_load` check, so this check stays `medium` — one incident moves
+the score once, not twice).
 
 #### Check: sandbox
 

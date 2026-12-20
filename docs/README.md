@@ -84,9 +84,11 @@ Shared implementation packages: [canonical JSON](../packages/canonical-json/READ
 | [runbooks/scaling.md](runbooks/scaling.md) | Per-service sizing, queue-depth scaling, anti-patterns |
 | [runbooks/redis-outage.md](runbooks/redis-outage.md) | Per-service behaviour, alerting and recovery during a Redis outage |
 | [runbooks/transaction-token-rotation.md](runbooks/transaction-token-rotation.md) | Sequenced transaction-token rotation across Runtime, Gate and Search |
+| [runbooks/evidence-pq-key.md](runbooks/evidence-pq-key.md) | Generating, verifying and rotating the post-quantum evidence key `EVIDENCE_PQ_SIGNING_KEY` (ADR 0080) |
 | [runbooks/approval-token-rotation.md](runbooks/approval-token-rotation.md) | Gate approval-token HMAC→EdDSA migration and signing-key rotation (ADR-0045) |
 | [runbooks/workload-identity.md](runbooks/workload-identity.md) | SPIFFE/mTLS trust domain, SVID and CA rotation, sender-bound tokens, failure modes (ADR-0070) |
 | [runbooks/running-your-own-tsa.md](runbooks/running-your-own-tsa.md) | Operating a self-run RFC 3161 TSA (OpenSSL `ts`) and what it does — and does not — prove (ADR 0068) |
+| [runbooks/reference-measurements.md](runbooks/reference-measurements.md) | Measuring each "Not measured" row of `BENCHMARKS.md`: command, duration, output path, anonymisation (ADR 0074) |
 
 ## Architecture decisions
 

@@ -89,12 +89,34 @@ async function tempDir(): Promise<string> {
 }
 
 /** Serve one trace per execution id; unknown ids answer 404 like the runtime. */
-function serveTraces(traces: Map<string, FakeTrace>, ratings: unknown[] = []): string {
+interface FakeAttribution {
+  execution_id: string;
+  class: string;
+  flow_id?: string;
+  evidence?: Array<{ nodeId?: string; signal: string; detail: string }>;
+}
+
+function serveTraces(
+  traces: Map<string, FakeTrace>,
+  ratings: unknown[] = [],
+  attributions: FakeAttribution[] = [],
+): string {
   const server = Bun.serve({
     port: 0,
     fetch: (req) => {
       const url = new URL(req.url);
       if (url.pathname === "/optimizer/feedback") return Response.json({ feedback: ratings });
+      if (url.pathname === "/monitoring/failure-attribution") {
+        return Response.json({
+          window: { traces_scanned: attributions.length, candidates: attributions.length, returned: attributions.length, tenant_scoped: false },
+          executions: attributions.map((a) => ({
+            execution_id: a.execution_id,
+            flow_id: a.flow_id ?? "my-flow",
+            attribution: { class: a.class, ruleId: `${a.class}/test`, evidence: a.evidence ?? [] },
+          })),
+          summary: [],
+        });
+      }
       const match = /^\/monitoring\/debug\/(.+)$/.exec(url.pathname);
       const id = match?.[1] !== undefined ? decodeURIComponent(match[1]) : "";
       const trace = traces.get(id);
@@ -434,5 +456,232 @@ describe("cli.ts bench capture --rejected", () => {
     );
     const ready = await release();
     expect(ready.stderr).not.toContain("not ready");
+  });
+});
+
+describe("cli.ts bench capture --from-attribution (WS25-T08)", () => {
+  const looping = (id: string, over: object = {}): FakeTrace =>
+    ({
+      ...fakeTrace(id),
+      nodes: [
+        {
+          node_id: "agent",
+          node_type: "llm",
+          status: "error",
+          started_at: "2026-10-20T10:00:00.000Z",
+          finished_at: "2026-10-20T10:00:04.000Z",
+          duration_ms: 4000,
+          input_messages: [],
+          tool_calls: [
+            { id: "t1", name: "crm/lookup", arguments: {}, result: null, is_error: false, called_at: "2026-10-20T10:00:01.000Z" },
+            { id: "t2", name: "crm/lookup", arguments: {}, result: null, is_error: false, called_at: "2026-10-20T10:00:02.000Z" },
+          ],
+          diagnostics: [{ at: "2026-10-20T10:00:03.000Z", level: "warn", code: "tool_loop_blocked", message: "loop" }],
+        },
+      ],
+      ...over,
+    }) as FakeTrace;
+
+  it("captures the executions of one class with targeted assertions", async () => {
+    const server = serveTraces(
+      new Map([
+        ["e1", looping("e1")],
+        ["e2", looping("e2", { input_messages: [{ role: "user", content: "And the second one" }] })],
+        ["e3", fakeTrace("e3")],
+      ]),
+      [],
+      [
+        { execution_id: "e1", class: "tool_loop" },
+        { execution_id: "e2", class: "tool_loop" },
+        { execution_id: "e3", class: "policy_block" },
+      ],
+    );
+    const dir = await tempDir();
+    const out = join(dir, "my-flow.bench.yaml");
+    const { exitCode } = await runCli([
+      "bench", "capture", "--server", server,
+      "--from-attribution", "tool_loop", "--out", out,
+    ]);
+    expect(exitCode).toBe(0);
+    const { cases } = parseYaml(await readFile(out, "utf8")) as { cases: Array<{ id: string; assert?: unknown[] }> };
+    expect(cases.map((c) => c.id)).toEqual(["captured-e1", "captured-e2"]);
+    expect(JSON.stringify(cases[0]?.assert)).toContain('"max":2');
+    expect(JSON.stringify(cases[0]?.assert)).toContain("tool_loop_blocked");
+  });
+
+  it("skips ids already in the file and honours --limit", async () => {
+    const attributions = [
+      { execution_id: "e1", class: "tool_loop" },
+      { execution_id: "e2", class: "tool_loop" },
+      { execution_id: "e3", class: "tool_loop" },
+    ];
+    const traces = new Map<string, FakeTrace>([
+      ["e1", looping("e1")],
+      ["e2", looping("e2", { input_messages: [{ role: "user", content: "second" }] })],
+      ["e3", looping("e3", { input_messages: [{ role: "user", content: "third" }] })],
+    ]);
+    const server = serveTraces(traces, [], attributions);
+    const dir = await tempDir();
+    const out = join(dir, "my-flow.bench.yaml");
+    const first = await runCli([
+      "bench", "capture", "--server", server,
+      "--from-attribution", "tool_loop", "--limit", "1", "--out", out,
+    ]);
+    expect(first.exitCode).toBe(0);
+    const { cases } = parseYaml(await readFile(out, "utf8")) as { cases: Array<{ id: string }> };
+    expect(cases.map((c) => c.id)).toEqual(["captured-e1"]);
+
+    const again = await runCli([
+      "bench", "capture", "--server", server,
+      "--from-attribution", "tool_loop", "--out", out, "--append",
+    ]);
+    expect(again.exitCode).toBe(0);
+    const extended = parseYaml(await readFile(out, "utf8")) as { cases: Array<{ id: string }> };
+    // e1 is known and skipped; e2 and e3 follow.
+    expect(extended.cases.map((c) => c.id)).toEqual(["captured-e1", "captured-e2", "captured-e3"]);
+  });
+
+  it("says so when nothing new is attributed to the class", async () => {
+    const server = serveTraces(new Map(), [], [{ execution_id: "e9", class: "policy_block" }]);
+    const dir = await tempDir();
+    const { exitCode, stdout } = await runCli([
+      "bench", "capture", "--server", server,
+      "--from-attribution", "tool_loop", "--out", join(dir, "my-flow.bench.yaml"),
+    ]);
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain("No new executions attributed to");
+    expect(stdout).toContain("tool_loop");
+  });
+
+  it("refuses an unknown class and a second mode, naming what it knows", async () => {
+    const server = serveTraces(new Map());
+    const dir = await tempDir();
+    const unknown = await runCli([
+      "bench", "capture", "--server", server,
+      "--from-attribution", "halluzination", "--out", join(dir, "a.bench.yaml"),
+    ]);
+    expect(unknown.exitCode).toBe(1);
+    expect(unknown.stderr).toContain("--from-attribution expects one of");
+    expect(unknown.stderr).toContain("tool_loop");
+    expect(unknown.stderr).not.toContain("unknown,");
+
+    const combined = await runCli([
+      "bench", "capture", "--server", server,
+      "--from-attribution", "tool_loop", "--execution", "e1", "--out", join(dir, "b.bench.yaml"),
+    ]);
+    expect(combined.exitCode).toBe(1);
+    expect(combined.stderr).toContain("exactly one of");
+  });
+
+  it("skips a personal-data execution instead of aborting the batch", async () => {
+    const server = serveTraces(
+      new Map([
+        ["e1", looping("e1", { input_messages: [{ role: "user", content: "mail john@example.com" }] })],
+        ["e2", looping("e2", { input_messages: [{ role: "user", content: "the normal one" }] })],
+      ]),
+      [],
+      [
+        { execution_id: "e1", class: "tool_loop" },
+        { execution_id: "e2", class: "tool_loop" },
+      ],
+    );
+    const dir = await tempDir();
+    const out = join(dir, "my-flow.bench.yaml");
+    const { exitCode, stderr } = await runCli([
+      "bench", "capture", "--server", server,
+      "--from-attribution", "tool_loop", "--out", out,
+    ]);
+    expect(exitCode).toBe(0);
+    expect(stderr).toContain("Skipped execution e1 contains personal data");
+    const { cases } = parseYaml(await readFile(out, "utf8")) as { cases: Array<{ id: string }> };
+    expect(cases.map((c) => c.id)).toEqual(["captured-e2"]);
+  });
+});
+
+describe("cli.ts attribution ticket (WS25-T09)", () => {
+  it("writes the Markdown ticket from the attribution window", async () => {
+    const server = serveTraces(new Map(), [], [
+      {
+        execution_id: "e1",
+        class: "tool_loop",
+        evidence: [{ nodeId: "agent", signal: "tool_loop_blocked", detail: "guard fired" }],
+      },
+      { execution_id: "e2", class: "tool_error" },
+    ]);
+    const dir = await tempDir();
+    const file = join(dir, "ticket.md");
+    const { exitCode } = await runCli([
+      "attribution", "ticket", "--server", server, "--flow", "my-flow", "--ticket", file,
+    ]);
+    expect(exitCode).toBe(0);
+    const text = await readFile(file, "utf8");
+    expect(text).toContain("# Failure attribution: my-flow");
+    expect(text).toContain("## tool_loop — 1 execution");
+    expect(text).toContain("- `tool_loop_blocked` on node `agent` — guard fired _(execution e1)_");
+    expect(text).toContain("Execution ids: `e1`");
+    expect(text).toContain("tune `toolLoopGuard.churnWarnAt`");
+  });
+
+  it("never puts message content in the ticket — the canary stays out", async () => {
+    // The trace of e1 carries the canary in its input message. The ticket is
+    // built from the attribution view only and must not contain it.
+    const canary = "SECRET-CANARY-7731";
+    const server = serveTraces(
+      new Map([["e1", fakeTrace("e1", { input_messages: [{ role: "user", content: `passphrase ${canary} mail jane@example.com` }] })]]),
+      [],
+      [{ execution_id: "e1", class: "tool_loop", evidence: [{ nodeId: "agent", signal: "tool_loop_blocked", detail: "guard fired" }] }],
+    );
+    const dir = await tempDir();
+    const file = join(dir, "ticket.md");
+    const { exitCode } = await runCli([
+      "attribution", "ticket", "--server", server, "--flow", "my-flow", "--ticket", file,
+    ]);
+    expect(exitCode).toBe(0);
+    const text = await readFile(file, "utf8");
+    expect(text).not.toContain(canary);
+    expect(text).not.toContain("jane@example.com");
+    expect(text).toContain("## tool_loop");
+  });
+
+  it("refuses to write when a diagnostic detail carries personal data", async () => {
+    const server = serveTraces(new Map(), [], [
+      {
+        execution_id: "e1",
+        class: "tool_error",
+        evidence: [{ nodeId: "fetch", signal: "tool_execution_failed", detail: "contact jane@example.com now" }],
+      },
+    ]);
+    const dir = await tempDir();
+    const file = join(dir, "ticket.md");
+    const { exitCode, stderr } = await runCli([
+      "attribution", "ticket", "--server", server, "--flow", "my-flow", "--ticket", file,
+    ]);
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("Refusing to write");
+    expect(stderr).toContain("personal data (email)");
+    let written = true;
+    try {
+      await readFile(file, "utf8");
+    } catch {
+      written = false;
+    }
+    expect(written).toBe(false);
+  });
+
+  it("requires --ticket and a single flow", async () => {
+    const server = serveTraces(new Map(), [], [
+      { execution_id: "e1", class: "tool_loop", flow_id: "flow-a" },
+      { execution_id: "e2", class: "tool_loop", flow_id: "flow-b" },
+    ]);
+    const dir = await tempDir();
+    const noTicket = await runCli(["attribution", "ticket", "--server", server]);
+    expect(noTicket.exitCode).toBe(1);
+    expect(noTicket.stderr).toContain("--ticket");
+
+    const twoFlows = await runCli([
+      "attribution", "ticket", "--server", server, "--ticket", join(dir, "t.md"),
+    ]);
+    expect(twoFlows.exitCode).toBe(1);
+    expect(twoFlows.stderr).toContain("pass --flow");
   });
 });

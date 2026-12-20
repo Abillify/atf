@@ -161,10 +161,13 @@ export function evidencePublicKeyFromRaw(publicKeyRaw: Uint8Array): KeyObject {
 
 /**
  * Sign arbitrary evidence bytes (a canonical JSON document, a chain-tip hash,
- * …) with the evidence key. Returns a base64url Ed25519 signature.
+ * …) with the evidence key. Returns a base64url Ed25519 signature. Accepts any
+ * object carrying a private `KeyObject` — the full {@link Ed25519EvidenceKey}
+ * or a lighter holder (an artefact with its own key union) — since only the
+ * private half is used here.
  */
 export function signEvidenceBytes(
-  key: Ed25519EvidenceKey,
+  key: { readonly privateKey: KeyObject },
   data: string | Uint8Array,
 ): string {
   const bytes = typeof data === "string" ? Buffer.from(data, "utf8") : Buffer.from(data);

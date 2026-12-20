@@ -58,6 +58,10 @@ import {
   type Ed25519EvidenceKey,
 } from "../observability/evidence-key.js";
 import {
+  parseEvidencePqSigningKey,
+  type MlDsaEvidenceKey,
+} from "../observability/evidence-key-pq.js";
+import {
   RetentionService,
   subjectUserIds,
   type ErasureSubject,
@@ -128,6 +132,12 @@ export interface ObservabilityResult {
    * `/.well-known/atf-evidence-jwks.json`.
    */
   evidenceKey: Ed25519EvidenceKey | undefined;
+  /**
+   * Parsed post-quantum companion key (`EVIDENCE_PQ_SIGNING_KEY`, ADR 0080)
+   * when configured. Adds the additive `signatures[]` envelope to the artefacts
+   * the Ed25519 evidence key signs; unset leaves them byte-identical.
+   */
+  evidencePqKey: MlDsaEvidenceKey | undefined;
   /**
    * RFC 3161 stamper (ADR 0068). Always present; `enabled` is false
    * without `TSA_URLS`, in which case every call is a no-op returning [].
@@ -376,6 +386,9 @@ export function buildObservability(
   // third-party verifiable via the published JWKS; AUDIT_ANCHOR_SECRET remains
   // the legacy HMAC path.
   const evidenceKey = parseEvidenceSigningKey(config.evidenceSigningKey);
+  // Post-quantum companion (ADR 0080). Parsed once here so the audit anchor
+  // and every consumer share one key; a malformed value fails the start loudly.
+  const evidencePqKey = parseEvidencePqSigningKey(config.evidencePqSigningKey);
   // RFC 3161 stamping (ADR 0068). Disabled without TSA_URLS — the
   // stamper is then a no-op and anchors stay byte-identical to an
   // untimestamped deployment (ADR 0068). Requests go through the Egress_Guard; a
@@ -398,6 +411,7 @@ export function buildObservability(
   });
   const auditAnchor = createAuditAnchorService(auditLog, {
     ...(evidenceKey !== undefined ? { key: evidenceKey } : {}),
+    ...(evidencePqKey !== undefined ? { pqKey: evidencePqKey } : {}),
     ...(config.auditAnchorSecret !== undefined
       ? { secret: config.auditAnchorSecret }
       : {}),
@@ -568,6 +582,7 @@ export function buildObservability(
     auditAnchor,
     auditForwarder,
     evidenceKey,
+    evidencePqKey,
     // Shared with the receipt tree-head sealer: one stamper, both
     // artefact kinds. Disabled (no-op) without TSA_URLS.
     tsaStamper,

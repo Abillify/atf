@@ -22,6 +22,7 @@ import {
   resolveProviderProtocol,
 } from "../config/providers.js";
 import type { CompliancePolicyLoader } from "../compliance/policy-loader.js";
+import type { IfcLoadGate } from "../compliance/ifc/load-gate.js";
 import { evaluatePolicyForModels } from "../compliance/policy-evaluator.js";
 import type { FlowDefinition, LlmConfig } from "../types/flow.js";
 
@@ -139,6 +140,13 @@ export class ExecutionAdmissionService {
       defaultLlm?: LlmConfig;
       fallbackLlm?: LlmConfig;
       fallbackChain?: readonly LlmConfig[];
+      /**
+       * Information-flow gate (ADR 0077). Flow files are refused when they
+       * load; this check covers every other way a definition becomes runnable:
+       * flows published online, canary and A/B versions, Studio test runs and
+       * optimizer variants.
+       */
+      ifcGate?: () => IfcLoadGate | undefined;
     },
   ) {}
 
@@ -166,6 +174,11 @@ export class ExecutionAdmissionService {
         "compliance",
         "Request denied: the compliance policy is invalid and runs are blocked until it is fixed.",
       );
+    }
+
+    const informationFlow = this.opts.ifcGate?.()?.check(flow);
+    if (informationFlow?.blocked === true) {
+      return this.deny(403, "compliance", "Request denied by information-flow policy.");
     }
 
     const llmConfigs = collectExecutionLlmConfigs(flow, this.opts);

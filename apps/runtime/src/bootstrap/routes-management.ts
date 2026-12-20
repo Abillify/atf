@@ -27,10 +27,12 @@ import type { CanaryManager } from "../graph/canary.js";
 import { createErasureOrchestrator } from "../compliance/erasure-orchestrator.js";
 import type { CompliancePolicyLoader } from "../compliance/policy-loader.js";
 import type { CompliancePolicy } from "../compliance/policy-schema.js";
+import type { IfcLoadGateContext } from "../compliance/ifc/load-gate.js";
 import {
   ed25519ReceiptKey,
   hmacReceiptKey,
 } from "../compliance/erasure-receipt.js";
+import { parseEvidencePqSigningKey } from "../observability/evidence-key-pq.js";
 import type { AppConfig } from "../config/index.js";
 import { createEvalCaseStore } from "../eval/eval-case-store.js";
 import { requireExecutionAdmission } from "../graph/execution-admission.js";
@@ -76,6 +78,7 @@ import { createOidcAuthRouter } from "../routes/auth-oidc.js";
 import { createComplianceRouter } from "../routes/compliance.js";
 import { createControlRouter } from "../routes/control.js";
 import { createDebugRouter } from "../routes/debug.js";
+import { createFailureAttributionRouter } from "../routes/failure-attribution.js";
 import { createEvalRouter } from "../routes/eval.js";
 import { createFlowMcpRouter } from "../routes/flow-mcp.js";
 import { createA2aRouter } from "../routes/a2a.js";
@@ -155,7 +158,15 @@ export interface ManagementRouteDeps {
   replayService: EngineResult["replayService"];
   replayStore: EngineResult["replayStore"];
   feedbackStore: EngineResult["feedbackStore"];
+  /**
+   * In-process replay executor, forwarded to the autopilot's canary release
+   * gate (ADR 0012, amendment) so bench cases run against the just-published
+   * candidate. Absent → the gate fails closed (no canary).
+   */
+  benchExecutor?: import("../eval/eval-runner.js").FlowExecutor;
   canaryManager: CanaryManager;
+  /** Resolves the candidate versions `canary.yaml` names; absent without a flow store. */
+  refreshCanaryCandidates?: () => Promise<void>;
   flowOptimizer: EngineResult["flowOptimizer"];
   traceAnalyzer: EngineResult["traceAnalyzer"];
   debugTraceStore: EngineResult["debugTraceStore"];
@@ -163,6 +174,12 @@ export interface ManagementRouteDeps {
   modelQuality: EngineResult["modelQuality"];
   /** Lazy read of the compliance policy for the flows router + simulation. */
   getCompliancePolicy: () => CompliancePolicy | undefined;
+  /**
+   * Live IFC facts snapshot (policy, tool inventory, approval gate, PII
+   * vault, providers) for `GET /admin/flows/:id/ifc-proof` (WS23-T14).
+   * `undefined` while the tool inventory has not loaded yet.
+   */
+  getIfcFacts?: () => IfcLoadGateContext | undefined;
   /** Hands the constructed policy loader back to the composition root. */
   onCompliancePolicyLoader: (loader: CompliancePolicyLoader) => void;
   retentionService: ObservabilityResult["retentionService"];
@@ -193,12 +210,18 @@ export interface ManagementRouteDeps {
    * Latest peer version state for the posture report (ADR 0066 decision 4).
    * Present only when PEER_HEALTH_URLS is configured.
    */
-  peerVersions?: () => { status: "ok" | "warn" | "fail"; details: readonly string[] };
+  peerVersions?: () => {
+    status: "ok" | "warn" | "fail";
+    details: readonly string[];
+  };
   /**
    * Latest peer posture probe state for the posture report's
    * `peer_posture` check. Present only when POSTURE_PEER_URLS is configured.
    */
-  peerPosture?: () => { status: "ok" | "warn" | "fail"; details: readonly string[] };
+  peerPosture?: () => {
+    status: "ok" | "warn" | "fail";
+    details: readonly string[];
+  };
   /**
    * Latest approver-rule scan result for the posture
    * report's `approver_rules` check. Absent = no scan reported.
@@ -267,13 +290,16 @@ export async function registerManagementRoutes(
     replayService,
     replayStore,
     feedbackStore,
+    benchExecutor,
     canaryManager,
+    refreshCanaryCandidates,
     flowOptimizer,
     traceAnalyzer,
     debugTraceStore,
     executionAdmission,
     modelQuality,
     getCompliancePolicy,
+    getIfcFacts,
     onCompliancePolicyLoader,
     retentionService,
     auditAnchor,
@@ -603,14 +629,16 @@ export async function registerManagementRoutes(
   if (
     approvalGate !== undefined ||
     replayService !== undefined ||
-    canaryManager.enabled
+    canaryManager.enabled ||
+    flowOptimizer !== undefined
   ) {
     app.route(
       "/",
       createControlRouter({
         ...(approvalGate !== undefined ? { approvalGate } : {}),
         ...(replayService !== undefined ? { replayService } : {}),
-        ...(canaryManager.enabled ? { canaryManager } : {}),
+        // Always: canary.yaml can appear while the runtime is up.
+        canaryManager,
         authRequired: config.monitoringAuthRequired,
         approvalFrameAncestors:
           (config.approvalFrameAncestors?.length ?? 0) > 0
@@ -627,7 +655,8 @@ export async function registerManagementRoutes(
           config.approvalRequireDifferentApprover ?? false,
         // GET /monitoring/approval-rules: rebuilt per request so
         // a flow reload or tool-authz hot-reload is reflected immediately.
-        approvalRuleReport: () => buildApprovalRuleReport(approvalRuleScanInput()),
+        approvalRuleReport: () =>
+          buildApprovalRuleReport(approvalRuleScanInput()),
         operatorAuth,
         auditLog,
       }),
@@ -820,6 +849,12 @@ export async function registerManagementRoutes(
           } as const)
         : undefined) ??
       hmacReceiptKey(config.auditAnchorSecret);
+    // Post-quantum companion (ADR 0080): when set, Ed25519 erasure receipts
+    // gain the additive signatures[] envelope. Parsed from config here, like
+    // the erasure signing key itself; a malformed key fails the start loudly.
+    const evidencePqKey = parseEvidencePqSigningKey(
+      config.evidencePqSigningKey,
+    );
     const erasureOrchestrator = createErasureOrchestrator({
       retention: retentionService,
       ...(config.erasureTargets !== undefined
@@ -828,7 +863,35 @@ export async function registerManagementRoutes(
       ...(database !== undefined ? { database } : {}),
       ...(logger !== undefined ? { logger } : {}),
       ...(receiptKey !== undefined ? { receiptKey } : {}),
+      ...(evidencePqKey !== undefined ? { receiptPqKey: evidencePqKey } : {}),
     });
+    // OSCAL export facts (WS24-T12, ADR 0078): the same live sources the
+    // posture route uses, so the export can never show a different state
+    // than /monitoring/posture.
+    const { getFlowLoadFailures } =
+      await import("../graph/flow-parser/validate.js");
+    const { ifcEnforcementMode, IFC_LOAD_FAILURE_PREFIX } =
+      await import("../compliance/ifc/load-gate.js");
+    const oscalExport = {
+      config,
+      ...(evidenceKey !== undefined ? { evidenceKey } : {}),
+      flowLoadFailures: () => getFlowLoadFailures().length,
+      informationFlow: () => ({
+        mode: ifcEnforcementMode(compliancePolicyLoader.policy),
+        refusalCount: getFlowLoadFailures().filter((f) =>
+          f.reason.startsWith(IFC_LOAD_FAILURE_PREFIX),
+        ).length,
+      }),
+      ...(deps.peerVersions !== undefined
+        ? { peerVersions: deps.peerVersions }
+        : {}),
+      ...(deps.peerPosture !== undefined
+        ? { peerPosture: deps.peerPosture }
+        : {}),
+      ...(deps.approverRules !== undefined
+        ? { approverRules: deps.approverRules }
+        : {}),
+    };
     app.route(
       "/",
       createComplianceRouter({
@@ -869,6 +932,7 @@ export async function registerManagementRoutes(
               : "all",
           multimodalMode: config.piiVaultMultimodalMode ?? "off",
         },
+        oscalExport,
       }),
     );
     logger.info(
@@ -882,7 +946,35 @@ export async function registerManagementRoutes(
   // module for the canary registrar, judge-model resolution, the
   // red-team-run hook, the `/autopilot/*` router, and the health-signal
   // poller.
-  const { buildAutopilot } = await import("../bootstrap/autopilot.js");
+  const { buildAutopilot, wireCandidateRelease } =
+    await import("../bootstrap/autopilot.js");
+  // Post-quantum companion for the optimizer's release receipts (ADR 0080):
+  // only meaningful with an evidence key — the gate fails closed without one.
+  const autopilotPqKey =
+    evidenceKey !== undefined
+      ? parseEvidencePqSigningKey(config.evidencePqSigningKey)
+      : undefined;
+  if (flowOptimizer !== undefined) {
+    wireCandidateRelease({
+      flowsDir: config.flowsDir,
+      logger,
+      auditLog,
+      canaryManager,
+      flowOptimizer,
+      flowRegistry,
+      ...(refreshCanaryCandidates !== undefined
+        ? { refreshCandidates: refreshCanaryCandidates }
+        : {}),
+      ...(benchExecutor !== undefined ? { benchExecutor } : {}),
+      ...(evidenceKey !== undefined ? { evidenceKey } : {}),
+      // Post-quantum companion for release receipts (ADR 0080): parsed from
+      // config here, like the AI-BOM's key. Only takes effect alongside an
+      // evidence key; a malformed value fails the start loudly.
+      ...(autopilotPqKey !== undefined
+        ? { evidencePqKey: autopilotPqKey }
+        : {}),
+    });
+  }
   await buildAutopilot({
     config,
     app,
@@ -892,7 +984,6 @@ export async function registerManagementRoutes(
     operatorAuth,
     monitoringService,
     modelQuality,
-    canaryManager,
     redTeamEngine,
     flowOptimizer,
     flowStore,
@@ -949,6 +1040,13 @@ export async function registerManagementRoutes(
       });
     }
   }
+  // Post-quantum companion for the AI-BOM (ADR 0080): parsed where the flows
+  // router is wired, like the explain bundle does. Only meaningful with an
+  // evidence key — without one the AI-BOM is unsigned anyway.
+  const flowsPqKey =
+    evidenceKey !== undefined
+      ? parseEvidencePqSigningKey(config.evidencePqSigningKey)
+      : undefined;
   app.route(
     "/",
     createFlowsRouter({
@@ -969,10 +1067,12 @@ export async function registerManagementRoutes(
       auditLog,
       appConfig: config,
       getCompliancePolicy,
+      ...(getIfcFacts !== undefined ? { getIfcFacts } : {}),
       // the AI-BOM `approver-rules` component digests the approver-rule
       // effective resolution — the same view the monitoring report shows.
       getApproverRuleIdentity: () => approverRuleIdentityView(approvalRuleScanInput()),
       ...(evidenceKey !== undefined ? { evidenceKey } : {}),
+      ...(flowsPqKey !== undefined ? { evidencePqKey: flowsPqKey } : {}),
       ...(replayStore !== undefined
         ? {
             simulation: {
@@ -1034,6 +1134,20 @@ export async function registerManagementRoutes(
       operatorAuth,
     }),
   );
+  // Failure attribution over the same debug-trace window (ADR 0079, WS25-T06):
+  // same guard (monitoring:read), tenant-scoped to the caller's verified JWT.
+  // Computed on demand — no store, no table; feedback joins when available.
+  // ?refine=true (WS25-T07) uses the trace analyzer for `unknown` only.
+  app.route(
+    "/",
+    createFailureAttributionRouter({
+      debugStore: debugTraceStore,
+      ...(feedbackStore !== undefined ? { feedbackStore } : {}),
+      ...(traceAnalyzer !== undefined ? { traceAnalyzer } : {}),
+      authRequired: config.monitoringAuthRequired,
+      operatorAuth,
+    }),
+  );
   {
     const { createExplainRouter } = await import("../routes/explain.js");
     // Evidence-bundle signing prefers the Ed25519 evidence key (ADR 0030,
@@ -1043,6 +1157,10 @@ export async function registerManagementRoutes(
     // should not need a second secret just to sign evidence bundles.
     const evidenceBundleSecret =
       config.evidenceBundleSecret ?? config.auditAnchorSecret;
+    const bundlePqKey =
+      evidenceKey !== undefined
+        ? parseEvidencePqSigningKey(config.evidencePqSigningKey)
+        : undefined;
     app.route(
       "/",
       createExplainRouter({
@@ -1061,6 +1179,10 @@ export async function registerManagementRoutes(
           ? { evidenceBundleKey: evidenceKey }
           : {}),
         ...(evidenceBundleSecret !== undefined ? { evidenceBundleSecret } : {}),
+        // Post-quantum companion (ADR 0080): parsed from config here, like the
+        // erasure receipt's key. Only takes effect alongside an Ed25519 bundle
+        // key; a malformed value fails the start loudly.
+        ...(bundlePqKey !== undefined ? { evidenceBundlePqKey: bundlePqKey } : {}),
       }),
     );
     logger.info(
@@ -1276,6 +1398,8 @@ export async function registerManagementRoutes(
     const { createPostureRouter } = await import("../routes/posture.js");
     const { getFlowLoadFailures } =
       await import("../graph/flow-parser/validate.js");
+    const { ifcEnforcementMode, IFC_LOAD_FAILURE_PREFIX } =
+      await import("../compliance/ifc/load-gate.js");
     app.route(
       "/",
       createPostureRouter({
@@ -1284,6 +1408,12 @@ export async function registerManagementRoutes(
         operatorAuth,
         policyLoaded: () => compliancePolicyLoader.hasPolicy,
         flowLoadFailures: () => getFlowLoadFailures().length,
+        informationFlow: () => ({
+          mode: ifcEnforcementMode(compliancePolicyLoader.policy),
+          refusalCount: getFlowLoadFailures().filter((f) =>
+            f.reason.startsWith(IFC_LOAD_FAILURE_PREFIX),
+          ).length,
+        }),
         ...(deps.peerVersions !== undefined
           ? { peerVersions: deps.peerVersions }
           : {}),

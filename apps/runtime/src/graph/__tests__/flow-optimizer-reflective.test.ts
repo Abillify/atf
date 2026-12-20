@@ -15,6 +15,7 @@
  */
 
 import { describe, test, expect } from "bun:test";
+import { acceptCandidates, stagedCandidate } from "./optimizer-release-helpers.js";
 import type { LanguageModel } from "ai";
 import {
   computeParetoFront,
@@ -334,6 +335,7 @@ describe("FlowOptimizer — reflective strategy (T6.1)", () => {
       generatorModel: model,
     });
 
+    acceptCandidates(optimizer);
     const run = await optimizer.run({
       flowId: "test-flow",
       strategy: "reflective",
@@ -344,15 +346,13 @@ describe("FlowOptimizer — reflective strategy (T6.1)", () => {
     });
 
     expect(run.status).toBe("done");
-    expect(run.promotedVariant).toBeDefined();
+    expect(run.candidateVariant).toBeDefined();
     const promoted = run.variants.find(
-      (v) => v.label === run.promotedVariant,
+      (v) => v.label === run.candidateVariant,
     );
     if (promoted === undefined) throw new Error("promoted variant missing");
-    const record = await flowStore.get("test-flow");
-    expect(record?.published?.nodes[0]?.systemPrompt).toBe(
-      promoted.systemPrompt,
-    );
+    const staged = await stagedCandidate(flowStore, run);
+    expect(staged.nodes[0]?.systemPrompt).toBe(promoted.systemPrompt);
   });
 });
 

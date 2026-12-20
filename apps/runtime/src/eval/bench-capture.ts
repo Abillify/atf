@@ -18,10 +18,20 @@
  *    {@link MAX_ASSERTIONS_PER_BENCH_CASE}.
  *  - personal data in the input aborts the capture unless the operator
  *    explicitly opts into raw mode (`--allow-raw`).
+ *
+ * Targeted capture (`fromAttribution`, ADR 0079, WS25-T08): when the case is
+ * captured from a FAILURE attribution the recorded run is the bad example, so
+ * the class-specific assertions come first (never dropped by the assertion
+ * budget) and assert what a fixed run must not repeat — `tool_loop` caps each
+ * tool at the observed call count, every class with a diagnostic signature
+ * asserts `noDiagnostic` for exactly the codes that define it (even ones the
+ * failing run hit), `retrieval_miss` additionally pins that the search tool
+ * was called. The personal-data rules are identical either way.
  */
 import { Document, isMap, isSeq, parseDocument, type YAMLSeq } from "yaml";
 import { findPiiMatches } from "../graph/output-guardrails.js";
 import { REASON_LABEL, type UserVerdict } from "./auto-eval.js";
+import { CLASS_SIGNAL_CODES, type FailureClass } from "./failure-attribution.js";
 import type { DebugTrace } from "../types/debug-trace.js";
 import {
   BENCH_FILE_VERSION,
@@ -71,6 +81,14 @@ export type CaptureOutcome =
   | { ok: true; captured: CapturedBenchCase; warnings: string[] }
   | { ok: false; error: string };
 
+/**
+ * Tool names a `retrieval_miss` case pins with `toolCalled` (ADR 0079:
+ * "search was called"). Heuristic on the name — the runtime has no typed
+ * marker for "this is the search tool"; the attribution's own evidence
+ * (`retrieval/…` calls, `answer_sources_check`) uses the same convention.
+ */
+const RETRIEVAL_TOOL_NAME = /retrieval|search/i;
+
 /** Flatten a trace message's content (plain text or multimodal blocks) to text. */
 function messageText(content: string | unknown[]): string {
   if (typeof content === "string") return content;
@@ -117,6 +135,12 @@ export function captureBenchCase(
     allowRaw?: boolean;
     /** Users rejected the answer: capture what went wrong, not what it did. */
     rejected?: UserVerdict;
+    /**
+     * Targeted capture (WS25-T08): the trace was attributed to this failure
+     * class; add the class's assertions. Ignored when `rejected` is set —
+     * a rejected answer captures the rejection, not a class.
+     */
+    fromAttribution?: FailureClass;
   } = {},
 ): CaptureOutcome {
   const warnings: string[] = [];
@@ -154,9 +178,13 @@ export function captureBenchCase(
   }
 
   const tools = new Set<string>();
+  const toolCounts = new Map<string, number>();
   const observedErrors = new Set<string>();
   for (const node of trace.nodes) {
-    for (const call of node.tool_calls ?? []) tools.add(call.name);
+    for (const call of node.tool_calls ?? []) {
+      tools.add(call.name);
+      toolCounts.set(call.name, (toolCounts.get(call.name) ?? 0) + 1);
+    }
     for (const d of node.diagnostics ?? []) {
       if (d.level === "error") observedErrors.add(d.code);
     }
@@ -185,9 +213,28 @@ export function captureBenchCase(
     };
   }
 
+  const cls = opts.rejected !== undefined ? undefined : opts.fromAttribution;
   const assertions: NonNullable<BenchCase["assert"]> = [];
-  for (const name of [...tools].sort()) assertions.push({ type: "toolCalled", name });
+  // `tool_loop` caps each tool at the observed call count — the recorded
+  // looping run is the ceiling a fixed run must stay under (ADR 0079:
+  // "tool-call ceiling"). For `retrieval_miss` the search call is pinned by
+  // this same loop: the class's evidence guarantees the failing run called a
+  // retrieval/search tool, and no tool name is invented for one it did not.
+  for (const name of [...tools].sort()) {
+    assertions.push(
+      cls === "tool_loop"
+        ? { type: "toolCalled", name, max: toolCounts.get(name) ?? 1 }
+        : { type: "toolCalled", name },
+    );
+  }
   assertions.push({ type: "finishReason", equals: "stop" });
+  if (cls === "retrieval_miss" && ![...tools].some((n) => RETRIEVAL_TOOL_NAME.test(n))) {
+    // The class can also fire on unresolved citation markers alone, where the
+    // failing run recorded no search call. Nothing is invented for it.
+    warnings.push(
+      `execution ${trace.execution_id} was attributed to retrieval_miss but recorded no search tool call — the case cannot pin "search was called"`,
+    );
+  }
   const totalTokens = trace.usage?.total_tokens ?? 0;
   if (totalTokens > 0) {
     assertions.push({ type: "maxTokens", value: Math.ceil(1.5 * totalTokens) });
@@ -198,8 +245,19 @@ export function captureBenchCase(
       assertions.push({ type: "maxLatencyMs", value: Math.ceil(2 * ms) });
     }
   }
+  // Class-defining codes come FIRST (WS25-T08): unlike the generic list they
+  // are asserted even when the failing run hit them — that is the point, the
+  // case fails until the flow is fixed.
+  const assertedCodes = new Set<string>();
+  if (cls !== undefined) {
+    for (const code of CLASS_SIGNAL_CODES[cls] ?? []) {
+      assertedCodes.add(code);
+      assertions.push({ type: "noDiagnostic", code });
+    }
+  }
   for (const code of KNOWN_ERROR_DIAGNOSTIC_CODES) {
     if (assertions.length >= MAX_ASSERTIONS_PER_BENCH_CASE) break;
+    if (assertedCodes.has(code)) continue;
     if (!observedErrors.has(code)) assertions.push({ type: "noDiagnostic", code });
   }
 
@@ -208,7 +266,12 @@ export function captureBenchCase(
     messages,
     assert: assertions,
   };
-  const comment = `captured from execution ${trace.execution_id} at ${new Date().toISOString()}; review the expectations before release`;
+  const comment =
+    cls !== undefined
+      ? `captured from execution ${trace.execution_id} at ${new Date().toISOString()} ` +
+        `(failure class ${cls}): these assertions encode what a fixed run must not repeat — ` +
+        "they fail until the flow is fixed; review the expectations before release"
+      : `captured from execution ${trace.execution_id} at ${new Date().toISOString()}; review the expectations before release`;
   return { ok: true, captured: { benchCase, comment }, warnings };
 }
 

@@ -19,6 +19,9 @@ pnpm-lock.yaml
 !.env.example
 live/
 production/
+# ...but the committed production-profile *example* (reference deployment,
+# ADR 0074) is a deliverable, not an operator's local production config.
+!deploy/examples/production/
 secrets/
 private/
 internal/

@@ -22,7 +22,7 @@
  * metric ({@link textSimilarity}) is pure. No `any` at module boundaries.
  */
 
-import type { ChatMessage } from "../types/openai.js";
+import type { ChatMessage, TokenUsage } from "../types/openai.js";
 import type { Database } from "../db/database.js";
 import type { Logger } from "../observability/logger.js";
 
@@ -394,7 +394,13 @@ export type ReplayExecutor = (
   flowId: string,
   messages: ChatMessage[],
   metadata?: Record<string, unknown>,
-) => Promise<{ text: string }>;
+) => Promise<{
+  text: string;
+  /** Token usage of the run, when the engine reported it. */
+  usage?: TokenUsage;
+  /** Cost of the run in USD, when its models are priced. */
+  cost?: number;
+}>;
 
 export interface ReplayOverrides {
   /** Re-run against a different flow id (e.g. a new version / canary candidate). */

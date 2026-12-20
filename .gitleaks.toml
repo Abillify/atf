@@ -44,4 +44,9 @@ regexes = [
   # integration/system/transaction-eddsa-flow.test.ts).
   '''synthetic-ed25519-placeholder-key''',
   '''integration-test-hs256-secret-0123456789abcdef''',
+  # GPG key fingerprint pinned in .github/workflows/ci.yml (sandbox-gvisor):
+  # it identifies the public gVisor apt archive key (gvisor.dev/archive.key)
+  # and exists precisely so the download can be verified. A fingerprint of a
+  # public key is not a credential (verified by hand, 2026-12).
+  '''6F1DF85E3A71C24918E727D56FC6D554E32BD943''',
 ]

@@ -19,6 +19,7 @@ import {
   verifyFlowAibomSignature,
 } from "../../compliance/aibom.js";
 import { parseEvidenceSigningKey } from "../../observability/evidence-key.js";
+import { parseEvidencePqSigningKey } from "../../observability/evidence-key-pq.js";
 import { computeFlowDigest } from "../../graph/flow-revision.js";
 import type { FlowRegistry } from "../../graph/flow-parser.js";
 import type { FlowDefinition } from "../../types/flow.js";
@@ -27,6 +28,10 @@ import type { AppConfig } from "../../config/index.js";
 const key = parseEvidenceSigningKey(
   Buffer.from(randomBytes(32)).toString("base64"),
 );
+// Fixed ML-DSA-65 seed (bytes 200-i), matching the PQ fixtures elsewhere.
+const PQ_SEED_B64 = Buffer.from(
+  Array.from({ length: 32 }, (_, i) => 200 - i),
+).toString("base64");
 
 const flowWithPrompt = (id: string): FlowDefinition =>
   ({
@@ -140,6 +145,72 @@ describe("GET /admin/flows/:id/aibom", () => {
     const other = parseEvidenceSigningKey(Buffer.from(randomBytes(32)).toString("base64"));
     if (other === undefined) throw new Error("the second signing key failed to parse");
     expect(verifyFlowAibomSignature(doc, other.publicKeyRaw)).toBe(false);
+  });
+
+  test("with the PQ key the served AI-BOM carries both signers (ADR 0080)", async () => {
+    if (key === undefined) throw new Error("the test signing key failed to parse");
+    const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+    if (pqKey === undefined) throw new Error("the test PQ key failed to parse");
+    const flow = flowWithPrompt("aibom-hybrid");
+    const a = app({
+      fileRegistry: registryWithSource(flow, "You answer briefly."),
+      evidenceKey: key,
+      evidencePqKey: pqKey,
+    });
+    const res = await a.request("/admin/flows/aibom-hybrid/aibom");
+    expect(res.status).toBe(200);
+    const doc = (await res.json()) as Record<string, unknown>;
+    expect(FlowAibomSchema.safeParse(doc).success).toBe(true);
+    const signature = doc["signature"] as {
+      signers: Array<{ algorithm: string; keyId: string }>;
+    };
+    expect(signature.signers.map((s) => s.algorithm)).toEqual([
+      "Ed25519",
+      "urn:atf:alg:ml-dsa-65",
+    ]);
+    expect(signature.signers[0]?.keyId).toBe(key.kid);
+    expect(signature.signers[1]?.keyId).toBe(pqKey.kid);
+    expect(
+      verifyFlowAibomSignature(doc, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        requirePq: true,
+      }),
+    ).toBe(true);
+    // Ed25519 alone must not accept a PQ-signed document (fail-closed).
+    expect(verifyFlowAibomSignature(doc, key.publicKeyRaw)).toBe(false);
+    // The content digest is signature-shape independent (ADR-0069 D6).
+    const unsignedApp = app({
+      fileRegistry: registryWithSource(flow, "You answer briefly."),
+      evidenceKey: key,
+    });
+    const unsignedRes = await unsignedApp.request("/admin/flows/aibom-hybrid/aibom");
+    expect(unsignedRes.headers.get("X-AIBOM-Digest")).toBe(
+      res.headers.get("X-AIBOM-Digest"),
+    );
+  });
+
+  test("without the PQ key the served AI-BOM keeps the simple signer", async () => {
+    if (key === undefined) throw new Error("the test signing key failed to parse");
+    const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+    if (pqKey === undefined) throw new Error("the test PQ key failed to parse");
+    const flow = flowWithPrompt("aibom-ed-only");
+    const a = app({
+      fileRegistry: registryWithSource(flow, "You answer briefly."),
+      evidenceKey: key,
+    });
+    const res = await a.request("/admin/flows/aibom-ed-only/aibom");
+    const doc = (await res.json()) as Record<string, unknown>;
+    const signature = doc["signature"] as Record<string, unknown>;
+    expect(signature.algorithm).toBe("Ed25519");
+    expect(signature.signers).toBeUndefined();
+    expect(verifyFlowAibomSignature(doc, key.publicKeyRaw)).toBe(true);
+    // requirePq fails: no PQ signer present.
+    expect(
+      verifyFlowAibomSignature(doc, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        requirePq: true,
+      }),
+    ).toBe(false);
   });
 
   test("serves an unsigned document when no evidence key is configured", async () => {

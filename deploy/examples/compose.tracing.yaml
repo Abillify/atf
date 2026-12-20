@@ -1,0 +1,67 @@
+# Optional overlay: export OTel traces from the Runtime, Search and Extract to
+# a local OpenTelemetry Collector, and print every span to the collector's log.
+# This is the smallest setup that shows the GenAI span tree of ADR 0076 —
+# `invoke_workflow` → `invoke_agent` → `chat`/`execute_tool` on the Runtime,
+# `tools/call` on the Search MCP server — without any tracing backend. Apply it
+# on top of `compose.yaml` (and optionally `compose.images.yaml`):
+#
+#   docker compose --env-file .env.example -f compose.yaml \
+#     -f compose.tracing.yaml up -d --wait
+#   # run something, then read the spans:
+#   docker logs atf-quickstart-otel-collector-1
+#
+# The collector config is `otel-collector.yaml` (next to this file); it uses the
+# `debug` exporter, so spans land in the collector's stdout rather than a store.
+# Point the services at a real collector by changing the endpoint below.
+#
+# Why the endpoint is a full path: the ATF services POST OTLP/HTTP JSON to the
+# exact `OTEL_EXPORTER_OTLP_ENDPOINT` they are given and do not append
+# `/v1/traces` themselves, so the value must include it. `TRACING_ENABLED=true`
+# with no endpoint is valid too — the services then log one compact line per
+# span instead of exporting, which is the zero-dependency way to see the tree.
+#
+# Content never leaves a service in a span: ATF writes no prompt, response,
+# tool argument or tool result into any span or span event (ADR 0076 §3), so
+# the collector log carries only names, attributes and timings.
+services:
+  otel-collector:
+    # Pinned to a digest like the other third-party images here: an unpinned
+    # tag would let an unrelated upstream move under a debugging session.
+    image: otel/opentelemetry-collector:0.167.0@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    restart: unless-stopped
+
+  runtime:
+    environment:
+      TRACING_ENABLED: "true"
+      OTEL_SERVICE_NAME: atf-runtime
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
+      # The Runtime's OTLP export goes through the Egress Guard, which blocks
+      # private addresses by default — and the collector resolves to one on the
+      # compose network. Compose merges an overlay's environment per key, so
+      # this one key replaces the base value outright: the list repeats the
+      # base entries (model-mock, gate, search) and adds the collector.
+      EGRESS_ALLOW_PRIVATE_HOSTS: model-mock,gate,search,otel-collector
+    depends_on:
+      otel-collector:
+        condition: service_started
+
+  search:
+    environment:
+      TRACING_ENABLED: "true"
+      OTEL_SERVICE_NAME: atf-search
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
+    depends_on:
+      otel-collector:
+        condition: service_started
+
+  extract:
+    environment:
+      TRACING_ENABLED: "true"
+      OTEL_SERVICE_NAME: atf-extract
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
+    depends_on:
+      otel-collector:
+        condition: service_started

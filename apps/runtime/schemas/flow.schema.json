@@ -851,6 +851,41 @@
         "type": "string"
       },
       "additionalProperties": {}
+    },
+    "extends": {
+      "type": "object",
+      "properties": {
+        "template": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9._-]*@\\S+$"
+        },
+        "params": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "template"
+      ],
+      "additionalProperties": false,
+      "description": "Template reference (ADR 0075): `\"<template-id>@<version-range>\"` plus `params` for the template's declared parameters. The loader expands the template into this flow before validation; the file itself keeps no nodes from it."
+    },
+    "patches": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      },
+      "description": "Per-node patches over the expanded template: `{ <nodeId>: <partial node> }`, deep-merged into the expanded node (objects merge, arrays replace, `null` deletes a key); an unknown node id is a load error. Same shape as `metadata.$include.patches`; only meaningful next to `extends`."
     }
   },
   "required": [
@@ -1060,9 +1095,14 @@
           ]
         }
       }
+    },
+    {
+      "required": [
+        "extends"
+      ]
     }
   ],
   "$id": "https://aiperator.dev/schemas/flow.schema.json",
   "title": "aiperator Flow Definition",
-  "description": "Structural schema for aiperator flow YAML/JSON files (flows/*.yaml). Generated from the Zod FlowDefinitionSchema — do not edit by hand; run `bun run scripts/export-flow-schema.ts`. Cross-field validation (node type/config compatibility, override well-formedness, edge reference integrity) is enforced at runtime, not by this schema — use `bun run scripts/cli.ts validate <file>` for full validation."
+  "description": "Structural schema for aiperator flow YAML/JSON files (flows/*.yaml), including template-instance files (`extends`/`patches`, ADR 0075). Generated from the Zod FlowDefinitionSchema — do not edit by hand; run `bun run flow-reference`. Cross-field validation (node type/config compatibility, override well-formedness, edge reference integrity, template expansion) is enforced at runtime, not by this schema — use `bun run scripts/cli.ts validate <file>` for full validation."
 }

@@ -303,6 +303,10 @@ export function createApp(
           redisUrl: config.rateLimitRedisUrl,
           onError: (err) =>
             logger.warn({ error: String(err) }, "DPoP replay store error"),
+          // Resolve `redis` from this app's node_modules — the kit's own
+          // bare import fails in images where dependencies live under
+          // apps/search (ERR_MODULE_NOT_FOUND).
+          importRedis: () => import("redis"),
         })
       : createMemoryDpopReplayCache();
 
@@ -1122,6 +1126,9 @@ export function createApp(
     },
     authzEnforcement: config.authzEnforcement,
     ...(invocationLedger !== undefined ? { invocationLedger } : {}),
+    // WS-22-T10 (ADR 0076): server-side execute_tool spans per MCP tool call,
+    // parented to the HTTP server span via the trace-context store.
+    tracer,
   };
   const mcpHandlers = createMcpHandlers(mcpOptions);
   const mcp2026Handlers = createMcp2026Handlers(mcpOptions, config.mcp2026Path);

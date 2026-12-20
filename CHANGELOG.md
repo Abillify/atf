@@ -18,6 +18,434 @@ releases:
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-20
+
+### Added
+
+- **Runtime** (ADR 0012, amendment): the self-optimizing loop optimizes under
+  governance (WS-26). An optimizer run can opt into multi-objective selection
+  (`objectives: ["quality", "cost", "latency"]`): every candidate — the baseline
+  included — is scored on a three-dimensional vector (mean judge score, mean cost,
+  nearest-rank p95 latency), the run records the Pareto front and a full result
+  table (`paretoTable`: candidate, quality, cost, latency, dominated), and the
+  winner is the front candidate with the highest sum of quality gain and relative
+  cost and latency savings against the baseline; `qualityTolerance` (default 0)
+  filters candidates whose quality falls below the baseline first, and
+  `"baseline"` winning means "change nothing". Field search
+  gained compound candidates (`compound: { maxFields }`): multi-node candidates
+  composed from the best single-field winners, one whitelisted field per node,
+  recorded as one `metadata.$include.patches` patch; and attribution steering
+  (`targetFromAttribution: true`), which restricts the grid to the fields the
+  dominant WS-25 failure class of the flow maps to. A winning candidate
+  is stored as an unpublished version; a release gate runs the flow's bench file
+  against it and, on a pass, issues an Ed25519-signed release receipt
+  under `<FLOWS_DIR>/receipts/` — the CLI receipt extended with the winner's
+  objective vector, the parent revision digest and the patch; the `canary.yaml`
+  entry carries the receipt id and a canary rollback records an audit event
+  naming the reason and the receipt. Fail closed: a missing `EVIDENCE_SIGNING_KEY`,
+  a missing or invalid bench file, or a failing threshold means no canary and no
+  change for users, with the reason recorded on the run.
+  Experimental ([STABILITY.md](docs/STABILITY.md#experimental)).
+- **Runtime** (central alerting): `ALERT_SINKS` can send e-mail
+  (`"type": "email"`) through an SMTP relay, with STARTTLS or TLS, a verified
+  certificate and the egress policy. `ALERT_SINKS_FILE` reads the value from a
+  file. The new event `optimizer_recommendation` reports every optimizer run with
+  a winner, because publishing it is always a human decision; the run carries the
+  winner as `recommendedVariant` and Control marks it.
+- **Runtime** (ADR 0079): automatic failure attribution over the debug-trace
+  window (WS-25). `GET /monitoring/failure-attribution` classifies resident
+  executions into ten failure classes (`tool_loop`, `context_truncation`,
+  `retrieval_miss`, `tool_error`, `policy_block`, `budget_exhausted`,
+  `model_failure`, `hallucination`, `intent_mismatch`, `unknown`) with a
+  deterministic, priority-ordered rule engine over trace metadata —
+  diagnostics codes, tool-call repetition, finish reasons, user ratings —
+  never over message content; every class carries evidence (node, signal,
+  detail), and an attribution without evidence does not exist. The response
+  aggregates per flow and node, and an optional advisory LLM refinement
+  (`refine: "llm"`, off by default) proposes a class for `unknown` executions
+  from metadata only — its hint never replaces the rule verdict.
+  `bun run scripts/cli.ts bench capture --from-attribution <class>` turns the
+  attributed executions into bench cases (the loop-guard assertion is set to
+  the observed call count, nothing is invented), and
+  `bun run scripts/cli.ts attribution ticket --ticket <file.md>` renders a
+  Markdown work item — classes by frequency, affected nodes, evidence,
+  execution ids and the optimizer fields a fix would touch — scanned for
+  personal data, refusing to render on a hit. No GitHub or Jira integration:
+  the ticket is text the operator files where the team tracks work.
+  Experimental ([STABILITY.md](docs/STABILITY.md#experimental)).
+- **Runtime** (ADR 0077): static information-flow verification now guards the
+  running deployment, not just the pre-deploy proof. With
+  `informationFlow.enforcement` in `compliance-policy.yaml`, every flow is
+  analysed as it loads (same `proveFlow` analysis as `flows prove-flow`, so
+  the verdicts cannot drift): `warn` logs violating flows and registers them,
+  `enforce` refuses them — they land in the flow-load-failure ledger like any
+  other load error, so `/health/ready` reports `flow_load: degraded` and the
+  flow is never executable. The check runs against the live deployment facts
+  (the MCP tool inventory, the approval-gate state, the PII-vault and
+  provider configuration); a proof that releases classes through approval
+  rules is refused under `enforce` while the approval gate is inactive. A
+  policy hot-reload re-checks every flow, and a flow that was registered
+  under a looser policy is un-registered when the policy tightens. Online
+  flows are refused at publish, rollback and simulation
+  (`information_flow_violation`), and execution admission refuses every other
+  violating definition: canary and A/B versions, Studio test runs, optimizer
+  variants. Default `off` — no behaviour change without the policy field.
+- **Runtime** (ADR 0077, amendment): the proof covers every model a node can
+  call (classifier, plan, agent harness, pools, cascades, plugin node types)
+  and the deployment's `DEFAULT_LLM`, `FALLBACK_LLM` and `FALLBACK_CHAIN`,
+  which `flows prove-flow` reads from the environment. It also follows the
+  edges a flow file does not draw (parallel retrieval, harness targets,
+  fallback nodes, loops) and collections read through tools. Before, such
+  flows could be reported as `holds` although a forbidden class reached a sink.
+- **Runtime** (ADR 0077): the governance posture report gains the
+  `information_flow` check (WS23-T13): ok under `enforce` with no refusals,
+  warn for `off`/`warn` modes or while the load gate refuses flows. Scored
+  `medium` on purpose — a refused flow already fails the critical `flow_load`
+  check, so one incident moves the score once, not twice.
+- **Runtime** (ADR 0077): `GET /admin/flows/:id/ifc-proof` (WS23-T14) serves
+  the `atf.ifc-proof/1` document for the flow revision the runtime executes
+  (published > draft > file), computed from the same live facts the load gate
+  uses (policy, tool inventory, approval patterns, PII vault, providers) via
+  the shared `proveFlowFromContext` — served proof and load-time verdict
+  cannot drift. Signed with the Ed25519 evidence key when configured; the
+  stable content digest is returned in `X-IFC-Proof-Digest` (mirrors
+  `X-AIBOM-Digest`). Admin scope like `aibom`; 501 while the tool inventory
+  has not loaded rather than proving against a guessed inventory.
+- **Control** (ADR 0077): the flows page shows the information-flow proof
+  (WS23-T15). A per-row IFC button (same `flows:write` admin gate as AI-BOM)
+  opens a dialog with the verdict, forbidden classes, the flow/policy/tool
+  digests, the sink table with witness paths and declassifications, the
+  assumptions and runtime preconditions, and the signing state. The runtime's
+  error message (e.g. the 501 while the tool inventory loads) is surfaced as
+  written.
+- **Runtime** (ADR 0077): `scripts/ifc-bench.ts` measures the analysis over
+  all shipped example flows (WS23-T16). Slowest median 0.056 ms against the
+  < 1 s per-flow target — the proof cannot be a load-time bottleneck at this
+  scale. Numbers and raw JSON: `docs/BENCHMARKS.md`
+  ("Results: static information-flow analysis").
+- **Deploy** (ADR 0074): `deploy/examples/production/atf.yaml` is a
+  production-profile example manifest — OIDC on every edge, multi-tenancy
+  with the separate RLS operator connections (ADR 0061), secrets only as
+  `file:` references, EdDSA transaction tokens, gVisor sandboxing and an
+  approval-governed Gate (`gate/config.yaml`). A test renders it with
+  synthetic `example.test` keys and runs the manifest doctor over every
+  rendered env file: zero fatal rows, and removing the evidence key produces
+  at least one. The README names every secret and how to generate it.
+- **Runtime / tooling** (ADR 0074): `bun run reference:pack`
+  (`scripts/reference-pack.ts`) collects a reference evidence pack from a
+  running Runtime — posture report, compliance dossier, per-flow AI-BOMs, and
+  the `/health` version/compatibility info — and writes it with an Ed25519
+  signed manifest (`atf.reference-pack/1`) built by the new pure module
+  `apps/runtime/src/compliance/reference-pack.ts`. Parts the server answers
+  404 for are recorded as `missing`, never fatal; the signing key is read from
+  `--signing-key-file` and never logged. `atf-verify --reference-pack <dir>`
+  verifies a pack offline: the manifest signature against `--jwks`, the hash
+  of every file the manifest lists, and `postureScore >= --min-score`
+  (default 0; the reference run uses 90). Tampered, absent or mis-signed
+  packs and missed thresholds exit 1; unreadable packs exit 2.
+- **Tooling** (ADR 0074): `scripts/eval/answers.ts` already asked a running
+  Runtime the questions of a golden set; it now also writes
+  `<out>.<label>.answers.json` — the `{ "<id>": "<answer>" }` map
+  `groundedness.ts --answers` reads — so one live run feeds groundedness
+  scoring without a second pass. Replies that errored stay out of the map
+  and surface as missing answers there, never as empty ones.
+- **Tooling** (ADR 0074): `scripts/load/run.ts` is an open-loop load runner
+  for a running Runtime — `--server`, `--model`, `--rps`, `--duration`,
+  `--concurrency` — reporting p50/p95/p99 latency, the error rate and token
+  totals as JSON under `reports/load/` (gitignored). A saturated concurrency
+  cap drops a scheduled tick rather than queueing it, so slow responses show
+  up as latency instead of a shifted schedule; the auth token is never
+  written to the report. Against the quickstart model mock it is a function
+  test of the stack, not a measurement.
+- **Deploy** (ADR 0074): `deploy/examples/compose.load.yaml` is a quickstart
+  overlay that runs a second Runtime replica behind a digest-pinned Caddy
+  balancer on port 3010, with the shared Redis multi-replica coordination
+  needs. The replica is an `extends` of the `runtime` service rather than a
+  `deploy.replicas` set because Docker's DNS answers a replica set with one
+  address per lookup, which measured as every request hitting one container.
+  `deploy/examples/Caddyfile.load` is its two-upstream proxy.
+- **CI** (ADR 0074): the `sandbox-gvisor` job verifies the gVisor isolation
+  tier (ADR 0064) on real `runsc` instead of letting its integration test skip
+  in every lane. It installs `runsc` from the official gVisor apt repository —
+  signing-key fingerprint checked against a pinned constant before the key is
+  trusted, package pinned to an exact version from a release date channel —
+  registers it with the Docker daemon, smoke-runs `hello-world` under
+  `--runtime=runsc`, builds the minimal digest-pinned
+  `deploy/examples/Dockerfile.sandbox`, and runs only
+  `docker-backend.gvisor.integration.test.ts`; a skip in the JUnit report
+  fails the job, so green means the tier actually executed. Kata is not
+  covered: its micro-VMs need nested hardware virtualization, which
+  GitHub-hosted runners do not expose (ADR 0074 decision 7).
+- **Runtime** (ADR 0075): flow templates with typed parameters. A template
+  lives under `FLOWS_DIR/templates/` as `<name>.template.yaml` (validated
+  against the new `apps/runtime/schemas/flow-template.schema.json`) and
+  declares typed `params` (`string`, `integer`, `number`, `boolean`,
+  `string[]`, enums via `enum: [...]`) with `required`, `default`, `pattern`,
+  `minimum`/`maximum` and `minLength`/`maxLength` checks. A flow file
+  instantiates it with `extends: { id, version, params }` plus optional
+  top-level `patches` (same shape as `$include.patches`); the loader expands
+  the instance before the normal pipeline, so `flow_digest` covers the
+  expanded definition and a request can never override `params`. Version
+  ranges resolve to the highest matching template, one level of nesting only.
+  Provenance (`template_id`, `template_version`, `template_sha256`) appears
+  in the debug trace and as a `data` component in the flow AI-BOM; template
+  files hot-reload like subflows, and a broken template keeps dependants on
+  their last valid revision. Studio writes to an instance refuse canvas
+  saves that would inline the expansion (409 "edit the template or add a
+  patch") while `params`, `patches` and instance metadata stay editable.
+  `deploy/examples/flows/templates/` ships a `research-assistant` template
+  with two instances. Experimental, off unless a flow uses `extends`
+  (docs/STABILITY.md).
+- **Runtime** (ADR 0075): versioned prompt packages. A package is a folder
+  `FLOWS_DIR/prompts/<name>@<version>/` with a `package.yaml` (`name`,
+  `version`, `description`); flow prompts include its files with
+  `#[[pkg:<name>@<range>/<file>]]` next to the existing `#[[file:…]]`,
+  resolved to the highest matching version. Every included file is recorded
+  with name, version and SHA-256 in the debug trace
+  (`prompt_package_versions`) and in the AI-BOM
+  (`atf:prompt-package:<name>@<version>:<file>`); a missing version, a
+  missing file or a path escaping the package (`../`) fails the flow load.
+- **Runtime / tooling** (ADR 0075): three flow-lint rules make the reuse
+  levers visible — `repeated-tool-args` (an argument pinned on three or
+  more exact `toolArgs` entries of one server belongs in `"<server>/*"`),
+  `repeated-literal` (the same string five or more times in node configs
+  suggests `variables` or template `params`, with the first paths named)
+  and `template-candidate` (two flow files whose normalised nodes match by
+  ≥ 80 % suggest a shared template; the CLI compares up to 50 files well
+  under 2 s). `docs/FLOW-COOKBOOK.md` gained the recipe "From copied flows
+  to a template" walking through the migration with wildcards and
+  `nodeDefaults`.
+- **Runtime** (ADR 0076): every provider call now gets its own `chat <model>`
+  CLIENT child span under the node span, carrying that call's tokens, cache-read
+  tokens, estimated cost and — where the provider path reports them — finish
+  reasons. Previously a node that ran a tool or candidate loop collapsed every
+  call's usage into one node-level sum, so an individual call's latency and cost
+  were invisible. The node-level sums stay exactly as before for the existing
+  dashboards; the per-call spans are additive detail. A span is backdated to the
+  moment its request was reported, so a call reported only once its response is
+  known still shows its real duration; a call that never reported usage is
+  closed at flow end rather than dropped. New module
+  `apps/runtime/src/graph/graph-engine/llm-call-spans.ts`.
+- **Runtime** (ADR 0076): every agent-harness delegation instance now gets a
+  refined `execute_tool delegate` transfer span
+  (`gen_ai.transfer.mode=return_to_caller`,
+  `gen_ai.transfer.target.name=<target>`) under the delegating node span, and
+  the delegated instance's `chat` and `execute_tool` spans parent to it — a
+  nested harness's own delegations nest the same way. The span carries the
+  delegation outcome (`atf.tool.outcome`: `ok`, `error` with the stable code
+  `delegation_failed`, or `policy-denied` for a taint-gate refusal, which
+  stays status-ok); never the task, result or failure message. Previously the
+  instance's spans hung off the target's node span with no indication that
+  they arrived through a delegation. Absent tracing the registry allocates
+  nothing. New module `apps/runtime/src/graph/graph-engine/delegation-spans.ts`.
+- **Runtime** (ADR 0076): the flow span now carries
+  `gen_ai.conversation.id` when the request supplied a conversation
+  (`conversation_id` request parameter or the `x-session-id` header — the same
+  source the gateway session header uses), so external LLM-observability
+  backends can group executions of one conversation into a single thread.
+  Requests without a session emit no attribute: the execution id is not a
+  substitute and stays in `aiperator.execution_id`.
+- **Runtime** (ADR 0076): a flow execution emits at most 2000 child spans
+  (node, `chat`, `execute_tool` and delegation transfer spans together). Past
+  the bound no new spans are created — the tool dispatch or model call itself
+  is never affected — and the flow span carries the number of dropped spans in
+  `atf.spans_dropped`, so a runaway tool loop is visible without flooding the
+  collector.
+- **Search** (ADR 0076): the MCP server now emits a server-side
+  `tools/call <tool>` span per tool dispatch — on both the stateful `/mcp`
+  session transport and the stateless 2026 endpoint, through their one shared
+  registration boundary — following the `mcp.server` convention of
+  ADR 0076 §5 (`mcp.method.name`, `mcp.tool.name`, SERVER kind) rather than a
+  custom `execute_tool` name, so a backend that also sees the Runtime's
+  client-side span counts one tool call, not two. The outcome model is the
+  Runtime's: `atf.tool.outcome` (`ok`, `error`, `policy-denied`,
+  `approval-pending`) and `error.type` only on genuine failures, never the
+  error message. A scope or transaction refusal is `policy-denied` and stays
+  status-ok without `error.type`; the parent is the HTTP server span via the
+  trace-context store, so a direct MCP client joins the caller's trace even
+  without the Runtime in front. With `TRACING_ENABLED=false` the dispatch runs
+  span-less at zero cost. New module `apps/search/src/handlers/mcp-tool-spans.ts`.
+- **Runtime** (ADR 0078): ATF exports its governance state as OSCAL 1.2.3.
+  `GET /admin/compliance/oscal/component-definition` describes the runtime as
+  a component with its mechanisms — the EU AI Act catalog (an ATF-authored
+  mapping of the articles to the posture controls), the vendored official
+  NIST AI RMF catalog and any customer framework declared under
+  `oscal.mappings` in `compliance-policy.yaml` — plus boolean-only
+  configuration facts, never secrets.
+  `GET /admin/compliance/oscal/assessment-results` turns the live governance
+  posture report into observations and per-control findings (a control
+  without assigned checks was not assessed: it gets no finding and is listed
+  under `exclude-controls`),
+  referencing a static assessment plan; both carry an `X-OSCAL-Digest` header
+  over the canonical form so two fetches can be compared. UUIDs are v5 over
+  fixed names, so exports of the same state are diffable. A declared mapping
+  file that is missing or invalid fails the request with
+  `oscal_export_error` rather than silently dropping the framework. The same
+  documents export to files with `bun run scripts/cli.ts compliance oscal
+  --out <dir>`, optionally signing each with a detached Ed25519 sibling
+  (`<name>.json.sig.json`, verifiable with
+  `atf-verify --oscal <file> --sig <sig>`). Admin scope like the rest of
+  `/admin/compliance`; documents validate against the vendored official OSCAL
+  schemas. New modules under `apps/runtime/src/compliance/oscal/`.
+- **Runtime** (ADR 0078): continuous control monitoring now recomputes the
+  governance posture report on a fixed 15-minute cadence
+  (`compliance/posture-monitor.ts`) instead of only on demand, so control
+  drift surfaces without an operator asking. The interval is a constant in
+  code, not a setting — no existing configuration governs local
+  recomputation and the configuration surface stays closed until WS-27
+  (rationale in the ADR). A failed round keeps the previous report and the
+  timer alive; the monitor stops with the runtime's shutdown sequence.
+- **Runtime** (ADR 0078): each monitor round derives the finding status of
+  every framework control (same rule as the OSCAL assessment-results export)
+  and reports transitions: a control whose status changes writes one
+  audit-log entry `compliance.control_status_changed` (framework, control,
+  old and new status) — unchanged rounds write nothing — and the new gauge
+  `atf_compliance_control_status{framework,control}` (1 = satisfied,
+  0 = not-satisfied, not-applicable carries no series) tracks the current
+  state. New module `compliance/control-status.ts`.
+- **Runtime** (ADR 0078): the alerting module gained the matching rule — a
+  framework control that falls to not-satisfied emits the new event type
+  `control_not_satisfied` on the `ALERT_SINKS` dispatcher (warning, cooldown
+  per `framework:control`, identifiers only). Recovery stays silent; the
+  gauge and the audit trail show it. Without `ALERT_SINKS` the rule is a
+  no-op. New module `alerting/control-status-alert.ts`.
+- **Runtime / tooling** (ADR 0080): hybrid post-quantum signatures for
+  long-lived evidence (WS-27). With `EVIDENCE_PQ_SIGNING_KEY` (base64 of a
+  32-byte ML-DSA-65 seed, FIPS 204; experimental), every artefact the Ed25519
+  evidence key signs — audit chain anchors, Evidence Bundles, Erasure
+  Receipts, per-flow AI-BOMs, release receipts, the reference pack, the OSCAL
+  export and the IFC proof — carries a hybrid `signatures[]` envelope: the
+  Ed25519 signature plus an ML-DSA-65 signature over the same bytes, both
+  synchronous `node:crypto`. The evidence JWKS gains an RFC 9964
+  `AKP`/`ML-DSA-65` entry (`kid` = base64url SHA-256 of the raw 1952-byte
+  public key). Verification never downgrades: a PQ entry that is present must
+  verify, and `atf-verify --require-pq` (valid with the eight hybrid modes)
+  refuses an artefact without a valid PQ signature. Off by default — without
+  the key nothing changes, and artefacts signed earlier stay Ed25519-only
+  (protection is forward, history is not re-signed). The posture check
+  `evidence_key` reports the PQ state as information, never as a deduction
+  (rationale in the ADR). Measured on the synchronous path: ~0.14–0.22 ms per
+  hybrid sign, ~0.06–0.12 ms per hybrid verify, +3 309 B per artefact
+  (`scripts/pq-sign-bench.ts`, `docs/BENCHMARKS.md` "Results: hybrid
+  post-quantum signing"). New modules `observability/evidence-key-pq.ts`;
+  key runbook `docs/runbooks/evidence-pq-key.md`.
+  Experimental ([STABILITY.md](docs/STABILITY.md#experimental)).
+
+### Docs
+
+- **Docs** (ADR 0074): `docs/runbooks/reference-measurements.md` is the
+  step-by-step procedure for every "Not measured" row of `docs/BENCHMARKS.md`
+  — the command, the expected duration (mock vs. real model, as an order of
+  magnitude), where the JSON lands (`reports/`, gitignored), what to
+  anonymise before publishing, and the `docs/benchmarks/<date>-<sha>/`
+  layout a published artefact must follow. Linked from the "Not measured"
+  section and the runbook index.
+- **Docs** (ADR 0074): `docs/BENCHMARKS.md` gained "Results: reference
+  deployment" — the table every reference measurement lands in, with the
+  evidence-pack manifest digest as a required column, so a published number
+  always names the snapshot it came from. All cells are `TODO(human)` until
+  the reference run verifies; the "Not measured" rows point at the section.
+- **Docs** (ADR 0076): `docs/METRICS-AND-RETENTION.md` has a "Traces in
+  GenAI-aware backends" section — the enablement variables (the endpoint is
+  the full `/v1/traces` URL; enabled without one logs spans instead of
+  exporting), the span tree with the `execute_tool`/`tools/call` naming rule
+  and why counting tool calls must filter one side, the attribute reference
+  (`gen_ai.*`, `mcp.*`, `atf.tool.outcome`, `error.type`,
+  `atf.spans_dropped`), the no-content rule, and the Egress Guard consequence
+  for the Runtime's export. `deploy/examples/compose.tracing.yaml` is a
+  quickstart overlay that runs a digest-pinned OpenTelemetry Collector
+  (`otel-collector.yaml`, OTLP/HTTP on 4318, `debug` exporter) with Runtime,
+  Search and Extract pointed at it, so the span tree prints to one log
+  without a tracing backend; the examples README gained the matching section
+  and `docs/CAPABILITIES.md` names the GenAI conventions under Observability.
+- **Docs** (ADR 0078): `docs/compliance/nist-ai-rmf.md` maps the NIST AI RMF
+  1.0 to ATF mechanisms — all 72 subcategories of the vendored official
+  catalog, 25 supported with the setting and artefact that make each one
+  checkable, 47 named as organisational processes the deploying organisation
+  carries. Subcategory ids are exact (the catalog is vendored verbatim), so
+  the file needs no `TODO(human)` column; it states plainly that the AI RMF
+  is voluntary guidance with no conformity scheme and that ATF claims no
+  conformance. `docs/compliance/README.md` gained the matching Files row and
+  a "Machine-readable: the OSCAL export" section (routes, CLI, detached
+  signatures, continuous monitoring, which frameworks are modeled and why the
+  others are not); `docs/EU-AI-ACT.md` references both, `docs/CAPABILITIES.md`
+  documents the OSCAL export under Compliance and evidence, and the
+  `docs/STABILITY.md` Experimental row now covers the monitor, the audit
+  action, the gauge and the alert type alongside the export.
+
+### Changed
+
+- **Runtime** (ADR 0076): **Breaking** — trace span names follow the
+  OpenTelemetry GenAI conventions (semantic-conventions-genai v0.1.0). The
+  flow span `flow <flowId>` becomes `invoke_workflow <flowId>`; node spans
+  `node <nodeId>` become per-type names: `invoke_agent <flowId>/<nodeId>`
+  (agent-harness, `llm` with tools), `execute_tool <server/tool>` (tool),
+  `retrieval` (retrieval), `plan <nodeId>` (plan), and `<type> <nodeId>` for
+  everything else (`llm` without tools, `classifier`, `router`, …). Dashboards
+  and alert rules that filter on span names must be updated; filtering on
+  `aiperator.flow_id` / `aiperator.node_id` is rename-stable and recommended.
+  Two GenAI attribute changes ship with the same rename: the retired
+  `gen_ai.system` is no longer emitted (`gen_ai.provider.name` carries the
+  value alone, matching semconv v1.45.0), and the cache-token attribute moves
+  to the spec spelling `gen_ai.usage.cache_read.input_tokens` (was
+  `gen_ai.usage.cache_read_input_tokens`).
+  See `docs/UPGRADE.md` ("Trace span names follow the OpenTelemetry GenAI
+  conventions"). No legacy attribute and no feature flag keeps the old names.
+- **Runtime** (ADR 0012, amendment): **Breaking** — the optimizer no longer
+  publishes on its own. `autoPromote` (manual run, scheduler, autopilot) stores
+  the winner as an unpublished version and releases it as a 10 % canary after the
+  signed release gate; only an operator publishes it. Without
+  `EVIDENCE_SIGNING_KEY` or a bench file there is no canary and the run records
+  the reason. Migration 64 adds `autopilot_runs.candidate_version`. See
+  `docs/UPGRADE.md` ("the optimizer releases canaries instead of publishing").
+- **Docs** (ADR 0074, decision D-10): `docs/STABILITY.md` drops the rule that
+  a new experimental feature is accepted only if it replaces one on the list
+  or closes a reported gap — the list stays a promise to decide, new features
+  still arrive experimental and off by default. The rule that a new
+  environment variable needs a reason stays: it is independent of the other
+  and enforced by the release process. The section on leaving the list now
+  names the reference evidence pack as the evidence for criteria 1 and 3.
+- **Toolchain**: the Node.js pin moves to 26.15.1 (`engines.node` is
+  `>=26.15.1 <27`, `.nvmrc`, `.node-version`, CI `NODE_VERSION`); the Control
+  and Outpost images build on `node:26.15.1-alpine`.
+
+### Fixed
+
+- **Runtime**: a canary version (`flow@2` in `canary.yaml`) is now resolved and
+  executed. The runtime only knew published versions, so such an entry never
+  answered a request. If a version cannot be resolved, the stable flow answers.
+- **Runtime**: flow access, approval rules and token limits that name a flow also
+  apply to its canary and A/B versions. They compared the full id before, so a
+  rule for `flow` did not match `flow@2`.
+- **Runtime**: replay runs report token usage and cost. The optimizer's cost
+  objective and the token thresholds of a bench file had no data in production.
+- **Runtime**: an unreadable `canary.yaml` is an error and is no longer
+  overwritten when a canary is registered.
+- **Runtime**: flow template parameters named like a property of
+  `Object.prototype` (`constructor`, `toString`) are treated as unknown unless
+  the template declares them.
+- **Security-kit / Gate / Search / Extract**: the lazy Redis factories
+  (`createLazyRedisDpopReplayCache`, `createLazyRedisRateLimitBackend`) load
+  the `redis` package with a bare dynamic import, which resolves relative to
+  the kit's own source. In the container images — where `bun install --filter`
+  installs app dependencies under the app's `node_modules` — that resolution
+  fails even though `redis` ships in the image, so every DPoP proof
+  verification answered "the \"redis\" package is not installed" and every
+  transaction-enforced tool call failed (prod incident 2026-12-17: all Taiga
+  tool calls on the 0.39.0 Gate). Both factories take an optional
+  `importRedis` loader; the Gate, Search and Extract now pass a thunk defined
+  in their own code so resolution starts at the caller's module URL. The
+  default stays the bare import for single-package installs.
+- **Security-kit**: the Redis DPoP replay cache called `SET` with the option
+  keys `{ nx, px }`. The `redis` package maps the options-object keys onto the
+  command arguments, so the lowercase form is not the NX flag — it is silently
+  dropped, every `SET` overwrote, and the replay cache reported every proof as
+  fresh: replay detection was inactive whenever the Redis backend was in use.
+  The call and the `RedisSetNxClient` shape now use the uppercase `NX`/`PX`
+  the client understands (the Gate's approval and webhook replay stores
+  already did), and the unit-test fake mirrors the real argument mapping
+  instead of ignoring the options.
+
 ## [0.39.0] - 2026-12-16
 
 ### Compatible with
@@ -3786,7 +4214,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.39.0...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.40.0...HEAD
+[0.40.0]: https://github.com/Abillify/atf/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/Abillify/atf/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/Abillify/atf/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/Abillify/atf/compare/v0.36.1...v0.37.0
