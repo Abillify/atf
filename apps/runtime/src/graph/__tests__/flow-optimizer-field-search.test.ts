@@ -344,3 +344,176 @@ describe("FlowOptimizer — bounded field search (T6.2)", () => {
     expect(run.error).toContain("whitelisted field");
   });
 });
+
+describe("FlowOptimizer — compound candidates (WS-26, T04)", () => {
+  /** Judge: the compound wins big, every single-field candidate improves a
+   * little over the baseline, the baseline stays low. */
+  const judgeCompoundWins: Judge = async ({ response }) => {
+    if (response.includes("c-responder+search")) {
+      return { score: 0.9, reasoning: "compound wins" };
+    }
+    if (response.includes("@variant/")) {
+      return { score: 0.3, reasoning: "single improves a little" };
+    }
+    return { score: 0.2, reasoning: "baseline" };
+  };
+
+  test("compound winner spans both nodes and stays inside the budget", async () => {
+    const flowStore = await makeStore();
+    const optimizer = createFlowOptimizer({
+      replayStore: makeReplayStore(snapshots),
+      flowStore,
+      executor: echoingExecutor,
+      judge: judgeCompoundWins,
+      generatorModel: forbiddenModel,
+    });
+
+    const run = await optimizer.run({
+      flowId: "tuned-flow",
+      fieldSearch: true,
+      compound: { maxFields: 2 },
+      fieldSearchMaxCandidates: 6,
+      minSamples: 5,
+    });
+
+    expect(run.status).toBe("done");
+    // Singles + compounds together never exceed the total budget.
+    expect(run.variants.length).toBeLessThanOrEqual(6);
+    const compound = run.variants.find((v) => v.label.startsWith("c-"));
+    if (compound === undefined) throw new Error("expected a compound candidate");
+    expect(compound.label).toBe("c-responder+search");
+    // The compound edit touches exactly the two nodes, one whitelisted field each.
+    const touched = (compound.edit?.nodes ?? []).map((n) => n.nodeId).sort();
+    expect(touched).toEqual(["responder", "search"]);
+    // Winner + patch: one metadata.$include.patches value spanning both nodes.
+    expect(run.fieldSearchWinner).toBe("c-responder+search");
+    expect(run.fieldPatches).toEqual({
+      responder: { config: { maxToolSteps: 2 } },
+      search: { config: { topK: 2 } },
+    });
+    // No field outside the whitelist entered any candidate (single or compound).
+    const whitelist = new Set([
+      "maxToolSteps",
+      "toolResultBudget",
+      "toolLoopGuard",
+      "historyCompression",
+      "topK",
+    ]);
+    for (const v of run.variants) {
+      for (const nodeEdit of v.edit?.nodes ?? []) {
+        for (const key of Object.keys(nodeEdit.configPatch ?? {})) {
+          expect(whitelist.has(key)).toBe(true);
+        }
+      }
+    }
+  });
+
+  test("the compound budget is respected: singles + compounds ≤ max", async () => {
+    const flowStore = await makeStore();
+    const optimizer = createFlowOptimizer({
+      replayStore: makeReplayStore(snapshots),
+      flowStore,
+      executor: echoingExecutor,
+      judge: judgeCompoundWins,
+      generatorModel: forbiddenModel,
+    });
+
+    const run = await optimizer.run({
+      flowId: "tuned-flow",
+      fieldSearch: true,
+      compound: { maxFields: 3 },
+      fieldSearchMaxCandidates: 4,
+      minSamples: 5,
+    });
+
+    expect(run.status).toBe("done");
+    expect(run.variants.length).toBeLessThanOrEqual(4);
+    // With a budget of 4, two singles leave room for the two-node compound.
+    expect(run.variants.some((v) => v.label.startsWith("c-"))).toBe(true);
+  });
+
+  test("a budget fully spent on singles produces no compound", async () => {
+    const flowStore = await makeStore();
+    const optimizer = createFlowOptimizer({
+      replayStore: makeReplayStore(snapshots),
+      flowStore,
+      executor: echoingExecutor,
+      judge: judgeCompoundWins,
+      generatorModel: forbiddenModel,
+    });
+
+    const run = await optimizer.run({
+      flowId: "tuned-flow",
+      fieldSearch: true,
+      compound: { maxFields: 2 },
+      fieldSearchMaxCandidates: 2,
+      minSamples: 5,
+    });
+
+    expect(run.status).toBe("done");
+    expect(run.variants.length).toBeLessThanOrEqual(2);
+    // No evaluation budget left after the singles → no compound candidate.
+    expect(run.variants.some((v) => v.label.startsWith("c-"))).toBe(false);
+  });
+
+  test("compound is off by default — no multi-node candidate appears", async () => {
+    const flowStore = await makeStore();
+    const optimizer = createFlowOptimizer({
+      replayStore: makeReplayStore(snapshots),
+      flowStore,
+      executor: echoingExecutor,
+      judge: judgeCompoundWins,
+      generatorModel: forbiddenModel,
+    });
+
+    const run = await optimizer.run({
+      flowId: "tuned-flow",
+      fieldSearch: true,
+      fieldSearchMaxCandidates: 6,
+      minSamples: 5,
+    });
+
+    expect(run.status).toBe("done");
+    expect(run.variants.some((v) => v.label.startsWith("c-"))).toBe(false);
+  });
+
+  test("a flow with only one optimizable node yields no compound", async () => {
+    const flowStore = new InMemoryFlowStore();
+    const singleNode: FlowDefinition = {
+      id: "one-node",
+      name: "One Node",
+      nodes: [
+        {
+          id: "responder",
+          type: "llm",
+          systemPrompt: "Answer.",
+          config: { maxToolSteps: 4 },
+        },
+      ],
+      edges: [],
+    };
+    await flowStore.saveDraft("one-node", singleNode, "test");
+    await flowStore.publish("one-node", "test");
+    const optimizer = createFlowOptimizer({
+      replayStore: makeReplayStore(
+        snapshots.map((s) => ({ ...s, flowId: "one-node" })),
+      ),
+      flowStore,
+      executor: echoingExecutor,
+      judge: judgeCompoundWins,
+      generatorModel: forbiddenModel,
+    });
+
+    const run = await optimizer.run({
+      flowId: "one-node",
+      fieldSearch: true,
+      compound: { maxFields: 3 },
+      fieldSearchMaxCandidates: 6,
+      minSamples: 5,
+    });
+
+    expect(run.status).toBe("done");
+    // Only one node has a whitelisted field → nothing to combine.
+    expect(run.variants.some((v) => v.label.startsWith("c-"))).toBe(false);
+  });
+});

@@ -15,7 +15,9 @@ import { describe, test, expect } from "bun:test";
 import {
   OPTIMIZABLE_FIELDS,
   planFieldCandidates,
+  planCompoundCandidates,
   includePatchFromEdits,
+  type SingleFieldWinner,
 } from "../field-search.js";
 import type { StructuralEdit } from "../prompt-variant-generator.js";
 import type { FlowDefinition } from "../../types/flow.js";
@@ -282,5 +284,112 @@ describe("includePatchFromEdits — metadata.$include.patches output", () => {
     const patches = includePatchFromEdits(edits);
     expect(patches["n1"]).toEqual({ config: { maxToolSteps: 2 } });
     expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
+  });
+});
+
+describe("planCompoundCandidates — greedy multi-node combinations (WS-26, T04)", () => {
+  function winner(
+    nodeId: string,
+    key: string,
+    to: number,
+    improvement: number,
+  ): SingleFieldWinner {
+    return {
+      nodeId,
+      label: `f-${nodeId}-${key}-${to}`,
+      improvement,
+      edit: {
+        summary: `${nodeId}.${key}: → ${to}`,
+        nodes: [{ nodeId, configPatch: { [key]: to } }],
+      },
+      summary: `${nodeId}.${key}: → ${to}`,
+    };
+  }
+
+  test("two improving winners on different nodes produce one compound", () => {
+    const out = planCompoundCandidates([
+      winner("a", "maxToolSteps", 8, 0.2),
+      winner("b", "topK", 12, 0.1),
+    ]);
+    expect(out).toHaveLength(1);
+    const c = out[0];
+    if (c === undefined) throw new Error("expected a compound candidate");
+    expect(c.label).toBe("c-a+b");
+    expect(c.fieldCount).toBe(2);
+    // The combined edit carries exactly the two whitelisted single-field patches.
+    expect(c.edit.nodes).toEqual([
+      { nodeId: "a", configPatch: { maxToolSteps: 8 } },
+      { nodeId: "b", configPatch: { topK: 12 } },
+    ]);
+    // And it renders as one multi-node $include.patches value.
+    expect(includePatchFromEdits([c.edit])).toEqual({
+      a: { config: { maxToolSteps: 8 } },
+      b: { config: { topK: 12 } },
+    });
+  });
+
+  test("greedy order: strongest improvements first, ladder up to maxFields", () => {
+    const out = planCompoundCandidates(
+      [
+        winner("a", "maxToolSteps", 8, 0.1),
+        winner("b", "topK", 12, 0.3),
+        winner("c", "topK", 20, 0.2),
+      ],
+      { maxFields: 3 },
+    );
+    // Ladder: [b,c] then [b,c,a] — the weakest node joins last.
+    expect(out.map((c) => c.nodeIds)).toEqual([["b", "c"], ["b", "c", "a"]]);
+    expect(out.map((c) => c.fieldCount)).toEqual([2, 3]);
+  });
+
+  test("maxFields caps the compound size", () => {
+    const out = planCompoundCandidates(
+      [
+        winner("a", "maxToolSteps", 8, 0.3),
+        winner("b", "topK", 12, 0.2),
+        winner("c", "topK", 20, 0.1),
+      ],
+      { maxFields: 2 },
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]?.nodeIds).toEqual(["a", "b"]);
+  });
+
+  test("only the best winner per node participates", () => {
+    const out = planCompoundCandidates([
+      winner("a", "maxToolSteps", 8, 0.1),
+      winner("a", "maxToolSteps", 16, 0.4),
+      winner("b", "topK", 12, 0.2),
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0]?.edit.nodes).toEqual([
+      { nodeId: "a", configPatch: { maxToolSteps: 16 } },
+      { nodeId: "b", configPatch: { topK: 12 } },
+    ]);
+  });
+
+  test("non-improving winners are dropped — one improving node yields nothing", () => {
+    expect(
+      planCompoundCandidates([
+        winner("a", "maxToolSteps", 8, 0.2),
+        winner("b", "topK", 12, 0),
+        winner("c", "topK", 20, -0.1),
+      ]),
+    ).toEqual([]);
+    expect(planCompoundCandidates([])).toEqual([]);
+  });
+
+  test("maxCandidates caps the ladder", () => {
+    const out = planCompoundCandidates(
+      [
+        winner("a", "maxToolSteps", 8, 0.4),
+        winner("b", "topK", 12, 0.3),
+        winner("c", "topK", 20, 0.2),
+        winner("d", "topK", 30, 0.1),
+      ],
+      { maxFields: 4, maxCandidates: 1 },
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]?.nodeIds).toEqual(["a", "b"]);
   });
 });

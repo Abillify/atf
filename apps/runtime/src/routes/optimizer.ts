@@ -536,6 +536,28 @@ export function createOptimizerRouter(deps: OptimizerRouterDeps): Hono {
             ),
           }
         : {}),
+      // Compound candidates (WS-26, T04). Only effective together with
+      // fieldSearch; maxFields clamped to 2–8. Default off.
+      ...(body.compound !== null && typeof body.compound === "object"
+        ? {
+            compound: {
+              ...(typeof (body.compound as { maxFields?: unknown }).maxFields ===
+              "number"
+                ? {
+                    maxFields: Math.max(
+                      2,
+                      Math.min(
+                        8,
+                        Math.floor(
+                          (body.compound as { maxFields: number }).maxFields,
+                        ),
+                      ),
+                    ),
+                  }
+                : {}),
+            },
+          }
+        : {}),
       // Multi-objective selection (WS-26, ADR-0012 amendment). Default stays
       // the classic quality-only selection — cost/latency are opt-in per run.
       ...(Array.isArray(body.objectives) &&

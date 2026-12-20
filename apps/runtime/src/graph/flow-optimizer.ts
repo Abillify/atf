@@ -70,7 +70,9 @@ import {
 } from "./trace-analyzer.js";
 import {
   planFieldCandidates,
+  planCompoundCandidates,
   includePatchFromEdits,
+  type SingleFieldWinner,
 } from "./field-search.js";
 import {
   buildObjectiveVector,
@@ -235,6 +237,17 @@ export interface OptimizerConfig {
   fieldSearch?: boolean;
   /** Candidate budget for {@link fieldSearch}. Default 8, max 24. */
   fieldSearchMaxCandidates?: number;
+  /**
+   * Compound candidates (WS-26, ADR-0012 amendment): combine the best
+   * single-field winner per node into multi-node candidates, greedily and
+   * inside the SAME `fieldSearchMaxCandidates` evaluation budget (singles
+   * first, compounds with what is left). Requires `fieldSearch: true`;
+   * default off. Every participating field comes from the field-search
+   * whitelist, so no other field can enter a compound. The winner is
+   * recorded on the run as `fieldPatches` like a single-field win — the
+   * patch then spans several nodes.
+   */
+  compound?: { maxFields?: number };
   /**
    * Variant-generation strategy (T6.1). Omitted / `"default"` keeps the
    * classic behaviour byte-for-byte (prompt rewrites, or structural variants
@@ -977,6 +990,19 @@ class FlowOptimizerImpl implements FlowOptimizer {
       // edits scored on the same bench; the winner is also recorded as a
       // `metadata.$include.patches` patch on the run (section 6c).
       const fieldSearch = config.fieldSearch === true;
+      // Compound candidates (WS-26, T04): singles are evaluated first; the
+      // best improving winner per node then feeds a greedy multi-node ladder
+      // evaluated with whatever is left of the SAME total budget.
+      const compoundOn = fieldSearch && config.compound !== undefined;
+      const totalFieldBudget = Math.max(
+        1,
+        Math.min(24, config.fieldSearchMaxCandidates ?? 8),
+      );
+      const singleFieldBudget = compoundOn
+        ? Math.min(totalFieldBudget, Math.max(2, totalFieldBudget - 2))
+        : totalFieldBudget;
+      /** Field-search candidate label → node it tunes (for compound planning). */
+      const fieldNodeByLabel = new Map<string, string>();
       let variants: GeneratedVariant[] = [];
       try {
         if (requestedCount <= 0) {
@@ -984,10 +1010,7 @@ class FlowOptimizerImpl implements FlowOptimizer {
           variants = [];
         } else if (fieldSearch) {
           const candidates = planFieldCandidates(evalBaseFlow, {
-            maxCandidates: Math.max(
-              1,
-              Math.min(24, config.fieldSearchMaxCandidates ?? 8),
-            ),
+            maxCandidates: singleFieldBudget,
           });
           if (candidates.length === 0) {
             return this.finishRun(
@@ -1012,6 +1035,7 @@ class FlowOptimizerImpl implements FlowOptimizer {
               });
               continue;
             }
+            fieldNodeByLabel.set(candidate.label, candidate.nodeId);
             variants.push(
               this.toGeneratedFromStructural(
                 {
@@ -1244,6 +1268,123 @@ class FlowOptimizerImpl implements FlowOptimizer {
         });
 
         await disposeVariant();
+      }
+
+      // --- 6a'. Compound candidates (WS-26, T04, ADR-0012 amendment) -------
+      // Greedy: take the measured single-field winners (best improving one
+      // per node), combine the strongest nodes into multi-node candidates,
+      // and evaluate them on the SAME dataset with whatever is left of the
+      // total field-search budget. Inputs are whitelist edits by
+      // construction, so compounds stay inside the whitelist. The winner
+      // flows through section 6c unchanged — its patch then spans nodes.
+      if (compoundOn) {
+        const remaining = totalFieldBudget - variantResults.length;
+        if (remaining > 0) {
+          const baselineScore = run.baselineScore ?? 0;
+          const winners: SingleFieldWinner[] = variantResults.flatMap((v) => {
+            const nodeId = fieldNodeByLabel.get(v.label);
+            if (
+              nodeId === undefined ||
+              v.edit === undefined ||
+              v.avgScore === undefined
+            )
+              return [];
+            return [
+              {
+                nodeId,
+                label: v.label,
+                improvement: v.avgScore - baselineScore,
+                edit: v.edit,
+                summary: v.summary ?? v.label,
+              },
+            ];
+          });
+          const compounds = planCompoundCandidates(winners, {
+            maxFields: config.compound?.maxFields,
+            maxCandidates: remaining,
+          });
+          this.logger?.info("Optimizer: compound candidates planned", {
+            winners: winners.length,
+            compounds: compounds.length,
+            remainingBudget: remaining,
+          });
+          for (const candidate of compounds) {
+            const definition = applyStructuralVariant(
+              evalBaseFlow,
+              candidate.edit,
+              candidate.label,
+            );
+            const report = validateFlow(definition, config.knownToolIds);
+            if (!report.valid) {
+              this.logger?.warn(
+                "Optimizer: dropping compound candidate that fails validation",
+                { label: candidate.label },
+              );
+              continue;
+            }
+            const gen = this.toGeneratedFromStructural(
+              {
+                label: candidate.label,
+                definition,
+                edit: candidate.edit,
+                summary: candidate.summary,
+              },
+              targetNodeId,
+            );
+            const disposeCompound = await this.registerForEval(definition);
+            let evalResult: VariantEvalResult;
+            try {
+              const evalReport = await runEval(dataset, (_f, messages, metadata) =>
+                this.executor(definition.id, messages, metadata),
+                { judge: this.judge, concurrency: config.evalConcurrency ?? 2 },
+              );
+              evalResult = {
+                label: gen.label,
+                systemPrompt: gen.systemPrompt ?? "",
+                avgScore: evalReport.avgScore,
+                passRate: evalReport.passRate,
+                avgLatencyMs: evalReport.avgLatencyMs,
+                totalCost: evalReport.totalCost,
+                cases: toCaseResults(evalReport.cases, promptByCaseId),
+                ...(multiObjective
+                  ? {
+                      vector: buildObjectiveVector(
+                        evalReport.avgScore ?? 0,
+                        evalReport.cases.map((r) => r.cost),
+                        evalReport.cases.map((r) => r.latencyMs),
+                      ),
+                    }
+                  : {}),
+                edit: gen.edit,
+                summary: gen.summary,
+              };
+            } catch (err) {
+              evalResult = {
+                label: gen.label,
+                systemPrompt: gen.systemPrompt ?? "",
+                avgScore: undefined,
+                passRate: 0,
+                avgLatencyMs: 0,
+                totalCost: 0,
+                error: err instanceof Error ? err.message : String(err),
+                cases: [],
+                edit: gen.edit,
+                summary: gen.summary,
+              };
+            }
+            variantResults.push(evalResult);
+            this.logger?.info("Optimizer: compound candidate evaluated", {
+              label: candidate.label,
+              avgScore: evalResult.avgScore,
+            });
+            await disposeCompound();
+          }
+        } else {
+          this.logger?.info(
+            "Optimizer: compound candidates skipped — field-search budget exhausted by singles",
+            { totalFieldBudget },
+          );
+        }
       }
 
       await disposeScoped?.();
