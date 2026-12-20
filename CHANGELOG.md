@@ -20,6 +20,27 @@ releases:
 
 ### Added
 
+- **Runtime** (ADR 0079): automatic failure attribution over the debug-trace
+  window (WS-25). `GET /monitoring/failure-attribution` classifies resident
+  executions into ten failure classes (`tool_loop`, `context_truncation`,
+  `retrieval_miss`, `tool_error`, `policy_block`, `budget_exhausted`,
+  `model_failure`, `hallucination`, `intent_mismatch`, `unknown`) with a
+  deterministic, priority-ordered rule engine over trace metadata —
+  diagnostics codes, tool-call repetition, finish reasons, user ratings —
+  never over message content; every class carries evidence (node, signal,
+  detail), and an attribution without evidence does not exist. The response
+  aggregates per flow and node, and an optional advisory LLM refinement
+  (`refine: "llm"`, off by default) proposes a class for `unknown` executions
+  from metadata only — its hint never replaces the rule verdict.
+  `bun run scripts/cli.ts bench capture --from-attribution <class>` turns the
+  attributed executions into bench cases (the loop-guard assertion is set to
+  the observed call count, nothing is invented), and
+  `bun run scripts/cli.ts attribution ticket --ticket <file.md>` renders a
+  Markdown work item — classes by frequency, affected nodes, evidence,
+  execution ids and the optimizer fields a fix would touch — scanned for
+  personal data, refusing to render on a hit. No GitHub or Jira integration:
+  the ticket is text the operator files where the team tracks work.
+  Experimental ([STABILITY.md](docs/STABILITY.md#experimental)).
 - **Runtime** (ADR 0077): static information-flow verification now guards the
   running deployment, not just the pre-deploy proof. With
   `informationFlow.enforcement` in `compliance-policy.yaml`, every flow is

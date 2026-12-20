@@ -59,6 +59,7 @@ Experimental features may change in a minor release; each change is listed in th
 | Citation index and impact report | `CITATION_INDEX_ENABLED`, `GET /monitoring/citation-impact`, `POST /v2/citations/check` |
 | Flow service objectives | the `slo` field of a flow |
 | Bench cases from executions, also from answers users rejected | `bun run scripts/cli.ts bench capture` |
+| Automatic failure attribution | `GET /monitoring/failure-attribution`, `bun run scripts/cli.ts bench capture --from-attribution`, `bun run scripts/cli.ts attribution ticket` (ADR 0079) |
 | SharePoint source of the Outpost | source type `sharepoint` |
 | Output format of `atf-doctor` | the table and the `--json` document |
 | Trust-proxy mode | `PROXY_MODELS`, `POST /v1/messages`, the `trust-proxy` preset |

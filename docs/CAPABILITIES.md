@@ -912,6 +912,19 @@ provider.
   <flowId>` it captures the answers users rated down instead; such a case blocks `flows release`
   until somebody has written an assertion the rejected answer fails. Bench files are
   committed expectations like any other code under review.
+- **Failure attribution (experimental).** `GET /monitoring/failure-attribution` classifies the
+  executions in the debug-trace window into ten failure classes (`tool_loop`,
+  `context_truncation`, `retrieval_miss`, `tool_error`, `policy_block`, `budget_exhausted`,
+  `model_failure`, `hallucination`, `intent_mismatch`, `unknown`) by a deterministic rule engine
+  over trace metadata — diagnostics codes, tool-call repetition, finish reasons, ratings — never
+  over message content (ADR 0079). Every class comes with evidence (node, signal, detail); an
+  attribution without evidence does not exist. `bun run scripts/cli.ts bench capture
+  --from-attribution <class>` turns the attributed executions into bench cases (the loop guard
+  assertion is set to the observed call count, nothing is invented), and `bun run scripts/cli.ts
+  attribution ticket --ticket <file.md>` renders a Markdown work item — classes by frequency,
+  affected nodes, evidence, execution ids, and the optimizer fields a fix would touch — which is
+  scanned for personal data and refuses to render on a hit. There is no GitHub or Jira
+  integration: the ticket is text the operator files where the team tracks work.
 - **Extract quality eval.** `bun run eval:extract-quality` scores Extract output against a
   golden set — character error rate, Heading-F1 (text and strict with level) and table TEDS
   (and TEDS-S) — with a gating mode (`--max-cer`, `--min-heading-f1`, `--min-teds`) and a
