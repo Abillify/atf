@@ -775,6 +775,18 @@ the security value of the control depends on knowing which paths it does not cov
   verified with `--secret`) still works but is deprecated in favour of Ed25519. Signed
   envelopes carry an `alg`/`algorithm` field and verification branches on it strictly —
   never a silent fallback between algorithms.
+- **Post-quantum evidence (experimental).** With `EVIDENCE_PQ_SIGNING_KEY` (a base64
+  ML-DSA-65 seed, FIPS 204; ADR 0080) every artefact the evidence key signs — audit chain
+  anchors, Evidence Bundles, Erasure Receipts, per-flow AI-BOMs, release receipts, the
+  reference pack, the OSCAL export and the IFC proof — additionally carries an ML-DSA-65
+  signature over the same bytes in a hybrid `signatures[]` envelope. The JWKS gains an
+  RFC 9964 `AKP`/`ML-DSA-65` entry next to the Ed25519 one; verification never downgrades
+  (a PQ entry that is present must verify), and `atf-verify --require-pq` fails an artefact
+  that lacks a valid PQ signature. Off by default: without the key, artefacts sign
+  Ed25519-only exactly as before, and artefacts signed before it was enabled stay that way.
+  Cost: ~0.14–0.22 ms per hybrid sign and +3 309 B per artefact
+  ([BENCHMARKS.md](BENCHMARKS.md)); key generation and rotation:
+  [runbooks/evidence-pq-key.md](runbooks/evidence-pq-key.md).
 - **Compliance dossier.** A single generated document collects the active policy, the audit
   chain verification result, executed erasures, retention windows, evaluation results, and
   the red-team posture score, with references to the architecture decisions behind them.

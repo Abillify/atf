@@ -289,6 +289,27 @@ releases:
   per `framework:control`, identifiers only). Recovery stays silent; the
   gauge and the audit trail show it. Without `ALERT_SINKS` the rule is a
   no-op. New module `alerting/control-status-alert.ts`.
+- **Runtime / tooling** (ADR 0080): hybrid post-quantum signatures for
+  long-lived evidence (WS-27). With `EVIDENCE_PQ_SIGNING_KEY` (base64 of a
+  32-byte ML-DSA-65 seed, FIPS 204; experimental), every artefact the Ed25519
+  evidence key signs — audit chain anchors, Evidence Bundles, Erasure
+  Receipts, per-flow AI-BOMs, release receipts, the reference pack, the OSCAL
+  export and the IFC proof — carries a hybrid `signatures[]` envelope: the
+  Ed25519 signature plus an ML-DSA-65 signature over the same bytes, both
+  synchronous `node:crypto`. The evidence JWKS gains an RFC 9964
+  `AKP`/`ML-DSA-65` entry (`kid` = base64url SHA-256 of the raw 1952-byte
+  public key). Verification never downgrades: a PQ entry that is present must
+  verify, and `atf-verify --require-pq` (valid with the eight hybrid modes)
+  refuses an artefact without a valid PQ signature. Off by default — without
+  the key nothing changes, and artefacts signed earlier stay Ed25519-only
+  (protection is forward, history is not re-signed). The posture check
+  `evidence_key` reports the PQ state as information, never as a deduction
+  (rationale in the ADR). Measured on the synchronous path: ~0.14–0.22 ms per
+  hybrid sign, ~0.06–0.12 ms per hybrid verify, +3 309 B per artefact
+  (`scripts/pq-sign-bench.ts`, `docs/BENCHMARKS.md` "Results: hybrid
+  post-quantum signing"). New modules `observability/evidence-key-pq.ts`;
+  key runbook `docs/runbooks/evidence-pq-key.md`.
+  Experimental ([STABILITY.md](docs/STABILITY.md#experimental)).
 
 ### Docs
 
