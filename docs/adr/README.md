@@ -89,7 +89,7 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0077 | [Static information-flow verification of flows](0077-static-information-flow-verification-of-flows.md) | Proposed |
 | 0078 | [OSCAL export and continuous control monitoring](0078-oscal-export-and-continuous-control-monitoring.md) | Proposed |
 | 0079 | [Automatic failure attribution](0079-automatic-failure-attribution.md) | Proposed |
-| 0080 | [Hybrid post-quantum signatures for long-lived evidence](0080-hybrid-post-quantum-signatures-for-long-lived-evidence.md) | Proposed |
+| 0080 | [Hybrid post-quantum signatures for long-lived evidence](0080-hybrid-post-quantum-signatures-for-long-lived-evidence.md) | Accepted |
 
 ## Conventions
 

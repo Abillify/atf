@@ -7,11 +7,12 @@ Date: 2026-12-20
 
 ## Status
 
-Proposed. This ADR records the architecture-deciding spike of WS-27
-(WS27-T01); the full decision text (envelope format details, verification
-rules, key handling, kid rule, artifact order, performance) is completed by
-WS27-T03. Implementation is purely additive (docs/STABILITY.md): without
-`EVIDENCE_PQ_SIGNING_KEY` configured, nothing changes.
+Accepted. The architecture-deciding spike (WS27-T01) and the specification
+reading (WS27-T02) are recorded below; the decision text — envelope format,
+verification rules, key handling, `kid` rule, artifact order, performance — is
+complete as of WS27-T03. Implementation is purely additive
+(docs/STABILITY.md): without `EVIDENCE_PQ_SIGNING_KEY` configured, nothing
+changes.
 
 ## Context
 
@@ -119,6 +120,92 @@ keep their shape.
   key material, different lifetime, different trust position. Reusing one
   key for both would couple the rotation of the receipt log to every
   evidence artifact.
+
+## Envelope format
+
+Additive only. Every signed artifact keeps its existing top-level
+`algorithm`/`kid`/`signature` (Ed25519) so verifiers built before this change
+keep working unchanged, and gains a `signatures` array carrying both
+algorithms over the **same** canonical bytes that the legacy field covers:
+
+```json
+{
+  "...": "existing fields unchanged, incl. legacy algorithm/kid/signature (Ed25519)",
+  "signatures": [
+    { "alg": "EdDSA",     "kid": "<b64url sha256 of Ed25519 pub>", "sig": "<b64url>" },
+    { "alg": "ML-DSA-65", "kid": "<b64url sha256 of ML-DSA pub>",  "sig": "<b64url>" }
+  ]
+}
+```
+
+- `alg` uses the RFC 9964 / JOSE names verbatim (`EdDSA`, `ML-DSA-65`), so an
+  external verifier picks an entry by a registered name rather than by
+  position.
+- Entries are ordered EdDSA first, ML-DSA-65 second, and the array is written
+  only when the PQ key is configured — an artifact signed without it has no
+  `signatures` field at all, which is what older artifacts look like today.
+- `sig` is base64url of the raw signature (64 bytes Ed25519, 3309 bytes
+  ML-DSA-65): the raw signing output of FIPS 204, as RFC 9964 §5 requires —
+  no ASN.1 wrapper.
+- The canonical bytes are produced exactly as today; the hybrid step never
+  re-canonicalizes an artifact, because that would change the digest the
+  legacy Ed25519 signature covers and invalidate existing artifacts.
+
+## Verification rules
+
+`verifyHybrid(bytes, envelope, { requirePq })`, synchronous, fail-closed:
+
+1. The Ed25519 signature must verify — always, exactly as before. The hybrid
+   envelope adds assurance; it never removes the existing requirement.
+2. If a `ML-DSA-65` entry is **present**, it must verify. A present-but-invalid
+   PQ signature is always an error, never a downgrade: an attacker who can
+   tamper with signatures must not gain acceptance by replacing a valid PQ one
+   with a broken one.
+3. If `requirePq` is set, a valid `ML-DSA-65` entry must also be **present**.
+   Absence without `requirePq` is accepted — that is the migration window for
+   artifacts signed before the key existed and for deployments that never
+   enable PQ.
+4. A `kid` in an entry must match the key it is verified against; an unknown
+   `kid` is an error rather than a skip, so a rotated-key mismatch surfaces
+   instead of silently passing on the other entry.
+5. Unknown `alg` values in `signatures` are ignored, not rejected — a future
+   third algorithm must not break today's verifier.
+
+`scripts/atf-verify.ts` gets `--require-pq` for every artifact option (T09);
+that is how an auditor asserts a delivered artifact is post-quantum protected
+rather than merely Ed25519-signed.
+
+## Key handling (D-19)
+
+`EVIDENCE_PQ_SIGNING_KEY` / `EVIDENCE_PQ_SIGNING_KEY_FILE`, one key per purpose
+(D-19), format identical to `RECEIPT_PQ_SIGNING_KEY`: base64 of the 32-byte
+seed, which RFC 9964 §4 mandates as the only private representation. Absent →
+no behavioral change anywhere; off by default, listed in the secrets list like
+the other key material. Rotation follows the existing evidence-key practice:
+publish the new JWK before signing with it, keep the old entry until every
+artifact signed with it has aged out of its retention period — for
+long-retention evidence those old PQ entries live for years, which is the
+whole point of this ADR.
+
+## Artifact order
+
+Rolled out one artifact per commit (T08), most-exposed first, so a problem
+surfaces on a small surface before the trust-critical ones change: erasure
+receipt → evidence bundle → audit anchor → AI-BOM → release receipt →
+reference proof pack (WS-20) → OSCAL export (WS-24) → IFC proof (WS-23). Each
+step adds a test asserting both signatures with the key configured and
+Ed25519-only without it.
+
+## Performance
+
+ML-DSA-65 is markedly larger than Ed25519 — signature 3309 bytes vs 64, public
+key 1952 bytes vs 32 — and slower per operation. Accepted deliberately: these
+artifacts are signed rarely (per anchor, per bundle, per release) and verified
+rarely, so the cost lands on operations that are not on a request path, while
+the protection window is years. The JWKS grows by one entry per evidence key.
+Wall-clock numbers (median over 1000 sign/verify runs, both algorithms) are
+measured in WS27-T11 and published in `docs/BENCHMARKS.md` rather than
+estimated here.
 
 ## Consequences
 
