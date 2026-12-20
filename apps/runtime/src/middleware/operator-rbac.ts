@@ -31,6 +31,7 @@
  */
 
 import type { JwtVerifier } from "./jwt-verifier.js";
+import { resolveTenantClaim } from "./auth.js";
 
 export type OperatorRole = "viewer" | "operator" | "admin";
 
@@ -154,6 +155,15 @@ export interface OperatorIdentity {
    * shared static token has none. Lowercased, deduplicated.
    */
   scopes?: readonly string[];
+  /**
+   * Tenant the verified JWT asserts (`tenant_id` → `client_id` → `tid`, the
+   * same precedence the auth middleware uses). Present only for a verified
+   * JWT whose payload carries a tenant claim — never for a shared static
+   * token, whose identity is cross-tenant by design. A tenant-scoped read
+   * (failure attribution, ADR 0079) uses this to restrict its results to the
+   * caller's tenant; a cross-tenant operator sees the whole window.
+   */
+  tenantId?: string;
 }
 
 export interface AuthorizeResult {
@@ -378,12 +388,16 @@ class OperatorAuthorizerImpl implements OperatorAuthorizer {
         ]
           .map((s) => s.trim().toLowerCase())
           .filter((s) => s !== "");
+        // Tenant from the same verified payload the role came from — an
+        // unverified token never reaches this branch (signature check above).
+        const tenantId = resolveTenantClaim(claims);
         return {
           name,
           role,
           via: "jwt",
           subjects,
           ...(scopes.length > 0 ? { scopes: [...new Set(scopes)] } : {}),
+          ...(tenantId !== undefined ? { tenantId } : {}),
         };
       }
     }
