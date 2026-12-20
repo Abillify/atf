@@ -651,3 +651,23 @@ describe("request path cannot override template params (ADR 0075 decision 5)", (
     expect(chat).toMatch(/requestCtx\.variableOverrides\s*=/);
   });
 });
+
+describe("parameter names inherited from Object.prototype", () => {
+  test("a placeholder for an undeclared name is an error, not a function", () => {
+    for (const text of ["{{params.constructor}}", "x {{params.constructor}}"]) {
+      const result = expandTemplate(source({}, { nodes: [{ id: "a", prompt: text }] }), {
+        template: "research-assistant@1.2.0",
+      });
+      expect("errors" in result && result.errors.join()).toContain(
+        'unknown parameter "constructor"',
+      );
+    }
+  });
+
+  test("an undeclared argument is rejected and a required one is not satisfied", () => {
+    expect(validateTemplateParams({}, { constructor: "x" })).toHaveProperty("errors");
+    expect(
+      validateTemplateParams({ constructor: decl({ required: true }) }, {}),
+    ).toEqual({ errors: ["extends.params.constructor: required"] });
+  });
+});

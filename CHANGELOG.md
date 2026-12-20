@@ -392,6 +392,9 @@ releases:
 
 ### Fixed
 
+- **Runtime**: flow template parameters named like a property of
+  `Object.prototype` (`constructor`, `toString`) are treated as unknown unless
+  the template declares them.
 - **Security-kit / Gate / Search / Extract**: the lazy Redis factories
   (`createLazyRedisDpopReplayCache`, `createLazyRedisRateLimitBackend`) load
   the `redis` package with a bare dynamic import, which resolves relative to

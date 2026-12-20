@@ -301,7 +301,7 @@ export function validateTemplateParams(
   const errors: string[] = [];
   const values: Record<string, unknown> = {};
   for (const name of Object.keys(given ?? {})) {
-    if (!(name in decls)) {
+    if (!Object.hasOwn(decls, name)) {
       const known = Object.keys(decls).join(", ");
       errors.push(
         `extends.params.${name}: unknown parameter (known: ${known === "" ? "none" : known})`,
@@ -310,7 +310,7 @@ export function validateTemplateParams(
   }
   for (const [name, decl] of Object.entries(decls)) {
     const path = `extends.params.${name}`;
-    if (given !== undefined && name in given) {
+    if (given !== undefined && Object.hasOwn(given, name)) {
       const problems = checkValue(decl, given[name], path);
       if (problems.length > 0) {
         errors.push(...problems);
@@ -356,7 +356,7 @@ function substitute(
     const exact = EXACT_PLACEHOLDER_RE.exec(value);
     if (exact !== null) {
       const name = exact[1] as string;
-      if (!(name in values)) {
+      if (!Object.hasOwn(values, name)) {
         errors.push(`${path}: unknown parameter "${name}"`);
         return value;
       }
@@ -368,7 +368,7 @@ function substitute(
       return value.replace(
         PARAM_PLACEHOLDER_RE,
         (match: string, name: string) => {
-          if (!(name in values)) {
+          if (!Object.hasOwn(values, name)) {
             errors.push(`${path}: unknown parameter "${name}"`);
             return match;
           }
