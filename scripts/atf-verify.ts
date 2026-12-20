@@ -1241,8 +1241,12 @@ function printTsaLines(
   }
 }
 
-/** The DOM JsonWebKey type has no `kid`; JWKS entries always carry one. */
-type JwkEntry = JsonWebKey & { kid?: string };
+/**
+ * The DOM JsonWebKey type has no `kid`; JWKS entries always carry one. `pub`
+ * is the RFC 9964 public-key member of an ML-DSA `AKP` entry, which the DOM
+ * type does not model either.
+ */
+type JwkEntry = JsonWebKey & { kid?: string; pub?: string };
 
 interface Jwks {
   keys: JwkEntry[];
@@ -2905,7 +2909,9 @@ async function runAibom(opts: CliOptions): Promise<AibomVerifyReport> {
       ? []
       : Array.isArray(rawSignature.signers)
         ? (rawSignature.signers as AibomSigner[])
-        : [rawSignature];
+        : // loadAibomFile rejects a signature without a string `value` unless
+          // it is a multisignature, so the simple form always carries one here.
+          [rawSignature as AibomSigner];
   const signature = signers.find(
     (s) => s.algorithm === undefined || s.algorithm === "Ed25519",
   );
