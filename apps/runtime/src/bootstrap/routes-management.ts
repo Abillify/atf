@@ -77,6 +77,7 @@ import { createOidcAuthRouter } from "../routes/auth-oidc.js";
 import { createComplianceRouter } from "../routes/compliance.js";
 import { createControlRouter } from "../routes/control.js";
 import { createDebugRouter } from "../routes/debug.js";
+import { createFailureAttributionRouter } from "../routes/failure-attribution.js";
 import { createEvalRouter } from "../routes/eval.js";
 import { createFlowMcpRouter } from "../routes/flow-mcp.js";
 import { createA2aRouter } from "../routes/a2a.js";
@@ -1067,6 +1068,18 @@ export async function registerManagementRoutes(
     "/",
     createDebugRouter({
       debugStore: debugTraceStore,
+      authRequired: config.monitoringAuthRequired,
+      operatorAuth,
+    }),
+  );
+  // Failure attribution over the same debug-trace window (ADR 0079, WS25-T06):
+  // same guard (monitoring:read), tenant-scoped to the caller's verified JWT.
+  // Computed on demand — no store, no table; feedback joins when available.
+  app.route(
+    "/",
+    createFailureAttributionRouter({
+      debugStore: debugTraceStore,
+      ...(feedbackStore !== undefined ? { feedbackStore } : {}),
       authRequired: config.monitoringAuthRequired,
       operatorAuth,
     }),

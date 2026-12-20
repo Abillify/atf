@@ -160,6 +160,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createMonitoringRouter` | — (full paths) | always | POST `/monitoring/ticket`<br/>GET `/monitoring/events/buffer`<br/>GET `/monitoring/history`<br/>GET `/monitoring/history/facets`<br/>GET `/monitoring/flow-stats`<br/>GET `/monitoring/usage`<br/>GET `/monitoring/history/:id`<br/>DELETE `/monitoring/history`<br/>GET `/monitoring/audit`<br/>GET `/monitoring/audit/export`<br/>GET `/monitoring/audit/verify`<br/>GET `/monitoring/events` |
 | `createFlowHealthRouter` | — (full paths) | always | GET `/monitoring/flow-health` |
 | `createDebugRouter` | — (full paths) | always | GET `/monitoring/debug`<br/>GET `/monitoring/debug/:executionId/sample`<br/>GET `/monitoring/debug/:executionId` |
+| `createFailureAttributionRouter` | — (full paths) | always | GET `/monitoring/failure-attribution` |
 | `createExplainRouter` | — (full paths) | always | GET `/monitoring/explain/:executionId`<br/>GET `/monitoring/explain/:executionId/bundle` |
 | `createMetricsRouter` | — (full paths) | `metricsEnabled ?? true` | GET `/metrics`<br/>GET `/monitoring/metrics` |
 | `createLimitsRouter` | — (full paths) | always | GET `/monitoring/limits`<br/>POST `/monitoring/limits`<br/>PUT `/monitoring/limits/:id`<br/>DELETE `/monitoring/limits/:id`<br/>GET `/monitoring/usage/timeseries`<br/>GET `/monitoring/usage/models` |
