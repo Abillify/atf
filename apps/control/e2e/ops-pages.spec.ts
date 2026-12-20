@@ -183,7 +183,7 @@ test.describe("Autopilot", () => {
 
     // Governance from GET /autopilot/config.
     await expect(page.getByText("Human approval required")).toBeVisible();
-    await expect(page.getByText(/drift-guard: max 2 auto-promotion/)).toBeVisible();
+    await expect(page.getByText(/drift-guard: max 2 automatic canary release/)).toBeVisible();
 
     // Run row from GET /autopilot/runs.
     await expect(page.getByText("dispatch").first()).toBeVisible();
