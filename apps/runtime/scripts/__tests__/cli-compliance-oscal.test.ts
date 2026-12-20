@@ -27,6 +27,10 @@ import {
   verifyOscalDocumentSignature,
 } from "../../src/compliance/oscal/sign.js";
 import { parseEvidenceSigningKey } from "../../src/observability/evidence-key.js";
+import {
+  MLDSA65_ALG,
+  parseEvidencePqSigningKey,
+} from "../../src/observability/evidence-key-pq.js";
 
 const cli = join(import.meta.dir, "..", "cli.ts");
 
@@ -139,6 +143,89 @@ describe("compliance oscal (WS24-T12)", () => {
     );
     expect(res.exitCode).toBe(1);
     expect(res.stderr).toContain("signing key");
+  });
+
+  test("--pq-signing-key-file adds the hybrid envelope to every sig file", async () => {
+    // ADR 0080 / WS27-T08: with the ML-DSA-65 companion key each detached
+    // file carries EdDSA + ML-DSA-65 over the same document bytes; the
+    // document itself is untouched.
+    const seed = Buffer.from(randomBytes(32)).toString("base64");
+    const key = parseEvidenceSigningKey(seed);
+    if (key === undefined) throw new Error("test seed must parse as a key");
+    const pqSeed = Buffer.from(
+      Array.from({ length: 32 }, (_, i) => 200 - i),
+    ).toString("base64");
+    const pqKey = parseEvidencePqSigningKey(pqSeed);
+    if (pqKey === undefined) throw new Error("test PQ seed must parse as a key");
+    const keyFile = join(outBase, "hybrid-key.pem");
+    const pqKeyFile = join(outBase, "hybrid-pq-key.txt");
+    writeFileSync(keyFile, seed);
+    writeFileSync(pqKeyFile, pqSeed);
+    const outDir = join(outBase, "hybrid");
+    const res = await run(
+      { FLOWS_DIR: flowsDir },
+      "--out",
+      outDir,
+      "--signing-key-file",
+      keyFile,
+      "--pq-signing-key-file",
+      pqKeyFile,
+    );
+    expect(res.exitCode).toBe(0);
+    for (const name of DOC_NAMES) {
+      const docPath = join(outDir, "oscal", name);
+      const parsed = JSON.parse(
+        readFileSync(oscalSignatureFileName(docPath), "utf8"),
+      ) as unknown;
+      expect(isOscalDetachedSignature(parsed)).toBe(true);
+      const sig = parsed as { signatures?: { alg: string; kid: string }[] };
+      expect(sig.signatures?.map((s) => s.alg)).toEqual(["EdDSA", MLDSA65_ALG]);
+      expect(sig.signatures?.[1]?.kid).toBe(pqKey.kid);
+      expect(
+        verifyOscalDocumentSignature(
+          key.publicKeyRaw,
+          readFileSync(docPath, "utf8"),
+          parsed as Parameters<typeof verifyOscalDocumentSignature>[2],
+          { pqPublicKey: pqKey.publicKeyRaw, pqKid: pqKey.kid, requirePq: true },
+        ),
+      ).toBe(true);
+    }
+  });
+
+  test("--pq-signing-key-file without --signing-key-file is a usage error", async () => {
+    const pqKeyFile = join(outBase, "orphan-pq-key.txt");
+    writeFileSync(
+      pqKeyFile,
+      Buffer.from(Array.from({ length: 32 }, (_, i) => 200 - i)).toString("base64"),
+    );
+    const res = await run(
+      { FLOWS_DIR: flowsDir },
+      "--out",
+      join(outBase, "orphanpq"),
+      "--pq-signing-key-file",
+      pqKeyFile,
+    );
+    expect(res.exitCode).toBe(2);
+    expect(res.stderr).toContain("--signing-key-file");
+  });
+
+  test("a malformed PQ key file exits 1", async () => {
+    const seed = Buffer.from(randomBytes(32)).toString("base64");
+    const keyFile = join(outBase, "hybrid-key2.pem");
+    const badPq = join(outBase, "bad-pq.txt");
+    writeFileSync(keyFile, seed);
+    writeFileSync(badPq, "not-a-32-byte-seed");
+    const res = await run(
+      { FLOWS_DIR: flowsDir },
+      "--out",
+      join(outBase, "badpq"),
+      "--signing-key-file",
+      keyFile,
+      "--pq-signing-key-file",
+      badPq,
+    );
+    expect(res.exitCode).toBe(1);
+    expect(res.stderr).toContain("ML-DSA-65");
   });
 
   test("a broken policy mapping reference fails the export (exit 1)", async () => {

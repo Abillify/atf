@@ -107,6 +107,7 @@ import {
   parseEvidenceSigningKey,
   type Ed25519EvidenceKey,
 } from "../src/observability/evidence-key.js";
+import { parseEvidencePqSigningKey } from "../src/observability/evidence-key-pq.js";
 import {
   aibomContentDigest,
   aibomSerialNumberFromDigest,
@@ -195,6 +196,12 @@ interface ParsedArgs {
   baseline?: string;
   /** flows release: Ed25519 key file used to sign the release receipt. */
   signingKeyFile?: string;
+  /**
+   * compliance oscal: ML-DSA-65 companion key file (base64 32-byte seed,
+   * ADR 0080). Only the OSCAL export reads it; the other signing commands
+   * stay Ed25519-only.
+   */
+  pqSigningKeyFile?: string;
   /** flows release: path the release receipt is written to. */
   out?: string;
   /** flows aibom: release receipt file referenced as eval evidence in the AI-BOM. */
@@ -286,6 +293,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (a === "--base" && i + 1 < args.length) { result.base = args[++i] ?? ""; i++; continue; }
     if (a === "--baseline" && i + 1 < args.length) { result.baseline = args[++i] ?? ""; i++; continue; }
     if (a === "--signing-key-file" && i + 1 < args.length) { result.signingKeyFile = args[++i] ?? ""; i++; continue; }
+    if (a === "--pq-signing-key-file" && i + 1 < args.length) { result.pqSigningKeyFile = args[++i] ?? ""; i++; continue; }
     if (a === "--out" && i + 1 < args.length) { result.out = args[++i] ?? ""; i++; continue; }
     if (a === "--release-receipt" && i + 1 < args.length) { result.releaseReceiptFile = args[++i] ?? ""; i++; continue; }
     if (a === "--since" && i + 1 < args.length) { result.since = args[++i] ?? ""; i++; continue; }
@@ -1273,6 +1281,35 @@ async function cmdComplianceOscal(args: ParsedArgs): Promise<number> {
     }
   }
 
+  // ADR 0080 (WS27-T08): optional ML-DSA-65 companion key. The OSCAL
+  // document itself never changes — only the detached .sig.json gains the
+  // hybrid envelope — so third-party schema validity is untouched. Like the
+  // Ed25519 key it comes from a file, never from argv.
+  let pqSigningKey: ReturnType<typeof parseEvidencePqSigningKey>;
+  if (args.pqSigningKeyFile !== undefined && args.pqSigningKeyFile !== "") {
+    let pqSeed: string;
+    try {
+      pqSeed = fs.readFileSync(args.pqSigningKeyFile, "utf8").trim();
+    } catch (err) {
+      console.error(`${fail} Failed to read PQ signing key ${args.pqSigningKeyFile}: ${err instanceof Error ? err.message : String(err)}`);
+      return 1;
+    }
+    try {
+      pqSigningKey = parseEvidencePqSigningKey(pqSeed);
+    } catch (err) {
+      console.error(`${fail} Invalid ML-DSA-65 signing key in ${args.pqSigningKeyFile}: ${err instanceof Error ? err.message : String(err)}`);
+      return 1;
+    }
+    if (pqSigningKey === undefined) {
+      console.error(`${fail} PQ signing key file ${args.pqSigningKeyFile} is empty`);
+      return 1;
+    }
+    if (signingKey === undefined) {
+      console.error(`${fail} --pq-signing-key-file needs --signing-key-file (hybrid signatures keep Ed25519)`);
+      return 2;
+    }
+  }
+
   const policyLoader = createCompliancePolicyLoader(config.flowsDir);
   let documents: Record<string, Record<string, unknown>>;
   try {
@@ -1306,7 +1343,7 @@ async function cmdComplianceOscal(args: ParsedArgs): Promise<number> {
       const text = `${JSON.stringify(document, null, 2)}\n`;
       fs.writeFileSync(filePath, text, "utf8");
       if (signingKey !== undefined) {
-        const signature = signOscalDocument(signingKey, text);
+        const signature = signOscalDocument(signingKey, text, pqSigningKey);
         fs.writeFileSync(
           oscalSignatureFileName(filePath),
           serializeOscalSignatureFile(signature),
@@ -3248,6 +3285,7 @@ ${bold("Examples:")}
   bun run scripts/cli.ts citations impact --base-ref doc-42 --out citation-impact.json
   bun run scripts/cli.ts compliance oscal --out compliance-export --flows-dir flows
   bun run scripts/cli.ts compliance oscal --out compliance-export --signing-key-file evidence-key.pem
+  bun run scripts/cli.ts compliance oscal --out compliance-export --signing-key-file evidence-key.pem --pq-signing-key-file ml-dsa-key.txt
   bun run scripts/cli.ts bench capture --execution 0f2a... --out flows/bench/my-flow.bench.yaml
   bun run scripts/cli.ts bench capture --execution 0f2a... --execution 7c9b... --out flows/bench/my-flow.bench.yaml --append
   bun run scripts/cli.ts bench capture --from-attribution tool_loop --flow my-flow --limit 5 --out flows/bench/my-flow.bench.yaml --append
