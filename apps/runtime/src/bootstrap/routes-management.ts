@@ -1112,6 +1112,10 @@ export async function registerManagementRoutes(
     // should not need a second secret just to sign evidence bundles.
     const evidenceBundleSecret =
       config.evidenceBundleSecret ?? config.auditAnchorSecret;
+    const bundlePqKey =
+      evidenceKey !== undefined
+        ? parseEvidencePqSigningKey(config.evidencePqSigningKey)
+        : undefined;
     app.route(
       "/",
       createExplainRouter({
@@ -1130,6 +1134,10 @@ export async function registerManagementRoutes(
           ? { evidenceBundleKey: evidenceKey }
           : {}),
         ...(evidenceBundleSecret !== undefined ? { evidenceBundleSecret } : {}),
+        // Post-quantum companion (ADR 0080): parsed from config here, like the
+        // erasure receipt's key. Only takes effect alongside an Ed25519 bundle
+        // key; a malformed value fails the start loudly.
+        ...(bundlePqKey !== undefined ? { evidenceBundlePqKey: bundlePqKey } : {}),
       }),
     );
     logger.info(

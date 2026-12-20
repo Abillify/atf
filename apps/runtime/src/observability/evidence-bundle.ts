@@ -46,6 +46,12 @@ import {
   verifyEvidenceBytes,
   type Ed25519EvidenceKey,
 } from "./evidence-key.js";
+import {
+  signHybrid,
+  verifyHybrid,
+  type EvidenceSignature,
+  type MlDsaEvidenceKey,
+} from "./evidence-key-pq.js";
 
 // ---------------------------------------------------------------------------
 // Bundle shape
@@ -86,6 +92,13 @@ export interface SignedEvidenceBundle {
    * `"ed25519"`; a verifier resolves it against the published evidence JWKS.
    */
   kid?: string;
+  /**
+   * Hybrid post-quantum envelope (ADR 0080): EdDSA + ML-DSA-65 over the SAME
+   * `contentHash` bytes as {@link signature}. Present only when
+   * `EVIDENCE_PQ_SIGNING_KEY` is configured and the bundle is Ed25519-signed;
+   * absent otherwise, so pre-PQ bundles stay byte-identical.
+   */
+  signatures?: EvidenceSignature[];
 }
 
 export type EvidenceVerification =
@@ -149,6 +162,7 @@ export function buildEvidenceBundle(
 export function signEvidenceBundle(
   bundle: EvidenceBundle,
   secretOrKey: string | Ed25519EvidenceKey,
+  pqKey?: MlDsaEvidenceKey,
 ): SignedEvidenceBundle {
   const contentHash = createHash("sha256")
     .update(canonicalizeForBundleHash(bundle))
@@ -165,6 +179,16 @@ export function signEvidenceBundle(
     signature: signEvidenceBytes(secretOrKey, contentHash),
     algorithm: "ed25519",
     kid: secretOrKey.kid,
+    // Hybrid envelope (ADR 0080) over the same contentHash bytes the legacy
+    // signature covers. Unset PQ key → no field at all, byte-identical bundles.
+    ...(pqKey !== undefined
+      ? {
+          signatures: signHybrid(contentHash, {
+            ed25519: secretOrKey,
+            pq: pqKey,
+          }),
+        }
+      : {}),
   };
 }
 
@@ -181,6 +205,10 @@ export function signEvidenceBundle(
 export function verifyEvidenceBundle(
   signed: SignedEvidenceBundle,
   secretOrKey: string | Ed25519EvidenceKey | Uint8Array,
+  options: {
+    readonly pqPublicKey?: Uint8Array;
+    readonly requirePq?: boolean;
+  } = {},
 ): EvidenceVerification {
   const recomputedHash = createHash("sha256")
     .update(canonicalizeForBundleHash(signed.bundle))
@@ -207,6 +235,30 @@ export function verifyEvidenceBundle(
       return { valid: false, reason: "signature_mismatch" };
     }
     if (!verifyEvidenceBytes(publicKey, signed.contentHash, signed.signature)) {
+      return { valid: false, reason: "signature_mismatch" };
+    }
+    // Hybrid envelope (ADR 0080), fail-closed: a present-but-invalid
+    // ML-DSA-65 entry, or a missing one under requirePq, fails the bundle
+    // even though the Ed25519 signature above is valid. The kid check above
+    // already validated the envelope EdDSA entry's kid when a full key was
+    // supplied; a raw Uint8Array verifier carries no kid, so none is passed.
+    const hybrid = verifyHybrid(signed.contentHash, signed.signatures, {
+      ed25519: {
+        publicKey,
+        ...(typeof secretOrKey !== "string" &&
+        !(secretOrKey instanceof Uint8Array) &&
+        secretOrKey.kid !== undefined
+          ? { kid: secretOrKey.kid }
+          : {}),
+      },
+      ...(options.pqPublicKey !== undefined
+        ? { pq: { publicKey: options.pqPublicKey } }
+        : {}),
+      ...(options.requirePq !== undefined
+        ? { requirePq: options.requirePq }
+        : {}),
+    });
+    if (!hybrid.valid) {
       return { valid: false, reason: "signature_mismatch" };
     }
     return { valid: true };
