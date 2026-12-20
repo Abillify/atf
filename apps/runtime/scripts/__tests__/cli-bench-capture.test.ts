@@ -89,10 +89,17 @@ async function tempDir(): Promise<string> {
 }
 
 /** Serve one trace per execution id; unknown ids answer 404 like the runtime. */
+interface FakeAttribution {
+  execution_id: string;
+  class: string;
+  flow_id?: string;
+  evidence?: Array<{ nodeId?: string; signal: string; detail: string }>;
+}
+
 function serveTraces(
   traces: Map<string, FakeTrace>,
   ratings: unknown[] = [],
-  attributions: Array<{ execution_id: string; class: string }> = [],
+  attributions: FakeAttribution[] = [],
 ): string {
   const server = Bun.serve({
     port: 0,
@@ -104,8 +111,8 @@ function serveTraces(
           window: { traces_scanned: attributions.length, candidates: attributions.length, returned: attributions.length, tenant_scoped: false },
           executions: attributions.map((a) => ({
             execution_id: a.execution_id,
-            flow_id: "my-flow",
-            attribution: { class: a.class, ruleId: `${a.class}/test`, evidence: [] },
+            flow_id: a.flow_id ?? "my-flow",
+            attribution: { class: a.class, ruleId: `${a.class}/test`, evidence: a.evidence ?? [] },
           })),
           summary: [],
         });
@@ -588,5 +595,93 @@ describe("cli.ts bench capture --from-attribution (WS25-T08)", () => {
     expect(stderr).toContain("Skipped execution e1 contains personal data");
     const { cases } = parseYaml(await readFile(out, "utf8")) as { cases: Array<{ id: string }> };
     expect(cases.map((c) => c.id)).toEqual(["captured-e2"]);
+  });
+});
+
+describe("cli.ts attribution ticket (WS25-T09)", () => {
+  it("writes the Markdown ticket from the attribution window", async () => {
+    const server = serveTraces(new Map(), [], [
+      {
+        execution_id: "e1",
+        class: "tool_loop",
+        evidence: [{ nodeId: "agent", signal: "tool_loop_blocked", detail: "guard fired" }],
+      },
+      { execution_id: "e2", class: "tool_error" },
+    ]);
+    const dir = await tempDir();
+    const file = join(dir, "ticket.md");
+    const { exitCode } = await runCli([
+      "attribution", "ticket", "--server", server, "--flow", "my-flow", "--ticket", file,
+    ]);
+    expect(exitCode).toBe(0);
+    const text = await readFile(file, "utf8");
+    expect(text).toContain("# Failure attribution: my-flow");
+    expect(text).toContain("## tool_loop — 1 execution");
+    expect(text).toContain("- `tool_loop_blocked` on node `agent` — guard fired _(execution e1)_");
+    expect(text).toContain("Execution ids: `e1`");
+    expect(text).toContain("tune `toolLoopGuard.churnWarnAt`");
+  });
+
+  it("never puts message content in the ticket — the canary stays out", async () => {
+    // The trace of e1 carries the canary in its input message. The ticket is
+    // built from the attribution view only and must not contain it.
+    const canary = "SECRET-CANARY-7731";
+    const server = serveTraces(
+      new Map([["e1", fakeTrace("e1", { input_messages: [{ role: "user", content: `passphrase ${canary} mail jane@example.com` }] })]]),
+      [],
+      [{ execution_id: "e1", class: "tool_loop", evidence: [{ nodeId: "agent", signal: "tool_loop_blocked", detail: "guard fired" }] }],
+    );
+    const dir = await tempDir();
+    const file = join(dir, "ticket.md");
+    const { exitCode } = await runCli([
+      "attribution", "ticket", "--server", server, "--flow", "my-flow", "--ticket", file,
+    ]);
+    expect(exitCode).toBe(0);
+    const text = await readFile(file, "utf8");
+    expect(text).not.toContain(canary);
+    expect(text).not.toContain("jane@example.com");
+    expect(text).toContain("## tool_loop");
+  });
+
+  it("refuses to write when a diagnostic detail carries personal data", async () => {
+    const server = serveTraces(new Map(), [], [
+      {
+        execution_id: "e1",
+        class: "tool_error",
+        evidence: [{ nodeId: "fetch", signal: "tool_execution_failed", detail: "contact jane@example.com now" }],
+      },
+    ]);
+    const dir = await tempDir();
+    const file = join(dir, "ticket.md");
+    const { exitCode, stderr } = await runCli([
+      "attribution", "ticket", "--server", server, "--flow", "my-flow", "--ticket", file,
+    ]);
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("Refusing to write");
+    expect(stderr).toContain("personal data (email)");
+    let written = true;
+    try {
+      await readFile(file, "utf8");
+    } catch {
+      written = false;
+    }
+    expect(written).toBe(false);
+  });
+
+  it("requires --ticket and a single flow", async () => {
+    const server = serveTraces(new Map(), [], [
+      { execution_id: "e1", class: "tool_loop", flow_id: "flow-a" },
+      { execution_id: "e2", class: "tool_loop", flow_id: "flow-b" },
+    ]);
+    const dir = await tempDir();
+    const noTicket = await runCli(["attribution", "ticket", "--server", server]);
+    expect(noTicket.exitCode).toBe(1);
+    expect(noTicket.stderr).toContain("--ticket");
+
+    const twoFlows = await runCli([
+      "attribution", "ticket", "--server", server, "--ticket", join(dir, "t.md"),
+    ]);
+    expect(twoFlows.exitCode).toBe(1);
+    expect(twoFlows.stderr).toContain("pass --flow");
   });
 });

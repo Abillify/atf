@@ -71,6 +71,7 @@ import {
   type CapturedBenchCase,
 } from "../src/eval/bench-capture.js";
 import { FAILURE_CLASSES, type FailureClass } from "../src/eval/failure-attribution.js";
+import { renderAttributionTicket, type TicketExecution } from "../src/eval/attribution-ticket.js";
 import type { DebugTrace } from "../src/types/debug-trace.js";
 import {
   calibrationReport,
@@ -212,6 +213,8 @@ interface ParsedArgs {
   attributionFlow?: string;
   /** bench capture: max cases to capture with --from-attribution. */
   captureLimit?: number;
+  /** attribution ticket: Markdown file to write the ticket to. */
+  ticketFile?: string;
   /** bench capture: append to an existing bench file instead of failing. */
   append: boolean;
   /** bench capture: allow personal data in the captured input. */
@@ -291,6 +294,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (a === "--rejected" && i + 1 < args.length) { result.rejectedFlow = args[++i] ?? ""; i++; continue; }
     if (a === "--from-attribution" && i + 1 < args.length) { result.fromAttribution = args[++i] ?? ""; i++; continue; }
     if (a === "--flow" && i + 1 < args.length) { result.attributionFlow = args[++i] ?? ""; i++; continue; }
+    if (a === "--ticket" && i + 1 < args.length) { result.ticketFile = args[++i] ?? ""; i++; continue; }
     if (a === "--limit" && i + 1 < args.length) {
       const n = Number.parseInt(args[++i] ?? "", 10);
       if (Number.isFinite(n) && n > 0) result.captureLimit = n;
@@ -1639,6 +1643,91 @@ async function cmdBenchCapture(args: ParsedArgs): Promise<number> {
   }
   console.log(`${ok} Captured ${captured.length} bench case(s) for flow ${bold(flowId)} → ${args.out}`);
   console.log(dim("Review the expectations before using the file with `flows release`."));
+  return 0;
+}
+
+/**
+ * attribution ticket: write a Markdown work item from the failure-attribution
+ * route (ADR 0079, WS25-T09) — class, frequency, affected nodes, evidence,
+ * execution ids and the WS-26 field-search suggestion. The ticket is built
+ * from trace metadata only and re-scanned for deterministic PII before it is
+ * written; there is no GitHub or Jira integration, the operator decides where
+ * the file goes.
+ */
+async function cmdAttributionTicket(args: ParsedArgs): Promise<number> {
+  if (!args.ticketFile) {
+    console.error(`${fail} attribution ticket requires --ticket <file.md> (--flow <id>, --since <timestamp>)`);
+    return 1;
+  }
+  const query = new URLSearchParams({ limit: "200" });
+  if (args.attributionFlow !== undefined) query.set("flowId", args.attributionFlow);
+  if (args.since) query.set("since", args.since);
+  const url = `${args.server}/monitoring/failure-attribution?${query}`;
+  const { status, data } = await api("GET", url, args.token);
+  const body = data as {
+    window?: { traces_scanned?: number };
+    executions?: Array<{
+      execution_id: string;
+      flow_id: string;
+      attribution?: {
+        class?: string;
+        ruleId?: string;
+        evidence?: Array<{ nodeId?: string; signal?: string; detail?: string }>;
+      };
+    }>;
+  } | null;
+  const rows = body?.executions;
+  if (status !== 200 || !Array.isArray(rows)) {
+    console.error(`${fail} Could not load the failure attribution from ${url} (HTTP ${status})`);
+    return 1;
+  }
+
+  // The ticket title names one flow: the queried one, or the only one present.
+  const flowIds = [...new Set(rows.map((row) => row.flow_id).filter((f) => f !== ""))];
+  const flowId = args.attributionFlow ?? (flowIds.length === 1 ? flowIds[0] : undefined);
+  if (flowId === undefined) {
+    console.error(`${fail} The window covers ${flowIds.length} flows — pass --flow <id> to pick one.`);
+    return 1;
+  }
+
+  const executions: TicketExecution[] = [];
+  for (const row of rows) {
+    if (row.attribution === undefined) continue;
+    if (args.attributionFlow !== undefined && row.flow_id !== args.attributionFlow) continue;
+    executions.push({
+      executionId: row.execution_id,
+      class: (row.attribution.class ?? "unknown") as FailureClass,
+      ruleId: row.attribution.ruleId ?? "unknown",
+      evidence: (row.attribution.evidence ?? []).map((e) => ({
+        ...(e.nodeId !== undefined ? { nodeId: e.nodeId } : {}),
+        signal: e.signal ?? "signal",
+        detail: e.detail ?? "",
+      })),
+    });
+  }
+
+  let text: string;
+  try {
+    text = renderAttributionTicket({
+      flowId,
+      executions,
+      ...(body.window?.traces_scanned !== undefined ? { tracesScanned: body.window.traces_scanned } : {}),
+      ...(args.since !== undefined ? { since: args.since } : {}),
+      generatedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.error(`${fail} Refusing to write ${args.ticketFile}: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+  try {
+    fs.mkdirSync(path.dirname(path.resolve(args.ticketFile)), { recursive: true });
+    fs.writeFileSync(args.ticketFile, text);
+  } catch (err) {
+    console.error(`${fail} Could not write ${args.ticketFile}: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  }
+  console.log(`${ok} Ticket for ${bold(flowId)} (${executions.length} attributed execution(s)) → ${args.ticketFile}`);
+  console.log(dim("Trace metadata only — no message content. File it where your team tracks work."));
   return 0;
 }
 
@@ -3090,6 +3179,7 @@ ${bold("Commands:")}
   ${bold("citations impact")}               List past answers whose cited passages changed or disappeared (--since, --base-ref)
   ${bold("compliance oscal")}              Write the OSCAL 1.2.3 export (component-definition, assessment-results, assessment-plan; ADR 0078) to --out <dir>, optionally signed (--signing-key-file)
   ${bold("bench capture")}                 Turn executions into bench cases for flows release (--execution, --rejected or --from-attribution, --out, --append, --allow-raw)
+  ${bold("attribution ticket")}           Write a Markdown work item from the failure attribution (--ticket <file.md>, --flow, --since; trace metadata only, no message content)
   ${bold("policy suggest")}               Suggest a tool policy in observe mode from exported debug traces (--traces, --tools, --out)
   ${bold("policy prove")}                 Check invariants over tools, flows and policies by bounded enumeration (--invariants, --flows-dir, --tools, --signing-key-file, --out)
   ${bold("policy export --cedar")}        Write the tool policy as a Cedar bundle (policy sets + schema) for symbolic verification (--tool-authz)
@@ -3118,8 +3208,9 @@ ${bold("Options:")}
   --execution <id>                  Execution to capture, repeatable (bench capture)
   --rejected <flowId>               Capture the answers users rated down (bench capture; --since <timestamp>); they block a release until reviewed
   --from-attribution <klasse>       Capture executions the failure attribution reports for one class (bench capture; ADR 0079: targeted assertions that fail until the flow is fixed; --flow, --since, --limit)
-  --flow <id>                       Restrict --from-attribution to one flow (bench capture)
+  --flow <id>                       Restrict --from-attribution to one flow (bench capture, attribution ticket)
   --limit <n>                       Max cases to capture with --from-attribution (bench capture; default 10)
+  --ticket <file.md>                Write the attribution ticket here (attribution ticket)
   --append                          Add captured cases to an existing bench file (bench capture; without it an existing file is refused)
   --allow-raw                       Keep personal data in captured inputs (bench capture; refused without it)
   --invariants <file>               Invariants to check (policy prove)
@@ -3160,6 +3251,7 @@ ${bold("Examples:")}
   bun run scripts/cli.ts bench capture --execution 0f2a... --out flows/bench/my-flow.bench.yaml
   bun run scripts/cli.ts bench capture --execution 0f2a... --execution 7c9b... --out flows/bench/my-flow.bench.yaml --append
   bun run scripts/cli.ts bench capture --from-attribution tool_loop --flow my-flow --limit 5 --out flows/bench/my-flow.bench.yaml --append
+  bun run scripts/cli.ts attribution ticket --flow my-flow --since 2026-10-20T00:00:00Z --ticket tickets/my-flow.md
   bun run scripts/cli.ts keys generate --purpose transaction --out transaction-signing-key.pem
 `);
 }
@@ -3252,6 +3344,17 @@ async function main(): Promise<void> {
         exitCode = await cmdBenchCapture(args);
       } else {
         console.error(`${fail} Unknown bench subcommand: ${sub ?? "(none)"} — expected "capture"`);
+        showHelp();
+        exitCode = 1;
+      }
+      break;
+    }
+    case "attribution": {
+      const sub = args.positional.shift();
+      if (sub === "ticket") {
+        exitCode = await cmdAttributionTicket(args);
+      } else {
+        console.error(`${fail} Unknown attribution subcommand: ${sub ?? "(none)"} — expected "ticket"`);
         showHelp();
         exitCode = 1;
       }

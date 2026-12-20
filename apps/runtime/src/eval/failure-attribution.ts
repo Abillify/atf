@@ -283,6 +283,25 @@ export const CLASS_SIGNAL_CODES: Readonly<Partial<Record<FailureClass, readonly 
   hallucination: ["citation_marker_out_of_range"],
 };
 
+/**
+ * Which optimizer fields (WS-26 field search) can address each class — the
+ * suggestion source for the ticket text (WS25-T09) and the input for
+ * attribution-driven optimization (WS-26). Every key is an entry of
+ * `OPTIMIZABLE_FIELDS` (`graph/field-search.ts`); a test pins that, so a
+ * renamed knob fails loudly instead of suggesting a field the optimizer
+ * would never touch. Classes without an entry are not knob problems — they
+ * need a flow, prompt or policy change, and no field is invented for them.
+ */
+export const CLASS_OPTIMIZABLE_FIELDS: Readonly<Partial<Record<FailureClass, readonly string[]>>> = {
+  tool_loop: ["toolLoopGuard.churnWarnAt", "toolLoopGuard.churnBlockAt", "maxToolSteps"],
+  context_truncation: [
+    "historyCompression.thresholdRatio",
+    "toolResultBudget.perResultChars",
+    "toolResultBudget.perTurnChars",
+  ],
+  retrieval_miss: ["topK"],
+};
+
 export const ATTRIBUTION_RULES: readonly AttributionRule[] = [
   {
     // 1. Human/policy denial. The outcome diagnostics carry
