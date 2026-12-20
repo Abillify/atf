@@ -405,6 +405,9 @@ releases:
   environment variable needs a reason stays: it is independent of the other
   and enforced by the release process. The section on leaving the list now
   names the reference evidence pack as the evidence for criteria 1 and 3.
+- **Toolchain**: the Node.js pin moves to 26.15.1 (`engines.node` is
+  `>=26.15.1 <27`, `.nvmrc`, `.node-version`, CI `NODE_VERSION`); the Control
+  and Outpost images build on `node:26.15.1-alpine`.
 
 ### Fixed
 

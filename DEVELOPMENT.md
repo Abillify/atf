@@ -3,7 +3,7 @@
 ## Toolchain
 
 - Bun 1.4.4 — the only package manager and task runner
-- Node.js 26.12.1 or a later 26.x release — the supported compatibility baseline and the runtime for Node-backed artifacts
+- Node.js 26.15.1 or a later 26.x release — the supported compatibility baseline and the runtime for Node-backed artifacts
 - TypeScript 7.0.2 — pinned as a workspace dependency
 - Docker with Compose v2 — for the local multi-service stack
 
@@ -12,8 +12,8 @@ yarn; the workspace resolves exclusively from `bun.lock`.
 
 The toolchain pin (`packageManager`, CI `BUN_VERSION`) and the digest-pinned `oven/bun` base of
 the images under `deploy/images/` are both Bun 1.4.4; `engines.bun` is `>=1.4.4 <2`. Node is
-pinned to 26.12.1 (`.nvmrc`, `.node-version`, CI `NODE_VERSION`, the `node:26.12.1-alpine` image
-bases; `engines.node` is `>=26.12.1 <27`). Change these pins together and deliberately, not as a
+pinned to 26.15.1 (`.nvmrc`, `.node-version`, CI `NODE_VERSION`, the `node:26.15.1-alpine` image
+bases; `engines.node` is `>=26.15.1 <27`). Change these pins together and deliberately, not as a
 side effect.
 
 ```bash
