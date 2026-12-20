@@ -72,6 +72,13 @@ import {
   planFieldCandidates,
   includePatchFromEdits,
 } from "./field-search.js";
+import {
+  buildObjectiveVector,
+  selectByObjectives,
+  type ObjectiveName,
+  type ObjectiveVector,
+  type ParetoCandidate,
+} from "./optimizer-pareto.js";
 import type { DebugTraceStore } from "../monitoring/debug-trace-store.js";
 import type { LanguageModel } from "ai";
 
@@ -242,6 +249,21 @@ export interface OptimizerConfig {
    * canary/auto-promote guards, never automatic publishing beyond them.
    */
   strategy?: "default" | "reflective";
+  /**
+   * Selection objectives (WS-26, ADR-0012 amendment). Default
+   * `["quality"]` keeps the classic scalar-max selection byte-for-byte.
+   * `["quality", "cost", "latency"]` switches on the multi-objective rule:
+   * the run records a Pareto front over all candidates and the promotion
+   * winner is the knee point of that front (see `optimizer-pareto.ts`),
+   * never a candidate whose quality falls below `qualityTolerance`.
+   */
+  objectives?: ObjectiveName[];
+  /**
+   * How far a candidate's mean judge score may fall below the baseline and
+   * still compete in multi-objective selection. Default 0 — any quality
+   * regression disqualifies. Only read when `objectives` includes cost/latency.
+   */
+  qualityTolerance?: number;
 }
 
 export interface VariantEvalResult {
@@ -256,6 +278,12 @@ export interface VariantEvalResult {
   cases: OptimizerCaseResult[];
   /** Optional temperature this variant applies (prompt or structural variant). */
   temperature?: number;
+  /**
+   * Objective vector of this variant's eval pass (WS-26). Recorded on every
+   * run — computing it is free — but only consulted when `objectives`
+   * includes cost/latency.
+   */
+  vector?: ObjectiveVector;
   /**
    * Structural change set for structural variants. When present, promotion
    * applies this edit to the full flow (instead of the prompt-only path), so a
@@ -362,6 +390,19 @@ export interface OptimizationRun {
   reflectivePareto?: ParetoFront;
   /** Label of the candidate on the most per-case Pareto fronts (T6.1, reflective runs). */
   reflectiveParetoWinner?: string;
+  /**
+   * Multi-objective Pareto front over baseline + all candidates (WS-26,
+   * only when `objectives` includes cost/latency). The baseline participates
+   * under the label `"baseline"` so "change nothing" always competes.
+   */
+  objectiveFront?: ParetoCandidate[];
+  /**
+   * Knee-point winner of {@link objectiveFront} (WS-26). `"baseline"` means
+   * no candidate beat doing nothing — nothing is promoted on that account.
+   */
+  objectiveWinner?: string;
+  /** Objective vector of the baseline eval pass (WS-26). */
+  baselineVector?: ObjectiveVector;
   error?: string;
 }
 
@@ -842,6 +883,13 @@ class FlowOptimizerImpl implements FlowOptimizer {
       // in the executor. Cleaned up after evaluation.
       const disposeScoped = scoped ? await this.registerForEval(evalBaseFlow) : undefined;
 
+      // Multi-objective selection (WS-26, ADR-0012 amendment): with the
+      // default `["quality"]` nothing below runs and the run record stays
+      // byte-identical to the classic behaviour.
+      const objectives = config.objectives ?? ["quality"];
+      const multiObjective =
+        objectives.includes("cost") || objectives.includes("latency");
+
       // --- 4. Evaluate baseline -------------------------------------------
       run.status = "evaluating";
       this.logger?.info("Optimizer: evaluating baseline");
@@ -857,6 +905,13 @@ class FlowOptimizerImpl implements FlowOptimizer {
       });
       run.baselineScore = baselineReport.avgScore;
       run.baselineCases = toCaseResults(baselineReport.cases, promptByCaseId);
+      if (multiObjective) {
+        run.baselineVector = buildObjectiveVector(
+          baselineReport.avgScore ?? 0,
+          baselineReport.cases.map((r) => r.cost),
+          baselineReport.cases.map((r) => r.latencyMs),
+        );
+      }
       // Without a single baseline score there is nothing to compare variants to
       // (typically the judge is failing) — say why instead of reporting "done".
       if (baselineReport.avgScore === undefined) {
@@ -1147,6 +1202,15 @@ class FlowOptimizerImpl implements FlowOptimizer {
             avgLatencyMs: report.avgLatencyMs,
             totalCost: report.totalCost,
             cases: toCaseResults(report.cases, promptByCaseId),
+            ...(multiObjective
+              ? {
+                  vector: buildObjectiveVector(
+                    report.avgScore ?? 0,
+                    report.cases.map((r) => r.cost),
+                    report.cases.map((r) => r.latencyMs),
+                  ),
+                }
+              : {}),
             ...(variant.temperature !== undefined
               ? { temperature: variant.temperature }
               : {}),
@@ -1312,6 +1376,32 @@ class FlowOptimizerImpl implements FlowOptimizer {
         }
       }
 
+      // --- 6d. Multi-objective Pareto front (WS-26, ADR-0012 amendment) ---
+      // Only when the run opts into cost/latency objectives: record the
+      // front over baseline + all evaluated candidates and pick the knee
+      // point. With the default `objectives: ["quality"]` nothing here runs
+      // and the classic selection in section 7 is untouched.
+      if (multiObjective && run.baselineVector !== undefined) {
+        const candidates: ParetoCandidate[] = variantResults.flatMap((v) =>
+          v.error === undefined && v.vector !== undefined
+            ? [{ label: v.label, vector: v.vector }]
+            : [],
+        );
+        const selection = selectByObjectives(
+          "baseline",
+          run.baselineVector,
+          candidates,
+          { qualityTolerance: config.qualityTolerance ?? 0 },
+        );
+        run.objectiveFront = selection.front;
+        run.objectiveWinner = selection.winner;
+        this.logger?.info("Optimizer: multi-objective Pareto selection", {
+          front: selection.front.map((f) => f.label),
+          winner: selection.winner,
+          rejectedByTolerance: selection.rejectedByTolerance.map((r) => r.label),
+        });
+      }
+
       // --- 7. Auto-promote if configured ----------------------------------
       if (config.autoPromote === true) {
         run.status = "promoting";
@@ -1319,11 +1409,18 @@ class FlowOptimizerImpl implements FlowOptimizer {
         const baseline = run.baselineScore ?? 0;
         const pairwiseMode = config.judgeMode === "pairwise";
 
-        // Find the best scoring variant that clears the improvement bar. In
-        // pairwise mode (T2.3) a variant must ALSO win the head-to-head
-        // against the baseline (win rate > 0.5) — absolute score gains alone
-        // are not enough, and the winner is ordered by the pairwise result.
-        const winner = variantResults
+        // Multi-objective runs (WS-26) promote the knee-point winner of the
+        // recorded front — the quality tolerance already replaced the
+        // minScoreImprovement bar there, and `"baseline"` winning means
+        // "change nothing". Classic runs keep the scalar selection below.
+        const winner = multiObjective
+          ? run.objectiveWinner !== undefined &&
+            run.objectiveWinner !== "baseline"
+            ? variantResults.find(
+                (v) => v.label === run.objectiveWinner && v.error === undefined,
+              )
+            : undefined
+          : variantResults
           .filter(
             (v) =>
               v.error === undefined &&

@@ -536,6 +536,23 @@ export function createOptimizerRouter(deps: OptimizerRouterDeps): Hono {
             ),
           }
         : {}),
+      // Multi-objective selection (WS-26, ADR-0012 amendment). Default stays
+      // the classic quality-only selection — cost/latency are opt-in per run.
+      ...(Array.isArray(body.objectives) &&
+      body.objectives.length > 0 &&
+      body.objectives.every(
+        (o) => o === "quality" || o === "cost" || o === "latency",
+      )
+        ? { objectives: body.objectives as ("quality" | "cost" | "latency")[] }
+        : {}),
+      ...(typeof body.qualityTolerance === "number"
+        ? {
+            qualityTolerance: Math.max(
+              0,
+              Math.min(1, body.qualityTolerance),
+            ),
+          }
+        : {}),
     };
 
     auditLog?.record({

@@ -31,6 +31,9 @@
  * `flow-optimizer.ts`) is a different, older concept and stays untouched.
  */
 
+/** One selectable optimization objective (ADR-0012 amendment, WS-26). */
+export type ObjectiveName = "quality" | "cost" | "latency";
+
 /** Objective vector of one evaluated candidate (or the baseline). */
 export interface ObjectiveVector {
   /** Mean judge score in [0,1] — higher is better. */
@@ -39,6 +42,29 @@ export interface ObjectiveVector {
   cost: number;
   /** 95th percentile latency in ms — lower is better. */
   latencyP95: number;
+}
+
+/**
+ * Build an objective vector from one eval pass: mean cost over the cases and
+ * the nearest-rank 95th percentile of the case latencies (the same
+ * percentile convention `eval/flow-release.ts` uses). Empty sample lists
+ * yield 0 — a candidate with no scored cases never reaches selection.
+ */
+export function buildObjectiveVector(
+  quality: number,
+  costs: readonly number[],
+  latenciesMs: readonly number[],
+): ObjectiveVector {
+  const mean = costs.length > 0 ? costs.reduce((s, x) => s + x, 0) / costs.length : 0;
+  return { quality, cost: mean, latencyP95: percentileNearestRank(latenciesMs, 95) };
+}
+
+/** Nearest-rank percentile (smallest value whose rank ≥ p% of the sample); 0 for empty input. */
+function percentileNearestRank(values: readonly number[], p: number): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((x, y) => x - y);
+  const rank = Math.max(1, Math.ceil((p / 100) * sorted.length));
+  return sorted[rank - 1] ?? 0;
 }
 
 /** A candidate (or the baseline) with a stable label and its vector. */

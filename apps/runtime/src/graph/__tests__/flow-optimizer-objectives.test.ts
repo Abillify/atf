@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: Elastic-2.0
+// SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
+
+/**
+ * Tests for multi-objective selection in the optimizer (WS-26, ADR-0012
+ * amendment) — the `objectives` / `qualityTolerance` options in
+ * `src/graph/flow-optimizer.ts`.
+ *
+ * Pins both sides of the contract:
+ *  - default (`objectives` omitted or `["quality"]`): no front/winner is
+ *    recorded and the classic scalar promotion gate is untouched;
+ *  - `["quality","cost","latency"]`: the run records the Pareto front over
+ *    baseline + candidates and auto-promotion follows the knee-point winner
+ *    even with zero score improvement (the cheap variant dominates on
+ *    cost/latency at equal quality).
+ *
+ * All I/O faked; the executor returns per-flow cost/latency so the vectors
+ * differ deterministically.
+ */
+
+import { describe, test, expect } from "bun:test";
+import type { LanguageModel } from "ai";
+import { createFlowOptimizer, type FlowOptimizer } from "../flow-optimizer.js";
+import { InMemoryFlowStore } from "../flow-store.js";
+import type { ReplayStore, ExecutionSnapshot } from "../replay.js";
+import type { FlowExecutor, Judge } from "../../eval/eval-runner.js";
+import type { FlowDefinition } from "../../types/flow.js";
+
+const BASE_FLOW: FlowDefinition = {
+  id: "test-flow",
+  name: "Test Flow",
+  nodes: [
+    {
+      id: "responder",
+      type: "llm",
+      label: "Responder",
+      systemPrompt: "Answer the question.",
+    },
+  ],
+  edges: [],
+};
+
+function makeSnapshot(i: number): ExecutionSnapshot {
+  return {
+    executionId: `exec-${i}`,
+    flowId: "test-flow",
+    messages: [{ role: "user", content: `Question ${i}` }],
+    responseText: "The answer is 42.",
+    createdAt: new Date(Date.now() - i * 1000).toISOString(),
+  };
+}
+
+function makeReplayStore(snapshots: ExecutionSnapshot[]): ReplayStore {
+  return {
+    save: async () => {},
+    get: async (id) => snapshots.find((s) => s.executionId === id),
+    list: async (limit = 500, filter = {}) =>
+      snapshots
+        .filter((s) => filter.flowId === undefined || s.flowId === filter.flowId)
+        .slice(0, limit),
+    purgeOlderThan: async () => 0,
+    eraseSubject: async () => 0,
+  };
+}
+
+/**
+ * Executor with deterministic per-flow cost/latency: the baseline is
+ * expensive and slow, `cheap` dominates it, `expensive` is dominated by it.
+ * Quality is identical everywhere (constant judge score), so only the
+ * cost/latency objectives can separate the candidates.
+ */
+const costLatencyExecutor: FlowExecutor = async (flowId) => {
+  if (flowId.includes("@variant/cheap")) {
+    return { text: "The answer is 42.", cost: 0.001, latencyMs: 100 };
+  }
+  if (flowId.includes("@variant/expensive")) {
+    return { text: "The answer is 42.", cost: 0.05, latencyMs: 5000 };
+  }
+  return { text: "The answer is 42.", cost: 0.01, latencyMs: 1000 };
+};
+
+const constantJudge: Judge = async () => ({ score: 0.9, reasoning: "fine" });
+
+function makeGeneratorModel(
+  variants: Array<{ label: string; systemPrompt: string }>,
+): LanguageModel {
+  const obj = {
+    variants: variants.map((v) => ({ ...v, reasoning: "Improvement" })),
+  };
+  return {
+    specificationVersion: "v3",
+    provider: "fake",
+    modelId: "fake-generator",
+    doGenerate: async () => ({
+      content: [{ type: "text" as const, text: JSON.stringify(obj) }],
+      finishReason: { unified: "stop" as const, raw: "stop" },
+      usage: { inputTokens: { total: 10 }, outputTokens: { total: 50 } },
+      warnings: [],
+    }),
+    doStream: async () => {
+      throw new Error("not used");
+    },
+  } as unknown as LanguageModel;
+}
+
+const VARIANTS = [
+  { label: "cheap", systemPrompt: "Answer the question briefly." },
+  { label: "expensive", systemPrompt: "Answer the question at length." },
+];
+
+async function makeOptimizer(): Promise<{
+  optimizer: FlowOptimizer;
+  flowStore: InMemoryFlowStore;
+}> {
+  const flowStore = new InMemoryFlowStore();
+  await flowStore.saveDraft("test-flow", BASE_FLOW, "test");
+  await flowStore.publish("test-flow", "test");
+  const optimizer = createFlowOptimizer({
+    replayStore: makeReplayStore(Array.from({ length: 6 }, (_, i) => makeSnapshot(i))),
+    flowStore,
+    executor: costLatencyExecutor,
+    judge: constantJudge,
+    generatorModel: makeGeneratorModel(VARIANTS),
+  });
+  return { optimizer, flowStore };
+}
+
+describe("FlowOptimizer — multi-objective selection (WS-26)", () => {
+  test("default objectives: no front recorded, classic gate untouched (no promotion at equal scores)", async () => {
+    const { optimizer, flowStore } = await makeOptimizer();
+    const run = await optimizer.run({
+      flowId: "test-flow",
+      minSamples: 5,
+      autoPromote: true,
+    });
+    expect(run.status).toBe("done");
+    expect(run.objectiveFront).toBeUndefined();
+    expect(run.objectiveWinner).toBeUndefined();
+    // Constant judge score → no minScoreImprovement → classic path promotes nothing.
+    expect(run.promotedVariant).toBeUndefined();
+    const record = await flowStore.get("test-flow");
+    expect(record?.published?.nodes[0]?.systemPrompt).toBe("Answer the question.");
+  });
+
+  test('objectives: ["quality"] alone behaves exactly like the default', async () => {
+    const { optimizer } = await makeOptimizer();
+    const run = await optimizer.run({
+      flowId: "test-flow",
+      minSamples: 5,
+      autoPromote: true,
+      objectives: ["quality"],
+    });
+    expect(run.status).toBe("done");
+    expect(run.objectiveFront).toBeUndefined();
+    expect(run.objectiveWinner).toBeUndefined();
+    expect(run.promotedVariant).toBeUndefined();
+  });
+
+  test("quality+cost+latency: front recorded, knee winner promoted despite zero score gain", async () => {
+    const { optimizer, flowStore } = await makeOptimizer();
+    const run = await optimizer.run({
+      flowId: "test-flow",
+      minSamples: 5,
+      autoPromote: true,
+      objectives: ["quality", "cost", "latency"],
+    });
+    expect(run.status).toBe("done");
+    // Vectors recorded on the run and per variant.
+    expect(run.baselineVector).toEqual({ quality: 0.9, cost: 0.01, latencyP95: 1000 });
+    expect(run.variants.find((v) => v.label === "cheap")?.vector).toEqual({
+      quality: 0.9,
+      cost: 0.001,
+      latencyP95: 100,
+    });
+    // Front: cheap only — it ties on quality and beats the baseline on both
+    // cost and latency, so it dominates the baseline; expensive is dominated.
+    expect(run.objectiveFront?.map((f) => f.label)).toEqual(["cheap"]);
+    expect(run.objectiveWinner).toBe("cheap");
+    // Promotion follows the knee winner even though the score gain is 0.
+    expect(run.promotedVariant).toBe("cheap");
+    const record = await flowStore.get("test-flow");
+    expect(record?.published?.nodes[0]?.systemPrompt).toBe(
+      "Answer the question briefly.",
+    );
+  });
+
+  test("quality regression below tolerance: candidate rejected, baseline wins, nothing promoted", async () => {
+    // Judge scores the cheap variant's answer lower than the baseline's.
+    const qualityJudge: Judge = async ({ response }) =>
+      response.includes("cheap")
+        ? { score: 0.4, reasoning: "too terse" }
+        : { score: 0.9, reasoning: "fine" };
+    const flowStore = new InMemoryFlowStore();
+    await flowStore.saveDraft("test-flow", BASE_FLOW, "test");
+    await flowStore.publish("test-flow", "test");
+    const optimizer = createFlowOptimizer({
+      replayStore: makeReplayStore(Array.from({ length: 6 }, (_, i) => makeSnapshot(i))),
+      flowStore,
+      executor: async (flowId) =>
+        flowId.includes("@variant/cheap")
+          ? { text: "cheap answer", cost: 0.001, latencyMs: 100 }
+          : { text: "The answer is 42.", cost: 0.01, latencyMs: 1000 },
+      judge: qualityJudge,
+      generatorModel: makeGeneratorModel(VARIANTS),
+    });
+    const run = await optimizer.run({
+      flowId: "test-flow",
+      minSamples: 5,
+      autoPromote: true,
+      objectives: ["quality", "cost", "latency"],
+      qualityTolerance: 0,
+    });
+    expect(run.status).toBe("done");
+    // The cheap candidate loses quality → rejected by the tolerance filter.
+    // "expensive" runs the baseline answer with the baseline cost/latency, so
+    // it ties the baseline vector (ties dominate nothing) and both stay on the
+    // front — with zero savings the baseline keeps the knee, nothing promotes.
+    expect(run.objectiveWinner).toBe("baseline");
+    expect(run.objectiveFront?.map((f) => f.label)).toEqual([
+      "baseline",
+      "expensive",
+    ]);
+    expect(run.promotedVariant).toBeUndefined();
+    const record = await flowStore.get("test-flow");
+    expect(record?.published?.nodes[0]?.systemPrompt).toBe("Answer the question.");
+  });
+
+  test("same quality regression passes with a generous qualityTolerance", async () => {
+    const qualityJudge: Judge = async ({ response }) =>
+      response.includes("cheap")
+        ? { score: 0.4, reasoning: "too terse" }
+        : { score: 0.9, reasoning: "fine" };
+    const flowStore = new InMemoryFlowStore();
+    await flowStore.saveDraft("test-flow", BASE_FLOW, "test");
+    await flowStore.publish("test-flow", "test");
+    const optimizer = createFlowOptimizer({
+      replayStore: makeReplayStore(Array.from({ length: 6 }, (_, i) => makeSnapshot(i))),
+      flowStore,
+      executor: async (flowId) =>
+        flowId.includes("@variant/cheap")
+          ? { text: "cheap answer", cost: 0.001, latencyMs: 100 }
+          : { text: "The answer is 42.", cost: 0.01, latencyMs: 1000 },
+      judge: qualityJudge,
+      generatorModel: makeGeneratorModel(VARIANTS),
+    });
+    const run = await optimizer.run({
+      flowId: "test-flow",
+      minSamples: 5,
+      autoPromote: true,
+      objectives: ["quality", "cost", "latency"],
+      qualityTolerance: 0.6,
+    });
+    expect(run.status).toBe("done");
+    // 0.9 − 0.4 = 0.5 ≤ 0.6 tolerance → cheap competes and wins on savings.
+    expect(run.objectiveWinner).toBe("cheap");
+    expect(run.promotedVariant).toBe("cheap");
+  });
+});
