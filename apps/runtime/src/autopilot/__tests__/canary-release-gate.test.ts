@@ -30,6 +30,10 @@ import type { OptimizationRun } from "../../graph/flow-optimizer.js";
 import { computeFlowDigest } from "../../graph/flow-revision.js";
 import type { FlowStore, FlowVersionRecord } from "../../graph/flow-store.js";
 import { parseEvidenceSigningKey } from "../../observability/evidence-key.js";
+import {
+  MLDSA65_ALG,
+  parseEvidencePqSigningKey,
+} from "../../observability/evidence-key-pq.js";
 import type { FlowDefinition } from "../../types/flow.js";
 
 // ---------------------------------------------------------------------------
@@ -170,6 +174,50 @@ describe("canary release gate — passing gate", () => {
     expect(receipt.signature.alg).toBe("EdDSA");
     expect(receipt.signature.kid).toBe(key.kid);
     expect(verifyReleaseReceiptSignature(receipt, key.publicKeyRaw)).toBe(true);
+  });
+
+  test("with a PQ key the persisted receipt carries both signatures", async () => {
+    // ADR 0080 / WS27-T08: the gate threads the configured PQ companion key
+    // into every receipt it issues.
+    const pqKey = parseEvidencePqSigningKey(
+      Buffer.from(Array.from({ length: 32 }, (_, i) => 200 - i)).toString(
+        "base64",
+      ),
+    );
+    if (pqKey === undefined) throw new Error("fixture PQ signing key missing");
+    const flowsDir = makeFlowsDir();
+    const gate = createCanaryReleaseGate({
+      flowsDir,
+      flowStore: fakeFlowStore(),
+      executor: echoExecutor,
+      evidenceKey: key,
+      evidencePqKey: pqKey,
+    });
+
+    const outcome = await gate(makeCtx());
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    const receipt = FlowReleaseReceiptSchema.parse(
+      JSON.parse(
+        fs.readFileSync(
+          path.join(flowsDir, "receipts", releaseReceiptFileName("demo", 2)),
+          "utf-8",
+        ),
+      ),
+    );
+    expect(receipt.signatures?.map((s) => s.alg)).toEqual([
+      "EdDSA",
+      MLDSA65_ALG,
+    ]);
+    expect(receipt.signatures?.[1]?.kid).toBe(pqKey.kid);
+    expect(
+      verifyReleaseReceiptSignature(receipt, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        pqKid: pqKey.kid,
+        requirePq: true,
+      }),
+    ).toBe(true);
   });
 
   test("omits vector/patch when the optimizer run recorded none", async () => {

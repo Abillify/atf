@@ -35,6 +35,7 @@ import type { AutopilotEngine } from "../autopilot/autopilot-engine.js";
 import type { AuthContext } from "../middleware/auth.js";
 import type { FlowExecutor } from "../eval/eval-runner.js";
 import type { Ed25519EvidenceKey } from "../observability/evidence-key.js";
+import type { MlDsaEvidenceKey } from "../observability/evidence-key-pq.js";
 
 export interface AutopilotBuildOptions {
   config: AppConfig;
@@ -60,6 +61,11 @@ export interface AutopilotBuildOptions {
   benchExecutor?: FlowExecutor;
   /** Ed25519 evidence key for signing release receipts. Absent → fail closed. */
   evidenceKey?: Ed25519EvidenceKey;
+  /**
+   * Post-quantum companion key (ADR 0080): release receipts then carry the
+   * hybrid `signatures[]` envelope. Absent → Ed25519-only, byte-identical.
+   */
+  evidencePqKey?: MlDsaEvidenceKey;
 }
 
 export interface AutopilotBuildResult {
@@ -89,6 +95,7 @@ export async function buildAutopilot(
     flowStore,
     benchExecutor,
     evidenceKey,
+    evidencePqKey,
   } = opts;
 
   if (
@@ -142,8 +149,7 @@ export async function buildAutopilot(
     flowsDir: config.flowsDir,
     flowStore,
     ...(benchExecutor !== undefined ? { executor: benchExecutor } : {}),
-    ...(evidenceKey !== undefined ? { evidenceKey } : {}),
-    logger,
+    ...(evidenceKey !== undefined ? { evidenceKey } : {}),    ...(evidencePqKey !== undefined ? { evidencePqKey } : {}),    logger,
   });
 
   const autopilotJudgeModelConfig =

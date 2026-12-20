@@ -56,6 +56,7 @@ import type { OptimizationRun } from "../graph/flow-optimizer.js";
 import { computeFlowDigest } from "../graph/flow-revision.js";
 import type { FlowStore } from "../graph/flow-store.js";
 import type { Ed25519EvidenceKey } from "../observability/evidence-key.js";
+import type { MlDsaEvidenceKey } from "../observability/evidence-key-pq.js";
 import type { Logger } from "../observability/logger.js";
 import type { FlowDefinition } from "../types/flow.js";
 import { resolveConfigFile } from "../util/parse-flow-file.js";
@@ -85,6 +86,12 @@ export interface CanaryReleaseGateDeps {
   executor?: FlowExecutor;
   /** Ed25519 evidence key for signing; absent → every gate run fails closed. */
   evidenceKey?: Ed25519EvidenceKey;
+  /**
+   * Post-quantum companion key (ADR 0080): when set alongside an evidence
+   * key, every receipt the gate issues carries the hybrid `signatures[]`
+   * envelope. Absent → receipts stay Ed25519-only, byte-identical.
+   */
+  evidencePqKey?: MlDsaEvidenceKey;
   logger?: Logger;
 }
 
@@ -169,7 +176,8 @@ async function writeReceiptFile(
 export function createCanaryReleaseGate(
   deps: CanaryReleaseGateDeps,
 ): CanaryReleaseGate {
-  const { flowsDir, flowStore, executor, evidenceKey, logger } = deps;
+  const { flowsDir, flowStore, executor, evidenceKey, evidencePqKey, logger } =
+    deps;
 
   const fail = (flowId: string, reason: string): CanaryGateOutcome => {
     const full = `${reason} — canary registration refused (fail closed)`;
@@ -272,6 +280,7 @@ export function createCanaryReleaseGate(
           : {}),
       }),
       evidenceKey,
+      evidencePqKey,
     );
 
     const receiptPath = await writeReceiptFile(

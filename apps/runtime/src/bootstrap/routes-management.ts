@@ -935,6 +935,12 @@ export async function registerManagementRoutes(
   // red-team-run hook, the `/autopilot/*` router, and the health-signal
   // poller.
   const { buildAutopilot } = await import("../bootstrap/autopilot.js");
+  // Post-quantum companion for the autopilot's release receipts (ADR 0080):
+  // only meaningful with an evidence key — the gate fails closed without one.
+  const autopilotPqKey =
+    evidenceKey !== undefined
+      ? parseEvidencePqSigningKey(config.evidencePqSigningKey)
+      : undefined;
   await buildAutopilot({
     config,
     app,
@@ -950,6 +956,10 @@ export async function registerManagementRoutes(
     flowStore,
     ...(benchExecutor !== undefined ? { benchExecutor } : {}),
     ...(evidenceKey !== undefined ? { evidenceKey } : {}),
+    // Post-quantum companion for release receipts (ADR 0080): parsed from
+    // config here, like the AI-BOM's key. Only takes effect alongside an
+    // evidence key; a malformed value fails the start loudly.
+    ...(autopilotPqKey !== undefined ? { evidencePqKey: autopilotPqKey } : {}),
   });
 
   // ── Optimizer Scheduler (autonomous periodic optimization) ────────────────

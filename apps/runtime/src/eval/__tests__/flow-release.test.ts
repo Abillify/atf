@@ -31,7 +31,19 @@ import {
 import type { BenchFile } from "../bench-contract.js";
 import type { FlowExecutionResult, FlowExecutor } from "../eval-runner.js";
 import type { BenchExecutionExtras } from "../run.js";
-import { parseEvidenceSigningKey } from "../../observability/evidence-key.js";
+import {
+  parseEvidenceSigningKey,
+  verifyEvidenceBytes,
+} from "../../observability/evidence-key.js";
+import {
+  MLDSA65_ALG,
+  parseEvidencePqSigningKey,
+} from "../../observability/evidence-key-pq.js";
+
+// Fixed ML-DSA-65 seed (bytes 200-i) for the hybrid fixtures (ADR 0080).
+const PQ_SEED_B64 = Buffer.from(
+  Array.from({ length: 32 }, (_, i) => 200 - i),
+).toString("base64");
 
 describe("compareSemVer", () => {
   test("orders numeric cores", () => {
@@ -683,6 +695,171 @@ describe("release receipts", () => {
     expect(restored.results.cascadeEscalationRate).toBeUndefined();
     expect(restored.results.wallMsP95).toBeUndefined();
     expect(verifyReleaseReceiptSignature(restored, key.publicKeyRaw)).toBe(true);
+  });
+});
+
+describe("release receipts — hybrid signing (ADR 0080, WS27-T08)", () => {
+  const key = parseEvidenceSigningKey(Buffer.alloc(32, 7).toString("base64"));
+  if (key === undefined) throw new Error("fixture signing key missing");
+  const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+  if (pqKey === undefined) throw new Error("fixture PQ signing key missing");
+
+  const unsigned = buildReleaseReceipt({
+    flowId: "demo",
+    flowVersion: "1.2.4",
+    flowDigest: "sha256:aaa",
+    benchDigest: "sha256:bbb",
+    results: { cases: 3, passed: 3, passRate: 1, latencyMsP50: 12, tokensP50: 20 },
+    thresholds: { passRate: 1, maxLatencyMsP50: 30_000 },
+    createdAt: "2026-02-22T12:00:00.000Z",
+  });
+
+  test("with the PQ key both signatures are present over the same bytes", () => {
+    const receipt = signReleaseReceipt(unsigned, key, pqKey);
+    expect(receipt.signatures).toBeDefined();
+    expect(receipt.signatures?.map((s) => s.alg)).toEqual(["EdDSA", MLDSA65_ALG]);
+    expect(receipt.signatures?.[0]?.kid).toBe(key.kid);
+    expect(receipt.signatures?.[1]?.kid).toBe(pqKey.kid);
+    expect(FlowReleaseReceiptSchema.safeParse(receipt).success).toBe(true);
+    expect(
+      verifyReleaseReceiptSignature(receipt, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        pqKid: pqKey.kid,
+      }),
+    ).toBe(true);
+  });
+
+  test("without the PQ key the receipt keeps the Ed25519-only shape", () => {
+    const receipt = signReleaseReceipt(unsigned, key);
+    expect(receipt.signatures).toBeUndefined();
+    // Byte-identical to the pre-PQ form: the envelope field is absent, not empty.
+    expect(JSON.stringify(receipt)).not.toContain("signatures");
+    expect(verifyReleaseReceiptSignature(receipt, key.publicKeyRaw)).toBe(true);
+  });
+
+  test("the envelope covers the same bytes as the legacy signature", () => {
+    const receipt = signReleaseReceipt(unsigned, key, pqKey);
+    const bytes = releaseReceiptSigningBytes(receipt);
+    // Neither signature field participates in the canonical bytes.
+    expect(bytes).not.toContain("signature");
+    expect(bytes).toContain('"flowId":"demo"');
+    // A tampered field invalidates both signatures at once.
+    const tampered: FlowReleaseReceipt = {
+      ...receipt,
+      results: { ...receipt.results, passRate: 0.5 },
+    };
+    expect(
+      verifyReleaseReceiptSignature(tampered, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+      }),
+    ).toBe(false);
+  });
+
+  test("a present-but-invalid PQ signer fails even with a valid Ed25519 one", () => {
+    const receipt = signReleaseReceipt(unsigned, key, pqKey);
+    const signers = receipt.signatures;
+    if (signers === undefined) throw new Error("fixture envelope missing");
+    const broken: FlowReleaseReceipt = {
+      ...receipt,
+      signatures: [
+        signers[0] as (typeof signers)[number],
+        {
+          alg: MLDSA65_ALG,
+          kid: pqKey.kid,
+          sig: Buffer.alloc(3309, 5).toString("base64url"),
+        },
+      ],
+    };
+    expect(
+      verifyReleaseReceiptSignature(broken, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        pqKid: pqKey.kid,
+      }),
+    ).toBe(false);
+    // The legacy Ed25519 signature of the broken receipt is untouched — the
+    // failure comes from the PQ entry alone (verified via the envelope's own
+    // EdDSA entry passing while the document still fails).
+    expect(
+      verifyEvidenceBytes(
+        key.publicKeyRaw,
+        releaseReceiptSigningBytes(broken),
+        broken.signature.value,
+      ),
+    ).toBe(true);
+  });
+
+  test("a PQ signer without a PQ verification key fails (no downgrade)", () => {
+    const receipt = signReleaseReceipt(unsigned, key, pqKey);
+    expect(verifyReleaseReceiptSignature(receipt, key.publicKeyRaw)).toBe(false);
+  });
+
+  test("a PQ signer with the wrong kid fails", () => {
+    const receipt = signReleaseReceipt(unsigned, key, pqKey);
+    expect(
+      verifyReleaseReceiptSignature(receipt, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        pqKid: "other-kid",
+      }),
+    ).toBe(false);
+  });
+
+  test("requirePq demands a valid PQ signer", () => {
+    const hybrid = signReleaseReceipt(unsigned, key, pqKey);
+    const edOnly = signReleaseReceipt(unsigned, key);
+    expect(
+      verifyReleaseReceiptSignature(hybrid, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        requirePq: true,
+      }),
+    ).toBe(true);
+    expect(
+      verifyReleaseReceiptSignature(edOnly, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        requirePq: true,
+      }),
+    ).toBe(false);
+  });
+
+  test("an unknown envelope algorithm is ignored, not rejected", () => {
+    const receipt = signReleaseReceipt(unsigned, key, pqKey);
+    const withFuture: FlowReleaseReceipt = {
+      ...receipt,
+      signatures: [
+        ...(receipt.signatures as NonNullable<FlowReleaseReceipt["signatures"]>),
+        { alg: "ML-DSA-87", kid: "future-kid", sig: "AAAA" },
+      ],
+    };
+    expect(
+      verifyReleaseReceiptSignature(withFuture, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        pqKid: pqKey.kid,
+      }),
+    ).toBe(true);
+    // Under requirePq the future alg does not count as a PQ signature.
+    const edOnlyFuture: FlowReleaseReceipt = {
+      ...signReleaseReceipt(unsigned, key),
+      signatures: [{ alg: "ML-DSA-87", kid: "future-kid", sig: "AAAA" }],
+    };
+    expect(
+      verifyReleaseReceiptSignature(edOnlyFuture, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        requirePq: true,
+      }),
+    ).toBe(false);
+  });
+
+  test("a round-trip through JSON keeps the hybrid receipt verifiable", () => {
+    const receipt = signReleaseReceipt(unsigned, key, pqKey);
+    const restored = FlowReleaseReceiptSchema.parse(
+      JSON.parse(JSON.stringify(receipt)),
+    );
+    expect(
+      verifyReleaseReceiptSignature(restored, key.publicKeyRaw, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        pqKid: pqKey.kid,
+        requirePq: true,
+      }),
+    ).toBe(true);
   });
 });
 
