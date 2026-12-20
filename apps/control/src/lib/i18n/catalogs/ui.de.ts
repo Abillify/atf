@@ -1425,6 +1425,7 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
   "optimizerPanel.promote": "Übernehmen",
   "optimizerPanel.prompt": "Prompt:",
   "optimizerPanel.requires": "Erfordert",
+  "optimizerPanel.recommended": "empfohlen",
   "optimizerPanel.runOptimization": "Optimierung starten",
   "optimizerPanel.runSkipped": "Lauf übersprungen.",
   "optimizerPanel.score": "Score",

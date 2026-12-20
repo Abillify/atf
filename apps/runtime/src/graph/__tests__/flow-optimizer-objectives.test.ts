@@ -18,6 +18,7 @@
  * differ deterministically.
  */
 
+import { AlertDispatcher, setAlertDispatcher } from "../../alerting/alert-dispatcher.js";
 import { describe, test, expect } from "bun:test";
 import { acceptCandidates, stagedCandidate } from "./optimizer-release-helpers.js";
 import type { LanguageModel } from "ai";
@@ -197,6 +198,48 @@ describe("FlowOptimizer — multi-objective selection (WS-26)", () => {
     expect(run.candidateVariant).toBe("cheap");
     const staged = await stagedCandidate(flowStore, run);
     expect(staged.nodes[0]?.systemPrompt).toBe("Answer the question briefly.");
+  });
+
+  test("recommends the winner by alert, with and without autoPromote, and publishes nothing", async () => {
+    const sent: { type: string; fields: Record<string, unknown> }[] = [];
+    setAlertDispatcher(
+      new AlertDispatcher({
+        sinks: [{ type: "webhook", url: "https://alerts.example.test" }],
+        fetchFn: async (_url, init) => {
+          sent.push(JSON.parse(init.body));
+          return { ok: true };
+        },
+      }),
+    );
+    try {
+      for (const autoPromote of [false, true]) {
+        const { optimizer, flowStore } = await makeOptimizer();
+        acceptCandidates(optimizer);
+        const objectives = ["quality", "cost", "latency"] as const;
+        const run = await optimizer.run({
+          flowId: "test-flow",
+          minSamples: 5,
+          autoPromote,
+          objectives: [...objectives],
+        });
+        expect(run.recommendedVariant).toBe("cheap");
+        expect(run.candidateVariant).toBe(autoPromote ? "cheap" : undefined);
+        expect((await flowStore.get("test-flow"))?.published?.nodes[0]?.systemPrompt).toBe(
+          "Answer the question.",
+        );
+        // No winner, no message.
+        const quiet = await optimizer.run({ flowId: "test-flow", minSamples: 5, autoPromote });
+        expect(quiet.recommendedVariant).toBeUndefined();
+      }
+      expect(sent.map((s) => s.type)).toEqual([
+        "optimizer_recommendation",
+        "optimizer_recommendation",
+      ]);
+      expect(sent.map((s) => s.fields.canary)).toEqual(["not requested", "running"]);
+      expect(JSON.stringify(sent)).not.toContain("Answer the question");
+    } finally {
+      setAlertDispatcher(undefined);
+    }
   });
 
   test("quality regression below tolerance: candidate rejected, baseline wins, nothing promoted", async () => {

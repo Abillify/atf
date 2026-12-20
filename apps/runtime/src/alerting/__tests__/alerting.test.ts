@@ -25,7 +25,13 @@ import {
   type AlertFetch,
   type AlertSinkConfig,
 } from "../alert-dispatcher.js";
-import { AlertSinksSchema } from "../alert-types.js";
+import {
+  AlertSinksSchema,
+  type EmailAlertSinkConfig,
+  type HttpAlertSinkConfig,
+} from "../alert-types.js";
+import { alertOptimizerRecommendation } from "../optimizer-recommendation-alert.js";
+import { type MailMessage, PermanentSmtpError } from "../smtp-client.js";
 import { checkApprovalBacklog } from "../approval-backlog-watcher.js";
 import { alertControlNotSatisfied } from "../control-status-alert.js";
 import { ProviderInstancesSchema, setProviderRegistry } from "../../config/providers.js";
@@ -61,7 +67,7 @@ function recorder(status = 200): { sent: Sent[]; fetchFn: AlertFetch } {
   };
 }
 
-const webhook = (extra: Partial<AlertSinkConfig> = {}): AlertSinkConfig => ({
+const webhook = (extra: Partial<HttpAlertSinkConfig> = {}): HttpAlertSinkConfig => ({
   type: "webhook",
   url: "https://alerts.example.test/hook",
   ...extra,
@@ -554,5 +560,99 @@ describe("event types", () => {
       await settle();
       expect(sent).toHaveLength(3);
     });
+  });
+});
+
+describe("e-mail sink", () => {
+  const email: EmailAlertSinkConfig = {
+    type: "email",
+    url: "smtp://user:pw@mail.example.test:587",
+    from: "atf@example.test",
+    to: ["ops@example.test"],
+    events: ["optimizer_recommendation"],
+  };
+  const run = { id: "opt-1", flowId: "support", baselineScore: 0.7 };
+  const variant = { label: "short", avgScore: 0.9 };
+
+  function mailbox(failures: Error[] = [], rejected = 0) {
+    const mails: MailMessage[] = [];
+    const warnings: unknown[] = [];
+    let attempts = 0;
+    setAlertDispatcher(
+      new AlertDispatcher({
+        sinks: [email],
+        mailRetryDelaysMs: [1, 1],
+        logger: { warn: (message, context) => void warnings.push({ message, ...context }) },
+        mailer: async (_sink, message) => {
+          attempts += 1;
+          const failure = failures.shift();
+          if (failure !== undefined) throw failure;
+          mails.push(message);
+          return { rejected };
+        },
+      }),
+    );
+    return { mails, warnings, attempts: () => attempts };
+  }
+
+  test("a recommendation is mailed with ids and scores, and says that a human publishes", async () => {
+    const { mails } = mailbox();
+    alertOptimizerRecommendation(run, variant);
+    await settle();
+    expect(mails).toHaveLength(1);
+    expect(mails[0]?.to).toEqual(["ops@example.test"]);
+    expect(mails[0]?.subject).toBe("[ATF] optimizer_recommendation: support (opt-1)");
+    expect(mails[0]?.text).toContain('recommends variant "short" for flow "support"');
+    expect(mails[0]?.text).toContain("only when you promote it");
+    expect(mails[0]?.text).toContain("score: 0.9");
+    expect(mails[0]?.text).toContain("canary: not requested");
+  });
+
+  test("the mail tells a running canary from a refused one", async () => {
+    const { mails } = mailbox();
+    alertOptimizerRecommendation({ ...run, canaryRegistered: true, candidateVersion: 4 }, variant);
+    alertOptimizerRecommendation({ ...run, id: "opt-2", canaryGateReason: "no bench file" }, variant);
+    await settle();
+    // Two runs of one flow within the cooldown are two mails.
+    expect(mails).toHaveLength(2);
+    expect(mails[0]?.text).toContain("canary: running\ncanaryVersion: 4");
+    expect(mails[1]?.text).toContain("canaryRefusedBecause: no bench file");
+  });
+
+  test("retries a temporary failure, not a permanent one, and logs no login", async () => {
+    const temporary = mailbox([new Error("450 greylisted"), new Error("450 greylisted")]);
+    alertOptimizerRecommendation(run, variant);
+    await settle();
+    expect(temporary.mails).toHaveLength(1);
+    expect(temporary.warnings).toEqual([]);
+
+    const permanent = mailbox([new PermanentSmtpError("535 bad login")]);
+    alertOptimizerRecommendation(run, variant);
+    await settle();
+    expect(permanent.attempts()).toBe(1);
+    expect(permanent.warnings).toHaveLength(1);
+    expect(JSON.stringify(permanent.warnings)).not.toContain("user:pw");
+  });
+
+  test("logs when some recipients were refused", async () => {
+    const { warnings } = mailbox([], 1);
+    alertOptimizerRecommendation(run, variant);
+    await settle();
+    expect(JSON.stringify(warnings)).toContain("refused for some recipients");
+  });
+
+  test("the schema refuses unsafe or incomplete e-mail sinks", () => {
+    const valid = (over: object): boolean =>
+      AlertSinksSchema.safeParse([{ ...email, ...over }]).success;
+    expect(valid({})).toBe(true);
+    expect(valid({ url: "https://mail.example.test" })).toBe(false);
+    expect(valid({ to: [] })).toBe(false);
+    expect(valid({ to: ["a@b.test>\r\nRCPT TO:<x@y.test"] })).toBe(false);
+    expect(valid({ from: "ATF <atf@example.test>" })).toBe(false);
+    expect(valid({ allowPlaintext: true })).toBe(false);
+    expect(valid({ url: "smtp://relay.internal:25", allowPlaintext: true })).toBe(true);
+    expect(
+      AlertSinksSchema.safeParse([{ type: "webhook", url: "https://x.test", to: ["a"] }]).success,
+    ).toBe(true);
   });
 });

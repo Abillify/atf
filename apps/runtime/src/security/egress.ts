@@ -108,6 +108,14 @@ export interface RuntimeEgressOptions {
 	clientTls?: ClientTlsOptions | null;
 }
 
+/** A destination that passed the policy, for protocols other than HTTP. */
+export interface EgressTarget {
+	/** The checked address. Connect to this, never to the name again. */
+	address: string;
+	/** Client certificate and private CA of the runtime, for `tls.connect`. */
+	tls: ClientTlsConnect;
+}
+
 export interface RuntimeEgress {
 	/** Guarded `fetch` — drop-in replacement for the global. */
 	readonly fetch: typeof fetch;
@@ -118,6 +126,8 @@ export interface RuntimeEgress {
 	readonly fetchWithoutKeepAlive: typeof fetch;
 	/** Synchronous URL validation (scheme/credentials/allow-list/metadata). */
 	readonly checkUrl: (urlString: string) => string | null;
+	/** Applies the same policy to a host a caller opens its own socket to (SMTP). */
+	readonly resolveTarget: (hostname: string) => Promise<EgressTarget>;
 }
 
 /**
@@ -219,6 +229,45 @@ export function createRuntimeEgress(
 	const cidrAllowsAddress = (address: string): boolean =>
 		allowedPrivateCidrs.some((range) => isAddressInCidr(address, range));
 
+	/** Resolves a host; throws unless every address it has is allowed. */
+	const resolveAllowed = async (
+		host: string,
+	): Promise<{ address: string; family: 4 | 6 }[]> => {
+		const privateAllowed = privateAllowedFor(host);
+		if (isIP(host)) {
+			if (addressBlocked(host, privateAllowed, allowLoopback)) {
+				throw new Error(`outbound address not allowed: ${host}`);
+			}
+			return [{ address: host, family: isIP(host) as 4 | 6 }];
+		}
+		const addresses = await dnsLookup(host, { all: true, verbatim: true });
+		if (addresses.length === 0) {
+			throw new Error(`outbound host did not resolve: ${host}`);
+		}
+		const forbidden = addresses.find(({ address }) =>
+			addressBlocked(
+				address,
+				privateAllowed || cidrAllowsAddress(address),
+				allowLoopback,
+			),
+		);
+		if (forbidden) {
+			throw new Error(`outbound address not allowed: ${forbidden.address}`);
+		}
+		return addresses.map((entry) => ({
+			address: entry.address,
+			family: entry.family as 4 | 6,
+		}));
+	};
+
+	const resolveTarget = async (hostname: string): Promise<EgressTarget> => {
+		const url = new URL(`https://${hostname}`);
+		const blocked = validate(url);
+		if (blocked) throw new Error(blocked);
+		const [selected] = await resolveAllowed(normalizeHost(url.hostname));
+		return { address: selected.address, tls: clientConnect ?? {} };
+	};
+
 	// Created once per egress instance on first use; only requests that opt out
 	// of keep-alive use them. Keep-alive requests pass no agent (global
 	// default) — unless client TLS is configured, in which case they need a
@@ -260,7 +309,6 @@ export function createRuntimeEgress(
 	): Promise<Response> =>
 		new Promise<Response>((resolve, reject) => {
 			const host = normalizeHost(url.hostname);
-			const privateAllowed = privateAllowedFor(host);
 			const requestHeaders: Record<string, string> = {};
 			headers.forEach((value, key) => {
 				requestHeaders[key] = value;
@@ -295,48 +343,11 @@ export function createRuntimeEgress(
 					) => {
 						const returnAll = lookupOptions.all === true;
 						try {
-							if (isIP(host)) {
-								if (addressBlocked(host, privateAllowed, allowLoopback)) {
-									throw new Error(`outbound address not allowed: ${host}`);
-								}
-								const selected = { address: host, family: isIP(host) as 4 | 6 };
-								if (returnAll) callback(null, [selected]);
-								else callback(null, selected.address, selected.family);
-								return;
-							}
-							const addresses = await dnsLookup(host, {
-								all: true,
-								verbatim: true,
-							});
-							if (addresses.length === 0) {
-								throw new Error(`outbound host did not resolve: ${host}`);
-							}
-							const forbidden = addresses.find(({ address }) =>
-								addressBlocked(
-									address,
-									privateAllowed || cidrAllowsAddress(address),
-									allowLoopback,
-								),
-							);
-							if (forbidden) {
-								throw new Error(
-									`outbound address not allowed: ${forbidden.address}`,
-								);
-							}
-							if (returnAll) {
-								callback(
-									null,
-									addresses.map((entry) => ({
-										address: entry.address,
-										family: entry.family as 4 | 6,
-									})),
-								);
-							} else {
-								// DNS-Pinning: the socket connects to exactly the address that
-								// passed the policy check above.
-								const selected = addresses[0];
-								callback(null, selected.address, selected.family);
-							}
+							// DNS-Pinning: the socket connects to exactly the address that
+							// passed the policy check.
+							const addresses = await resolveAllowed(host);
+							if (returnAll) callback(null, addresses);
+							else callback(null, addresses[0].address, addresses[0].family);
 						} catch (cause) {
 							const error =
 								cause instanceof Error ? cause : new Error(String(cause));
@@ -474,6 +485,7 @@ export function createRuntimeEgress(
 		fetch: makeGuardedFetch(true) as typeof fetch,
 		fetchWithoutKeepAlive: makeGuardedFetch(false) as typeof fetch,
 		checkUrl: (urlString: string) => checkUrl(urlString, allowedHosts),
+		resolveTarget,
 	};
 }
 

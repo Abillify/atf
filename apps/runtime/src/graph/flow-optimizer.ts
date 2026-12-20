@@ -35,6 +35,7 @@
  * No `any` at module boundaries.
  */
 
+import { alertOptimizerRecommendation } from "../alerting/optimizer-recommendation-alert.js";
 import type { FlowDefinition } from "../types/flow.js";
 import { isMetadataOnlySnapshot, type ReplayStore } from "./replay.js";
 import type { FlowStore } from "./flow-store.js";
@@ -393,6 +394,12 @@ export interface OptimizationRun {
   promotedVariant?: string;
   /** Published version number after promotion. */
   promotedVersion?: number;
+  /**
+   * Label of the variant the run recommends: the winner that cleared the
+   * improvement bar. Set with and without `autoPromote`; publishing it is
+   * always a human decision.
+   */
+  recommendedVariant?: string;
   /** Label of the variant an `autoPromote` run proposed for a canary. */
   candidateVariant?: string;
   /** Stored, unpublished version the candidate was staged as. */
@@ -1692,9 +1699,8 @@ class FlowOptimizerImpl implements FlowOptimizer {
         });
       }
 
-      // --- 7. Release the winner to a canary if configured ----------------
-      if (config.autoPromote === true) {
-        run.status = "promoting";
+      // --- 7. Recommend the winner; release it to a canary if configured ---
+      {
         const minImprovement = config.minScoreImprovement ?? 0.05;
         const baseline = run.baselineScore ?? 0;
         const pairwiseMode = config.judgeMode === "pairwise";
@@ -1732,7 +1738,12 @@ class FlowOptimizerImpl implements FlowOptimizer {
           )[0];
 
         if (winner !== undefined) {
-          await this.releaseCandidate(run, flowDef, winner, fieldSearch);
+          run.recommendedVariant = winner.label;
+          if (config.autoPromote === true) {
+            run.status = "promoting";
+            await this.releaseCandidate(run, flowDef, winner, fieldSearch);
+          }
+          alertOptimizerRecommendation(run, winner);
         } else {
           this.logger?.info(
             "Optimizer: no variant cleared the improvement threshold",

@@ -198,6 +198,9 @@ If you run the optimizer with automatic promotion, or the autopilot with
 1. Set `EVIDENCE_SIGNING_KEY`. The gate signs a release receipt for every canary.
 2. Add a bench file `flows/bench/<flowId>.bench.yaml` for every flow that should improve itself.
 3. Make sure the Runtime can write to `FLOWS_DIR`; it keeps `canary.yaml` and `receipts/` there.
+4. Add an e-mail sink for `optimizer_recommendation` to `ALERT_SINKS`, so somebody learns that a
+   recommendation waits for promotion (example in
+   [CAPABILITIES.md](CAPABILITIES.md#cost-and-reliability-control), "Central alerting").
 
 Without these the optimizer still evaluates variants, but releases none and records the reason
 as `canaryGateReason` on the run. There is no setting that restores automatic publishing.

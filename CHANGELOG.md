@@ -44,6 +44,12 @@ releases:
   a missing or invalid bench file, or a failing threshold means no canary and no
   change for users, with the reason recorded on the run.
   Experimental ([STABILITY.md](docs/STABILITY.md#experimental)).
+- **Runtime** (central alerting): `ALERT_SINKS` can send e-mail
+  (`"type": "email"`) through an SMTP relay, with STARTTLS or TLS, a verified
+  certificate and the egress policy. `ALERT_SINKS_FILE` reads the value from a
+  file. The new event `optimizer_recommendation` reports every optimizer run with
+  a winner, because publishing it is always a human decision; the run carries the
+  winner as `recommendedVariant` and Control marks it.
 - **Runtime** (ADR 0079): automatic failure attribution over the debug-trace
   window (WS-25). `GET /monitoring/failure-attribution` classifies resident
   executions into ten failure classes (`tool_loop`, `context_truncation`,

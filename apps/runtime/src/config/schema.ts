@@ -503,7 +503,7 @@ export interface AppConfig {
    * routing, caching and cascades saved. Unset: no savings report.
    */
   finopsBaselineModel?: string;
-  /** Alert sinks (webhook, Slack-compatible) for operational events (`ALERT_SINKS`). */
+  /** Alert sinks (webhook, Slack-compatible, e-mail) for operational events (`ALERT_SINKS`). */
   alertSinks?: import("../alerting/alert-types.js").AlertSinkConfig[];
   /** Mounts the OpenAI-compatible Batch API (`/v1/files`, `/v1/batches`). Experimental. Default off. */
   batchApiEnabled?: boolean;

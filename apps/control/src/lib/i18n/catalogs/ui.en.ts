@@ -1388,6 +1388,7 @@ export const uiEn = {
   "optimizerPanel.promote": "Promote",
   "optimizerPanel.prompt": "Prompt:",
   "optimizerPanel.requires": "Requires",
+  "optimizerPanel.recommended": "recommended",
   "optimizerPanel.runOptimization": "Run optimization",
   "optimizerPanel.runSkipped": "Run skipped.",
   "optimizerPanel.score": "Score",

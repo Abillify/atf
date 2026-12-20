@@ -46,7 +46,7 @@ Source of truth: `apps/runtime/src/config/schema.ts`.
 | `AGENT_TRANSACTION_SECRET` | string | no | — | **read directly — not validated at startup**; SECRET. HS256 key the Runtime signs agent transaction tokens with (alternatively TRANSACTION_SIGNING_ALG/TRANSACTION_SIGNING_KEY) |
 | `AGENT_TRANSACTION_TTL_SECONDS` | string | no | — | **read directly — not validated at startup** |
 | `AI_DISCLOSURE` | enum | no | `header` | one of `off`, `header`, `field`; Marks successful completions as AI-generated for downstream systems (EU AI Act Art. 50): `header` adds `X-AI-Generated: true` to `/v1/chat/completions` and `/v1/responses`; `field` adds `metadata.ai_generated: "true"` to the JSON body (a streamed response gets the header, it has no single body). Default: header. |
-| `ALERT_SINKS` | JSON | no | — | Alert sinks (webhook, Slack-compatible) for operational events (`ALERT_SINKS`). (`alertSinks`) |
+| `ALERT_SINKS` | JSON | no | — | Alert sinks (webhook, Slack-compatible, e-mail) for operational events (`ALERT_SINKS`). (`alertSinks`) |
 | `ANTHROPIC_PROMPT_CACHE` | boolean | no | — | Prompt-cache breakpoints for the Anthropic/Bedrock message shape. A PROMPT-CONSTRUCTION switch, not an endpoint setting — which is why it stays an environment variable while endpoints and credentials moved to `PROVIDERS`. |
 | `API_KEY_PEPPER` | string | no | — | Server-side pepper for API-key hashing (`API_KEY_PEPPER`). (`apiKeyPepper`) |
 | `APP_ENV` | enum | no | `development` | one of `development`, `staging`, `production`, `test`; Service-level environment. The platform-wide `ATF_PROFILE` overrides it; both share the closed value set (unknown values fail at startup so a typo like `prod` cannot silently disable the production-readiness gates). |

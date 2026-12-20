@@ -1001,10 +1001,12 @@ provider.
   receipt under `<FLOWS_DIR>/receipts/` — the same receipt the CLI's `flows release` issues,
   extended with the winner's objective vector, the parent revision digest and the field patch —
   and the candidate gets 10 % of the traffic through `canary.yaml`, which carries the receipt
-  id. An operator publishes it with `promote` or rolls it back; a canary rollback records an
+  id. Publishing is always manual: an operator does it with `promote`, or rolls the canary back; a canary rollback records an
   audit event naming both the reason and the receipt. A canary entry written by hand is never
   replaced. Fail closed: a missing `EVIDENCE_SIGNING_KEY`, a missing or invalid bench file, or a
   failing threshold means no canary and no change for users; the reason is recorded on the run.
+  Every run with a winner, with or without a canary, sends the alert `optimizer_recommendation`
+  (see Central alerting), so a scheduled recommendation does not go unnoticed.
 - **Autopilot governance.** Automatic canary releases are bounded by a drift guard, a per-window
   cap, and an optional approval requirement (`AUTOPILOT_*`).
 
@@ -1126,19 +1128,27 @@ provider.
   (`cost_ledger.api_key_id`); `/monitoring/limits` reports usage per rule.
 - **FinOps accounting.** Usage and cost per tenant, day, and model, with forecasting and CO2
   accounting derived from configurable energy and grid-intensity factors.
-- **Central alerting.** `ALERT_SINKS` (JSON array) routes operational events to webhooks and
-  Slack-compatible incoming webhooks: budget thresholds (80 % and 100 % of a token or cost limit,
+- **Central alerting.** `ALERT_SINKS` (JSON array) routes operational events to webhooks,
+  Slack-compatible incoming webhooks and e-mail: budget thresholds (80 % and 100 % of a token or cost limit,
   plus the tenant cap thresholds of `BUDGET_ALERT_THRESHOLDS`), a provider that rests after a
   rate-limit answer or whose circuit breaker opened, an endpoint that turned congested (overload
   queue), an SLO breach, an approval backlog (20 waiting or one older than 30 minutes), an erasure
   that failed or only partly succeeded, a compliance policy that became invalid, and a framework
   control that fell to not-satisfied during continuous control monitoring (cooldown per
-  framework and control; recovery is silent — the `atf_compliance_control_status` gauge shows it).
+  framework and control; recovery is silent — the `atf_compliance_control_status` gauge shows it), and an optimizer
+  recommendation that waits for a human (`optimizer_recommendation`, severity `info`, one per run).
   A sink may
   limit itself to event types and a minimum severity and sets its own cooldown (default 15
   minutes per event type and subject). Payloads carry identifiers and numbers only; content-like
-  fields are dropped and the rest is redacted like log output. There is no e-mail sink, as the
-  runtime ships no SMTP client. Without `ALERT_SINKS` nothing is sent beyond today's
+  fields are dropped and the rest is redacted like log output. An e-mail sink sends plain
+  text through your SMTP relay:
+  `{"type":"email","url":"smtp://user:password@mail.example.org:587","from":"atf@example.org","to":["ops@example.org"],"events":["optimizer_recommendation"]}`.
+  `smtp://` upgrades with STARTTLS, `smtps://` uses TLS from the start, and special characters in
+  the login are percent-encoded. The certificate is always verified. A relay without TLS needs
+  `"allowPlaintext": true` and no login. The relay is subject to the egress policy, so an internal
+  one must be listed in `EGRESS_ALLOW_PRIVATE_HOSTS`. A temporary failure is retried after one and
+  after ten minutes; pending retries do not survive a restart. `ALERT_SINKS_FILE` keeps the
+  password out of the environment. Without `ALERT_SINKS` nothing is sent beyond today's
   `SLO_ALERT_WEBHOOK_URL` and `BUDGET_ALERT_WEBHOOK_URL`, which keep working unchanged.
 - **Batch API (experimental).** With `BATCH_API_ENABLED=true` the OpenAI-compatible `/v1/files`
   and `/v1/batches` accept a JSONL file of `POST /v1/chat/completions` requests (up to 1000 lines,

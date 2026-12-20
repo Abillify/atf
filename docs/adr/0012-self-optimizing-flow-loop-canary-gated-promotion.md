@@ -192,8 +192,14 @@ autopilot:
    the traffic and the receipt id. An entry without a receipt id was written by
    an operator and is never replaced. An unreadable canary file is an error and
    is not overwritten.
-4. **Publish.** An operator calls `promote()`, or rolls the canary back. A
-   canary rollback emits an audit event with the receipt id and the reason.
+4. **Recommend.** The run records the winner as `recommendedVariant` and emits
+   the alert `optimizer_recommendation` on `ALERT_SINKS`, which can deliver it
+   by e-mail. This also happens without `autoPromote` and after a refused gate,
+   because the human decision is needed in each of these cases.
+5. **Publish.** Always manual (owner decision, 2026-12-20): an operator calls
+   `promote()`, or rolls the canary back. No setting makes the last step
+   automatic. A canary rollback emits an audit event with the receipt id and
+   the reason.
 
 Fail closed: without an evidence key, a valid bench file or a passing gate
 there is **no canary and no published change**; the reason is recorded on the

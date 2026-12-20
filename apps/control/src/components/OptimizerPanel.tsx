@@ -157,6 +157,7 @@ function VariantRow({
   baselineScore,
   baselineCases,
   isPromoted,
+  isRecommended,
   canPromote,
   onPromote,
 }: {
@@ -164,6 +165,7 @@ function VariantRow({
   baselineScore: number | undefined;
   baselineCases: OptimizerCaseResult[];
   isPromoted: boolean;
+  isRecommended: boolean;
   canPromote: boolean;
   onPromote: () => void;
 }): React.JSX.Element {
@@ -183,6 +185,9 @@ function VariantRow({
             {variant.label}
           </span>
           {isPromoted && <Badge variant="success">promoted</Badge>}
+          {isRecommended && !isPromoted && (
+            <Badge variant="secondary">{translate("optimizerPanel.recommended")}</Badge>
+          )}
           {variant.error && <Badge variant="destructive">error</Badge>}
         </div>
         <div className="flex items-center gap-4 text-xs text-muted-foreground">
@@ -328,6 +333,7 @@ function RunCard({
                   baselineScore={run.baselineScore}
                   baselineCases={run.baselineCases ?? []}
                   isPromoted={run.promotedVariant === v.label}
+                  isRecommended={run.recommendedVariant === v.label}
                   canPromote={canPromote && run.promotedVariant === undefined}
                   onPromote={() => onPromote(run.id, v.label)}
                 />
