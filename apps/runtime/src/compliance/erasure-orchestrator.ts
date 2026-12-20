@@ -59,6 +59,7 @@ import {
   type ErasureReceiptEnvelope,
   type ErasureReceiptKey,
 } from "./erasure-receipt.js";
+import type { MlDsaEvidenceKey } from "../observability/evidence-key-pq.js";
 
 /** Aggregate outcome of an erasure operation. */
 export type ErasureOperationStatus =
@@ -121,6 +122,12 @@ export interface ErasureOrchestratorOptions {
    * signed receipt persisted with it; without it no receipt is issued.
    */
   receiptKey?: ErasureReceiptKey;
+  /**
+   * Post-quantum companion key (ADR 0080). When set alongside `receiptKey`,
+   * every Ed25519 receipt gains the additive `signatures[]` envelope; unset
+   * leaves receipts byte-identical to before.
+   */
+  receiptPqKey?: MlDsaEvidenceKey;
 }
 
 export interface ErasureOrchestrator {
@@ -585,7 +592,7 @@ export function createErasureOrchestrator(
   const attempts = Math.max(1, options.attempts ?? 3);
   const backoffBaseMs = options.backoffBaseMs ?? 200;
   const envLookup = options.envLookup ?? ((name: string) => process.env[name]);
-  const { receiptKey } = options;
+  const { receiptKey, receiptPqKey } = options;
   const store: OperationStore =
     options.database !== undefined
       ? new PostgresOperationStore(options.database, logger)
@@ -913,7 +920,12 @@ export function createErasureOrchestrator(
     operation: ErasureOperation,
   ): Promise<ErasureOperation> => {
     if (receiptKey === undefined) return operation;
-    const envelope = createSignedReceipt(operation, receiptKey);
+    const envelope = createSignedReceipt(
+      operation,
+      receiptKey,
+      undefined,
+      receiptPqKey,
+    );
     if (envelope === undefined) return operation;
     await setReceipt(operation.requestId, envelope);
     return { ...operation, receipt: envelope };

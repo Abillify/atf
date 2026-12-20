@@ -32,6 +32,7 @@ import {
   ed25519ReceiptKey,
   hmacReceiptKey,
 } from "../compliance/erasure-receipt.js";
+import { parseEvidencePqSigningKey } from "../observability/evidence-key-pq.js";
 import type { AppConfig } from "../config/index.js";
 import { createEvalCaseStore } from "../eval/eval-case-store.js";
 import { requireExecutionAdmission } from "../graph/execution-admission.js";
@@ -836,6 +837,12 @@ export async function registerManagementRoutes(
           } as const)
         : undefined) ??
       hmacReceiptKey(config.auditAnchorSecret);
+    // Post-quantum companion (ADR 0080): when set, Ed25519 erasure receipts
+    // gain the additive signatures[] envelope. Parsed from config here, like
+    // the erasure signing key itself; a malformed key fails the start loudly.
+    const evidencePqKey = parseEvidencePqSigningKey(
+      config.evidencePqSigningKey,
+    );
     const erasureOrchestrator = createErasureOrchestrator({
       retention: retentionService,
       ...(config.erasureTargets !== undefined
@@ -844,6 +851,7 @@ export async function registerManagementRoutes(
       ...(database !== undefined ? { database } : {}),
       ...(logger !== undefined ? { logger } : {}),
       ...(receiptKey !== undefined ? { receiptKey } : {}),
+      ...(evidencePqKey !== undefined ? { receiptPqKey: evidencePqKey } : {}),
     });
     // OSCAL export facts (WS24-T12, ADR 0078): the same live sources the
     // posture route uses, so the export can never show a different state

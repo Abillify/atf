@@ -19,6 +19,7 @@
 
 import {
   createHmac,
+  createPublicKey,
   type createPrivateKey,
   sign,
   verify,
@@ -35,6 +36,12 @@ import {
 } from "@atf/erasure-contract";
 
 import { parseEvidenceSigningKey } from "../observability/evidence-key.js";
+import {
+  signHybrid,
+  verifyHybrid,
+  type EvidenceSignature,
+  type MlDsaEvidenceKey,
+} from "../observability/evidence-key-pq.js";
 import type { ErasureOperation } from "./erasure-orchestrator.js";
 
 /** Algorithm recorded in the signed envelope (not in the payload). */
@@ -63,6 +70,14 @@ export interface ErasureReceiptEnvelope {
   readonly payload: ErasureReceiptPayload;
   /** base64url signature over the canonical JSON bytes of `payload`. */
   readonly signature: string;
+  /**
+   * Hybrid post-quantum envelope (ADR 0080): EdDSA + ML-DSA-65 over the SAME
+   * canonical payload bytes as `signature`. Present only when
+   * `EVIDENCE_PQ_SIGNING_KEY` is configured and the receipt is Ed25519-signed;
+   * absent otherwise, so pre-PQ receipts stay byte-identical. Outside
+   * `payload`, like `kid` — payload bytes stay stable.
+   */
+  readonly signatures?: readonly EvidenceSignature[];
 }
 
 /**
@@ -126,10 +141,20 @@ export function buildReceiptPayload(
   });
 }
 
-/** Sign the canonical JSON bytes of the payload with the given key. */
+/**
+ * Sign the canonical JSON bytes of the payload with the given key.
+ *
+ * When a post-quantum key is supplied and the receipt is Ed25519-signed, the
+ * envelope also carries the additive `signatures[]` array of ADR 0080 — EdDSA
+ * and ML-DSA-65 over the SAME canonical bytes as `signature`. Without a PQ key
+ * the envelope is byte-identical to before, which is the point: an unset
+ * `EVIDENCE_PQ_SIGNING_KEY` must not change any artefact. The HMAC path never
+ * gets the array; the hybrid envelope only makes sense for asymmetric keys.
+ */
 export function signReceipt(
   payload: ErasureReceiptPayload,
   key: ErasureReceiptKey,
+  pqKey?: MlDsaEvidenceKey,
 ): ErasureReceiptEnvelope {
   const bytes = Buffer.from(canonicalizeJson(payload), "utf8");
   const signature =
@@ -142,16 +167,33 @@ export function signReceipt(
     ...(key.alg === "Ed25519" ? { kid: key.kid } : {}),
     payload,
     signature: signature.toString("base64url"),
+    ...(key.alg === "Ed25519" && pqKey !== undefined
+      ? {
+          signatures: signHybrid(bytes, {
+            ed25519: { privateKey: key.key, kid: key.kid },
+            pq: pqKey,
+          }),
+        }
+      : {}),
   };
 }
 
 /**
  * Verify a receipt envelope. Any bit change in the payload or the signature
  * yields `false` (Property 5). The key must match the envelope's `alg`.
+ *
+ * When the envelope carries the hybrid `signatures[]` array it is verified too,
+ * fail-closed: a present-but-invalid ML-DSA-65 entry fails the receipt even
+ * though the legacy Ed25519 signature is valid. Pass `pqKey` to verify against
+ * a post-quantum key, and `requirePq` to demand one.
  */
 export function verifyReceipt(
   envelope: ErasureReceiptEnvelope,
   key: ErasureReceiptKey,
+  options: {
+    readonly pqKey?: MlDsaEvidenceKey;
+    readonly requirePq?: boolean;
+  } = {},
 ): boolean {
   if (envelope.typ !== ERASURE_RECEIPT_TYPE) return false;
   if (envelope.alg !== key.alg) return false;
@@ -163,14 +205,37 @@ export function verifyReceipt(
   }
   const signature = Buffer.from(envelope.signature, "base64url");
   if (key.alg === "Ed25519") {
+    let legacyValid = false;
     try {
-      return verify(null, bytes, key.key, signature);
+      legacyValid = verify(null, bytes, key.key, signature);
     } catch {
-      return false;
+      legacyValid = false;
     }
+    if (!legacyValid) return false;
+    // The hybrid array is optional; when absent the legacy check above is all
+    // there is (unless PQ is demanded).
+    return verifyHybrid(bytes, envelope.signatures, {
+      ed25519: {
+        publicKey: createPublicKey(key.key),
+        kid: key.kid,
+      },
+      ...(options.pqKey !== undefined
+        ? {
+            pq: {
+              publicKey: options.pqKey.publicKeyRaw,
+              kid: options.pqKey.kid,
+            },
+          }
+        : {}),
+      ...(options.requirePq !== undefined
+        ? { requirePq: options.requirePq }
+        : {}),
+    }).valid;
   }
   const expected = createHmac("sha256", key.secret).update(bytes).digest();
-  return expected.length === signature.length && timingSafeEqual(expected, signature);
+  return (
+    expected.length === signature.length && timingSafeEqual(expected, signature)
+  );
 }
 
 /** Build and sign a receipt for a completed operation in one step. */
@@ -178,8 +243,9 @@ export function createSignedReceipt(
   operation: ErasureOperation,
   key: ErasureReceiptKey,
   completedAt?: string,
+  pqKey?: MlDsaEvidenceKey,
 ): ErasureReceiptEnvelope | undefined {
   const payload = buildReceiptPayload(operation, completedAt);
   if (payload === undefined) return undefined;
-  return signReceipt(payload, key);
+  return signReceipt(payload, key, pqKey);
 }
