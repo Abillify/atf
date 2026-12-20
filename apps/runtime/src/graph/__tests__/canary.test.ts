@@ -17,6 +17,7 @@ import {
   bucketOf,
   createCanaryManager,
 } from "../canary.js";
+import { InMemoryAuditLog } from "../../observability/audit-log.js";
 
 /** The element at `i`, asserting it exists. */
 function at<T>(arr: readonly T[], i: number): T {
@@ -157,6 +158,70 @@ describe("CanaryManager", () => {
     const mgr = createCanaryManager(dir);
     for (let i = 0; i < 10; i++) mgr.record("prod", "canary", { error: true });
     expect(at(mgr.status(), 0).rolledBack).toBe(false);
+  });
+
+  test("a rollback emits a canary.rollback audit event with receipt id and reason", async () => {
+    writePolicy({
+      deployments: [
+        {
+          flow: "prod",
+          candidate: "prod-v2",
+          trafficPercent: 100,
+          minSamples: 5,
+          maxErrorRateDelta: 0.1,
+          receiptId: "rcpt-42",
+        },
+      ],
+    });
+    const audit = new InMemoryAuditLog();
+    const mgr = createCanaryManager(dir, undefined, audit);
+    for (let i = 0; i < 20; i++) mgr.record("prod", "stable", { error: false });
+    for (let i = 0; i < 10; i++) mgr.record("prod", "canary", { error: true });
+
+    const events = await audit.list({ actionPrefix: "canary." });
+    expect(events).toHaveLength(1);
+    const ev = at(events, 0);
+    expect(ev.action).toBe("canary.rollback");
+    expect(ev.target).toBe("prod");
+    expect(ev.details?.receiptId).toBe("rcpt-42");
+    expect(String(ev.details?.reason)).toContain("error rate");
+    expect(ev.details?.candidate).toBe("prod-v2");
+  });
+
+  test("a rollback of a manual deployment (no receipt) still audits with the reason", async () => {
+    writePolicy({
+      deployments: [
+        {
+          flow: "prod",
+          candidate: "prod-v2",
+          trafficPercent: 100,
+          minSamples: 5,
+          maxErrorRateDelta: 0.1,
+        },
+      ],
+    });
+    const audit = new InMemoryAuditLog();
+    const mgr = createCanaryManager(dir, undefined, audit);
+    for (let i = 0; i < 10; i++) mgr.record("prod", "canary", { error: true });
+
+    const events = await audit.list({ actionPrefix: "canary." });
+    expect(events).toHaveLength(1);
+    const ev = at(events, 0);
+    expect(ev.action).toBe("canary.rollback");
+    expect(ev.details?.receiptId).toBeUndefined();
+    expect(String(ev.details?.reason)).toContain("error rate");
+  });
+
+  test("no audit event without a rollback", async () => {
+    writePolicy({
+      deployments: [
+        { flow: "prod", candidate: "prod-v2", trafficPercent: 100, minSamples: 5 },
+      ],
+    });
+    const audit = new InMemoryAuditLog();
+    const mgr = createCanaryManager(dir, undefined, audit);
+    for (let i = 0; i < 10; i++) mgr.record("prod", "canary", { error: false });
+    expect(await audit.list({ actionPrefix: "canary." })).toHaveLength(0);
   });
 
   test("reload preserves stats for an unchanged deployment", () => {

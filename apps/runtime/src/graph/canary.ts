@@ -26,6 +26,7 @@
 
 import crypto from "node:crypto";
 import { z } from "zod";
+import type { AuditLog } from "../observability/audit-log.js";
 import type { Logger } from "../observability/logger.js";
 import { parseFlowFile, resolveConfigFile } from "../util/parse-flow-file.js";
 
@@ -254,6 +255,7 @@ class CanaryManagerImpl implements CanaryManager {
   constructor(
     private readonly flowsDir: string,
     private readonly logger?: Logger,
+    private readonly auditLog?: AuditLog,
   ) {
     this.load();
   }
@@ -326,6 +328,22 @@ class CanaryManagerImpl implements CanaryManager {
         candidate: state.deployment.candidate,
         reason: verdict.reason,
       });
+      // ADR 0012 (amendment): every rollback of a gated candidate is an
+      // audit event carrying the release receipt id it was registered with
+      // (manual deployments have none) and the rollback reason.
+      this.auditLog?.record({
+        actor: "system",
+        role: "system",
+        action: "canary.rollback",
+        target: flow,
+        details: {
+          candidate: state.deployment.candidate,
+          reason: verdict.reason,
+          ...(state.deployment.receiptId !== undefined
+            ? { receiptId: state.deployment.receiptId }
+            : {}),
+        },
+      });
     }
   }
 
@@ -352,10 +370,16 @@ class CanaryManagerImpl implements CanaryManager {
  * Builds a {@link CanaryManager}. Always returns a manager (cheap when no
  * policy file exists — `enabled` is then false and `select` is a pass-through),
  * so the hot-reload wiring can be set up unconditionally like the dispatcher.
+ *
+ * When an {@link AuditLog} is given, every auto-rollback emits a
+ * `canary.rollback` audit event with the rollback reason and, for candidates
+ * registered through the release gate, the release receipt id (ADR 0012,
+ * amendment).
  */
 export function createCanaryManager(
   flowsDir: string,
   logger?: Logger,
+  auditLog?: AuditLog,
 ): CanaryManager {
-  return new CanaryManagerImpl(flowsDir, logger);
+  return new CanaryManagerImpl(flowsDir, logger, auditLog);
 }

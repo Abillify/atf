@@ -360,7 +360,7 @@ if (import.meta.main) {
   const flowAuthorizer = createFlowAuthorizer(config.flowsDir, logger);
   if (flowAuthorizer.hasPolicy())
     logger.info("Flow access policy loaded (access.json)");
-  const canaryManager = createCanaryManager(config.flowsDir, logger);
+  const canaryManager = createCanaryManager(config.flowsDir, logger, auditLog);
   if (canaryManager.enabled) {
     logger.info("Canary rollout policy loaded (canary.json)", {
       deployments: canaryManager.status().length,
