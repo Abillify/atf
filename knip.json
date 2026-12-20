@@ -32,7 +32,9 @@
         "scripts/eval/golden-set/*.ts",
         "scripts/eval/docs-set/*.ts",
         "scripts/eval/extract-set/*.ts",
-        "scripts/eval/injection-set/*.ts"
+        "scripts/eval/injection-set/*.ts",
+        "scripts/load/run.ts",
+        "scripts/load/run.test.ts"
       ]
     },
     "apps/runtime": {
@@ -47,9 +49,6 @@
     "apps/search": {
       "entry": [
         "scripts/*.ts"
-      ],
-      "ignoreDependencies": [
-        "redis"
       ]
     },
     "apps/extract": {
@@ -57,9 +56,6 @@
         "src/pipeline/isolate-entry.ts",
         "src/converter/server.ts",
         "scripts/*.ts"
-      ],
-      "ignoreDependencies": [
-        "redis"
       ]
     },
     "apps/gate": {
