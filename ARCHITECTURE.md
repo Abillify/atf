@@ -130,7 +130,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createProxyEndpointsRouter` | — (full paths) | `proxyEndpoints is set && proxyEndpoints.length > 0` | POST `/v1/embeddings`<br/>POST `/v1/images/generations`<br/>POST `/v1/rerank` |
 | `createReceiptsRouter` | — (full paths) | `receiptsEnabled && receiptStore is set` | GET `/v1/receipts`<br/>GET `/v1/receipts/:id`<br/>GET `/v1/receipts/:id/:form{proof|scitt}`<br/>GET `/v1/transparency/:what{head|consistency}` |
 | `createReceiptJwksRouter` | — (full paths) | `receiptsEnabled && receiptStore is set` | GET `/.well-known/atf-receipt-jwks.json` |
-| `createEvidenceJwksRouter` | — (full paths) | `evidenceKey is set || erasureJwksKey is set` | GET `/.well-known/atf-evidence-jwks.json` |
+| `createEvidenceJwksRouter` | — (full paths) | `evidenceKey is set || erasureJwksKey is set || evidencePqKey is set` | GET `/.well-known/atf-evidence-jwks.json` |
 | `createAtfJwksRouter` | — (full paths) | always | GET `/.well-known/atf-jwks.json` |
 | `createFlowMcpRouter` | — (full paths) | always | ALL `/mcp` |
 | `createA2aRouter` | — (full paths) | `a2aEnabled` | GET `/.well-known/agent-card.json`<br/>POST `/a2a` |
@@ -148,7 +148,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createPiiVaultRouter` | — (full paths) | always | GET `/admin/pii-vault/status` |
 | `createEvalRouter` | — (full paths) | always | GET `/eval/cases`<br/>POST `/eval/cases`<br/>DELETE `/eval/cases/:id` |
 | `createTenantsRouter` | — (full paths) | `tenantManagementEnabled` | POST `/admin/tenants`<br/>GET `/admin/tenants`<br/>GET `/admin/tenants/:id`<br/>PATCH `/admin/tenants/:id`<br/>DELETE `/admin/tenants/:id`<br/>POST `/admin/tenants/:id/keys`<br/>GET `/admin/tenants/:id/keys`<br/>DELETE `/admin/tenants/:id/keys/:kid`<br/>GET `/admin/tenants/:id/usage`<br/>GET `/admin/tenants/:id/usage/summary`<br/>GET `/admin/tenants/:id/usage/export`<br/>GET `/admin/tenants/:id/provider-keys`<br/>PUT `/admin/tenants/:id/provider-keys/:provider`<br/>DELETE `/admin/tenants/:id/provider-keys/:provider` |
-| `createControlRouter` | — (full paths) | always | GET `/monitoring/approvals`<br/>GET `/monitoring/approval-rules`<br/>GET `/monitoring/approvals/:id/widget`<br/>GET `/monitoring/approvals/:id/decide`<br/>POST `/monitoring/approvals/:id`<br/>POST `/monitoring/replay`<br/>GET `/monitoring/canary` |
+| `createControlRouter` | — (full paths) | `approvalGate is set || replayService is set || canaryManager.enabled` | GET `/monitoring/approvals`<br/>GET `/monitoring/approval-rules`<br/>GET `/monitoring/approvals/:id/widget`<br/>GET `/monitoring/approvals/:id/decide`<br/>POST `/monitoring/approvals/:id`<br/>POST `/monitoring/replay`<br/>GET `/monitoring/canary` |
 | `createMcpRouter` | — (full paths) | `mcpServers.length > 0` | GET `/mcp/servers`<br/>POST `/mcp/:server/reconnect` |
 | `createFeedbackRouter` | — (full paths) | `feedbackStore is set` | POST `/v1/feedback`<br/>GET `/v1/feedback/:executionId`<br/>DELETE `/v1/feedback/:executionId` |
 | `createOptimizerRouter` | `/optimizer` | always | GET `/optimizer/feedback`<br/>GET `/optimizer/feedback/summary`<br/>GET `/optimizer/routing-advice`<br/>POST `/optimizer/routing-advice`<br/>POST `/optimizer/analyze/:executionId`<br/>POST `/optimizer/:flowId/run`<br/>GET `/optimizer/:flowId/runs`<br/>GET `/optimizer/runs/:runId`<br/>POST `/optimizer/runs/:runId/promote` |
@@ -164,8 +164,8 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createExplainRouter` | — (full paths) | always | GET `/monitoring/explain/:executionId`<br/>GET `/monitoring/explain/:executionId/bundle` |
 | `createMetricsRouter` | — (full paths) | `metricsEnabled ?? true` | GET `/metrics`<br/>GET `/monitoring/metrics` |
 | `createLimitsRouter` | — (full paths) | always | GET `/monitoring/limits`<br/>POST `/monitoring/limits`<br/>PUT `/monitoring/limits/:id`<br/>DELETE `/monitoring/limits/:id`<br/>GET `/monitoring/usage/timeseries`<br/>GET `/monitoring/usage/models` |
-| `createOidcAuthRouter` | — (full paths) | always | GET `/monitoring/auth/config`<br/>GET `/monitoring/auth/login`<br/>GET `/monitoring/auth/callback`<br/>GET `/monitoring/auth/refresh`<br/>POST `/monitoring/auth/logout` |
-| (direct) | / | always | GET /monitoring/auth/config |
+| `createOidcAuthRouter` | — (full paths) | `oidcIssuer is set && oidcClientId is set && oidcClientSecret is set && oidcSessionSecret is set` | GET `/monitoring/auth/config`<br/>GET `/monitoring/auth/login`<br/>GET `/monitoring/auth/callback`<br/>GET `/monitoring/auth/refresh`<br/>POST `/monitoring/auth/logout` |
+| (direct) | / | `oidcIssuer is set && oidcClientId is set && oidcClientSecret is set && oidcSessionSecret is set` | GET /monitoring/auth/config |
 | `createRocketChatRouter` | — (full paths) | `assistantsResult?.rocketChat is set` | POST `/integrations/rocketchat/events` |
 | `createRocketChatConnectRouter` | — (full paths) | `connectReady && delegation is set` | GET `/connect/rocketchat/:requestId{[0-9a-fA-F-]+}`<br/>GET `/connect/rocketchat/callback`<br/>POST `/connect/rocketchat/complete` |
 | `createSloRouter` | — (full paths) | always | GET `/monitoring/slo` |
@@ -175,7 +175,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createFinopsRouter` | — (full paths) | always | GET `/admin/finops/forecast/:tenantId`<br/>GET `/admin/finops/co2`<br/>GET `/admin/finops/savings` |
 | `createShadowRouter` | — (full paths) | always | GET `/monitoring/shadow`<br/>GET `/monitoring/shadow/comparisons`<br/>GET `/monitoring/shadow/:flowId` |
 | `createTriggersRouter` | — (full paths) | always | POST `/triggers/:flowId`<br/>GET `/triggers` |
-| `stubRouter` | `/autopilot` | always | _stub router (503 until configured)_ |
+| `stubRouter` | `/autopilot` | `redTeamEngine === undefined || flowOptimizer === undefined || flowStore === undefined` | _stub router (503 until configured)_ |
 | `createAutopilotRouter` | `/autopilot` | always | GET `/autopilot/runs`<br/>GET `/autopilot/runs/flow/:flowId`<br/>GET `/autopilot/runs/:id`<br/>POST `/autopilot/trigger`<br/>GET `/autopilot/config` |
 <!-- END GENERATED: runtime route groups -->
 
