@@ -70,6 +70,7 @@ import {
   renderBenchFile,
   type CapturedBenchCase,
 } from "../src/eval/bench-capture.js";
+import { FAILURE_CLASSES, type FailureClass } from "../src/eval/failure-attribution.js";
 import type { DebugTrace } from "../src/types/debug-trace.js";
 import {
   calibrationReport,
@@ -205,6 +206,12 @@ interface ParsedArgs {
   executions: string[];
   /** bench capture: capture the answers of this flow that users rated down. */
   rejectedFlow?: string;
+  /** bench capture: capture executions attributed to this failure class (ADR 0079). */
+  fromAttribution?: string;
+  /** bench capture: flow to select from with --from-attribution. */
+  attributionFlow?: string;
+  /** bench capture: max cases to capture with --from-attribution. */
+  captureLimit?: number;
   /** bench capture: append to an existing bench file instead of failing. */
   append: boolean;
   /** bench capture: allow personal data in the captured input. */
@@ -282,6 +289,14 @@ function parseArgs(argv: string[]): ParsedArgs {
     if (a === "--base-ref" && i + 1 < args.length) { result.baseRef = args[++i] ?? ""; i++; continue; }
     if (a === "--execution" && i + 1 < args.length) { result.executions.push(args[++i] ?? ""); i++; continue; }
     if (a === "--rejected" && i + 1 < args.length) { result.rejectedFlow = args[++i] ?? ""; i++; continue; }
+    if (a === "--from-attribution" && i + 1 < args.length) { result.fromAttribution = args[++i] ?? ""; i++; continue; }
+    if (a === "--flow" && i + 1 < args.length) { result.attributionFlow = args[++i] ?? ""; i++; continue; }
+    if (a === "--limit" && i + 1 < args.length) {
+      const n = Number.parseInt(args[++i] ?? "", 10);
+      if (Number.isFinite(n) && n > 0) result.captureLimit = n;
+      i++;
+      continue;
+    }
     if (a === "--append") { result.append = true; i++; continue; }
     if (a === "--allow-raw") { result.allowRaw = true; i++; continue; }
     if (a === "--labels" && i + 1 < args.length) { result.labels = args[++i] ?? ""; i++; continue; }
@@ -1437,16 +1452,36 @@ async function cmdCitationsImpact(args: ParsedArgs): Promise<number> {
  * inputs containing personal data unless `--allow-raw` is given, and writes
  * (or, with `--append`, extends) a bench file validated against the bench
  * contract BEFORE anything is written.
+ *
+ * `--from-attribution <klasse>` (ADR 0079, WS25-T08) selects the executions
+ * the failure-attribution route reports for one class
+ * (`GET /monitoring/failure-attribution`, `--flow`/`--since`/`--limit`) and
+ * captures them with the class's targeted assertions — the recorded bad run
+ * becomes a case that fails until the flow is fixed. The personal-data rules
+ * are the same as for every other capture.
  */
 async function cmdBenchCapture(args: ParsedArgs): Promise<number> {
   const { rejectedFlow } = args;
-  if ((args.executions.length === 0) === (rejectedFlow === undefined)) {
-    console.error(`${fail} bench capture requires either --execution <id> (repeatable) or --rejected <flowId>, and --out <file>`);
+  const modes = [args.executions.length > 0, rejectedFlow !== undefined, args.fromAttribution !== undefined].filter(Boolean).length;
+  if (modes !== 1) {
+    console.error(`${fail} bench capture requires exactly one of --execution <id> (repeatable), --rejected <flowId> or --from-attribution <klasse>, and --out <file>`);
     return 1;
   }
   if (!args.out) {
     console.error(`${fail} bench capture requires --out <FLOWS_DIR>/bench/<flowId>.bench.yaml`);
     return 1;
+  }
+
+  // The class to capture targeted cases for; `unknown` has no targeted
+  // assertion to encode and is refused rather than captured as a plain case.
+  let attributionClass: FailureClass | undefined;
+  if (args.fromAttribution !== undefined) {
+    const known = FAILURE_CLASSES.filter((c) => c !== "unknown");
+    if (!known.includes(args.fromAttribution as FailureClass)) {
+      console.error(`${fail} --from-attribution expects one of: ${known.join(", ")}`);
+      return 1;
+    }
+    attributionClass = args.fromAttribution as FailureClass;
   }
 
   // Answers users rated down, with what they said about them.
@@ -1474,8 +1509,39 @@ async function cmdBenchCapture(args: ParsedArgs): Promise<number> {
     }
   }
 
+  // Executions the attribution route reports for one class (WS25-T08). The
+  // route returns every class mixed; selection by class and the --limit cap
+  // happen here so one class never starves on another's candidates.
+  const attributionIds: string[] = [];
+  if (attributionClass !== undefined) {
+    const query = new URLSearchParams({ limit: "200" });
+    if (args.attributionFlow !== undefined) query.set("flowId", args.attributionFlow);
+    if (args.since) query.set("since", args.since);
+    const url = `${args.server}/monitoring/failure-attribution?${query}`;
+    const { status, data } = await api("GET", url, args.token);
+    const rows = (data as { executions?: Array<{ execution_id: string; attribution?: { class?: string } }> } | null)?.executions;
+    if (status !== 200 || !Array.isArray(rows)) {
+      console.error(`${fail} Could not load the failure attribution from ${url} (HTTP ${status})`);
+      return 1;
+    }
+    const known = fs.existsSync(args.out)
+      ? capturedExecutions(fs.readFileSync(args.out, "utf8"))
+      : new Set<string>();
+    const limit = args.captureLimit ?? 10;
+    for (const row of rows) {
+      if (attributionIds.length >= limit) break;
+      if (row.attribution?.class !== attributionClass) continue;
+      if (known.has(row.execution_id)) continue;
+      attributionIds.push(row.execution_id);
+    }
+    if (attributionIds.length === 0) {
+      console.log(`${ok} No new executions attributed to ${bold(attributionClass)}`);
+      return 0;
+    }
+  }
+
   const traces: DebugTrace[] = [];
-  for (const executionId of [...args.executions, ...verdicts.keys()]) {
+  for (const executionId of [...args.executions, ...verdicts.keys(), ...attributionIds]) {
     const url = `${args.server}/monitoring/debug/${encodeURIComponent(executionId)}`;
     const { status, data } = await api("GET", url, args.token);
     if (status !== 200) {
@@ -1484,8 +1550,8 @@ async function cmdBenchCapture(args: ParsedArgs): Promise<number> {
         (data as { error?: { message?: string } }).error?.message
           ? `: ${(data as { error: { message?: string } }).error.message}`
           : "";
-      // A trace lives shorter than a rating.
-      if (status === 404 && verdicts.has(executionId)) {
+      // A trace lives shorter than a rating or an attribution window.
+      if (status === 404 && (verdicts.has(executionId) || attributionIds.includes(executionId))) {
         console.error(`${warn} Skipped ${executionId}: its trace is gone`);
         continue;
       }
@@ -1511,8 +1577,12 @@ async function cmdBenchCapture(args: ParsedArgs): Promise<number> {
     const result = captureBenchCase(trace, {
       allowRaw: args.allowRaw,
       ...(rejected !== undefined ? { rejected } : {}),
+      ...(attributionClass !== undefined ? { fromAttribution: attributionClass } : {}),
     });
-    if (!result.ok && rejected !== undefined) {
+    // Auto-selected sources (ratings, attribution) skip a refused execution —
+    // one personal-data hit must not kill the whole batch. Explicit
+    // --execution ids still abort (below): the operator asked for that one.
+    if (!result.ok && (rejected !== undefined || attributionClass !== undefined)) {
       console.error(`${warn} Skipped ${result.error}`);
       continue;
     }
@@ -3019,7 +3089,7 @@ ${bold("Commands:")}
   ${bold("flows prove-flow")} <flowId>   Static information-flow proof of a flow revision (ADR 0077): exit 0 = holds, 1 = violated, 2 = input error (--flows-dir, --policy, --tools, --signing-key-file, --out)
   ${bold("citations impact")}               List past answers whose cited passages changed or disappeared (--since, --base-ref)
   ${bold("compliance oscal")}              Write the OSCAL 1.2.3 export (component-definition, assessment-results, assessment-plan; ADR 0078) to --out <dir>, optionally signed (--signing-key-file)
-  ${bold("bench capture")}                 Turn executions into bench cases for flows release (--execution or --rejected, --out, --append, --allow-raw)
+  ${bold("bench capture")}                 Turn executions into bench cases for flows release (--execution, --rejected or --from-attribution, --out, --append, --allow-raw)
   ${bold("policy suggest")}               Suggest a tool policy in observe mode from exported debug traces (--traces, --tools, --out)
   ${bold("policy prove")}                 Check invariants over tools, flows and policies by bounded enumeration (--invariants, --flows-dir, --tools, --signing-key-file, --out)
   ${bold("policy export --cedar")}        Write the tool policy as a Cedar bundle (policy sets + schema) for symbolic verification (--tool-authz)
@@ -3047,6 +3117,9 @@ ${bold("Options:")}
   --base-ref <ref>                  Restrict the citation impact to one document (citations impact)
   --execution <id>                  Execution to capture, repeatable (bench capture)
   --rejected <flowId>               Capture the answers users rated down (bench capture; --since <timestamp>); they block a release until reviewed
+  --from-attribution <klasse>       Capture executions the failure attribution reports for one class (bench capture; ADR 0079: targeted assertions that fail until the flow is fixed; --flow, --since, --limit)
+  --flow <id>                       Restrict --from-attribution to one flow (bench capture)
+  --limit <n>                       Max cases to capture with --from-attribution (bench capture; default 10)
   --append                          Add captured cases to an existing bench file (bench capture; without it an existing file is refused)
   --allow-raw                       Keep personal data in captured inputs (bench capture; refused without it)
   --invariants <file>               Invariants to check (policy prove)
@@ -3086,6 +3159,7 @@ ${bold("Examples:")}
   bun run scripts/cli.ts compliance oscal --out compliance-export --signing-key-file evidence-key.pem
   bun run scripts/cli.ts bench capture --execution 0f2a... --out flows/bench/my-flow.bench.yaml
   bun run scripts/cli.ts bench capture --execution 0f2a... --execution 7c9b... --out flows/bench/my-flow.bench.yaml --append
+  bun run scripts/cli.ts bench capture --from-attribution tool_loop --flow my-flow --limit 5 --out flows/bench/my-flow.bench.yaml --append
   bun run scripts/cli.ts keys generate --purpose transaction --out transaction-signing-key.pem
 `);
 }

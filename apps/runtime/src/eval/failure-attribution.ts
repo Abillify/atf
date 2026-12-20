@@ -265,6 +265,24 @@ const MODEL_FAILURE_CODES = [
   "text_tool_call_unrecoverable",
 ] as const;
 
+/**
+ * The diagnostic codes each class is defined by — the same literals the rules
+ * match on. Exported for the targeted bench cases of WS25-T08
+ * (`bench capture --from-attribution`): a captured case asserts that none of
+ * the codes defining the failure come back. Classes without codes
+ * (`retrieval_miss`, `intent_mismatch`, `unknown`) carry no diagnostic
+ * signature — their bench assertions come from tools or from nothing.
+ */
+export const CLASS_SIGNAL_CODES: Readonly<Partial<Record<FailureClass, readonly string[]>>> = {
+  policy_block: ["tool_denied_by_policy"],
+  budget_exhausted: BUDGET_CODES,
+  tool_loop: LOOP_CODES,
+  tool_error: TOOL_ERROR_CODES,
+  context_truncation: CONTEXT_CODES,
+  model_failure: MODEL_FAILURE_CODES,
+  hallucination: ["citation_marker_out_of_range"],
+};
+
 export const ATTRIBUTION_RULES: readonly AttributionRule[] = [
   {
     // 1. Human/policy denial. The outcome diagnostics carry
