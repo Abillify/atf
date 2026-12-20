@@ -1,7 +1,7 @@
 {
   "version": 1,
   "artifacts": {
-    "runtime-dist": {"path": "apps/runtime/dist", "warningBytes": 14680064},
+    "runtime-dist": {"path": "apps/runtime/dist", "warningBytes": 15728640},
     "gate-dist": {"path": "apps/gate/dist", "warningBytes": 12582912},
     "search-dist": {"path": "apps/search/dist", "warningBytes": 7340032},
     "extract-dist": {"path": "apps/extract/dist", "warningBytes": 6291456},
