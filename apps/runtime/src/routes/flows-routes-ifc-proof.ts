@@ -75,7 +75,7 @@ export function registerFlowIfcProofRoutes(router: Hono, fc: FlowsContext): void
     }
     const signed =
       fc.evidenceKey !== undefined
-        ? signIfcProof(proof, fc.evidenceKey)
+        ? signIfcProof(proof, fc.evidenceKey, fc.evidencePqKey)
         : proof;
     return ctx.json(signed, 200, {
       "X-IFC-Proof-Digest": ifcProofContentDigest(signed),

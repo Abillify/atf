@@ -4,15 +4,24 @@
 /**
  * Tests for IFC proof signing and content digest (WS23-T07, ADR 0077 §7).
  * Mirrors the AI-BOM signing tests: round-trip, tamper detection, and a
- * stable digest independent of `createdAt`.
+ * stable digest independent of `createdAt`. WS27-T08 adds the hybrid
+ * ML-DSA-65 envelope (ADR 0080).
  */
 
 import { describe, expect, it } from "bun:test";
 import { randomBytes } from "node:crypto";
 import type { FlowDefinition } from "../../types/flow.js";
 import { parseEvidenceSigningKey } from "../../observability/evidence-key.js";
+import {
+  MLDSA65_ALG,
+  parseEvidencePqSigningKey,
+} from "../../observability/evidence-key-pq.js";
 import { buildIfcGraph } from "../ifc/graph.js";
-import { analyzeIfc, type IfcProof } from "../ifc/analyze.js";
+import {
+  analyzeIfc,
+  IfcProofSchema,
+  type IfcProof,
+} from "../ifc/analyze.js";
 import {
   ifcProofContentDigest,
   ifcProofSigningBytes,
@@ -21,6 +30,10 @@ import {
 } from "../ifc/sign.js";
 
 const SEED_B64 = Buffer.from(randomBytes(32)).toString("base64");
+// Fixed ML-DSA-65 seed (bytes 200-i) for the hybrid fixtures (ADR 0080).
+const PQ_SEED_B64 = Buffer.from(
+  Array.from({ length: 32 }, (_, i) => 200 - i),
+).toString("base64");
 const CREATED_AT = "2026-12-18T00:00:00.000Z";
 
 const FLOW: FlowDefinition = {
@@ -125,6 +138,99 @@ describe("IFC proof signing (WS23-T07)", () => {
     expect(original.signature).toBeUndefined();
     expect(canonicalSnapshot(original)).toBe(snapshot);
     expect(s1.signature?.sig).toBe(s2.signature?.sig);
+  });
+});
+
+describe("IFC proof hybrid signing (ADR 0080, WS27-T08)", () => {
+  const key = parseEvidenceSigningKey(SEED_B64);
+  if (key === undefined) throw new Error("expected a key");
+  const pqKey = parseEvidencePqSigningKey(PQ_SEED_B64);
+  if (pqKey === undefined) throw new Error("expected a PQ key");
+
+  it("with the PQ key both signatures are present over the same bytes", () => {
+    const signed = signIfcProof(proof(), key, pqKey);
+    expect(signed.signatures?.map((s) => s.alg)).toEqual(["EdDSA", MLDSA65_ALG]);
+    expect(signed.signatures?.[0]?.kid).toBe(key.kid);
+    expect(signed.signatures?.[1]?.kid).toBe(pqKey.kid);
+    expect(IfcProofSchema.safeParse(signed).success).toBe(true);
+    expect(
+      verifyIfcProofSignature(signed, key.publicKeyRaw, key.kid, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        pqKid: pqKey.kid,
+        requirePq: true,
+      }),
+    ).toBe(true);
+    // Neither signature form enters the stable content digest (ADR 0077 §7).
+    expect(ifcProofContentDigest(signed)).toBe(
+      ifcProofContentDigest(signIfcProof(proof(), key)),
+    );
+  });
+
+  it("without the PQ key the proof keeps the Ed25519-only shape", () => {
+    const signed = signIfcProof(proof(), key);
+    expect(signed.signatures).toBeUndefined();
+    expect(JSON.stringify(signed)).not.toContain("signatures");
+    expect(verifyIfcProofSignature(signed, key.publicKeyRaw)).toBe(true);
+  });
+
+  it("a tampered proof fails both signature forms at once", () => {
+    const signed = signIfcProof(proof(), key, pqKey);
+    const tampered: IfcProof = { ...signed, verdict: "holds" };
+    expect(
+      verifyIfcProofSignature(tampered, key.publicKeyRaw, undefined, {
+        pqPublicKey: pqKey.publicKeyRaw,
+      }),
+    ).toBe(false);
+  });
+
+  it("a present-but-invalid PQ entry fails despite the valid Ed25519 one", () => {
+    const signed = signIfcProof(proof(), key, pqKey);
+    const signers = signed.signatures;
+    if (signers === undefined) throw new Error("fixture envelope missing");
+    const broken: IfcProof = {
+      ...signed,
+      signatures: [
+        signers[0] as (typeof signers)[number],
+        {
+          alg: MLDSA65_ALG,
+          kid: pqKey.kid,
+          sig: Buffer.alloc(3309, 5).toString("base64url"),
+        },
+      ],
+    };
+    expect(
+      verifyIfcProofSignature(broken, key.publicKeyRaw, key.kid, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        pqKid: pqKey.kid,
+      }),
+    ).toBe(false);
+  });
+
+  it("a PQ envelope without a PQ verification key fails (no downgrade)", () => {
+    const signed = signIfcProof(proof(), key, pqKey);
+    expect(verifyIfcProofSignature(signed, key.publicKeyRaw)).toBe(false);
+  });
+
+  it("requirePq demands a valid PQ entry", () => {
+    const edOnly = signIfcProof(proof(), key);
+    expect(
+      verifyIfcProofSignature(edOnly, key.publicKeyRaw, undefined, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        requirePq: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("a JSON round-trip keeps the hybrid proof verifiable", () => {
+    const signed = signIfcProof(proof(), key, pqKey);
+    const restored = IfcProofSchema.parse(JSON.parse(JSON.stringify(signed)));
+    expect(
+      verifyIfcProofSignature(restored, key.publicKeyRaw, key.kid, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        pqKid: pqKey.kid,
+        requirePq: true,
+      }),
+    ).toBe(true);
   });
 });
 

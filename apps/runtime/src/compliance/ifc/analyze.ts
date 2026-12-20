@@ -28,6 +28,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 
 import { canonicalizeForBundleHash } from "../../observability/evidence-bundle.js";
+import type { EvidenceSignature } from "../../observability/evidence-key-pq.js";
 import { approvalPatternMatches } from "../../graph/approver-rule.js";
 import {
   assessResidency,
@@ -78,6 +79,13 @@ export interface IfcProof {
   runtimePreconditions: string[];
   createdAt: string;
   signature?: { alg: "EdDSA"; kid: string; sig: string };
+  /**
+   * Hybrid envelope (ADR 0080, WS27-T08): present only when the proof was
+   * signed with an ML-DSA-65 companion key. EdDSA entry first, ML-DSA-65
+   * second, both over the same canonical bytes the `signature` member
+   * covers. Never part of the signing bytes or the content digest.
+   */
+  signatures?: EvidenceSignature[];
 }
 
 /**
@@ -136,6 +144,20 @@ export const IfcProofSchema = z
         sig: z.string().min(1),
       })
       .strict()
+      .optional(),
+    // Hybrid envelope (ADR 0080): free alg strings so a future third
+    // algorithm does not break this gate (verification rule 5).
+    signatures: z
+      .array(
+        z
+          .object({
+            alg: z.string().min(1),
+            kid: z.string().min(1),
+            sig: z.string().min(1),
+          })
+          .strict(),
+      )
+      .min(1)
       .optional(),
   })
   .strict();

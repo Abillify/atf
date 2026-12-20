@@ -21,11 +21,20 @@ import {
 import type { IfcLoadGateContext } from "../../compliance/ifc/load-gate.js";
 import { createOperatorAuthorizer } from "../../middleware/operator-rbac.js";
 import { parseEvidenceSigningKey } from "../../observability/evidence-key.js";
+import {
+  MLDSA65_ALG,
+  parseEvidencePqSigningKey,
+} from "../../observability/evidence-key-pq.js";
 import type { FlowRegistry } from "../../graph/flow-parser.js";
 import type { FlowDefinition } from "../../types/flow.js";
 
 const key = parseEvidenceSigningKey(
   Buffer.from(randomBytes(32)).toString("base64"),
+);
+
+// Fixed ML-DSA-65 seed (bytes 200-i) for the hybrid fixture (ADR 0080).
+const pqKey = parseEvidencePqSigningKey(
+  Buffer.from(Array.from({ length: 32 }, (_, i) => 200 - i)).toString("base64"),
 );
 
 /** input → answer(ollama, tool crm/update) — egress without approval. */
@@ -157,6 +166,35 @@ describe("GET /admin/flows/:id/ifc-proof", () => {
     if (other === undefined) throw new Error("the second signing key failed to parse");
     expect(verifyIfcProofSignature(doc, other.publicKeyRaw)).toBe(false);
     // Signing does not change the stable content digest.
+    const digestHeader = res.headers.get("X-IFC-Proof-Digest");
+    if (digestHeader === null) throw new Error("missing X-IFC-Proof-Digest header");
+    expect(ifcProofContentDigest(doc)).toBe(digestHeader);
+  });
+
+  test("with a PQ key the served proof carries both signatures (ADR 0080)", async () => {
+    if (key === undefined) throw new Error("the test signing key failed to parse");
+    if (pqKey === undefined) throw new Error("the test PQ key failed to parse");
+    const flow = localOnlyFlow("ifc-hybrid");
+    const a = app({
+      fileRegistry: registryOf(flow),
+      getIfcFacts: () => facts(),
+      evidenceKey: key,
+      evidencePqKey: pqKey,
+    });
+    const res = await a.request("/admin/flows/ifc-hybrid/ifc-proof");
+    expect(res.status).toBe(200);
+    const doc = (await res.json()) as IfcProof;
+    expect(IfcProofSchema.safeParse(doc).success).toBe(true);
+    expect(doc.signatures?.map((s) => s.alg)).toEqual(["EdDSA", MLDSA65_ALG]);
+    expect(doc.signatures?.[1]?.kid).toBe(pqKey.kid);
+    expect(
+      verifyIfcProofSignature(doc, key.publicKeyRaw, key.kid, {
+        pqPublicKey: pqKey.publicKeyRaw,
+        pqKid: pqKey.kid,
+        requirePq: true,
+      }),
+    ).toBe(true);
+    // The envelope does not change the stable content digest.
     const digestHeader = res.headers.get("X-IFC-Proof-Digest");
     if (digestHeader === null) throw new Error("missing X-IFC-Proof-Digest header");
     expect(ifcProofContentDigest(doc)).toBe(digestHeader);
