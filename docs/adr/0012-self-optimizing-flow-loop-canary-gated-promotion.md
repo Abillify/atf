@@ -127,3 +127,58 @@ its own.
 - Per-tick scheduler failures (a snapshot-count error, a `start()` throw) are
   logged and skip only the affected flow; they never abort the tick for the
   remaining configured flows.
+
+## Amendment (2026-12-20): multi-objective selection and the governance chain
+
+**Problem.** The loop above optimises a single scalar — the mean judge score.
+A candidate that wins on quality while doubling cost or latency is still
+selected, and the winner can reach a canary (or, with `autoPromote`, the
+published version) without ever passing the signed release gate of
+`eval/flow-release.ts`. Failure attribution (ADR-0079) additionally knows
+*which* fields cause a flow's dominant failure class, but the optimizer ignores
+that and searches the whole `OPTIMIZABLE_FIELDS` whitelist every run.
+
+**Decision.** Three additions, all inside the existing loop — no new autonomy
+(owner decision D-20, 2026-12-16): the optimizer may act autonomously only up
+to the canary, and only with a signed release receipt; full promotion
+(canary → stable) stays exactly as bound by `autoPromote` and the canary rules
+today.
+
+1. **Objective vector and Pareto selection.** A candidate is scored on the
+   vector `{ quality, cost, latencyP95 }` (mean judge score, mean cost, p95
+   latency over the eval dataset). `graph/optimizer-pareto.ts` (pure) defines
+   `dominates(a, b)` (at least as good on every objective, strictly better on
+   one; ties dominate nothing), `paretoFront(candidates)`, and the run-level
+   selection: candidates whose quality falls more than `qualityTolerance`
+   (default `0` — no regression) below the baseline are dropped, and from the
+   remainder the *knee* point wins — the non-dominated candidate with the
+   largest combined cost-and-latency saving per unit of quality, i.e.
+   maximising `(cost_base − cost + latency_base − latency) /
+   (max(quality, quality_base) − quality + ε)` over the front, with the
+   baseline itself as a candidate so "change nothing" always competes.
+   The option `objectives` defaults to `["quality"]`, which reproduces the
+   existing byte-identical behaviour; only `["quality", "cost", "latency"]`
+   switches the Pareto selection on. The run records the front alongside the
+   existing per-case `reflectivePareto`.
+2. **Compound candidates.** `compound: { maxFields }` (default off) combines
+   the best single-field winner per node into multi-node candidates, greedily
+   and within the existing `fieldSearchMaxCandidates` evaluation budget,
+   scored on the same dataset and expressed as one patch in the
+   `metadata.$include.patches` format. No field outside the whitelist can
+   enter a compound candidate.
+3. **Attribution steering.** `targetFromAttribution: true` reads the flow's
+   dominant failure class through the failure-attribution module (ADR-0079,
+   in-process — not over HTTP) and restricts the field search to
+   `CLASS_OPTIMIZABLE_FIELDS` for that class. Without an attribution the run
+   behaves exactly as before.
+
+**Governance chain.** Before a candidate is registered as a canary it must
+clear the release gate of `eval/flow-release.ts` against the flow's bench
+file. Only on a pass is a signed release receipt created — the existing
+`FlowReleaseReceipt` (Ed25519, JWKS-verifiable), extended with the candidate's
+objective vector, the digest of the parent revision and the patch — and the
+canary registration references the receipt id. Missing evidence key or missing
+bench file: **no canary** (fail closed), with the reason recorded on the run.
+A canary rollback emits an audit event carrying the receipt id and the
+rollback reason, so every autonomous step is attributable end to end:
+bench gate → signed receipt → canary → rollback-as-audit-event.
