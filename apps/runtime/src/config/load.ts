@@ -396,6 +396,9 @@ export function loadConfig(): AppConfig {
     tls: serverTls,
     clientTls,
     flowsDir: env.FLOWS_DIR,
+    ...(env.AUTOPILOT_STATE_DIR !== undefined
+      ? { autopilotStateDir: env.AUTOPILOT_STATE_DIR }
+      : {}),
     ...(env.PLUGINS_DIR !== undefined ? { pluginsDir: env.PLUGINS_DIR } : {}),
     ...(env.PLUGINS_ALLOWLIST !== undefined
       ? { pluginsAllowlist: env.PLUGINS_ALLOWLIST }

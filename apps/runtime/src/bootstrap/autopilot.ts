@@ -65,6 +65,11 @@ export interface AutopilotBuildOptions {
 
 export interface CandidateReleaseOptions {
   flowsDir: string;
+  /**
+   * Writable directory for autopilot-published state (`canary.yaml`,
+   * `receipts/`); defaults to `flowsDir`. See AUTOPILOT_STATE_DIR.
+   */
+  stateDir?: string;
   logger: Logger;
   auditLog: AuditLog | undefined;
   canaryManager: CanaryManager;
@@ -94,9 +99,10 @@ export interface CandidateReleaseOptions {
  * every candidate instead of letting an ungated one through.
  */
 export function wireCandidateRelease(opts: CandidateReleaseOptions): void {
-  const { flowsDir, logger, canaryManager, flowRegistry } = opts;
+  const { flowsDir, stateDir, logger, canaryManager, flowRegistry } = opts;
   const gate = createCanaryReleaseGate({
     flowsDir,
+    ...(stateDir !== undefined ? { receiptsDir: stateDir } : {}),
     logger,
     ...(supportsEphemeralFlows(flowRegistry)
       ? { registerFlow: (def) => flowRegistry.registerEphemeral(def) }
@@ -108,7 +114,12 @@ export function wireCandidateRelease(opts: CandidateReleaseOptions): void {
   opts.flowOptimizer.setCandidateRelease(
     createCandidateRelease({
       gate,
-      registrar: createCanaryFileRegistrar(flowsDir, canaryManager, logger),
+      registrar: createCanaryFileRegistrar(
+        flowsDir,
+        canaryManager,
+        logger,
+        stateDir,
+      ),
       canaryManager,
       logger,
       ...(opts.refreshCandidates !== undefined

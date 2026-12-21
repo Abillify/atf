@@ -153,8 +153,18 @@ export function bucketOf(key: string): number {
 export function loadCanaryPolicy(
   flowsDir: string,
   logger?: Logger,
+  stateDir?: string,
 ): CanaryPolicy {
-  const filePath = resolveConfigFile(flowsDir, CANARY_FILE);
+  // The autopilot's registrar writes canary.yaml to the (writable) state
+  // directory; with AUTOPILOT_STATE_DIR set, that is where the policy lives.
+  // A policy still sitting in the flows directory keeps working until the
+  // first autopilot write — an operator's manual file is never silently
+  // dropped by turning the setting on. Without the setting the behaviour is
+  // byte-for-byte the pre-state-dir one.
+  const filePath =
+    (stateDir !== undefined
+      ? resolveConfigFile(stateDir, CANARY_FILE)
+      : null) ?? resolveConfigFile(flowsDir, CANARY_FILE);
   if (filePath === null) return { deployments: [] };
   let raw: unknown;
   try {
@@ -267,6 +277,7 @@ class CanaryManagerImpl implements CanaryManager {
     private readonly flowsDir: string,
     private readonly logger?: Logger,
     private readonly auditLog?: AuditLog,
+    private readonly stateDir?: string,
   ) {
     this.load();
   }
@@ -276,7 +287,7 @@ class CanaryManagerImpl implements CanaryManager {
   }
 
   private load(): void {
-    const policy = loadCanaryPolicy(this.flowsDir, this.logger);
+    const policy = loadCanaryPolicy(this.flowsDir, this.logger, this.stateDir);
     const next = new Map<string, DeploymentState>();
     for (const raw of policy.deployments) {
       const deployment = withDefaults(raw);
@@ -414,6 +425,7 @@ export function createCanaryManager(
   flowsDir: string,
   logger?: Logger,
   auditLog?: AuditLog,
+  stateDir?: string,
 ): CanaryManager {
-  return new CanaryManagerImpl(flowsDir, logger, auditLog);
+  return new CanaryManagerImpl(flowsDir, logger, auditLog, stateDir);
 }

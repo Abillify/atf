@@ -303,6 +303,14 @@ export interface AppConfig {
    */
   clientTls?: ClientTlsOptions | null;
   flowsDir: string;
+  /**
+   * Writable directory for the state the autopilot publishes at runtime
+   * (`canary.yaml`, `receipts/`). Defaults to `flowsDir`. Set it when the
+   * flows directory is mounted read-only — the hardening a container should
+   * have — so the release gate and the canary registrar can still write
+   * without granting write access to the flow definitions themselves.
+   */
+  autopilotStateDir?: string;
   pluginsDir?: string;
   pluginsAllowlist?: string[];
   pluginsManifestPath?: string;
@@ -1569,6 +1577,18 @@ export const EnvSchema = z.object({
       raw !== undefined && raw.trim().length > 0 ? raw : undefined,
     ),
   FLOWS_DIR: z.string().default("./flows"),
+  /**
+   * Writable home for autopilot-published state (`canary.yaml`, `receipts/`).
+   * Unset → those live under `FLOWS_DIR`, which requires a writable flows
+   * directory. Point it at a writable path (e.g. `/app/data/autopilot`) to
+   * keep `FLOWS_DIR` mounted read-only.
+   */
+  AUTOPILOT_STATE_DIR: z
+    .string()
+    .optional()
+    .transform((raw): string | undefined =>
+      raw !== undefined && raw.trim().length > 0 ? raw : undefined,
+    ),
   PLUGINS_DIR: z.string().optional(),
   /** Comma-separated node-type plugins that may be loaded from PLUGINS_DIR (`*` allows all). */
   PLUGINS_ALLOWLIST: z

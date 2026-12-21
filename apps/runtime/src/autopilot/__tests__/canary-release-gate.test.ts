@@ -251,6 +251,33 @@ describe("canary release gate — passing gate", () => {
     expect(receipt.objectiveVector).toBeUndefined();
     expect(receipt.patch).toBeUndefined();
   });
+
+  test("receiptsDir writes receipts outside the flows directory", async () => {
+    // AUTOPILOT_STATE_DIR: the flows mount can be read-only in production,
+    // so the gate must persist receipts into the separate writable state dir
+    // while still reading the bench file from the flows directory.
+    const flowsDir = makeFlowsDir();
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "atf-canary-state-"));
+    const gate = createCanaryReleaseGate({
+      flowsDir,
+      receiptsDir: stateDir,
+      registerFlow,
+      executor: echoExecutor,
+      evidenceKey: key,
+    });
+
+    const outcome = await gate(makeCtx());
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    const file = path.join(stateDir, "receipts", releaseReceiptFileName("demo", 2));
+    const receipt = FlowReleaseReceiptSchema.parse(
+      JSON.parse(fs.readFileSync(file, "utf-8")),
+    );
+    expect(receipt.receiptId).toBe(outcome.receiptId);
+    // Nothing may leak into the (read-only) flows directory.
+    expect(fs.existsSync(path.join(flowsDir, "receipts"))).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -18,6 +18,25 @@ releases:
 
 ## [Unreleased]
 
+## [0.40.1] - 2026-12-21
+
+### Added
+
+- **Runtime**: `AUTOPILOT_STATE_DIR` moves the autopilot's mutable state — the
+  release gate's signed receipts (`<stateDir>/receipts/`) and the canary policy
+  the registrar upserts (`<stateDir>/canary.yaml`) — out of the flows directory,
+  so deployments can keep `FLOWS_DIR` mounted read-only. The canary lookup
+  prefers the state directory and falls back to the flows directory, so an
+  operator-managed `canary.yaml` keeps working until the first autopilot write,
+  which merges it into the state directory. The flow watcher treats the state
+  directory as state, never as flows.
+
+### Fixed
+
+- **Runtime**: release receipts written under the flows directory were picked up
+  by the flow file watcher and parsed as flows; they are skipped like `bench/`
+  now.
+
 ## [0.40.0] - 2026-12-20
 
 ### Added
@@ -4214,7 +4233,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.40.0...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.40.1...HEAD
+[0.40.1]: https://github.com/Abillify/atf/compare/v0.40.0...v0.40.1
 [0.40.0]: https://github.com/Abillify/atf/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/Abillify/atf/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/Abillify/atf/compare/v0.37.0...v0.38.0

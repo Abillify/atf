@@ -31,6 +31,7 @@ export function createCanaryCandidates(
   flowsDir: string,
   resolveVersion: (flow: string, version: number) => Promise<FlowDefinition | undefined>,
   logger?: Logger,
+  stateDir?: string,
 ): CanaryCandidates {
   let candidates = new Map<string, FlowDefinition>();
   let generation = 0;
@@ -40,7 +41,11 @@ export function createCanaryCandidates(
     async refresh() {
       const current = ++generation;
       const next = new Map<string, FlowDefinition>();
-      for (const { flow, candidate } of loadCanaryPolicy(flowsDir, logger).deployments) {
+      for (const { flow, candidate } of loadCanaryPolicy(
+        flowsDir,
+        logger,
+        stateDir,
+      ).deployments) {
         const parsed = parseVersionedFlowId(candidate);
         // Any other candidate is a flow of its own and resolves by itself.
         if (parsed === undefined) continue;

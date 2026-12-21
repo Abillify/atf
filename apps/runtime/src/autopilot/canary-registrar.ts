@@ -56,9 +56,12 @@ interface CanaryFile {
  * Builds a {@link CanaryRegistrar} that:
  *   1. Resolves the candidate flow id as `<flowId>@<version>` (the versioned
  *      id scheme used by the A/B / versioned registry overlay).
- *   2. Upserts the canary entry in the canary config of the flows directory
- *      (`canary.yaml` unless another format already exists). A file that
- *      cannot be read is an error, never a reason to start over: it holds the
+ *   2. Upserts the canary entry in the canary config (`canary.yaml` unless
+ *      another format already exists). With AUTOPILOT_STATE_DIR set the
+ *      config is read from — and written to — that writable directory
+ *      (falling back to the flows directory while a policy still lives
+ *      there); otherwise the flows directory, as before. A file that cannot
+ *      be read is an error, never a reason to start over: it holds the
  *      operator's other deployments.
  *   3. Calls `canaryManager.reload()` so the change takes effect immediately
  *      without a file-watcher delay.
@@ -67,11 +70,28 @@ export function createCanaryFileRegistrar(
   flowsDir: string,
   canaryManager: CanaryManager,
   logger?: Logger,
+  stateDir?: string,
 ): CanaryRegistrar {
   return async ({ flowId, candidateVersion, trafficPercent, receiptId }) => {
     const candidateId = versionedFlowId(flowId, candidateVersion);
-    const existingFile = resolveConfigFile(flowsDir, "canary");
-    const filePath = existingFile ?? path.join(flowsDir, "canary.yaml");
+    // Same lookup order as loadCanaryPolicy: the state directory wins once it
+    // holds a policy, so an operator's file in the (read-only) flows
+    // directory is picked up until the first autopilot write migrates it.
+    const existingFile =
+      (stateDir !== undefined
+        ? resolveConfigFile(stateDir, "canary")
+        : null) ?? resolveConfigFile(flowsDir, "canary");
+    // The write target is always the state directory when configured — the
+    // flows directory may be read-only. A policy read from the flows
+    // directory is merged into this first autopilot write (its format
+    // extension is kept), which migrates it without dropping deployments.
+    const filePath =
+      stateDir !== undefined
+        ? path.join(
+            stateDir,
+            `canary${existingFile !== null ? path.extname(existingFile) : ".yaml"}`,
+          )
+        : (existingFile ?? path.join(flowsDir, "canary.yaml"));
 
     let policy: CanaryFile = { deployments: [] };
     if (existingFile !== null) {
@@ -104,7 +124,7 @@ export function createCanaryFileRegistrar(
     // Write atomically: write to a temp file, then rename into place.
     const tmpPath = `${filePath}.tmp-autopilot`;
     try {
-      await fs.promises.mkdir(flowsDir, { recursive: true });
+      await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
       await fs.promises.writeFile(
         tmpPath,
         filePath.endsWith(".json")
