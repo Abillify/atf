@@ -10,4 +10,4 @@
 # which needs no passwd entry, and mounts the session workspace at /workspace
 # itself, so no directories or users are created here either. Digest-pinned
 # like every other image in this repository.
-FROM python:3.14.2-slim@sha256:1a3c6dbfd2173971abba880c3cc2ec4643690901f6ad6742d0827bae6cefc925
+FROM python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
