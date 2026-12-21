@@ -44,7 +44,7 @@
     "@atf/schema-compatibility": "workspace:1.0.0",
     "@atf/security-kit": "workspace:1.4.0",
     "@atf/transaction-contract": "workspace:1.2.0",
-    "@aws-sdk/client-bedrock-agent-runtime": "3.1189.0",
+    "@aws-sdk/client-bedrock-agent-runtime": "3.1190.0",
     "@cedar-policy/cedar-wasm": "4.15.0",
     "@hono/bun": "1.0.2",
     "@huggingface/transformers": "4.3.2",
