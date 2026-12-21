@@ -23,6 +23,13 @@ export const BENCH_FILE_VERSION = 1;
 /** Directory below `FLOWS_DIR` holding bench files. Not a flow directory. */
 export const BENCH_DIR_NAME = "bench";
 
+/**
+ * Directory below the autopilot state directory (or `FLOWS_DIR` without
+ * `AUTOPILOT_STATE_DIR`) holding signed release receipts. Never a flow
+ * directory — the flows watcher must skip it entirely.
+ */
+export const RECEIPTS_DIR_NAME = "receipts";
+
 /** Suffix (before the extension) of a bench file: `<flowId>.bench.yaml`. */
 export const BENCH_FILE_SUFFIX = ".bench";
 

@@ -16,6 +16,7 @@ import {
   evaluateRollback,
   bucketOf,
   createCanaryManager,
+  loadCanaryPolicy,
 } from "../canary.js";
 import { InMemoryAuditLog } from "../../observability/audit-log.js";
 
@@ -97,6 +98,44 @@ describe("CanaryManager", () => {
     expect(sel.flowId).toBe("my-flow");
     expect(sel.variant).toBe("stable");
     expect(sel.active).toBe(false);
+  });
+
+  test("AUTOPILOT_STATE_DIR: state dir policy wins over the flows dir", () => {
+    // The registrar writes canary.yaml into the (writable) state dir while
+    // the flows mount stays read-only — the state-dir file must win.
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "canary-state-"));
+    try {
+      fs.writeFileSync(
+        path.join(stateDir, "canary.yaml"),
+        "deployments:\n  - flow: prod\n    candidate: prod-v9\n    trafficPercent: 100\n",
+        "utf-8",
+      );
+      const policy = loadCanaryPolicy(dir, undefined, stateDir);
+      expect(policy.deployments.map((d) => d.candidate)).toEqual(["prod-v9"]);
+      const mgr = createCanaryManager(dir, undefined, undefined, stateDir);
+      expect(mgr.enabled).toBe(true);
+      // 100 % traffic → the selection resolves to the candidate flow id.
+      expect(mgr.select("prod", "k").flowId).toBe("prod-v9");
+    } finally {
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  test("AUTOPILOT_STATE_DIR: flows-dir policy keeps working until first write", () => {
+    // An operator's manual canary.json in the flows dir is not silently
+    // dropped by turning the setting on — it loads while the state dir is empty.
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "canary-state-"));
+    try {
+      writePolicy({
+        deployments: [
+          { flow: "prod", candidate: "prod-v2", trafficPercent: 50 },
+        ],
+      });
+      const policy = loadCanaryPolicy(dir, undefined, stateDir);
+      expect(policy.deployments.map((d) => d.candidate)).toEqual(["prod-v2"]);
+    } finally {
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    }
   });
 
   test("routes a fraction to the candidate deterministically", () => {

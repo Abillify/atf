@@ -33,6 +33,7 @@ import * as path from "node:path";
 import {
   BENCH_DIR_NAME,
   BENCH_FILE_SUFFIX,
+  RECEIPTS_DIR_NAME,
   loadBenchFile,
   unreadyCases,
   type BenchFile,
@@ -72,6 +73,13 @@ export type CanaryReleaseGate = (
 export interface CanaryReleaseGateDeps {
   /** Flows directory: bench files live in `bench/`, receipts in `receipts/`. */
   flowsDir: string;
+  /**
+   * Directory the passing receipts are persisted under (`<dir>/receipts/`).
+   * Defaults to `flowsDir`. Set it to a writable path when the flows
+   * directory is mounted read-only — the gate still refuses (fail closed)
+   * when the receipts directory cannot be written.
+   */
+  receiptsDir?: string;
   /** Makes a definition runnable under its id until the returned disposer runs. */
   registerFlow?: (def: FlowDefinition) => () => void;
   /** Executor the bench cases run with; absent → every gate run fails closed. */
@@ -117,13 +125,13 @@ function winnerObjectiveVector(
   return front.find((c) => c.label === label)?.vector;
 }
 
-/** Atomically persists a passing receipt under `<flowsDir>/receipts/`. */
+/** Atomically persists a passing receipt under `<baseDir>/receipts/`. */
 async function writeReceiptFile(
-  flowsDir: string,
+  baseDir: string,
   fileName: string,
   receipt: FlowReleaseReceipt,
 ): Promise<string> {
-  const dir = path.join(flowsDir, "receipts");
+  const dir = path.join(baseDir, RECEIPTS_DIR_NAME);
   const filePath = path.join(dir, fileName);
   const tmpPath = `${filePath}.tmp-autopilot`;
   await fs.promises.mkdir(dir, { recursive: true });
@@ -145,6 +153,7 @@ export function createCanaryReleaseGate(
 ): CanaryReleaseGate {
   const {
     flowsDir,
+    receiptsDir = flowsDir,
     registerFlow,
     executor,
     evidenceKey,
@@ -273,7 +282,7 @@ export function createCanaryReleaseGate(
     );
 
     const receiptPath = await writeReceiptFile(
-      flowsDir,
+      receiptsDir,
       releaseReceiptFileName(flowId, candidateVersion),
       receipt,
     );

@@ -957,6 +957,9 @@ export async function registerManagementRoutes(
   if (flowOptimizer !== undefined) {
     wireCandidateRelease({
       flowsDir: config.flowsDir,
+      ...(config.autopilotStateDir !== undefined
+        ? { stateDir: config.autopilotStateDir }
+        : {}),
       logger,
       auditLog,
       canaryManager,

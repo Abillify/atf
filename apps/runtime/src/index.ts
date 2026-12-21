@@ -361,7 +361,12 @@ if (import.meta.main) {
   const flowAuthorizer = createFlowAuthorizer(config.flowsDir, logger);
   if (flowAuthorizer.hasPolicy())
     logger.info("Flow access policy loaded (access.json)");
-  const canaryManager = createCanaryManager(config.flowsDir, logger, auditLog);
+  const canaryManager = createCanaryManager(
+    config.flowsDir,
+    logger,
+    auditLog,
+    config.autopilotStateDir,
+  );
   if (canaryManager.enabled) {
     logger.info("Canary rollout policy loaded (canary.json)", {
       deployments: canaryManager.status().length,
@@ -546,6 +551,9 @@ if (import.meta.main) {
   let dbFlowSource: ReturnType<typeof createDbFlowSource> | undefined;
   let canaryCandidates: CanaryCandidates | undefined;
   const flowParserService = createFlowParserService(config.flowsDir, {
+    ...(config.autopilotStateDir !== undefined
+      ? { autopilotStateDir: config.autopilotStateDir }
+      : {}),
     onDispatchChange: () => flowDispatcher.reload(),
     onAccessChange: () => flowAuthorizer.reload(),
     onCanaryChange: () => {
@@ -621,6 +629,7 @@ if (import.meta.main) {
       config.flowsDir,
       resolveStoredVersion,
       logger,
+      config.autopilotStateDir,
     );
     canaryCandidates = activeCandidates;
     await Promise.all([activeAbManager.reload(), activeCandidates.refresh()]);

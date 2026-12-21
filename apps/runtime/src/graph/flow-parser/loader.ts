@@ -76,7 +76,7 @@ import {
   publicEnv,
   setFlowConstantsDir,
 } from "./flow-constants.js";
-import { BENCH_DIR_NAME } from "../../eval/bench-contract.js";
+import { BENCH_DIR_NAME, RECEIPTS_DIR_NAME } from "../../eval/bench-contract.js";
 
 /**
  * Builds the pre-validation resolver callback passed to `validateFlowSource`:
@@ -287,6 +287,14 @@ export interface FlowParserOptions {
   /** Called when shadow.yaml/.json changes on disk (shadow mode hot-reload). */
   onShadowChange?: () => void;
   /**
+   * Writable autopilot state directory (AUTOPILOT_STATE_DIR) holding
+   * `canary.yaml` and `receipts/`. When set outside the flows directory it
+   * is watched as well: a canary entry the registrar writes there must
+   * trigger `onCanaryChange` like one written into the flows directory.
+   * Nothing under this directory is ever loaded as a flow.
+   */
+  autopilotStateDir?: string;
+  /**
    * IFC load gate (WS23-T12, ADR 0077 §8): when the compliance policy sets
    * `informationFlow.enforcement`, every flow is analysed before it is
    * registered — `warn` logs violations, `enforce` refuses the flow (load
@@ -363,6 +371,19 @@ export function isExampleFile(base: string): boolean {
  */
 function isBenchPath(relToFlowsDir: string): boolean {
   return relToFlowsDir === BENCH_DIR_NAME || relToFlowsDir.startsWith(`${BENCH_DIR_NAME}${path.sep}`);
+}
+
+/**
+ * True for paths below the `receipts/` directory (signed release receipts,
+ * written by the release gate into the flows directory when no
+ * AUTOPILOT_STATE_DIR is set). Receipts are evidence documents, never flows —
+ * the watcher must skip them entirely.
+ */
+function isReceiptsPath(relToFlowsDir: string): boolean {
+  return (
+    relToFlowsDir === RECEIPTS_DIR_NAME ||
+    relToFlowsDir.startsWith(`${RECEIPTS_DIR_NAME}${path.sep}`)
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -830,6 +851,13 @@ class FlowParserServiceImpl implements FlowParserService {
         path.join(this.flowsDir, "prompts"),
         path.join(this.flowsDir, "subflows"),
         path.join(this.flowsDir, "templates"),
+        // The autopilot writes canary.yaml/receipts here when
+        // AUTOPILOT_STATE_DIR points outside the (often read-only) flows
+        // directory — a canary change must hot-reload like in the flows dir.
+        ...(this.options.autopilotStateDir !== undefined &&
+        this.options.autopilotStateDir !== this.flowsDir
+          ? [this.options.autopilotStateDir]
+          : []),
       ],
       {
         persistent: false,
@@ -858,6 +886,25 @@ class FlowParserServiceImpl implements FlowParserService {
         return;
       }
 
+      // Files in the autopilot state directory are runtime-published state
+      // (canary.yaml, receipts/) — never flows. A canary change reloads the
+      // policy exactly like one written into the flows directory.
+      const stateDir = this.options.autopilotStateDir;
+      if (stateDir !== undefined && stateDir !== this.flowsDir) {
+        const relToStateDir = path.relative(stateDir, filePath);
+        if (!relToStateDir.startsWith("..") && relToStateDir !== "") {
+          if (isReceiptsPath(relToStateDir)) return;
+          const stateExt = path.extname(file).toLowerCase();
+          if (
+            isFlowFileExtension(stateExt) &&
+            path.basename(file, stateExt) === CANARY_BASE
+          ) {
+            this.options.onCanaryChange?.();
+          }
+          return;
+        }
+      }
+
       // Template files are expansion sources, never flows: a change re-scans
       // the registry and re-validates every flow, like an include change.
       if (isTemplatePath(relToFlowsDir) || isTemplateFileName(file)) {
@@ -868,6 +915,9 @@ class FlowParserServiceImpl implements FlowParserService {
 
       // Bench files are release-gate definitions, not flows — never loaded.
       if (isBenchPath(relToFlowsDir)) return;
+      // Release receipts (written here when no AUTOPILOT_STATE_DIR is set)
+      // are evidence documents, not flows.
+      if (isReceiptsPath(relToFlowsDir)) return;
 
       // Base compliance policies under `compliance-policies/` are inheritance
       // targets for `compliance-policy.yaml` (ADR-0009 amendment), never
@@ -978,6 +1028,24 @@ class FlowParserServiceImpl implements FlowParserService {
       }
       // A removed bench file never belonged to a flow.
       if (isBenchPath(relToFlowsDir)) return;
+      if (isReceiptsPath(relToFlowsDir)) return;
+      // A removed canary policy in the autopilot state directory disables the
+      // deployments it held — reload, like a removal in the flows directory.
+      const removedStateDir = this.options.autopilotStateDir;
+      if (removedStateDir !== undefined && removedStateDir !== this.flowsDir) {
+        const relToStateDir = path.relative(removedStateDir, filePath);
+        if (!relToStateDir.startsWith("..") && relToStateDir !== "") {
+          if (isReceiptsPath(relToStateDir)) return;
+          const stateExt = path.extname(file).toLowerCase();
+          if (
+            isFlowFileExtension(stateExt) &&
+            path.basename(file, stateExt) === CANARY_BASE
+          ) {
+            this.options.onCanaryChange?.();
+          }
+          return;
+        }
+      }
       if (!this.fileIndex.has(file)) return;
       this.dropFlowFile(file);
       this.options.onFlowChange?.();
