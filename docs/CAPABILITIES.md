@@ -656,8 +656,12 @@ the security value of the control depends on knowing which paths it does not cov
 
 - **Tokenized: inbound message text.** `withPiiVault`
   (`apps/runtime/src/graph/pii-vault-engine.ts`) tokenizes the content of every inbound
-  `ChatMessage` — string content and text content blocks — before delegating to
-  `executeFlow`, which is why no node handler or provider call needs its own vault integration.
+  `ChatMessage` — string content, text content blocks and the arguments of tool calls in the
+  history — before delegating to `executeFlow`, which is why no node handler or provider call
+  needs its own vault integration.
+- **Restored for the caller: answer, reasoning and client tool calls.** The caller executes the
+  tools it declared in `tools`, so their arguments reach it with the real values. The tool
+  definitions in `tools` themselves are not tokenized.
 - **Tokenized: tool arguments, unless the tool is listed.** A tool call is built from the model's
   output, which only contains placeholders, so arguments reach a tool tokenized — except for the
   tools in `PII_VAULT_DETOKENIZE_TOOLS` (`apps/runtime/src/graph/pii-tool-boundary.ts`).

@@ -59,9 +59,9 @@ export interface PiiToolBoundary {
 /** Depth beyond which arguments are passed through untouched. */
 const MAX_DEPTH = 32;
 
-async function mapStrings(
+export async function mapStrings(
   value: unknown,
-  replace: (text: string) => Promise<string>,
+  replace: (text: string) => Promise<unknown>,
   depth: number,
   wants: (text: string) => boolean = (text) => text.includes(PII_TOKEN_MARKER),
 ): Promise<unknown> {

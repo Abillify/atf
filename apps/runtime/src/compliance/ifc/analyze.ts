@@ -88,6 +88,10 @@ export interface IfcPiiVaultConfig {
   enabled: boolean;
   /** Tool patterns whose arguments are de-tokenized (`PII_VAULT_DETOKENIZE_TOOLS`). */
   detokenizeTools?: readonly string[];
+  /** `PII_VAULT_SCOPE`. Absent = `messages`, the service default. */
+  scope?: "messages" | "messages+context";
+  /** `PII_DETECTOR_FAIL_MODE`. Absent = `open`, the service default. */
+  failMode?: "open" | "closed";
 }
 
 export interface IfcAnalysisInput {
@@ -227,6 +231,57 @@ function propagate(
     }
   }
   return { classes, memoryClasses };
+}
+
+/** Node types whose tool results and retrieved text the vault can tokenize. */
+const VAULT_CONTEXT_NODE_TYPES: ReadonlySet<string> = new Set([
+  "llm",
+  "tool",
+  "retrieval",
+]);
+
+/**
+ * Nodes whose context can hold text the PII vault never saw. The vault always
+ * covers the request; tool results and retrieved text only with
+ * `PII_VAULT_SCOPE=messages+context`, and only where the runtime applies that
+ * scope (`getPiiContextScope`). Recalled memory and the runtime's own lookups
+ * outside the tool loop are never covered.
+ */
+function nodesWithUntokenizedText(
+  graph: IfcGraph,
+  scope: IfcPiiVaultConfig["scope"],
+): Set<string> {
+  const typeOf = new Map(graph.nodes.map((n) => [n.id, n.type]));
+  const covered = (nodeId: string): boolean =>
+    scope === "messages+context" &&
+    VAULT_CONTEXT_NODE_TYPES.has(typeOf.get(nodeId) ?? "");
+  const raw = new Set<string>();
+  /** Raw only for what comes after: a `tool` node calls before it has a result. */
+  const rawOutput = new Set<string>();
+  for (const src of graph.sources) {
+    if (src.kind === "input") continue;
+    if (src.kind === "retrieval" && covered(src.nodeId)) continue;
+    if (typeOf.get(src.nodeId) === "tool") rawOutput.add(src.nodeId);
+    else raw.add(src.nodeId);
+  }
+  for (const { nodeId, sink, ungated } of graph.sinks) {
+    if (sink.kind !== "tool") continue;
+    if (ungated === true) raw.add(nodeId);
+    else if (covered(nodeId)) continue;
+    else if (typeOf.get(nodeId) === "tool") rawOutput.add(nodeId);
+    else raw.add(nodeId);
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const { from, to } of graph.edges) {
+      if ((raw.has(from) || rawOutput.has(from)) && !raw.has(to)) {
+        raw.add(to);
+        changed = true;
+      }
+    }
+  }
+  return raw;
 }
 
 // ---------------------------------------------------------------------------
@@ -426,7 +481,9 @@ export function analyzeIfc(input: IfcAnalysisInput): IfcProof {
   };
 
   const piiVault = input.piiVault;
+  const untokenized = nodesWithUntokenizedText(graph, piiVault?.scope);
   const piiDeclassification = (
+    nodeId: string,
     ref: string,
     reaching: DataClass[],
   ): { kind: "pii-vault"; ref: string } | undefined => {
@@ -436,6 +493,18 @@ export function analyzeIfc(input: IfcAnalysisInput): IfcProof {
     }
     for (const pattern of piiVault.detokenizeTools ?? []) {
       if (approvalPatternMatches(ref, pattern)) return undefined;
+    }
+    if (piiVault.failMode !== "closed") {
+      assumptions.add(
+        "PII_DETECTOR_FAIL_MODE is not closed: a failed detector lets plaintext through, so the PII vault is not counted as a release (fail safe)",
+      );
+      return undefined;
+    }
+    if (untokenized.has(nodeId)) {
+      assumptions.add(
+        `node ${nodeId} can hold tool results, retrieved text or memory that PII_VAULT_SCOPE=${piiVault.scope ?? "messages"} does not tokenize there: the PII vault is not counted as a release (fail safe)`,
+      );
+      return undefined;
     }
     return { kind: "pii-vault", ref: "pii-vault:tokenization" };
   };
@@ -475,7 +544,7 @@ export function analyzeIfc(input: IfcAnalysisInput): IfcProof {
             const pii =
               ungated === true
                 ? undefined
-                : piiDeclassification(sink.ref, reaching);
+                : piiDeclassification(nodeId, sink.ref, reaching);
             if (pii !== undefined) {
               entry.status = "declassified";
               entry.declassifiedBy = pii;
@@ -534,6 +603,7 @@ export function analyzeIfc(input: IfcAnalysisInput): IfcProof {
   if (piiDeclassifiedCount > 0) {
     runtimePreconditions.push(
       "PII-vault tokenization is active for personal data at the declassified tool(s)",
+      "the configured PII detectors recognise the personal data in question, and attachments carry none that PII_VAULT_MULTIMODAL_MODE lets through",
     );
   }
 

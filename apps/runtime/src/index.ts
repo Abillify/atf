@@ -528,6 +528,8 @@ if (import.meta.main) {
           piiVault: {
             enabled: config.piiVaultEnabled === true,
             detokenizeTools: config.piiVaultDetokenizeTools ?? [],
+            scope: config.piiVaultScope ?? "messages",
+            failMode: config.piiDetectorFailMode ?? "open",
           },
           localProviders: new Set(config.localProviders ?? ["ollama"]),
           ...(config.providerRegions !== undefined
