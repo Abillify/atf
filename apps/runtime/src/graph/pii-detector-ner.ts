@@ -42,6 +42,8 @@
  * No `any` at module boundaries.
  */
 
+import { availableParallelism } from "node:os";
+
 import type { PiiDetector } from "./pii-detector.js";
 import type { PiiMatch, PiiType } from "./output-guardrails.js";
 import type { Logger } from "../observability/logger.js";
@@ -312,6 +314,18 @@ function mergeWindowMatches(found: PiiMatch[], text: string): PiiMatch[] {
 // Detector implementation
 // ---------------------------------------------------------------------------
 
+/** More threads than this gain little for one short window. */
+const MAX_INFERENCE_THREADS = 4;
+
+/**
+ * Threads for one inference. ONNX Runtime sizes its pool by the host's cores and
+ * ignores a container CPU limit: with 128 cores and a limit of 1 CPU the spinning
+ * threads use up the quota, and a single sentence takes 12 s instead of 65 ms.
+ */
+export function inferenceThreads(available: number = availableParallelism()): number {
+  return Math.min(MAX_INFERENCE_THREADS, Math.max(1, Math.floor(available)));
+}
+
 /**
  * In-process BERT-NER detector using transformers.js (ONNX Runtime).
  * Lazy-loads the model on first invocation; a load failure throws so the
@@ -376,6 +390,7 @@ export class BertNerDetector implements PiiDetector {
 
       const built = await pipeline("token-classification", this.modelId, {
         ...(this.cacheDir !== undefined ? { cache_dir: this.cacheDir } : {}),
+        session_options: { intraOpNumThreads: inferenceThreads(), interOpNumThreads: 1 },
       });
 
       this.logger?.info("BERT-NER model loaded successfully", { model: this.modelId });
