@@ -3,6 +3,7 @@
 
 import { backendUrl } from "../backend-url";
 import { translate } from "../i18n";
+import { usableToken } from "../token-renewal";
 
 export type ControlApiTarget = "backend" | "same-origin";
 
@@ -32,15 +33,18 @@ function resolveTarget(input: string, target: ControlApiTarget): string {
   return backendUrl(input);
 }
 
-/** Low-level fetch: merges headers, preserves the signal, and never auto-throws. */
-export function request(
+/**
+ * Low-level fetch: merges headers, preserves the signal, and never auto-throws.
+ * An expired operator token is renewed first when the session allows it.
+ */
+export async function request(
   input: string,
   init: ControlRequestInit = {},
 ): Promise<Response> {
   const { target = "same-origin", token, ...fetchInit } = init;
   const headers = new Headers(fetchInit.headers);
   if (token !== undefined && token !== null && token !== "") {
-    headers.set("Authorization", `Bearer ${token}`);
+    headers.set("Authorization", `Bearer ${await usableToken(token)}`);
   }
   return fetch(resolveTarget(input, target), { ...fetchInit, headers });
 }

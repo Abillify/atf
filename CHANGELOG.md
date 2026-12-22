@@ -18,6 +18,12 @@ releases:
 
 ## [Unreleased]
 
+### Fixed
+
+- **Control**: an operator token that expired while the tab was asleep is renewed before the next
+  request. Until now every open panel sent the expired token once and showed a 401. Parallel
+  requests share one renewal.
+
 ## [0.40.4] - 2026-12-22
 
 ### Compatible with
