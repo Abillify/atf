@@ -74,6 +74,13 @@ import { AI_GENERATED_MCP_META_KEY } from "../middleware/ai-disclosure.js";
 import type { AuthPrincipal } from "../middleware/auth.js";
 import type { JwtVerifier } from "../middleware/jwt-verifier.js";
 import type { ExecutionAdmissionService } from "../graph/execution-admission.js";
+import {
+  AGENT_CHAIN_META_KEY,
+  AGENT_CHAIN_USAGE_META_KEY,
+  AgentChainError,
+  type AgentChain,
+  type AgentChainService,
+} from "../transaction/agent-chain.js";
 
 // ---------------------------------------------------------------------------
 // Input schema for every flow-tool
@@ -184,6 +191,8 @@ export interface FlowMcpServerOptions {
   flowScopeClaims?: readonly string[];
   /** Shared admission gate executed immediately before every engine call. */
   admission?: ExecutionAdmissionService;
+  /** Admits the budget a calling agent passes along (ADR 0085). */
+  agentChains?: AgentChainService;
   /** Human-readable server name advertised in the MCP initialize response. */
   serverName?: string;
   /** Server version string. */
@@ -232,6 +241,7 @@ class FlowMcpServerImpl implements FlowMcpServer {
   private readonly jwtVerifier: JwtVerifier | undefined;
   private readonly flowScopeClaims: readonly string[] | undefined;
   private readonly admission: ExecutionAdmissionService | undefined;
+  private readonly agentChains: AgentChainService | undefined;
   private readonly logger: Logger | undefined;
   private readonly aiDisclosure: boolean;
   /** Track which flow ids are currently registered as tools. */
@@ -246,6 +256,7 @@ class FlowMcpServerImpl implements FlowMcpServer {
     this.jwtVerifier = opts.jwtVerifier;
     this.flowScopeClaims = opts.flowScopeClaims;
     this.admission = opts.admission;
+    this.agentChains = opts.agentChains;
     this.logger = opts.logger;
     this.aiDisclosure = opts.aiDisclosure !== undefined && opts.aiDisclosure !== "off";
     this.serverName = opts.serverName ?? "aiperator";
@@ -364,6 +375,7 @@ class FlowMcpServerImpl implements FlowMcpServer {
       const verifier = this.jwtVerifier;
       const scopeClaims = this.flowScopeClaims;
       const admission = this.admission;
+      const agentChains = this.agentChains;
       const log = this.logger;
 
       registerFlowTool(
@@ -449,6 +461,35 @@ class FlowMcpServerImpl implements FlowMcpServer {
             }
           }
 
+          // ── Agent chain (last: admitting a chain uses up its token) ───────
+          // A caller that passes a chain gets its limits or an error, never a
+          // run without them. A caller without one starts a chain here.
+          const chainToken = extra._meta?.[AGENT_CHAIN_META_KEY];
+          let chain: AgentChain | undefined;
+          if (chainToken !== undefined || agentChains !== undefined) {
+            try {
+              if (agentChains === undefined)
+                throw new AgentChainError(
+                  "This service does not take part in agent chains (AGENT_CHAIN_ENABLED).",
+                );
+              chain =
+                chainToken === undefined
+                  ? agentChains.start()
+                  : await agentChains.admit(chainToken);
+              ctx.agentChain = chain;
+            } catch (err) {
+              if (!(err instanceof AgentChainError)) throw err;
+              return {
+                isError: true,
+                content: [{ type: "text" as const, text: `Execution denied: ${err.message}` }],
+              };
+            }
+          }
+          const chainUsage = (): Record<string, unknown> =>
+            chain !== undefined && chainToken !== undefined
+              ? { [AGENT_CHAIN_USAGE_META_KEY]: chain.usage() }
+              : {};
+
           // ── Build messages ────────────────────────────────────────────────
           const messages: ChatMessage[] = [{ role: "user", content: message }];
 
@@ -482,6 +523,7 @@ class FlowMcpServerImpl implements FlowMcpServer {
                   text: `Flow execution failed: ${msg}`,
                 },
               ],
+              _meta: chainUsage(),
             };
           }
 
@@ -496,7 +538,14 @@ class FlowMcpServerImpl implements FlowMcpServer {
             content: [
               { type: "text" as const, text: responseText || "(no response)" },
             ],
-            ...(this.aiDisclosure ? { _meta: { [AI_GENERATED_MCP_META_KEY]: "true" } } : {}),
+            ...(this.aiDisclosure || chainToken !== undefined
+              ? {
+                  _meta: {
+                    ...(this.aiDisclosure ? { [AI_GENERATED_MCP_META_KEY]: "true" } : {}),
+                    ...chainUsage(),
+                  },
+                }
+              : {}),
           };
         },
       );

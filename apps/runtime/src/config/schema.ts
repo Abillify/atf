@@ -220,6 +220,12 @@ export interface McpServerConfig {
    */
   allowAnonymous?: boolean;
   /**
+   * This server runs agents and takes part in the chain budget (ADR 0085):
+   * every call carries a signed slice of the remaining budget. Requires
+   * `AGENT_CHAIN_ENABLED`.
+   */
+  agentChain?: boolean;
+  /**
    * Whether results of this server count as trusted for
    * `TAINT_MODE=on-untrusted-source`. Absent = untrusted: an unlabelled
    * result taints the execution.
@@ -635,7 +641,7 @@ export interface AppConfig {
   piiVaultDetokenizeTools?: string[];
   /** Comma-separated list of PII detector backends to enable: "regex", "ner", "remote". Default: "regex". */
   piiDetectors?: string[];
-  /** BERT-NER model identifier (HuggingFace hub ID or local path). */
+  /** NER models, comma-separated (HuggingFace hub ID or local path, optionally with `:q8`). */
   piiNerModel?: string;
   /** BERT-NER minimum confidence threshold (0–1). Default: 0.75. */
   piiNerConfidence?: number;
@@ -892,6 +898,8 @@ export interface AppConfig {
   groundednessAbstainThreshold?: number;
   /** Intro line of the abstention answer (`GROUNDEDNESS_ABSTAIN_RESPONSE`). */
   groundednessAbstainResponse?: string;
+  /** Calibration of the abstention gate (`GROUNDEDNESS_CALIBRATION_FILE`). */
+  groundednessCalibrationFile?: string;
   canaryJudgeModel?: LlmConfig;
   replayEnabled?: boolean;
   /**
@@ -1357,6 +1365,8 @@ export const McpServerConfigSchema = z
     injectedParams: z.record(z.string(), z.unknown()).optional(),
     headers: z.record(z.string(), z.string()).optional(),
     allowAnonymous: z.boolean().optional(),
+    /** Calls carry a slice of the agent-chain budget (ADR 0085). */
+    agentChain: z.boolean().optional(),
     /**
      * Whether results of this server count as trusted for
      * `TAINT_MODE=on-untrusted-source`. Absent = untrusted: an unlabelled
@@ -2449,7 +2459,7 @@ export const EnvSchema = z.object({
   PII_VAULT_SCOPE: z.enum(["messages", "messages+context"]).default("messages"),
   /** Comma-separated PII detector backends: "regex", "ner", "remote". Default: "regex". */
   PII_DETECTORS: z.string().optional(),
-  /** BERT-NER model identifier (ONNX build; HuggingFace hub or local path). Default: Xenova/bert-base-multilingual-cased-ner-hrl */
+  /** NER models (ONNX build; HuggingFace hub or local path), comma-separated. Several models run side by side and a value found by any of them is replaced. A suffix selects the weights: `:fp32` (default), `:fp16`, `:q8`, `:q4` or `:q4f16`. Default: Xenova/bert-base-multilingual-cased-ner-hrl */
   PII_NER_MODEL: z.string().optional(),
   /** BERT-NER minimum confidence threshold (0–1). Default: 0.75. */
   PII_NER_CONFIDENCE: z.coerce.number().min(0).max(1).optional(),
@@ -3087,6 +3097,15 @@ export const EnvSchema = z.object({
    * grounding summary and the consulted sources are appended by the gate.
    */
   GROUNDEDNESS_ABSTAIN_RESPONSE: z.string().min(1).max(2000).optional(),
+  /**
+   * `atf.grounding-calibration/1` file written by `eval:grounding-calibration`
+   * (ADR 0083). Replaces `GROUNDEDNESS_ABSTAIN_THRESHOLD` by a threshold for
+   * which P(delivered and wrong) stays below the calibrated alpha, and states
+   * that bound in the receipt. Needs `GROUNDEDNESS_MODE=abstain` and
+   * `GROUNDEDNESS_TYPE=claims`; startup fails when the configured verifier is
+   * not the calibrated one.
+   */
+  GROUNDEDNESS_CALIBRATION_FILE: z.string().min(1).optional(),
   GROUNDEDNESS_MAX_SOURCE_CHUNKS: z.coerce
     .number()
     .int()

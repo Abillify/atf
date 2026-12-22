@@ -20,6 +20,14 @@
 
 import type { FlowExecutionBudget } from "../types/flow.js";
 
+/** A part of a budget handed to another agent; undefined = not limited. */
+export interface BudgetSlice {
+  readonly tokens?: number;
+  readonly toolCalls?: number;
+  /** Time runs for everyone at once, so it is passed on whole, not split. */
+  readonly wallMs?: number;
+}
+
 /** Budget dimension that a check enforces. */
 export type ExecutionBudgetKind = "tokens" | "toolCalls" | "wallMs";
 
@@ -101,6 +109,8 @@ export class ExecutionBudget {
     limits: FlowExecutionBudget,
     /** Injectable clock (e.g. `() => fakeNow`); defaults to `Date.now`. */
     now: () => number = Date.now,
+    /** Budget this one is part of: usage counts there too, its limits hold too. */
+    private readonly parent?: ExecutionBudget,
   ) {
     this.maxTokens = limits.maxTokens;
     this.maxToolCalls = limits.maxToolCalls;
@@ -111,12 +121,66 @@ export class ExecutionBudget {
 
   /** Adds tokens consumed by a completed LLM call. */
   addTokens(n: number): void {
-    if (n > 0) this.tokens += n;
+    if (n <= 0) return;
+    this.tokens += n;
+    this.parent?.addTokens(n);
   }
 
   /** Records one MCP/tool call against the tool-call budget. */
   addToolCall(): void {
     this.toolCalls += 1;
+    this.parent?.addToolCall();
+  }
+
+  /** What is left in each limited dimension, over this budget and its parents. */
+  private remaining(): BudgetSlice {
+    const outer = this.parent?.remaining();
+    const left = (limit: number | undefined, used: number, above?: number) => {
+      const own = limit === undefined ? undefined : Math.max(0, limit - used);
+      if (own === undefined) return above;
+      return above === undefined ? own : Math.min(own, above);
+    };
+    const tokens = left(this.maxTokens, this.tokens, outer?.tokens);
+    const toolCalls = left(this.maxToolCalls, this.toolCalls, outer?.toolCalls);
+    const wallMs = left(this.maxWallMs, this.usedWallMs, outer?.wallMs);
+    return {
+      ...(tokens !== undefined ? { tokens } : {}),
+      ...(toolCalls !== undefined ? { toolCalls } : {}),
+      ...(wallMs !== undefined ? { wallMs } : {}),
+    };
+  }
+
+  /**
+   * Sets a share of what is left aside for another agent and counts it as used.
+   * Undefined when nothing is left to give.
+   */
+  reserveShare(share: number): BudgetSlice | undefined {
+    const left = this.remaining();
+    const slice: BudgetSlice = {
+      ...(left.tokens !== undefined ? { tokens: Math.floor(left.tokens * share) } : {}),
+      ...(left.toolCalls !== undefined
+        ? { toolCalls: Math.floor(left.toolCalls * share) }
+        : {}),
+      ...(left.wallMs !== undefined ? { wallMs: left.wallMs } : {}),
+    };
+    if (slice.tokens === 0 || slice.wallMs === 0) return undefined;
+    this.book(slice.tokens ?? 0, slice.toolCalls ?? 0);
+    return slice;
+  }
+
+  /** Replaces a slice by the reported usage; without a report it stays spent. */
+  settle(slice: BudgetSlice, used?: { tokens: number; toolCalls: number }): void {
+    if (used === undefined) return;
+    this.book(
+      used.tokens - (slice.tokens ?? 0),
+      used.toolCalls - (slice.toolCalls ?? 0),
+    );
+  }
+
+  private book(tokens: number, toolCalls: number): void {
+    this.tokens += tokens;
+    this.toolCalls += toolCalls;
+    this.parent?.book(tokens, toolCalls);
   }
 
   /** Sum of prompt + completion tokens observed so far. */
@@ -140,6 +204,7 @@ export class ExecutionBudget {
    * Call this BEFORE starting the next LLM or tool call.
    */
   check(kind: ExecutionBudgetKind, pendingTokens = 0): void {
+    this.parent?.check(kind, pendingTokens);
     if (kind === "tokens" && this.maxTokens !== undefined) {
       // `pendingTokens`: usage of a model call that is still running (the
       // finished steps of a multi-step tool loop), not yet added.

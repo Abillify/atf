@@ -22,6 +22,8 @@
 
 import { describe, expect, test } from "bun:test";
 import type { ToolSet } from "ai";
+import { decodeJwt } from "jose";
+import { getTransactionOrchestrator } from "../../transaction/orchestrator.js";
 import {
   buildCodeModeTools,
   CODE_MODE_TOOL_NAME,
@@ -273,6 +275,57 @@ describe("buildCodeModeTools", () => {
 // ---------------------------------------------------------------------------
 
 describe("bridged calls", () => {
+  test("a program call carries a transaction token and settles its invocation", async () => {
+    const env = {
+      AGENT_TRANSACTION_SECRET: "program-call-test-secret-of-32-chars",
+      AGENT_TRANSACTION_ACTION_PROOF: "true",
+    };
+    const before = Object.keys(env).map((key) => [key, process.env[key]] as const);
+    Object.assign(process.env, env);
+    try {
+      let seen: { invocationId?: string; transaction?: { token?: string } } | undefined;
+      const mcpWrapper = {
+        listTools: async () => ["crm/create_task"],
+        getFilteredToolSchema: async () => ({
+          name: "create_task",
+          inputSchema: { type: "object", properties: {} },
+        }),
+        getTransactionCapabilities: async () => ({
+          protocol: "v1",
+          issuer: "crm",
+          audiences: ["crm"],
+          enforcement: "optional",
+          signingAlgorithms: ["HS256"],
+          features: { idempotency: true, budgets: true, compensation: true, evidenceLineage: true },
+          maxTokenTtlSeconds: 60,
+        }),
+        callTool: async (_s: string, _t: string, _a: unknown, _c: unknown, opts: typeof seen) => {
+          seen = opts;
+          return { content: { ok: true } };
+        },
+      };
+      const h = makeHarness({ runtime: { mcpWrapper } });
+      const runPromise = h.run("emit(1);");
+      await h.feed(CALL_FRAME);
+      await h.waitFor(() => h.frames().length >= 1, "answer frame");
+      h.finish();
+      await runPromise;
+      const claims = decodeJwt(seen?.transaction?.token ?? "") as {
+        invocationId?: string;
+        actionProof?: { arguments: Array<{ name: string; origin: string }> };
+      };
+      expect(claims.invocationId).toBe(seen?.invocationId);
+      expect(claims.actionProof?.arguments).toMatchObject([{ name: "title", origin: "unknown" }]);
+      const record = await getTransactionOrchestrator()?.ledger.get(seen?.invocationId ?? "");
+      expect(record?.state).toBe("committed");
+    } finally {
+      for (const [key, value] of before) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
   test("an allowed call runs the chain, answers ok, and only emit reaches the model", async () => {
     const h = makeHarness({ toolContent: { id: "task-7" } });
     const runPromise = h.run("emit(1);");

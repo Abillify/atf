@@ -551,3 +551,40 @@ describe("GET /.well-known/atf-receipt-jwks.json", () => {
     expect(body.keys[0]?.kty).toBe("OKP");
   });
 });
+
+describe("GET /v1/receipts/:id/agent-receipts", () => {
+  it("answers in the requested format and only to the tenant", async () => {
+    const signingKey = await parseReceiptSigningKey(SEED_B64);
+    const store = new InMemoryReceiptStore();
+    const call = {
+      id: "c",
+      name: "mail/send",
+      node_id: "n",
+      argument_hash: "a".repeat(64),
+      result_hash: "b".repeat(64),
+      is_error: false,
+      called_at: "2026-01-01T00:00:00.500Z",
+    };
+    const put = (id: string, change: Partial<DecisionReceiptPayload>) =>
+      store.put({ payload: { ...fixturePayload(id, "t1"), ...change }, coseBytes: new Uint8Array() });
+    put("r1", { tool_calls: [call] });
+    put("empty", {});
+    put("child", { tool_calls: [call], parent_receipt_id: "r1" });
+    const get = async (path: string, tenantId = "t1") => {
+      const app = new Hono<AuthContext>();
+      app.use("*", async (ctx, next) => {
+        ctx.set(AUTH_PRINCIPAL_KEY, { verified: true, tenantId } as AuthPrincipal);
+        await next();
+      });
+      app.route("/", createReceiptsRouter({ receiptStore: store, signingKey }));
+      const response = await app.request(`/v1/receipts/${path}`);
+      return [response.status, ((await response.json()) as { format?: string }).format];
+    };
+    expect(await get("r1/agent-receipts")).toEqual([200, "noa"]);
+    expect(await get("r1/agent-receipts?format=acta")).toEqual([200, "acta"]);
+    expect(await get("r1/agent-receipts?format=x")).toEqual([400, undefined]);
+    expect(await get("r1/agent-receipts", "t2")).toEqual([404, undefined]);
+    expect(await get("empty/agent-receipts")).toEqual([404, undefined]);
+    expect(await get("child/agent-receipts")).toEqual([400, undefined]);
+  });
+});

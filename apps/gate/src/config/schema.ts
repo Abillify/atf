@@ -1134,6 +1134,20 @@ export const McpProxyToolSchema = z.object({
    * structured and non-text content. 0 keeps this additive guard disabled.
    */
   hardPayloadLimitBytes: z.coerce.number().int().nonnegative().default(0),
+  /**
+   * The downstream tool is an agent: pass the caller's signed agent-chain budget
+   * on, and its usage report back (ADR 0085). The Gate does not judge the token;
+   * the agent service it is meant for does. Cannot be combined with `cache`: a
+   * cached answer would report the same usage again.
+   */
+  forwardAgentChain: boolish.default(false),
+}).superRefine((tool, ctx) => {
+  if (tool.forwardAgentChain && tool.cache !== undefined)
+    ctx.addIssue({
+      code: "custom",
+      path: ["cache"],
+      message: "cannot be combined with forwardAgentChain",
+    });
 });
 
 // ---------------------------------------------------------------------------
@@ -1781,6 +1795,36 @@ export const PolicyRuleSchema = z
      * client; it is not an Aiperator-side approval or UI policy.
      */
     requireEvidenceContract: boolish.default(false),
+    /**
+     * Fail closed unless the transaction token carries an action proof that
+     * covers this call (ADR 0082): the Runtime states where every argument
+     * came from and what the information-flow proof of the flow says; the Gate
+     * recomputes the argument digests over what it received. Needs
+     * MCPGATE_TRANSACTION_ENFORCEMENT=optional|required and
+     * AGENT_TRANSACTION_ACTION_PROOF=true on the Runtime.
+     */
+    requireActionProof: z
+      .object({
+        /**
+         * Arguments that must hold a trusted value: stated by the user or
+         * injected by the platform. `*` means every argument.
+         */
+        trustedArguments: z.array(z.string().min(1)).default([]),
+        /**
+         * Arguments the Runtime injects after signing (`injectedParams`), which
+         * the proof cannot cover. Any other uncovered argument refuses the call.
+         */
+        unprovenArguments: z.array(z.string().min(1)).default([]),
+        /** `holds`: the flow needs an information-flow proof that holds. */
+        informationFlow: z.literal("holds").optional(),
+        /** Accept only these information-flow proof digests (`sha256:…`). */
+        acceptedProofDigests: z
+          .array(z.string().regex(/^sha256:[a-f0-9]{64}$/u))
+          .min(1)
+          .optional(),
+      })
+      .strict()
+      .optional(),
     approval: ApprovalPresentationSchema.optional(),
   })
   .superRefine((rule, ctx) => {

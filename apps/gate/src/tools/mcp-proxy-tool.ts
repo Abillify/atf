@@ -13,6 +13,11 @@ import type { AuthContext } from "../auth/context.ts";
 import type { McpProxyTool } from "../config/schema.ts";
 import { secureOutboundFetch, validateOutboundUrl } from "./outbound.ts";
 import { logger } from "../logger.ts";
+import {
+  AGENT_CHAIN_META_KEY,
+  AGENT_CHAIN_USAGE_META_KEY,
+  callMeta,
+} from "../mcp/invocation-context.ts";
 import { withSpan } from "../observability/tracing.ts";
 import type { ToolDefinition, ToolExecutor, ToolResult, ToolRuntime } from "./types.ts";
 
@@ -293,6 +298,9 @@ export class McpProxyToolExecutor implements ToolExecutor {
       await client.connect(transport);
 
       const callArgs = { ...(args ?? {}), ...this.cfg.fixedParams };
+      const chainToken = this.cfg.forwardAgentChain
+        ? callMeta()?.[AGENT_CHAIN_META_KEY]
+        : undefined;
       const result = (await withSpan(
         `mcp.proxy_call ${this.cfg.name}`,
         {
@@ -301,7 +309,13 @@ export class McpProxyToolExecutor implements ToolExecutor {
           "mcpgate.server": server.url,
         },
         () =>
-          client.callTool({ name: this.cfg.targetTool, arguments: callArgs }),
+          client.callTool({
+            name: this.cfg.targetTool,
+            arguments: callArgs,
+            ...(chainToken !== undefined
+              ? { _meta: { [AGENT_CHAIN_META_KEY]: chainToken } }
+              : {}),
+          }),
       )) as McpCallResult;
 
       const hardLimitError = hardPayloadLimitError(
@@ -343,6 +357,9 @@ export class McpProxyToolExecutor implements ToolExecutor {
         };
       }
 
+      const chainUsage = (result._meta as Record<string, unknown> | undefined)?.[
+        AGENT_CHAIN_USAGE_META_KEY
+      ];
       const structuredContent =
         result.structuredContent && typeof result.structuredContent === "object"
           ? (result.structuredContent as Record<string, unknown>)
@@ -355,6 +372,9 @@ export class McpProxyToolExecutor implements ToolExecutor {
             : [{ type: "text", text: JSON.stringify(result) }],
         isError: result.isError === true,
         ...(structuredContent !== undefined ? { structuredContent } : {}),
+        ...(chainToken !== undefined && chainUsage !== undefined
+          ? { _meta: { [AGENT_CHAIN_USAGE_META_KEY]: chainUsage } }
+          : {}),
         meta: {
           source: "mcp",
           server: server.url,

@@ -1264,6 +1264,7 @@ export async function postprocessAttempt(
         sources,
         runtime.signal,
         evidence,
+        runtime.flowId,
       );
       if (!report.noSources) {
         runtime.metrics.recordCounter("aiperator_groundedness_total", {

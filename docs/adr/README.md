@@ -90,6 +90,11 @@ New ADRs get the next free number; never reuse a number. Status values:
 | 0078 | [OSCAL export and continuous control monitoring](0078-oscal-export-and-continuous-control-monitoring.md) | Proposed |
 | 0079 | [Automatic failure attribution](0079-automatic-failure-attribution.md) | Accepted |
 | 0080 | [Hybrid post-quantum signatures for long-lived evidence](0080-hybrid-post-quantum-signatures-for-long-lived-evidence.md) | Accepted |
+| 0081 | [Agent receipts after two IETF drafts](0081-agent-receipts-ietf-drafts.md) | Accepted |
+| 0082 | [Actions carry their proof](0082-actions-carry-their-proof.md) | Accepted |
+| 0083 | [A calibrated error bound for grounded answers](0083-calibrated-grounding-bound.md) | Accepted |
+| 0084 | [Adaptive attacks on the structural controls](0084-adaptive-attacks-on-structural-controls.md) | Accepted |
+| 0085 | [A budget for agent chains, and a behaviour monitor](0085-agent-chain-budget-and-behaviour-monitor.md) | Accepted |
 
 ## Conventions
 

@@ -40,7 +40,8 @@ Contract packages: [identity](../packages/identity-contract/README.md),
 [evidence](../packages/evidence-contract/README.md),
 [erasure](../packages/erasure-contract/README.md),
 [extract](../packages/extract-contract/README.md),
-[schema compatibility](../packages/schema-compatibility/README.md), and
+[schema compatibility](../packages/schema-compatibility/README.md),
+[agent receipts](../packages/agent-receipts/README.md), and
 [contract adapter](../packages/contract-adapter/README.md).
 
 Shared implementation packages: [canonical JSON](../packages/canonical-json/README.md),

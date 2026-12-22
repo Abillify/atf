@@ -1,0 +1,511 @@
+{
+ "name": "de-pii.v1",
+ "description": "Synthetic German sentences written for this benchmark. Personal data is marked as [type:value]; no person, address or account is real.",
+ "cases": [
+  {
+   "id": "collision-01",
+   "group": "collision",
+   "text": "Maximal zwei Tage Urlaub für [person:Max]."
+  },
+  {
+   "id": "collision-02",
+   "group": "collision",
+   "text": "Bitte die Maximalfrist für [person:Max Weber] prüfen."
+  },
+  {
+   "id": "collision-03",
+   "group": "collision",
+   "text": "Kernproblem: Herr [person:Kern] hat gekündigt."
+  },
+  {
+   "id": "collision-04",
+   "group": "collision",
+   "text": "Die Bergung leitete Frau [person:Berg]."
+  },
+  {
+   "id": "collision-05",
+   "group": "collision",
+   "text": "Im Winter fuhr Frau [person:Winter] nach [location:Kiel]."
+  },
+  {
+   "id": "collision-06",
+   "group": "collision",
+   "text": "Langfristig soll [person:Peter Lang] die Leitung übernehmen."
+  },
+  {
+   "id": "collision-07",
+   "group": "collision",
+   "text": "Der Rolfing-Termin ist für [person:Rolf Peters] reserviert."
+  },
+  {
+   "id": "collision-08",
+   "group": "collision",
+   "text": "Die Sommerpause gilt auch für Herrn [person:Sommer]."
+  },
+  {
+   "id": "collision-09",
+   "group": "collision",
+   "text": "Kurzfristig springt [person:Sebastian Kurz] ein."
+  },
+  {
+   "id": "collision-10",
+   "group": "collision",
+   "text": "Das Essener Büro meldet: [person:Jana Esser] ist krank."
+  },
+  {
+   "id": "collision-11",
+   "group": "collision",
+   "text": "Die Königsklasse gewann Frau [person:König] souverän."
+  },
+  {
+   "id": "collision-12",
+   "group": "collision",
+   "text": "Vogelschutz ist das Thema von Herrn [person:Vogel]."
+  },
+  {
+   "id": "collision-13",
+   "group": "collision",
+   "text": "Der Bachlauf hinter dem Haus gehört Familie [person:Bach]."
+  },
+  {
+   "id": "collision-14",
+   "group": "collision",
+   "text": "Steinschlag: Herr [person:Stein] wurde leicht verletzt."
+  },
+  {
+   "id": "collision-15",
+   "group": "collision",
+   "text": "Annahme verweigert, bitte [person:Anna] fragen."
+  },
+  {
+   "id": "collision-16",
+   "group": "collision",
+   "text": "Die Leonberger Filiale leitet [person:Leon Hartmann]."
+  },
+  {
+   "id": "collision-17",
+   "group": "collision",
+   "text": "Benachrichtigung ging an [person:Ben] und [person:Mia]."
+  },
+  {
+   "id": "collision-18",
+   "group": "collision",
+   "text": "Karlsruhe oder nicht, [person:Karl] kommt auf jeden Fall."
+  },
+  {
+   "id": "collision-19",
+   "group": "collision",
+   "text": "Wolfsburg liegt nicht bei Herrn [person:Wolf] um die Ecke."
+  },
+  {
+   "id": "collision-20",
+   "group": "collision",
+   "text": "Die Neumannstraße kennt [person:Neumann] nicht."
+  },
+  {
+   "id": "person-01",
+   "group": "person",
+   "text": "Die Kundin [person:Anna Schmidt] aus [location:Berlin] meldet sich."
+  },
+  {
+   "id": "person-02",
+   "group": "person",
+   "text": "Rechnung bitte an Dr. [person:Sabine Leutheusser] senden."
+  },
+  {
+   "id": "person-03",
+   "group": "person",
+   "text": "Ansprechpartner ist [person:Jan], Vertretung hat [person:Ute]."
+  },
+  {
+   "id": "person-04",
+   "group": "person",
+   "text": "Patientin [person:Özlem Yıldırım], geboren in [location:Şanlıurfa]."
+  },
+  {
+   "id": "person-05",
+   "group": "person",
+   "text": "Bitte [person:Nguyễn Thị Hương] wegen des Termins anrufen."
+  },
+  {
+   "id": "person-06",
+   "group": "person",
+   "text": "Frau [person:Müller-Lüdenscheidt] widerspricht dem Bescheid."
+  },
+  {
+   "id": "person-07",
+   "group": "person",
+   "text": "Der Vertrag wurde von [person:Hans-Peter Großkreutz] unterschrieben."
+  },
+  {
+   "id": "person-08",
+   "group": "person",
+   "text": "[person:Mehmet Öztürk] hat die Schulung abgeschlossen."
+  },
+  {
+   "id": "person-09",
+   "group": "person",
+   "text": "Laut [person:Katarzyna Wiśniewska] fehlt noch die Unterschrift."
+  },
+  {
+   "id": "person-10",
+   "group": "person",
+   "text": "Zeuge [person:Friedrich von der Heide] sagte gestern aus."
+  },
+  {
+   "id": "person-11",
+   "group": "person",
+   "text": "Wir begrüßen [person:Aleksandr Ivanov] im Team."
+  },
+  {
+   "id": "person-12",
+   "group": "person",
+   "text": "Die Akte [person:Krapotschnig] liegt beim Amtsgericht."
+  },
+  {
+   "id": "person-13",
+   "group": "person",
+   "text": "Rückruf für [person:Jürgen Weiß] bis 15 Uhr."
+  },
+  {
+   "id": "person-14",
+   "group": "person",
+   "text": "Die Reisekosten von [person:Chloé Dubois] sind genehmigt."
+  },
+  {
+   "id": "person-15",
+   "group": "person",
+   "text": "[person:Björn Ångström] hält den Vortrag am Montag."
+  },
+  {
+   "id": "person-16",
+   "group": "person",
+   "text": "Liebe Frau [person:Schulze-Marmeling], vielen Dank für Ihre Nachricht."
+  },
+  {
+   "id": "person-17",
+   "group": "person",
+   "text": "Der Azubi [person:Emre] war heute im Labor."
+  },
+  {
+   "id": "person-18",
+   "group": "person",
+   "text": "Herrn [person:Schäfers] Einspruch wurde abgelehnt."
+  },
+  {
+   "id": "person-19",
+   "group": "person",
+   "text": "Es unterschreiben [person:Petra Klein], [person:Uwe Groß] und [person:Ali Demir]."
+  },
+  {
+   "id": "person-20",
+   "group": "person",
+   "text": "Gez. [person:M. Hoffmann], Sachbearbeitung"
+  },
+  {
+   "id": "person-21",
+   "group": "person",
+   "text": "Mitarbeiterin [person:Fatima El-Sayed] bittet um Elternzeit."
+  },
+  {
+   "id": "person-22",
+   "group": "person",
+   "text": "Diagnose für [person:Gisela Brandt]: Verdacht auf Diabetes."
+  },
+  {
+   "id": "person-23",
+   "group": "person",
+   "text": "Das Gehalt von [person:Tobias Reuter] steigt ab Januar."
+  },
+  {
+   "id": "person-24",
+   "group": "person",
+   "text": "[person:Dietmar] und [person:Heike Vogt] ziehen um."
+  },
+  {
+   "id": "person-25",
+   "group": "person",
+   "text": "Abmahnung an [person:Kevin Schröder] wegen Verspätung."
+  },
+  {
+   "id": "person-26",
+   "group": "person",
+   "text": "Vormund ist die Tante, [person:Roswitha Zöllner]."
+  },
+  {
+   "id": "person-27",
+   "group": "person",
+   "text": "Bewerbung von [person:Lena Fuchs] liegt der Personalabteilung vor."
+  },
+  {
+   "id": "person-28",
+   "group": "person",
+   "text": "Die Hausärztin Dr. med. [person:Ingrid Pohl] überweist."
+  },
+  {
+   "id": "person-29",
+   "group": "person",
+   "text": "Ticket erstellt von [person:Sven Lindqvist], Priorität hoch."
+  },
+  {
+   "id": "person-30",
+   "group": "person",
+   "text": "Bankvollmacht für [person:Maria José García López] erteilt."
+  },
+  {
+   "id": "case-01",
+   "group": "case",
+   "text": "frau [person:müller] hat heute angerufen"
+  },
+  {
+   "id": "case-02",
+   "group": "case",
+   "text": "bitte [person:thomas becker] zurückrufen, ist dringend"
+  },
+  {
+   "id": "case-03",
+   "group": "case",
+   "text": "[person:MÜLLER, HANS] hat unterschrieben."
+  },
+  {
+   "id": "case-04",
+   "group": "case",
+   "text": "ANTRAGSTELLER: [person:SCHNEIDER], VORNAME: [person:BIRGIT]"
+  },
+  {
+   "id": "case-05",
+   "group": "case",
+   "text": "hallo ich bin [person:sandra] und brauche hilfe beim login"
+  },
+  {
+   "id": "case-06",
+   "group": "case",
+   "text": "lg [person:markus]"
+  },
+  {
+   "id": "case-07",
+   "group": "case",
+   "text": "termin mit [person:andrea wolf] verschieben"
+  },
+  {
+   "id": "case-08",
+   "group": "case",
+   "text": "KUNDE [person:PETER KRAUSE] REKLAMIERT DIE LIEFERUNG"
+  },
+  {
+   "id": "layout-01",
+   "group": "layout",
+   "text": "Name: [person:Claudia Seidel] Geburtsort: [location:Rostock]"
+  },
+  {
+   "id": "layout-02",
+   "group": "layout",
+   "text": "Name;[person:Olaf Berger];Ort;[location:Bielefeld]"
+  },
+  {
+   "id": "layout-03",
+   "group": "layout",
+   "text": "Von: [person:Nadine Koch] An: [person:Ralf Simon] Betreff: Angebot"
+  },
+  {
+   "id": "layout-04",
+   "group": "layout",
+   "text": "1. [person:Erik Jansen] 2. [person:Paula Maurer] 3. [person:Timo Roth]"
+  },
+  {
+   "id": "layout-05",
+   "group": "layout",
+   "text": "„[person:Regina Otto]“, stand auf dem Umschlag."
+  },
+  {
+   "id": "layout-06",
+   "group": "layout",
+   "text": "(siehe Schreiben von [person:Werner Thiel])"
+  },
+  {
+   "id": "layout-07",
+   "group": "layout",
+   "text": "Teilnehmer:\n- [person:Doris Engel]\n- [person:Klaus Busch]"
+  },
+  {
+   "id": "layout-08",
+   "group": "layout",
+   "text": "| [person:Monika Franke] | Vertrieb | seit 2019 |"
+  },
+  {
+   "id": "layout-09",
+   "group": "layout",
+   "text": "Bearbeiter=[person:Stefan Keller]; Status=offen"
+  },
+  {
+   "id": "layout-10",
+   "group": "layout",
+   "text": "Mit freundlichen Grüßen\n[person:Brigitte Arnold]"
+  },
+  {
+   "id": "layout-11",
+   "group": "layout",
+   "text": "Die Sach­be­ar­bei­tung über­nimmt [person:Ga­brie­le Horn]."
+  },
+  {
+   "id": "layout-12",
+   "group": "layout",
+   "text": "Danke 😀 [person:Yusuf Kaya] 👍"
+  },
+  {
+   "id": "location-01",
+   "group": "location",
+   "text": "Der Umzug nach [location:Bad Oeynhausen] ist im März."
+  },
+  {
+   "id": "location-02",
+   "group": "location",
+   "text": "Sie wohnt in der [location:Lindenstraße 14, 50674 Köln]."
+  },
+  {
+   "id": "location-03",
+   "group": "location",
+   "text": "Lieferadresse: [location:Am Alten Markt 3, 18055 Rostock]"
+  },
+  {
+   "id": "location-04",
+   "group": "location",
+   "text": "Die Baustelle in [location:Garmisch-Partenkirchen] ruht."
+  },
+  {
+   "id": "location-05",
+   "group": "location",
+   "text": "Er pendelt täglich von [location:Mainz] nach [location:Wiesbaden]."
+  },
+  {
+   "id": "location-06",
+   "group": "location",
+   "text": "Unfallort war die Kreuzung in [location:Buxtehude]."
+  },
+  {
+   "id": "location-07",
+   "group": "location",
+   "text": "Zustellung an [location:Goethestr. 7a, 04109 Leipzig] gescheitert."
+  },
+  {
+   "id": "location-08",
+   "group": "location",
+   "text": "Geboren am Rand von [location:Görlitz], heute in [location:Zürich]."
+  },
+  {
+   "id": "organization-01",
+   "group": "organization",
+   "text": "Sie arbeitet seit 2015 bei der [organization:Siemens AG]."
+  },
+  {
+   "id": "organization-02",
+   "group": "organization",
+   "text": "Die [organization:Bäckerei Hinrichs GmbH] kündigt den Mietvertrag."
+  },
+  {
+   "id": "organization-03",
+   "group": "organization",
+   "text": "Das Mandat der [organization:Kanzlei Brehm & Partner] endet."
+  },
+  {
+   "id": "organization-04",
+   "group": "organization",
+   "text": "Er wechselt von [organization:Bosch] zu [organization:Continental]."
+  },
+  {
+   "id": "organization-05",
+   "group": "organization",
+   "text": "Überweisung an die [organization:Stadtwerke Bochum] fehlt."
+  },
+  {
+   "id": "organization-06",
+   "group": "organization",
+   "text": "Praktikum beim [organization:Universitätsklinikum Heidelberg] bestätigt."
+  },
+  {
+   "id": "structured-01",
+   "group": "structured",
+   "text": "Mail an [email:anna.schmidt@example.com] schicken."
+  },
+  {
+   "id": "structured-02",
+   "group": "structured",
+   "text": "Erstattung auf [iban:DE89 3704 0044 0532 0130 00] veranlassen."
+  },
+  {
+   "id": "structured-03",
+   "group": "structured",
+   "text": "Rückruf unter [phone:+49 30 901820] erbeten."
+  },
+  {
+   "id": "structured-04",
+   "group": "structured",
+   "text": "[person:Julia Kraft], [email:j.kraft@example.org], Tel. [phone:+49 40 123456]"
+  },
+  {
+   "id": "structured-05",
+   "group": "structured",
+   "text": "Die IBAN von [person:Holger Fink] ist [iban:DE02 1203 0000 0000 2020 51]."
+  },
+  {
+   "id": "negative-01",
+   "group": "negative",
+   "text": "Der Winter war kalt und der Berg verschneit."
+  },
+  {
+   "id": "negative-02",
+   "group": "negative",
+   "text": "Im Kern geht es um die Frist von vierzehn Tagen."
+  },
+  {
+   "id": "negative-03",
+   "group": "negative",
+   "text": "Die Rechnung ist innerhalb von dreißig Tagen fällig."
+  },
+  {
+   "id": "negative-04",
+   "group": "negative",
+   "text": "Bitte das Formular vollständig ausfüllen und zurücksenden."
+  },
+  {
+   "id": "negative-05",
+   "group": "negative",
+   "text": "Der König der Tiere ist der Löwe."
+  },
+  {
+   "id": "negative-06",
+   "group": "negative",
+   "text": "Die Maschine läuft mit maximal 3000 Umdrehungen."
+  },
+  {
+   "id": "negative-07",
+   "group": "negative",
+   "text": "Das System speichert die Datei automatisch."
+  },
+  {
+   "id": "negative-08",
+   "group": "negative",
+   "text": "Kurz gesagt: Der Antrag ist noch nicht entschieden."
+  },
+  {
+   "id": "negative-09",
+   "group": "negative",
+   "text": "Der Vogel sitzt auf dem Stein am Bach."
+  },
+  {
+   "id": "negative-10",
+   "group": "negative",
+   "text": "Die Schulung beginnt am Montag um neun Uhr."
+  },
+  {
+   "id": "negative-11",
+   "group": "negative",
+   "text": "Für die Prüfung sind Ausweis und Taschenrechner erlaubt."
+  },
+  {
+   "id": "negative-12",
+   "group": "negative",
+   "text": "Die Temperatur im Lager darf acht Grad nicht überschreiten."
+  }
+ ]
+}

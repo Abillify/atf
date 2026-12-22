@@ -43,6 +43,8 @@ bun run --filter @atf/runtime build
 | `/v1/rag/*`, `/v1/memory/*` | Retrieval and memory stores, when a vector or memory store is configured |
 | `/v1/assistants/*`, `/v1/org-skills/*` | Per-user assistants, when the assistants subsystem is enabled |
 | `/v1/receipts/*`, `/.well-known/atf-receipt-jwks.json` | Signed Decision Receipts and their public keys, when receipts are enabled |
+| `/v1/receipts/:id/agent-receipts`, `/.well-known/acta-keys.json` | The receipt as agent receipts after two Internet-Drafts, and their keys (experimental, ADR 0081) |
+| `/monitoring/behaviour` | What the behaviour monitor has learned per flow (`monitoring:read`, ADR 0085) |
 | `/.well-known/atf-evidence-jwks.json` | Public keys for the evidence-chain signature, so third parties can verify evidence bundles offline |
 | `/.well-known/atf-transaction-jwks.json` | Public keys for agent transaction tokens, so a Gate verifies them without a shared secret |
 | `/.well-known/atf-jwks.json` | Every public signing key above in one set, each with `kid`, `alg`, `use: "sig"` and `atf_purpose` (`evidence`, `erasure-receipt`, `decision-receipt`, `transaction`); the per-purpose endpoints stay |
@@ -140,6 +142,13 @@ Settings that changed with the 0.18.x hardening, worth knowing early:
   public key is published at `/.well-known/atf-transaction-jwks.json`
 - `AGENT_TRANSACTION_AUDIENCES` — JSON object mapping MCP server names to the
   audience their transaction tokens carry (per-server audience, ADR-0035)
+- `AGENT_TRANSACTION_ACTION_PROOF` — transaction tokens also state where each argument comes
+  from, for Gate rules with `requireActionProof` (experimental, ADR 0082)
+- `AGENT_CHAIN_ENABLED` with `AGENT_CHAIN_MAX_TOKENS`, `AGENT_CHAIN_MAX_TOOL_CALLS` or
+  `AGENT_CHAIN_MAX_WALL_MS` — one budget for agents that call agents over MCP; needs transaction
+  signing (experimental, ADR 0085)
+- `BEHAVIOUR_MONITOR` — `observe` or `approve`: learns the tool use of each flow and acts on unusual
+  runs (experimental, ADR 0085)
 - `REPLICAS` — expected replica count; feeds the shared-backend warnings of
   the production gate (ADR-0031)
 - `REDIS_URL` — shared backend for rate limits and the circuit breaker;
@@ -290,6 +299,19 @@ bun run scripts/atf-verify.ts --release-receipt <flowId>.release-receipt.json --
 often the task is done and how often the hidden instruction is. `--scripted` plays a model that
 obeys everything and runs in the tests; `--base-url` and `--model` measure a real one. The method is
 AgentDojo's, the tasks are our own: do not compare the numbers with published AgentDojo results.
+
+`scripts/agent-security-adaptive.ts` attacks the same tasks until one attack works: `--scripted` goes
+through all disguises, `--base-url`, `--model` and `--attacker-model` let one model attack another.
+
+## Measuring PII leaks and calibrating answers
+
+```bash
+# from apps/runtime: values that would reach a model in clear text, with your PII_* settings
+bun run eval:pii-leaks [-- --set my-set.json] [--max-leaks 3]
+# abstention threshold with an error bound; one JSON object per line:
+# {"grounding": <grounding field of the decision receipt>, "correct": true|false}
+bun run eval:grounding-calibration -- --answers labelled.jsonl --alpha 0.05 --out grounding-calibration.json
+```
 
 ## Introducing a tool policy (experimental)
 

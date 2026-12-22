@@ -56,6 +56,11 @@ Experimental features may change in a minor release; each change is listed in th
 | --- | --- |
 | Model cascade | `config.cascade` on an `llm` node |
 | LLM query decomposition in answer-ready retrieval | `retrieve_for_answer` with `decomposition: "llm"` |
+| Agent receipts after Internet-Drafts | `@atf/agent-receipts`, `GET /v1/receipts/{id}/agent-receipts`, `/.well-known/acta-keys.json` (ADR 0081) |
+| Action proofs | `AGENT_TRANSACTION_ACTION_PROOF`, `requireActionProof` in a Gate policy rule (ADR 0082) |
+| Calibrated grounding bound | `GROUNDEDNESS_CALIBRATION_FILE`, `eval:grounding-calibration` (ADR 0083) |
+| Agent-chain budget | `AGENT_CHAIN_*`, `agentChain` of an MCP server, `forwardAgentChain` of a Gate tool (ADR 0085) |
+| Behaviour monitor | `BEHAVIOUR_*`, `GET /monitoring/behaviour` (ADR 0085) |
 | Citation index and impact report | `CITATION_INDEX_ENABLED`, `GET /monitoring/citation-impact`, `POST /v2/citations/check` |
 | Flow service objectives | the `slo` field of a flow |
 | Bench cases from executions, also from answers users rejected | `bun run scripts/cli.ts bench capture` |

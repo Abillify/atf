@@ -696,6 +696,7 @@ export function loadConfig(): AppConfig {
     groundingFailMode: env.GROUNDING_FAIL_MODE,
     groundednessAbstainThreshold: env.GROUNDEDNESS_ABSTAIN_THRESHOLD,
     groundednessAbstainResponse: env.GROUNDEDNESS_ABSTAIN_RESPONSE,
+    groundednessCalibrationFile: env.GROUNDEDNESS_CALIBRATION_FILE,
     canaryJudgeModel: env.CANARY_JUDGE_MODEL,
     replayEnabled: env.REPLAY_ENABLED,
     citationIndexEnabled: env.CITATION_INDEX_ENABLED,

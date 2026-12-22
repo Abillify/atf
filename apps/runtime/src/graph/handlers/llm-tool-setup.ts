@@ -49,6 +49,7 @@ import {
 } from "../injection-findings.js";
 import { labelToolResult, registerToolResult } from "../provenance/collect.js";
 import { argumentPolicyGuardForRuntime } from "../provenance/enforce.js";
+import { actionProofSource } from "../../transaction/action-proof.js";
 import { taintGuardForNode } from "../execution-taint.js";
 import {
   clientToolJournalBinding,
@@ -149,6 +150,7 @@ export async function setupLlmTools(params: {
   );
   const taintGuard = taintGuardForNode(runtime, node.id);
   const argumentPolicy = argumentPolicyGuardForRuntime(runtime, node.id);
+  const actionProof = actionProofSource(runtime);
   // `get_asset` reads made on the model's behalf (inspect_image, show_figure)
   // obey the tool-authorization policy too.
   const assetAllowed = (
@@ -281,6 +283,12 @@ export async function setupLlmTools(params: {
           // Write tools need approval once the injection scan has flagged
           // content in this run (no-op for a clean run or read-only tools).
           ...(taintGuard !== undefined ? { taint: taintGuard } : {}),
+          ...(runtime.behaviour !== undefined
+            ? {
+                onToolAttempt: (toolRef: string) =>
+                  runtime.behaviour?.observe(toolRef, node.id),
+              }
+            : {}),
           // Tool-authorization and argument policies apply to the model's own
           // calls exactly as they do to a `tool` node.
           ...(runtime.authorizationEnabled !== false &&
@@ -296,6 +304,7 @@ export async function setupLlmTools(params: {
             });
           },
           ...(argumentPolicy !== undefined ? { argumentPolicy } : {}),
+          ...(actionProof !== undefined ? { actionProof } : {}),
           // Search's own content-trust verdict (`injection_risk:
           // "suspected"`) taints the run too — its signal list diverges
           // from the runtime regex scan by design.

@@ -41,6 +41,8 @@ import type { CompliancePolicy } from "../policy-schema.js";
 import type { IfcPiiVaultConfig, IfcProof, IfcToolInfo } from "./analyze.js";
 import type { IfcDeploymentModels } from "./node-facts.js";
 import { proveFlow } from "./prove-flow.js";
+import { ifcProofContentDigest } from "./sign.js";
+import type { InformationFlowAssertion } from "@atf/transaction-contract";
 
 export type IfcEnforcementMode = "off" | "warn" | "enforce";
 
@@ -150,6 +152,56 @@ export function proveFlowFromContext(
 }
 
 /**
+ * Runtime preconditions of a proof the live deployment does not meet.
+ *
+ * The analyzer emits the approval-gate precondition only when the proof
+ * actually relies on approval-based declassification. That release is sound
+ * only while the gate pauses the calls — check it for real. The
+ * inventory-digest and PII-vault preconditions hold by construction (the
+ * analysis uses the live inventory and the live vault config); the
+ * tool-allowlist precondition is a runtime invariant.
+ */
+function unmetPreconditions(
+  proof: IfcProof,
+  context: IfcLoadGateContext,
+): string[] {
+  const reliesOnApproval = proof.runtimePreconditions.some((p) =>
+    p.startsWith("the approval gate is active"),
+  );
+  return reliesOnApproval && context.approvalGateActive !== true
+    ? [
+        "runtime precondition not met: the proof relies on approval-based " +
+          "declassification but the approval gate is inactive " +
+          "(APPROVAL_GATE_ENABLED / APPROVAL_REQUIRE_TOOLS not set)",
+      ]
+    : [];
+}
+
+/**
+ * The verdict on one flow as an action proof states it (ADR 0082). A proof
+ * whose preconditions the deployment does not meet does not hold here. Without
+ * a loaded inventory there is no analysis, hence no statement.
+ */
+export function assertInformationFlow(
+  context: IfcLoadGateContext,
+  flow: FlowDefinition,
+): InformationFlowAssertion | undefined {
+  if (context.tools === undefined) return undefined;
+  const proof = proveFlowFromContext(context, flow);
+  return {
+    flowId: proof.flowId,
+    flowDigest: proof.flowDigest,
+    proofDigest: ifcProofContentDigest(proof),
+    policyDigest: proof.policyDigest,
+    toolInventoryDigest: proof.toolInventoryDigest,
+    verdict:
+      proof.verdict === "holds" && unmetPreconditions(proof, context).length === 0
+        ? "holds"
+        : "violated",
+  };
+}
+
+/**
  * Build a gate from the live deployment facts. The mode is read from the
  * policy on every `check`, so a policy hot-reload takes effect without
  * rebuilding the gate — the caller only needs fresh context values.
@@ -188,23 +240,7 @@ export function createIfcLoadGate(
           ...(s.witness !== undefined ? { witness: s.witness } : {}),
         }));
 
-      // The analyzer emits the approval-gate precondition only when the proof
-      // actually relies on approval-based declassification. That release is
-      // sound only while the gate pauses the calls — check it for real.
-      // The inventory-digest and PII-vault preconditions hold by construction
-      // (the gate analyses against the live inventory and the live vault
-      // config); the tool-allowlist precondition is a runtime invariant.
-      const preconditionFailures: string[] = [];
-      const reliesOnApproval = proof.runtimePreconditions.some((p) =>
-        p.startsWith("the approval gate is active"),
-      );
-      if (reliesOnApproval && context.approvalGateActive !== true) {
-        preconditionFailures.push(
-          "runtime precondition not met: the proof relies on approval-based " +
-            "declassification but the approval gate is inactive " +
-            "(APPROVAL_GATE_ENABLED / APPROVAL_REQUIRE_TOOLS not set)",
-        );
-      }
+      const preconditionFailures = unmetPreconditions(proof, context);
 
       if (violations.length === 0 && preconditionFailures.length === 0) {
         return { mode, blocked: false, skipped: false, violations: [], preconditionFailures, proof };

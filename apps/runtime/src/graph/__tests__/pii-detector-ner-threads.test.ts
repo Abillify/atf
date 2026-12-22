@@ -23,13 +23,22 @@ describe("NER inference threads", () => {
       env: {},
       pipeline: async (_task: string, _model: string, received: unknown) => {
         options = received;
-        return async () => [];
+        // One token per word, every one labelled "O".
+        const words = (text: string) => text.match(/\p{L}+|\./gu) ?? [];
+        return {
+          tokenizer: Object.assign((text: string) => words(text).length, { tokenize: words }),
+          model: Object.assign(
+            async (count: number) => ({ logits: { dims: [1, count, 1], data: Array(count).fill(1) } }),
+            { config: { id2label: { "0": "O" } } },
+          ),
+        };
       },
     }));
 
-    await new BertNerDetector().detect("Anna Schmidt");
+    expect(await new BertNerDetector({ dtype: "q8" }).detect("Anna Schmidt")).toEqual([]);
 
     expect(options).toMatchObject({
+      dtype: "q8",
       session_options: { intraOpNumThreads: inferenceThreads(), interOpNumThreads: 1 },
     });
   });

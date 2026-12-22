@@ -13,6 +13,7 @@ import type { ApprovalConsumptionStore } from "./approval-store.ts";
 import { elicitationEligible, tryElicitApproval } from "./approval-elicitation.ts";
 import type { PendingApprovalStoreLike } from "./pending-approval-store.ts";
 import {
+  actionProofRequirement,
   APPROVAL_TOKEN_META_KEY,
   GovernancePolicy,
   type GovernancePolicyRef,
@@ -25,7 +26,7 @@ import type { IdentityRateLimiter } from "../server/identity-rate-limit.ts";
 import { contentTrustLabel, type ToolDefinition, type ToolResult } from "../tools/types.ts";
 import type { ToolRegistry } from "../tools/registry.ts";
 import { validateArgs } from "../tools/validate.ts";
-import { runWithNestedInvoker } from "./invocation-context.ts";
+import { runWithCallMeta, runWithNestedInvoker } from "./invocation-context.ts";
 import {
   LEGACY_TRANSACTION_TOKEN_META_KEY,
   TRANSACTION_CAPABILITY_TOOL,
@@ -612,6 +613,25 @@ export class McpToolDispatcher {
         structuredContent: { code: "EVIDENCE_CONTRACT_REQUIRED" },
       };
     }
+    // Not part of the preflight: only the token shows whether the proof covers
+    // this call, and the fabric verifies the token below.
+    const actionProof = actionProofRequirement(
+      preflighted
+        ? policy?.matchingRule(this.context, name, access, args)
+        : decision?.rule,
+    );
+    if (
+      actionProof !== undefined &&
+      (this.deps.transactionFabric === undefined || approvalLookup)
+    ) {
+      return {
+        content: [
+          { type: "text", text: `Action proof required for tool '${name}'.` },
+        ],
+        isError: true,
+        structuredContent: { code: "ACTION_PROOF_REQUIRED" },
+      };
+    }
     const effect = preflighted ? "allow" : (decision?.effect ?? "allow");
     if (effect === "deny") {
       return {
@@ -718,7 +738,7 @@ export class McpToolDispatcher {
               approvalLookup,
             );
           },
-          () => run(fabricSignal),
+          () => runWithCallMeta(input._meta, () => run(fabricSignal)),
         );
       const result = await withSpan(
         `mcp.tool_call ${name}`,
@@ -730,6 +750,7 @@ export class McpToolDispatcher {
                 tool: name,
                 args,
                 actionContractHash: evidenceContractHash,
+                ...(actionProof !== undefined ? { actionProof } : {}),
                 logicalActionId,
                 requiredScopes,
                 access,

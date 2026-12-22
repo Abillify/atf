@@ -390,8 +390,17 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   digest and size unless `monitoring.includeToolContent` is true; dashboard logins can be
   restricted to id_token `groups` members (`monitoring.oidc.requiredGroups`).
 
+- **Actions with their proof (experimental).** With `AGENT_TRANSACTION_ACTION_PROOF` the Runtime's
+  transaction token states where each argument comes from and whether the flow's information-flow proof
+  holds. The Gate rule `requireActionProof` refuses a call whose arguments are not proven, for example
+  a recipient taken from a document (ADR 0082).
+
 ## Guardrails and safety
 
+- **Behaviour monitor (experimental).** `BEHAVIOUR_MONITOR=observe` learns which tools a flow uses in
+  which order and reports runs that differ; `approve` also has their write calls approved. The share of
+  false alarms is bounded by `BEHAVIOUR_FALSE_ALARM_RATE`. `GET /monitoring/behaviour` shows what was
+  learned, `BEHAVIOUR_BASELINE_FILE` loads a reviewed baseline (ADR 0085).
 - **Input guardrails.** Pattern and model-based detection of prompt injection and jailbreak
   attempts before the request reaches the graph (`INPUT_GUARDRAILS_ENABLED`,
   `INPUT_GUARDRAIL_MODE`, `INPUT_GUARDRAIL_THRESHOLD`). When a classifier model is
@@ -498,7 +507,9 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   (`GROUNDEDNESS_ENABLED`, `GROUNDEDNESS_MODE`, `GROUNDEDNESS_TYPE`,
   `GROUNDEDNESS_PASS_THRESHOLD`). In the claims type the mode `abstain` can replace an
   under-supported answer with a stated abstention instead of a footer
-  (`GROUNDEDNESS_ABSTAIN_THRESHOLD`, `GROUNDEDNESS_ABSTAIN_RESPONSE`).
+  (`GROUNDEDNESS_ABSTAIN_THRESHOLD`, `GROUNDEDNESS_ABSTAIN_RESPONSE`). With labelled answers of your
+  own, `eval:grounding-calibration` computes a threshold that keeps the share of delivered wrong
+  answers below a chosen bound (`GROUNDEDNESS_CALIBRATION_FILE`, experimental, ADR 0083).
 - **Continuous red teaming.** A scheduled attack suite probes configured flows, scores the
   results with a judge model, and tracks a security posture value over time
   (`RED_TEAM_ENABLED`, `RED_TEAM_INTERVAL_MS`).
@@ -615,7 +626,11 @@ for their data. Only the request-scoped mapping is stored, encrypted, for restor
   numbers, IBANs, tax identifiers, and similar formats.
 - **Unstructured detection.** An in-process NER model covers person names, locations, and
   organizations. An external detection service can be added
-  (`PII_DETECTORS`, `PII_NER_MODEL`, `PII_REMOTE_ENDPOINT`).
+  (`PII_DETECTORS`, `PII_NER_MODEL`, `PII_REMOTE_ENDPOINT`). `PII_NER_MODEL` accepts several models,
+  separated by commas; a value that any of them finds is replaced. That costs CPU time per model, so
+  check `PII_DETECTOR_TIMEOUT_MS`. Measure your setup with `eval:pii-leaks` on
+  the hardware you deploy to, because 8-bit weights (`:q8`) give other results on other CPUs; the default model misses
+  names written in lower case ([results](BENCHMARKS.md#results-leaked-personal-data)).
 - **Multimodal.** Images can be routed through a describe-and-detect path before they are
   forwarded (`PII_VAULT_MULTIMODAL_MODE`). With the default multimodal mode `off`, an
   `inspect_image` call sends the original image bytes to its configured vision provider; its
@@ -687,6 +702,10 @@ the security value of the control depends on knowing which paths it does not cov
 - **Receipts in IETF formats.** `GET /v1/receipts/:id/scitt` returns a receipt with its log proof as
   a Transparent Statement (RFC 9943). With `RECEIPT_PQ_SIGNING_KEY` (experimental) the log is also
   signed with ML-DSA-65, which protects every receipt in it, old ones included (ADR 0059).
+- **Agent receipts (experimental).** `GET /v1/receipts/:id/agent-receipts?format=noa|acta` returns the
+  tool calls of an execution as a signed chain in the format of two Internet-Drafts, which verifiers
+  that are not ours can check. The package `@atf/agent-receipts` issues and verifies them without the
+  rest of ATF (ADR 0081).
 - **Proof of research.** A coverage-queue research records which documents were used, excluded or
   left open, from observed tool calls rather than the model's word. The counts and a hash of the
   list are sealed in the receipt (ADR 0057).
@@ -1016,6 +1035,11 @@ provider.
 
 ## Cost and reliability control
 
+- **One budget for a chain of agents (experimental).** With `AGENT_CHAIN_ENABLED` an agent hands a part
+  of its remaining budget to the agent it calls and gets the unused rest back, so a chain never spends
+  more than its root was given (`AGENT_CHAIN_MAX_TOKENS`, `AGENT_CHAIN_MAX_TOOL_CALLS`,
+  `AGENT_CHAIN_MAX_WALL_MS`, `AGENT_CHAIN_MAX_DEPTH`, `AGENT_CHAIN_SHARE`; ADR 0085). MCP servers that
+  run agents are marked `agentChain: true`; their issuers are listed in `AGENT_CHAIN_TRUSTED_ISSUERS`.
 - **Objective-driven routing.** A solver selects a model per request against a stated
   objective such as lowest cost at a required quality level, using observed quality with a
   configurable half-life (`ROUTER_QUALITY_HALF_LIFE_MS`).

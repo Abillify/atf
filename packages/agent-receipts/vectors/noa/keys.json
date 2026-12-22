@@ -1,0 +1,22 @@
+{
+	"keys": [
+		{
+			"kty": "OKP",
+			"crv": "Ed25519",
+			"kid": "test:agent:1",
+			"x": "-mLU3DYJV6Ej75jYvS8F5Zre6xyO33qzmpZHe4KZ0xg"
+		},
+		{
+			"kty": "OKP",
+			"crv": "Ed25519",
+			"kid": "test:agent:2",
+			"x": "djkpq14lBzVyxsY6JhvFs3Wltm8c_ibK_jaIVALWljI"
+		},
+		{
+			"kty": "OKP",
+			"crv": "Ed25519",
+			"kid": "test:relay",
+			"x": "ZuHftmV_-W4JSlbbpqBW7aV4dqAZNF-rFt9yaYZfOCM"
+		}
+	]
+}

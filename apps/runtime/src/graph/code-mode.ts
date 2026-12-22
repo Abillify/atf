@@ -45,7 +45,15 @@ import {
   normalizeNodeApprovalEntries,
   resolveEffectiveRule,
 } from "./approver-rule.js";
+import { actionProofSource, buildActionProof } from "../transaction/action-proof.js";
+import { shouldIssueTransaction } from "../transaction/capabilities.js";
+import {
+  getTransactionOrchestrator,
+  thrownToolOutcome,
+  type TransactionInvocation,
+} from "../transaction/orchestrator.js";
 import { policyRequiresToolApproval } from "../compliance/policy-evaluator.js";
+import { TOOL_REFUSED } from "./message-mapping.js";
 import {
   argumentPolicyGuardForRuntime,
   argumentApprovalNotice,
@@ -357,6 +365,8 @@ export function createToolBridge(deps: {
       // One call gets one card, with every reason a human is asked for.
       const argumentGuard =
         argumentPolicyGuardForRuntime(policyRuntime, node.id);
+      // Before the taint rule, so an unusual call is itself held back.
+      runtime.behaviour?.observe(toolRef, node.id);
       const taintGuard = taintGuardForNode(runtime, node.id);
       const annotations =
         taintGuard?.taint.tainted === true
@@ -428,7 +438,7 @@ export function createToolBridge(deps: {
         if (!decision.approved) {
           const reason = decision.reason ?? "denied by reviewer";
           recordBridge("denied");
-          await runtime.onToolError?.(toolCallId, `not approved: ${reason}`, 0);
+          await runtime.onToolError?.(toolCallId, `not approved: ${reason}`, 0, TOOL_REFUSED);
           return refuse(`The call to ${toolRef} was not approved: ${reason}. Do not retry it.`);
         }
       }
@@ -442,6 +452,7 @@ export function createToolBridge(deps: {
             toolCallId,
             `denied by policy rule ${decision.ruleId}`,
             0,
+            TOOL_REFUSED,
           );
           return refuse(`The call to ${toolRef} was denied by the authorization policy (rule: ${decision.ruleId}). Do not retry it.`);
         }
@@ -459,7 +470,7 @@ export function createToolBridge(deps: {
         });
         if (!argDecision.allowed) {
           recordBridge("denied");
-          await runtime.onToolError?.(toolCallId, `not allowed: ${argDecision.reason}`, 0);
+          await runtime.onToolError?.(toolCallId, `not allowed: ${argDecision.reason}`, 0, TOOL_REFUSED);
           return refuse(`The call to ${toolRef} was not allowed: ${argDecision.reason}. Do not retry it.`);
         }
       }
@@ -476,7 +487,7 @@ export function createToolBridge(deps: {
         });
         if (!taintDecision.allowed) {
           recordBridge("denied");
-          await runtime.onToolError?.(toolCallId, `not approved: ${taintDecision.reason}`, 0);
+          await runtime.onToolError?.(toolCallId, `not approved: ${taintDecision.reason}`, 0, TOOL_REFUSED);
           return refuse(`The call to ${toolRef} was not approved: ${taintDecision.reason}. Do not retry it.`);
         }
       }
@@ -496,6 +507,7 @@ export function createToolBridge(deps: {
           });
           if (egress.mode === "block") {
             recordBridge("denied");
+            await runtime.onToolError?.(toolCallId, "blocked by egress DLP", 0, TOOL_REFUSED);
             return refuse("The call was blocked because its arguments contained sensitive data " +
                 "(PII or secrets) that may not leave the platform.");
           }
@@ -518,6 +530,7 @@ export function createToolBridge(deps: {
       );
       if (externalInput.blocked) {
         recordBridge("denied");
+        await runtime.onToolError?.(toolCallId, "blocked by an external guardrail", 0, TOOL_REFUSED);
         return refuse(`The call to ${toolRef} was blocked by an external guardrail provider.`);
       }
       outboundArgs = externalInput.value as Record<string, unknown>;
@@ -567,6 +580,14 @@ export function createToolBridge(deps: {
       }
 
       const { serverName, bareName } = splitToolRef(toolRef);
+      const transaction = await beginProgramTransaction(policyRuntime, {
+        mcpWrapper,
+        serverName,
+        toolRef,
+        toolCallId,
+        judged: callArgs,
+        wire: wireCallArgs,
+      });
       // One `execute_tool` span per bridge call (WS-22 / ADR 0076), parented
       // to the node span — the code-mode bridge is one of the four span-less
       // MCP dispatch paths the ADR closes.
@@ -576,17 +597,31 @@ export function createToolBridge(deps: {
           bareName,
           wireCallArgs,
           runtime.ctx,
-          runtime.signal !== undefined
-            ? { signal: runtime.signal, invocationId: toolCallId }
-            : { invocationId: toolCallId },
+          {
+            ...(runtime.signal !== undefined ? { signal: runtime.signal } : {}),
+            invocationId: toolCallId,
+            ...(transaction?.transaction !== undefined
+              ? { transaction: transaction.transaction }
+              : {}),
+          },
         );
-      const result =
-        runtime.toolSpan !== undefined
-          ? await runtime.toolSpan.run(
-              { toolRef, nodeId: node.id, callId: toolCallId },
-              callOnce,
-            )
-          : await callOnce();
+      let result: Awaited<ReturnType<typeof callOnce>>;
+      try {
+        result =
+          runtime.toolSpan !== undefined
+            ? await runtime.toolSpan.run(
+                { toolRef, nodeId: node.id, callId: toolCallId },
+                callOnce,
+              )
+            : await callOnce();
+      } catch (err) {
+        await transaction?.complete(thrownToolOutcome(bareName), err);
+        throw err;
+      }
+      await transaction?.complete(
+        result.isError === true ? "failed" : "committed",
+        result.isError === true ? result.content : undefined,
+      );
       const execTimeSec = (Date.now() - startMs) / 1000;
 
       if (result.isError === true) {
@@ -685,6 +720,53 @@ export function createToolBridge(deps: {
       return refuse("Tool execution failed.");
     }
   };
+}
+
+/**
+ * The transaction token of one program call — the same protocol an agent call
+ * or a `tool` node uses, so a Gate that requires tokens accepts programs too.
+ * `runtime` answers argument origins the way the program's policies saw them.
+ */
+async function beginProgramTransaction(
+  runtime: ExecRuntime,
+  call: {
+    mcpWrapper: NonNullable<ExecRuntime["mcpWrapper"]>;
+    serverName: string;
+    toolRef: string;
+    toolCallId: string;
+    judged: Record<string, unknown>;
+    wire: Record<string, unknown>;
+  },
+): Promise<TransactionInvocation | undefined> {
+  const { mcpWrapper, serverName, toolCallId } = call;
+  const { ctx } = runtime;
+  const enabled = await shouldIssueTransaction(mcpWrapper, serverName, process.env, {
+    authToken: ctx.ssoToken,
+    requestParams: ctx.requestParams,
+  });
+  if (!enabled) return undefined;
+  const userId = await mcpWrapper.targetSubject?.(
+    serverName,
+    ctx.ssoToken,
+    ctx.requestParams,
+  );
+  const actionProof = buildActionProof(actionProofSource(runtime), {
+    invocationId: toolCallId,
+    judged: call.judged,
+    wire: call.wire,
+  });
+  return await getTransactionOrchestrator()?.begin(
+    ctx,
+    serverName,
+    call.toolRef,
+    toolCallId,
+    {
+      payload: call.wire,
+      bindSession: mcpWrapper.forwardsCallerSession?.(serverName) ?? true,
+      ...(userId !== undefined ? { userId } : {}),
+      ...(actionProof !== undefined ? { actionProof } : {}),
+    },
+  );
 }
 
 /** The run, with argument origins answered by `originAt`. */

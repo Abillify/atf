@@ -282,11 +282,27 @@ function collectKeys(value: unknown, out: string[] = [], depth = 0): string[] {
   return out;
 }
 
+const FIELD_NAME = /^[\p{L}_$][\p{L}\p{Nd}_$ -]{0,63}$/u;
+const MAX_FIELD_NAME_DIGITS = 3;
+
+/**
+ * Whether an object key reads like the name of a field. Such a name needs no
+ * origin. Anything else in key position (an address, an account number, text
+ * with invisible characters) is data and is judged like a value.
+ */
+export function isFieldName(key: string): boolean {
+  return (
+    FIELD_NAME.test(key) &&
+    (key.match(/\p{Nd}/gu)?.length ?? 0) <= MAX_FIELD_NAME_DIGITS
+  );
+}
+
 /**
  * Origin of any argument value: the worst origin over everything inside it.
  * Untrusted beats unknown beats trusted, so a value is `trusted` only when
  * every non-empty string in it is. Object keys count when they are known to
- * be untrusted (a key is model-chosen text too); an unknown key is normal.
+ * be untrusted (a key is model-chosen text too); an unknown key is normal only
+ * when it reads like a field name ({@link isFieldName}).
  * Numbers inside a container are treated like keys; a number that is the
  * argument itself has an origin like any string.
  */
@@ -311,6 +327,7 @@ export function originOfArgument(
   for (const key of collectKeys(value)) {
     const info = registry.originOf(key);
     if (info.origin === "untrusted") return info;
+    if (info.origin === "unknown" && !isFieldName(key)) unknown = true;
   }
   for (const number of collectNumbers(value)) {
     if (Math.abs(number) < MIN_NESTED_NUMBER) continue;

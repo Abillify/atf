@@ -14,7 +14,7 @@ import {
 } from "./ledger.js";
 import { TransactionTokenIssuer, transactionTokenConfigFromEnv } from "./token.js";
 import type { TransactionBudget, TransactionMeta, TransactionTrace } from "./types.js";
-import type { RequiredApproverRule } from "@atf/transaction-contract";
+import type { ActionProof, RequiredApproverRule } from "@atf/transaction-contract";
 
 const DEFAULT_MAX_TOOL_CALLS = 100;
 const DEFAULT_MAX_DURATION_MS = 60_000;
@@ -57,6 +57,8 @@ export interface TransactionBeginOptions {
    * at least this much separation — a Runtime can tighten, never loosen.
    */
   requiredApproverRule?: RequiredApproverRule;
+  /** Argument origins and information-flow verdict of this call (ADR 0082). */
+  actionProof?: ActionProof;
 }
 
 export interface TransactionOrchestratorOptions {
@@ -303,6 +305,9 @@ export class TransactionOrchestrator {
           : {}),
         ...(options.requiredApproverRule !== undefined
           ? { requiredApproverRule: options.requiredApproverRule }
+          : {}),
+        ...(options.actionProof !== undefined
+          ? { actionProof: options.actionProof }
           : {}),
         budget: this.budget,
         delegationChain: [],

@@ -23,6 +23,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { AuthContext } from "../../src/auth/context.ts";
 import type { McpProxyTool } from "../../src/config/schema.ts";
 import { McpProxyToolSchema } from "../../src/config/schema.ts";
+import { runWithCallMeta } from "../../src/mcp/invocation-context.ts";
 import { McpProxyToolExecutor } from "../../src/tools/mcp-proxy-tool.ts";
 import type { ToolRuntime } from "../../src/tools/types.ts";
 
@@ -49,13 +50,15 @@ const runtime = {
   outboundAllowedHosts: ["93.184.216.34"],
 } as unknown as ToolRuntime;
 
+const toolConfig = {
+  name: "search_proxy",
+  type: "mcp",
+  server: { url: DOWNSTREAM_URL, token: "static-token" },
+  targetTool: "search_documents",
+};
+
 function executor(): McpProxyToolExecutor {
-  const cfg = McpProxyToolSchema.parse({
-    name: "search_proxy",
-    type: "mcp",
-    server: { url: DOWNSTREAM_URL, token: "static-token" },
-    targetTool: "search_documents",
-  }) as McpProxyTool;
+  const cfg = McpProxyToolSchema.parse(toolConfig) as McpProxyTool;
   return new McpProxyToolExecutor(cfg, runtime);
 }
 
@@ -189,5 +192,39 @@ describe("MCP proxy content-trust label passthrough (ADR 0032)", () => {
 
     const text = result.content[0]?.text ?? "";
     expect(Buffer.from(text, "utf8").equals(Buffer.from(unicode, "utf8"))).toBe(true);
+  });
+});
+
+describe("agent-chain budget passthrough (ADR 0085)", () => {
+  const usage = { tokens: 7, tool_calls: 1 };
+  const call = (tool: McpProxyToolExecutor) =>
+    runWithCallMeta({ "atf/agentChain": "a.b.c", other: "stays here" }, () =>
+      tool.execute({}, authContext),
+    );
+
+  test("only a tool marked for it carries the token on and the usage back", async () => {
+    const callTool = stubDownstream({
+      content: [{ type: "text", text: "ok" }],
+      _meta: { "atf/agentChainUsage": usage, other: "not forwarded" },
+    });
+    const forwarding = new McpProxyToolExecutor(
+      McpProxyToolSchema.parse({ ...toolConfig, forwardAgentChain: true }),
+      runtime,
+    );
+    expect((await call(forwarding))._meta).toEqual({ "atf/agentChainUsage": usage });
+    expect(callTool.mock.calls[0]?.[0]).toMatchObject({ _meta: { "atf/agentChain": "a.b.c" } });
+    expect(JSON.stringify(callTool.mock.calls[0]?.[0])).not.toContain("stays here");
+
+    expect((await call(executor()))._meta).toBeUndefined();
+    expect(JSON.stringify(callTool.mock.calls[1]?.[0])).not.toContain("a.b.c");
+  });
+
+  test("cannot be combined with a cache", () => {
+    const parsed = McpProxyToolSchema.safeParse({
+      ...toolConfig,
+      forwardAgentChain: true,
+      cache: { enabled: true, ttlSeconds: 60 },
+    });
+    expect(JSON.stringify(parsed.error?.issues)).toContain("forwardAgentChain");
   });
 });

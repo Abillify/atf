@@ -159,6 +159,11 @@ export interface ReceiptToolCallRef {
   /** SHA-256 over the canonical JSON of the tool result; empty string when null. */
   result_hash: string;
   is_error: boolean;
+  /**
+   * The platform refused the call and the tool never ran. Additive: receipts
+   * from before 0.41 do not tell a refused call from a failed one.
+   */
+  refused?: true;
   /** ISO-8601 timestamp when the call was initiated. */
   called_at: string;
 }
@@ -227,6 +232,28 @@ export interface ReceiptGrounding {
   claims: ReceiptGroundingClaim[];
   /** Share of supported claims over those that could be assessed. */
   supported_ratio: number;
+  /**
+   * The error bound the abstention gate worked under (ADR 0083). Absent when no
+   * calibration is configured or when it does not cover this answer.
+   */
+  bound?: ReceiptGroundingBound;
+}
+
+/**
+ * P(an answer is delivered and wrong) <= `alpha`, over answers exchangeable
+ * with the calibration answers. A statement about the procedure, not about the
+ * answer in this receipt.
+ */
+export interface ReceiptGroundingBound {
+  method: "conformal-risk-control";
+  claim: "delivered_and_wrong";
+  alpha: number;
+  /** Delivered only above this score. */
+  threshold: number;
+  calibration_answers: number;
+  /** Digest of the `atf.grounding-calibration/1` document. */
+  calibration_digest: string;
+  valid_until: string;
 }
 
 /**
