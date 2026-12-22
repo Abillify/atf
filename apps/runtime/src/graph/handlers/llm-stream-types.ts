@@ -108,4 +108,8 @@ export interface LlmAttemptState {
   retryContinuation: ModelMessage[] | undefined;
   lastErrMsg: string;
   policySuppressedToolFallback: boolean;
+  /** True only for an unmodified, directly streamed model answer. */
+  cacheWriteEligible: boolean;
+  /** True after a transport retry or an engine-synthesized answer. */
+  cacheWriteBlocked: boolean;
 }

@@ -24,7 +24,7 @@
  * No `any` at module boundaries.
  */
 
-import crypto from "node:crypto";
+import { hashCacheValue } from "./cache-key.js";
 import type { ModelMessage } from "ai";
 import type { Logger } from "../observability/logger.js";
 import { createRedisClient } from "../util/redis-client.js";
@@ -51,6 +51,54 @@ export interface CachedResponse {
   finishReason?: string;
 }
 
+function isFiniteNonNegative(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+/** Strictly validates values read from persistent cache backends. */
+export function isCachedResponse(value: unknown): value is CachedResponse {
+  try {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      return false;
+    }
+    const response = value as {
+      text?: unknown;
+      usage?: unknown;
+      finishReason?: unknown;
+    };
+    if (typeof response.text !== "string" || response.text.length === 0) {
+      return false;
+    }
+    if (
+      response.finishReason !== undefined &&
+      typeof response.finishReason !== "string"
+    ) {
+      return false;
+    }
+    if (
+      response.usage === null ||
+      typeof response.usage !== "object" ||
+      Array.isArray(response.usage)
+    ) {
+      return false;
+    }
+    const usage = response.usage as {
+      promptTokens?: unknown;
+      completionTokens?: unknown;
+      totalTokens?: unknown;
+    };
+    return (
+      isFiniteNonNegative(usage.promptTokens) &&
+      isFiniteNonNegative(usage.completionTokens) &&
+      isFiniteNonNegative(usage.totalTokens)
+    );
+  } catch {
+    // Persistent stores and proxies can expose throwing accessors. Treat them
+    // as invalid cache values rather than allowing a cache read to fail open.
+    return false;
+  }
+}
+
 /** Pluggable cache backend. */
 export interface CacheStore {
   get(key: string): Promise<CachedResponse | undefined>;
@@ -69,6 +117,10 @@ export interface CacheKeyInput {
   model: string;
   temperature?: number;
   maxTokens?: number;
+  /** Inference-relevant parameters forwarded by the provider factory. */
+  parameters?: Record<string, unknown>;
+  /** Output limit applied by the streaming handler. */
+  maxOutputChars?: number;
   messages: ModelMessage[];
   /**
    * Tenant/client isolation scope. REQUIRED whenever the platform runs
@@ -81,6 +133,10 @@ export interface CacheKeyInput {
    * same bucket.
    */
   tenantScope: string;
+  /** User isolation scope inside the tenant. */
+  userScope: string;
+  /** Non-secret API-key attribution; absent for JWT and key-less requests. */
+  apiKeyId?: string;
 }
 
 /**
@@ -96,19 +152,22 @@ export const SINGLE_TENANT_SCOPE = "__single_tenant__";
  * always produce the same key; any change in model, params, messages, or
  * tenant scope yields a different key.
  */
-export function computeResponseCacheKey(input: CacheKeyInput): string {
-  const normalized = {
+export function computeResponseCacheKey(
+  input: CacheKeyInput,
+): string | undefined {
+  return hashCacheValue({
+    v: 4,
     tn: input.tenantScope,
+    us: input.userScope,
+    ak: input.apiKeyId ?? null,
     p: input.provider,
     m: input.model,
     t: input.temperature ?? null,
     mt: input.maxTokens ?? null,
+    params: input.parameters === undefined ? {} : input.parameters,
+    moc: input.maxOutputChars ?? null,
     msgs: input.messages,
-  };
-  return crypto
-    .createHash("sha256")
-    .update(JSON.stringify(normalized))
-    .digest("hex");
+  });
 }
 
 /**
@@ -156,7 +215,7 @@ export class InMemoryCacheStore implements CacheStore {
     // LRU bump: re-insert to mark as most-recently-used.
     this.map.delete(key);
     this.map.set(key, entry);
-    return entry.value;
+    return isCachedResponse(entry.value) ? entry.value : undefined;
   }
 
   async set(
@@ -202,7 +261,8 @@ export class RedisCacheStore implements CacheStore {
     const raw = await this.client.get(REDIS_KEY_PREFIX + key);
     if (raw === null) return undefined;
     try {
-      return JSON.parse(raw) as CachedResponse;
+      const value: unknown = JSON.parse(raw);
+      return isCachedResponse(value) ? value : undefined;
     } catch {
       return undefined;
     }
@@ -257,7 +317,8 @@ export class StoreBackedCacheStore implements CacheStore {
   constructor(private readonly store: GenericStore<string, CachedResponse>) {}
 
   async get(key: string): Promise<CachedResponse | undefined> {
-    return this.store.get(key);
+    const value = await this.store.get(key);
+    return isCachedResponse(value) ? value : undefined;
   }
 
   async set(
@@ -290,7 +351,10 @@ class ResponseCacheImpl implements ResponseCache {
 
   async get(input: CacheKeyInput): Promise<CachedResponse | undefined> {
     try {
-      return await this.store.get(computeResponseCacheKey(input));
+      const key = computeResponseCacheKey(input);
+      if (key === undefined) return undefined;
+      const value = await this.store.get(key);
+      return isCachedResponse(value) ? value : undefined;
     } catch (err) {
       this.logger?.warn("Response cache get failed", {
         error: err instanceof Error ? err.message : String(err),
@@ -300,13 +364,11 @@ class ResponseCacheImpl implements ResponseCache {
   }
 
   async set(input: CacheKeyInput, value: CachedResponse): Promise<void> {
-    if (value.text.length === 0) return; // never cache empty output
+    if (!isCachedResponse(value) || value.text.length === 0) return;
     try {
-      await this.store.set(
-        computeResponseCacheKey(input),
-        value,
-        this.ttlSeconds,
-      );
+      const key = computeResponseCacheKey(input);
+      if (key === undefined) return;
+      await this.store.set(key, value, this.ttlSeconds);
     } catch (err) {
       this.logger?.warn("Response cache set failed", {
         error: err instanceof Error ? err.message : String(err),

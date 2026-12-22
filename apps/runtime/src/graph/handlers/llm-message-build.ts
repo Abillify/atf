@@ -141,7 +141,10 @@ export async function buildLlmMessages(params: {
     | "imageInspectionToolName"
     | "imageEditToolName"
   >;
-}): Promise<{ messagesWithSystemPrompt: ModelMessage[] }> {
+}): Promise<{
+  messagesWithSystemPrompt: ModelMessage[];
+  volatileGuidance: string;
+}> {
   const {
     runtime,
     node,
@@ -676,7 +679,9 @@ export async function buildLlmMessages(params: {
   // block rather than the system prompt so the cacheable prefix stays
   // byte-stable across turns with different languages.
   const languageGuidance = answerLanguageGuidance(
-    state.context.languageDeclared === true ? state.context.language : undefined,
+    state.context.languageDeclared === true
+      ? state.context.language
+      : undefined,
   );
   const volatileGuidance = [
     turnContextText ?? "",
@@ -799,9 +804,7 @@ export async function buildLlmMessages(params: {
         message:
           `Rewrote ${rehydrated.rehydrated} conversation-history media URL(s) ` +
           `into image references${
-            rehydrated.refs.length > 0
-              ? ` (${rehydrated.refs.join(", ")})`
-              : ""
+            rehydrated.refs.length > 0 ? ` (${rehydrated.refs.join(", ")})` : ""
           }` +
           (rehydrated.unresolved > 0
             ? `; ${rehydrated.unresolved} URL(s) point at media this process no ` +
@@ -1016,5 +1019,5 @@ export async function buildLlmMessages(params: {
       }
     }
   }
-  return { messagesWithSystemPrompt };
+  return { messagesWithSystemPrompt, volatileGuidance };
 }

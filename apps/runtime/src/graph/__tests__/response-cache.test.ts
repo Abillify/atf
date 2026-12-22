@@ -12,9 +12,16 @@ import {
   isCacheableRequest,
   InMemoryCacheStore,
   createResponseCache,
+  isCachedResponse,
+  RedisCacheStore,
   SINGLE_TENANT_SCOPE,
   type CachedResponse,
 } from "../response-cache.js";
+import {
+  cacheValuesEqual,
+  hashCacheValue,
+  serializeCacheValue,
+} from "../cache-key.js";
 
 const msgs = (text: string): ModelMessage[] => [
   { role: "user", content: text },
@@ -31,12 +38,14 @@ describe("computeResponseCacheKey", () => {
       model: "gpt-4o-mini",
       messages: msgs("hi"),
       tenantScope: "tenant-a",
+      userScope: "user-a",
     });
     const b = computeResponseCacheKey({
       provider: "openai",
       model: "gpt-4o-mini",
       messages: msgs("hi"),
       tenantScope: "tenant-a",
+      userScope: "user-a",
     });
     expect(a).toBe(b);
   });
@@ -47,10 +56,13 @@ describe("computeResponseCacheKey", () => {
       model: "gpt-4o-mini",
       messages: msgs("hi"),
       tenantScope: "tenant-a",
+      userScope: "user-a",
     };
     const k = computeResponseCacheKey(base);
+    expect(k).toBeDefined();
     expect(computeResponseCacheKey({ ...base, model: "gpt-4o" })).not.toBe(k);
     expect(computeResponseCacheKey({ ...base, temperature: 0.5 })).not.toBe(k);
+    expect(computeResponseCacheKey({ ...base, parameters: {} })).toBe(k);
     expect(
       computeResponseCacheKey({ ...base, messages: msgs("bye") }),
     ).not.toBe(k);
@@ -61,6 +73,112 @@ describe("computeResponseCacheKey", () => {
     expect(
       computeResponseCacheKey({ ...base, tenantScope: SINGLE_TENANT_SCOPE }),
     ).not.toBe(k);
+  });
+});
+
+describe("strict cache serialization", () => {
+  it("rejects values that JSON serialization would silently lose", () => {
+    const hidden = { visible: "value" };
+    Object.defineProperty(hidden, "secret", {
+      value: "hidden",
+      enumerable: false,
+    });
+    const accessor = {};
+    Object.defineProperty(accessor, "value", {
+      get: () => "dynamic",
+      enumerable: true,
+    });
+    const sparse = new Array(1);
+    const extra = [1] as number[] & { extra?: string };
+    extra.extra = "not indexed";
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+
+    for (const input of [
+      hidden,
+      accessor,
+      { symbol: Symbol("key"), value: 1 },
+      { [Symbol("key")]: "value" },
+      sparse,
+      extra,
+      cyclic,
+      { url: new URL("https://example.com") },
+      { bytes: new Uint8Array([1]) },
+      { buffer: Buffer.from("x") },
+      { arrayBuffer: new ArrayBuffer(1) },
+      { map: new Map() },
+      { set: new Set() },
+      { date: new Date(0) },
+      { undefined: undefined },
+      { bigint: 1n },
+      { function: () => 1 },
+      { nan: Number.NaN },
+      { infinity: Number.POSITIVE_INFINITY },
+    ]) {
+      expect(serializeCacheValue(input)).toBeUndefined();
+      expect(hashCacheValue(input)).toBeUndefined();
+    }
+  });
+
+  it("fails closed for throwing getters and proxies", () => {
+    const throwing = {};
+    Object.defineProperty(throwing, "value", {
+      get: () => {
+        throw new Error("getter failed");
+      },
+      enumerable: true,
+    });
+    const proxy = new Proxy(
+      { value: 1 },
+      {
+        ownKeys: () => {
+          throw new Error("proxy failed");
+        },
+      },
+    );
+
+    expect(serializeCacheValue(throwing)).toBeUndefined();
+    expect(serializeCacheValue(proxy)).toBeUndefined();
+    expect(cacheValuesEqual(throwing, { value: 1 })).toBe(false);
+  });
+
+  it("preserves array order and distinguishes negative zero", () => {
+    expect(serializeCacheValue([1, 2])).not.toBe(serializeCacheValue([2, 1]));
+    expect(serializeCacheValue(-0)).not.toBe(serializeCacheValue(0));
+    expect(serializeCacheValue({ b: 1, a: 2 })).toBe(
+      serializeCacheValue({ a: 2, b: 1 }),
+    );
+  });
+});
+
+describe("isCachedResponse", () => {
+  it("rejects malformed persistent values and throwing accessors", () => {
+    expect(isCachedResponse(value("ok"))).toBe(true);
+    expect(isCachedResponse({ ...value("ok"), usage: [] })).toBe(false);
+    expect(
+      isCachedResponse({
+        ...value("ok"),
+        usage: { promptTokens: -1, completionTokens: 1, totalTokens: 0 },
+      }),
+    ).toBe(false);
+    expect(
+      isCachedResponse({
+        ...value("ok"),
+        usage: {
+          promptTokens: Number.NaN,
+          completionTokens: 1,
+          totalTokens: 1,
+        },
+      }),
+    ).toBe(false);
+    const throwing = {};
+    Object.defineProperty(throwing, "text", {
+      get: () => {
+        throw new Error("read failed");
+      },
+      enumerable: true,
+    });
+    expect(isCachedResponse(throwing)).toBe(false);
   });
 });
 
@@ -119,10 +237,19 @@ describe("createResponseCache", () => {
       model: "gpt-4o-mini",
       messages: msgs("ping"),
       tenantScope: "tenant-a",
+      userScope: "user-a",
     };
     expect(await cache.get(input)).toBeUndefined();
     await cache.set(input, value("pong"));
     expect((await cache.get(input))?.text).toBe("pong");
+  });
+
+  it("treats malformed persistent values as misses", async () => {
+    const store = new RedisCacheStore({
+      get: async () => JSON.stringify({ text: "bad", usage: [] }),
+      set: async () => undefined,
+    });
+    expect(await store.get("key")).toBeUndefined();
   });
 
   it("never caches empty output", async () => {
@@ -133,6 +260,7 @@ describe("createResponseCache", () => {
       model: "gpt-4o-mini",
       messages: msgs("x"),
       tenantScope: "tenant-a",
+      userScope: "user-a",
     };
     await cache.set(input, value(""));
     expect(await cache.get(input)).toBeUndefined();
@@ -146,6 +274,7 @@ describe("createResponseCache", () => {
       model: "gpt-4o-mini",
       messages: msgs("what is my account balance?"),
       tenantScope,
+      userScope: "user-a",
     });
     await cache.set(forTenant("tenant-a"), value("Tenant A's balance is €500"));
     // Byte-identical request from a DIFFERENT tenant must be a miss, not a hit

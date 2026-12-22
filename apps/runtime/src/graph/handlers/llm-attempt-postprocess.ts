@@ -212,6 +212,7 @@ export async function postprocessAttempt(
     st.preambleBuf = "";
     st.emittedAny = false;
     st.forcedAnswer = true;
+    st.cacheWriteBlocked = true;
     if (attempt < maxAttempts) {
       // Answer-only continuation only once there is evidence to answer
       // from (a recorded tool exchange) or as the last chance before
@@ -265,10 +266,7 @@ export async function postprocessAttempt(
         },
       });
       accountAttempt("error");
-      runtime.metrics.recordLlmRetry(
-        candidate.provider,
-        candidate.model,
-      );
+      runtime.metrics.recordLlmRetry(candidate.provider, candidate.model);
       await sleep(fullJitter(backoffMs));
       return { action: "continue" };
     }
@@ -312,9 +310,7 @@ export async function postprocessAttempt(
     );
     if (outOfRange.length > 0) {
       const canRetry = attempt < maxAttempts;
-      const continued = canRetry
-        ? await captureRetryContinuation()
-        : false;
+      const continued = canRetry ? await captureRetryContinuation() : false;
       const markerList = outOfRange.map((n) => `[${n}]`).join(", ");
       runtime.onNodeDiagnostic?.(node.id, {
         level: "warn",
@@ -339,6 +335,7 @@ export async function postprocessAttempt(
         st.preambleBuf = "";
         st.emittedAny = false;
         st.forcedAnswer = true;
+        st.cacheWriteBlocked = true;
         const rangeDesc =
           citationCount === 0
             ? "no sources are registered in this execution, so no [n] " +
@@ -361,10 +358,7 @@ export async function postprocessAttempt(
         st.finalAnswerOnly = true;
         streamParams.toolChoice = "none" as const;
         accountAttempt("error");
-        runtime.metrics.recordLlmRetry(
-          candidate.provider,
-          candidate.model,
-        );
+        runtime.metrics.recordLlmRetry(candidate.provider, candidate.model);
         await sleep(fullJitter(backoffMs));
         return { action: "continue" };
       }
@@ -427,6 +421,7 @@ export async function postprocessAttempt(
       // The provider response still contains the rejected planning
       // around the markers. Persist a clean engine-owned AIMessage.
       st.forcedAnswer = true;
+      st.cacheWriteBlocked = true;
       const SSE_CHUNK_SIZE = 60_000;
       try {
         for (
@@ -482,10 +477,7 @@ export async function postprocessAttempt(
             "marker pair exactly once.",
         };
         accountAttempt("error");
-        runtime.metrics.recordLlmRetry(
-          candidate.provider,
-          candidate.model,
-        );
+        runtime.metrics.recordLlmRetry(candidate.provider, candidate.model);
         await sleep(fullJitter(backoffMs));
         return { action: "continue" };
       }
@@ -506,6 +498,7 @@ export async function postprocessAttempt(
       st.preambleBuf = "";
       st.emittedAny = false;
       st.forcedAnswer = true;
+      st.cacheWriteBlocked = true;
       const requiredTools = toolSequenceContract.sequence.join(" -> ");
       const completedTools = successfulToolRefs.join(", ") || "none";
       runtime.onNodeDiagnostic?.(node.id, {
@@ -530,10 +523,7 @@ export async function postprocessAttempt(
             `Successful tools so far: ${completedTools}.`,
         };
         accountAttempt("error");
-        runtime.metrics.recordLlmRetry(
-          candidate.provider,
-          candidate.model,
-        );
+        runtime.metrics.recordLlmRetry(candidate.provider, candidate.model);
         await sleep(fullJitter(backoffMs));
         return { action: "continue" };
       }
@@ -562,11 +552,10 @@ export async function postprocessAttempt(
       providerSafeMessages,
     );
     const copiedHistoricalAnswer = copiedHistoryIndex !== undefined;
-    const inferredToolUseFallbackAllowed =
-      allowsInferredToolUseFallback(
-        streamFallbackPolicy,
-        streamFallbackNodeConfig,
-      );
+    const inferredToolUseFallbackAllowed = allowsInferredToolUseFallback(
+      streamFallbackPolicy,
+      streamFallbackNodeConfig,
+    );
     if (copiedHistoryIndex !== undefined) {
       omittedHistoricalAssistantIndexes.add(copiedHistoryIndex);
     }
@@ -605,10 +594,7 @@ export async function postprocessAttempt(
           " Call the appropriate tool right now — with no further text.",
       };
       streamParams.toolChoice = "required" as const;
-      runtime.metrics.recordLlmRetry(
-        candidate.provider,
-        candidate.model,
-      );
+      runtime.metrics.recordLlmRetry(candidate.provider, candidate.model);
       runtime.onNodeDiagnostic?.(node.id, {
         level: "warn",
         code: "require_tool_use_retry",
@@ -620,8 +606,7 @@ export async function postprocessAttempt(
           model: `${candidate.provider}/${candidate.model}`,
           text_chars: textOnlyChars,
           copied_historical_answer: copiedHistoricalAnswer,
-          omitted_history_messages:
-            omittedHistoricalAssistantIndexes.size,
+          omitted_history_messages: omittedHistoricalAssistantIndexes.size,
           selected_tool_keys: selectedBoundToolKeys,
         },
       });
@@ -674,6 +659,7 @@ export async function postprocessAttempt(
         "new result.";
       st.emittedAny = true;
       st.forcedAnswer = true;
+      st.cacheWriteBlocked = true;
       runtime.onNodeDiagnostic?.(node.id, {
         level: "warn",
         code: "require_tool_use_history_copy_rejected",
@@ -685,17 +671,15 @@ export async function postprocessAttempt(
           attempt,
           model: `${candidate.provider}/${candidate.model}`,
           text_chars: textOnlyChars,
-          selection_best_score: Number.isFinite(
-            selectedBoundToolBestScore,
-          )
+          selection_best_score: Number.isFinite(selectedBoundToolBestScore)
             ? selectedBoundToolBestScore
             : null,
         },
       });
-      runtime.metrics.recordCounter(
-        "aiperator_require_tool_use_total",
-        { node: node.id, outcome: "history_copy_rejected" },
-      );
+      runtime.metrics.recordCounter("aiperator_require_tool_use_total", {
+        node: node.id,
+        outcome: "history_copy_rejected",
+      });
       reportStreamFallback("require_tool_use_history_copy_fallback", {
         copied_historical_answer: true,
       });
@@ -730,17 +714,15 @@ export async function postprocessAttempt(
           attempt,
           model: `${candidate.provider}/${candidate.model}`,
           text_chars: textOnlyChars,
-          selection_best_score: Number.isFinite(
-            selectedBoundToolBestScore,
-          )
+          selection_best_score: Number.isFinite(selectedBoundToolBestScore)
             ? selectedBoundToolBestScore
             : null,
         },
       });
-      runtime.metrics.recordCounter(
-        "aiperator_require_tool_use_total",
-        { node: node.id, outcome: "released" },
-      );
+      runtime.metrics.recordCounter("aiperator_require_tool_use_total", {
+        node: node.id,
+        outcome: "released",
+      });
       reportStreamFallback("require_tool_use_released");
     }
   }
@@ -753,11 +735,9 @@ export async function postprocessAttempt(
   // prevents a duplicate consequential tool call during synthesis.
   const missingPostToolAnswer =
     st.visibleTextLengthAtLastToolResult !== undefined &&
-    st.fullText.slice(st.visibleTextLengthAtLastToolResult).trim().length ===
-      0;
+    st.fullText.slice(st.visibleTextLengthAtLastToolResult).trim().length === 0;
   if (missingPostToolAnswer) {
-    const retryPostToolAnswer =
-      attempt < maxAttempts && !requireToolUse;
+    const retryPostToolAnswer = attempt < maxAttempts && !requireToolUse;
     // Continue from this attempt's complete tool exchange (all calls
     // and results) rather than restarting from the original prefix
     // with an excerpt of only the last result.
@@ -768,6 +748,7 @@ export async function postprocessAttempt(
     st.preambleBuf = "";
     st.emittedAny = false;
     st.forcedAnswer = true;
+    st.cacheWriteBlocked = true;
     runtime.onNodeDiagnostic?.(node.id, {
       level: attempt < maxAttempts ? "warn" : "error",
       code: "post_tool_answer_missing",
@@ -798,9 +779,7 @@ export async function postprocessAttempt(
         const serializedResult = (() => {
           try {
             const text = JSON.stringify(st.lastToolResultForRetry);
-            return text.length > 6_000
-              ? `${text.slice(0, 6_000)}…`
-              : text;
+            return text.length > 6_000 ? `${text.slice(0, 6_000)}…` : text;
           } catch {
             return "[Tool result could not be serialized]";
           }
@@ -821,10 +800,7 @@ export async function postprocessAttempt(
       st.finalAnswerOnly = true;
       streamParams.toolChoice = "none" as const;
       accountAttempt("error");
-      runtime.metrics.recordLlmRetry(
-        candidate.provider,
-        candidate.model,
-      );
+      runtime.metrics.recordLlmRetry(candidate.provider, candidate.model);
       await sleep(fullJitter(backoffMs));
       return { action: "continue" };
     }
@@ -849,10 +825,7 @@ export async function postprocessAttempt(
           "further thinking.",
       };
       accountAttempt("error");
-      runtime.metrics.recordLlmRetry(
-        candidate.provider,
-        candidate.model,
-      );
+      runtime.metrics.recordLlmRetry(candidate.provider, candidate.model);
       runtime.onNodeDiagnostic?.(node.id, {
         level: "warn",
         code: "reasoning_only_retry",
@@ -889,14 +862,12 @@ export async function postprocessAttempt(
     const reasoningSalvageEnabled =
       finalAnswerContract === undefined &&
       (!requireToolUse || st.toolPhaseStarted) &&
-      allowsReasoningSalvage(
-        streamFallbackPolicy,
-        streamFallbackNodeConfig,
-      );
+      allowsReasoningSalvage(streamFallbackPolicy, streamFallbackNodeConfig);
     if (salvaged.length > 0 && reasoningSalvageEnabled) {
       st.fullText = salvaged;
       st.emittedAny = true;
       st.forcedAnswer = true;
+      st.cacheWriteBlocked = true;
       runtime.onNodeDiagnostic?.(node.id, {
         level: "warn",
         code: "reasoning_salvage",
@@ -960,8 +931,7 @@ export async function postprocessAttempt(
             emptyResponseFallbackText?: string;
           }
         | undefined;
-      const lastResort =
-        c === candidates.length - 1 && attempt >= maxAttempts;
+      const lastResort = c === candidates.length - 1 && attempt >= maxAttempts;
       if (
         allowsEmptyResponseFallback(streamFallbackPolicy, emptyCfg) &&
         lastResort
@@ -975,6 +945,7 @@ export async function postprocessAttempt(
         st.emittedAny = true;
         st.forcedAnswer = true;
         st.emptyResponseFallbackUsed = true;
+        st.cacheWriteBlocked = true;
         runtime.onNodeDiagnostic?.(node.id, {
           level: "warn",
           code: "empty_response_fallback",
@@ -1025,9 +996,16 @@ export async function postprocessAttempt(
   // idempotent cleanup before LangGraph persists the turn.
   // Raw end-of-sequence tokens some providers leave in the text (N-35:
   // "Das Bild ist fertig …</s>").
+  const textBeforeStopTokenStrip = st.fullText;
   st.fullText = stripTrailingStopTokens(st.fullText);
   const textBeforeEchoStrip = st.fullText;
   st.fullText = stripLeakedContextEcho(st.fullText);
+  if (
+    st.fullText !== textBeforeStopTokenStrip ||
+    st.fullText !== textBeforeEchoStrip
+  ) {
+    st.cacheWriteBlocked = true;
+  }
   if (textBeforeEchoStrip.trim() !== "" && st.fullText === "") {
     // The whole answer was an echo of the remembered-context block (N-13).
     // Never persist it as the assistant turn — it would be replayed as prior
@@ -1035,8 +1013,12 @@ export async function postprocessAttempt(
     runtime.onNodeDiagnostic?.(node.id, {
       level: "warn",
       code: "memory_context_echo_dropped",
-      message: "The model answered with the injected long-term memory block; the echo was dropped from the response.",
-      details: { model: `${candidate.provider}/${candidate.model}`, chars: textBeforeEchoStrip.length },
+      message:
+        "The model answered with the injected long-term memory block; the echo was dropped from the response.",
+      details: {
+        model: `${candidate.provider}/${candidate.model}`,
+        chars: textBeforeEchoStrip.length,
+      },
     });
   }
 
@@ -1051,6 +1033,7 @@ export async function postprocessAttempt(
   // downstream ever stores or replays a handle. No-op without refHandles.
   if (runtime.refHandles !== undefined) {
     st.fullText = runtime.refHandles.unmapText(st.fullText);
+    st.cacheWriteBlocked = true;
   }
 
   // Opt-in post-answer sources check (`config.sourcesCheck`, default
@@ -1059,9 +1042,9 @@ export async function postprocessAttempt(
   // streamed as a trailing chunk; unregistered numbers are reported,
   // never invented. Skipped for the engine's empty-response fallback.
   if (sourcesCheck !== undefined && !st.emptyResponseFallbackUsed) {
+    st.cacheWriteBlocked = true;
     const completion =
-      sourcesCheck.completeSection &&
-      runtime.lookupCitation !== undefined
+      sourcesCheck.completeSection && runtime.lookupCitation !== undefined
         ? completeSourcesSection(
             st.fullText,
             runtime.lookupCitation,
@@ -1078,7 +1061,10 @@ export async function postprocessAttempt(
         /* disconnect */
       }
     }
-    if (removedRuleMarkers.length > 0) st.forcedAnswer = true;
+    if (removedRuleMarkers.length > 0) {
+      st.forcedAnswer = true;
+      st.cacheWriteBlocked = true;
+    }
     // Markers that reached the client live (non-buffered path) cannot
     // be removed any more; they are reported instead.
     const retainedMarkers = sourcesCheck.stripRuleMarkers
@@ -1093,9 +1079,7 @@ export async function postprocessAttempt(
     ) {
       runtime.onNodeDiagnostic?.(node.id, {
         level:
-          unresolved.length > 0 || retainedMarkers.length > 0
-            ? "warn"
-            : "info",
+          unresolved.length > 0 || retainedMarkers.length > 0 ? "warn" : "info",
         code: "answer_sources_check",
         message:
           "Post-answer sources check: completed the sources section " +
@@ -1208,19 +1192,24 @@ export async function postprocessAttempt(
     }
   }
 
-  // Never cache a response the repetition guard had to truncate: it is
-  // a degenerate/looped output, and persisting it would replay the
-  // corrupted answer on every future cache hit.
+  // Only an unmodified, directly streamed model answer may enter the cache.
+  // Retries, transport retries, repetition truncation and engine-synthesized
+  // answers are not equivalent to the original request/response pair.
   //
-  // T14.12: a metadata-only tenant must never have its prompt/response text
-  // persisted anywhere, and a cache entry stores exactly that text. Skipping
-  // the write here (the single cache ingest point) means such a tenant's
-  // scope stays empty, so the unchanged read path can never hit either.
+  // T14.12: metadata-only requests must not read or write response text.
   if (
     cacheable &&
     !isMetadataOnlyContentLogging(runtime.ctx.contentLogging) &&
+    runtime.ctx.providerKeyOverrides === undefined &&
+    runtime.ctx.suppressSideEffects !== true &&
+    st.cacheWriteEligible &&
+    !st.cacheWriteBlocked &&
+    !st.forcedAnswer &&
+    st.reasoningText.length === 0 &&
+    !st.toolPhaseStarted &&
     !st.loopAborted &&
-    !st.outputAborted
+    !st.outputAborted &&
+    attemptUsage.finishReasons.at(-1) !== "length"
   ) {
     const cachedValue: CachedResponse = {
       text: st.fullText,
@@ -1243,15 +1232,14 @@ export async function postprocessAttempt(
     }
   }
 
-  // Groundedness gate
+  // Groundedness gate. A cached draft must never bypass this gate or lose
+  // its warning footer, so grounded nodes are not response-cacheable.
   let groundedFooter = "";
   if (runtime.groundednessGate !== undefined) {
     const sources: string[] = [];
     for (const tr of state.toolResults ?? []) {
       sources.push(
-        typeof tr.result === "string"
-          ? tr.result
-          : JSON.stringify(tr.result),
+        typeof tr.result === "string" ? tr.result : JSON.stringify(tr.result),
       );
     }
     for (const m of state.messages) {
@@ -1293,11 +1281,13 @@ export async function postprocessAttempt(
         // follows the same timing as the block footer (after the last token,
         // before `sendFinish`) — so it is streamed as a trailing chunk while
         // the persisted and returned message carries the abstention alone.
+        st.cacheWriteBlocked = true;
         runtime.metrics.recordCounter("aiperator_groundedness_abstain_total", {
           reason: "below_threshold",
         });
         st.fullText = report.abstainResponse;
         st.forcedAnswer = true;
+        st.cacheWriteBlocked = true;
         try {
           await runtime.onToken(node.id, report.abstainResponse);
         } catch {
@@ -1305,6 +1295,7 @@ export async function postprocessAttempt(
         }
       } else if (report.warningFooter !== undefined) {
         groundedFooter = report.warningFooter;
+        st.cacheWriteBlocked = true;
         try {
           await runtime.onToken(node.id, groundedFooter);
         } catch {
@@ -1320,29 +1311,30 @@ export async function postprocessAttempt(
   });
   runtime.providerCircuitBreaker?.recordReachable(candidate.provider);
 
-  return { action: "return", value: {
-    currentNodeId: node.id,
-    // When the answer was synthesized by the engine (reasoning-salvage
-    // or the empty-response fallback), the provider's response messages
-    // are empty/missing — return the forced `fullText` explicitly so
-    // the salvaged/fallback answer is not silently dropped.
-    messages: st.forcedAnswer
-      ? [
-          new AIMessage({
-            content: st.fullText + groundedFooter,
-            ...(st.emptyResponseFallbackUsed
-              ? {
-                  additional_kwargs: {
-                    aiperator_empty_response_fallback: true,
-                  },
-                }
-              : {}),
-          }),
-        ]
-      : (responseMessages ?? [
-          new AIMessage(st.fullText + groundedFooter),
-        ]),
-  } };
+  return {
+    action: "return",
+    value: {
+      currentNodeId: node.id,
+      // When the answer was synthesized by the engine (reasoning-salvage
+      // or the empty-response fallback), the provider's response messages
+      // are empty/missing — return the forced `fullText` explicitly so
+      // the salvaged/fallback answer is not silently dropped.
+      messages: st.forcedAnswer
+        ? [
+            new AIMessage({
+              content: st.fullText + groundedFooter,
+              ...(st.emptyResponseFallbackUsed
+                ? {
+                    additional_kwargs: {
+                      aiperator_empty_response_fallback: true,
+                    },
+                  }
+                : {}),
+            }),
+          ]
+        : (responseMessages ?? [new AIMessage(st.fullText + groundedFooter)]),
+    },
+  };
 }
 
 interface AttemptErrorCtx {

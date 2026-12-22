@@ -589,6 +589,8 @@ export interface ExecRuntime {
   onApprovalRequired?: (pending: PendingApproval) => void;
   /** Optional groundedness/citation gate (anti-hallucination). */
   groundednessGate?: GroundednessGate;
+  /** Output transformations applied by the SSE emitter; cached text must not bypass them. */
+  outputGuardrail?: import("./output-guardrails.js").OutputGuardrail;
   /** Emits a groundedness report for a node (SSE `groundedness` chunk). */
   onGroundedness?: (
     nodeId: string,

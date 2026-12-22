@@ -33,10 +33,15 @@
 
 import { embed } from "ai";
 import crypto from "node:crypto";
+import { serializeCacheValue } from "./cache-key.js";
 import type { EmbeddingModel } from "ai";
 import type { Logger } from "../observability/logger.js";
-import type { CachedResponse } from "./response-cache.js";
-import { isCacheableRequest, SINGLE_TENANT_SCOPE } from "./response-cache.js";
+import {
+  isCachedResponse,
+  isCacheableRequest,
+  SINGLE_TENANT_SCOPE,
+  type CachedResponse,
+} from "./response-cache.js";
 
 export { SINGLE_TENANT_SCOPE };
 import type { VectorStore } from "./vector-store.js";
@@ -176,6 +181,14 @@ export class InMemoryVectorStore {
   private readonly byNamespace = new Map<string, Map<string, VectorEntry>>();
   private seq = 0;
 
+  /** Stable, collision-resistant key for one namespace and exact text. */
+  static entryKey(namespace: string, text: string): string {
+    return crypto
+      .createHash("sha256")
+      .update(serializeCacheValue([namespace, text]) ?? "invalid")
+      .digest("hex");
+  }
+
   /**
    * Notified whenever an entry leaves the store on its own — an expired entry
    * met during a search, or an entry dropped by the size cap. An owner that
@@ -294,6 +307,10 @@ export interface SemanticCacheKeyInput {
   model: string;
   temperature?: number;
   maxTokens?: number;
+  /** Inference-relevant parameters forwarded by the provider factory. */
+  parameters?: Record<string, unknown>;
+  /** Output limit applied by the streaming handler. */
+  maxOutputChars?: number;
   /**
    * The text to embed and match on: the last user message only. Everything else
    * (system prompt, injected context, earlier turns) travels in
@@ -314,6 +331,8 @@ export interface SemanticCacheKeyInput {
   userScope: string;
   /** SHA-256 (hex) over everything except the last user message: system prompt, injected context, earlier turns. Hits require an identical value. */
   contextHash: string;
+  /** Non-secret API-key attribution; absent for JWT and key-less requests. */
+  apiKeyId?: string;
 }
 
 export interface SemanticCache {
@@ -359,37 +378,42 @@ export interface SemanticCache {
  * message, so a hit cannot reuse an answer generated from another system
  * prompt, another injected context or another conversation history.
  */
-function namespaceOf(input: SemanticCacheKeyInput): string {
-  return JSON.stringify({
+function namespaceOf(input: SemanticCacheKeyInput): string | undefined {
+  return serializeCacheValue({
+    v: 4,
     tn: input.tenantScope,
     us: input.userScope,
+    ak: input.apiKeyId ?? null,
     ch: input.contextHash,
     p: input.provider,
     m: input.model,
     t: input.temperature ?? null,
     mt: input.maxTokens ?? null,
+    params: input.parameters === undefined ? {} : input.parameters,
+    moc: input.maxOutputChars ?? null,
   });
 }
 
 /** Collection prefix of every entry written by {@link VectorStoreSemanticCache}. */
 const VECTOR_COLLECTION_PREFIX = "semcache:";
 
-/** Separator that cannot appear in a namespace or entry key. */
-const SCOPE_SEP = "\u0000";
+/** Collision-free typed encoding for erasure-index keys. */
+function indexKey(...parts: readonly string[]): string {
+  return serializeCacheValue(parts) ?? "invalid";
+}
 
 /** Index key of one user inside one tenant. */
 function userIndexKey(tenantScope: string, userScope: string): string {
-  return `${tenantScope}${SCOPE_SEP}${userScope}`;
+  return indexKey(tenantScope, userScope);
 }
 
 /** Index member identifying one stored entry. */
 function entryIndexKey(namespace: string, key: string): string {
-  return `${namespace}${SCOPE_SEP}${key}`;
+  return indexKey(namespace, key);
 }
 
 class SemanticCacheImpl implements SemanticCache {
   readonly enabled = true;
-  private keySeq = 0;
 
   /**
    * `tenantScope|userScope` -> the entries written for that user, so an
@@ -422,10 +446,15 @@ class SemanticCacheImpl implements SemanticCache {
   }
 
   async get(input: SemanticCacheKeyInput): Promise<CachedResponse | undefined> {
-    if (input.text.trim().length === 0) return undefined;
+    if (typeof input.text !== "string" || input.text.trim().length === 0) {
+      return undefined;
+    }
     try {
+      const namespace = namespaceOf(input);
+      if (namespace === undefined) return undefined;
       const vector = await this.embedder.embed(input.text);
-      return this.store.search(namespaceOf(input), vector, this.threshold);
+      const hit = this.store.search(namespace, vector, this.threshold);
+      return isCachedResponse(hit) ? hit : undefined;
     } catch (err) {
       this.logger?.warn("Semantic cache get failed", {
         error: err instanceof Error ? err.message : String(err),
@@ -438,11 +467,19 @@ class SemanticCacheImpl implements SemanticCache {
     input: SemanticCacheKeyInput,
     value: CachedResponse,
   ): Promise<void> {
-    if (value.text.length === 0 || input.text.trim().length === 0) return;
+    if (
+      !isCachedResponse(value) ||
+      value.text.length === 0 ||
+      typeof input.text !== "string" ||
+      input.text.trim().length === 0
+    ) {
+      return;
+    }
     try {
-      const vector = await this.embedder.embed(input.text);
       const namespace = namespaceOf(input);
-      const key = `e${++this.keySeq}`;
+      if (namespace === undefined) return;
+      const vector = await this.embedder.embed(input.text);
+      const key = InMemoryVectorStore.entryKey(namespace, input.text);
       this.store.insert(namespace, key, vector, value, this.ttlSeconds);
       const userKey = userIndexKey(input.tenantScope, input.userScope);
       let entries = this.byUser.get(userKey);
@@ -463,9 +500,21 @@ class SemanticCacheImpl implements SemanticCache {
     if (entries === undefined || entries.size === 0) return 0;
     const byNamespace = new Map<string, string[]>();
     for (const entryKey of entries) {
-      const sep = entryKey.indexOf(SCOPE_SEP);
-      const namespace = entryKey.slice(0, sep);
-      const key = entryKey.slice(sep + SCOPE_SEP.length);
+      let pair: unknown;
+      try {
+        pair = JSON.parse(entryKey) as unknown;
+      } catch {
+        continue;
+      }
+      if (
+        !Array.isArray(pair) ||
+        pair.length !== 2 ||
+        typeof pair[0] !== "string" ||
+        typeof pair[1] !== "string"
+      ) {
+        continue;
+      }
+      const [namespace, key] = pair;
       const keys = byNamespace.get(namespace);
       if (keys === undefined) byNamespace.set(namespace, [key]);
       else keys.push(key);
@@ -534,14 +583,6 @@ export function createSemanticCache(
 /** A monotonic clock (ms). Injectable so tests are deterministic. */
 export type Clock = () => number;
 
-function isCachedResponse(v: unknown): v is CachedResponse {
-  if (v === null || typeof v !== "object") return false;
-  const r = v as { text?: unknown; usage?: unknown };
-  if (typeof r.text !== "string") return false;
-  const u = r.usage as { promptTokens?: unknown } | undefined;
-  return u !== undefined && typeof u === "object";
-}
-
 /**
  * Semantic cache backed by a shared {@link VectorStore} (pgvector when a
  * database is configured). Unlike the per-replica {@link InMemoryVectorStore}
@@ -605,7 +646,10 @@ class VectorStoreSemanticCache implements SemanticCache {
     if (now - last < this.purgeIntervalMs) return;
     this.lastPurgeAt.set(collection, now);
     try {
-      const docs = await this.store.listDocuments(collection, this.maxEntries * 4);
+      const docs = await this.store.listDocuments(
+        collection,
+        this.maxEntries * 4,
+      );
       const expiredIds: string[] = [];
       const live: Array<{ id: string; expiresAt: number }> = [];
       for (const d of docs) {
@@ -636,17 +680,22 @@ class VectorStoreSemanticCache implements SemanticCache {
     }
   }
 
-  private collection(input: SemanticCacheKeyInput): string {
+  private collection(input: SemanticCacheKeyInput): string | undefined {
     const ns = namespaceOf(input);
+    if (ns === undefined) return undefined;
     return `${VECTOR_COLLECTION_PREFIX}${crypto.createHash("sha256").update(ns).digest("hex").slice(0, 32)}`;
   }
 
   async get(input: SemanticCacheKeyInput): Promise<CachedResponse | undefined> {
-    if (input.text.trim().length === 0) return undefined;
+    if (typeof input.text !== "string" || input.text.trim().length === 0) {
+      return undefined;
+    }
     try {
+      const collection = this.collection(input);
+      if (collection === undefined) return undefined;
       const vector = await this.embedder.embed(input.text);
       const hits = await this.store.query(
-        this.collection(input),
+        collection,
         vector,
         this.probeK,
         this.threshold,
@@ -654,11 +703,14 @@ class VectorStoreSemanticCache implements SemanticCache {
       const now = this.clock();
       for (const hit of hits) {
         const md = hit.metadata ?? {};
-        const expiresAt =
-          typeof md.expiresAt === "number"
-            ? (md.expiresAt as number)
-            : Infinity;
-        if (now > expiresAt) continue;
+        const expiresAt = md.expiresAt;
+        if (
+          typeof expiresAt !== "number" ||
+          !Number.isFinite(expiresAt) ||
+          now > expiresAt
+        ) {
+          continue;
+        }
         if (isCachedResponse(md.response)) return md.response;
       }
       return undefined;
@@ -674,16 +726,22 @@ class VectorStoreSemanticCache implements SemanticCache {
     input: SemanticCacheKeyInput,
     value: CachedResponse,
   ): Promise<void> {
-    if (value.text.length === 0 || input.text.trim().length === 0) return;
+    if (
+      !isCachedResponse(value) ||
+      value.text.length === 0 ||
+      typeof input.text !== "string" ||
+      input.text.trim().length === 0
+    ) {
+      return;
+    }
     try {
+      const namespace = namespaceOf(input);
+      const collection = this.collection(input);
+      if (namespace === undefined || collection === undefined) return;
       const vector = await this.embedder.embed(input.text);
       // Deterministic id by (namespace, text) so re-setting the same prompt
       // updates in place rather than accumulating duplicates.
-      const id = crypto
-        .createHash("sha256")
-        .update(`${namespaceOf(input)}\u0000${input.text}`)
-        .digest("hex");
-      const collection = this.collection(input);
+      const id = InMemoryVectorStore.entryKey(namespace, input.text);
       await this.store.upsert(collection, [
         {
           id,
@@ -742,9 +800,12 @@ class VectorStoreSemanticCache implements SemanticCache {
     // Entries written before user scoping cannot be attributed; they are dropped on the first erasure (the cache refills).
     const removed = await deleteWithout(VECTOR_COLLECTION_PREFIX, "userScope");
     if (removed > 0) {
-      this.logger?.info("Semantic cache (vector) dropped unattributed entries", {
-        removed,
-      });
+      this.logger?.info(
+        "Semantic cache (vector) dropped unattributed entries",
+        {
+          removed,
+        },
+      );
     }
     return removed;
   }
@@ -762,9 +823,12 @@ class VectorStoreSemanticCache implements SemanticCache {
   }
 
   get purgeOlderThan(): ((cutoffIso: string) => Promise<number>) | undefined {
-    const deleteCreatedBefore = this.store.deleteCreatedBefore?.bind(this.store);
+    const deleteCreatedBefore = this.store.deleteCreatedBefore?.bind(
+      this.store,
+    );
     if (deleteCreatedBefore === undefined) return undefined;
-    return (cutoffIso) => deleteCreatedBefore(VECTOR_COLLECTION_PREFIX, cutoffIso);
+    return (cutoffIso) =>
+      deleteCreatedBefore(VECTOR_COLLECTION_PREFIX, cutoffIso);
   }
 
   isCacheable(opts: { hasTools: boolean; temperature?: number }): boolean {
