@@ -48,6 +48,14 @@ const CASES: Case[] = [
     text: "the invoice total is due next week",
     expect: [], // no named entities
   },
+  {
+    // Far beyond the 512 tokens the model reads in one go.
+    text: `${"Der Vorgang wurde geprüft und liegt vollständig vor. ".repeat(150)}Ansprechpartnerin ist Anna Schmidt aus Berlin.`,
+    expect: [
+      { type: "person", value: "Anna Schmidt" },
+      { type: "location", value: "Berlin" },
+    ],
+  },
 ];
 
 function checkOffsets(text: string, matches: PiiMatch[]): boolean {
@@ -59,6 +67,9 @@ async function main(): Promise<void> {
   const detector = new BertNerDetector({
     confidenceThreshold: 0.5,
     ...(model !== undefined ? { model } : {}),
+    ...(process.env["PII_NER_CACHE_DIR"] !== undefined
+      ? { cacheDir: process.env["PII_NER_CACHE_DIR"] }
+      : {}),
   });
 
   let failures = 0;
@@ -66,7 +77,7 @@ async function main(): Promise<void> {
   for (const c of CASES) {
     const matches = await detector.detect(c.text);
     const summary = matches.map((m) => `${m.type}:"${m.value}"`).join(", ");
-    console.log(`\nTEXT: ${c.text}`);
+    console.log(`\nTEXT (${c.text.length}): ${c.text.slice(-90)}`);
     console.log(`  detected: [${summary}]`);
 
     if (!checkOffsets(c.text, matches)) {

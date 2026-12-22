@@ -51,7 +51,7 @@ import type { Logger } from "../observability/logger.js";
 // ---------------------------------------------------------------------------
 
 /** One token from a transformers.js token-classification pipeline. */
-interface NerToken {
+export interface NerToken {
   /** Raw BIO label, e.g. "B-PER", "I-LOC", or "O". */
   entity: string;
   /** Confidence in [0,1]. */
@@ -67,7 +67,7 @@ interface NerToken {
 }
 
 /** Callable NER pipeline (single-string input → per-token results). */
-type NerPipeline = (
+export type NerPipeline = (
   text: string,
   options?: { ignore_labels?: string[] },
 ) => Promise<NerToken[]>;
@@ -230,6 +230,85 @@ export function nerTokensToMatches(
 }
 
 // ---------------------------------------------------------------------------
+// Long texts
+// ---------------------------------------------------------------------------
+
+/**
+ * The model reads at most 512 tokens and transformers.js silently cuts off the
+ * rest, so a long text is read in windows. BERT's word pieces never outnumber
+ * the characters, which keeps 500 characters below the limit for any text.
+ */
+const WINDOW_CHARS = 500;
+/** An entity up to this length lies completely in at least one window. */
+const WINDOW_OVERLAP_CHARS = 100;
+
+/** Moves a cut back to just after the last whitespace, at most to `min`. */
+function cutAtWhitespace(text: string, at: number, min: number): number {
+  for (let i = at; i > min; i -= 1) {
+    if (/\s/.test(text.charAt(i - 1))) return i;
+  }
+  return at;
+}
+
+/**
+ * Runs the model over the whole text, window by window, and returns spans with
+ * offsets into `text`. A failing window rejects the call, so the registry's
+ * fail mode decides instead of a part of the text going unread.
+ */
+export async function detectInWindows(
+  pipe: NerPipeline,
+  text: string,
+  confidence: number,
+  types?: readonly PiiType[],
+): Promise<PiiMatch[]> {
+  const found: PiiMatch[] = [];
+  let start = 0;
+  for (;;) {
+    const limit = start + WINDOW_CHARS;
+    const end =
+      limit >= text.length
+        ? text.length
+        : cutAtWhitespace(text, limit, limit - WINDOW_OVERLAP_CHARS / 2);
+    const part = text.slice(start, end);
+    const tokens = await pipe(part, { ignore_labels: ["O"] });
+    for (const m of nerTokensToMatches(tokens, part, confidence, types)) {
+      found.push({ ...m, start: m.start + start, end: m.end + start });
+    }
+    if (end === text.length) break;
+    start = cutAtWhitespace(
+      text,
+      end - WINDOW_OVERLAP_CHARS,
+      end - WINDOW_OVERLAP_CHARS * 2,
+    );
+  }
+  return mergeWindowMatches(found, text);
+}
+
+/**
+ * Two windows report an entity in their overlap twice, and one of them may have
+ * seen only a part of it. Overlapping spans become one that covers both, with
+ * the type of the longer one, so no part of a value is left in the text.
+ */
+function mergeWindowMatches(found: PiiMatch[], text: string): PiiMatch[] {
+  const merged: PiiMatch[] = [];
+  for (const m of [...found].sort((a, b) => a.start - b.start || b.end - a.end)) {
+    const last = merged.at(-1);
+    if (last === undefined || m.start >= last.end) {
+      merged.push(m);
+      continue;
+    }
+    const end = Math.max(last.end, m.end);
+    merged[merged.length - 1] = {
+      type: m.end - m.start > last.end - last.start ? m.type : last.type,
+      value: text.slice(last.start, end),
+      start: last.start,
+      end,
+    };
+  }
+  return merged;
+}
+
+// ---------------------------------------------------------------------------
 // Detector implementation
 // ---------------------------------------------------------------------------
 
@@ -262,8 +341,7 @@ export class BertNerDetector implements PiiDetector {
     if (pipe === undefined) {
       throw new Error(`BERT-NER pipeline unavailable (model: ${this.modelId})`);
     }
-    const tokens = await pipe(text, { ignore_labels: ["O"] });
-    return nerTokensToMatches(tokens, text, this.confidence, types);
+    return detectInWindows(pipe, text, this.confidence, types);
   }
 
   // ── Pipeline lifecycle ────────────────────────────────────────────────────
