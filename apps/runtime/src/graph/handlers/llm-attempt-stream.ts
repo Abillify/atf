@@ -212,10 +212,7 @@ export async function runAttemptStream(ctx: AttemptStreamCtx): Promise<void> {
 
     if (part.type === "text-delta") {
       const delta = (part as { text?: string }).text ?? "";
-      if (
-        finalAnswerContract !== undefined &&
-        !delta.startsWith("\x00r")
-      ) {
+      if (finalAnswerContract !== undefined && !delta.startsWith("\x00r")) {
         await routeFinalAnswerDelta(delta);
       } else if (
         hasTools &&
@@ -381,9 +378,7 @@ export async function runAttemptStream(ctx: AttemptStreamCtx): Promise<void> {
           details: {
             tool_call_id: id,
             ...(toolRef !== undefined ? { tool_ref: toolRef } : {}),
-            ...(excerpt !== undefined
-              ? { error_excerpt: excerpt }
-              : {}),
+            ...(excerpt !== undefined ? { error_excerpt: excerpt } : {}),
           },
         });
       }
@@ -447,9 +442,7 @@ export async function runAttemptStream(ctx: AttemptStreamCtx): Promise<void> {
             ? (error as { name?: unknown; message?: unknown })
             : undefined;
       const rawToolErrorName =
-        typeof rawToolError?.name === "string"
-          ? rawToolError.name
-          : undefined;
+        typeof rawToolError?.name === "string" ? rawToolError.name : undefined;
       const rawToolErrorMessage =
         typeof rawToolError?.message === "string"
           ? rawToolError.message
@@ -529,7 +522,8 @@ export async function runAttemptStream(ctx: AttemptStreamCtx): Promise<void> {
       attemptUsage.totalTokens += finite(stepUsage?.totalTokens);
       // WS-22-T04d: remember each step's reason, in stream order, for
       // `gen_ai.response.finish_reasons` on the per-call chat span.
-      const stepFinishReason = (part as { finishReason?: unknown }).finishReason;
+      const stepFinishReason = (part as { finishReason?: unknown })
+        .finishReason;
       if (typeof stepFinishReason === "string") {
         attemptUsage.finishReasons.push(stepFinishReason);
       }
@@ -539,8 +533,13 @@ export async function runAttemptStream(ctx: AttemptStreamCtx): Promise<void> {
         runtime.onNodeDiagnostic?.(node.id, {
           level: "warn",
           code: "llm_output_length_limit",
-          message: "The model stopped because it reached its output length limit; the answer may be incomplete.",
-          details: { node_id: node.id, attempt, model: `${candidate.provider}/${candidate.model}` },
+          message:
+            "The model stopped because it reached its output length limit; the answer may be incomplete.",
+          details: {
+            node_id: node.id,
+            attempt,
+            model: `${candidate.provider}/${candidate.model}`,
+          },
         });
       }
       // Presence-gated: only start accumulating once a step actually
@@ -564,28 +563,21 @@ export async function runAttemptStream(ctx: AttemptStreamCtx): Promise<void> {
           ? details.cacheReadTokens
           : (stepUsage as { cachedInputTokens?: number } | undefined)
               ?.cachedInputTokens;
-      if (
-        typeof stepCached === "number" &&
-        Number.isFinite(stepCached)
-      ) {
+      if (typeof stepCached === "number" && Number.isFinite(stepCached)) {
         attemptUsage.cachedPromptTokens =
           (attemptUsage.cachedPromptTokens ?? 0) + stepCached;
       }
     } else if (part.type === "error") {
-      throw new StreamErrorSignal(
-        "LLM provider stream failed.",
-        part.error,
-      );
+      throw new StreamErrorSignal("LLM provider stream failed.", part.error);
     } else if (part.type === "file") {
       await flushThinkBuf();
-      const gf = (
-        part as { file?: { base64?: string; mediaType?: string } }
-      ).file;
+      // File output can publish media and bypass the character ceiling. It is
+      // not replayable from the text-only cache entry.
+      st.cacheWriteBlocked = true;
+      const gf = (part as { file?: { base64?: string; mediaType?: string } })
+        .file;
       if (gf?.base64 && gf.mediaType?.startsWith("image/")) {
-        const mediaUrl = runtime.publishMedia?.(
-          gf.base64,
-          gf.mediaType,
-        );
+        const mediaUrl = runtime.publishMedia?.(gf.base64, gf.mediaType);
         if (mediaUrl !== undefined) {
           const mdImage = `\n\n![](${mediaUrl})\n\n`;
           st.fullText += mdImage;

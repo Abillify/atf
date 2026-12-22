@@ -49,6 +49,7 @@ import {
   bffSessionStatus,
 } from "../bff-client";
 import { isBffMode } from "../client-session-mode";
+import { registerTokenRenewal } from "../token-renewal";
 
 import type { AuthContextValue, AuthRole } from "./types";
 
@@ -243,6 +244,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
     }
     return next;
   }, [persistToken, bffMode]);
+
+  // The timer below does not run in a sleeping tab; requests renew on demand.
+  useEffect(() => {
+    if (!ssoEnabled || bffMode) return;
+    return registerTokenRenewal(renewNow);
+  }, [ssoEnabled, bffMode, renewNow]);
 
   useEffect(() => {
     if (!ssoEnabled || !token) return;

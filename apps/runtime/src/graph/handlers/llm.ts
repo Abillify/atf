@@ -17,7 +17,6 @@
  * usage accumulation) forms one atomic unit.
  */
 
-import crypto from "node:crypto";
 import { AIMessage } from "@langchain/core/messages";
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
 
@@ -38,10 +37,19 @@ import {
 
 import { filterLlmParameters } from "../llm-factory.js";
 import { buildClassificationNamespaces } from "../classification-access.js";
+import { isMetadataOnlyContentLogging } from "../../types/content-logging.js";
 import {
   baseMessagesToModelMessages,
-  coreMessagesToText,
+  modelMessagesContainImages,
 } from "../message-mapping.js";
+import {
+  cacheableTextMessages,
+  hashCacheValue,
+  semanticTextForCache,
+} from "../cache-key.js";
+import { parseSourcesCheckConfig } from "../answer-sources-check.js";
+import { parseCascadeConfig } from "../cascade.js";
+import { getModelCapabilities } from "../model-capabilities.js";
 
 import {
   buildPoolCandidateChain,
@@ -94,7 +102,9 @@ import {
 import { resolveToolSequenceContract } from "../tool-sequence-contract.js";
 
 import {
+  CONTEXT_OUTPUT_SAFETY_TOKENS,
   charsPerTokenFor,
+  estimateMessagesTokens,
   resolveContextWindow,
 } from "../context-window.js";
 import { budgetForContextWindow } from "../tool-result-budget.js";
@@ -404,24 +414,25 @@ export function createLlmNodeHandler(
     // [n] citations) and does NOT need the large COLLECTION OVERVIEW map re-sent —
     // it only inflates the prompt (and, on small local models, risks an empty
     // completion). Citations remain registered for the client regardless.
-    const { messagesWithSystemPrompt } = await buildLlmMessages({
-      runtime,
-      node,
-      state,
-      resolved,
-      llmConfig,
-      maxTokens,
-      toolResultBudget,
-      tools: {
-        assistantSessionBinding,
-        unavailableTools,
-        toolKeyByRef,
-        activeToolKeys,
-        imageInspectionEnabled,
-        imageInspectionToolName,
-        imageEditToolName,
-      },
-    });
+    const { messagesWithSystemPrompt, volatileGuidance } =
+      await buildLlmMessages({
+        runtime,
+        node,
+        state,
+        resolved,
+        llmConfig,
+        maxTokens,
+        toolResultBudget,
+        tools: {
+          assistantSessionBinding,
+          unavailableTools,
+          toolKeyByRef,
+          activeToolKeys,
+          imageInspectionEnabled,
+          imageInspectionToolName,
+          imageEditToolName,
+        },
+      });
 
     const rawFinalAnswerContract = (
       node.config as
@@ -543,7 +554,16 @@ export function createLlmNodeHandler(
     // See the cross-tenant-leak finding this closes: response-cache.ts /
     // semantic-cache.ts previously namespaced ONLY by provider/model/params.
     const tenantScope =
-      runtime.ctx.clientId ?? runtime.ctx.userId ?? SINGLE_TENANT_SCOPE;
+      runtime.ctx.clientId ??
+      (runtime.appConfig.tenantIsolationEnabled !== true
+        ? (runtime.ctx.userId ?? SINGLE_TENANT_SCOPE)
+        : undefined);
+    const userScope =
+      runtime.ctx.userId ??
+      runtime.ctx.userEmail ??
+      (runtime.appConfig.tenantIsolationEnabled !== true
+        ? SINGLE_USER_SCOPE
+        : undefined);
     const hasTools = aiTools !== undefined && Object.keys(aiTools).length > 0;
     if (finalAnswerContract !== undefined && hasTools) {
       return {
@@ -561,29 +581,94 @@ export function createLlmNodeHandler(
     }
     const exactCache = runtime.responseCache;
     const semCache = runtime.semanticCache;
-    // Contract-bound answers deliberately bypass response caches. Existing
-    // entries predate the marker boundary and cannot be proven clean; disabling
-    // lookup and storage prevents both exact and semantic legacy hits.
-    const cacheable =
+    const configuredMaxOutputChars = (
+      node.config as { maxOutputChars?: number } | undefined
+    )?.maxOutputChars;
+    const maxOutputChars =
+      typeof configuredMaxOutputChars === "number" &&
+      Number.isFinite(configuredMaxOutputChars) &&
+      configuredMaxOutputChars > 0
+        ? Math.floor(configuredMaxOutputChars)
+        : (runtime.appConfig.llmMaxOutputChars ?? 64_000);
+    // A cache hit must reproduce the complete live path. Nodes with output
+    // transformations, multimodal inputs or request rewriting are deliberately
+    // excluded until lookup and write can be proven equivalent. Only plain
+    // text messages are accepted: structured parts can carry provider metadata
+    // or binary values that a text-only semantic key would silently discard.
+    const contextWindow = resolveContextWindow(llmConfig);
+    const contextTransformationRequired =
+      contextWindow !== undefined &&
+      estimateMessagesTokens(messagesWithSystemPrompt) +
+        (maxTokens ?? 0) +
+        CONTEXT_OUTPUT_SAFETY_TOKENS >
+        contextWindow;
+    const cacheRequestEligible =
       finalAnswerContract === undefined &&
+      !contextTransformationRequired &&
+      tenantScope !== undefined &&
+      userScope !== undefined &&
+      runtime.ctx.providerKeyOverrides === undefined &&
+      runtime.ctx.suppressSideEffects !== true &&
+      volatileGuidance.length === 0 &&
+      !isMetadataOnlyContentLogging(runtime.ctx.contentLogging) &&
+      runtime.groundednessGate === undefined &&
+      runtime.outputGuardrail === undefined &&
+      runtime.refHandles === undefined &&
+      runtime.scriptDrift?.enabled !== true &&
+      parseSourcesCheckConfig(node.config?.sourcesCheck) === undefined &&
+      parseCascadeConfig(node.config) === undefined &&
+      decideRequireToolUse({
+        config: node.config as RequireToolUseConfig | undefined,
+        selectedBoundToolCount,
+        selectedBoundToolBestScore,
+        query: lastUserQuery(state),
+        safeRetryToolOverride: readSafeAssistantRetryToolRefs(
+          runtime.ctx.requestParams,
+        ).some((ref) => toolKeyByRef[ref] !== undefined),
+      }).required !== true &&
+      resolveToolSequenceContract(node.config, lastUserQuery(state)) ===
+        undefined &&
+      cacheableTextMessages(messagesWithSystemPrompt) &&
+      !modelMessagesContainImages(messagesWithSystemPrompt) &&
+      llmConfig.parameters?.providerOptions === undefined &&
+      getModelCapabilities(llmConfig.provider, llmConfig.model).promptCache ===
+        "none" &&
       (exactCache?.isCacheable({ hasTools, temperature }) ||
         semCache?.isCacheable({ hasTools, temperature }));
-    const cacheKeyInput = cacheable
-      ? {
-          provider: llmConfig.provider,
-          model: llmConfig.model,
-          ...(temperature !== undefined ? { temperature } : {}),
-          ...(maxTokens !== undefined ? { maxTokens } : {}),
-          messages: messagesWithSystemPrompt,
-          tenantScope,
-        }
-      : undefined;
+    const cacheKeyInput =
+      cacheRequestEligible &&
+      hashCacheValue({
+        provider: llmConfig.provider,
+        model: llmConfig.model,
+        temperature: temperature ?? null,
+        maxTokens: maxTokens ?? null,
+        parameters: effectiveParams ?? {},
+        maxOutputChars,
+        messages: messagesWithSystemPrompt,
+        tenantScope,
+        userScope,
+        apiKeyId: runtime.ctx.apiKeyId ?? null,
+      }) !== undefined
+        ? {
+            provider: llmConfig.provider,
+            model: llmConfig.model,
+            ...(temperature !== undefined ? { temperature } : {}),
+            ...(maxTokens !== undefined ? { maxTokens } : {}),
+            parameters: effectiveParams ?? {},
+            maxOutputChars,
+            messages: messagesWithSystemPrompt,
+            tenantScope,
+            userScope,
+            ...(runtime.ctx.apiKeyId !== undefined
+              ? { apiKeyId: runtime.ctx.apiKeyId }
+              : {}),
+          }
+        : undefined;
     // Semantic hits need the same tenant AND user, an identical context (system
     // prompt, injected sources, history) and a similar last user message.
     // Matching on the whole prompt let a shared system prompt dominate the
     // embedding. Without a user message there is nothing to match on, so the
     // request is not semantically cacheable; the exact cache is unaffected.
-    const userScope = runtime.ctx.userId ?? SINGLE_USER_SCOPE;
     let lastUserMessageIndex = -1;
     for (let i = messagesWithSystemPrompt.length - 1; i >= 0; i--) {
       if (messagesWithSystemPrompt[i]?.role === "user") {
@@ -591,32 +676,48 @@ export function createLlmNodeHandler(
         break;
       }
     }
+    const lastUserMessage = messagesWithSystemPrompt[lastUserMessageIndex];
+    const semanticText =
+      lastUserMessage !== undefined
+        ? semanticTextForCache(lastUserMessage)
+        : undefined;
+    const contextHash = hashCacheValue(
+      messagesWithSystemPrompt
+        .map((message, index) => ({
+          index,
+          message,
+        }))
+        .filter(({ index }) => index !== lastUserMessageIndex),
+    );
     const semKeyInput =
-      cacheable && semCache !== undefined && lastUserMessageIndex >= 0
+      cacheRequestEligible &&
+      semCache !== undefined &&
+      userScope !== undefined &&
+      lastUserMessageIndex === messagesWithSystemPrompt.length - 1 &&
+      semanticText !== undefined &&
+      contextHash !== undefined
         ? {
             provider: llmConfig.provider,
             model: llmConfig.model,
             ...(temperature !== undefined ? { temperature } : {}),
             ...(maxTokens !== undefined ? { maxTokens } : {}),
-            text: coreMessagesToText([
-              messagesWithSystemPrompt[lastUserMessageIndex],
-            ]),
+            parameters: effectiveParams ?? {},
+            maxOutputChars,
+            text: semanticText,
             tenantScope,
             userScope,
-            contextHash: crypto
-              .createHash("sha256")
-              .update(
-                coreMessagesToText(
-                  messagesWithSystemPrompt.filter(
-                    (_, i) => i !== lastUserMessageIndex,
-                  ),
-                ),
-              )
-              .digest("hex"),
+            contextHash,
+            ...(runtime.ctx.apiKeyId !== undefined
+              ? { apiKeyId: runtime.ctx.apiKeyId }
+              : {}),
           }
         : undefined;
 
-    if (cacheable) {
+    const cacheable =
+      cacheRequestEligible &&
+      (cacheKeyInput !== undefined || semKeyInput !== undefined);
+
+    if (cacheKeyInput !== undefined || semKeyInput !== undefined) {
       const emitExactCacheHit = async (
         hit: CachedResponse,
       ): Promise<Partial<AgentState>> => {
@@ -627,19 +728,17 @@ export function createLlmNodeHandler(
         } catch {
           /* disconnect */
         }
-        runtime.usage.promptTokens += hit.usage.promptTokens;
-        runtime.usage.completionTokens += hit.usage.completionTokens;
-        runtime.usage.totalTokens += hit.usage.totalTokens;
-        runtime.executionBudget?.addTokens(
-          hit.usage.promptTokens + hit.usage.completionTokens,
-        );
+        // A hit performs no provider call. The stored usage describes the
+        // original request, not this execution; only the avoided tokens are
+        // booked separately as savings.
         runtime.setGenAiAttributes?.(node.id, undefined, {
-          inputTokens: hit.usage.promptTokens,
-          outputTokens: hit.usage.completionTokens,
+          inputTokens: 0,
+          outputTokens: 0,
           ...(hit.finishReason !== undefined
             ? { finishReasons: [hit.finishReason] }
             : {}),
         });
+        runtime.onNodeIo?.(node.id, { response: hit.text });
         return { currentNodeId: node.id, messages: [new AIMessage(hit.text)] };
       };
       const emitSemanticCacheHit = async (
@@ -652,29 +751,30 @@ export function createLlmNodeHandler(
         } catch {
           /* disconnect */
         }
-        runtime.usage.promptTokens += hit.usage.promptTokens;
-        runtime.usage.completionTokens += hit.usage.completionTokens;
-        runtime.usage.totalTokens += hit.usage.totalTokens;
-        runtime.executionBudget?.addTokens(
-          hit.usage.promptTokens + hit.usage.completionTokens,
-        );
         runtime.setGenAiAttributes?.(node.id, undefined, {
-          inputTokens: hit.usage.promptTokens,
-          outputTokens: hit.usage.completionTokens,
+          inputTokens: 0,
+          outputTokens: 0,
           ...(hit.finishReason !== undefined
             ? { finishReasons: [hit.finishReason] }
             : {}),
         });
+        runtime.onNodeIo?.(node.id, { response: hit.text });
         return { currentNodeId: node.id, messages: [new AIMessage(hit.text)] };
       };
 
+      const replayableHit = (hit: CachedResponse): boolean =>
+        hit.text.length <= maxOutputChars && hit.finishReason !== "length";
       if (exactCache !== undefined && cacheKeyInput !== undefined) {
         const hit = await exactCache.get(cacheKeyInput);
-        if (hit !== undefined) return emitExactCacheHit(hit);
+        if (hit !== undefined && replayableHit(hit)) {
+          return emitExactCacheHit(hit);
+        }
       }
       if (semCache !== undefined && semKeyInput !== undefined) {
         const hit = await semCache.get(semKeyInput);
-        if (hit !== undefined) return emitSemanticCacheHit(hit);
+        if (hit !== undefined && replayableHit(hit)) {
+          return emitSemanticCacheHit(hit);
+        }
       }
       runtime.metrics.recordCache("miss");
     }
@@ -683,15 +783,6 @@ export function createLlmNodeHandler(
     const maxAttempts = runtime.appConfig.llmMaxAttempts ?? 3;
     const backoffMs = runtime.appConfig.llmRetryBackoffMs ?? 500;
     const requestTimeoutMs = runtime.appConfig.llmRequestTimeoutMs ?? 600_000;
-    const configuredMaxOutputChars = (
-      node.config as { maxOutputChars?: number } | undefined
-    )?.maxOutputChars;
-    const maxOutputChars =
-      typeof configuredMaxOutputChars === "number" &&
-      Number.isFinite(configuredMaxOutputChars) &&
-      configuredMaxOutputChars > 0
-        ? Math.floor(configuredMaxOutputChars)
-        : (runtime.appConfig.llmMaxOutputChars ?? 64_000);
     const streamFallbackPolicy = resolveLlmStreamFallbackPolicy(
       runtime.appConfig.llmStreamFallbackPolicy,
     );

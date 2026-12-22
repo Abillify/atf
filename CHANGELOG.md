@@ -18,6 +18,22 @@ releases:
 
 ## [Unreleased]
 
+### Fixed
+
+- **Control**: an operator token that expired while the tab was asleep is renewed before the next
+  request. Until now every open panel sent the expired token once and showed a 401. Parallel
+  requests share one renewal.
+- **Runtime** (response and semantic cache): cache keys are built from a strict serialization, and a
+  request that cannot be represented without loss is not cached. Only an unmodified, directly
+  streamed answer is stored; retries, truncated answers and answers changed by a guardrail are not.
+  With `EMBEDDING_FALLBACK_MODEL` set the semantic cache is off, because entries from two embedding
+  models cannot be compared.
+  Exact entries are now scoped to the user, and to the API key where one is used, not only to the
+  tenant. With `TENANT_ISOLATION_ENABLED=true` a request without a user identity is not cached.
+  Entries written by earlier versions are not read any more and expire by their TTL.
+- **Runtime** (usage): a cache hit reports zero tokens, because no model was called. The avoided
+  tokens appear only as savings. Until now a hit was counted against usage and the execution budget.
+
 ## [0.40.4] - 2026-12-22
 
 ### Compatible with

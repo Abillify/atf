@@ -1383,6 +1383,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       ...(this.groundednessGate !== undefined
         ? { groundednessGate: this.groundednessGate, onGroundedness }
         : {}),
+      ...(guardrail !== undefined ? { outputGuardrail: guardrail } : {}),
       ...(this.embedder !== undefined ? { embedder: this.embedder } : {}),
       ...(this.vectorStore !== undefined
         ? { vectorStore: this.vectorStore }
