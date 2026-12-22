@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import type { ActionProofRequirement } from "@atf/transaction-contract";
 import type { AuthContext } from "../auth/context.ts";
 import type { GovernanceConfig, PolicyRule } from "../config/schema.ts";
 import { sign, stable } from "../crypto/canonical.ts";
@@ -216,6 +217,22 @@ export interface PolicyDecision {
   readonly effect: "allow" | "deny" | "approval";
   readonly rule: PolicyRule | undefined;
   readonly requiresEvidenceContract: boolean;
+}
+
+/** What the matched rule demands of the token's action proof (ADR 0082). */
+export function actionProofRequirement(
+  rule: PolicyRule | undefined,
+): ActionProofRequirement | undefined {
+  const demand = rule?.requireActionProof;
+  if (demand === undefined) return undefined;
+  return {
+    trustedArguments: demand.trustedArguments,
+    unprovenArguments: demand.unprovenArguments,
+    requireInformationFlow: demand.informationFlow === "holds",
+    ...(demand.acceptedProofDigests !== undefined
+      ? { acceptedProofDigests: demand.acceptedProofDigests }
+      : {}),
+  };
 }
 
 export class GovernancePolicy {

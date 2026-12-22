@@ -233,6 +233,27 @@ settles it as denied immediately. A rule the caller transmits on the envelope ca
 never loosen, what the Gate's own rules demand. `min` without a shared approval store (Redis)
 is a fatal startup finding: votes on one replica are not a quorum.
 
+**Proof of an action (experimental, ADR 0082).** A policy rule can demand that the Runtime states
+where the arguments of a call come from:
+
+```yaml
+policies:
+  rules:
+    - id: mail-recipient-from-user
+      match: { tool: send_mail }
+      effect: allow
+      requireActionProof:
+        trustedArguments: [to]    # "*" for all: stated by the user or set by the platform
+        informationFlow: holds    # optional: the flow needs a proof that holds
+```
+
+A call without such a proof, or with one for other arguments, is refused. The Runtime needs
+`AGENT_TRANSACTION_ACTION_PROOF=true`. Put the rule on the tool the Runtime calls: the steps of a
+composite tool have other arguments and are refused under it.
+
+**Agents behind the Gate (experimental, ADR 0085).** `forwardAgentChain: true` on a tool of type `mcp`
+passes the caller's agent-chain budget on to the agent service and its usage report back.
+
 **Finding and reading an approval.** `io.modelcontextprotocol/approvals/list` returns the open
 approvals of the caller's tenant — their own requests, and with `requireDifferentApprover: true`
 every request of the tenant for holders of `approverScope`. It is paginated (`cursor`, at most 50

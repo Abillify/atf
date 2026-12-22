@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import { z } from "zod";
+import { ActionProofSchema } from "./action-proof.ts";
+
+export * from "./action-proof.ts";
 
 /** Canonical wire name of this contract (ADR 0066 decision 2). */
 export const TRANSACTION_CONTRACT_NAME = "atf-transaction" as const;
@@ -81,6 +84,8 @@ const TransactionEnvelopeBaseSchema = z.object({
   evidenceContractHash: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
   cnf: TransactionConfirmationSchema.optional(),
   requiredApproverRule: RequiredApproverRuleSchema.optional(),
+  /** Argument origins and information-flow verdict of this call (ADR 0082). */
+  actionProof: ActionProofSchema.optional(),
   budget: TransactionBudgetSchema,
   delegationChain: z.array(DelegationHopSchema),
 });

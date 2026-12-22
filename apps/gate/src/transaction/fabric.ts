@@ -13,6 +13,8 @@ import {
 } from "@atf/security-kit";
 import {
   TransactionEnvelopeConsumerV1Schema,
+  verifyActionProof,
+  type ActionProofRequirement,
   type TransactionBudget,
   type TransactionEnvelopeConsumerV1,
 } from "@atf/transaction-contract";
@@ -674,6 +676,7 @@ export class TransactionFabric {
         "dataClassification?",
         "actionContractHash?",
         "evidenceContractHash? (compatibility alias)",
+        "actionProof?",
         "budget",
         "delegationChain",
         "trace",
@@ -705,6 +708,8 @@ export class TransactionFabric {
     actionContractHash?: string;
     /** Backward-compatible alias for actionContractHash. */
     evidenceContractHash?: string;
+    /** Set when a policy rule demands an action proof (ADR 0082). */
+    actionProof?: ActionProofRequirement;
     /** Stable identity of this nested action within its parent, reused across retries. */
     logicalActionId?: string;
     requiredScopes: string[];
@@ -745,8 +750,22 @@ export class TransactionFabric {
       (this.config.enforcement === "optional" &&
         options.token === undefined &&
         parent === undefined)
-    )
+    ) {
+      // A rule that demands a proof is not met by a call without a token.
+      if (options.actionProof !== undefined)
+        return errorResult(
+          {
+            code: "ACTION_PROOF_REQUIRED",
+            category: "authorization",
+            retryable: false,
+            outcome: "failed",
+          },
+          this.config.enforcement === "off"
+            ? "This tool requires an action proof, but transaction enforcement is off on this Gate"
+            : "This tool requires a transaction token with an action proof",
+        );
       return options.run();
+    }
     if (typeof options.token !== "string" || options.token.length === 0)
       return errorResult(
         {
@@ -858,6 +877,25 @@ export class TransactionFabric {
         },
         "Evidence action contract is not bound to the transaction token",
       );
+    }
+    if (options.actionProof !== undefined) {
+      const verdict = verifyActionProof(
+        envelope.actionProof,
+        { invocationId: envelope.invocationId, args: options.args },
+        options.actionProof,
+      );
+      if (!verdict.ok)
+        return errorResult(
+          {
+            code: verdict.code,
+            category: "authorization",
+            retryable: false,
+            outcome: "failed",
+            invocationId: envelope.invocationId,
+            traceId: envelope.trace.traceId,
+          },
+          `Action proof refused: ${verdict.reason}`,
+        );
     }
     const traceId = envelope.trace.traceId;
     let effectiveInvocationId = envelope.invocationId;

@@ -28,4 +28,18 @@ const invocationStorage = new AsyncLocalStorage<NestedToolInvoker>();
 export const runWithNestedInvoker = <T>(invoker: NestedToolInvoker, run: () => Promise<T>) =>
   invocationStorage.run(invoker, run);
 
+/** Runtime ↔ agent service metadata of the agent-chain budget (ADR 0085). */
+export const AGENT_CHAIN_META_KEY = "atf/agentChain";
+export const AGENT_CHAIN_USAGE_META_KEY = "atf/agentChainUsage";
+
+const callMetaStorage = new AsyncLocalStorage<Record<string, unknown> | undefined>();
+
+/** Makes the `_meta` of the current call readable by the tool that serves it. */
+export const runWithCallMeta = <T>(
+  meta: Record<string, unknown> | undefined,
+  run: () => Promise<T>,
+) => callMetaStorage.run(meta, run);
+
+export const callMeta = (): Record<string, unknown> | undefined => callMetaStorage.getStore();
+
 export const nestedToolInvoker = (): NestedToolInvoker | undefined => invocationStorage.getStore();
