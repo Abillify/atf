@@ -25,7 +25,7 @@
         "@peculiar/asn1-schema": "3.1.0",
         "@peculiar/asn1-x509": "3.1.0",
         "jose": "6.3.1",
-        "undici": "8.12.4"
+        "undici": "8.14.1"
     },
     "devDependencies": {
         "@types/bun": "1.4.4",

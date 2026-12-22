@@ -18,6 +18,50 @@ releases:
 
 ## [Unreleased]
 
+## [0.40.2] - 2026-12-22
+
+### Compatible with
+
+This release runs beside ATF services on `0.40.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
+### Security
+
+- **Runtime** (PII vault, ADR 0007): the arguments of tool calls in the message history reached
+  the model provider in clear text. They are now tokenized like message text: strings, object
+  keys and long numbers, and the raw text when the arguments are not valid JSON.
+- **Breaking** — **Runtime** (ADR 0077, experimental): the information-flow proof counted an enabled PII vault
+  as a release for personal data even where the vault does not tokenize, so it could report
+  `holds` for a flow that leaks. The vault now counts only with `PII_DETECTOR_FAIL_MODE=closed`,
+  and for tool results and retrieved text only with `PII_VAULT_SCOPE=messages+context`. With
+  `informationFlow.enforcement: enforce`, flows that relied on the old reading are refused at
+  load ([UPGRADE](docs/UPGRADE.md)).
+- **Control and Outpost images**: busybox is raised to at least 1.38.0-r12 (CVE-2026-124747, heap
+  overflow in `wget`); the pinned Node base image still ships the affected version.
+- **Dependencies**: `mysql2` 3.26.6 (GHSA-f763-mv98-7rv9, high) and `undici` 8.14.1, which fixes
+  thirteen vulnerabilities.
+
+- **Extract**: fflate 0.8.4 refuses extreme ZIP bombs as invalid data. The ZIP guard still
+  rejects them with `DOCUMENT_TOO_COMPLEX` (422) instead of downgrading them to a warning.
+
+### Changed
+
+- **Breaking** — **Gate**: with `mysql2` 3.26, a MySQL connection without TLS no longer fetches the server's RSA
+  key on its own, so accounts using `caching_sha2_password` can fail to log in until TLS or
+  `allowPublicKeyRetrieval` is set ([UPGRADE](docs/UPGRADE.md)).
+- Updated the AI SDK, LangChain, LangGraph, AWS SDK, React Flow, fflate and Tauri, the build tools,
+  the CodeQL action, and the sandbox example image (Python 3.15).
+- **CI**: Dependabot's version bumps no longer need the contributor trailer, and its pull requests
+  skip the comparison with the committed inventory, which only a maintainer can refresh. `main`
+  and releases check both as before.
+
+### Fixed
+
+- **Runtime** (PII vault): tool calls returned to the client and streamed `reasoning_content`
+  kept their placeholders. Both now carry the original values.
+- **Runtime**: model capabilities for NemoChonk (vision, reasoning, tool calling, JSON schema).
+
 ## [0.40.1] - 2026-12-21
 
 ### Added
@@ -4233,7 +4277,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.40.1...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.40.2...HEAD
+[0.40.2]: https://github.com/Abillify/atf/compare/v0.40.1...v0.40.2
 [0.40.1]: https://github.com/Abillify/atf/compare/v0.40.0...v0.40.1
 [0.40.0]: https://github.com/Abillify/atf/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/Abillify/atf/compare/v0.38.0...v0.39.0
