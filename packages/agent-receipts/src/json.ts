@@ -55,9 +55,17 @@ export function parseJson(text: string): Json {
 		return JSON.parse(match[0]) as Json;
 	};
 	const string = (): string => {
-		// biome-ignore lint/suspicious/noControlCharactersInRegex: JSON forbids raw control characters in strings
-		const value = token(/"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y);
-		if (typeof value !== "string") return fail("invalid string");
+		if (text.charAt(at) !== '"') return fail("invalid string");
+		let end = at + 1;
+		while (end < text.length && text.charAt(end) !== '"') end += text.charAt(end) === "\\" ? 2 : 1;
+		let value: string;
+		try {
+			// Refuses control characters, unknown escapes and a missing quote.
+			value = JSON.parse(text.slice(at, end + 1)) as string;
+		} catch {
+			return fail("invalid string");
+		}
+		at = end + 1;
 		if (!value.isWellFormed()) return fail("unpaired surrogate");
 		return value;
 	};

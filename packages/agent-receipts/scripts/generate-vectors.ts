@@ -122,7 +122,7 @@ async function bareCases(): Promise<ReceiptCase[]> {
 		{ name: "field-altered", section: "4.2", text: edited((r) => { r.action.id = "mail.read"; }), expected: TAMPERED },
 		{ name: "signature-not-canonical-base64", section: "4.2", text: edited((r) => { r.sig.value = r.sig.value.replace(/.==$/, (end: string) => `${String.fromCharCode(end.charCodeAt(0) + 1)}==`); }), expected: MALFORMED },
 		{ name: "signature-s-not-reduced", section: "4.2", text: edited((r) => { r.sig.value = addGroupOrder(r.sig.value); }), expected: TAMPERED },
-		{ name: "duplicate-member", section: "3.2", text: goodText.replace('{"action"', '{"id":"x","action"').replace('"id":"r-0"', '"id":"r-0"'), expected: MALFORMED },
+		{ name: "duplicate-member", section: "3.2", text: goodText.replace('{"action"', '{"id":"x","action"'), expected: MALFORMED },
 		{ name: "forbidden-member-name", section: "3.2", text: goodText.replace('"chain":{', '"__proto__":{},"chain":{'), expected: MALFORMED },
 		{ name: "whitespace", section: "4.2", text: goodText.replace(",", ", "), expected: MALFORMED },
 		{ name: "unpaired-surrogate", section: "3.2", text: goodText.replace('"r-0"', '"\\ud800"'), expected: MALFORMED },
