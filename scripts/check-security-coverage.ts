@@ -44,6 +44,8 @@ const TARGETS = [
   "src/middleware/auth.ts",
   "src/observability/audit-log.ts",
   "src/graph/pii-vault.ts",
+  "src/graph/pii-detector.ts",
+  "src/graph/pii-detector-ner.ts",
   "src/graph/tool-authz.ts",
   "src/config/prod-gate.ts",
 ] as const;

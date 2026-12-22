@@ -31,7 +31,7 @@
  */
 
 import type { PiiType, PiiMatch } from "./output-guardrails.js";
-import { ALL_PII_TYPES } from "./output-guardrails.js";
+import { ALL_PII_TYPES, NER_ONLY_PII_TYPES } from "./output-guardrails.js";
 
 // ---------------------------------------------------------------------------
 // PiiDetector interface
@@ -101,8 +101,9 @@ export class PiiDetectionError extends Error {
 /**
  * Merges spans from multiple detectors, resolving overlaps by priority.
  * When two spans overlap, the one from the detector with the lower priority
- * number (= higher trust) wins; the other is discarded. Non-overlapping spans
- * from all detectors are kept. Output is sorted by `start` ascending.
+ * number (= higher trust) wins the overlap, among equals the longer one. What
+ * the other span covers beyond it is kept as a span of its own: a detector found
+ * it personal, so it must not stay in clear text. Output is sorted by `start`.
  */
 export function mergeDetectorMatches(
   groups: ReadonlyArray<{
@@ -120,26 +121,74 @@ export function mergeDetectorMatches(
   }
 
   // Sort by priority (lower = higher trust), then by start position.
-  all.sort((a, b) => a._priority - b._priority || a.start - b.start);
+  all.sort(
+    (a, b) =>
+      a._priority - b._priority || b.end - b.start - (a.end - a.start) || a.start - b.start,
+  );
 
-  // Greedily accept spans — skip any that overlap an already-accepted span.
   const accepted: PiiMatchWithProvenance[] = [];
-  const occupied: Array<[number, number]> = [];
-
-  for (const span of all) {
-    const overlaps = occupied.some(
-      ([os, oe]) => span.start < oe && span.end > os,
-    );
-    if (overlaps) continue;
-    const { _priority, ...clean } = span;
+  for (const { _priority, ...span } of all) {
     void _priority;
-    accepted.push(clean);
-    occupied.push([span.start, span.end]);
+    accepted.push(...uncoveredParts(span, accepted));
   }
 
   // Final sort by position for consistent output.
   accepted.sort((a, b) => a.start - b.start);
   return accepted;
+}
+
+/** The parts of a span that no accepted span covers, without bare punctuation. */
+function uncoveredParts(
+  span: PiiMatchWithProvenance,
+  accepted: readonly PiiMatchWithProvenance[],
+): PiiMatchWithProvenance[] {
+  const covering = accepted
+    .filter((other) => other.start < span.end && other.end > span.start)
+    .sort((a, b) => a.start - b.start);
+  if (covering.length === 0) return [span];
+  const parts: PiiMatchWithProvenance[] = [];
+  let from = span.start;
+  for (const until of [...covering, { start: span.end, end: span.end }]) {
+    const value = span.value.slice(from - span.start, Math.max(from, until.start) - span.start);
+    const first = value.search(/[\p{L}\p{N}]/u);
+    if (first !== -1) {
+      const kept = value.slice(first).replace(/[^\p{L}\p{N}\p{M}]+$/u, "");
+      const start = from + first;
+      parts.push({ ...span, value: kept, start, end: start + kept.length });
+    }
+    from = Math.max(from, until.end);
+  }
+  return parts;
+}
+
+const NAME_TYPES = new Set<PiiType>(NER_ONLY_PII_TYPES);
+
+/**
+ * Adds the places where a found name occurs again as a whole word. A model
+ * judges every place on its own and can miss the second one, but one name left
+ * in clear text undoes the replacement of all others.
+ */
+export function addRepeatedNames(
+  matches: readonly PiiMatchWithProvenance[],
+  text: string,
+): PiiMatchWithProvenance[] {
+  const all = [...matches];
+  const names = new Map<string, PiiMatchWithProvenance>();
+  for (const match of matches) {
+    if (NAME_TYPES.has(match.type) && match.value.length >= 3) names.set(match.value, match);
+  }
+  // Longer names first, so that "Anna Schmidt" is not taken apart by "Anna".
+  for (const [value, match] of [...names].sort((a, b) => b[0].length - a[0].length)) {
+    for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + value.length)) {
+      const end = at + value.length;
+      const wholeWord =
+        !/[\p{L}\p{N}\p{M}]$/u.test(text.slice(0, at)) && !/^[\p{L}\p{N}\p{M}]/u.test(text.slice(end, end + 2));
+      if (wholeWord && !all.some((other) => other.start < end && other.end > at)) {
+        all.push({ ...match, start: at, end });
+      }
+    }
+  }
+  return all.sort((a, b) => a.start - b.start);
 }
 
 // ---------------------------------------------------------------------------
@@ -237,7 +286,7 @@ export class PiiDetectorRegistry {
       );
     }
 
-    return mergeDetectorMatches(groups);
+    return addRepeatedNames(mergeDetectorMatches(groups), text);
   }
 
   /** Runs a single detector with a timeout guard (timer is always cleared). */

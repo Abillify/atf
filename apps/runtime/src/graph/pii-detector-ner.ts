@@ -15,18 +15,13 @@
  * ONNX-converted build — transformers.js cannot load raw PyTorch weights) is
  * multilingual and covers German and English with a single model.
  *
- * ── transformers.js token-classification specifics (why this file is not
- *    a thin wrapper) ─────────────────────────────────────────────────────────
- * The pipeline returns ONE result per (sub)word token, labelled with raw BIO
- * tags (`B-PER`, `I-PER`, `B-LOC`, …) — it does NOT aggregate multi-token
- * entities, and it returns `start`/`end` as `null` (no character offsets). So
- * this detector must, from that raw token stream:
- *   1. aggregate consecutive `B-`/`I-` tokens of the same type (and subword
- *      `##` continuations) into whole entities, and
- *   2. reconstruct character offsets by locating each entity's word pieces in
- *      the source text with a forward cursor scan.
- * Entities whose words cannot be located are dropped rather than emitted with
- * a bogus span (a wrong span could leave real PII untokenized).
+ * ── Why the library's own pipeline is not used ───────────────────────────────
+ * It returns no character offsets and silently leaves out tokens the vocabulary
+ * does not know. Searching the text for the reported word pieces finds "Max" in
+ * "Maximal" and leaves the real name in clear text. This detector therefore
+ * takes ALL tokens from the tokenizer, in order, and walks them along the text
+ * ({@link alignTokens}). A token that does not fit is an error, never a dropped
+ * entity, so the registry's fail mode decides.
  *
  * `@huggingface/transformers` is a heavy dependency with native components
  * (`sharp`, `onnxruntime-node`) whose install scripts must be trusted (see
@@ -49,39 +44,41 @@ import type { PiiMatch, PiiType } from "./output-guardrails.js";
 import type { Logger } from "../observability/logger.js";
 
 // ---------------------------------------------------------------------------
-// transformers.js token-classification output shape (empirically verified)
+// Tokens and labels
 // ---------------------------------------------------------------------------
 
-/** One token from a transformers.js token-classification pipeline. */
+/** One token of the text with the model's best label for it. */
 export interface NerToken {
-  /** Raw BIO label, e.g. "B-PER", "I-LOC", or "O". */
+  /** Raw label, e.g. "B-PER", "I-LOC", or "O". */
   entity: string;
   /** Confidence in [0,1]. */
   score: number;
-  /** Token index in the sentence. */
-  index: number;
-  /** Decoded (sub)word; wordpiece continuations are prefixed with "##". */
+  /** The tokenizer's own piece: "##ung", "\u2581Anna", or its unknown token. */
   word: string;
-  /** Character start — transformers.js returns null (offsets reconstructed here). */
-  start: number | null;
-  /** Character end — transformers.js returns null. */
-  end: number | null;
 }
 
-/** Callable NER pipeline (single-string input → per-token results). */
-export type NerPipeline = (
-  text: string,
-  options?: { ignore_labels?: string[] },
-) => Promise<NerToken[]>;
+/** Returns every token of `text` in order, including "O" and unknown tokens. */
+export type NerPipeline = (text: string) => Promise<NerToken[]>;
 
-/** Bare entity type (after stripping any B-/I- prefix) → PII type. */
+/** Entity type (after stripping the BIO prefix) → PII type. */
 const ENTITY_TYPE_TO_PII: Record<string, PiiType | undefined> = {
   PER: "person",
   PERSON: "person",
+  PERSON_NAME: "person",
+  PERSON_ALIAS: "person",
   LOC: "location",
   GPE: "location",
+  LOCATION: "location",
+  GEO_LOCATION: "location",
+  POSTAL_ADDRESS: "location",
   ORG: "organization",
   ORGANIZATION: "organization",
+  ORGANIZATION_NAME: "organization",
+  EMAIL_ADDRESS: "email",
+  PHONE_NUMBER: "phone",
+  BANK_ACCOUNT_IDENTIFIER: "iban",
+  PAYMENT_CARD: "creditCard",
+  AUTH_SECRET: "secret",
 };
 
 // ---------------------------------------------------------------------------
@@ -100,6 +97,29 @@ export interface BertNerDetectorConfig {
   logger?: Logger;
   /** Optional cache directory for downloaded models. */
   cacheDir?: string;
+  /** Weights to load, e.g. "q8" for `model_quantized.onnx`. Default: "fp32". */
+  dtype?: NerDtype;
+}
+
+const NER_DTYPES = ["fp32", "fp16", "q8", "q4", "q4f16"] as const;
+export type NerDtype = (typeof NER_DTYPES)[number];
+
+/**
+ * Reads `PII_NER_MODEL`: one or more models, separated by commas, each with an
+ * optional `:dtype`. Without a value, the default model.
+ */
+export function parseNerModels(value?: string): Array<{ model?: string; dtype?: NerDtype }> {
+  const models = (value ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "")
+    .map((entry) => {
+      const dtype = NER_DTYPES.find((candidate) => entry.endsWith(`:${candidate}`));
+      return dtype === undefined
+        ? { model: entry }
+        : { model: entry.slice(0, -dtype.length - 1), dtype };
+    });
+  return models.length > 0 ? models : [{}];
 }
 
 // Must be an ONNX-converted model (transformers.js cannot load raw PyTorch
@@ -109,98 +129,204 @@ const DEFAULT_MODEL = "Xenova/bert-base-multilingual-cased-ner-hrl";
 const DEFAULT_CONFIDENCE = 0.75;
 
 // ---------------------------------------------------------------------------
-// Aggregation + offset reconstruction (pure)
+// Alignment: tokens → character positions (pure)
 // ---------------------------------------------------------------------------
 
-interface EntityGroup {
-  type: PiiType;
-  /** Word pieces (with "##" stripped), in order. */
-  words: string[];
-}
+/** WordPiece's token for a whole word that it cannot spell. */
+const WORDPIECE_UNKNOWN = "[UNK]";
+/** SentencePiece's token for unknown characters, and its byte-wise spelling of them. */
+const CHARACTER_UNKNOWN = /^(?:<unk>|<0x[0-9A-F]{2}>)$/;
+/** SentencePiece's sign for a space. */
+const SPACE_SIGN = "\u2581";
+/** Invisible characters that a tokenizer may or may not drop. */
+const DROPPED = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\s\uFFFD]/u;
+/** BERT cuts words at these: ASCII signs, punctuation, and every CJK ideograph. */
+const WORDPIECE_SINGLE = /[!-/:-@[-`{-~\p{P}\p{Script=Han}]/u;
 
-/** Splits a BIO label into its prefix ("B"/"I"/"") and bare type ("PER"). */
-function splitBioLabel(label: string): { prefix: string; type: string } {
-  const dash = label.indexOf("-");
-  if (dash === -1) return { prefix: "", type: label };
-  return { prefix: label.slice(0, dash), type: label.slice(dash + 1) };
+/**
+ * Tokenizers normalize differently (accents, compatibility forms, case, invisible
+ * characters). Text and tokens are both reduced to the same bare form, character
+ * by character, and in that form they must agree.
+ */
+function bareForm(value: string): string {
+  let bare = "";
+  for (const char of value) {
+    for (const part of char.normalize("NFKD")) {
+      if (!DROPPED.test(part) && !/\p{M}/u.test(part)) bare += part.toLowerCase();
+    }
+  }
+  return bare;
 }
 
 /**
- * Aggregates the raw per-token NER stream into whole entities. A `B-` token (or
- * a type change, or a first `I-`) starts a new group; a same-type `I-` token,
- * or any `##` subword continuation, extends the current group. Tokens below the
- * confidence threshold, or whose type is not a PII type, end the current group.
+ * The bare form of a text without the characters in `skip`, with the original
+ * [start, end) of every unit in it.
  */
-function aggregateEntities(
+function bareText(text: string, skip: string): { bare: string; starts: number[]; ends: number[] } {
+  let bare = "";
+  const starts: number[] = [];
+  const ends: number[] = [];
+  let at = 0;
+  for (const char of text) {
+    const reduced = char === skip ? "" : bareForm(char);
+    const end = at + char.length;
+    bare += reduced;
+    for (let i = 0; i < reduced.length; i += 1) {
+      starts.push(at);
+      ends.push(end);
+    }
+    // A combining mark belongs to the letter it follows.
+    if (
+      ends.at(-1) === at &&
+      /^\p{M}$/u.test(char) &&
+      !WORDPIECE_SINGLE.test(charBefore(text, at))
+    ) {
+      ends[ends.length - 1] = end;
+    }
+    at = end;
+  }
+  return { bare, starts, ends };
+}
+
+/** The end of the word that starts at or after `from`, cut the way BERT does. */
+function wordpieceWordEnd(text: string, from: number): number {
+  let at = from;
+  while (at < text.length && DROPPED.test(charAt(text, at))) at += charAt(text, at).length;
+  if (text.startsWith(WORDPIECE_UNKNOWN, at)) return at + WORDPIECE_UNKNOWN.length;
+  if (WORDPIECE_SINGLE.test(charAt(text, at))) return at + charAt(text, at).length;
+  while (at < text.length) {
+    const char = charAt(text, at);
+    if (/[\t\n\r\p{Z}]/u.test(char) || WORDPIECE_SINGLE.test(char)) break;
+    at += char.length;
+  }
+  return at;
+}
+
+interface Span {
+  start: number;
+  end: number;
+}
+
+/** Thrown when tokens and text do not fit together. Never contains text. */
+export class NerAlignmentError extends Error {
+  constructor(tokenIndex: number) {
+    super(`NER tokens do not match the text (at token ${tokenIndex})`);
+    this.name = "NerAlignmentError";
+  }
+}
+
+/**
+ * Finds the position of every token by walking the text once. The result has one
+ * entry per token, `undefined` for tokens without visible characters.
+ *
+ * @throws NerAlignmentError when a token does not fit or text is left over, for
+ *         example because the model cut the input off.
+ */
+export function alignTokens(
   tokens: readonly NerToken[],
-  confidence: number,
-): EntityGroup[] {
-  const groups: EntityGroup[] = [];
-  let current: EntityGroup | undefined;
-
-  for (const tok of tokens) {
-    const isContinuation = tok.word.startsWith("##");
-    const cleanWord = isContinuation ? tok.word.slice(2) : tok.word;
-
-    if (tok.score < confidence) {
-      current = undefined;
-      continue;
-    }
-    const { prefix, type } = splitBioLabel(tok.entity);
-    const piiType = ENTITY_TYPE_TO_PII[type.toUpperCase()];
-    if (piiType === undefined) {
-      current = undefined;
-      continue;
-    }
-
-    const extendsCurrent =
-      current !== undefined &&
-      current.type === piiType &&
-      (prefix === "I" || isContinuation);
-
-    if (extendsCurrent && current !== undefined) {
-      current.words.push(cleanWord);
-    } else {
-      current = { type: piiType, words: [cleanWord] };
-      groups.push(current);
-    }
-  }
-
-  return groups;
-}
-
-/**
- * Reconstructs the character span of an entity by locating its word pieces in
- * `text` sequentially from `fromIndex` (case-sensitive first, then
- * case-insensitive). Returns the [start, end) covering the first word's start
- * to the last word's end, or null when any piece cannot be located.
- */
-function locateEntity(
   text: string,
-  words: readonly string[],
-  fromIndex: number,
-): { start: number; end: number } | null {
-  const lowerText = text.toLowerCase();
-  let cursor = fromIndex;
-  let start = -1;
-  let end = -1;
+): Array<Span | undefined> {
+  // SentencePiece writes a space as "\u2581" and spells "##" out. WordPiece uses
+  // "##" only to mark a continuation.
+  const sentencePiece = tokens.some(({ word }) => word.includes(SPACE_SIGN));
+  const { bare, starts, ends } = bareText(text, sentencePiece ? SPACE_SIGN : "");
+  const spans: Array<Span | undefined> = tokens.map(() => undefined);
+  const place = (index: number, from: number, to: number): void => {
+    const start = starts[from];
+    const end = ends[to - 1];
+    if (to > from && start !== undefined && end !== undefined) spans[index] = { start, end };
+  };
+  /** Next unread unit of `bare`, and the end of the last read word in `text`. */
+  let cursor = 0;
+  let textEnd = 0;
+  /** Unknown characters end where the next known token begins. */
+  let unknown: number[] = [];
+  const closeUnknown = (to: number): void => {
+    for (const index of unknown) place(index, cursor, to);
+    unknown = [];
+  };
 
-  for (const word of words) {
-    if (word.length === 0) continue;
-    let idx = text.indexOf(word, cursor);
-    if (idx === -1) idx = lowerText.indexOf(word.toLowerCase(), cursor);
-    if (idx === -1) return null;
-    if (start === -1) start = idx;
-    end = idx + word.length;
-    cursor = end;
+  for (const [index, token] of tokens.entries()) {
+    const word = sentencePiece
+      ? token.word.replaceAll(SPACE_SIGN, "")
+      : token.word.replace(/^##/, "");
+    if (word === WORDPIECE_UNKNOWN) {
+      textEnd = wordpieceWordEnd(text, textEnd);
+      const from = cursor;
+      while (cursor < bare.length && (starts[cursor] ?? 0) < textEnd) cursor += 1;
+      place(index, from, cursor);
+      continue;
+    }
+    if (CHARACTER_UNKNOWN.test(word) && !bare.startsWith(bareForm(word), cursor)) {
+      unknown.push(index);
+      continue;
+    }
+    const piece = bareForm(word);
+    if (piece === "") {
+      // A lone combining mark: nothing to report, but the text behind it comes next.
+      const found = text.indexOf(word, textEnd);
+      if (found !== -1 && bareForm(text.slice(textEnd, found)) === "") textEnd = found + word.length;
+      continue;
+    }
+    const at = unknown.length > 0 ? bare.indexOf(piece, cursor) : cursor;
+    if (at === -1 || !bare.startsWith(piece, at)) throw new NerAlignmentError(index);
+    closeUnknown(at);
+    cursor = at + piece.length;
+    place(index, at, cursor);
+    textEnd = ends[cursor - 1] ?? textEnd;
   }
+  if (unknown.length > 0) {
+    closeUnknown(bare.length);
+    cursor = bare.length;
+  }
+  if (cursor !== bare.length) throw new NerAlignmentError(tokens.length);
+  return spans;
+}
 
-  return start === -1 ? null : { start, end };
+// ---------------------------------------------------------------------------
+// Aggregation: labelled tokens → entities (pure)
+// ---------------------------------------------------------------------------
+
+/** Splits a label into its prefix ("B"/"I"/"E"/"S"/"") and bare type ("PER"). */
+function splitLabel(label: string): { prefix: string; type: string } {
+  const match = /^([BIES])-(.*)$/.exec(label);
+  return match === null
+    ? { prefix: "", type: label }
+    : { prefix: match[1] ?? "", type: match[2] ?? "" };
+}
+
+const WORD_CHAR = /[\p{L}\p{N}\p{M}\p{Cf}]/u;
+
+/** Widens a span to whole words, so that no piece of a name stays behind. */
+function widenToWords(text: string, span: Span): Span {
+  let { start, end } = span;
+  if (WORD_CHAR.test(charAt(text, start))) {
+    while (start > 0 && WORD_CHAR.test(charBefore(text, start))) {
+      start -= charBefore(text, start).length;
+    }
+  }
+  if (WORD_CHAR.test(charBefore(text, end))) {
+    while (end < text.length && WORD_CHAR.test(charAt(text, end))) {
+      end += charAt(text, end).length;
+    }
+  }
+  return { start, end };
+}
+
+function charAt(text: string, at: number): string {
+  const code = text.codePointAt(at);
+  return code === undefined ? "" : String.fromCodePoint(code);
+}
+
+function charBefore(text: string, at: number): string {
+  const low = text.charCodeAt(at - 1);
+  return low >= 0xdc00 && low <= 0xdfff && at > 1 ? text.slice(at - 2, at) : text.charAt(at - 1);
 }
 
 /**
- * Pure transform: raw NER tokens → PII spans with reconstructed offsets.
- * Exported for unit testing without a live model.
+ * Pure transform: all tokens of a text with their labels → PII spans.
+ * Consecutive tokens of one type form one entity until a `B-`/`S-` label, an
+ * uncertain token or another type. Every entity is widened to whole words.
  */
 export function nerTokensToMatches(
   tokens: readonly NerToken[],
@@ -208,27 +334,32 @@ export function nerTokensToMatches(
   confidence: number,
   types?: readonly PiiType[],
 ): PiiMatch[] {
-  const typeFilter =
-    types !== undefined && types.length > 0 ? new Set(types) : undefined;
+  const wanted = types !== undefined && types.length > 0 ? new Set(types) : undefined;
+  const spans = alignTokens(tokens, text);
+  const found: PiiMatch[] = [];
+  let open: PiiMatch | undefined;
 
-  const groups = aggregateEntities(tokens, confidence);
-  const matches: PiiMatch[] = [];
-  let searchFrom = 0;
-
-  for (const group of groups) {
-    if (typeFilter !== undefined && !typeFilter.has(group.type)) continue;
-    const span = locateEntity(text, group.words, searchFrom);
-    if (span === null) continue; // could not map back to text → drop
-    matches.push({
-      type: group.type,
-      value: text.slice(span.start, span.end),
-      start: span.start,
-      end: span.end,
-    });
-    searchFrom = span.end;
+  for (const [index, token] of tokens.entries()) {
+    const span = spans[index];
+    if (span === undefined) continue;
+    const { prefix, type } = splitLabel(token.entity);
+    const piiType = ENTITY_TYPE_TO_PII[type.toUpperCase()];
+    if (token.score < confidence || piiType === undefined || wanted?.has(piiType) === false) {
+      open = undefined;
+      continue;
+    }
+    const starts = prefix === "B" || prefix === "S" || prefix === "";
+    if (open !== undefined && open.type === piiType && !starts) {
+      open.end = span.end;
+    } else {
+      open = { type: piiType, value: "", ...span };
+      found.push(open);
+    }
   }
-
-  return matches;
+  return mergeOverlapping(
+    found.map((m) => ({ ...m, ...widenToWords(text, m) })),
+    text,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -272,7 +403,7 @@ export async function detectInWindows(
         ? text.length
         : cutAtWhitespace(text, limit, limit - WINDOW_OVERLAP_CHARS / 2);
     const part = text.slice(start, end);
-    const tokens = await pipe(part, { ignore_labels: ["O"] });
+    const tokens = await pipe(part);
     for (const m of nerTokensToMatches(tokens, part, confidence, types)) {
       found.push({ ...m, start: m.start + start, end: m.end + start });
     }
@@ -283,17 +414,19 @@ export async function detectInWindows(
       end - WINDOW_OVERLAP_CHARS * 2,
     );
   }
-  return mergeWindowMatches(found, text);
+  return mergeOverlapping(found, text);
 }
 
 /**
  * Two windows report an entity in their overlap twice, and one of them may have
- * seen only a part of it. Overlapping spans become one that covers both, with
- * the type of the longer one, so no part of a value is left in the text.
+ * seen only a part of it. Two entities can also share a word. Overlapping spans
+ * become one that covers both, with the type of the longer one, so no part of a
+ * value is left in the text.
  */
-function mergeWindowMatches(found: PiiMatch[], text: string): PiiMatch[] {
+function mergeOverlapping(found: PiiMatch[], text: string): PiiMatch[] {
   const merged: PiiMatch[] = [];
-  for (const m of [...found].sort((a, b) => a.start - b.start || b.end - a.end)) {
+  for (const span of [...found].sort((a, b) => a.start - b.start || b.end - a.end)) {
+    const m = { ...span, value: text.slice(span.start, span.end) };
     const last = merged.at(-1);
     if (last === undefined || m.start >= last.end) {
       merged.push(m);
@@ -326,6 +459,50 @@ export function inferenceThreads(available: number = availableParallelism()): nu
   return Math.min(MAX_INFERENCE_THREADS, Math.max(1, Math.floor(available)));
 }
 
+/** The parts of a loaded transformers.js pipeline that are used here. */
+interface LoadedModel {
+  tokenizer: ((text: string) => unknown) & {
+    tokenize(text: string, options: { add_special_tokens: boolean }): string[];
+  };
+  model: ((inputs: unknown) => Promise<{ logits: { dims: number[]; data: ArrayLike<number> } }>) & {
+    config: { id2label: Record<string, string> };
+  };
+}
+
+/** Model tokens that stand for no text. Unknown tokens do, and are kept. */
+const STRUCTURE_TOKENS = new Set(["[CLS]", "[SEP]", "[PAD]", "<s>", "</s>", "<pad>", "<bos>", "<eos>"]);
+
+/** Runs the model and labels every token, including the unknown ones. */
+export function labelTokens({ tokenizer, model }: LoadedModel): NerPipeline {
+  return async (text) => {
+    const pieces = tokenizer.tokenize(text, { add_special_tokens: true });
+    const { logits } = await model(tokenizer(text));
+    const [, count = 0, labels = 0] = logits.dims;
+    if (count !== pieces.length) throw new NerAlignmentError(Math.min(count, pieces.length));
+    const tokens: NerToken[] = [];
+    for (const [index, word] of pieces.entries()) {
+      // Only the first and the last token can be structure; elsewhere it is text.
+      if ((index === 0 || index === count - 1) && STRUCTURE_TOKENS.has(word)) continue;
+      let best = 0;
+      let top = Number.NEGATIVE_INFINITY;
+      for (let label = 0; label < labels; label += 1) {
+        const value = logits.data[index * labels + label] ?? Number.NaN;
+        if (Number.isNaN(value)) throw new Error("NER model returned no usable scores");
+        if (value > top) {
+          top = value;
+          best = label;
+        }
+      }
+      let sum = 0;
+      for (let label = 0; label < labels; label += 1) {
+        sum += Math.exp((logits.data[index * labels + label] ?? 0) - top);
+      }
+      tokens.push({ entity: model.config.id2label[best] ?? "O", score: 1 / sum, word });
+    }
+    return tokens;
+  };
+}
+
 /**
  * In-process BERT-NER detector using transformers.js (ONNX Runtime).
  * Lazy-loads the model on first invocation; a load failure throws so the
@@ -341,12 +518,14 @@ export class BertNerDetector implements PiiDetector {
   private readonly confidence: number;
   private readonly logger?: Logger;
   private readonly cacheDir?: string;
+  private readonly dtype: NerDtype;
 
   constructor(config?: BertNerDetectorConfig) {
     this.modelId = config?.model ?? DEFAULT_MODEL;
     this.confidence = config?.confidenceThreshold ?? DEFAULT_CONFIDENCE;
     this.logger = config?.logger;
     this.cacheDir = config?.cacheDir;
+    this.dtype = config?.dtype ?? "fp32";
     this.name = `ner:${this.modelId.split("/").pop() ?? "bert"}`;
   }
 
@@ -390,13 +569,16 @@ export class BertNerDetector implements PiiDetector {
 
       const built = await pipeline("token-classification", this.modelId, {
         ...(this.cacheDir !== undefined ? { cache_dir: this.cacheDir } : {}),
+        dtype: this.dtype,
         session_options: { intraOpNumThreads: inferenceThreads(), interOpNumThreads: 1 },
       });
 
+      const pipe = labelTokens(built as unknown as LoadedModel);
+      // A tokenizer this file cannot align would fail on every text: say so once, at load.
+      await detectInWindows(pipe, "Frau Müller wohnt in Köln.", this.confidence);
+
       this.logger?.info("BERT-NER model loaded successfully", { model: this.modelId });
-      // The pipeline instance is callable; narrow it to the token-classification
-      // shape we verified at runtime (single string in → NerToken[] out).
-      return built as unknown as NerPipeline;
+      return pipe;
     } catch (err) {
       this.logger?.error(
         "Failed to load BERT-NER model — NER detection unavailable for this replica",
