@@ -296,6 +296,52 @@ jobs:
         if: matrix.workspace == '@atf/runtime'
         run: bun run coverage:security
 
+  # Which personal values would reach the model provider in clear text? Runs the
+  # real detectors over scripts/eval/pii-set; bun test cannot, because the native
+  # model runtime crashes it. Both models are pinned to a revision.
+  pii-leaks:
+    name: PII leak gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      XENOVA_NER: Xenova/bert-base-multilingual-cased-ner-hrl/resolve/263e82c06569c8c2ac46238a7ae5107598934234
+      BARDSAI_NER: bardsai/eu-pii-anonimization-multilang/resolve/ce15d8ff8bf2161ab0c04f3346ff951f5dae72d4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile
+      - name: Cache the models
+        id: models
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ner-models
+          key: ner-${{ env.XENOVA_NER }}-${{ env.BARDSAI_NER }}
+      - name: Download the models
+        if: steps.models.outputs.cache-hit != 'true'
+        run: |
+          fetch() {
+            for file in config.json tokenizer.json tokenizer_config.json "onnx/$3"; do
+              curl --fail --location --silent --show-error --retry 3 --create-dirs \
+                --output "$HOME/ner-models/$1/$file" "https://huggingface.co/$2/$file"
+            done
+          }
+          fetch base "$XENOVA_NER" model.onnx
+          fetch second "$BARDSAI_NER" model_quantized.onnx
+      # The limits are the measured values of docs/BENCHMARKS.md plus one value.
+      - name: Default model
+        run: >-
+          PII_DETECTORS=regex,ner PII_NER_MODEL="$HOME/ner-models/base"
+          bun run --filter @atf/runtime eval:pii-leaks --max-leaks 11 --max-overmask 0.05
+      - name: Two models
+        run: >-
+          PII_DETECTORS=regex,ner PII_NER_CONFIDENCE=0.5
+          PII_NER_MODEL="$HOME/ner-models/base,$HOME/ner-models/second:q8"
+          bun run --filter @atf/runtime eval:pii-leaks --max-leaks 2 --max-overmask 0.07
+
   # ADR 0064 promises a gVisor isolation tier (SANDBOX_ISOLATION=gvisor), but
   # every other lane runs without runsc, so the tier's integration test skipped
   # everywhere and the promise was never executed. This job installs runsc from
@@ -495,9 +541,11 @@ jobs:
           for package in identity-contract transaction-contract evidence-contract \
                          schema-compatibility contract-adapter extract-contract \
                          security-kit erasure-contract observability \
-                         canonical-json mcp-2026; do
+                         canonical-json mcp-2026 agent-receipts; do
             bun run --filter "@atf/$package" test
           done
+      - name: Agent receipt vectors are what the generator writes
+        run: bun run --filter @atf/agent-receipts vectors:check
       # The egress-blockade property and the client TLS test also run under
       # Node, which strips TypeScript types itself.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7

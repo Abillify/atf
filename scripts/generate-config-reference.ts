@@ -968,6 +968,25 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
     "Claims copied into transaction tokens as scopes",
   "Runtime:AGENT_TRANSACTION_ENFORCEMENT":
     "Agent transaction protocol per MCP call: `off`, `optional` or `required` (a server that does not advertise it fails the call)",
+  "Runtime:AGENT_TRANSACTION_ACTION_PROOF":
+    "`true`: transaction tokens state the origin of every argument and the flow's information-flow verdict (experimental, ADR 0082). Default off",
+  "Runtime:AGENT_CHAIN_ENABLED":
+    "`true`: agents that call agents over MCP share one budget (experimental, ADR 0085). Needs transaction signing and at least one AGENT_CHAIN_MAX_* limit",
+  "Runtime:AGENT_CHAIN_MAX_TOKENS": "Tokens of a chain that starts here",
+  "Runtime:AGENT_CHAIN_MAX_TOOL_CALLS": "Tool calls of a chain that starts here",
+  "Runtime:AGENT_CHAIN_MAX_WALL_MS": "Time a chain that starts here may take, in ms",
+  "Runtime:AGENT_CHAIN_MAX_DEPTH":
+    "How many agents deep a chain may go, 0 to 16. Default 3",
+  "Runtime:AGENT_CHAIN_SHARE":
+    "Share of the remaining budget one call to an agent may take along, above 0 to 1. Default 0.5",
+  "Runtime:AGENT_CHAIN_TRUSTED_ISSUERS":
+    "SECURITY: JSON object of token issuer (AGENT_TRANSACTION_ISSUER of the peer) to the URL of its `/.well-known/atf-transaction-jwks.json`. Chains of other issuers are refused",
+  "Runtime:BEHAVIOUR_MONITOR":
+    "`off` (default), `observe` (report unusual tool use of a flow) or `approve` (also ask for approval of write tools from there on) (experimental, ADR 0085)",
+  "Runtime:BEHAVIOUR_FALSE_ALARM_RATE":
+    "Share of normal runs that may raise an alarm. Default 0.02, which needs 149 learned runs per flow",
+  "Runtime:BEHAVIOUR_BASELINE_FILE":
+    "Reviewed baseline from `GET /monitoring/behaviour?baseline=true`; without it every replica learns for itself",
   "Runtime:TRANSACTION_TOKEN_BINDING":
     "SECURITY: sender constraint on minted transaction tokens (ADR 0070): `mtls` binds `cnf.x5t#S256` (needs TLS_CLIENT_CERT_FILE), `dpop` binds `cnf.jkt` of a process-local key pair, `none` mints plain bearer tokens. Unset = implicit: mTLS when TLS_CLIENT_CERT_FILE is set, DPoP otherwise. The production check warns on `none` with tenant isolation",
   "Runtime:ROCKETCHAT_CONNECT_OIDC_ISSUER":

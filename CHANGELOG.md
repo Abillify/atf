@@ -18,8 +18,50 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Agent receipts after two IETF drafts** (experimental, ADR 0081): the package
+  `@atf/agent-receipts` issues and verifies draft-noa-scitt-ai-agent-receipt-01 and
+  draft-farley-acta-signed-receipts-04, with test vectors. This package is under Apache-2.0. The Runtime exports them at
+  `GET /v1/receipts/{id}/agent-receipts?format=noa|acta`, keys at `/.well-known/acta-keys.json`.
+- **Action proofs** (experimental, ADR 0082): with `AGENT_TRANSACTION_ACTION_PROOF` a transaction
+  token states where each argument comes from. A Gate policy rule can demand that with
+  `requireActionProof`. Contract `@atf/transaction-contract` 1.3.0 (additive).
+- **Calibrated grounding bound** (experimental, ADR 0083): `eval:grounding-calibration` and
+  `GROUNDEDNESS_CALIBRATION_FILE` replace the guessed abstention threshold by one with a stated error
+  bound, which the decision receipt names.
+- **Budget for agent chains** (experimental, ADR 0085): with `AGENT_CHAIN_ENABLED` agents that call
+  agents over MCP share one budget. MCP servers: `agentChain: true`; Gate tools: `forwardAgentChain`.
+- **Behaviour monitor** (experimental, ADR 0085): `BEHAVIOUR_MONITOR` learns the tool use of each flow
+  and reports unusual runs, or has their write calls approved. `GET /monitoring/behaviour`.
+- **Measured PII protection**: `eval:pii-leaks` counts the values that would reach a model in clear
+  text. `PII_NER_MODEL` accepts several models; a value that any of them finds is replaced.
+- **Adaptive agent-security benchmark** (ADR 0084): `scripts/agent-security-adaptive.ts` changes its
+  attack until it works or the budget is used up.
+
+### Changed
+
+- **Runtime**: tool programs (code mode) issue transaction tokens like other tool calls.
+  `AGENT_TRANSACTION_MAX_TOOL_CALLS` therefore counts their calls too, and
+  `AGENT_TRANSACTION_ENFORCEMENT=required` applies to them.
+- **Runtime** (decision receipts): a tool call that a policy or a person stopped is marked `refused`.
+  Until now it looked like a call that failed.
+
+### Security
+
+- **Runtime** (PII vault, detector `ner`, ADR 0015): personal data could reach the model in clear text.
+  The detector searched the text for the pieces its model reported, so a hit inside another word
+  ("Max" in "Maximal") left the real name uncovered, and names with characters unknown to the model
+  were skipped. It now follows every token through the text, and a token that does not fit is an error
+  that `PII_DETECTOR_FAIL_MODE` decides. On our German test set 10 of 110 values leak instead of 29,
+  and 1 with a second model ([docs/BENCHMARKS.md](docs/BENCHMARKS.md#results-leaked-personal-data)).
+- **Runtime** (dataflow engine and argument policies): an untrusted value used as an object *key* passed
+  the origin check. Keys that are not plain field names are now judged like values.
+
 ### Fixed
 
+- **Runtime** (flow budgets): a `tool` node that reached a budget reported a failed tool. The run now
+  ends with `budget_exceeded`, and no transaction is left open.
 - **Control**: an operator token that expired while the tab was asleep is renewed before the next
   request. Until now every open panel sent the expired token once and showed a 401. Parallel
   requests share one renewal.

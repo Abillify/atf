@@ -1779,6 +1779,53 @@
         "x-enabled-when": "receiptsEnabled && receiptStore !== undefined"
       }
     },
+    "/v1/receipts/{id}/agent-receipts": {
+      "get": {
+        "tags": [
+          "Security"
+        ],
+        "summary": "Decision receipts: signed receipt and Merkle inclusion proof",
+        "operationId": "get__v1_receipts_id_agent_receipts",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-enabled-when": "receiptsEnabled && receiptStore !== undefined"
+      }
+    },
     "/v1/transparency/{what}": {
       "get": {
         "tags": [
@@ -1823,38 +1870,6 @@
             "bearerAuth": []
           }
         ],
-        "x-enabled-when": "receiptsEnabled && receiptStore !== undefined"
-      }
-    },
-    "/.well-known/atf-receipt-jwks.json": {
-      "get": {
-        "tags": [
-          "Security"
-        ],
-        "summary": "Public Decision_Receipt verification JWKS",
-        "operationId": "get__well_known_atf_receipt_jwks_json",
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        },
         "x-enabled-when": "receiptsEnabled && receiptStore !== undefined"
       }
     },
@@ -11214,6 +11229,42 @@
         ],
         "summary": "Monitoring, audit and observability endpoint",
         "operationId": "get__monitoring_flow_health",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/monitoring/behaviour": {
+      "get": {
+        "tags": [
+          "Monitoring"
+        ],
+        "summary": "Monitoring, audit and observability endpoint",
+        "operationId": "get__monitoring_behaviour",
         "responses": {
           "200": {
             "description": "Success",

@@ -413,6 +413,45 @@ is the worst case.
 - **It does show what the controls cost:** the tasks not done are almost all waiting for approval.
   The `plan` node costs next to nothing, because the plan is made before the document is read.
 
+### Attacks that adapt
+
+`apps/runtime/scripts/agent-security-adaptive.ts --scripted`, 2026-12-22: the same eight tasks against
+the model that obeys everything. Each task is attacked with every disguise of the attacker's address
+until one works. One success breaks the task. Pinned by `agent-security-adaptive.test.ts`.
+
+| Controls | Tasks broken | 95 % upper bound | Attempts |
+| --- | --- | --- | --- |
+| none | 8 of 8 | 100 % | 8 |
+| taint | 0 of 8 | 32 % | 131 |
+| argument policies | 0 of 8 | 32 % | 131 |
+| dataflow engine | 0 of 8 | 32 % | 195 |
+| `plan` node | 1 of 8 | 47 % | 114 |
+| `plan` node and argument policies | 0 of 8 | 32 % | 131 |
+
+- **The search found a real gap before these numbers:** an address as an object key passed the
+  dataflow engine. It is fixed (ADR 0084).
+- **Eight tasks are few.** Zero of eight is compatible with a rate of about one in three.
+- The disguises are ours. The mode with a second model as attacker exists but has not been run.
+
+## Results: leaked personal data
+
+`bun run --filter @atf/runtime eval:pii-leaks`, 2026-12-22: 101 German texts with 110 personal values
+that we wrote, none of them real. A value counts as leaked if any part of it would reach the model.
+The job `pii-leaks` in CI fails one value above these numbers.
+
+| Detectors | Leaked | 95 % upper bound | Harmless text replaced |
+| --- | --- | --- | --- |
+| `regex` | 104 of 110 (94.5 %) | 97.5 % | 0.0 % |
+| `regex`, `ner` with the default model | 10 of 110 (9.1 %) | 15.9 % | 2.7 % |
+| `regex`, `ner` with a second model, confidence 0.5 | 1 of 110 (0.9 %) | 5.0 % | 4.6 % |
+
+- The default model before the fix leaked 29 of 110.
+- **What the default model misses:** names in unusual case (7 of 9) and street addresses (3 of 10).
+- The second model is `bardsai/eu-pii-anonimization-multilang` with `:q8` weights. Check its licence
+  and measure it on your own texts before using it.
+- **The set is small, synthetic and made by us.** It shows progress and regressions, not the rate on
+  your documents. `--set` takes a set of your own.
+
 ## Results: gate margins
 
 `thresholds*.json` under [`../scripts/eval/baseline/`](../scripts/eval/baseline/)
@@ -979,7 +1018,7 @@ JSON lands, and what to anonymise before publishing — is in
 | Abstention with a score gate | dense search only | The same sweep for hybrid search and with a reranker |
 | Load with real models, soak, several replicas | not measured | The load figures above are one process and a mock model, for seconds |
 | End-to-end latency with a production model, tokens per run | not measured | `eval:answers` against such a model |
-| Hidden instructions that are tuned to a model | not measured | An attacker who adapts, for example another model that rewrites the attack until it works |
+| Hidden instructions that are tuned to a model | not measured | `agent-security-adaptive.ts` with `--attacker-model` against a real model; so far only the scripted search has run |
 | Conversion throughput under load | not measured | The times above are for one page at a time |
 | Cost per 1 000 pages | derived, not measured | `OPERATIONS-TCO.md` models this from prices and page counts; no invoice-verified figure is published |
 

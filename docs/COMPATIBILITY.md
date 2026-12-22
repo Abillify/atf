@@ -43,7 +43,7 @@ matrix (ADR 0066, open question).
 | `atf-extract` | `2.5.0` | 2.5.0 | 1.1.0 | search, extract |
 | `atf-identity-principal` | `1.1.0` | 1.2.0 | 1.0.0, 1.1.0 | runtime, gate |
 | `atf-mcp` | `2026-07-28` | 1.0.0 | — | runtime, search, gate |
-| `atf-transaction` | `1.0.0` | 1.2.0 | — | runtime, search, gate |
+| `atf-transaction` | `1.0.0` | 1.3.0 | — | runtime, search, gate |
 
 `Accepted` is the consumer-side tolerance a service declares for peer
 versions it can still read; it is the exception mechanism of ADR 0066
