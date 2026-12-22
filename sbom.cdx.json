@@ -46,7 +46,7 @@
       },
       {
         "name": "atf:bun-lock:sha256",
-        "value": "7f637425c14034e388877da15126cf9f43d67f400a9c628df582246560d4e381"
+        "value": "00f091a35435971fef34e3ea056088962842af8028ddcbf21d301dd514b5a665"
       },
       {
         "name": "atf:cargo-lock:sha256",

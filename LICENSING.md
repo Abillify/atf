@@ -6,7 +6,7 @@ ATF is **source-available** under the [Elastic License 2.0](LICENSE)
 (SPDX: `Elastic-2.0`). Every workspace in this repository declares
 `"license": "Elastic-2.0"`, with one exception: [`packages/agent-receipts`](packages/agent-receipts)
 is licensed under the [Apache License 2.0](packages/agent-receipts/LICENSE), so that others can build
-on it. The exception covers that directory only, not `@atf/security-kit`, which it imports.
+on it. The exception covers that directory only.
 
 ATF is **not** open source as defined by the Open Source Initiative, and this project does
 not describe itself as open source. It is fair-code: the source is public, most use is

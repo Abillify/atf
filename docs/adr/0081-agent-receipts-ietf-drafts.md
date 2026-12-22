@@ -22,8 +22,8 @@ its rules.
 ## Decision
 
 1. **A package of its own, `@atf/agent-receipts`**, issues and verifies both formats. It knows nothing
-   about ATF, so that others can use it and its vectors. It is licensed under Apache-2.0; its CBOR
-   code comes from `@atf/security-kit`, which stays under the Elastic License.
+   about ATF, so that others can use it and its vectors. It is licensed under Apache-2.0 and
+   has its own small CBOR reader, because `@atf/security-kit` stays under the Elastic License.
 2. **The decision receipt stays the source.** `GET /v1/receipts/{id}/agent-receipts?format=noa|acta`
    derives the chain of an execution's tool calls from the stored receipt and signs it on request.
    Ed25519 is deterministic, so every request returns the same bytes and nothing has to be stored.

@@ -12,8 +12,7 @@
  * from the verifier. The keys are public; never trust them.
  */
 
-import { cborEncode, cborMap, cborTagged, encodeSigStructure } from "@atf/security-kit/browser";
-import { importEd25519PrivateKeySeed } from "@atf/security-kit";
+import { CborTag, type CborValue, encodeCbor, sigStructure } from "../src/cbor.ts";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { type Json, type JsonObject, jcs, sha256, utf8 } from "../src/json.ts";
 import { createCheckpoint, createReceipt, type NoaReceipt, type NoaReceiptContent } from "../src/noa.ts";
@@ -25,7 +24,9 @@ const OUT = new URL("../vectors/noa/", import.meta.url);
 async function signer(kid: string, seedByte: number): Promise<ReceiptSigner & { jwk: JsonObject }> {
 	const seed = new Uint8Array(32);
 	seed[31] = seedByte;
-	const privateKey = await importEd25519PrivateKeySeed(seed);
+	// PKCS#8 around the bare seed (RFC 8410).
+	const pkcs8 = Uint8Array.fromHex(`302e020100300506032b657004220420${seed.toHex()}`);
+	const privateKey = await crypto.subtle.importKey("pkcs8", pkcs8, "Ed25519", true, ["sign"]);
 	const { x } = (await crypto.subtle.exportKey("jwk", privateKey)) as { x: string };
 	return { kid, privateKey, jwk: { kty: "OKP", crv: "Ed25519", kid, x } };
 }
@@ -171,7 +172,7 @@ function addGroupOrder(value: string): string {
 	return bytes.toBase64();
 }
 
-type Label = [number | string, Parameters<typeof cborEncode>[0]];
+type Label = [number | string, CborValue];
 
 /** Builds an envelope from its parts, right or wrong. */
 async function wrap(parts: {
@@ -185,17 +186,17 @@ async function wrap(parts: {
 }): Promise<string> {
 	const by = parts.by ?? agent;
 	const protectedBytes =
-		parts.protectedBytes ?? cborEncode(cborMap(parts.header ?? [[1, -19], [4, utf8(by.kid)]]));
+		parts.protectedBytes ?? encodeCbor(new Map<number | string, CborValue>(parts.header ?? [[1, -19], [4, utf8(by.kid)]]));
 	const payload = parts.payload === undefined ? utf8(goodText) : parts.payload;
-	const signed = encodeSigStructure(protectedBytes, parts.aad ?? new Uint8Array(), payload ?? new Uint8Array());
+	const signed = sigStructure(protectedBytes, parts.aad ?? new Uint8Array(), payload ?? new Uint8Array());
 	const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", by.privateKey, signed.slice()));
-	const message = [protectedBytes, cborMap(parts.unprotected ?? []), payload, signature];
-	return cborEncode(parts.tag === 0 ? message : cborTagged(parts.tag ?? 18, message)).toHex();
+	const message = [protectedBytes, new Map<number | string, CborValue>(parts.unprotected ?? []), payload, signature];
+	return encodeCbor(parts.tag === 0 ? message : new CborTag(parts.tag ?? 18, message)).toHex();
 }
 
 async function envelopeCases(): Promise<ReceiptCase[]> {
 	const kid: Label = [4, utf8(agent.kid)];
-	const claims = (sub: string): Label => [15, cborMap([[1, "https://issuer.example"], [2, sub]])];
+	const claims = (sub: string): Label => [15, new Map<number | string, CborValue>([[1, "https://issuer.example"], [2, sub]])];
 	const statement = { issuer: "https://issuer.example", contentType: "application/json" };
 	const ok = (extra: JsonObject = {}): JsonObject => ({ ...VALID, form: "enveloped", ...extra });
 	const envelope = (signature: string, kidBucket: string, wellFormed: boolean) => ({

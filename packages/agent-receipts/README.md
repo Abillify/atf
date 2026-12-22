@@ -7,9 +7,8 @@ Receipts for the actions of AI agents, after two Internet-Drafts:
 | `noa` | [draft-noa-scitt-ai-agent-receipt-01](https://datatracker.ietf.org/doc/draft-noa-scitt-ai-agent-receipt/) | closed JSON record with an Ed25519 signature, hash chain, signed checkpoint, COSE envelope (SCITT Signed Statement, RFC 9943) |
 | `acta` | [draft-farley-acta-signed-receipts-04](https://datatracker.ietf.org/doc/draft-farley-acta-signed-receipts/) | JSON envelope signed over JCS, links between receipts |
 
-The package issues and verifies both. It runs on WebCrypto and needs no server and no network; its only
-dependency is the CBOR code of `@atf/security-kit`. Both documents are drafts and may change. The
-package follows the versions named above, not later ones.
+The package issues and verifies both. It runs on WebCrypto and needs no server, no network and
+no other package. Both documents are drafts and may change. The package follows the versions named above, not later ones.
 
 ## Verify
 
@@ -79,13 +78,11 @@ The checks that a verifier is most likely to miss, and where they are:
 Ready: both roles of both profiles, vectors with an independent origin for ACTA, reports that follow
 the vocabulary of the drafts. Open, and not for code to decide:
 
-- **CBOR code.** `@atf/security-kit`, which the noa envelope uses, is under the Elastic License 2.0. Who
-  wants to use this package under Apache-2.0 alone has to replace that import (one in `src`, one in
-  `scripts`).
 - **Second implementation.** The noa vectors need a run by somebody else's verifier.
 - **Publication.** Nothing was submitted to the authors, the SCITT working group or a test suite.
 
 ## Licence
 
 This package is licensed under the [Apache License 2.0](LICENSE), unlike the rest of ATF, which is
-under the Elastic License 2.0. Its dependency `@atf/security-kit` keeps the Elastic License.
+under the Elastic License 2.0. It has no runtime
+dependencies.

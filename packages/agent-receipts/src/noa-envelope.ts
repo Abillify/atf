@@ -7,13 +7,13 @@
  */
 
 import {
+	type CborMap,
+	CborTag,
 	type CborValue,
-	cborDecode,
-	cborEncode,
-	cborMap,
-	cborTagged,
-	encodeSigStructure,
-} from "@atf/security-kit/browser";
+	decodeCbor,
+	encodeCbor,
+	sigStructure,
+} from "./cbor.ts";
 import type { Keyring } from "./keyring.ts";
 import { checkSignature, encodeRecord, type NoaReceipt, type SignatureResult } from "./noa.ts";
 import { type ReceiptSigner, sign } from "./signature.ts";
@@ -58,13 +58,13 @@ export async function envelopeReceipt(
 			[1, statement.issuer],
 			[2, receipt.scope.chain],
 		];
-		header.push([CWT_CLAIMS, cborMap(claims)]);
+		header.push([CWT_CLAIMS, new Map(claims)]);
 		if (statement.contentType !== undefined) header.push([CONTENT_TYPE, statement.contentType]);
 	}
-	const protectedBytes = cborEncode(cborMap(header));
+	const protectedBytes = encodeCbor(new Map(header));
 	const payload = encodeRecord(receipt);
-	const signature = await sign(signer, encodeSigStructure(protectedBytes, NO_AAD, payload));
-	return cborEncode(cborTagged(COSE_SIGN1_TAG, [protectedBytes, {}, payload, signature]));
+	const signature = await sign(signer, sigStructure(protectedBytes, NO_AAD, payload));
+	return encodeCbor(new CborTag(COSE_SIGN1_TAG, [protectedBytes, new Map(), payload, signature]));
 }
 
 /** What the envelope says and what of it was verified. */
@@ -83,16 +83,10 @@ export interface EnvelopeReport {
 	readonly unusable?: string;
 }
 
-type Header = ReadonlyMap<string | number, CborValue>;
+type Header = CborMap;
 
 function header(value: CborValue | undefined): Header | undefined {
-	if (typeof value !== "object" || value === null || value instanceof Uint8Array) return undefined;
-	if (Array.isArray(value) || ("tag" in value && typeof value.tag === "number")) return undefined;
-	return new Map(
-		"entries" in value && Array.isArray(value.entries)
-			? (value.entries as [string | number, CborValue][])
-			: Object.entries(value as Record<string, CborValue>),
-	);
+	return value instanceof Map ? value : undefined;
 }
 
 const same = (a: Uint8Array, b: Uint8Array): boolean =>
@@ -146,23 +140,22 @@ export interface OpenedEnvelope {
 export function openEnvelope(bytes: Uint8Array): OpenedEnvelope | string {
 	let message: CborValue;
 	try {
-		message = cborDecode(bytes);
+		message = decodeCbor(bytes);
 	} catch {
 		return "not deterministic CBOR";
 	}
-	const tagged = message as { tag?: unknown; value?: unknown } | null;
-	if (tagged?.tag !== COSE_SIGN1_TAG || !Array.isArray(tagged.value) || tagged.value.length !== 4) {
+	if (!(message instanceof CborTag) || message.tag !== COSE_SIGN1_TAG) return "not a tagged COSE_Sign1";
+	if (!Array.isArray(message.value) || message.value.length !== 4) {
 		return "not a tagged COSE_Sign1";
 	}
-	const [protectedBytes, unprotectedMap, payload, signature] = tagged.value as CborValue[];
+	const [protectedBytes, unprotectedMap, payload, signature] = message.value as CborValue[];
 	if (!(payload instanceof Uint8Array)) return "the payload is not attached";
 	if (!(protectedBytes instanceof Uint8Array) || !(signature instanceof Uint8Array)) {
 		return "not a COSE_Sign1";
 	}
 	let protectedHeader: Header | undefined;
 	try {
-		const value = cborDecode(protectedBytes);
-		if (same(cborEncode(value), protectedBytes)) protectedHeader = header(value);
+		protectedHeader = header(decodeCbor(protectedBytes, { sortedKeys: true }));
 	} catch {
 		// Reported below: the header is not deterministic CBOR.
 	}
@@ -181,7 +174,7 @@ export function openEnvelope(bytes: Uint8Array): OpenedEnvelope | string {
 	return {
 		payload,
 		async verify(chain, keys) {
-			const signed = encodeSigStructure(protectedBytes, NO_AAD, payload);
+			const signed = sigStructure(protectedBytes, NO_AAD, payload);
 			const { status, ...rest } = await checkSignature(keys.get(kid), signature, signed);
 			return {
 				signature: status,
