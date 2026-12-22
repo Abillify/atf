@@ -1,0 +1,3625 @@
+{
+	"draft": "draft-noa-scitt-ai-agent-receipt-01",
+	"cases": [
+		{
+			"name": "valid",
+			"section": "5",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-3",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 3,
+						"prevHash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636",
+						"hash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "+v4LZRCqFJ3QTPWTY8rqeDquBxyjRwOP7kamPLR+zye3vepfyvzF/KCXQKVuJX1NBVK4IwcYT6dSJlTv6EELAA=="
+					}
+				}
+			],
+			"expected": {
+				"outcome": "valid",
+				"conditions": [],
+				"tail": {
+					"state": "unanswered"
+				}
+			}
+		},
+		{
+			"name": "order-of-presentation",
+			"section": "5.1",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-3",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 3,
+						"prevHash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636",
+						"hash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "+v4LZRCqFJ3QTPWTY8rqeDquBxyjRwOP7kamPLR+zye3vepfyvzF/KCXQKVuJX1NBVK4IwcYT6dSJlTv6EELAA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				}
+			],
+			"expected": {
+				"outcome": "valid",
+				"conditions": [],
+				"tail": {
+					"state": "unanswered"
+				}
+			}
+		},
+		{
+			"name": "empty",
+			"section": "5.1",
+			"receipts": [],
+			"expected": {
+				"outcome": "broken",
+				"conditions": [
+					"chain-sequence-gap"
+				],
+				"tail": {
+					"state": "unanswered"
+				}
+			}
+		},
+		{
+			"name": "no-genesis",
+			"section": "5.1",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				}
+			],
+			"expected": {
+				"outcome": "broken",
+				"conditions": [
+					"chain-sequence-gap"
+				],
+				"tail": {
+					"state": "unanswered"
+				}
+			}
+		},
+		{
+			"name": "receipt-removed",
+			"section": "5.1",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-3",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 3,
+						"prevHash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636",
+						"hash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "+v4LZRCqFJ3QTPWTY8rqeDquBxyjRwOP7kamPLR+zye3vepfyvzF/KCXQKVuJX1NBVK4IwcYT6dSJlTv6EELAA=="
+					}
+				}
+			],
+			"expected": {
+				"outcome": "broken",
+				"conditions": [
+					"chain-sequence-gap"
+				],
+				"tail": {
+					"state": "unanswered"
+				}
+			}
+		},
+		{
+			"name": "identical-copy",
+			"section": "5.1",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				}
+			],
+			"expected": {
+				"outcome": "broken",
+				"conditions": [
+					"chain-sequence-duplicate"
+				],
+				"tail": {
+					"state": "unanswered"
+				}
+			}
+		},
+		{
+			"name": "fork",
+			"section": "5.1",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "fork",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:dd71367e62037acfc8597ad98109471e74cefff4546ec3ff60d082862a3154d3"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "TfdyI1YnzcJKACMAd0mt+jK9Nx23jo3i6Ebl2KkvovWiKFxweHDCzI5fsoSrmb4tUE67+bTYvnIqkirXTTrYDg=="
+					}
+				}
+			],
+			"expected": {
+				"outcome": "broken",
+				"conditions": [
+					"chain-sequence-duplicate"
+				],
+				"tail": {
+					"state": "unanswered"
+				}
+			}
+		},
+		{
+			"name": "link-broken",
+			"section": "5.1",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-3",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 3,
+						"prevHash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636",
+						"hash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "+v4LZRCqFJ3QTPWTY8rqeDquBxyjRwOP7kamPLR+zye3vepfyvzF/KCXQKVuJX1NBVK4IwcYT6dSJlTv6EELAA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 4,
+						"prevHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"hash": "sha256:2f4ebae2d124114cdeea3ba30f8f6ff44adb2e07b89e59024998c48218108f55"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "X93wq2wCevyfxIxWWBWk9c8t2l7/rWb5teD/XWJzJ2izNHD/O9xCvKxa0ca0F62GEEPiQb58nkEMunCmWekdBA=="
+					}
+				}
+			],
+			"expected": {
+				"outcome": "broken",
+				"conditions": [
+					"chain-link-broken"
+				],
+				"tail": {
+					"state": "unanswered"
+				}
+			}
+		},
+		{
+			"name": "two-chains",
+			"section": "5.1",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-3",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 3,
+						"prevHash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636",
+						"hash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "+v4LZRCqFJ3QTPWTY8rqeDquBxyjRwOP7kamPLR+zye3vepfyvzF/KCXQKVuJX1NBVK4IwcYT6dSJlTv6EELAA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"chain": "chain-b"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 4,
+						"prevHash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2",
+						"hash": "sha256:fbf8fe034f6cfd23288582b4c44658b75df6b9786d2b9ad3b738e46ea3754090"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "VIMD4+JxR4OWzcRoU24+uQXWfKh6V1/8AirsmGQigHDz12GrxScTs7CwkitmFrlX5/8MQenuyQBLGDUbva/NDg=="
+					}
+				}
+			],
+			"expected": {
+				"outcome": "broken",
+				"conditions": [
+					"chain-scope-mismatch",
+					"chain-sequence-gap"
+				],
+				"tail": {
+					"state": "unanswered"
+				}
+			}
+		},
+		{
+			"name": "tenant-changes-across-an-absence",
+			"section": "3.3",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-3",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 3,
+						"prevHash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636",
+						"hash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "+v4LZRCqFJ3QTPWTY8rqeDquBxyjRwOP7kamPLR+zye3vepfyvzF/KCXQKVuJX1NBVK4IwcYT6dSJlTv6EELAA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-4",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 4,
+						"prevHash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2",
+						"hash": "sha256:510e4b564ed9b129516cb201999d8b2e0e564836e16dc2ba107fb38270466e7e"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "JYMfi0E6/LDr43WLrQ2GYc4YZuJKnFplW0YPX3cFYZu/0uXccTq4AhXRtgLBm+8kJa5JFhCT18XlUFWBQq01AQ=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-5",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"chain": "chain-a",
+						"tenant": "t2"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 5,
+						"prevHash": "sha256:510e4b564ed9b129516cb201999d8b2e0e564836e16dc2ba107fb38270466e7e",
+						"hash": "sha256:ce43ee5bb8ac77df201d5c9f2affa49ea82e4d225040920f8a17c1cb69430523"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "uYCdjxq8DJoyaclZD/NVMu3QpNpF15uDGx7hKvYO+hQhZ1iXaqzpy05lDFuvO3QiHE+d61pPeDY3yhIeCYPIAw=="
+					}
+				}
+			],
+			"expected": {
+				"outcome": "broken",
+				"conditions": [
+					"chain-tenant-split"
+				],
+				"tail": {
+					"state": "unanswered"
+				}
+			}
+		},
+		{
+			"name": "tenant-resumes-after-an-absence",
+			"section": "3.3",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-3",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 3,
+						"prevHash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636",
+						"hash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "+v4LZRCqFJ3QTPWTY8rqeDquBxyjRwOP7kamPLR+zye3vepfyvzF/KCXQKVuJX1NBVK4IwcYT6dSJlTv6EELAA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-4",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 4,
+						"prevHash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2",
+						"hash": "sha256:510e4b564ed9b129516cb201999d8b2e0e564836e16dc2ba107fb38270466e7e"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "JYMfi0E6/LDr43WLrQ2GYc4YZuJKnFplW0YPX3cFYZu/0uXccTq4AhXRtgLBm+8kJa5JFhCT18XlUFWBQq01AQ=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-5",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 5,
+						"prevHash": "sha256:510e4b564ed9b129516cb201999d8b2e0e564836e16dc2ba107fb38270466e7e",
+						"hash": "sha256:e2f8245ebe0d8922cf04bc7c02b49e8b01231c4c073907b968d47a0e75e5aaf3"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "0bOi0EwtsbWEcJN5hW1JLvDhqW+wUB2rgSs8fND8tWwNbqz6fijuusxOxWQRq1/di3oJrJMjcHD31G6x4ElVAQ=="
+					}
+				}
+			],
+			"expected": {
+				"outcome": "valid",
+				"conditions": [],
+				"tail": {
+					"state": "unanswered"
+				}
+			}
+		},
+		{
+			"name": "key-changes",
+			"section": "5.1",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-3",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 3,
+						"prevHash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636",
+						"hash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "+v4LZRCqFJ3QTPWTY8rqeDquBxyjRwOP7kamPLR+zye3vepfyvzF/KCXQKVuJX1NBVK4IwcYT6dSJlTv6EELAA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-4",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 4,
+						"prevHash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2",
+						"hash": "sha256:bf81d0eb955022d39d261633d97ad27cffb0120fc1009fcf4520dc83124b91c7"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:2",
+						"value": "Rp6TcQqpQ6fOeD8GGTdDO+wispE4Mm9umduyVh2Hp1wQLlecTmUc3FhdY9K1hJtSAGx3VmAISfeXuyzAf2nDAg=="
+					}
+				}
+			],
+			"expected": {
+				"outcome": "broken",
+				"conditions": [
+					"chain-key-discontinuity"
+				],
+				"tail": {
+					"state": "unanswered"
+				}
+			}
+		},
+		{
+			"name": "second-agent",
+			"section": "5.1",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-3",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 3,
+						"prevHash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636",
+						"hash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "+v4LZRCqFJ3QTPWTY8rqeDquBxyjRwOP7kamPLR+zye3vepfyvzF/KCXQKVuJX1NBVK4IwcYT6dSJlTv6EELAA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-4",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-2",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 4,
+						"prevHash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2",
+						"hash": "sha256:edb00ff76adffc2b4cbd0d84e9c3e00e93375e0a1e2be1bef66921df875f8a9b"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:2",
+						"value": "j0I4HoYy7n+g6vOHzaSyZoj8EW1Qhv37AI6hY/ZztHX/RrAs+Al/QTNhgeTh7QXCOGVTjxEYHRLjlZ7y1XO3AA=="
+					}
+				}
+			],
+			"expected": {
+				"outcome": "valid",
+				"conditions": [],
+				"tail": {
+					"state": "unanswered"
+				}
+			}
+		},
+		{
+			"name": "checkpoint-at-head",
+			"section": "5.2",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-3",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 3,
+						"prevHash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636",
+						"hash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "+v4LZRCqFJ3QTPWTY8rqeDquBxyjRwOP7kamPLR+zye3vepfyvzF/KCXQKVuJX1NBVK4IwcYT6dSJlTv6EELAA=="
+					}
+				}
+			],
+			"checkpoint": {
+				"spec": "noa.checkpoint/0.1",
+				"chain": "chain-a",
+				"highestSeq": 3,
+				"headHash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2",
+				"ts": "2026-08-14T11:00:00Z",
+				"sig": {
+					"alg": "ed25519",
+					"kid": "test:agent:1",
+					"value": "33ckb1YtR9HzGhWCtLxfl85XETJRD5bvia6dTpWS1bWR0V+XiK+c8+fuZnfhy4A1rSgu/nVb8zz/Oq0+gC2BAg=="
+				}
+			},
+			"expected": {
+				"outcome": "valid",
+				"conditions": [],
+				"tail": {
+					"state": "answered",
+					"result": "consistent",
+					"coversAllAgents": true
+				}
+			}
+		},
+		{
+			"name": "checkpoint-is-older",
+			"section": "5.1",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-3",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 3,
+						"prevHash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636",
+						"hash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "+v4LZRCqFJ3QTPWTY8rqeDquBxyjRwOP7kamPLR+zye3vepfyvzF/KCXQKVuJX1NBVK4IwcYT6dSJlTv6EELAA=="
+					}
+				}
+			],
+			"checkpoint": {
+				"spec": "noa.checkpoint/0.1",
+				"chain": "chain-a",
+				"highestSeq": 1,
+				"headHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+				"ts": "2026-08-14T11:00:00Z",
+				"sig": {
+					"alg": "ed25519",
+					"kid": "test:agent:1",
+					"value": "aDppmwVcAWjMVmKiP7OyMQWjtjOk3cVe8I81ILYvRbGdbQvNIu492zst6YZCk0SoTuZhNeywaN6Aa1WyuU2PAw=="
+				}
+			},
+			"expected": {
+				"outcome": "valid",
+				"conditions": [],
+				"tail": {
+					"state": "answered",
+					"result": "extends"
+				}
+			}
+		},
+		{
+			"name": "tail-cut",
+			"section": "5.1",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				}
+			],
+			"checkpoint": {
+				"spec": "noa.checkpoint/0.1",
+				"chain": "chain-a",
+				"highestSeq": 3,
+				"headHash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2",
+				"ts": "2026-08-14T11:00:00Z",
+				"sig": {
+					"alg": "ed25519",
+					"kid": "test:agent:1",
+					"value": "33ckb1YtR9HzGhWCtLxfl85XETJRD5bvia6dTpWS1bWR0V+XiK+c8+fuZnfhy4A1rSgu/nVb8zz/Oq0+gC2BAg=="
+				}
+			},
+			"expected": {
+				"outcome": "valid",
+				"conditions": [],
+				"tail": {
+					"state": "answered",
+					"result": "checkpoint-head-conflict"
+				}
+			}
+		},
+		{
+			"name": "checkpoint-for-another-chain",
+			"section": "5.2",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-3",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 3,
+						"prevHash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636",
+						"hash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "+v4LZRCqFJ3QTPWTY8rqeDquBxyjRwOP7kamPLR+zye3vepfyvzF/KCXQKVuJX1NBVK4IwcYT6dSJlTv6EELAA=="
+					}
+				}
+			],
+			"checkpoint": {
+				"spec": "noa.checkpoint/0.1",
+				"chain": "chain-b",
+				"highestSeq": 4,
+				"headHash": "sha256:fbf8fe034f6cfd23288582b4c44658b75df6b9786d2b9ad3b738e46ea3754090",
+				"ts": "2026-08-14T11:00:00Z",
+				"sig": {
+					"alg": "ed25519",
+					"kid": "test:agent:1",
+					"value": "QrY5Sifklwd8j8lNtdk14tdhVDLgMAZKy0T0dSeYyspfI2ka1hcEg8b3AJurywYYBy/m91cEPCu5+ij2SwsAAQ=="
+				}
+			},
+			"expected": {
+				"outcome": "valid",
+				"conditions": [],
+				"tail": {
+					"state": "unusable",
+					"reason": "other-chain"
+				}
+			}
+		},
+		{
+			"name": "checkpoint-with-extra-member",
+			"section": "5.2",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-3",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 3,
+						"prevHash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636",
+						"hash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "+v4LZRCqFJ3QTPWTY8rqeDquBxyjRwOP7kamPLR+zye3vepfyvzF/KCXQKVuJX1NBVK4IwcYT6dSJlTv6EELAA=="
+					}
+				}
+			],
+			"checkpoint": {
+				"spec": "noa.checkpoint/0.1",
+				"chain": "chain-a",
+				"highestSeq": 3,
+				"headHash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2",
+				"ts": "2026-08-14T11:00:00Z",
+				"sig": {
+					"alg": "ed25519",
+					"kid": "test:agent:1",
+					"value": "33ckb1YtR9HzGhWCtLxfl85XETJRD5bvia6dTpWS1bWR0V+XiK+c8+fuZnfhy4A1rSgu/nVb8zz/Oq0+gC2BAg=="
+				},
+				"note": "x"
+			},
+			"expected": {
+				"outcome": "valid",
+				"conditions": [],
+				"tail": {
+					"state": "unusable",
+					"reason": "malformed"
+				}
+			}
+		},
+		{
+			"name": "checkpoint-altered",
+			"section": "5.1",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				}
+			],
+			"checkpoint": {
+				"spec": "noa.checkpoint/0.1",
+				"chain": "chain-a",
+				"highestSeq": 9,
+				"headHash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2",
+				"ts": "2026-08-14T11:00:00Z",
+				"sig": {
+					"alg": "ed25519",
+					"kid": "test:agent:1",
+					"value": "33ckb1YtR9HzGhWCtLxfl85XETJRD5bvia6dTpWS1bWR0V+XiK+c8+fuZnfhy4A1rSgu/nVb8zz/Oq0+gC2BAg=="
+				}
+			},
+			"expected": {
+				"outcome": "valid",
+				"conditions": [],
+				"tail": {
+					"state": "unusable",
+					"reason": "checkpoint-unverified"
+				}
+			}
+		},
+		{
+			"name": "checkpoint-by-unknown-key",
+			"section": "5.1",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-3",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 3,
+						"prevHash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636",
+						"hash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "+v4LZRCqFJ3QTPWTY8rqeDquBxyjRwOP7kamPLR+zye3vepfyvzF/KCXQKVuJX1NBVK4IwcYT6dSJlTv6EELAA=="
+					}
+				}
+			],
+			"checkpoint": {
+				"spec": "noa.checkpoint/0.1",
+				"chain": "chain-a",
+				"highestSeq": 3,
+				"headHash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2",
+				"ts": "2026-08-14T11:00:00Z",
+				"sig": {
+					"alg": "ed25519",
+					"kid": "test:unknown",
+					"value": "s0vw5TTik9ut+oav8I7hPAJFEaKZnwWTM+yAn2CvNHWOx9vck/0kPuFhMM+xR15v/SmEcAKoLFLZES2t93U1AQ=="
+				}
+			},
+			"expected": {
+				"outcome": "valid",
+				"conditions": [],
+				"tail": {
+					"state": "unusable",
+					"reason": "checkpoint-unverified"
+				}
+			}
+		},
+		{
+			"name": "checkpoint-by-another-trusted-key",
+			"section": "5.2",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-3",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 3,
+						"prevHash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636",
+						"hash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "+v4LZRCqFJ3QTPWTY8rqeDquBxyjRwOP7kamPLR+zye3vepfyvzF/KCXQKVuJX1NBVK4IwcYT6dSJlTv6EELAA=="
+					}
+				}
+			],
+			"checkpoint": {
+				"spec": "noa.checkpoint/0.1",
+				"chain": "chain-a",
+				"highestSeq": 3,
+				"headHash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2",
+				"ts": "2026-08-14T11:00:00Z",
+				"sig": {
+					"alg": "ed25519",
+					"kid": "test:agent:2",
+					"value": "nVWoIz6Q+1oE4D/xZyBnpyIdQfNmugfvSu6RBm/OTmDxcZVYTHvqx0Af9HGSC84rErUPNduXy/IsLbVIql8zBA=="
+				}
+			},
+			"manifest": {
+				"agent-1": [
+					"test:agent:1"
+				],
+				"agent-2": [
+					"test:agent:2"
+				]
+			},
+			"expected": {
+				"outcome": "valid",
+				"conditions": [],
+				"tail": {
+					"state": "unusable",
+					"reason": "untrusted"
+				}
+			}
+		},
+		{
+			"name": "checkpoint-on-a-shared-chain",
+			"section": "5.2",
+			"receipts": [
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-0",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 0,
+						"prevHash": null,
+						"hash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "681QhRj3Uqx1073C5tXM64My7PAe6FK/UQI5QfqC4+QcwUwFHBzWRuD4h50JvYl2C3Ze6OAPfTXwza0qCdysBw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-1",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 1,
+						"prevHash": "sha256:2124502f89c9dbf54e94a69955623c8919bf74b2a03bd06aa37f95ade908a8ff",
+						"hash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "LdRloV9s9Gj0z2Rv3ejmiTnLBIr85wdeFTPVaKEWf70w2v6aNWpHri+EDj/CKo2z0EqmsnrMVQpbRAEg3qj7Aw=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-2",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 2,
+						"prevHash": "sha256:fab3fbac417283013ea4322005339ccf56ae5786a042a8dfac44971c378240aa",
+						"hash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "4O7f1sdLfKFQGRYDKbmoekHnqfeqsaW7TBICxOoK6rfs+hnlnBxLYQl3y/1tcBI757piKPOhp5EGUc2OY0olDA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-3",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-1",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 3,
+						"prevHash": "sha256:6bbb1c72d6059b049b84cf6c6902933279f6e6da4e30e4bbd57492adcd17c636",
+						"hash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:1",
+						"value": "+v4LZRCqFJ3QTPWTY8rqeDquBxyjRwOP7kamPLR+zye3vepfyvzF/KCXQKVuJX1NBVK4IwcYT6dSJlTv6EELAA=="
+					}
+				},
+				{
+					"spec": "noa.receipt/0.1",
+					"id": "r-4",
+					"ts": "2026-08-14T10:00:00Z",
+					"scope": {
+						"tenant": "t1",
+						"chain": "chain-a"
+					},
+					"agent": {
+						"id": "agent-2",
+						"model": null,
+						"principal": "SERVICE"
+					},
+					"action": {
+						"id": "mail.send",
+						"canonical": "mail",
+						"riskClass": "HIGH",
+						"paramsHash": "sha256:abababababababababababababababababababababababababababababababab",
+						"reversible": false
+					},
+					"governance": {
+						"mode": "on",
+						"verdict": "ALLOWED",
+						"sandboxed": false,
+						"ruleId": "rule-1"
+					},
+					"chain": {
+						"seq": 4,
+						"prevHash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2",
+						"hash": "sha256:edb00ff76adffc2b4cbd0d84e9c3e00e93375e0a1e2be1bef66921df875f8a9b"
+					},
+					"sig": {
+						"alg": "ed25519",
+						"kid": "test:agent:2",
+						"value": "j0I4HoYy7n+g6vOHzaSyZoj8EW1Qhv37AI6hY/ZztHX/RrAs+Al/QTNhgeTh7QXCOGVTjxEYHRLjlZ7y1XO3AA=="
+					}
+				}
+			],
+			"checkpoint": {
+				"spec": "noa.checkpoint/0.1",
+				"chain": "chain-a",
+				"highestSeq": 3,
+				"headHash": "sha256:0e4be5eb2f2ab0666e9c61cabb17dd4e4957c2769424606e91697a46c78ee1e2",
+				"ts": "2026-08-14T11:00:00Z",
+				"sig": {
+					"alg": "ed25519",
+					"kid": "test:agent:1",
+					"value": "33ckb1YtR9HzGhWCtLxfl85XETJRD5bvia6dTpWS1bWR0V+XiK+c8+fuZnfhy4A1rSgu/nVb8zz/Oq0+gC2BAg=="
+				}
+			},
+			"manifest": {
+				"agent-1": [
+					"test:agent:1"
+				],
+				"agent-2": [
+					"test:agent:2"
+				]
+			},
+			"expected": {
+				"outcome": "valid",
+				"conditions": [],
+				"tail": {
+					"state": "answered",
+					"result": "extends",
+					"view": "agent-1",
+					"coversAllAgents": false
+				}
+			}
+		}
+	]
+}
