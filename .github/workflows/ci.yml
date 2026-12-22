@@ -34,36 +34,18 @@ jobs:
       - name: Assert exact checkout
         run: test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
 
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      # The rule and its Dependabot exception live in the script.
       - name: Verify contributor assignment acceptance trailers
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          failed=0
-          commits_file="$(mktemp)"
-          trap 'rm -f "$commits_file"' EXIT
-          git rev-list "$BASE_SHA..$HEAD_SHA" > "$commits_file"
-          test -s "$commits_file"
-          while IFS= read -r commit; do
-            trailers="$(git show -s --format=%B "$commit" | git interpret-trailers --parse)"
-            assignment_count="$(printf '%s\n' "$trailers" \
-              | grep -Ec '^ATF-Contributor-Assignment-Accepted:' || true)"
-            valid_count="$(printf '%s\n' "$trailers" \
-              | grep -Ec '^ATF-Contributor-Assignment-Accepted: 1\.0, [^ <>][^<>]* <[^ <>@]+@[^ <>@]+>$' || true)"
-            if [[ "$assignment_count" -ne 1 || "$valid_count" -ne 1 ]]; then
-              echo "Missing or invalid contributor assignment trailer on commit $commit." >&2
-              echo "Expected exactly: ATF-Contributor-Assignment-Accepted: 1.0, Full Name <name@example.com>" >&2
-              echo "The trailer records a separately executed Agreement 1.0; it does not execute the Agreement." >&2
-              failed=1
-            fi
-          done < "$commits_file"
-          test "$failed" -eq 0
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: bun run scripts/check-contributor-trailers.ts
 
       - name: Install
         run: bun install --frozen-lockfile
@@ -104,7 +86,12 @@ jobs:
       - name: Fetch crate archives for the inventory
         run: cargo fetch --locked --manifest-path apps/outpost-desktop/src-tauri/Cargo.toml
 
+      # Dependabot cannot regenerate the committed inventory, so its PRs skip the
+      # byte comparison here and in `supply-chain-workspace`. The inventory is
+      # still generated there. A push to main compares again, and a release
+      # needs a green main (CONTRIBUTING.md, "Dependency updates").
       - name: Third-party notices, SBOM, and license policy
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
         run: >-
           bun run supply-chain:check --inventory-root "$GITHUB_WORKSPACE"
           --output-dir "$GITHUB_WORKSPACE" --platform linux-x64 --assert-host-platform
@@ -185,6 +172,7 @@ jobs:
           bun run atf-verify:test
           bun run atf-verify:typecheck
           bun test ./scripts/check-flow-versions.test.ts
+          bun test ./scripts/check-contributor-trailers.test.ts
           bun test ./scripts/bun-lock-identities.test.ts
           # ADR 0074: the open-loop load runner (schedule, concurrency cap,
           # report) is tested against a streaming Bun.serve mock.
@@ -765,7 +753,7 @@ jobs:
           --git-sha "$GITHUB_SHA" --include-cargo
 
       - name: Check committed Linux reference byte-for-byte
-        if: matrix.platform == 'linux-x64'
+        if: matrix.platform == 'linux-x64' && github.event.pull_request.user.login != 'dependabot[bot]'
         run: >-
           bun run supply-chain:check --inventory-root "$GITHUB_WORKSPACE"
           --output-dir "$GITHUB_WORKSPACE" --platform linux-x64 --assert-host-platform
@@ -1428,7 +1416,7 @@ jobs:
         # repository the upload API rejects the file; the CRITICAL scan above
         # stays the hard gate.
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: trivy-${{ matrix.service }}.sarif
           category: trivy-image-${{ matrix.service }}
@@ -1544,7 +1532,7 @@ jobs:
         # repository the upload API rejects the file; the CRITICAL gate above
         # stays the hard gate.
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: osv.sarif
           category: osv-scanner-lockfiles
@@ -1616,7 +1604,7 @@ jobs:
         # repository the upload API rejects the file; the plain audit above
         # stays the hard gate.
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: zizmor.sarif
           category: zizmor-workflows
@@ -1652,7 +1640,7 @@ jobs:
       # per-language config file. `languages` and `build-mode` are inputs of
       # the init action — the repository-root action is only a failing stub.
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: none
@@ -1668,6 +1656,6 @@ jobs:
             libssl-dev
 
       - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
