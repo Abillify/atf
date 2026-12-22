@@ -298,7 +298,8 @@ jobs:
 
   # Which personal values would reach the model provider in clear text? Runs the
   # real detectors over scripts/eval/pii-set; bun test cannot, because the native
-  # model runtime crashes it. Both models are pinned to a revision.
+  # model runtime crashes it. Both models are pinned to a revision. Full weights,
+  # because the results of 8-bit weights depend on the CPU.
   pii-leaks:
     name: PII leak gate
     runs-on: ubuntu-latest
@@ -319,7 +320,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/ner-models
-          key: ner-${{ env.XENOVA_NER }}-${{ env.BARDSAI_NER }}
+          key: ner-fp32-${{ env.XENOVA_NER }}-${{ env.BARDSAI_NER }}
       - name: Download the models
         if: steps.models.outputs.cache-hit != 'true'
         run: |
@@ -330,7 +331,7 @@ jobs:
             done
           }
           fetch base "$XENOVA_NER" model.onnx
-          fetch second "$BARDSAI_NER" model_quantized.onnx
+          fetch second "$BARDSAI_NER" model.onnx
       # The limits are the measured values of docs/BENCHMARKS.md plus one value.
       - name: Default model
         run: >-
@@ -339,7 +340,7 @@ jobs:
       - name: Two models
         run: >-
           PII_DETECTORS=regex,ner PII_NER_CONFIDENCE=0.5
-          PII_NER_MODEL="$HOME/ner-models/base,$HOME/ner-models/second:q8"
+          PII_NER_MODEL="$HOME/ner-models/base,$HOME/ner-models/second"
           bun run --filter @atf/runtime eval:pii-leaks --max-leaks 2 --max-overmask 0.07
 
   # ADR 0064 promises a gVisor isolation tier (SANDBOX_ISOLATION=gvisor), but

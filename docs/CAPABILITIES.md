@@ -628,7 +628,8 @@ for their data. Only the request-scoped mapping is stored, encrypted, for restor
   organizations. An external detection service can be added
   (`PII_DETECTORS`, `PII_NER_MODEL`, `PII_REMOTE_ENDPOINT`). `PII_NER_MODEL` accepts several models,
   separated by commas; a value that any of them finds is replaced. That costs CPU time per model, so
-  check `PII_DETECTOR_TIMEOUT_MS`. Measure your setup with `eval:pii-leaks`; the default model misses
+  check `PII_DETECTOR_TIMEOUT_MS`. Measure your setup with `eval:pii-leaks` on
+  the hardware you deploy to, because 8-bit weights (`:q8`) give other results on other CPUs; the default model misses
   names written in lower case ([results](BENCHMARKS.md#results-leaked-personal-data)).
 - **Multimodal.** Images can be routed through a describe-and-detect path before they are
   forwarded (`PII_VAULT_MULTIMODAL_MODE`). With the default multimodal mode `off`, an

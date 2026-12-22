@@ -443,12 +443,14 @@ The job `pii-leaks` in CI fails one value above these numbers.
 | --- | --- | --- | --- |
 | `regex` | 104 of 110 (94.5 %) | 97.5 % | 0.0 % |
 | `regex`, `ner` with the default model | 10 of 110 (9.1 %) | 15.9 % | 2.7 % |
-| `regex`, `ner` with a second model, confidence 0.5 | 1 of 110 (0.9 %) | 5.0 % | 4.6 % |
+| `regex`, `ner` with a second model, confidence 0.5 | 1 of 110 (0.9 %) | 5.0 % | 4.8 % |
 
 - The default model before the fix leaked 29 of 110.
 - **What the default model misses:** names in unusual case (7 of 9) and street addresses (3 of 10).
-- The second model is `bardsai/eu-pii-anonimization-multilang` with `:q8` weights. Check its licence
-  and measure it on your own texts before using it.
+- The second model is `bardsai/eu-pii-anonimization-multilang` with full weights (1.1 GB). Check its
+  licence and measure it on your own texts before using it.
+- **8-bit weights (`:q8`) depend on the CPU.** The same file leaked 1 of 110 on an Apple M-series
+  machine and 4 of 110 on the x64 runner of our CI. Measure them on the hardware you deploy to.
 - **The set is small, synthetic and made by us.** It shows progress and regressions, not the rate on
   your documents. `--set` takes a set of your own.
 
