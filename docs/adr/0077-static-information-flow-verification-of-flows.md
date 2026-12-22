@@ -103,7 +103,12 @@ The answer to the user is **not** a sink.
 only when (i) an effective approver rule covers that tool (`approver-rule.ts`,
 D-17: an effective rule counts as the release), or (ii) PII-vault
 tokenization applies — and then only for class `personal`, and only if the
-tool is not listed in `PII_VAULT_DETOKENIZE_TOOLS`. Quarantine nodes and
+tool is not listed in `PII_VAULT_DETOKENIZE_TOOLS`. Since 0.40.2 the vault
+counts only with `PII_DETECTOR_FAIL_MODE=closed`, and only at a node no
+untokenized text can reach: tool results and retrieved text need
+`PII_VAULT_SCOPE=messages+context`, and recalled memory, the RAG profiles of a
+`parallel` node and tools called by other node types are never covered.
+Quarantine nodes and
 `contextPolicy: trusted-only` are **not** declassification: they govern trust
 in content, not data classes.
 

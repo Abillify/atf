@@ -118,6 +118,8 @@ interface Deployment {
   globalApprovalPatterns: readonly string[];
   /** `PII_VAULT_ENABLED` of the deployment. */
   piiVaultEnabled: boolean;
+  /** The vault covers tool results and fails closed (not the defaults). */
+  piiVaultStrict?: boolean;
   /** Tools of the live inventory; a tool not listed counts as egress. */
   tools?: readonly IfcToolInfo[];
 }
@@ -151,6 +153,9 @@ function proveDir(dir: string, deployment: Deployment): Map<string, IfcProof> {
         piiVault: {
           enabled: deployment.piiVaultEnabled,
           detokenizeTools: [],
+          ...(deployment.piiVaultStrict === true
+            ? { scope: "messages+context" as const, failMode: "closed" as const }
+            : {}),
         },
         createdAt: "2026-12-18T00:00:00.000Z",
       }),
@@ -228,13 +233,27 @@ describe("example flows through the IFC analysis (deploy/examples/flows)", () =>
     }
   });
 
-  test("example stack (compose.yaml inputs): every example flow holds", () => {
+  test("example stack as shipped: the vault defaults release no tool", () => {
+    // compose.yaml leaves PII_VAULT_SCOPE and PII_DETECTOR_FAIL_MODE at their
+    // defaults, so tool results and a failed detector can carry plaintext.
     const proofs = new Map([
       ...proveDir(EXAMPLES_DIR, EXAMPLE_STACK),
       ...proveDir(COOKBOOK_DIR, EXAMPLE_STACK),
     ]);
+    expect(violatedIds(proofs)).toEqual([
+      "cb-approval-write-tool",
+      "tool-use-with-approval",
+    ]);
+  });
+
+  test("example stack with a strict vault: every example flow holds", () => {
+    const strict = { ...EXAMPLE_STACK, piiVaultStrict: true };
+    const proofs = new Map([
+      ...proveDir(EXAMPLES_DIR, strict),
+      ...proveDir(COOKBOOK_DIR, strict),
+    ]);
     expect(violatedIds(proofs)).toEqual([]);
-    // The releases are the ones compose.yaml provides, named in the proof:
+    // The releases are the ones the stack provides, named in the proof:
     // the write tool via the approval list, the read tool via the PII vault.
     // `settle-payment` releases through the flow file's own
     // `config.requiresApproval` rule (10-payment-quorum.yaml), not the env.

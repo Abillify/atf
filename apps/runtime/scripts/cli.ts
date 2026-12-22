@@ -2734,6 +2734,13 @@ async function cmdFlowsProveFlow(args: ParsedArgs): Promise<number> {
     piiVault: {
       enabled: piiVaultEnabled,
       detokenizeTools: csv(process.env["PII_VAULT_DETOKENIZE_TOOLS"]),
+      // Anything but the exact protective value counts as the open default.
+      scope:
+        process.env["PII_VAULT_SCOPE"] === "messages+context"
+          ? "messages+context"
+          : "messages",
+      failMode:
+        process.env["PII_DETECTOR_FAIL_MODE"] === "closed" ? "closed" : "open",
     },
     localProviders,
     ...(Object.keys(providerRegions).length > 0 ? { providerRegions } : {}),

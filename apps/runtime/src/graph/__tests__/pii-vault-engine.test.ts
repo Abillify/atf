@@ -318,3 +318,111 @@ describe("withPiiVault", () => {
     });
   });
 });
+
+describe("withPiiVault: tool-call arguments and reasoning", () => {
+  const EMAIL = "erika.muster@example.com";
+  const CARD = 4111111111111111;
+  type Delta = ChatCompletionChunk["choices"][number]["delta"];
+
+  function call(args: string, id = "t1") {
+    return { id, type: "function" as const, function: { name: "lookup", arguments: args } };
+  }
+
+  /** Runs the vault around an engine that answers with `deltas(messages)`. */
+  async function run(messages: ChatMessage[], deltas: (seen: ChatMessage[]) => Delta[] = () => []) {
+    const vault = mustCreatePiiVault(new InMemoryPiiVaultStore(), { enabled: true });
+    let seen: ChatMessage[] = [];
+    const engine: GraphEngineService = {
+      ...fakeEngine([]),
+      async executeFlow(_flowId, received, _ctx, onChunk, onDone) {
+        seen = received;
+        for (const delta of deltas(received)) {
+          await onChunk({
+            id: "c1",
+            object: "chat.completion.chunk",
+            created: 0,
+            model: "m",
+            choices: [{ index: 0, delta, finish_reason: null }],
+          });
+        }
+        await onDone(makeUsage());
+      },
+    };
+    const { chunks } = await collect(withPiiVault(engine, vault), messages, ctx());
+    return { seen, deltas: chunks.map((c) => at(c.choices, 0).delta) };
+  }
+
+  function argsOf(messages: ChatMessage[], i: number): string {
+    return at(at(messages, i).tool_calls ?? [], 0).function.arguments;
+  }
+
+  it("tokenizes the arguments of tool calls in the history", async () => {
+    const original = JSON.stringify({
+      email: EMAIL,
+      nested: [{ iban: "DE89370400440532013000" }],
+      [EMAIL]: true,
+      card: CARD,
+      page: 2,
+    });
+    const messages: ChatMessage[] = [
+      { role: "user", content: `Mail an ${EMAIL}` },
+      { role: "assistant", content: "", tool_calls: [call(original)] },
+    ];
+    const { seen } = await run(messages);
+    const args = argsOf(seen, 1);
+    expect(args).not.toContain(EMAIL);
+    expect(args).not.toContain("DE89370400440532013000");
+    expect(args).not.toContain(String(CARD));
+    const parsed = JSON.parse(args) as Record<string, unknown>;
+    expect(parsed["page"]).toBe(2);
+    // The same value keeps the same placeholder as in the message text.
+    expect(at(seen, 0).content).toBe(`Mail an ${String(parsed["email"])}`);
+    // The caller's own messages are not modified.
+    expect(argsOf(messages, 1)).toBe(original);
+  });
+
+  it("scans arguments that are not JSON or nest too deeply", async () => {
+    const deep = `${"[".repeat(40)}"${EMAIL}"${"]".repeat(40)}`;
+    for (const raw of [`{"email": "${EMAIL}`, deep]) {
+      const { seen } = await run([{ role: "assistant", content: "", tool_calls: [call(raw)] }]);
+      expect(argsOf(seen, 0)).not.toContain(EMAIL);
+    }
+  });
+
+  it("leaves arguments without personal data byte-identical", async () => {
+    const raw = '{ "q":  "Brandschutz", "n": 1.0 }';
+    const { seen } = await run([{ role: "assistant", content: "", tool_calls: [call(raw)] }]);
+    expect(argsOf(seen, 0)).toBe(raw);
+  });
+
+  it("restores the arguments of client tool calls, with their types", async () => {
+    const { deltas } = await run(
+      [
+        { role: "user", content: `Mail an ${EMAIL}` },
+        {
+          role: "assistant",
+          content: "",
+          tool_calls: [call(JSON.stringify({ to: EMAIL, card: CARD }))],
+        },
+      ],
+      (seen) => [{ tool_calls: [{ index: 0, ...call(argsOf(seen, 1), "t2") }] }],
+    );
+    const calls = deltas.flatMap((d) => d.tool_calls ?? []);
+    expect(JSON.parse(at(calls, 0).function.arguments)).toEqual({ to: EMAIL, card: CARD });
+  });
+
+  it("restores a placeholder split across reasoning chunks, before the answer", async () => {
+    const { deltas } = await run([{ role: "user", content: EMAIL }], (seen) => {
+      const token = at(seen, 0).content as string;
+      return [
+        { reasoning_content: `Adresse ${token.slice(0, 9)}` },
+        { reasoning_content: token.slice(9) },
+        { content: `An ${token}` },
+      ];
+    });
+    expect(deltas.map((d) => d.reasoning_content ?? "").join("")).toBe(`Adresse ${EMAIL}`);
+    expect(deltas.map((d) => d.content ?? "").join("")).toBe(`An ${EMAIL}`);
+    const lastReasoning = deltas.findLastIndex((d) => d.reasoning_content !== undefined);
+    expect(lastReasoning).toBeLessThan(deltas.findIndex((d) => d.content !== undefined));
+  });
+});

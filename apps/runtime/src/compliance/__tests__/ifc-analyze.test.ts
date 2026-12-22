@@ -363,7 +363,7 @@ describe("WS23-T06 case matrix", () => {
     });
     const proof = analyse(def, {
       tools: EGRESS_INVENTORY,
-      piiVault: { enabled: true },
+      piiVault: { enabled: true, scope: "messages+context", failMode: "closed" },
     });
     const s = sinkEntry(proof, "tool", "call");
     expect(s?.status).toBe("declassified");
@@ -380,7 +380,7 @@ describe("WS23-T06 case matrix", () => {
     });
     const proof = analyse(def, {
       tools: EGRESS_INVENTORY,
-      piiVault: { enabled: true, detokenizeTools: ["crm/update"] },
+      piiVault: { enabled: true, scope: "messages+context", failMode: "closed", detokenizeTools: ["crm/update"] },
     });
     expect(sinkEntry(proof, "tool", "call")?.status).toBe("violated");
   });
@@ -394,7 +394,7 @@ describe("WS23-T06 case matrix", () => {
     });
     const proof = analyse(def, {
       tools: EGRESS_INVENTORY,
-      piiVault: { enabled: true },
+      piiVault: { enabled: true, scope: "messages+context", failMode: "closed" },
     });
     expect(sinkEntry(proof, "tool", "call")?.status).toBe("violated");
   });

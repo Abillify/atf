@@ -123,6 +123,18 @@ describe("getModelCapabilities", () => {
     ).toEqual({});
   });
 
+  test("NemoChonk: vision, reasoning, tools and JSON schema, no thinking toggle", () => {
+    for (const id of ["NemoChonk-Nano-95B-A7B", "nemochonk-nano-95b-a7b"]) {
+      const caps = getModelCapabilities("openai", id);
+      expect(caps.structuredOutput).toBe("response_format");
+      expect(caps.visionInput).toBe(true);
+      expect(caps.reasoning).toBe(true);
+      expect(caps.toolCalling).toBe(true);
+      expect(caps.suppressThinkingKwargs).toEqual({});
+      expect(caps.contextLength).toBeUndefined();
+    }
+  });
+
   test("isLocalInferenceProvider is true only for always-local providers", () => {
     expect(isLocalInferenceProvider("ollama")).toBe(true);
     // openai can be local (LM Studio) but not guaranteed by the provider alone

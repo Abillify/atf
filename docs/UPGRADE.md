@@ -209,6 +209,26 @@ On an optimizer run, `promotedVariant` and `promotedVersion` are now set only by
 promotion; the automatic result is in `candidateVariant`, `candidateVersion` and
 `canaryRegistered`.
 
+## 0.40.1 → 0.40.2: the PII vault releases fewer flows
+
+Only for deployments that set `informationFlow.enforcement` (experimental) and rely on the PII
+vault as the release for personal data. The proof used to count an enabled vault even where it
+does not tokenize. It now counts only with `PII_DETECTOR_FAIL_MODE=closed`, and for tool results
+and retrieved text only with `PII_VAULT_SCOPE=messages+context`.
+
+With `enforce`, a flow that depended on the old reading is refused at load. Before upgrading,
+run `bun run scripts/cli.ts flows prove-flow` from 0.40.2 with your environment. If a flow is
+reported as violated, set both variables, or put the tool behind an approval. Proofs signed by
+earlier versions that name `pii-vault` as a release should be issued again.
+
+## 0.40.1 → 0.40.2: MySQL connections of the Gate without TLS
+
+`mysql2` 3.26 no longer fetches the server's RSA key over an unencrypted connection. A Gate
+database with `client: mysql2`, no TLS, and an account using `caching_sha2_password` (the MySQL 8
+default) or `sha256_password` can therefore fail to log in after the upgrade. Enable TLS for the
+connection (`ssl`). On a network you trust, `allowPublicKeyRetrieval: true` in the `connection`
+object restores the old behaviour. PostgreSQL and the other databases are not affected.
+
 ## Generic upgrade procedure
 
 1. Read the release notes of every skipped version (especially the

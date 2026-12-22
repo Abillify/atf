@@ -142,6 +142,18 @@ representative, and covered contributor identities before contributing. Pull-req
 `git interpret-trailers` to validate the exact versioned trailer on every commit introduced by
 the PR; configure that Hygiene check as a required branch-protection status.
 
+The one exception is a version bump committed by Dependabot in its own pull request, limited to
+dependency manifests, lockfiles, Dockerfiles and workflow files
+([`scripts/check-contributor-trailers.ts`](scripts/check-contributor-trailers.ts)). A commit
+anyone else adds to that branch needs the trailer.
+
+### Dependency updates
+
+Dependabot cannot regenerate `THIRD_PARTY_NOTICES.md` and `sbom.cdx.json`, so its pull requests
+skip the comparison with the committed inventory. `main` does not: refresh the inventory
+([DEVELOPMENT.md](DEVELOPMENT.md)) in the same go as merging an update, or apply several updates
+together on one branch. A release needs a green `main`, so it cannot ship a stale inventory.
+
 ## Backports and maintenance branches
 
 Support windows — which versions get fixes at all — are in

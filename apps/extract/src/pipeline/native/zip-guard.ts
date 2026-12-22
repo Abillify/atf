@@ -107,23 +107,76 @@ export function assertZipWithinLimits(
   buffer: Uint8Array,
   limits: ZipLimits = DEFAULT_ZIP_LIMITS,
 ): void {
-  const entries: ZipEntryMeta[] = [];
+  let entries: ZipEntryMeta[] = [];
   // fflate's `filter` hook runs per entry BEFORE decompression; returning
   // false everywhere means no inflate happens and this costs one central-
   // directory scan. A buffer that is not a readable ZIP throws fflate's own
   // error here, which the caller's "not a package" handling deals with.
-  unzipSync(buffer, {
-    filter: (file) => {
-      entries.push({
-        name: file.name,
-        size: file.size,
-        originalSize: file.originalSize,
-        compression: file.compression,
-      });
-      return false;
-    },
-  });
+  try {
+    unzipSync(buffer, {
+      filter: (file) => {
+        entries.push({
+          name: file.name,
+          size: file.size,
+          originalSize: file.originalSize,
+          compression: file.compression,
+        });
+        return false;
+      },
+    });
+  } catch (error) {
+    // Since 0.8.4 fflate reports an entry above DEFLATE's maximum ratio as
+    // "invalid zip data" before the filter sees it. That is the clearest bomb
+    // there is, so it must stay a rejection instead of a reader's warning.
+    entries = readDeclaredEntries(buffer);
+    assertEntriesWithinLimits(entries, limits);
+    throw error;
+  }
+  assertEntriesWithinLimits(entries, limits);
+}
 
+/**
+ * The entries a central directory declares, read without fflate's validation.
+ * Used only to classify a package fflate has already refused, so an unreadable
+ * directory ends the list instead of throwing.
+ */
+function readDeclaredEntries(buffer: Uint8Array): ZipEntryMeta[] {
+  const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  const u16 = (at: number): number => view.getUint16(at, true);
+  const u32 = (at: number): number => view.getUint32(at, true);
+  const u64 = (at: number): number => Number(view.getBigUint64(at, true));
+  const entries: ZipEntryMeta[] = [];
+  try {
+    let end = buffer.length - 22;
+    while (u32(end) !== 0x06054b50) end -= 1; // a negative offset throws
+    let count = u16(end + 8);
+    let at = u32(end + 16);
+    if (end >= 20 && u32(end - 20) === 0x07064b50) {
+      const end64 = u64(end - 12);
+      count = u64(end64 + 32);
+      at = u64(end64 + 48);
+    }
+    for (let i = 0; i < count && u32(at) === 0x02014b50; i += 1) {
+      const nameLength = u16(at + 28);
+      entries.push({
+        name: new TextDecoder().decode(buffer.subarray(at + 46, at + 46 + nameLength)),
+        compression: u16(at + 10),
+        // A ZIP64 entry holds 0xFFFFFFFF here, which is above every limit.
+        size: u32(at + 20),
+        originalSize: u32(at + 24),
+      });
+      at += 46 + nameLength + u16(at + 30) + u16(at + 32);
+    }
+  } catch {
+    // Truncated or not a ZIP: judge what was readable.
+  }
+  return entries;
+}
+
+function assertEntriesWithinLimits(
+  entries: readonly ZipEntryMeta[],
+  limits: ZipLimits,
+): void {
   if (entries.length > limits.maxEntries) {
     throw documentTooComplex(
       `The ZIP package declares ${entries.length} entries; the limit is ${limits.maxEntries}`,

@@ -42,10 +42,8 @@ independently. Same chain and revisit condition as RUSTSEC-2026-0370.
 id = "RUSTSEC-2026-0543"
 reason = """
 chrono 0.4.45 is flagged "unmaintained" (no vulnerability; upstream
-https://github.com/chronotope/chrono/issues/1768). In the Tauri lockfile it
-arrives through serde_with 3.24.0, which has no chrono-free release; in
-tools/cedar-verify it is pinned by cedar-policy-core (see
-tools/cedar-verify/deny.toml). ATF code never calls chrono directly.
-Revisit when serde_with ships a jiff/time backend or cedar-policy moves off
-chrono.
+https://github.com/chronotope/chrono/issues/1768). It is pinned by
+cedar-policy-core in tools/cedar-verify (see tools/cedar-verify/deny.toml);
+the Tauri lockfile no longer contains it. ATF code never calls chrono
+directly. Revisit when cedar-policy moves off chrono.
 """

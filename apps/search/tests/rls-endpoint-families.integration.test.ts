@@ -140,6 +140,8 @@ describeIfPg("tenant isolation per endpoint family through RLS", () => {
     url.password = probePassword;
     probeUrl = url.toString();
     probePool = new Pool({ connectionString: probeUrl, max: 6 });
+    // The pool afterAll terminates; the listener on `admin` does not cover it.
+    probePool.on("error", () => undefined);
 
     // Full schema as the probe role: the tables it creates are owned by it,
     // so FORCE ROW LEVEL SECURITY applies to this connection for real.

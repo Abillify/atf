@@ -5,6 +5,10 @@ COPY . .
 RUN bun install --frozen-lockfile && bun run --filter @atf/outpost build:node
 
 FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runtime
+# CVE-2026-124747 (busybox wget): the pinned base still ships 1.38.0-r9. The
+# minimum version fails the build instead of silently keeping the old package.
+# Drop this step once the base image contains the fix.
+RUN apk add --no-cache 'busybox>=1.38.0-r12' 'busybox-binsh>=1.38.0-r12' 'ssl_client>=1.38.0-r12'
 RUN addgroup -S outpost && adduser -S -G outpost -u 10001 outpost \
  && mkdir -p /data && chown outpost:outpost /data \
  && printf '#!/bin/sh\nexec node /app/main.js "$@"\n' > /usr/local/bin/atf-outpost \

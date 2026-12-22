@@ -352,3 +352,85 @@ describe("calls outside the approval gate", () => {
     expect(proof.sinks.find((s) => s.sink.ref === "crm/update")?.status).toBe("declassified");
   });
 });
+
+describe("the PII vault releases only what it really tokenized", () => {
+  const PERSONAL = {
+    version: "1",
+    informationFlow: { collections: { cases: ["personal"], faq: ["public"] } },
+  } as unknown as CompliancePolicy;
+  const STRICT = { enabled: true, scope: "messages+context", failMode: "closed" } as const;
+  const RETRIEVE_THEN_WRITE = {
+    nodes: [RETRIEVE, WRITE],
+    edges: [{ source: "r", target: "w" }],
+  };
+  type Vault = NonNullable<ProveFlowInput["piiVault"]>;
+  const verdict = (
+    piiVault: Vault,
+    { nodes, edges = [] }: { nodes: FlowNode[]; edges?: Edge[] },
+    dataClasses: FlowDefinition["dataClasses"] = ["personal"],
+  ) => prove(nodes, edges, { policy: PERSONAL, dataClasses, piiVault }).verdict;
+
+  test("the request is covered in either scope", () => {
+    for (const scope of ["messages", "messages+context"] as const) {
+      expect(verdict({ ...STRICT, scope }, { nodes: [WRITE] })).toBe("holds");
+    }
+  });
+
+  test("retrieved text is covered only with the context scope", () => {
+    const run = (vault: Vault) => verdict(vault, RETRIEVE_THEN_WRITE, ["public"]);
+    expect(run({ ...STRICT, scope: "messages" })).toBe("violated");
+    expect(run({ enabled: true, failMode: "closed" })).toBe("violated");
+    expect(run(STRICT)).toBe("holds");
+  });
+
+  test("a detector that fails open releases nothing", () => {
+    expect(verdict({ ...STRICT, failMode: "open" }, { nodes: [WRITE] })).toBe("violated");
+    expect(verdict({ enabled: true, scope: "messages+context" }, { nodes: [WRITE] })).toBe(
+      "violated",
+    );
+  });
+
+  test("tool results reach the next call, inside one node and across nodes", () => {
+    const loop: FlowNode = {
+      id: "n",
+      type: "llm",
+      llm: LOCAL,
+      tools: ["vectorsearch/search", "crm/update"],
+      config: { toolArgs: { "vectorsearch/search": { collection: "faq" } } },
+    };
+    const lookUp: FlowNode = {
+      id: "look",
+      type: "tool",
+      tools: ["vectorsearch/search"],
+      config: { args: { collection: "faq" } },
+    };
+    const chain = { nodes: [lookUp, WRITE], edges: [{ source: "look", target: "w" }] };
+    for (const flow of [{ nodes: [loop] }, chain]) {
+      expect(verdict({ ...STRICT, scope: "messages" }, flow)).toBe("violated");
+      expect(verdict(STRICT, flow)).toBe("holds");
+    }
+  });
+
+  test("memory and the RAG profiles of a parallel node are never covered", () => {
+    const memory: FlowNode = { id: "m", type: "memory" };
+    expect(
+      verdict(STRICT, { nodes: [memory, WRITE], edges: [{ source: "m", target: "w" }] }),
+    ).toBe("violated");
+    const parallel: FlowNode = {
+      id: "p",
+      type: "parallel",
+      config: { ragProfiles: { shared: [{ id: "a", collection: "cases" }] } },
+    };
+    expect(
+      verdict(STRICT, { nodes: [parallel, WRITE], edges: [{ source: "p", target: "w" }] }),
+    ).toBe("violated");
+  });
+
+  test("the document says why the vault was not counted", () => {
+    const { assumptions } = prove([RETRIEVE, WRITE], [{ source: "r", target: "w" }], {
+      policy: PERSONAL,
+      piiVault: { ...STRICT, scope: "messages" },
+    });
+    expect(assumptions.some((a) => a.includes("PII_VAULT_SCOPE=messages"))).toBe(true);
+  });
+});

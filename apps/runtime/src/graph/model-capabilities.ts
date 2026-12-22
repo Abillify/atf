@@ -287,6 +287,24 @@ const RULES: readonly CapabilityRule[] = [
       suppressThinkingKwargs: { enable_thinking: false },
     },
   },
+  // NemoChonk-Nano-95B-A7B, a vision model on a local OpenAI-compatible server.
+  // Verified against a live endpoint, directly and through an LLM gateway
+  // (2026-12-21): PNG and JPEG inputs, a thinking channel (`reasoning_content`),
+  // `json_schema` output, and tool calls, streaming included.
+  // `contextLength` stays undefined: the window depends on how the server loads
+  // the model, so the deployment sets it. `suppressThinkingKwargs` stays empty:
+  // the server accepts `enable_thinking: false` but keeps thinking on free
+  // text, and the field may only carry a verified suppression.
+  {
+    provider: "openai",
+    modelPattern: "*NemoChonk*",
+    caps: {
+      structuredOutput: "response_format",
+      visionInput: true,
+      reasoning: true,
+      toolCalling: true,
+    },
+  },
   // o-series reasoning models.
   {
     provider: "openai",
