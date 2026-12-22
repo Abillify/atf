@@ -18,6 +18,22 @@ releases:
 
 ## [Unreleased]
 
+## [0.40.3] - 2026-12-22
+
+### Compatible with
+
+This release runs beside ATF services on `0.40.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
+### Security
+
+- **Runtime** (PII detector `ner`, ADR 0015): person, location and organization names after the
+  first 512 tokens of a text (roughly 2,500 characters) were not detected and reached the model
+  provider in clear text, without an error and so even with `PII_DETECTOR_FAIL_MODE=closed`. The
+  detector now reads the whole text in overlapping windows. Long texts take longer:
+  `PII_DETECTOR_TIMEOUT_MS` (default 5000) covers all windows of a text together.
+
 ## [0.40.2] - 2026-12-22
 
 ### Compatible with
@@ -4277,7 +4293,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.40.2...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.40.3...HEAD
+[0.40.3]: https://github.com/Abillify/atf/compare/v0.40.2...v0.40.3
 [0.40.2]: https://github.com/Abillify/atf/compare/v0.40.1...v0.40.2
 [0.40.1]: https://github.com/Abillify/atf/compare/v0.40.0...v0.40.1
 [0.40.0]: https://github.com/Abillify/atf/compare/v0.39.0...v0.40.0
