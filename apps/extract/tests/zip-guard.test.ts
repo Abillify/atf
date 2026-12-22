@@ -208,6 +208,33 @@ describe("assertZipWithinLimits", () => {
     expect(err.context.violation).toBe("ratio");
   });
 
+  it("rejects an entry above DEFLATE's own maximum ratio, wherever it stands", () => {
+    // fflate refuses such a package itself; the guard must still name it.
+    const honest = { name: "a.xml", originalSize: 64, compressedSize: 64, compression: 0 };
+    const zip = buildSyntheticZip([
+      honest,
+      { name: "bomb.xml", originalSize: 2_000_000, compressedSize: 100, compression: 8 },
+      honest,
+    ]);
+    // Also as a view into a larger buffer.
+    const padded = new Uint8Array(zip.length + 7);
+    padded.set(zip, 7);
+    for (const bytes of [zip, padded.subarray(7)]) {
+      const err = expectTooComplex(() => assertZipWithinLimits(bytes));
+      expect(err.context.violation).toBe("ratio");
+      expect(err.context.entry).toBe("bomb.xml");
+    }
+  });
+
+  it("keeps fflate's error for a damaged package within the limits", () => {
+    const zip = zipSync({ "a.xml": strToU8("<a/>".repeat(20)) });
+    const damaged = zip.slice();
+    const end = damaged.length - 22;
+    const at = new DataView(damaged.buffer).getUint32(end + 16, true);
+    new DataView(damaged.buffer).setUint16(at + 32, 60_000, true); // comment past the end
+    expect(() => assertZipWithinLimits(damaged)).toThrow("invalid zip data");
+  });
+
   it("lets a non-ZIP buffer raise fflate's own error, not an ExtractError", () => {
     // The readers' never-throws contract depends on this: "not a package"
     // stays a warning, only limit violations reject.
