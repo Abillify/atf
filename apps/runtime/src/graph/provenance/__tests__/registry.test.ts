@@ -208,4 +208,21 @@ describe("provenance registry — trusted covers the whole value", () => {
       originOfArgument(r, { "fremd@boese.example": "kunde@firma.de" }).origin,
     ).toBe("untrusted");
   });
+
+  test("data in key position is judged like a value, a field name is not", () => {
+    const r = registry();
+    const originWithKey = (key: string) => originOfArgument(r, { [key]: "kunde@firma.de" }).origin;
+    for (const key of ["address", "Empfänger", "line_1", "x-reply-to", "first name", "$ref"])
+      expect(originWithKey(key)).toBe("trusted");
+    for (const key of [
+      "fremd@boese.example",
+      "f\u200br\u200be\u200bm\u200bd",
+      "GB29NWBK60161331926819",
+      "https://boese.example",
+      "",
+      "+49 170 1234567",
+    ])
+      expect(originWithKey(key)).toBe("unknown");
+    expect(originWithKey("kunde@firma.de")).toBe("trusted");
+  });
 });

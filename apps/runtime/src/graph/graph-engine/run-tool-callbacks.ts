@@ -20,6 +20,8 @@ import type { MonitoringServiceInterface } from "../../monitoring/monitoring-ser
 import type { ExecutionEventMeta } from "../../monitoring/execution-store.js";
 import type { DebugTraceStore } from "../../monitoring/debug-trace-store.js";
 import {
+  isRefusedToolOutput,
+  TOOL_REFUSED,
   toolErrorMessageFor,
   sanitizeToolResultOutput,
   toolFailureClassFromContent,
@@ -591,6 +593,7 @@ export function createToolCallbacks(deps: {
           debugCall.exec_time_seconds =
             Math.round(execTimeSec * 1000) / 1000;
           debugCall.is_error = true;
+          if (failure === TOOL_REFUSED) debugCall.refused = true;
         }
       }
       toolCallOwnerNodeIds.delete(toolCallId);
@@ -668,6 +671,7 @@ export function createToolCallbacks(deps: {
             dtc.result = visibleContent;
             dtc.exec_time_seconds = Math.round(execTimeSec * 1000) / 1000;
             dtc.is_error = errorMessage !== undefined;
+            if (isRefusedToolOutput(content)) dtc.refused = true;
           }
         }
       }

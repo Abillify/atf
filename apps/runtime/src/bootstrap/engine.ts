@@ -21,6 +21,16 @@
  * graph lives here. The HTTP layer (Hono app + routes) stays in index.ts.
  */
 
+import {
+  behaviourMonitorFromEnv,
+  type BehaviourMonitor,
+} from "../observability/behaviour-monitor.js";
+import {
+  agentChainServiceFromEnv,
+  getTransactionOrchestrator,
+  transactionTokenConfigFromEnv,
+  type AgentChainService,
+} from "../transaction/index.js";
 import { createReplayExecutor } from "./replay-executor.js";
 import type { AppConfig } from "../config/index.js";
 import type { FlowDefinition } from "../types/flow.js";
@@ -103,6 +113,8 @@ export interface EngineResult {
   providerCircuitBreaker: ProviderCircuitBreaker;
   /** Process-local flow SLO evaluator — engine records, flow-health reads. */
   flowSlo: FlowSloEvaluator;
+  behaviour: BehaviourMonitor | undefined;
+  agentChains: AgentChainService | undefined;
 }
 
 export async function buildEngine(
@@ -135,6 +147,7 @@ export async function buildEngine(
     toolOutputValidator,
     externalGuardrails,
     isProviderWithinBudget,
+    informationFlowOf,
   }: {
     semanticCache: SemanticCache | undefined;
     responseCache: ResponseCache | undefined;
@@ -165,6 +178,8 @@ export async function buildEngine(
      * available. Absent means every provider is within budget.
      */
     isProviderWithinBudget?: (provider: string) => boolean;
+    /** Information-flow verdict on a flow, for action proofs (ADR 0082). */
+    informationFlowOf?: import("../graph/graph-engine/handler-factories.js").GraphEngineOptions["informationFlowOf"];
   },
 ): Promise<EngineResult> {
   // ── Provider key pool ──────────────────────────────────────────────────────
@@ -323,6 +338,17 @@ export async function buildEngine(
   // flow, fed by the engine at execution end and surfaced by the flow-health
   // route. Always on — flows without `slo` never reach the evaluator.
   const flowSlo = new FlowSloEvaluator({ metrics, logger });
+  const behaviour = behaviourMonitorFromEnv(process.env, { metrics, logger });
+  const agentChains = agentChainServiceFromEnv(
+    process.env,
+    transactionTokenConfigFromEnv(),
+    getTransactionOrchestrator()?.ledger,
+  );
+  const chainServer = config.mcpServers.find((server) => server.agentChain === true);
+  if (chainServer !== undefined && agentChains === undefined)
+    throw new Error(
+      `MCP server ${chainServer.name} sets agentChain=true, which needs AGENT_CHAIN_ENABLED`,
+    );
   const graphEngine = createGraphEngine(config, {
     flowRegistry,
     mcpWrapper,
@@ -358,8 +384,11 @@ export async function buildEngine(
     ...(isProviderWithinBudget !== undefined
       ? { isProviderWithinBudget }
       : {}),
+    ...(informationFlowOf !== undefined ? { informationFlowOf } : {}),
     ...(citationIndex !== undefined ? { citationIndex } : {}),
     flowSlo,
+    ...(behaviour !== undefined ? { behaviour } : {}),
+    ...(agentChains !== undefined ? { agentChains } : {}),
     logger,
   });
 
@@ -518,5 +547,7 @@ export async function buildEngine(
     providerKeyPool,
     providerCircuitBreaker,
     flowSlo,
+    behaviour,
+    agentChains,
   };
 }

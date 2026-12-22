@@ -171,6 +171,7 @@ function toolCallRef(nodeId: string, call: DebugToolCall): ReceiptToolCallRef {
         ? ""
         : sha256Canonical(call.result),
     is_error: call.is_error,
+    ...(call.refused === true ? { refused: true } : {}),
     called_at: call.called_at,
   };
 }
@@ -319,6 +320,7 @@ export function cborEncodeReceiptPayload(
     argument_hash: t.argument_hash,
     result_hash: t.result_hash,
     is_error: t.is_error,
+    ...(t.refused === true ? { refused: true } : {}),
     called_at: t.called_at,
   }));
   return cborEncode({
@@ -394,6 +396,19 @@ export function cborEncodeReceiptPayload(
               evidence_hash: c.evidence_hash,
             })),
             supported_ratio: payload.grounding.supported_ratio,
+            ...(payload.grounding.bound !== undefined
+              ? {
+                  bound: {
+                    method: payload.grounding.bound.method,
+                    claim: payload.grounding.bound.claim,
+                    alpha: payload.grounding.bound.alpha,
+                    threshold: payload.grounding.bound.threshold,
+                    calibration_answers: payload.grounding.bound.calibration_answers,
+                    calibration_digest: payload.grounding.bound.calibration_digest,
+                    valid_until: payload.grounding.bound.valid_until,
+                  },
+                }
+              : {}),
           },
     information_flow:
       payload.information_flow === null

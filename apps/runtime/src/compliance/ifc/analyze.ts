@@ -506,6 +506,9 @@ export function analyzeIfc(input: IfcAnalysisInput): IfcProof {
       );
       return undefined;
     }
+    assumptions.add(
+      "the PII vault replaces what its detectors find: a value they miss reaches the sink (measure it with `eval:pii-leaks`)",
+    );
     return { kind: "pii-vault", ref: "pii-vault:tokenization" };
   };
 

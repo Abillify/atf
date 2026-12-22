@@ -200,6 +200,7 @@ export interface ManagementRouteDeps {
   dbFlowSource: DbFlowSource | undefined;
   /** Process-local flow SLO evaluator from the engine bootstrap. */
   flowSlo: EngineResult["flowSlo"];
+  behaviour: EngineResult["behaviour"];
   /**
    * Shared rate limit store from `createHttpMiddleware` (Redis-backed when
    * REDIS_URL is set). Forwarded to the GitOps webhook router so its per-IP
@@ -316,6 +317,7 @@ export async function registerManagementRoutes(
     flowStore,
     dbFlowSource,
     flowSlo,
+    behaviour,
   } = deps;
 
   // Flow-as-MCP-Server: POST/GET/DELETE /mcp. Unlike /v1 routes it is mounted
@@ -1118,6 +1120,7 @@ export async function registerManagementRoutes(
         ...(dbFlowSource !== undefined ? { dbSource: dbFlowSource } : {}),
         evalHistory: evalRunHistory,
         flowSlo,
+        ...(behaviour !== undefined ? { behaviour } : {}),
         authRequired: config.monitoringAuthRequired,
         operatorAuth,
         ...(config.monitoringTicketSecret !== undefined

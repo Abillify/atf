@@ -27,7 +27,12 @@
  * Values are immutable; assignments replace what the variable holds.
  */
 
-import type { OriginInfo, ProvenanceRegistry, ValueOrigin } from "../provenance/registry.js";
+import {
+  isFieldName,
+  type OriginInfo,
+  type ProvenanceRegistry,
+  type ValueOrigin,
+} from "../provenance/registry.js";
 import { MAX_LABEL_SOURCES } from "../provenance/labels.js";
 import {
   parseProgram,
@@ -414,7 +419,24 @@ class Interpreter {
         vouched = true;
       }
     });
+    this.keys(at, (key) => {
+      const label = this.ground(key);
+      if (label.origin === "untrusted" || !isFieldName(key)) l = joinLabels(l, label);
+    });
     return l.origin === "trusted" && !vouched ? UNKNOWN : l;
+  }
+
+  /** Visits every object key inside a value. */
+  private keys(value: Value, visit: (key: string) => void): void {
+    this.step();
+    if (value.k === "a") {
+      for (const item of value.v) this.keys(item, visit);
+    } else if (value.k === "o") {
+      for (const [key, item] of value.v) {
+        visit(key);
+        this.keys(item, visit);
+      }
+    }
   }
 
   // ── conversion ─────────────────────────────────────────────────────────

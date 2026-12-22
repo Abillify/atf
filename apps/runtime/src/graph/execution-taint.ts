@@ -115,15 +115,23 @@ export function taintGuardForNode(
   };
 }
 
+/** Taint source of a finding of the behaviour monitor (ADR 0085). */
+export const behaviourSource = (toolRef: string): string => `behaviour/${toolRef}`;
+const isBehaviourSource = (ref: string): boolean => ref.startsWith("behaviour/");
+
 /** What the reviewer is told about the taint. */
 function taintNotice(
   sources: readonly string[],
   toolRef: string,
 ): { title: string; message: string } {
   return {
-    title: "Confirm action after suspected prompt injection",
+    title: sources.every(isBehaviourSource)
+      ? "Confirm action after unusual behaviour"
+      : "Confirm action after suspected prompt injection",
     message:
-      `Content from ${sources.join(", ")} looked like a prompt injection. ` +
+      (sources.every(isBehaviourSource)
+        ? `This run behaves unusually for this flow (${sources.join(", ")}). `
+        : `Content from ${sources.join(", ")} looked like a prompt injection. `) +
       `Confirm that "${toolRef}" is really what the user asked for.`,
   };
 }
@@ -176,7 +184,7 @@ export async function enforceTaintApproval(
     return {
       allowed: false,
       reason:
-        "Not executed: earlier content in this run looked like a prompt injection and no approval gate is configured to confirm a write action.",
+        "Not executed: this run is under suspicion (a possible prompt injection or unusual behaviour) and no approval gate is configured to confirm a write action.",
     };
   }
   const requestedBy =
@@ -226,7 +234,7 @@ export function taintDiagnostic(info: {
     level: "warn",
     code: "tainted_write_tool_approval",
     message:
-      `Write tool ${info.toolRef} needed approval after a suspected prompt injection ` +
+      `Write tool ${info.toolRef} needed approval after a suspected prompt injection or unusual behaviour ` +
       `(sources: ${info.sources.join(", ") || "unknown"}); ` +
       `outcome: ${info.outcome}.`,
     details: { tool: info.toolRef, outcome: info.outcome },

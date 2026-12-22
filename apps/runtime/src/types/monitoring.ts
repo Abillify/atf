@@ -374,6 +374,14 @@ export interface AgentExecutionContext {
   selectedModels?: string[];
 
   /**
+   * Place of this request in a chain of agents, with the budget it shares with
+   * them (ADR 0085). Set by the endpoint that admitted a caller's chain, or by
+   * the engine when the chain starts here; the engine then narrows it to the
+   * execution. Absent when `AGENT_CHAIN_ENABLED` is off.
+   */
+  agentChain?: import("../transaction/agent-chain.js").AgentChain;
+
+  /**
    * Execution-output accumulator (NOT an input): the per-run injection taint
    * record created by the graph engine when taint tracking is on (see
    * `graph/execution-taint.ts`). The engine attaches the SAME object it hands

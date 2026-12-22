@@ -43,8 +43,10 @@ import {
   markTaintFromUntrustedSource,
   reportingValidator,
 } from "../graph/injection-findings.js";
+import { isRefusedToolOutput } from "../graph/message-mapping.js";
 import type { ToolEgressGuardrail } from "../graph/output-guardrails.js";
 import { argumentPolicyGuardForRuntime } from "../graph/provenance/enforce.js";
+import { actionProofSource } from "../transaction/action-proof.js";
 import { createProvenanceRegistry } from "../graph/provenance/registry.js";
 import type { ToolAuthzEngine } from "../graph/tool-authz.js";
 import type { CompliancePolicy } from "../compliance/policy-schema.js";
@@ -88,6 +90,8 @@ export interface AgentTool {
 
 export interface ActionResult {
   isError: boolean;
+  /** The platform refused the action, it never ran. */
+  refused?: true;
   content: unknown;
 }
 
@@ -153,6 +157,7 @@ export class AgentSessionError extends Error {
 }
 
 const error = (message: string): ActionResult => ({ isError: true, content: message });
+const refusal = (message: string): ActionResult => ({ ...error(message), refused: true });
 
 const FILE_TOOLS: AgentTool[] = [
   {
@@ -353,7 +358,11 @@ export class AgentSessions {
     const content: unknown = await (
       execute as (a: Record<string, unknown>, o: unknown) => Promise<unknown>
     )(args, { toolCallId: action.id, messages: [] });
-    return { isError: (content as { isError?: unknown } | null)?.isError === true, content };
+    return {
+      isError: (content as { isError?: unknown } | null)?.isError === true,
+      ...(isRefusedToolOutput(content) ? { refused: true } : {}),
+      content,
+    };
   }
 
   private async runFileTool(
@@ -375,7 +384,7 @@ export class AgentSessions {
       for (const path of changes?.map((c) => c.path) ?? [args.path]) {
         const decision = authz.evaluate(ref, { path }, ctx);
         if (!decision.allowed) {
-          return error(`The call to ${ref} was denied by the authorization policy (rule: ${decision.ruleId}).`);
+          return refusal(`The call to ${ref} was denied by the authorization policy (rule: ${decision.ruleId}).`);
         }
       }
     }
@@ -400,7 +409,7 @@ export class AgentSessions {
     root: string,
   ): Promise<ActionResult> {
     const gate = this.deps.approvalGate;
-    if (gate === undefined) return error("File changes need an approval, and no approval gate is configured.");
+    if (gate === undefined) return refusal("File changes need an approval, and no approval gate is configured.");
     const prepared = await prepareChanges(root, changes);
     const ownerKey = approvalOwnerKey(ctx);
     const requestedBy = approvalRequestedBy(ctx);
@@ -424,7 +433,7 @@ export class AgentSessions {
       decision: decision.approved ? "approved" : "denied",
       tool: ref,
     });
-    if (!decision.approved) return error(decision.reason ?? "The change was not approved.");
+    if (!decision.approved) return refusal(decision.reason ?? "The change was not approved.");
     // The approval may come after the session ended; then nothing is written.
     if (session.ended !== undefined) return error("The session has ended.");
     const files = await applyChanges(root, prepared);
@@ -448,6 +457,7 @@ export class AgentSessions {
     const runtime = this.taintRuntime(session);
     const taint = taintGuardForNode(runtime, NODE_ID);
     const argumentPolicy = argumentPolicyGuardForRuntime(runtime, NODE_ID);
+    const actionProof = actionProofSource(runtime);
     const flowId = `agent/${session.profile.id}`;
     return buildAiTools(
       node,
@@ -474,6 +484,8 @@ export class AgentSessions {
         ...(toolAuthz !== undefined ? { toolAuthz } : {}),
         ...(taint !== undefined ? { taint } : {}),
         ...(argumentPolicy !== undefined ? { argumentPolicy } : {}),
+        // No information-flow part: an external agent runs no analysed flow.
+        ...(actionProof !== undefined ? { actionProof } : {}),
         // Runs after every approval: an action approved too late does not run.
         executeToolCall: async (_id, _ref, _args, execute) =>
           session.ended !== undefined ? { isError: true, error: "session_ended" } : execute(),
@@ -664,6 +676,7 @@ function sessionTrace(session: Session): DebugTrace {
           arguments: a.args,
           result: a.result?.content ?? null,
           is_error: a.result === undefined || a.result.isError,
+          ...(a.result?.refused === true ? { refused: true } : {}),
           called_at: a.startedAt,
         },
       ],

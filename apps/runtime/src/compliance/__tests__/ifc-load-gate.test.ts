@@ -15,9 +15,12 @@ import type { CompliancePolicy } from "../policy-schema.js";
 import type { IfcToolInfo } from "../ifc/analyze.js";
 import { proveFlow } from "../ifc/prove-flow.js";
 import { computeFlowDigest } from "../../graph/flow-revision.js";
+import { ifcProofContentDigest } from "../ifc/sign.js";
 import {
+  assertInformationFlow,
   createIfcLoadGate,
   ifcEnforcementMode,
+  proveFlowFromContext,
   type IfcLoadGateContext,
 } from "../ifc/load-gate.js";
 
@@ -201,5 +204,29 @@ describe("createIfcLoadGate", () => {
     expect(g.check(VIOLATING_FLOW).blocked).toBe(false);
     current = policy("enforce");
     expect(g.check(VIOLATING_FLOW).blocked).toBe(true);
+  });
+});
+
+describe("assertInformationFlow (ADR 0082)", () => {
+  const context: IfcLoadGateContext = { policy: policy("off"), tools: EGRESS_INVENTORY };
+
+  it("states the verdict and the digest a reviewer can recompute", () => {
+    const stated = assertInformationFlow(context, CLEAN_FLOW);
+    expect(stated?.verdict).toBe("holds");
+    expect(stated?.proofDigest).toBe(
+      ifcProofContentDigest(proveFlowFromContext(context, CLEAN_FLOW)),
+    );
+    expect(assertInformationFlow(context, VIOLATING_FLOW)?.verdict).toBe("violated");
+  });
+
+  it("does not state that a proof holds while its approval gate is inactive", () => {
+    expect(assertInformationFlow(context, APPROVED_FLOW)?.verdict).toBe("violated");
+    expect(
+      assertInformationFlow({ ...context, approvalGateActive: true }, APPROVED_FLOW)?.verdict,
+    ).toBe("holds");
+  });
+
+  it("states nothing without a tool inventory", () => {
+    expect(assertInformationFlow({ policy: policy("off") }, CLEAN_FLOW)).toBeUndefined();
   });
 });

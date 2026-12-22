@@ -41,6 +41,11 @@ import type { Logger } from "../../observability/logger.js";
 import { egressFetch } from "../../security/egress.js";
 import { withDpopProof } from "../../transaction/dpop.js";
 import {
+  AGENT_CHAIN_META_KEY,
+  AGENT_CHAIN_USAGE_META_KEY,
+  AgentChainError,
+} from "../../transaction/agent-chain.js";
+import {
   TokenExchanger,
   createTokenEndpointResolver,
   type TokenExchangeConfig as ResolvedTokenExchangeConfig,
@@ -896,6 +901,12 @@ export class McpWrapper implements McpWrapperService {
       opts?.transaction,
       opts?.evidenceContract,
     );
+    if (config.agentChain === true && ctx.agentChain === undefined) {
+      throw new Error(
+        `MCP server '${serverName}' takes part in the agent-chain budget, but this call has none.`,
+      );
+    }
+    const agentChain = config.agentChain === true ? ctx.agentChain : undefined;
     const callInput = {
       name: toolName,
       arguments: enhancedArgs,
@@ -910,9 +921,21 @@ export class McpWrapper implements McpWrapperService {
         const lease = await acquireClient();
         attemptClient = lease.client;
         try {
-          return await lease.client.callTool(callInput, CallToolResultSchema, {
-            signal: attemptSignal,
-          });
+          // One slice per attempt: the token is single-use, and an attempt that
+          // failed on the way back may have spent its slice.
+          const delegation = await agentChain?.delegate();
+          const answer = await lease.client.callTool(
+            delegation !== undefined
+              ? {
+                  ...callInput,
+                  _meta: { ...transactionMeta, [AGENT_CHAIN_META_KEY]: delegation.token },
+                }
+              : callInput,
+            CallToolResultSchema,
+            { signal: attemptSignal },
+          );
+          delegation?.settle(answer._meta?.[AGENT_CHAIN_USAGE_META_KEY]);
+          return answer;
         } catch (error) {
           lastAttemptError = error;
           throw error;
@@ -929,7 +952,8 @@ export class McpWrapper implements McpWrapperService {
         // A rejected tool schema (JSON-RPC -32602) is deterministic: the same
         // arguments fail the same way, so the retries and their 1 s delays only
         // delayed the model's correction (~2 s per bad call in production traces).
-        isRetryable: (error) => !isNonRetryableToolCallError(error),
+        isRetryable: (error) =>
+          !(error instanceof AgentChainError) && !isNonRetryableToolCallError(error),
         onAttemptFailure: async (error, attempt, signal) => {
           attemptFailures.push({ attempt, message: error.message });
           const timedOut = /^Attempt \d+ timed out after \d+ms$/u.test(
