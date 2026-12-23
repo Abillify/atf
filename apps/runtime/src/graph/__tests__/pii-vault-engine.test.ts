@@ -161,6 +161,38 @@ describe("withPiiVault", () => {
     expect(text).not.toContain("[[PII:");
   });
 
+  it("delivers the approval widget complete before the run continues", async () => {
+    const vault = mustCreatePiiVault(new InMemoryPiiVaultStore(), { enabled: true });
+    const widget = '\n\n<iframe src="https://x/widget" loading="lazy"></iframe>\n\n';
+    let seen = "";
+    let seenWhileWaiting = "";
+    const waitingEngine: GraphEngineService = {
+      ...fakeEngine([]),
+      async executeFlow(_flowId, _messages, _ctx, onChunk, onDone) {
+        await onChunk({
+          id: "c1",
+          object: "chat.completion.chunk",
+          created: 0,
+          model: "m",
+          choices: [{ index: 0, delta: { content: widget }, finish_reason: null }],
+        });
+        // Here the real engine waits for the decision.
+        seenWhileWaiting = seen;
+        await onDone(makeUsage());
+      },
+    };
+    await withPiiVault(waitingEngine, vault).executeFlow(
+      "flow",
+      [{ role: "user", content: "hi" }],
+      ctx(),
+      async (chunk) => {
+        seen += chunk.choices[0]?.delta?.content ?? "";
+      },
+      async () => {},
+    );
+    expect(seenWhileWaiting).toBe(widget);
+  });
+
   it("splits a token exactly across two onChunk calls and still detokenizes it", async () => {
     const store = new InMemoryPiiVaultStore();
     const vault = mustCreatePiiVault(store, { enabled: true });
