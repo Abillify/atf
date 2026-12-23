@@ -70,16 +70,26 @@ jobs:
             echo "Maintenance release: $GITHUB_SHA is on origin/$ci_branch"
           fi
 
+          # CI runs on pushes to main only. On a maintenance branch a maintainer
+          # starts the same workflow by hand:
+          #   gh workflow run ci.yml --ref release/X.Y
+          # A pull request run never counts: it tests a merge preview.
+          if [ "$ci_branch" = "main" ]; then
+            ci_events='["push"]'
+          else
+            ci_events='["push", "workflow_dispatch"]'
+          fi
+
           ci_ok=false
           for attempt in $(seq 1 30); do
             if test "$(gh api --method GET \
               "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-              -f branch="$ci_branch" -f event=push -f per_page=100 \
-              --jq ".workflow_runs | any(.head_sha == \"$GITHUB_SHA\" and .status == \"completed\" and .conclusion == \"success\")")" = true; then
+              -f branch="$ci_branch" -f head_sha="$GITHUB_SHA" -f per_page=100 \
+              --jq ".workflow_runs | any(.head_sha == \"$GITHUB_SHA\" and (.event | IN($ci_events[])) and .status == \"completed\" and .conclusion == \"success\")")" = true; then
               ci_ok=true
               break
             fi
-            echo "Waiting for successful CI push run for $GITHUB_SHA on $ci_branch (attempt $attempt/30)"
+            echo "Waiting for a successful CI run for $GITHUB_SHA on $ci_branch (attempt $attempt/30)"
             sleep 20
           done
           test "$ci_ok" = true
