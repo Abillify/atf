@@ -18,26 +18,28 @@ releases:
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-24
+
+### Compatible with
+
+This release runs beside ATF services on `0.42.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+Settings to check before the upgrade are in [docs/UPGRADE.md](docs/UPGRADE.md), section "0.41 → 0.42".
+
 ### Security
 
 - **Breaking** — **Runtime** (tool authorization, ADR 0011): the production profile does not start without a usable
   `tool-authz.json`, because a missing file allows every tool call. An intended allow-all is written
   into the file ([UPGRADE](docs/UPGRADE.md)). A policy deleted at run time stays in effect in production.
-
 - **Runtime** (semantic cache): requests without a user ID or an e-mail address no longer use it. Without
   tenant isolation, people who shared one API key, or sent none, could get each other's answers to
   similar questions ([atf-2026-0005](security/advisories/atf-2026-0005.json)).
-
-- **Runtime** (PII vault, `PII_VAULT_SCOPE=messages+context`, ADR 0036): tool results and retrieved text
-  ignored the `detectors` and `piiTypes` of the flow and were searched with patterns only. Names and
-  places found by `ner` or `remote` reached the model in clear text, and a flow with `detectors: []`
-  was tokenized anyway. Chat messages were not affected.
 
 ### Added
 
 - **Runtime** (posture report): the check `tool_authz` shows what the tool policy amounts to.
   `atf-doctor` reports a missing policy before the upgrade.
-
 - **Extract** (jobs): `GET /v2/jobs/{id}/document` returns the text of a completed job page by page and
   says of each page whether it was read, is blank or could not be read. The originator of the job may
   call it with `extract.ingest`.
@@ -58,14 +60,33 @@ releases:
   for ever. It is read again up to four times and then reported as failed, and the job goes on.
 - **Extract** (jobs): a page is taken as blank only after a second empty reading. An empty answer used
   to lose a page that had text.
+- **Documentation**: the OWASP mappings said that Cedar decides every tool call. The built-in engine
+  does by default, and calls no rule covers are allowed unless the policy says otherwise.
+
+## [0.41.2] - 2026-12-23
+
+### Compatible with
+
+This release runs beside ATF services on `0.41.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
+### Security
+
+- **Runtime** (PII vault, `PII_VAULT_SCOPE=messages+context`, ADR 0036): tool results and retrieved text
+  ignored `PII_DETECTORS` and the `detectors` and `piiTypes` of the flow, and were searched with patterns
+  only. Names and places found by `ner` or `remote` reached the model in clear text, and a flow with
+  `detectors: []` was tokenized anyway. Chat messages were not affected. Advisory
+  [atf-2026-0007](security/advisories/atf-2026-0007.json), CVSS 5.9 (medium).
+
+### Fixed
+
 - **Runtime** (PII vault): the approval widget reaches the chat complete while the run waits for the
   decision. With the vault on, the last 41 characters of the stream were held back, so the chat
   showed the widget's HTML instead of the buttons, for every flow.
 - **Runtime** (PII vault, ADR 0007): with enforced row-level security no vault entry was stored
   (`new row violates row-level security policy for table "pii_vault_entries"`). Answers stayed correct
   through the copy in memory. The vault now binds the tenant when it stores, reads and deletes entries.
-- **Documentation**: the OWASP mappings said that Cedar decides every tool call. The built-in engine
-  does by default, and calls no rule covers are allowed unless the policy says otherwise.
 
 ## [0.41.1] - 2026-12-23
 
@@ -4449,7 +4470,9 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.41.1...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.42.0...HEAD
+[0.42.0]: https://github.com/Abillify/atf/compare/v0.41.2...v0.42.0
+[0.41.2]: https://github.com/Abillify/atf/compare/v0.41.1...v0.41.2
 [0.41.1]: https://github.com/Abillify/atf/compare/v0.41.0...v0.41.1
 [0.41.0]: https://github.com/Abillify/atf/compare/v0.40.4...v0.41.0
 [0.40.4]: https://github.com/Abillify/atf/compare/v0.40.3...v0.40.4
