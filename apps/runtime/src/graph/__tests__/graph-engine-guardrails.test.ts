@@ -97,7 +97,7 @@ async function collect(
   await engine.executeFlow(
     "g-flow",
     [{ role: "user", content: "hi" }],
-    { ssoToken: "a.b.c", executionId: "exec-1" },
+    { ssoToken: "a.b.c", executionId: "exec-1", userId: "user-1" },
     async (chunk) => {
       chunks.push(chunk);
     },
@@ -209,7 +209,7 @@ describe("executeFlow — semantic cache", () => {
     await engine.executeFlow(
       "g-flow",
       [{ role: "user", content: "different but similar" }],
-      { ssoToken: "a.b.c", executionId: "exec-2" },
+      { ssoToken: "a.b.c", executionId: "exec-2", userId: "user-1" },
       async (c) => {
         chunks.push(c);
       },
@@ -294,7 +294,7 @@ describe("executeFlow — semantic cache", () => {
     await engine.executeFlow(
       "g-flow",
       [{ role: "user", content: "hi" }],
-      { ssoToken: "a.b.c", executionId: "exec-a", clientId: "tenant-a" },
+      { ssoToken: "a.b.c", executionId: "exec-a", clientId: "tenant-a", userId: "user-1" },
       async (c) => {
         chunksA.push(c);
       },
@@ -311,7 +311,7 @@ describe("executeFlow — semantic cache", () => {
     await engine.executeFlow(
       "g-flow",
       [{ role: "user", content: "different but similar" }],
-      { ssoToken: "x.y.z", executionId: "exec-b", clientId: "tenant-b" },
+      { ssoToken: "x.y.z", executionId: "exec-b", clientId: "tenant-b", userId: "user-1" },
       async (c) => {
         chunksB.push(c);
       },
@@ -402,6 +402,7 @@ describe("executeFlow — semantic cache", () => {
         ssoToken: "a.b.c",
         executionId: "exec-cl",
         clientId: "tenant-cl",
+        userId: "user-1",
         contentLogging: "metadata-only",
       },
       async () => {},
@@ -418,6 +419,7 @@ describe("executeFlow — semantic cache", () => {
         ssoToken: "a.b.c",
         executionId: "exec-cl-2",
         clientId: "tenant-cl",
+        userId: "user-1",
         contentLogging: "metadata-only",
       },
       async () => {},
@@ -475,14 +477,14 @@ describe("executeFlow — semantic cache", () => {
     await engine.executeFlow(
       "g-flow",
       [{ role: "user", content: "what is the capital of france" }],
-      { ssoToken: "a.b.c", executionId: "exec-1" },
+      { ssoToken: "a.b.c", executionId: "exec-1", userId: "user-1" },
       async () => {},
       async () => {},
     );
     await engine.executeFlow(
       "g-flow",
       [{ role: "user", content: "how do I reset my password" }],
-      { ssoToken: "a.b.c", executionId: "exec-2" },
+      { ssoToken: "a.b.c", executionId: "exec-2", userId: "user-1" },
       async () => {},
       async () => {},
     );
@@ -499,6 +501,55 @@ describe("executeFlow — semantic cache", () => {
       expect(text).not.toContain("SYSTEM-PROMPT-MARKER");
       expect(text).not.toContain("policy");
     }
+  });
+
+  test.each([
+    ["no user identity", {}, {}, 2],
+    ["one API key, no user identity", { apiKeyId: "key-1" }, { apiKeyId: "key-1" }, 2],
+    ["the same user ID", { userId: "alice" }, { userId: "alice" }, 1],
+    ["the same e-mail address", { userEmail: "alice@example.com" }, { userEmail: "alice@example.com" }, 1],
+    ["different users on one API key", { apiKeyId: "key-1", userId: "alice" }, { apiKeyId: "key-1", userId: "bob" }, 2],
+  ])("semantic reuse with %s", async (_name, firstIdentity, secondIdentity, expectedCalls) => {
+    // Tenant isolation is off in `baseConfig`, so callers without an identity
+    // share the sentinel scopes. They must still not share similar answers.
+    const semCache = createSemanticCache(
+      { enabled: true, threshold: 0.9, ttlSeconds: 300 },
+      { embed: async (text) => (text.includes("hi") ? [1, 0, 0] : [0.99, 0.01, 0]) },
+    );
+    if (semCache === undefined) throw new Error("expected the semantic cache to be enabled");
+    let calls = 0;
+    const answer = mockLlmFactory(["Paris"]);
+    const engine = createGraphEngine(
+      {
+        ...baseConfig,
+        defaultLlm: {
+          provider: "openai",
+          model: "mock-model",
+          parameters: { temperature: 0 },
+        },
+      },
+      {
+        flowRegistry: singleNodeRegistry(flow),
+        llmProviderFactory: (...args: Parameters<typeof answer>) => {
+          calls++;
+          return answer(...args);
+        },
+        semanticCache: semCache,
+      },
+    );
+    for (const [content, executionId, identity] of [
+      ["hi", "exec-first", firstIdentity],
+      ["different but similar", "exec-second", secondIdentity],
+    ] as const) {
+      await engine.executeFlow(
+        "g-flow",
+        [{ role: "user", content }],
+        { ssoToken: "a.b.c", executionId, ...identity },
+        async () => {},
+        async () => {},
+      );
+    }
+    expect(calls).toBe(expectedCalls);
   });
 
   test("a prompt without a user message is not semantically cached", async () => {
@@ -546,7 +597,7 @@ describe("executeFlow — semantic cache", () => {
     await engine.executeFlow(
       "g-flow",
       [{ role: "assistant", content: "no user turn here" }],
-      { ssoToken: "a.b.c", executionId: "exec-1" },
+      { ssoToken: "a.b.c", executionId: "exec-1", userId: "user-1" },
       async (c) => {
         chunks.push(c);
       },

@@ -47,9 +47,10 @@ export { SINGLE_TENANT_SCOPE };
 import type { VectorStore } from "./vector-store.js";
 
 /**
- * User isolation scope for deployments without per-user identity. Mirrors
- * {@link SINGLE_TENANT_SCOPE}: a sentinel, never an omission, so an entry is
- * always bound to a concrete user scope.
+ * User isolation scope of the exact response cache for requests without a user
+ * identity. Mirrors {@link SINGLE_TENANT_SCOPE}: a sentinel, never an omission.
+ * The LLM handler does not use the semantic cache for such requests, because a
+ * similarity match could return the answer of another anonymous caller.
  */
 export const SINGLE_USER_SCOPE = "__single_user__";
 
@@ -327,7 +328,7 @@ export interface SemanticCacheKeyInput {
    * {@link SINGLE_TENANT_SCOPE} for deployments without multi-tenancy.
    */
   tenantScope: string;
-  /** User isolation scope inside the tenant — REQUIRED. Use SINGLE_USER_SCOPE when no user is known. */
+  /** User isolation scope inside the tenant — REQUIRED. Requests without a known user must not reach this cache. */
   userScope: string;
   /** SHA-256 (hex) over everything except the last user message: system prompt, injected context, earlier turns. Hits require an identical value. */
   contextHash: string;
