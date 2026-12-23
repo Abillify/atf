@@ -24,6 +24,10 @@ releases:
   `tool-authz.json`, because a missing file allows every tool call. An intended allow-all is written
   into the file ([UPGRADE](docs/UPGRADE.md)). A policy deleted at run time stays in effect in production.
 
+- **Runtime** (semantic cache): requests without a user ID or an e-mail address no longer use it. Without
+  tenant isolation, people who shared one API key, or sent none, could get each other's answers to
+  similar questions ([atf-2026-0005](security/advisories/atf-2026-0005.json)).
+
 - **Runtime** (PII vault, `PII_VAULT_SCOPE=messages+context`, ADR 0036): tool results and retrieved text
   ignored the `detectors` and `piiTypes` of the flow and were searched with patterns only. Names and
   places found by `ner` or `remote` reached the model in clear text, and a flow with `detectors: []`

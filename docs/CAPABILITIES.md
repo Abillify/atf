@@ -1131,7 +1131,8 @@ provider.
   spreads provider-side rate limits.
 - **Three cache layers.** Response cache, semantic cache for equivalent-meaning requests, and
   embedding cache (`RESPONSE_CACHE_ENABLED`, `SEMANTIC_CACHE_ENABLED`,
-  `EMBEDDING_CACHE_ENABLED`).
+  `EMBEDDING_CACHE_ENABLED`). The semantic cache serves only requests with a user ID or an
+  e-mail address, so people who share one API key never get each other's answers.
 - **Semantic cache lifecycle.** With a database the semantic cache is shared by all replicas.
   Expired entries are removed by a periodic sweep across all namespaces
   (`SEMANTIC_CACHE_PURGE_INTERVAL_SECONDS`, default 300), and erasing a user deletes that

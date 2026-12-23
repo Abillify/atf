@@ -110,15 +110,20 @@ jobs:
   workspace:
     name: Workspace inventory (${{ matrix.platform }})
     needs: guard
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            platform: linux-x64
-          - os: macos-15
-            platform: darwin-arm64
+          - platform: linux-x64
+            install: ""
+            assert: --assert-host-platform
+          # The inventory reads package manifests and license texts and runs no
+          # macOS code. Bun installs the macOS packages on Linux, which gives
+          # the same files as a Mac and needs no macOS runner.
+          - platform: darwin-arm64
+            install: --ignore-scripts --os darwin --cpu arm64
+            assert: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -132,7 +137,7 @@ jobs:
           # Release workflows must never read build state from the Actions
           # cache (cache poisoning: ADR 0062 supply-chain hardening).
           no-cache: true
-      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile ${{ matrix.install }}
       # The desktop outpost's Rust crates belong in the SBOM like the npm
       # packages (CI generates the reference the same way).
       - name: Fetch crate archives for the inventory
@@ -141,9 +146,19 @@ jobs:
         run: >-
           bun run supply-chain --inventory-root "$GITHUB_WORKSPACE"
           --output-dir "$GITHUB_WORKSPACE/release/workspace-${{ matrix.platform }}-${GITHUB_SHA}"
-          --platform "${{ matrix.platform }}" --assert-host-platform
+          --platform "${{ matrix.platform }}" ${{ matrix.assert }}
           --artifact-kind workspace --artifact-name "workspace-${{ matrix.platform }}-${GITHUB_SHA}"
           --git-sha "$GITHUB_SHA" --include-cargo
+
+      - name: Assert that the inventory holds the packages of its platform
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          sbom="$GITHUB_WORKSPACE/release/workspace-$PLATFORM-$GITHUB_SHA/sbom.cdx.json"
+          other=darwin-arm64
+          if [ "$PLATFORM" = darwin-arm64 ]; then other=linux-x64; fi
+          jq -e --arg own "cli-$PLATFORM" --arg other "cli-$other" \
+            '[.components[] | select(.group == "@biomejs") | .name] | any(. == $own) and all(. != $other)' "$sbom"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-workspace-${{ matrix.platform }}-${{ github.sha }}

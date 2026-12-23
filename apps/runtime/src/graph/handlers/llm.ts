@@ -564,6 +564,13 @@ export function createLlmNodeHandler(
       (runtime.appConfig.tenantIsolationEnabled !== true
         ? SINGLE_USER_SCOPE
         : undefined);
+    // Several people can share one API key, or none, without sending who they
+    // are. A similarity match between them could return another person's answer,
+    // so the semantic cache needs a known user. The exact cache only hits on an
+    // identical prompt and keeps the sentinel scope.
+    const hasUserIdentity = Boolean(
+      runtime.ctx.userId ?? runtime.ctx.userEmail,
+    );
     const hasTools = aiTools !== undefined && Object.keys(aiTools).length > 0;
     if (finalAnswerContract !== undefined && hasTools) {
       return {
@@ -693,6 +700,7 @@ export function createLlmNodeHandler(
       cacheRequestEligible &&
       semCache !== undefined &&
       userScope !== undefined &&
+      hasUserIdentity &&
       lastUserMessageIndex === messagesWithSystemPrompt.length - 1 &&
       semanticText !== undefined &&
       contextHash !== undefined
