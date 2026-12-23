@@ -243,6 +243,12 @@ export interface AgentExecutionContext {
   /** UUID correlating all monitoring events for this request */
   executionId: string;
   /**
+   * The flow this run executes. Set by the engine when the run starts, never by
+   * the caller. The PII vault selects its detectors by it for tool results and
+   * retrieved text; without it a flow's `detectors` would be ignored there.
+   */
+  flowId?: string;
+  /**
    * Pre-generated parent Decision_Receipt id (Req 15.4). The chat route sets
    * this before execution so the `X-ATF-Receipt` response header can be sent
    * immediately; the receipt decorator consumes it instead of generating a
