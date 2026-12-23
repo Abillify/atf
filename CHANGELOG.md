@@ -20,8 +20,6 @@ releases:
 
 ### Security
 
-- **Runtime** (tool authorization, ADR 0011): a `tool-authz.json` with `defaultAction: "deny"` and no
-  rules allowed every tool call. It now refuses them, with both engines.
 - **Breaking** — **Runtime** (tool authorization, ADR 0011): the production profile does not start without a usable
   `tool-authz.json`, because a missing file allows every tool call. An intended allow-all is written
   into the file ([UPGRADE](docs/UPGRADE.md)). A policy deleted at run time stays in effect in production.
@@ -40,6 +38,21 @@ releases:
 
 - **Documentation**: the OWASP mappings said that Cedar decides every tool call. The built-in engine
   does by default, and calls no rule covers are allowed unless the policy says otherwise.
+
+## [0.41.1] - 2026-12-23
+
+### Compatible with
+
+This release runs beside ATF services on `0.41.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
+### Security
+
+- **Runtime** (tool authorization, ADR 0011): a `tool-authz.json` with `defaultAction: "deny"` and no
+  rules allowed every tool call. It now refuses them, with both engines. Advisory
+  [atf-2026-0001](security/advisories/atf-2026-0001.json), CVSS 6.8 (medium), with a workaround for
+  earlier versions.
 
 ## [0.41.0] - 2026-12-23
 
@@ -4402,7 +4415,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.41.0...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.41.1...HEAD
+[0.41.1]: https://github.com/Abillify/atf/compare/v0.41.0...v0.41.1
 [0.41.0]: https://github.com/Abillify/atf/compare/v0.40.4...v0.41.0
 [0.40.4]: https://github.com/Abillify/atf/compare/v0.40.3...v0.40.4
 [0.40.3]: https://github.com/Abillify/atf/compare/v0.40.2...v0.40.3

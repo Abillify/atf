@@ -1,0 +1,178 @@
+{
+  "document": {
+    "category": "csaf_security_advisory",
+    "csaf_version": "2.0",
+    "lang": "en",
+    "title": "ATF Runtime: deny-by-default tool policy without rules allows every tool call",
+    "distribution": {
+      "tlp": {
+        "label": "WHITE",
+        "url": "https://www.first.org/tlp/"
+      }
+    },
+    "publisher": {
+      "category": "vendor",
+      "name": "Abillify Technology GmbH",
+      "namespace": "https://aiperator.dev",
+      "contact_details": "security@abillify.me"
+    },
+    "references": [
+      {
+        "category": "self",
+        "summary": "This advisory",
+        "url": "https://github.com/Abillify/atf/blob/main/security/advisories/atf-2026-0001.json"
+      }
+    ],
+    "notes": [
+      {
+        "category": "summary",
+        "title": "Summary",
+        "text": "The ATF Runtime treated a tool-authz.json with defaultAction \"deny\" and an empty rule list as if no policy existed. Every tool call was therefore allowed, although the file says that every call is refused. The native engine is affected in all listed versions, the Cedar engine since it was added in 0.33.0."
+      }
+    ],
+    "tracking": {
+      "id": "atf-2026-0001",
+      "status": "final",
+      "version": "1.0.0",
+      "initial_release_date": "2026-12-23T11:56:59.000Z",
+      "current_release_date": "2026-12-23T11:56:59.000Z",
+      "revision_history": [
+        {
+          "date": "2026-12-23T11:56:59.000Z",
+          "number": "1.0.0",
+          "summary": "Initial publication."
+        }
+      ],
+      "generator": {
+        "date": "2026-12-23T11:56:59.000Z",
+        "engine": {
+          "name": "ATF advisories",
+          "version": "1.0.0"
+        }
+      }
+    }
+  },
+  "product_tree": {
+    "branches": [
+      {
+        "category": "vendor",
+        "name": "Abillify Technology GmbH",
+        "branches": [
+          {
+            "category": "product_name",
+            "name": "ATF Runtime",
+            "branches": [
+              {
+                "category": "product_version_range",
+                "name": "vers:semver/>=0.1.0|<0.41.1",
+                "product": {
+                  "name": "ATF Runtime from 0.1.0 before 0.41.1",
+                  "product_id": "runtime-affected",
+                  "product_identification_helper": {
+                    "purl": "pkg:oci/atf-runtime?repository_url=ghcr.io/abillify/atf-runtime"
+                  }
+                }
+              },
+              {
+                "category": "product_version",
+                "name": "0.41.1",
+                "product": {
+                  "name": "ATF Runtime 0.41.1",
+                  "product_id": "runtime-fixed",
+                  "product_identification_helper": {
+                    "purl": "pkg:oci/atf-runtime?repository_url=ghcr.io/abillify/atf-runtime&tag=0.41.1"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "vulnerabilities": [
+    {
+      "title": "ATF Runtime: deny-by-default tool policy without rules allows every tool call",
+      "ids": [
+        {
+          "system_name": "ATF security advisory",
+          "text": "atf-2026-0001"
+        }
+      ],
+      "cwe": {
+        "id": "CWE-863",
+        "name": "Incorrect Authorization"
+      },
+      "notes": [
+        {
+          "category": "description",
+          "title": "Description",
+          "text": "The ATF Runtime treated a tool-authz.json with defaultAction \"deny\" and an empty rule list as if no policy existed. Every tool call was therefore allowed, although the file says that every call is refused. The native engine is affected in all listed versions, the Cedar engine since it was added in 0.33.0."
+        },
+        {
+          "category": "details",
+          "title": "Affected configurations",
+          "text": "Affected are installations whose tool-authz.json sets defaultAction to \"deny\" and contains no rules. A policy with at least one rule is applied correctly, including its defaultAction. Approval requirements and argument policies configured elsewhere are not affected."
+        },
+        {
+          "category": "other",
+          "title": "Impact",
+          "text": "A user who can run a flow or an agent can make it call tools that the operator meant to block. What such a call can read or change depends on the connected tools."
+        }
+      ],
+      "product_status": {
+        "known_affected": [
+          "runtime-affected"
+        ],
+        "fixed": [
+          "runtime-fixed"
+        ]
+      },
+      "references": [
+        {
+          "category": "external",
+          "summary": "Fix",
+          "url": "https://github.com/Abillify/atf/pull/342"
+        }
+      ],
+      "remediations": [
+        {
+          "category": "vendor_fix",
+          "details": "Upgrade to ATF 0.41.1 or later.",
+          "product_ids": [
+            "runtime-affected"
+          ],
+          "url": "https://github.com/Abillify/atf/releases/tag/v0.41.1"
+        },
+        {
+          "category": "workaround",
+          "details": "Add one explicit rule to tool-authz.json: { \"defaultAction\": \"deny\", \"rules\": [{ \"id\": \"deny-all\", \"tool\": \"*\", \"action\": \"deny\" }] }",
+          "product_ids": [
+            "runtime-affected"
+          ]
+        }
+      ],
+      "scores": [
+        {
+          "products": [
+            "runtime-affected"
+          ],
+          "cvss_v3": {
+            "version": "3.1",
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:N",
+            "baseScore": 6.8,
+            "baseSeverity": "MEDIUM",
+            "attackVector": "NETWORK",
+            "attackComplexity": "HIGH",
+            "privilegesRequired": "LOW",
+            "userInteraction": "NONE",
+            "scope": "UNCHANGED",
+            "confidentialityImpact": "HIGH",
+            "integrityImpact": "HIGH",
+            "availabilityImpact": "NONE"
+          }
+        }
+      ]
+    }
+  ]
+}
