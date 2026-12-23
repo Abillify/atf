@@ -169,6 +169,10 @@ get /monitoring/posture "$outdir/posture.json"
 while read -r name status message; do
 	if [[ "$status" == "ok" ]]; then
 		say "$name — ok"
+	elif [[ "$name" == "pii_vault" && "$message" == "The PII vault is active"* ]]; then
+		# Active, but without name detection. The tour sends an address and an
+		# IBAN, which pattern matching covers.
+		say "$name — active, with a warning: $message"
 	else
 		fail "$name is not active" "$message"
 	fi
