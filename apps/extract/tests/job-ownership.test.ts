@@ -195,6 +195,53 @@ describe("GET /v2/jobs/{id} · owner-scoped read", () => {
     expect(res.body.jobId).toBe(id);
   });
 
+  it("hands the text of a completed job, with the outcome of each page, to its originator only", async () => {
+    const store = createFakeJobStore();
+    const id = await seedJob(store, 9, { subject: "anna", tenant: "default" });
+    const baseUrl = await buildApp(envFor("extract.ingest"), { store });
+    const read = (user: string) =>
+      request(baseUrl)
+        .get(`/v2/jobs/${id}/document`)
+        .set("Authorization", `Bearer ${token}`)
+        .set("X-User", user);
+    expect((await read("anna")).status).toBe(409);
+
+    const stage = (page: number, status: string, parsed: unknown) =>
+      store.upsertStage("page", {
+        job_id: id,
+        page,
+        stage: "vision1",
+        input_hash: "h",
+        status,
+        output: { raw: null, parsed },
+      } as never);
+    const batch = (page: number, blocks: unknown[], warnings: string[] = []) =>
+      store.stageEmitBatch({
+        job_id: id,
+        seq: page,
+        digest: `d${page}`,
+        page_from: page,
+        page_to: page,
+        payload: { type: "page", page, record: { page, blocks, warnings } },
+      } as never);
+    await stage(1, "done", {});
+    await stage(2, "done", { blank: true });
+    await stage(3, "failed", null);
+    await batch(3, [], ["abgelehnt"]);
+    await batch(2, []);
+    await batch(1, [{ id: "p1-b1", page: 1, type: "paragraph", text: "Wohnung Nr. 1" }]);
+    await store.setJobStatus(id, "completed");
+
+    const res = await read("anna");
+    expect(res.status).toBe(200);
+    expect(res.body.pages).toEqual([
+      { page: 1, outcome: "read", markdown: "Wohnung Nr. 1", warnings: [] },
+      { page: 2, outcome: "blank", markdown: "", warnings: [] },
+      { page: 3, outcome: "failed", markdown: "", warnings: ["abgelehnt"] },
+    ]);
+    expect((await read("mallory")).status).toBe(404);
+  });
+
   it("answers a foreign job with the 404 of an unknown id", async () => {
     const store = createFakeJobStore();
     const id = await seedJob(store, 2, { subject: "bob", tenant: "default" });

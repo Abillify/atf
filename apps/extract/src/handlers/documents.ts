@@ -189,6 +189,7 @@ export function createDocumentsRouter(deps: DocumentsHandlerDeps): Router {
     const outcome = await searchClient.deleteByReference({
       collection,
       reference,
+      tenantId: principal.tenantId,
       ...(identity !== undefined ? { identity } : {}),
     });
 

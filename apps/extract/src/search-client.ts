@@ -34,12 +34,15 @@ import {
 import { createClientTlsInit } from "@atf/security-kit";
 import type { Logger } from "pino";
 import { ingestFailed } from "./errors.js";
+import { SearchCredentialError, searchAuthorizationFor, type SearchTokenConfig } from "./search-credentials.js";
 import { injectTraceHeaders } from "./trace-context.js";
 
 /** Configuration slice, mirroring `SearchTargetConfig`. */
 export interface SearchClientConfig {
   url: string;
   token: string | null;
+  /** Tenant-scoped tokens; replaces `token` when set. */
+  tenantTokens?: SearchTokenConfig | null;
   collection: string;
   timeoutMs: number;
   /** Optional CA bundle for trusting a self-signed Search TLS certificate. */
@@ -65,6 +68,8 @@ export interface SearchClient {
     markdown: string;
     /** Overrides merged over the configured defaults. */
     options?: IngestHeaderOptions;
+    /** Tenant of the caller; selects the credential presented to Search. */
+    tenantId?: string | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<IngestOutcome>;
   /**
@@ -84,6 +89,8 @@ export interface SearchClient {
     reference: string;
     /** The acting principal's identity, forwarded for Search's ACL check. */
     identity?: { userId?: string; userGroups?: readonly string[] } | undefined;
+    /** Tenant of the caller; selects the credential presented to Search. */
+    tenantId?: string | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<DeleteByReferenceOutcome>;
   /**
@@ -103,6 +110,8 @@ export interface SearchClient {
   erase(args: {
     request: ErasureRequest;
     identity?: { userId?: string; userGroups?: readonly string[] } | undefined;
+    /** Tenant of the caller; selects the credential presented to Search. */
+    tenantId?: string | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<ErasureResponse>;
   /** Reachability probe for `/health`. Never throws. */
@@ -117,10 +126,17 @@ export function createSearchClient(
   // custom CA applies to ingest, delete, erasure, and the health probe alike.
   const tlsInit = createClientTlsInit({ caCertFile: config.caCertFile });
 
-  function authHeaders(): Record<string, string> {
+  const authorize = searchAuthorizationFor(config);
+
+  async function authHeaders(tenantId: string | undefined): Promise<Record<string, string>> {
     const headers: Record<string, string> = {};
-    if (config.token !== null)
-      headers["authorization"] = `Bearer ${config.token}`;
+    try {
+      const authorization = await authorize(tenantId);
+      if (authorization !== null) headers["authorization"] = authorization;
+    } catch (error) {
+      if (error instanceof SearchCredentialError) throw ingestFailed(error.message);
+      throw error;
+    }
     injectTraceHeaders(headers);
     return headers;
   }
@@ -160,19 +176,22 @@ export function createSearchClient(
     document: ExtractedDocument;
     markdown: string;
     options?: IngestHeaderOptions;
+    /** Tenant of the caller; selects the credential presented to Search. */
+    tenantId?: string | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<IngestOutcome> {
     const { document, markdown, options, signal } = args;
     const collection = options?.collection ?? config.collection;
     const headers = buildIngestHeaders(document, { ...options, collection });
 
+    const authorization = await authHeaders(args.tenantId);
     let response: Response;
     try {
       response = await request(
         "/ingest",
         {
           method: "POST",
-          headers: { ...headers, ...authHeaders() },
+          headers: { ...headers, ...authorization },
           body: markdown,
         },
         signal,
@@ -209,11 +228,13 @@ export function createSearchClient(
     collection: string;
     reference: string;
     identity?: { userId?: string; userGroups?: readonly string[] } | undefined;
+    /** Tenant of the caller; selects the credential presented to Search. */
+    tenantId?: string | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<DeleteByReferenceOutcome> {
     const { collection, reference, identity, signal } = args;
     const headers: Record<string, string> = {
-      ...authHeaders(),
+      ...(await authHeaders(args.tenantId)),
       "x-collection": encodeHeaderValue(collection),
       "x-reference": encodeHeaderValue(reference),
     };
@@ -266,11 +287,13 @@ export function createSearchClient(
   async function erase(args: {
     request: ErasureRequest;
     identity?: { userId?: string; userGroups?: readonly string[] } | undefined;
+    /** Tenant of the caller; selects the credential presented to Search. */
+    tenantId?: string | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<ErasureResponse> {
     const { request: erasureRequest, identity, signal } = args;
     const headers: Record<string, string> = {
-      ...authHeaders(),
+      ...(await authHeaders(args.tenantId)),
       "content-type": "application/json",
     };
     if (identity?.userId !== undefined && identity.userId !== "") {

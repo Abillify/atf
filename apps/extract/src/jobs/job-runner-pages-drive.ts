@@ -56,6 +56,16 @@ export interface PageResult {
 
 export type PagesDrive = ReturnType<typeof createPagesDrive>;
 
+/** Attempts for a page whose request the model refuses. */
+const MAX_PAGE_REFUSALS = 4;
+/** Refusals that concern this page's request, not the deployment. */
+const PAGE_REFUSAL_STATUSES: ReadonlySet<number> = new Set([400, 413, 415, 422]);
+/** The same refusals in the error text a failed stage row keeps. */
+const PAGE_REFUSAL_ERROR = /\bHTTP (?:400|413|415|422)\b/;
+
+const foundNothing = (parsed: { markdown: string; figures: readonly unknown[] }): boolean =>
+  parsed.markdown === "" && parsed.figures.length === 0;
+
 export function createPagesDrive(env: RunnerEnv, staging:Staging, figures:Figures, pageSteps:PageSteps, support:Support) {
   const { waitOrPause } = support;
   const { runPageAnalysis, prevPageContextFor, reuseVisionFromPage, runFastPathSummary, tryFastPath } = pageSteps;
@@ -360,6 +370,36 @@ export function createPagesDrive(env: RunnerEnv, staging:Staging, figures:Figure
   }
 
   /**
+   * The error to raise when the model refused a page. A refusal of the request
+   * itself (400, 413, 415, 422) can still be a passing fault of a gateway, so
+   * it is retried with backoff — but not for ever: after
+   * {@link MAX_PAGE_REFUSALS} attempts the page fails and the job goes on,
+   * instead of one page holding the whole document. Refusals that concern the
+   * deployment (credentials, model name) and outages keep pausing the job.
+   */
+  async function refusedForGood(key: StageKey, error: unknown): Promise<unknown> {
+    if (
+      !(error instanceof ExtractError) ||
+      error.code !== "VISION_UNAVAILABLE" ||
+      !PAGE_REFUSAL_STATUSES.has(Number(error.context.status))
+    ) {
+      return error;
+    }
+    const earlier = await store.getStage("page", key);
+    // `attempts` counts rewrites of the row, so it is one behind. It also counts
+    // outages, so a page is only given up when the attempt before was refused
+    // too: the first refusal after an outage may be the gateway recovering.
+    const refusedBefore =
+      earlier?.status === "failed" && PAGE_REFUSAL_ERROR.test(earlier.error ?? "");
+    const attempt = refusedBefore ? earlier.attempts + 2 : 1;
+    if (attempt < MAX_PAGE_REFUSALS) return error;
+    return new PermanentStageError(
+      `the model refused page ${key.page}, attempt ${attempt}: ${errMessage(error)}`,
+      `Die Seite konnte nicht gelesen werden: Das Modell hat sie wiederholt abgelehnt (Versuch ${attempt}).`,
+    );
+  }
+
+  /**
    * Run one page: vision (render+model+parse folded into the checkpointed
    * stage), crops, then stage the emit-outbox row. On a resume the vision and
    * crop stages are reused from their checkpoints without a model call.
@@ -551,12 +591,8 @@ export function createPagesDrive(env: RunnerEnv, staging:Staging, figures:Figure
           // "Anteil Fast-Path" share reflects it.
           metrics?.recordFastPath("vision");
           modelCalled = true;
-          let response: VisionPageResult;
-          // Set when the Tesseract fallback produced this page's text;
-          // drives the warning and `usedOcr` on the checkpoint.
-          let ocrFallback = false;
-          try {
-            response = await vision.analyzePage({
+          const analyze = (): Promise<VisionPageResult> =>
+            vision.analyzePage({
               page,
               pageCount,
               rawText: rendered.rawText,
@@ -570,6 +606,12 @@ export function createPagesDrive(env: RunnerEnv, staging:Staging, figures:Figure
                 : {}),
               ...(prev.context !== null ? { prevPage: prev.context } : {}),
             });
+          let response: VisionPageResult;
+          // Set when the Tesseract fallback produced this page's text;
+          // drives the warning and `usedOcr` on the checkpoint.
+          let ocrFallback = false;
+          try {
+            response = await analyze();
           } catch (error) {
             // ── Tesseract OCR fallback ───────
             // A VLM outage must not cost a scanned page its content: with
@@ -589,7 +631,7 @@ export function createPagesDrive(env: RunnerEnv, staging:Staging, figures:Figure
               !(error instanceof ExtractError) ||
               error.code !== "VISION_UNAVAILABLE"
             ) {
-              throw error;
+              throw await refusedForGood(key(VISION1_STAGE), error);
             }
             logger.warn(
               { jobId: job.id, page, err: errMessage(error) },
@@ -606,7 +648,7 @@ export function createPagesDrive(env: RunnerEnv, staging:Staging, figures:Figure
                 { jobId: job.id, page, err: errMessage(ocrError) },
                 "Tesseract OCR fallback failed; re-raising the vision error",
               );
-              throw error;
+              throw await refusedForGood(key(VISION1_STAGE), error);
             }
             ocrFallback = true;
             // A synthetic response in the model's own tag format: `parseVisionPage`
@@ -620,7 +662,29 @@ export function createPagesDrive(env: RunnerEnv, staging:Staging, figures:Figure
               maxTokens: 0,
             };
           }
-          const parsed = parseVisionPage(response.raw, page);
+          let parsed = parseVisionPage(response.raw, page);
+          // ── blank or lost? ─────────────────
+          // An empty answer is a blank sheet or a page the model missed. A
+          // second reading tells them apart: only a page found empty twice is
+          // reported as blank.
+          let blank = false;
+          if (foundNothing(parsed) && !response.truncated && !ocrFallback) {
+            const second = await analyze().catch(async (error: unknown) => {
+              throw await refusedForGood(key(VISION1_STAGE), error);
+            });
+            const reread = parseVisionPage(second.raw, page);
+            blank = foundNothing(reread) && !second.truncated;
+            response = {
+              ...second,
+              requests: response.requests + second.requests,
+              usage: {
+                promptTokens: response.usage.promptTokens + second.usage.promptTokens,
+                completionTokens: response.usage.completionTokens + second.usage.completionTokens,
+                totalTokens: response.usage.totalTokens + second.usage.totalTokens,
+              },
+            };
+            parsed = reread;
+          }
           // ── S4 deterministic refinement ────
           // Snap each figure bbox to the ink + text blocks and pull the
           // text-layer words inside it. Folded into the vision1 checkpoint
@@ -649,10 +713,11 @@ export function createPagesDrive(env: RunnerEnv, staging:Staging, figures:Figure
             })),
             ...(tableBboxes !== undefined ? { tableBboxes } : {}),
             warnings: [
-              ...parsed.warnings,
+              ...(blank ? [] : parsed.warnings),
               ...(response.truncated ? [TRUNCATION_WARNING] : []),
               ...(ocrFallback ? [OCR_FALLBACK_WARNING] : []),
             ],
+            ...(blank ? { blank } : {}),
             usedOcr: rendered.usedOcr || ocrFallback,
             usage: { requests: response.requests, ...response.usage },
             truncated: response.truncated,

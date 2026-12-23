@@ -340,10 +340,27 @@ describe("loadConfig", () => {
       expect(config.search).toEqual({
         url: "http://search:3002",
         token: "t",
+        tenantTokens: null,
+        allowHttp: false,
         collection: "specs",
         timeoutMs: 120_000,
         caCertFile: null,
       });
+    });
+
+    it("reads the tenant token settings and refuses half a configuration", () => {
+      const env = {
+        SEARCH_URL: "http://search:3002",
+        SEARCH_TOKEN_URL: "http://idp/token",
+        SEARCH_TOKEN_CLIENT_ID: "extract",
+        SEARCH_TOKEN_CLIENT_SECRET: "s",
+        SEARCH_TOKEN_AUDIENCE: "atf-api",
+        SEARCH_TOKEN_SCOPES: "openid, vectorsearch.write",
+      };
+      expect(() => loadTestConfig(env)).toThrow("SEARCH_TOKEN_TENANT_PARAM");
+      expect(
+        loadTestConfig({ ...env, SEARCH_TOKEN_TENANT_PARAM: "tenant" }).search?.tenantTokens,
+      ).toMatchObject({ scopes: ["openid", "vectorsearch.write"], tenantParam: "tenant", username: null });
     });
 
     it("reads SEARCH_CA_CERT_FILE for trusting a self-signed Search TLS", () => {

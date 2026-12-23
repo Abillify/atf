@@ -23,6 +23,8 @@
  *                                     (id, page, bbox, kind, description), for
  *                                     the console's gallery; the crops render
  *                                     on demand via /v2/render.
+ *   GET  /v2/jobs/{id}/document       the text of a completed job per page, with
+ *                                     the outcome (read, blank, failed) of each.
  *
  * Creation snapshots the config and the pipeline/prompt hash onto the row so a
  * later resume can compare against it. All mutations run the
@@ -39,7 +41,7 @@ import { randomUUID } from "node:crypto";
 import type { Request, RequestHandler, Response, Router } from "express";
 import express from "express";
 import type { Logger } from "pino";
-import { jobRequestSchema, jobStatusSchema, parsePageSelection, resumePolicySchema } from "@atf/extract-contract/v2";
+import { jobRequestSchema, jobStatusSchema, parsePageSelection, renderPage, resumePolicySchema, type PageRecord } from "@atf/extract-contract/v2";
 import { conflict, notFound, validationError } from "../errors.js";
 import { canReadJob } from "../authorize.js";
 import type { ExtractStore } from "../persistence/index.js";
@@ -55,6 +57,7 @@ import {
   CROPS_STAGE,
   DOCPASS_STAGE,
   EMITTED_STAGE,
+  VISION1_STAGE,
 } from "../jobs/job-runner.js";
 import {
   isTerminal,
@@ -333,7 +336,8 @@ export function createJobsRouter(deps: JobsHandlerDeps): Router {
     void getJob(req, res).catch(next);
   };
 
-  async function getJob(req: Request, res: Response): Promise<void> {
+  /** The job, if this caller may read it; null after a 403 was sent. */
+  async function readableJob(req: Request, res: Response): Promise<JobRow | null> {
     const id = readJobId(req);
     const row = await store.getJob(id);
     if (row === null) throw notFound(`Job ${id} does not exist`);
@@ -366,9 +370,16 @@ export function createJobsRouter(deps: JobsHandlerDeps): Router {
           code: "FORBIDDEN",
           retryable: false,
         });
-        return;
+        return null;
       }
     }
+    return row;
+  }
+
+  async function getJob(req: Request, res: Response): Promise<void> {
+    const row = await readableJob(req, res);
+    if (row === null) return;
+    const id = row.id;
     // Join the page-stage checkpoints so progress/eta are populated.
     const stages = await store.listStagesByStatus("page", id, "done").catch(() => []);
     const running = await store.listStagesByStatus("page", id, "running").catch(() => []);
@@ -427,6 +438,51 @@ export function createJobsRouter(deps: JobsHandlerDeps): Router {
       }
     }
     res.status(200).json({ jobId: id, sourceSha256: row.source_sha256, figures });
+  }
+
+  // ── GET /v2/jobs/{id}/document ────────────────────────────────────────────
+  // The text of a finished job, page by page. Search receives the document in
+  // pieces for retrieval; a caller that needs it whole reads it here instead of
+  // converting the file a second time. Every page says what became of it, so
+  // the caller can tell a blank sheet from a page that could not be read.
+  const documentHandler: RequestHandler = (req, res, next) => {
+    void readDocument(req, res).catch(next);
+  };
+
+  async function readDocument(req: Request, res: Response): Promise<void> {
+    const row = await readableJob(req, res);
+    if (row === null) return;
+    if (row.status !== "completed") {
+      throw conflict(`Job ${row.id} is ${row.status}; its document is available once it is completed`);
+    }
+    const [batches, read, failed] = await Promise.all([
+      store.allEmitBatches(row.id),
+      store.listStagesByStatus("page", row.id, "done"),
+      store.listStagesByStatus("page", row.id, "failed"),
+    ]);
+    const failedPages = new Set(failed.filter((s) => s.stage === VISION1_STAGE).map((s) => s.page));
+    const blankPages = new Set(
+      read
+        .filter(
+          (s) =>
+            s.stage === VISION1_STAGE &&
+            (s.output as { parsed?: { blank?: unknown } } | null)?.parsed?.blank === true,
+        )
+        .map((s) => s.page),
+    );
+    const pages = batches
+      .flatMap((batch) => {
+        const record = (batch.payload as { record?: PageRecord } | null)?.record;
+        return record !== undefined && Array.isArray(record.blocks) ? [record] : [];
+      })
+      .sort((a, b) => a.page - b.page)
+      .map((record) => ({
+        page: record.page,
+        outcome: failedPages.has(record.page) ? "failed" : blankPages.has(record.page) ? "blank" : "read",
+        markdown: renderPage(record, { pageHeadings: false }),
+        warnings: record.warnings,
+      }));
+    res.status(200).json({ jobId: row.id, sourceSha256: row.source_sha256, pageCount: row.page_count, pages });
   }
 
   // ── POST /v2/jobs/{id}/{pause|resume|cancel} ──────────────────────────────
@@ -582,6 +638,7 @@ export function createJobsRouter(deps: JobsHandlerDeps): Router {
   router.get("/summary", summaryHandler);
   router.get("/:id", getHandler);
   router.get("/:id/figures", figuresHandler);
+  router.get("/:id/document", documentHandler);
   router.post("/:id/pause", actionHandler("pause"));
   router.post("/:id/resume", actionHandler("resume"));
   router.post("/:id/cancel", actionHandler("cancel"));

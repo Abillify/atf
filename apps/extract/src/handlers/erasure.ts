@@ -345,6 +345,7 @@ export function createErasureHandler(
 		try {
 			const response = await searchClient.erase({
 				request,
+				tenantId: principal.tenantId,
 				identity: {
 					userId: principal.userId,
 					userGroups: principal.userGroups,

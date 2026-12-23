@@ -16,6 +16,7 @@
 
 import { PAGE_LABELS, type PageLabel } from "@atf/extract-contract/v1";
 import { figureKindSchema, type FigureKind } from "@atf/extract-contract/v2";
+import type { SearchTokenConfig } from "./search-credentials.js";
 import {
   materializeSecrets,
   parseAllowedSpiffeIds,
@@ -361,6 +362,13 @@ export interface SearchTargetConfig {
   url: string;
   /** SEARCH_TOKEN — Bearer credential presented to Search. */
   token: string | null;
+  /**
+   * SEARCH_TOKEN_URL and companions — a token per tenant from the identity
+   * provider instead of the static SEARCH_TOKEN. null = not configured.
+   */
+  tenantTokens?: SearchTokenConfig | null;
+  /** SEARCH_ALLOW_HTTP — plain http to Search and the token endpoint is acknowledged. */
+  allowHttp?: boolean;
   /**
    * SEARCH_CA_CERT_FILE — PEM file with additional trusted CAs for the
    * Search endpoint (private CA / SPIFFE bundle). null = platform default.
@@ -899,6 +907,8 @@ export const EXTRACT_SCOPES = [
  */
 export const EXTRACT_SECRET_VARS = [
   "SEARCH_TOKEN",
+  "SEARCH_TOKEN_CLIENT_SECRET",
+  "SEARCH_TOKEN_PASSWORD",
   "SUMMARY_API_KEY",
   "VISION_API_KEY",
   "API_TOKEN",
@@ -1305,6 +1315,29 @@ export function loadConfig(): Config {
     };
   }
 
+  /** A token per tenant is opt-in; without SEARCH_TOKEN_URL the static token is used. */
+  function parseSearchTokenConfig(): SearchTokenConfig | null {
+    const url = optionalString("SEARCH_TOKEN_URL");
+    if (!url) return null;
+    // The names stay literal arguments of optionalString: the generated
+    // configuration reference finds variables by them.
+    const required = (name: string, value: string | null): string => {
+      if (value === null) throw new Error(`${name} is required when SEARCH_TOKEN_URL is set`);
+      return value;
+    };
+    return {
+      url,
+      clientId: required("SEARCH_TOKEN_CLIENT_ID", optionalString("SEARCH_TOKEN_CLIENT_ID")),
+      clientSecret: required("SEARCH_TOKEN_CLIENT_SECRET", optionalString("SEARCH_TOKEN_CLIENT_SECRET")),
+      username: optionalString("SEARCH_TOKEN_USERNAME"),
+      password: optionalString("SEARCH_TOKEN_PASSWORD"),
+      audience: required("SEARCH_TOKEN_AUDIENCE", optionalString("SEARCH_TOKEN_AUDIENCE")),
+      scopes: parseCsvEnv("SEARCH_TOKEN_SCOPES"),
+      tenantParam: required("SEARCH_TOKEN_TENANT_PARAM", optionalString("SEARCH_TOKEN_TENANT_PARAM")),
+      publicHost: optionalString("SEARCH_TOKEN_PUBLIC_HOST"),
+    };
+  }
+
   /** Search is opt-in; without SEARCH_URL the /v1/ingest route is not mounted. */
   function parseSearchTarget(): SearchTargetConfig | null {
     const url = optionalString("SEARCH_URL");
@@ -1312,6 +1345,8 @@ export function loadConfig(): Config {
     return {
       url: trimTrailingSlashes(url),
       token: optionalString("SEARCH_TOKEN"),
+      tenantTokens: parseSearchTokenConfig(),
+      allowHttp: parseBoolEnv("SEARCH_ALLOW_HTTP", false),
       caCertFile: optionalString("SEARCH_CA_CERT_FILE"),
       collection: optionalString("SEARCH_COLLECTION") ?? "documents",
       timeoutMs: parseNonNegIntEnv("SEARCH_TIMEOUT_MS", 120_000),

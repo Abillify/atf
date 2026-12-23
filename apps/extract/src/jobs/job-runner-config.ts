@@ -210,6 +210,7 @@ export interface SourceIdentifier {
   identify(args: {
     request: IdentifyRequest;
     collection?: string | undefined;
+    tenantId?: string | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<IdentifyResponse | null>;
 }
