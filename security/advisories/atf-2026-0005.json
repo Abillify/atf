@@ -1,0 +1,178 @@
+{
+  "document": {
+    "category": "csaf_security_advisory",
+    "csaf_version": "2.0",
+    "lang": "en",
+    "title": "ATF Runtime: semantic cache returns answers of other users of the same tenant",
+    "distribution": {
+      "tlp": {
+        "label": "WHITE",
+        "url": "https://www.first.org/tlp/"
+      }
+    },
+    "publisher": {
+      "category": "vendor",
+      "name": "Abillify Technology GmbH",
+      "namespace": "https://aiperator.dev",
+      "contact_details": "security@abillify.me"
+    },
+    "references": [
+      {
+        "category": "self",
+        "summary": "This advisory",
+        "url": "https://github.com/Abillify/atf/blob/main/security/advisories/atf-2026-0005.json"
+      }
+    ],
+    "notes": [
+      {
+        "category": "summary",
+        "title": "Summary",
+        "text": "The semantic cache of the ATF Runtime reuses an earlier answer when a new request is similar enough. Up to 0.19.3 the cache was separated by tenant but not by user, and similarity was measured over the whole prompt. A user could therefore receive an answer that was generated for another user of the same tenant, including content from documents only that other user may read. 0.20.0 separates the cache by user and requires an identical context. Until 0.41.0, users known only by e-mail address or API key still shared one area."
+      }
+    ],
+    "tracking": {
+      "id": "atf-2026-0005",
+      "status": "final",
+      "version": "1.0.0",
+      "initial_release_date": "2026-12-23T15:32:55.000Z",
+      "current_release_date": "2026-12-23T15:32:55.000Z",
+      "revision_history": [
+        {
+          "date": "2026-12-23T15:32:55.000Z",
+          "number": "1.0.0",
+          "summary": "Initial publication."
+        }
+      ],
+      "generator": {
+        "date": "2026-12-23T15:32:55.000Z",
+        "engine": {
+          "name": "ATF advisories",
+          "version": "1.0.0"
+        }
+      }
+    }
+  },
+  "product_tree": {
+    "branches": [
+      {
+        "category": "vendor",
+        "name": "Abillify Technology GmbH",
+        "branches": [
+          {
+            "category": "product_name",
+            "name": "ATF Runtime",
+            "branches": [
+              {
+                "category": "product_version_range",
+                "name": "vers:semver/>=0.1.0|<0.41.0",
+                "product": {
+                  "name": "ATF Runtime from 0.1.0 before 0.41.0",
+                  "product_id": "runtime-affected",
+                  "product_identification_helper": {
+                    "purl": "pkg:oci/atf-runtime?repository_url=ghcr.io/abillify/atf-runtime"
+                  }
+                }
+              },
+              {
+                "category": "product_version",
+                "name": "0.41.0",
+                "product": {
+                  "name": "ATF Runtime 0.41.0",
+                  "product_id": "runtime-fixed",
+                  "product_identification_helper": {
+                    "purl": "pkg:oci/atf-runtime?repository_url=ghcr.io/abillify/atf-runtime&tag=0.41.0"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "vulnerabilities": [
+    {
+      "title": "ATF Runtime: semantic cache returns answers of other users of the same tenant",
+      "ids": [
+        {
+          "system_name": "ATF security advisory",
+          "text": "atf-2026-0005"
+        }
+      ],
+      "cwe": {
+        "id": "CWE-524",
+        "name": "Use of Cache Containing Sensitive Information"
+      },
+      "notes": [
+        {
+          "category": "description",
+          "title": "Description",
+          "text": "The semantic cache of the ATF Runtime reuses an earlier answer when a new request is similar enough. Up to 0.19.3 the cache was separated by tenant but not by user, and similarity was measured over the whole prompt. A user could therefore receive an answer that was generated for another user of the same tenant, including content from documents only that other user may read. 0.20.0 separates the cache by user and requires an identical context. Until 0.41.0, users known only by e-mail address or API key still shared one area."
+        },
+        {
+          "category": "details",
+          "title": "Affected configurations",
+          "text": "Affected are installations with an active semantic cache (SEMANTIC_CACHE_ENABLED=true and EMBEDDING_MODEL set) and flows with a tool-free LLM node at temperature 0. Up to 0.19.3 the presets secure, regulated, regulated-multitenant and performance switched the cache on. From 0.20.0 to 0.40.4 only requests without a user ID are affected, that is users known only by e-mail address or by their own API key, and only when the context is identical and the last message is similar. Different tenants never shared entries. The exact response cache is not affected in this way, because it requires an identical prompt."
+        },
+        {
+          "category": "other",
+          "title": "Impact",
+          "text": "A signed-in user can see answers meant for other users of the same tenant, including personal data and content of documents they have no access to. No special request is needed: a similar question is enough while the entry is cached."
+        }
+      ],
+      "product_status": {
+        "known_affected": [
+          "runtime-affected"
+        ],
+        "fixed": [
+          "runtime-fixed"
+        ]
+      },
+      "references": [
+        {
+          "category": "external",
+          "summary": "Fix",
+          "url": "https://github.com/Abillify/atf/commit/751269dd2840b7fef5cd66e68ee3cc9fb2242e91"
+        }
+      ],
+      "remediations": [
+        {
+          "category": "vendor_fix",
+          "details": "Upgrade to ATF 0.41.0 or later. The Runtime cannot tell people apart who share one API key and send no user identity. For such clients, send the user identity or set TENANT_ISOLATION_ENABLED=true, which turns the cache off for requests without a user, or keep the semantic cache off.",
+          "product_ids": [
+            "runtime-affected"
+          ],
+          "url": "https://github.com/Abillify/atf/releases/tag/v0.41.0"
+        },
+        {
+          "category": "workaround",
+          "details": "Set SEMANTIC_CACHE_ENABLED=false. Up to 0.19.3 this must be set explicitly when one of the presets named above is used.",
+          "product_ids": [
+            "runtime-affected"
+          ]
+        }
+      ],
+      "scores": [
+        {
+          "products": [
+            "runtime-affected"
+          ],
+          "cvss_v3": {
+            "version": "3.1",
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
+            "baseScore": 6.5,
+            "baseSeverity": "MEDIUM",
+            "attackVector": "NETWORK",
+            "attackComplexity": "LOW",
+            "privilegesRequired": "LOW",
+            "userInteraction": "NONE",
+            "scope": "UNCHANGED",
+            "confidentialityImpact": "HIGH",
+            "integrityImpact": "NONE",
+            "availabilityImpact": "NONE"
+          }
+        }
+      ]
+    }
+  ]
+}
