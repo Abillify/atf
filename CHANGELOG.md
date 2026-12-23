@@ -115,6 +115,7 @@ Settings to check before the upgrade are in [docs/UPGRADE.md](docs/UPGRADE.md), 
   Advisory [atf-2026-0004](security/advisories/atf-2026-0004.json).
 - **Runtime** (dataflow engine and argument policies): an untrusted value used as an object *key* passed
   the origin check. Keys that are not plain field names are now judged like values.
+  Advisory [atf-2026-0006](security/advisories/atf-2026-0006.json).
 - **Dependencies**: `es-toolkit` 1.53.2 (CVE-2026-144776, high; comes with `recharts`) and `hono` 4.13.27
   (CVE-2026-154431, low; comes with the MCP SDK).
 
@@ -133,6 +134,7 @@ Settings to check before the upgrade are in [docs/UPGRADE.md](docs/UPGRADE.md), 
   Exact entries are now scoped to the user, and to the API key where one is used, not only to the
   tenant. With `TENANT_ISOLATION_ENABLED=true` a request without a user identity is not cached.
   Entries written by earlier versions are not read any more and expire by their TTL.
+  Advisory [atf-2026-0005](security/advisories/atf-2026-0005.json).
 - **Runtime** (usage): a cache hit reports zero tokens, because no model was called. The avoided
   tokens appear only as savings. Until now a hit was counted against usage and the execution budget.
 
@@ -3317,6 +3319,7 @@ Before updating, read [docs/UPGRADE.md](docs/UPGRADE.md), "0.34 → 0.35".
   every user of a tenant shared the cache and the whole prompt was embedded, so
   a long shared system prompt could produce hits between different questions or
   across users with different document access.
+  Advisory [atf-2026-0005](security/advisories/atf-2026-0005.json).
 
 ### Added
 

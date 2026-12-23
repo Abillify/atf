@@ -1,0 +1,178 @@
+{
+  "document": {
+    "category": "csaf_security_advisory",
+    "csaf_version": "2.0",
+    "lang": "en",
+    "title": "ATF Runtime: argument policies ignore unverified data in object keys",
+    "distribution": {
+      "tlp": {
+        "label": "WHITE",
+        "url": "https://www.first.org/tlp/"
+      }
+    },
+    "publisher": {
+      "category": "vendor",
+      "name": "Abillify Technology GmbH",
+      "namespace": "https://aiperator.dev",
+      "contact_details": "security@abillify.me"
+    },
+    "references": [
+      {
+        "category": "self",
+        "summary": "This advisory",
+        "url": "https://github.com/Abillify/atf/blob/main/security/advisories/atf-2026-0006.json"
+      }
+    ],
+    "notes": [
+      {
+        "category": "summary",
+        "title": "Summary",
+        "text": "Argument policies of the ATF Runtime can demand that an argument of a tool call comes from a trusted source (requireOrigin: trusted). For arguments that are objects, the check looked at the values but not fully at the keys. In 0.33.0 keys were not checked at all. From 0.34.0 to 0.40.4 a key passed when its text was not known, for example an address that the model had altered or assembled. The argument then counted as trusted."
+      }
+    ],
+    "tracking": {
+      "id": "atf-2026-0006",
+      "status": "final",
+      "version": "1.0.0",
+      "initial_release_date": "2026-12-23T15:32:55.000Z",
+      "current_release_date": "2026-12-23T15:32:55.000Z",
+      "revision_history": [
+        {
+          "date": "2026-12-23T15:32:55.000Z",
+          "number": "1.0.0",
+          "summary": "Initial publication."
+        }
+      ],
+      "generator": {
+        "date": "2026-12-23T15:32:55.000Z",
+        "engine": {
+          "name": "ATF advisories",
+          "version": "1.0.0"
+        }
+      }
+    }
+  },
+  "product_tree": {
+    "branches": [
+      {
+        "category": "vendor",
+        "name": "Abillify Technology GmbH",
+        "branches": [
+          {
+            "category": "product_name",
+            "name": "ATF Runtime",
+            "branches": [
+              {
+                "category": "product_version_range",
+                "name": "vers:semver/>=0.33.0|<0.41.0",
+                "product": {
+                  "name": "ATF Runtime from 0.33.0 before 0.41.0",
+                  "product_id": "runtime-affected",
+                  "product_identification_helper": {
+                    "purl": "pkg:oci/atf-runtime?repository_url=ghcr.io/abillify/atf-runtime"
+                  }
+                }
+              },
+              {
+                "category": "product_version",
+                "name": "0.41.0",
+                "product": {
+                  "name": "ATF Runtime 0.41.0",
+                  "product_id": "runtime-fixed",
+                  "product_identification_helper": {
+                    "purl": "pkg:oci/atf-runtime?repository_url=ghcr.io/abillify/atf-runtime&tag=0.41.0"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "vulnerabilities": [
+    {
+      "title": "ATF Runtime: argument policies ignore unverified data in object keys",
+      "ids": [
+        {
+          "system_name": "ATF security advisory",
+          "text": "atf-2026-0006"
+        }
+      ],
+      "cwe": {
+        "id": "CWE-693",
+        "name": "Protection Mechanism Failure"
+      },
+      "notes": [
+        {
+          "category": "description",
+          "title": "Description",
+          "text": "Argument policies of the ATF Runtime can demand that an argument of a tool call comes from a trusted source (requireOrigin: trusted). For arguments that are objects, the check looked at the values but not fully at the keys. In 0.33.0 keys were not checked at all. From 0.34.0 to 0.40.4 a key passed when its text was not known, for example an address that the model had altered or assembled. The argument then counted as trusted."
+        },
+        {
+          "category": "details",
+          "title": "Affected configurations",
+          "text": "Affected are installations whose tool-authz.json uses argumentRules with requireOrigin \"trusted\" on an argument that a tool accepts as an object with free keys, for example a map from recipient to content. Arguments that are plain text, and data in object values, were judged correctly."
+        },
+        {
+          "category": "other",
+          "title": "Impact",
+          "text": "Content that carries a prompt injection could make the model pass data, such as a recipient address, to a tool although the policy demands a trusted origin. Other controls such as approvals still apply."
+        }
+      ],
+      "product_status": {
+        "known_affected": [
+          "runtime-affected"
+        ],
+        "fixed": [
+          "runtime-fixed"
+        ]
+      },
+      "references": [
+        {
+          "category": "external",
+          "summary": "Fix",
+          "url": "https://github.com/Abillify/atf/commit/d61a39758ed989fda86b8fce34e185ee4b9ade90"
+        }
+      ],
+      "remediations": [
+        {
+          "category": "vendor_fix",
+          "details": "Upgrade to ATF 0.41.0 or later.",
+          "product_ids": [
+            "runtime-affected"
+          ],
+          "url": "https://github.com/Abillify/atf/releases/tag/v0.41.0"
+        },
+        {
+          "category": "workaround",
+          "details": "Until the upgrade, require an approval for the affected tools, or deny them in tool-authz.json.",
+          "product_ids": [
+            "runtime-affected"
+          ]
+        }
+      ],
+      "scores": [
+        {
+          "products": [
+            "runtime-affected"
+          ],
+          "cvss_v3": {
+            "version": "3.1",
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N",
+            "baseScore": 4.8,
+            "baseSeverity": "MEDIUM",
+            "attackVector": "NETWORK",
+            "attackComplexity": "HIGH",
+            "privilegesRequired": "NONE",
+            "userInteraction": "NONE",
+            "scope": "UNCHANGED",
+            "confidentialityImpact": "LOW",
+            "integrityImpact": "LOW",
+            "availabilityImpact": "NONE"
+          }
+        }
+      ]
+    }
+  ]
+}
