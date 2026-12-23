@@ -18,12 +18,20 @@ releases:
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-24
+
+### Compatible with
+
+This release runs beside ATF services on `0.42.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+Settings to check before the upgrade are in [docs/UPGRADE.md](docs/UPGRADE.md), section "0.41 → 0.42".
+
 ### Security
 
 - **Breaking** — **Runtime** (tool authorization, ADR 0011): the production profile does not start without a usable
   `tool-authz.json`, because a missing file allows every tool call. An intended allow-all is written
   into the file ([UPGRADE](docs/UPGRADE.md)). A policy deleted at run time stays in effect in production.
-
 - **Runtime** (semantic cache): requests without a user ID or an e-mail address no longer use it. Without
   tenant isolation, people who shared one API key, or sent none, could get each other's answers to
   similar questions ([atf-2026-0005](security/advisories/atf-2026-0005.json)).
@@ -32,7 +40,6 @@ releases:
 
 - **Runtime** (posture report): the check `tool_authz` shows what the tool policy amounts to.
   `atf-doctor` reports a missing policy before the upgrade.
-
 - **Extract** (jobs): `GET /v2/jobs/{id}/document` returns the text of a completed job page by page and
   says of each page whether it was read, is blank or could not be read. The originator of the job may
   call it with `extract.ingest`.
@@ -4463,7 +4470,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.41.2...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.42.0...HEAD
+[0.42.0]: https://github.com/Abillify/atf/compare/v0.41.2...v0.42.0
 [0.41.2]: https://github.com/Abillify/atf/compare/v0.41.1...v0.41.2
 [0.41.1]: https://github.com/Abillify/atf/compare/v0.41.0...v0.41.1
 [0.41.0]: https://github.com/Abillify/atf/compare/v0.40.4...v0.41.0

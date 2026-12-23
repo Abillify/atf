@@ -253,6 +253,8 @@ object restores the old behaviour. PostgreSQL and the other databases are not af
 - **Semantic cache:** with `SEMANTIC_CACHE_ENABLED=true`, requests without a user ID or an e-mail address
   are no longer served from it or stored in it. Send the user identity if you want these requests to be
   cached. The exact response cache is unchanged.
+- **Extract:** a page that comes back empty is read a second time before it counts as blank. Documents
+  with many blank pages need more model calls.
 
 `bun run atf-doctor --service runtime --env-file <file>` reports all of this before the upgrade when
 `FLOWS_DIR` is readable from where you run it.
