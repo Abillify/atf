@@ -497,6 +497,22 @@ describe("probe integration", () => {
     }
   }, 60_000);
 
+  it("runtime probe reports a missing tool policy, and accepts an explicit one", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "atf-doctor-authz-"));
+    try {
+      const probe = () =>
+        runProbe("runtime", { APP_ENV: "production", ATF_PROFILE: "production", FLOWS_DIR: dir });
+      const missing = await probe();
+      expect(missing.fatal.some((f) => f.includes("tool-authz.json"))).toBe(true);
+      writeFileSync(path.join(dir, "tool-authz.json"), '{"defaultAction":"allow","rules":[]}');
+      const explicit = await probe();
+      expect(explicit.fatal.some((f) => f.includes("tool-authz.json"))).toBe(false);
+      expect(explicit.posture?.checks.find((c) => c.id === "tool_authz")?.status).toBe("warn");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("runtime probe treats an unset FLOWS_DIR as not checked", async () => {
     const report = await runProbe("runtime", { APP_ENV: "development", AUTHN_MODE: "disabled" });
     expect(report.flowsDirReadable).toBe(false);

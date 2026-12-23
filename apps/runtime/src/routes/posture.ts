@@ -14,6 +14,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { AppConfig } from "../config/schema.js";
+import type { ToolAuthzState } from "../graph/tool-authz-loader.js";
 import {
   buildPostureReport,
   formatPostureReportAsTable,
@@ -29,6 +30,8 @@ export interface PostureRouterDeps {
   operatorAuth?: OperatorAuthorizer;
   /** Whether a valid compliance-policy.yaml is loaded (runtime fact). */
   policyLoaded?: () => boolean;
+  /** What the loaded tool-authz.json amounts to; absent = not reported. */
+  toolAuthz?: () => ToolAuthzState;
   /** Number of flow files that failed to load at startup (runtime fact). */
   flowLoadFailures?: () => number;
   /**
@@ -75,6 +78,7 @@ export function createPostureRouter(deps: PostureRouterDeps): Hono {
     const report = buildPostureReport(deps.config, {
       compliancePolicyLoaded: deps.policyLoaded?.() ?? false,
       flowLoadFailures: deps.flowLoadFailures?.() ?? 0,
+      ...(deps.toolAuthz !== undefined ? { toolAuthz: deps.toolAuthz() } : {}),
       ...(deps.peerVersions !== undefined
         ? { peerVersions: deps.peerVersions() }
         : {}),

@@ -137,3 +137,12 @@ ADR 0051 adds an opt-in engine (`TOOL_AUTHZ_ENGINE=cedar`) that takes the decisi
 
 Since 2026-12-10 the policy also decides the calls a model makes in an `llm` node
 ([ADR 0047](0047-value-level-provenance-and-argument-policies.md), amendment).
+
+Amendment, 2026-12-23: a missing policy is no longer a silent allow-all. The production profile
+refuses to start without a usable `tool-authz.json`, and a policy deleted at run time stays in effect
+there. An operator who wants every call allowed writes that down:
+`{ "defaultAction": "allow", "rules": [] }`. There is no environment variable for it, because the
+file is where a reviewer looks. Other profiles warn. `failClosed` has meanwhile become the default.
+
+The same change fixes a defect: a policy with `defaultAction: "deny"` and no rules was treated as "no
+policy" and allowed every call.

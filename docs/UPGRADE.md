@@ -239,6 +239,21 @@ object restores the old behaviour. PostgreSQL and the other databases are not af
   `AGENT_TRANSACTION_MAX_TOOL_CALLS` (default 100). With `AGENT_TRANSACTION_ENFORCEMENT=required` they
   can only call servers that support the protocol.
 
+## 0.41 → 0.42: production needs a tool policy
+
+- **Runtime, production profile:** it no longer starts without a usable `tool-authz.json` in
+  `FLOWS_DIR`. Until now a missing file silently allowed every tool call. Add a policy before the
+  upgrade. To keep the old behaviour, say so in the file:
+  `{ "defaultAction": "allow", "rules": [] }`. With `mode: "observe"` you can see first what your rules
+  would refuse.
+- **`defaultAction: "deny"` without rules** now refuses every tool call, as written. Until now such a
+  policy allowed everything. Check your file if it has an empty `rules` list.
+- **Posture score:** the new check `tool_authz` counts, and `pii_vault` is a warning while
+  `PII_DETECTORS` has neither `ner` nor `remote`. If you set `POSTURE_MIN_SCORE`, compare the score first.
+
+`bun run atf-doctor --service runtime --env-file <file>` reports all of this before the upgrade when
+`FLOWS_DIR` is readable from where you run it.
+
 ## Generic upgrade procedure
 
 1. Read the release notes of every skipped version (especially the

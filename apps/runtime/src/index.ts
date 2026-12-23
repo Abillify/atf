@@ -22,7 +22,7 @@
  */
 
 import { getFlowLoadFailures } from "./graph/flow-parser/validate.js";
-import { loadConfig, checkApprovalRuleFindings, checkCompliancePolicyRequirement, checkProductionReadiness } from "./config/index.js";
+import { loadConfig, checkApprovalRuleFindings, checkCompliancePolicyRequirement, checkProductionReadiness, checkToolAuthzPolicyRequirement } from "./config/index.js";
 import { buildOperatorAuthentication } from "./bootstrap/operator-auth.js";
 import { createFlowParserService } from "./graph/flow-parser.js";
 import {
@@ -475,6 +475,7 @@ if (import.meta.main) {
   const toolAuthzLoader = createToolAuthzLoader(config.flowsDir, logger, {
     failClosed: config.toolAuthzFailClosed === true,
     engine: config.toolAuthzEngine ?? "native",
+    required: config.appEnv === "production",
     // Req 7.7: a failed policy reload increments aiperator_policy_stale_total
     // and flips the loader's policyStale flag (surfaced in /health/ready).
     metrics,
@@ -1762,6 +1763,17 @@ if (import.meta.main) {
     for (const f of complianceReadiness.fatal) logger.error(`Readiness failure: ${f}`);
     process.exit(1);
   }
+  // Without tool-authz.json every tool call is allowed; production has to
+  // state that in the file.
+  const toolAuthzReadiness = checkToolAuthzPolicyRequirement(
+    config,
+    toolAuthzLoader.state !== "missing",
+  );
+  for (const w of toolAuthzReadiness.warnings) logger.warn(`Readiness warning: ${w}`);
+  if (toolAuthzReadiness.fatal.length > 0) {
+    for (const f of toolAuthzReadiness.fatal) logger.error(`Readiness failure: ${f}`);
+    process.exit(1);
+  }
   // the posture report built from the current runtime facts.
   // Used for the one-line startup summary and, via the metrics probe, for
   // `atf_posture_score` / `atf_posture_check` on every /metrics render — the
@@ -1773,6 +1785,7 @@ if (import.meta.main) {
     const flowFailures = getFlowLoadFailures();
     return buildPostureReport(config, {
       compliancePolicyLoaded: compliancePolicyLoaderRef?.policy !== undefined,
+      toolAuthz: toolAuthzLoader.state,
       flowLoadFailures: flowFailures.length,
       informationFlow: {
         mode: ifcEnforcementMode(compliancePolicyLoaderRef?.policy),

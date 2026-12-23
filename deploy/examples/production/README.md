@@ -120,6 +120,10 @@ In addition the orchestrator must inject:
   gVisor; the manifest states them and provides the runner token (fatal
   without it). `SANDBOX_NETWORK_ENABLED=false` because an enabled sandbox
   network without `SANDBOX_NETWORK_ALLOWLIST` is fatal.
+- **Tool policy** (ADR 0011): the Runtime does not start in this profile without a
+  `tool-authz.json` in its flows directory. The manifest renders environment
+  files only, so put the policy next to your flows. An intended allow-all is
+  `{ "defaultAction": "allow", "rules": [] }`.
 - **Approver rules** (ADR 0060): `APPROVAL_GATE_ENABLED` +
   `APPROVAL_REQUIRE_DIFFERENT_APPROVER` on the Runtime, mirrored by
   `policies.approval.requireDifferentApprover` and the write-tool

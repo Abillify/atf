@@ -878,6 +878,7 @@ export async function registerManagementRoutes(
       config,
       ...(evidenceKey !== undefined ? { evidenceKey } : {}),
       flowLoadFailures: () => getFlowLoadFailures().length,
+      toolAuthz: () => toolAuthzLoader.state,
       informationFlow: () => ({
         mode: ifcEnforcementMode(compliancePolicyLoader.policy),
         refusalCount: getFlowLoadFailures().filter((f) =>
@@ -1413,6 +1414,7 @@ export async function registerManagementRoutes(
         authRequired: config.monitoringAuthRequired,
         operatorAuth,
         policyLoaded: () => compliancePolicyLoader.hasPolicy,
+        toolAuthz: () => toolAuthzLoader.state,
         flowLoadFailures: () => getFlowLoadFailures().length,
         informationFlow: () => ({
           mode: ifcEnforcementMode(compliancePolicyLoader.policy),

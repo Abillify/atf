@@ -74,6 +74,41 @@ export function checkCompliancePolicyRequirement(
     : { fatal: [], warnings: [message] };
 }
 
+/**
+ * Without `tool-authz.json` every tool call is allowed. Production has to say
+ * so on purpose, in the file itself, instead of getting there by omission;
+ * elsewhere the same gap is a warning. `TOOL_AUTHZ_FAIL_CLOSED` covers broken
+ * files only.
+ */
+export function checkToolAuthzPolicyRequirement(
+  config: Pick<AppConfig, "appEnv">,
+  policyPresent: boolean,
+): { fatal: string[]; warnings: string[] } {
+  if (policyPresent) return { fatal: [], warnings: [] };
+  const message =
+    "No usable tool-authz.json is in the flows directory: every tool call is allowed. " +
+    "Add a policy. If that is intended, say so with " +
+    '{ "defaultAction": "allow", "rules": [] }.';
+  return config.appEnv === "production"
+    ? { fatal: [message], warnings: [] }
+    : { fatal: [], warnings: [message] };
+}
+
+/**
+ * True when the vault's global detectors are pattern matching only. Patterns
+ * find e-mail addresses, IBANs or card numbers, but no names, places or
+ * street addresses. A flow can still select other detectors in guardrails.yaml.
+ */
+export function piiDetectionIsPatternOnly(
+  config: Pick<AppConfig, "piiDetectors">,
+): boolean {
+  const names = config.piiDetectors ?? ["regex"];
+  return !names.some((n) => {
+    const name = n.trim().toLowerCase();
+    return name === "ner" || name === "remote";
+  });
+}
+
 // ---------------------------------------------------------------------------
 // checkApprovalRuleFindings
 // ---------------------------------------------------------------------------
@@ -552,6 +587,14 @@ export function checkProductionReadiness(
       "(base64, 32 bytes — `openssl rand -base64 32`) for durable, encrypted-at-rest storage.";
     if (isProd) fatal.push(msg);
     else warnings.push(msg);
+  }
+
+  if (config.piiVaultEnabled === true && piiDetectionIsPatternOnly(config)) {
+    warnings.push(
+      "PII_VAULT_ENABLED=true but PII_DETECTORS has neither ner nor remote: only values with a " +
+        "fixed pattern (e-mail, IBAN, card number) are replaced. Names, places and street addresses " +
+        "reach the model provider in clear text. Set PII_DETECTORS=regex,ner.",
+    );
   }
 
   if (isProd && config.toolAuthzFailClosed !== true) {

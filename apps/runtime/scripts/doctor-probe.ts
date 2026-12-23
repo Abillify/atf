@@ -20,9 +20,10 @@
  */
 
 import fs from "node:fs";
-import { checkProductionReadiness, loadConfig } from "../src/config/index.js";
+import { checkProductionReadiness, checkToolAuthzPolicyRequirement, loadConfig } from "../src/config/index.js";
 import { createCompliancePolicyLoader } from "../src/compliance/policy-loader.js";
 import { buildPostureReport, type PostureReport } from "../src/compliance/posture.js";
+import { createToolAuthzLoader, type ToolAuthzState } from "../src/graph/tool-authz-loader.js";
 import { collectFlowFiles, registerProvidersFromEnv, validateFlowFile } from "./cli.js";
 
 interface ProbeResult {
@@ -79,9 +80,22 @@ try {
     flowLoadFailures = 0;
   }
 
+  // Judged only when the directory was read; otherwise the file may well exist
+  // where the service runs.
+  let toolAuthz: ToolAuthzState | undefined;
+  if (flowsDirReadable) {
+    toolAuthz = createToolAuthzLoader(config.flowsDir, undefined, {
+      failClosed: config.toolAuthzFailClosed === true,
+    }).state;
+    const finding = checkToolAuthzPolicyRequirement(config, toolAuthz !== "missing");
+    fatal.push(...finding.fatal);
+    warnings.push(...finding.warnings);
+  }
+
   const posture = buildPostureReport(config, {
     compliancePolicyLoaded,
     flowLoadFailures,
+    ...(toolAuthz !== undefined ? { toolAuthz } : {}),
     env: process.env,
   });
   emit({ service: "runtime", configError: null, fatal, warnings, posture, flowsDirReadable });

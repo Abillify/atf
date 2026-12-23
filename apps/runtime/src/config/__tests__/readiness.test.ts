@@ -6,7 +6,7 @@
  */
 
 import { describe, test, expect } from "bun:test";
-import { checkApprovalRuleFindings, checkCompliancePolicyRequirement, checkProductionReadiness, type AppConfig } from "../index.js";
+import { checkApprovalRuleFindings, checkCompliancePolicyRequirement, checkProductionReadiness, checkToolAuthzPolicyRequirement, type AppConfig } from "../index.js";
 
 function baseConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
@@ -1280,6 +1280,7 @@ describe("checkProductionReadiness — PII vault encryption key required", () =>
         appEnv: "production",
         piiVaultEnabled: true,
         piiVaultEncryptionKey: "b".repeat(44),
+        piiDetectors: ["regex", "ner"],
       }),
     );
     expect(fatal.some((f) => f.includes("PII_VAULT"))).toBe(false);
@@ -1593,6 +1594,28 @@ describe("checkProductionReadiness · downgraded production variable", () => {
       { ATF_PROFILE: "staging" },
     );
     expect(warnings.some((w) => w.includes("is overridden by"))).toBe(false);
+  });
+});
+
+describe("tool-authz.json and PII detectors in the readiness gate", () => {
+  test("a missing tool policy is fatal in production and a warning elsewhere", () => {
+    expect(checkToolAuthzPolicyRequirement({ appEnv: "production" }, false).fatal).toHaveLength(1);
+    const staging = checkToolAuthzPolicyRequirement({ appEnv: "staging" }, false);
+    expect(staging.fatal).toEqual([]);
+    expect(staging.warnings).toHaveLength(1);
+    expect(checkToolAuthzPolicyRequirement({ appEnv: "production" }, true)).toEqual({ fatal: [], warnings: [] });
+  });
+
+  test("a vault with pattern detectors only is reported, never fatal", () => {
+    const run = (over: Partial<AppConfig>) => checkProductionReadiness(productionConfig(over));
+    const reported = (over: Partial<AppConfig>) =>
+      run(over).warnings.some((w) => w.includes("PII_DETECTORS has neither"));
+    expect(reported({ piiVaultEnabled: true })).toBe(true);
+    expect(reported({ piiVaultEnabled: true, piiDetectors: ["regex"] })).toBe(true);
+    expect(reported({ piiVaultEnabled: true, piiDetectors: ["regex", "ner"] })).toBe(false);
+    expect(reported({ piiVaultEnabled: true, piiDetectors: ["remote"] })).toBe(false);
+    expect(reported({ piiVaultEnabled: false })).toBe(false);
+    expect(run({ piiVaultEnabled: true }).fatal.some((f) => f.includes("PII_DETECTORS"))).toBe(false);
   });
 });
 

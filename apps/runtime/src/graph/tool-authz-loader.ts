@@ -8,8 +8,11 @@
  * ToolAuthzEngine whenever the file changes, following the same pattern as
  * `flow-authorizer.ts` and `guardrail-policy.ts`.
  *
- * The file is optional — when absent, the engine is a no-op that allows
- * all tool calls (preserving backward compatibility).
+ * When the file is absent the engine is a no-op that allows all tool calls.
+ * Production refuses to start that way (`checkToolAuthzPolicyRequirement`), and
+ * a loader created with `required` keeps its policy when the file is deleted.
+ * To allow every call on purpose, write a policy that says so:
+ * `{ "defaultAction": "allow", "rules": [] }`.
  *
  * SECURITY NOTE (Req. 4.1/4.2): The tool-authz.json file resides in the
  * operator-controlled `./flows` directory (not in PLUGINS_DIR). Since this
@@ -40,7 +43,20 @@ export interface ToolAuthzSaveResult {
   error?: string;
 }
 
+/**
+ * What the loaded policy amounts to:
+ *   - `missing`: no usable file, every call is allowed
+ *   - `allow_all`: a valid file without rules that allows by default
+ *   - `observe`: rules are evaluated, nothing is refused
+ *   - `stale`: the file on disk is broken or gone; an earlier policy, or
+ *     deny-all, is in effect
+ *   - `enforced`: the policy decides
+ */
+export type ToolAuthzState = "missing" | "allow_all" | "observe" | "stale" | "enforced";
+
 export interface ToolAuthzLoader {
+  /** What the policy in effect amounts to (readiness gate, posture report). */
+  readonly state: ToolAuthzState;
   /** The current engine (reloaded on file change). */
   readonly engine: ToolAuthzEngine;
   /** True when a policy file was found and loaded successfully. */
@@ -63,6 +79,14 @@ export interface ToolAuthzLoader {
   save(policy: unknown): ToolAuthzSaveResult;
 }
 
+export interface ToolAuthzLoaderOptions {
+  failClosed?: boolean;
+  metrics?: Metrics;
+  engine?: "native" | "cedar";
+  /** Deleting the file keeps the policy in effect instead of dropping it. */
+  required?: boolean;
+}
+
 class ToolAuthzLoaderImpl implements ToolAuthzLoader {
   private _engine: ToolAuthzEngine;
   private _hasPolicy = false;
@@ -70,6 +94,9 @@ class ToolAuthzLoaderImpl implements ToolAuthzLoader {
   private _hasValidPolicy = false;
   /** Req 7.7: set on every failed reload, cleared on the next success. */
   private _policyStale = false;
+  /** A policy file was found, valid or not, and is still accounted for. */
+  private _filePresent = false;
+  private readonly required: boolean;
   private readonly filePath: string;
   private readonly failClosed: boolean;
   private readonly engineKind: "native" | "cedar";
@@ -78,8 +105,9 @@ class ToolAuthzLoaderImpl implements ToolAuthzLoader {
   constructor(
     flowsDir: string,
     private readonly logger?: Logger,
-    options?: { failClosed?: boolean; metrics?: Metrics; engine?: "native" | "cedar" },
+    options?: ToolAuthzLoaderOptions,
   ) {
+    this.required = options?.required === true;
     this.engineKind = options?.engine ?? "native";
     this.filePath = path.join(flowsDir, TOOL_AUTHZ_FILE);
     // Fail-closed is the secure default; callers opt out with failClosed:false.
@@ -99,6 +127,16 @@ class ToolAuthzLoaderImpl implements ToolAuthzLoader {
 
   get policyStale(): boolean {
     return this._policyStale;
+  }
+
+  get state(): ToolAuthzState {
+    if (!this._filePresent) return "missing";
+    if (this._policyStale) {
+      // A broken file with fail-open and nothing to fall back on allows all.
+      return this._hasValidPolicy || this._engine.active ? "stale" : "missing";
+    }
+    if (!this._engine.active) return "allow_all";
+    return this._engine.describe().mode === "observe" ? "observe" : "enforced";
   }
 
   /** Req 7.7: mark the policy stale and count the failed reload. */
@@ -138,15 +176,27 @@ class ToolAuthzLoaderImpl implements ToolAuthzLoader {
 
   reload(): void {
     if (!fs.existsSync(this.filePath)) {
-      if (this._hasPolicy) {
+      if (this._filePresent && this.required) {
+        this.markPolicyStale();
+        this.logger?.error(
+          "tool-authz.json was deleted — keeping the policy in effect; production needs one to start again",
+          { file: this.filePath },
+        );
+        return;
+      }
+      if (this._filePresent) {
         this._engine = createToolAuthzEngine(undefined);
         this._hasPolicy = false;
+        this._hasValidPolicy = false;
+        this._policyStale = false;
+        this._filePresent = false;
         this.logger?.info(
           "Tool authorization policy removed (tool-authz.json deleted)",
         );
       }
       return;
     }
+    this._filePresent = true;
     try {
       const raw = fs.readFileSync(this.filePath, "utf-8");
       const { engine, error } = createToolAuthzEngineFromJson(raw, {
@@ -228,7 +278,7 @@ class ToolAuthzLoaderImpl implements ToolAuthzLoader {
 export function createToolAuthzLoader(
   flowsDir: string,
   logger?: Logger,
-  options?: { failClosed?: boolean; metrics?: Metrics; engine?: "native" | "cedar" },
+  options?: ToolAuthzLoaderOptions,
 ): ToolAuthzLoader {
   return new ToolAuthzLoaderImpl(flowsDir, logger, options);
 }

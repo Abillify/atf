@@ -24,7 +24,8 @@
  */
 
 import type { AppConfig } from "../config/schema.js";
-import { checkProductionReadiness } from "../config/prod-gate.js";
+import { checkProductionReadiness, piiDetectionIsPatternOnly } from "../config/prod-gate.js";
+import type { ToolAuthzState } from "../graph/tool-authz-loader.js";
 import {
   dpopBindingActive,
   transactionTokenBindingMode,
@@ -83,6 +84,7 @@ export const POSTURE_CHECK_WEIGHTS: Record<string, PostureSeverity> = {
   flow_load: "critical",
   audit_pseudonym_pepper: "medium",
   pii_vault: "high",
+  tool_authz: "high",
   approval_gate: "high",
   // Unauthenticated surface in production is the worst posture there is.
   auth_mode: "critical",
@@ -200,6 +202,11 @@ export interface PostureContext {
   compliancePolicyLoaded: boolean;
   /** Number of flow files that failed to load at startup. */
   flowLoadFailures: number;
+  /**
+   * What the loaded `tool-authz.json` amounts to. Absent when the caller has
+   * not looked — then no `tool_authz` check is reported.
+   */
+  toolAuthz?: ToolAuthzState;
   /** Injection point for the report timestamp (tests). */
   now?: Date;
   /** Environment for the production gate (default `process.env`; tests). */
@@ -260,6 +267,33 @@ export interface PostureContext {
   };
 }
 
+const TOOL_AUTHZ_FINDINGS: Record<
+  ToolAuthzState,
+  { status: PostureStatus; message: string }
+> = {
+  enforced: {
+    status: "ok",
+    message: "A tool-authz.json policy decides tool calls.",
+  },
+  allow_all: {
+    status: "warn",
+    message: "tool-authz.json has no rules and allows by default — every tool call is allowed.",
+  },
+  observe: {
+    status: "warn",
+    message: "tool-authz.json is in observe mode — its rules are evaluated and nothing is refused.",
+  },
+  stale: {
+    status: "warn",
+    message:
+      "tool-authz.json is broken or was deleted — an earlier policy, or deny-all, is in effect instead of the file.",
+  },
+  missing: {
+    status: "fail",
+    message: "No usable tool-authz.json is loaded — every tool call is allowed.",
+  },
+};
+
 /** Witness freshness window in anchor intervals (Assumption: N=3). */
 const WITNESS_FRESHNESS_INTERVALS = 3;
 /** Default anchor interval, matching `audit-anchor.ts` (6 h). */
@@ -275,7 +309,8 @@ function worst(a: PostureStatus, b: PostureStatus): PostureStatus {
  *
  * Checks (in order): evidence key, anchors, timestamps, independent witness,
  * egress, taint, disclosure, policy, receipts, shared state, flow load, audit
- * pseudonym pepper, PII vault, approval gate, authentication mode, replicas,
+ * pseudonym pepper, PII vault, tool authorization (present only when
+ * `ctx.toolAuthz` is provided), approval gate, authentication mode, replicas,
  * transport (TLS mode and sender binding), information-flow enforcement
  * (ADR 0077, present only when `ctx.informationFlow` is provided), peer
  * versions (ADR 0066, present only when `ctx.peerVersions` is provided),
@@ -603,7 +638,16 @@ export function buildPostureReport(
   }
 
   // ── PII vault ────────────────────────────────────────────────────────────
-  if (config.piiVaultEnabled === true) {
+  if (config.piiVaultEnabled === true && piiDetectionIsPatternOnly(config)) {
+    checks.push({
+      id: "pii_vault",
+      weight: postureCheckWeight("pii_vault"),
+      area: "privacy",
+      status: "warn",
+      message:
+        "The PII vault is active with pattern matching only (PII_DETECTORS) — names, places and street addresses reach the model providers in clear text. Set PII_DETECTORS=regex,ner.",
+    });
+  } else if (config.piiVaultEnabled === true) {
     checks.push({
       id: "pii_vault",
       weight: postureCheckWeight("pii_vault"),
@@ -618,6 +662,19 @@ export function buildPostureReport(
       area: "privacy",
       status: "warn",
       message: "The PII vault is off (PII_VAULT_ENABLED) — personal data reaches the model providers in clear text.",
+    });
+  }
+
+  // ── Tool authorization (ADR 0011) ────────────────────────────────────────
+  if (ctx.toolAuthz !== undefined) {
+    const { status, message } = TOOL_AUTHZ_FINDINGS[ctx.toolAuthz];
+    checks.push({
+      id: "tool_authz",
+      weight: postureCheckWeight("tool_authz"),
+      area: "authorization",
+      // The production gate refuses to start without a policy; elsewhere warn.
+      status: status === "fail" && !isProd ? "warn" : status,
+      message,
     });
   }
 
