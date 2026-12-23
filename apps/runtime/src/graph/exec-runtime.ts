@@ -589,6 +589,8 @@ export interface ExecRuntime {
   onApprovalRequired?: (pending: PendingApproval) => void;
   /** Optional groundedness/citation gate (anti-hallucination). */
   groundednessGate?: GroundednessGate;
+  /** Output transformations applied by the SSE emitter; cached text must not bypass them. */
+  outputGuardrail?: import("./output-guardrails.js").OutputGuardrail;
   /** Emits a groundedness report for a node (SSE `groundedness` chunk). */
   onGroundedness?: (
     nodeId: string,
@@ -682,6 +684,8 @@ export interface ExecRuntime {
    * pass `tool_input` (see `graph/external-guardrails.ts`). Absent → off.
    */
   externalGuardrails?: import("./external-guardrails.js").ExternalGuardrailClient;
+  /** Watches the tool calls of this run for unusual behaviour (ADR 0085). */
+  behaviour?: import("../observability/behaviour-monitor.js").BehaviourRun;
   /**
    * Per-execution injection taint. Present when `TAINT_WRITE_TOOLS_REQUIRE_APPROVAL`
    * is on: a validator finding marks it, and a tool that is not read-only then
@@ -709,6 +713,14 @@ export interface ExecRuntime {
    * fields); absent → no value tracking, no behaviour change.
    */
   provenance?: import("./provenance/registry.js").ProvenanceRegistry;
+  /**
+   * Information-flow verdict on the running flow (ADR 0077), stated in the
+   * action proof of a transaction token (ADR 0082). Computed once per run, on
+   * first use; absent → the proof carries no information-flow part.
+   */
+  informationFlow?: () =>
+    | import("@atf/transaction-contract").InformationFlowAssertion
+    | undefined;
   /**
    * What the user wrote in this request, turn by turn: without assistant turns,
    * attachments or anything the run added. The only conversation text a `plan`

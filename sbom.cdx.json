@@ -46,7 +46,7 @@
       },
       {
         "name": "atf:bun-lock:sha256",
-        "value": "2275f740191778d8d12e9db836b1a5326186cf380dd9af734d81c9884e1fdfc3"
+        "value": "56cfd51d1d6f118b98044a260e0f5773f7774e8b268d58f642d04f1d6cfe4615"
       },
       {
         "name": "atf:cargo-lock:sha256",
@@ -7549,15 +7549,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/es-toolkit@1.50.0",
+      "bom-ref": "pkg:npm/es-toolkit@1.53.2",
       "name": "es-toolkit",
-      "version": "1.50.0",
+      "version": "1.53.2",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/es-toolkit@1.50.0",
+      "purl": "pkg:npm/es-toolkit@1.53.2",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -9385,15 +9385,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/hono@4.13.23",
+      "bom-ref": "pkg:npm/hono@4.13.27",
       "name": "hono",
-      "version": "4.13.23",
+      "version": "4.13.27",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/hono@4.13.23",
+      "purl": "pkg:npm/hono@4.13.27",
       "properties": [
         {
           "name": "atf:compliance:classification",

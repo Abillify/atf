@@ -142,6 +142,18 @@ interface Detector {
   validate?: (match: string) => boolean;
 }
 
+/** ISO 13616: the rearranged IBAN, read as a number, leaves 1 modulo 97. */
+function ibanCheckDigitsValid(value: string): boolean {
+  const compact = value.replaceAll(" ", "");
+  let rest = 0;
+  for (const char of compact.slice(4) + compact.slice(0, 4)) {
+    for (const digit of Number.parseInt(char, 36).toString()) {
+      rest = (rest * 10 + Number(digit)) % 97;
+    }
+  }
+  return rest === 1;
+}
+
 /** Detectors are applied in this order; earlier redactions remove ambiguity. */
 function buildDetectors(): Detector[] {
   return [
@@ -158,6 +170,13 @@ function buildDetectors(): Detector[] {
     {
       type: "iban",
       regex: /\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g,
+    },
+    {
+      // Printed form in groups of four. Words in capitals can look like that,
+      // so here the check digits decide.
+      type: "iban",
+      regex: /\b[A-Z]{2}\d{2}(?: [A-Z0-9]{4}){2,7}(?: [A-Z0-9]{1,3})?\b/g,
+      validate: ibanCheckDigitsValid,
     },
     {
       // EU VAT identification numbers (USt-IdNr.) for the most common member

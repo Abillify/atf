@@ -28,6 +28,11 @@ import {
   type OutputGuardrail,
   type ToolEgressGuardrail,
 } from "../graph/output-guardrails.js";
+import {
+  createCalibratedBound,
+  loadGroundingCalibration,
+  type CalibratedBound,
+} from "../graph/claims/calibration.js";
 import { createFlowGuardrailResolver } from "../graph/flow-guardrail-resolver.js";
 import {
   createApprovalGate,
@@ -318,6 +323,7 @@ export async function buildGuardrails(
   let claimsRunner:
     | ReturnType<typeof createClaimsAnswerStageRunner>
     | undefined;
+  let claimsVerifier: { kind: string; model: string } | undefined;
   if (
     config.groundednessEnabled === true &&
     config.groundednessType === "claims"
@@ -361,6 +367,7 @@ export async function buildGuardrails(
         },
         config.groundednessPassThreshold ?? 0.7,
       );
+      claimsVerifier = { kind: verifier.kind, model: verifier.model };
       logger.info("Claims answer stage enabled", {
         verifier: verifier.kind,
         verifier_model: verifier.model,
@@ -375,6 +382,8 @@ export async function buildGuardrails(
       );
     }
   }
+
+  const groundingBound = buildGroundingBound(config, claimsVerifier, logger);
 
   const groundednessGate = createGroundednessGate(
     {
@@ -393,6 +402,7 @@ export async function buildGuardrails(
       ...(config.groundednessAbstainResponse !== undefined
         ? { abstainResponse: config.groundednessAbstainResponse }
         : {}),
+      ...(groundingBound !== undefined ? { bound: groundingBound } : {}),
     },
     logger,
   );
@@ -430,4 +440,61 @@ export async function buildGuardrails(
     approvalGate,
     groundednessGate,
   };
+}
+
+/**
+ * The calibrated abstention bound (ADR 0083). A file that cannot apply stops
+ * the start: an operator who configured an error bound must not run without it.
+ * An expired calibration only loses its statement, because an outage on a date
+ * is worse; the threshold stays.
+ */
+export function buildGroundingBound(
+  config: Pick<
+    AppConfig,
+    | "groundednessCalibrationFile"
+    | "groundednessEnabled"
+    | "groundednessMode"
+    | "groundednessType"
+    | "groundednessDecomposerModel"
+  >,
+  verifier: { kind: string; model: string } | undefined,
+  logger: Pick<Logger, "info" | "warn">,
+): CalibratedBound | undefined {
+  if (config.groundednessCalibrationFile === undefined) return undefined;
+  if (
+    config.groundednessEnabled !== true ||
+    config.groundednessMode !== "abstain" ||
+    config.groundednessType !== "claims"
+  ) {
+    throw new Error(
+      "GROUNDEDNESS_CALIBRATION_FILE needs GROUNDEDNESS_ENABLED=true, GROUNDEDNESS_MODE=abstain and GROUNDEDNESS_TYPE=claims",
+    );
+  }
+  const calibration = loadGroundingCalibration(config.groundednessCalibrationFile);
+  const decomposer =
+    config.groundednessDecomposerModel !== undefined ? "llm" : "deterministic";
+  if (
+    verifier?.kind !== calibration.verifier.kind ||
+    verifier.model !== calibration.verifier.model ||
+    decomposer !== calibration.decomposer
+  ) {
+    throw new Error(
+      `GROUNDEDNESS_CALIBRATION_FILE was made with verifier ${calibration.verifier.kind}/${calibration.verifier.model} ` +
+        `and decomposer ${calibration.decomposer}, but this deployment uses ` +
+        `${verifier === undefined ? "no claim verifier" : `verifier ${verifier.kind}/${verifier.model}`} ` +
+        `and decomposer ${decomposer}. Calibrate again.`,
+    );
+  }
+  if (Date.parse(calibration.valid_until) <= Date.now()) {
+    logger.warn(
+      "The grounding calibration has expired: its threshold still applies, but receipts no longer state an error bound",
+      { valid_until: calibration.valid_until },
+    );
+  }
+  logger.info("Calibrated abstention enabled", {
+    alpha: calibration.alpha,
+    threshold: calibration.threshold,
+    answers: calibration.answers,
+  });
+  return createCalibratedBound(calibration);
 }

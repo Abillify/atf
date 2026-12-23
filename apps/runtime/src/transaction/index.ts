@@ -10,3 +10,4 @@ export * from "./budget.js";
 export * from "./capabilities.js";
 export * from "./evidence.js";
 export * from "./orchestrator.js";
+export * from "./agent-chain.js";

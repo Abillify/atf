@@ -210,6 +210,8 @@ describe("what a program puts together itself is unknown", () => {
     "const c = await own({}); await send({ to: c.n * 100 })",
     "await send({ to: { a: 'jane@example.org', b: 'eve@evil.example' } })",
     "await send({ to: {} })",
+    "await send({ to: { 'eve@evil.example': 'jane@example.org' } })",
+    "await send({ to: [{ mail: { ['eve@' + 'evil.example']: 'jane@example.org' } }] })",
   ])("%s", async (source) => {
     expect(await toOrigin(source)).toBe("unknown");
   });

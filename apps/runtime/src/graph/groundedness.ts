@@ -46,6 +46,7 @@ import { generateObject } from "ai";
 import { z } from "zod";
 import type { LanguageModel } from "ai";
 import type { ReceiptGrounding } from "../receipts/types.js";
+import type { CalibratedBound } from "./claims/calibration.js";
 import { cosineSimilarity, type Embedder } from "./semantic-cache.js";
 
 // ---------------------------------------------------------------------------
@@ -636,6 +637,8 @@ export interface GroundednessGate {
     sources: string[],
     signal?: AbortSignal,
     evidence?: ClaimEvidence[],
+    /** Flow the answer belongs to; a calibration can be limited to flows. */
+    flowId?: string,
   ): Promise<GroundednessReport>;
 }
 
@@ -649,6 +652,8 @@ class GroundednessGateImpl implements GroundednessGate {
     private readonly abstainThreshold = options.passThreshold,
     /** `GROUNDEDNESS_ABSTAIN_RESPONSE` — intro line of the abstention answer. */
     private readonly abstainResponse?: string,
+    /** Calibrated threshold with its error bound (ADR 0083). */
+    private readonly bound?: CalibratedBound,
   ) {}
 
   /** Degrade plain source strings to unmarked evidence (claims fallback). */
@@ -703,6 +708,7 @@ class GroundednessGateImpl implements GroundednessGate {
     sources: string[],
     signal?: AbortSignal,
     evidence?: ClaimEvidence[],
+    flowId?: string,
   ): Promise<GroundednessReport> {
     let result: GroundednessResult;
     let claimsDetail: GroundednessClaimsDetail | undefined;
@@ -750,10 +756,14 @@ class GroundednessGateImpl implements GroundednessGate {
           evidence ?? GroundednessGateImpl.evidenceFromSources(sources);
         const payload = await this.options.claimsRunner(answer, ev, signal);
         result = payload.result;
+        const bound = this.bound?.statementFor(payload, flowId);
         claimsDetail = {
           set: payload.set,
           decomposition: payload.decomposition,
-          grounding: payload.grounding,
+          grounding: {
+            ...payload.grounding,
+            ...(bound !== undefined ? { bound } : {}),
+          },
         };
       }
     } else {
@@ -767,7 +777,9 @@ class GroundednessGateImpl implements GroundednessGate {
       this.mode === "abstain" &&
       claimsDetail !== undefined &&
       !result.noSources &&
-      result.score < this.abstainThreshold;
+      (this.bound !== undefined
+        ? !this.bound.delivers(result.score)
+        : result.score < this.abstainThreshold);
 
     if (!result.passed && !result.noSources) {
       this.logger?.warn("Ungrounded answer detected", {
@@ -848,6 +860,11 @@ export interface GroundednessConfig {
    * The grounding summary and the consulted sources are appended by the gate.
    */
   abstainResponse?: string;
+  /**
+   * `GROUNDEDNESS_CALIBRATION_FILE` — replaces `abstainThreshold` by a
+   * calibrated one and states its error bound in the receipt (ADR 0083).
+   */
+  bound?: CalibratedBound;
 }
 
 /**
@@ -893,5 +910,6 @@ export function createGroundednessGate(
     logger,
     config.abstainThreshold ?? options.passThreshold,
     config.abstainResponse,
+    config.bound,
   );
 }

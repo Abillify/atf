@@ -56,8 +56,13 @@ import { createContextOffloadStore } from "../context-offload.js";
 import type { OutputGuardrail } from "../output-guardrails.js";
 import type { ToolEgressGuardrail } from "../output-guardrails.js";
 import type { FlowGuardrailOverride } from "../flow-guardrail-resolver.js";
-import { createExecutionTaint } from "../execution-taint.js";
+import { behaviourSource, createExecutionTaint } from "../execution-taint.js";
+import {
+  behaviourDiagnostic,
+  type BehaviourMonitor,
+} from "../../observability/behaviour-monitor.js";
 import { createProvenanceRegistry } from "../provenance/registry.js";
+import { actionProofEnabled } from "../../transaction/action-proof.js";
 import { registerRequestInputs, userTexts } from "../provenance/collect.js";
 import {
   ExecutionBudget,
@@ -246,6 +251,10 @@ export interface GraphEngineOptions {
    * never blocks or fails the execution. See `observability/flow-slo.ts`.
    */
   flowSlo?: import("../../observability/flow-slo.js").FlowSloEvaluator;
+  /** Watches tool use for unusual behaviour (`BEHAVIOUR_MONITOR`, ADR 0085). */
+  behaviour?: BehaviourMonitor;
+  /** Gives every run a place in an agent chain (`AGENT_CHAIN_ENABLED`, ADR 0085). */
+  agentChains?: import("../../transaction/agent-chain.js").AgentChainService;
   /**
    * Engine-wide breaker that OBSERVES provider reachability across executions,
    * so the operator monitoring plane can report it. It deliberately does not
@@ -262,6 +271,24 @@ export interface GraphEngineOptions {
    * provider is within budget, so behaviour is unchanged.
    */
   isProviderWithinBudget?: (provider: string) => boolean;
+  /**
+   * Information-flow verdict on a flow under the live deployment facts, for
+   * the action proof of transaction tokens (ADR 0082).
+   */
+  informationFlowOf?: InformationFlowOf;
+}
+
+type InformationFlowOf = (
+  flow: FlowDefinition,
+) => import("@atf/transaction-contract").InformationFlowAssertion | undefined;
+
+/** The answer for one argument, computed on the first call. */
+function once<A, R>(compute: (arg: A) => R, arg: A): () => R {
+  let answer: { value: R } | undefined;
+  return () => {
+    answer ??= { value: compute(arg) };
+    return answer.value;
+  };
 }
 
 class GraphEngineServiceImpl implements GraphEngineService {
@@ -273,6 +300,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
   private readonly metrics: Metrics;
   private readonly providerCircuitBreaker: ProviderCircuitBreaker;
   private readonly isProviderWithinBudget: (provider: string) => boolean;
+  private readonly informationFlowOf: InformationFlowOf | undefined;
   private readonly costTracker: SpendRecorder | undefined;
   private readonly checkpointer:
     | import("@langchain/langgraph").BaseCheckpointSaver
@@ -340,6 +368,8 @@ class GraphEngineServiceImpl implements GraphEngineService {
   private readonly citationIndex:
     | import("../../compliance/citation-index.js").CitationIndexStore
     | undefined;
+  private readonly behaviour: BehaviourMonitor | undefined;
+  private readonly agentChains: GraphEngineOptions["agentChains"];
   /** Optional flow SLO evaluator — see GraphEngineOptions.flowSlo. */
   private readonly flowSlo:
     | import("../../observability/flow-slo.js").FlowSloEvaluator
@@ -396,9 +426,12 @@ class GraphEngineServiceImpl implements GraphEngineService {
       externalGuardrails,
       topicGuardEmbedder,
       providerCircuitBreaker,
+      informationFlowOf,
       isProviderWithinBudget,
       citationIndex,
       flowSlo,
+      behaviour,
+      agentChains,
       logger,
     } = options;
     this.logger = logger;
@@ -437,12 +470,15 @@ class GraphEngineServiceImpl implements GraphEngineService {
     this.topicGuardEmbedder = topicGuardEmbedder;
     this.citationIndex = citationIndex;
     this.flowSlo = flowSlo;
+    this.behaviour = behaviour;
+    this.agentChains = agentChains;
     this.semaphore = new Semaphore(
       appConfig.maxConcurrentExecutions,
       appConfig.maxQueueDepth ?? 0,
     );
     this.metrics = metrics ?? createMetrics(false);
     this.providerCircuitBreaker = providerCircuitBreaker ?? createProviderCircuitBreaker();
+    this.informationFlowOf = informationFlowOf;
     this.isProviderWithinBudget = isProviderWithinBudget ?? (() => true);
     this.costTracker = costTracker;
   }
@@ -1183,14 +1219,35 @@ class GraphEngineServiceImpl implements GraphEngineService {
     const executionTaint =
       (this.appConfig.taintWriteToolsRequireApproval ??
         this.appConfig.appEnv === "production") ||
-      this.appConfig.taintMode === "on-untrusted-source"
+      this.appConfig.taintMode === "on-untrusted-source" ||
+      this.behaviour?.mode === "approve"
         ? createExecutionTaint()
         : undefined;
     if (executionTaint !== undefined) ctx.executionTaint = executionTaint;
 
+    // Shadow and replay runs repeat a run without its side effects; they are
+    // not the flow's own behaviour, so they are neither learned nor judged.
+    const behaviour =
+      ctx.suppressSideEffects === true
+        ? undefined
+        : this.behaviour?.begin(flowId, flowDigest, (finding, nodeId) => {
+            const mode = this.behaviour?.mode ?? "observe";
+            st.recordNodeDiagnostic(nodeId, behaviourDiagnostic(finding, mode));
+            if (mode === "approve")
+              executionTaint?.mark(behaviourSource(finding.toolRef));
+          });
+
+    // The chain budget contains the budget of this execution, so what a flow
+    // may pass on is never more than it may still spend itself.
+    const agentChain = (ctx.agentChain ?? this.agentChains?.start())?.within(
+      resolvedFlow.budgets ?? {},
+    );
+    if (agentChain !== undefined) ctx.agentChain = agentChain;
+
     // ADR-0047: per-execution value registry for origin-aware argument
     // policies. Built when the loaded tool-authz policy uses `argumentRules`,
-    // or when the flow uses the quarantine fields (§8: a flow with
+    // when tokens carry an action proof (ADR 0082), or when the flow uses the
+    // quarantine fields (§8: a flow with
     // `quarantine` / `contextPolicy: "trusted-only"` needs the registry so a
     // quarantined node's values stay traceable). A run under any other
     // configuration tracks no values and behaves bit-identically to before.
@@ -1203,7 +1260,9 @@ class GraphEngineServiceImpl implements GraphEngineService {
           ?.contextPolicy === "trusted-only",
     );
     const provenanceRegistry =
-      this.toolAuthzEngine?.hasArgumentRules === true || flowUsesProvenance
+      this.toolAuthzEngine?.hasArgumentRules === true ||
+      flowUsesProvenance ||
+      actionProofEnabled()
         ? createProvenanceRegistry()
         : undefined;
     if (provenanceRegistry !== undefined) {
@@ -1322,9 +1381,11 @@ class GraphEngineServiceImpl implements GraphEngineService {
       usage,
       // Per-execution budgets (flow-level `budgets` block): only present when
       // the flow declares them, so flows without budgets are unaffected.
-      ...(resolvedFlow.budgets !== undefined
-        ? { executionBudget: new ExecutionBudget(resolvedFlow.budgets) }
-        : {}),
+      ...(agentChain !== undefined
+        ? { executionBudget: agentChain.budget }
+        : resolvedFlow.budgets !== undefined
+          ? { executionBudget: new ExecutionBudget(resolvedFlow.budgets) }
+          : {}),
       // Identity keys for model-pool stickiness: a unique id per execution,
       // plus the conversation id when the request carries one.
       executionId: ctx.executionId,
@@ -1383,6 +1444,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       ...(this.groundednessGate !== undefined
         ? { groundednessGate: this.groundednessGate, onGroundedness }
         : {}),
+      ...(guardrail !== undefined ? { outputGuardrail: guardrail } : {}),
       ...(this.embedder !== undefined ? { embedder: this.embedder } : {}),
       ...(this.vectorStore !== undefined
         ? { vectorStore: this.vectorStore }
@@ -1432,6 +1494,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
         this.appConfig.retrievalContextMode ??
         (this.appConfig.appEnv === "production" ? "spotlight" : "legacy"),
       ...(executionTaint !== undefined ? { taint: executionTaint } : {}),
+      ...(behaviour !== undefined ? { behaviour } : {}),
       ...(this.appConfig.taintMode === "on-untrusted-source"
         ? { taintMode: "on-untrusted-source" as const }
         : {}),
@@ -1442,6 +1505,9 @@ class GraphEngineServiceImpl implements GraphEngineService {
       userTexts: userTexts(messages),
       ...(provenanceRegistry !== undefined
         ? { provenance: provenanceRegistry }
+        : {}),
+      ...(this.informationFlowOf !== undefined
+        ? { informationFlow: once(this.informationFlowOf, resolvedFlow) }
         : {}),
     };
 
@@ -1965,6 +2031,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
       for (const toolCallId of [...toolNodes.keys()]) {
         emitToolNodeEnd(toolCallId, 0);
       }
+      behaviour?.finish();
       // Flow service objectives: offer the finished execution (success, handled
       // timeout, budget stop or error) to the evaluator. Synchronous and
       // in-memory; a failure here must never change the execution's outcome,

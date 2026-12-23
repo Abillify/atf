@@ -1,8 +1,8 @@
 # Architecture
 
 ATF is a Bun workspace monorepo containing seven independently deployable applications and
-thirteen shared packages — seven versioned contract packages plus `security-kit`, `observability`,
-`outpost-core`, `canonical-json`, `mcp-2026` and `deployment-manifest`. The applications communicate over documented HTTP and MCP interfaces
+fourteen shared packages — seven versioned contract packages plus `security-kit`, `observability`,
+`outpost-core`, `canonical-json`, `mcp-2026`, `deployment-manifest` and `agent-receipts`. The applications communicate over documented HTTP and MCP interfaces
 only. None imports another's source, and none reads another's private configuration. Five
 applications form the server footprint (Runtime, Control, Search, Gate, Extract); the two
 Outpost applications run on the customer side and reach the platform through Extract's API.
@@ -128,8 +128,8 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createBatchRouter` | — (full paths) | `batchApiEnabled && deps.storeFactory is set` | POST `/v1/files`<br/>GET `/v1/files/:id`<br/>GET `/v1/files/:id/content`<br/>DELETE `/v1/files/:id`<br/>POST `/v1/batches`<br/>GET `/v1/batches/:id`<br/>POST `/v1/batches/:id/cancel` |
 | `createAgentSessionsRouter` | — (full paths) | `agentSessions is set` | POST `/v1/agent-sessions`<br/>GET `/v1/agent-sessions`<br/>GET `/v1/agent-sessions/:id`<br/>DELETE `/v1/agent-sessions/:id`<br/>POST `/v1/agent-sessions/:id/mcp` |
 | `createProxyEndpointsRouter` | — (full paths) | `proxyEndpoints is set && proxyEndpoints.length > 0` | POST `/v1/embeddings`<br/>POST `/v1/images/generations`<br/>POST `/v1/rerank` |
-| `createReceiptsRouter` | — (full paths) | `receiptsEnabled && receiptStore is set` | GET `/v1/receipts`<br/>GET `/v1/receipts/:id`<br/>GET `/v1/receipts/:id/:form{proof|scitt}`<br/>GET `/v1/transparency/:what{head|consistency}` |
-| `createReceiptJwksRouter` | — (full paths) | `receiptsEnabled && receiptStore is set` | GET `/.well-known/atf-receipt-jwks.json` |
+| `createReceiptsRouter` | — (full paths) | `receiptsEnabled && receiptStore is set` | GET `/v1/receipts`<br/>GET `/v1/receipts/:id`<br/>GET `/v1/receipts/:id/:form{proof|scitt}`<br/>GET `/v1/receipts/:id/agent-receipts`<br/>GET `/v1/transparency/:what{head|consistency}` |
+| `createReceiptJwksRouter` | — (full paths) | `receiptsEnabled && receiptStore is set` | _no static routes (transport-only router)_ |
 | `createEvidenceJwksRouter` | — (full paths) | `evidenceKey is set || erasureJwksKey is set || evidencePqKey is set` | GET `/.well-known/atf-evidence-jwks.json` |
 | `createAtfJwksRouter` | — (full paths) | always | GET `/.well-known/atf-jwks.json` |
 | `createFlowMcpRouter` | — (full paths) | always | ALL `/mcp` |
@@ -158,7 +158,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createComplianceRouter` | — (full paths) | `retentionService is set` | GET `/admin/compliance/status`<br/>POST `/admin/compliance/sweep`<br/>POST `/admin/compliance/forget`<br/>POST `/admin/compliance/erasures/:id/retry`<br/>GET `/admin/compliance/dossier`<br/>GET `/admin/compliance/audit-anchor`<br/>POST `/admin/compliance/audit-anchor`<br/>GET `/admin/compliance/ropa`<br/>GET `/v1/me/data`<br/>GET `/v1/me/memory`<br/>DELETE `/v1/me/memory/:id`<br/>DELETE `/v1/me/data`<br/>GET `/v1/me/data/erasures/:id`<br/>GET `/admin/compliance/oscal/component-definition`<br/>GET `/admin/compliance/oscal/assessment-results` |
 | `createFlowsRouter` | — (full paths) | always | GET `/flows`<br/>GET `/flows/subflows`<br/>GET `/flows/subflows/content`<br/>POST `/flows/subflows/write`<br/>GET `/flows/prompts/content`<br/>POST `/flows/prompts/write`<br/>GET `/flows/node-types`<br/>POST `/flows/variables/evaluate`<br/>POST `/flows/expressions/evaluate`<br/>GET `/flows/experiments`<br/>POST `/flows/validate`<br/>POST `/flows/expressions/copilot`<br/>POST `/flows/:id/copilot`<br/>GET `/flows/:id`<br/>POST `/flows/:id/test-run`<br/>PUT `/flows/:id/draft`<br/>GET `/flows/:id/drafts`<br/>PUT `/flows/:id/drafts/:draftId`<br/>DELETE `/flows/:id/drafts/:draftId`<br/>POST `/flows/:id/publish`<br/>DELETE `/flows/:id`<br/>GET `/flows/:id/capabilities`<br/>GET `/flows/:id/compatibility`<br/>GET `/flows/:id/passport`<br/>GET `/flows/diff/compare`<br/>GET `/flows/:id/diff`<br/>POST `/flows/:id/simulate`<br/>GET `/flows/:id/versions`<br/>POST `/flows/:id/rollback`<br/>GET `/admin/flows/:id/aibom`<br/>GET `/admin/flows/:id/ifc-proof` |
 | `createMonitoringRouter` | — (full paths) | always | POST `/monitoring/ticket`<br/>GET `/monitoring/events/buffer`<br/>GET `/monitoring/history`<br/>GET `/monitoring/history/facets`<br/>GET `/monitoring/flow-stats`<br/>GET `/monitoring/usage`<br/>GET `/monitoring/history/:id`<br/>DELETE `/monitoring/history`<br/>GET `/monitoring/audit`<br/>GET `/monitoring/audit/export`<br/>GET `/monitoring/audit/verify`<br/>GET `/monitoring/events` |
-| `createFlowHealthRouter` | — (full paths) | always | GET `/monitoring/flow-health` |
+| `createFlowHealthRouter` | — (full paths) | always | GET `/monitoring/flow-health`<br/>GET `/monitoring/behaviour` |
 | `createDebugRouter` | — (full paths) | always | GET `/monitoring/debug`<br/>GET `/monitoring/debug/:executionId/sample`<br/>GET `/monitoring/debug/:executionId` |
 | `createFailureAttributionRouter` | — (full paths) | always | GET `/monitoring/failure-attribution` |
 | `createExplainRouter` | — (full paths) | always | GET `/monitoring/explain/:executionId`<br/>GET `/monitoring/explain/:executionId/bundle` |
@@ -318,8 +318,9 @@ with Zod validation and its own tests, plus six shared implementation packages
 | Package | Package version | Wire constant | Contract |
 | --- | --- | --- | --- |
 | `@atf/identity-contract` | 1.2.0 | 1.1.0 (accepts 1.0.0) | Verified principal and identity compatibility records |
-| `@atf/transaction-contract` | 1.2.0 | 1.0.0 | Transaction envelope compatibility records |
+| `@atf/transaction-contract` | 1.3.0 | 1.0.0 | Transaction envelope compatibility records |
 | `@atf/evidence-contract` | 1.1.1 | 1.0.0 | Evidence and lineage compatibility records |
+| `@atf/agent-receipts` | 0.1.0 | — | Receipts after two IETF drafts (`noa`, `acta`): issue, verify, conformance vectors |
 | `@atf/schema-compatibility` | 1.0.0 | — | Deterministic schema-evolution classification |
 | `@atf/contract-adapter` | 1.0.0 | — | Explicit adapters between the contracts above |
 | `@atf/extract-contract` | 2.5.0 | 2.5.0 | v2 NDJSON record stream (typed block model, figure transcriptions, asset references, late-chunking alpha and document text, codec, validator, Markdown view); v1 marker grammar under the `/v1` subpath (wire 1.1.0) |

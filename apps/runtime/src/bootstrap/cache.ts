@@ -163,9 +163,14 @@ export async function buildCache(
     ttlSeconds: config.semanticCacheTtlSeconds ?? 300,
   };
   let semanticCache: SemanticCache | undefined;
+  // A fallback can change the embedding vector space without changing its
+  // dimension. Reusing entries across those spaces is unsafe, so disable the
+  // semantic cache whenever a fallback is configured.
+  const embeddingFallbackActive = config.embeddingFallbackModel !== undefined;
   if (
     config.semanticCacheEnabled === true &&
     embedder !== undefined &&
+    !embeddingFallbackActive &&
     database !== undefined
   ) {
     const cacheVectorStore = createVectorStore(
@@ -179,7 +184,7 @@ export async function buildCache(
       cacheVectorStore,
       logger,
     );
-  } else {
+  } else if (!embeddingFallbackActive) {
     semanticCache = createSemanticCache(semanticCacheOpts, embedder, logger);
   }
 

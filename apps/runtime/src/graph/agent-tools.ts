@@ -90,6 +90,7 @@ import {
   thrownToolOutcome,
 } from "../transaction/orchestrator.js";
 import { shouldIssueTransaction } from "../transaction/capabilities.js";
+import { buildActionProof, type ActionProofSource } from "../transaction/action-proof.js";
 import {
   enrichToolArguments,
   groundToolResult,
@@ -386,6 +387,8 @@ export async function buildAiTools(
      * Absent → no taint enforcement.
      */
     taint?: TaintGuard;
+    /** Told about every call before the policies judge it. */
+    onToolAttempt?: (toolRef: string) => void;
     /**
      * Tool-authorization policy, evaluated for every call the model makes —
      * the same engine a `tool` node asks. Absent → no allow/deny policy.
@@ -399,6 +402,8 @@ export async function buildAiTools(
     }) => void;
     /** Argument policies (ADR-0047). Absent → no origin checks. */
     argumentPolicy?: ArgumentPolicyGuard;
+    /** Action proofs for transaction tokens (ADR 0082). Absent → none. */
+    actionProof?: ActionProofSource;
     /**
      * Called with every successful tool result BEFORE the output validator
      * redacts it, so a Search `injection_risk: "suspected"` label taints the
@@ -705,12 +710,16 @@ export async function buildAiTools(
             return {
               isError: true,
               error: "external_guardrail_blocked",
+              // The same code also marks a result that was withheld.
+              notExecuted: true,
               message:
                 "The tool call was blocked by an external guardrail provider.",
             };
           }
           outboundArgs = external.value as Record<string, unknown>;
         }
+        // Before the taint rule, so an unusual call is itself held back.
+        opts?.onToolAttempt?.(toolRef);
         // Tool authorization and argument policies — the same checks a `tool`
         // node and a tool program run. They come after the egress scrub, so
         // they judge the arguments that would leave the platform, and before
@@ -958,6 +967,13 @@ export async function buildAiTools(
                 ctx.requestParams,
               )
             : undefined;
+          const actionProof = transactionEnabled
+            ? buildActionProof(opts?.actionProof, {
+                invocationId,
+                judged: outboundArgs,
+                wire: wireArgs,
+              })
+            : undefined;
           const transactionInvocation = transactionEnabled
             ? await getTransactionOrchestrator()?.begin(
                 ctx,
@@ -992,6 +1008,7 @@ export async function buildAiTools(
                   ...(requiredApproverRule !== undefined
                     ? { requiredApproverRule }
                     : {}),
+                  ...(actionProof !== undefined ? { actionProof } : {}),
                 },
               )
             : undefined;

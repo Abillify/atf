@@ -5,10 +5,7 @@
  * Tests for the extensible PII detector pipeline (`src/graph/pii-detector.ts`)
  * and its detector adapters (regex, remote) plus the per-flow resolver.
  *
- * NER's deterministic token→span logic (`nerTokensToMatches`: BIO aggregation +
- * offset reconstruction) IS unit-tested here without a model. Real-model
- * inference is validated separately by `scripts/ner-smoke.ts` (the native
- * `@huggingface/transformers` backend crashes Bun's test runner).
+ * The NER detector has its own file, pii-detector-ner.test.ts.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -21,7 +18,6 @@ import {
 } from "../pii-detector.js";
 import { RegexPiiDetector } from "../pii-detector-regex.js";
 import { RemotePiiDetector } from "../pii-detector-remote.js";
-import { nerTokensToMatches } from "../pii-detector-ner.js";
 import type { PiiMatch, PiiType } from "../output-guardrails.js";
 
 // ---------------------------------------------------------------------------
@@ -99,16 +95,33 @@ describe("mergeDetectorMatches", () => {
   });
 
   it("resolves overlaps in favor of the lower-priority-number (higher-trust) detector", () => {
-    // Regex (10) and NER (20) both claim overlapping spans → regex wins.
+    // Regex (10) and NER (20) both claim overlapping spans → regex wins the
+    // overlap, and what NER found beyond it stays protected.
     const merged = mergeDetectorMatches([
       { detector: "ner", priority: 20, matches: [span("person", "Jane Doe", 0, 8)] },
       { detector: "regex", priority: 10, matches: [span("email", "jane@doe", 3, 11)] },
     ]);
-    expect(merged).toHaveLength(1);
-    const firstMerged = merged[0];
-    if (firstMerged === undefined) throw new Error("expected a first merged match");
-    expect(firstMerged.detector).toBe("regex");
+    expect(merged.map(({ detector, value, start, end }) => ({ detector, value, start, end }))).toEqual([
+      { detector: "ner", value: "Jan", start: 0, end: 3 },
+      { detector: "regex", value: "jane@doe", start: 3, end: 11 },
+    ]);
   });
+
+  it("takes the longer span of two equal detectors and drops bare punctuation", () => {
+    const merged = mergeDetectorMatches([
+      { detector: "a", priority: 20, matches: [span("person", "Anna", 0, 4)] },
+      { detector: "b", priority: 20, matches: [span("person", "Anna Schmidt.", 0, 13)] },
+      { detector: "c", priority: 30, matches: [span("person", "Schmidt., ", 5, 15)] },
+    ]);
+    expect(merged.map((m) => m.value)).toEqual(["Anna Schmidt."]);
+  });
+
+  it("finds a name again where no detector reported it", async () => {
+    const text = "Kern kommt. Kernfrage: Wann ist Kern da?";
+    const reg = new PiiDetectorRegistry().add(
+      new FakeDetector("ner", 20, { matches: [span("person", "Kern", 0, 4)] }),
+    );
+    expect((await reg.detect(text)).map((m) => m.start)).toEqual([0, text.lastIndexOf("Kern")]);  });
 });
 
 // ---------------------------------------------------------------------------
@@ -170,91 +183,6 @@ describe("PiiDetectorRegistry", () => {
     const firstMatch = matches[0];
     if (firstMatch === undefined) throw new Error("expected a first match");
     expect(firstMatch.detector).toBe("regex");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// BertNerDetector — token aggregation + offset reconstruction (pure, no model)
-// ---------------------------------------------------------------------------
-
-/** Builds a transformers.js-shaped token (start/end are null in reality). */
-const tok = (entity: string, word: string, score = 0.99) => ({
-  entity,
-  word,
-  score,
-  index: 0,
-  start: null as number | null,
-  end: null as number | null,
-});
-
-describe("nerTokensToMatches (BIO aggregation + offset reconstruction)", () => {
-  it("aggregates B-/I- tokens of the same type into one span with correct offsets", () => {
-    const text = "My name is Sarah Connor and I live in Berlin";
-    const tokens = [
-      tok("B-PER", "Sarah"),
-      tok("I-PER", "Connor"),
-      tok("B-LOC", "Berlin"),
-    ];
-    const matches = nerTokensToMatches(tokens, text, 0.5);
-    expect(matches).toHaveLength(2);
-    expect(matches[0]).toMatchObject({ type: "person", value: "Sarah Connor" });
-    const firstMatch = matches[0];
-    if (firstMatch === undefined) throw new Error("expected a first match");
-    expect(text.slice(firstMatch.start, firstMatch.end)).toBe("Sarah Connor");
-    expect(matches[1]).toMatchObject({ type: "location", value: "Berlin" });
-  });
-
-  it("merges '##' subword continuations into a single word span", () => {
-    const text = "Kontakt Zing hilft";
-    // Synthetic token "Zing" tokenized as "Z" + "##ing"
-    const tokens = [tok("B-ORG", "Z"), tok("I-ORG", "##ing")];
-    const matches = nerTokensToMatches(tokens, text, 0.5);
-    expect(matches).toHaveLength(1);
-    const firstMatch = matches[0];
-    if (firstMatch === undefined) throw new Error("expected a first match");
-    expect(firstMatch.value).toBe("Zing");
-    expect(text.slice(firstMatch.start, firstMatch.end)).toBe("Zing");
-  });
-
-  it("drops tokens below the confidence threshold", () => {
-    const text = "Herr Müller ruft an";
-    const tokens = [tok("B-PER", "Müller", 0.4)];
-    expect(nerTokensToMatches(tokens, text, 0.75)).toHaveLength(0);
-  });
-
-  it("respects a PII type subset (locations only)", () => {
-    const text = "Sarah wohnt in Berlin";
-    const tokens = [tok("B-PER", "Sarah"), tok("B-LOC", "Berlin")];
-    const matches = nerTokensToMatches(tokens, text, 0.5, ["location"]);
-    expect(matches).toHaveLength(1);
-    const firstMatch = matches[0];
-    if (firstMatch === undefined) throw new Error("expected a first match");
-    expect(firstMatch.type).toBe("location");
-  });
-
-  it("ignores non-PII entity types (e.g. MISC)", () => {
-    const text = "Das Modell ist ein BERT";
-    const tokens = [tok("B-MISC", "BERT")];
-    expect(nerTokensToMatches(tokens, text, 0.5)).toHaveLength(0);
-  });
-
-  it("drops an entity whose word cannot be located in the text (no bogus span)", () => {
-    const text = "nothing matching here";
-    const tokens = [tok("B-PER", "Zaphod")];
-    expect(nerTokensToMatches(tokens, text, 0.5)).toHaveLength(0);
-  });
-
-  it("locates repeated entities left-to-right via a forward cursor", () => {
-    const text = "Berlin and Berlin again";
-    const tokens = [tok("B-LOC", "Berlin"), tok("B-LOC", "Berlin")];
-    const matches = nerTokensToMatches(tokens, text, 0.5);
-    expect(matches).toHaveLength(2);
-    const [first, second] = matches;
-    if (first === undefined || second === undefined) {
-      throw new Error("expected two matches");
-    }
-    expect(first.start).toBe(0);
-    expect(second.start).toBe(11); // the SECOND "Berlin", not the first again
   });
 });
 

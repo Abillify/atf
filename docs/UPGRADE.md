@@ -229,6 +229,16 @@ default) or `sha256_password` can therefore fail to log in after the upgrade. En
 connection (`ssl`). On a network you trust, `allowPublicKeyRetrieval: true` in the `connection`
 object restores the old behaviour. PostgreSQL and the other databases are not affected.
 
+## 0.40.4 → next: stricter PII detection, and transaction tokens for tool programs
+
+- **PII detector `ner`:** it finds more, so more text is replaced by placeholders. A model of your own
+  in `PII_NER_MODEL` whose tokenizer cannot be followed through the text now causes errors, which
+  `PII_DETECTOR_FAIL_MODE` decides. Run `bun run --filter @atf/runtime eval:pii-leaks` with your settings
+  before the upgrade.
+- **Code mode:** tool programs now issue transaction tokens. If a program makes many calls, raise
+  `AGENT_TRANSACTION_MAX_TOOL_CALLS` (default 100). With `AGENT_TRANSACTION_ENFORCEMENT=required` they
+  can only call servers that support the protocol.
+
 ## Generic upgrade procedure
 
 1. Read the release notes of every skipped version (especially the

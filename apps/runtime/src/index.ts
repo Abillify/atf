@@ -107,6 +107,7 @@ import {
 import { COMPLIANCE_NONE_MARKER, sha256Canonical } from "./receipts/receipt-builder.js";
 import { computeFlowDigest } from "./graph/flow-revision.js";
 import {
+  assertInformationFlow,
   createIfcLoadGate,
   ifcEnforcementMode,
   IFC_LOAD_FAILURE_PREFIX,
@@ -867,6 +868,10 @@ if (import.meta.main) {
       // members stay available (sync predicate over an async-refreshed cache).
       isProviderWithinBudget: (provider: string) =>
         providerBudgetFilter.isWithinBudget(provider),
+      informationFlowOf: (flow) => {
+        const facts = ifcLiveFacts();
+        return facts === undefined ? undefined : assertInformationFlow(facts, flow);
+      },
     },
   );
   const {
@@ -1359,6 +1364,9 @@ if (import.meta.main) {
     jwtVerifier,
     flowScopeClaims: config.flowScopeClaims,
     admission: executionAdmission,
+    ...(_engineResult.agentChains !== undefined
+      ? { agentChains: _engineResult.agentChains }
+      : {}),
     serverName: "aiperator",
     serverVersion: "1.0.0",
     ...(config.aiDisclosure !== undefined ? { aiDisclosure: config.aiDisclosure } : {}),
@@ -1674,6 +1682,7 @@ if (import.meta.main) {
       providerCircuitBreaker: _engineResult.providerCircuitBreaker,
       llmProviderFactory: _engineResult.llmProviderFactory,
       flowSlo: _engineResult.flowSlo,
+      behaviour: _engineResult.behaviour,
       piiVault,
       piiVaultStore,
       guardrailPolicy,

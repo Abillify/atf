@@ -21,16 +21,13 @@ const filler = (chars: number): string =>
 function fakeModel(names: Record<string, string>) {
   const seen: string[] = [];
   const pipe: NerPipeline = async (input) => {
-    const text = input.slice(0, 510);
     seen.push(input);
     const tokens: NerToken[] = [];
     let previous = "";
-    for (const [index, word] of (text.match(/[\p{L}]+/gu) ?? []).entries()) {
+    for (const word of input.slice(0, 510).match(/[\p{L}\p{N}]+|[^\p{L}\p{N}\s]/gu) ?? []) {
       const type = names[word];
-      if (type !== undefined) {
-        const entity = `${previous === type ? "I" : "B"}-${type}`;
-        tokens.push({ entity, score: 0.99, index, word, start: null, end: null });
-      }
+      const entity = type === undefined ? "O" : `${previous === type ? "I" : "B"}-${type}`;
+      tokens.push({ entity, score: 0.99, word });
       previous = type ?? "";
     }
     return tokens;
@@ -93,10 +90,10 @@ describe("NER detector on long texts", () => {
 
   test("a failing window fails the whole call", async () => {
     let calls = 0;
-    const pipe: NerPipeline = async () => {
+    const pipe: NerPipeline = async (input) => {
       calls += 1;
       if (calls === 3) throw new Error("inference failed");
-      return [];
+      return fakeModel({}).pipe(input);
     };
     await expect(detectInWindows(pipe, filler(3_000), 0.75)).rejects.toThrow(
       "inference failed",

@@ -37,7 +37,7 @@ import {
   parseVectorSearchSummaryMeta,
 } from "../reranker.js";
 import { buildGroundingSections } from "../rag-grounding.js";
-import { toolFailureClassFromContent } from "../message-mapping.js";
+import { TOOL_REFUSED, toolFailureClassFromContent } from "../message-mapping.js";
 import { approvalForCall } from "../call-approval.js";
 import { approvalOwnerKey, approvalRequestedBy, approvalRequesterIds } from "../approval-gate.js";
 import {
@@ -55,6 +55,8 @@ import {
 } from "../../transaction/orchestrator.js";
 import type { RequiredApproverRule } from "@atf/transaction-contract";
 import { shouldIssueTransaction } from "../../transaction/capabilities.js";
+import { executionBudgetErrorOf } from "../execution-budget.js";
+import { actionProofSource, buildActionProof } from "../../transaction/action-proof.js";
 import {
   enrichToolArguments,
   groundToolResult,
@@ -317,6 +319,8 @@ export function createToolNodeHandler(
               runtime,
               node.id,
             );
+            // Before the taint rule, so an unusual call is itself held back.
+            runtime.behaviour?.observe(toolRef, node.id);
             const taintGuard = taintGuardForNode(runtime, node.id);
             const toolAnnotations = () =>
               runtime.mcpWrapper
@@ -417,6 +421,7 @@ export function createToolNodeHandler(
                   toolCallId,
                   `not approved: ${decision.reason ?? "denied by reviewer"}`,
                   0,
+                  TOOL_REFUSED,
                 );
                 skipTool = true;
                 break;
@@ -448,6 +453,7 @@ export function createToolNodeHandler(
                   toolCallId,
                   `denied by policy rule ${decision.ruleId}`,
                   0,
+                  TOOL_REFUSED,
                 );
                 skipTool = true;
                 break;
@@ -483,6 +489,7 @@ export function createToolNodeHandler(
                   toolCallId,
                   `not allowed: ${argDecision.reason}`,
                   0,
+                  TOOL_REFUSED,
                 );
                 skipTool = true;
                 break;
@@ -510,6 +517,7 @@ export function createToolNodeHandler(
                   toolCallId,
                   `not approved: ${taintDecision.reason}`,
                   0,
+                  TOOL_REFUSED,
                 );
                 skipTool = true;
                 break;
@@ -551,6 +559,12 @@ export function createToolNodeHandler(
                   callArgs,
                 )
               : callArgs;
+          // Per-execution budget: checked before dispatch, so a call
+          // already in flight is never aborted — the limit takes effect on the
+          // next tool call the node would make, and no transaction is left open.
+          runtime.executionBudget?.check("toolCalls");
+          runtime.executionBudget?.check("wallMs");
+          runtime.executionBudget?.addToolCall();
           const startMs = Date.now();
           const transactionEnabled = await shouldIssueTransaction(
             runtime.mcpWrapper,
@@ -572,6 +586,13 @@ export function createToolNodeHandler(
                 runtime.ctx.requestParams,
               )
             : undefined;
+          const actionProof = transactionEnabled
+            ? buildActionProof(actionProofSource(runtime), {
+                invocationId: toolCallId,
+                judged: callArgs,
+                wire: wireCallArgs,
+              })
+            : undefined;
           const transactionInvocation = transactionEnabled
             ? await getTransactionOrchestrator()?.begin(
                 runtime.ctx,
@@ -589,15 +610,10 @@ export function createToolNodeHandler(
                   ...(requiredApproverRule !== undefined
                     ? { requiredApproverRule }
                     : {}),
+                  ...(actionProof !== undefined ? { actionProof } : {}),
                 },
               )
             : undefined;
-          // Per-execution budget: checked before dispatch, so a call
-          // already in flight is never aborted — the limit takes effect on the
-          // next tool call the node would make.
-          runtime.executionBudget?.check("toolCalls");
-          runtime.executionBudget?.check("wallMs");
-          runtime.executionBudget?.addToolCall();
           let result: Awaited<ReturnType<typeof runtime.mcpWrapper.callTool>>;
           try {
             result = await runtime.mcpWrapper.callTool(
@@ -763,6 +779,8 @@ export function createToolNodeHandler(
           // Close the synthetic tool node as errored (the throw skipped
           // onToolResult, which would otherwise emit its terminal event).
           await runtime.onToolError?.(toolCallId, errMsg, 0, failure);
+          // The execution budget ends the run; it is not a failure of the tool.
+          if (executionBudgetErrorOf(error) !== undefined) throw error;
         }
 
         page++;

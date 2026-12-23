@@ -12,6 +12,8 @@
  * file that failed to load with its reason.
  *
  *   GET /monitoring/flow-health — per-flow health + load failures [monitoring:read]
+ *   GET /monitoring/behaviour   — learned tool use per flow; `?baseline=true`
+ *                                 returns the BEHAVIOUR_BASELINE_FILE document
  *
  * Auth mirrors `/monitoring/flow-stats` (the monitoring router): a valid
  * short-lived stream ticket in `?token=` when ticketing is enabled, otherwise
@@ -30,6 +32,7 @@ import {
 import { getFlowLoadFailures } from "../graph/flow-parser/validate.js";
 import type { FlowRegistry } from "../graph/flow-parser/loader.js";
 import type { EvalRunHistory } from "../eval/eval-run-history.js";
+import type { BehaviourMonitor } from "../observability/behaviour-monitor.js";
 import { verifyMonitoringTicket } from "../monitoring/monitoring-ticket.js";
 import {
   createOperatorAuthorizer,
@@ -52,6 +55,8 @@ export interface FlowHealthRouterDeps {
   dbSource?: Pick<DbFlowSource, "get" | "list">;
   /** Eval-run history behind `/admin/eval/runs`; omit `lastEval` when absent. */
   evalHistory?: EvalRunHistory;
+  /** Behaviour monitor behind `/monitoring/behaviour`; absent = not switched on. */
+  behaviour?: BehaviourMonitor;
   /**
    * Process-local SLO evaluator — supplies the live evaluation state
    * (samples in window, breached objectives) for each flow's `slo` field.
@@ -201,6 +206,19 @@ export function createFlowHealthRouter(deps: FlowHealthRouterDeps): Hono {
       generatedAt: new Date().toISOString(),
       flows,
       loadFailures: getFlowLoadFailures(),
+    });
+  });
+
+  router.get("/monitoring/behaviour", async (c) => {
+    if (authRequired && !(await authorize(c))) {
+      return unauthorized(c);
+    }
+    const monitor = deps.behaviour;
+    if (c.req.query("baseline") === "true" && monitor !== undefined)
+      return c.json(monitor.baselines());
+    return c.json({
+      mode: monitor?.mode ?? "off",
+      flows: monitor?.status() ?? {},
     });
   });
 

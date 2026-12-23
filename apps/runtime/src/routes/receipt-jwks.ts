@@ -17,7 +17,8 @@ export function createReceiptJwksRouter(
   pqKey?: { kid: string; jwk: MlDsaPublicJwk },
 ): Hono {
   const router = new Hono();
-  router.get("/.well-known/atf-receipt-jwks.json", (ctx) => {
+  // The second path is where draft-farley-acta-signed-receipts looks for keys.
+  router.on("GET", ["/.well-known/atf-receipt-jwks.json", "/.well-known/acta-keys.json"], (ctx) => {
     return ctx.json(
       {
         keys: [

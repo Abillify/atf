@@ -562,6 +562,7 @@ export async function registerInferenceRoutes(
       "/",
       createReceiptsRouter({
         receiptStore,
+        signingKey: receiptSigningKey,
         ...(transparencyLog !== undefined ? { transparencyLog } : {}),
         ...(receiptSaltStore !== undefined ? { saltStore: receiptSaltStore } : {}),
         logSigners: [

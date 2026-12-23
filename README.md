@@ -139,7 +139,7 @@ flowchart LR
 | [`apps/outpost`](apps/outpost) | Extract Outpost runtime: a locally-operated sync agent (CLI daemon, Docker entrypoint, health endpoint) that mirrors folders, S3, Google Drive and Dropbox into Extract collections |
 | [`apps/outpost-desktop`](apps/outpost-desktop) | Desktop wrapper around the same sync core for users who run the Outpost on their own machine |
 
-The platform is organised as seven applications under [`apps/`](apps), thirteen shared packages under
+The platform is organised as seven applications under [`apps/`](apps), fourteen shared packages under
 [`packages/`](packages) — versioned contract packages plus `security-kit`, `observability`,
 `outpost-core`, `canonical-json`, `mcp-2026` and `deployment-manifest` — and one end-to-end suite in [`integration/`](integration). `integration/system`
 exercises their combined lifecycle so a contract break fails in CI rather than at deployment. See

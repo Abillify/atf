@@ -13,7 +13,8 @@
  * crashes Bun's TEST runner (a bun-test + native-addon incompatibility) — but
  * runs fine in the plain runtime, which is exactly how aiperator runs in prod
  * (`bun run src/index.ts`). The deterministic aggregation/offset logic is unit-
- * tested separately (`nerTokensToMatches` in pii-detector.test.ts).
+ * tested separately (pii-detector-ner.test.ts). `bun run eval:pii-leaks` measures how much the
+ * detectors miss.
  *
  * Usage:
  *   bun run scripts/ner-smoke.ts
@@ -43,6 +44,11 @@ const CASES: Case[] = [
   {
     text: "Customer John Miller from London called today.",
     expect: [{ type: "person", value: "John Miller" }],
+  },
+  {
+    // The name also occurs inside another word.
+    text: "Maximal zwei Tage Urlaub für Max.",
+    expect: [{ type: "person", value: "Max" }],
   },
   {
     text: "the invoice total is due next week",
@@ -88,7 +94,10 @@ async function main(): Promise<void> {
 
     let ok = true;
     for (const want of c.expect) {
-      const hit = matches.some((m) => m.type === want.type && m.value.includes(want.value));
+      const at = c.text.lastIndexOf(want.value);
+      const hit = matches.some(
+        (m) => m.type === want.type && m.start <= at && m.end >= at + want.value.length,
+      );
       if (!hit) {
         console.error(`  ✗ expected ${want.type} containing "${want.value}" — not found`);
         ok = false;

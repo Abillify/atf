@@ -25,6 +25,7 @@ import {
 } from "@langchain/core/messages";
 import type { BaseMessage } from "@langchain/core/messages";
 import type { ModelMessage, ToolContent } from "ai";
+import type { ToolFailureClass } from "../types/monitoring.js";
 import type { StreamError, ChatMessage } from "../types/openai.js";
 import { stripLeakedContextEcho } from "../assistants/context-frame.js";
 import { processContentBlocks } from "./content-processor.js";
@@ -365,6 +366,27 @@ export function sanitizeToolResultOutput(output: unknown): unknown {
 export function isToolErrorOutput(output: unknown): boolean {
   const sanitized = sanitizeToolResultOutput(output);
   return sanitized === SAFE_TOOL_ERROR_OUTPUT || isDeniedToolOutput(sanitized);
+}
+
+/**
+ * Failure class of a call the platform refused before the tool ran. Compared by
+ * identity: no name or code that a tool reports can claim it.
+ */
+export const TOOL_REFUSED: ToolFailureClass = Object.freeze({
+  error_name: "ToolRefused",
+});
+
+const REFUSAL_CODES = new Set(["policy_denied", "approval_denied", "egress_blocked"]);
+
+/**
+ * Whether a tool output is the engine's own refusal, so that the tool never
+ * ran. A result of a tool server always has `content`: a server cannot claim
+ * that a call it has executed was refused.
+ */
+export function isRefusedToolOutput(output: unknown): boolean {
+  if (typeof output !== "object" || output === null || "content" in output) return false;
+  const { isError, error, notExecuted } = output as Record<string, unknown>;
+  return isError === true && (notExecuted === true || REFUSAL_CODES.has(error as string));
 }
 
 /**

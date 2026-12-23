@@ -53,6 +53,12 @@ const META_RULES: Array<
     auth: "none",
   },
   {
+    prefix: "/.well-known/acta-keys.json",
+    tag: "Security",
+    summary: "The Decision_Receipt keys where draft-farley-acta-signed-receipts looks for them",
+    auth: "none",
+  },
+  {
     prefix: "/.well-known/atf-evidence-jwks.json",
     tag: "Security",
     summary: "Public evidence-chain verification JWKS",

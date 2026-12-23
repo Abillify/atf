@@ -18,14 +18,24 @@
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 
-const LICENSE_ID = "Elastic-2.0";
+const PROJECT_LICENSE_ID = "Elastic-2.0";
+/** Parts of the repository under another license, see LICENSING.md. */
+const LICENSE_BY_PREFIX: Readonly<Record<string, string>> = {
+	"packages/agent-receipts/": "Apache-2.0",
+};
 const COPYRIGHT = "2026 Abillify Technology GmbH";
 
-const HEADER_LINES = [
-	`// SPDX-License-Identifier: ${LICENSE_ID}`,
-	`// SPDX-FileCopyrightText: ${COPYRIGHT}`,
-];
-const HEADER = `${HEADER_LINES.join("\n")}\n`;
+function licenseFor(path: string): string {
+	const prefix = Object.keys(LICENSE_BY_PREFIX).find((entry) => path.startsWith(entry));
+	return (prefix && LICENSE_BY_PREFIX[prefix]) || PROJECT_LICENSE_ID;
+}
+
+function headerLines(path: string): [string, string] {
+	return [
+		`// SPDX-License-Identifier: ${licenseFor(path)}`,
+		`// SPDX-FileCopyrightText: ${COPYRIGHT}`,
+	];
+}
 
 const IDENTIFIER_PATTERN = /^\/\/\s*SPDX-License-Identifier:\s*(.+?)\s*$/m;
 const COPYRIGHT_PATTERN = /^\/\/\s*SPDX-FileCopyrightText:\s*(.+?)\s*$/gm;
@@ -92,13 +102,15 @@ type Outcome = "ok" | "inserted" | "corrected" | "missing" | "wrong";
 
 async function applyHeader(path: string): Promise<Outcome> {
 	const source = await readFile(path, "utf8");
+	const HEADER_LINES = headerLines(path);
+	const HEADER = `${HEADER_LINES.join("\n")}\n`;
 	const identifier = IDENTIFIER_PATTERN.exec(source);
 	const copyrights = copyrightMatches(source);
 	const hasRequiredCopyright = copyrights.some(
 		(match) => match[1] === COPYRIGHT,
 	);
 
-	if (identifier?.[1] === LICENSE_ID && hasRequiredCopyright) return "ok";
+	if (identifier?.[1] === licenseFor(path) && hasRequiredCopyright) return "ok";
 
 	// Correct only the project license identifier. Existing copyright holders are evidence of
 	// file provenance and must never be replaced or removed; add Abillify alongside them.

@@ -83,7 +83,7 @@ import {
   type PiiDetectorFactory,
 } from "../graph/pii-detector.js";
 import { RegexPiiDetector } from "../graph/pii-detector-regex.js";
-import { BertNerDetector } from "../graph/pii-detector-ner.js";
+import { BertNerDetector, parseNerModels } from "../graph/pii-detector-ner.js";
 import { RemotePiiDetector } from "../graph/pii-detector-remote.js";
 
 export interface PersistenceResult {
@@ -222,14 +222,16 @@ export function buildPiiDetectorFactory(
           registry.add(new RegexPiiDetector());
           break;
         case "ner":
-          registry.add(
-            new BertNerDetector({
-              model: config.piiNerModel,
-              confidenceThreshold: config.piiNerConfidence,
-              cacheDir: config.piiNerCacheDir,
-              logger,
-            }),
-          );
+          for (const model of parseNerModels(config.piiNerModel)) {
+            registry.add(
+              new BertNerDetector({
+                ...model,
+                confidenceThreshold: config.piiNerConfidence,
+                cacheDir: config.piiNerCacheDir,
+                logger,
+              }),
+            );
+          }
           break;
         case "remote":
           if (config.piiRemoteEndpoint !== undefined) {

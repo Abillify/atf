@@ -606,6 +606,8 @@ export interface DebugToolCall {
   result: unknown | null;
   /** True when the tool returned an error response. */
   is_error: boolean;
+  /** True when the platform refused the call: the tool never ran. */
+  refused?: true;
   /** Coverage-search provenance attached by the agent harness runtime. */
   coverage_search?: {
     parse_status?:

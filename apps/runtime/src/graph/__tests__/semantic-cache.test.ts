@@ -201,6 +201,43 @@ describe("createSemanticCache", () => {
     expect(hit?.text).toBe("User A's balance is €500");
   });
 
+  it("upserts the same prompt without duplicate accumulation", async () => {
+    const embedder = new FakeEmbedder({ q: [1, 0, 0] });
+    const cache = mustCreateSemanticCache(
+      { enabled: true, threshold: 0.9 },
+      embedder,
+    );
+    await cache.set(key("q"), value("first"));
+    await cache.set(key("q"), value("second"));
+    expect((await cache.get(key("q")))?.text).toBe("second");
+    expect(await cache.eraseUser("tenant-a", "user-a")).toBe(1);
+    expect(await cache.get(key("q"))).toBeUndefined();
+  });
+
+  it("isolates API-key scopes inside the same user", async () => {
+    const embedder = new FakeEmbedder({ q: [1, 0, 0] });
+    const cache = mustCreateSemanticCache(
+      { enabled: true, threshold: 0.9 },
+      embedder,
+    );
+    await cache.set(key("q", { apiKeyId: "key-a" }), value("A"));
+    expect(await cache.get(key("q", { apiKeyId: "key-b" }))).toBeUndefined();
+    expect((await cache.get(key("q", { apiKeyId: "key-a" })))?.text).toBe("A");
+  });
+
+  it("erases scopes containing NUL without cross-user deletion", async () => {
+    const embedder = new FakeEmbedder({ q: [1, 0, 0] });
+    const cache = mustCreateSemanticCache(
+      { enabled: true, threshold: 0.9 },
+      embedder,
+    );
+    await cache.set(key("q", { userScope: "user\0a" }), value("A"));
+    await cache.set(key("q", { userScope: "user" }), value("B"));
+    expect(await cache.eraseUser("tenant-a", "user\0a")).toBe(1);
+    expect(await cache.get(key("q", { userScope: "user\0a" }))).toBeUndefined();
+    expect((await cache.get(key("q", { userScope: "user" })))?.text).toBe("B");
+  });
+
   it("never hits on a different context hash", async () => {
     const embedder = new FakeEmbedder({
       "what is the capital of france": [1, 0, 0],

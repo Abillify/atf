@@ -40,6 +40,7 @@ import {
   stripUnsignedGeminiToolHistory,
   type ExecRuntime,
 } from "../exec-runtime.js";
+import { cacheValuesEqual } from "../cache-key.js";
 import {
   buildCostAttribution,
   estimateCost,
@@ -209,9 +210,15 @@ export async function runCandidateLoop(
     retryContinuation: undefined,
     lastErrMsg: "LLM provider request failed.",
     policySuppressedToolFallback: false,
+    cacheWriteEligible: true,
+    cacheWriteBlocked: false,
   };
   let providerAttemptCount = 0;
   const circuitSkippedProviders: string[] = [];
+  // A cache entry must describe one unchanged primary request/response pair.
+  // Once any retry or fallback has happened, a later successful attempt is no
+  // longer equivalent to the lookup key, even when its messages happen to match.
+  let cacheWriteEligible = true;
   // One context-length retry per handler invocation: a provider rejection
   // for an oversized prompt is deterministic, so it is retried exactly once
   // with a reduced context budget (see context-length-retry.ts). The scale
@@ -221,6 +228,11 @@ export async function runCandidateLoop(
   let contextBudgetScale = 1;
   for (const [c, candidate] of candidates.entries()) {
     const isFallback = c > 0;
+    if (isFallback) {
+      cacheWriteEligible = false;
+      st.cacheWriteEligible = false;
+      st.cacheWriteBlocked = true;
+    }
     // Cooldown after a rate limit (`cooldown`, opt-in per provider): prefer a
     // later candidate that is not cooling. The last usable candidate is still
     // tried, so a cooldown alone never fails a request.
@@ -250,9 +262,7 @@ export async function runCandidateLoop(
       candidate.provider,
     );
     if (circuitState?.state === "open") {
-      circuitSkippedProviders.push(
-        `${candidate.provider}/${candidate.model}`,
-      );
+      circuitSkippedProviders.push(`${candidate.provider}/${candidate.model}`);
       runtime.onNodeDiagnostic?.(node.id, {
         level: "warn",
         code: "llm_provider_circuit_open",
@@ -353,7 +363,11 @@ export async function runCandidateLoop(
     // unreachable provider; nested SDK retries made every attempt against a
     // dead endpoint cost ~6 s (3 × 3 calls ≈ 18 s before the fallback). The
     // last candidate keeps the SDK default as its final line of resilience.
-    if (c < candidates.length - 1) streamParams.maxRetries = 0;
+    // Cacheable requests always disable SDK retries: the handler must observe
+    // every retry before deciding whether the response may be cached.
+    if (c < candidates.length - 1 || cacheable === true) {
+      streamParams.maxRetries = 0;
+    }
     // Set once a retry must answer from an interrupted tool loop — from its
     // recorded tool calls/results or, as a fallback, a result excerpt
     // (post_tool_answer_missing, text_tool_call_rejected). Such a retry may
@@ -448,8 +462,13 @@ export async function runCandidateLoop(
         // yet counted, so their usage is passed as pending.
         if (runtime.executionBudget !== undefined) {
           const pending = (Array.isArray(steps) ? steps : []).reduce(
-            (sum: number, step: { usage?: { inputTokens?: number; outputTokens?: number } }) =>
-              sum + (step.usage?.inputTokens ?? 0) + (step.usage?.outputTokens ?? 0),
+            (
+              sum: number,
+              step: { usage?: { inputTokens?: number; outputTokens?: number } },
+            ) =>
+              sum +
+              (step.usage?.inputTokens ?? 0) +
+              (step.usage?.outputTokens ?? 0),
             0,
           );
           runtime.executionBudget.check("tokens", pending);
@@ -715,7 +734,9 @@ export async function runCandidateLoop(
               ...candidate,
               parameters: {
                 ...candidate.parameters,
-                contextLength: Math.floor(windowBeforeScale * CONTEXT_RETRY_FACTOR),
+                contextLength: Math.floor(
+                  windowBeforeScale * CONTEXT_RETRY_FACTOR,
+                ),
               },
             };
       const truncation = truncateMessagesToWindow(
@@ -724,6 +745,9 @@ export async function runCandidateLoop(
         maxTokens,
       );
       if (truncation.truncated) {
+        cacheWriteEligible = false;
+        st.cacheWriteEligible = false;
+        st.cacheWriteBlocked = true;
         streamParams.messages = truncation.messages;
         runtime.onNodeDiagnostic?.(node.id, {
           level: "warn",
@@ -750,6 +774,11 @@ export async function runCandidateLoop(
         maxTokens,
       );
       if (effectiveAttemptMaxTokens !== undefined) {
+        if (effectiveAttemptMaxTokens !== maxTokens) {
+          cacheWriteEligible = false;
+          st.cacheWriteEligible = false;
+          st.cacheWriteBlocked = true;
+        }
         streamParams.maxOutputTokens = effectiveAttemptMaxTokens;
       }
       const estimatedAttemptTokens = estimateMessagesTokens(attemptMessages);
@@ -1031,6 +1060,16 @@ export async function runCandidateLoop(
       st.loopAborted = false;
       st.outputAborted = false;
       st.repScanAt = 0;
+      // A retry or fallback permanently disqualifies the original request.
+      // Do not reset this flag for a later attempt: only the first, unchanged
+      // primary response may be written to the cache.
+      st.cacheWriteEligible = st.cacheWriteEligible && cacheWriteEligible;
+      st.cacheWriteBlocked = st.cacheWriteBlocked || !cacheWriteEligible;
+      if (attempt > 1) {
+        cacheWriteEligible = false;
+        st.cacheWriteEligible = false;
+        st.cacheWriteBlocked = true;
+      }
       const repAbort = new AbortController();
 
       const flushThinkBuf = async (): Promise<void> => {
@@ -1147,6 +1186,7 @@ export async function runCandidateLoop(
         st.fullText += visible;
         st.emittedAny = true;
         st.forcedAnswer = true;
+        st.cacheWriteBlocked = true;
         liveAnswerStarted = true;
         try {
           await runtime.onToken(node.id, visible);
@@ -1199,6 +1239,7 @@ export async function runCandidateLoop(
           // The provider's response message contains the hidden preamble and
           // markers, so persistence must use the clean engine-owned text.
           st.forcedAnswer = true;
+          st.cacheWriteBlocked = true;
         }
 
         const duplicateStart = finalAnswerPending.indexOf(
@@ -1245,20 +1286,14 @@ export async function runCandidateLoop(
             finalAnswerContract.startMarker.length,
             finalAnswerContract.endMarker.length,
           ) - 1;
-        const safeLength = Math.max(
-          0,
-          finalAnswerPending.length - lookbehind,
-        );
+        const safeLength = Math.max(0, finalAnswerPending.length - lookbehind);
         if (safeLength === 0) return;
 
         let safe = finalAnswerPending.slice(0, safeLength);
         const remainder = finalAnswerPending.slice(safeLength);
         if (!liveAnswerStarted) safe = safe.trimStart();
         const trailingWhitespace = safe.match(/\s+$/)?.[0] ?? "";
-        const visible = safe.slice(
-          0,
-          safe.length - trailingWhitespace.length,
-        );
+        const visible = safe.slice(0, safe.length - trailingWhitespace.length);
         finalAnswerPending = trailingWhitespace + remainder;
         await emitLiveFinalChunk(visible);
       };
@@ -1271,10 +1306,10 @@ export async function runCandidateLoop(
         ) {
           return;
         }
-        const protectedSuffix = longestMarkerPrefixSuffix(
-          finalAnswerPending,
-          [finalAnswerContract.startMarker, finalAnswerContract.endMarker],
-        );
+        const protectedSuffix = longestMarkerPrefixSuffix(finalAnswerPending, [
+          finalAnswerContract.startMarker,
+          finalAnswerContract.endMarker,
+        ]);
         const safe = finalAnswerPending.slice(
           0,
           finalAnswerPending.length - protectedSuffix,
@@ -1309,6 +1344,9 @@ export async function runCandidateLoop(
         const transportScope: LlmTransportScope = {
           requestCount: 0,
           onConnectRetry: (event) => {
+            cacheWriteEligible = false;
+            st.cacheWriteEligible = false;
+            st.cacheWriteBlocked = true;
             runtime.onNodeDiagnostic?.(node.id, {
               level: "warn",
               code: "llm_step_connect_retry",
@@ -1325,6 +1363,9 @@ export async function runCandidateLoop(
             });
           },
           onConnectRetryFailed: (event) => {
+            cacheWriteEligible = false;
+            st.cacheWriteEligible = false;
+            st.cacheWriteBlocked = true;
             runtime.onNodeDiagnostic?.(node.id, {
               level: "warn",
               code: "llm_step_connect_retry_failed",
@@ -1385,42 +1426,58 @@ export async function runCandidateLoop(
             ),
             toolResultBudget,
           ).messages;
-          st.retryContinuation = [...(st.retryContinuation ?? []), ...modelFacing];
+          st.retryContinuation = [
+            ...(st.retryContinuation ?? []),
+            ...modelFacing,
+          ];
           return true;
         };
 
-        await runInLlmTransportScope(transportScope, () => runAttemptStream({
-          attempt,
-          attemptUsage,
-          candidate,
-          clientToolKeys,
-          finalAnswerContract,
-          flushThinkBuf,
-          hasTools,
-          isSuccessfulToolResult,
-          maxOutputChars,
-          node,
-          repAbort,
-          requireToolUse,
-          result,
-          routeDelta,
-          routeFinalAnswerDelta,
-          runtime,
-          streamToolResultDetails,
-          successfulToolRefs,
-          suppressToolPreamble,
-          toolRefByCallId,
-          toolRefByKey,
-          toolStartTimes,
-          st,
-        }));
+        await runInLlmTransportScope(transportScope, () =>
+          runAttemptStream({
+            attempt,
+            attemptUsage,
+            candidate,
+            clientToolKeys,
+            finalAnswerContract,
+            flushThinkBuf,
+            hasTools,
+            isSuccessfulToolResult,
+            maxOutputChars,
+            node,
+            repAbort,
+            requireToolUse,
+            result,
+            routeDelta,
+            routeFinalAnswerDelta,
+            runtime,
+            streamToolResultDetails,
+            successfulToolRefs,
+            suppressToolPreamble,
+            toolRefByCallId,
+            toolRefByKey,
+            toolStartTimes,
+            st,
+          }),
+        );
         const post = await postprocessAttempt({
           accountAttempt,
           attempt,
           attemptUsage,
           backoffMs,
           c,
-          cacheKeyInput,
+          cacheKeyInput:
+            c === 0 &&
+            attempt === 1 &&
+            cacheWriteEligible &&
+            st.cacheWriteEligible &&
+            !st.cacheWriteBlocked &&
+            cacheKeyInput !== undefined &&
+            cacheValuesEqual(streamParams.messages, cacheKeyInput.messages) &&
+            streamParams.maxOutputTokens === cacheKeyInput.maxTokens &&
+            streamParams.providerOptions === undefined
+              ? cacheKeyInput
+              : undefined,
           cacheable,
           candidate,
           candidates,
@@ -1445,7 +1502,18 @@ export async function runCandidateLoop(
           selectedBoundToolBestScore,
           selectedBoundToolKeys,
           semCache,
-          semKeyInput,
+          semKeyInput:
+            c === 0 &&
+            attempt === 1 &&
+            cacheWriteEligible &&
+            st.cacheWriteEligible &&
+            !st.cacheWriteBlocked &&
+            semKeyInput !== undefined &&
+            cacheValuesEqual(streamParams.messages, messagesWithSystemPrompt) &&
+            streamParams.maxOutputTokens === semKeyInput.maxTokens &&
+            streamParams.providerOptions === undefined
+              ? semKeyInput
+              : undefined,
           sourcesCheck,
           state,
           streamFallbackNodeConfig,
@@ -1459,7 +1527,11 @@ export async function runCandidateLoop(
           st,
         });
         if (post.action === "return") return { done: true, value: post.value };
-        if (post.action === "continue") continue;
+        if (post.action === "continue") {
+          cacheWriteEligible = false;
+          st.cacheWriteEligible = false;
+          st.cacheWriteBlocked = true;
+        }
       } catch (err) {
         // The execution budget is not a provider failure: no retry, no
         // fallback candidate — it ends the execution (engine: finishReason
@@ -1483,6 +1555,9 @@ export async function runCandidateLoop(
         ) {
           contextRetryUsed = true;
           contextBudgetScale = CONTEXT_RETRY_FACTOR;
+          cacheWriteEligible = false;
+          st.cacheWriteEligible = false;
+          st.cacheWriteBlocked = true;
           accountAttempt("error");
           const windowBefore = windowBeforeScale;
           const windowAfter =
@@ -1527,6 +1602,9 @@ export async function runCandidateLoop(
           },
           err,
         );
+        cacheWriteEligible = false;
+        st.cacheWriteEligible = false;
+        st.cacheWriteBlocked = true;
         if (handled.action === "return")
           return { done: true, value: handled.value };
         if (handled.action === "break") break;

@@ -9,6 +9,8 @@
  *   GET /v1/receipts/:id/proof    — Merkle inclusion proof + signed tree head
  *                                   (`?tree_size=` for an earlier sealed head)
  *   GET /v1/receipts/:id/scitt    — the receipt as RFC 9943 Transparent Statement
+ *   GET /v1/receipts/:id/agent-receipts — the tool calls of an execution as a
+ *                                   chain in an IETF draft's format (ADR 0081)
  *   GET /v1/transparency/head        — latest signed tree head
  *   GET /v1/transparency/consistency — proof that the log only grew (witnesses)
  *
@@ -25,6 +27,11 @@ import { Hono } from "hono";
 import { base64UrlEncode, cborDecodeSign1 } from "@atf/security-kit";
 import type { AuthContext, AuthPrincipal } from "../middleware/auth.js";
 import { AUTH_PRINCIPAL_KEY } from "../middleware/auth.js";
+import {
+  AGENT_RECEIPT_FORMATS,
+  exportAgentReceipts,
+} from "../receipts/agent-receipts.js";
+import type { ReceiptSigningKey } from "../receipts/signing-key.js";
 import { STATEMENT_MEDIA_TYPE, transparentStatement, type LogSigner } from "../receipts/scitt.js";
 import { decodeReceiptPayload } from "../receipts/receipt-builder.js";
 import type { ReceiptSaltStore } from "../receipts/commitments.js";
@@ -110,6 +117,8 @@ export interface ReceiptsRouterDeps {
   saltStore?: ReceiptSaltStore;
   /** What the log signs its root with, for `/scitt`. */
   logSigners?: readonly LogSigner[];
+  /** Signs `/agent-receipts`. */
+  signingKey?: ReceiptSigningKey;
 }
 
 /**
@@ -119,7 +128,7 @@ export interface ReceiptsRouterDeps {
  */
 export function createReceiptsRouter(deps: ReceiptsRouterDeps): Hono<AuthContext> {
   const router = new Hono<AuthContext>();
-  const { receiptStore, transparencyLog, saltStore, logSigners = [] } = deps;
+  const { receiptStore, transparencyLog, saltStore, logSigners = [], signingKey } = deps;
 
   /** Present until retention or an erasure request removed it. */
   async function disclosureOf(executionId: string) {
@@ -285,6 +294,37 @@ export function createReceiptsRouter(deps: ReceiptsRouterDeps): Hono<AuthContext
       },
       tree_head: jsonTreeHead(head, transparencyLog.anchorCount()),
     });
+  });
+
+  // The chain is derived from the stored receipt and signed on request. The
+  // signature is deterministic, so every request returns the same bytes.
+  router.get("/v1/receipts/:id/agent-receipts", async (ctx) => {
+    const tenant = principalTenant(ctx.get(AUTH_PRINCIPAL_KEY));
+    if (tenant === undefined) {
+      return ctx.json(
+        error("A verified tenant scope is required to read receipts.", "authentication_error"),
+        401,
+      );
+    }
+    const format = AGENT_RECEIPT_FORMATS.find((f) => f === (ctx.req.query("format") ?? "noa"));
+    if (format === undefined) {
+      return ctx.json(error(`format must be one of ${AGENT_RECEIPT_FORMATS.join(", ")}.`), 400);
+    }
+    const receipt = await resolveShared(ctx.req.param("id"));
+    if (receipt === undefined || receipt.payload.tenant_id !== tenant) {
+      return ctx.json(error("Receipt not found.", "not_found_error"), 404);
+    }
+    const { parent_receipt_id: parent, tool_calls: calls } = receipt.payload;
+    if (parent !== null) {
+      return ctx.json(error(`Tool calls are chained per execution; use receipt ${parent}.`), 400);
+    }
+    if (calls.length === 0) {
+      return ctx.json(error("This execution made no tool call.", "not_found_error"), 404);
+    }
+    if (signingKey === undefined) {
+      return ctx.json(error("No receipt signing key is configured.", "service_unavailable_error"), 503);
+    }
+    return ctx.json(await exportAgentReceipts(receipt.payload, format, signingKey));
   });
 
   // What a witness needs. Size and root hash of the log, no receipt content.
