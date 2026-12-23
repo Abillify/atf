@@ -1,0 +1,171 @@
+{
+  "document": {
+    "category": "csaf_security_advisory",
+    "csaf_version": "2.0",
+    "lang": "en",
+    "title": "ATF Runtime: PII detector ner leaves detected names in clear text",
+    "distribution": {
+      "tlp": {
+        "label": "WHITE",
+        "url": "https://www.first.org/tlp/"
+      }
+    },
+    "publisher": {
+      "category": "vendor",
+      "name": "Abillify Technology GmbH",
+      "namespace": "https://aiperator.dev",
+      "contact_details": "security@abillify.me"
+    },
+    "references": [
+      {
+        "category": "self",
+        "summary": "This advisory",
+        "url": "https://github.com/Abillify/atf/blob/main/security/advisories/atf-2026-0004.json"
+      }
+    ],
+    "notes": [
+      {
+        "category": "summary",
+        "title": "Summary",
+        "text": "The detector \"ner\" of the PII vault located a detected name by searching the text for the pieces its model reported. A match inside another word, for example \"Max\" in \"Maximal\", replaced the wrong place and left the real name in clear text. Names with characters unknown to the model were skipped. Such names reached the model provider in clear text."
+      }
+    ],
+    "tracking": {
+      "id": "atf-2026-0004",
+      "status": "final",
+      "version": "1.0.0",
+      "initial_release_date": "2026-12-23T13:33:09.000Z",
+      "current_release_date": "2026-12-23T13:33:09.000Z",
+      "revision_history": [
+        {
+          "date": "2026-12-23T13:33:09.000Z",
+          "number": "1.0.0",
+          "summary": "Initial publication."
+        }
+      ],
+      "generator": {
+        "date": "2026-12-23T13:33:09.000Z",
+        "engine": {
+          "name": "ATF advisories",
+          "version": "1.0.0"
+        }
+      }
+    }
+  },
+  "product_tree": {
+    "branches": [
+      {
+        "category": "vendor",
+        "name": "Abillify Technology GmbH",
+        "branches": [
+          {
+            "category": "product_name",
+            "name": "ATF Runtime",
+            "branches": [
+              {
+                "category": "product_version_range",
+                "name": "vers:semver/>=0.1.0|<0.41.0",
+                "product": {
+                  "name": "ATF Runtime from 0.1.0 before 0.41.0",
+                  "product_id": "runtime-affected",
+                  "product_identification_helper": {
+                    "purl": "pkg:oci/atf-runtime?repository_url=ghcr.io/abillify/atf-runtime"
+                  }
+                }
+              },
+              {
+                "category": "product_version",
+                "name": "0.41.0",
+                "product": {
+                  "name": "ATF Runtime 0.41.0",
+                  "product_id": "runtime-fixed",
+                  "product_identification_helper": {
+                    "purl": "pkg:oci/atf-runtime?repository_url=ghcr.io/abillify/atf-runtime&tag=0.41.0"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "vulnerabilities": [
+    {
+      "title": "ATF Runtime: PII detector ner leaves detected names in clear text",
+      "ids": [
+        {
+          "system_name": "ATF security advisory",
+          "text": "atf-2026-0004"
+        }
+      ],
+      "cwe": {
+        "id": "CWE-212",
+        "name": "Improper Removal of Sensitive Information Before Storage or Transfer"
+      },
+      "notes": [
+        {
+          "category": "description",
+          "title": "Description",
+          "text": "The detector \"ner\" of the PII vault located a detected name by searching the text for the pieces its model reported. A match inside another word, for example \"Max\" in \"Maximal\", replaced the wrong place and left the real name in clear text. Names with characters unknown to the model were skipped. Such names reached the model provider in clear text."
+        },
+        {
+          "category": "details",
+          "title": "Affected configurations",
+          "text": "Affected are installations with PII_VAULT_ENABLED=true whose PII_DETECTORS contains \"ner\". PII_DETECTOR_FAIL_MODE=closed does not prevent the problem, because no error occurred. On the vendor's German test set of 110 synthetic values, 29 leaked before the fix and 10 after it. The remaining 10 are recognition limits of the default model and are not covered by this advisory."
+        },
+        {
+          "category": "other",
+          "title": "Impact",
+          "text": "Personal data that the operator meant to keep from the model provider was disclosed to that provider. The severity rates this disclosure; no access by other parties follows from it."
+        }
+      ],
+      "product_status": {
+        "known_affected": [
+          "runtime-affected"
+        ],
+        "fixed": [
+          "runtime-fixed"
+        ]
+      },
+      "references": [
+        {
+          "category": "external",
+          "summary": "Fix",
+          "url": "https://github.com/Abillify/atf/commit/71ce3d62b84b99e3803e164103bc6e298faccfbb"
+        }
+      ],
+      "remediations": [
+        {
+          "category": "vendor_fix",
+          "details": "Upgrade to ATF 0.41.0 or later.",
+          "product_ids": [
+            "runtime-affected"
+          ],
+          "url": "https://github.com/Abillify/atf/releases/tag/v0.41.0"
+        }
+      ],
+      "scores": [
+        {
+          "products": [
+            "runtime-affected"
+          ],
+          "cvss_v3": {
+            "version": "3.1",
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            "baseScore": 5.9,
+            "baseSeverity": "MEDIUM",
+            "attackVector": "NETWORK",
+            "attackComplexity": "HIGH",
+            "privilegesRequired": "NONE",
+            "userInteraction": "NONE",
+            "scope": "UNCHANGED",
+            "confidentialityImpact": "HIGH",
+            "integrityImpact": "NONE",
+            "availabilityImpact": "NONE"
+          }
+        }
+      ]
+    }
+  ]
+}

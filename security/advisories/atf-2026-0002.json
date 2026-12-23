@@ -1,0 +1,178 @@
+{
+  "document": {
+    "category": "csaf_security_advisory",
+    "csaf_version": "2.0",
+    "lang": "en",
+    "title": "ATF Runtime: PII vault sends tool-call arguments in the message history in clear text",
+    "distribution": {
+      "tlp": {
+        "label": "WHITE",
+        "url": "https://www.first.org/tlp/"
+      }
+    },
+    "publisher": {
+      "category": "vendor",
+      "name": "Abillify Technology GmbH",
+      "namespace": "https://aiperator.dev",
+      "contact_details": "security@abillify.me"
+    },
+    "references": [
+      {
+        "category": "self",
+        "summary": "This advisory",
+        "url": "https://github.com/Abillify/atf/blob/main/security/advisories/atf-2026-0002.json"
+      }
+    ],
+    "notes": [
+      {
+        "category": "summary",
+        "title": "Summary",
+        "text": "The PII vault of the ATF Runtime replaces personal data in message text with placeholders before a request reaches the model provider. It did not process the arguments of tool calls contained in the message history, so personal data in them reached the provider in clear text. Reasoning text in the history was not processed either."
+      }
+    ],
+    "tracking": {
+      "id": "atf-2026-0002",
+      "status": "final",
+      "version": "1.0.0",
+      "initial_release_date": "2026-12-23T13:33:09.000Z",
+      "current_release_date": "2026-12-23T13:33:09.000Z",
+      "revision_history": [
+        {
+          "date": "2026-12-23T13:33:09.000Z",
+          "number": "1.0.0",
+          "summary": "Initial publication."
+        }
+      ],
+      "generator": {
+        "date": "2026-12-23T13:33:09.000Z",
+        "engine": {
+          "name": "ATF advisories",
+          "version": "1.0.0"
+        }
+      }
+    }
+  },
+  "product_tree": {
+    "branches": [
+      {
+        "category": "vendor",
+        "name": "Abillify Technology GmbH",
+        "branches": [
+          {
+            "category": "product_name",
+            "name": "ATF Runtime",
+            "branches": [
+              {
+                "category": "product_version_range",
+                "name": "vers:semver/>=0.1.0|<0.40.2",
+                "product": {
+                  "name": "ATF Runtime from 0.1.0 before 0.40.2",
+                  "product_id": "runtime-affected",
+                  "product_identification_helper": {
+                    "purl": "pkg:oci/atf-runtime?repository_url=ghcr.io/abillify/atf-runtime"
+                  }
+                }
+              },
+              {
+                "category": "product_version",
+                "name": "0.40.2",
+                "product": {
+                  "name": "ATF Runtime 0.40.2",
+                  "product_id": "runtime-fixed",
+                  "product_identification_helper": {
+                    "purl": "pkg:oci/atf-runtime?repository_url=ghcr.io/abillify/atf-runtime&tag=0.40.2"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "vulnerabilities": [
+    {
+      "title": "ATF Runtime: PII vault sends tool-call arguments in the message history in clear text",
+      "ids": [
+        {
+          "system_name": "ATF security advisory",
+          "text": "atf-2026-0002"
+        }
+      ],
+      "cwe": {
+        "id": "CWE-212",
+        "name": "Improper Removal of Sensitive Information Before Storage or Transfer"
+      },
+      "notes": [
+        {
+          "category": "description",
+          "title": "Description",
+          "text": "The PII vault of the ATF Runtime replaces personal data in message text with placeholders before a request reaches the model provider. It did not process the arguments of tool calls contained in the message history, so personal data in them reached the provider in clear text. Reasoning text in the history was not processed either."
+        },
+        {
+          "category": "details",
+          "title": "Affected configurations",
+          "text": "Affected are installations with PII_VAULT_ENABLED=true that receive requests whose message history contains tool calls or reasoning text. PII_DETECTOR_FAIL_MODE=closed does not prevent the problem, because no detector was asked and none failed."
+        },
+        {
+          "category": "other",
+          "title": "Impact",
+          "text": "Personal data that the operator meant to keep from the model provider was disclosed to that provider. The severity rates this disclosure; no access by other parties follows from it."
+        }
+      ],
+      "product_status": {
+        "known_affected": [
+          "runtime-affected"
+        ],
+        "fixed": [
+          "runtime-fixed"
+        ]
+      },
+      "references": [
+        {
+          "category": "external",
+          "summary": "Fix",
+          "url": "https://github.com/Abillify/atf/commit/a2dac29d1793e6902a2498038236af4d1f98fa70"
+        }
+      ],
+      "remediations": [
+        {
+          "category": "vendor_fix",
+          "details": "Upgrade to ATF 0.40.2 or later. 0.41.0 or later is recommended, because it also contains the fixes of the related advisories.",
+          "product_ids": [
+            "runtime-affected"
+          ],
+          "url": "https://github.com/Abillify/atf/releases/tag/v0.40.2"
+        },
+        {
+          "category": "workaround",
+          "details": "Until the upgrade, remove tool calls and reasoning text from the message history before sending a request to the Runtime.",
+          "product_ids": [
+            "runtime-affected"
+          ]
+        }
+      ],
+      "scores": [
+        {
+          "products": [
+            "runtime-affected"
+          ],
+          "cvss_v3": {
+            "version": "3.1",
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            "baseScore": 5.9,
+            "baseSeverity": "MEDIUM",
+            "attackVector": "NETWORK",
+            "attackComplexity": "HIGH",
+            "privilegesRequired": "NONE",
+            "userInteraction": "NONE",
+            "scope": "UNCHANGED",
+            "confidentialityImpact": "HIGH",
+            "integrityImpact": "NONE",
+            "availabilityImpact": "NONE"
+          }
+        }
+      ]
+    }
+  ]
+}
