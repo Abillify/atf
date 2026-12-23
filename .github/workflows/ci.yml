@@ -763,16 +763,21 @@ jobs:
 
   supply-chain-workspace:
     name: Workspace inventory (${{ matrix.platform }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            platform: linux-x64
-          - os: macos-15
-            platform: darwin-arm64
+          - platform: linux-x64
+            install: ""
+            assert: --assert-host-platform
+          # The inventory reads package manifests and license texts and runs no
+          # macOS code. Bun installs the macOS packages on Linux, which gives
+          # the same files as a Mac and needs no macOS runner.
+          - platform: darwin-arm64
+            install: --ignore-scripts --os darwin --cpu arm64
+            assert: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -787,7 +792,7 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
-      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile ${{ matrix.install }}
 
       # Req 10.7: include the Cargo.lock dependencies in the inventory (see the hygiene job).
       - name: Fetch crate archives for the inventory
@@ -797,9 +802,19 @@ jobs:
         run: >-
           bun run supply-chain --inventory-root "$GITHUB_WORKSPACE"
           --output-dir "$GITHUB_WORKSPACE/artifacts/workspace-${{ matrix.platform }}-${GITHUB_SHA}"
-          --platform "${{ matrix.platform }}" --assert-host-platform
+          --platform "${{ matrix.platform }}" ${{ matrix.assert }}
           --artifact-kind workspace --artifact-name "workspace-${{ matrix.platform }}-${GITHUB_SHA}"
           --git-sha "$GITHUB_SHA" --include-cargo
+
+      - name: Assert that the inventory holds the packages of its platform
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          sbom="$GITHUB_WORKSPACE/artifacts/workspace-$PLATFORM-$GITHUB_SHA/sbom.cdx.json"
+          other=darwin-arm64
+          if [ "$PLATFORM" = darwin-arm64 ]; then other=linux-x64; fi
+          jq -e --arg own "cli-$PLATFORM" --arg other "cli-$other" \
+            '[.components[] | select(.group == "@biomejs") | .name] | any(. == $own) and all(. != $other)' "$sbom"
 
       - name: Check committed Linux reference byte-for-byte
         if: matrix.platform == 'linux-x64' && github.event.pull_request.user.login != 'dependabot[bot]'
