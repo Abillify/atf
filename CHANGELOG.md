@@ -18,6 +18,11 @@ releases:
 
 ## [Unreleased]
 
+### Security
+
+- **Runtime** (tool authorization, ADR 0011): a `tool-authz.json` with `defaultAction: "deny"` and no
+  rules allowed every tool call. It now refuses them, with both engines.
+
 ## [0.41.0] - 2026-12-23
 
 ### Compatible with

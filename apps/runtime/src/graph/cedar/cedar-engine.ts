@@ -124,7 +124,7 @@ class CedarToolAuthzEngine implements ToolAuthzEngine {
   }
 
   get active(): boolean {
-    return this.policy.rules.length > 0;
+    return this.policy.rules.length > 0 || this.policy.defaultAction === "deny";
   }
 
   get hasArgumentRules(): boolean {
