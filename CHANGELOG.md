@@ -57,6 +57,8 @@ releases:
   and 1 with a second model ([docs/BENCHMARKS.md](docs/BENCHMARKS.md#results-leaked-personal-data)).
 - **Runtime** (dataflow engine and argument policies): an untrusted value used as an object *key* passed
   the origin check. Keys that are not plain field names are now judged like values.
+- **Dependencies**: `es-toolkit` 1.53.2 (CVE-2026-144776, high; comes with `recharts`) and `hono` 4.13.27
+  (CVE-2026-154431, low; comes with the MCP SDK).
 
 ### Fixed
 
