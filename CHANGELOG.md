@@ -101,6 +101,7 @@ Settings to check before the upgrade are in [docs/UPGRADE.md](docs/UPGRADE.md), 
   were skipped. It now follows every token through the text, and a token that does not fit is an error
   that `PII_DETECTOR_FAIL_MODE` decides. On our German test set 10 of 110 values leak instead of 29,
   and 1 with a second model ([docs/BENCHMARKS.md](docs/BENCHMARKS.md#results-leaked-personal-data)).
+  Advisory [atf-2026-0004](security/advisories/atf-2026-0004.json).
 - **Runtime** (dataflow engine and argument policies): an untrusted value used as an object *key* passed
   the origin check. Keys that are not plain field names are now judged like values.
 - **Dependencies**: `es-toolkit` 1.53.2 (CVE-2026-144776, high; comes with `recharts`) and `hono` 4.13.27
@@ -155,6 +156,7 @@ versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBI
   provider in clear text, without an error and so even with `PII_DETECTOR_FAIL_MODE=closed`. The
   detector now reads the whole text in overlapping windows. Long texts take longer:
   `PII_DETECTOR_TIMEOUT_MS` (default 5000) covers all windows of a text together.
+  Advisory [atf-2026-0003](security/advisories/atf-2026-0003.json).
 
 ## [0.40.2] - 2026-12-22
 
@@ -169,6 +171,7 @@ versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBI
 - **Runtime** (PII vault, ADR 0007): the arguments of tool calls in the message history reached
   the model provider in clear text. They are now tokenized like message text: strings, object
   keys and long numbers, and the raw text when the arguments are not valid JSON.
+  Advisory [atf-2026-0002](security/advisories/atf-2026-0002.json).
 - **Breaking** — **Runtime** (ADR 0077, experimental): the information-flow proof counted an enabled PII vault
   as a release for personal data even where the vault does not tokenize, so it could report
   `holds` for a flow that leaks. The vault now counts only with `PII_DETECTOR_FAIL_MODE=closed`,
