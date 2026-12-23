@@ -557,6 +557,7 @@ export function createToolNodeHandler(
                   toolRef,
                   runtime.ctx.executionId,
                   callArgs,
+                  runtime.ctx.clientId,
                 )
               : callArgs;
           // Per-execution budget: checked before dispatch, so a call

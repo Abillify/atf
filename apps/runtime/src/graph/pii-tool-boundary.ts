@@ -31,7 +31,7 @@ import { PII_TOKEN_MARKER } from "./pii-vault.js";
 
 /** The one vault capability this boundary needs. */
 export interface PiiDetokenizer {
-  detokenize(executionId: string, text: string): Promise<string>;
+  detokenize(executionId: string, text: string, tenantId?: string): Promise<string>;
 }
 
 /** Narrow metrics sink, structurally satisfied by the app-wide `Metrics`. */
@@ -53,7 +53,12 @@ export interface PiiToolBoundary {
    * SAME object is returned when nothing changed, so a caller can tell by
    * identity whether real values were put in.
    */
-  detokenizeArgs<T>(toolRef: string, executionId: string, args: T): Promise<T>;
+  detokenizeArgs<T>(
+    toolRef: string,
+    executionId: string,
+    args: T,
+    tenantId?: string,
+  ): Promise<T>;
 }
 
 /** Depth beyond which arguments are passed through untouched. */
@@ -112,11 +117,12 @@ export function createPiiToolBoundary(
       toolRef: string,
       executionId: string,
       args: T,
+      tenantId?: string,
     ): Promise<T> {
       if (!applies(toolRef)) return args;
       const mapped = await mapStrings(
         args,
-        (text) => vault.detokenize(executionId, text),
+        (text) => vault.detokenize(executionId, text, tenantId),
         0,
       );
       if (mapped !== args) {
@@ -189,7 +195,7 @@ export interface PiiContextScope {
    * citations built from an already tokenized result — so the sources list a
    * user sees carries the real text. Unresolvable placeholders stay as they are.
    */
-  restoreValue<T>(ctx: { executionId: string }, value: T): Promise<T>;
+  restoreValue<T>(ctx: { executionId: string; clientId?: string }, value: T): Promise<T>;
 }
 
 /** Strings shorter than this cannot hold a detectable value; skip them. */
@@ -209,10 +215,10 @@ export function createPiiContextScope(vault: PiiTokenizer): PiiContextScope {
       );
       return mapped as T;
     },
-    async restoreValue<T>(ctx: { executionId: string }, value: T): Promise<T> {
+    async restoreValue<T>(ctx: { executionId: string; clientId?: string }, value: T): Promise<T> {
       const mapped = await mapStrings(
         value,
-        (text) => vault.detokenize(ctx.executionId, text),
+        (text) => vault.detokenize(ctx.executionId, text, ctx.clientId),
         0,
       );
       return mapped as T;

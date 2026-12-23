@@ -41,6 +41,9 @@ import type { Logger } from "../observability/logger.js";
 import { findPiiMatches, nerOnlyTypes, type PiiType } from "./output-guardrails.js";
 import type { PiiDetectorResolver } from "./pii-detector.js";
 
+/** Tenant of a run that carries none, as in the replay and execution stores. */
+const DEFAULT_TENANT_ID = "default";
+
 /**
  * Associated-data string binding a vault entry's ciphertext to the exact
  * (executionId, token) pair it was written for. See {@link SecretCipher} for
@@ -244,10 +247,21 @@ export interface PiiVaultStore {
     tenantId: string | undefined,
     entries: readonly PiiVaultEntry[],
   ): Promise<void>;
-  /** Resolves a single token's original value for an execution, or undefined when absent/foreign. */
-  resolve(executionId: string, token: string): Promise<string | undefined>;
-  /** Deletes every entry for an execution (called when the run finishes streaming). */
-  clear(executionId: string): Promise<number>;
+  /**
+   * Resolves a single token's original value for an execution, or undefined when
+   * absent/foreign. `tenantId` must be the one passed to `put`: under row-level
+   * security a durable row is invisible to every other tenant.
+   */
+  resolve(
+    executionId: string,
+    token: string,
+    tenantId?: string,
+  ): Promise<string | undefined>;
+  /**
+   * Deletes every entry for an execution (called when the run finishes
+   * streaming). Same `tenantId` rule as {@link resolve}.
+   */
+  clear(executionId: string, tenantId?: string): Promise<number>;
   /**
    * Age-based purge — safety net for orphaned entries from a crashed/abandoned
    * run. Errors MUST propagate to the caller (Req 2.1): a retention sweep that
@@ -399,7 +413,7 @@ function vaultInsertStatement(rowCount: number): string {
 function vaultInsertParams(
   batch: readonly PiiVaultEntry[],
   executionId: string,
-  tenantId: string | undefined,
+  tenantId: string,
   encrypt: (value: string, token: string) => string,
 ): unknown[] {
   const params: unknown[] = [];
@@ -407,7 +421,7 @@ function vaultInsertParams(
     params.push(
       e.token,
       executionId,
-      tenantId ?? null,
+      tenantId,
       e.type,
       // AAD binds the ciphertext to (executionId, token) — the exact pair the
       // WHERE clause in `resolve()` looks up by. Copying an `encrypted_value`
@@ -431,6 +445,20 @@ export class PostgresPiiVaultStore implements PiiVaultStore {
   ) {}
 
   /**
+   * Runs `cb` with the tenant bound for row-level security. A run without a
+   * tenant belongs to the default tenant, as in the replay store.
+   */
+  private scoped<T>(
+    tenantId: string | undefined,
+    cb: (db: Database, tenant: string) => Promise<T>,
+  ): Promise<T> {
+    const tenant = tenantId ?? DEFAULT_TENANT_ID;
+    return this.db.withTenant !== undefined
+      ? this.db.withTenant(tenant, (db) => cb(db, tenant))
+      : cb(this.db, tenant);
+  }
+
+  /**
    * Writes `entries` in as few statements as possible — one multi-row INSERT
    * per {@link vaultInsertBatchRows} entries — instead of one round-trip per
    * entry. A single message that tokenizes 1 200 spans used to cost 1 200
@@ -450,13 +478,15 @@ export class PostgresPiiVaultStore implements PiiVaultStore {
     try {
       for (let offset = 0; offset < entries.length; offset += maxRows) {
         const batch = entries.slice(offset, offset + maxRows);
-        await this.db.query(
-          vaultInsertStatement(batch.length),
-          vaultInsertParams(
-            batch,
-            executionId,
-            tenantId,
-            (value, token) => this.cipher.encrypt(value, vaultAad(executionId, token)),
+        await this.scoped(tenantId, (db, tenant) =>
+          db.query(
+            vaultInsertStatement(batch.length),
+            vaultInsertParams(
+              batch,
+              executionId,
+              tenant,
+              (value, token) => this.cipher.encrypt(value, vaultAad(executionId, token)),
+            ),
           ),
         );
       }
@@ -476,14 +506,17 @@ export class PostgresPiiVaultStore implements PiiVaultStore {
   async resolve(
     executionId: string,
     token: string,
+    tenantId?: string,
   ): Promise<string | undefined> {
     const memHit = await this.mirror.resolve(executionId, token);
     if (memHit !== undefined) return memHit;
     try {
-      const rows = await this.db.query<VaultRow>(
-        `SELECT token, pii_type, encrypted_value FROM pii_vault_entries
-           WHERE execution_id = $1 AND token = $2`,
-        [executionId, token],
+      const rows = await this.scoped(tenantId, (db) =>
+        db.query<VaultRow>(
+          `SELECT token, pii_type, encrypted_value FROM pii_vault_entries
+             WHERE execution_id = $1 AND token = $2`,
+          [executionId, token],
+        ),
       );
       const row = rows[0];
       if (row === undefined) return undefined;
@@ -497,12 +530,14 @@ export class PostgresPiiVaultStore implements PiiVaultStore {
     }
   }
 
-  async clear(executionId: string): Promise<number> {
+  async clear(executionId: string, tenantId?: string): Promise<number> {
     await this.mirror.clear(executionId);
     try {
-      const rows = await this.db.query<{ token: string }>(
-        `DELETE FROM pii_vault_entries WHERE execution_id = $1 RETURNING token`,
-        [executionId],
+      const rows = await this.scoped(tenantId, (db) =>
+        db.query<{ token: string }>(
+          `DELETE FROM pii_vault_entries WHERE execution_id = $1 RETURNING token`,
+          [executionId],
+        ),
       );
       return rows.length;
     } catch (err) {
@@ -612,12 +647,15 @@ export interface PiiVault {
     text: string,
     flowId?: string,
   ): Promise<string>;
-  /** Detokenizes a complete text (non-streaming path). */
-  detokenize(executionId: string, text: string): Promise<string>;
+  /**
+   * Detokenizes a complete text (non-streaming path). Here and below,
+   * `tenantId` is the one the execution was tokenized with.
+   */
+  detokenize(executionId: string, text: string, tenantId?: string): Promise<string>;
   /** Creates a per-stream incremental detokenizer for the SSE path. */
-  createDetokenizeStream(executionId: string): DetokenizeStreamHandle;
+  createDetokenizeStream(executionId: string, tenantId?: string): DetokenizeStreamHandle;
   /** Releases the vault entries for a finished execution. */
-  release(executionId: string): Promise<void>;
+  release(executionId: string, tenantId?: string): Promise<void>;
   /** Late-binds the per-flow detector resolver (built after the guardrail policy at bootstrap). */
   setDetectorResolver(resolver: PiiDetectorResolver): void;
   /** Late-binds the metrics sink for per-detector tokenization counts (built after persistence at bootstrap). */
@@ -862,7 +900,7 @@ class PiiVaultImpl implements PiiVault {
     return out;
   }
 
-  async detokenize(executionId: string, text: string): Promise<string> {
+  async detokenize(executionId: string, text: string, tenantId?: string): Promise<string> {
     const tokens = new Set<string>();
     for (const [, token] of text.matchAll(tokenRegex())) {
       if (token !== undefined) tokens.add(token);
@@ -871,14 +909,14 @@ class PiiVaultImpl implements PiiVault {
     const resolved = new Map<string, string>();
     await Promise.all(
       [...tokens].map(async (token) => {
-        const value = await this.store.resolve(executionId, token);
+        const value = await this.store.resolve(executionId, token, tenantId);
         if (value !== undefined) resolved.set(token, value);
       }),
     );
     return detokenizeText(text, (token) => resolved.get(token));
   }
 
-  createDetokenizeStream(executionId: string): DetokenizeStreamHandle {
+  createDetokenizeStream(executionId: string, tenantId?: string): DetokenizeStreamHandle {
     // Own buffering (mirrors DetokenizeStream's hold-back) so token
     // resolution always runs against the FULL accumulated buffer, not just
     // the latest delta — a token can straddle two push() calls, and scanning
@@ -894,7 +932,7 @@ class PiiVaultImpl implements PiiVault {
       if (pending.length === 0) return;
       await Promise.all(
         pending.map(async (token) => {
-          cache.set(token, await this.store.resolve(executionId, token));
+          cache.set(token, await this.store.resolve(executionId, token, tenantId));
         }),
       );
     };
@@ -919,9 +957,9 @@ class PiiVaultImpl implements PiiVault {
     };
   }
 
-  async release(executionId: string): Promise<void> {
+  async release(executionId: string, tenantId?: string): Promise<void> {
     this.valueTokens.delete(executionId);
-    await this.store.clear(executionId);
+    await this.store.clear(executionId, tenantId);
   }
 }
 

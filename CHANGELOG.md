@@ -24,6 +24,11 @@ releases:
   `tool-authz.json`, because a missing file allows every tool call. An intended allow-all is written
   into the file ([UPGRADE](docs/UPGRADE.md)). A policy deleted at run time stays in effect in production.
 
+- **Runtime** (PII vault, `PII_VAULT_SCOPE=messages+context`, ADR 0036): tool results and retrieved text
+  ignored the `detectors` and `piiTypes` of the flow and were searched with patterns only. Names and
+  places found by `ner` or `remote` reached the model in clear text, and a flow with `detectors: []`
+  was tokenized anyway. Chat messages were not affected.
+
 ### Added
 
 - **Runtime** (posture report): the check `tool_authz` shows what the tool policy amounts to.
@@ -39,6 +44,9 @@ releases:
 - **Runtime** (PII vault): the approval widget reaches the chat complete while the run waits for the
   decision. With the vault on, the last 41 characters of the stream were held back, so the chat
   showed the widget's HTML instead of the buttons, for every flow.
+- **Runtime** (PII vault, ADR 0007): with enforced row-level security no vault entry was stored
+  (`new row violates row-level security policy for table "pii_vault_entries"`). Answers stayed correct
+  through the copy in memory. The vault now binds the tenant when it stores, reads and deletes entries.
 - **Documentation**: the OWASP mappings said that Cedar decides every tool call. The built-in engine
   does by default, and calls no rule covers are allowed unless the policy says otherwise.
 

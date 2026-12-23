@@ -560,6 +560,7 @@ export function createToolBridge(deps: {
               toolRef,
               runtime.ctx.executionId,
               callArgs,
+              runtime.ctx.clientId,
             )
           : callArgs;
 

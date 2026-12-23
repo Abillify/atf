@@ -21,6 +21,7 @@ import { createGraphEngine } from "../graph-engine.js";
 import { withPiiVault } from "../pii-vault-engine.js";
 import { createPiiVault, InMemoryPiiVaultStore } from "../pii-vault.js";
 import type { PiiVault } from "../pii-vault.js";
+import { FlowPiiDetectorResolver, PiiDetectorRegistry } from "../pii-detector.js";
 import {
   createPiiContextScope,
   setPiiContextScope,
@@ -257,4 +258,127 @@ describe("fail-closed detection", () => {
     const restored = await scope.restoreValue(ctx, [tokenized]);
     expect(restored[0]?.snippet).toBe(`write to ${SECRET_MAIL}`);
   });
+});
+
+describe("the flow's own detectors", () => {
+  const NAME = "Erika Musterfrau";
+  const TEXT = `Owner ${NAME}, mail ${SECRET_MAIL}`;
+  const llm = { provider: "openai", model: "mock-model" };
+  const answer = { id: "answer", type: "llm", llm } as const;
+
+  /** One flow per place where text enters the model context during a run. */
+  const flows: Record<string, Pick<FlowDefinition, "nodes" | "edges">> = {
+    retrieval: {
+      nodes: [{ id: "in", type: "retrieval", config: { collection: "kb", topK: 1 } }, answer],
+      edges: [{ source: "in", target: "answer" }],
+    },
+    "tool node": {
+      nodes: [
+        { id: "in", type: "tool", tools: ["crm/contact"], config: { injectResultContext: true } },
+        answer,
+      ],
+      edges: [{ source: "in", target: "answer" }],
+    },
+    "LLM tool loop": { nodes: [{ ...answer, tools: ["crm/contact"] }], edges: [] },
+  };
+
+  const mcp: McpWrapperService = {
+    connect: async () => {},
+    reconnect: async () => {},
+    listTools: async () => ["contact"],
+    getFilteredToolSchema: async (_s, t) => ({
+      name: t,
+      annotations: { readOnlyHint: true },
+      inputSchema: { type: "object", properties: {} },
+    }),
+    refreshSchemaIfChanged: async () => false,
+    callTool: async () => ({ content: [{ type: "text", text: TEXT }] }),
+    getInstructions: () => undefined,
+  };
+
+  /** Calls the tool first when one is offered, then answers. */
+  function model(prompts: string[]): MockLanguageModelV3 {
+    const quoting = quotingModel(prompts);
+    return new MockLanguageModelV3({
+      doStream: async (options: LanguageModelV3CallOptions) => {
+        const tool = options.tools?.[0];
+        if (tool === undefined || options.prompt.some((m) => m.role === "tool")) {
+          return quoting.doStream(options);
+        }
+        return {
+          stream: new ReadableStream({
+            start(controller: ReadableStreamDefaultController<unknown>) {
+              controller.enqueue({
+                type: "tool-call",
+                toolCallId: "c1",
+                toolName: tool.name,
+                input: "{}",
+              });
+              controller.enqueue({
+                type: "finish",
+                finishReason: { unified: "tool-calls" as const, raw: "tool_calls" },
+                usage,
+              });
+              controller.close();
+            },
+          }),
+        } as unknown as LanguageModelV3StreamResult;
+      },
+    });
+  }
+
+  async function run(place: string, detectors: readonly string[]): Promise<string> {
+    const flow = { id: "own-flow", name: "Own", ...flows[place] } as FlowDefinition;
+    const vault = newVault();
+    // Stands in for NER: names are what the pattern-only fallback cannot find.
+    vault.setDetectorResolver(
+      new FlowPiiDetectorResolver({
+        factory: (names) => {
+          const detectors = new PiiDetectorRegistry();
+          for (const name of names) {
+            detectors.add({
+              name,
+              priority: 20,
+              detect: async (text) => {
+                const start = text.indexOf(NAME);
+                return start < 0
+                  ? []
+                  : [{ start, end: start + NAME.length, type: "person", value: NAME }];
+              },
+            });
+          }
+          return detectors;
+        },
+        flowLookup: (flowId) => (flowId === flow.id ? detectors : undefined),
+      }),
+    );
+    setPiiContextScope(createPiiContextScope(vault));
+    const store = new InMemoryRagStore();
+    await store.upsert("kb", [{ id: "d1", text: TEXT, embedding: [1, 0] }]);
+    const prompts: string[] = [];
+    const engine = withPiiVault(
+      createGraphEngine(baseConfig, {
+        flowRegistry: registry(flow),
+        mcpWrapper: mcp,
+        llmProviderFactory: () => model(prompts),
+        embedder,
+        vectorStore: store,
+      }),
+      vault,
+    );
+    await collect(engine, flow.id, `exec-own-${place}-${detectors.length}`);
+    return prompts.join("\n");
+  }
+
+  for (const place of Object.keys(flows)) {
+    test(`${place}: a name only the flow's detector finds does not reach the model`, async () => {
+      const prompt = await run(place, ["ner"]);
+      expect(prompt).toContain("Owner [[PII:PERSON:");
+      expect(prompt).not.toContain(NAME);
+    });
+
+    test(`${place}: detectors: [] leaves the text unchanged`, async () => {
+      expect(await run(place, [])).toContain(TEXT);
+    });
+  }
 });
