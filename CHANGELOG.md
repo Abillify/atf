@@ -29,7 +29,9 @@ versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBI
 ### Security
 
 - **Runtime** (tool authorization, ADR 0011): a `tool-authz.json` with `defaultAction: "deny"` and no
-  rules allowed every tool call. It now refuses them, with both engines.
+  rules allowed every tool call. It now refuses them, with both engines. Advisory
+  [atf-2026-0001](security/advisories/atf-2026-0001.json), CVSS 6.8 (medium), with a workaround for
+  earlier versions.
 
 ## [0.41.0] - 2026-12-23
 
