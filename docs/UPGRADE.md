@@ -250,6 +250,9 @@ object restores the old behaviour. PostgreSQL and the other databases are not af
   policy allowed everything. Check your file if it has an empty `rules` list.
 - **Posture score:** the new check `tool_authz` counts, and `pii_vault` is a warning while
   `PII_DETECTORS` has neither `ner` nor `remote`. If you set `POSTURE_MIN_SCORE`, compare the score first.
+- **Semantic cache:** with `SEMANTIC_CACHE_ENABLED=true`, requests without a user ID or an e-mail address
+  are no longer served from it or stored in it. Send the user identity if you want these requests to be
+  cached. The exact response cache is unchanged.
 
 `bun run atf-doctor --service runtime --env-file <file>` reports all of this before the upgrade when
 `FLOWS_DIR` is readable from where you run it.
