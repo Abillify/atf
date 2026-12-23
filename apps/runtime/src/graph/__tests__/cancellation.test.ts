@@ -121,7 +121,8 @@ describe("Semaphore — bounded wait", () => {
     await sem.acquire();
     const a = sem.acquire({ timeoutMs: 10 }).catch(() => undefined);
     const b = sem.acquire({ timeoutMs: 10_000 }).catch(() => undefined);
-    await tick(5);
+    // Both are queued as soon as `acquire` returns. Waiting here would race
+    // against the 10 ms budget of the first caller.
     expect(sem.waiting).toBe(2);
     await a;
     // The expired waiter no longer counts toward observed backpressure.
