@@ -1126,6 +1126,57 @@ export function buildOpenApiSpec(
       },
     };
 
+    paths["/v2/jobs/{id}/document"] = {
+      get: {
+        summary: "Text of a completed job",
+        description:
+          "The document as Markdown, page by page. `outcome` is `read`, `blank` (the page was found " +
+          "empty twice) or `failed` (the page could not be read; `warnings` says why). Readable by " +
+          "the originator of the job with `extract.ingest`, like the job itself.",
+        parameters: [
+          {
+            name: "id",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+        responses: {
+          "200": {
+            description: "Pages",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["jobId", "sourceSha256", "pageCount", "pages"],
+                  properties: {
+                    jobId: { type: "string" },
+                    sourceSha256: { type: "string" },
+                    pageCount: { type: ["integer", "null"] },
+                    pages: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        required: ["page", "outcome", "markdown", "warnings"],
+                        properties: {
+                          page: { type: "integer" },
+                          outcome: { type: "string", enum: ["read", "blank", "failed"] },
+                          markdown: { type: "string" },
+                          warnings: { type: "array", items: { type: "string" } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          "404": { description: "No such job" },
+          "409": { description: "The job is not completed" },
+        },
+      },
+    };
+
     paths["/v2/render"] = {
       post: {
         summary: "Render a page or region on demand",

@@ -417,6 +417,7 @@ export function createEmitter(deps: EmitterDeps): Emitter {
         ...(acl !== undefined ? { acl } : {}),
         visibility: job.visibility,
         collection,
+        tenantId: job.created_by_tenant ?? undefined,
         // Late Chunking (contract 2.5): Search persists this on the revision
         // and blends every chunk vector of the revision with the document
         // vector carried on document.begin.
@@ -436,7 +437,7 @@ export function createEmitter(deps: EmitterDeps): Emitter {
       // ── 5. sweep up any segment not yet committed, then the final commit ───
       await commitSegments(job, revisionId, collection, plan);
       for (let round = 0; ; round++) {
-        const result = await revisions.commit({ reference, revisionId, collection });
+        const result = await revisions.commit({ reference, revisionId, collection, tenantId: job.created_by_tenant ?? undefined });
         if (result.committed) break;
         if (round >= repairRounds) {
           return {
@@ -587,7 +588,7 @@ export function createEmitter(deps: EmitterDeps): Emitter {
     lease: LeaseGuard,
   ): Promise<void> {
     const fence = lease.fence;
-    const state = await revisions.getState({ reference: plan.reference, revisionId, collection });
+    const state = await revisions.getState({ reference: plan.reference, revisionId, collection, tenantId: job.created_by_tenant ?? undefined });
     for (const segment of state.committedSegments) plan.committedSegments.add(segment);
 
     const acceptedBatches = new Set(state.acceptedBatches);
@@ -701,6 +702,7 @@ export function createEmitter(deps: EmitterDeps): Emitter {
         body,
         contentDigest,
         collection,
+        tenantId: job.created_by_tenant ?? undefined,
       });
     } catch (err) {
       if (err instanceof RevisionPermanentError && err.status === 409) {
@@ -770,7 +772,7 @@ export function createEmitter(deps: EmitterDeps): Emitter {
         plan.assetLocalIds === undefined
           ? body
           : { ...body, assetId: streamAssetId(row, plan, body) };
-      await revisions.putAsset({ asset, reference: plan.reference, revisionId, collection });
+      await revisions.putAsset({ asset, reference: plan.reference, revisionId, collection, tenantId: job.created_by_tenant ?? undefined });
       await store.setAssetStatus(job.id, row.asset_id, "acked", fence);
       return null;
     });
@@ -824,7 +826,7 @@ export function createEmitter(deps: EmitterDeps): Emitter {
     plan: EmitPlan,
     segment: number,
   ): Promise<boolean> {
-    const result = await revisions.commitSegment({ reference: plan.reference, revisionId, segment, collection });
+    const result = await revisions.commitSegment({ reference: plan.reference, revisionId, segment, collection, tenantId: job.created_by_tenant ?? undefined });
     if (!result.committed) {
       logger.warn(
         { jobId: job.id, revisionId, segment, missing: result.missingRanges.length },
@@ -883,6 +885,7 @@ export function createEmitter(deps: EmitterDeps): Emitter {
         body,
         contentDigest,
         collection,
+        tenantId: job.created_by_tenant ?? undefined,
       });
     } catch (err) {
       if (err instanceof RevisionPermanentError && err.status === 409) {

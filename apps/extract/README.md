@@ -243,6 +243,7 @@ empty `SOURCE_URL_ALLOWED_HOSTS`.
 | `GET /v2/jobs/summary` | Queue overview: jobs per status and pause reason, `active`/`waiting` totals, summed `tokensUsed`/`costUsd`, emitted pages of the active jobs and the oldest waiting job |
 | `GET /v2/jobs/{id}` | Status, per-stage progress, warnings (a failed job carries its cause), tokens, cost and ETA. A non-UUID id is a 404 |
 | `GET /v2/jobs/{id}/figures` | The figure blocks of the staged page records (`figureId`, `page`, `bbox`, `kind`, `caption`, `description`, `assetId`) and the `sourceSha256`; crops render on demand via `POST /v2/render` |
+| `GET /v2/jobs/{id}/document` | The text of a completed job as Markdown, page by page, each with its `outcome`: `read`, `blank` (found empty twice) or `failed` (`warnings` says why). 409 until the job is completed |
 | `POST /v2/jobs/{id}/pause` | Hold a queued or running job |
 | `POST /v2/jobs/{id}/resume` | Re-queue a paused job; optional body `{ resumePolicy, restartStage }` |
 | `POST /v2/jobs/{id}/cancel` | Abandon a non-terminal job |
@@ -250,7 +251,7 @@ empty `SOURCE_URL_ALLOWED_HOSTS`.
 | `POST /v2/jobs/{id}/reparse` | Re-apply the parser to persisted raw model responses, with no new model calls |
 
 `GET /v2/jobs`, `GET /v2/jobs/summary` and `GET /v2/jobs/{id}/figures` need `extract.admin`. `GET /v2/jobs/{id}`
-needs `extract.admin`, or `extract.ingest` when the caller created the job: jobs record their
+and `GET /v2/jobs/{id}/document` need `extract.admin`, or `extract.ingest` when the caller created the job: jobs record their
 originator (`created_by_subject`, `created_by_tenant`, schema migration 3), and a job of
 another subject or tenant answers with the same 404 as an unknown id. Jobs created before
 the migration carry no owner and stay admin-only. Everything else needs `extract.ingest`.

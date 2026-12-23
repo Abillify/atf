@@ -57,6 +57,7 @@ import {
   type Visibility,
 } from "@atf/extract-contract/v2";
 import { createClientTlsInit } from "@atf/security-kit";
+import { SearchCredentialError, searchAuthorizationFor, type SearchTokenConfig } from "./search-credentials.js";
 import { injectTraceHeaders } from "./trace-context.js";
 import { encodeHeaderValue } from "@atf/extract-contract/v1";
 
@@ -64,6 +65,8 @@ import { encodeHeaderValue } from "@atf/extract-contract/v1";
 export interface RevisionClientConfig {
   url: string;
   token: string | null;
+  /** Tenant-scoped tokens; replaces `token` when set. */
+  tenantTokens?: SearchTokenConfig | null;
   collection: string;
   timeoutMs: number;
   /** Optional CA bundle for trusting a self-signed Search TLS certificate. */
@@ -132,6 +135,8 @@ export interface RevisionClient {
     acl?: { allowedUsers: readonly string[]; allowedGroups: readonly string[] } | undefined;
     visibility?: Visibility | undefined;
     collection?: string | undefined;
+    /** Tenant of the job; selects the credential presented to Search. */
+    tenantId?: string | undefined;
     /**
      * Late Chunking blend factor (contract 2.5), sent as
      * `x-late-chunking-alpha` so Search persists it on the revision and
@@ -146,6 +151,8 @@ export interface RevisionClient {
     reference: string;
     revisionId: string;
     collection?: string | undefined;
+    /** Tenant of the job; selects the credential presented to Search. */
+    tenantId?: string | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<RevisionState>;
 
@@ -157,6 +164,8 @@ export interface RevisionClient {
     body: Uint8Array;
     contentDigest: string;
     collection?: string | undefined;
+    /** Tenant of the job; selects the credential presented to Search. */
+    tenantId?: string | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<BatchAck>;
 
@@ -166,6 +175,8 @@ export interface RevisionClient {
     reference: string;
     revisionId: string;
     collection?: string | undefined;
+    /** Tenant of the job; selects the credential presented to Search. */
+    tenantId?: string | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<boolean>;
 
@@ -175,6 +186,8 @@ export interface RevisionClient {
     reference: string;
     revisionId: string;
     collection?: string | undefined;
+    /** Tenant of the job; selects the credential presented to Search. */
+    tenantId?: string | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<void>;
 
@@ -184,6 +197,8 @@ export interface RevisionClient {
     revisionId: string;
     segment: number;
     collection?: string | undefined;
+    /** Tenant of the job; selects the credential presented to Search. */
+    tenantId?: string | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<CommitResult>;
 
@@ -192,6 +207,8 @@ export interface RevisionClient {
     reference: string;
     revisionId: string;
     collection?: string | undefined;
+    /** Tenant of the job; selects the credential presented to Search. */
+    tenantId?: string | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<CommitResult>;
 
@@ -204,6 +221,8 @@ export interface RevisionClient {
   identify?(args: {
     request: IdentifyRequest;
     collection?: string | undefined;
+    /** Tenant of the job; selects the credential presented to Search. */
+    tenantId?: string | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<IdentifyResponse | null>;
 }
@@ -216,9 +235,22 @@ export function createRevisionClient(
   // custom CA covers the whole revision outbox protocol.
   const tlsInit = createClientTlsInit({ caCertFile: config.caCertFile });
 
-  function baseHeaders(collection: string): Record<string, string> {
+  const authorize = searchAuthorizationFor(config);
+
+  async function baseHeaders(
+    collection: string,
+    tenantId: string | undefined,
+  ): Promise<Record<string, string>> {
     const headers: Record<string, string> = { "x-collection": collection };
-    if (config.token !== null) headers.authorization = `Bearer ${config.token}`;
+    try {
+      const authorization = await authorize(tenantId);
+      if (authorization !== null) headers.authorization = authorization;
+    } catch (error) {
+      if (!(error instanceof SearchCredentialError)) throw error;
+      // An identity provider outage waits like a Search outage does.
+      if (error.retryable) throw new RevisionTransientError(error.message);
+      throw new RevisionPermanentError(error.message, 401);
+    }
     injectTraceHeaders(headers);
     return headers;
   }
@@ -282,7 +314,7 @@ export function createRevisionClient(
     async createRevision(args) {
       const collection = args.collection ?? config.collection;
       const headers: Record<string, string> = {
-        ...baseHeaders(collection),
+        ...(await baseHeaders(collection, args.tenantId)),
         "idempotency-key": args.idempotencyKey,
       };
       if (args.visibility !== undefined)
@@ -316,7 +348,7 @@ export function createRevisionClient(
       const collection = args.collection ?? config.collection;
       const response = await request(
         `/v2/documents/${encodeRef(args.reference)}/revisions/${encodeURIComponent(args.revisionId)}`,
-        { method: "GET", headers: baseHeaders(collection) },
+        { method: "GET", headers: await baseHeaders(collection, args.tenantId) },
         args.signal,
       );
       if (!response.ok) await classifyError(response, "getRevisionState");
@@ -331,7 +363,7 @@ export function createRevisionClient(
         {
           method: "PUT",
           headers: {
-            ...baseHeaders(collection),
+            ...(await baseHeaders(collection, args.tenantId)),
             "content-type": "application/x-ndjson",
             "content-digest": args.contentDigest,
           },
@@ -352,7 +384,7 @@ export function createRevisionClient(
         {
           method: "HEAD",
           headers: {
-            ...baseHeaders(collection),
+            ...(await baseHeaders(collection, args.tenantId)),
             "x-revision-id": args.revisionId,
           },
         },
@@ -368,7 +400,7 @@ export function createRevisionClient(
       const collection = args.collection ?? config.collection;
       const { asset } = args;
       const headers: Record<string, string> = {
-        ...baseHeaders(collection),
+        ...(await baseHeaders(collection, args.tenantId)),
         "content-type": asset.mimeType,
         // A sub-document stream's reference carries its chapter title, which
         // is routinely non-ASCII (umlauts, ß). Raw, Bun/undici rejects the
@@ -418,7 +450,7 @@ export function createRevisionClient(
       const collection = args.collection ?? config.collection;
       const response = await request(
         `/v2/documents/${encodeRef(args.reference)}/revisions/${encodeURIComponent(args.revisionId)}/segments/${args.segment}/commit`,
-        { method: "POST", headers: baseHeaders(collection) },
+        { method: "POST", headers: await baseHeaders(collection, args.tenantId) },
         args.signal,
       );
       // A 409 carries missingRanges; surface it as a typed result, not a throw,
@@ -443,7 +475,7 @@ export function createRevisionClient(
         {
           method: "POST",
           headers: {
-            ...baseHeaders(collection),
+            ...(await baseHeaders(collection, args.tenantId)),
             "content-type": "application/json",
           },
           body: JSON.stringify(args.request),
@@ -461,7 +493,7 @@ export function createRevisionClient(
       const collection = args.collection ?? config.collection;
       const response = await request(
         `/v2/documents/${encodeRef(args.reference)}/revisions/${encodeURIComponent(args.revisionId)}/commit`,
-        { method: "POST", headers: baseHeaders(collection) },
+        { method: "POST", headers: await baseHeaders(collection, args.tenantId) },
         args.signal,
       );
       if (response.status === 409) {

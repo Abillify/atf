@@ -855,6 +855,19 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
     "SECRET. Static bearer token for the Extract API (AUTHN_MODE=token)",
   "Extract:MONITOR_TOKEN":
     "SECRET. Token for the Extract monitoring UI login; without it (and without OIDC) the UI is not protected by a login",
+  "Extract:SEARCH_ALLOW_HTTP":
+    "Accept plain http for `SEARCH_URL` and `SEARCH_TOKEN_URL` in production, for services on one private container network",
+  "Extract:SEARCH_TOKEN_URL":
+    "Token endpoint of the identity provider. When set, Extract requests a Search token for the tenant of each job (client credentials, then RFC 8693 token exchange) instead of sending `SEARCH_TOKEN`",
+  "Extract:SEARCH_TOKEN_CLIENT_ID": "OAuth client that requests the tenant tokens",
+  "Extract:SEARCH_TOKEN_CLIENT_SECRET": "SECRET. Secret of the OAuth client that requests the tenant tokens",
+  "Extract:SEARCH_TOKEN_USERNAME": "Service account of the client-credentials grant, if the provider needs one",
+  "Extract:SEARCH_TOKEN_PASSWORD": "SECRET. Password of the service account of the client-credentials grant",
+  "Extract:SEARCH_TOKEN_AUDIENCE": "Audience of the exchanged token; Search must accept it",
+  "Extract:SEARCH_TOKEN_SCOPES": "Comma-separated scopes of the exchanged token",
+  "Extract:SEARCH_TOKEN_TENANT_PARAM": "Form field of the token exchange that names the tenant",
+  "Extract:SEARCH_TOKEN_PUBLIC_HOST":
+    "Public host of the issuer, sent as `X-Forwarded-Host` when `SEARCH_TOKEN_URL` is an internal address",
   "Extract:SEARCH_TOKEN":
     "SECRET. Bearer token Extract sends to Search when it forwards results to `/v1/ingest`",
   "Extract:SEARCH_CA_CERT_FILE":

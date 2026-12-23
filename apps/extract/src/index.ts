@@ -1056,11 +1056,12 @@ export function createApp(
     // operator-only read — the originator may poll their own job with
     // `extract.ingest`. The decision needs the row, so it belongs in the
     // handler (`canReadJob`), not here: a single-job GET is passed through and
-    // the handler answers 200/404/403. Every other GET — the list, the figure
+    // the handler answers 200/404/403. The same holds for the job's document,
+    // which is the originator's own text. Every other GET — the list, the figure
     // gallery — stays `extract.admin`, because listing other callers' jobs is
     // exactly what E3 must not grant.
     const SINGLE_JOB_GET =
-      /^\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      /^\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/document)?$/i;
     const requireJobScope: RequestHandler = (req, res, next) => {
       if (req.method === "GET") {
         if (SINGLE_JOB_GET.test(req.path)) {
@@ -1123,6 +1124,7 @@ export function createApp(
             {
               url: config.search.url,
               token: config.search.token,
+              tenantTokens: config.search.tenantTokens ?? null,
               collection: config.search.collection,
               timeoutMs: config.search.timeoutMs,
               caCertFile: config.search.caCertFile,

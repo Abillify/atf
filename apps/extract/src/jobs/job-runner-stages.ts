@@ -177,6 +177,8 @@ export interface VisionStageParsed {
    */
   tableBboxes?: Record<string, BBox>;
   warnings: string[];
+  /** The model read the page twice and found nothing: a blank sheet, no loss. */
+  blank?: boolean;
   usedOcr: boolean;
   usage: { requests: number; promptTokens: number; completionTokens: number; totalTokens: number };
   truncated: boolean;

@@ -336,6 +336,25 @@ describe("checkProductionReadiness", () => {
       const report = checkProductionReadiness(prodConfig({ SEARCH_URL: "http://search.internal" }));
       expect(report.fatal.join(" ")).toContain("SEARCH_URL must be https");
     });
+
+    it("accepts tenant tokens and acknowledged http on a private network", () => {
+      const env = {
+        SEARCH_TOKEN: undefined,
+        SEARCH_URL: "http://search:3000",
+        SEARCH_TOKEN_URL: "http://idp:9000/token",
+        SEARCH_TOKEN_CLIENT_ID: "extract",
+        SEARCH_TOKEN_CLIENT_SECRET: "s".repeat(40),
+        SEARCH_TOKEN_AUDIENCE: "atf-api",
+        SEARCH_TOKEN_TENANT_PARAM: "tenant",
+      };
+      const refused = checkProductionReadiness(prodConfig(env)).fatal.join(" ");
+      expect(refused).toContain("SEARCH_URL must be https");
+      expect(refused).toContain("SEARCH_TOKEN_URL must be https");
+      expect(refused).not.toContain("without SEARCH_TOKEN");
+      const report = checkProductionReadiness(prodConfig({ ...env, SEARCH_ALLOW_HTTP: "true" }));
+      expect(report.fatal.join(" ")).not.toContain("SEARCH");
+      expect(report.warnings.join(" ")).toContain("SEARCH_ALLOW_HTTP=true acknowledges");
+    });
   });
 
   it("flags error-detail disclosure and names what leaks", () => {

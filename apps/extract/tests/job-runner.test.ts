@@ -2715,3 +2715,121 @@ describe("job-runner · continuous refill (Phase 11)", () => {
     expect(totals).toEqual([30, 60, 90]);
   });
 });
+
+describe("job-runner · blank and refused pages", () => {
+  const answer = (raw: string) => ({
+    raw,
+    usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+    requests: 1,
+    truncated: false,
+    maxTokens: 8192,
+  });
+  const EMPTY = "<summary></summary><figures></figures><markdown></markdown>";
+  const visionBy = (respond: (page: number, call: number) => string): VisionClient & { calls: number[] } => {
+    const base = fakeVision();
+    return {
+      ...base,
+      async analyzePage(input) {
+        base.calls.push(input.page);
+        return answer(respond(input.page, base.calls.filter((p) => p === input.page).length));
+      },
+    };
+  };
+  const recordOf = (store: FakeJobStore, jobId: string, page: number) => {
+    const batch = store.peekEmitBatches(jobId).find((b) => b.seq === page);
+    if (batch === undefined) throw new Error(`page ${page} was not staged`);
+    return (batch.payload as { record: { blocks: unknown[]; warnings: string[] } }).record;
+  };
+  const visionRow = (store: FakeJobStore, jobId: string, page: number) =>
+    store.getStage("page", { job_id: jobId, page, stage: "vision1" });
+
+  it("reports a page as blank only after a second empty reading", async () => {
+    const store = createFakeJobStore();
+    const job = await seedClaimedJob(store);
+    await store.setJobStatus(job.id, "preparing");
+    const vision = visionBy((page, call) =>
+      page === 2 || (page === 3 && call === 1) ? EMPTY : `<markdown>Seite ${page}</markdown>`,
+    );
+    const outcome = await makeRunner(store, fakePrepared({ pageCount: 3, usedOcr: true }), vision).run(
+      runnerCtx(store, { ...job, status: "preparing" }),
+    );
+    expect(outcome).toEqual({ status: "completed" });
+    expect([...vision.calls].sort()).toEqual([1, 2, 2, 3, 3]);
+
+    const parsed = async (page: number) => {
+      const row = await visionRow(store, job.id, page);
+      return (row?.output ?? { parsed: {} }) as { parsed: { blank?: boolean } };
+    };
+    expect((await parsed(2)).parsed.blank).toBe(true);
+    expect(recordOf(store, job.id, 2)).toMatchObject({ blocks: [], warnings: [] });
+    // The first empty answer was a miss: the second one is the page.
+    expect((await parsed(3)).parsed.blank).toBeUndefined();
+    expect(recordOf(store, job.id, 3).blocks).toHaveLength(1);
+  });
+
+  it("gives up on a page the model keeps refusing and finishes the job", async () => {
+    const store = createFakeJobStore();
+    const job = await seedClaimedJob(store);
+    await store.setJobStatus(job.id, "preparing");
+    let now = Date.now();
+    const vision = visionBy((page) => {
+      if (page === 2) throw visionUnavailable("HTTP 400", { page, status: 400 });
+      return `<markdown>Seite ${page}</markdown>`;
+    });
+    const runner = createJobRunner({
+      store,
+      vision,
+      renderer: fakeRenderer(fakePrepared({ pageCount: 3 })),
+      events: createJobEventBus(),
+      config: {
+        pageConcurrency: 1,
+        visionTokenEstimate: 1000,
+        visionModel: "test-vlm",
+        renderDpi: 200,
+        figureDpi: 300,
+        figurePass2Kinds: [],
+        figurePass2MinArea: 0.02,
+        labelCoverageMin: 60,
+        maxTransientWaitMs: 900_000,
+      },
+      emitter: null,
+      logger: testLogger,
+      now: () => new Date(now),
+      sleep: async (ms) => {
+        now += ms;
+      },
+    });
+    const outcome = await runner.run(runnerCtx(store, { ...job, status: "preparing" }));
+    expect(outcome).toEqual({ status: "completed" });
+    expect(vision.calls.filter((p) => p === 2)).toHaveLength(4);
+    expect(await visionRow(store, job.id, 2)).toMatchObject({ status: "failed", next_attempt_at: null });
+    expect(recordOf(store, job.id, 2).warnings[0]).toContain("4");
+    expect(recordOf(store, job.id, 3).blocks).toHaveLength(1);
+  });
+
+  it("does not give up on a refusal that concerns the deployment", async () => {
+    const store = createFakeJobStore();
+    const job = await seedClaimedJob(store);
+    await store.upsertStage("page", {
+      job_id: job.id,
+      page: 1,
+      stage: "vision1",
+      input_hash: "other",
+      status: "failed",
+      output: null,
+      next_attempt_at: new Date(0),
+      error: "HTTP 401",
+    } as never);
+    await store.setJobStatus(job.id, "preparing");
+    const vision = visionBy((page) => {
+      throw visionUnavailable("HTTP 401", { page, status: 401 });
+    });
+    const controller = makeRunner(store, fakePrepared({ pageCount: 1 }), vision);
+    const outcome = await Promise.race([
+      controller.run(runnerCtx(store, { ...job, status: "preparing" })),
+      new Promise((resolve) => setTimeout(() => resolve("waiting"), 500)),
+    ]);
+    expect(outcome).not.toEqual({ status: "completed" });
+    expect((await visionRow(store, job.id, 1))?.next_attempt_at).not.toBeNull();
+  });
+});

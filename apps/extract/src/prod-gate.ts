@@ -193,16 +193,28 @@ export function checkProductionReadiness(
   // ── Outbound credentials ──────────────────────────────────────────────────
 
   if (config.search !== null) {
-    if (config.search.token === null) {
+    if (config.search.token === null && config.search.tenantTokens === null) {
       flag(
-        "SEARCH_URL is configured without SEARCH_TOKEN — ingest would be attempted " +
+        "SEARCH_URL is configured without SEARCH_TOKEN or SEARCH_TOKEN_URL — ingest would be attempted " +
           "unauthenticated, which either fails or means Search itself is open.",
       );
     }
-    if (isProd && !config.search.url.startsWith("https://")) {
-      fatal.push(
-        "SEARCH_URL must be https in production; ingest carries document content.",
-      );
+    // Inside one container network there is often no TLS between the services.
+    // That is a decision of the operator, so it takes an explicit setting.
+    const insecure = [
+      ["SEARCH_URL", config.search.url, "ingest carries document content"],
+      ["SEARCH_TOKEN_URL", config.search.tenantTokens?.url, "the request carries credentials"],
+    ] as const;
+    for (const [name, url, reason] of insecure) {
+      if (!isProd || url === undefined || url.startsWith("https://")) continue;
+      if (config.search.allowHttp) {
+        warnings.push(`${name} is not https; SEARCH_ALLOW_HTTP=true acknowledges it. ${reason}.`);
+      } else {
+        fatal.push(
+          `${name} must be https in production; ${reason}. On a private container network, ` +
+            "acknowledge plain http with SEARCH_ALLOW_HTTP=true.",
+        );
+      }
     }
   }
   if (

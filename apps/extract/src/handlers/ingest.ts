@@ -391,6 +391,7 @@ export function createIngestHandler(deps: IngestHandlerDeps): RequestHandler {
               document: result.document,
               markdown: result.markdown,
               options,
+              tenantId: getPrincipal(req).tenantId,
               signal: controller.signal,
             });
             return { result, ingested };

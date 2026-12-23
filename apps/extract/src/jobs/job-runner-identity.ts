@@ -52,6 +52,7 @@ export function createIdentity(env: RunnerEnv, support: Support) {
         const response = await identifier.identify({
           request,
           collection: job.collection ?? undefined,
+          tenantId: job.created_by_tenant ?? undefined,
           signal: scope().signal,
         });
         return { kind: "ok", response };

@@ -34,6 +34,15 @@ releases:
 - **Runtime** (posture report): the check `tool_authz` shows what the tool policy amounts to.
   `atf-doctor` reports a missing policy before the upgrade.
 
+- **Extract** (jobs): `GET /v2/jobs/{id}/document` returns the text of a completed job page by page and
+  says of each page whether it was read, is blank or could not be read. The originator of the job may
+  call it with `extract.ingest`.
+- **Extract** (Search): with `SEARCH_TOKEN_URL` Extract requests a token for the tenant of each job from
+  the identity provider (RFC 8693 token exchange). One Extract can then write for many tenants; the
+  static `SEARCH_TOKEN` belongs to one.
+- **Extract** (Search): `SEARCH_ALLOW_HTTP=true` accepts plain http to Search and the token endpoint in
+  production, for services on one private container network. Without it the start is still refused.
+
 ### Changed
 
 - **Runtime** (PII vault): the readiness check and the posture report warn when the vault runs with
@@ -41,6 +50,10 @@ releases:
 
 ### Fixed
 
+- **Extract** (jobs): a page the model refuses with HTTP 400, 413, 415 or 422 no longer holds the job
+  for ever. It is read again up to four times and then reported as failed, and the job goes on.
+- **Extract** (jobs): a page is taken as blank only after a second empty reading. An empty answer used
+  to lose a page that had text.
 - **Runtime** (PII vault): the approval widget reaches the chat complete while the run waits for the
   decision. With the vault on, the last 41 characters of the stream were held back, so the chat
   showed the widget's HTML instead of the buttons, for every flow.
