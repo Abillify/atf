@@ -425,7 +425,9 @@ jobs:
       # with the document itself as both subject and predicate (predicateType
       # https://openvex.dev/ns/v0.2.0 — the type go-vex/vexctl writes, see
       # openvex/go-vex pkg/attestation/predicate.go). Verify with
-      # `gh attestation verify atf-vex-<tag>.json --repo Abillify/atf`.
+      # `gh attestation verify atf-vex-<tag>.json --repo Abillify/atf
+      # --predicate-type https://openvex.dev/ns/v0.2.0` (without the type, gh
+      # looks for build provenance only and reports a 404).
       - name: Build the release VEX document
         run: bun run vex -- --output "atf-vex-${GITHUB_REF_NAME}.json"
       - name: Attest the VEX document
