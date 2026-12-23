@@ -299,9 +299,9 @@ export function withPiiVault(
         multimodal,
       );
 
-      const detokStream = vault.createDetokenizeStream(executionId);
+      const detokStream = vault.createDetokenizeStream(executionId, tenantId);
       // Reasoning is a text stream of its own, with its own split placeholders.
-      const reasoningStream = vault.createDetokenizeStream(executionId);
+      const reasoningStream = vault.createDetokenizeStream(executionId, tenantId);
       const emitText = async (
         delta: { content: string } | { reasoning_content: string },
       ): Promise<void> => {
@@ -353,7 +353,7 @@ export function withPiiVault(
         if (hasToolCalls) {
           next.tool_calls = await detokenizeToolCalls(
             toolCalls,
-            (text) => vault.detokenize(executionId, text),
+            (text) => vault.detokenize(executionId, text, tenantId),
             numbers,
           );
         }
@@ -397,13 +397,13 @@ export function withPiiVault(
             ? undefined
             : async (response) => {
                 await onFinalResponse(
-                  await vault.detokenize(executionId, response),
+                  await vault.detokenize(executionId, response, tenantId),
                 );
               },
         );
       } finally {
         await flushRemainder();
-        await vault.release(executionId);
+        await vault.release(executionId, tenantId);
       }
     },
 

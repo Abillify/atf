@@ -31,6 +31,7 @@ import type { AssistantScope } from "../../assistants/types.js";
 import { PostgresTenantProviderKeyStore } from "../../graph/tenant-provider-keys.js";
 import { PostgresTenantStore } from "../../graph/tenant-manager.js";
 import { PostgresCostStore } from "../../observability/cost.js";
+import { PostgresPiiVaultStore } from "../../graph/pii-vault.js";
 import { createSecretCipher, type SecretCipher } from "../../graph/secret-cipher.js";
 import { createVectorStore, type VectorStore, type VectorStoreOptions } from "../../graph/vector-store.js";
 import {
@@ -894,6 +895,88 @@ suite("Postgres — enforced RLS tenant isolation", () => {
       ),
     ).rejects.toThrow();
   });
+});
+
+// ---------------------------------------------------------------------------
+// PII vault under enforced RLS
+// ---------------------------------------------------------------------------
+suite("Postgres — PII vault under enforced RLS", () => {
+  const APP_ROLE = "rls_vault_test";
+  const APP_PW = "rls_vault_test_pw";
+  const cipher = mustCreateSecretCipher(crypto.randomBytes(32).toString("base64"));
+  const warnings: string[] = [];
+  const logger = {
+    debug: () => {},
+    info: () => {},
+    warn: (message: string) => void warnings.push(message),
+    error: () => {},
+  } as unknown as ConstructorParameters<typeof PostgresPiiVaultStore>[2];
+  let scopedDb: Database;
+
+  beforeAll(async () => {
+    if (!DB_URL) return;
+    await db.query(
+      `DO $$ BEGIN
+         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${APP_ROLE}') THEN
+           CREATE ROLE ${APP_ROLE} LOGIN PASSWORD '${APP_PW}';
+         END IF;
+       END $$`,
+    );
+    await db.query(`GRANT USAGE ON SCHEMA public TO ${APP_ROLE}`);
+    await db.query(`GRANT SELECT, INSERT, DELETE ON pii_vault_entries TO ${APP_ROLE}`);
+    await db.query("ALTER TABLE pii_vault_entries ENABLE ROW LEVEL SECURITY");
+    await db.query("ALTER TABLE pii_vault_entries FORCE ROW LEVEL SECURITY");
+    await db.query("DROP POLICY IF EXISTS tenant_isolation ON pii_vault_entries");
+    await db.query(
+      `CREATE POLICY tenant_isolation ON pii_vault_entries
+         USING (tenant_id = current_setting('app.current_tenant', true))
+         WITH CHECK (tenant_id = current_setting('app.current_tenant', true))`,
+    );
+    const url = new URL(DB_URL);
+    url.username = APP_ROLE;
+    url.password = APP_PW;
+    const created = await createDatabase(url.toString(), undefined, { tenantScoping: true });
+    if (created === undefined) throw new Error("scoped createDatabase returned undefined");
+    scopedDb = created;
+  });
+
+  afterAll(async () => {
+    if (!DB_URL) return;
+    if (scopedDb !== undefined) await scopedDb.close();
+    await db.query("DROP POLICY IF EXISTS tenant_isolation ON pii_vault_entries");
+    await db.query("ALTER TABLE pii_vault_entries NO FORCE ROW LEVEL SECURITY");
+    await db.query("ALTER TABLE pii_vault_entries DISABLE ROW LEVEL SECURITY");
+  });
+
+  /** What is really stored, read as the superuser. */
+  const storedTenants = async (executionId: string): Promise<string[]> =>
+    (
+      await db.query<{ tenant_id: string }>(
+        "SELECT tenant_id FROM pii_vault_entries WHERE execution_id = $1",
+        [executionId],
+      )
+    ).map((r) => r.tenant_id);
+
+  for (const tenant of [`vault-${crypto.randomUUID()}`, undefined]) {
+    it(`stores, resolves and clears entries (${tenant ? "with" : "without"} a tenant)`, async () => {
+      const executionId = crypto.randomUUID();
+      const token = crypto.randomBytes(8).toString("hex");
+      const store = new PostgresPiiVaultStore(scopedDb, cipher, logger);
+      warnings.length = 0;
+
+      await store.put(executionId, tenant, [{ token, type: "email", value: "a@example.com" }]);
+      expect(await storedTenants(executionId)).toEqual([tenant ?? "default"]);
+
+      // A second instance has no in-memory copy, so these reads hit the table.
+      const other = new PostgresPiiVaultStore(scopedDb, cipher, logger);
+      expect(await other.resolve(executionId, token, tenant)).toBe("a@example.com");
+      expect(await other.resolve(executionId, token, "someone-else")).toBeUndefined();
+
+      expect(await store.clear(executionId, tenant)).toBe(1);
+      expect(await storedTenants(executionId)).toEqual([]);
+      expect(warnings).toEqual([]);
+    });
+  }
 });
 
 // ---------------------------------------------------------------------------
