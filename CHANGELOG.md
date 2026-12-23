@@ -18,6 +18,15 @@ releases:
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-23
+
+### Compatible with
+
+This release runs beside ATF services on `0.41.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+Settings to check before the upgrade are in [docs/UPGRADE.md](docs/UPGRADE.md), section "0.40 → 0.41".
+
 ### Added
 
 - **Agent receipts after two IETF drafts** (experimental, ADR 0081): the package
@@ -44,6 +53,7 @@ releases:
 - **Runtime**: tool programs (code mode) issue transaction tokens like other tool calls.
   `AGENT_TRANSACTION_MAX_TOOL_CALLS` therefore counts their calls too, and
   `AGENT_TRANSACTION_ENFORCEMENT=required` applies to them.
+- **Gate**: `mysql2` 3.27.0.
 - **Runtime** (decision receipts): a tool call that a policy or a person stopped is marked `refused`.
   Until now it looked like a call that failed.
 
@@ -4369,7 +4379,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.40.4...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.41.0...HEAD
+[0.41.0]: https://github.com/Abillify/atf/compare/v0.40.4...v0.41.0
 [0.40.4]: https://github.com/Abillify/atf/compare/v0.40.3...v0.40.4
 [0.40.3]: https://github.com/Abillify/atf/compare/v0.40.2...v0.40.3
 [0.40.2]: https://github.com/Abillify/atf/compare/v0.40.1...v0.40.2
