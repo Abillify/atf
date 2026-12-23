@@ -102,6 +102,8 @@ export function createTenantSearchAuthorization(
           scope,
           ...fields,
         }),
+        // The body carries credentials; a redirect must not take them elsewhere.
+        redirect: "error",
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (error) {

@@ -193,7 +193,7 @@ export function checkProductionReadiness(
   // ── Outbound credentials ──────────────────────────────────────────────────
 
   if (config.search !== null) {
-    if (config.search.token === null && config.search.tenantTokens === null) {
+    if (config.search.token === null && !config.search.tenantTokens) {
       flag(
         "SEARCH_URL is configured without SEARCH_TOKEN or SEARCH_TOKEN_URL — ingest would be attempted " +
           "unauthenticated, which either fails or means Search itself is open.",

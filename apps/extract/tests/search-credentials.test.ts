@@ -66,6 +66,7 @@ describe("tenant tokens", () => {
     });
     const init = fetchMock.mock.calls[0]?.[1];
     expect(init?.headers).toMatchObject({ "x-forwarded-host": "login.example.org" });
+    expect(init?.redirect).toBe("error");
 
     now = 239_000;
     await authorize("a");

@@ -60,6 +60,8 @@ export type PagesDrive = ReturnType<typeof createPagesDrive>;
 const MAX_PAGE_REFUSALS = 4;
 /** Refusals that concern this page's request, not the deployment. */
 const PAGE_REFUSAL_STATUSES: ReadonlySet<number> = new Set([400, 413, 415, 422]);
+/** The same refusals in the error text a failed stage row keeps. */
+const PAGE_REFUSAL_ERROR = /\bHTTP (?:400|413|415|422)\b/;
 
 const foundNothing = (parsed: { markdown: string; figures: readonly unknown[] }): boolean =>
   parsed.markdown === "" && parsed.figures.length === 0;
@@ -384,12 +386,16 @@ export function createPagesDrive(env: RunnerEnv, staging:Staging, figures:Figure
       return error;
     }
     const earlier = await store.getStage("page", key);
-    // `attempts` counts rewrites of the row, so it is one behind.
-    const attempt = earlier?.status === "failed" ? earlier.attempts + 2 : 1;
+    // `attempts` counts rewrites of the row, so it is one behind. It also counts
+    // outages, so a page is only given up when the attempt before was refused
+    // too: the first refusal after an outage may be the gateway recovering.
+    const refusedBefore =
+      earlier?.status === "failed" && PAGE_REFUSAL_ERROR.test(earlier.error ?? "");
+    const attempt = refusedBefore ? earlier.attempts + 2 : 1;
     if (attempt < MAX_PAGE_REFUSALS) return error;
     return new PermanentStageError(
-      `the model refused page ${key.page} ${attempt} times: ${errMessage(error)}`,
-      `Die Seite konnte nicht gelesen werden: Das Modell hat sie ${attempt} Mal abgelehnt.`,
+      `the model refused page ${key.page}, attempt ${attempt}: ${errMessage(error)}`,
+      `Die Seite konnte nicht gelesen werden: Das Modell hat sie wiederholt abgelehnt (Versuch ${attempt}).`,
     );
   }
 
@@ -663,7 +669,9 @@ export function createPagesDrive(env: RunnerEnv, staging:Staging, figures:Figure
           // reported as blank.
           let blank = false;
           if (foundNothing(parsed) && !response.truncated && !ocrFallback) {
-            const second = await analyze();
+            const second = await analyze().catch(async (error: unknown) => {
+              throw await refusedForGood(key(VISION1_STAGE), error);
+            });
             const reread = parseVisionPage(second.raw, page);
             blank = foundNothing(reread) && !second.truncated;
             response = {

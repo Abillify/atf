@@ -2807,6 +2807,46 @@ describe("job-runner · blank and refused pages", () => {
     expect(recordOf(store, job.id, 3).blocks).toHaveLength(1);
   });
 
+  it("does not count outages before the first refusal", async () => {
+    const store = createFakeJobStore();
+    const job = await seedClaimedJob(store);
+    await store.setJobStatus(job.id, "preparing");
+    let now = Date.now();
+    // Three outages, one refusal while the gateway recovers, then the page.
+    const vision = visionBy((page, call) => {
+      if (call <= 3) throw visionUnavailable("HTTP 503", { page, status: 503 });
+      if (call === 4) throw visionUnavailable("HTTP 400", { page, status: 400 });
+      return `<markdown>Seite ${page}</markdown>`;
+    });
+    const runner = createJobRunner({
+      store,
+      vision,
+      renderer: fakeRenderer(fakePrepared({ pageCount: 1 })),
+      events: createJobEventBus(),
+      config: {
+        pageConcurrency: 1,
+        visionTokenEstimate: 1000,
+        visionModel: "test-vlm",
+        renderDpi: 200,
+        figureDpi: 300,
+        figurePass2Kinds: [],
+        figurePass2MinArea: 0.02,
+        labelCoverageMin: 60,
+        maxTransientWaitMs: 900_000,
+      },
+      emitter: null,
+      logger: testLogger,
+      now: () => new Date(now),
+      sleep: async (ms) => {
+        now += ms;
+      },
+    });
+    const outcome = await runner.run(runnerCtx(store, { ...job, status: "preparing" }));
+    expect(outcome).toEqual({ status: "completed" });
+    expect(vision.calls).toHaveLength(5);
+    expect(recordOf(store, job.id, 1).blocks).toHaveLength(1);
+  });
+
   it("does not give up on a refusal that concerns the deployment", async () => {
     const store = createFakeJobStore();
     const job = await seedClaimedJob(store);

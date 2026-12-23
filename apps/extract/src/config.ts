@@ -1319,20 +1319,21 @@ export function loadConfig(): Config {
   function parseSearchTokenConfig(): SearchTokenConfig | null {
     const url = optionalString("SEARCH_TOKEN_URL");
     if (!url) return null;
-    const required = (name: string): string => {
-      const value = optionalString(name);
+    // The names stay literal arguments of optionalString: the generated
+    // configuration reference finds variables by them.
+    const required = (name: string, value: string | null): string => {
       if (value === null) throw new Error(`${name} is required when SEARCH_TOKEN_URL is set`);
       return value;
     };
     return {
       url,
-      clientId: required("SEARCH_TOKEN_CLIENT_ID"),
-      clientSecret: required("SEARCH_TOKEN_CLIENT_SECRET"),
+      clientId: required("SEARCH_TOKEN_CLIENT_ID", optionalString("SEARCH_TOKEN_CLIENT_ID")),
+      clientSecret: required("SEARCH_TOKEN_CLIENT_SECRET", optionalString("SEARCH_TOKEN_CLIENT_SECRET")),
       username: optionalString("SEARCH_TOKEN_USERNAME"),
       password: optionalString("SEARCH_TOKEN_PASSWORD"),
-      audience: required("SEARCH_TOKEN_AUDIENCE"),
+      audience: required("SEARCH_TOKEN_AUDIENCE", optionalString("SEARCH_TOKEN_AUDIENCE")),
       scopes: parseCsvEnv("SEARCH_TOKEN_SCOPES"),
-      tenantParam: required("SEARCH_TOKEN_TENANT_PARAM"),
+      tenantParam: required("SEARCH_TOKEN_TENANT_PARAM", optionalString("SEARCH_TOKEN_TENANT_PARAM")),
       publicHost: optionalString("SEARCH_TOKEN_PUBLIC_HOST"),
     };
   }
