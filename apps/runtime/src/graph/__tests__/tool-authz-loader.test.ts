@@ -148,3 +148,41 @@ describe("tool-authz-loader — policy_stale (Req 7.7)", () => {
     expect(loader.engine.evaluate("any/tool", {}, ctx()).allowed).toBe(true);
   });
 });
+
+describe("tool-authz-loader — deny by default without rules", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "tool-authz-deny-"));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const load = (policy: unknown, engine: "native" | "cedar") => {
+    fs.writeFileSync(path.join(dir, TOOL_AUTHZ_FILE), JSON.stringify(policy));
+    return createToolAuthzLoader(dir, undefined, { engine }).engine;
+  };
+
+  for (const engine of ["native", "cedar"] as const) {
+    test(`an empty rule list with defaultAction deny refuses calls (${engine})`, () => {
+      const loaded = load({ defaultAction: "deny", rules: [] }, engine);
+      // Call sites consult the engine only while it is active.
+      expect(loaded.active).toBe(true);
+      expect(loaded.evaluate("crm/delete", {}, ctx()).allowed).toBe(false);
+    });
+
+    test(`the workaround for earlier versions, one deny-all rule, refuses calls (${engine})`, () => {
+      const rules = [{ id: "deny-all", tool: "*", action: "deny" }];
+      const loaded = load({ defaultAction: "deny", rules }, engine);
+      expect(loaded.active).toBe(true);
+      expect(loaded.evaluate("crm/delete", {}, ctx()).allowed).toBe(false);
+    });
+
+    test(`an empty rule list that allows by default stays inactive (${engine})`, () => {
+      const loaded = load({ defaultAction: "allow", rules: [] }, engine);
+      expect(loaded.active).toBe(false);
+      expect(loaded.evaluate("crm/delete", {}, ctx()).allowed).toBe(true);
+    });
+  }
+});

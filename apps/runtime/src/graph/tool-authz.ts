@@ -350,7 +350,7 @@ export interface ToolAuthzPolicyDescription {
 export interface ToolAuthzEngine {
   /**
    * Evaluate whether the tool call is permitted.
-   * Fast path (no policy / empty rules): returns `{ allowed: true, ruleId: "default" }`.
+   * Fast path (no policy, or no rules and allow by default): returns `{ allowed: true, ruleId: "default" }`.
    */
   evaluate(
     toolId: string,
@@ -358,7 +358,10 @@ export interface ToolAuthzEngine {
     ctx: RequestContext,
   ): AuthzDecision;
 
-  /** True when at least one rule is configured. */
+  /**
+   * True when the policy can refuse a call: at least one rule, or
+   * `defaultAction: "deny"`. Call sites consult the engine only then.
+   */
   readonly active: boolean;
 
   /**
@@ -425,6 +428,17 @@ export interface ToolAuthzEngine {
   policyHash(): string;
 }
 
+/**
+ * Whether a policy has to be asked at all. An empty rule list with
+ * `defaultAction: "deny"` refuses every call, so it must count as active;
+ * only an empty list that allows by default decides nothing.
+ */
+export function policyDecides(
+  policy: Pick<ToolAuthzPolicy, "rules" | "defaultAction">,
+): boolean {
+  return policy.rules.length > 0 || policy.defaultAction === "deny";
+}
+
 class ToolAuthzEngineImpl implements ToolAuthzEngine {
   constructor(private readonly policy: ToolAuthzPolicy) {}
 
@@ -435,7 +449,7 @@ class ToolAuthzEngineImpl implements ToolAuthzEngine {
   }
 
   get active(): boolean {
-    return this.policy.rules.length > 0;
+    return policyDecides(this.policy);
   }
 
   /**
@@ -841,7 +855,8 @@ export function createDenyAllToolAuthzEngine(reason?: string): ToolAuthzEngine {
 
 /**
  * Build a ToolAuthzEngine from a raw policy object (already parsed from JSON).
- * Returns a no-op engine when `policy` is undefined or has no rules. When the
+ * Returns a no-op engine when `policy` is undefined, or has no rules and allows
+ * by default. When the
  * object fails schema validation, returns a fail-closed deny-all engine by
  * default (secure default); pass `opts.failClosed: false` for a permissive no-op.
  */
@@ -858,7 +873,7 @@ export function createToolAuthzEngine(
       ? new NoopToolAuthzEngine()
       : new DenyAllToolAuthzEngine(FAIL_CLOSED_REASON);
   }
-  if (parsed.data.rules.length === 0) return new NoopToolAuthzEngine();
+  if (!policyDecides(parsed.data)) return new NoopToolAuthzEngine();
   return buildEngine(parsed.data, opts).engine;
 }
 
