@@ -46,7 +46,7 @@
       },
       {
         "name": "atf:bun-lock:sha256",
-        "value": "58a015a944b4919d9c601eac333c315b1f921a3ef4f6db119d7e41980b7b2fe5"
+        "value": "56cfd51d1d6f118b98044a260e0f5773f7774e8b268d58f642d04f1d6cfe4615"
       },
       {
         "name": "atf:cargo-lock:sha256",
@@ -11671,15 +11671,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/mysql2@3.26.6",
+      "bom-ref": "pkg:npm/mysql2@3.27.0",
       "name": "mysql2",
-      "version": "3.26.6",
+      "version": "3.27.0",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/mysql2@3.26.6",
+      "purl": "pkg:npm/mysql2@3.27.0",
       "properties": [
         {
           "name": "atf:compliance:classification",
