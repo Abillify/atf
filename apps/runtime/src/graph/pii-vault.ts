@@ -177,39 +177,30 @@ export function detokenizeText(
 }
 
 /**
- * Streaming-safe detokenizer: a placeholder token is short and bounded
- * (`[[PII:` + optional type tag and `:` + 16 hex chars + `]]`, at most 41
- * chars), so — unlike the guardrail's
- * PII detectors, which can match unbounded-length values — a small trailing
- * buffer is enough to guarantee a token split across two deltas is never
- * missed. Mirrors {@link "./output-guardrails.js"}'s `GuardrailStream` shape.
+ * Matches the start of a placeholder at the end of a text: any proper prefix
+ * of the forms {@link TOKEN_PATTERN} accepts. It is bounded in length, so a
+ * stream never holds back more than one unfinished placeholder.
  */
-const DETOKENIZE_WINDOW =
-  TOKEN_PREFIX.length + TOKEN_TYPE_MAX + 1 + 16 + TOKEN_SUFFIX.length; // 41, the longest typed form
+const PARTIAL_TOKEN_RE = new RegExp(
+  `\\[(?:\\[(?:P(?:I(?:I(?::(?:[A-Z_]{0,${TOKEN_TYPE_MAX}}|(?:[A-Z_]{1,${TOKEN_TYPE_MAX}}:)?` +
+    `(?:[a-f0-9]{0,15}|[a-f0-9]{16}\\]?)))?)?)?)?)?$`,
+);
 
 /**
- * Computes the index up to which `buffer` is safe to emit: the naive
- * `length - window` cut can still land INSIDE an as-yet-incomplete token (the
- * window only guarantees enough trailing context exists for a token that
- * starts within it — not that the cut itself avoids one). This walks back to
- * the start of the nearest `[[PII:` prefix that has not been closed by `]]`
- * before the naive cut point, so a token is never split. Returns -1 when
- * nothing is safe to emit yet (buffer at/under the window, or the only
- * content is an open token right at the start).
+ * The index up to which `buffer` can be emitted now. Only an unfinished
+ * placeholder at the end is held back. Everything else must go out at once:
+ * the run can pause right after a delta, as it does after the approval widget,
+ * and held text would then stay invisible until the run continues.
  */
-function safeCutIndex(buffer: string, window: number): number {
-  if (buffer.length <= window) return -1;
-  let cut = buffer.length - window;
-  const lastOpen = buffer.lastIndexOf(TOKEN_PREFIX, cut - 1);
-  if (lastOpen !== -1) {
-    const closeIdx = buffer.indexOf(TOKEN_SUFFIX, lastOpen + TOKEN_PREFIX.length);
-    if (closeIdx === -1 || closeIdx + TOKEN_SUFFIX.length > cut) {
-      cut = lastOpen;
-    }
-  }
-  return cut > 0 ? cut : -1;
+function safeCutIndex(buffer: string): number {
+  const start = buffer.search(PARTIAL_TOKEN_RE);
+  return start === -1 ? buffer.length : start;
 }
 
+/**
+ * Streaming-safe detokenizer: holds back an unfinished placeholder until the
+ * next delta completes it, so a token split across deltas is never missed.
+ */
 export class DetokenizeStream {
   private buffer = "";
 
@@ -218,8 +209,8 @@ export class DetokenizeStream {
   /** Feeds a delta; returns the detokenized text that is safe to emit now (may be ""). */
   push(delta: string): string {
     this.buffer += delta;
-    const cut = safeCutIndex(this.buffer, DETOKENIZE_WINDOW);
-    if (cut === -1) return "";
+    const cut = safeCutIndex(this.buffer);
+    if (cut === 0) return "";
     const head = this.buffer.slice(0, cut);
     this.buffer = this.buffer.slice(cut);
     return detokenizeText(head, this.resolve);
@@ -888,7 +879,7 @@ class PiiVaultImpl implements PiiVault {
   }
 
   createDetokenizeStream(executionId: string): DetokenizeStreamHandle {
-    // Own buffering (mirrors DetokenizeStream's window logic) so token
+    // Own buffering (mirrors DetokenizeStream's hold-back) so token
     // resolution always runs against the FULL accumulated buffer, not just
     // the latest delta — a token can straddle two push() calls, and scanning
     // only the incoming delta would miss the half that arrived earlier.
@@ -911,8 +902,8 @@ class PiiVaultImpl implements PiiVault {
     return {
       push: async (delta: string): Promise<string> => {
         buffer += delta;
-        const cut = safeCutIndex(buffer, DETOKENIZE_WINDOW);
-        if (cut === -1) return "";
+        const cut = safeCutIndex(buffer);
+        if (cut === 0) return "";
         const head = buffer.slice(0, cut);
         buffer = buffer.slice(cut);
         await resolvePendingIn(head);

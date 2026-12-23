@@ -36,6 +36,9 @@ releases:
 
 ### Fixed
 
+- **Runtime** (PII vault): the approval widget reaches the chat complete while the run waits for the
+  decision. With the vault on, the last 41 characters of the stream were held back, so the chat
+  showed the widget's HTML instead of the buttons, for every flow.
 - **Documentation**: the OWASP mappings said that Cedar decides every tool call. The built-in engine
   does by default, and calls no rule covers are allowed unless the policy says otherwise.
 
