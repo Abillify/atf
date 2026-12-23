@@ -907,6 +907,7 @@ export async function buildAiTools(
                   toolRef,
                   ctx.executionId,
                   outboundArgs,
+                  ctx.clientId,
                 )
               : outboundArgs;
           const argsDetokenized = callArgs !== outboundArgs;

@@ -769,6 +769,7 @@ class GraphEngineServiceImpl implements GraphEngineService {
     if (flowDef === undefined) {
       throw new Error(`executeFlow: flow "${flowId}" not found in registry.`);
     }
+    ctx.flowId = flowId;
 
     // --- Execution deadline ---
     //
