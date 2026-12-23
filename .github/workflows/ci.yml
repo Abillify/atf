@@ -2,10 +2,7 @@ name: CI
 
 on:
   push:
-    # Maintenance branches (release/X.Y) too: the release workflow accepts a tag
-    # there only after a successful push run. Branches such as release/v0.41.1
-    # belong to pull requests and are covered by those.
-    branches: [main, "release/[0-9]*"]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
