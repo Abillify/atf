@@ -229,7 +229,7 @@ default) or `sha256_password` can therefore fail to log in after the upgrade. En
 connection (`ssl`). On a network you trust, `allowPublicKeyRetrieval: true` in the `connection`
 object restores the old behaviour. PostgreSQL and the other databases are not affected.
 
-## 0.40.4 → next: stricter PII detection, and transaction tokens for tool programs
+## 0.40 → 0.41: stricter PII detection, and transaction tokens for tool programs
 
 - **PII detector `ner`:** it finds more, so more text is replaced by placeholders. A model of your own
   in `PII_NER_MODEL` whose tokenizer cannot be followed through the text now causes errors, which

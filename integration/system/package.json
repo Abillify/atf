@@ -1,6 +1,6 @@
 {
     "name": "@atf/system-integration",
-    "version": "0.40.4",
+    "version": "0.41.0",
     "private": true,
     "author": "Abillify Technology GmbH <info@abillify.me>",
     "license": "Elastic-2.0",
