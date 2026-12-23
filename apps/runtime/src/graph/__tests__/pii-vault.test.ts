@@ -141,6 +141,26 @@ describe("DetokenizeStream", () => {
     out += stream.flush();
     expect(out).toBe("x FIRSTSECOND y");
   });
+
+  it("emits text at once when it does not end in an unfinished token", () => {
+    const stream = new DetokenizeStream(() => "value");
+    const widget = '\n\n<iframe src="https://x/widget" loading="lazy"></iframe>\n\n';
+    expect(stream.push(widget)).toBe(widget);
+    expect(stream.push("[[PII:a1b2c3d4e5f60718]]")).toBe("value");
+    expect(stream.push("[[PII:not a token")).toBe("[[PII:not a token");
+    expect(stream.flush()).toBe("");
+  });
+
+  it("holds back every proper prefix of a typed and an untyped token", () => {
+    const id = "a1b2c3d4e5f60718";
+    for (const token of [`[[PII:${id}]]`, `[[PII:EMAIL:${id}]]`, `[[PII:${"X".repeat(16)}:${id}]]`]) {
+      for (let cut = 1; cut < token.length; cut++) {
+        const stream = new DetokenizeStream(() => "value");
+        expect(stream.push(`a ${token.slice(0, cut)}`)).toBe("a ");
+        expect(stream.push(`${token.slice(cut)} b`)).toBe("value b");
+      }
+    }
+  });
 });
 
 describe("InMemoryPiiVaultStore", () => {

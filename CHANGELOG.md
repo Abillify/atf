@@ -41,6 +41,9 @@ releases:
 
 ### Fixed
 
+- **Runtime** (PII vault): the approval widget reaches the chat complete while the run waits for the
+  decision. With the vault on, the last 41 characters of the stream were held back, so the chat
+  showed the widget's HTML instead of the buttons, for every flow.
 - **Runtime** (PII vault, ADR 0007): with enforced row-level security no vault entry was stored
   (`new row violates row-level security policy for table "pii_vault_entries"`). Answers stayed correct
   through the copy in memory. The vault now binds the tenant when it stores, reads and deletes entries.
