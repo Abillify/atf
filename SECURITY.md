@@ -65,7 +65,7 @@ stops being supported 90 days after the next minor release ships. Fixes land on 
 | Version | Supported |
 | --- | --- |
 | `main` | Yes (development branch, not a support channel) |
-| Latest minor (currently `0.41.1`) | Yes |
+| Latest minor (currently `0.41.2`) | Yes |
 | Previous minor | Yes, until 90 days after the next minor ships |
 | Older minors | No — upgrade to a supported minor |
 

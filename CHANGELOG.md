@@ -18,6 +18,30 @@ releases:
 
 ## [Unreleased]
 
+## [0.41.2] - 2026-12-23
+
+### Compatible with
+
+This release runs beside ATF services on `0.41.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
+### Security
+
+- **Runtime** (PII vault, `PII_VAULT_SCOPE=messages+context`, ADR 0036): tool results and retrieved text
+  ignored `PII_DETECTORS` and the `detectors` and `piiTypes` of the flow, and were searched with patterns
+  only. Names and places found by `ner` or `remote` reached the model in clear text, and a flow with
+  `detectors: []` was tokenized anyway. Chat messages were not affected.
+
+### Fixed
+
+- **Runtime** (PII vault): the approval widget reaches the chat complete while the run waits for the
+  decision. With the vault on, the last 41 characters of the stream were held back, so the chat
+  showed the widget's HTML instead of the buttons, for every flow.
+- **Runtime** (PII vault, ADR 0007): with enforced row-level security no vault entry was stored
+  (`new row violates row-level security policy for table "pii_vault_entries"`). Answers stayed correct
+  through the copy in memory. The vault now binds the tenant when it stores, reads and deletes entries.
+
 ## [0.41.1] - 2026-12-23
 
 ### Compatible with
@@ -4394,7 +4418,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.41.1...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.41.2...HEAD
+[0.41.2]: https://github.com/Abillify/atf/compare/v0.41.1...v0.41.2
 [0.41.1]: https://github.com/Abillify/atf/compare/v0.41.0...v0.41.1
 [0.41.0]: https://github.com/Abillify/atf/compare/v0.40.4...v0.41.0
 [0.40.4]: https://github.com/Abillify/atf/compare/v0.40.3...v0.40.4
