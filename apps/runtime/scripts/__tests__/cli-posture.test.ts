@@ -12,8 +12,8 @@ import { join } from "node:path";
 
 const cli = join(import.meta.dir, "..", "cli.ts");
 
-// A minimal valid compliance policy in a temp flows dir, so the `policy`
-// check can be satisfied in the "everything configured" scenarios.
+// Minimal compliance and tool policies in a temp flows dir, so the `policy` and
+// `tool_authz` checks can be satisfied in the "everything configured" scenarios.
 let flowsDir: string;
 beforeAll(() => {
   flowsDir = mkdtempSync(join(tmpdir(), "atf-posture-flows-"));
@@ -21,6 +21,7 @@ beforeAll(() => {
     join(flowsDir, "compliance-policy.yaml"),
     'version: "1"\ndataRules:\n  - dataClass: personal\n    allowedProviders: []\n',
   );
+  writeFileSync(join(flowsDir, "tool-authz.json"), '{"defaultAction":"deny","rules":[]}');
 });
 afterAll(() => {
   if (flowsDir) rmSync(flowsDir, { recursive: true, force: true });
@@ -99,6 +100,7 @@ describe("posture (local mode)", () => {
       DATABASE_URL: "postgres://localhost/unused",
       AUDIT_PSEUDONYM_PEPPER: "synthetic-posture-pepper-0123456789abcdef",
       PII_VAULT_ENABLED: "true",
+      PII_DETECTORS: "regex,ner",
       PII_VAULT_ENCRYPTION_KEY: Buffer.alloc(32, 3).toString("base64"),
       APPROVAL_GATE_ENABLED: "true",
       // Server TLS without transaction tokens: the transport check is ok
@@ -122,6 +124,7 @@ describe("posture (local mode)", () => {
       DATABASE_URL: "postgres://localhost/unused",
       AUDIT_PSEUDONYM_PEPPER: "synthetic-posture-pepper-0123456789abcdef",
       PII_VAULT_ENABLED: "true",
+      PII_DETECTORS: "regex,ner",
       PII_VAULT_ENCRYPTION_KEY: Buffer.alloc(32, 3).toString("base64"),
       APPROVAL_GATE_ENABLED: "true",
       TLS_CERT_FILE: "/tmp/atf-posture-svid.pem",

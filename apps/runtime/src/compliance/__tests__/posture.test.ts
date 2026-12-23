@@ -36,6 +36,7 @@ function config(over: Partial<AppConfig> = {}): AppConfig {
     redisUrl: "redis://127.0.0.1:6379",
     auditPseudonymPepper: "synthetic-pepper-for-posture-tests-0000",
     piiVaultEnabled: true,
+    piiDetectors: ["regex", "ner"],
     approvalGateEnabled: true,
     authnMode: "token",
     replicas: 1,
@@ -601,6 +602,29 @@ describe("posture score", () => {
       const report = buildPostureReport(config({ tenantRlsRequired: false }), ctx());
       expect(check(report, "rls").status).toBe("warn");
     });
+  });
+
+  describe("tool_authz", () => {
+    it("absent when nobody looked", () => {
+      const report = buildPostureReport(config(), ctx());
+      expect(report.checks.find((c) => c.id === "tool_authz")).toBeUndefined();
+    });
+    it("reports what the policy amounts to", () => {
+      const status = (toolAuthz: PostureContext["toolAuthz"], over: Partial<AppConfig> = {}) =>
+        check(buildPostureReport(config(over), ctx({ toolAuthz })), "tool_authz").status;
+      expect(status("enforced")).toBe("ok");
+      expect(status("allow_all")).toBe("warn");
+      expect(status("observe")).toBe("warn");
+      expect(status("stale")).toBe("warn");
+      expect(status("missing")).toBe("fail");
+      expect(status("missing", { appEnv: "development" })).toBe("warn");
+    });
+  });
+
+  it("pii_vault warns while only patterns are detected", () => {
+    const report = buildPostureReport(config({ piiDetectors: undefined }), ctx());
+    expect(check(report, "pii_vault").status).toBe("warn");
+    expect(check(report, "pii_vault").message).toContain("PII_DETECTORS");
   });
 
   describe("approver_rules", () => {

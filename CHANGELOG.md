@@ -22,6 +22,24 @@ releases:
 
 - **Runtime** (tool authorization, ADR 0011): a `tool-authz.json` with `defaultAction: "deny"` and no
   rules allowed every tool call. It now refuses them, with both engines.
+- **Breaking** — **Runtime** (tool authorization, ADR 0011): the production profile does not start without a usable
+  `tool-authz.json`, because a missing file allows every tool call. An intended allow-all is written
+  into the file ([UPGRADE](docs/UPGRADE.md)). A policy deleted at run time stays in effect in production.
+
+### Added
+
+- **Runtime** (posture report): the check `tool_authz` shows what the tool policy amounts to.
+  `atf-doctor` reports a missing policy before the upgrade.
+
+### Changed
+
+- **Runtime** (PII vault): the readiness check and the posture report warn when the vault runs with
+  pattern matching only, because names, places and street addresses then reach the provider.
+
+### Fixed
+
+- **Documentation**: the OWASP mappings said that Cedar decides every tool call. The built-in engine
+  does by default, and calls no rule covers are allowed unless the policy says otherwise.
 
 ## [0.41.0] - 2026-12-23
 

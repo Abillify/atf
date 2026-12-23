@@ -1212,7 +1212,11 @@ async function cmdPosture(args: ParsedArgs): Promise<number> {
       "../src/compliance/policy-loader.js"
     );
     const compliancePolicyLoaded = createCompliancePolicyLoader(config.flowsDir).hasPolicy;
-    report = buildPostureReport(config, { compliancePolicyLoaded, flowLoadFailures: 0 });
+    const { createToolAuthzLoader } = await import("../src/graph/tool-authz-loader.js");
+    const toolAuthz = createToolAuthzLoader(config.flowsDir, undefined, {
+      failClosed: config.toolAuthzFailClosed === true,
+    }).state;
+    report = buildPostureReport(config, { compliancePolicyLoaded, flowLoadFailures: 0, toolAuthz });
   }
 
   if (args.json) {

@@ -28,6 +28,7 @@
 import path from "node:path";
 
 import type { AppConfig } from "../../config/schema.js";
+import type { ToolAuthzState } from "../../graph/tool-authz-loader.js";
 import { parseFlowFile, resolveConfigFile } from "../../util/parse-flow-file.js";
 import { buildPostureReport, POSTURE_CHECK_WEIGHTS } from "../posture.js";
 import type { CompliancePolicyLoader } from "../policy-loader.js";
@@ -83,6 +84,7 @@ export interface OscalExportFacts {
   /** Flow-load failures for the posture report (same source as /monitoring/posture). */
   flowLoadFailures?: () => number;
   /** IFC enforcement facts (ADR 0077); absent = check not reported. */
+  toolAuthz?: () => ToolAuthzState;
   informationFlow?: () => { mode: "off" | "warn" | "enforce"; refusalCount: number };
   /** Peer facts, forwarded to the posture report when wired. */
   peerVersions?: () => { status: "ok" | "warn" | "fail"; details: readonly string[] };
@@ -317,6 +319,7 @@ export function exportAssessmentResults(
     report: buildPostureReport(facts.config, {
       compliancePolicyLoaded: facts.policyLoader?.hasPolicy ?? false,
       flowLoadFailures: facts.flowLoadFailures?.() ?? 0,
+      ...(facts.toolAuthz !== undefined ? { toolAuthz: facts.toolAuthz() } : {}),
       ...(facts.informationFlow !== undefined
         ? { informationFlow: facts.informationFlow() }
         : {}),

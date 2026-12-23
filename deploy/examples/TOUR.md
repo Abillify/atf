@@ -50,8 +50,9 @@ and `--help` for the options.
 Exit codes: `0` every claim was shown, `1` a step did not behave as documented — the message names
 the value that was missing, `2` the tour was called wrongly or the stack does not answer. It starts
 by reading `GET /monitoring/posture` and refuses to continue if `pii_vault`, `approval_gate` or
-`receipts` is not `ok`, so a misconfigured stack fails in the first second instead of half way
-through a demo.
+`receipts` is not active, so a misconfigured stack fails in the first second instead of half way
+through a demo. The quickstart vault runs with pattern matching only, which the tour prints as a
+warning: names would reach a model, the address and the IBAN of the demo do not.
 
 Step 2 looks only at approvals this run created, so running the tour twice against the same stack
 is honest the second time too: a leftover request from an earlier run can neither be approved by

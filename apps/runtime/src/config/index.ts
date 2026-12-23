@@ -41,6 +41,8 @@ export {
   checkApprovalRuleFindings,
   checkCompliancePolicyRequirement,
   checkProductionReadiness,
+  checkToolAuthzPolicyRequirement,
+  piiDetectionIsPatternOnly,
 } from "./prod-gate.js";
 
 // --- Config loader from load.ts ---

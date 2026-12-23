@@ -55,7 +55,7 @@ controls:
       authorization and approvals; guardrails (PII, blocked patterns,
       tool-egress DLP); taint rule after prompt-injection findings; static
       information-flow proof of flows (ADR 0077).
-    posture_checks: [taint, egress, approval_gate, information_flow]
+    posture_checks: [taint, egress, tool_authz, approval_gate, information_flow]
     capabilities: [guardrails-and-safety, governed-tool-and-data-access]
     evidence:
       - "GET /admin/compliance/dossier (security-posture section)"

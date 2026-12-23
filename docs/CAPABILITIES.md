@@ -495,7 +495,10 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   `/v1/responses`, or `metadata.ai_generated: "true"` in a JSON body (a stream carries the
   header).
 - **Declarative tool authorization.** Which principal may invoke which tool is policy, not
-  code, and it fails closed by default (`TOOL_AUTHZ_FAIL_CLOSED`). It binds `tool` nodes, the
+  code: `tool-authz.json` in the flows directory. A broken file denies every call by default
+  (`TOOL_AUTHZ_FAIL_CLOSED`). A missing file allows every call, so production refuses to start
+  without one and keeps the policy in effect when the file is deleted; elsewhere it warns. Calls no
+  rule covers follow `defaultAction` (`allow` unless set to `deny`). The policy binds `tool` nodes, the
   calls a model makes in an `llm` node and tool programs alike. With
   `TOOL_AUTHZ_ENGINE=cedar` (experimental) the same `tool-authz.json` is translated to Cedar at
   load and Cedar takes every decision; a parity test holds it to the native engine's answers.
@@ -1469,8 +1472,16 @@ pseudonyms; unset → warn: unkeyed SHA-256 anyone who guesses an identifier can
 
 #### Check: pii_vault
 
-`PII_VAULT_ENABLED=true` → ok: detected personal data is tokenised before it reaches a
-provider; off → warn: it reaches providers in clear text.
+`PII_VAULT_ENABLED=true` with `ner` or `remote` in `PII_DETECTORS` → ok: detected personal data is
+tokenised before it reaches a provider. With pattern matching only → warn: names, places and street
+addresses reach providers in clear text. Off → warn: all of it does. The check reads the global
+setting; a flow can select other detectors in `guardrails.yaml`.
+
+#### Check: tool_authz
+
+What `tool-authz.json` amounts to. A policy that decides → ok; an explicit allow-all, observe mode,
+or a file that is broken or was deleted while an earlier policy stays in effect → warn; no usable
+policy → fail in the production profile, warn elsewhere.
 
 #### Check: approval_gate
 

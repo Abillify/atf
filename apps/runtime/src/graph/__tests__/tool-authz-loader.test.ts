@@ -14,8 +14,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createToolAuthzLoader } from "../tool-authz-loader.js";
-import { TOOL_AUTHZ_FILE } from "../tool-authz-loader.js";
+import { createToolAuthzLoader, TOOL_AUTHZ_FILE } from "../tool-authz-loader.js";
 import { createMetrics } from "../../observability/metrics.js";
 import type { RequestContext } from "../../types/monitoring.js";
 
@@ -146,6 +145,52 @@ describe("tool-authz-loader — policy_stale (Req 7.7)", () => {
     expect(loader.hasPolicy).toBe(true);
     expect(loader.policyStale).toBe(false);
     expect(loader.engine.evaluate("any/tool", {}, ctx()).allowed).toBe(true);
+  });
+});
+
+describe("tool-authz-loader — what the policy amounts to", () => {
+  let dir: string;
+  const file = () => path.join(dir, TOOL_AUTHZ_FILE);
+  const write = (content: unknown) =>
+    fs.writeFileSync(file(), typeof content === "string" ? content : JSON.stringify(content));
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "tool-authz-state-"));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("names a missing file, an explicit allow-all, observe mode and a real policy", () => {
+    expect(createToolAuthzLoader(dir).state).toBe("missing");
+    write({ defaultAction: "allow", rules: [] });
+    expect(createToolAuthzLoader(dir).state).toBe("allow_all");
+    write({ ...GOOD_POLICY, mode: "observe" });
+    expect(createToolAuthzLoader(dir).state).toBe("observe");
+    write(GOOD_POLICY);
+    expect(createToolAuthzLoader(dir).state).toBe("enforced");
+    write({ defaultAction: "deny", rules: [] });
+    expect(createToolAuthzLoader(dir).state).toBe("enforced");
+  });
+
+  test("a broken file denies all, or counts as missing when it fails open", () => {
+    write("{ broken");
+    expect(createToolAuthzLoader(dir).state).toBe("stale");
+    expect(createToolAuthzLoader(dir, undefined, { failClosed: false }).state).toBe("missing");
+  });
+
+  test("deleting a required policy keeps it in effect; otherwise it is dropped", () => {
+    for (const required of [true, false]) {
+      write({ defaultAction: "deny", rules: [] });
+      const loader = createToolAuthzLoader(dir, undefined, { required });
+      fs.rmSync(file());
+      loader.reload();
+      expect(loader.state).toBe(required ? "stale" : "missing");
+      expect(loader.engine.active).toBe(required);
+      write(GOOD_POLICY);
+      loader.reload();
+      expect(loader.state).toBe("enforced");
+    }
   });
 });
 

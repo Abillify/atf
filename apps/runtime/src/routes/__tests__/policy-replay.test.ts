@@ -84,6 +84,7 @@ function makeDeps(overrides: Partial<PolicyReplayRouterDeps> = {}) {
     } satisfies CompliancePolicyLoader,
     toolAuthzLoader: {
       engine: createToolAuthzEngine(undefined),
+      state: "missing",
       hasPolicy: false,
       policyStale: false,
       reload() {},
