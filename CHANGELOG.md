@@ -31,7 +31,8 @@ versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBI
 - **Runtime** (PII vault, `PII_VAULT_SCOPE=messages+context`, ADR 0036): tool results and retrieved text
   ignored `PII_DETECTORS` and the `detectors` and `piiTypes` of the flow, and were searched with patterns
   only. Names and places found by `ner` or `remote` reached the model in clear text, and a flow with
-  `detectors: []` was tokenized anyway. Chat messages were not affected.
+  `detectors: []` was tokenized anyway. Chat messages were not affected. Advisory
+  [atf-2026-0007](security/advisories/atf-2026-0007.json), CVSS 5.9 (medium).
 
 ### Fixed
 

@@ -1,0 +1,171 @@
+{
+  "document": {
+    "category": "csaf_security_advisory",
+    "csaf_version": "2.0",
+    "lang": "en",
+    "title": "ATF Runtime: PII vault ignores the configured detectors for tool results and retrieved text",
+    "distribution": {
+      "tlp": {
+        "label": "WHITE",
+        "url": "https://www.first.org/tlp/"
+      }
+    },
+    "publisher": {
+      "category": "vendor",
+      "name": "Abillify Technology GmbH",
+      "namespace": "https://aiperator.dev",
+      "contact_details": "security@abillify.me"
+    },
+    "references": [
+      {
+        "category": "self",
+        "summary": "This advisory",
+        "url": "https://github.com/Abillify/atf/blob/main/security/advisories/atf-2026-0007.json"
+      }
+    ],
+    "notes": [
+      {
+        "category": "summary",
+        "title": "Summary",
+        "text": "With PII_VAULT_SCOPE=messages+context, the PII vault also replaces personal data in tool results and retrieved text. For that text it ignored PII_DETECTORS and the detectors and piiTypes of the flow, and searched with patterns only. Names and places that only the detectors \"ner\" or \"remote\" find reached the model provider in clear text. Chat messages were not affected."
+      }
+    ],
+    "tracking": {
+      "id": "atf-2026-0007",
+      "status": "final",
+      "version": "1.0.0",
+      "initial_release_date": "2026-12-23T19:32:37.000Z",
+      "current_release_date": "2026-12-23T19:32:37.000Z",
+      "revision_history": [
+        {
+          "date": "2026-12-23T19:32:37.000Z",
+          "number": "1.0.0",
+          "summary": "Initial publication."
+        }
+      ],
+      "generator": {
+        "date": "2026-12-23T19:32:37.000Z",
+        "engine": {
+          "name": "ATF advisories",
+          "version": "1.0.0"
+        }
+      }
+    }
+  },
+  "product_tree": {
+    "branches": [
+      {
+        "category": "vendor",
+        "name": "Abillify Technology GmbH",
+        "branches": [
+          {
+            "category": "product_name",
+            "name": "ATF Runtime",
+            "branches": [
+              {
+                "category": "product_version_range",
+                "name": "vers:semver/>=0.26.0|<0.41.2",
+                "product": {
+                  "name": "ATF Runtime from 0.26.0 before 0.41.2",
+                  "product_id": "runtime-affected",
+                  "product_identification_helper": {
+                    "purl": "pkg:oci/atf-runtime?repository_url=ghcr.io/abillify/atf-runtime"
+                  }
+                }
+              },
+              {
+                "category": "product_version",
+                "name": "0.41.2",
+                "product": {
+                  "name": "ATF Runtime 0.41.2",
+                  "product_id": "runtime-fixed",
+                  "product_identification_helper": {
+                    "purl": "pkg:oci/atf-runtime?repository_url=ghcr.io/abillify/atf-runtime&tag=0.41.2"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "vulnerabilities": [
+    {
+      "title": "ATF Runtime: PII vault ignores the configured detectors for tool results and retrieved text",
+      "ids": [
+        {
+          "system_name": "ATF security advisory",
+          "text": "atf-2026-0007"
+        }
+      ],
+      "cwe": {
+        "id": "CWE-212",
+        "name": "Improper Removal of Sensitive Information Before Storage or Transfer"
+      },
+      "notes": [
+        {
+          "category": "description",
+          "title": "Description",
+          "text": "With PII_VAULT_SCOPE=messages+context, the PII vault also replaces personal data in tool results and retrieved text. For that text it ignored PII_DETECTORS and the detectors and piiTypes of the flow, and searched with patterns only. Names and places that only the detectors \"ner\" or \"remote\" find reached the model provider in clear text. Chat messages were not affected."
+        },
+        {
+          "category": "details",
+          "title": "Affected configurations",
+          "text": "Affected are installations with PII_VAULT_ENABLED=true and PII_VAULT_SCOPE=messages+context that use \"ner\" or \"remote\", through PII_DETECTORS or in a flow. The default scope \"messages\" does not process tool results and retrieved text at all, so it is not affected by this fault. PII_DETECTOR_FAIL_MODE=closed does not prevent the problem, because no error occurred. E-mail addresses and other values the patterns find were replaced as intended."
+        },
+        {
+          "category": "other",
+          "title": "Impact",
+          "text": "Personal data that the operator meant to keep from the model provider was disclosed to that provider. The severity rates this disclosure; no access by other parties follows from it."
+        }
+      ],
+      "product_status": {
+        "known_affected": [
+          "runtime-affected"
+        ],
+        "fixed": [
+          "runtime-fixed"
+        ]
+      },
+      "references": [
+        {
+          "category": "external",
+          "summary": "Fix",
+          "url": "https://github.com/Abillify/atf/commit/7eff9a5779fb4277e6afc8eb49220d3736d58f7a"
+        }
+      ],
+      "remediations": [
+        {
+          "category": "vendor_fix",
+          "details": "Upgrade to ATF 0.41.2 or later. There is no setting that applies the configured detectors to this text in earlier versions.",
+          "product_ids": [
+            "runtime-affected"
+          ],
+          "url": "https://github.com/Abillify/atf/releases/tag/v0.41.2"
+        }
+      ],
+      "scores": [
+        {
+          "products": [
+            "runtime-affected"
+          ],
+          "cvss_v3": {
+            "version": "3.1",
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            "baseScore": 5.9,
+            "baseSeverity": "MEDIUM",
+            "attackVector": "NETWORK",
+            "attackComplexity": "HIGH",
+            "privilegesRequired": "NONE",
+            "userInteraction": "NONE",
+            "scope": "UNCHANGED",
+            "confidentialityImpact": "HIGH",
+            "integrityImpact": "NONE",
+            "availabilityImpact": "NONE"
+          }
+        }
+      ]
+    }
+  ]
+}
