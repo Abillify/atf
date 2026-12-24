@@ -18,6 +18,12 @@ releases:
 
 ## [Unreleased]
 
+### Fixed
+
+- **Search**: the v2 revision routes and `PUT /v2/assets/{assetId}` accept a collection that does not
+  exist yet. The batch worker creates it with the first staged batch, but the access check answered
+  404 `COLLECTION_NOT_FOUND` before, so ATF Extract could only fill collections made through v1.
+
 ## [0.42.3] - 2026-12-24
 
 ### Compatible with
