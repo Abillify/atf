@@ -18,6 +18,15 @@ releases:
 
 ## [Unreleased]
 
+### Fixed
+
+- **Extract**: `DELETE /v2/documents/{reference}` and `POST /v1/erasure` also remove the jobs, page
+  checkpoints, upload sessions and source files of a document that was uploaded without a leading
+  slash. Search stores `plan.pdf` as `/plan.pdf` and the job takes that name over, but Extract
+  compared the names literally: the document was deleted in Search while its content stayed in
+  Extract. References that differ only in Unicode composition were affected too. To clean up after
+  earlier deletes, send `POST /v1/erasure` with `scope: "reference"` and the affected references.
+
 ## [0.43.0] - 2026-12-24
 
 ### Compatible with

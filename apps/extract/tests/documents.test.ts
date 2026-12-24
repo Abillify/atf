@@ -443,6 +443,25 @@ describe("DELETE /v2/documents/{reference} · error cases", () => {
     expect(store.peek(otherColl)?.status).toBe("queued");
   });
 
+  it("removes the job that carries the reference as Search stores it", async () => {
+    // Uploaded as "docs/a.pdf", identified by Search as "/docs/a.pdf".
+    const store = createFakeJobStore();
+    const seed = async (id: string, reference: string): Promise<string> => {
+      await store.createJob({ id, reference, source_sha256: "0".repeat(64), collection: "team_a", status: "completed" });
+      return id;
+    };
+    const stored = await seed("00000000-0000-4000-8000-000000000008", "/docs/a.pdf");
+    const other = await seed("00000000-0000-4000-8000-000000000009", "/docs/a.pdf.bak");
+    const base = await buildApp(tokenEnv, { store, searchClient: stubSearchClient() });
+    const res = await request(base)
+      .delete(`/v2/documents/${encodeURIComponent("docs/a.pdf")}`)
+      .set("Authorization", `Bearer ${token}`)
+      .set("X-Collection", "team_a");
+    expect(res.status).toBe(200);
+    expect(store.peek(stored)).toBeUndefined();
+    expect(store.peek(other)?.status).toBe("completed");
+  });
+
   it("cancels jobs even when the Search delete then fails", async () => {
     // Cancel-first is the point: a failing delete must not un-cancel the jobs,
     // or a still-running job would re-create the document behind the retry.

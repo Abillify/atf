@@ -778,4 +778,38 @@ describeIfPg("extract-store · resume hardening on real PostgreSQL", () => {
     expect((await store.getStage("page", { job_id: id, page: 2, stage: "emitted" }))?.status).toBe("pending");
     expect((await store.getStage("page", { job_id: id, page: 2, stage: "vision1" }))?.status).toBe("pending");
   });
+
+  itScoped("finds, cancels and erases a document under every spelling Search treats as the same", async () => {
+    const tag = crypto.randomUUID().slice(0, 8);
+    const digest = (n: number) => `${tag}${String(n).padStart(56, "0")}`;
+    // Search stores references NFC-composed and rooted; the job takes that form over.
+    const cases: Array<[stored: string, requested: string]> = [
+      [`/${tag}/plan.pdf`, `${tag}/plan.pdf`],
+      [`${tag}/early.pdf`, `/${tag}/early.pdf`],
+      [`/${tag}/\u00dcbersicht.pdf`, `${tag}/U\u0308bersicht.pdf`],
+    ];
+    const other = crypto.randomUUID();
+    await store.createJob({ id: other, reference: `/${tag}/plan.pdf.bak`, source_sha256: digest(9), collection: "documents" });
+    for (const [i, [stored, requested]] of cases.entries()) {
+      const id = crypto.randomUUID();
+      await store.createJob({ id, reference: stored, source_sha256: digest(i), collection: "documents" });
+      const uploadId = crypto.randomUUID();
+      await store.createUpload({ upload_id: uploadId, reference: stored });
+
+      expect((await store.listActiveJobsByReference(requested, "documents")).map((r) => r.id)).toEqual([id]);
+      expect(await store.sourceDigestsByReference(requested, "documents")).toEqual([digest(i)]);
+      expect(await store.erasureJobCount({ scope: "reference", references: [requested] })).toBe(1);
+      expect((await store.uploadsByReferences([requested])).map((u) => u.upload_id)).toEqual([uploadId]);
+
+      expect((await store.eraseJobsByReference(requested, "other")).length).toBe(0);
+      expect((await store.eraseJobsByReference(requested, "documents")).map((r) => r.id)).toEqual([id]);
+      expect(await store.eraseUploadsByReferences([requested])).toEqual([uploadId]);
+    }
+    const byErasure = crypto.randomUUID();
+    await store.createJob({ id: byErasure, reference: `/${tag}/plan.pdf`, source_sha256: digest(8), collection: "documents" });
+    expect(
+      (await store.eraseJobs({ scope: "reference", references: [`${tag}/plan.pdf`] })).map((r) => r.id),
+    ).toEqual([byErasure]);
+    expect(await store.getJob(other)).not.toBeNull();
+  });
 });
