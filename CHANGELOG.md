@@ -18,6 +18,14 @@ releases:
 
 ## [Unreleased]
 
+## [0.42.3] - 2026-12-24
+
+### Compatible with
+
+This release runs beside ATF services on `0.42.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
 ### Added
 
 - **Runtime** (PII vault, `PII_VAULT_SCOPE=messages+context`, ADR 0036): a short name in a question is
@@ -4533,7 +4541,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.42.2...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.42.3...HEAD
+[0.42.3]: https://github.com/Abillify/atf/compare/v0.42.2...v0.42.3
 [0.42.2]: https://github.com/Abillify/atf/compare/v0.42.1...v0.42.2
 [0.42.1]: https://github.com/Abillify/atf/compare/v0.42.0...v0.42.1
 [0.42.0]: https://github.com/Abillify/atf/compare/v0.41.2...v0.42.0
