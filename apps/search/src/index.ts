@@ -141,6 +141,7 @@ import {
   createSetCollectionPermissionsHandler,
 } from "./handlers/admin.js";
 import {
+  type CollectionResolver,
   createCollectionAccessMiddleware,
   collectionFromHeader,
   collectionFromQuery,
@@ -1172,13 +1173,24 @@ export function createApp(
     collectionFromQuery,
     { defaultCollection: config.defaultCollection, logger },
   );
+  const collectionFromAssetRequest: CollectionResolver = (req) =>
+    (typeof req.query["collection"] === "string"
+      ? req.query["collection"]
+      : undefined) ?? collectionFromHeader(req);
   const collectionAccessAsset = createCollectionAccessMiddleware(
     postgresClient,
-    (req) =>
-      (typeof req.query["collection"] === "string"
-        ? req.query["collection"]
-        : undefined) ?? collectionFromHeader(req),
+    collectionFromAssetRequest,
     { defaultCollection: config.defaultCollection, logger },
+  );
+  // A figure can arrive before the batch worker created the collection.
+  const collectionAccessAssetWrite = createCollectionAccessMiddleware(
+    postgresClient,
+    collectionFromAssetRequest,
+    {
+      defaultCollection: config.defaultCollection,
+      logger,
+      allowUnknownCollection: true,
+    },
   );
   // POST /v2/citations/check carries the collection in the JSON body (the
   // global express.json parser runs before the routes), falling back to
@@ -1439,21 +1451,24 @@ export function createApp(
 
   // ── v2 revision routes ────────────────────────────────────────────────────
   // Mounted behind the SAME auth / scope / tenant / collection-ACL chain as
-  // /ingest: authMiddleware → authorize(read|write) → collectionAccessHeader
+  // /ingest: authMiddleware → authorize(read|write) → collectionAccessWrite
   // (resolves the collection from X-Collection and loads its ACL into
   // res.locals). The document reference is the URL-encoded :ref path param.
+  // A new collection is no error on any of them: the batch worker creates it
+  // with the first staged batch, when the vector size is known, so it does not
+  // exist yet while the writer creates, stages, polls, commits or aborts.
   app.post(
     "/v2/documents/:ref/revisions",
     authMiddleware,
     authorizeWrite,
-    collectionAccessHeader,
+    collectionAccessWrite,
     revisionHandlers.create,
   );
   app.put(
     "/v2/documents/:ref/revisions/:rev/batches/:seq",
     authMiddleware,
     authorizeWrite,
-    collectionAccessHeader,
+    collectionAccessWrite,
     express.raw({
       type: () => true,
       limit: config.revisionBatchBodyLimit,
@@ -1464,35 +1479,35 @@ export function createApp(
     "/v2/documents/:ref/revisions/:rev",
     authMiddleware,
     authorizeRead,
-    collectionAccessHeader,
+    collectionAccessWrite,
     revisionHandlers.getState,
   );
   app.post(
     "/v2/documents/:ref/revisions/:rev/segments/:n/commit",
     authMiddleware,
     authorizeWrite,
-    collectionAccessHeader,
+    collectionAccessWrite,
     revisionHandlers.commitSegment,
   );
   app.post(
     "/v2/documents/:ref/revisions/:rev/commit",
     authMiddleware,
     authorizeWrite,
-    collectionAccessHeader,
+    collectionAccessWrite,
     revisionHandlers.commit,
   );
   app.post(
     "/v2/documents/:ref/revisions/:rev/heartbeat",
     authMiddleware,
     authorizeWrite,
-    collectionAccessHeader,
+    collectionAccessWrite,
     revisionHandlers.heartbeat,
   );
   app.delete(
     "/v2/documents/:ref/revisions/:rev",
     authMiddleware,
     authorizeDelete,
-    collectionAccessHeader,
+    collectionAccessWrite,
     revisionHandlers.abort,
   );
 
@@ -1522,7 +1537,9 @@ export function createApp(
     "/v2/sources/identify",
     authMiddleware,
     authorizeWrite,
-    collectionAccessHeader,
+    // The claim of the first document precedes the collection; without it a
+    // later copy of that document would not be recognised as a duplicate.
+    collectionAccessWrite,
     documentSourceHandlers.identify,
   );
   app.get(
@@ -1556,7 +1573,7 @@ export function createApp(
     "/v2/assets/:assetId",
     authMiddleware,
     authorizeWrite,
-    collectionAccessAsset,
+    collectionAccessAssetWrite,
     express.raw({
       type: [...V2_ASSET_MIME_TYPES],
       limit: MAX_V2_ASSET_BYTES,
@@ -1604,7 +1621,7 @@ export function createApp(
       "/ingest-file",
       authMiddleware,
       authorizeWrite,
-      collectionAccessHeader,
+      collectionAccessWrite,
       express.raw({
         type: [...CONVERTIBLE_MIME_TYPES],
         limit: config.converter.uploadLimit,

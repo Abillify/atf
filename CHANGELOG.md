@@ -18,6 +18,13 @@ releases:
 
 ## [Unreleased]
 
+### Fixed
+
+- **Search**: the v2 revision routes, `PUT /v2/assets/{assetId}`, `POST /v2/sources/identify` and
+  `POST /ingest-file` accept a collection that does not exist yet. The batch worker creates it with the first staged batch, but the access check answered
+  404 `COLLECTION_NOT_FOUND` before, so ATF Extract could only fill collections made through v1.
+  The first document of a new collection now also counts for duplicate detection.
+
 ## [0.42.3] - 2026-12-24
 
 ### Compatible with
