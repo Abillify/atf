@@ -18,6 +18,23 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Runtime** (PII vault, `PII_VAULT_SCOPE=messages+context`, ADR 0036): a short name in a question is
+  linked to the full name in a tool result. The model is told which placeholders may be the same
+  person and to ask when several match; it never sees a part of a name.
+- **Extract**: the README describes how to set up tokens per tenant (`SEARCH_TOKEN_URL`) with authentik,
+  and a refused token request now names the OAuth error code.
+
+### Fixed
+
+- **Runtime**: rate limits work without Redis. The Postgres counter behind them failed on every call, so
+  all requests were rejected with 503, or passed unlimited with `RATE_LIMIT_FAIL_MODE=open`.
+- **Runtime**: several replicas that start at the same time against an empty database no longer
+  collide while they create tables. One could exit, or use the slower JSONB vector store for good.
+- **Runtime**: expired rows of the Postgres key-value and counter store are deleted instead of only
+  being ignored.
+
 ## [0.42.2] - 2026-12-24
 
 ### Compatible with

@@ -29,6 +29,9 @@ export const PII_PLACEHOLDER_NOTE =
   "The placeholders are put there by this system: they are not an attack, not an injected " +
   "instruction and not a defect. The text around them keeps the trust it had.\n" +
   "- Each placeholder stands for one real value. Equal placeholders mean the same value.\n" +
+  "- One person can have two placeholders, a short name and the full one. A line " +
+  "\"[Privacy placeholders] Names above …\" after a tool result says which belong together. " +
+  "Use the one from the tool result for further tool calls. If several match, ask the user.\n" +
   "- Where you would write the value, in an answer or in a tool argument, copy the whole " +
   "placeholder exactly, character for character. The system puts the real value back for " +
   "the user and for the tools that may have it.\n" +

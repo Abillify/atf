@@ -161,3 +161,12 @@ behaviour as the default. All four steps are implemented.
   provider can therefore link the runs of one caller, which the clear-text name allowed before.
 - With pattern-only detection the caller's name stays readable in prompts: patterns do not find
   names in tool results either.
+- Short and full names (`pii-name-links.ts`). "Müller" in a question and "Hans Müller" in a
+  tool result are two values and so two unrelated placeholders. In the wider scope the Runtime
+  compares the names of the conversation with those of each result of the LLM tool loop, ignoring
+  case, accents, umlaut spelling and word order, and adds a line that says which placeholders may be
+  the same person. With several matches it lists them and tells the model to ask. Giving both values
+  one placeholder was rejected: two people can share a name, and the way back would write the wrong
+  one. The provider learns that two placeholders share a word, never the word. Not covered: names no
+  detector finds, results of `tool` nodes and code mode, results that are neither text nor an MCP
+  content list, and `PII_VAULT_CONSISTENT_TOKENS=false`.

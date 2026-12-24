@@ -34,6 +34,7 @@
  * No `any` at module boundaries.
  */
 
+import { linkNames, nameLinkNote, nameWords, type NamedPlaceholder } from "./pii-name-links.js";
 import crypto from "node:crypto";
 import type { Database } from "../db/database.js";
 import type { SecretCipher } from "./secret-cipher.js";
@@ -668,6 +669,18 @@ export interface PiiVault extends PiiPromptScope {
   detokenize(executionId: string, text: string, tenantId?: string): Promise<string>;
   /** Creates a per-stream incremental detokenizer for the SSE path. */
   createDetokenizeStream(executionId: string, tenantId?: string): DetokenizeStreamHandle;
+  /**
+   * Marks the names tokenized so far as those of the conversation, which
+   * {@link nameNote} looks for in tool results. Called once, after the inbound
+   * messages.
+   */
+  conversationRead(executionId: string): void;
+  /**
+   * What the model should know about the names in `text`, an already tokenized
+   * tool result: which of them may be a name from the conversation written
+   * differently ("Müller" and "Hans Müller"). Carries placeholders only.
+   */
+  nameNote(executionId: string, text: string): string | undefined;
   /** Releases the vault entries for a finished execution. */
   release(executionId: string, tenantId?: string): Promise<void>;
   /** Late-binds the per-flow detector resolver (built after the guardrail policy at bootstrap). */
@@ -776,6 +789,10 @@ class PiiVaultImpl implements PiiVault {
   private readonly coversContext: boolean;
   /** Runs whose flow uses the vault, with the caller's data. */
   private readonly runs = new Map<string, RunIdentity>();
+  /** executionId → token → name, as of the conversation; see {@link conversationRead}. */
+  private readonly askedNames = new Map<string, Map<string, string>>();
+  /** Runs whose inbound messages are being tokenized. */
+  private readonly reading = new Set<string>();
   /** Keys the caller's placeholders, so nobody outside can predict them. */
   private readonly identityKey = crypto.randomBytes(32);
 
@@ -790,9 +807,59 @@ class PiiVaultImpl implements PiiVault {
     this.coversContext = config.coversContext ?? false;
   }
 
+  conversationRead(executionId: string): void {
+    this.reading.delete(executionId);
+    // The prompt states the caller's own name. Only the full one: their first
+    // name alone would match every colleague who shares it.
+    for (const [value, { token, type }] of this.runs.get(executionId)?.byValue ?? []) {
+      if (type === "person" && nameWords(value).size > 1) this.rememberAsked(executionId, token, value);
+    }
+  }
+
+  nameNote(executionId: string, text: string): string | undefined {
+    const asked = this.askedNames.get(executionId);
+    if (asked === undefined || !text.includes(TOKEN_PREFIX)) return undefined;
+    const known = this.namesByToken(executionId);
+    const found = new Map<string, string>();
+    for (const [, token] of text.matchAll(tokenRegex())) {
+      const value = token === undefined ? undefined : known.get(token);
+      if (token !== undefined && value !== undefined) found.set(token, value);
+    }
+    const named = (names: ReadonlyMap<string, string>): NamedPlaceholder[] =>
+      [...names].map(([token, value]) => ({
+        value,
+        placeholder: piiPlaceholder(token, "person", this.typedTokens),
+      }));
+    return nameLinkNote(linkNames(named(asked), named(found)));
+  }
+
+  private rememberAsked(executionId: string, token: string, value: string): void {
+    let names = this.askedNames.get(executionId);
+    if (names === undefined) {
+      names = new Map();
+      this.askedNames.set(executionId, names);
+    }
+    names.set(token, value);
+  }
+
+  /** Every person's name this run has a reusable placeholder for. */
+  private namesByToken(executionId: string): Map<string, string> {
+    const names = new Map<string, string>();
+    const prefix = "person\u0000";
+    for (const [key, token] of this.valueTokens.get(executionId) ?? []) {
+      if (key.startsWith(prefix)) names.set(token, key.slice(prefix.length));
+    }
+    for (const [value, { token, type }] of this.runs.get(executionId)?.byValue ?? []) {
+      if (type === "person") names.set(token, value);
+    }
+    return names;
+  }
+
   beginRun(flowId: string, ctx: RequestContext): void {
     const plan = this.detectorResolver?.resolve(flowId);
     if (plan !== undefined && plan.registry.size() === 0) return;
+    // Without the wider scope no name in a tool result is a placeholder.
+    if (this.coversContext) this.reading.add(ctx.executionId);
     if (!this.coversContext) {
       this.runs.set(ctx.executionId, NO_IDENTITY);
       return;
@@ -1052,6 +1119,9 @@ class PiiVaultImpl implements PiiVault {
       if (m.start < cursor || m.end > text.length || m.end <= m.start) continue;
       const value = text.slice(m.start, m.end);
       const { token, fresh } = this.mintToken(executionId, m.type, value);
+      if (m.type === "person" && this.reading.has(executionId)) {
+        this.rememberAsked(executionId, token, value);
+      }
       out += text.slice(cursor, m.start);
       out += piiPlaceholder(token, m.type, this.typedTokens);
       const entry: PiiVaultEntry = {
@@ -1136,6 +1206,8 @@ class PiiVaultImpl implements PiiVault {
   async release(executionId: string, tenantId?: string): Promise<void> {
     this.valueTokens.delete(executionId);
     this.runs.delete(executionId);
+    this.askedNames.delete(executionId);
+    this.reading.delete(executionId);
     await this.store.clear(executionId, tenantId);
   }
 }

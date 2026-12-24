@@ -1443,7 +1443,10 @@ export async function buildAiTools(
           // stored tool result do not.
           const piiScope = getPiiContextScope();
           if (piiScope !== undefined) {
-            content = await piiScope.tokenizeValue(ctx, content);
+            content = piiScope.withNameNote(
+              ctx,
+              await piiScope.tokenizeValue(ctx, content),
+            );
           }
 
           return content;

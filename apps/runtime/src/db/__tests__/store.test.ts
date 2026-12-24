@@ -239,6 +239,40 @@ describe("PostgresStoreFactory", () => {
   });
 });
 
+describe("PostgresStoreFactory without a usable database", () => {
+  test("creating a store never raises an unhandled rejection; using it reports the error", async () => {
+    const { PostgresStoreFactory, resetPostgresStoreInit } = require("../store/postgres-store.js");
+    resetPostgresStoreInit();
+    let broken = true;
+    const fakeDb = {
+      query: async () => {
+        if (broken) throw new Error("no tables");
+        return [];
+      },
+      close: async () => {},
+      withOperator: async <T>(cb: (db: unknown) => Promise<T>) => cb(fakeDb),
+    };
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => void unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const factory: StoreFactory = new PostgresStoreFactory({ db: fakeDb });
+      const store = factory.keyValue<string, string>("ns");
+      const counter = factory.counter<string>("ns");
+      await Bun.sleep(10);
+      expect(unhandled).toEqual([]);
+      await expect(store.get("k")).rejects.toThrow("no tables");
+      await expect(counter.incr("k", 1, 1000)).rejects.toThrow("no tables");
+      // The next use tries again.
+      broken = false;
+      expect(await store.get("k")).toBeUndefined();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      resetPostgresStoreInit();
+    }
+  });
+});
+
 // ---------------------------------------------------------------------------
 // RedisStore / RedisCounterStore — behavioural tests with a mock RedisClient
 // ---------------------------------------------------------------------------

@@ -51,6 +51,15 @@ afterEach(() => {
 });
 
 describe("tenant tokens", () => {
+  it("names the OAuth error code of a refusal, and nothing else from the body", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json(400, { error: "invalid_target", error_description: "geheim" })));
+    await expect(createTenantSearchAuthorization(TOKENS)("a")).rejects.toThrow(/HTTP 400 \(invalid_target\)$/);
+    vi.stubGlobal("fetch", vi.fn(async () => json(400, { error: "geheim" })));
+    await expect(createTenantSearchAuthorization(TOKENS)("a")).rejects.toThrow(/HTTP 400$/);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("null", { status: 400 })));
+    await expect(createTenantSearchAuthorization(TOKENS)("a")).rejects.toThrow(/HTTP 400$/);
+  });
+
   it("exchanges the service account token once per tenant and renews it before expiry", async () => {
     const { requests, fetchMock } = identityProvider();
     let now = 0;

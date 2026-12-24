@@ -656,6 +656,9 @@ for their data. Only the request-scoped mapping is stored, encrypted, for restor
   [ADR 0036](adr/0036-pii-vault-typed-tokens-and-tool-boundary.md)). Reuse never crosses
   executions or tenants. Both the typed and the older untyped form are restored in the response,
   and only the 16-hex id selects the stored value — a garbled type tag cannot redirect it.
+- **Short and full names.** With `PII_VAULT_SCOPE=messages+context`, "Müller" in a question is linked
+  to "Hans Müller" in a tool result: the model is told which placeholders may be the same person, and
+  to ask when several match. It never sees a part of a name.
 - **Tool boundary.** Tools receive placeholders by default. For tools listed in
   `PII_VAULT_DETOKENIZE_TOOLS` (same patterns as `APPROVAL_REQUIRE_TOOLS`) the real values are
   put back into the arguments immediately before the call, after egress DLP, taint and approval

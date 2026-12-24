@@ -66,6 +66,17 @@ const REQUEST_TIMEOUT_MS = 10_000;
 /** Bounds the cache of an installation with very many tenants. */
 const MAX_CACHED_TENANTS = 1_000;
 
+/** Token endpoint errors of RFC 6749 §5.2 and RFC 8693 §2.2.2. */
+const OAUTH_ERRORS: ReadonlySet<string> = new Set([
+  "invalid_request",
+  "invalid_client",
+  "invalid_grant",
+  "unauthorized_client",
+  "unsupported_grant_type",
+  "invalid_scope",
+  "invalid_target",
+]);
+
 interface Token {
   value: string;
   renewAt: number;
@@ -113,9 +124,13 @@ export function createTenantSearchAuthorization(
       );
     }
     if (!response.ok) {
-      // The body may echo request fields; only the status is reported.
+      // The body may echo request fields; only the status and a registered
+      // OAuth error code are reported.
+      const refusal = (await response.json().catch(() => null)) as { error?: unknown } | null;
+      const code = refusal?.error;
+      const reason = typeof code === "string" && OAUTH_ERRORS.has(code) ? ` (${code})` : "";
       throw new SearchCredentialError(
-        `The token endpoint refused the ${what} with HTTP ${response.status}`,
+        `The token endpoint refused the ${what} with HTTP ${response.status}${reason}`,
         response.status >= 500 || response.status === 429,
       );
     }
