@@ -18,6 +18,31 @@ releases:
 
 ## [Unreleased]
 
+## [0.42.3] - 2026-12-24
+
+### Compatible with
+
+This release runs beside ATF services on `0.42.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
+### Added
+
+- **Runtime** (PII vault, `PII_VAULT_SCOPE=messages+context`, ADR 0036): a short name in a question is
+  linked to the full name in a tool result. The model is told which placeholders may be the same
+  person and to ask when several match; it never sees a part of a name.
+- **Extract**: the README describes how to set up tokens per tenant (`SEARCH_TOKEN_URL`) with authentik,
+  and a refused token request now names the OAuth error code.
+
+### Fixed
+
+- **Runtime**: rate limits work without Redis. The Postgres counter behind them failed on every call, so
+  all requests were rejected with 503, or passed unlimited with `RATE_LIMIT_FAIL_MODE=open`.
+- **Runtime**: several replicas that start at the same time against an empty database no longer
+  collide while they create tables. One could exit, or use the slower JSONB vector store for good.
+- **Runtime**: expired rows of the Postgres key-value and counter store are deleted instead of only
+  being ignored.
+
 ## [0.42.2] - 2026-12-24
 
 ### Compatible with
@@ -4516,7 +4541,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.42.2...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.42.3...HEAD
+[0.42.3]: https://github.com/Abillify/atf/compare/v0.42.2...v0.42.3
 [0.42.2]: https://github.com/Abillify/atf/compare/v0.42.1...v0.42.2
 [0.42.1]: https://github.com/Abillify/atf/compare/v0.42.0...v0.42.1
 [0.42.0]: https://github.com/Abillify/atf/compare/v0.41.2...v0.42.0

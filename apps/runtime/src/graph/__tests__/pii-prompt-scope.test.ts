@@ -28,6 +28,7 @@ import { findPiiMatches } from "../output-guardrails.js";
 
 const CALLER = "Musterfrau Erika";
 const COLLEAGUE = "Beispiel Max";
+const COLLEAGUE_SHORT = "Beispiel";
 const NOTE_TITLE = "[Privacy placeholders]";
 const PERSON = /\[\[PII:PERSON:[a-f0-9]{16}\]\]/;
 
@@ -61,10 +62,9 @@ function newVault(detectors: readonly string[] = ["regex", "ner"], coversContext
             priority: 10,
             detect: async (text) => {
               if (name === "regex") return findPiiMatches(text);
-              const start = text.indexOf(COLLEAGUE);
-              return start < 0
-                ? []
-                : [{ start, end: start + COLLEAGUE.length, type: "person", value: COLLEAGUE }];
+              const value = text.includes(COLLEAGUE) ? COLLEAGUE : COLLEAGUE_SHORT;
+              const start = text.indexOf(value);
+              return start < 0 ? [] : [{ start, end: start + value.length, type: "person", value }];
             },
           });
         }
@@ -122,14 +122,18 @@ describe("booking time off for oneself", () => {
     },
   });
 
-  /** Reads the list, books for the user of the system prompt if listed, then confirms. */
+  /**
+   * Reads the list, books for the person a note under it points to, else for
+   * the user of the system prompt if listed, then confirms.
+   */
   function model(prompts: string[]): MockLanguageModelV3 {
     return new MockLanguageModelV3({
       doStream: async (options: LanguageModelV3CallOptions) => {
         prompts.push(JSON.stringify(options.prompt));
         const system = String(options.prompt.find((m) => m.role === "system")?.content);
-        const self = /Current user: (.*)/.exec(system)?.[1] ?? "";
         const results = options.prompt.filter((m) => m.role === "tool");
+        const linked = /matches (\[\[PII:PERSON:[a-f0-9]{16}\]\])/.exec(JSON.stringify(results))?.[1];
+        const self = linked ?? /Current user: (.*)/.exec(system)?.[1] ?? "";
         const toolName = (suffix: string): string =>
           options.tools?.find((t) => t.name.endsWith(suffix))?.name ?? "missing";
         if (results.length === 0) {
@@ -156,7 +160,10 @@ describe("booking time off for oneself", () => {
     });
   }
 
-  test("the caller is found in the list, the tool gets the name, the model never does", async () => {
+  test.each([
+    ["the caller", "Book Monday off for me", CALLER],
+    ["a colleague named by the surname only", `Book Monday off for ${COLLEAGUE_SHORT}`, COLLEAGUE],
+  ])("%s is found in the list, the tool gets the name, the model never does", async (_who, question, person) => {
     const vault = newVault();
     setPiiContextScope(createPiiContextScope(vault));
     setPiiPromptScope(vault);
@@ -197,7 +204,7 @@ describe("booking time off for oneself", () => {
     let answer = "";
     await engine.executeFlow(
       flow.id,
-      [{ role: "user", content: "Book Monday off for me" }],
+      [{ role: "user", content: question }],
       context("exec-hr"),
       async (chunk) => {
         answer += chunk.choices[0]?.delta?.content ?? "";
@@ -205,14 +212,14 @@ describe("booking time off for oneself", () => {
       async () => {},
     );
 
-    expect(answer).toContain(`Booked for ${CALLER}.`);
+    expect(answer).toContain(`Booked for ${person}.`);
     expect(calls.map((c) => c.tool)).toEqual(["employees", "vacation_create"]);
-    expect(calls[1]?.args).toMatchObject({ name: CALLER });
+    expect(calls[1]?.args).toMatchObject({ name: person });
     expect(prompts).toHaveLength(3);
     for (const prompt of prompts) {
       expect(prompt).toContain(NOTE_TITLE);
       expect(prompt).not.toContain(CALLER);
-      expect(prompt).not.toContain(COLLEAGUE);
+      expect(prompt).not.toContain(COLLEAGUE_SHORT);
     }
   });
 });

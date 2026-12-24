@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
+import { withSchemaLock } from "../db/schema-lock.js";
 import type { Database } from "../db/database.js";
 import type { Logger } from "../observability/logger.js";
 import { createRedisClient, type RedisClientLike } from "../util/redis-client.js";
@@ -212,12 +213,17 @@ export class PostgresInvocationLedger<T = unknown> implements InvocationLedgerSt
   private initialized?: Promise<void>;
   constructor(private readonly db: Database, private readonly now = () => Date.now()) {}
   private init(): Promise<void> {
-    this.initialized ??= this.db.query(`CREATE TABLE IF NOT EXISTS invocation_ledger (
-      invocation_id TEXT PRIMARY KEY, record JSONB NOT NULL, updated_at BIGINT NOT NULL
-    )`)
+    this.initialized ??= withSchemaLock(this.db, async (connection) => {
+      await connection.query(`CREATE TABLE IF NOT EXISTS invocation_ledger (
+        invocation_id TEXT PRIMARY KEY, record JSONB NOT NULL, updated_at BIGINT NOT NULL
+      )`);
       // Records written before the `::text::jsonb` fix are string scalars.
-      .then(() => this.db.query(repairStringScalarJsonSql("invocation_ledger", "record")))
-      .then(() => undefined);
+      await connection.query(repairStringScalarJsonSql("invocation_ledger", "record"));
+    }).catch((err: unknown) => {
+      // The next call tries again instead of failing for the life of the process.
+      this.initialized = undefined;
+      throw err;
+    });
     return this.initialized;
   }
   async claim(input: InvocationClaimInput): Promise<InvocationClaim<T>> {

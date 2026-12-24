@@ -287,6 +287,19 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run --filter ${{ matrix.workspace }} test
 
+      # These skip themselves without DATABASE_URL. The suite above must not see
+      # it: config tests would read it as the configured database. A database of
+      # their own, because the migrations make audit_log append-only, and the
+      # audit tests in the coverage run below empty that table.
+      - name: Runtime against Postgres
+        if: matrix.workspace == '@atf/runtime'
+        working-directory: apps/runtime
+        env:
+          DATABASE_URL: postgres://atf:atf-ci-only@127.0.0.1:5432/atf_runtime
+        run: |
+          psql "$TEST_POSTGRES_URL" -c 'CREATE DATABASE atf_runtime'
+          bun test src/db/__tests__/pg-integration.test.ts src/db/__tests__/first-start.pg.test.ts src/graph/__tests__/cluster-limits.integration.test.ts
+
       # Req 13.7: per-file coverage gate for the security-critical runtime
       # modules (auth middleware, audit log, PII vault, tool authorization,
       # production readiness gate). Bun cannot report branch coverage, so the

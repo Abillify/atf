@@ -29,6 +29,7 @@
  * No `any` at module boundaries.
  */
 
+import { withSchemaLock } from "../db/schema-lock.js";
 import crypto from "node:crypto";
 import { QueueFullError } from "./semaphore.js";
 import { safeSqlIdentifier } from "../db/sql-identifier.js";
@@ -406,7 +407,7 @@ export function createConcurrencyLimiterFromFactory(
 // Validated through the central identifier whitelist (Req 7.10) — the name is
 // an internal constant, but it is interpolated into DDL/DML, so it must match
 // the safe-identifier shape. Fails fast at module load if it ever does not.
-const PG_SEMAPHORE_TABLE = safeSqlIdentifier(
+export const PG_SEMAPHORE_TABLE = safeSqlIdentifier(
   "distributed_semaphore",
   "semaphore table name",
 );
@@ -441,8 +442,8 @@ export class PostgresConcurrencyLimiter implements DistributedConcurrencyLimiter
 
   private async ensureTable(): Promise<void> {
     if (this.initPromise === undefined) {
-      this.initPromise = this.db
-        .query(
+      this.initPromise = withSchemaLock(this.db, (connection) =>
+        connection.query(
           `
         CREATE TABLE IF NOT EXISTS ${PG_SEMAPHORE_TABLE} (
           token TEXT PRIMARY KEY,
@@ -450,7 +451,8 @@ export class PostgresConcurrencyLimiter implements DistributedConcurrencyLimiter
           expires_at TIMESTAMPTZ NOT NULL
         )
       `,
-        )
+        ),
+      )
         .then(() => {})
         .catch((err) => {
           this.logger?.warn(

@@ -25,6 +25,7 @@
  * No `any` at module boundaries.
  */
 
+import { withSchemaLock } from "../db/schema-lock.js";
 import { cosineSimilarity } from "./semantic-cache.js";
 import type { Database } from "../db/database.js";
 import { safeSqlIdentifier } from "../db/sql-identifier.js";
@@ -388,16 +389,22 @@ export class PgVectorStore implements VectorStore {
 
   /** Idempotent, single-flight schema provisioning + capability detection. */
   private ensureReady(): Promise<void> {
-    if (this.ready === undefined) this.ready = this.provision();
+    this.ready ??= withSchemaLock(this.db, (connection) => this.provision(connection)).catch(
+      (err: unknown) => {
+        // The next call tries again instead of failing for the life of the process.
+        this.ready = undefined;
+        throw err;
+      },
+    );
     return this.ready;
   }
 
-  private async provision(): Promise<void> {
+  private async provision(db: Database): Promise<void> {
     // Try to enable pgvector. CREATE EXTENSION fails when the extension is not
     // installed on the server OR the role lacks privilege — either way we fall
     // back to the JSONB path rather than failing.
     try {
-      await this.db.query("CREATE EXTENSION IF NOT EXISTS vector");
+      await db.query("CREATE EXTENSION IF NOT EXISTS vector");
       this.usePgvector = true;
     } catch {
       this.usePgvector = false;
@@ -407,7 +414,7 @@ export class PgVectorStore implements VectorStore {
     }
 
     const embeddingCol = this.usePgvector ? "vector" : "JSONB";
-    await this.db.query(
+    await db.query(
       `CREATE TABLE IF NOT EXISTS ${this.table} (
          collection TEXT NOT NULL,
          id         TEXT NOT NULL,
@@ -418,7 +425,7 @@ export class PgVectorStore implements VectorStore {
          PRIMARY KEY (collection, id)
        )`,
     );
-    await this.db.query(
+    await db.query(
       `CREATE INDEX IF NOT EXISTS ${this.table}_collection_idx
          ON ${this.table} (collection)`,
     );

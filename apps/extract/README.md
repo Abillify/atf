@@ -321,6 +321,28 @@ the request is intersected with the caller's own identity. A service token witho
 identity has nothing to narrow to, so a requested list is discarded and the document is
 tenant-wide.
 
+**One Extract, many tenants.** `SEARCH_TOKEN` is one static bearer and so one Search tenant. With
+`SEARCH_TOKEN_URL` Extract asks the identity provider for a short-lived token per tenant instead:
+client credentials first, then an RFC 8693 token exchange that names the tenant in
+`SEARCH_TOKEN_TENANT_PARAM`. Search reads the tenant from the verified token only. Checked against
+authentik 2026.8 with this setup:
+
+1. A confidential OAuth2 provider for Extract (`SEARCH_TOKEN_CLIENT_ID`) with the grant types client
+   credentials and token exchange, and itself in its list of federated providers: it has to accept
+   its own token as the subject token.
+2. A provider for Search (`SEARCH_TOKEN_AUDIENCE`) that federates with the first one. Both need an
+   application. Search trusts it in `API_OIDC_ISSUERS`.
+3. A scope mapping on the Search provider that puts the form field into the tenant claim. Whoever
+   may exchange can name any tenant, so federate this provider with Extract's client only, and
+   return the claim only for the exchange:
+
+   ```python
+   form = request.http_request.POST
+   if not form.get("grant_type", "").endswith("token-exchange") or not form.get("tenant"):
+       return {}
+   return {"tenant_id": form["tenant"], "scope": "vectorsearch.write"}
+   ```
+
 The emitter streams staged pages to Search's revision API in batches of
 `EMIT_BATCH_PAGES`, uploads assets with `ASSET_UPLOAD_CONCURRENCY` and reconciles against
 the revision state on resume, so nothing is sent twice or lost. It needs `SEARCH_URL`;

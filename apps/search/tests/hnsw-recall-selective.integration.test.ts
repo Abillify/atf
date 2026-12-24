@@ -39,6 +39,12 @@ const describeIfPg = CONNECTION ? describe : describe.skip;
 
 const VECTOR_SIZE = 64;
 const TOP_K = 20;
+/**
+ * Queries the recall is averaged over. The vectors differ per run and the index
+ * is built with random levels, so a single query can miss two of its 20 neighbors
+ * although the recall as such is above the target.
+ */
+const QUERIES = 50;
 /** Visible-tenant rows; the ACL test halves visibility again via allowed_users. */
 const TARGET_ROWS = 1_000;
 /** Noise rows in a foreign tenant → makes the tenant filter ~4.7 % selective. */
@@ -112,15 +118,20 @@ interface Row {
 	users: string[];
 }
 
-const QUERY_VECTOR = randomVector(mulberry32(seedFrom(`${STAMP}:query`)));
+const queryRand = mulberry32(seedFrom(`${STAMP}:query`));
+const QUERY_VECTORS = Array.from({ length: QUERIES }, () =>
+	randomVector(queryRand),
+);
 
 /** Brute-force exact top-K (cosine) over all visible rows. */
-function exactTopK(rows: readonly Row[], k: number): string[] {
-	return [...rows]
-		.sort(
-			(a, b) =>
-				cosine(b.vector, QUERY_VECTOR) - cosine(a.vector, QUERY_VECTOR),
-		)
+function exactTopK(
+	rows: readonly Row[],
+	query: readonly number[],
+	k: number,
+): string[] {
+	return rows
+		.map((r) => ({ reference: r.reference, score: cosine(r.vector, query) }))
+		.sort((a, b) => b.score - a.score)
 		.slice(0, k)
 		.map((r) => r.reference);
 }
@@ -221,7 +232,7 @@ describeIfPg("Recall unter selektivem Filter · iterativer Scan (real postgres)"
 				 WHERE tenant_id = $1 AND is_latest = TRUE
 				 ORDER BY (vector <=> $2::vector) ASC, id ASC
 				 LIMIT $3`,
-				[TENANT_VISIBLE, JSON.stringify(QUERY_VECTOR), TOP_K],
+				[TENANT_VISIBLE, JSON.stringify(QUERY_VECTORS[0]), TOP_K],
 			);
 			await client.query("COMMIT");
 			const planText = JSON.stringify(res.rows);
@@ -235,20 +246,24 @@ describeIfPg("Recall unter selektivem Filter · iterativer Scan (real postgres)"
 		}
 	}
 
+	/** Mean recall@TOP_K over all query vectors. */
 	async function recallOf(scope: AccessScope, visible: Row[]): Promise<number> {
-		const res = await pg.search(
-			"recall test",
-			QUERY_VECTOR,
-			TOP_K,
-			collection,
-			scope,
-			undefined,
-			false, // dense: no hybrid, no FTS
-		);
-		if (!res.ok) throw new Error(`search fehlgeschlagen: ${JSON.stringify(res.error)}`);
-		const exact = new Set(exactTopK(visible, TOP_K));
-		const hits = res.result.filter((r) => exact.has(r.reference)).length;
-		return hits / TOP_K;
+		let hits = 0;
+		for (const query of QUERY_VECTORS) {
+			const res = await pg.search(
+				"recall test",
+				query,
+				TOP_K,
+				collection,
+				scope,
+				undefined,
+				false, // dense: no hybrid, no FTS
+			);
+			if (!res.ok) throw new Error(`search fehlgeschlagen: ${JSON.stringify(res.error)}`);
+			const exact = new Set(exactTopK(visible, query, TOP_K));
+			hits += res.result.filter((r) => exact.has(r.reference)).length;
+		}
+		return hits / (TOP_K * QUERIES);
 	}
 
 	it("uses the HNSW index for the dense search (no seq scan)", async () => {
@@ -260,7 +275,6 @@ describeIfPg("Recall unter selektivem Filter · iterativer Scan (real postgres)"
 		// including ACL-protected ones); the tenant filter is the only selector here.
 		const visible = targetRows;
 		const recall = await recallOf({ ...userScope(TENANT_VISIBLE), service: true }, visible);
-		// 95 % of TOP_K = 20 → at least 19 of the true top 20.
 		expect(recall).toBeGreaterThanOrEqual(0.95);
 	}, 120_000);
 

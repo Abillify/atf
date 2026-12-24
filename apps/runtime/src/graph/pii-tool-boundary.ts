@@ -177,6 +177,8 @@ export interface PiiTokenizer extends PiiDetokenizer {
     text: string,
     flowId?: string,
   ): Promise<string>;
+  /** See `PiiVault.nameNote`. */
+  nameNote?(executionId: string, text: string): string | undefined;
 }
 
 export interface PiiContextScope {
@@ -190,6 +192,13 @@ export interface PiiContextScope {
     ctx: { executionId: string; clientId?: string; flowId?: string },
     value: T,
   ): Promise<T>;
+  /**
+   * `content`, a tokenized tool result the model is about to read, with a note
+   * on the names in it that may be a name from the conversation. The SAME value
+   * comes back when there is nothing to say or no place to say it: only text
+   * and MCP content lists can take a note without changing their data.
+   */
+  withNameNote<T>(ctx: { executionId: string }, content: T): T;
   /**
    * The inverse for values that go to the CALLER rather than the model —
    * citations built from an already tokenized result — so the sources list a
@@ -214,6 +223,18 @@ export function createPiiContextScope(vault: PiiTokenizer): PiiContextScope {
         (text) => text.length >= MIN_TOKENIZE_LENGTH,
       );
       return mapped as T;
+    },
+    withNameNote<T>(ctx: { executionId: string }, content: T): T {
+      if (typeof content === "string") {
+        const note = vault.nameNote?.(ctx.executionId, content);
+        return (note === undefined ? content : `${content}\n\n${note}`) as T;
+      }
+      if (!Array.isArray(content) || content.length === 0) return content;
+      const parts = content as Array<{ type?: unknown; text?: unknown } | null>;
+      if (!parts.every((part) => part !== null && typeof part?.type === "string")) return content;
+      const text = parts.map((part) => (typeof part?.text === "string" ? part.text : "")).join("\n");
+      const note = vault.nameNote?.(ctx.executionId, text);
+      return (note === undefined ? content : [...parts, { type: "text", text: note }]) as T;
     },
     async restoreValue<T>(ctx: { executionId: string; clientId?: string }, value: T): Promise<T> {
       const mapped = await mapStrings(

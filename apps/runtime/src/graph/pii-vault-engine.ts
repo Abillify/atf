@@ -301,6 +301,7 @@ export function withPiiVault(
           numbers,
           multimodal,
         );
+        vault.conversationRead(executionId);
       } catch (err) {
         // The run ends here, so nothing else would drop what it stored.
         await vault.release(executionId, tenantId);
