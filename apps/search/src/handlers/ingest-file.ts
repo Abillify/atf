@@ -255,8 +255,10 @@ export function createIngestFileHandler(
     tenantId: string | undefined,
     signal: AbortSignal,
     aborted: () => boolean,
+    resolvedCollection: string | undefined,
   ): Promise<{ jobId: string; status: string; collection?: string }> {
-    const collection = readHeader(req, "x-collection")?.trim();
+    // The collection the access check resolved, so Extract does not fall back to its own default.
+    const collection = resolvedCollection ?? readHeader(req, "x-collection")?.trim();
     const jobBody: Record<string, unknown> = {
       reference,
       sourceSha256,
@@ -361,6 +363,7 @@ export function createIngestFileHandler(
           tenantId,
           controller.signal,
           isAborted,
+          (res.locals as { resolvedCollection?: string }).resolvedCollection,
         );
 
         log.info(

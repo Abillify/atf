@@ -22,6 +22,7 @@ import type { SummaryClient } from "../summary-client.js";
 import { getUsageContext } from "../usage-context.js";
 import { aclForMutation } from "../access-scope.js";
 import { readHeader } from "../header-utils.js";
+import { requestCollection } from "./collection-access.js";
 import { parseRfc3339DateTime } from "../rfc3339.js";
 
 export interface BatchDocument {
@@ -115,7 +116,7 @@ export function createIngestBatchHandler(
       const sharedMetadata: Metadata =
         (res.locals as { metadata?: Metadata }).metadata ?? {};
 
-      const parsed = parseIngestHeaders(req, defaults);
+      const parsed = parseIngestHeaders(req, defaults, requestCollection(req, res));
       if (parsed.validationError) {
         res.status(400).json({ error: parsed.validationError });
         return;

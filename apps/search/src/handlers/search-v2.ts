@@ -86,6 +86,7 @@ import {
 } from "../expansion.js";
 import type { TokenCounter } from "../token-counter.js";
 import { readHeader } from "../header-utils.js";
+import { requestCollection } from "./collection-access.js";
 import { clampQuery, DEFAULT_MAX_QUERY_CHARS } from "../query-limits.js";
 import { parseRfc3339DateTime } from "../rfc3339.js";
 import { responseTrustLabelsWithScores } from "../content-trust.js";
@@ -447,7 +448,7 @@ export function createSearchV2Handler(
         unitFilter.unitType = granularity;
       }
 
-      const collection = readHeader(req, "x-collection") || "documents";
+      const collection = requestCollection(req, res);
       // Temporal scope, exactly as on /search: `X-Valid-At` (RFC 3339 with
       // offset) selects the version valid at that instant for the candidate
       // query and for the expansion.

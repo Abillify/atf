@@ -8,6 +8,7 @@ import type { SparseEmbeddingClient } from "../sparse-embedding-client.js";
 import type { PostgresClient } from "../postgres-client.js";
 import { normalizeMetadata, type Metadata } from "../metadata.js";
 import { readHeader } from "../header-utils.js";
+import { requestCollection } from "./collection-access.js";
 import {
   buildJobsForDocument,
   embedJobsWithLateChunking,
@@ -106,7 +107,7 @@ export function createIngestHandler(
             .filter(Boolean)
         : [];
 
-      const parsed = parseIngestHeaders(req, defaults);
+      const parsed = parseIngestHeaders(req, defaults, requestCollection(req, res));
       if (parsed.validationError) {
         res.status(400).json({ error: parsed.validationError });
         return;

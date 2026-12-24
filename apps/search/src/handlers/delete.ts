@@ -7,6 +7,7 @@ import type { PostgresClient } from "../postgres-client.js";
 import type { Metadata } from "../metadata.js";
 import { buildPostgresFilter } from "./search.js";
 import { readHeader } from "../header-utils.js";
+import { requestCollection } from "./collection-access.js";
 import { emitActivity } from "../activity-emitter.js";
 import { accessScopeForRequest } from "../access-scope.js";
 import { newActivityId } from "./activity-stream.js";
@@ -21,7 +22,7 @@ export function createDeleteHandler(
       const metadata: Metadata =
         (res.locals as { metadata?: Metadata }).metadata ?? {};
 
-      const collectionRaw = readHeader(req, "x-collection") || "documents";
+      const collectionRaw = requestCollection(req, res);
 
       // X-Reference: delete by exact document reference (removes all versions of that base_ref).
       const reference = readHeader(req, "x-reference");
