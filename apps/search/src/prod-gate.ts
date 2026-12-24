@@ -304,9 +304,13 @@ export function checkProductionReadiness(
         "CONVERTER_URL must be https in production; the request body is the complete document.",
       );
     }
-    if (config.converter.token === null) {
+    const tokenUrl = config.converter.tenantTokens?.url;
+    if (isProd && tokenUrl !== undefined && !tokenUrl.startsWith("https://")) {
+      fatal.push("CONVERTER_TOKEN_URL must be https in production; the request carries credentials.");
+    }
+    if (config.converter.token === null && tokenUrl === undefined) {
       flag(
-        "CONVERTER_URL is configured without CONVERTER_TOKEN — uploads would be sent to the " +
+        "CONVERTER_URL is configured without CONVERTER_TOKEN or CONVERTER_TOKEN_URL — uploads would be sent to the " +
           "converter unauthenticated, which either fails or means the converter is open to " +
           "anyone who can reach it.",
       );

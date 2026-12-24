@@ -18,12 +18,22 @@ releases:
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-24
+
+### Compatible with
+
+This release runs beside ATF services on `0.43.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)), so upgrade all services
+of an installation together. Contract wire versions and the per-pair verdicts are in
+[docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). Before upgrading, read the
+[0.42 → 0.43 section](docs/UPGRADE.md#042--043-the-deprecated-options-are-removed) and run `atf-doctor`.
+
 ### Removed
 
 - **Breaking** (all services): every option on the deprecation list is gone, earlier than the 1.0.0
   announced for it. A service that still finds one of these settings stops at startup and names the
   replacement; `atf-doctor` of this release reports it before the upgrade. Steps in
-  [UPGRADE.md](docs/UPGRADE.md#unreleased-the-deprecated-options-are-removed).
+  [UPGRADE.md](docs/UPGRADE.md#042--043-the-deprecated-options-are-removed).
   - Runtime: `PROFILE`, `TRANSACTION_SIGNING_ALG=HS256`, transaction tokens signed with
     `AGENT_TRANSACTION_SECRET`, the pre-1.0 spelling of the `X-Tenant-Id` header, and the implicit
     default of `ragProfiles.authoritativeTagField`.
@@ -37,6 +47,21 @@ releases:
 
 - **Gate**: without `MCPGATE_APPROVAL_SIGNING_KEY`, a Gate outside production signs approval tokens
   with a key it generates at startup. Production still requires a configured key.
+
+### Added
+
+- **Search**: with `CONVERTER_TOKEN_URL` Search requests a short-lived token for the tenant of each file
+  upload and zoom render at Extract (client credentials, then RFC 8693 token exchange) instead of
+  sending the static `CONVERTER_TOKEN`. Extract already does this towards Search. The shared client is
+  now part of `@atf/security-kit` 1.5.0.
+
+### Fixed
+
+- **Search**: the v2 revision routes, `PUT /v2/assets/{assetId}`, `POST /v2/sources/identify` and
+  `POST /ingest-file` accept a collection that does not exist yet. The batch worker creates it with
+  the first staged batch, but the access check answered 404 `COLLECTION_NOT_FOUND` before, so ATF
+  Extract could only fill collections made through v1.
+  The first document of a new collection now also counts for duplicate detection.
 
 ## [0.42.3] - 2026-12-24
 

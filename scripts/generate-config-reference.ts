@@ -844,6 +844,17 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
     "SECURITY: `true`/`1` refuses transaction tokens without a sender constraint — every token must carry the mTLS `cnf.x5t#S256` or the DPoP `cnf.jkt` confirmation (ADR 0070). Requires TRANSACTION_ENFORCEMENT; default false",
   "Search:CONVERTER_TOKEN":
     "SECRET. Bearer token Search sends to the document converter (Extract) on `/ingest-file`",
+  "Search:CONVERTER_TOKEN_URL":
+    "Token endpoint of the identity provider. When set, Search requests an Extract token for the tenant of each upload and render (client credentials, then RFC 8693 token exchange) instead of sending `CONVERTER_TOKEN`",
+  "Search:CONVERTER_TOKEN_CLIENT_ID": "OAuth client that requests the tenant tokens",
+  "Search:CONVERTER_TOKEN_CLIENT_SECRET": "SECRET. Secret of the OAuth client that requests the tenant tokens",
+  "Search:CONVERTER_TOKEN_USERNAME": "Service account of the client-credentials grant, if the provider needs one",
+  "Search:CONVERTER_TOKEN_PASSWORD": "SECRET. Password of the service account of the client-credentials grant",
+  "Search:CONVERTER_TOKEN_AUDIENCE": "Audience of the exchanged token; Extract must accept it",
+  "Search:CONVERTER_TOKEN_SCOPES": "Comma-separated scopes of the exchanged token",
+  "Search:CONVERTER_TOKEN_TENANT_PARAM": "Form field of the token exchange that names the tenant",
+  "Search:CONVERTER_TOKEN_PUBLIC_HOST":
+    "Public host of the issuer, sent as `X-Forwarded-Host` when `CONVERTER_TOKEN_URL` is an internal address",
   "Search:CONVERTER_CA_CERT_FILE":
     "CA bundle (PEM) for verifying the converter's TLS certificate",
   // Extract

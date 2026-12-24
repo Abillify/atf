@@ -16,13 +16,13 @@
 
 import { PAGE_LABELS, type PageLabel } from "@atf/extract-contract/v1";
 import { figureKindSchema, type FigureKind } from "@atf/extract-contract/v2";
-import type { SearchTokenConfig } from "./search-credentials.js";
 import {
   materializeSecrets,
   parseAllowedSpiffeIds,
   resolveOperationalProfile,
   type OperationalProfile,
   type ServerTlsConfig,
+  type TenantTokenConfig,
   trimTrailingSlashes,
 } from "@atf/security-kit";
 
@@ -366,7 +366,7 @@ export interface SearchTargetConfig {
    * SEARCH_TOKEN_URL and companions — a token per tenant from the identity
    * provider instead of the static SEARCH_TOKEN. null = not configured.
    */
-  tenantTokens?: SearchTokenConfig | null;
+  tenantTokens?: TenantTokenConfig | null;
   /** SEARCH_ALLOW_HTTP — plain http to Search and the token endpoint is acknowledged. */
   allowHttp?: boolean;
   /**
@@ -1316,7 +1316,7 @@ export function loadConfig(): Config {
   }
 
   /** A token per tenant is opt-in; without SEARCH_TOKEN_URL the static token is used. */
-  function parseSearchTokenConfig(): SearchTokenConfig | null {
+  function parseSearchTokenConfig(): TenantTokenConfig | null {
     const url = optionalString("SEARCH_TOKEN_URL");
     if (!url) return null;
     // The names stay literal arguments of optionalString: the generated

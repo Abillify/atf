@@ -21,6 +21,13 @@ export {
 } from "./auth/resolve-secret.ts";
 export { createStaticTokenMatcher } from "./auth/static-token.ts";
 export {
+	createTenantAuthorization,
+	type TenantAuthorization,
+	type TenantTokenConfig,
+	TenantTokenError,
+	tenantAuthorizationFor,
+} from "./auth/tenant-token.ts";
+export {
 	type ActorClientCredentialsConfig,
 	ActorTokenProvider,
 	type ClientAuthMethod,

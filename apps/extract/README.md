@@ -343,6 +343,11 @@ authentik 2026.8 with this setup:
    return {"tenant_id": form["tenant"], "scope": "vectorsearch.write"}
    ```
 
+Search does the same towards Extract with `CONVERTER_TOKEN_URL`. Give it a client and a target
+provider of its own, with the scopes `extract.ingest` and, for zoom renders, `extract.admin`, and add
+the target to Extract's `API_OIDC_ISSUERS`. `extract.admin` includes every Extract permission of the
+tenant.
+
 The emitter streams staged pages to Search's revision API in batches of
 `EMIT_BATCH_PAGES`, uploads assets with `ASSET_UPLOAD_CONCURRENCY` and reconciles against
 the revision state on resume, so nothing is sent twice or lost. It needs `SEARCH_URL`;

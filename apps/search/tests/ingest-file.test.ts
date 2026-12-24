@@ -37,6 +37,18 @@ const CONVERTER: ConverterConfig = {
 const PDF = Buffer.from("%PDF-1.7\ncontent\n");
 const PDF_SHA = createHash("sha256").update(PDF).digest("hex");
 
+const TENANT_TOKENS = {
+  url: "http://idp.test/token",
+  clientId: "search",
+  clientSecret: "geheim",
+  username: null,
+  password: null,
+  audience: "extract",
+  scopes: ["extract.ingest"],
+  tenantParam: "tenant",
+  publicHost: null,
+};
+
 /** A record of every call Extract received, for assertions. */
 interface ExtractCall {
   url: string;
@@ -57,7 +69,9 @@ function buildApp(
     patch: () => Response;
     complete: () => Response;
     job: () => Response;
+    token: () => Response;
   }> = {},
+  tenantId?: string,
 ): { app: express.Express; calls: ExtractCall[]; fetchMock: ReturnType<typeof vi.fn> } {
   const calls: ExtractCall[] = [];
   const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
@@ -70,6 +84,13 @@ function buildApp(
       } catch {
         body = init.body;
       }
+    }
+    if (url === TENANT_TOKENS.url) {
+      const form = init.body as URLSearchParams;
+      return on.token?.() ?? Response.json({
+        access_token: `${form.get("grant_type") === "client_credentials" ? "subject" : "for"}-${form.get("tenant")}`,
+        expires_in: 300,
+      });
     }
     calls.push({ url, method, headers, body });
 
@@ -99,8 +120,9 @@ function buildApp(
   vi.stubGlobal("fetch", fetchMock);
 
   const app = express();
-  app.use((req, _res, next) => {
+  app.use((req, res, next) => {
     (req as Request & { log?: typeof logger }).log = logger;
+    if (tenantId !== undefined) res.locals["accessScope"] = { tenantId };
     next();
   });
   app.post(
@@ -166,6 +188,38 @@ describe("POST /ingest-file", () => {
       .send(PDF);
     for (const call of calls) {
       expect(call.headers.authorization).toBe("Bearer converter-token");
+    }
+  });
+
+  it("presents a token for the caller's tenant instead of the static one", async () => {
+    const { app, calls } = buildApp({ tenantTokens: TENANT_TOKENS }, {}, "acme");
+    const response = await request(app)
+      .post("/ingest-file")
+      .set("Content-Type", "application/pdf")
+      .set("X-Reference", "a")
+      .send(PDF);
+    expect(response.status).toBe(202);
+    expect(calls).toHaveLength(4);
+    for (const call of calls) expect(call.headers.authorization).toBe("Bearer for-acme");
+  });
+
+  it("sends nothing to Extract without a tenant or without a token, and does not repeat the provider's answer", async () => {
+    const refused = () => Response.json({ error: "geheim" }, { status: 400 });
+    const down = () => Response.json({ error: "geheim" }, { status: 503 });
+    for (const [tenant, token, status] of [
+      [undefined, undefined, 502],
+      ["acme", refused, 502],
+      ["acme", down, 503],
+    ] as const) {
+      const { app, calls } = buildApp({ tenantTokens: TENANT_TOKENS }, token ? { token } : {}, tenant);
+      const response = await request(app)
+        .post("/ingest-file")
+        .set("Content-Type", "application/pdf")
+        .set("X-Reference", "a")
+        .send(PDF);
+      expect(response.status).toBe(status);
+      expect(response.text).not.toContain("geheim");
+      expect(calls).toHaveLength(0);
     }
   });
 

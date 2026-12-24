@@ -11,7 +11,7 @@ Accepted (2026-12-15). Implemented: the production-profile defaults below are in
 force.
 
 After 0.42 the shared-secret variant was removed in every profile, before the 1.0.0
-planned here; see [UPGRADE.md](../UPGRADE.md#unreleased-the-deprecated-options-are-removed).
+planned here; see [UPGRADE.md](../UPGRADE.md#042--043-the-deprecated-options-are-removed).
 
 ## Context
 
