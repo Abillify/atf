@@ -289,6 +289,10 @@ caller in its current revision (or a legacy v1 row). Two backends via `ASSET_STO
 With `CONVERTER_URL` set, zoom and full-resolution regions are rendered on demand by Extract's
 `POST /v2/render` and cached as asset variants; `CONVERTER_TOKEN` must carry `extract.admin`.
 
+`CONVERTER_TOKEN` is one static bearer and so one Extract tenant. With `CONVERTER_TOKEN_URL` Search
+requests a short-lived token for the tenant of each upload and render instead, the same way Extract
+does towards Search ([setup](../extract/README.md#v2-persistent-jobs), "One Extract, many tenants").
+
 ### MCP navigation tools
 
 Registered on the same MCP server as the search tools (`/mcp` and `/mcp/v2026`), with the same

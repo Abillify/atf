@@ -8,16 +8,16 @@
  * token of another tenant, and no request at all for a job without one.
  */
 
+import { createTenantAuthorization, type TenantTokenConfig } from "@atf/security-kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createRevisionClient,
   RevisionPermanentError,
   RevisionTransientError,
 } from "../src/revision-client.js";
-import { createTenantSearchAuthorization, type SearchTokenConfig } from "../src/search-credentials.js";
 import { testLogger } from "./helpers.js";
 
-const TOKENS: SearchTokenConfig = {
+const TOKENS: TenantTokenConfig = {
   url: "http://idp.test/token",
   clientId: "extract",
   clientSecret: "geheim",
@@ -53,17 +53,17 @@ afterEach(() => {
 describe("tenant tokens", () => {
   it("names the OAuth error code of a refusal, and nothing else from the body", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json(400, { error: "invalid_target", error_description: "geheim" })));
-    await expect(createTenantSearchAuthorization(TOKENS)("a")).rejects.toThrow(/HTTP 400 \(invalid_target\)$/);
+    await expect(createTenantAuthorization(TOKENS)("a")).rejects.toThrow(/HTTP 400 \(invalid_target\)$/);
     vi.stubGlobal("fetch", vi.fn(async () => json(400, { error: "geheim" })));
-    await expect(createTenantSearchAuthorization(TOKENS)("a")).rejects.toThrow(/HTTP 400$/);
+    await expect(createTenantAuthorization(TOKENS)("a")).rejects.toThrow(/HTTP 400$/);
     vi.stubGlobal("fetch", vi.fn(async () => new Response("null", { status: 400 })));
-    await expect(createTenantSearchAuthorization(TOKENS)("a")).rejects.toThrow(/HTTP 400$/);
+    await expect(createTenantAuthorization(TOKENS)("a")).rejects.toThrow(/HTTP 400$/);
   });
 
   it("exchanges the service account token once per tenant and renews it before expiry", async () => {
     const { requests, fetchMock } = identityProvider();
     let now = 0;
-    const authorize = createTenantSearchAuthorization(TOKENS, () => now);
+    const authorize = createTenantAuthorization(TOKENS, () => now);
     const [a, again, b] = await Promise.all([authorize("a"), authorize("a"), authorize("b")]);
     expect([a, again, b]).toEqual(["Bearer for-a", "Bearer for-a", "Bearer for-b"]);
     expect(requests).toHaveLength(3);
@@ -108,7 +108,7 @@ describe("tenant tokens", () => {
 
   it("asks again after a failed request", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json(503, {})));
-    const authorize = createTenantSearchAuthorization(TOKENS);
+    const authorize = createTenantAuthorization(TOKENS);
     await expect(authorize("a")).rejects.toMatchObject({ retryable: true });
     identityProvider();
     await expect(authorize("a")).resolves.toBe("Bearer for-a");

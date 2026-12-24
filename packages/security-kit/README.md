@@ -1,6 +1,6 @@
 # @atf/security-kit
 
-Package `1.4.0`. Shared security building blocks of the ATF services: constant-time
+Package `1.5.0`. Shared security building blocks of the ATF services: constant-time
 comparison, base64url, the SSRF egress guard, multi-issuer JWT/OIDC verification, GCRA rate
 limiting (memory and Redis), the operational-profile resolver and production-gate rule
 primitives, COSE/CBOR for decision receipts, token exchange and log redaction.
@@ -19,6 +19,7 @@ a bundler never pulls `node:crypto` into a client bundle.
 | Egress guard | `createEgressGuard`, `EgressError`, `isForbiddenAddress`, `isAlwaysForbiddenAddress`, `isHostAllowed`, `parseIPv4`, `parseIPv6`, `FORBIDDEN_HOST_PATTERNS` | SSRF protection: resolves, checks and pins the address before a request leaves |
 | JWT / OIDC | `createJwtVerifier`, `JwtVerificationError`, `createDiscoveryClient`, `DiscoveryError`, `validateJwksUri`, `parseMaxAgeMs` | Multi-issuer verification with discovery and JWKS caching |
 | Token exchange | `TokenExchanger`, `ActorTokenProvider`, `createTokenEndpointResolver` | RFC 8693 token exchange and actor client-credentials tokens |
+| Tokens per tenant | `tenantAuthorizationFor`, `createTenantAuthorization`, `TenantTokenError` | A short-lived token per tenant for calls between services (client credentials, then RFC 8693), or a static bearer |
 | Rate limiting | `gcraCheck`, `createMemoryRateLimitBackend`, `createRedisRateLimitBackend`, `createLazyRedisRateLimitBackend`, `createRateLimitMiddleware` | GCRA limiter with an in-process and a shared Redis backend |
 | Production profile | `OPERATIONAL_PROFILES`, `OPERATIONAL_PROFILE_ENV_VAR`, `resolveOperationalProfile`, `normalizeOperationalProfile`, `profileShadowWarning`, `UnknownOperationalProfileError` | One explicit operating mode for every service |
 | Prod gate | `createProdGate`, `requireExplicitAuthMode`, `forbidWildcardCors`, `requireTicketSecret`, `requireEnabled`, `requireSecretLength`, `forbidSharedSecrets`, `requirePositiveTimeout`, `reportProdGate` | Rules that are fatal in `production` and warnings elsewhere |

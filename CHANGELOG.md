@@ -18,11 +18,19 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Search**: with `CONVERTER_TOKEN_URL` Search requests a short-lived token for the tenant of each file
+  upload and zoom render at Extract (client credentials, then RFC 8693 token exchange) instead of
+  sending the static `CONVERTER_TOKEN`. Extract already does this towards Search. The shared client is
+  now part of `@atf/security-kit` 1.5.0.
+
 ### Fixed
 
 - **Search**: the v2 revision routes, `PUT /v2/assets/{assetId}`, `POST /v2/sources/identify` and
-  `POST /ingest-file` accept a collection that does not exist yet. The batch worker creates it with the first staged batch, but the access check answered
-  404 `COLLECTION_NOT_FOUND` before, so ATF Extract could only fill collections made through v1.
+  `POST /ingest-file` accept a collection that does not exist yet. The batch worker creates it with
+  the first staged batch, but the access check answered 404 `COLLECTION_NOT_FOUND` before, so ATF
+  Extract could only fill collections made through v1.
   The first document of a new collection now also counts for duplicate detection.
 
 ## [0.42.3] - 2026-12-24

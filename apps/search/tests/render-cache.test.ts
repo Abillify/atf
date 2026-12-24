@@ -18,7 +18,7 @@
  */
 
 import pino from "pino";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AccessScope } from "../src/access-scope.js";
 import type {
   AssetScope,
@@ -109,6 +109,10 @@ function fakeAssetStore(options: { denied?: boolean } = {}): AssetStore & {
   };
 }
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe("render-cache · cacheAssetIdFor", () => {
   const src = "0123456789abcdef".repeat(4);
   it("keys a full render and a region crop distinctly, with the target pixels and source", () => {
@@ -174,6 +178,40 @@ describe("render-cache · getOrRender (task 3.8, Req 6.8/14.4/14.5)", () => {
     expect(second.result.rendered).toBe(false);
     expect(second.result.data.equals(PNG)).toBe(true);
     expect(fetchImpl).toHaveBeenCalledTimes(1); // still 1 — served from cache
+  });
+
+  it("renders with a token for the asset's tenant, and not at all without one", async () => {
+    const tenantTokens = {
+      url: "http://idp.test/token",
+      clientId: "search",
+      clientSecret: "geheim",
+      username: null,
+      password: null,
+      audience: "extract",
+      scopes: ["extract.admin"],
+      tenantParam: "tenant",
+      publicHost: null,
+    };
+    const idp = vi.fn(async (_url: string, init: RequestInit) =>
+      Response.json({ access_token: `for-${(init.body as URLSearchParams).get("tenant")}`, expires_in: 300 }),
+    );
+    vi.stubGlobal("fetch", idp);
+    const fetchImpl = vi.fn(async (_url: string, _init: RequestInit) => new Response(PNG, { status: 200 }));
+    const build = () =>
+      createRenderCache({
+        converter: { ...converter, tenantTokens },
+        assetStore: fakeAssetStore(),
+        logger,
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+      });
+    const target = { sourceSha256: "b".repeat(64), page: 5 };
+    expect((await build().getOrRender(binding, target, scope)).ok).toBe(true);
+    expect(fetchImpl.mock.calls[0]?.[1].headers).toMatchObject({ authorization: "Bearer for-t1" });
+
+    idp.mockImplementation(async () => Response.json({}, { status: 503 }));
+    const failed = await build().getOrRender(binding, target, scope);
+    expect(failed).toMatchObject({ ok: false, error: { status: 503, code: "RENDER_UNAUTHORIZED" } });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("caches a full-page render as a `page` asset", async () => {

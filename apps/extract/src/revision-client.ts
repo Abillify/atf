@@ -56,8 +56,7 @@ import {
   type CommitResult,
   type Visibility,
 } from "@atf/extract-contract/v2";
-import { createClientTlsInit } from "@atf/security-kit";
-import { SearchCredentialError, searchAuthorizationFor, type SearchTokenConfig } from "./search-credentials.js";
+import { createClientTlsInit, tenantAuthorizationFor, type TenantTokenConfig, TenantTokenError } from "@atf/security-kit";
 import { injectTraceHeaders } from "./trace-context.js";
 import { encodeHeaderValue } from "@atf/extract-contract/v1";
 
@@ -66,7 +65,7 @@ export interface RevisionClientConfig {
   url: string;
   token: string | null;
   /** Tenant-scoped tokens; replaces `token` when set. */
-  tenantTokens?: SearchTokenConfig | null;
+  tenantTokens?: TenantTokenConfig | null;
   collection: string;
   timeoutMs: number;
   /** Optional CA bundle for trusting a self-signed Search TLS certificate. */
@@ -235,7 +234,7 @@ export function createRevisionClient(
   // custom CA covers the whole revision outbox protocol.
   const tlsInit = createClientTlsInit({ caCertFile: config.caCertFile });
 
-  const authorize = searchAuthorizationFor(config);
+  const authorize = tenantAuthorizationFor(config);
 
   async function baseHeaders(
     collection: string,
@@ -246,7 +245,7 @@ export function createRevisionClient(
       const authorization = await authorize(tenantId);
       if (authorization !== null) headers.authorization = authorization;
     } catch (error) {
-      if (!(error instanceof SearchCredentialError)) throw error;
+      if (!(error instanceof TenantTokenError)) throw error;
       // An identity provider outage waits like a Search outage does.
       if (error.retryable) throw new RevisionTransientError(error.message);
       throw new RevisionPermanentError(error.message, 401);

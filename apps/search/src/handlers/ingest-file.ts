@@ -46,9 +46,14 @@
  */
 
 import { createHash } from "node:crypto";
-import { createClientTlsInit } from "@atf/security-kit";
+import {
+  createClientTlsInit,
+  TenantTokenError,
+  tenantAuthorizationFor,
+} from "@atf/security-kit";
 import type { Request, RequestHandler } from "express";
 import type { Logger } from "pino";
+import type { AccessScope } from "../access-scope.js";
 import type { ConverterConfig } from "../config.js";
 import { readHeader } from "../header-utils.js";
 import { injectTraceHeaders } from "../trace-context.js";
@@ -88,16 +93,26 @@ export function createIngestFileHandler(
   // Optional private-CA trust for the converter endpoint (Req 11.8): an
   // undefined fragment keeps platform-default TLS, so spreading is always safe.
   const tlsInit = createClientTlsInit({ caCertFile: converter.caCertFile });
+  const authorize = tenantAuthorizationFor(converter);
 
-  /** Common headers for a call to Extract: auth + trace propagation. */
-  function extractHeaders(
+  /**
+   * Common headers for a call to Extract: auth + trace propagation. Asked for
+   * per call, so an upload that outlives one token continues with the next.
+   */
+  async function extractHeaders(
+    tenantId: string | undefined,
     extra: Record<string, string> = {},
-  ): Record<string, string> {
+  ): Promise<Record<string, string>> {
+    let authorization: string | null;
+    try {
+      authorization = await authorize(tenantId);
+    } catch (error) {
+      if (!(error instanceof TenantTokenError)) throw error;
+      throw httpError(`No credential for Extract: ${error.message}`, error.retryable ? 503 : 502);
+    }
     const headers: Record<string, string> = {
       ...extra,
-      ...(converter.token !== null
-        ? { authorization: `Bearer ${converter.token}` }
-        : {}),
+      ...(authorization !== null ? { authorization } : {}),
     };
     injectTraceHeaders(headers);
     return headers;
@@ -137,6 +152,7 @@ export function createIngestFileHandler(
   async function uploadSource(
     body: Buffer,
     reference: string,
+    tenantId: string | undefined,
     signal: AbortSignal,
     aborted: () => boolean,
   ): Promise<string> {
@@ -147,7 +163,7 @@ export function createIngestFileHandler(
       "/v2/uploads",
       {
         method: "POST",
-        headers: extractHeaders({
+        headers: await extractHeaders(tenantId, {
           "content-type": "application/json",
           "x-reference": reference,
         }),
@@ -182,7 +198,7 @@ export function createIngestFileHandler(
       `/v2/uploads/${uploadId}`,
       {
         method: "PATCH",
-        headers: extractHeaders({
+        headers: await extractHeaders(tenantId, {
           "content-type": "application/offset+octet-stream",
           "upload-offset": "0",
         }),
@@ -206,7 +222,7 @@ export function createIngestFileHandler(
       `/v2/uploads/${uploadId}/complete`,
       {
         method: "POST",
-        headers: extractHeaders({
+        headers: await extractHeaders(tenantId, {
           "content-type": "application/json",
           "x-checksum-sha256": sha256,
         }),
@@ -236,6 +252,7 @@ export function createIngestFileHandler(
     reference: string,
     sourceSha256: string,
     attributes: Record<string, unknown>,
+    tenantId: string | undefined,
     signal: AbortSignal,
     aborted: () => boolean,
   ): Promise<{ jobId: string; status: string; collection?: string }> {
@@ -251,7 +268,7 @@ export function createIngestFileHandler(
       "/v2/jobs",
       {
         method: "POST",
-        headers: extractHeaders({ "content-type": "application/json" }),
+        headers: await extractHeaders(tenantId, { "content-type": "application/json" }),
         body: JSON.stringify(jobBody),
       },
       signal,
@@ -306,6 +323,9 @@ export function createIngestFileHandler(
       // Parsed before any upload, so a malformed header costs no transfer.
       const attributes = documentAttributeHeaders(req);
 
+      const tenantId = (res.locals as { accessScope?: AccessScope }).accessScope
+        ?.tenantId;
+
       const controller = new AbortController();
       const timeout =
         converter.timeoutMs > 0
@@ -329,6 +349,7 @@ export function createIngestFileHandler(
         const sourceSha256 = await uploadSource(
           body,
           reference,
+          tenantId,
           controller.signal,
           isAborted,
         );
@@ -337,6 +358,7 @@ export function createIngestFileHandler(
           reference,
           sourceSha256,
           attributes,
+          tenantId,
           controller.signal,
           isAborted,
         );
