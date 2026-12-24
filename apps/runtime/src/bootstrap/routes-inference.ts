@@ -279,7 +279,7 @@ export async function registerInferenceRoutes(
   );
   // Req 7.11: public JWKS for asymmetrically signed transaction tokens
   // (TRANSACTION_SIGNING_ALG=ES256|EdDSA). Unauthenticated by design — it only
-  // ever serves public key material; HS256 mode returns an empty key set.
+  // ever serves public key material; without a signing key the set is empty.
   app.route("/", createTransactionJwksRouter());
   app.route(
     "/",

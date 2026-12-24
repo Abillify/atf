@@ -76,6 +76,7 @@ import {
   saveCollectionMeta,
   withSchemaDdlLock,
 } from "./collection-ddl.js";
+import { rejectRemovedTenantNames } from "./config.js";
 import { ensureAssetsTable, ensureRevisionSchema } from "./revision-schema.js";
 import { enumerateTenantTables } from "./rls-onboarding.js";
 import {
@@ -535,12 +536,8 @@ interface CollectionMigrationStep {
 }
 
 function legacyTenantId(): string {
-  return (
-    process.env["DEFAULT_TENANT_ID"]?.trim() ||
-    process.env["API_SERVICE_TENANT_ID"]?.trim() ||
-    process.env["API_OIDC_DEFAULT_TENANT_ID"]?.trim() ||
-    "default"
-  );
+  rejectRemovedTenantNames();
+  return process.env["DEFAULT_TENANT_ID"]?.trim() || "default";
 }
 
 /** Idempotently enforces the physical tenant invariant on a collection table. */

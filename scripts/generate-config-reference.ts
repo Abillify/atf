@@ -729,7 +729,7 @@ function render(sections: Section[]): string {
     "",
     "## Profiles",
     "",
-    "`ATF_PRESET` applies a curated bundle of defaults before validation. Explicit variables always win over a preset. Available presets: `dev`, `secure`, `regulated`, `regulated-multitenant`, `trust-proxy`, `performance`. See `apps/runtime/src/config/profiles.ts`. `PROFILE` is a deprecated alias of `ATF_PRESET` (same values); setting both to different values stops startup.",
+    "`ATF_PRESET` applies a curated bundle of defaults before validation. Explicit variables always win over a preset. Available presets: `dev`, `secure`, `regulated`, `regulated-multitenant`, `trust-proxy`, `performance`. See `apps/runtime/src/config/profiles.ts`.",
     "",
     "A profile is a starting point, not a compliance statement. `regulated` sets stricter defaults; it does not make a deployment compliant on its own.",
     "",
@@ -782,10 +782,6 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
     "Scope every request to the caller's tenant (from the token) instead of the single default tenant. Default `false`",
   DEFAULT_TENANT_ID:
     "Tenant used for callers whose credential carries none (service token, single-tenant deployments). Default `default`",
-  API_SERVICE_TENANT_ID:
-    "Legacy alias of DEFAULT_TENANT_ID for service-token callers; must match it when both are set",
-  API_OIDC_DEFAULT_TENANT_ID:
-    "Legacy alias of DEFAULT_TENANT_ID for OIDC callers; must match API_SERVICE_TENANT_ID when both are set",
   API_SERVICE_SCOPES:
     "Scopes granted to the static API_TOKEN caller (comma- or space-separated) when AUTHZ_ENABLED is on",
   API_OIDC_ISSUERS:
@@ -888,12 +884,9 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
   "Gate:AUTHN_MODE":
     "Overrides `auth.mode` from YAML: `disabled`, `token` (static tokens), `oidc` or `token_or_oidc`",
   "Gate:AUTHZ_ENABLED":
-    "Overrides `authorization.enabled` (scope checks on tools). Canonical name; conflicts with AUTHORIZATION_ENABLED fail startup",
-  "Gate:AUTHORIZATION_ENABLED": "Legacy alias of AUTHZ_ENABLED",
+    "Overrides `authorization.enabled` (scope checks on tools).",
   "Gate:DEFAULT_TENANT_ID":
     "Overrides `tenantIsolation.defaultTenantId`: tenant for callers whose token carries none",
-  "Gate:TENANT_ISOLATION_DEFAULT_TENANT_ID":
-    "Legacy alias of DEFAULT_TENANT_ID; must match it when both are set",
   "Gate:TENANT_ISOLATION_ENABLED":
     "Overrides `tenantIsolation.enabled`: scope database tools to the caller's tenant",
   "Gate:TENANT_ISOLATION_CLAIM_NAMES":
@@ -905,9 +898,9 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
   "Gate:MCP_SCHEMA_COMPATIBILITY_MODE":
     "`report` logs incompatible tool schema changes, `strict` refuses them",
   "Gate:MCPGATE_APPROVAL_SECRET":
-    "SECRET. HMAC key for approval tokens when `approval.secret` is not set in YAML; without either, no approval token validates",
+    "No longer used; the Gate only warns when it is still set. See MCPGATE_APPROVAL_SIGNING_KEY",
   "Gate:MCPGATE_APPROVAL_SIGNING_KEY":
-    "SECRET. Ed25519 signing key (PKCS#8 PEM) for approval tokens (ADR-0045); when set, tokens are EdDSA-signed and the public key is published at `/.well-known/atf-approval-jwks.json`. Without it, tokens stay HMAC-signed. `…_FILE` reads it from a file (ADR-0040)",
+    "SECRET. Ed25519 signing key (PKCS#8 PEM) for approval tokens (ADR-0045); the public key is published at `/.well-known/atf-approval-jwks.json`. Required in production when approval rules exist; elsewhere a key is generated per process. `…_FILE` reads it from a file (ADR-0040)",
   "Gate:MCPGATE_AUTH_ADDITIONAL_OIDC_ISSUER":
     "Additional trusted OIDC issuer; set together with …_JWKS_URI and …_AUDIENCE",
   "Gate:MCPGATE_AUTH_ADDITIONAL_OIDC_JWKS_URI":
@@ -980,8 +973,9 @@ const CURATED_DESCRIPTIONS: Record<string, string> = {
   "Gate:TRUST_PROXY":
     "Overrides `server.trustProxy`: `true`, `false` or a trusted proxy hop count",
   // Runtime: read directly by subsystems with an injectable environment
+  "Runtime:PROFILE": "Removed; use ATF_PRESET. The Runtime stops at startup when it is set",
   "Runtime:AGENT_TRANSACTION_SECRET":
-    "SECRET. HS256 key the Runtime signs agent transaction tokens with (alternatively TRANSACTION_SIGNING_ALG/TRANSACTION_SIGNING_KEY)",
+    "SECRET. Attests the execution context of replays and recovered jobs. It no longer signs transaction tokens: without TRANSACTION_SIGNING_KEY the Runtime starts with it only when AGENT_TRANSACTION_ENFORCEMENT=off",
   "Runtime:AGENT_TRANSACTION_ISSUER":
     "Issuer of the agent transaction tokens the Runtime mints. Default `aiperator`",
   "Runtime:AGENT_TRANSACTION_AUDIENCE":

@@ -38,7 +38,6 @@ Imported tools keep the downstream server's annotations (`readOnlyHint`, `destru
 | `ATF_BLUEPRINT_MCP_HOST` | the same host, for the outbound allow-list | yes |
 | `ATF_BLUEPRINT_MCP_DOWNSTREAM_TOKEN` | the Gate's credential at the downstream server | yes |
 | `ATF_BLUEPRINT_MCP_TOKEN` | static development token | dev only |
-| `ATF_BLUEPRINT_MCP_APPROVAL_SECRET` | signs approval states (≥16 chars) | yes |
 | `ATF_BLUEPRINT_OIDC_DISCOVERY_URL`, `ATF_BLUEPRINT_OIDC_ISSUER` | oauth block | yes, with oauth |
 
 Every secret can also be mounted as a file: set `<NAME>_FILE` instead of `<NAME>` (ADR 0040).

@@ -78,7 +78,7 @@ describe("required pinning", () => {
   });
 });
 
-describe("explicit opt-out", () => {
+describe("the removed opt-outs", () => {
   test("allowAnyIssuer no longer permits omitting the issuer", () => {
     const result = parseAuth({ jwksUri: JWKS, audience: "mcpgate", allowAnyIssuer: true });
     expect(result.success).toBe(false);
@@ -91,19 +91,6 @@ describe("explicit opt-out", () => {
       allowAnyAudience: true,
     });
     expect(result.success).toBe(false);
-  });
-
-  test("the opt-outs default to false, so silence means 'pin it'", () => {
-    const result = parseAuth({
-      jwksUri: JWKS,
-      issuer: "https://id.example.com/",
-      audience: "mcpgate",
-    });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.oauth?.allowAnyIssuer).toBe(false);
-      expect(result.data.oauth?.allowAnyAudience).toBe(false);
-    }
   });
 
   test("the string form cannot disable required audience pinning", () => {

@@ -1192,13 +1192,11 @@ export interface AppConfig {
   apiKeyPepper?: string;
   /**
    * Transaction-token signing algorithm (`TRANSACTION_SIGNING_ALG`, Req 7.11).
-   * Defaults to EdDSA when `transactionSigningKey` is set, HS256 for the
-   * legacy secret-only configuration (ADR 0063); ES256/EdDSA sign with the
-   * PKCS8 PEM in `transactionSigningKey` and publish the public key under
-   * `/.well-known/atf-transaction-jwks.json` so verifiers (Gate) never need
-   * the shared secret.
+   * Defaults to EdDSA. Both algorithms sign with the PKCS8 PEM in
+   * `transactionSigningKey` and publish the public key under
+   * `/.well-known/atf-transaction-jwks.json`.
    */
-  transactionSigningAlg?: "HS256" | "ES256" | "EdDSA";
+  transactionSigningAlg?: "ES256" | "EdDSA";
   /** PKCS8 PEM private signing key for asymmetric transaction tokens. */
   transactionSigningKey?: string;
   gitopsEnabled?: boolean;
@@ -1524,14 +1522,8 @@ export const EnvSchema = z.object({
    * variables (explicit env vars always win). See `src/config/profiles.ts` for
    * the valid names (`dev`, `secure`, `regulated`, `regulated-multitenant`,
    * `performance`). Applied before parsing, so it is validated there, not here.
-   * `PROFILE` is a deprecated alias.
    */
   ATF_PRESET: z.string().optional(),
-  /**
-   * Deprecated alias of `ATF_PRESET` (same values). Setting both to different
-   * values stops startup; using only `PROFILE` logs a deprecation warning.
-   */
-  PROFILE: z.string().optional(),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   // Server TLS (ADR 0070, opt-in — same variable contract as Search/Extract):
   // TLS_CERT_FILE + TLS_KEY_FILE switch the Bun.serve listener to HTTPS;
@@ -3948,11 +3940,11 @@ export const EnvSchema = z.object({
     .transform((raw): string | undefined =>
       raw !== undefined && raw.trim().length > 0 ? raw : undefined,
     ),
-  // Transaction-token signing (Req 7.11). HS256 stays the default; ES256/EdDSA
+  // Transaction-token signing (Req 7.11). EdDSA is the default; both algorithms
   // require TRANSACTION_SIGNING_KEY (PKCS8 PEM) and expose the public key via
   // /.well-known/atf-transaction-jwks.json. Actual key/alg combination checks
   // happen in transactionTokenConfigFromEnv() when tokens are issued.
-  TRANSACTION_SIGNING_ALG: z.enum(["HS256", "ES256", "EdDSA"]).optional(),
+  TRANSACTION_SIGNING_ALG: z.enum(["ES256", "EdDSA"]).optional(),
   TRANSACTION_SIGNING_KEY: z
     .string()
     .optional()

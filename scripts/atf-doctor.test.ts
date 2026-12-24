@@ -369,17 +369,14 @@ describe("buildRows", () => {
   });
 
   it("names the transaction-token finding its own check instead of prod-gate", () => {
-    const runtimeFinding = transactionHs256Finding(
-      { APP_ENV: "production", AGENT_TRANSACTION_SECRET: "secret-value-long-enough" },
-      true,
-    );
-    expect(runtimeFinding?.status).toBe("fail");
+    const runtimeFinding = transactionHs256Finding({ APP_ENV: "production", AGENT_TRANSACTION_SECRET: "secret-value-long-enough" });
+    expect(runtimeFinding).toBeDefined();
     const rows = buildRows(
       "runtime",
       {
         service: "runtime",
         configError: null,
-        fatal: [runtimeFinding?.message ?? ""],
+        fatal: [runtimeFinding ?? ""],
         warnings: ["A unrelated production-gate warning."],
         posture: null,
       },

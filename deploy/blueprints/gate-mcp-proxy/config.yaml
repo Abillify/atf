@@ -115,7 +115,6 @@ policies:
     requireDifferentApprover: true
     approverScope: approvals:resolve
     ttlMs: 300000
-    secret: ${ATF_BLUEPRINT_MCP_APPROVAL_SECRET:-blueprint-approval-secret-change-me}
 
 monitoring:
   enabled: false

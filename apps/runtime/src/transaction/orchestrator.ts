@@ -371,11 +371,9 @@ let singletonKey: string | undefined;
 export function getTransactionOrchestrator():
   | TransactionOrchestrator
   | undefined {
-  // Works for both HS256 (AGENT_TRANSACTION_SECRET) and asymmetric modes
-  // (TRANSACTION_SIGNING_ALG + TRANSACTION_SIGNING_KEY).
   const config = transactionTokenConfigFromEnv();
   if (config === undefined) return undefined;
-  const key = `${config.alg}:${config.secret ?? config.signingKeyPem}`;
+  const key = `${config.alg}:${config.signingKeyPem}`;
   if (singleton === undefined || singletonKey !== key) {
     singleton = createTransactionOrchestrator();
     singletonKey = key;

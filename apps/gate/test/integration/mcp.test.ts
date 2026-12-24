@@ -375,11 +375,11 @@ describe("MCP integration · native stateless 2026-07-28 HTTP", () => {
     const body = (await response.json()) as { result: Record<string, unknown> };
     expect(body.result).toMatchObject({
       resultType: "complete",
-      serverInfo: { name: "mcpgate", version: "0.42.3" },
+      serverInfo: { name: "mcpgate", version: "0.43.0" },
       protocolVersion: "2026-07-28",
       service: {
         name: "mcpgate",
-        version: "0.42.3",
+        version: "0.43.0",
         endpoint: "/mcp/v2026",
         transport: "stateless-http",
       },
@@ -390,7 +390,7 @@ describe("MCP integration · native stateless 2026-07-28 HTTP", () => {
         requestMetadata: ["transaction", "trace", "deadline"],
       },
       capabilities: { tools: { list: true, call: true } },
-      _meta: { serverInfo: { name: "mcpgate", version: "0.42.3" } },
+      _meta: { serverInfo: { name: "mcpgate", version: "0.43.0" } },
     });
     expect(JSON.stringify(body)).not.toContain("subscriptions");
     expect((await fetch(`http://127.0.0.1:${port}/mcp/v2026`)).status).toBe(405);
@@ -578,7 +578,7 @@ describe("MCP integration · stateless governance, primitives, and tasks", () =>
       tools: [asyncTool, approvedTool, approvalLookup],
       policies: {
         defaultEffect: "allow",
-        approval: { secret: "integration-approval-secret", ttlMs: 300_000, maxPending: 10 },
+        approval: { ttlMs: 300_000, maxPending: 10 },
         rules: [{
           effect: "approval",
           match: { tool: "approved_orders" },
@@ -854,7 +854,7 @@ describe("MCP integration · approval lookup with required transaction enforceme
         ],
         policies: {
           defaultEffect: "allow",
-          approval: { secret: "approval-lookup-approval-secret", ttlMs: 300_000, maxPending: 10 },
+          approval: { ttlMs: 300_000, maxPending: 10 },
           rules: [
             {
               effect: "approval",

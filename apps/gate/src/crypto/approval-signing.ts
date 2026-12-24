@@ -5,18 +5,13 @@
  * Asymmetric approval-token signing (ADR-0045).
  *
  * Approval tokens are one-shot capabilities minted by the Gate when an
- * approval is resolved. Historically they are HMAC-signed, which means every
- * holder of `approval.secret` / `MCPGATE_APPROVAL_SECRET` can also forge
- * them. An optional Ed25519 key (`policies.approval.signingKey` or
- * `MCPGATE_APPROVAL_SIGNING_KEY`, ADR-0040 `*_FILE` pointer supported)
- * switches minting to compact JWS (`alg: EdDSA`, `kid` = RFC 7638 thumbprint)
- * with byte-identical payload claims, and the public key is published at
- * `/.well-known/atf-approval-jwks.json`. Verification branches on the token
- * shape — three segments are JWS, two are HMAC — with no fallback between the
- * two during the transition.
+ * approval is resolved. They are compact JWS (`alg: EdDSA`, `kid` = RFC 7638
+ * thumbprint) signed with an Ed25519 key (`policies.approval.signingKey` or
+ * `MCPGATE_APPROVAL_SIGNING_KEY`, ADR-0040 `*_FILE` pointer supported), and the
+ * public key is published at `/.well-known/atf-approval-jwks.json`.
  */
 
-import { createPublicKey } from "node:crypto";
+import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import {
   calculateJwkThumbprint,
   compactVerify,
@@ -35,7 +30,7 @@ export const APPROVAL_SIGNING_ALG = "EdDSA";
  * The signing key material: PKCS#8 PEM from YAML
  * (`policies.approval.signingKey`) or the environment
  * (`MCPGATE_APPROVAL_SIGNING_KEY`, materialised from `*_FILE` by the loader).
- * `undefined` keeps the HMAC path — the default.
+ * `undefined` when none is configured.
  */
 export function resolveApprovalSigningKey(
   configPem: string | undefined,
@@ -43,6 +38,23 @@ export function resolveApprovalSigningKey(
 ): string | undefined {
   const pem = configPem || env.MCPGATE_APPROVAL_SIGNING_KEY;
   return pem && pem.trim() !== "" ? pem : undefined;
+}
+
+let processKey: string | undefined;
+
+/**
+ * The key approval tokens are signed and verified with: the configured one, or
+ * one generated for this process. The generated key never leaves the process;
+ * the production gate refuses to rely on it (a restart or a second replica
+ * would refuse open approvals).
+ */
+export function approvalSigningKey(configPem: string | undefined): string {
+  const configured = resolveApprovalSigningKey(configPem);
+  if (configured !== undefined) return configured;
+  processKey ??= generateKeyPairSync("ed25519")
+    .privateKey.export({ format: "pem", type: "pkcs8" })
+    .toString();
+  return processKey;
 }
 
 interface LoadedApprovalKey {
@@ -101,10 +113,7 @@ export function loadApprovalSigningKey(pem: string): Promise<LoadedApprovalKey> 
 }
 
 /**
- * Sign the payload claims (the exact JSON string the HMAC token base64url-
- * encodes into its second segment) as a compact JWS with `alg: EdDSA` and the
- * key's `kid`. The JWS payload is the decoded JSON, so the JWS's second
- * segment is byte-identical to the HMAC token's payload segment.
+ * Sign the payload claims as a compact JWS with `alg: EdDSA` and the key's `kid`.
  */
 export async function signApprovalPayload(
   payloadJson: string,
@@ -119,11 +128,11 @@ export async function signApprovalPayload(
 /**
  * Verify a compact-JWS approval token's signature against the configured
  * signing key and return the verified payload segment (the base64url claims,
- * exactly the string the HMAC path signs). Checks the protected header
+ * as signed). Checks the protected header
  * strictly: `alg` must be exactly `EdDSA` and `kid` must match the configured
  * key — this key is the only trust input, a foreign `kid` is refused before
  * any cryptographic check (ADR-0045 §3). Claim checks run in
- * `verifyApproval` exactly as for HMAC tokens. `undefined` on any failure.
+ * `verifyApproval`. `undefined` on any failure.
  */
 export async function verifyApprovalJws(
   token: string,

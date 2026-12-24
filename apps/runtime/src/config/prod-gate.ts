@@ -10,7 +10,6 @@
 import { profileShadowWarning, resolveOperationalProfile } from "@atf/security-kit";
 import type { AppConfig } from "./schema.js";
 import {
-  transactionHs256Finding,
   transactionTokenConfigFromEnv,
 } from "../transaction/token.js";
 
@@ -624,19 +623,10 @@ export function checkProductionReadiness(
     );
   }
 
-  // Transaction-token signing (Req 7.11, ADR 0063): HS256 requires every
-  // verifier (e.g. the Gate) to hold the SAME shared secret — a leak anywhere
-  // can mint valid tokens. Asymmetric modes (ES256/EdDSA) publish only the
-  // public key via /.well-known/atf-transaction-jwks.json. Since 0.38 HS256
-  // is fatal in the production profile (no warning-only release, per the
-  // secure-defaults decision); outside production it stays supported with a
-  // warning and is deprecated for removal at 1.0. The message is shared with
-  // `atf-doctor` via transactionHs256Finding() so both report identically.
+  // Transaction-token signing (Req 7.11, ADR 0063). `loadConfig` already stops
+  // on removed HS256 settings; here every other invalid combination is fatal.
   try {
-    const finding = transactionHs256Finding(env, isProd);
-    if (finding !== undefined) {
-      (finding.status === "fail" ? fatal : warnings).push(finding.message);
-    }
+    transactionTokenConfigFromEnv(env);
   } catch (error) {
     fatal.push(
       `Transaction signing configuration is invalid: ${error instanceof Error ? error.message : String(error)}`,
@@ -648,7 +638,7 @@ export function checkProductionReadiness(
   // Gate/Search. `TRANSACTION_TOKEN_BINDING=none` deliberately disables the
   // `cnf` stamping, so a stolen token is replayable from anywhere — in
   // production that is a conscious trade-off worth a warning. An invalid
-  // binding value already failed loudly above (fatal via the HS256 block,
+  // binding value already failed loudly above (fatal via the block above,
   // which parses the same config), so this check stays quiet on errors.
   try {
     const txConfig = transactionTokenConfigFromEnv(env);

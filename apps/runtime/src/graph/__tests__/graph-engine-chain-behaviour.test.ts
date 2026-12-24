@@ -3,6 +3,8 @@
 
 /** ADR 0085 through the real engine: chain budget and behaviour monitor. */
 
+import { transactionPublicJwk } from "../../transaction/token.js";
+import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import type { AppConfig } from "../../config/index.js";
 import type { McpWrapperService } from "../../mcp/mcp-wrapper.js";
@@ -131,11 +133,20 @@ describe("behaviour monitor in the engine", () => {
 });
 
 describe("chain budget in the engine", () => {
+  const signingKeyPem = generateKeyPairSync("ed25519")
+    .privateKey.export({ format: "pem", type: "pkcs8" })
+    .toString();
+  const jwks = (async () => {
+    const { jwk, kid } = await transactionPublicJwk(signingKeyPem, "EdDSA");
+    return Response.json({ keys: [{ ...jwk, kid, alg: "EdDSA" }] });
+  }) as unknown as typeof fetch;
   const chains = (maxToolCalls: number) =>
     new AgentChainService(
-      { agentId: "a", maxDepth: 2, share: 0.5, root: { maxToolCalls }, trustedIssuers: {} },
-      { issuer: "a", audience: "x", alg: "HS256", secret: "agent-chain-engine-test-secret-0123456789" },
+      { agentId: "a", maxDepth: 2, share: 0.5, root: { maxToolCalls }, trustedIssuers: { a: "https://a.example/jwks" } },
+      { issuer: "a", audience: "x", signingKeyPem },
       new InMemoryInvocationLedger(),
+      Date.now,
+      jwks,
     );
 
   test("limits a flow that declares no budget itself", async () => {

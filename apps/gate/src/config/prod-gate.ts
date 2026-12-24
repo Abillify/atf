@@ -146,41 +146,6 @@ export function checkProductionReadiness(
 
   if (config.auth.mode === "oauth" || config.auth.mode === "both") {
     const oauth = config.auth.oauth;
-    if (oauth?.allowAnyIssuer === true) {
-      flag(
-        "auth.oauth.allowAnyIssuer is enabled — the token issuer is not pinned, so the JWKS URI " +
-          "is the only trust anchor. Set auth.oauth.issuer.",
-      );
-    }
-    if (oauth?.allowAnyAudience === true) {
-      flag(
-        "auth.oauth.allowAnyAudience is enabled — a token minted by the same IdP for a DIFFERENT " +
-          "service will authenticate here (audience confusion). Set auth.oauth.audience.",
-      );
-    }
-    const deprecated = (path: string, target: { allowAnyIssuer?: boolean; allowAnyAudience?: boolean } | undefined): void => {
-      for (const flagName of ["allowAnyIssuer", "allowAnyAudience"] as const) {
-        if (target?.[flagName] === true) {
-          warnings.push(`${path}.${flagName} has no effect and will be removed.`);
-        }
-      }
-    };
-    deprecated("auth.oauth", oauth);
-    for (const [i, extra] of (oauth?.additionalIssuers ?? []).entries()) {
-      deprecated(`auth.oauth.additionalIssuers[${i}]`, extra);
-    }
-    for (const [i, extra] of (oauth?.additionalIssuers ?? []).entries()) {
-      if (extra.allowAnyIssuer) {
-        flag(
-          `auth.oauth.additionalIssuers[${i}].allowAnyIssuer is enabled — pin its issuer.`,
-        );
-      }
-      if (extra.allowAnyAudience) {
-        flag(
-          `auth.oauth.additionalIssuers[${i}].allowAnyAudience is enabled — pin its audience.`,
-        );
-      }
-    }
     if (oauth && oauth.allowedTokenTypes.length === 0) {
       warnings.push(
         "auth.oauth.allowedTokenTypes is empty: access tokens are not type-checked " +
@@ -490,19 +455,6 @@ export function checkProductionReadiness(
     );
   }
 
-  // ── MCP downstream auth (Req 6.13) ────────────────────────────────────────
-
-  for (const tool of config.tools) {
-    if (tool.type === "mcp" && tool.server.forwardBearerToken) {
-      flag(
-        `mcp tool '${tool.name}' uses the deprecated server.forwardBearerToken — the caller's ` +
-          "login token is forwarded to the downstream MCP server verbatim, which exposes the " +
-          "gateway's own audience (confused deputy). Migrate to server.tokenExchange " +
-          "(RFC 8693), which sends an audience-bound exchanged token instead.",
-      );
-    }
-  }
-
   // ── Tenant authority ──────────────────────────────────────────────
   if (config.tenantIsolation.enabled) {
     if (config.tenantIsolation.claimNames.includes("client_id")) {
@@ -563,11 +515,9 @@ export function checkProductionReadiness(
     }
   }
   // ── Approval-token signing (ADR 0063) ───────────────
-  // HMAC approval tokens put the minting capability in every holder of the
-  // shared secret — the same symmetric-minting risk as HS256 transaction
-  // tokens. From 0.38 an Ed25519 signing key is required in production
-  // wherever approval rules exist; HMAC verification stays available while
-  // `secret` is configured, so in-flight approvals survive the switch.
+  // Without a configured key the Gate signs with one it generated at startup.
+  // That is fine on one development process, but a restart then ends open
+  // approvals and replicas refuse each other's tokens, so production needs a key.
   const approvalRulesExist =
     config.policies.defaultEffect === "approval" ||
     config.policies.rules.some((rule) => rule.effect === "approval");
@@ -575,27 +525,19 @@ export function checkProductionReadiness(
     (config.policies.approval.signingKey ?? "").trim() !== "" ||
     (env.MCPGATE_APPROVAL_SIGNING_KEY ?? "").trim() !== "";
   if (approvalRulesExist && !approvalSigningKeySet) {
-    const approvalMessage =
-      "policies.approval.signingKey is unset while approval rules exist: " +
-      "approval tokens are HMAC-signed, so every holder of " +
-      "policies.approval.secret / MCPGATE_APPROVAL_SECRET can forge one. Set " +
-      "an Ed25519 PKCS#8 key in policies.approval.signingKey or " +
-      "MCPGATE_APPROVAL_SIGNING_KEY (or its *_FILE pointer): the Gate then " +
-      "mints EdDSA tokens and publishes the public key at " +
-      "/.well-known/atf-approval-jwks.json. HMAC tokens keep verifying while " +
-      "the secret stays configured, so in-flight approvals survive the " +
-      "switch. Step-by-step migration: docs/runbooks/approval-token-rotation.md.";
-    if (isProd) {
-      fatal.push(
-        `HMAC approval tokens are not supported in production since 0.38. ${approvalMessage}`,
-      );
-    } else {
-      warnings.push(
-        approvalMessage +
-          " HMAC approval tokens are deprecated outside production and will " +
-          "be removed in 1.0.0.",
-      );
-    }
+    flag(
+      "policies.approval.signingKey is unset while approval rules exist: the Gate signs approval " +
+        "tokens with a key generated at startup, so a restart ends open approvals and another " +
+        "replica refuses them. Set an Ed25519 PKCS#8 key in policies.approval.signingKey or " +
+        "MCPGATE_APPROVAL_SIGNING_KEY (or its *_FILE pointer). See " +
+        "docs/runbooks/approval-token-rotation.md.",
+    );
+  }
+  if ((env.MCPGATE_APPROVAL_SECRET ?? "").trim() !== "") {
+    warnings.push(
+      "MCPGATE_APPROVAL_SECRET is no longer used: approval tokens are signed with " +
+        "MCPGATE_APPROVAL_SIGNING_KEY only. Remove it.",
+    );
   }
   // ── Rate limiting ─────────────────────────────────────────────────
   if (

@@ -25,7 +25,6 @@ import { MonitorBus } from "../../src/monitor/events.ts";
 import { createMcpServer } from "../../src/mcp/server.ts";
 import { MemoryPendingApprovalStore } from "../../src/mcp/pending-approval-store.ts";
 
-const SECRET = "elicitation-test-secret-0123456789";
 
 function context(overrides: Partial<AuthContext> = {}): AuthContext {
   return {
@@ -70,7 +69,7 @@ function fakeRegistry(executions: { count: number }) {
 function policies(over: Record<string, unknown> = {}) {
   return GovernanceConfigSchema.parse({
     defaultEffect: "allow",
-    approval: { secret: SECRET, ttlMs: 300_000, elicitation: true, ...over },
+    approval: { ttlMs: 300_000, elicitation: true, ...over },
     rules: [
       {
         effect: "approval",

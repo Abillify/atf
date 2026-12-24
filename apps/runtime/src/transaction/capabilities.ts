@@ -10,23 +10,16 @@ import {
 
 /**
  * Resolve the algorithm the Runtime signs transaction tokens with for this
- * environment. Mirrors `transactionTokenConfigFromEnv` / `algOf` (ADR 0063):
- * `TRANSACTION_SIGNING_ALG` wins, a configured PKCS8 key selects EdDSA, and
- * HS256 remains the legacy secret-only default.
+ * environment: `TRANSACTION_SIGNING_ALG`, or EdDSA.
  */
 export function resolvedTransactionSigningAlg(
   env: Record<string, string | undefined>,
 ): TransactionSigningAlg {
-  const hasSigningKey =
-    env.TRANSACTION_SIGNING_KEY !== undefined &&
-    env.TRANSACTION_SIGNING_KEY !== "";
-  const alg = env.TRANSACTION_SIGNING_ALG ?? (hasSigningKey ? "EdDSA" : "HS256");
+  const alg = env.TRANSACTION_SIGNING_ALG ?? "EdDSA";
   // Same contract as transactionTokenConfigFromEnv: a typo in the algorithm
   // switch fails loudly instead of silently negotiating the wrong one.
   if (!isTransactionSigningAlg(alg)) {
-    throw new Error(
-      "Invalid TRANSACTION_SIGNING_ALG (must be HS256, ES256, or EdDSA)",
-    );
+    throw new Error("Invalid TRANSACTION_SIGNING_ALG (must be ES256 or EdDSA)");
   }
   return alg;
 }
@@ -38,7 +31,7 @@ export function createCapabilityDocument(input: {
   maxTokenTtlSeconds?: number;
   /**
    * Algorithms this document advertises; defaults to the algorithm the
-   * Runtime signs with for `signingEnv` (HS256 when neither is configured).
+   * Runtime signs with for `signingEnv` (EdDSA by default).
    */
   signingAlgorithms?: readonly TransactionSigningAlg[];
   signingEnv?: Record<string, string | undefined>;
@@ -88,7 +81,7 @@ export async function negotiateCapabilities(
   serverName: string,
   fallback: CapabilityDocument,
   opts: CapabilityNegotiationOptions = {},
-  signingAlg: TransactionSigningAlg = "HS256",
+  signingAlg: TransactionSigningAlg = "EdDSA",
 ): Promise<{ capabilities: CapabilityDocument; negotiated: boolean }> {
   try {
     const discoveryOpts =
@@ -107,9 +100,7 @@ export async function negotiateCapabilities(
       discoveryOpts,
     );
     // v1 is negotiated on the algorithm the Runtime actually signs with
-    // (ADR 0063): a peer that only verifies EdDSA is compatible with an EdDSA
-    // issuer, and a peer that dropped HS256 must not be treated as a v1 peer
-    // of an HS256 issuer — its verification would reject every envelope.
+    // (ADR 0063): a peer that does not accept it would reject every envelope.
     if (
       capabilities?.protocol === TRANSACTION_PROTOCOL_VERSION &&
       capabilities.signingAlgorithms.includes(signingAlg)
@@ -197,13 +188,6 @@ export async function shouldIssueTransaction(
   const hasSigningKey =
     env.TRANSACTION_SIGNING_KEY !== undefined &&
     env.TRANSACTION_SIGNING_KEY !== "";
-  // Mirrors transactionTokenConfigFromEnv: HS256 needs the shared secret,
-  // every asymmetric algorithm needs the PKCS8 signing key.
-  const hasSecret =
-    signingAlg === "HS256"
-      ? env.AGENT_TRANSACTION_SECRET !== undefined &&
-        env.AGENT_TRANSACTION_SECRET !== ""
-      : hasSigningKey;
 
   if (!negotiation.negotiated) {
     if (
@@ -216,7 +200,7 @@ export async function shouldIssueTransaction(
     }
     return false;
   }
-  if (!hasSecret) {
+  if (!hasSigningKey) {
     if (
       enforcement === "required" ||
       negotiation.capabilities.enforcement === "required"

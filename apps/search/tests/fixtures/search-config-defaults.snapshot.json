@@ -1,10 +1,8 @@
 {
   "aclRequireIdentity": false,
   "aclRequireIdentityWaiver": "",
-  "apiOidcDefaultTenantId": "default",
   "apiOidcIssuers": [],
   "apiServiceScopes": [],
-  "apiServiceTenantId": "default",
   "apiToken": null,
   "apiTokenNext": null,
   "assetStoreBackend": "postgres",

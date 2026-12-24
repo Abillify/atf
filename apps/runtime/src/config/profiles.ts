@@ -167,9 +167,7 @@ export interface ApplyProfileResult {
   profile?: string;
   /** Keys the profile actually filled (were unset in the input env). */
   applied: string[];
-  /** True when the preset was requested through the deprecated `PROFILE` alias. */
-  deprecatedAlias: boolean;
-  /** Set when the requested preset is unknown or the two variables disagree — caller should fail fast. */
+  /** Set when the requested preset is unknown or the removed `PROFILE` is set — caller should fail fast. */
   error?: string;
 }
 
@@ -178,40 +176,26 @@ export interface ApplyProfileResult {
  * only keys the caller has not already set (explicit env wins). Returns the
  * merged env plus a report of what was applied. Never mutates the input.
  *
- * `PROFILE` is a deprecated alias of `ATF_PRESET` (same values): when only the
- * alias is set the preset still applies and `deprecatedAlias` is set so the
- * loader can warn. When both are set to different values `error` is returned.
+ * `PROFILE` was the old name of `ATF_PRESET`. Presets carry security defaults,
+ * so a leftover `PROFILE` is an `error` instead of being ignored.
  *
  * When no preset is requested, returns the env unchanged. When the name is
  * unknown, returns `error` set (and the env unchanged) so the loader can fail
  * fast with a clear message rather than silently ignoring a typo.
  */
 export function applyProfile(env: RawEnv): ApplyProfileResult {
-  const preset = env.ATF_PRESET?.trim() || undefined;
-  const legacy = env.PROFILE?.trim() || undefined;
-  if (preset !== undefined && legacy !== undefined && preset !== legacy) {
-    return {
-      env,
-      applied: [],
-      deprecatedAlias: false,
-      error: `ATF_PRESET="${preset}" and PROFILE="${legacy}" disagree; set only ATF_PRESET.`,
-    };
+  if (env.PROFILE?.trim()) {
+    return { env, applied: [], error: "PROFILE was removed; use ATF_PRESET (same values)." };
   }
-  const requested = preset ?? legacy;
-  const deprecatedAlias = preset === undefined && legacy !== undefined;
-  if (requested === undefined) {
-    return { env, applied: [], deprecatedAlias };
-  }
+  const requested = env.ATF_PRESET?.trim() || undefined;
+  if (requested === undefined) return { env, applied: [] };
 
   const defaults = PROFILES[requested];
   if (defaults === undefined) {
     return {
       env,
       applied: [],
-      deprecatedAlias,
-      error: deprecatedAlias
-        ? `Unknown PROFILE "${requested}". Valid profiles: ${listProfiles().join(", ")}.`
-        : `Unknown ATF_PRESET "${requested}". Valid presets: ${listProfiles().join(", ")}.`,
+      error: `Unknown ATF_PRESET "${requested}". Valid presets: ${listProfiles().join(", ")}.`,
     };
   }
 
@@ -225,5 +209,5 @@ export function applyProfile(env: RawEnv): ApplyProfileResult {
     }
   }
 
-  return { env: merged, profile: requested, applied, deprecatedAlias };
+  return { env: merged, profile: requested, applied };
 }

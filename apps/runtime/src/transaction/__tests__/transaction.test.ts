@@ -6,7 +6,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decodeJwt, decodeProtectedHeader } from "jose";
+import { decodeJwt, decodeProtectedHeader, SignJWT } from "jose";
 import { certificateThumbprintS256 } from "@atf/security-kit";
 import {
   BudgetExceededError,
@@ -33,13 +33,13 @@ function pemFor(alg: "ES256" | "EdDSA"): string {
       }).privateKey.toString();
 }
 const NOW = 1_700_000_000_000;
-const config = { issuer: "aiperator", audience: "peer", secret: "01234567890123456789012345678901", ttlSeconds: 30 };
+const config = { issuer: "aiperator", audience: "peer", signingKeyPem: pemFor("EdDSA"), ttlSeconds: 30 };
 const envelope = { jti: "task-8-contract-jti", executionId: "exec-1", invocationId: "inv-1", userId: "alice", scopes: ["tools:call"], groups: ["users"], budget: { maxToolCalls: 2, maxRetrievalDocuments: 7 }, delegationChain: [], trace: { traceId: "trace-1", deadlineAt: NOW + 10_000 } };
 describe("transaction v1 tokens", () => {
   test("issues the shared v1 wire contract consumed by MCP peers", async () => {
     const token = await new TransactionTokenIssuer(config, () => NOW).issue(envelope);
     const value = await new TransactionTokenValidator(config, () => NOW).validate(token);
-    expect(decodeProtectedHeader(token)).toEqual({ alg: "HS256", typ: "at+jwt" });
+    expect(decodeProtectedHeader(token)).toMatchObject({ alg: "EdDSA", typ: "at+jwt" });
     expect(value).toMatchObject({ version: "v1", iss: "aiperator", aud: "peer", iat: NOW / 1000, exp: NOW / 1000 + 30, jti: "task-8-contract-jti", invocationId: "inv-1", budget: { maxRetrievalDocuments: 7 }, trace: { deadlineAt: NOW + 10_000 } });
   });
   test("required enforcement rejects a missing token", async () => { expect(new TransactionTokenValidator({ ...config, enforcement: "required" }).validate(undefined)).rejects.toThrow("required"); });
@@ -96,14 +96,17 @@ describe("asymmetric transaction tokens (Req 7.11)", () => {
         ).validate(token),
       ).rejects.toThrow();
     });
-    test(`${alg}: HS256 tokens are not accepted when asymmetric mode is configured`, async () => {
-      const pem = pemFor(alg);
-      const hsToken = await new TransactionTokenIssuer(config, () => NOW).issue(
-        envelope,
-      );
+    test(`${alg}: a token signed with a shared secret is not accepted`, async () => {
+      const hsToken = await new SignJWT({ ...envelope, version: "v1" })
+        .setProtectedHeader({ alg: "HS256", typ: "at+jwt" })
+        .setIssuer("aiperator")
+        .setAudience("peer")
+        .setIssuedAt(NOW / 1000)
+        .setExpirationTime(NOW / 1000 + 30)
+        .sign(new TextEncoder().encode("x".repeat(32)));
       await expect(
         new TransactionTokenValidator(
-          { issuer: "aiperator", audience: "peer", alg, signingKeyPem: pem },
+          { issuer: "aiperator", audience: "peer", alg, signingKeyPem: pemFor(alg) },
           () => NOW,
         ).validate(hsToken),
       ).rejects.toThrow();
@@ -118,13 +121,32 @@ describe("asymmetric transaction tokens (Req 7.11)", () => {
       ).toThrow("TRANSACTION_SIGNING_KEY");
     });
   }
-  test("fromEnv: default HS256 without secret stays undefined", () => {
+  test("fromEnv: no signing configuration means no transaction tokens", () => {
     expect(transactionTokenConfigFromEnv({})).toBeUndefined();
+  });
+  test("fromEnv: a removed HS256 setup stops instead of dropping the tokens", () => {
+    const secret = { AGENT_TRANSACTION_SECRET: "x".repeat(32) };
+    for (const env of [
+      secret,
+      { TRANSACTION_SIGNING_ALG: "HS256" },
+      { ...secret, TRANSACTION_SIGNING_ALG: "HS256", TRANSACTION_SIGNING_KEY: pemFor("EdDSA") },
+    ]) {
+      expect(() => transactionTokenConfigFromEnv(env)).toThrow("TRANSACTION_SIGNING_KEY_FILE");
+    }
+  });
+  test("fromEnv: the secret alone is fine for replays when transaction tokens are off", () => {
     expect(
       transactionTokenConfigFromEnv({
         AGENT_TRANSACTION_SECRET: "x".repeat(32),
+        AGENT_TRANSACTION_ENFORCEMENT: "off",
       }),
-    ).toMatchObject({ alg: "HS256" });
+    ).toBeUndefined();
+    expect(
+      transactionTokenConfigFromEnv({
+        AGENT_TRANSACTION_SECRET: "x".repeat(32),
+        TRANSACTION_SIGNING_KEY: pemFor("EdDSA"),
+      })?.alg,
+    ).toBe("EdDSA");
   });
   test("fromEnv: signing key without explicit alg selects EdDSA (ADR 0063)", () => {
     const cfg = transactionTokenConfigFromEnv({
@@ -132,14 +154,6 @@ describe("asymmetric transaction tokens (Req 7.11)", () => {
     });
     expect(cfg?.alg).toBe("EdDSA");
     expect(cfg?.signingKeyPem).toContain("BEGIN PRIVATE KEY");
-  });
-  test("fromEnv: explicit HS256 still wins over a configured key", () => {
-    const cfg = transactionTokenConfigFromEnv({
-      TRANSACTION_SIGNING_ALG: "HS256",
-      TRANSACTION_SIGNING_KEY: pemFor("EdDSA"),
-      AGENT_TRANSACTION_SECRET: "x".repeat(32),
-    });
-    expect(cfg?.alg).toBe("HS256");
   });
   test("issuer without explicit alg signs EdDSA when a key is configured (ADR 0063)", async () => {
     const pem = pemFor("EdDSA");
@@ -273,12 +287,12 @@ describe("mTLS token binding (cnf.x5t#S256)", () => {
   });
   test("fromEnv: TLS_CLIENT_CERT_FILE flows into the config", () => {
     const cfg = transactionTokenConfigFromEnv({
-      AGENT_TRANSACTION_SECRET: "x".repeat(32),
+      TRANSACTION_SIGNING_KEY: "pem",
       TLS_CLIENT_CERT_FILE: "/run/secrets/svid.pem",
     });
     expect(cfg?.clientCertFile).toBe("/run/secrets/svid.pem");
     expect(
-      transactionTokenConfigFromEnv({ AGENT_TRANSACTION_SECRET: "x".repeat(32) })
+      transactionTokenConfigFromEnv({ TRANSACTION_SIGNING_KEY: "pem" })
         ?.clientCertFile,
     ).toBeUndefined();
   });
@@ -289,13 +303,13 @@ describe("mTLS token binding (cnf.x5t#S256)", () => {
 describe("TRANSACTION_TOKEN_BINDING (none|mtls|dpop)", () => {
   test("fromEnv: unset keeps the implicit mode (no bindingMode in the config)", () => {
     const cfg = transactionTokenConfigFromEnv({
-      AGENT_TRANSACTION_SECRET: "x".repeat(32),
+      TRANSACTION_SIGNING_KEY: "pem",
     });
     expect(cfg?.bindingMode).toBeUndefined();
   });
   test("fromEnv: none suppresses both the certificate and the DPoP binding", () => {
     const cfg = transactionTokenConfigFromEnv({
-      AGENT_TRANSACTION_SECRET: "x".repeat(32),
+      TRANSACTION_SIGNING_KEY: "pem",
       TLS_CLIENT_CERT_FILE: "/run/secrets/svid.pem",
       TRANSACTION_TOKEN_BINDING: "none",
     });
@@ -306,12 +320,12 @@ describe("TRANSACTION_TOKEN_BINDING (none|mtls|dpop)", () => {
   test("fromEnv: mtls requires TLS_CLIENT_CERT_FILE", () => {
     expect(() =>
       transactionTokenConfigFromEnv({
-        AGENT_TRANSACTION_SECRET: "x".repeat(32),
+        TRANSACTION_SIGNING_KEY: "pem",
         TRANSACTION_TOKEN_BINDING: "mtls",
       }),
     ).toThrow("TLS_CLIENT_CERT_FILE");
     const cfg = transactionTokenConfigFromEnv({
-      AGENT_TRANSACTION_SECRET: "x".repeat(32),
+      TRANSACTION_SIGNING_KEY: "pem",
       TLS_CLIENT_CERT_FILE: "/run/secrets/svid.pem",
       TRANSACTION_TOKEN_BINDING: "MTLS",
     });
@@ -320,7 +334,7 @@ describe("TRANSACTION_TOKEN_BINDING (none|mtls|dpop)", () => {
   });
   test("fromEnv: dpop keeps the DPoP binding and drops the certificate stamp", () => {
     const cfg = transactionTokenConfigFromEnv({
-      AGENT_TRANSACTION_SECRET: "x".repeat(32),
+      TRANSACTION_SIGNING_KEY: "pem",
       TLS_CLIENT_CERT_FILE: "/run/secrets/svid.pem",
       TRANSACTION_TOKEN_BINDING: "dpop",
     });

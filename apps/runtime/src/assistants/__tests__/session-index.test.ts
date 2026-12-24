@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
+import { generateKeyPairSync } from "node:crypto";
 import { afterEach, describe, expect, test } from "bun:test";
 import { decodeJwt } from "jose";
 import { McpAssistantSessionIndex } from "../session-index.js";
@@ -72,7 +73,6 @@ describe("McpAssistantSessionIndex", () => {
 });
 
 const TRANSACTION_ENV_KEYS = [
-  "AGENT_TRANSACTION_SECRET",
   "AGENT_TRANSACTION_ENFORCEMENT",
   "AGENT_TRANSACTION_AUDIENCES",
   "TRANSACTION_SIGNING_ALG",
@@ -91,11 +91,11 @@ afterEach(() => {
 });
 
 /**
- * A distinct secret per test matters: `getTransactionOrchestrator()` caches its
+ * A distinct key per test matters: `getTransactionOrchestrator()` caches its
  * singleton (and therefore its in-memory ledger and budget) by signing key.
  */
-function configureTransaction(secret: string, audiences: Record<string, string>): void {
-  process.env.AGENT_TRANSACTION_SECRET = secret;
+function configureTransaction(audiences: Record<string, string>): void {
+  process.env.TRANSACTION_SIGNING_KEY = generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" }).toString();
   process.env.AGENT_TRANSACTION_AUDIENCES = JSON.stringify(audiences);
   delete process.env.REDIS_URL;
 }
@@ -144,7 +144,7 @@ function transactionWrapper(
 
 describe("McpAssistantSessionIndex transaction protocol", () => {
   test("binds the exchanged subject and skips session binding for token exchange peers", async () => {
-    configureTransaction("a".repeat(32), { vectorsearch: "vectorsearch-service" });
+    configureTransaction({ vectorsearch: "vectorsearch-service" });
     const calls: RecordedCall[] = [];
     const index = new McpAssistantSessionIndex(
       transactionWrapper(calls, {
@@ -180,7 +180,7 @@ describe("McpAssistantSessionIndex transaction protocol", () => {
   });
 
   test("keeps the caller subject for forwardAuthToken peers", async () => {
-    configureTransaction("b".repeat(32), { vectorsearch: "vectorsearch-service" });
+    configureTransaction({ vectorsearch: "vectorsearch-service" });
     const calls: RecordedCall[] = [];
     const index = new McpAssistantSessionIndex(
       transactionWrapper(calls, { getTransactionCapabilities: async () => v1Capabilities }),
@@ -192,7 +192,7 @@ describe("McpAssistantSessionIndex transaction protocol", () => {
   });
 
   test("uses a unique execution id per dispatch so the budget cannot be exhausted", async () => {
-    configureTransaction("c".repeat(32), { vectorsearch: "vectorsearch-service" });
+    configureTransaction({ vectorsearch: "vectorsearch-service" });
     const calls: RecordedCall[] = [];
     const index = new McpAssistantSessionIndex(
       transactionWrapper(calls, { getTransactionCapabilities: async () => v1Capabilities }),
@@ -209,8 +209,7 @@ describe("McpAssistantSessionIndex transaction protocol", () => {
   });
 
   test("records only the outcome in ledger evidence, never session content", async () => {
-    const secret = "d".repeat(32);
-    configureTransaction(secret, { vectorsearch: "vectorsearch-service" });
+    configureTransaction({ vectorsearch: "vectorsearch-service" });
     const calls: RecordedCall[] = [];
     const index = new McpAssistantSessionIndex(
       transactionWrapper(calls, { getTransactionCapabilities: async () => v1Capabilities }),
@@ -228,7 +227,7 @@ describe("McpAssistantSessionIndex transaction protocol", () => {
   });
 
   test("fails closed instead of downgrading to a legacy call when enforcement is required", async () => {
-    configureTransaction("e".repeat(32), { vectorsearch: "vectorsearch-service" });
+    configureTransaction({ vectorsearch: "vectorsearch-service" });
     process.env.AGENT_TRANSACTION_ENFORCEMENT = "required";
     const calls: RecordedCall[] = [];
     // A legacy peer advertises nothing: the projection must fail, not fall back

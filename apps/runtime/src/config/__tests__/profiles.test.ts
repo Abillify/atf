@@ -17,7 +17,7 @@ import {
 } from "../profiles.js";
 
 describe("applyProfile", () => {
-  it("returns the env unchanged when no PROFILE is set", () => {
+  it("returns the env unchanged when no ATF_PRESET is set", () => {
     const env: RawEnv = { PORT: "3000" };
     const r = applyProfile(env);
     expect(r.profile).toBeUndefined();
@@ -26,7 +26,7 @@ describe("applyProfile", () => {
   });
 
   it("fills defaults for unset variables from the named profile", () => {
-    const r = applyProfile({ PROFILE: "regulated" });
+    const r = applyProfile({ ATF_PRESET: "regulated" });
     expect(r.profile).toBe("regulated");
     expect(r.env.PII_VAULT_ENABLED).toBe("true");
     expect(r.env.PII_VAULT_MULTIMODAL_MODE).toBe("block");
@@ -37,7 +37,7 @@ describe("applyProfile", () => {
 
   it("regulated presets fill the new controls and no decision receipts", () => {
     for (const name of ["regulated", "regulated-multitenant"]) {
-      const r = applyProfile({ PROFILE: name });
+      const r = applyProfile({ ATF_PRESET: name });
       expect(r.env.TAINT_MODE).toBe("on-untrusted-source");
       // A regulated deployment also closes the harness gap (ADR-0047 §6).
       expect(r.env.TAINT_AGENT_HARNESS).toBe("on");
@@ -55,13 +55,13 @@ describe("applyProfile", () => {
       // Would abort the start without RECEIPT_SIGNING_KEY (profiles carry no secrets).
       expect(r.env.DECISION_RECEIPTS_ENABLED).toBeUndefined();
     }
-    expect(applyProfile({ PROFILE: "secure" }).env.TAINT_MODE).toBeUndefined();
-    expect(applyProfile({ PROFILE: "secure" }).env.TAINT_AGENT_HARNESS).toBeUndefined();
+    expect(applyProfile({ ATF_PRESET: "secure" }).env.TAINT_MODE).toBeUndefined();
+    expect(applyProfile({ ATF_PRESET: "secure" }).env.TAINT_AGENT_HARNESS).toBeUndefined();
   });
 
   it("never overrides an explicitly-set variable (explicit env wins)", () => {
     const r = applyProfile({
-      PROFILE: "regulated",
+      ATF_PRESET: "regulated",
       PII_VAULT_MULTIMODAL_MODE: "redact", // operator override
       APP_ENV: "development",
     });
@@ -72,21 +72,21 @@ describe("applyProfile", () => {
   });
 
   it("treats an explicit empty string as set (does not fill it)", () => {
-    const r = applyProfile({ PROFILE: "regulated", MONITORING_AUTH: "" });
+    const r = applyProfile({ ATF_PRESET: "regulated", MONITORING_AUTH: "" });
     expect(r.env.MONITORING_AUTH).toBe("");
     expect(r.applied).not.toContain("MONITORING_AUTH");
   });
 
   it("does not mutate the input env object", () => {
-    const env: RawEnv = { PROFILE: "regulated" };
+    const env: RawEnv = { ATF_PRESET: "regulated" };
     const before = { ...env };
     applyProfile(env);
     expect(env).toEqual(before);
   });
 
   it("adds tenant isolation + BYOK only in the multitenant profile", () => {
-    const single = applyProfile({ PROFILE: "regulated" });
-    const multi = applyProfile({ PROFILE: "regulated-multitenant" });
+    const single = applyProfile({ ATF_PRESET: "regulated" });
+    const multi = applyProfile({ ATF_PRESET: "regulated-multitenant" });
     expect(single.env.TENANT_MANAGEMENT_ENABLED).toBeUndefined();
     expect(multi.env.TENANT_MANAGEMENT_ENABLED).toBe("true");
     expect(multi.env.BYOK_ENABLED).toBe("true");
@@ -94,7 +94,7 @@ describe("applyProfile", () => {
   });
 
   it("performance profile toggles only caches, no posture changes", () => {
-    const r = applyProfile({ PROFILE: "performance" });
+    const r = applyProfile({ ATF_PRESET: "performance" });
     expect(r.env.RESPONSE_CACHE_ENABLED).toBe("true");
     expect(r.env.SEMANTIC_CACHE_ENABLED).toBe("true");
     expect(r.env.EMBEDDING_CACHE_ENABLED).toBe("true");
@@ -104,65 +104,48 @@ describe("applyProfile", () => {
 
   it("hardened presets keep the exact caches but not the semantic cache", () => {
     for (const name of ["secure", "regulated", "regulated-multitenant"]) {
-      const r = applyProfile({ PROFILE: name });
+      const r = applyProfile({ ATF_PRESET: name });
       expect(r.env.RESPONSE_CACHE_ENABLED).toBe("true");
       expect(r.env.EMBEDDING_CACHE_ENABLED).toBe("true");
       // Similarity matching stays opt-in for regulated presets.
       expect(r.env.SEMANTIC_CACHE_ENABLED).toBeUndefined();
     }
-    expect(applyProfile({ PROFILE: "performance" }).env.SEMANTIC_CACHE_ENABLED).toBe(
+    expect(applyProfile({ ATF_PRESET: "performance" }).env.SEMANTIC_CACHE_ENABLED).toBe(
       "true",
     );
   });
 
   it("dev profile sets development env + debug logging", () => {
-    const r = applyProfile({ PROFILE: "dev" });
+    const r = applyProfile({ ATF_PRESET: "dev" });
     expect(r.env.APP_ENV).toBe("development");
     expect(r.env.LOG_LEVEL).toBe("debug");
   });
 
   it("reports an error for an unknown profile instead of silently ignoring it", () => {
-    const r = applyProfile({ PROFILE: "regulateed" }); // typo
+    const r = applyProfile({ ATF_PRESET: "regulateed" }); // typo
     expect(r.error).toBeDefined();
-    expect(r.error).toContain("Unknown PROFILE");
+    expect(r.error).toContain("Unknown ATF_PRESET");
     expect(r.error).toContain("regulated-multitenant"); // lists valid names
     expect(r.applied).toEqual([]);
   });
 
-  it("trims and ignores a blank PROFILE", () => {
-    expect(applyProfile({ PROFILE: "   " }).profile).toBeUndefined();
-    expect(applyProfile({ PROFILE: "  regulated " }).profile).toBe("regulated");
+  it("trims and ignores a blank ATF_PRESET", () => {
+    expect(applyProfile({ ATF_PRESET: "   " }).profile).toBeUndefined();
+    expect(applyProfile({ ATF_PRESET: "  regulated " }).profile).toBe("regulated");
   });
 
-  it("ATF_PRESET applies the preset without the deprecated alias", () => {
+  it("ATF_PRESET applies the preset", () => {
     const r = applyProfile({ ATF_PRESET: "regulated" });
     expect(r.profile).toBe("regulated");
-    expect(r.deprecatedAlias).toBe(false);
     expect(r.env.TAINT_MODE).toBe("on-untrusted-source");
     expect(r.error).toBeUndefined();
   });
 
-  it("PROFILE is the deprecated alias and reports itself as such", () => {
-    const r = applyProfile({ PROFILE: "regulated" });
-    expect(r.profile).toBe("regulated");
-    expect(r.deprecatedAlias).toBe(true);
-    expect(r.env.TAINT_MODE).toBe("on-untrusted-source");
-  });
-
-  it("both variables set to the same value is fine", () => {
-    const r = applyProfile({ ATF_PRESET: "secure", PROFILE: "secure" });
-    expect(r.profile).toBe("secure");
-    expect(r.deprecatedAlias).toBe(false);
-    expect(r.error).toBeUndefined();
-  });
-
-  it("both variables set to different values is an error", () => {
-    const r = applyProfile({ ATF_PRESET: "regulated", PROFILE: "secure" });
-    expect(r.error).toBe(
-      'ATF_PRESET="regulated" and PROFILE="secure" disagree; set only ATF_PRESET.',
-    );
-    expect(r.profile).toBeUndefined();
-    expect(r.applied).toEqual([]);
+  it("stops on the removed PROFILE, also next to ATF_PRESET", () => {
+    for (const env of [{ PROFILE: "secure" }, { ATF_PRESET: "secure", PROFILE: "secure" }]) {
+      expect(applyProfile(env).error).toContain("PROFILE was removed; use ATF_PRESET");
+      expect(applyProfile(env).applied).toEqual([]);
+    }
   });
 
   it("an unknown ATF_PRESET names the new variable", () => {
@@ -170,7 +153,6 @@ describe("applyProfile", () => {
     expect(r.error).toContain("Unknown ATF_PRESET");
     expect(r.error).toContain("Valid presets");
     expect(r.error).toContain("regulated-multitenant");
-    expect(r.deprecatedAlias).toBe(false);
   });
 
   it("every shipped profile only contains keys that are strings", () => {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
+import { approvalSigningKey, signApprovalPayload } from "../../src/crypto/approval-signing.ts";
 import { describe, expect, it } from "bun:test";
-import { createHmac } from "node:crypto";
 import type { AuthContext } from "../../src/auth/context.ts";
 import {
   APPROVAL_TOKEN_META_KEY,
@@ -28,7 +28,7 @@ describe("governance policies", () => {
   it("uses first matching ordered rule and matches arguments/groups/scopes", () => {
     const policy = new GovernancePolicy({
       defaultEffect: "allow",
-      approval: { ttlMs: 1000, secret: "0123456789abcdef" },
+      approval: { ttlMs: 1000, },
       rules: [
         {
           effect: "deny",
@@ -54,13 +54,13 @@ describe("governance policies", () => {
     const policy = new GovernancePolicy({
       defaultEffect: "approval",
       rules: [],
-      approval: { ttlMs: 1000, secret: "0123456789abcdef" },
+      approval: { ttlMs: 1000, },
     });
     const request = policy.approvalRequest(ctx, "write", { id: 1 });
     const token = await mintApprovalToken({
       ...request,
       approver: "security@example.test",
-      secret: "0123456789abcdef",
+      signingKey: approvalSigningKey(undefined),
       ttlMs: 1000,
     });
     expect(APPROVAL_TOKEN_META_KEY).toContain("approvalToken");
@@ -134,14 +134,14 @@ describe("Evidence-Bound Approval", () => {
     const policy = new GovernancePolicy({
       defaultEffect: "approval",
       rules: [],
-      approval: { ttlMs: 1000, secret: "0123456789abcdef" },
+      approval: { ttlMs: 1000, },
     });
     const evidenceContractHash = "a".repeat(64);
     const token = await mintApprovalToken({
       ...policy.approvalRequest(ctx, "write", { id: 1 }),
       evidenceContractHash,
       approver: "security@example.test",
-      secret: "0123456789abcdef",
+      signingKey: approvalSigningKey(undefined),
       ttlMs: 1000,
     });
 
@@ -169,7 +169,7 @@ describe("Evidence-Bound Approval", () => {
 describe("compiled policy (Req 6.2/6.3)", () => {
   const baseConfig = {
     defaultEffect: "allow" as const,
-    approval: { ttlMs: 1000, secret: "0123456789abcdef", maxPending: 10 },
+    approval: { ttlMs: 1000, maxPending: 10 },
     rules: [
       {
         effect: "deny" as const,
@@ -207,7 +207,7 @@ describe("compiled policy (Req 6.2/6.3)", () => {
   it("resolves effect, rule and evidence requirement in one evaluate() pass", () => {
     const policy = new GovernancePolicy({
       defaultEffect: "allow",
-      approval: { ttlMs: 1000, secret: "0123456789abcdef" },
+      approval: { ttlMs: 1000, },
       rules: [
         {
           effect: "approval",
@@ -244,15 +244,14 @@ describe("fingerprint canonicalisation (Req 6.4)", () => {
   });
 
   it("accepts legacy tokens (no fp marker, localeCompare digest) until expiry", async () => {
-    const secret = "0123456789abcdef";
     const policy = new GovernancePolicy({
       defaultEffect: "approval",
       rules: [],
-      approval: { ttlMs: 60_000, secret },
+      approval: { ttlMs: 60_000 },
     });
     const args = { B: 1, a: 2 };
     const now = Date.now();
-    const payload = Buffer.from(
+    const legacyToken = await signApprovalPayload(
       JSON.stringify({
         jti: "legacy-jti",
         approver: "security@example.test",
@@ -264,11 +263,8 @@ describe("fingerprint canonicalisation (Req 6.4)", () => {
         iat: now,
         exp: now + 60_000,
       }),
-    ).toString("base64url");
-    const signature = createHmac("sha256", secret)
-      .update(payload)
-      .digest("base64url");
-    const legacyToken = `${payload}.${signature}`;
+      approvalSigningKey(undefined),
+    );
     expect(
       await policy.verifyApproval(
         legacyToken,
@@ -284,10 +280,10 @@ describe("fingerprint canonicalisation (Req 6.4)", () => {
     const newToken = await mintApprovalToken({
       ...request,
       approver: "security@example.test",
-      secret,
+      signingKey: approvalSigningKey(undefined),
       ttlMs: 60_000,
     });
-    const [payloadPart] = newToken.split(".");
+    const [, payloadPart] = newToken.split(".");
     const decoded = JSON.parse(
       Buffer.from(payloadPart ?? "", "base64url").toString(),
     ) as { fp?: number };

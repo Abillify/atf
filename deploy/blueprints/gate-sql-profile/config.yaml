@@ -121,9 +121,8 @@ policies:
     # Off, an automated caller answers its own request and the gate measures nothing.
     requireDifferentApprover: true
     ttlMs: 600000
-    # Needed to sign approval tokens across replicas. Keep it out of the file in a real
-    # deployment and read it from the environment like the placeholder here.
-    secret: ${ATF_BLUEPRINT_GATE_APPROVAL_SECRET:-blueprint-approval-secret-change-me}
+    # Approval tokens are signed with MCPGATE_APPROVAL_SIGNING_KEY(_FILE). Without one the
+    # Gate generates a key at startup, which production refuses.
 
 # The reviewer UI shows live tool calls with their arguments and results, which is exactly
 # what you want while debugging and exactly what you do not want open by default. With

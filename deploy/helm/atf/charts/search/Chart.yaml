@@ -2,8 +2,8 @@ apiVersion: v2
 name: search
 description: ATF Search - retrieval and embedding service.
 type: application
-version: 0.42.3
-appVersion: "0.42.3"
+version: 0.43.0
+appVersion: "0.43.0"
 dependencies:
   - name: atf-common
-    version: 0.42.3
+    version: 0.43.0

@@ -40,7 +40,7 @@ export const ServerConfigSchema = z.object({
   host: z.string().default("0.0.0.0"),
   port: z.coerce.number().int().positive().default(3000),
   name: z.string().default("mcpgate"),
-  version: z.string().default("0.42.3"),
+  version: z.string().default("0.43.0"),
   ssePath: z.string().default("/sse"),
   messagePath: z.string().default("/messages"),
   mcpPath: z.string().default("/mcp"),
@@ -321,16 +321,6 @@ const OAuthVerificationTargetSchema = z
     audience: z.union([z.string(), z.array(z.string())]).optional(),
     algorithms: z.array(z.string()).default(["RS256"]),
     clockToleranceSec: z.coerce.number().int().nonnegative().default(5),
-    /**
-     * @deprecated No effect: the issuer is always required and pinned. Setting
-     * it to `true` only logs a startup warning; the option will be removed.
-     */
-    allowAnyIssuer: boolish.default(false),
-    /**
-     * @deprecated No effect: the audience is always required. Setting it to
-     * `true` only logs a startup warning; the option will be removed.
-     */
-    allowAnyAudience: boolish.default(false),
   })
   .superRefine((target, ctx) => {
     if (!target.jwksUri && !target.discoveryUrl) {
@@ -1065,18 +1055,6 @@ export const McpServerConnectionSchema = z.object({
   url: z.string().url(),
   /** Bearer token sent to the downstream server. */
   token: z.string().optional(),
-  /**
-   * When true, the caller's own bearer token is forwarded to the downstream
-   * server instead of the configured `token`.
-   *
-   * @deprecated Passthrough hands the downstream server a token minted for the
-   * gateway (confused deputy: wrong audience, replayable). Use
-   * {@link McpServerConnectionSchema.tokenExchange} so the downstream receives
-   * an audience-bound, minimally-scoped token. Kept for migration only; the
-   * production gate warns on every use and it is mutually exclusive with
-   * `tokenExchange`.
-   */
-  forwardBearerToken: boolish.default(false),
   /**
    * RFC 8693 Token Exchange for this server. When set, the caller's bearer is
    * exchanged before every downstream call; a failed exchange fails the call
@@ -1841,7 +1819,6 @@ export const GovernanceConfigSchema = z
     rules: z.array(PolicyRuleSchema).default([]),
     approval: z
       .object({
-        secret: z.string().min(16).optional(),
         ttlMs: z.coerce.number().int().positive().default(300_000),
         maxPending: z.coerce.number().int().positive().default(1000),
         /**
@@ -1866,12 +1843,11 @@ export const GovernanceConfigSchema = z
         enforcementLevel: z.enum(["warn", "strict"]).optional(),
         /**
          * Ed25519 signing key (PKCS#8 PEM) for approval tokens (ADR-0045).
-         * When set, resolved approvals mint compact-JWS tokens
-         * (`alg: EdDSA`) and the public key is published at
-         * `/.well-known/atf-approval-jwks.json`; HMAC tokens minted before
-         * the switch keep verifying while a `secret` is configured. Absent
-         * (default): tokens stay HMAC-signed, exactly as before. Also settable
-         * via `MCPGATE_APPROVAL_SIGNING_KEY` (or its `*_FILE` pointer).
+         * The public key is published at `/.well-known/atf-approval-jwks.json`.
+         * Required in production when approval rules exist. Elsewhere the Gate
+         * generates a key per process when it is absent, so a restart ends
+         * open approvals. Also settable via `MCPGATE_APPROVAL_SIGNING_KEY`
+         * (or its `*_FILE` pointer).
          */
         signingKey: z.string().min(32).optional(),
         /**

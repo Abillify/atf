@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
+import { generateKeyPairSync } from "node:crypto";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -89,20 +90,20 @@ describe("DpopHolder (RFC 9449)", () => {
 });
 
 describe("dpopBindingActive / process holder", () => {
-  test("inactive without transaction signing, active with a secret or key", () => {
+  test("inactive without transaction signing, active with a key", () => {
     expect(dpopBindingActive({})).toBe(false);
-    expect(dpopBindingActive({ AGENT_TRANSACTION_SECRET: "x".repeat(32) })).toBe(true);
+    expect(dpopBindingActive({ AGENT_TRANSACTION_SECRET: "x".repeat(32) })).toBe(false);
     expect(dpopBindingActive({ TRANSACTION_SIGNING_KEY: "pem" })).toBe(true);
   });
 
   test("mTLS takes precedence over DPoP (ADR 0070 (c))", () => {
     expect(
-      dpopBindingActive({ AGENT_TRANSACTION_SECRET: "x".repeat(32), TLS_CLIENT_CERT_FILE: "/tmp/client.pem" }),
+      dpopBindingActive({ TRANSACTION_SIGNING_KEY: "pem", TLS_CLIENT_CERT_FILE: "/tmp/client.pem" }),
     ).toBe(false);
   });
 
   test("TRANSACTION_TOKEN_BINDING decides the mode explicitly", () => {
-    const signing = { AGENT_TRANSACTION_SECRET: "x".repeat(32) };
+    const signing = { TRANSACTION_SIGNING_KEY: "pem" };
     expect(transactionTokenBindingMode({})).toBeUndefined();
     expect(transactionTokenBindingMode({ TRANSACTION_TOKEN_BINDING: "" })).toBeUndefined();
     expect(transactionTokenBindingMode({ TRANSACTION_TOKEN_BINDING: " DPOP " })).toBe("dpop");
@@ -128,7 +129,7 @@ describe("dpopBindingActive / process holder", () => {
 
   test("the process holder is a singleton and resets cleanly", async () => {
     resetProcessDpopHolder();
-    const env = { AGENT_TRANSACTION_SECRET: "x".repeat(32) };
+    const env = { TRANSACTION_SIGNING_KEY: "pem" };
     const first = getProcessDpopHolder(env);
     expect(first).toBeDefined();
     expect(getProcessDpopHolder(env)).toBe(first);
@@ -267,8 +268,7 @@ describe("issuer stamps cnf.jkt (ADR 0070 (c))", () => {
     new TransactionTokenIssuer({
       issuer: "aiperator",
       audience: "agent-transaction-fabric",
-      secret: "x".repeat(32),
-      alg: "HS256",
+      signingKeyPem: generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
     });
 
   test("a configured DPoP thumbprint lands in cnf.jkt", async () => {
@@ -276,8 +276,7 @@ describe("issuer stamps cnf.jkt (ADR 0070 (c))", () => {
     const token = await new TransactionTokenIssuer({
       issuer: "aiperator",
       audience: "agent-transaction-fabric",
-      secret: "x".repeat(32),
-      alg: "HS256",
+      signingKeyPem: generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
       dpopJkt: holder.jkt,
     }).issue(envelope());
     const payload = decodeJwt(token);
@@ -319,8 +318,7 @@ rGzxxxUHu9uvWk2utbKJp8YZcqO2VLGF1+BQPCAfHLakpg==
       {
         issuer: "aiperator",
         audience: "agent-transaction-fabric",
-        secret: "x".repeat(32),
-        alg: "HS256",
+        signingKeyPem: generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
         clientCertFile: file,
         dpopJkt: holder.jkt,
       },
@@ -337,8 +335,7 @@ rGzxxxUHu9uvWk2utbKJp8YZcqO2VLGF1+BQPCAfHLakpg==
     const token = await new TransactionTokenIssuer({
       issuer: "aiperator",
       audience: "agent-transaction-fabric",
-      secret: "x".repeat(32),
-      alg: "HS256",
+      signingKeyPem: generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
       dpopJkt: holder.jkt,
     }).issue({ ...envelope(), cnf: { jkt: "explicit-thumbprint" } });
     expect((decodeJwt(token).cnf as Record<string, string>).jkt).toBe("explicit-thumbprint");

@@ -230,23 +230,10 @@ function applySecurityModelFromEnv(merged: Record<string, unknown>): void {
     auth.mode = mapped;
   }
 
-  const canonicalAuthzEnabled = parseSecurityBoolean(
+  const authorizationEnabled = parseSecurityBoolean(
     "AUTHZ_ENABLED",
     process.env.AUTHZ_ENABLED,
   );
-  const legacyAuthorizationEnabled = parseSecurityBoolean(
-    "AUTHORIZATION_ENABLED",
-    process.env.AUTHORIZATION_ENABLED,
-  );
-  if (
-    canonicalAuthzEnabled !== undefined &&
-    legacyAuthorizationEnabled !== undefined &&
-    canonicalAuthzEnabled !== legacyAuthorizationEnabled
-  ) {
-    throw new Error("AUTHZ_ENABLED and AUTHORIZATION_ENABLED conflict");
-  }
-  const authorizationEnabled =
-    canonicalAuthzEnabled ?? legacyAuthorizationEnabled;
   if (authorizationEnabled !== undefined) {
     merged.authorization = { enabled: authorizationEnabled };
   }
@@ -255,19 +242,7 @@ function applySecurityModelFromEnv(merged: Record<string, unknown>): void {
     "TENANT_ISOLATION_ENABLED",
     process.env.TENANT_ISOLATION_ENABLED,
   );
-  const canonicalDefaultTenantId = process.env.DEFAULT_TENANT_ID?.trim();
-  const legacyDefaultTenantId =
-    process.env.TENANT_ISOLATION_DEFAULT_TENANT_ID?.trim();
-  if (
-    canonicalDefaultTenantId &&
-    legacyDefaultTenantId &&
-    canonicalDefaultTenantId !== legacyDefaultTenantId
-  ) {
-    throw new Error(
-      "DEFAULT_TENANT_ID and TENANT_ISOLATION_DEFAULT_TENANT_ID conflict",
-    );
-  }
-  const defaultTenantId = canonicalDefaultTenantId || legacyDefaultTenantId;
+  const defaultTenantId = process.env.DEFAULT_TENANT_ID?.trim();
   const claimNames = process.env.TENANT_ISOLATION_CLAIM_NAMES;
   const isolatedDatabases = process.env.TENANT_ISOLATION_ISOLATED_DATABASES;
   const sqlValidationMode = process.env.TENANT_ISOLATION_SQL_VALIDATION_MODE?.trim();
@@ -506,8 +481,75 @@ function appendGeneratedTools(merged: Record<string, unknown>, generated: unknow
   merged.tools = [...existing, ...generated];
 }
 
+const REMOVED_ENV: Record<string, string> = {
+  AUTHORIZATION_ENABLED: "AUTHZ_ENABLED",
+  TENANT_ISOLATION_DEFAULT_TENANT_ID: "DEFAULT_TENANT_ID",
+};
+
+const asRecord = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+const asList = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+/**
+ * Stop on an option that no longer exists. The schema would drop an unknown key
+ * silently, and these options decide who may call what, so ignoring one could
+ * start a Gate that behaves differently from what its operator configured.
+ * `false` is accepted for the removed switches: it asks for today's behaviour.
+ */
+export function rejectRemovedOptions(
+  merged: Record<string, unknown>,
+  env: Record<string, string | undefined> = process.env,
+): void {
+  const problems: string[] = [];
+  for (const [name, replacement] of Object.entries(REMOVED_ENV)) {
+    if ((env[name] ?? "").trim() !== "") {
+      problems.push(`${name} was removed; use ${replacement}`);
+    }
+  }
+  const isOn = (value: unknown): boolean =>
+    value !== undefined && value !== null && !/^(false|0|no|off|)$/i.test(String(value).trim());
+
+  const oauth = asRecord(asRecord(merged.auth).oauth);
+  const issuers: [string, Record<string, unknown>][] = [
+    ["auth.oauth", oauth],
+    ...asList(oauth.additionalIssuers).map((entry, i): [string, Record<string, unknown>] => [
+      `auth.oauth.additionalIssuers[${i}]`,
+      asRecord(entry),
+    ]),
+  ];
+  for (const [path, issuer] of issuers) {
+    for (const [name, pinned] of [
+      ["allowAnyIssuer", "issuer"],
+      ["allowAnyAudience", "audience"],
+    ] as const) {
+      if (isOn(issuer[name])) {
+        problems.push(`${path}.${name} was removed; set ${path}.${pinned} and delete the option`);
+      }
+    }
+  }
+  for (const key of ["tools", "mcpServers"] as const) {
+    asList(merged[key]).forEach((entry, i) => {
+      const item = asRecord(entry);
+      if (isOn(asRecord(item.server).forwardBearerToken)) {
+        problems.push(
+          `${key}[${typeof item.name === "string" ? item.name : i}].server.forwardBearerToken was removed; ` +
+            "use server.tokenExchange (RFC 8693)",
+        );
+      }
+    });
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `Removed options are still configured (see docs/UPGRADE.md):\n${problems.map((p) => `  - ${p}`).join("\n")}`,
+    );
+  }
+}
+
 /** Validate the merged config and run the cross-field tool checks. */
 function finalize(merged: Record<string, unknown>, dir: string): { config: AppConfig; dir: string } {
+  rejectRemovedOptions(merged);
   const result = AppConfigSchema.safeParse(merged);
   if (!result.success) {
     const issues = result.error.issues
@@ -606,20 +648,6 @@ function finalize(merged: Record<string, unknown>, dir: string): { config: AppCo
           `MQTT tool '${tool.name}' must define only one of 'topic' or 'topics', not both`,
         );
       }
-    }
-    // Req 6.13: token exchange and bearer passthrough are mutually exclusive —
-    // a server configured for both would make it ambiguous which credential
-    // reaches the downstream, and passthrough defeats the exchange entirely.
-    if (
-      tool.type === "mcp" &&
-      tool.server.tokenExchange &&
-      tool.server.forwardBearerToken
-    ) {
-      throw new Error(
-        `MCP tool '${tool.name}' sets both server.tokenExchange and server.forwardBearerToken. ` +
-          "Choose one: tokenExchange sends an audience-bound exchanged token, " +
-          "forwardBearerToken (deprecated) forwards the caller's login token verbatim.",
-      );
     }
   }
 
@@ -726,27 +754,6 @@ async function fetchSpecText(imp: OpenApiImport, dir: string): Promise<string> {
  *     tools/*.yaml             (optional grouped files: array or { tools: [...] })
  */
 /**
- * Warnings for environment variables that still work but are removed in
- * 1.0.0. The caller logs them once at startup.
- */
-export function deprecatedEnvWarnings(
-  env: Record<string, string | undefined> = process.env,
-): string[] {
-  const warnings: string[] = [];
-  if ((env.AUTHORIZATION_ENABLED ?? "").trim() !== "") {
-    warnings.push(
-      "AUTHORIZATION_ENABLED is deprecated and will be removed in 1.0.0; use AUTHZ_ENABLED",
-    );
-  }
-  if ((env.TENANT_ISOLATION_DEFAULT_TENANT_ID ?? "").trim() !== "") {
-    warnings.push(
-      "TENANT_ISOLATION_DEFAULT_TENANT_ID is deprecated and will be removed in 1.0.0; use DEFAULT_TENANT_ID",
-    );
-  }
-  return warnings;
-}
-
-/**
  * Every mcp-gate variable marked SECRET in `docs/CONFIGURATION.md` that can be
  * supplied through a file instead of the variable itself (`NAME_FILE`, ADR
  * 0040). These are read straight from `process.env` — both by the `${VAR}`
@@ -755,7 +762,6 @@ export function deprecatedEnvWarnings(
  */
 export const GATE_SECRET_VARS = [
   "MCPGATE_TRANSACTION_HS256_SECRET",
-  "MCPGATE_APPROVAL_SECRET",
   "MCPGATE_APPROVAL_SIGNING_KEY",
   "MCPGATE_REDACTION_HASH_SECRET",
   "MCPGATE_TRANSACTION_REDIS_URL",

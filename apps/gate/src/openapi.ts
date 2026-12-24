@@ -186,8 +186,8 @@ const SURFACE: Record<string, Record<string, Op>> = {
     get: {
       tag: "Security",
       summary:
-        "Public verification key (JWKS) for asymmetrically signed approval tokens (ADR-0045); " +
-        "empty key set while approval tokens are HMAC-signed",
+        "Public verification key (JWKS) for approval tokens (ADR-0045); " +
+        "empty key set when no signing key is configured",
       auth: "none",
     },
   },

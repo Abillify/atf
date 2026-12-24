@@ -151,22 +151,9 @@ interface RagProfilesConfig {
 	 *
 	 * The field name belongs in the flow, not here: which tag is authoritative is
 	 * a deployment's domain policy. Omit it and no source is privileged.
-	 *
-	 * Defaults to `clientClientdocs` for compatibility with pre-1.0 flows that
-	 * relied on that name being hardcoded. The spelling follows the former
-	 * deployment convention `client` + collection name (`Clientdocs`); it is not
-	 * a customer identifier or a redaction placeholder. Set this field
-	 * explicitly in new flows so deployment vocabulary never becomes an engine
-	 * default again.
 	 */
 	authoritativeTagField?: string;
 }
-
-/**
- * Compatibility value only. The neutral constant name is intentional: the
- * literal remains part of the pre-1.0 flow contract, not ATF's domain model.
- */
-const LEGACY_AUTHORITATIVE_TAG_FIELD = "clientClientdocs";
 
 /** Reads `config.ragProfiles` into a typed shape, or undefined when absent/malformed. */
 function parseRagProfiles(
@@ -834,33 +821,12 @@ export function createParallelNodeHandler(
 				);
 			}
 			if (selected.length > 0) {
-				const authoritativeTagField =
-					ragCfg?.authoritativeTagField ?? LEGACY_AUTHORITATIVE_TAG_FIELD;
-				if (
-					ragCfg !== undefined &&
-					ragCfg.authoritativeTagField === undefined &&
-					typeof (state.classification as Record<string, unknown> | undefined)?.[
-						LEGACY_AUTHORITATIVE_TAG_FIELD
-					] === "string"
-				) {
-					runtime.onNodeDiagnostic?.(node.id, {
-						level: "warn",
-						code: "deprecated_authoritative_tag_field_default",
-						message:
-							`Node "${node.id}" relies on the implicit ragProfiles.authoritativeTagField ` +
-							`"${LEGACY_AUTHORITATIVE_TAG_FIELD}", which is deprecated and removed in 1.0.0; ` +
-							"set authoritativeTagField explicitly in the flow.",
-						details: { field: LEGACY_AUTHORITATIVE_TAG_FIELD },
-					});
-				}
-				const authoritativeTag =
-					typeof (
-						state.classification as Record<string, unknown> | undefined
-					)?.[authoritativeTagField] === "string"
-						? ((state.classification as Record<string, unknown>)[
-								authoritativeTagField
-							] as string)
-						: "";
+				const tagField = ragCfg?.authoritativeTagField;
+				const tagValue =
+					tagField !== undefined
+						? (state.classification as Record<string, unknown> | undefined)?.[tagField]
+						: undefined;
+				const authoritativeTag = typeof tagValue === "string" ? tagValue : "";
 				const provenance = (c: RagChunk): string => {
 					const tags = c.tags ?? [];
 					if (tags.length === 0) return "";

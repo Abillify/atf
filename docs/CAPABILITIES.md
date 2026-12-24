@@ -1567,9 +1567,8 @@ a user's workspace.
 #### Check: token_algorithm
 
 Transaction tokens signed with EdDSA/ES256 (`TRANSACTION_SIGNING_KEY`) → ok: verifiers
-use the published JWKS, no shared secret. Legacy HS256 (`AGENT_TRANSACTION_SECRET`) →
-warn: every verifier must hold the secret. An asymmetric `TRANSACTION_SIGNING_ALG`
-without its key, or an unknown algorithm → fail: issuance would fail (ADR 0063). No
+use the published JWKS, no shared secret. `TRANSACTION_SIGNING_ALG`
+without a key, or an unknown algorithm → fail: issuance would fail (ADR 0063). No
 tokens configured → ok.
 
 #### Check: manifest_overrides

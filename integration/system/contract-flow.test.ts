@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
+import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import {
   parseEvidenceActionContract,
@@ -31,11 +32,12 @@ const digest = (character: string): string => character.repeat(64);
 describe("real application wire contracts", () => {
   test("Runtime transaction JWT satisfies producer and tolerant Gate consumer contracts", async () => {
     const now = () => 1_800_000_000_000;
-    const signingKey = ["contract", "test", "only", "signing", "material"].join("-");
     const config = {
       issuer: "aiperator",
       audience: "agent-transaction-fabric",
-      secret: signingKey,
+      signingKeyPem: generateKeyPairSync("ed25519")
+        .privateKey.export({ format: "pem", type: "pkcs8" })
+        .toString(),
     };
     const token = await new TransactionTokenIssuer(config, now).issue({
       executionId: "execution-1",

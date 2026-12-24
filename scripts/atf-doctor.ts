@@ -421,8 +421,7 @@ export function parentChecks(
  * Per-service marker identifying the transaction-token algorithm finding among
  * the production-gate messages (ADR 0063). Such messages get their own
  * `transaction_token` row instead of the generic `prod-gate` row, so an
- * operator sees the HS256 break — fatal in the Runtime's production profile
- * since 0.38 — as a named check before upgrading.
+ * operator sees the removal of HS256 signing as a named check before upgrading.
  */
 const TRANSACTION_TOKEN_MARKERS: Record<Service, string> = {
   runtime: TRANSACTION_HS256_FINDING_MARKER,
@@ -433,8 +432,8 @@ const TRANSACTION_TOKEN_MARKERS: Record<Service, string> = {
 /**
  * Runtime-only parent check for the transaction-token algorithm (ADR 0063).
  * The probe reports the identical finding through the production gate, but a
- * config load failure for an unrelated variable would hide it — and the HS256
- * production fatal is exactly what an operator must see BEFORE upgrading. The
+ * config load failure for an unrelated variable would hide it — and the removed
+ * HS256 setup is exactly what an operator must see BEFORE upgrading. The
  * `NAME_FILE` pointer (ADR 0040) is resolved like `loadConfig` does, so a key
  * supplied as a file is not misread as a missing key.
  */
@@ -452,15 +451,13 @@ function transactionTokenRow(
     if (keyFile !== "" && (env.TRANSACTION_SIGNING_KEY ?? "") === "") {
       resolved.TRANSACTION_SIGNING_KEY = readFileSync(keyFile, "utf8");
     }
-    const isProduction =
-      resolveOperationalProfile(env, SERVICE_PROFILE_VARS.runtime).isProduction;
-    const finding = transactionHs256Finding(resolved, isProduction);
+    const finding = transactionHs256Finding(resolved);
     if (finding === undefined) return undefined;
     return {
       service: "runtime",
       check: "transaction_token",
-      status: finding.status === "fail" ? "fail" : "warn",
-      detail: finding.message,
+      status: "fail",
+      detail: finding,
     };
   } catch {
     // An invalid algorithm or an unreadable key file is reported by the probe

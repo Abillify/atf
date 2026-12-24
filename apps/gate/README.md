@@ -210,7 +210,7 @@ accepted and while the audience is the example value `mcpgate`
 ([ADR-0035](../../docs/adr/0035-asymmetric-transaction-tokens-audience-per-service.md); order of
 the migration in [UPGRADE](../../docs/UPGRADE.md), item 20).
 
-`MCPGATE_APPROVAL_SECRET` signs the Gate's approval tokens. Runtime does not hold this secret:
+`MCPGATE_APPROVAL_SIGNING_KEY` (Ed25519) signs the Gate's approval tokens. Runtime does not hold this key:
 it obtains tokens through `approvals/resolve`.
 
 **Who resolves an approval.** The Gate records the resolver from the caller's verified identity;
