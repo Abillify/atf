@@ -10,10 +10,12 @@
  * marking in `injection-findings.ts` — same sources, same precedence — but
  * label values instead of the run:
  *
- * - Tool results: untrusted when the Gate `_meta["io.atf/content-trust"]`
- *   label or a Search `content_trust` label says so, or when the serving MCP
- *   server is not explicitly `contentTrust: "trusted"`; trusted otherwise.
- *   The same precedence `markTaintFromUntrustedSource` applies.
+ * - Tool results: untrusted when the serving MCP server is not explicitly
+ *   `contentTrust: "trusted"`, or when a Search `content_trust` label inside
+ *   the payload says so; trusted otherwise. The Gate's
+ *   `_meta["io.atf/content-trust"]` is on every result and gives way to the
+ *   configured trust. The same precedence `markTaintFromUntrustedSource`
+ *   applies.
  * - Retrieval chunks: untrusted, source `retrieval/<collection>` — Search
  *   labels everything untrusted today (ADR 0032).
  * - The user's request text and the system prompt: trusted. This is the
@@ -24,34 +26,23 @@
  * not opt in pays nothing.
  */
 
-import { GATE_CONTENT_TRUST_META_KEY } from "../injection-findings.js";
+import { payloadHasUntrustedLabel } from "../injection-findings.js";
 import { collectNumbers, collectStrings, type ProvenanceRegistry } from "./registry.js";
 import { labelFor, type ProvenanceLabel } from "./labels.js";
 
-/** True when the MCP result `_meta` carries the Gate's untrusted label. */
-function metaLabelsUntrusted(meta: unknown): boolean {
-  if (meta === null || typeof meta !== "object") return false;
-  const label = (meta as Record<string, unknown>)[GATE_CONTENT_TRUST_META_KEY];
-  return (
-    label !== null &&
-    typeof label === "object" &&
-    (label as Record<string, unknown>).content_trust === "untrusted"
-  );
-}
-
 /**
- * Label a tool result the way the taint rule labels the run: an explicit
- * untrusted `_meta` label wins; otherwise the server's configured trust
- * decides (an unknown server is untrusted).
+ * Label a tool result the way the taint rule labels the run: the server's
+ * configured trust decides (an unknown server is untrusted), and a label inside
+ * the payload still makes a trusted server's result untrusted.
  */
 export function labelToolResult(
   sourceRef: string,
-  meta: unknown,
+  content: unknown,
   contentTrustOf: ((server: string) => "trusted" | "untrusted") | undefined,
 ): ProvenanceLabel {
-  if (metaLabelsUntrusted(meta)) return labelFor("untrusted", [sourceRef]);
   const server = sourceRef.split("/")[0] ?? "";
-  const trusted = contentTrustOf?.(server) === "trusted";
+  const trusted =
+    contentTrustOf?.(server) === "trusted" && !payloadHasUntrustedLabel(content);
   return labelFor(trusted ? "trusted" : "untrusted", [sourceRef]);
 }
 

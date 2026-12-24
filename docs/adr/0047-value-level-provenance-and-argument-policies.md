@@ -107,7 +107,8 @@ a miss means "origin unknown", which policies treat as they see fit.
 
 - Tool results: `untrusted` unless the server is configured
   `contentTrust: "trusted"` (the existing `contentTrustOf` lookup), with the
-  Gate/Search `_meta` label overriding towards untrusted — the same precedence
+  Gate/Search `_meta` label overriding towards untrusted (amended 2026-12-24: only a label inside
+  the payload does) — the same precedence
   `markTaintFromUntrustedSource` (`graph/injection-findings.ts:108`) applies
   today, reused rather than re-decided.
 - Retrieval chunks: `untrusted`, source `retrieval/<collection>` — Search
@@ -288,3 +289,12 @@ The lattice is unchanged: a value that both the user and an untrusted source sta
 The registry compares values and cannot see which source the model took it from. Letting the user
 win would approve "forward everything to X" from a mail by X that the user asked to summarise. The
 cost is a question too many after a lookup; the exact answer needs the data flow of a program.
+
+## Amendment (2026-12-24): the operator's trust wins over the Gate's label
+
+The Gate puts its `_meta` label on every result, whatever the tool, so with section 3 as first
+written `contentTrust: "trusted"` had no effect for a Gate and every write after any read asked for
+approval. The label states a default, not an observation. The configured trust of the server now
+decides, for values and for the run alike. A `content_trust: "untrusted"` label inside the payload is
+about that very content (Search) and still makes the result untrusted, and a finding of the injection
+scan still taints the run, whatever the server's trust.

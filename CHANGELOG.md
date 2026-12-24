@@ -18,6 +18,30 @@ releases:
 
 ## [Unreleased]
 
+## [0.42.2] - 2026-12-24
+
+### Compatible with
+
+This release runs beside ATF services on `0.42.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
+### Changed
+
+- **Runtime** (`TAINT_MODE=on-untrusted-source`, the production default): `contentTrust: trusted` on an
+  MCP server now also works for a Gate. Until now the label the Gate puts on every result won, so each
+  write after any read asked for approval. Check servers that already carry the mark: their results no
+  longer taint a run. A Search label inside the payload and findings of the injection scan still do.
+  The same rule applies to argument policies ([ADR 0047](docs/adr/0047-value-level-provenance-and-argument-policies.md)).
+
+### Fixed
+
+- **Runtime**: the approval request no longer speaks of a "suspected prompt injection" when the run
+  has only read content that does not count as trusted. It names the reason and the sources, and says
+  that no attack was detected.
+- **Runtime**: one question instead of two when the taint rule or an argument policy asked and the MCP
+  server then asks for approval of the same call (`APPROVAL_RELAY_LOCAL_DECISION`, default on).
+
 ## [0.42.1] - 2026-12-24
 
 ### Compatible with
@@ -4492,7 +4516,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.42.1...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.42.2...HEAD
+[0.42.2]: https://github.com/Abillify/atf/compare/v0.42.1...v0.42.2
 [0.42.1]: https://github.com/Abillify/atf/compare/v0.42.0...v0.42.1
 [0.42.0]: https://github.com/Abillify/atf/compare/v0.41.2...v0.42.0
 [0.41.2]: https://github.com/Abillify/atf/compare/v0.41.1...v0.41.2

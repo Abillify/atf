@@ -467,7 +467,10 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   `_meta["io.atf/content-trust"]`. With `TAINT_MODE=on-untrusted-source` (the
   production-profile default since 0.38; `on-finding` elsewhere) the result of any
   MCP server not marked `contentTrust: trusted` taints the
-  execution, so internal curated servers must be labelled explicitly.
+  execution, so internal curated servers must be labelled explicitly. That mark
+  also covers a Gate, which labels all its results; a Search label inside the
+  payload and findings of the injection scan still taint. The approval request says which
+  of the two it is: content that was only read, or a suspected prompt injection.
 - **Memory capture on tainted runs.** A tainted execution can also be made durable: the
   post-execution memory auto-capture (`MEMORY_AUTO_CAPTURE`) and the `assistant-learn`
   node's explicit preference writes extract text from a run whose answer may have been
@@ -573,7 +576,7 @@ Consequential actions can require a human decision before they execute.
   itself (`input_required`); a tool that also matches the local patterns is confirmed before
   the call, so a server that forgets to gate a write tool cannot act unconfirmed. When both
   ask for the same call, the local decision answers the server's first request instead of
-  asking the reviewer twice (`APPROVAL_RELAY_LOCAL_DECISION`, default on;
+  asking the reviewer twice, also when the taint rule or an argument policy asked (`APPROVAL_RELAY_LOCAL_DECISION`, default on;
   `aiperator_approvals_relayed_total`).
 - **Pause instead of execute.** When the model wants a tool that requires approval, execution
   pauses and reports a pending approval with the tool name, the tenant, and the planned

@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import { describe, expect, test } from "bun:test";
-import { GATE_CONTENT_TRUST_META_KEY } from "../../injection-findings.js";
 import {
   labelToolResult,
   registerRequestInputs,
@@ -11,15 +10,11 @@ import {
 } from "../collect.js";
 import { createProvenanceRegistry } from "../registry.js";
 
-const GATE_UNTRUSTED_META = {
-  [GATE_CONTENT_TRUST_META_KEY]: { content_trust: "untrusted", source: "gate" },
-};
-
 describe("provenance collect — tool result labelling", () => {
-  test("an untrusted _meta label wins over a trusted server", () => {
+  test("a label inside the payload wins over a trusted server", () => {
     const label = labelToolResult(
       "crm/lookup",
-      GATE_UNTRUSTED_META,
+      [{ type: "text", text: JSON.stringify({ results: [{ content_trust: "untrusted" }] }) }],
       () => "trusted",
     );
     expect(label.trust).toBe("untrusted");
@@ -31,7 +26,7 @@ describe("provenance collect — tool result labelling", () => {
     expect(label.trust).toBe("untrusted");
   });
 
-  test("an explicitly trusted server without a meta label yields trusted", () => {
+  test("an explicitly trusted server without a label in the payload yields trusted", () => {
     const label = labelToolResult(
       "crm/lookup",
       { other: 1 },

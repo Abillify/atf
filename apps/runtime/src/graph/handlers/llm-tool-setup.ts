@@ -325,7 +325,7 @@ export async function setupLlmTools(params: {
             registerToolResult(
               runtime.provenance,
               toolContent,
-              labelToolResult(sourceRef, resultMeta, runtime.contentTrustOf),
+              labelToolResult(sourceRef, toolContent, runtime.contentTrustOf),
             );
           },
           // Ref-handle indirection (config.refHandles): resolve the model's

@@ -28,6 +28,8 @@ export interface CallApproval {
   guard<G extends { gate?: ApprovalRegistry }>(guard: G): G;
   /** Id of the approval that let this call run, once there is one. */
   approvalId(): string | undefined;
+  /** The approval that let this call run, once there is one. */
+  decision(): ApprovalDecision | undefined;
 }
 
 export function approvalForCall(
@@ -110,5 +112,6 @@ export function approvalForCall(
     guard: (guard) =>
       guard.gate === undefined ? guard : { ...guard, gate: wrap(guard.gate) },
     approvalId: () => granted?.id,
+    decision: () => granted?.decision,
   };
 }

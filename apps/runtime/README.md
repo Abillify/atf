@@ -176,7 +176,8 @@ Three settings shape what the platform does with untrusted content and what it t
   additionally any result the Gate labels untrusted (`_meta["io.atf/content-trust"]`) and any
   retrieval result. With `TAINT_MODE=on-untrusted-source`, results of MCP servers without
   `contentTrust: trusted` now taint the execution (previously only results labelled untrusted
-  by Search or the Gate). Mark internal, curated servers with `contentTrust: trusted`.
+  by Search or the Gate). Mark internal, curated servers with `contentTrust: trusted`;
+  since 0.42.2 this also overrides the label a Gate puts on all its results.
   The stricter mode asks for approval on every write after a read of outside
   content, not only after a detected attack.
 - `AI_DISCLOSURE` (`off`, `header`, `field`) marks successful completions as AI-generated for

@@ -688,7 +688,7 @@ export function createToolNodeHandler(
           registerToolResult(
             runtime.provenance,
             groundedContent,
-            labelToolResult(toolRef, result._meta, runtime.contentTrustOf),
+            labelToolResult(toolRef, groundedContent, runtime.contentTrustOf),
           );
           const validator = reportingValidator(runtime, node.id);
           const scannedContent =

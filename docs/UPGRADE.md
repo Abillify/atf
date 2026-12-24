@@ -670,7 +670,7 @@ add none; the rest is configuration and clients. Do these **before** rolling out
     `TAINT_MODE=on-untrusted-source`, results of MCP servers without
     `contentTrust: trusted` now taint the execution (previously only results
     labelled untrusted by Search or the Gate). Mark internal, curated servers
-    with `contentTrust: trusted`.
+    with `contentTrust: trusted` (for a Gate this works since 0.42.2).
 16. **AI disclosure (optional).** `AI_DISCLOSURE=header` adds `X-AI-Generated: true`
     to successful `/v1/chat/completions` and `/v1/responses` responses;
     `field` adds `metadata.ai_generated: "true"` to a non-streaming JSON body (a
