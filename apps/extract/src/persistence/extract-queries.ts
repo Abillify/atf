@@ -24,6 +24,7 @@
  */
 
 import { EXTRACT_SCHEMA } from "./extract-ddl.js";
+import { referenceForms } from "./reference-forms.js";
 import type {
 	Fence,
 	NewJob,
@@ -328,9 +329,9 @@ export function sourceDigestsByReferenceQuery(
 	return {
 		text: `
       SELECT DISTINCT source_sha256 FROM ${EXTRACT_SCHEMA}.jobs
-       WHERE reference = $1
+       WHERE reference = ANY($1::text[])
          AND (collection = $2 OR ($3 AND collection IS NULL))`,
-		values: [reference, collection, includeNullCollection],
+		values: [referenceForms([reference]), collection, includeNullCollection],
 	};
 }
 
@@ -353,10 +354,10 @@ export function listActiveJobsByReferenceQuery(
 	return {
 		text: `
       SELECT * FROM ${EXTRACT_SCHEMA}.jobs
-       WHERE reference = $1
+       WHERE reference = ANY($1::text[])
          AND (collection = $2 OR ($3 AND collection IS NULL))
          AND status NOT IN ('completed', 'failed', 'cancelled')`,
-		values: [reference, collection, includeNullCollection],
+		values: [referenceForms([reference]), collection, includeNullCollection],
 	};
 }
 
@@ -1484,10 +1485,10 @@ export function eraseJobsByReferenceQuery(
 	return {
 		text: `
       DELETE FROM ${EXTRACT_SCHEMA}.jobs
-       WHERE reference = $1
+       WHERE reference = ANY($1::text[])
          AND (collection = $2 OR ($3 AND collection IS NULL))
       RETURNING id, reference, source_sha256`,
-		values: [reference, collection, includeNullCollection],
+		values: [referenceForms([reference]), collection, includeNullCollection],
 	};
 }
 /**
@@ -1560,7 +1561,7 @@ function erasureJobWhere(filter: ErasureJobTargetFilter): {
 		case "reference":
 			return {
 				where: `reference = ANY($1::text[])`,
-				values: [filter.references],
+				values: [referenceForms(filter.references)],
 			};
 	}
 }
@@ -1609,7 +1610,7 @@ export function eraseUploadsByReferencesQuery(references: string[]): Query {
       DELETE FROM ${EXTRACT_SCHEMA}.uploads
        WHERE reference = ANY($1::text[])
       RETURNING upload_id`,
-		values: [references],
+		values: [referenceForms(references)],
 	};
 }
 
@@ -1636,7 +1637,7 @@ export function uploadsByReferencesQuery(references: string[]): Query {
       SELECT upload_id, reference
         FROM ${EXTRACT_SCHEMA}.uploads
        WHERE reference = ANY($1::text[])`,
-		values: [references],
+		values: [referenceForms(references)],
 	};
 }
 

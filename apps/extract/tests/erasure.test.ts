@@ -430,6 +430,24 @@ describe("POST /v1/erasure · reference and tenant scope", () => {
 		expect(store.peekUploads()).toHaveLength(0);
 	});
 
+	it("reference scope finds jobs and uploads under the spelling Search stores", async () => {
+		const store = createFakeJobStore();
+		seedJob(store, { reference: "/docs/a.pdf", created_by_subject: "u1", created_by_tenant: "t1" });
+		seedJob(store, { reference: "/docs/b.pdf", created_by_subject: "u1", created_by_tenant: "t1" });
+		store.seedUpload(randomUUID(), "docs/a.pdf");
+		const base = await buildApp(
+			{},
+			{ store, sourceStore: recordingSourceStore(), searchClient: stubSearchClient() },
+		);
+		const res = await request(base)
+			.post("/v1/erasure")
+			.send(subjectRequest({ scope: "reference", references: ["docs/a.pdf"] }));
+		expect(res.status).toBe(200);
+		const erased = new Map((res.body as ErasureResponse).results.map((r) => [r.store, r.erased]));
+		expect(erased.get("extract.jobs")).toBe(1);
+		expect(erased.get("extract.uploads")).toBe(1);
+	});
+
 	it("tenant scope deletes the tenant's jobs and every upload session", async () => {
 		const store = createFakeJobStore();
 		seedJob(store, {

@@ -23,6 +23,7 @@ import {
   type ErasureJobTargetFilter,
   WAITING_JOB_STATUSES,
 } from "../src/persistence/extract-queries.js";
+import { referenceForms } from "../src/persistence/reference-forms.js";
 import type { ExtractStore } from "../src/persistence/index.js";
 import {
   type AssetOutboxRow,
@@ -160,7 +161,7 @@ export function createFakeJobStore(): FakeJobStore {
         );
       case "reference":
         return [...jobs.values()].filter((j) =>
-          filter.references.includes(j.reference),
+          referenceForms(filter.references).includes(j.reference),
         );
     }
   }
@@ -475,7 +476,7 @@ export function createFakeJobStore(): FakeJobStore {
           [...jobs.values()]
             .filter(
               (row) =>
-                row.reference === reference &&
+                referenceForms([reference]).includes(row.reference) &&
                 (row.collection === collection ||
                   (includeNullCollection && row.collection === null)),
             )
@@ -492,7 +493,7 @@ export function createFakeJobStore(): FakeJobStore {
       return [...jobs.values()]
         .filter(
           (row) =>
-            row.reference === reference &&
+            referenceForms([reference]).includes(row.reference) &&
             (row.collection === collection ||
               (includeNullCollection && row.collection === null)) &&
             row.status !== "completed" &&
@@ -1077,7 +1078,7 @@ export function createFakeJobStore(): FakeJobStore {
       return dropJobs(
         [...jobs.values()].filter(
           (row) =>
-            row.reference === reference &&
+            referenceForms([reference]).includes(row.reference) &&
             (row.collection === collection ||
               (includeNullCollection && row.collection === null)),
         ),
@@ -1113,7 +1114,7 @@ export function createFakeJobStore(): FakeJobStore {
       if (references.length === 0) return [];
       const removed: string[] = [];
       for (const [id, row] of [...uploads.entries()]) {
-        if (references.includes(row.reference)) {
+        if (referenceForms(references).includes(row.reference)) {
           uploads.delete(id);
           removed.push(id);
         }
@@ -1131,7 +1132,7 @@ export function createFakeJobStore(): FakeJobStore {
     async uploadsByReferences(references) {
       if (references.length === 0) return [];
       return [...uploads.values()]
-        .filter((u) => references.includes(u.reference))
+        .filter((u) => referenceForms(references).includes(u.reference))
         .map((u) => ({ ...u }));
     },
     async remainingSourceRefs(digests) {
