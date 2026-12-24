@@ -145,3 +145,19 @@ behaviour as the default. All four steps are implemented.
 - Not covered: the `retrieval` node's first `onToolResult` frame and its node-I/O summary (ids,
   titles, scores — no chunk text in the summary, the chunk list in the tool frame) are emitted
   before tokenization. They go to the operator plane, not to the provider.
+- Prompts the Runtime writes (`pii-prompt-scope.ts`, 0.42.1). The decorator never sees a node's
+  system prompt, which left two gaps once names in tool results became placeholders. Models took
+  the unexplained placeholders for injected instructions or unreadable names, so `llm` nodes,
+  classifiers and the harness planner now get a constant explanation whenever the flow uses the
+  vault. And `{{context.userName}}` put the caller's name into the prompt in clear text, where it
+  matched no placeholder in a tool result. In the wider scope the caller's name, e-mail address
+  and name claims are now filled in as placeholders, and the same values are replaced literally in
+  messages and tool results even where a detector misses them (full names and addresses only; a
+  single word is left to the detectors).
+- The placeholder of the caller's own data is the same in every run of that caller, unlike all
+  others. It stands near the top of the system prompt, and a changing id would defeat the
+  provider's prompt cache on every turn. It is an HMAC over tenant, type and value with a key that
+  each process draws at start, it is not stored, and it resolves only in runs of that caller. The
+  provider can therefore link the runs of one caller, which the clear-text name allowed before.
+- With pattern-only detection the caller's name stays readable in prompts: patterns do not find
+  names in tool results either.

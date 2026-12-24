@@ -21,6 +21,7 @@ import type {
   ProgressNarratorConfig,
 } from "./types.js";
 import { getModelCapabilities } from "../model-capabilities.js";
+import { withPiiPlaceholderNote } from "../pii-prompt-scope.js";
 import { ensureTrailingUserTurn, getRuntime } from "../exec-runtime.js";
 import {
   bindRuntimeToInstance,
@@ -210,6 +211,9 @@ export async function plan(
       )
       .join("\n") +
     `\n\n`;
+
+  const piiNote = withPiiPlaceholderNote(undefined, runtime.ctx.executionId);
+  if (piiNote !== undefined) systemContent += `${piiNote}\n\n`;
 
   if (priorProgress) {
     systemContent +=

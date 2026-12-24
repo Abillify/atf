@@ -42,6 +42,7 @@ import {
   buildClassificationNamespaces,
 } from "../classification-access.js";
 import { getModelCapabilities } from "../model-capabilities.js";
+import { withPiiPlaceholderNote } from "../pii-prompt-scope.js";
 import {
   buildPoolCandidateChain,
   complexityDiagnosticDetails,
@@ -211,12 +212,14 @@ export function createClassifierNodeHandler(
     // (turn[1..]) but not itself. NOTE: referencing per-turn accessors makes
     // the system prompt vary per turn, which defeats the prompt cache below —
     // only use them in a classifier prompt when that trade-off is intended.
-    const resolvedSystemPrompt =
+    const resolvedSystemPrompt = withPiiPlaceholderNote(
       resolveContextPlaceholders(
         node.systemPrompt,
         state.context,
         buildClassificationNamespaces(state.turns),
-      ) ?? "";
+      ) ?? "",
+      state.context.executionId,
+    );
     // A classifier running AFTER a tool node with `injectResultContext` (e.g.
     // a folder-listing tool → mode classifier) receives that node's live-result
     // system message inside `state.messages` — mid-conversation, after the

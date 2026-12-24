@@ -18,6 +18,7 @@ import {
   TEMPLATE_PLACEHOLDER_RE,
   type TurnSnapshot,
 } from "./classification-access.js";
+import { piiPromptContext } from "./pii-prompt-scope.js";
 // Type-only — erased at compile time, so this does not create a runtime import
 // cycle with graph-engine.ts (which value-imports this module).
 import type { AgentState } from "./graph-engine.js";
@@ -89,7 +90,8 @@ export function resolveContextPlaceholders(
   //   {{node.<id>.classification.<field>}}        → this run's classifier output
   //   {{turn[<n>].<id>.classification.<field>}}   → n runs ago (0 = current)
   const roots: Record<string, unknown> = {
-    context: ctx,
+    // The vault may put placeholders for the caller's own name and address here.
+    context: piiPromptContext(ctx),
     now: nowTokens(now),
     node: namespaces?.node ?? {},
     turn: namespaces?.turn ?? [],

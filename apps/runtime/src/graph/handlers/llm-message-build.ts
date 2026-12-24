@@ -61,6 +61,7 @@ import {
   offloadLargeContent,
 } from "../context-offload.js";
 import { createHistorySummarizer } from "../history-summarizer.js";
+import { withPiiPlaceholderNote } from "../pii-prompt-scope.js";
 import { applyToolResultBudget } from "../tool-result-budget.js";
 import {
   promptPrefixTracker,
@@ -698,7 +699,7 @@ export async function buildLlmMessages(params: {
   // turn below for cache locality.
   const currentAssistantContext = assistantContextBlocks.at(-1);
   const effectiveSystemSections = [
-    resolved.systemPrompt,
+    withPiiPlaceholderNote(resolved.systemPrompt, state.context.executionId),
     currentAssistantContext,
   ].filter(
     (section): section is string =>

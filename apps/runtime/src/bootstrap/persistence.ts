@@ -420,6 +420,7 @@ export async function buildPersistence(
         ...(config.piiVaultConsistentTokens !== undefined
           ? { consistentTokens: config.piiVaultConsistentTokens }
           : {}),
+        coversContext: config.piiVaultScope === "messages+context",
       },
       logger,
     );

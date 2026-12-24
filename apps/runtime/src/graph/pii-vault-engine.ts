@@ -289,15 +289,23 @@ export function withPiiVault(
       const tenantId = ctx.clientId;
 
       const numbers = new Set<string>();
-      const tokenizedMessages = await tokenizeMessages(
-        vault,
-        executionId,
-        tenantId,
-        messages,
-        flowId,
-        numbers,
-        multimodal,
-      );
+      vault.beginRun(flowId, ctx);
+      let tokenizedMessages: ChatMessage[];
+      try {
+        tokenizedMessages = await tokenizeMessages(
+          vault,
+          executionId,
+          tenantId,
+          messages,
+          flowId,
+          numbers,
+          multimodal,
+        );
+      } catch (err) {
+        // The run ends here, so nothing else would drop what it stored.
+        await vault.release(executionId, tenantId);
+        throw err;
+      }
 
       const detokStream = vault.createDetokenizeStream(executionId, tenantId);
       // Reasoning is a text stream of its own, with its own split placeholders.
