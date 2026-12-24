@@ -5,7 +5,7 @@
  * learns which placeholders may be the same person, and never a part of a name.
  */
 import { describe, expect, test } from "bun:test";
-import { FlowPiiDetectorResolver, PiiDetectorRegistry } from "../pii-detector.js";
+import { type FlowPiiDetectorResolver, PiiDetectorRegistry } from "../pii-detector.js";
 import { linkNames, nameLinkNote, nameWords } from "../pii-name-links.js";
 import { createPiiContextScope } from "../pii-tool-boundary.js";
 import { createPiiVault, InMemoryPiiVaultStore, type PiiVault } from "../pii-vault.js";
