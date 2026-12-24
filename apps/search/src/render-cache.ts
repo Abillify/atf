@@ -35,7 +35,11 @@
  * one ACL path and one Extract client.
  */
 
-import { createClientTlsInit } from "@atf/security-kit";
+import {
+  createClientTlsInit,
+  TenantTokenError,
+  tenantAuthorizationFor,
+} from "@atf/security-kit";
 import type { Logger } from "pino";
 import type { ConverterConfig } from "./config.js";
 import type { AccessScope } from "./access-scope.js";
@@ -166,22 +170,12 @@ export function createRenderCache(deps: RenderCacheDeps): RenderCache {
   // Optional private-CA trust for the converter endpoint (Req 11.8).
   const tlsInit = createClientTlsInit({ caCertFile: converter.caCertFile });
 
-  function extractHeaders(
-    extra: Record<string, string> = {},
-  ): Record<string, string> {
-    const headers: Record<string, string> = {
-      ...extra,
-      ...(converter.token !== null
-        ? { authorization: `Bearer ${converter.token}` }
-        : {}),
-    };
-    injectTraceHeaders(headers);
-    return headers;
-  }
+  const authorize = tenantAuthorizationFor(converter);
 
   /** Call Extract's POST /v2/render, returning the PNG bytes and its pixel size. */
   async function renderViaExtract(
     target: RenderTarget,
+    tenantId: string,
   ): Promise<
     RenderCacheResult<{
       data: Buffer;
@@ -205,11 +199,24 @@ export function createRenderCache(deps: RenderCacheDeps): RenderCache {
           ? { targetPixels: target.targetPixels }
           : {}),
       };
+      const headers: Record<string, string> = { "content-type": "application/json" };
+      try {
+        const authorization = await authorize(tenantId);
+        if (authorization !== null) headers["authorization"] = authorization;
+      } catch (error) {
+        if (!(error instanceof TenantTokenError)) throw error;
+        return fail({
+          status: error.retryable ? 503 : 502,
+          code: "RENDER_UNAUTHORIZED",
+          message: `No credential for Extract: ${error.message}`,
+        });
+      }
+      injectTraceHeaders(headers);
       let response: Response;
       try {
         response = await doFetch(`${converter.url}/v2/render`, {
           method: "POST",
-          headers: extractHeaders({ "content-type": "application/json" }),
+          headers,
           body: JSON.stringify(body),
           signal: controller.signal,
           ...(tlsInit ?? {}),
@@ -297,7 +304,7 @@ export function createRenderCache(deps: RenderCacheDeps): RenderCache {
       }
 
       // 2. Miss — render on demand from the source via Extract (6.8, 14.4).
-      const rendered = await renderViaExtract(target);
+      const rendered = await renderViaExtract(target, binding.assetScope.tenantId);
       if (!rendered.ok) return fail(rendered.error);
 
       // 3. Cache the result as a derived asset. A region crop is a `tile`; a

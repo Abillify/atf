@@ -8,6 +8,7 @@ import {
   type OperationalProfile,
   type ServerTlsConfig,
   trimTrailingSlashes,
+  type TenantTokenConfig,
 } from "@atf/security-kit";
 import { FTS_CONFIG_NAME_RE, isAllowedFtsLanguage } from "./collection-ddl.js";
 
@@ -856,6 +857,11 @@ export interface ConverterConfig {
   /** CONVERTER_TOKEN — Bearer credential presented to the converter. */
   token: string | null;
   /**
+   * CONVERTER_TOKEN_URL and companions — a token per tenant from the identity
+   * provider instead of the static CONVERTER_TOKEN. null = not configured.
+   */
+  tenantTokens?: TenantTokenConfig | null;
+  /**
    * CONVERTER_CA_CERT_FILE — PEM file with additional trusted CAs for the
    * converter endpoint (private CA / SPIFFE bundle). null = platform default.
    */
@@ -993,6 +999,8 @@ export const SEARCH_SECRET_VARS = [
   "API_TOKEN",
   "API_TOKEN_NEXT",
   "CONVERTER_TOKEN",
+  "CONVERTER_TOKEN_CLIENT_SECRET",
+  "CONVERTER_TOKEN_PASSWORD",
   "SEARCH_EVIDENCE_SIGNING_KEY",
   "TRANSACTION_HS256_SECRET",
   "RERANK_API_KEY",
@@ -1370,6 +1378,30 @@ export function loadConfig(): Config {
   // ── Document converter (opt-in — enabled when CONVERTER_URL is set) ─────────
   // Without it, POST /ingest-file is not mounted, so a caller gets 404 rather
   // than a 502 from an address that was never configured.
+  // A token per tenant is opt-in; without CONVERTER_TOKEN_URL the static token
+  // is used.
+  function parseConverterTokenConfig(): TenantTokenConfig | null {
+    const url = optionalString("CONVERTER_TOKEN_URL");
+    if (url === null) return null;
+    // The names stay literal arguments of optionalString: the generated
+    // configuration reference finds variables by them.
+    const required = (name: string, value: string | null): string => {
+      if (value === null) throw new Error(`${name} is required when CONVERTER_TOKEN_URL is set`);
+      return value;
+    };
+    return {
+      url,
+      clientId: required("CONVERTER_TOKEN_CLIENT_ID", optionalString("CONVERTER_TOKEN_CLIENT_ID")),
+      clientSecret: required("CONVERTER_TOKEN_CLIENT_SECRET", optionalString("CONVERTER_TOKEN_CLIENT_SECRET")),
+      username: optionalString("CONVERTER_TOKEN_USERNAME"),
+      password: optionalString("CONVERTER_TOKEN_PASSWORD"),
+      audience: required("CONVERTER_TOKEN_AUDIENCE", optionalString("CONVERTER_TOKEN_AUDIENCE")),
+      scopes: parseCsvEnv("CONVERTER_TOKEN_SCOPES"),
+      tenantParam: required("CONVERTER_TOKEN_TENANT_PARAM", optionalString("CONVERTER_TOKEN_TENANT_PARAM")),
+      publicHost: optionalString("CONVERTER_TOKEN_PUBLIC_HOST"),
+    };
+  }
+
   const converterUrl = optionalString("CONVERTER_URL");
   const converter: ConverterConfig | null =
     converterUrl === null
@@ -1377,6 +1409,7 @@ export function loadConfig(): Config {
       : {
           url: trimTrailingSlashes(converterUrl),
           token: optionalString("CONVERTER_TOKEN"),
+          tenantTokens: parseConverterTokenConfig(),
           caCertFile: optionalString("CONVERTER_CA_CERT_FILE"),
           timeoutMs: parseNonNegIntEnv("CONVERTER_TIMEOUT_MS", 900_000),
           uploadLimit:

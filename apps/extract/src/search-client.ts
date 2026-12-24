@@ -31,10 +31,9 @@ import {
   encodeHeaderValue,
   type IngestHeaderOptions,
 } from "@atf/extract-contract/v1";
-import { createClientTlsInit } from "@atf/security-kit";
+import { createClientTlsInit, tenantAuthorizationFor, type TenantTokenConfig, TenantTokenError } from "@atf/security-kit";
 import type { Logger } from "pino";
 import { ingestFailed } from "./errors.js";
-import { SearchCredentialError, searchAuthorizationFor, type SearchTokenConfig } from "./search-credentials.js";
 import { injectTraceHeaders } from "./trace-context.js";
 
 /** Configuration slice, mirroring `SearchTargetConfig`. */
@@ -42,7 +41,7 @@ export interface SearchClientConfig {
   url: string;
   token: string | null;
   /** Tenant-scoped tokens; replaces `token` when set. */
-  tenantTokens?: SearchTokenConfig | null;
+  tenantTokens?: TenantTokenConfig | null;
   collection: string;
   timeoutMs: number;
   /** Optional CA bundle for trusting a self-signed Search TLS certificate. */
@@ -126,7 +125,7 @@ export function createSearchClient(
   // custom CA applies to ingest, delete, erasure, and the health probe alike.
   const tlsInit = createClientTlsInit({ caCertFile: config.caCertFile });
 
-  const authorize = searchAuthorizationFor(config);
+  const authorize = tenantAuthorizationFor(config);
 
   async function authHeaders(tenantId: string | undefined): Promise<Record<string, string>> {
     const headers: Record<string, string> = {};
@@ -134,7 +133,7 @@ export function createSearchClient(
       const authorization = await authorize(tenantId);
       if (authorization !== null) headers["authorization"] = authorization;
     } catch (error) {
-      if (error instanceof SearchCredentialError) throw ingestFailed(error.message);
+      if (error instanceof TenantTokenError) throw ingestFailed(error.message);
       throw error;
     }
     injectTraceHeaders(headers);

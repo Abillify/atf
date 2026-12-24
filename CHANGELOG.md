@@ -18,6 +18,13 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Search**: with `CONVERTER_TOKEN_URL` Search requests a short-lived token for the tenant of each file
+  upload and zoom render at Extract (client credentials, then RFC 8693 token exchange) instead of
+  sending the static `CONVERTER_TOKEN`. Extract already does this towards Search. The shared client is
+  now part of `@atf/security-kit` 1.5.0.
+
 ## [0.42.3] - 2026-12-24
 
 ### Compatible with

@@ -2,58 +2,54 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * search-credentials.ts
+ * The credential one ATF service presents to another, per tenant.
  *
- * The credential Extract presents to Search, per tenant.
- *
- * `SEARCH_TOKEN` is one static bearer and therefore one Search tenant: enough
- * for a single-tenant installation, wrong for an Extract that serves many. With
- * `SEARCH_TOKEN_URL` set, Extract instead obtains a short-lived token for the
- * tenant of the job from the identity provider:
+ * A static bearer names one tenant and stays valid for as long as it was issued
+ * for. With a token endpoint configured, the caller obtains a short-lived token
+ * for the tenant of the request from the identity provider instead:
  *
  *   1. client credentials of a service account → the subject token
- *   2. RFC 8693 token exchange with the tenant in `SEARCH_TOKEN_TENANT_PARAM`
- *      → an access token whose verified claim names that tenant
+ *   2. RFC 8693 token exchange with the tenant in a form field → an access token
+ *      whose verified claim names that tenant
  *
- * Search keeps deriving the tenant from the verified token only; no header
- * asserts one. A job without a tenant is refused rather than written under a
- * default, and tokens are requested when needed, so a job that outlives one
- * token simply gets the next.
+ * The receiving service keeps deriving the tenant from the verified token only.
+ * A request without a tenant is refused rather than sent under a default.
+ * Tokens are requested when needed, so work that outlives one token simply gets
+ * the next.
+ *
+ * Used by Extract towards Search (`SEARCH_TOKEN_URL`) and by Search towards
+ * Extract (`CONVERTER_TOKEN_URL`).
  */
 
 import { createHash } from "node:crypto";
 
-/** The identity provider configuration for tenant-scoped Search tokens. */
-export interface SearchTokenConfig {
-  /** SEARCH_TOKEN_URL — OAuth 2.0 token endpoint. */
+/** The identity provider configuration for tokens per tenant. */
+export interface TenantTokenConfig {
+  /** OAuth 2.0 token endpoint. */
   url: string;
-  /** SEARCH_TOKEN_CLIENT_ID */
   clientId: string;
-  /** SEARCH_TOKEN_CLIENT_SECRET */
   clientSecret: string;
-  /** SEARCH_TOKEN_USERNAME — service account of the client-credentials grant. */
+  /** Service account of the client-credentials grant, if the provider needs one. */
   username: string | null;
-  /** SEARCH_TOKEN_PASSWORD */
   password: string | null;
-  /** SEARCH_TOKEN_AUDIENCE — audience Search accepts. */
+  /** Audience the receiving service accepts. */
   audience: string;
-  /** SEARCH_TOKEN_SCOPES */
   scopes: readonly string[];
-  /** SEARCH_TOKEN_TENANT_PARAM — form field that names the tenant. */
+  /** Form field of the exchange that names the tenant. */
   tenantParam: string;
-  /** SEARCH_TOKEN_PUBLIC_HOST — issuer host when the URL is an internal one. */
+  /** Issuer host when the URL is an internal one. */
   publicHost: string | null;
 }
 
 /** The `Authorization` value for a tenant; null sends the request without one. */
-export type SearchAuthorization = (tenantId: string | undefined) => Promise<string | null>;
+export type TenantAuthorization = (tenantId: string | undefined) => Promise<string | null>;
 
 /** Obtaining a tenant token failed. `retryable` tells an outage from a refusal. */
-export class SearchCredentialError extends Error {
+export class TenantTokenError extends Error {
   readonly retryable: boolean;
   constructor(message: string, retryable: boolean) {
     super(message);
-    this.name = "SearchCredentialError";
+    this.name = "TenantTokenError";
     this.retryable = retryable;
   }
 }
@@ -82,15 +78,15 @@ interface Token {
   renewAt: number;
 }
 
-export function staticSearchAuthorization(token: string | null): SearchAuthorization {
+export function staticAuthorization(token: string | null): TenantAuthorization {
   const value = token === null ? null : `Bearer ${token}`;
   return () => Promise.resolve(value);
 }
 
-export function createTenantSearchAuthorization(
-  config: SearchTokenConfig,
+export function createTenantAuthorization(
+  config: TenantTokenConfig,
   now: () => number = Date.now,
-): SearchAuthorization {
+): TenantAuthorization {
   const scope = config.scopes.join(" ");
   const tokens = new Map<string, Token>();
   const inFlight = new Map<string, Promise<Token>>();
@@ -118,7 +114,7 @@ export function createTenantSearchAuthorization(
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (error) {
-      throw new SearchCredentialError(
+      throw new TenantTokenError(
         `The token endpoint could not be reached for the ${what}: ${error instanceof Error ? error.message : String(error)}`,
         true,
       );
@@ -129,7 +125,7 @@ export function createTenantSearchAuthorization(
       const refusal = (await response.json().catch(() => null)) as { error?: unknown } | null;
       const code = refusal?.error;
       const reason = typeof code === "string" && OAUTH_ERRORS.has(code) ? ` (${code})` : "";
-      throw new SearchCredentialError(
+      throw new TenantTokenError(
         `The token endpoint refused the ${what} with HTTP ${response.status}${reason}`,
         response.status >= 500 || response.status === 429,
       );
@@ -139,7 +135,7 @@ export function createTenantSearchAuthorization(
       expires_in?: unknown;
     };
     if (typeof body.access_token !== "string" || body.access_token === "") {
-      throw new SearchCredentialError(`The token endpoint returned no token for the ${what}`, true);
+      throw new TenantTokenError(`The token endpoint returned no token for the ${what}`, true);
     }
     const ttl =
       typeof body.expires_in === "number" && body.expires_in > 0
@@ -182,7 +178,7 @@ export function createTenantSearchAuthorization(
   return async (tenantId) => {
     const tenant = tenantId?.trim();
     if (!tenant) {
-      throw new SearchCredentialError("Search needs the tenant of the job, and this one has none", false);
+      throw new TenantTokenError("A token per tenant needs a tenant, and this request has none", false);
     }
     const key = `tenant:${createHash("sha256").update(tenant).digest("hex")}`;
     const token = await cached(key, async () =>
@@ -201,12 +197,12 @@ export function createTenantSearchAuthorization(
   };
 }
 
-/** The authorization a Search target is configured for. */
-export function searchAuthorizationFor(config: {
+/** Tokens per tenant when configured, otherwise the static token. */
+export function tenantAuthorizationFor(config: {
   token: string | null;
-  tenantTokens?: SearchTokenConfig | null;
-}): SearchAuthorization {
+  tenantTokens?: TenantTokenConfig | null | undefined;
+}): TenantAuthorization {
   return config.tenantTokens
-    ? createTenantSearchAuthorization(config.tenantTokens)
-    : staticSearchAuthorization(config.token);
+    ? createTenantAuthorization(config.tenantTokens)
+    : staticAuthorization(config.token);
 }

@@ -420,6 +420,33 @@ describe("Config", () => {
     expect(config.converter?.caCertFile).toBe("/etc/tls/extract-ca.pem");
   });
 
+  it("reads the token per tenant for the converter and names what is missing", () => {
+    process.env["CONVERTER_URL"] = "https://extract.internal:8080";
+    expect(loadConfig().converter?.tenantTokens).toBeNull();
+    Object.assign(process.env, {
+      CONVERTER_TOKEN_URL: "https://idp.example/token",
+      CONVERTER_TOKEN_CLIENT_ID: "search",
+      CONVERTER_TOKEN_CLIENT_SECRET: "s",
+      CONVERTER_TOKEN_AUDIENCE: "extract",
+      CONVERTER_TOKEN_SCOPES: "openid, extract.ingest",
+    });
+    expect(() => loadConfig()).toThrow(
+      "CONVERTER_TOKEN_TENANT_PARAM is required when CONVERTER_TOKEN_URL is set",
+    );
+    process.env["CONVERTER_TOKEN_TENANT_PARAM"] = "tenant";
+    expect(loadConfig().converter?.tenantTokens).toEqual({
+      url: "https://idp.example/token",
+      clientId: "search",
+      clientSecret: "s",
+      username: null,
+      password: null,
+      audience: "extract",
+      scopes: ["openid", "extract.ingest"],
+      tenantParam: "tenant",
+      publicHost: null,
+    });
+  });
+
   it("validates and loads MCP 2026 service metadata", () => {
     process.env["MCP_2026_PATH"] = "/protocol/mcp-2026";
     process.env["MCP_SERVICE_NAME"] = "knowledge-search";
