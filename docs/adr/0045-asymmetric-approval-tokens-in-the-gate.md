@@ -12,7 +12,7 @@ from the transaction envelope to the Gate's own one-shot approval tokens.
 Does not change the token payload or the approval protocol.
 
 After 0.42 the shared-secret variant was removed in every profile, before the 1.0.0
-planned here; see [UPGRADE.md](../UPGRADE.md#042--043-the-deprecated-options-are-removed).
+planned here; see [UPGRADE.md](../UPGRADE.md#upgrading-to-043-the-deprecated-options-are-removed).
 
 ## Context
 

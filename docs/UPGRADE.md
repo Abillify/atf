@@ -259,7 +259,7 @@ object restores the old behaviour. PostgreSQL and the other databases are not af
 `bun run atf-doctor --service runtime --env-file <file>` reports all of this before the upgrade when
 `FLOWS_DIR` is readable from where you run it.
 
-## 0.42 → 0.43: the deprecated options are removed
+## Upgrading to 0.43: the deprecated options are removed
 
 Every option listed as deprecated is removed. A service that still finds one of the settings below
 stops at startup with a message that names the replacement. Two items cannot be detected at startup:

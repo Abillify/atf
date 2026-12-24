@@ -26,14 +26,14 @@ This release runs beside ATF services on `0.43.x` only: before 1.0.0 the window 
 same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)), so upgrade all services
 of an installation together. Contract wire versions and the per-pair verdicts are in
 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). Before upgrading, read the
-[0.42 → 0.43 section](docs/UPGRADE.md#042--043-the-deprecated-options-are-removed) and run `atf-doctor`.
+[0.43 upgrade notes](docs/UPGRADE.md#upgrading-to-043-the-deprecated-options-are-removed) and run `atf-doctor`.
 
 ### Removed
 
 - **Breaking** (all services): every option on the deprecation list is gone, earlier than the 1.0.0
   announced for it. A service that still finds one of these settings stops at startup and names the
   replacement; `atf-doctor` of this release reports it before the upgrade. Steps in
-  [UPGRADE.md](docs/UPGRADE.md#042--043-the-deprecated-options-are-removed).
+  [UPGRADE.md](docs/UPGRADE.md#upgrading-to-043-the-deprecated-options-are-removed).
   - Runtime: `PROFILE`, `TRANSACTION_SIGNING_ALG=HS256`, transaction tokens signed with
     `AGENT_TRANSACTION_SECRET`, the pre-1.0 spelling of the `X-Tenant-Id` header, and the implicit
     default of `ragProfiles.authoritativeTagField`.

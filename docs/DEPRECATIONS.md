@@ -11,7 +11,7 @@ Nothing is deprecated at the moment.
 
 The options that were on this list until 0.42 are removed. The table with their
 replacements is in
-[UPGRADE.md](UPGRADE.md#042--043-the-deprecated-options-are-removed). A
+[UPGRADE.md](UPGRADE.md#upgrading-to-043-the-deprecated-options-are-removed). A
 service that still finds one of them in its configuration stops at startup and
 names the replacement, because most of them decide who may call what and must
 not be ignored silently.
