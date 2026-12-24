@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { deprecatedEnvWarnings, loadConfig } from "../../src/config/loader.ts";
+import { loadConfig, rejectRemovedOptions } from "../../src/config/loader.ts";
 
 let dirs: string[] = [];
 
@@ -612,23 +612,15 @@ describe("loadConfig — MCP token exchange (Req 6.13)", () => {
     );
   });
 
-  it("rejects tokenExchange together with forwardBearerToken", () => {
+  it("stops on the removed forwardBearerToken", () => {
     const dir = makeConfigDir();
     writeFileSync(
       join(dir, "config.yaml"),
-      BASE +
-        MCP_TOOL_BASE +
-        "      forwardBearerToken: true\n" +
-        TOKEN_EXCHANGE_YAML,
+      BASE + MCP_TOOL_BASE + "      forwardBearerToken: true\n",
     );
-    process.env.MCP_DS_SECRET = "x";
-    try {
-      expect(() => loadConfig(dir)).toThrow(
-        /both server\.tokenExchange and server\.forwardBearerToken/,
-      );
-    } finally {
-      delete process.env.MCP_DS_SECRET;
-    }
+    expect(() => loadConfig(dir)).toThrow(
+      /tools\[ds\]\.server\.forwardBearerToken was removed; use server\.tokenExchange/,
+    );
   });
 
   it("resolves an actor clientSecretEnv too", () => {
@@ -660,18 +652,45 @@ describe("loadConfig — MCP token exchange (Req 6.13)", () => {
   });
 });
 
-describe("deprecated environment variables", () => {
-  it("warns once per deprecated variable that is set", () => {
-    expect(deprecatedEnvWarnings({})).toEqual([]);
-    expect(deprecatedEnvWarnings({ AUTHZ_ENABLED: "true", DEFAULT_TENANT_ID: "acme" })).toEqual([]);
-    expect(
-      deprecatedEnvWarnings({
-        AUTHORIZATION_ENABLED: "true",
-        TENANT_ISOLATION_DEFAULT_TENANT_ID: "acme",
-      }),
-    ).toEqual([
-      "AUTHORIZATION_ENABLED is deprecated and will be removed in 1.0.0; use AUTHZ_ENABLED",
-      "TENANT_ISOLATION_DEFAULT_TENANT_ID is deprecated and will be removed in 1.0.0; use DEFAULT_TENANT_ID",
-    ]);
+describe("removed options", () => {
+  it("names every removed option that is still set and its replacement", () => {
+    let message = "";
+    try {
+      rejectRemovedOptions(
+        {
+          auth: {
+            oauth: {
+              allowAnyIssuer: true,
+              additionalIssuers: [{}, { allowAnyAudience: "true" }],
+            },
+          },
+          mcpServers: [{ name: "crm", server: { forwardBearerToken: "yes" } }],
+        },
+        { AUTHORIZATION_ENABLED: "false", TENANT_ISOLATION_DEFAULT_TENANT_ID: "acme" },
+      );
+    } catch (error) {
+      message = String(error);
+    }
+    for (const part of [
+      "AUTHORIZATION_ENABLED was removed; use AUTHZ_ENABLED",
+      "TENANT_ISOLATION_DEFAULT_TENANT_ID was removed; use DEFAULT_TENANT_ID",
+      "auth.oauth.allowAnyIssuer was removed",
+      "auth.oauth.additionalIssuers[1].allowAnyAudience was removed",
+      "mcpServers[crm].server.forwardBearerToken was removed",
+    ]) {
+      expect(message).toContain(part);
+    }
+  });
+
+  it("accepts a removed switch that is off, and current names", () => {
+    expect(() =>
+      rejectRemovedOptions(
+        {
+          auth: { oauth: { allowAnyIssuer: false, allowAnyAudience: "false" } },
+          tools: [{ name: "a", server: { forwardBearerToken: false } }, null],
+        },
+        { AUTHZ_ENABLED: "true", DEFAULT_TENANT_ID: "acme", AUTHORIZATION_ENABLED: " " },
+      ),
+    ).not.toThrow();
   });
 });

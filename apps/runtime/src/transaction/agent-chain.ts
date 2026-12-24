@@ -21,7 +21,6 @@ import {
   createRemoteJWKSet,
   customFetch,
   decodeJwt,
-  decodeProtectedHeader,
   importPKCS8,
   jwtVerify,
   SignJWT,
@@ -176,12 +175,7 @@ async function sign(
     .setIssuedAt(issuedAt)
     .setExpirationTime(issuedAt + TOKEN_TTL_SECONDS)
     .setJti(randomUUID());
-  const alg = config.alg ?? (config.signingKeyPem ? "EdDSA" : "HS256");
-  if (alg === "HS256") {
-    return builder
-      .setProtectedHeader({ alg, typ: TYPE })
-      .sign(new TextEncoder().encode(config.secret ?? ""));
-  }
+  const alg = config.alg ?? "EdDSA";
   const pem = config.signingKeyPem ?? "";
   const { kid } = await transactionPublicJwk(pem, alg);
   return builder
@@ -202,7 +196,7 @@ export function agentChainServiceFromEnv(
     return undefined;
   if (signing === undefined || ledger === undefined)
     throw new Error(
-      "AGENT_CHAIN_ENABLED needs transaction signing (TRANSACTION_SIGNING_KEY or AGENT_TRANSACTION_SECRET)",
+      "AGENT_CHAIN_ENABLED needs transaction signing (TRANSACTION_SIGNING_KEY)",
     );
   const number = (name: string, value: string | undefined, integer = true): number | undefined => {
     const raw = value?.trim();
@@ -326,24 +320,12 @@ export class AgentChainService {
   }
 
   private async verify(token: string): Promise<unknown> {
-    const { alg } = decodeProtectedHeader(token);
     const { iss } = decodeJwt(token);
     const options = {
       audience: AUDIENCE,
       typ: TYPE,
       currentDate: new Date(this.now()),
     };
-    if (alg === "HS256") {
-      // Only services that share the secret can sign; there is no JWKS for it.
-      if (this.signing.secret === undefined || this.signing.alg !== "HS256")
-        throw new AgentChainError("HS256 agent-chain tokens are not accepted here.");
-      const { payload } = await jwtVerify(
-        token,
-        new TextEncoder().encode(this.signing.secret),
-        { ...options, algorithms: ["HS256"] },
-      );
-      return payload;
-    }
     const url =
       iss !== undefined && Object.hasOwn(this.config.trustedIssuers, iss)
         ? this.config.trustedIssuers[iss]

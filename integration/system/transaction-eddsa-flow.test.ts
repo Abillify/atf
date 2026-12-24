@@ -18,7 +18,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
 import { createTransactionJwksRouter } from "../../apps/runtime/src/routes/transaction-jwks.ts";
 import { TransactionTokenIssuer } from "../../apps/runtime/src/transaction/token.ts";
 import {
@@ -53,7 +53,7 @@ function serveRuntimeJwks(): { url: string; stop: () => void } {
 }
 
 function issueEnvelope(
-  issuer: TransactionTokenIssuer,
+  issuer: Pick<TransactionTokenIssuer, "issue">,
   invocationId: string,
 ): Promise<string> {
   return issuer.issue({
@@ -73,11 +73,23 @@ const eddsaIssuer = new TransactionTokenIssuer({
   audience: AUDIENCE,
   signingKeyPem: privateKey,
 });
-const hs256Issuer = new TransactionTokenIssuer({
-  issuer: ISSUER,
-  audience: AUDIENCE,
-  secret: HS256_SECRET,
-});
+/** A foreign issuer with a shared secret; the Runtime itself no longer signs HS256. */
+const hs256Issuer: Pick<TransactionTokenIssuer, "issue"> = {
+  issue: async (input) => {
+    const iat = Math.floor(Date.now() / 1000);
+    const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const body = `${encode({ alg: "HS256", typ: "at+jwt" })}.${encode({
+      ...input,
+      version: "v1",
+      iss: ISSUER,
+      aud: AUDIENCE,
+      iat,
+      exp: iat + 60,
+      jti: crypto.randomUUID(),
+    })}`;
+    return `${body}.${createHmac("sha256", HS256_SECRET).update(body).digest("base64url")}`;
+  },
+};
 
 const okResult = { content: [{ type: "text" as const, text: "done" }] };
 

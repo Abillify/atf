@@ -20,32 +20,12 @@ describe("resolveAssistantCaller tenant resolution", () => {
     expect(caller.tenantId).toBe("acme");
   });
 
-  test("still accepts the legacy X-Mandant-Id spelling and warns once", () => {
-    const lines: string[] = [];
-    const write = process.stderr.write.bind(process.stderr);
-    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
-      lines.push(String(chunk));
-      return true;
-    }) as typeof process.stderr.write;
-    try {
-      const caller = resolveAssistantCaller(headers({ "X-Mandant-Id": "acme" }));
-      resolveAssistantCaller(headers({ "X-Mandant-Id": "acme" }));
-      expect(caller.tenantId).toBe("acme");
-    } finally {
-      process.stderr.write = write;
-    }
-    const warnings = lines.filter((l) => l.includes("deprecated and will be removed in 1.0.0"));
-    expect(warnings).toHaveLength(1);
+  test("does not read the pre-1.0 spelling of the header", () => {
+    const caller = resolveAssistantCaller(headers({ "X-Mandant-Id": "acme" }));
+    expect(caller.tenantId).toBeUndefined();
   });
 
-  test("prefers X-Tenant-Id over the legacy header", () => {
-    const caller = resolveAssistantCaller(
-      headers({ "X-Tenant-Id": "current", "X-Mandant-Id": "legacy" }),
-    );
-    expect(caller.tenantId).toBe("current");
-  });
-
-  test("a verified principal outranks both headers", () => {
+  test("a verified principal outranks the header", () => {
     const principal: AuthPrincipal = {
       method: "token",
       verified: true,
@@ -53,7 +33,7 @@ describe("resolveAssistantCaller tenant resolution", () => {
       tenantId: "verified",
     };
     const caller = resolveAssistantCaller(
-      headers({ "X-Tenant-Id": "spoofed", "X-Mandant-Id": "spoofed-legacy" }),
+      headers({ "X-Tenant-Id": "spoofed" }),
       principal,
     );
     expect(caller.tenantId).toBe("verified");
@@ -62,14 +42,14 @@ describe("resolveAssistantCaller tenant resolution", () => {
   // Req 7.4: a principal without a tenant (e.g. legacy mode, where unverified
   // claims resolve no tenant) must not have one re-filled from a header — the
   // header fallback exists only for routers mounted without auth middleware.
-  test("a principal without a tenant never falls back to the headers", () => {
+  test("a principal without a tenant never falls back to the header", () => {
     const principal: AuthPrincipal = {
       method: "token",
       verified: false,
       claims: {},
     };
     const caller = resolveAssistantCaller(
-      headers({ "X-Tenant-Id": "spoofed", "X-Mandant-Id": "spoofed-legacy" }),
+      headers({ "X-Tenant-Id": "spoofed" }),
       principal,
     );
     expect(caller.tenantId).toBeUndefined();

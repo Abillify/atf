@@ -32,7 +32,6 @@ that survives into production is a vulnerability, not a fallback.
 | --- | --- | --- |
 | `ATF_BLUEPRINT_GATE_TOKEN` | static development token | yes (dev only) |
 | `ATF_BLUEPRINT_GATE_CURSOR_SECRET` | signs pagination cursors (≥16 chars) | yes |
-| `ATF_BLUEPRINT_GATE_APPROVAL_SECRET` | signs approval request states (≥16 chars) | yes, once approvals are used |
 | `ATF_BLUEPRINT_DB_URL` | Postgres connection string | yes |
 | `ATF_BLUEPRINT_OIDC_DISCOVERY_URL` | oauth block (commented out) | yes, with oauth |
 | `ATF_BLUEPRINT_OIDC_ISSUER` | oauth block (commented out) | yes, with oauth |

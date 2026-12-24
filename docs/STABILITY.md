@@ -129,6 +129,39 @@ production profile, and the measurements published under "Results: reference
 deployment" in [BENCHMARKS.md](BENCHMARKS.md) are the numbers criterion 3 asks
 for.
 
+### Review for 1.0 (December 2026, 0.42)
+
+No row meets all four criteria yet. What is missing most often is the first one, a production
+deployment over two minor releases. The rows fall into three groups.
+
+**Candidates for stable.** They run in a deployment today. Each still needs the evidence for the
+criteria above before it moves.
+
+| Feature | On this list since | Still open |
+| --- | --- | --- |
+| Citation index and impact report | 0.21 | Two releases of production use without a format change |
+| Flow service objectives | 0.21 | The same |
+| Output format of `atf-doctor` | 0.21 | A test that pins the `--json` document |
+| PII vault beyond messages | 0.26 | A published number for missed and wrongly replaced names; behaviour last changed in 0.42.3 |
+| Taint gate for agent-harness delegations | 0.33 | A published number for wrongly blocked delegations |
+| Durable runs | 0.35 | Two releases of production use; the state after a restart during an open approval |
+| Release-gated canary registration | 0.40 | Two releases of production use |
+
+**Candidates for removal.** On this list since 0.21, no known deployment, no number in
+[BENCHMARKS.md](BENCHMARKS.md), and a stable way to reach the same goal exists. If you use one of
+them, open an issue; otherwise the next release announces the removal in
+[DEPRECATIONS.md](DEPRECATIONS.md).
+
+| Feature | Instead |
+| --- | --- |
+| Model cascade | Choose the model per node, or let the optimizer compare models |
+| LLM query decomposition in answer-ready retrieval | The rule-based decomposition |
+| SharePoint source of the Outpost | Another Outpost source type |
+
+**Stay experimental.** Every other row. Those listed since 0.38 or earlier have been here for four
+minor releases, so 1.0 decides them: each becomes stable with evidence, or it is announced for
+removal. The newer ones (0.40 and 0.41) are reviewed again after four minor releases.
+
 A new environment variable needs a reason why a default, a flow field or
 an existing variable does not do.
 

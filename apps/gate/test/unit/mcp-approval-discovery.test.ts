@@ -78,7 +78,7 @@ function config(requireDifferentApprover: boolean) {
     tools: [TOOL],
     policies: {
       defaultEffect: "allow",
-      approval: { secret: "discovery-approval-secret", ttlMs: 300_000, maxPending: 10, requireDifferentApprover },
+      approval: { ttlMs: 300_000, maxPending: 10, requireDifferentApprover },
       rules: [{ effect: "approval", match: { tool: "approved_orders" } }],
     },
   });

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
+import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import {
   createCapabilityDocument,
   shouldIssueTransaction,
 } from "../capabilities.js";
 
-const SECRET = "01234567890123456789012345678901";
+const SIGNING_KEY = generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" }).toString();
 const v1 = createCapabilityDocument({
   issuer: "peer",
   audience: "peer",
@@ -18,7 +19,7 @@ describe("transaction capability negotiation", () => {
     const provider = { getTransactionCapabilities: async () => v1 };
     expect(
       await shouldIssueTransaction(provider, "peer", {
-        AGENT_TRANSACTION_SECRET: SECRET,
+        TRANSACTION_SIGNING_KEY: SIGNING_KEY,
         AGENT_TRANSACTION_ENFORCEMENT: "optional",
       }),
     ).toBe(true);
@@ -30,7 +31,7 @@ describe("transaction capability negotiation", () => {
     };
     expect(
       await shouldIssueTransaction(provider, "legacy", {
-        AGENT_TRANSACTION_SECRET: SECRET,
+        TRANSACTION_SIGNING_KEY: SIGNING_KEY,
         AGENT_TRANSACTION_ENFORCEMENT: "optional",
       }),
     ).toBe(false);
@@ -42,7 +43,7 @@ describe("transaction capability negotiation", () => {
     };
     await expect(
       shouldIssueTransaction(provider, "legacy", {
-        AGENT_TRANSACTION_SECRET: SECRET,
+        TRANSACTION_SIGNING_KEY: SIGNING_KEY,
         AGENT_TRANSACTION_ENFORCEMENT: "required",
       }),
     ).rejects.toThrow(/required.*did not advertise/u);
@@ -54,7 +55,7 @@ describe("transaction capability negotiation", () => {
     };
     expect(
       await shouldIssueTransaction(provider, "erp", {
-        AGENT_TRANSACTION_SECRET: SECRET,
+        TRANSACTION_SIGNING_KEY: SIGNING_KEY,
         AGENT_TRANSACTION_ENFORCEMENT: "required",
         AGENT_TRANSACTION_AUDIENCES: JSON.stringify({
           records: "records-service",
@@ -69,7 +70,7 @@ describe("transaction capability negotiation", () => {
     };
     await expect(
       shouldIssueTransaction(provider, "records", {
-        AGENT_TRANSACTION_SECRET: SECRET,
+        TRANSACTION_SIGNING_KEY: SIGNING_KEY,
         AGENT_TRANSACTION_ENFORCEMENT: "required",
         AGENT_TRANSACTION_AUDIENCES: JSON.stringify({
           records: "records-service",
@@ -85,7 +86,7 @@ describe("transaction capability negotiation", () => {
     for (const audiences of ["", "   ", "{ not json", "[]", "null"]) {
       await expect(
         shouldIssueTransaction(provider, "records", {
-          AGENT_TRANSACTION_SECRET: SECRET,
+          TRANSACTION_SIGNING_KEY: SIGNING_KEY,
           AGENT_TRANSACTION_ENFORCEMENT: "required",
           AGENT_TRANSACTION_AUDIENCES: audiences,
         }),
@@ -146,51 +147,12 @@ describe("transaction capability negotiation", () => {
     ).toBe(true);
   });
 
-  test("a peer that dropped HS256 is not a v1 peer of an HS256 issuer", async () => {
-    const eddsaPeer = {
-      ...v1,
-      signingAlgorithms: ["EdDSA"] as const,
-    };
-    const provider = { getTransactionCapabilities: async () => eddsaPeer };
-    await expect(
-      shouldIssueTransaction(provider, "peer", {
-        AGENT_TRANSACTION_SECRET: SECRET,
-        AGENT_TRANSACTION_ENFORCEMENT: "required",
-      }),
-    ).rejects.toThrow(/required.*did not advertise/u);
-  });
-
-  test("an HS256-only peer is not a v1 peer of an EdDSA issuer", async () => {
-    const provider = { getTransactionCapabilities: async () => v1 };
-    await expect(
-      shouldIssueTransaction(provider, "peer", {
-        // Synthetic PEM, assembled so the public-tree scanner does not flag it.
-        TRANSACTION_SIGNING_KEY: [
-          "-----BEGIN",
-          "PRIVATE KEY-----\nabc\n-----END",
-          "PRIVATE KEY-----",
-        ].join(" "),
-        AGENT_TRANSACTION_ENFORCEMENT: "required",
-      }),
-    ).rejects.toThrow(/required.*did not advertise/u);
-  });
-
-  test("a shared HS256/EdDSA peer negotiates with either issuer", async () => {
-    const rollingPeer = {
-      ...v1,
-      signingAlgorithms: ["HS256", "EdDSA"] as const,
-    };
+  test("a peer that does not accept the signing algorithm is not a v1 peer", async () => {
     const provider = {
-      getTransactionCapabilities: async () => rollingPeer,
+      getTransactionCapabilities: async () => ({ ...v1, signingAlgorithms: ["ES256"] as const }),
     };
-    expect(
-      await shouldIssueTransaction(provider, "peer", {
-        AGENT_TRANSACTION_SECRET: SECRET,
-        AGENT_TRANSACTION_ENFORCEMENT: "required",
-      }),
-    ).toBe(true);
-    expect(
-      await shouldIssueTransaction(provider, "peer", {
+    await expect(
+      shouldIssueTransaction(provider, "peer", {
         // Synthetic PEM, assembled so the public-tree scanner does not flag it.
         TRANSACTION_SIGNING_KEY: [
           "-----BEGIN",
@@ -199,7 +161,7 @@ describe("transaction capability negotiation", () => {
         ].join(" "),
         AGENT_TRANSACTION_ENFORCEMENT: "required",
       }),
-    ).toBe(true);
+    ).rejects.toThrow(/required.*did not advertise/u);
   });
 
   test("the fallback document advertises the resolved signing algorithm", () => {
@@ -227,7 +189,7 @@ describe("transaction capability negotiation", () => {
     expect(
       createCapabilityDocument({ issuer: "a", audience: "b" })
         .signingAlgorithms,
-    ).toEqual(["HS256"]);
+    ).toEqual(["EdDSA"]);
   });
 
   test("asymmetric alg without a key is not signing configured", async () => {

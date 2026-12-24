@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { TokenExchanger, type FetchLike } from "@atf/security-kit";
 import type { AuthContext } from "../../src/auth/context.ts";
 import type { McpProxyTool } from "../../src/config/schema.ts";
 import { McpProxyToolSchema } from "../../src/config/schema.ts";
-import { logger } from "../../src/logger.ts";
 import {
   hardPayloadLimitError,
   measureMcpPayloadBytes,
@@ -109,7 +108,7 @@ describe("MCP proxy payload limit schema", () => {
   });
 });
 
-// ── Req 6.13: RFC 8693 token exchange / deprecated forwardBearerToken ──────
+// ── Req 6.13: RFC 8693 token exchange ──────
 
 const exchangeConfig = {
   tokenEndpoint: "https://idp.example.com/application/o/token/",
@@ -259,26 +258,5 @@ describe("MCP proxy executor token selection (Req 6.13)", () => {
     expect(result.isError).toBe(true);
     expect(result.meta).toMatchObject({ tokenExchangeFailed: true });
     expect(result.content[0]?.text).toContain("client secret was never resolved");
-  });
-
-  test("deprecated forwardBearerToken warns once and forwards the raw token", async () => {
-    const warn = spyOn(logger, "warn").mockImplementation(() => {});
-    try {
-      const executor = executorFor({ forwardBearerToken: true });
-      const first = await executor.execute({}, authContext("caller-login-token"));
-      const second = await executor.execute({}, authContext("caller-login-token"));
-
-      // Blocked by the allow-list after token selection — the point is the
-      // deprecation warning, logged exactly once per executor.
-      expect(first.meta).toMatchObject({ blocked: true });
-      expect(second.meta).toMatchObject({ blocked: true });
-      const deprecations = warn.mock.calls.filter(([msg]) =>
-        String(msg).includes("deprecated forwardBearerToken"),
-      );
-      expect(deprecations).toHaveLength(1);
-      expect(deprecations[0]?.[1]).toMatchObject({ tool: "downstream" });
-    } finally {
-      warn.mockRestore();
-    }
   });
 });

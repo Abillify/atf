@@ -34,8 +34,8 @@ export interface CapabilityDocument {
   /**
    * Transaction signing algorithms the advertising server accepts (verifies).
    * Negotiation intersects this list with the algorithm the Runtime actually
-   * signs with (ADR 0063), so an EdDSA-only verifier negotiates with an
-   * EdDSA issuer without ever advertising HS256.
+   * signs with (ADR 0063), so a verifier negotiates only when it accepts
+   * that algorithm.
    */
   signingAlgorithms: readonly TransactionSigningAlg[];
   features: { idempotency: boolean; budgets: boolean; compensation: boolean; evidenceLineage: boolean };

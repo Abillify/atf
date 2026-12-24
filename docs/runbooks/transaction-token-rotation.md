@@ -10,27 +10,25 @@ nothing is rejected at any step. The background and the optional HS256→EdDSA
 migration are described in the transaction-token item of `docs/UPGRADE.md` and
 [ADR-0035](../adr/0035-asymmetric-transaction-tokens-audience-per-service.md).
 
-**Since 0.38 this migration is no longer optional in production**
-([ADR-0063](../adr/0063-secure-defaults-for-1-0.md)): a Runtime with
-`APP_ENV=production` refuses to start while `TRANSACTION_SIGNING_ALG=HS256` is
-configured, and the Gate and Search production gates warn until their HS256
-secrets are gone. Outside production HS256 stays available (deprecated) until
-1.0.0. Run the sequence below before upgrading a production deployment.
+The Runtime signs with EdDSA or ES256 only. The Gate and Search still verify
+HS256 when a shared secret is configured, so that a migration from an older
+Runtime, or another issuer, keeps working. Run the sequence below on the old
+version, before upgrading a Runtime that still signs with HS256.
 
 ## Variables per service
 
 | Service | Role | Variables |
 | --- | --- | --- |
-| Runtime | issuer | `TRANSACTION_SIGNING_KEY` (PKCS#8 PEM), `TRANSACTION_SIGNING_ALG` (`HS256` \| `ES256` \| `EdDSA`), `AGENT_TRANSACTION_AUDIENCES` (JSON object server name → audience) |
+| Runtime | issuer | `TRANSACTION_SIGNING_KEY` (PKCS#8 PEM), `TRANSACTION_SIGNING_ALG` (`ES256` \| `EdDSA`; versions up to 0.42 also `HS256`), `AGENT_TRANSACTION_AUDIENCES` (JSON object server name → audience) |
 | Gate | verifier | `MCPGATE_TRANSACTION_HS256_SECRET`, `MCPGATE_TRANSACTION_JWKS_URI`, `MCPGATE_TRANSACTION_ALGORITHMS`, `MCPGATE_TRANSACTION_AUDIENCE`, `MCPGATE_TRANSACTION_ISSUER`, `MCPGATE_TRANSACTION_ENFORCEMENT` (default `off`), `MCPGATE_TRANSACTION_REDIS_URL` |
 | Search | verifier | `TRANSACTION_HS256_SECRET`, `TRANSACTION_JWKS_URI`, `TRANSACTION_ALGORITHMS`, `TRANSACTION_AUDIENCE` |
 
 Extract does not verify transaction tokens and needs no changes.
 
 The Runtime publishes its public key at
-`GET /.well-known/atf-transaction-jwks.json`. While
-`TRANSACTION_SIGNING_ALG` is `HS256` the endpoint answers `{"keys":[]}`; it
-publishes the key once a non-HS256 algorithm is active.
+`GET /.well-known/atf-transaction-jwks.json`. Without a
+signing key, or while an older Runtime signs with HS256, the endpoint answers
+`{"keys":[]}`.
 
 ## Rotation order (verifiers first)
 
@@ -64,8 +62,9 @@ publishes the key once a non-HS256 algorithm is active.
    signature; the JWKS now publishes the active key.
 5. **Verifiers drop the old algorithm**: remove the HS256 secrets and set
    `MCPGATE_TRANSACTION_ALGORITHMS=EdDSA` / `TRANSACTION_ALGORITHMS=EdDSA`.
-   The production-gate warnings stop. Remove any legacy
-   `AGENT_TRANSACTION_SECRET` from the Runtime.
+   The production-gate warnings stop. `AGENT_TRANSACTION_SECRET` on the
+   Runtime now only attests the context of replays and recovered jobs; remove it
+   if you use neither.
 
 ## Timing window
 

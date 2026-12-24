@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
+import { generateKeyPairSync } from "node:crypto";
 import { afterEach, describe, expect, test } from "bun:test";
 import { decodeJwt } from "jose";
 import { buildAiTools } from "../../graph/agent-tools.js";
@@ -14,13 +15,13 @@ import {
   TransactionTokenValidator,
 } from "../index.js";
 
-const SECRET = "01234567890123456789012345678901";
-const originalSecret = process.env.AGENT_TRANSACTION_SECRET;
+const SIGNING_KEY = generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+const originalKey = process.env.TRANSACTION_SIGNING_KEY;
 const originalAudiences = process.env.AGENT_TRANSACTION_AUDIENCES;
 
 afterEach(() => {
-  if (originalSecret === undefined) delete process.env.AGENT_TRANSACTION_SECRET;
-  else process.env.AGENT_TRANSACTION_SECRET = originalSecret;
+  if (originalKey === undefined) delete process.env.TRANSACTION_SIGNING_KEY;
+  else process.env.TRANSACTION_SIGNING_KEY = originalKey;
   if (originalAudiences === undefined) delete process.env.AGENT_TRANSACTION_AUDIENCES;
   else process.env.AGENT_TRANSACTION_AUDIENCES = originalAudiences;
 });
@@ -51,7 +52,7 @@ const ctx: RequestContext = {
 };
 
 const env = {
-  AGENT_TRANSACTION_SECRET: SECRET,
+  TRANSACTION_SIGNING_KEY: SIGNING_KEY,
   AGENT_TRANSACTION_ISSUER: "aiperator",
   AGENT_TRANSACTION_TTL_SECONDS: "30",
   AGENT_TRANSACTION_MAX_DURATION_MS: "5000",
@@ -70,7 +71,7 @@ describe("transaction orchestrator", () => {
       {
         issuer: "aiperator",
         audience: "records-service",
-        secret: SECRET,
+        signingKeyPem: SIGNING_KEY,
         ttlSeconds: 30,
       },
       () => now,
@@ -203,7 +204,7 @@ describe("transaction orchestrator", () => {
 
   test("defaults audience to the exact server name and records failure outcomes", async () => {
     const orchestrator = createTransactionOrchestrator({
-      env: { AGENT_TRANSACTION_SECRET: SECRET },
+      env: { TRANSACTION_SIGNING_KEY: SIGNING_KEY },
     });
     if (orchestrator === undefined) throw new Error("expected orchestrator");
     const invocation = await orchestrator.begin(ctx, "calendar", "calendar/create", "inv-2");
@@ -233,14 +234,14 @@ describe("transaction orchestrator", () => {
 
   test("returns transparent legacy mode when no signing secret exists", () => {
     expect(createTransactionOrchestrator({ env: {} })).toBeUndefined();
-    delete process.env.AGENT_TRANSACTION_SECRET;
+    delete process.env.TRANSACTION_SIGNING_KEY;
     expect(getTransactionOrchestrator()).toBeUndefined();
   });
 });
 
 describe("agent MCP dispatch", () => {
   test("passes issued transaction metadata, stable toolCallId and signal", async () => {
-    process.env.AGENT_TRANSACTION_SECRET = SECRET;
+    process.env.TRANSACTION_SIGNING_KEY = SIGNING_KEY;
     process.env.AGENT_TRANSACTION_AUDIENCES = JSON.stringify({ records: "records-service" });
     const signal = new AbortController().signal;
     let seen: Parameters<McpWrapperService["callTool"]>[4];
@@ -253,7 +254,7 @@ describe("agent MCP dispatch", () => {
         issuer: "records",
         audiences: ["records-service"],
         enforcement: "optional",
-        signingAlgorithms: ["HS256"],
+        signingAlgorithms: ["EdDSA"],
         features: {
           idempotency: true,
           budgets: true,

@@ -225,8 +225,16 @@ describe("parallel rag-context rerank fusion", () => {
       ...state,
       classification: { clientClientdocs: "ExampleCorp B2B" },
     };
-    const handler = createParallelNodeHandler(parallelNode, new Map());
-    const out = await handler(clientState, runConfig(runtime));
+    const node = {
+      ...parallelNode,
+      config: {
+        ragProfiles: {
+          ...(parallelNode.config?.ragProfiles as Record<string, unknown>),
+          authoritativeTagField: "clientClientdocs",
+        },
+      },
+    };
+    const out = await createParallelNodeHandler(node, new Map())(clientState, runConfig(runtime));
 
     const systemMsg = (out.messages ?? []).find(
       (m) => m instanceof SystemMessage,

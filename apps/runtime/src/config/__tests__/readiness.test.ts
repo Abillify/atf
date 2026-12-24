@@ -351,34 +351,15 @@ describe("checkProductionReadiness", () => {
     );
   });
 
-  test("HS256 transaction tokens are fatal in production since 0.38 (ADR 0063)", () => {
-    const { fatal, warnings } = checkProductionReadiness(
-      productionConfig(),
-      undefined,
-      { AGENT_TRANSACTION_SECRET: "0".repeat(32) },
-    );
-    const message = fatal.find((f) => f.includes("HS256")) ?? "";
-    expect(fatal.some((f) => f.includes("not supported in production"))).toBe(
-      true,
-    );
-    // The message must name exactly what to set and where the runbook is.
-    expect(message).toContain("TRANSACTION_SIGNING_ALG=EdDSA");
-    expect(message).toContain("TRANSACTION_SIGNING_KEY");
-    expect(message).toContain("TRANSACTION_SIGNING_KEY_FILE");
-    expect(message).toContain("docs/runbooks/transaction-token-rotation.md");
-    expect(warnings.some((w) => w.includes("signed with HS256"))).toBe(false);
-  });
-
-  test("HS256 transaction tokens only warn outside production (ADR 0063)", () => {
-    const { fatal, warnings } = checkProductionReadiness(
-      baseConfig({ appEnv: "staging" }),
-      undefined,
-      { AGENT_TRANSACTION_SECRET: "0".repeat(32) },
-    );
-    expect(fatal).toEqual([]);
-    const warning = warnings.find((w) => w.includes("signed with HS256")) ?? "";
-    expect(warning).toContain("deprecated outside production");
-    expect(warning).toContain("removed in 1.0.0");
+  test("removed HS256 transaction tokens are fatal in every profile", () => {
+    for (const base of [productionConfig(), baseConfig({ appEnv: "staging" })]) {
+      const { fatal } = checkProductionReadiness(base, undefined, {
+        AGENT_TRANSACTION_SECRET: "0".repeat(32),
+      });
+      const message = fatal.find((f) => f.includes("HS256")) ?? "";
+      expect(message).toContain("TRANSACTION_SIGNING_KEY_FILE");
+      expect(message).toContain("docs/runbooks/transaction-token-rotation.md");
+    }
   });
 
   test("no HS256 warning for asymmetric transaction signing (Req 7.11)", () => {

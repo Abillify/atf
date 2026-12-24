@@ -221,7 +221,7 @@
         "tags": [
           "Security"
         ],
-        "summary": "Public verification key (JWKS) for asymmetrically signed approval tokens (ADR-0045); empty key set while approval tokens are HMAC-signed",
+        "summary": "Public verification key (JWKS) for approval tokens (ADR-0045); empty key set when no signing key is configured",
         "operationId": "get__well_known_atf_approval_jwks_json",
         "responses": {
           "200": {

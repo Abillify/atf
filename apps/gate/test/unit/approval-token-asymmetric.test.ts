@@ -2,17 +2,17 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * Asymmetric approval tokens (ADR-0045): EdDSA minting, dual-format
- * verification during the transition, the JWKS document, and the strict
- * envelope rules (no fallback between the two key sources).
+ * Approval tokens (ADR-0045): EdDSA minting and verification, the generated
+ * key when none is configured, the JWKS document and the envelope rules.
  */
 
 import { describe, expect, it } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
 import { calculateJwkThumbprint } from "jose";
 import type { AuthContext } from "../../src/auth/context.ts";
 import {
   approvalPublicJwks,
+  approvalSigningKey,
   APPROVAL_SIGNING_ALG,
   resolveApprovalSigningKey,
   signApprovalPayload,
@@ -34,7 +34,6 @@ function ed25519Pem(): string {
 
 const KEY_A = ed25519Pem();
 const KEY_B = ed25519Pem();
-const SECRET = "transition-hmac-secret-0123456789";
 
 const ctx: AuthContext = {
   method: "static",
@@ -54,7 +53,10 @@ function policyFor(approval: Record<string, unknown>): GovernancePolicy {
   } as never);
 }
 
-async function mintEddsa(overrides: Record<string, unknown> = {}): Promise<string> {
+async function mintEddsa(
+  overrides: Record<string, unknown> = {},
+  signingKey = KEY_A,
+): Promise<string> {
   const request = {
     subject: approvalOwner(ctx),
     tool: "approved_orders",
@@ -65,8 +67,7 @@ async function mintEddsa(overrides: Record<string, unknown> = {}): Promise<strin
     ...request,
     ...overrides,
     approver: "approver@example.test",
-    secret: SECRET,
-    signingKey: KEY_A,
+    signingKey,
     ttlMs: 300_000,
   });
 }
@@ -97,30 +98,11 @@ describe("EdDSA approval tokens", () => {
     expect(header.kid).toBe(expectedKid);
   });
 
-  it("carries byte-identical payload claims to the HMAC token", async () => {
-    const request = {
-      subject: approvalOwner(ctx),
-      tool: "approved_orders",
-      argsFingerprint: approvalArgsFingerprint({ id: 7 }),
-      requestState: "state-same",
-    };
-    const base = {
-      ...request,
-      approver: "approver@example.test",
-      jti: "fixed-jti",
-      now: 1_700_000_000_000,
-      ttlMs: 300_000,
-    };
-    const hmac = await mintApprovalToken({ ...base, secret: SECRET });
-    const eddsa = await mintApprovalToken({ ...base, secret: SECRET, signingKey: KEY_A });
-    expect(eddsa.split(".")[1]).toBe(hmac.split(".")[0]);
-  });
-
   it("verifies against the configured signing key and consumes the jti once", async () => {
     const policy = policyFor({ signingKey: KEY_A });
     const token = await mintEddsa();
     expect(await policy.verifyApproval(token, ctx, "approved_orders", { id: 7 })).toBe(true);
-    // One-shot: the second spend is refused (same store semantics as HMAC).
+    // One-shot: the second spend is refused .
     expect(await policy.verifyApproval(token, ctx, "approved_orders", { id: 7 })).toBe(false);
   });
 
@@ -143,7 +125,6 @@ describe("EdDSA approval tokens", () => {
       argsFingerprint: approvalArgsFingerprint({ id: 7 }),
       requestState: "state-foreign",
       approver: "approver@example.test",
-      secret: SECRET,
       signingKey: KEY_B,
       ttlMs: 300_000,
     });
@@ -191,84 +172,32 @@ describe("EdDSA approval tokens", () => {
   });
 });
 
-describe("transition: both formats verify while both are configured", () => {
-  it("accepts HMAC and EdDSA tokens with secret + signingKey", async () => {
-    const policy = policyFor({ secret: SECRET, signingKey: KEY_A });
-    const hmac = await mintApprovalToken({
-      subject: approvalOwner(ctx),
-      tool: "approved_orders",
-      argsFingerprint: approvalArgsFingerprint({ id: 7 }),
-      requestState: "state-hmac",
-      approver: "approver@example.test",
-      secret: SECRET,
-      ttlMs: 300_000,
-    });
-    const eddsa = await mintEddsa({ requestState: "state-eddsa-both" });
-    expect(await policy.verifyApproval(hmac, ctx, "approved_orders", { id: 7 }, undefined, false)).toBe(true);
-    expect(await policy.verifyApproval(eddsa, ctx, "approved_orders", { id: 7 }, undefined, false)).toBe(true);
-  });
-
-  it("keeps in-flight HMAC approvals redeemable after switching to a signing key", async () => {
-    // The migration window of ADR 0063: an approval requested before
-    // the switch carries an HMAC token (minted with the secret only); after
-    // the operator configures `signingKey`, new requests mint EdDSA while
-    // the already-issued HMAC token must stay redeemable until its TTL
-    // expires — as long as the secret remains configured.
-    const before = policyFor({ secret: SECRET });
-    const inflight = await mintApprovalToken({
-      subject: approvalOwner(ctx),
-      tool: "approved_orders",
-      argsFingerprint: approvalArgsFingerprint({ id: 7 }),
-      requestState: "state-inflight",
-      approver: "approver@example.test",
-      secret: SECRET,
-      ttlMs: 300_000,
-    });
-    expect(inflight.split(".").length).toBe(2);
+describe("without a configured key", () => {
+  it("signs with one key per process, so a token stays redeemable in it", async () => {
+    const generated = approvalSigningKey(undefined);
+    expect(approvalSigningKey(undefined)).toBe(generated);
+    expect(approvalSigningKey(KEY_A)).toBe(KEY_A);
+    const token = await mintEddsa({ requestState: "state-generated" }, generated);
     expect(
-      await before.verifyApproval(inflight, ctx, "approved_orders", { id: 7 }, undefined, false),
+      await policyFor({}).verifyApproval(token, ctx, "approved_orders", { id: 7 }, undefined, false),
     ).toBe(true);
-    const after = policyFor({ secret: SECRET, signingKey: KEY_A });
     expect(
-      await after.verifyApproval(inflight, ctx, "approved_orders", { id: 7 }, undefined, false),
-    ).toBe(true);
-    // New approvals under the switched configuration mint EdDSA.
-    const fresh = await mintEddsa({ requestState: "state-after-switch" });
-    expect(fresh.split(".").length).toBe(3);
-    expect(
-      await after.verifyApproval(fresh, ctx, "approved_orders", { id: 7 }, undefined, false),
-    ).toBe(true);
-  });
-
-  it("refuses an EdDSA token when no signing key is configured", async () => {
-    const policy = policyFor({ secret: SECRET });
-    const token = await mintEddsa({ requestState: "state-no-key" });
-    expect(
-      await policy.verifyApproval(token, ctx, "approved_orders", { id: 7 }, undefined, false),
+      await policyFor({ signingKey: KEY_A }).verifyApproval(
+        token,
+        ctx,
+        "approved_orders",
+        { id: 7 },
+        undefined,
+        false,
+      ),
     ).toBe(false);
   });
 
-  it("refuses an HMAC token when no secret is configured (EdDSA only)", async () => {
-    const policy = policyFor({ signingKey: KEY_A });
-    const token = await mintApprovalToken({
-      subject: approvalOwner(ctx),
-      tool: "approved_orders",
-      argsFingerprint: approvalArgsFingerprint({ id: 7 }),
-      requestState: "state-hmac-only-secret",
-      approver: "approver@example.test",
-      secret: SECRET,
-      ttlMs: 300_000,
-    });
+  it("refuses a two-segment token signed with a shared secret", async () => {
+    const payload = Buffer.from("{}").toString("base64url");
+    const signature = createHmac("sha256", "shared").update(payload).digest("base64url");
     expect(
-      await policy.verifyApproval(token, ctx, "approved_orders", { id: 7 }, undefined, false),
-    ).toBe(false);
-  });
-
-  it("refuses everything when neither is configured", async () => {
-    const policy = policyFor({});
-    const token = await mintEddsa({ requestState: "state-none" });
-    expect(
-      await policy.verifyApproval(token, ctx, "approved_orders", { id: 7 }, undefined, false),
+      await policyFor({}).verifyApproval(`${payload}.${signature}`, ctx, "approved_orders", { id: 7 }),
     ).toBe(false);
   });
 });

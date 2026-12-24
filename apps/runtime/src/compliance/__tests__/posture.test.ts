@@ -367,7 +367,7 @@ describe("buildPostureReport", () => {
     it("warn when the listener has TLS but binding is disabled", () => {
       const report = buildPostureReport(
         config({ clientTls: null }),
-        ctx({ env: { TRANSACTION_TOKEN_BINDING: "none", AGENT_TRANSACTION_SECRET: "s" } }),
+        ctx({ env: { TRANSACTION_TOKEN_BINDING: "none", TRANSACTION_SIGNING_KEY: "pem" } }),
       );
       expect(check(report, "transport").status).toBe("warn");
       expect(check(report, "transport").message).toContain("no sender constraint");
@@ -730,24 +730,17 @@ describe("posture score", () => {
       expect(check(report, "token_algorithm").status).toBe("ok");
       expect(check(report, "token_algorithm").message).toContain("EdDSA");
     });
-    it("warn for the legacy HS256 shared secret", () => {
-      const report = buildPostureReport(config(), ctx({ env: { AGENT_TRANSACTION_SECRET: "s3cret" } }));
-      expect(check(report, "token_algorithm").status).toBe("warn");
-      expect(check(report, "token_algorithm").weight).toBe(2);
-    });
     it("fail for an asymmetric algorithm without its key", () => {
-      // Tokens ARE issued (secret present) but the explicit alg needs a PKCS8
-      // key that is missing — issuance would fail at runtime (ADR 0063).
       const report = buildPostureReport(
         config(),
-        ctx({ env: { AGENT_TRANSACTION_SECRET: "s3cret", TRANSACTION_SIGNING_ALG: "ES256" } }),
+        ctx({ env: { TRANSACTION_SIGNING_ALG: "ES256" } }),
       );
       expect(check(report, "token_algorithm").status).toBe("fail");
     });
     it("fail for an unknown algorithm", () => {
       const report = buildPostureReport(
         config(),
-        ctx({ env: { AGENT_TRANSACTION_SECRET: "s", TRANSACTION_SIGNING_ALG: "none" } }),
+        ctx({ env: { TRANSACTION_SIGNING_ALG: "none" } }),
       );
       expect(check(report, "token_algorithm").status).toBe("fail");
     });

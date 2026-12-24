@@ -259,6 +259,42 @@ object restores the old behaviour. PostgreSQL and the other databases are not af
 `bun run atf-doctor --service runtime --env-file <file>` reports all of this before the upgrade when
 `FLOWS_DIR` is readable from where you run it.
 
+## Unreleased: the deprecated options are removed
+
+Every option listed as deprecated is removed. A service that still finds one of the settings below
+stops at startup with a message that names the replacement. Two items cannot be detected at startup:
+the request header and the flow field at the end of the table.
+
+**Check first, while the old version is still running**, with `atf-doctor` of the new release:
+`bun run atf-doctor --service runtime --env-file <file>`, the same for `search`, and
+`--service gate --config-dir <dir> --env-file <file>`.
+
+| Service | Removed | Use instead |
+| --- | --- | --- |
+| Runtime | `PROFILE` | `ATF_PRESET`, same values |
+| Runtime | `TRANSACTION_SIGNING_ALG=HS256`, or `AGENT_TRANSACTION_SECRET` without a signing key | `TRANSACTION_SIGNING_KEY` or `TRANSACTION_SIGNING_KEY_FILE`, see below |
+| Search | `API_SERVICE_TENANT_ID`, `API_OIDC_DEFAULT_TENANT_ID` | `DEFAULT_TENANT_ID`, same value. Extract keeps its own `API_SERVICE_TENANT_ID`. |
+| Gate | `AUTHORIZATION_ENABLED` | `AUTHZ_ENABLED`, same value |
+| Gate | `TENANT_ISOLATION_DEFAULT_TENANT_ID` | `DEFAULT_TENANT_ID`, same value |
+| Gate | `allowAnyIssuer`, `allowAnyAudience` | Set `issuer` and `audience`. A value of `false` is accepted. |
+| Gate | `server.forwardBearerToken: true` on `tools[]` and `mcpServers[]` | `server.tokenExchange` (RFC 8693). A value of `false` is accepted. |
+| Gate | `MCPGATE_APPROVAL_SECRET`, `policies.approval.secret` | `MCPGATE_APPROVAL_SIGNING_KEY`, see below |
+| Runtime | The pre-1.0 spelling of the `X-Tenant-Id` header, on assistant routes mounted without authentication | Send `X-Tenant-Id` |
+| Flows | `ragProfiles` without `authoritativeTagField`, in a flow whose classification has the field `clientClientdocs` | Add `authoritativeTagField: clientClientdocs` next to `profiles`. Without it no source is marked as authoritative. Find the flows with `grep -rl clientClientdocs <FLOWS_DIR>`. |
+
+**Transaction tokens.** Follow [the runbook](runbooks/transaction-token-rotation.md) before the
+upgrade: verifiers first, then the Runtime. `AGENT_TRANSACTION_SECRET` stays valid next to a signing
+key, because it attests the context of replays and recovered jobs. Keep it if you use those. To run
+without transaction tokens and keep the secret, set `AGENT_TRANSACTION_ENFORCEMENT=off`.
+
+**Approval tokens.** In production nothing changes: a Gate with approval rules has needed a signing
+key since 0.38. Outside production a Gate without one now generates a key at startup, so open
+approvals end when it restarts, and several replicas need a configured key. Approvals that are open
+during the upgrade must be requested again. A leftover `MCPGATE_APPROVAL_SECRET` only causes a warning.
+
+**Going back** to the previous version works with the new settings, since it already accepts all of
+the replacements.
+
 ## Generic upgrade procedure
 
 1. Read the release notes of every skipped version (especially the

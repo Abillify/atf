@@ -10,6 +10,7 @@
  *
  */
 
+import { transactionHs256Finding } from "../transaction/token.js";
 import { z } from "zod";
 import {
   materializeSecrets,
@@ -131,22 +132,20 @@ export function loadConfig(): AppConfig {
   // Apply an ATF_PRESET preset (if any) BEFORE parsing, so its defaults fill
   // only unset variables and Zod coercion/validation sees the effective
   // values. Explicit env vars always win over the preset (see ./profiles.ts).
-  // PROFILE is a deprecated alias of ATF_PRESET.
   const {
     env: mergedEnv,
     profile,
     applied,
-    deprecatedAlias,
     error: profileError,
   } = applyProfile(process.env as RawEnv);
   if (profileError !== undefined) {
     process.stderr.write(`[Config] ${profileError}\n`);
     process.exit(1);
   }
-  if (deprecatedAlias) {
-    process.stderr.write(
-      "[Config] PROFILE is deprecated; use ATF_PRESET (same values). PROFILE still works in this release.\n",
-    );
+  const removedSigning = transactionHs256Finding(mergedEnv as Record<string, string | undefined>);
+  if (removedSigning !== undefined) {
+    process.stderr.write(`[Config] ${removedSigning}\n`);
+    process.exit(1);
   }
 
   // Resolve the effective operational profile: the explicit,

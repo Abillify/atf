@@ -113,7 +113,7 @@ describe("Gate as governed MCP proxy", () => {
         policies: {
           defaultEffect: "allow",
           rules: [{ effect: "approval", match: { access: "write" } }],
-          approval: { secret: "approval-secret-for-tests-0123456789" },
+          approval: { },
         },
         tools: generated,
       }),

@@ -112,10 +112,7 @@ function createExchanger(
  * 1. an RFC 8693 exchanged token minted for this server — when
  *    `server.tokenExchange` is configured (Req 6.13). A failed exchange fails
  *    the call; the un-exchanged caller token is never sent as a fallback.
- * 2. the caller's own token — when `forwardBearerToken` is set. **Deprecated**
- *    (confused deputy: the downstream receives a token minted for the gateway);
- *    logged once per tool and flagged by the production gate.
- * 3. the static `server.token`.
+ * 2. the static `server.token`.
  *
  * `fixedParams`, if set, are merged into every downstream call after the
  * caller's own arguments, so a gateway-pinned value always wins over (and is
@@ -125,7 +122,6 @@ export class McpProxyToolExecutor implements ToolExecutor {
   readonly definition: ToolDefinition;
   private readonly allowedHosts: string[];
   private readonly exchanger: TokenExchanger | undefined;
-  private deprecationWarned = false;
 
   constructor(
     private readonly cfg: McpProxyTool,
@@ -217,15 +213,6 @@ export class McpProxyToolExecutor implements ToolExecutor {
         };
       }
       token = exchanged.token.token;
-    } else if (server.forwardBearerToken) {
-      if (!this.deprecationWarned) {
-        this.deprecationWarned = true;
-        logger.warn(
-          "mcp proxy uses deprecated forwardBearerToken — migrate to server.tokenExchange (RFC 8693)",
-          { tool: this.cfg.name, server: server.url },
-        );
-      }
-      token = ctx.rawToken;
     } else {
       token = server.token;
     }

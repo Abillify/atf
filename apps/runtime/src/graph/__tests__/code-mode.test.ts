@@ -20,6 +20,7 @@
  * - without `config.codeMode` there is no tool at all.
  */
 
+import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import type { ToolSet } from "ai";
 import { decodeJwt } from "jose";
@@ -277,7 +278,7 @@ describe("buildCodeModeTools", () => {
 describe("bridged calls", () => {
   test("a program call carries a transaction token and settles its invocation", async () => {
     const env = {
-      AGENT_TRANSACTION_SECRET: "program-call-test-secret-of-32-chars",
+      TRANSACTION_SIGNING_KEY: generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
       AGENT_TRANSACTION_ACTION_PROOF: "true",
     };
     const before = Object.keys(env).map((key) => [key, process.env[key]] as const);
@@ -295,7 +296,7 @@ describe("bridged calls", () => {
           issuer: "crm",
           audiences: ["crm"],
           enforcement: "optional",
-          signingAlgorithms: ["HS256"],
+          signingAlgorithms: ["EdDSA"],
           features: { idempotency: true, budgets: true, compensation: true, evidenceLineage: true },
           maxTokenTtlSeconds: 60,
         }),

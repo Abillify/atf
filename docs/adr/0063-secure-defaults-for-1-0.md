@@ -10,6 +10,9 @@ Date: 2026-12-13
 Accepted (2026-12-15). Implemented: the production-profile defaults below are in
 force.
 
+After 0.42 the shared-secret variant was removed in every profile, before the 1.0.0
+planned here; see [UPGRADE.md](../UPGRADE.md#unreleased-the-deprecated-options-are-removed).
+
 ## Context
 
 Several configuration defaults still carry values that were chosen for historical

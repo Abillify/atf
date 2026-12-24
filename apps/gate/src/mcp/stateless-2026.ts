@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
+import { approvalSigningKey } from "../crypto/approval-signing.ts";
 import { createHash, randomUUID } from "node:crypto";
 import express, { Router, type Request, type Response } from "express";
 import {
@@ -377,18 +378,6 @@ export function createStateless2026Router(deps: StatelessDeps): Router {
           return error(res, 400, body.id, -32602, "decision must be approved or denied");
         if (params.approver !== undefined && (typeof params.approver !== "string" || !params.approver.trim()))
           return error(res, 400, body.id, -32602, "approver must be a non-empty string");
-        const signingKey =
-          decision === "approved"
-            ? deps.policies?.approval.signingKey ||
-              process.env.MCPGATE_APPROVAL_SIGNING_KEY ||
-              undefined
-            : undefined;
-        const secret =
-          decision === "approved"
-            ? deps.policies?.approval.secret || process.env.MCPGATE_APPROVAL_SECRET
-            : undefined;
-        if (decision === "approved" && !secret && !signingKey)
-          return error(res, 503, body.id, -32003, "Approval service is not configured");
         // WHO resolves is the verified identity, never a client-supplied string:
         // `params.approver` is kept only as a display label next to it.
         const resolver = ctx.subject;
@@ -488,7 +477,6 @@ export function createStateless2026Router(deps: StatelessDeps): Router {
             await pendingStore.markResolved(requestState, "denied");
             result = envelope(serverInfo, { requestState, decision: "denied" });
           } else {
-            if (!secret && !signingKey) throw new Error("Approval service is not configured");
             const approvalToken = await mintApprovalToken({
               subject: candidate.owner,
               tool: candidate.tool,
@@ -499,8 +487,7 @@ export function createStateless2026Router(deps: StatelessDeps): Router {
                 : {}),
               approver: resolver,
               approverOwner: resolverKey,
-              secret: secret ?? "",
-              ...(signingKey !== undefined ? { signingKey } : {}),
+              signingKey: approvalSigningKey(deps.policies?.approval.signingKey),
               ttlMs: deps.policies?.approval.ttlMs ?? 300_000,
             });
             await pendingStore.markResolved(requestState, "approved", approvalToken);
@@ -566,7 +553,6 @@ export function createStateless2026Router(deps: StatelessDeps): Router {
             await pendingStore.markResolved(pending.requestState, "denied");
             result = envelope(serverInfo, { requestState: pending.requestState, decision: "denied" });
           } else {
-            if (!secret && !signingKey) throw new Error("Approval service is not configured");
             const approvalToken = await mintApprovalToken({
               subject: pending.owner,
               tool: pending.tool,
@@ -577,8 +563,7 @@ export function createStateless2026Router(deps: StatelessDeps): Router {
                 : {}),
               approver: resolver,
               approverOwner: resolverKey,
-              secret: secret ?? "",
-              ...(signingKey !== undefined ? { signingKey } : {}),
+              signingKey: approvalSigningKey(deps.policies?.approval.signingKey),
               ttlMs: deps.policies?.approval.ttlMs ?? 300_000,
             });
             // The requester can pick the one-shot token up via approvals/get;

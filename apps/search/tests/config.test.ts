@@ -8,7 +8,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as fc from "fast-check";
 import { loadConfig } from "../src/index.js";
-import { deprecatedOptionWarnings } from "../src/config.js";
 import { checkProductionReadiness } from "../src/prod-gate.js";
 
 const REQUIRED_VARS = ["POSTGRES_URL", "EMBED_URL", "EMBED_MODEL"] as const;
@@ -509,12 +508,21 @@ describe("Config", () => {
       expect(() => loadConfig()).toThrow("TRANSACTION_REQUIRE_BINDING=true requires TRANSACTION_ENFORCEMENT");
     });
   });
-  it("loads DEFAULT_TENANT_ID and keeps the legacy OIDC alias compatible", () => {
-    process.env["API_OIDC_DEFAULT_TENANT_ID"] = "  tenant-default  ";
+  it("loads DEFAULT_TENANT_ID and treats a blank value as unset", () => {
+    process.env["DEFAULT_TENANT_ID"] = "  tenant-default  ";
     expect(loadConfig().defaultTenantId).toBe("tenant-default");
-    process.env["API_OIDC_DEFAULT_TENANT_ID"] = "   ";
+    process.env["DEFAULT_TENANT_ID"] = "   ";
     expect(loadConfig().defaultTenantId).toBe("default");
   });
+
+  it.each(["API_SERVICE_TENANT_ID", "API_OIDC_DEFAULT_TENANT_ID"])(
+    "stops on the removed %s, also next to DEFAULT_TENANT_ID",
+    (name) => {
+      process.env["DEFAULT_TENANT_ID"] = "acme";
+      process.env[name] = "acme";
+      expect(() => loadConfig()).toThrow(`${name} was removed; use DEFAULT_TENANT_ID`);
+    },
+  );
 
   it("migrates legacy authorization settings without treating optional as disabled", () => {
     delete process.env["AUTHZ_ENABLED"];
@@ -563,7 +571,7 @@ describe("Config", () => {
       process.env["AUTHN_MODE"] = mode;
       process.env["API_TOKEN"] = "static-token";
       process.env["TENANT_ISOLATION_ENABLED"] = "true";
-      delete process.env["API_SERVICE_TENANT_ID"];
+      delete process.env["DEFAULT_TENANT_ID"];
       if (mode === "token_or_oidc") {
         process.env["API_OIDC_ISSUERS"] = JSON.stringify([
           {
@@ -573,7 +581,7 @@ describe("Config", () => {
         ]);
       }
 
-      expect(() => loadConfig()).toThrow("API_SERVICE_TENANT_ID is required");
+      expect(() => loadConfig()).toThrow("DEFAULT_TENANT_ID is required");
     },
   );
 
@@ -582,7 +590,7 @@ describe("Config", () => {
     (mode) => {
       process.env["AUTHN_MODE"] = mode;
       process.env["API_TOKEN"] = "static-token";
-      process.env["API_SERVICE_TENANT_ID"] = "service-tenant";
+      process.env["DEFAULT_TENANT_ID"] = "service-tenant";
       process.env["TENANT_ISOLATION_ENABLED"] = "true";
       if (mode === "token_or_oidc") {
         process.env["API_OIDC_ISSUERS"] = JSON.stringify([
@@ -597,7 +605,6 @@ describe("Config", () => {
         authnMode: mode,
         tenantIsolationEnabled: true,
         defaultTenantId: "service-tenant",
-        apiServiceTenantId: "service-tenant",
       });
     },
   );
@@ -679,15 +686,5 @@ describe("loadConfig — full-text search language", () => {
   it("rejects an FTS_EXTRA_LANGUAGES entry that is not a configuration name", () => {
     process.env["FTS_EXTRA_LANGUAGES"] = "german; DROP TABLE x";
     expect(() => loadConfig()).toThrow("FTS_EXTRA_LANGUAGES");
-  });
-  it("warns about each deprecated tenant alias that is set, and about nothing else", () => {
-    expect(deprecatedOptionWarnings({})).toEqual([]);
-    expect(deprecatedOptionWarnings({ DEFAULT_TENANT_ID: "acme" })).toEqual([]);
-    expect(
-      deprecatedOptionWarnings({ API_SERVICE_TENANT_ID: "acme", API_OIDC_DEFAULT_TENANT_ID: "acme" }),
-    ).toEqual([
-      "API_SERVICE_TENANT_ID is deprecated and will be removed in 1.0.0; use DEFAULT_TENANT_ID",
-      "API_OIDC_DEFAULT_TENANT_ID is deprecated and will be removed in 1.0.0; use DEFAULT_TENANT_ID",
-    ]);
   });
 });

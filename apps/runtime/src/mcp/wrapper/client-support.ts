@@ -208,11 +208,10 @@ export function parseCapabilityDocument(
     raw.token !== null && typeof raw.token === "object"
       ? (raw.token as Record<string, unknown>)
       : {};
-  // Keep every algorithm the peer advertises (HS256, ES256, EdDSA); the
+  // Keep every algorithm the peer advertises that this Runtime can sign with; the
   // document is v1 as soon as one known algorithm is named. Whether the
   // Runtime may issue to this peer is decided by negotiateCapabilities, which
-  // intersects this list with its own signing algorithm (ADR 0063) — a
-  // verifier that dropped HS256 must stay negotiable for an EdDSA issuer.
+  // intersects this list with its own signing algorithm (ADR 0063).
   const advertised = Array.isArray(raw.signingAlgorithms)
     ? raw.signingAlgorithms.filter((value): value is string => typeof value === "string")
     : typeof token.algorithm === "string"

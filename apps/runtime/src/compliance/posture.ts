@@ -876,25 +876,22 @@ export function buildPostureReport(
   }
 
   // ── Transaction token algorithm (ADR 0063) ─────────────────────
-  // Same resolution order as `transactionTokenConfigFromEnv`: an explicit
-  // TRANSACTION_SIGNING_ALG wins, otherwise a PKCS8 key means EdDSA and the
-  // legacy secret-only configuration means HS256. HS256 is a shared secret
-  // every verifier must hold — warn, not fail, because it still authenticates.
+  // Both algorithms are asymmetric: verifiers need the published JWKS only.
   {
     const env = ctx.env ?? process.env;
     const pem = env.TRANSACTION_SIGNING_KEY?.trim() ?? "";
-    const secret = env.AGENT_TRANSACTION_SECRET?.trim() ?? "";
-    if (pem === "" && secret === "") {
+    const configured = env.TRANSACTION_SIGNING_ALG?.trim();
+    if (pem === "" && !configured) {
       checks.push({
         id: "token_algorithm",
         weight: postureCheckWeight("token_algorithm"),
         area: "auth",
         status: "ok",
         message:
-          "Transaction tokens are not issued (neither TRANSACTION_SIGNING_KEY nor AGENT_TRANSACTION_SECRET is set) — no token algorithm is in play.",
+          "Transaction tokens are not issued (TRANSACTION_SIGNING_KEY is not set) — no token algorithm is in play.",
       });
     } else {
-      const alg = env.TRANSACTION_SIGNING_ALG?.trim() ?? (pem !== "" ? "EdDSA" : "HS256");
+      const alg = configured || "EdDSA";
       if (alg === "EdDSA" || alg === "ES256") {
         checks.push(
           pem === ""
@@ -913,22 +910,13 @@ export function buildPostureReport(
                 message: `Transaction tokens are signed with ${alg} (ADR 0063) — verifiers use the published JWKS, no shared secret.`,
               },
         );
-      } else if (alg === "HS256") {
-        checks.push({
-          id: "token_algorithm",
-          weight: postureCheckWeight("token_algorithm"),
-          area: "auth",
-          status: "warn",
-          message:
-            "Transaction tokens use HS256 — the legacy shared-secret algorithm (ADR 0063); every verifier must hold the secret. Configure TRANSACTION_SIGNING_KEY for EdDSA.",
-        });
       } else {
         checks.push({
           id: "token_algorithm",
           weight: postureCheckWeight("token_algorithm"),
           area: "auth",
           status: "fail",
-          message: `TRANSACTION_SIGNING_ALG=${alg} is not a known algorithm (HS256, ES256, EdDSA) — token issuance would fail (ADR 0063).`,
+          message: `TRANSACTION_SIGNING_ALG=${alg} is not a known algorithm (ES256, EdDSA) — token issuance would fail (ADR 0063).`,
         });
       }
     }
@@ -955,11 +943,7 @@ export function buildPostureReport(
       // sender constraint.
       binding = "none";
     }
-    // Same token-configured criterion as the binding helpers: HS256 keys off
-    // the shared secret, asymmetric modes off the PKCS8 signing key.
-    const tokensConfigured =
-      env.AGENT_TRANSACTION_SECRET !== undefined ||
-      env.TRANSACTION_SIGNING_KEY !== undefined;
+    const tokensConfigured = Boolean(env.TRANSACTION_SIGNING_KEY);
     const bindingLabel =
       binding === "mtls"
         ? "mTLS `x5t#S256`"

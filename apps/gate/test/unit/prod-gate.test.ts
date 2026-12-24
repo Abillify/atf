@@ -168,60 +168,6 @@ describe("authentication findings", () => {
     expect(fatalsIn(cfg).some((m) => m.includes("shorter than 32 characters"))).toBe(true);
   });
 
-  test("allowAnyAudience is flagged as audience confusion", () => {
-    const cfg = goodConfig({
-      auth: {
-        mode: "oauth",
-        oauth: {
-          jwksUri: "https://id.example.com/jwks",
-          issuer: "https://id.example.com/",
-          audience: "mcpgate",
-          allowAnyAudience: true,
-        },
-      },
-    });
-    expect(fatalsIn(cfg).some((m) => m.includes("audience confusion"))).toBe(true);
-  });
-
-  test("allowAnyIssuer is flagged", () => {
-    const cfg = goodConfig({
-      auth: {
-        mode: "oauth",
-        oauth: {
-          jwksUri: "https://id.example.com/jwks",
-          issuer: "https://id.example.com/",
-          audience: "mcpgate",
-          allowAnyIssuer: true,
-        },
-      },
-    });
-    expect(fatalsIn(cfg).some((m) => m.includes("issuer is not pinned"))).toBe(true);
-  });
-
-  test("an additionalIssuer opt-out is flagged with its index", () => {
-    const cfg = goodConfig({
-      auth: {
-        mode: "oauth",
-        oauth: {
-          jwksUri: "https://id.example.com/jwks",
-          issuer: "https://id.example.com/",
-          audience: "mcpgate",
-          additionalIssuers: [
-            {
-              jwksUri: "https://id2.example.com/jwks",
-              issuer: "https://id2.example.com/",
-              audience: "mcpgate-secondary",
-              allowAnyAudience: true,
-            },
-          ],
-        },
-      },
-    });
-    expect(
-      fatalsIn(cfg).some((m) => m.includes("additionalIssuers[0].allowAnyAudience")),
-    ).toBe(true);
-  });
-
   test("oauth without allowedTokenTypes warns that tokens are not type-checked", () => {
     const cfg = goodConfig();
     expect(
@@ -911,58 +857,6 @@ describe("approval-store replica gate (Req 6.1)", () => {
   });
 });
 
-describe("deprecated mcp forwardBearerToken (Req 6.13)", () => {
-  const mcpTool = (server: Record<string, unknown>) => ({
-    tools: [
-      {
-        name: "ds",
-        type: "mcp",
-        server: { url: "https://mcp.example.com", ...server },
-        targetTool: "search",
-      },
-    ],
-  });
-
-  test("is fatal in production", () => {
-    const fatals = fatalsIn(goodConfig(mcpTool({ forwardBearerToken: true })));
-    expect(
-      fatals.some(
-        (m) =>
-          m.includes("deprecated server.forwardBearerToken") &&
-          m.includes("server.tokenExchange"),
-      ),
-    ).toBe(true);
-  });
-
-  test("is a warning outside production", () => {
-    const warnings = warningsIn(
-      goodConfig(mcpTool({ forwardBearerToken: true })),
-    );
-    expect(
-      warnings.some((m) => m.includes("deprecated server.forwardBearerToken")),
-    ).toBe(true);
-  });
-
-  test("tokenExchange instead does not trip the flag", () => {
-    const report = checkProductionReadiness(
-      goodConfig(
-        mcpTool({
-          tokenExchange: {
-            tokenEndpoint: "https://idp.example.com/token",
-            clientId: "atf-gate",
-            clientSecretEnv: "MCP_DS_SECRET",
-            audience: "downstream-mcp",
-          },
-        }),
-      ),
-      "production",
-    );
-    expect(report.fatal.some((m) => m.includes("forwardBearerToken"))).toBe(
-      false,
-    );
-  });
-});
-
 describe("tenant authority, default-allow governance and rate limiting", () => {
   const warn = (config: AppConfig, env = "production") =>
     checkProductionReadiness(config, env).warnings.join("\n");
@@ -1153,7 +1047,7 @@ describe("approver separation gate", () => {
   const approvalPolicies = {
     defaultEffect: "allow",
     rules: [{ effect: "approval", match: { tool: "orders_delete" } }],
-    approval: { secret: "a".repeat(32) },
+    approval: { },
   };
 
   test("warns in production while approval rules exist and the flag is off", () => {
@@ -1174,7 +1068,7 @@ describe("approver separation gate", () => {
         policies: {
           defaultEffect: "approval",
           rules: [],
-          approval: { secret: "a".repeat(32) },
+          approval: { },
         },
       }),
       "production",
@@ -1191,7 +1085,7 @@ describe("approver separation gate", () => {
       goodConfig({
         policies: {
           ...approvalPolicies,
-          approval: { secret: "a".repeat(32), requireDifferentApprover: true },
+          approval: { requireDifferentApprover: true },
         },
       }),
       "production",
@@ -1206,7 +1100,7 @@ describe("approver separation gate", () => {
         policies: {
           defaultEffect: "allow",
           rules: [],
-          approval: { secret: "a".repeat(32) },
+          approval: { },
         },
       }),
       "production",
@@ -1247,7 +1141,7 @@ describe("approver separation gate", () => {
       goodConfig({
         policies: {
           ...approvalPolicies,
-          approval: { secret: "a".repeat(32), enforcementLevel: "strict" },
+          approval: { enforcementLevel: "strict" },
         },
       }),
       "production",
@@ -1267,7 +1161,7 @@ describe("approver separation gate", () => {
         policies: {
           ...approvalPolicies,
           approval: {
-            secret: "a".repeat(32),
+            
             requireDifferentApprover: true,
             enforcementLevel: "strict",
           },
@@ -1293,7 +1187,7 @@ describe("approver separation gate", () => {
         policies: {
           defaultEffect: "allow",
           rules: [],
-          approval: { secret: "a".repeat(32), enforcementLevel: "strict" },
+          approval: { enforcementLevel: "strict" },
         },
       }),
       "production",
@@ -1310,9 +1204,9 @@ describe("approval-token signing gate (ADR 0063)", () => {
   const approvalPolicies = {
     defaultEffect: "allow",
     rules: [{ effect: "approval", match: { tool: "orders_delete" } }],
-    approval: { secret: "a".repeat(32) },
+    approval: { },
   };
-  const hmacFinding = (messages: string[]): boolean =>
+  const missingKey = (messages: string[]): boolean =>
     messages.some((message) =>
       message.includes("policies.approval.signingKey is unset"),
     );
@@ -1323,12 +1217,7 @@ describe("approval-token signing gate (ADR 0063)", () => {
       "production",
       {},
     );
-    expect(hmacFinding(report.fatal)).toBe(true);
-    expect(
-      report.fatal.some((message) =>
-        message.includes("not supported in production since 0.38"),
-      ),
-    ).toBe(true);
+    expect(missingKey(report.fatal)).toBe(true);
   });
 
   test("is fatal when defaultEffect itself is approval", () => {
@@ -1339,7 +1228,7 @@ describe("approval-token signing gate (ADR 0063)", () => {
       "production",
       {},
     );
-    expect(hmacFinding(report.fatal)).toBe(true);
+    expect(missingKey(report.fatal)).toBe(true);
   });
 
   test("the MCPGATE_APPROVAL_SIGNING_KEY environment satisfies the gate", () => {
@@ -1348,8 +1237,8 @@ describe("approval-token signing gate (ADR 0063)", () => {
       "production",
       { MCPGATE_APPROVAL_SIGNING_KEY: "-----BEGIN PRIVATE KEY-----\nfake\n" },
     );
-    expect(hmacFinding(report.fatal)).toBe(false);
-    expect(hmacFinding(report.warnings)).toBe(false);
+    expect(missingKey(report.fatal)).toBe(false);
+    expect(missingKey(report.warnings)).toBe(false);
   });
 
   test("a configured signingKey in the policy satisfies the gate", () => {
@@ -1357,29 +1246,31 @@ describe("approval-token signing gate (ADR 0063)", () => {
       goodConfig({
         policies: {
           ...approvalPolicies,
-          approval: { secret: "a".repeat(32), signingKey: "k".repeat(64) },
+          approval: { signingKey: "k".repeat(64) },
         },
       }),
       "production",
       {},
     );
-    expect(hmacFinding(report.fatal)).toBe(false);
+    expect(missingKey(report.fatal)).toBe(false);
   });
 
-  test("warns outside production and names the 1.0.0 removal", () => {
+  test("warns outside production, where a generated key signs", () => {
     const report = checkProductionReadiness(
       goodConfig({ policies: approvalPolicies }),
       "development",
       {},
     );
-    expect(hmacFinding(report.fatal)).toBe(false);
+    expect(missingKey(report.fatal)).toBe(false);
+    expect(missingKey(report.warnings)).toBe(true);
+  });
+
+  test("points out an approval secret that nothing uses any more", () => {
+    const report = checkProductionReadiness(goodConfig(), "development", {
+      MCPGATE_APPROVAL_SECRET: "a".repeat(32),
+    });
     expect(
-      report.warnings.some(
-        (message) =>
-          hmacFinding([message]) &&
-          message.includes("deprecated outside production") &&
-          message.includes("removed in 1.0.0"),
-      ),
+      report.warnings.some((message) => message.includes("MCPGATE_APPROVAL_SECRET is no longer used")),
     ).toBe(true);
   });
 
@@ -1391,8 +1282,8 @@ describe("approval-token signing gate (ADR 0063)", () => {
       "production",
       {},
     );
-    expect(hmacFinding(report.fatal)).toBe(false);
-    expect(hmacFinding(report.warnings)).toBe(false);
+    expect(missingKey(report.fatal)).toBe(false);
+    expect(missingKey(report.warnings)).toBe(false);
   });
 });
 
@@ -1528,49 +1419,6 @@ describe("mutable identity claims in tool bindings", () => {
       ).warnings;
       expect(warnings.some((m) => m.includes("mutable identity claim"))).toBe(false);
     }
-  });
-});
-
-describe("deprecated allowAnyIssuer / allowAnyAudience", () => {
-  const oauth = (extra: Record<string, unknown>) =>
-    goodConfig({
-      auth: {
-        mode: "oauth",
-        oauth: {
-          jwksUri: "https://id.example.com/jwks",
-          issuer: "https://id.example.com/",
-          audience: "mcpgate",
-          ...extra,
-        },
-      },
-    });
-
-  test("warns that the flags have no effect when set", () => {
-    const warnings = warningsIn(oauth({ allowAnyIssuer: true, allowAnyAudience: true }));
-    expect(warnings).toContain("auth.oauth.allowAnyIssuer has no effect and will be removed.");
-    expect(warnings).toContain("auth.oauth.allowAnyAudience has no effect and will be removed.");
-  });
-
-  test("warns for additional issuers with their index", () => {
-    const warnings = warningsIn(
-      oauth({
-        additionalIssuers: [
-          {
-            jwksUri: "https://other.example.com/jwks",
-            issuer: "https://other.example.com/",
-            audience: "mcpgate",
-            allowAnyAudience: true,
-          },
-        ],
-      }),
-    );
-    expect(warnings).toContain(
-      "auth.oauth.additionalIssuers[0].allowAnyAudience has no effect and will be removed.",
-    );
-  });
-
-  test("is silent when the flags are false", () => {
-    expect(warningsIn(oauth({})).some((m) => m.includes("has no effect"))).toBe(false);
   });
 });
 

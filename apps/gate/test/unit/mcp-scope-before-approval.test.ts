@@ -65,7 +65,7 @@ function config() {
     tools: [TOOL],
     policies: {
       defaultEffect: "allow",
-      approval: { secret: "scope-order-approval-secret", ttlMs: 300_000, maxPending: 10, requireDifferentApprover: true },
+      approval: { ttlMs: 300_000, maxPending: 10, requireDifferentApprover: true },
       rules: [{ effect: "approval", match: { tool: "approved_orders" } }],
     },
   });

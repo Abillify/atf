@@ -41,7 +41,9 @@ beforeEach(() => {
   delete process.env.SERVICE_LINKS;
   delete process.env.PROVIDERS;
   delete process.env.DEFAULT_LLM;
+  delete process.env.ATF_PRESET;
   delete process.env.PROFILE;
+  delete process.env.AGENT_TRANSACTION_SECRET;
   delete process.env.AUTHN_MODE;
   delete process.env.BYOK_ENABLED;
   delete process.env.BYOK_MODE;
@@ -762,15 +764,31 @@ describe("loadConfig() — valid configurations", () => {
     }
   });
 
-  test("applies the selected PROFILE and reports it in the config", () => {
-    const config = expectConfigSuccess({ PROFILE: "dev" });
+  test("applies the selected ATF_PRESET and reports it in the config", () => {
+    const config = expectConfigSuccess({ ATF_PRESET: "dev" });
     expect(config.profile).toBe("dev");
     expect(config.appEnv).toBe("development");
   });
 
-  test("unknown PROFILE causes exit(1) and explains the invalid profile", () => {
-    const { stderrOutput } = expectConfigFailure({ PROFILE: "not-a-profile" });
-    expect(stderrOutput.join(" ")).toContain("Unknown PROFILE");
+  test("removed names stop the start and name their replacement", () => {
+    expect(expectConfigFailure({ PROFILE: "dev" }).stderrOutput.join(" ")).toContain(
+      "PROFILE was removed; use ATF_PRESET",
+    );
+    delete process.env.PROFILE;
+    const removedSigning: Record<string, string>[] = [
+      { TRANSACTION_SIGNING_ALG: "HS256" },
+      { AGENT_TRANSACTION_SECRET: "s".repeat(32) },
+    ];
+    for (const env of removedSigning) {
+      expect(expectConfigFailure(env).stderrOutput.join(" ")).toContain(
+        "TRANSACTION_SIGNING_KEY_FILE",
+      );
+    }
+  });
+
+  test("unknown ATF_PRESET causes exit(1) and explains the invalid profile", () => {
+    const { stderrOutput } = expectConfigFailure({ ATF_PRESET: "not-a-profile" });
+    expect(stderrOutput.join(" ")).toContain("Unknown ATF_PRESET");
   });
 
   test("BYOK_MODE=required implicitly enables BYOK bootstrap", () => {

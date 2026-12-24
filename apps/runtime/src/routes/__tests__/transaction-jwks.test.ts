@@ -43,9 +43,9 @@ describe("GET /.well-known/atf-transaction-jwks.json", () => {
     expect(await res.json()).toEqual({ keys: [] });
   });
 
-  test("empty key set in HS256 mode (no public key to publish)", async () => {
+  test("empty key set when only the replay secret is configured", async () => {
     const res = await createTransactionJwksRouter({
-      env: { AGENT_TRANSACTION_SECRET: "0".repeat(32) },
+      env: { AGENT_TRANSACTION_SECRET: "0".repeat(32), AGENT_TRANSACTION_ENFORCEMENT: "off" },
     }).request(JWKS_PATH);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ keys: [] });

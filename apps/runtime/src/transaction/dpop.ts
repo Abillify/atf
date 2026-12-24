@@ -167,10 +167,7 @@ export function dpopBindingActive(
   const mode = transactionTokenBindingMode(env);
   if (mode !== undefined && mode !== "dpop") return false;
   if (mode === undefined && env.TLS_CLIENT_CERT_FILE !== undefined) return false;
-  return (
-    env.AGENT_TRANSACTION_SECRET !== undefined ||
-    env.TRANSACTION_SIGNING_KEY !== undefined
-  );
+  return Boolean(env.TRANSACTION_SIGNING_KEY);
 }
 
 let processHolder: DpopHolder | undefined;

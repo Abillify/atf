@@ -3,6 +3,7 @@
 
 /** The Runtime half of ADR 0082, checked with the function the Gate uses. */
 
+import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   TransactionEnvelopeConsumerV1Schema,
@@ -19,7 +20,7 @@ import type { RequestContext } from "../../types/monitoring.js";
 import { actionProofSource, buildActionProof } from "../action-proof.js";
 
 const ENV = {
-  AGENT_TRANSACTION_SECRET: "action-proof-test-secret-of-32-chars",
+  TRANSACTION_SIGNING_KEY: generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
   AGENT_TRANSACTION_AUDIENCES: JSON.stringify({ mail: "gate" }),
   AGENT_TRANSACTION_ACTION_PROOF: "true",
 };
@@ -111,7 +112,7 @@ describe("an agent call", () => {
         issuer: "gate",
         audiences: ["gate"],
         enforcement: "optional",
-        signingAlgorithms: ["HS256"],
+        signingAlgorithms: ["EdDSA"],
         features: { idempotency: true, budgets: true, compensation: true, evidenceLineage: true },
         maxTokenTtlSeconds: 60,
       }),

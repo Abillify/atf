@@ -28,7 +28,6 @@
 import { Hono } from "hono";
 import type { JSONWebKeySet } from "jose";
 import {
-  isTransactionSigningAlg,
   transactionPublicJwk,
   transactionTokenConfigFromEnv,
 } from "../transaction/token.js";
@@ -42,7 +41,7 @@ export interface TransactionJwksRouterOptions {
 }
 
 /**
- * The transaction key set as a function: `{ keys: [] }` in HS256 mode, the
+ * The transaction key set as a function: `{ keys: [] }` without a signing key, the
  * public JWK otherwise. Cached per (alg, PEM) so repeated polls do not
  * re-import the key. Shared by this router and the combined `atf-jwks.json`.
  */
@@ -58,11 +57,9 @@ export function createTransactionJwksSource(
     env: Record<string, string | undefined>,
   ): Promise<JSONWebKeySet> => {
     const config = transactionTokenConfigFromEnv(env);
-    const alg = config?.alg ?? "HS256";
-    if (alg === "HS256" || !isTransactionSigningAlg(alg)) {
-      return { keys: [] };
-    }
-    const pem = config?.signingKeyPem ?? "";
+    if (config === undefined) return { keys: [] };
+    const alg = config.alg ?? "EdDSA";
+    const pem = config.signingKeyPem ?? "";
     const key = `${alg}:${pem}`;
     if (cacheKey !== key || cached === undefined) {
       cacheKey = key;

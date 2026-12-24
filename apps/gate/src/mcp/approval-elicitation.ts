@@ -29,6 +29,7 @@
  *   and may resolve through `approvals/resolve` as before.
  */
 
+import { approvalSigningKey } from "../crypto/approval-signing.ts";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { ElicitRequestFormParams } from "@modelcontextprotocol/sdk/types.js";
 import type { AuthContext } from "../auth/context.ts";
@@ -345,23 +346,6 @@ async function settleAndExecute(
   signal?: AbortSignal,
 ): Promise<ToolResult> {
   const approval = deps.policies.approval;
-  const secret = approval.secret || process.env.MCPGATE_APPROVAL_SECRET;
-  const signingKey =
-    approval.signingKey || process.env.MCPGATE_APPROVAL_SIGNING_KEY || undefined;
-  if (!secret && !signingKey) {
-    // The vote was recorded and the quorum reached; without a signing secret
-    // no token can mint. The entry stays settled-approved for other surfaces
-    // to observe, this call reports the configuration gap.
-    logger.error("approval elicitation settled but no approval secret is configured", {
-      tool: pending.tool,
-      requestState: pending.requestState,
-    });
-    return {
-      content: [{ type: "text", text: "Approval service is not configured." }],
-      isError: true,
-      structuredContent: { code: "APPROVAL_NOT_CONFIGURED", requestState: pending.requestState },
-    };
-  }
   const approvalToken = await mintApprovalToken({
     subject: pending.owner,
     tool: pending.tool,
@@ -372,8 +356,7 @@ async function settleAndExecute(
       : {}),
     approver: ctx.subject,
     approverOwner: resolverKey,
-    secret: secret ?? "",
-    ...(signingKey !== undefined ? { signingKey } : {}),
+    signingKey: approvalSigningKey(approval.signingKey),
     ttlMs: approval.ttlMs,
   });
   await deps.pendingStore.markResolved(pending.requestState, "approved", approvalToken);

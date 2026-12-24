@@ -27,13 +27,11 @@ const DEFAULT_TTL_SECONDS = 60;
 const MAX_TTL_SECONDS = 300;
 
 /**
- * Transaction-token signing algorithms (Req 7.11). HS256 stays configurable
- * for backward compatibility; ES256 and EdDSA are the asymmetric options so
- * verifiers (the Gate) only need the public JWKS, never the signing secret.
+ * Transaction-token signing algorithms (Req 7.11). Asymmetric only, so
+ * verifiers (the Gate) need the public JWKS and never a signing secret.
  */
-export type TransactionSigningAlg = "HS256" | "ES256" | "EdDSA";
+export type TransactionSigningAlg = "ES256" | "EdDSA";
 const TRANSACTION_SIGNING_ALGS: readonly TransactionSigningAlg[] = [
-  "HS256",
   "ES256",
   "EdDSA",
 ];
@@ -47,14 +45,9 @@ export function isTransactionSigningAlg(
 export interface TransactionTokenConfig {
   issuer: string;
   audience: string;
-  /** HMAC secret — required for HS256, unused for asymmetric algorithms. */
-  secret?: string;
-  /**
-   * Signing algorithm; defaults to EdDSA when a signing key is configured,
-   * HS256 for the legacy secret-only configuration (ADR 0063).
-   */
+  /** Signing algorithm; defaults to EdDSA. */
   alg?: TransactionSigningAlg;
-  /** PKCS8 PEM private key — required for ES256/EdDSA (TRANSACTION_SIGNING_KEY). */
+  /** PKCS8 PEM private key (TRANSACTION_SIGNING_KEY). */
   signingKeyPem?: string;
   ttlSeconds?: number;
   enforcement?: EnforcementMode;
@@ -84,22 +77,13 @@ export interface TransactionTokenConfig {
 }
 export type UnsignedTransactionEnvelope = Omit<TransactionEnvelope, "version" | "iss" | "aud" | "iat" | "exp" | "jti"> & { jti?: string };
 
-function key(secret: string): Uint8Array { return new TextEncoder().encode(secret); }
 function ttl(value = DEFAULT_TTL_SECONDS): number {
   if (!Number.isInteger(value) || value < 1 || value > MAX_TTL_SECONDS) throw new Error(`Transaction token TTL must be between 1 and ${MAX_TTL_SECONDS} seconds`);
   return value;
 }
 
-/**
- * Resolve the configured algorithm. Without an explicit `alg`, a configured
- * PKCS8 signing key selects EdDSA (ADR 0063); HS256 remains the fallback only
- * for the legacy secret-only configuration.
- */
-function algOf(config: {
-  alg?: TransactionSigningAlg;
-  signingKeyPem?: string;
-}): TransactionSigningAlg {
-  return config.alg ?? (config.signingKeyPem ? "EdDSA" : "HS256");
+function algOf(config: { alg?: TransactionSigningAlg }): TransactionSigningAlg {
+  return config.alg ?? "EdDSA";
 }
 
 /** Import a PKCS8 PEM private key for the given asymmetric algorithm. */
@@ -162,9 +146,6 @@ export async function transactionPublicJwk(
   pem: string,
   alg: TransactionSigningAlg,
 ): Promise<{ jwk: Record<string, unknown>; kid: string }> {
-  if (alg === "HS256") {
-    throw new Error("HS256 has no public JWK — only ES256/EdDSA publish one");
-  }
   try {
     const exported = createPublicKey(pem).export({
       format: "jwk",
@@ -197,12 +178,7 @@ export class TransactionTokenIssuer {
     private readonly now = () => Date.now(),
   ) {
     this.alg = algOf(config);
-    if (this.alg === "HS256") {
-      if ((config.secret ?? "").length < 32)
-        throw new Error(
-          "Transaction signing secret must contain at least 32 characters",
-        );
-    } else if ((config.signingKeyPem ?? "").trim().length === 0) {
+    if ((config.signingKeyPem ?? "").trim().length === 0) {
       throw new Error(
         `Transaction signing key (PKCS8 PEM, TRANSACTION_SIGNING_KEY) is required when TRANSACTION_SIGNING_ALG=${this.alg}`,
       );
@@ -284,11 +260,6 @@ export class TransactionTokenIssuer {
       .setIssuedAt(issuedAt)
       .setExpirationTime(issuedAt + ttl(this.config.ttlSeconds))
       .setJti(input.jti ?? crypto.randomUUID());
-    if (this.alg === "HS256") {
-      return builder
-        .setProtectedHeader({ alg: "HS256", typ: "at+jwt" })
-        .sign(key(this.config.secret ?? ""));
-    }
     const { key: signingKey, kid } = await this.asymmetricKey();
     return builder
       .setProtectedHeader({ alg: this.alg, typ: "at+jwt", kid })
@@ -320,10 +291,7 @@ export class TransactionTokenValidator {
     }
     if (mode === "off") return undefined;
     const alg = algOf(this.config);
-    const verifyKey =
-      alg === "HS256"
-        ? key(this.config.secret ?? "")
-        : await this.asymmetricKey();
+    const verifyKey = await this.asymmetricKey();
     const { payload, protectedHeader } = await jwtVerify(token, verifyKey, {
       issuer: this.config.issuer,
       audience: this.config.audience,
@@ -343,17 +311,12 @@ export class TransactionTokenValidator {
   }
 }
 export function transactionTokenConfigFromEnv(env: Record<string, string | undefined> = process.env): TransactionTokenConfig | undefined {
-  const signingKeyPem = env.TRANSACTION_SIGNING_KEY;
-  const secret = env.AGENT_TRANSACTION_SECRET;
-  // A configured signing key without an explicit algorithm selects EdDSA
-  // (ADR 0063); HS256 stays the implicit algorithm of the legacy
-  // secret-only configuration.
-  const algRaw =
-    env.TRANSACTION_SIGNING_ALG ?? (signingKeyPem ? "EdDSA" : "HS256");
+  const removed = transactionHs256Finding(env);
+  if (removed !== undefined) throw new Error(removed);
+  const signingKeyPem = env.TRANSACTION_SIGNING_KEY || undefined;
+  const algRaw = env.TRANSACTION_SIGNING_ALG ?? "EdDSA";
   if (!isTransactionSigningAlg(algRaw))
-    throw new Error(
-      "Invalid TRANSACTION_SIGNING_ALG (must be HS256, ES256, or EdDSA)",
-    );
+    throw new Error("Invalid TRANSACTION_SIGNING_ALG (must be ES256 or EdDSA)");
   // Explicit sender-constraint mode, validated before the
   // unconfigured short-circuit below: a typo in a security switch must fail
   // loudly even when transaction tokens are otherwise off.
@@ -363,11 +326,8 @@ export function transactionTokenConfigFromEnv(env: Record<string, string | undef
       "TRANSACTION_TOKEN_BINDING=mtls requires an outbound client certificate (TLS_CLIENT_CERT_FILE)",
     );
   }
-  // HS256 keeps the legacy gate: no secret, no transaction tokens.
-  // Asymmetric modes key off TRANSACTION_SIGNING_KEY instead.
-  if (algRaw === "HS256") {
-    if (!secret) return undefined;
-  } else if (!signingKeyPem) {
+  if (signingKeyPem === undefined) {
+    if (env.TRANSACTION_SIGNING_ALG === undefined) return undefined;
     throw new Error(
       `TRANSACTION_SIGNING_KEY (PKCS8 PEM) is required when TRANSACTION_SIGNING_ALG=${algRaw}`,
     );
@@ -376,9 +336,8 @@ export function transactionTokenConfigFromEnv(env: Record<string, string | undef
   if (mode !== undefined && mode !== "off" && mode !== "optional" && mode !== "required") throw new Error("Invalid AGENT_TRANSACTION_ENFORCEMENT");
   return {
     ...(bindingMode !== undefined ? { bindingMode } : {}),
-    ...(secret ? { secret } : {}),
     alg: algRaw,
-    ...(signingKeyPem ? { signingKeyPem } : {}),
+    signingKeyPem,
     issuer: env.AGENT_TRANSACTION_ISSUER ?? "aiperator",
     audience: env.AGENT_TRANSACTION_AUDIENCE ?? "agent-transaction-fabric",
     ...(env.AGENT_TRANSACTION_TTL_SECONDS
@@ -407,47 +366,36 @@ export function transactionTokenConfigFromEnv(env: Record<string, string | undef
   };
 }
 
-/**
- * Stable marker identifying the HS256 migration finding across the Runtime
- * production gate, `atf-doctor` and their tests (ADR 0063). The finding
- * message always contains it; consumers match on it instead of the full text.
- */
+/** Text `atf-doctor` recognises this finding by. */
 export const TRANSACTION_HS256_FINDING_MARKER =
-  "Transaction tokens are signed with HS256";
+  "HS256 transaction tokens were removed";
 
 /**
- * The HS256 → EdDSA migration finding for an environment (ADR 0063): fatal in
- * the production profile since 0.38, a deprecation warning elsewhere. Shared
- * by the Runtime production gate and `atf-doctor` so both show the identical
- * message. Returns `undefined` when transaction tokens are unconfigured or
- * already asymmetric; throws when the algorithm configuration itself is
- * invalid — the caller reports that separately.
+ * Why this environment cannot start since HS256 signing was removed, or
+ * `undefined`. `AGENT_TRANSACTION_SECRET` without a signing key used to select
+ * HS256. The variable still attests the execution context of replays and
+ * recovered jobs, so it is valid alone only when transaction tokens are
+ * switched off explicitly; otherwise tokens would silently stop being issued.
  */
 export function transactionHs256Finding(
   env: Record<string, string | undefined>,
-  isProduction: boolean,
-): { status: "fail" | "warn"; message: string } | undefined {
-  const config = transactionTokenConfigFromEnv(env);
-  if (config === undefined || (config.alg ?? "HS256") !== "HS256")
-    return undefined;
-  const message =
-    `${TRANSACTION_HS256_FINDING_MARKER} — every verifier must hold the ` +
-    "shared AGENT_TRANSACTION_SECRET, so a leak anywhere can mint valid tokens. " +
-    "Set TRANSACTION_SIGNING_ALG=EdDSA (or ES256) with a PKCS8 key in " +
-    "TRANSACTION_SIGNING_KEY or TRANSACTION_SIGNING_KEY_FILE " +
-    "(`bun run scripts/cli.ts keys generate --purpose transaction`): the runtime " +
-    "then publishes the public key under /.well-known/atf-transaction-jwks.json " +
-    "and verifiers (Gate: MCPGATE_TRANSACTION_JWKS_URI) never need the secret. " +
-    "Step-by-step migration: docs/runbooks/transaction-token-rotation.md.";
-  return isProduction
-    ? {
-        status: "fail",
-        message: `HS256 transaction tokens are not supported in production since 0.38. ${message}`,
-      }
-    : {
-        status: "warn",
-        message:
-          `${message} HS256 transaction tokens are deprecated outside production ` +
-          "and will be removed in 1.0.0.",
-      };
+): string | undefined {
+  const explicit = env.TRANSACTION_SIGNING_ALG?.trim().toUpperCase() === "HS256";
+  const secretOnly =
+    Boolean(env.AGENT_TRANSACTION_SECRET) &&
+    !env.TRANSACTION_SIGNING_KEY &&
+    env.TRANSACTION_SIGNING_ALG === undefined &&
+    env.AGENT_TRANSACTION_ENFORCEMENT !== "off";
+  if (!explicit && !secretOnly) return undefined;
+  return (
+    `${TRANSACTION_HS256_FINDING_MARKER}: ` +
+    (explicit
+      ? "TRANSACTION_SIGNING_ALG=HS256 is not accepted any more. "
+      : "AGENT_TRANSACTION_SECRET no longer signs them. ") +
+    "Set TRANSACTION_SIGNING_KEY or TRANSACTION_SIGNING_KEY_FILE to a PKCS8 key " +
+    "(`bun run scripts/cli.ts keys generate --purpose transaction`) and remove " +
+    "TRANSACTION_SIGNING_ALG or set it to EdDSA or ES256; verifiers read the public key from " +
+    "/.well-known/atf-transaction-jwks.json. To run without transaction tokens, set " +
+    "AGENT_TRANSACTION_ENFORCEMENT=off. See docs/runbooks/transaction-token-rotation.md."
+  );
 }

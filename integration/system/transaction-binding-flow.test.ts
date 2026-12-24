@@ -20,7 +20,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { generateKeyPairSync, X509Certificate } from "node:crypto";
+import { createPublicKey, generateKeyPairSync, X509Certificate } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,7 +54,6 @@ import {
 
 const ISSUER = "aiperator";
 const AUDIENCE = "agent-transaction-fabric";
-const HS256_SECRET = "integration-binding-hs256-secret-0123456789abcdef";
 const DPOP_URL = "http://gate.invalid/mcp";
 
 const { privateKey } = generateKeyPairSync("ed25519", {
@@ -176,7 +175,7 @@ function runGate(
 describe("TRANSACTION_TOKEN_BINDING across Runtime, Gate and Search", () => {
   test("none: plain bearer token, contract-valid, refused once binding is required", async () => {
     const token = await issueFromEnv({
-      AGENT_TRANSACTION_SECRET: HS256_SECRET,
+      TRANSACTION_SIGNING_KEY: privateKey,
       AGENT_TRANSACTION_ISSUER: ISSUER,
       AGENT_TRANSACTION_AUDIENCE: AUDIENCE,
       TRANSACTION_TOKEN_BINDING: "none",
@@ -185,40 +184,47 @@ describe("TRANSACTION_TOKEN_BINDING across Runtime, Gate and Search", () => {
     expect(envelope.cnf).toBeUndefined();
     expect(parseTransactionEnvelopeConsumer(envelope).ok).toBe(true);
 
-    const fabric = new TransactionFabric(
-      { ...gateBase, secret: HS256_SECRET, requireBinding: true },
-      new MemoryInvocationLedger(),
-    );
-    const denied = await runGate(fabric, token);
-    expect(denied.structuredContent).toMatchObject({
-      error: { code: "TRANSACTION_TOKEN_INVALID" },
-    });
-    expect(JSON.stringify(denied)).toContain("no sender constraint");
-
-    // Without the switch the unbound token keeps working on both verifiers.
-    const permissive = new TransactionFabric(
-      { ...gateBase, secret: HS256_SECRET },
-      new MemoryInvocationLedger(),
-    );
-    expect((await runGate(permissive, token)).isError).toBeFalsy();
-    const context = await verifyTransactionToken(token, {
-      ...searchBase,
-      secret: HS256_SECRET,
-      algorithms: ["HS256"],
-    }, principal);
-    expect(context.legacy).toBe(false);
-    let refused: unknown;
+    const { url, stop } = serveRuntimeJwks();
     try {
-      await verifyTransactionToken(token, {
+      const fabric = new TransactionFabric(
+        { ...gateBase, jwksUri: url, requireBinding: true },
+        new MemoryInvocationLedger(),
+      );
+      const denied = await runGate(fabric, token);
+      expect(denied.structuredContent).toMatchObject({
+        error: { code: "TRANSACTION_TOKEN_INVALID" },
+      });
+      expect(JSON.stringify(denied)).toContain("no sender constraint");
+
+      // Without the switch the unbound token keeps working on both verifiers.
+      const permissive = new TransactionFabric(
+        { ...gateBase, jwksUri: url },
+        new MemoryInvocationLedger(),
+      );
+      expect((await runGate(permissive, token)).isError).toBeFalsy();
+      const context = await verifyTransactionToken(token, {
         ...searchBase,
-        secret: HS256_SECRET,
-        algorithms: ["HS256"],
-        requireBinding: true,
+        secret: null,
+        algorithms: ["EdDSA"],
+        jwks: async () => createPublicKey(privateKey),
       }, principal);
-    } catch (err) {
-      refused = err;
+      expect(context.legacy).toBe(false);
+      let refused: unknown;
+      try {
+        await verifyTransactionToken(token, {
+          ...searchBase,
+          secret: null,
+          algorithms: ["EdDSA"],
+          jwks: async () => createPublicKey(privateKey),
+          requireBinding: true,
+        }, principal);
+      } catch (err) {
+        refused = err;
+      }
+      expect(isTransactionError(refused)).toBe(true);
+    } finally {
+      stop();
     }
-    expect(isTransactionError(refused)).toBe(true);
   });
 
   test("mtls: x5t#S256 token verifies only against the bound certificate", async () => {

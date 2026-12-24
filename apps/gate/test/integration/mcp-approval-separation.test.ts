@@ -13,6 +13,7 @@
  *    `self` / `other` / `{min: n}` per tool; the strictest of rule, transmitted
  *    rule and service default wins, and the first denial settles the request.
  */
+import { approvalSigningKey } from "../../src/crypto/approval-signing.ts";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { Server } from "node:http";
 import type { Express } from "express";
@@ -108,7 +109,7 @@ function config(
     policies: {
       defaultEffect: "allow",
       approval: {
-        secret: "separation-approval-secret",
+        
         ttlMs: options?.ttlMs ?? 300_000,
         maxPending: 10,
         requireDifferentApprover,
@@ -380,7 +381,6 @@ describe("verifyApproval · approver separation at verify time", () => {
     headers: {},
     rawToken: "x",
   };
-  const SECRET = "separation-approval-secret";
 
   function policy(requireDifferentApprover: boolean): GovernancePolicy {
     return new GovernancePolicy({
@@ -389,7 +389,7 @@ describe("verifyApproval · approver separation at verify time", () => {
       approval: {
         ttlMs: 300_000,
         maxPending: 10,
-        secret: SECRET,
+        
         requireDifferentApprover,
         approverScope: "approvals:resolve",
       },
@@ -405,7 +405,7 @@ describe("verifyApproval · approver separation at verify time", () => {
       argsFingerprint: approvalArgsFingerprint({ id: 7 }),
       requestState: "state-self",
       approver: approvalOwner(viewer),
-      secret: SECRET,
+      signingKey: approvalSigningKey(undefined),
       ttlMs: 300_000,
     });
   }
@@ -431,7 +431,7 @@ describe("verifyApproval · approver separation at verify time", () => {
       argsFingerprint: approvalArgsFingerprint({ id: 7 }),
       requestState: "state-other",
       approver: "approver",
-      secret: SECRET,
+      signingKey: approvalSigningKey(undefined),
       ttlMs: 300_000,
     });
     expect(
@@ -586,7 +586,7 @@ describe("verifyApproval · self-resolved token through the real resolve path", 
       argsFingerprint: approvalArgsFingerprint({ id: 7 }),
       requestState: "state-legacy-self",
       approver: "requester",
-      secret: "separation-approval-secret",
+      signingKey: approvalSigningKey(undefined),
       ttlMs: 300_000,
     });
     const policy = new GovernancePolicy({
@@ -595,7 +595,7 @@ describe("verifyApproval · self-resolved token through the real resolve path", 
       approval: {
         ttlMs: 300_000,
         maxPending: 10,
-        secret: "separation-approval-secret",
+        
         requireDifferentApprover: true,
         approverScope: "approvals:resolve",
       },

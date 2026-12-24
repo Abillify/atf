@@ -578,7 +578,7 @@ describe("MCP integration · stateless governance, primitives, and tasks", () =>
       tools: [asyncTool, approvedTool, approvalLookup],
       policies: {
         defaultEffect: "allow",
-        approval: { secret: "integration-approval-secret", ttlMs: 300_000, maxPending: 10 },
+        approval: { ttlMs: 300_000, maxPending: 10 },
         rules: [{
           effect: "approval",
           match: { tool: "approved_orders" },
@@ -854,7 +854,7 @@ describe("MCP integration · approval lookup with required transaction enforceme
         ],
         policies: {
           defaultEffect: "allow",
-          approval: { secret: "approval-lookup-approval-secret", ttlMs: 300_000, maxPending: 10 },
+          approval: { ttlMs: 300_000, maxPending: 10 },
           rules: [
             {
               effect: "approval",

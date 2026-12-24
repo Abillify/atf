@@ -710,10 +710,6 @@ export interface Config {
   defaultTenantId: string;
   /** Explicit, server-side permissions for the static service credential. */
   apiServiceScopes: string[];
-  /** Deprecated alias for DEFAULT_TENANT_ID. */
-  apiServiceTenantId: string | undefined;
-  /** Deprecated alias for DEFAULT_TENANT_ID. */
-  apiOidcDefaultTenantId: string | undefined;
 
   /**
    * Machine-to-machine service token for API and MCP clients.
@@ -956,26 +952,17 @@ export interface OidcConfig {
 }
 
 /**
- * Warnings for settings that still work but are removed in 1.0.0. The caller
- * logs them once at startup.
+ * Stop on a removed variable that named the tenant: ignoring it would move
+ * callers, or rows during a migration, into a different tenant without a word.
  */
-export function deprecatedOptionWarnings(
+export function rejectRemovedTenantNames(
   env: Record<string, string | undefined> = process.env,
-): string[] {
-  const warnings: string[] = [];
-  // The config object falls back to DEFAULT_TENANT_ID for both, so only the
-  // environment says whether the alias was actually set.
-  if ((env["API_SERVICE_TENANT_ID"] ?? "").trim() !== "") {
-    warnings.push(
-      "API_SERVICE_TENANT_ID is deprecated and will be removed in 1.0.0; use DEFAULT_TENANT_ID",
-    );
+): void {
+  for (const name of ["API_SERVICE_TENANT_ID", "API_OIDC_DEFAULT_TENANT_ID"]) {
+    if ((env[name] ?? "").trim() !== "") {
+      throw new Error(`${name} was removed; use DEFAULT_TENANT_ID (see docs/UPGRADE.md)`);
+    }
   }
-  if ((env["API_OIDC_DEFAULT_TENANT_ID"] ?? "").trim() !== "") {
-    warnings.push(
-      "API_OIDC_DEFAULT_TENANT_ID is deprecated and will be removed in 1.0.0; use DEFAULT_TENANT_ID",
-    );
-  }
-  return warnings;
 }
 
 /**
@@ -1032,6 +1019,8 @@ export function loadConfig(): Config {
     if (!v) return fallback !== undefined ? fallback : null;
     return v;
   }
+
+  rejectRemovedTenantNames();
 
   function parseIntEnv(
     name: string,
@@ -1620,24 +1609,8 @@ export function loadConfig(): Config {
   // for single-tenant deployments; the production gate rejects it otherwise.
   const tenantRlsEnabled = parseBoolEnv("TENANT_RLS_ENABLED", true);
   const tenantRlsRequired = parseBoolEnv("TENANT_RLS_REQUIRED", true);
-  const legacyServiceTenantId =
-    optionalString("API_SERVICE_TENANT_ID") ?? undefined;
-  const legacyOidcTenantId =
-    optionalString("API_OIDC_DEFAULT_TENANT_ID") ?? undefined;
-  if (
-    legacyServiceTenantId !== undefined &&
-    legacyOidcTenantId !== undefined &&
-    legacyServiceTenantId !== legacyOidcTenantId
-  ) {
-    throw new Error(
-      "API_SERVICE_TENANT_ID and API_OIDC_DEFAULT_TENANT_ID must match during migration to DEFAULT_TENANT_ID",
-    );
-  }
-  const defaultTenantId =
-    optionalString("DEFAULT_TENANT_ID") ??
-    legacyServiceTenantId ??
-    legacyOidcTenantId ??
-    "default";
+  const configuredTenantId = optionalString("DEFAULT_TENANT_ID");
+  const defaultTenantId = configuredTenantId ?? "default";
   const apiServiceScopes = [
     ...new Set(
       parseCsvEnv("API_SERVICE_SCOPES")
@@ -1646,8 +1619,6 @@ export function loadConfig(): Config {
         .filter(Boolean),
     ),
   ];
-  const apiServiceTenantId = legacyServiceTenantId ?? defaultTenantId;
-  const apiOidcDefaultTenantId = legacyOidcTenantId ?? defaultTenantId;
   const transactionEnforcement = parseEnumEnv(
     "TRANSACTION_ENFORCEMENT",
     ["off", "optional", "required"] as const,
@@ -1951,10 +1922,10 @@ export function loadConfig(): Config {
   if (
     tenantIsolationEnabled &&
     (authnMode === "token" || authnMode === "token_or_oidc") &&
-    legacyServiceTenantId === undefined
+    configuredTenantId === null
   ) {
     throw new Error(
-      `API_SERVICE_TENANT_ID is required when AUTHN_MODE=${authnMode} and TENANT_ISOLATION_ENABLED=true`,
+      `DEFAULT_TENANT_ID is required when AUTHN_MODE=${authnMode} and TENANT_ISOLATION_ENABLED=true`,
     );
   }
 
@@ -2158,8 +2129,6 @@ export function loadConfig(): Config {
     tenantRlsRequired,
     defaultTenantId,
     apiServiceScopes,
-    apiServiceTenantId,
-    apiOidcDefaultTenantId,
     monitorToken: monitorToken ?? null,
     aclRequireIdentity,
     aclRequireIdentityWaiver,

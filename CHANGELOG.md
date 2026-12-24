@@ -18,6 +18,26 @@ releases:
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking** (all services): every option on the deprecation list is gone, earlier than the 1.0.0
+  announced for it. A service that still finds one of these settings stops at startup and names the
+  replacement; `atf-doctor` of this release reports it before the upgrade. Steps in
+  [UPGRADE.md](docs/UPGRADE.md#unreleased-the-deprecated-options-are-removed).
+  - Runtime: `PROFILE`, `TRANSACTION_SIGNING_ALG=HS256`, transaction tokens signed with
+    `AGENT_TRANSACTION_SECRET`, the pre-1.0 spelling of the `X-Tenant-Id` header, and the implicit
+    default of `ragProfiles.authoritativeTagField`.
+  - Search: `API_SERVICE_TENANT_ID` and `API_OIDC_DEFAULT_TENANT_ID`. With tenant isolation and a
+    static token, `DEFAULT_TENANT_ID` is now the required variable.
+  - Gate: `AUTHORIZATION_ENABLED`, `TENANT_ISOLATION_DEFAULT_TENANT_ID`, `allowAnyIssuer`,
+    `allowAnyAudience`, `server.forwardBearerToken`, and approval tokens signed with
+    `MCPGATE_APPROVAL_SECRET`.
+
+### Changed
+
+- **Gate**: without `MCPGATE_APPROVAL_SIGNING_KEY`, a Gate outside production signs approval tokens
+  with a key it generates at startup. Production still requires a configured key.
+
 ## [0.42.3] - 2026-12-24
 
 ### Compatible with
