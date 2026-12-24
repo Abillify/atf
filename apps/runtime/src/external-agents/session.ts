@@ -413,7 +413,7 @@ export class AgentSessions {
     const prepared = await prepareChanges(root, changes);
     const ownerKey = approvalOwnerKey(ctx);
     const requestedBy = approvalRequestedBy(ctx);
-    const sources = session.taint.sources;
+    const { sources, findings } = session.taint;
     const decision = await gate.request({
       executionId: session.id,
       nodeId: NODE_ID,
@@ -421,8 +421,10 @@ export class AgentSessions {
       args: { files: prepared.diffs },
       title: `Agent "${session.profile.id}" wants to change ${prepared.diffs.length} file(s)`,
       message:
-        sources.length > 0
-          ? `Content the agent read looked like a prompt injection (${sources.join(", ")}). Check that these changes are what you asked for.`
+        findings.length > 0
+          ? `Content the agent read looked like a prompt injection (${findings.join(", ")}). Check that these changes are what you asked for.`
+          : sources.length > 0
+          ? `The agent has read content that does not count as trusted (${sources.join(", ")}); no attack was detected. Check that these changes are what you asked for.`
           : "Check the changes before they are written.",
       ...(ctx.clientId !== undefined ? { tenantId: ctx.clientId } : {}),
       ...(requestedBy !== undefined ? { requestedBy } : {}),

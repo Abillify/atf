@@ -13,6 +13,7 @@
 
 import { describe, it, expect } from "bun:test";
 import { buildAiTools } from "../agent-tools.js";
+import { createExecutionTaint } from "../execution-taint.js";
 import {
   approvalOwnerKey,
   nodeApprovalList,
@@ -168,6 +169,37 @@ describe("buildAiTools — local pre-action approval", () => {
     expect(g.requests).toHaveLength(1);
     expect(resolutions).toEqual([{ decision: "approved", approver: "max" }]);
     expect(relayed).toEqual(["erp/update_record"]);
+  });
+
+  it("relays an approval the taint rule asked for: one question, not two", async () => {
+    const resolutions: unknown[] = [];
+    const mcp = serverGated(resolutions);
+    const g = gate([], () => ({ approved: true, by: "max" }));
+    const taint = createExecutionTaint();
+    taint.mark("tickets/read", "external");
+    const { tools } = await buildAiTools(node, mcp, CTX, { gate: g.gate } as never, undefined, undefined, undefined, undefined, {
+      taint: { taint, gate: g.gate },
+    } as never);
+
+    expect(await executeOnlyTool(tools, { id: 7 })).toEqual([{ type: "text", text: "done" }]);
+    expect(g.requests).toHaveLength(1);
+    expect(g.requests[0]).toMatchObject({ title: "Confirm action after reading external content" });
+    expect(resolutions).toEqual([{ decision: "approved", approver: "max" }]);
+  });
+
+  it("a denied taint approval never reaches the server", async () => {
+    const resolutions: unknown[] = [];
+    const mcp = serverGated(resolutions);
+    const g = gate([], () => ({ approved: false, reason: "nein" }));
+    const taint = createExecutionTaint();
+    taint.mark("tickets/read");
+    const { tools } = await buildAiTools(node, mcp, CTX, { gate: g.gate } as never, undefined, undefined, undefined, undefined, {
+      taint: { taint, gate: g.gate },
+    } as never);
+
+    expect(await executeOnlyTool(tools, { id: 7 })).toMatchObject({ error: "approval_denied" });
+    expect(mcp.calls).toBe(0);
+    expect(resolutions).toEqual([]);
   });
 
   it("relays only once: a second server round asks the human again", async () => {

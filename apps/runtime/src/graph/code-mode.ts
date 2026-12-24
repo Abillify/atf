@@ -657,7 +657,7 @@ export function createToolBridge(deps: {
       );
       const resultLabel = labelToolResult(
         toolRef,
-        result._meta,
+        groundedContent,
         runtime.contentTrustOf,
       );
       // The dataflow engine carries the label itself, and registers what the

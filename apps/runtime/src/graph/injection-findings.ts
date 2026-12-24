@@ -63,7 +63,7 @@ export function reportingValidator(
 /** MCP result `_meta` key under which the Gate labels tool output. */
 export const GATE_CONTENT_TRUST_META_KEY = "io.atf/content-trust";
 /** True when any object in `value` carries `content_trust: "untrusted"` (Search labels). */
-function payloadHasUntrustedLabel(value: unknown, depth: number): boolean {
+export function payloadHasUntrustedLabel(value: unknown, depth = 0): boolean {
   if (depth > MAX_LABEL_SCAN_DEPTH) return false;
   if (typeof value === "string") {
     const trimmed = value.trimStart();
@@ -97,10 +97,9 @@ function metaLabelsUntrusted(meta: unknown): boolean {
 }
 /**
  * `TAINT_MODE=on-untrusted-source`: taint the run when untrusted content
- * reaches the model — content labelled untrusted (a Search response
- * `content_trust: "untrusted"` in the payload or a Gate tool result
- * `_meta["io.atf/content-trust"]`) or any result from an MCP server that is
- * not explicitly `contentTrust: "trusted"` — instead of waiting for the
+ * reaches the model — content labelled `content_trust: "untrusted"` in the
+ * payload (Search) or any result from an MCP server that is not explicitly
+ * `contentTrust: "trusted"`, a Gate included — instead of waiting for the
  * injection scan to find something. A no-op in the default `on-finding` mode.
  * `meta` is the MCP result `_meta`, when the client passed it through.
  */
@@ -115,14 +114,17 @@ export function markTaintFromUntrustedSource(
   meta?: unknown,
 ): void {
   if (runtime.taintMode !== "on-untrusted-source") return;
-  const labelled = metaLabelsUntrusted(meta) || payloadHasUntrustedLabel(content, 0);
-  // A directly attached server without `contentTrust: "trusted"` counts as
-  // untrusted: an unlabelled result from it taints the run too.
+  // The Gate puts its label on every result, whatever the tool, so it says what
+  // to assume and not what was found. The operator's `contentTrust: "trusted"`
+  // for the server is the more specific statement and wins. A label inside the
+  // payload is about that very content (Search) and always counts.
   const server = sourceRef.split("/")[0] ?? "";
   const serverTrusted = runtime.contentTrustOf?.(server) === "trusted";
-  if (!labelled && serverTrusted) return;
+  const labelledContent = payloadHasUntrustedLabel(content);
+  if (serverTrusted && !labelledContent) return;
+  const labelled = labelledContent || metaLabelsUntrusted(meta);
   const reason = labelled ? "labelled" : "server-untrusted";
-  runtime.taint?.mark(sourceRef);
+  runtime.taint?.mark(sourceRef, "external");
   runtime.onNodeDiagnostic?.(nodeId, {
     level: "info",
     code: "untrusted_source",
@@ -146,7 +148,7 @@ export function markTaintFromRetrieval(
   chunkCount: number,
 ): void {
   if (runtime.taintMode !== "on-untrusted-source" || chunkCount === 0) return;
-  runtime.taint?.mark(sourceRef);
+  runtime.taint?.mark(sourceRef, "external");
   runtime.onNodeDiagnostic?.(nodeId, {
     level: "info",
     code: "untrusted_source",
@@ -167,7 +169,7 @@ export function markTaintFromMemory(
   untrustedCount: number,
 ): void {
   if (untrustedCount === 0) return;
-  runtime.taint?.mark("memory");
+  runtime.taint?.mark("memory", "external");
   runtime.onNodeDiagnostic?.(nodeId, {
     level: "warn",
     code: "untrusted_memory",

@@ -4,6 +4,10 @@
 /**
  * Execution taint for indirect prompt injection.
  *
+ * A run is tainted for one of two reasons, and reviewers are told which: a scan
+ * found something (`finding`), or the model merely read content that does not
+ * count as trusted (`external`, `TAINT_MODE=on-untrusted-source`).
+ *
  * Neutralising a payload (see `injection-findings.ts`) is a heuristic. Once a
  * scan has flagged retrieved or tool-produced text, the rest of the run can no
  * longer be trusted to carry out only what the user asked. This module records
@@ -26,16 +30,27 @@ import type { ExecRuntime } from "./exec-runtime.js";
 import type { RequestContext } from "../types/monitoring.js";
 import type { NodeDiagnosticInput } from "../types/debug-trace.js";
 
+/** Why a source taints the run; see the module comment. */
+export type TaintReason = "finding" | "external";
+
 /** Per-execution record of "untrusted content reached the model". */
 export interface ExecutionTaint {
   readonly tainted: boolean;
   /** Distinct source refs (`retrieval/kb`, `server/tool`) that caused the taint. */
   readonly sources: readonly string[];
-  mark(sourceRef: string): void;
+  /** The sources with a finding, a subset of {@link sources}. */
+  readonly findings: readonly string[];
+  mark(sourceRef: string, reason?: TaintReason): void;
 }
 
 export function createExecutionTaint(): ExecutionTaint {
   const sources = new Set<string>();
+  const findings = new Set<string>();
+  // Bounded: a long run must not grow this without limit.
+  const add = (set: Set<string>, ref: string): void => {
+    if (set.size < 20) set.add(ref);
+    else if (!set.has(ref)) set.add("(more)");
+  };
   return {
     get tainted() {
       return sources.size > 0;
@@ -43,10 +58,12 @@ export function createExecutionTaint(): ExecutionTaint {
     get sources() {
       return [...sources];
     },
-    mark(sourceRef) {
-      // Bounded: a long run must not grow this without limit.
-      if (sources.size < 20) sources.add(sourceRef);
-      else if (!sources.has(sourceRef)) sources.add("(more)");
+    get findings() {
+      return [...findings];
+    },
+    mark(sourceRef, reason = "finding") {
+      add(sources, sourceRef);
+      if (reason === "finding") add(findings, sourceRef);
     },
   };
 }
@@ -77,6 +94,7 @@ export interface TaintGuard {
     nodeId: string;
     outcome: "approved" | "denied" | "no_gate";
     sources: readonly string[];
+    findings: readonly string[];
   }) => void;
 }
 
@@ -121,19 +139,28 @@ const isBehaviourSource = (ref: string): boolean => ref.startsWith("behaviour/")
 
 /** What the reviewer is told about the taint. */
 function taintNotice(
-  sources: readonly string[],
+  taint: Pick<ExecutionTaint, "sources" | "findings">,
   toolRef: string,
 ): { title: string; message: string } {
-  return {
-    title: sources.every(isBehaviourSource)
-      ? "Confirm action after unusual behaviour"
-      : "Confirm action after suspected prompt injection",
-    message:
-      (sources.every(isBehaviourSource)
-        ? `This run behaves unusually for this flow (${sources.join(", ")}). `
-        : `Content from ${sources.join(", ")} looked like a prompt injection. `) +
-      `Confirm that "${toolRef}" is really what the user asked for.`,
-  };
+  const confirm = `Confirm that "${toolRef}" is really what the user asked for.`;
+  const { findings } = taint;
+  if (findings.length === 0) {
+    return {
+      title: "Confirm action after reading external content",
+      message:
+        `This run has read content that does not count as trusted (${taint.sources.join(", ")}). ` +
+        `This is a precaution: no attack was detected. ${confirm}`,
+    };
+  }
+  return findings.every(isBehaviourSource)
+    ? {
+        title: "Confirm action after unusual behaviour",
+        message: `This run behaves unusually for this flow (${findings.join(", ")}). ${confirm}`,
+      }
+    : {
+        title: "Confirm action after suspected prompt injection",
+        message: `Content from ${findings.join(", ")} looked like a prompt injection. ${confirm}`,
+      };
 }
 
 /** The notice {@link enforceTaintApproval} would show for this call, if any. */
@@ -144,7 +171,7 @@ export function taintApprovalNotice(
 ): { title: string; message: string } | undefined {
   if (guard?.taint.tainted !== true || isReadOnlyTool(annotations))
     return undefined;
-  return taintNotice(guard.taint.sources, toolRef);
+  return taintNotice(guard.taint, toolRef);
 }
 
 export type TaintDecision =
@@ -173,18 +200,21 @@ export async function enforceTaintApproval(
   if (!guard.taint.tainted || isReadOnlyTool(call.annotations)) {
     return { allowed: true };
   }
-  const sources = guard.taint.sources;
+  const { sources, findings } = guard.taint;
   if (guard.gate === undefined) {
     guard.onOutcome?.({
       toolRef: call.toolRef,
       nodeId: call.nodeId,
       outcome: "no_gate",
       sources,
+      findings,
     });
     return {
       allowed: false,
       reason:
-        "Not executed: this run is under suspicion (a possible prompt injection or unusual behaviour) and no approval gate is configured to confirm a write action.",
+        findings.length > 0
+          ? "Not executed: this run is under suspicion (a possible prompt injection or unusual behaviour) and no approval gate is configured to confirm a write action."
+          : "Not executed: this run has read content that does not count as trusted, and no approval gate is configured to confirm a write action.",
     };
   }
   const requestedBy =
@@ -196,7 +226,7 @@ export async function enforceTaintApproval(
       nodeId: call.nodeId,
       tool: call.toolRef,
       args: call.args,
-      ...taintNotice(sources, call.toolRef),
+      ...taintNotice(guard.taint, call.toolRef),
       ...(call.ctx.clientId !== undefined
         ? { tenantId: call.ctx.clientId }
         : {}),
@@ -216,6 +246,7 @@ export async function enforceTaintApproval(
     nodeId: call.nodeId,
     outcome: decision.approved ? "approved" : "denied",
     sources,
+    findings,
   });
   if (decision.approved) return { allowed: true };
   return {
@@ -229,12 +260,16 @@ export function taintDiagnostic(info: {
   toolRef: string;
   outcome: "approved" | "denied" | "no_gate";
   sources: readonly string[];
+  findings: readonly string[];
 }): NodeDiagnosticInput {
   return {
     level: "warn",
     code: "tainted_write_tool_approval",
     message:
-      `Write tool ${info.toolRef} needed approval after a suspected prompt injection or unusual behaviour ` +
+      `Write tool ${info.toolRef} needed approval after ` +
+      (info.findings.length > 0
+        ? "a suspected prompt injection or unusual behaviour "
+        : "the run read content that does not count as trusted ") +
       `(sources: ${info.sources.join(", ") || "unknown"}); ` +
       `outcome: ${info.outcome}.`,
     details: { tool: info.toolRef, outcome: info.outcome },

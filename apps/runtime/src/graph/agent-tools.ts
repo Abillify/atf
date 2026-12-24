@@ -41,7 +41,6 @@ import {
   approvalOwnerKey,
   approvalRequesterIds,
   approvalRequestedBy,
-  type ApprovalDecision,
 } from "./approval-gate.js";
 import {
   approverRuleTrace,
@@ -804,10 +803,6 @@ export async function buildAiTools(
         // Local pre-action approval (see the comment above the tool
         // definition). Runs after the egress scrub, so the reviewer sees the
         // arguments that would leave the platform.
-        let localApproval: ApprovalDecision | undefined;
-        // Id of the pending approval a human decided for this call — written
-        // to assistant_tool_journal.approval_id (N-29).
-        let localApprovalId: string | undefined;
         // The effective approver rule (ADR 0060): carried onto the
         // transaction envelope so the Gate demands at least this much
         // separation for the remote approval of the same call.
@@ -861,7 +856,6 @@ export async function buildAiTools(
             },
             approval.notify,
           );
-          localApprovalId = callApproval.approvalId();
           approval.onDecision?.(toolRef, decision.approved);
           if (!decision.approved) {
             return {
@@ -873,8 +867,10 @@ export async function buildAiTools(
               ...(decision.timedOut === true ? { timedOut: true } : {}),
             };
           }
-          localApproval = decision;
         }
+        // Id of the pending approval a human decided for this call, whichever
+        // rule asked: written to assistant_tool_journal.approval_id (N-29).
+        const localApprovalId = callApproval.approvalId();
         const contextualized = await enrichToolArguments(
           mcpWrapper,
           toolContext,
@@ -1110,10 +1106,11 @@ export async function buildAiTools(
             // after the original call. Aiperator does not make a preceding local
             // policy decision and never substitutes for the server's opaque
             // requestState decision.
+            // Whatever rule asked first (approval list, argument policy or
+            // taint): the reviewer confirmed this call with these arguments.
             let relayableApproval =
-              localApproval !== undefined &&
               approval?.relayLocalDecision !== false
-                ? localApproval
+                ? callApproval.decision()
                 : undefined;
             while (result.resultType === "input_required") {
               await settleJournal(async () =>

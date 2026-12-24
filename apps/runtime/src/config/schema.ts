@@ -227,8 +227,10 @@ export interface McpServerConfig {
   agentChain?: boolean;
   /**
    * Whether results of this server count as trusted for
-   * `TAINT_MODE=on-untrusted-source`. Absent = untrusted: an unlabelled
-   * result taints the execution.
+   * `TAINT_MODE=on-untrusted-source`. Absent = untrusted: every result taints
+   * the execution. `trusted` also overrides the label a Gate puts on all its
+   * results; `content_trust: "untrusted"` inside a payload (Search) and
+   * findings of the injection scan still count.
    */
   contentTrust?: "trusted" | "untrusted";
   /**
@@ -1369,8 +1371,10 @@ export const McpServerConfigSchema = z
     agentChain: z.boolean().optional(),
     /**
      * Whether results of this server count as trusted for
-     * `TAINT_MODE=on-untrusted-source`. Absent = untrusted: an unlabelled
-     * result taints the execution.
+     * `TAINT_MODE=on-untrusted-source`. Absent = untrusted: every result
+     * taints the execution. `trusted` also overrides the label a Gate puts on
+     * all its results; `content_trust: "untrusted"` inside a payload (Search)
+     * and findings of the injection scan still count.
      */
     contentTrust: z.enum(["trusted", "untrusted"]).optional(),
     forwardAuthToken: z.boolean().optional(),
@@ -2902,9 +2906,9 @@ export const EnvSchema = z.object({
     ),
   /**
    * When the taint rule starts: `on-finding` — after the injection scan flags
-   * retrieved or tool text; `on-untrusted-source` — as soon as content that is
-   * labelled untrusted (Search `content_trust`, Gate
-   * `_meta["io.atf/content-trust"]`) or a retrieved chunk reaches the model, so
+   * retrieved or tool text; `on-untrusted-source` — as soon as content
+   * labelled untrusted (Search `content_trust`), a result of an MCP server
+   * without `contentTrust: trusted` or a retrieved chunk reaches the model, so
    * write tools need approval after ANY read of external content, not only
    * after a finding. Read-only tools stay unaffected. Unset =
    * `on-untrusted-source` in the production operational profile (ADR 0063),
@@ -3016,7 +3020,8 @@ export const EnvSchema = z.object({
     ),
   /**
    * A tool call in an `llm` node that matches APPROVAL_REQUIRE_TOOLS (or the
-   * node's `config.requiresApproval`) is confirmed locally before the call.
+   * node's `config.requiresApproval`), or that the taint rule or an argument
+   * policy stops, is confirmed locally before the call.
    * When the MCP server then asks for approval of the same call as well, the
    * local decision answers the server's first request instead of asking the
    * same human again (default). Set false to put the server's own request
