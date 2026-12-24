@@ -32,6 +32,8 @@ beforeAll(async () => {
   vi.stubEnv("POSTGRES_URL", "postgres://search:search@127.0.0.1:1/search");
   vi.stubEnv("EMBED_URL", "http://127.0.0.1:1/v1");
   vi.stubEnv("EMBED_MODEL", "stub");
+  // Mounts POST /ingest-file.
+  vi.stubEnv("CONVERTER_URL", "http://127.0.0.1:1");
   // Only the ACL lookup matters; whatever a handler calls afterwards fails.
   const client = new Proxy({} as Record<string, unknown>, {
     get: (_target, name) =>
@@ -76,6 +78,8 @@ const WRITER_ROUTES = [
   ["POST", `${REVISION}/heartbeat`],
   ["DELETE", REVISION],
   ["PUT", `/v2/assets/${"a".repeat(64)}`],
+  ["POST", "/v2/sources/identify"],
+  ["POST", "/ingest-file"],
 ] as const;
 
 describe("writing the first revision of a new collection", () => {

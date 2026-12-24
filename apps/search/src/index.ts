@@ -1537,7 +1537,9 @@ export function createApp(
     "/v2/sources/identify",
     authMiddleware,
     authorizeWrite,
-    collectionAccessHeader,
+    // The claim of the first document precedes the collection; without it a
+    // later copy of that document would not be recognised as a duplicate.
+    collectionAccessWrite,
     documentSourceHandlers.identify,
   );
   app.get(
@@ -1619,7 +1621,7 @@ export function createApp(
       "/ingest-file",
       authMiddleware,
       authorizeWrite,
-      collectionAccessHeader,
+      collectionAccessWrite,
       express.raw({
         type: [...CONVERTIBLE_MIME_TYPES],
         limit: config.converter.uploadLimit,
