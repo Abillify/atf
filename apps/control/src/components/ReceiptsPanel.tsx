@@ -18,6 +18,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useDownload } from "../hooks/useDownload";
 import { Badge, Button } from "../lib/ui";
 import type { BadgeVariant } from "../lib/ui";
 import { formatCost } from "../lib/currency";
@@ -189,6 +190,7 @@ interface ReceiptRowProps {
 function ReceiptRow({ receipt, token, jwksReady }: ReceiptRowProps) {
   const [expanded, setExpanded] = useState(false);
   const [verify, setVerify] = useState<VerifyState>(IDLE_VERIFY);
+  const download = useDownload();
   const summary = useMemo(() => summarizeReceipt(receipt), [receipt]);
 
   const verifyNow = useCallback(async () => {
@@ -284,6 +286,34 @@ function ReceiptRow({ receipt, token, jwksReady }: ReceiptRowProps) {
               response_hash {summary.responseHash}
             </div>
           )}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-muted-foreground">{translate("receiptsPanel.otherFormats")}</span>
+            {[
+              { label: "SCITT", path: "scitt", file: "scitt.cose" },
+              // Tool calls are chained on the receipt of the execution itself.
+              ...(summary.toolCallCount > 0 && receipt.payload["parent_receipt_id"] == null
+                ? [
+                    { label: "NOA", path: "agent-receipts?format=noa", file: "noa.json" },
+                    { label: "ACTA", path: "agent-receipts?format=acta", file: "acta.json" },
+                  ]
+                : []),
+            ].map(({ label, path, file }) => (
+              <Button
+                key={label}
+                size="sm"
+                variant="outline"
+                disabled={download.isPending}
+                onClick={() =>
+                  download.mutate({
+                    path: `/v1/receipts/${encodeURIComponent(receipt.receipt_id)}/${path}`,
+                    filename: `${receipt.receipt_id}.${file}`,
+                  })
+                }
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
           {verify.inclusion !== undefined && (
             <div className="rounded bg-muted px-2 py-1.5 font-mono text-[11px] text-muted-foreground">
               <div>
@@ -333,6 +363,7 @@ interface ReceiptsPanelProps {
  * neutral empty state.
  */
 export function ReceiptsPanel({ executionId, token, enabled }: ReceiptsPanelProps) {
+  const download = useDownload();
   const { data, isLoading, error } = useQuery({
     queryKey: ["execution-receipts", executionId],
     queryFn: () => fetchExecutionReceipts(executionId, token),
@@ -378,13 +409,26 @@ export function ReceiptsPanel({ executionId, token, enabled }: ReceiptsPanelProp
           {receipts.length} receipt{receipts.length !== 1 ? "s" : ""} ·{" "}
           <code className="font-mono">{executionId}</code>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => downloadAllReceipts(executionId, receipts)}
-        >
-          {translate("receiptsPanel.exportAll")}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            title={translate("receiptsPanel.treeHeadHint")}
+            loading={download.isPending}
+            onClick={() =>
+              download.mutate({ path: "/v1/transparency/head", filename: "transparency-head.json" })
+            }
+          >
+            {translate("receiptsPanel.treeHead")}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => downloadAllReceipts(executionId, receipts)}
+          >
+            {translate("receiptsPanel.exportAll")}
+          </Button>
+        </div>
       </div>
       <div className="space-y-2">
         {receipts.map((r) => (

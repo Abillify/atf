@@ -20,6 +20,7 @@ import { backendUrl } from "../../../lib/backend-url";
 import { authFetch } from "../../../lib/auth-fetch";
 import { Button, Badge } from "../../../lib/ui";
 import { translate, formatDate } from "../../../lib/i18n";
+import { PageShell } from "../../../components/PageShell";
 
 // ---------------------------------------------------------------------------
 // Types (mirrors src/routes/models.ts ModelObject)
@@ -180,20 +181,20 @@ export default function ModelsPage() {
   );
 
   return (
-    <div className="mx-auto w-full max-w-screen-xl p-4 sm:p-6 space-y-4">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold text-foreground">{translate("models.modelCatalog")}</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            {translate("models.everyLoadedFlowIsExposed")} <code className="font-mono text-xs">POST /v1/chat/completions</code>.
-          </p>
-        </div>
+    <PageShell
+      page="/models"
+      title={translate("models.modelCatalog")}
+      description={
+        <>
+          {translate("models.everyLoadedFlowIsExposed")} <code className="font-mono text-xs">POST /v1/chat/completions</code>.
+        </>
+      }
+      actions={
         <Button variant="secondary" size="sm" onClick={() => void load()} disabled={loading}>
           {loading ? translate("models.loading") : translate("models.refresh")}
         </Button>
-      </div>
-
+      }
+    >
       {/* Search */}
       <input
         type="search"
@@ -273,6 +274,6 @@ export default function ModelsPage() {
           {search && translate("models.matchingSearch", { search })}
         </p>
       )}
-    </div>
+    </PageShell>
   );
 }

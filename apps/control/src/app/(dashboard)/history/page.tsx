@@ -18,6 +18,7 @@ import { useCreateVariant } from "../../../hooks/useCreateVariant";
 import { useMonitoringEvents } from "../../../hooks/useMonitoringEvents";
 import { useFlows } from "../../../hooks/useFlows";
 import type { TraceSuggestion } from "../../../types/trace-analysis";
+import { PageShell } from "../../../components/PageShell";
 
 // Heavy panels — loaded client-side only (Req. 12.3).
 const PersistedHistory = dynamic(
@@ -195,7 +196,7 @@ export default function HistoryPage() {
   };
 
   return (
-    <div className="w-full p-4 sm:p-6">
+    <PageShell page="/history">
       <TraceAnalysisPanel
         analysis={traceAnalysis.analysis}
         isAnalyzing={traceAnalysis.analyzingId !== null}
@@ -245,6 +246,6 @@ export default function HistoryPage() {
       ) : (
         <ExecutionHistory events={events} />
       )}
-    </div>
+    </PageShell>
   );
 }

@@ -127,7 +127,7 @@ export function ApprovalRulesPanel({
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-foreground">
+        <h2 className="text-sm font-semibold text-foreground">
           {translate("approvalRulesPanel.title")}
           {report !== null ? (
             <span className="font-normal text-muted-foreground">
@@ -135,7 +135,7 @@ export function ApprovalRulesPanel({
               ({report.entries.length})
             </span>
           ) : null}
-        </h3>
+        </h2>
         {error && <span className="text-xs text-danger">{error}</span>}
       </div>
       {!available ? (

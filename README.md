@@ -157,7 +157,7 @@ security posture, providers, budgets, and compliance evidence share one operator
 <p align="center"><em>A Studio test run of <a href="deploy/examples/flows/06-request-pipeline.yaml"><code>06-request-pipeline.yaml</code></a> against a deterministic mock model: the answer streams in, then the canvas shows the traced path through the graph. The image loops; the link opens the <a href="docs/media/studio-demo.webm">WebM</a>.</em></p>
 
 <p align="center">
-  <img src="apps/control/e2e/visual.spec.ts-snapshots/sidebar-desktop-chromium-linux.png" width="260" alt="ATF Control desktop navigation showing Studio, RAG, evaluation, live graph, traces, approvals, security, flows, assistants, and providers">
+  <img src="apps/control/e2e/visual.spec.ts-snapshots/sidebar-desktop-chromium-linux.png" width="260" alt="ATF Control desktop navigation with its areas for building, operating, quality, and governance">
 </p>
 <p align="center"><em>Control desktop navigation; this image is also maintained as a visual-regression snapshot.</em></p>
 

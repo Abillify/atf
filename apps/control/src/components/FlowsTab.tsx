@@ -210,12 +210,12 @@ export function FlowsTab({
   return (
     <section className="space-y-3">
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-foreground">
+        <h2 className="text-sm font-semibold text-foreground">
           {translate("flowsTab.flows")}{" "}
           <span className="font-normal text-muted-foreground">
             ({actions.flows.length})
           </span>
-        </h3>
+        </h2>
         <div className="flex items-center gap-2">
           {(err || actions.error) && (
             <span className="text-xs text-danger">{err ?? actions.error}</span>

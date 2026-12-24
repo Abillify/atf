@@ -477,7 +477,7 @@ test.describe("Visual regression — governance pages", () => {
     await staticJson(page, "**/monitoring/approvals", PENDING_APPROVALS);
     await page.goto("/approvals");
     await expect(
-      page.getByRole("heading", { level: 3, name: /Pending approvals/ }),
+      page.getByRole("heading", { level: 2, name: /Pending approvals/ }),
     ).toBeVisible();
     // Both ages come from the pinned clock: the first request is 12 minutes
     // old here, the second 30 seconds — the text in the image, not just its
@@ -544,7 +544,7 @@ test.describe("Visual regression — governance pages", () => {
     await staticJson(page, "**/monitoring/metrics", METRICS_SUMMARY);
     await page.goto("/cost");
     await expect(
-      page.getByRole("heading", { level: 3, name: /Estimated cost by model/ }),
+      page.getByRole("heading", { level: 2, name: /Estimated cost by model/ }),
     ).toBeVisible();
     // recharts grows the bars on mount (see the note above): give the
     // animation its full duration before the stability check starts.

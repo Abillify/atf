@@ -34,6 +34,8 @@ import {
 } from "../../../lib/ui";
 import { EvalRunsPanel } from "../../../components/EvalRunsPanel";
 import { translate, formatDateTime } from "../../../lib/i18n";
+import { useTabParam } from "../../../hooks/useTabParam";
+import { PageShell } from "../../../components/PageShell";
 
 interface EvalCase {
   id: string;
@@ -66,6 +68,8 @@ function deleteEvalCase(id: string, token: string | undefined): Promise<void> {
   });
 }
 
+const TABS = ["cases", "runs"] as const;
+
 export default function EvalPage() {
   const writeGate = useCanWrite("operator");
   // isAuthenticated instead of !!token: also loads with AUTHN_MODE=disabled (no
@@ -73,7 +77,7 @@ export default function EvalPage() {
   // the Authorization header for an undefined token.
   const { token, ready, isAuthenticated } = useAuth();
   const queryClient = useQueryClient();
-  const [tab, setTab] = React.useState<"cases" | "runs">("cases");
+  const [tab, setTab] = useTabParam(TABS);
 
   const {
     data: cases = [],
@@ -96,12 +100,8 @@ export default function EvalPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-screen-2xl p-4 sm:p-6">
-      <h1 className="mb-4 text-xl font-semibold text-foreground">
-        {translate("eval.eval")}
-      </h1>
-
-      <Tabs value={tab} onValueChange={(v) => setTab(v as "cases" | "runs")} className="mb-4">
+    <PageShell page="/eval">
+      <Tabs value={tab} onValueChange={setTab} className="mb-4">
         <TabsList>
           <TabsTrigger value="cases">{translate("eval.cases")}</TabsTrigger>
           <TabsTrigger value="runs">{translate("eval.runs")}</TabsTrigger>
@@ -212,6 +212,6 @@ export default function EvalPage() {
           <EvalRunsPanel />
         </TabsContent>
       </Tabs>
-    </div>
+    </PageShell>
   );
 }

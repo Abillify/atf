@@ -18,6 +18,32 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Runtime**: `GET /monitoring/agents` lists every agent of the loaded flows with its limits, tools,
+  recent runs and an assessment by fixed rules. `GET /admin/agent-sessions` shows the sessions of
+  external agents across owners, `DELETE /admin/agent-sessions/{id}` ends one.
+- **Control**: pages for the agent assessment, agent sessions, agent behaviour, failure causes and the
+  audit log (filter, chain verification, export). MCP servers can be reconnected, the OSCAL documents
+  downloaded. The overview shows agents and failed runs.
+- **Control**: a release check per flow (passport, draft compatibility, simulation of a draft), a page
+  for user feedback, and A/B experiments beside the canaries. Attacks can be added to the red-team
+  library and the remote ones reloaded, tenant usage exported for billing, failed erasures retried, and
+  receipts downloaded as SCITT, NOA or ACTA.
+
+### Changed
+
+- **Control**: the sidebar lists 11 areas instead of 29 pages; the pages of an area are tabs above the
+  page. All addresses stay the same. Theme, density, language, role and sign-out are in one settings
+  menu, and ⌘K also finds flows and these settings. The governance score moved from Security to
+  Governance posture. Tabs of Cost, Eval and Assistants can be linked to with `?tab=`.
+
+### Fixed
+
+- **Control**: tabs can be operated with the arrow keys; the details of an assistant open when sign-in
+  is disabled; links have enough contrast in the dark theme;
+  the compliance page reports an unreachable runtime and shows which stores an incomplete erasure missed.
+
 ## [0.43.1] - 2026-12-24
 
 ### Compatible with

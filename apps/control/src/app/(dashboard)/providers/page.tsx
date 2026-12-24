@@ -14,7 +14,6 @@
  */
 
 import type React from "react";
-import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { KeyRound } from "lucide-react";
 import { useAuth } from "../../../lib/auth/useAuth";
@@ -37,6 +36,8 @@ import {
 } from "../../../lib/ui";
 import type { BadgeVariant } from "../../../lib/ui";
 import { translate } from "../../../lib/i18n";
+import { useTabParam } from "../../../hooks/useTabParam";
+import { PageShell } from "../../../components/PageShell";
 
 // Test bench — loaded client-side only, and only when its tab is active
 // (Req. 12.3).
@@ -48,7 +49,7 @@ const ProviderTestingPanel = dynamic(
   { ssr: false },
 );
 
-type ProvidersTab = "monitoring" | "testing";
+const TABS = ["monitoring", "testing"] as const;
 
 interface ProviderKey {
   id: string;
@@ -411,19 +412,11 @@ function ProviderMonitoringPanel(): React.JSX.Element {
 }
 
 export default function ProvidersPage() {
-  const [tab, setTab] = useState<ProvidersTab>("monitoring");
-
-  // Deep-link support: /providers?tab=testing opens the Test bench tab
-  // (used by the /provider-testing redirect, Req. 9.9).
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const param = new URLSearchParams(window.location.search).get("tab");
-    if (param === "testing") setTab("testing");
-  }, []);
+  const [tab, setTab] = useTabParam(TABS);
 
   return (
-    <div className="mx-auto w-full max-w-screen-2xl p-4 sm:p-6">
-      <Tabs value={tab} onValueChange={(v) => setTab(v as ProvidersTab)}>
+    <PageShell page="/providers">
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="mb-4">
           <TabsTrigger value="monitoring">{translate("providers.monitoring")}</TabsTrigger>
           <TabsTrigger value="testing">{translate("providers.testBench")}</TabsTrigger>
@@ -438,6 +431,6 @@ export default function ProvidersPage() {
           {tab === "testing" && <ProviderTestingPanel />}
         </TabsContent>
       </Tabs>
-    </div>
+    </PageShell>
   );
 }

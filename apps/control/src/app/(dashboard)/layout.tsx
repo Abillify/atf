@@ -5,11 +5,11 @@
 /**
  * Dashboard layout (UI-STYLE-GUIDE.md §7):
  *   - Header: burger (mobile) + brand + breadcrumb (md+) + ⌘K trigger +
- *     role/theme/sign-out.
- *   - Grouped navigation: a collapsible + pinnable icon sidebar on ≥lg screens
- *     (state persisted), collapsing to a focus-trapped, animated overlay drawer
- *     below lg (burger).
- *   - ⌘K command palette over all destinations.
+ *     settings menu (role, theme, density, language, sign-out).
+ *   - Navigation: a collapsible sidebar of areas on ≥lg screens (state
+ *     persisted), a focus-trapped, animated overlay drawer below lg (burger),
+ *     and a tab strip with the pages of the current area.
+ *   - ⌘K command palette over all pages, flows and shell actions.
  *   - AuthGuard: redirects to /auth when auth is ready and unauthenticated.
  */
 
@@ -17,199 +17,93 @@ import type React from "react";
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import {
-  Menu,
-  X,
-  Search,
-  Sun,
-  Moon,
-  LogOut,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Rows3,
-  StretchVertical,
-} from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { FlaskConical, Menu, X, Search, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useAuth } from "../../lib/auth/useAuth";
 import { logout as oidcLogout } from "../../lib/oidc";
-import { useTheme } from "../../lib/theme/ThemeProvider";
-import { useDensity } from "../../lib/theme/DensityProvider";
-import { LOCALES, useI18n } from "../../lib/i18n";
+import { json } from "../../lib/control-api";
+import { useI18n } from "../../lib/i18n";
 import {
   Button,
-  Badge,
   CommandPalette,
   usePresence,
   useModalBehavior,
   type CommandItem,
 } from "../../lib/ui";
 import { Breadcrumbs } from "../../components/Breadcrumbs";
-import { NAV_GROUPS, NAV_ITEMS, isActivePath } from "../../lib/nav";
+import { AreaTabs } from "../../components/shell/AreaTabs";
+import { SettingsMenu } from "../../components/shell/SettingsMenu";
+import { SidebarNav } from "../../components/shell/SidebarNav";
+import { useShellActions } from "../../components/shell/useShellActions";
+import { NAV_ITEMS } from "../../lib/nav";
 
 const SIDEBAR_KEY = "aiperator_sidebar_collapsed";
-
-/** Header control to toggle between light and dark color schemes. */
-function ThemeToggle() {
-  const { colorScheme, toggle } = useTheme();
-  const { t } = useI18n();
-  const isDark = colorScheme === "dark";
-  const label = isDark ? t("chrome.theme.light") : t("chrome.theme.dark");
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={toggle}
-      aria-label={label}
-      title={label}
-    >
-      {isDark ? (
-        <Sun className="h-4 w-4" aria-hidden="true" />
-      ) : (
-        <Moon className="h-4 w-4" aria-hidden="true" />
-      )}
-    </Button>
-  );
-}
-
-/** Header control to toggle UI density (comfortable ⇄ compact). */
-function DensityToggle() {
-  const { density, toggle } = useDensity();
-  const { t } = useI18n();
-  const isCompact = density === "compact";
-  const label = isCompact
-    ? t("chrome.density.comfortable")
-    : t("chrome.density.compact");
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={toggle}
-      aria-label={label}
-      title={label}
-    >
-      {isCompact ? (
-        <StretchVertical className="h-4 w-4" aria-hidden="true" />
-      ) : (
-        <Rows3 className="h-4 w-4" aria-hidden="true" />
-      )}
-    </Button>
-  );
-}
-
-/** Header control to switch the UI language (de ⇄ en, Req 9.7). */
-function LocaleToggle() {
-  const { locale, setLocale } = useI18n();
-  const { t } = useI18n();
-  const next = LOCALES.find((l) => l !== locale) ?? "en";
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={() => setLocale(next)}
-      aria-label={t("chrome.language")}
-      title={t("chrome.language")}
-    >
-      {next.toUpperCase()}
-    </Button>
-  );
-}
-
-/** Vertical grouped navigation, shared by the desktop sidebar and mobile drawer. */
-function SidebarNav({
-  pathname,
-  collapsed = false,
-  onNavigate,
-  firstLinkRef,
-}: {
-  pathname: string;
-  collapsed?: boolean;
-  onNavigate?: () => void;
-  firstLinkRef?: React.Ref<HTMLAnchorElement>;
-}) {
-  const { t } = useI18n();
-  let linkIndex = 0;
-  return (
-    <nav aria-label={t("chrome.sections")} className="flex flex-col gap-3 p-2">
-      {NAV_GROUPS.map(({ groupKey, items }) => (
-        /* biome-ignore lint/a11y/useSemanticElements: navigation link group — <fieldset> is for form controls and would be wrong here */
-        <div key={groupKey} role="group" aria-label={t(groupKey)}>
-          {collapsed ? (
-            <div
-              className="mx-auto my-1 h-px w-6 bg-border"
-              aria-hidden="true"
-            />
-          ) : (
-            <p className="px-3 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              {t(groupKey)}
-            </p>
-          )}
-          <div className="flex flex-col gap-0.5">
-            {items.map(({ href, labelKey, icon: Icon }) => {
-              const label = t(labelKey);
-              const active = isActivePath(pathname, href);
-              const isFirst = linkIndex === 0;
-              linkIndex += 1;
-              return (
-                <Link
-                  key={href}
-                  href={href}
-                  ref={isFirst ? firstLinkRef : undefined}
-                  onClick={onNavigate}
-                  aria-current={active ? "page" : undefined}
-                  title={collapsed ? label : undefined}
-                  aria-label={collapsed ? label : undefined}
-                  className={[
-                    "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-                    collapsed ? "justify-center" : "",
-                    active
-                      ? "bg-accent text-accent-foreground"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                  ].join(" ")}
-                >
-                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  {!collapsed && <span className="truncate">{label}</span>}
-                </Link>
-              );
-            })}
-          </div>
-        </div>
-      ))}
-    </nav>
-  );
-}
+const APPROVALS_POLL_MS = 30_000;
 
 export default function DashboardLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const { isAuthenticated, ready, role, clearToken } = useAuth();
+  const { token, isAuthenticated, ready, role, clearToken } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const { t } = useI18n();
-
-  // Palette entries follow the active language (Req 9.7) — rebuilt when `t`
-  // changes, which happens on every locale switch.
-  const paletteItems = useMemo<CommandItem[]>(
-    () =>
-      NAV_ITEMS.map((i) => ({
-        id: i.href,
-        label: t(i.labelKey),
-        hint: t(i.hintKey),
-        group: t(i.groupKey),
-        icon: i.icon,
-      })),
-    [t],
-  );
+  const actions = useShellActions();
+  const signedIn = ready && isAuthenticated;
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+
+  // How many decisions wait is worth knowing on every page. Without the
+  // permission or the approval gate there is simply no number.
+  const { data: pendingApprovals = 0 } = useQuery({
+    queryKey: ["shell", "approvals"],
+    queryFn: async () =>
+      (await json<{ pending?: unknown[] }>("/monitoring/approvals", { target: "backend", token }))
+        .pending?.length ?? 0,
+    enabled: signedIn,
+    refetchInterval: APPROVALS_POLL_MS,
+    retry: false,
+  });
+  const { data: flows } = useQuery({
+    queryKey: ["shell", "flows"],
+    queryFn: async () =>
+      (await json<{ flows?: Array<{ id: string; name?: string }> }>("/flows", { target: "backend", token }))
+        .flows ?? [],
+    enabled: signedIn && paletteOpen,
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const paletteItems: CommandItem[] = [
+    ...NAV_ITEMS.map((i) => ({
+      id: i.href,
+      label: t(i.labelKey),
+      hint: t(i.hintKey),
+      group: t(i.area.areaKey),
+      icon: i.icon,
+    })),
+    ...(flows ?? []).map((f) => ({
+      id: `/studio?flow=${encodeURIComponent(f.id)}`,
+      label: f.name ?? f.id,
+      hint: f.id,
+      group: t("chrome.palette.flows"),
+      icon: FlaskConical,
+    })),
+    ...actions.map(({ id, label, icon }) => ({
+      id,
+      label,
+      icon,
+      group: t("chrome.palette.actions"),
+    })),
+  ];
 
   const burgerRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
@@ -298,10 +192,16 @@ export default function DashboardLayout({
 
   return (
     <div className="flex h-screen flex-col bg-background">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-accent focus:px-3 focus:py-2 focus:text-sm focus:text-accent-foreground"
+      >
+        {t("chrome.skip")}
+      </a>
       {/* ------------------------------------------------------------------ */}
       {/* Header                                                              */}
       {/* ------------------------------------------------------------------ */}
-      <header className="flex items-center justify-between gap-2 border-b border-border bg-card px-4 py-3 shadow-sm sm:px-6">
+      <header className="flex items-center justify-between gap-2 border-b border-border bg-card px-4 py-2.5 sm:px-6">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Button
             ref={burgerRef}
@@ -358,25 +258,7 @@ export default function DashboardLayout({
             </Button>
           </span>
 
-          {role && (
-            <span className="hidden sm:inline-flex">
-              <Badge variant="secondary">{role}</Badge>
-            </span>
-          )}
-          <span className="hidden sm:inline-flex">
-            <DensityToggle />
-          </span>
-          <ThemeToggle />
-          <LocaleToggle />
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleSignOut}
-            aria-label={t("chrome.signOut")}
-          >
-            <LogOut className="h-4 w-4 sm:hidden" aria-hidden="true" />
-            <span className="hidden sm:inline">{t("chrome.signOut")}</span>
-          </Button>
+          <SettingsMenu role={role} actions={actions} onSignOut={handleSignOut} />
         </div>
       </header>
 
@@ -393,7 +275,11 @@ export default function DashboardLayout({
           ].join(" ")}
         >
           <div className="flex-1 overflow-y-auto">
-            <SidebarNav pathname={pathname} collapsed={collapsed} />
+            <SidebarNav
+              pathname={pathname}
+              collapsed={collapsed}
+              pendingApprovals={pendingApprovals}
+            />
           </div>
           <div className="border-t border-border p-2">
             <Button
@@ -467,6 +353,8 @@ export default function DashboardLayout({
               </div>
               <SidebarNav
                 pathname={pathname}
+                expanded
+                pendingApprovals={pendingApprovals}
                 onNavigate={closeDrawer}
                 firstLinkRef={drawerFirstLinkRef}
               />
@@ -478,13 +366,17 @@ export default function DashboardLayout({
             accessible even on read-only pages with no focusable children
             (WCAG 2.1.1 — scrollable-region-focusable) and doubles as a
             skip-to-content target. */}
-        <main
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable region must stay keyboard-reachable (WCAG 2.1.1 scrollable-region-focusable)
-          tabIndex={0}
-          className="flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          {children}
-        </main>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <AreaTabs pathname={pathname} />
+          <main
+            id="main-content"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable region must stay keyboard-reachable (WCAG 2.1.1 scrollable-region-focusable)
+            tabIndex={0}
+            className="flex-1 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            {children}
+          </main>
+        </div>
       </div>
 
       {/* Command palette (⌘K) */}
@@ -492,7 +384,12 @@ export default function DashboardLayout({
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         items={paletteItems}
-        onSelect={(item) => router.push(item.id)}
+        placeholder={t("chrome.palette.placeholder")}
+        onSelect={(item) => {
+          const action = actions.find((a) => a.id === item.id);
+          if (action !== undefined) action.run();
+          else router.push(item.id);
+        }}
       />
     </div>
   );

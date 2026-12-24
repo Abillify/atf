@@ -21,6 +21,7 @@ import { useEffect, useState, useCallback } from "react";
 import { useAuth } from "../../../lib/auth/useAuth";
 import { useCanWrite } from "../../../lib/auth/useCanWrite";
 import { backendUrl } from "../../../lib/backend-url";
+import { json } from "../../../lib/control-api";
 import { authFetch } from "../../../lib/auth-fetch";
 import { downloadAuthenticated } from "../../../lib/authenticated-download";
 import { DossierPanel } from "../../../components/DossierPanel";
@@ -33,6 +34,7 @@ import {
   useConfirm,
 } from "../../../lib/ui";
 import { translate, formatDateTime, formatTime } from "../../../lib/i18n";
+import { PageShell } from "../../../components/PageShell";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -57,7 +59,14 @@ interface AuditReport {
 interface RetentionTarget { name: string; description?: string; capabilities?: Record<string, unknown> }
 interface ComplianceStatus { targets: RetentionTarget[] }
 interface SweepEntry { target: string; purged: number; error?: string }
-interface ForgetEntry { target: string; erased: number; error?: string }
+interface ErasureResult {
+  subject: Record<string, string>;
+  /** Absent when only this service was erased; then there is nothing to retry. */
+  requestId?: string;
+  status: "in_progress" | "complete" | "partial" | "failed";
+  results: { store: string; status: "ok" | "failed" | "not_configured"; erased: number; error?: string }[];
+  erased: number;
+}
 interface AuditAnchor {
   active: boolean; reason?: string;
   /** Absent until the first anchor of this process. */
@@ -106,17 +115,19 @@ function RetentionActionsPanel({ token }: { token: string | undefined }) {
   const { confirm: confirmDialog } = useConfirm();
   const [status, setStatus] = useState<ComplianceStatus | null>(null);
   const [sweepResult, setSweepResult] = useState<{ report: SweepEntry[]; purged: number } | null>(null);
+  const [retryId, setRetryId] = useState("");
   const [sweeping, setSweeping] = useState(false);
   const [forgetTenantId, setForgetTenantId] = useState("");
   const [forgetUserId, setForgetUserId] = useState("");
-  const [forgetResult, setForgetResult] = useState<{ subject: Record<string, string>; report: ForgetEntry[]; erased: number } | null>(null);
+  const [forgetResult, setForgetResult] = useState<ErasureResult | null>(null);
   const [forgetting, setForgetting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     void authFetch(backendUrl("/admin/compliance/status"), token)
       .then(r => r.ok ? r.json() as Promise<ComplianceStatus> : null)
-      .then(d => d && setStatus(d));
+      .then(d => d && setStatus(d))
+      .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
   }, [token]);
 
   const runSweep = async () => {
@@ -139,12 +150,25 @@ function RetentionActionsPanel({ token }: { token: string | undefined }) {
       const r = await authFetch(backendUrl("/admin/compliance/forget"), token, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(subject),
       });
-      if (!r.ok) {
-        const d = await r.json() as { error?: { message?: string } };
-        throw new Error(d.error?.message ?? `HTTP ${r.status}`);
-      }
-      setForgetResult(await r.json() as { subject: Record<string, string>; report: ForgetEntry[]; erased: number });
+      // An incomplete erasure answers with an error status and still says what
+      // was erased and which request to retry.
+      const d = await r.json() as Partial<ErasureResult> & { error?: { message?: string } };
+      if (d.results === undefined) throw new Error(d.error?.message ?? `HTTP ${r.status}`);
+      setForgetResult(d as ErasureResult);
       setForgetTenantId(""); setForgetUserId("");
+    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+    finally { setForgetting(false); }
+  };
+
+  const retryErasure = async (requestId: string, subject: Record<string, string>) => {
+    setForgetting(true); setError(null);
+    try {
+      const next = await json<Omit<ErasureResult, "subject">>(
+        `/admin/compliance/erasures/${encodeURIComponent(requestId)}/retry`,
+        { target: "backend", token, method: "POST" },
+      );
+      setForgetResult({ ...next, subject });
+      setRetryId("");
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
     finally { setForgetting(false); }
   };
@@ -290,24 +314,83 @@ function RetentionActionsPanel({ token }: { token: string | undefined }) {
         >
           {forgetting ? translate("compliance.erasing") : translate("compliance.eraseSubjectData")}
         </Button>
+        <form
+          className="flex flex-wrap items-end gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void retryErasure(retryId.trim(), { requestId: retryId.trim() });
+          }}
+        >
+          <div>
+            <label htmlFor="erasure-request" className="block text-xs text-muted-foreground mb-1">
+              {translate("compliance.earlierErasure")}
+            </label>
+            <input
+              id="erasure-request"
+              value={retryId}
+              onChange={(e) => setRetryId(e.target.value)}
+              className="rounded border border-border bg-background px-3 py-1.5 text-sm w-80 max-w-full font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </div>
+          <Button
+            type="submit"
+            size="sm"
+            variant="outline"
+            disabled={forgetting || !writeGate.allowed || retryId.trim() === ""}
+            title={writeGate.title}
+          >
+            {translate("compliance.retryErasure")}
+          </Button>
+        </form>
         {forgetResult && (
-          <div className="rounded border border-success-border bg-success-soft p-3 text-sm text-success space-y-1">
+          <div
+            role={forgetResult.status === "complete" ? "status" : "alert"}
+            className={`rounded border p-3 text-sm space-y-1 ${
+              forgetResult.status === "complete"
+                ? "border-success-border bg-success-soft text-success"
+                : "border-danger-border bg-danger-soft text-danger"
+            }`}
+          >
             <p className="font-medium">
               {translate("compliance.erasedRecordSErasedFor", { erased: forgetResult.erased })}{" "}
               {Object.entries(forgetResult.subject)
                 .map(([k, v]) => `${k}=${v}`)
                 .join(", ")}
             </p>
-            {forgetResult.report.map((e) => (
-              <p key={e.target} className="text-xs">
-                {e.target}:{" "}
-                {e.error ? (
-                  <span className="text-danger">{e.error}</span>
-                ) : (
-                  `${e.erased} erased`
+            {forgetResult.status !== "complete" && (
+              <p>
+                {translate(
+                  forgetResult.status === "in_progress"
+                    ? "compliance.erasureRunning"
+                    : "compliance.erasureIncomplete",
                 )}
               </p>
+            )}
+            {forgetResult.requestId !== undefined && (
+              <p className="font-mono text-xs">{forgetResult.requestId}</p>
+            )}
+            {forgetResult.results.map((e) => (
+              <p key={e.store} className="text-xs">
+                {e.store}:{" "}
+                {e.status === "failed"
+                  ? (e.error ?? translate("compliance.storeFailed"))
+                  : e.status === "not_configured"
+                    ? translate("compliance.storeNotConfigured")
+                    : translate("compliance.storeErased", { count: e.erased })}
+              </p>
             ))}
+            {forgetResult.status !== "complete" && forgetResult.requestId !== undefined && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!writeGate.allowed}
+                title={writeGate.title}
+                loading={forgetting}
+                onClick={() => void retryErasure(forgetResult.requestId ?? "", forgetResult.subject)}
+              >
+                {translate("compliance.retryErasure")}
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -326,8 +409,10 @@ function AuditAnchorPanel({ token }: { token: string | undefined }) {
   const [error, setError] = useState<string | null>(null);
 
   const fetchAnchor = useCallback(async () => {
-    const r = await authFetch(backendUrl("/admin/compliance/audit-anchor"), token);
-    if (r.ok) setAnchor(await r.json() as AuditAnchor);
+    try {
+      const r = await authFetch(backendUrl("/admin/compliance/audit-anchor"), token);
+      if (r.ok) setAnchor(await r.json() as AuditAnchor);
+    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
   }, [token]);
 
   useEffect(() => { void fetchAnchor(); }, [fetchAnchor]);
@@ -398,16 +483,19 @@ function AuditAnchorPanel({ token }: { token: string | undefined }) {
 function PolicySummaryPanel({ token }: { token: string | undefined }) {
   const [cfg, setCfg] = useState<PolicyConfig | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setLoading(true);
     void authFetch(backendUrl("/admin/compliance-policy"), token)
       .then(r => r.ok ? r.json() as Promise<PolicyConfig> : null)
       .then(d => d && setCfg(d))
+      .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
       .finally(() => setLoading(false));
   }, [token]);
 
   if (loading) return <p className="text-sm text-muted-foreground">{translate("compliance.loadingPolicy")}</p>;
+  if (error !== null) return <p role="alert" className="text-sm text-danger">{error}</p>;
   if (!cfg) return null;
 
   return (
@@ -604,16 +692,11 @@ function AuditReportSection({ token }: { token: string | undefined }) {
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const downloadCsv = async (): Promise<void> => {
+  const download = async (path: string, fallbackFilename: string, accept: string): Promise<void> => {
     setDownloading(true);
     setError(null);
     try {
-      await downloadAuthenticated({
-        url: backendUrl("/admin/compliance-policy/report.csv"),
-        token,
-        fallbackFilename: "compliance-report.csv",
-        accept: "text/csv",
-      });
+      await downloadAuthenticated({ url: backendUrl(path), token, fallbackFilename, accept });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -648,7 +731,7 @@ function AuditReportSection({ token }: { token: string | undefined }) {
         <h2 className="text-sm font-semibold text-foreground">
           {translate("compliance.auditReportLast24H")}
         </h2>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -660,11 +743,30 @@ function AuditReportSection({ token }: { token: string | undefined }) {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => void downloadCsv()}
+            onClick={() =>
+              void download("/admin/compliance-policy/report.csv", "compliance-report.csv", "text/csv")
+            }
             disabled={downloading}
           >
             {downloading ? translate("compliance.exporting") : translate("compliance.exportCSV")}
           </Button>
+          {(["component-definition", "assessment-results"] as const).map((doc) => (
+            <Button
+              key={doc}
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                void download(`/admin/compliance/oscal/${doc}`, `oscal-${doc}.json`, "application/json")
+              }
+              disabled={downloading}
+            >
+              {translate(
+                doc === "component-definition"
+                  ? "compliance.oscalComponents"
+                  : "compliance.oscalAssessment",
+              )}
+            </Button>
+          ))}
         </div>
       </div>
       {error && (
@@ -819,16 +921,11 @@ export default function CompliancePage() {
   }
 
   return (
-    <div className="p-4 sm:p-6 max-w-4xl space-y-6">
-      <div>
-        <h1 className="text-lg font-semibold text-foreground">
-          {translate("compliance.policyAsCodeCompliance")}
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          {translate("compliance.declarativeDataResidencyModelApproval")}
-        </p>
-      </div>
-
+    <PageShell
+      page="/compliance"
+      title={translate("compliance.policyAsCodeCompliance")}
+      description={translate("compliance.declarativeDataResidencyModelApproval")}
+    >
       {/* Policy summary card */}
       <PolicySummaryPanel token={token} />
 
@@ -854,6 +951,6 @@ export default function CompliancePage() {
       <RoPAPanel />
       <hr className="border-border" />
       <DossierPanel />
-    </div>
+    </PageShell>
   );
 }

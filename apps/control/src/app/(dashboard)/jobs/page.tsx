@@ -8,6 +8,7 @@
 
 import dynamic from "next/dynamic";
 import { useAuth } from "../../../lib/auth/useAuth";
+import { PageShell } from "../../../components/PageShell";
 
 const JobsPanel = dynamic(
   () => import("../../../components/JobsPanel").then((m) => m.JobsPanel),
@@ -18,8 +19,8 @@ export default function JobsPage() {
   const { token, ready, isAuthenticated } = useAuth();
 
   return (
-    <div className="mx-auto w-full max-w-screen-2xl p-4 sm:p-6">
+    <PageShell page="/jobs">
       <JobsPanel token={token} ready={ready} authenticated={isAuthenticated} />
-    </div>
+    </PageShell>
   );
 }

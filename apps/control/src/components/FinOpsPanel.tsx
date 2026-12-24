@@ -180,9 +180,9 @@ export function FinOpsPanel(): React.JSX.Element {
     <div className="flex flex-col gap-4">
       {savings && (
         <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
-          <h3 className="mb-2 text-sm font-semibold text-foreground">
+          <h2 className="mb-2 text-sm font-semibold text-foreground">
             {translate("finOpsPanel.savingsTitle", { baseline: savings.baselineModel })}
-          </h3>
+          </h2>
           <div className="flex flex-wrap items-center gap-6">
             <div className="flex flex-col">
               <span className="text-xs text-muted-foreground">{translate("finOpsPanel.savingsTotal")}</span>
@@ -210,9 +210,9 @@ export function FinOpsPanel(): React.JSX.Element {
 
       {/* Budget burn-rate forecast */}
       <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
-        <h3 className="mb-2 text-sm font-semibold text-foreground">
+        <h2 className="mb-2 text-sm font-semibold text-foreground">
           {translate("finOpsPanel.budgetBurnRateForecast")}
-        </h3>
+        </h2>
         <form
           className="mb-3 flex gap-2"
           onSubmit={(e) => {
@@ -298,9 +298,9 @@ export function FinOpsPanel(): React.JSX.Element {
 
       {/* CO2 / ESG report */}
       <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
-        <h3 className="mb-2 text-sm font-semibold text-foreground">
+        <h2 className="mb-2 text-sm font-semibold text-foreground">
           {translate("finOpsPanel.cO2ESGAccounting")}
-        </h3>
+        </h2>
         {loadingCo2 && (
           <p className="py-4 text-sm text-muted-foreground" aria-busy="true">
             {translate("finOpsPanel.loadingCO2Report")}

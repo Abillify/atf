@@ -9,12 +9,15 @@
  */
 
 import { useAuth } from "../../../lib/auth/useAuth";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { backendUrl } from "../../../lib/backend-url";
 import { authFetch } from "../../../lib/auth-fetch";
-import { Badge } from "../../../lib/ui";
+import { useCanWrite } from "../../../lib/auth/useCanWrite";
+import { json } from "../../../lib/control-api";
+import { Badge, Button, useToast } from "../../../lib/ui";
 import type { BadgeVariant } from "../../../lib/ui";
 import { translate } from "../../../lib/i18n";
+import { PageShell } from "../../../components/PageShell";
 
 interface McpTool {
   name: string;
@@ -60,12 +63,27 @@ export default function McpPage() {
     enabled: ready && isAuthenticated,
   });
 
-  return (
-    <div className="mx-auto w-full max-w-screen-2xl p-4 sm:p-6">
-      <h1 className="mb-4 text-xl font-semibold text-foreground">
-        {translate("mcp.mCPServersToolAuthorization")}
-      </h1>
+  const gate = useCanWrite("admin");
+  const { addToast } = useToast();
+  const queryClient = useQueryClient();
+  const reconnect = useMutation({
+    mutationFn: (id: string) =>
+      json<{ tools: string[] }>(`/mcp/${encodeURIComponent(id)}/reconnect`, {
+        target: "backend",
+        token,
+        method: "POST",
+      }),
+    onSuccess: ({ tools }, id) =>
+      addToast({
+        title: translate("mcp.reconnected", { server: id, count: tools.length }),
+        variant: "success",
+      }),
+    onError: (e: Error) => addToast({ title: e.message, variant: "destructive" }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["mcp", "servers"] }),
+  });
 
+  return (
+    <PageShell page="/mcp" title={translate("mcp.mCPServersToolAuthorization")}>
       {isLoading && (
         <div
           className="flex items-center gap-2 text-sm text-muted-foreground"
@@ -97,7 +115,7 @@ export default function McpPage() {
             key={server.id}
             className="rounded-lg border border-border bg-card shadow-sm"
           >
-            <div className="flex items-center justify-between border-b border-border px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
               <div>
                 <span className="font-medium text-foreground">
                   {server.name}
@@ -106,11 +124,28 @@ export default function McpPage() {
                   {server.url}
                 </code>
               </div>
-              <Badge variant={STATUS_VARIANT[server.status]}>
-                {server.status}
-              </Badge>
+              <div className="flex items-center gap-2">
+                <Badge variant={STATUS_VARIANT[server.status]}>
+                  {server.status}
+                </Badge>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!gate.allowed || reconnect.isPending}
+                  title={gate.title}
+                  loading={reconnect.isPending && reconnect.variables === server.id}
+                  onClick={() => reconnect.mutate(server.id)}
+                >
+                  {translate("mcp.reconnect")}
+                </Button>
+              </div>
             </div>
             <div className="p-4">
+              {server.error !== undefined && (
+                <p role="alert" className="mb-3 break-words text-sm text-danger">
+                  {server.error}
+                </p>
+              )}
               <p className="mb-2 text-xs font-medium text-muted-foreground uppercase tracking-wide">
                 {translate("mcp.tools")}
               </p>
@@ -147,6 +182,6 @@ export default function McpPage() {
           </div>
         ))}
       </div>
-    </div>
+    </PageShell>
   );
 }

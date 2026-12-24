@@ -32,7 +32,13 @@ import {
   type AssistantStatus,
 } from "./assistantShared";
 import { AssistantDetailView } from "./AssistantDetailView";
-import { translate, formatDateTime } from "../../lib/i18n";
+import { formatDateTime, type MessageKey, translate } from "../../lib/i18n";
+
+const STATUS_KEY: Record<AssistantStatus, MessageKey> = {
+  active: "assistantsEstatePanel.active",
+  suspended: "assistantsEstatePanel.suspended",
+  archived: "assistantsEstatePanel.archived",
+};
 
 function fetchAssistants(
   token: string | undefined,
@@ -94,7 +100,7 @@ export function AssistantsEstatePanel(): React.JSX.Element {
                 setOffset(0);
               }}
             >
-              {value}
+              {translate(STATUS_KEY[value])}
             </Button>
           ))}
           <Button
@@ -105,7 +111,7 @@ export function AssistantsEstatePanel(): React.JSX.Element {
               setOffset(0);
             }}
           >
-            all
+            {translate("assistantsEstatePanel.all")}
           </Button>
           <input
             className="ml-auto rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
@@ -164,7 +170,13 @@ export function AssistantsEstatePanel(): React.JSX.Element {
                       </span>
                     </TableCell>
                     <TableCell>
-                      {row.displayName ?? row.assistantId}
+                      {/* The row click is a shortcut; this is the control. */}
+                      <button
+                        type="button"
+                        className="rounded text-left font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {row.displayName ?? row.assistantId}
+                      </button>
                       <span className="block font-mono text-[11px] text-muted-foreground">
                         assistant-{row.assistantId}
                       </span>
@@ -180,7 +192,7 @@ export function AssistantsEstatePanel(): React.JSX.Element {
                     </TableCell>
                     <TableCell>
                       {row.lastActiveAt === undefined
-                        ? "never"
+                        ? translate("assistantsEstatePanel.never")
                         : formatDateTime(new Date(row.lastActiveAt))}
                     </TableCell>
                   </TableRow>
@@ -189,7 +201,11 @@ export function AssistantsEstatePanel(): React.JSX.Element {
             </Table>
             <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
               <span>
-                {offset + 1}–{offset + rows.length} of {total}
+                {translate("assistantsEstatePanel.range", {
+                  from: offset + 1,
+                  to: offset + rows.length,
+                  total,
+                })}
               </span>
               <Button
                 size="sm"
@@ -220,7 +236,7 @@ export function AssistantsEstatePanel(): React.JSX.Element {
             : `${selected.userId} / ${selected.assistantId}`
         }
       >
-        {selected === null || token === undefined ? (
+        {selected === null ? (
           <p className="text-xs text-muted-foreground">
             {translate("assistantsEstatePanel.pickARowToSee")}
           </p>

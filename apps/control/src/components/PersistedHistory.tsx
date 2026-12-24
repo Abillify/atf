@@ -587,12 +587,12 @@ export function PersistedHistory({
   return (
     <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-sm font-semibold text-foreground">
+        <h2 className="text-sm font-semibold text-foreground">
           {translate("persistedHistory.executionHistory")}{" "}
           <span className="font-normal text-muted-foreground">
             ({totalCount})
           </span>
-        </h3>
+        </h2>
         <div className="flex flex-wrap items-center gap-3">
           {showFilters && (
             <div className="relative" ref={filterRef}>

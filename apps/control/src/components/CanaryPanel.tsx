@@ -70,12 +70,12 @@ export function CanaryPanel({
   return (
     <section className="space-y-4">
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-foreground">
+        <h2 className="text-sm font-semibold text-foreground">
           {translate("canaryPanel.canaryRollouts")}{" "}
           <span className="font-normal text-muted-foreground">
             ({deployments.length})
           </span>
-        </h3>
+        </h2>
         {error && <span className="text-xs text-danger">{error}</span>}
       </div>
 

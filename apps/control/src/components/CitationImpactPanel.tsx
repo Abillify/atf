@@ -102,9 +102,9 @@ export function CitationImpactPanel({
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <h3 className="text-sm font-semibold text-foreground">
+        <h2 className="text-sm font-semibold text-foreground">
           {translate("citationImpactPanel.title")}
-        </h3>
+        </h2>
         {signed && (
           <Badge variant="success">{translate("citationImpactPanel.signed")}</Badge>
         )}

@@ -19,6 +19,7 @@ import {
   useCitationImpact,
   type CitationImpactDays,
 } from "../../../hooks/useCitationImpact";
+import { PageShell } from "../../../components/PageShell";
 
 // Impact table — loaded client-side only, like the other monitoring pages.
 const CitationImpactPanel = dynamic(
@@ -44,7 +45,7 @@ export default function CitationImpactPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-screen-2xl p-4 sm:p-6">
+    <PageShell page="/citation-impact">
       <CitationImpactPanel
         report={report}
         affected={affected}
@@ -56,6 +57,6 @@ export default function CitationImpactPage() {
         isLoading={isLoading}
         error={error}
       />
-    </div>
+    </PageShell>
   );
 }

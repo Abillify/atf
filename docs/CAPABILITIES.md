@@ -368,6 +368,12 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   MCP endpoint with the tools its profile in `EXTERNAL_AGENTS_FILE` allows. Its calls pass the same
   policies and approvals as a flow's, file changes are applied only after a person approved the
   diff, and the session ends with a receipt. ATF does not confine the agent itself (ADR 0049).
+  Operators see all sessions and their actions in Control or at `GET /admin/agent-sessions` and can
+  end one.
+- **Agent assessment.** `GET /monitoring/agents` lists every orchestrator, worker and model node with
+  tools in the loaded flows, with its limits, tools and the runs in the trace buffer. Fixed rules check
+  budget, result verification, approval of writing tools, tool scope, behaviour, evaluation and error
+  rates. The assessment points an operator to a configuration; it does not block anything.
 - **Tools from configuration.** A YAML description becomes a validated MCP tool. No code is
   required to expose a query or an action.
 - **Database coverage.** Knex supports PostgreSQL, MySQL, SQLite, SQL Server, and Oracle
@@ -1586,6 +1592,10 @@ Control is a Next.js application for operating the platform.
   over a selectable window of 1h, 1d, 1w or 1m (`GET /monitoring/flow-stats?since=`), and a
   flow diff page that compares any two flows or drafts (`GET /flows/diff/compare?from=&to=`,
   optional `fromDraft`/`toDraft`).
+- **Release check** of a flow: the release passport, the models, tools and scopes it needs, whether
+  its draft breaks callers, and a simulation of the draft against stored requests. The simulation
+  calls models and tools for real and starts only after a confirmation that names its limits.
+- **User feedback** (administrators): ratings per flow with reasons and comments, linked to the trace.
 - **Studio** for building and changing flows: a canvas with auto-layout and
   tool links for settings-defined calls (parallel children, harness verifier and delegates) that
   dock right → left, apart from the top → bottom flow, with Start and End showing where a run

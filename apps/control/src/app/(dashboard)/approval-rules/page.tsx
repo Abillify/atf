@@ -11,6 +11,7 @@
 import dynamic from "next/dynamic";
 import { useAuth } from "../../../lib/auth/useAuth";
 import { useApprovalRules } from "../../../hooks/useApprovalRules";
+import { PageShell } from "../../../components/PageShell";
 
 // Heavy panel — loaded client-side only (Req. 12.3).
 const ApprovalRulesPanel = dynamic(
@@ -31,13 +32,13 @@ export default function ApprovalRulesPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-screen-2xl p-4 sm:p-6">
+    <PageShell page="/approval-rules">
       <ApprovalRulesPanel
         report={report}
         isLoading={isLoading}
         error={error}
         available={available}
       />
-    </div>
+    </PageShell>
   );
 }

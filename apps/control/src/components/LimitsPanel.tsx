@@ -151,9 +151,9 @@ export function LimitsPanel({
       {/* Usage time-series */}
       <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
         <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
-          <h3 className="text-sm font-semibold text-foreground">
+          <h2 className="text-sm font-semibold text-foreground">
             {translate("limitsPanel.tokenUsageOverTime")}
-          </h3>
+          </h2>
           <div className="flex flex-wrap items-end gap-2 text-xs">
             {/* Range presets */}
             <div className="flex overflow-hidden rounded border border-border">
@@ -300,9 +300,9 @@ export function LimitsPanel({
 
       {/* Configured limits + consumption */}
       <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
-        <h3 className="mb-2 text-sm font-semibold text-foreground">
+        <h2 className="mb-2 text-sm font-semibold text-foreground">
           {translate("limitsPanel.configuredLimitsConsumption")}
-        </h3>
+        </h2>
         <p className="mb-2 text-xs text-muted-foreground">
           {translate("limitsPanel.enforcedAtRequestAdmissionA")}
         </p>

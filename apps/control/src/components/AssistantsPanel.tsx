@@ -28,12 +28,14 @@
  */
 
 import type React from "react";
-import { useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../lib/ui";
 import { AssistantsEstatePanel } from "./assistants/AssistantsEstatePanel";
 import { RevocationConsole } from "./assistants/RevocationConsole";
 import { SkillRegistryConsole } from "./assistants/SkillRegistryConsole";
 import { translate } from "../lib/i18n";
+import { useTabParam } from "../hooks/useTabParam";
+
+const TABS = ["estate", "revocation", "skill-registry"] as const;
 
 // ---------------------------------------------------------------------------
 // Top-level export — Estate + Revocation Console tabs
@@ -48,12 +50,9 @@ import { translate } from "../lib/i18n";
  * conflating them would make neither filter set make sense.
  */
 export function AssistantsPanel(): React.JSX.Element {
-  const [tab, setTab] = useState<"estate" | "revocation" | "skill-registry">("estate");
+  const [tab, setTab] = useTabParam(TABS);
   return (
-    <Tabs
-      value={tab}
-      onValueChange={(v) => setTab(v as "estate" | "revocation" | "skill-registry")}
-    >
+    <Tabs value={tab} onValueChange={setTab}>
       <TabsList className="mb-4">
         <TabsTrigger value="estate">{translate("assistantsPanel.estate")}</TabsTrigger>
         <TabsTrigger value="revocation">{translate("assistantsPanel.revocationConsole")}</TabsTrigger>

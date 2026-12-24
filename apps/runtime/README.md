@@ -44,6 +44,8 @@ bun run --filter @atf/runtime build
 | `/v1/assistants/*`, `/v1/org-skills/*` | Per-user assistants, when the assistants subsystem is enabled |
 | `/v1/receipts/*`, `/.well-known/atf-receipt-jwks.json` | Signed Decision Receipts and their public keys, when receipts are enabled |
 | `/v1/receipts/:id/agent-receipts`, `/.well-known/acta-keys.json` | The receipt as agent receipts after two Internet-Drafts, and their keys (experimental, ADR 0081) |
+| `/monitoring/agents` | Every agent of the loaded flows with its limits, tools, recent runs and an assessment (`monitoring:read`) |
+| `/admin/agent-sessions` | Sessions of external agents across owners; an operator can end one (`monitoring:read`, `monitoring:write`; ADR 0049) |
 | `/monitoring/behaviour` | What the behaviour monitor has learned per flow (`monitoring:read`, ADR 0085) |
 | `/.well-known/atf-evidence-jwks.json` | Public keys for the evidence-chain signature, so third parties can verify evidence bundles offline |
 | `/.well-known/atf-transaction-jwks.json` | Public keys for agent transaction tokens, so a Gate verifies them without a shared secret |

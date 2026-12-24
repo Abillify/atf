@@ -17,6 +17,105 @@ export const TEST_TOKEN =
   "eyJzdWIiOiJ0ZXN0LW9wZXJhdG9yIiwiZW1haWwiOiJvcEBleGFtcGxlLmNvbSIsInJvbGUiOiJhZG1pbiIsImV4cCI6OTk5OTk5OTk5OX0." +
   "fakesignature";
 
+const NOW = "2026-02-01T12:00:00.000Z";
+
+const AGENTS = {
+  generatedAt: NOW,
+  window: { executions: 40, tenantScoped: false },
+  agents: [
+    {
+      flowId: "dispatch",
+      flowName: "Dispatch Flow",
+      nodeId: "lead",
+      label: "Lead",
+      kind: "orchestrator",
+      model: "openai/gpt-4o",
+      tools: [],
+      delegates: ["crm"],
+      delegatedBy: [],
+      limits: { maxSteps: 8 },
+      observed: { runs: 12, errors: 3, avgLatencyMs: 900, p95LatencyMs: 2400, toolCalls: 0, toolErrors: 0, refusedCalls: 0, tokens: 8200, cost: 0.42, lastRunAt: NOW, lastExecutionId: "exec-aabbccdd-1234" },
+      checks: [
+        { id: "reliability", status: "fail", reason: "error_rate", value: 0.25 },
+        { id: "budget", status: "warn", reason: "steps_only" },
+        { id: "verification", status: "warn", reason: "missing" },
+        { id: "eval", status: "info", reason: "never" },
+      ],
+      verdict: "fail",
+    },
+    {
+      flowId: "dispatch",
+      flowName: "Dispatch Flow",
+      nodeId: "crm",
+      label: "CRM worker",
+      kind: "worker",
+      model: "openai/gpt-4o-mini",
+      tools: [
+        { ref: "crm/search", readOnly: true, gated: false },
+        { ref: "crm/update", readOnly: false, gated: true },
+      ],
+      delegates: [],
+      delegatedBy: ["lead"],
+      limits: { maxSteps: 5, maxToolCalls: 10 },
+      observed: { runs: 9, errors: 0, avgLatencyMs: 400, p95LatencyMs: 700, toolCalls: 21, toolErrors: 0, refusedCalls: 2, tokens: 4100, cost: 0.05, lastRunAt: NOW, lastExecutionId: "exec-aabbccdd-1234" },
+      checks: [
+        { id: "budget", status: "ok", reason: "bounded" },
+        { id: "approval", status: "ok", reason: "covered" },
+        { id: "reliability", status: "ok", reason: "error_rate", value: 0 },
+      ],
+      verdict: "ok",
+    },
+  ],
+};
+
+const FAILURES = {
+  window: { traces_scanned: 40, candidates: 1, returned: 1, tenant_scoped: false },
+  executions: [
+    {
+      execution_id: "exec-aabbccdd-1234",
+      flow_id: "dispatch",
+      status: "error",
+      started_at: NOW,
+      finished_at: NOW,
+      attribution: {
+        class: "tool_error",
+        ruleId: "tool-error",
+        evidence: [{ nodeId: "crm", signal: "tool_calls.is_error", detail: "crm/update" }],
+      },
+    },
+  ],
+  summary: [
+    {
+      flowId: "dispatch",
+      executions: 1,
+      classes: [{ class: "tool_error", count: 1, share: 1, exampleExecutionIds: ["exec-aabbccdd-1234"] }],
+      nodes: [],
+    },
+  ],
+};
+
+const PROFILE = {
+  id: "coder",
+  description: "Fixes tickets in the CRM repository.",
+  tools: ["crm/search", "crm/update"],
+  requires_approval: ["crm/update"],
+  required_scopes: ["agents:code"],
+  workspace: true,
+  caps: { actions: 200, wallTimeMinutes: 60 },
+};
+
+const SESSION = {
+  id: "7f0e6a52-0000-4000-8000-000000000001",
+  agent: "coder",
+  state: "active",
+  created_at: NOW,
+  expires_at: NOW,
+  actions: { used: 1, pending: 0, limit: 200 },
+  tainted: false,
+  applied_changes: [],
+  owner: "dev@example.com",
+};
+
 export interface MockOptions {
   flows?: Array<{ id: string; name: string }>;
   history?: Array<{
@@ -146,8 +245,11 @@ export async function mockBackend(page: Page, opts: MockOptions = {}): Promise<v
   });
 
   // Health
+  // The glob also matches the page /flows/health; see the note on "**/flows".
   await page.route("**/health", (route) =>
-    route.fulfill({ json: { status: "ok" } })
+    route.request().resourceType() === "document"
+      ? route.continue()
+      : route.fulfill({ json: { status: "ok" } })
   );
   await page.route("**/health/ready", (route) =>
     route.fulfill({
@@ -181,6 +283,91 @@ export async function mockBackend(page: Page, opts: MockOptions = {}): Promise<v
           shadowsFile: false,
         })),
         loadFailures: [],
+      },
+    })
+  );
+  await page.route("**/optimizer/feedback/summary", (route) =>
+    route.fulfill({
+      json: {
+        flows: [
+          { flowId: "support", up: 41, down: 6, downWithComment: 3, reasons: { wrong_data: 4, slow: 2 }, lastAt: "2026-01-01T10:00:00Z" },
+        ],
+      },
+    }),
+  );
+  await page.route("**/optimizer/feedback?*", (route) =>
+    route.fulfill({
+      json: {
+        feedback: [
+          {
+            tenantId: "acme",
+            executionId: "exec-1",
+            flowId: "support",
+            userId: "u1",
+            rating: "down",
+            reasons: ["wrong_data"],
+            comment: "The delivery date was wrong.",
+            createdAt: "2026-01-01T10:00:00Z",
+            updatedAt: "2026-01-01T10:00:00Z",
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/flows/experiments", (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        experiments: [
+          {
+            flow: "support",
+            variants: [
+              { label: "control", version: 3, samples: 120, errorRate: 0.02, meanLatencyMs: 900 },
+              { label: "new", version: 4, samples: 118, errorRate: 0.01, meanLatencyMs: 850, meanScore: 0.9 },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/monitoring/agents", (route) => route.fulfill({ json: AGENTS }));
+  await page.route("**/monitoring/behaviour**", (route) =>
+    route.fulfill({
+      json: {
+        mode: "observe",
+        flows: { "example-flow": { state: "learning", runs: 12, runsNeeded: 89, anomalies: 0 } },
+      },
+    })
+  );
+  await page.route("**/monitoring/failure-attribution**", (route) =>
+    route.fulfill({ json: FAILURES })
+  );
+  await page.route("**/monitoring/audit?**", (route) =>
+    route.fulfill({
+      json: {
+        entries: [
+          {
+            id: 1,
+            at: NOW,
+            actor: "op@example.com",
+            role: "admin",
+            action: "flows.publish",
+            target: "example-flow",
+            outcome: "success",
+            details: { version: 2 },
+          },
+        ],
+      },
+    })
+  );
+  await page.route("**/admin/agent-sessions", (route) =>
+    route.fulfill({ json: { profiles: [PROFILE], sessions: [SESSION] } })
+  );
+  await page.route("**/admin/agent-sessions/*", (route) =>
+    route.fulfill({
+      json: {
+        ...SESSION,
+        action_log: [{ id: "a1", tool: "crm/search", started_at: NOW, finished_at: NOW, outcome: "success" }],
       },
     })
   );

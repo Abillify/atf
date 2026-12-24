@@ -13,6 +13,7 @@
 import dynamic from "next/dynamic";
 import { useAuth } from "../../../../lib/auth/useAuth";
 import { useFlowHealth } from "../../../../hooks/useFlowHealth";
+import { PageShell } from "../../../../components/PageShell";
 
 // Health table — loaded client-side only (Req. 12.3).
 const FlowHealthPanel = dynamic(
@@ -33,7 +34,7 @@ export default function FlowHealthPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-screen-2xl p-4 sm:p-6">
+    <PageShell page="/flows/health">
       <FlowHealthPanel
         flows={flows}
         loadFailures={loadFailures}
@@ -41,6 +42,6 @@ export default function FlowHealthPage() {
         isLoading={isLoading}
         error={error}
       />
-    </div>
+    </PageShell>
   );
 }

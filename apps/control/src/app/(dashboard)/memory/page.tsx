@@ -16,6 +16,7 @@ import { backendUrl } from "../../../lib/backend-url";
 import { authFetch } from "../../../lib/auth-fetch";
 import { Badge, Button, useConfirm } from "../../../lib/ui";
 import { translate } from "../../../lib/i18n";
+import { PageShell } from "../../../components/PageShell";
 
 interface MemoryEntry {
   id: string;
@@ -160,11 +161,7 @@ export default function MemoryPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-screen-2xl p-4 sm:p-6">
-      <h1 className="mb-4 text-xl font-semibold text-foreground">
-        {translate("memory.memorySessions")}
-      </h1>
-
+    <PageShell page="/memory" title={translate("memory.memorySessions")}>
       {isLoading && (
         <div
           className="flex items-center gap-2 text-sm text-muted-foreground"
@@ -245,6 +242,6 @@ export default function MemoryPage() {
           </div>
         ))}
       </div>
-    </div>
+    </PageShell>
   );
 }

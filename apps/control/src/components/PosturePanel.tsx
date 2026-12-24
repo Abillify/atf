@@ -3,13 +3,17 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import type React from "react";
+import { useState } from "react";
 import type { PostureCheck, PostureStatus } from "../types/posture";
-import { Badge } from "../lib/ui";
+import { postureCheckDocUrl } from "../lib/posture-doc-links";
+import { Badge, Button } from "../lib/ui";
 import type { BadgeVariant } from "../lib/ui";
 import { translate, formatDateTime } from "../lib/i18n";
 
 export interface PosturePanelProps {
   checks: PostureCheck[];
+  /** Weighted score, 0–100. */
+  score?: number | null;
   /** Overall report status (worst check), null until the first report. */
   status?: PostureStatus | null;
   /** Effective operational profile from the report. */
@@ -49,30 +53,54 @@ function groupByArea(checks: PostureCheck[]): Map<string, PostureCheck[]> {
 
 export function PosturePanel({
   checks,
+  score,
   status,
   operationalProfile,
   generatedAt,
   isLoading,
   error,
 }: PosturePanelProps): React.JSX.Element {
-  const groups = groupByArea(checks);
+  const [openOnly, setOpenOnly] = useState(false);
+  const open = checks.filter((c) => c.status !== "ok");
+  const groups = groupByArea(openOnly ? open : checks);
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <h3 className="text-sm font-semibold text-foreground">
+        <h2 className="text-sm font-semibold text-foreground">
           {translate("posturePanel.title")}{" "}
           <span className="font-normal text-muted-foreground">
             ({checks.length})
           </span>
-        </h3>
+        </h2>
         {status && <StatusBadge status={status} />}
         {operationalProfile && (
           <span className="text-xs text-muted-foreground">
             {translate("posturePanel.profile", { value: operationalProfile })}
           </span>
         )}
-        {error && <span className="text-xs text-danger">{error}</span>}
+        {error && <span role="alert" className="text-xs text-danger">{error}</span>}
       </div>
+
+      {score != null && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-card p-4 shadow-sm">
+          <div>
+            <p className="text-3xl font-semibold tabular-nums text-foreground">
+              {score}
+              <span className="text-base font-normal text-muted-foreground">/100</span>
+            </p>
+            <p className="text-xs text-muted-foreground">{translate("posturePanel.scoreLabel")}</p>
+          </div>
+          {open.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{translate("posturePanel.allPassing")}</p>
+          ) : (
+            <Button variant="outline" aria-pressed={openOnly} onClick={() => setOpenOnly((o) => !o)}>
+              {openOnly
+                ? translate("posturePanel.showAll")
+                : translate("posturePanel.showOpen", { count: open.length })}
+            </Button>
+          )}
+        </div>
+      )}
 
       {isLoading && checks.length === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">
@@ -151,7 +179,19 @@ function AreaRows({
             <StatusBadge status={check.status} />
           </td>
           <td className="px-3 py-2 font-mono text-foreground">{check.id}</td>
-          <td className="px-3 py-2 text-muted-foreground">{check.message}</td>
+          <td className="px-3 py-2 text-muted-foreground">
+            {check.message}{" "}
+            {check.status !== "ok" && (
+              <a
+                href={postureCheckDocUrl(check.id)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="whitespace-nowrap text-accent underline"
+              >
+                {translate("posturePanel.docLink", { check: check.id })}
+              </a>
+            )}
+          </td>
         </tr>
       ))}
     </>

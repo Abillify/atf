@@ -16,6 +16,7 @@ import { useQuery } from "@tanstack/react-query";
 import { backendUrl } from "../../../lib/backend-url";
 import { authFetch } from "../../../lib/auth-fetch";
 import { translate } from "../../../lib/i18n";
+import { PageShell } from "../../../components/PageShell";
 
 interface GuardrailSection {
   enabled?: boolean;
@@ -96,11 +97,7 @@ export default function GuardrailsPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-screen-2xl p-4 sm:p-6">
-      <h1 className="mb-4 text-xl font-semibold text-foreground">
-        {translate("guardrails.guardrailPolicy")}
-      </h1>
-
+    <PageShell page="/guardrails" title={translate("guardrails.guardrailPolicy")}>
       {isLoading && (
         <div
           className="flex items-center gap-2 text-sm text-muted-foreground"
@@ -149,6 +146,6 @@ export default function GuardrailsPage() {
           </div>
         ))}
       </div>
-    </div>
+    </PageShell>
   );
 }

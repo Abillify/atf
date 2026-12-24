@@ -19,7 +19,7 @@ export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
 const variantClasses: Record<BadgeVariant, string> = {
   default: "bg-accent text-accent-foreground",
   secondary: "bg-secondary text-secondary-foreground",
-  destructive: "bg-destructive text-destructive-foreground",
+  destructive: "border border-danger-border bg-danger-soft text-danger",
   outline: "border border-border bg-transparent text-foreground",
   // Labels are 12px, so the text needs body-text contrast. A translucent
   // `*-solid/20` fill is not an approved surface (UI-STYLE-GUIDE.md §3) and
