@@ -26,6 +26,12 @@ releases:
   compared the names literally: the document was deleted in Search while its content stayed in
   Extract. References that differ only in Unicode composition were affected too. To clean up after
   earlier deletes, send `POST /v1/erasure` with `scope: "reference"` and the affected references.
+- **Search**: without `X-Collection`, `/search`, `/v2/search`, `/v2/retrieve`, `/delete`, `/ingest`,
+  `/ingest-batch` and `/ingest-stream` work on `DEFAULT_COLLECTION`, and `/ingest-file` passes it to
+  Extract. They always used `documents`, while the access check tested `DEFAULT_COLLECTION`: the
+  request was checked against one collection and carried out on another. Installations that leave
+  `DEFAULT_COLLECTION` unset see no change. If you set it and REST clients omit the header, their
+  earlier documents are in `documents`.
 
 ## [0.43.0] - 2026-12-24
 

@@ -37,6 +37,7 @@ import type { EmbeddingClient } from "../embedding-client.js";
 import type { Metadata } from "../metadata.js";
 import { getPrincipal } from "../request-principal.js";
 import { readHeader } from "../header-utils.js";
+import { requestCollection } from "./collection-access.js";
 import { clampQuery, DEFAULT_MAX_QUERY_CHARS } from "../query-limits.js";
 import type { PostgresClient, SearchFilter } from "../postgres-client.js";
 import { normalizePathPrefix } from "../postgres-client.js";
@@ -106,7 +107,7 @@ export function createRetrieveV2Handler(
         res.status(400).json({ error: "Request body must be a JSON object" });
         return;
       }
-      const collection = readHeader(req, "x-collection") || "documents";
+      const collection = requestCollection(req, res);
 
       let question: string;
       let questionTruncated = false;

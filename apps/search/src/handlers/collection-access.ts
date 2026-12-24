@@ -60,6 +60,20 @@ export const collectionFromQuery: CollectionResolver = (req) =>
 export const collectionFromParam: CollectionResolver = (req) =>
   (req.params as { name?: string })["name"] || undefined;
 
+/**
+ * The collection a handler works on: the one the access check resolved, so the
+ * check and the work can never name different collections. The header is only
+ * read when a handler runs without the middleware (unit tests).
+ */
+export function requestCollection(
+  req: Pick<Parameters<RequestHandler>[0], "headers">,
+  res: { locals: Record<string, unknown> },
+): string {
+  const resolved = res.locals["resolvedCollection"];
+  if (typeof resolved === "string" && resolved !== "") return resolved;
+  return readHeader(req, "x-collection") || "documents";
+}
+
 export function createCollectionAccessMiddleware(
   postgresClient: PostgresClient,
   resolve: CollectionResolver,

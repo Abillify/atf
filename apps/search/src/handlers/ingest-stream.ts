@@ -19,6 +19,7 @@ import type { EmbeddingClient } from "../embedding-client.js";
 import type { SparseEmbeddingClient } from "../sparse-embedding-client.js";
 import type { PostgresClient } from "../postgres-client.js";
 import { readHeader } from "../header-utils.js";
+import { requestCollection } from "./collection-access.js";
 import { normalizeMetadata, type Metadata } from "../metadata.js";
 import {
   buildJobsForBatch,
@@ -152,7 +153,7 @@ export function createIngestStreamHandler(
       const sharedMetadata: Metadata =
         (res.locals as { metadata?: Metadata }).metadata ?? {};
 
-      const parsed = parseIngestHeaders(req, defaults);
+      const parsed = parseIngestHeaders(req, defaults, requestCollection(req, res));
       if (parsed.validationError) {
         res.status(400).json({ error: parsed.validationError });
         return;

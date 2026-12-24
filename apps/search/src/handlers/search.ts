@@ -36,6 +36,7 @@ import {
   type SectionGroup,
 } from "../rerank-context.js";
 import { readHeader, parseBooleanHeader } from "../header-utils.js";
+import { requestCollection } from "./collection-access.js";
 import {
   parseExpandMode,
   parseBudgetChars,
@@ -220,7 +221,7 @@ export function createSearchHandler(
       }
 
       // 4. X-Collection
-      const collectionRaw = readHeader(req, "x-collection") || "documents";
+      const collectionRaw = requestCollection(req, res);
 
       // 5. X-Rerank
       const rerankFlag = parseRerankFlag(readHeader(req, "x-rerank"));

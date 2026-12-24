@@ -347,10 +347,11 @@ export interface ParsedIngestHeaders {
 export function parseIngestHeaders(
   req: Pick<IncomingMessage, "headers">,
   defaults: IngestDefaults,
+  /** The collection the access check resolved; the handlers always pass it. */
+  collectionRaw: string = readHeader(req, "x-collection") || "documents",
 ): ParsedIngestHeaders {
   const rawChunkSize = readHeader(req, "x-chunk-size");
   const rawChunkOverlap = readHeader(req, "x-chunk-overlap");
-  const collectionRaw = readHeader(req, "x-collection") || "documents";
   const versionMode =
     readHeader(req, "x-version-mode") === "version" ? "version" : "replace";
   const versionTag = readHeader(req, "x-version");
