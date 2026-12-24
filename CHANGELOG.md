@@ -18,6 +18,28 @@ releases:
 
 ## [Unreleased]
 
+## [0.42.1] - 2026-12-24
+
+### Compatible with
+
+This release runs beside ATF services on `0.42.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
+### Security
+
+- **Runtime** (PII vault, `PII_VAULT_SCOPE=messages+context`, ADR 0036): the name and e-mail address of
+  the signed-in user reached the model in clear text where a prompt fills them in
+  (`{{context.userName}}`, `{{context.userEmail}}`, name claims). They are now placeholders. This needs
+  a detector that finds names (`ner` or `remote`); with patterns only, just the address is replaced.
+
+### Fixed
+
+- **Runtime** (PII vault): the model is told what placeholders are. Since 0.41.2 names in tool results
+  are placeholders too, and models took them for an attack or an unreadable name and gave up.
+- **Runtime** (PII vault): users are found in tool results again, for example in a list of employees,
+  because their name is the same placeholder there as in the prompt.
+
 ## [0.42.0] - 2026-12-24
 
 ### Compatible with
@@ -4470,7 +4492,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.42.0...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.42.1...HEAD
+[0.42.1]: https://github.com/Abillify/atf/compare/v0.42.0...v0.42.1
 [0.42.0]: https://github.com/Abillify/atf/compare/v0.41.2...v0.42.0
 [0.41.2]: https://github.com/Abillify/atf/compare/v0.41.1...v0.41.2
 [0.41.1]: https://github.com/Abillify/atf/compare/v0.41.0...v0.41.1

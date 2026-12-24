@@ -40,6 +40,8 @@ import type { SecretCipher } from "./secret-cipher.js";
 import type { Logger } from "../observability/logger.js";
 import { findPiiMatches, nerOnlyTypes, type PiiType } from "./output-guardrails.js";
 import type { PiiDetectorResolver } from "./pii-detector.js";
+import { PII_PLACEHOLDER_NOTE, type PiiPromptScope } from "./pii-prompt-scope.js";
+import type { RequestContext } from "../types/monitoring.js";
 
 /** Tenant of a run that carries none, as in the replay and execution stores. */
 const DEFAULT_TENANT_ID = "default";
@@ -622,6 +624,12 @@ export interface PiiVaultConfig {
    * per occurrence. Never shared across executions.
    */
   consistentTokens?: boolean;
+  /**
+   * Whether the vault covers the text that enters the model context during a
+   * run (`PII_VAULT_SCOPE=messages+context`). Then the caller's own name and
+   * e-mail address are placeholders in prompts as well. Default false.
+   */
+  coversContext?: boolean;
 }
 
 /**
@@ -630,8 +638,14 @@ export interface PiiVaultConfig {
  * `createDetokenizeStream` are called on every chunk of the model's response
  * (egress) so the end user always sees their real data.
  */
-export interface PiiVault {
+export interface PiiVault extends PiiPromptScope {
   enabled: boolean;
+  /**
+   * Prepares a run before any of its text is tokenized: whether its flow uses
+   * the vault, and which placeholders stand for the caller's own data.
+   * Ends with {@link release}.
+   */
+  beginRun(flowId: string, ctx: RequestContext): void;
   /**
    * Tokenizes text and persists the mapping for `executionId`. Returns the
    * tokenized text. `flowId` (when supplied by the engine decorator) selects
@@ -701,6 +715,53 @@ const VALUE_TOKEN_CAP = 10_000;
 /** Bounded ring size for post-release action summaries (per replica). */
 const ACTION_SUMMARY_RING_SIZE = 500;
 
+/** The caller's own data in one run: value → placeholder, and back. */
+interface RunIdentity {
+  byValue: ReadonlyMap<string, { token: string; type: PiiType }>;
+  byToken: ReadonlyMap<string, string>;
+  /** Values looked for literally, whatever the detectors find. */
+  literals: readonly string[];
+}
+
+const NO_IDENTITY: RunIdentity = { byValue: new Map(), byToken: new Map(), literals: [] };
+
+/** Token claims that hold the caller's name. */
+const NAME_CLAIMS = ["name", "given_name", "family_name"] as const;
+
+/** Every whole-word occurrence of `value` in `text`. */
+function literalSpans(text: string, value: string): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = [];
+  const wordChar = /[\p{L}\p{N}_]/u;
+  for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + value.length)) {
+    const end = at + value.length;
+    if (!wordChar.test(text.charAt(at - 1)) && !wordChar.test(text.charAt(end))) {
+      spans.push({ start: at, end });
+    }
+  }
+  return spans;
+}
+
+/** Copies `value` with every string that `replace` knows exchanged. */
+function replaceLeaves(
+  value: unknown,
+  replace: (text: string) => string | undefined,
+  depth = 0,
+): unknown {
+  if (typeof value === "string") return replace(value) ?? value;
+  if (value === null || typeof value !== "object" || depth >= 8) return value;
+  if (Array.isArray(value)) return value.map((item) => replaceLeaves(item, replace, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, replaceLeaves(item, replace, depth + 1)]),
+  );
+}
+
+interface VaultSpan {
+  start: number;
+  end: number;
+  type: PiiType;
+  detector?: string;
+}
+
 class PiiVaultImpl implements PiiVault {
   readonly enabled = true;
   private readonly piiTypes: PiiType[] | undefined;
@@ -712,6 +773,11 @@ class PiiVaultImpl implements PiiVault {
   private readonly consistentTokens: boolean;
   /** executionId → (`type\0value` → token id); see {@link mintToken}. */
   private readonly valueTokens = new Map<string, Map<string, string>>();
+  private readonly coversContext: boolean;
+  /** Runs whose flow uses the vault, with the caller's data. */
+  private readonly runs = new Map<string, RunIdentity>();
+  /** Keys the caller's placeholders, so nobody outside can predict them. */
+  private readonly identityKey = crypto.randomBytes(32);
 
   constructor(
     private readonly store: PiiVaultStore,
@@ -721,6 +787,118 @@ class PiiVaultImpl implements PiiVault {
     this.detectorResolver = config.detectorResolver;
     this.typedTokens = config.typedTokens ?? true;
     this.consistentTokens = config.consistentTokens ?? true;
+    this.coversContext = config.coversContext ?? false;
+  }
+
+  beginRun(flowId: string, ctx: RequestContext): void {
+    const plan = this.detectorResolver?.resolve(flowId);
+    if (plan !== undefined && plan.registry.size() === 0) return;
+    if (!this.coversContext) {
+      this.runs.set(ctx.executionId, NO_IDENTITY);
+      return;
+    }
+    const types = plan?.piiTypes ?? this.piiTypes;
+    const covers = (type: PiiType): boolean =>
+      types === undefined || types.length === 0 || types.includes(type);
+    // Patterns do not find names. If nothing else runs, names in tool results
+    // stay readable, and a placeholder in the prompt would match none of them.
+    const findsNames = plan?.registry.listDetectors().some((name) => name !== "regex") ?? false;
+
+    const byValue = new Map<string, { token: string; type: PiiType }>();
+    const byToken = new Map<string, string>();
+    const literals: string[] = [];
+    const add = (value: unknown, type: PiiType): void => {
+      if (typeof value !== "string" || value.trim() === "" || byValue.has(value)) return;
+      if (!covers(type) || (type === "person" && !findsNames)) return;
+      const token = this.identityToken(ctx.clientId, type, value);
+      byValue.set(value, { token, type });
+      byToken.set(token, value);
+      // A single word may be an ordinary word ("Rose"), so only the detectors
+      // decide about it inside a text.
+      if (type === "email" || /\S\s+\S/.test(value)) literals.push(value);
+    };
+    add(ctx.userEmail, "email");
+    add(ctx.claims?.email, "email");
+    add(ctx.userName, "person");
+    for (const claim of NAME_CLAIMS) add(ctx.claims?.[claim], "person");
+    this.runs.set(ctx.executionId, { byValue, byToken, literals });
+  }
+
+  /**
+   * The placeholder id of the caller's own data. The same in every run of the
+   * caller, because it stands near the top of the system prompt and a changing
+   * id would defeat the provider's prompt cache on every turn. It is never
+   * stored: the value comes with each request.
+   */
+  private identityToken(tenantId: string | undefined, type: PiiType, value: string): string {
+    for (let round = 0; ; round++) {
+      const id = crypto
+        .createHmac("sha256", this.identityKey)
+        .update(JSON.stringify([tenantId ?? DEFAULT_TENANT_ID, type, value, round]))
+        .digest("hex")
+        .slice(0, 16);
+      // Same rule as in newTokenId().
+      if (!/[0-9]{4}/.test(id)) return id;
+    }
+  }
+
+  promptNote(executionId: string): string | undefined {
+    return this.runs.has(executionId) ? PII_PLACEHOLDER_NOTE : undefined;
+  }
+
+  promptContext(ctx: RequestContext): RequestContext {
+    const identity = this.runs.get(ctx.executionId);
+    if (identity === undefined || identity.byValue.size === 0) return ctx;
+    const replace = (text: string): string | undefined => {
+      const known = identity.byValue.get(text);
+      return known && piiPlaceholder(known.token, known.type, this.typedTokens);
+    };
+    const view: RequestContext = { ...ctx };
+    if (ctx.userName !== undefined) view.userName = replace(ctx.userName) ?? ctx.userName;
+    if (ctx.userEmail !== undefined) view.userEmail = replace(ctx.userEmail) ?? ctx.userEmail;
+    if (ctx.userId !== undefined) view.userId = replace(ctx.userId) ?? ctx.userId;
+    if (ctx.claims !== undefined) {
+      view.claims = replaceLeaves(ctx.claims, replace) as Record<string, unknown>;
+    }
+    return view;
+  }
+
+  /**
+   * Adds the caller's own name and address to the detected spans. Detectors
+   * miss names in bare lists, and then the caller could not be found in one. A
+   * detected span that reaches further than the known value is kept instead.
+   */
+  private withIdentitySpans(
+    executionId: string,
+    text: string,
+    matches: readonly VaultSpan[],
+  ): readonly VaultSpan[] {
+    const identity = this.runs.get(executionId);
+    if (identity === undefined || identity.literals.length === 0) return matches;
+    let spans = [...matches];
+    for (const value of identity.literals) {
+      const type = identity.byValue.get(value)?.type;
+      if (type === undefined) continue;
+      for (const { start, end } of literalSpans(text, value)) {
+        const overlapping = spans.filter((m) => m.start < end && m.end > start);
+        if (overlapping.some((m) => m.start < start || m.end > end)) continue;
+        spans = spans.filter((m) => !overlapping.includes(m));
+        spans.push({ start, end, type, detector: "identity" });
+      }
+    }
+    return spans.sort((a, b) => a.start - b.start);
+  }
+
+  /** The value behind a placeholder: the caller's own data, else the store. */
+  private async resolveToken(
+    executionId: string,
+    token: string,
+    tenantId: string | undefined,
+  ): Promise<string | undefined> {
+    return (
+      this.runs.get(executionId)?.byToken.get(token) ??
+      (await this.store.resolve(executionId, token, tenantId))
+    );
   }
 
   /** Merges a batch of tokenized entries into the execution's action summary. */
@@ -829,6 +1007,8 @@ class PiiVaultImpl implements PiiVault {
     type: PiiType,
     value: string,
   ): { token: string; fresh: boolean } {
+    const own = this.runs.get(executionId)?.byValue.get(value);
+    if (own !== undefined && own.type === type) return { token: own.token, fresh: false };
     if (!this.consistentTokens) return { token: newTokenId(), fresh: true };
     let byValue = this.valueTokens.get(executionId);
     if (byValue === undefined) {
@@ -857,13 +1037,9 @@ class PiiVaultImpl implements PiiVault {
     executionId: string,
     tenantId: string | undefined,
     text: string,
-    matches: ReadonlyArray<{
-      start: number;
-      end: number;
-      type: PiiType;
-      detector?: string;
-    }>,
+    detected: readonly VaultSpan[],
   ): Promise<string> {
+    const matches = this.withIdentitySpans(executionId, text, detected);
     if (matches.length === 0) return text; // ran, found nothing → pass through
 
     /** Every replaced occurrence — what the summary and the metric count. */
@@ -909,7 +1085,7 @@ class PiiVaultImpl implements PiiVault {
     const resolved = new Map<string, string>();
     await Promise.all(
       [...tokens].map(async (token) => {
-        const value = await this.store.resolve(executionId, token, tenantId);
+        const value = await this.resolveToken(executionId, token, tenantId);
         if (value !== undefined) resolved.set(token, value);
       }),
     );
@@ -932,7 +1108,7 @@ class PiiVaultImpl implements PiiVault {
       if (pending.length === 0) return;
       await Promise.all(
         pending.map(async (token) => {
-          cache.set(token, await this.store.resolve(executionId, token, tenantId));
+          cache.set(token, await this.resolveToken(executionId, token, tenantId));
         }),
       );
     };
@@ -959,6 +1135,7 @@ class PiiVaultImpl implements PiiVault {
 
   async release(executionId: string, tenantId?: string): Promise<void> {
     this.valueTokens.delete(executionId);
+    this.runs.delete(executionId);
     await this.store.clear(executionId, tenantId);
   }
 }

@@ -81,6 +81,7 @@ import {
   setPiiContextScope,
   setPiiToolBoundary,
 } from "./graph/pii-tool-boundary.js";
+import { setPiiPromptScope } from "./graph/pii-prompt-scope.js";
 import { issueTraceReceipts, withDecisionReceipts } from "./receipts/receipts-engine-decorator.js";
 import { DurableJobs } from "./durable/durable-jobs.js";
 import { journaledTools } from "./durable/journaled-tools.js";
@@ -445,6 +446,9 @@ if (import.meta.main) {
       ? createPiiContextScope(piiVault)
       : undefined,
   );
+  // Nodes explain the placeholders to the model and fill prompts from a context
+  // without the caller's name and address.
+  setPiiPromptScope(piiVault);
   if (piiVault === undefined && config.piiVaultScope === "messages+context") {
     logger.warn(
       "PII_VAULT_SCOPE=messages+context is set but PII_VAULT_ENABLED is not — no effect",

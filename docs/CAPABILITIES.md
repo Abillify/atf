@@ -659,6 +659,9 @@ for their data. Only the request-scoped mapping is stored, encrypted, for restor
   checks. Approval prompts, audit records, debug traces, the tool journal and receipts keep the
   placeholder form. A listed tool and whatever it talks to receive personal data, so the list is
   the security boundary; it is empty by default.
+- **Explained to the model.** `llm` nodes, classifiers and the harness planner of a flow that uses
+  the vault are told what placeholders are and how to pass them on, so a prompt of yours does not
+  have to.
 - **Tool results and retrieved content.** With `PII_VAULT_SCOPE=messages+context` the vault also
   tokenizes tool results (LLM tool loop and `tool` nodes) and the chunks a `retrieval` node
   injects, after the injection scan and citation registration and before the text enters the
@@ -683,6 +686,10 @@ the security value of the control depends on knowing which paths it does not cov
 - **Tokenized: tool arguments, unless the tool is listed.** A tool call is built from the model's
   output, which only contains placeholders, so arguments reach a tool tokenized — except for the
   tools in `PII_VAULT_DETOKENIZE_TOOLS` (`apps/runtime/src/graph/pii-tool-boundary.ts`).
+- **System prompts: only the caller's own data.** With `PII_VAULT_SCOPE=messages+context` and a
+  detector that finds names (`ner`, `remote`), the caller's name and e-mail address are filled into
+  prompts (`{{context.userName}}`, `{{context.userEmail}}`, name claims) as placeholders. Everything
+  else you write into a prompt reaches the provider as written.
 - **Tool results and retrieved content: only with `PII_VAULT_SCOPE=messages+context`.** With the
   default scope a tool's return value re-enters the model context as a `role: "tool"` message
   without passing through the vault, and retrieval chunks reach the provider as stored. In that
