@@ -34,7 +34,8 @@ versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBI
   was always so in images built from `dist`, which lacked the worker; the published images run the source
   and do contain it. Plugins now run only in the worker; one that cannot be loaded there is skipped
   with an error. Check the startup log after the upgrade: a plugin that exports `register()` does not
-  work in the sandbox and is no longer loaded.
+  work in the sandbox and is no longer loaded. Advisory
+  [atf-2026-0008](security/advisories/atf-2026-0008.json), CVSS 7.9 (high).
 
 ### Added
 
