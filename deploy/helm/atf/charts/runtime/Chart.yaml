@@ -2,8 +2,8 @@ apiVersion: v2
 name: runtime
 description: ATF Runtime - flow execution engine.
 type: application
-version: 0.44.0
-appVersion: "0.44.0"
+version: 0.45.0
+appVersion: "0.45.0"
 dependencies:
   - name: atf-common
-    version: 0.44.0
+    version: 0.45.0
