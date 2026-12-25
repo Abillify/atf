@@ -21,7 +21,8 @@ export interface EvalRunRecord {
 
 export interface EvalRunHistory {
   record(input: Omit<EvalRunRecord, "id" | "recordedAt">): Promise<EvalRunRecord>;
-  listRecent(limit?: number): Promise<EvalRunRecord[]>;
+  /** Newest first; with `name` only the runs of that dataset or flow. */
+  listRecent(limit?: number, name?: string): Promise<EvalRunRecord[]>;
   latestFor(name: string): Promise<EvalRunRecord | undefined>;
 }
 
@@ -52,8 +53,10 @@ export class InMemoryEvalRunHistory implements EvalRunHistory {
     return record;
   }
 
-  async listRecent(limit?: number): Promise<EvalRunRecord[]> {
-    return this.records.slice(0, clampLimit(limit));
+  async listRecent(limit?: number, name?: string): Promise<EvalRunRecord[]> {
+    return this.records
+      .filter((record) => name === undefined || record.name === name)
+      .slice(0, clampLimit(limit));
   }
 
   async latestFor(name: string): Promise<EvalRunRecord | undefined> {
@@ -131,20 +134,20 @@ export class PostgresEvalRunHistory implements EvalRunHistory {
     return record;
   }
 
-  async listRecent(limit?: number): Promise<EvalRunRecord[]> {
+  async listRecent(limit?: number, name?: string): Promise<EvalRunRecord[]> {
     const count = clampLimit(limit);
     try {
       const rows = await this.database.withOperator((database) =>
         database.query<EvalRunRow>(
           `SELECT id, name, source, kind, dataset_id, dataset_version, collection,
                   parameters, retrieval_report, recorded_at, report FROM eval_runs
-           ORDER BY recorded_at DESC LIMIT $1`,
-          [count],
+           WHERE $2::text IS NULL OR name = $2 ORDER BY recorded_at DESC LIMIT $1`,
+          [count, name ?? null],
         ),
       );
       const byId = new Map<string, EvalRunRecord>();
       for (const record of rows.map(rowToRecord)) byId.set(record.id, record);
-      for (const record of await this.mirror.listRecent(count)) byId.set(record.id, record);
+      for (const record of await this.mirror.listRecent(count, name)) byId.set(record.id, record);
       return [...byId.values()]
         .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))
         .slice(0, count);
@@ -152,7 +155,7 @@ export class PostgresEvalRunHistory implements EvalRunHistory {
       this.logger?.warn("Eval run history query failed; serving in-memory mirror", {
         error: error instanceof Error ? error.message : String(error),
       });
-      return this.mirror.listRecent(limit);
+      return this.mirror.listRecent(limit, name);
     }
   }
 

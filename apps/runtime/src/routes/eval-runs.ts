@@ -12,7 +12,7 @@
  * exist as CI job output — invisible to the running deployment.
  *
  *   POST /admin/eval/runs         — record a completed eval report [operator]
- *   GET  /admin/eval/runs         — list recent recorded runs        [viewer]
+ *   GET  /admin/eval/runs         — list recent recorded runs, `?name=` for one dataset or flow [viewer]
  *
  * No `any` at module boundaries.
  */
@@ -384,7 +384,11 @@ export function createEvalRunsRouter(deps: EvalRunsRouterDeps): Hono {
     if (!r.ok) return unauthorized(ctx);
 
     const rawLimit = Number.parseInt(ctx.req.query("limit") ?? "50", 10);
-    const runs = await history.listRecent(Number.isFinite(rawLimit) ? rawLimit : undefined);
+    const name = ctx.req.query("name");
+    const runs = await history.listRecent(
+      Number.isFinite(rawLimit) ? rawLimit : undefined,
+      name === undefined || name === "" ? undefined : name,
+    );
     return ctx.json({ runs });
   });
 

@@ -8,6 +8,7 @@
 import { describe, it, expect } from "bun:test";
 import { Hono } from "hono";
 import { createEvalRouter } from "../eval.js";
+import { createOperatorAuthorizer } from "../../middleware/operator-rbac.js";
 import { createEvalCaseStore } from "../../eval/eval-case-store.js";
 
 function buildApp() {
@@ -66,6 +67,42 @@ describe("eval case API", () => {
     const body = (await res.json()) as { missingFields: string[] };
     expect(body.missingFields).toContain("expected");
     expect(body.missingFields).toContain("tenantId");
+  });
+
+  it("accepts checks instead of an expected answer and keeps them", async () => {
+    const app = buildApp();
+    const assert = [{ type: "toolCalled", name: "crm/search" }];
+    const add = await app.request(
+      "/eval/cases",
+      json({ flowId: "task", prompt: "Find ACME", tenantId: "t", assert }),
+    );
+    expect(add.status).toBe(201);
+    const { cases } = (await (await app.request("/eval/cases")).json()) as { cases: unknown[] };
+    expect(cases[0]).toMatchObject({ prompt: "Find ACME", assert });
+  });
+
+  it("rejects an unknown check, and an empty list does not replace the answer", async () => {
+    const app = buildApp();
+    const post = (assert: unknown) =>
+      app.request("/eval/cases", json({ flowId: "task", prompt: "x", tenantId: "t", assert }));
+    expect((await post([{ type: "guess" }])).status).toBe(400);
+    expect((await post([])).status).toBe(400);
+  });
+
+  it("enters the verified identity as author, whatever the client says", async () => {
+    const app = createEvalRouter({
+      store: createEvalCaseStore(),
+      operatorAuth: createOperatorAuthorizer({
+        authRequired: true,
+        tokens: [{ token: "t", role: "operator", name: "ada" }],
+      }),
+    });
+    const res = await app.request("/eval/cases", {
+      method: "POST",
+      headers: { Authorization: "Bearer t" },
+      body: JSON.stringify({ flowId: "f", prompt: "x", expected: "y", tenantId: "t", createdBy: "operator" }),
+    });
+    expect(((await res.json()) as { case: { createdBy: string } }).case.createdBy).toBe("ada");
   });
 
   it("deletes a case", async () => {

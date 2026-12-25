@@ -7,7 +7,8 @@
  * CRUD over the Studio "Save as Eval Case" dataset (Req. 16), backed by
  * {@link EvalCaseStore}. Creation validates via
  * {@link validateStudioEvalCase} (Req. 16.3) — a case missing required fields
- * (expected output, etc.) is rejected with the list of missing fields.
+ * is rejected with the list of missing fields. A case needs an expected answer,
+ * structured checks (`assert`), or both.
  *
  *   GET    /eval/cases      — list cases (newest first)
  *   POST   /eval/cases      — add a case (validated)
@@ -17,6 +18,7 @@
  */
 
 import { Hono } from "hono";
+import { parseTaskAssertions } from "../eval/assertion-schema.js";
 import type { EvalCaseStore } from "../eval/eval-case-store.js";
 import {
   buildStudioEvalCase,
@@ -87,10 +89,15 @@ export function createEvalRouter(deps: EvalRouterDeps): Hono {
       );
     }
 
-    const createdBy = r.actor?.name ?? "operator";
+    const parsed = parseTaskAssertions(body.assert);
+    if (!parsed.ok) {
+      return ctx.json({ error: { message: parsed.message, type: "invalid_request_error" } }, 400);
+    }
     const candidate: Partial<StudioEvalCase> = {
       ...body,
-      createdBy: body.createdBy ?? createdBy,
+      assert: parsed.assertions,
+      // The verified identity wins: an erasure finds the cases of a person by it.
+      createdBy: r.actor?.name ?? body.createdBy ?? "operator",
     };
     const validation = validateStudioEvalCase(candidate);
     if (!validation.valid) {
@@ -128,6 +135,7 @@ export function createEvalRouter(deps: EvalRouterDeps): Hono {
       flowId: candidate.flowId,
       prompt: candidate.prompt,
       expected: candidate.expected,
+      ...(parsed.assertions.length > 0 ? { assert: parsed.assertions } : {}),
       actual: candidate.actual,
       createdBy: candidate.createdBy,
       tenantId: candidate.tenantId,

@@ -34,7 +34,7 @@ function setup(history: Pick<EvalRunHistory, "record"> & Partial<EvalRunHistory>
       await Bun.sleep(1);
     }
   };
-  return { start, finished };
+  return { start, finished, app };
 }
 
 describe("eval matrix results in the eval run history", () => {
@@ -58,6 +58,16 @@ describe("eval matrix results in the eval run history", () => {
   test("a history that cannot be written does not fail the run", async () => {
     const { start, finished } = setup({ record: async () => { throw new Error("no database"); } });
     expect((await finished(await start({ record: true, flows: ["a"] }))).status).toBe("completed");
+  });
+
+  test("the history can be read for one flow", async () => {
+    const history = new InMemoryEvalRunHistory();
+    const { start, finished, app } = setup(history);
+    await finished(await start({ record: true }));
+    const read = async (query: string) =>
+      ((await (await app.request(`/admin/eval/runs${query}`)).json()) as { runs: Array<{ name: string }> }).runs.map((r) => r.name);
+    expect(await read("?name=b")).toEqual(["b"]);
+    expect(await read("")).toHaveLength(2);
   });
 
   test("record must be a boolean", async () => {

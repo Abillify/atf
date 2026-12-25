@@ -909,7 +909,7 @@ provider.
 
 - **Evaluation runs.** Datasets, automated judge scoring, and matrix runs across model and
   prompt variants, suitable for use as a regression gate in CI. Eval cases can be collected from
-  Studio test runs, each with a reference answer, and removed again (`DELETE /eval/cases/:id`). They are stored in
+  Studio test runs, each with a reference answer, structured checks (`assert`, for example that a tool is called), or both, and removed again (`DELETE /eval/cases/:id`). They are stored in
   PostgreSQL (`eval_cases`); without `DATABASE_URL` they last until the restart.
 - **Structured eval assertions.** Eval cases and matrix tasks accept `contains`, `regex`,
   `jsonPath` (restricted `$.a.b[0]` syntax), `toolCalled` (min/max, `server/tool` or bare
