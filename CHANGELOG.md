@@ -18,6 +18,16 @@ releases:
 
 ## [Unreleased]
 
+### Changed
+
+- **Docs**: [STABILITY.md](docs/STABILITY.md) decides what 1.0.0 covers. Of the 52 experimental features, seven are
+  planned as stable, each with the point that is still open; the other 45 ship as preview and may change in a
+  minor release. The model cascade, the LLM query decomposition and the SharePoint source of the Outpost are no
+  longer candidates for removal.
+- **Docs**: a feature becomes stable after at least eight weeks in production and two minor releases; until now two
+  minor releases were enough. Experimental features are reviewed once a year instead of being removed after four
+  minor releases without use.
+
 ## [0.46.0] - 2026-12-25
 
 ### Compatible with
