@@ -18,6 +18,14 @@ releases:
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-25
+
+### Compatible with
+
+This release runs beside ATF services on `0.46.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
 ### Added
 
 - **Control**: a test case can check what an agent does, not only what it answers: a tool is or is not called,
