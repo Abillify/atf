@@ -117,6 +117,15 @@ describe("status tokens keep AA contrast on their own surfaces", () => {
     }
   }
 
+  for (const [themeName, vars] of THEMES) {
+    it(`${themeName}: text-accent clears ${AA}:1 on background and card`, () => {
+      const text = hslTriplet(token(vars, "--accent-text"));
+      for (const surface of ["--background", "--card"]) {
+        expect(contrast(text, hslTriplet(token(vars, surface))), surface).toBeGreaterThanOrEqual(AA);
+      }
+    });
+  }
+
   it("every status token is an HSL triplet, never a raw color", () => {
     // Components must be able to wrap these in hsl(); a hex/rgb value would
     // break the Tailwind mapping and (historically) render as `none`.

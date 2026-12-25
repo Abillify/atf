@@ -5,16 +5,18 @@
 /**
  * /flows — Flows consolidated (Req. 9.1, 9.2, 9.3, 9.9, 12.3).
  *
- * Two tabs: "Registry" (the flow registry; Edit/Inspect open the flow in
+ * Three tabs: "Registry" (the flow registry; Edit/Inspect open the flow in
  * /studio) and "Diff" (the Flow Diff Viewer formerly at /flow-diff, which now
- * redirects here). Deep-link: /flows?tab=diff opens the Diff tab directly.
+ * redirects here). "Release check" (passport, draft
+ * compatibility, simulation). Deep-link: /flows?tab=diff, /flows?tab=release.
  */
 
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
 import { useAuth } from "../../../lib/auth/useAuth";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../../lib/ui";
 import { translate } from "../../../lib/i18n";
+import { useTabParam } from "../../../hooks/useTabParam";
+import { PageShell } from "../../../components/PageShell";
 
 // Flow registry — editing happens in Studio; loaded client-side only (Req. 12.3).
 const FlowsTab = dynamic(
@@ -29,27 +31,25 @@ const FlowDiffTab = dynamic(
   { ssr: false },
 );
 
-type FlowsPageTab = "registry" | "diff";
+const FlowReleasePanel = dynamic(
+  () => import("../../../components/FlowReleasePanel").then((m) => m.FlowReleasePanel),
+  { ssr: false },
+);
+
+const TABS = ["registry", "diff", "release"] as const;
 
 export default function FlowsPage() {
   const { token, ready } = useAuth();
   const tokenOpt = token ?? undefined;
-  const [tab, setTab] = useState<FlowsPageTab>("registry");
-
-  // Deep-link support: /flows?tab=diff opens the Diff tab (used by the
-  // /flow-diff redirect, Req. 9.9).
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const param = new URLSearchParams(window.location.search).get("tab");
-    if (param === "diff") setTab("diff");
-  }, []);
+  const [tab, setTab] = useTabParam(TABS);
 
   return (
-    <div className="h-full overflow-hidden p-4 sm:p-6">
-      <Tabs value={tab} onValueChange={(v) => setTab(v as FlowsPageTab)}>
+    <PageShell page="/flows">
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="mb-4">
           <TabsTrigger value="registry">{translate("flows.registry")}</TabsTrigger>
           <TabsTrigger value="diff">{translate("flows.diff")}</TabsTrigger>
+          <TabsTrigger value="release">{translate("flows.release")}</TabsTrigger>
         </TabsList>
         {/* Panels are wrapped in TabsContent so the tabs expose real
             role="tabpanel" targets (valid aria-controls); the heavy, code-split
@@ -65,7 +65,10 @@ export default function FlowsPage() {
         <TabsContent value="diff">
           {tab === "diff" && <FlowDiffTab />}
         </TabsContent>
+        <TabsContent value="release">
+          {tab === "release" && <FlowReleasePanel />}
+        </TabsContent>
       </Tabs>
-    </div>
+    </PageShell>
   );
 }

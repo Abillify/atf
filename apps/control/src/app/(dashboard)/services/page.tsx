@@ -34,6 +34,7 @@ import { backendUrl } from "../../../lib/backend-url";
 import { translate, type MessageKey } from "../../../lib/i18n";
 import { safeExternalHref } from "../../../lib/safe-navigation";
 import { Badge, Card, EmptyState, SkeletonBlock } from "../../../lib/ui";
+import { PageShell } from "../../../components/PageShell";
 
 /** How often the inventory refreshes — service status is a watch surface. */
 const REFRESH_INTERVAL_MS = 30_000;
@@ -98,16 +99,11 @@ export default function ServicesPage(): React.JSX.Element {
   });
 
   return (
-    <section className="flex flex-col gap-4" aria-labelledby="services-heading">
-      <header>
-        <h1 id="services-heading" className="text-2xl font-semibold tracking-tight">
-          {translate("services.title")}
-        </h1>
-        <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          {translate("services.subtitle")}
-        </p>
-      </header>
-
+    <PageShell
+      page="/services"
+      title={translate("services.title")}
+      description={translate("services.subtitle")}
+    >
       {query.isPending ? (
         <Card>
           <div aria-busy="true">
@@ -129,7 +125,7 @@ export default function ServicesPage(): React.JSX.Element {
           <McpStatusCard servers={query.data.mcp ?? []} />
         </>
       )}
-    </section>
+    </PageShell>
   );
 }
 

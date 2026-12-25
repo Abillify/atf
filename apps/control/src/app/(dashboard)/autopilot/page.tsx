@@ -13,6 +13,7 @@ import dynamic from "next/dynamic";
 import { useAuth } from "../../../lib/auth/useAuth";
 import { useFlows } from "../../../hooks/useFlows";
 import { translate } from "../../../lib/i18n";
+import { PageShell } from "../../../components/PageShell";
 
 const AutopilotPanel = dynamic(
   () =>
@@ -28,16 +29,12 @@ export default function AutopilotPage() {
   });
 
   return (
-    <div className="p-4 sm:p-6 max-w-2xl">
-      <div className="mb-4">
-        <h1 className="text-lg font-semibold text-foreground">
-          {translate("autopilot.continuousSafetyQualityAutopilot")}
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          {translate("autopilot.closedFeedbackLoopRedTeam")}
-        </p>
-      </div>
+    <PageShell
+      page="/autopilot"
+      title={translate("autopilot.continuousSafetyQualityAutopilot")}
+      description={translate("autopilot.closedFeedbackLoopRedTeam")}
+    >
       <AutopilotPanel limit={30} flows={flows.map((f) => ({ id: f.id, name: f.name }))} />
-    </div>
+    </PageShell>
   );
 }

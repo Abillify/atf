@@ -1643,6 +1643,7 @@ if (import.meta.main) {
   });
   const { optimizerScheduler, triggerScheduler } =
     await registerManagementRoutes({
+      ...(agentSessions !== undefined ? { agentSessions } : {}),
       ...(peerVersions !== undefined
         ? { peerVersions: () => peerVersions.report() }
         : {}),

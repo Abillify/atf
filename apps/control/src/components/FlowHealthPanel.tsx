@@ -108,12 +108,12 @@ export function FlowHealthPanel({
   return (
     <section className="space-y-4">
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-foreground">
+        <h2 className="text-sm font-semibold text-foreground">
           {translate("flowHealthPanel.title")}{" "}
           <span className="font-normal text-muted-foreground">
             ({flows.length})
           </span>
-        </h3>
+        </h2>
         {error && <span className="text-xs text-danger">{error}</span>}
       </div>
 

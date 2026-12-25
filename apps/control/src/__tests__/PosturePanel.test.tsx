@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, test, expect } from "vitest";
 import { PosturePanel } from "../components/PosturePanel";
+import { postureCheckDocUrl } from "../lib/posture-doc-links";
 import type { PostureCheck } from "../types/posture";
 
 const check = (over: Partial<PostureCheck> = {}): PostureCheck => ({
@@ -119,5 +120,37 @@ describe("PosturePanel", () => {
     expect(
       screen.getByText(/Governance controls active right now, grouped by area/),
     ).toBeInTheDocument();
+  });
+
+  test("shows the score, links docs for open checks and filters to them", () => {
+    render(
+      <PosturePanel
+        score={62}
+        checks={[check(), check({ id: "auth_mode", area: "auth", status: "fail", message: "Off." })]}
+      />,
+    );
+    expect(screen.getByText("62")).toBeInTheDocument();
+    const links = screen.getAllByRole("link", { name: /Docs: / });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute("href", postureCheckDocUrl("auth_mode"));
+    expect(links[0]).toHaveAttribute("rel", "noopener noreferrer");
+
+    fireEvent.click(screen.getByRole("button", { name: "Show only open checks (1)" }));
+    expect(screen.queryByText("evidence_key")).not.toBeInTheDocument();
+    expect(screen.getByText("auth_mode")).toBeInTheDocument();
+  });
+
+  test("an all-passing report says so and offers no filter", () => {
+    render(<PosturePanel score={100} checks={[check()]} />);
+    expect(screen.getByText(/All governance checks pass/)).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+});
+
+describe("postureCheckDocUrl", () => {
+  test("derives the anchor from the check id", () => {
+    expect(postureCheckDocUrl("evidence_key")).toBe(
+      "https://github.com/Abillify/atf/blob/main/docs/CAPABILITIES.md#check-evidence_key",
+    );
   });
 });

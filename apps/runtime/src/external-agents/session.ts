@@ -82,6 +82,32 @@ export interface SessionView {
   receipt_id?: string;
 }
 
+/** What an operator sees of a session: whose it is, on top of the owner's view. */
+export interface AdminSessionView extends SessionView {
+  owner: string;
+  tenant?: string;
+}
+
+/** One action without its arguments and result; those are in the receipts. */
+export interface ActionView {
+  id: string;
+  tool: string;
+  started_at: string;
+  finished_at?: string;
+  /** `stopped`: it had no result yet when the session ended. */
+  outcome: "pending" | "stopped" | "success" | "error" | "refused";
+}
+
+export interface ProfileView {
+  id: string;
+  description?: string;
+  tools: string[];
+  requires_approval: string[];
+  required_scopes: string[];
+  workspace: boolean;
+  caps: AgentProfile["caps"];
+}
+
 export interface AgentTool {
   name: string;
   description: string;
@@ -274,6 +300,60 @@ export class AgentSessions {
     this.end(session, "closed");
     await session.receipt;
     return this.view(session);
+  }
+
+  // Operator access. The caller's permission is checked by the admin routes; a
+  // `tenant` limits it to the sessions of that tenant.
+
+  profileViews(): ProfileView[] {
+    return [...this.profiles.values()].map((p) => ({
+      id: p.id,
+      ...(p.description !== undefined ? { description: p.description } : {}),
+      tools: p.tools,
+      requires_approval: p.requiresApproval,
+      required_scopes: p.requiredScopes,
+      workspace: p.workspace !== undefined,
+      caps: p.caps,
+    }));
+  }
+
+  listAll(tenant?: string): AdminSessionView[] {
+    this.sweep();
+    return [...this.sessions.values()]
+      .filter((s) => tenant === undefined || s.ctx.clientId === tenant)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((s) => this.adminView(s));
+  }
+
+  inspect(id: string, tenant?: string): AdminSessionView & { action_log: ActionView[] } {
+    const session = this.findAny(id, tenant);
+    return {
+      ...this.adminView(session),
+      action_log: session.actions.map((a) => ({
+        id: a.id,
+        tool: a.tool,
+        started_at: a.startedAt,
+        ...(a.finishedAt !== undefined ? { finished_at: a.finishedAt } : {}),
+        outcome:
+          a.result === undefined
+            ? session.ended !== undefined
+              ? "stopped"
+              : "pending"
+            : a.result.refused === true
+              ? "refused"
+              : a.result.isError
+                ? "error"
+                : "success",
+      })),
+    };
+  }
+
+  async terminate(id: string, tenant?: string): Promise<AdminSessionView> {
+    const session = this.findAny(id, tenant);
+    if (session.ended !== undefined) throw new AgentSessionError(409, "The session has ended.");
+    this.end(session, "closed", "ended by an operator");
+    await session.receipt;
+    return this.adminView(session);
   }
 
   /** The tools of the session, as the agent sees them. `ctx` is the current caller. */
@@ -559,6 +639,16 @@ export class AgentSessions {
     return session;
   }
 
+  private findAny(id: string, tenant: string | undefined): Session {
+    this.sweep();
+    const session = this.sessions.get(id);
+    // Another tenant's session does not exist for this operator.
+    if (session === undefined || (tenant !== undefined && session.ctx.clientId !== tenant)) {
+      throw new AgentSessionError(404, "Session not found.");
+    }
+    return session;
+  }
+
   private findOpen(id: string, owner: string): Session {
     const session = this.find(id, owner);
     if (session.ended !== undefined) throw new AgentSessionError(409, "The session has ended.");
@@ -632,6 +722,14 @@ export class AgentSessions {
     };
   }
 
+  private adminView(s: Session): AdminSessionView {
+    return {
+      ...this.view(s),
+      owner: s.ctx.userName ?? s.ctx.userEmail ?? ownerId(s),
+      ...(s.ctx.clientId !== undefined ? { tenant: s.ctx.clientId } : {}),
+    };
+  }
+
   private record(
     s: Session,
     action: string,
@@ -639,7 +737,7 @@ export class AgentSessions {
     details: Record<string, unknown> = {},
   ): void {
     this.deps.auditLog?.record({
-      actor: s.ctx.userId ?? s.ctx.clientId ?? createHash("sha256").update(s.owner).digest("hex").slice(0, 16),
+      actor: ownerId(s),
       action,
       target: `agent/${s.profile.id}`,
       outcome,
@@ -650,6 +748,11 @@ export class AgentSessions {
       outcome,
     });
   }
+}
+
+/** A stable name for the owner that never contains their credential. */
+function ownerId(s: Session): string {
+  return s.ctx.userId ?? s.ctx.clientId ?? createHash("sha256").update(s.owner).digest("hex").slice(0, 16);
 }
 
 /** The trace the receipts of a session are built from: one node per action. */

@@ -22,6 +22,7 @@ import { backendUrl } from "../../../lib/backend-url";
 import { authFetch } from "../../../lib/auth-fetch";
 import { Badge, Button, } from "../../../lib/ui";
 import { translate } from "../../../lib/i18n";
+import { PageShell } from "../../../components/PageShell";
 
 // ---------------------------------------------------------------------------
 // Types (mirrors GET /triggers response from src/routes/triggers.ts)
@@ -177,20 +178,20 @@ export default function TriggersPage() {
     typeof window !== "undefined" ? `${window.location.protocol}//${window.location.host}` : "<base-url>";
 
   return (
-    <div className="mx-auto w-full max-w-screen-xl p-4 sm:p-6 space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold text-foreground">{translate("triggers.webhookTriggers")}</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            {translate("triggers.flowsWithA")} <code className="font-mono text-xs">trigger</code> {translate("triggers.nodeInWebhookModePOST")} <code className="font-mono text-xs">{endpointBase}/triggers/:flowId</code> {translate("triggers.toFireThem")}
-          </p>
-        </div>
+    <PageShell
+      page="/triggers"
+      title={translate("triggers.webhookTriggers")}
+      description={
+        <>
+          {translate("triggers.flowsWithA")} <code className="font-mono text-xs">trigger</code> {translate("triggers.nodeInWebhookModePOST")} <code className="font-mono text-xs">{endpointBase}/triggers/:flowId</code> {translate("triggers.toFireThem")}
+        </>
+      }
+      actions={
         <Button variant="secondary" size="sm" onClick={() => void fetchTriggers()} disabled={loading}>
           {loading ? translate("triggers.loading") : translate("triggers.refresh")}
         </Button>
-      </div>
-
+      }
+    >
       {error && (
         <div role="alert" className="rounded border border-danger-border bg-danger-soft px-4 py-2 text-sm text-danger">
           {error}
@@ -248,6 +249,6 @@ export default function TriggersPage() {
           </div>
         ))}
       </div>
-    </div>
+    </PageShell>
   );
 }

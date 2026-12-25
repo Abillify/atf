@@ -13,6 +13,7 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, test, expect, vi, afterEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ReceiptsPanel } from "../components/ReceiptsPanel";
+import { ToastProvider } from "../lib/ui";
 import type {
   InclusionCheck,
   ReceiptListItem,
@@ -33,6 +34,8 @@ vi.mock("../lib/receipt-verify", async (importOriginal) => {
     downloadAllReceipts: vi.fn(),
   };
 });
+
+vi.mock("../lib/auth/useAuth", () => ({ useAuth: () => ({ token: undefined }) }));
 
 import * as rv from "../lib/receipt-verify";
 
@@ -65,7 +68,9 @@ function renderPanel(ui: React.ReactElement) {
     defaultOptions: { queries: { retry: false } },
   });
   return render(
-    <QueryClientProvider client={client}>{ui}</QueryClientProvider>,
+    <QueryClientProvider client={client}>
+      <ToastProvider>{ui}</ToastProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -184,5 +189,20 @@ describe("ReceiptsPanel", () => {
     expect(rv.downloadAllReceipts).toHaveBeenCalledWith("exec-1", [r]);
     fireEvent.click(screen.getAllByRole("button", { name: "Export" })[0] as HTMLElement);
     expect(rv.downloadReceipt).toHaveBeenCalledWith(r, undefined);
+  });
+
+  test("agent receipts are offered only for a receipt with tool calls", async () => {
+    const withTools = receipt("rcpt-tools", "chat_completion");
+    withTools.payload["tool_calls"] = [{}];
+    vi.mocked(rv.fetchExecutionReceipts).mockResolvedValue({
+      receipts: [receipt("rcpt-plain", "chat_completion"), withTools],
+    } as unknown as Awaited<ReturnType<typeof rv.fetchExecutionReceipts>>);
+    renderPanel(<ReceiptsPanel executionId="exec-1" token={undefined} enabled />);
+    fireEvent.click(await screen.findByText("rcpt-plain"));
+    expect(screen.getByRole("button", { name: "SCITT" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "NOA" })).toBeNull();
+    fireEvent.click(screen.getByText("rcpt-tools"));
+    expect(screen.getByRole("button", { name: "NOA" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "ACTA" })).toBeInTheDocument();
   });
 });

@@ -14,6 +14,8 @@
  *
  * - `GET /health/ready`           readiness of the dependencies and the flow set
  * - `GET /monitoring/approvals`   tool calls waiting for a human decision
+ * - `GET /monitoring/agents`      agents of the loaded flows and their assessment
+ * - `GET /monitoring/failure-attribution` why recent runs failed
  * - `GET /monitoring/posture`     hardening checks behind the operational profile
  * - `GET /monitoring/flow-health` which flow versions are live
  * - `GET /monitoring/providers`   model providers and their breaker state
@@ -30,6 +32,8 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import {
   Activity,
+  AlertTriangle,
+  Bot,
   Coins,
   Cpu,
   Plug,
@@ -43,10 +47,11 @@ import type React from "react";
 import { useAuth } from "../../../lib/auth/useAuth";
 import { authFetch } from "../../../lib/auth-fetch";
 import { backendUrl } from "../../../lib/backend-url";
-import { formatCost } from "../../../lib/currency";
-import { translate, type MessageKey } from "../../../lib/i18n";
+import { formatCurrency, getActiveLocale, translate, type MessageKey } from "../../../lib/i18n";
 import type { FlowHealthEntry } from "../../../hooks/useFlowHealth";
 import type { PendingApproval } from "../../../types/control";
+import { CHECK_STATUS_KEY, CHECK_VARIANT } from "../../../lib/agent-text";
+import type { AgentInventory } from "../../../types/agents";
 import type { PostureReport } from "../../../types/posture";
 import {
   Badge,
@@ -55,6 +60,7 @@ import {
   SkeletonBlock,
   type BadgeVariant,
 } from "../../../lib/ui";
+import { PageShell } from "../../../components/PageShell";
 
 /** How often the tiles refresh — the overview is a watch surface, not a feed. */
 const REFRESH_INTERVAL_MS = 15_000;
@@ -116,6 +122,12 @@ interface McpServer {
   status: "connected" | "disconnected" | "error";
   error?: string;
   tools: McpTool[];
+}
+
+/** The part of `GET /monitoring/failure-attribution` the tile shows. */
+interface FailureWindow {
+  window: { traces_scanned: number; candidates: number };
+  summary: { flowId: string; executions: number }[];
 }
 
 /** A row of `GET /monitoring/usage` — snake_case, as the store returns it. */
@@ -313,6 +325,16 @@ export default function OverviewPage(): React.JSX.Element {
         (d) => d.servers ?? [],
       ),
   });
+  const agents = useQuery<AgentInventory["agents"]>({
+    ...base,
+    queryKey: ["overview", "agents"],
+    queryFn: () => getJson<AgentInventory>("/monitoring/agents", token).then((d) => d.agents),
+  });
+  const failures = useQuery<FailureWindow>({
+    ...base,
+    queryKey: ["overview", "failures"],
+    queryFn: () => getJson<FailureWindow>("/monitoring/failure-attribution?limit=200", token),
+  });
   const usage = useQuery<UsageResponse>({
     ...base,
     queryKey: ["overview", "usage"],
@@ -320,19 +342,16 @@ export default function OverviewPage(): React.JSX.Element {
   });
 
   return (
-    <section className="flex flex-col gap-4" aria-labelledby="overview-heading">
-      <header>
-        <h1 id="overview-heading" className="text-2xl font-semibold tracking-tight">
-          {translate("overview.title")}
-        </h1>
-        <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          {translate("overview.subtitle")}
-        </p>
-      </header>
-
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+    <PageShell
+      page="/overview"
+      title={translate("overview.title")}
+      description={translate("overview.subtitle")}
+    >
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <ReadinessTile query={readiness} />
         <ApprovalsTile query={approvals} />
+        <AgentsTile query={agents} />
+        <FailuresTile query={failures} />
         <PostureTile query={posture} />
         <FlowHealthTile query={flowHealth} />
         <ProvidersTile query={providers} />
@@ -340,7 +359,7 @@ export default function OverviewPage(): React.JSX.Element {
       </div>
 
       <UsageTile query={usage} />
-    </section>
+    </PageShell>
   );
 }
 
@@ -496,6 +515,78 @@ function PostureTile({
               })}
             </p>
           ) : null}
+        </div>
+      )}
+    />
+  );
+}
+
+function AgentsTile({
+  query,
+}: {
+  query: UseQueryResult<AgentInventory["agents"], Error>;
+}): React.JSX.Element {
+  return (
+    <Tile
+      testId="agents"
+      titleKey="overview.agents.title"
+      icon={Bot}
+      href="/agents"
+      linkLabelKey="overview.agents.link"
+      emptyKey="agents.empty"
+      query={query}
+      render={(agents) => (
+        <div className="flex flex-col gap-2">
+          <p className="text-2xl font-semibold tabular-nums">{agents.length}</p>
+          <ul className="flex flex-wrap gap-1.5">
+            {(["fail", "warn", "ok"] as const).map((verdict) => {
+              const count = agents.filter((a) => a.verdict === verdict).length;
+              return count === 0 ? null : (
+                <li key={verdict}>
+                  <Badge variant={CHECK_VARIANT[verdict]}>
+                    {translate(CHECK_STATUS_KEY[verdict])}: {count}
+                  </Badge>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    />
+  );
+}
+
+function FailuresTile({
+  query,
+}: {
+  query: UseQueryResult<FailureWindow, Error>;
+}): React.JSX.Element {
+  return (
+    <Tile
+      testId="failures"
+      titleKey="overview.failures.title"
+      icon={AlertTriangle}
+      href="/failures"
+      linkLabelKey="overview.failures.link"
+      emptyKey="failures.empty"
+      query={query}
+      render={({ window, summary }) => (
+        <div className="flex flex-col gap-2">
+          <p className="text-2xl font-semibold tabular-nums">{window.candidates}</p>
+          <p className="text-xs text-muted-foreground">
+            {translate("failures.scanned", { count: window.traces_scanned })}
+          </p>
+          <ul className="flex flex-col gap-1 text-xs">
+            {[...summary]
+              .sort((a, b) => b.executions - a.executions)
+              .slice(0, 3)
+              .map((s) => (
+                <li key={s.flowId} className="flex justify-between gap-2">
+                  <span className="truncate">{s.flowId}</span>
+                  <span className="tabular-nums text-muted-foreground">{s.executions}</span>
+                </li>
+              ))}
+          </ul>
         </div>
       )}
     />
@@ -706,7 +797,7 @@ function UsageTile({
                     {row.total_tokens ?? 0}
                   </td>
                   <td className="py-1 pr-3 text-right tabular-nums">
-                    {formatCost(row.cost ?? 0)}
+                    {formatCurrency(row.cost ?? 0)}
                   </td>
                   <td className="py-1 text-right text-muted-foreground tabular-nums">
                     {formatAge(row.created_at)}
@@ -726,7 +817,7 @@ function formatAge(iso: string): string {
   const then = Date.parse(iso);
   if (Number.isNaN(then)) return "—";
   const seconds = Math.max(0, Math.round((Date.now() - then) / 1000));
-  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  const rtf = new Intl.RelativeTimeFormat(getActiveLocale(), { numeric: "auto" });
   if (seconds < 60) return rtf.format(-seconds, "second");
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return rtf.format(-minutes, "minute");

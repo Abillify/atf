@@ -25,6 +25,8 @@ import {
   useConfirm,
 } from "../../../lib/ui";
 import { translate, formatNumber, formatDate } from "../../../lib/i18n";
+import { useDownload } from "../../../hooks/useDownload";
+import { PageShell } from "../../../components/PageShell";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -260,6 +262,49 @@ function KeysTab({ tenantId, token }: { tenantId: string; token: string | undefi
 // UsageTab
 // ---------------------------------------------------------------------------
 
+const DAY_MS = 86_400_000;
+const isoDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
+/** Billing record of a period: the usage summary plus a Stripe usage record. */
+function UsageExport({ tenantId }: { tenantId: string }) {
+  const [from, setFrom] = useState(() => isoDay(Date.now() - 30 * DAY_MS));
+  const [to, setTo] = useState(() => isoDay(Date.now()));
+  const download = useDownload();
+  return (
+    <form
+      className="flex flex-wrap items-end gap-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        download.mutate({
+          path: `/admin/tenants/${encodeURIComponent(tenantId)}/usage/export?${new URLSearchParams({ from, to })}`,
+          filename: `usage-${tenantId}-${from}-${to}.json`,
+        });
+      }}
+    >
+      {([
+        [translate("tenants.exportFrom"), from, setFrom, undefined, to],
+        [translate("tenants.exportTo"), to, setTo, from, undefined],
+      ] as const).map(([label, value, set, min, max]) => (
+        <label key={label} className="block space-y-1 text-xs font-medium text-muted-foreground">
+          <span className="block">{label}</span>
+          <input
+            type="date"
+            required
+            value={value}
+            min={min}
+            max={max}
+            onChange={(e) => set(e.target.value)}
+            className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        </label>
+      ))}
+      <Button type="submit" size="sm" variant="outline" loading={download.isPending}>
+        {translate("tenants.exportUsage")}
+      </Button>
+    </form>
+  );
+}
+
 function UsageTab({ tenantId, token }: { tenantId: string; token: string | undefined }) {
   const { data: summary, isLoading, error } = useQuery<UsageSummary, Error>({
     queryKey: ["admin", "tenants", tenantId, "usage"],
@@ -307,6 +352,7 @@ function UsageTab({ tenantId, token }: { tenantId: string; token: string | undef
         </Table>
       )}
       <p className="text-xs text-muted-foreground">{translate("tenants.periodFrom", { from: summary.from })}{summary.to ? ` → ${summary.to}` : translate("tenants.last30Days")}</p>
+      <UsageExport tenantId={tenantId} />
     </div>
   );
 }
@@ -569,8 +615,7 @@ function TenantList() {
 
 export default function TenantsPage() {
   return (
-    <div className="mx-auto w-full max-w-screen-2xl p-4 sm:p-6">
-      <h1 className="mb-4 text-xl font-semibold text-foreground">{translate("tenants.tenantAdministration")}</h1>
+    <PageShell page="/tenants" title={translate("tenants.tenantAdministration")}>
       <RequireRole minRole="admin" fallback={
         <div role="alert" className="rounded-lg border border-warning-border bg-warning-soft p-6 text-center text-sm text-warning">
           {translate("tenants.administratorAccessRequiredToView")}
@@ -578,6 +623,6 @@ export default function TenantsPage() {
       }>
         <TenantList />
       </RequireRole>
-    </div>
+    </PageShell>
   );
 }

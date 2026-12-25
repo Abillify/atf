@@ -77,6 +77,9 @@ import { createAssistantsRouter } from "../routes/assistants.js";
 import { createOidcAuthRouter } from "../routes/auth-oidc.js";
 import { createComplianceRouter } from "../routes/compliance.js";
 import { createControlRouter } from "../routes/control.js";
+import { createAgentsRouter } from "../routes/agents.js";
+import { createAgentSessionsAdminRouter } from "../routes/agent-sessions-admin.js";
+import type { AgentSessions } from "../external-agents/session.js";
 import { createDebugRouter } from "../routes/debug.js";
 import { createFailureAttributionRouter } from "../routes/failure-attribution.js";
 import { createEvalRouter } from "../routes/eval.js";
@@ -201,6 +204,8 @@ export interface ManagementRouteDeps {
   /** Process-local flow SLO evaluator from the engine bootstrap. */
   flowSlo: EngineResult["flowSlo"];
   behaviour: EngineResult["behaviour"];
+  /** Sessions of external agents (ADR 0049); only with EXTERNAL_AGENTS_FILE. */
+  agentSessions?: AgentSessions;
   /**
    * Shared rate limit store from `createHttpMiddleware` (Redis-backed when
    * REDIS_URL is set). Forwarded to the GitOps webhook router so its per-IP
@@ -318,6 +323,7 @@ export async function registerManagementRoutes(
     dbFlowSource,
     flowSlo,
     behaviour,
+    agentSessions,
   } = deps;
 
   // Flow-as-MCP-Server: POST/GET/DELETE /mcp. Unlike /v1 routes it is mounted
@@ -1155,6 +1161,31 @@ export async function registerManagementRoutes(
       operatorAuth,
     }),
   );
+  app.route(
+    "/",
+    createAgentsRouter({
+      flowRegistry,
+      debugStore: debugTraceStore,
+      approvalRuleReport: () => buildApprovalRuleReport(approvalRuleScanInput()),
+      approvalGateEnabled: approvalGate !== undefined,
+      ...(behaviour !== undefined ? { behaviour } : {}),
+      evalHistory: evalRunHistory,
+      defaultMaxToolSteps: config.maxToolSteps,
+      authRequired: config.monitoringAuthRequired,
+      operatorAuth,
+    }),
+  );
+  if (agentSessions !== undefined) {
+    app.route(
+      "/",
+      createAgentSessionsAdminRouter({
+        sessions: agentSessions,
+        authRequired: config.monitoringAuthRequired,
+        operatorAuth,
+        auditLog,
+      }),
+    );
+  }
   {
     const { createExplainRouter } = await import("../routes/explain.js");
     // Evidence-bundle signing prefers the Ed25519 evidence key (ADR 0030,

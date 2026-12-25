@@ -455,9 +455,9 @@ export function OptimizerPanel({
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-foreground">
+        <h2 className="text-sm font-semibold text-foreground">
           {translate("optimizerPanel.selfOptimizingFlows")}
-        </h3>
+        </h2>
         {error && <span className="text-xs text-danger">{error}</span>}
       </div>
 

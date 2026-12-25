@@ -87,9 +87,9 @@ export function CostPanel({ summary }: CostPanelProps): React.JSX.Element {
     <div className="flex flex-col gap-4">
       {/* Cost by model */}
       <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
-        <h3 className="mb-2 text-sm font-semibold text-foreground">
+        <h2 className="mb-2 text-sm font-semibold text-foreground">
           {translate("costPanel.estimatedCostByModelValue", { value: activeCurrency() })}
-        </h3>
+        </h2>
         {costData.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">
             {translate("costPanel.noCostRecordedYet")}
@@ -125,9 +125,9 @@ export function CostPanel({ summary }: CostPanelProps): React.JSX.Element {
 
       {/* Tokens by model */}
       <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
-        <h3 className="mb-2 text-sm font-semibold text-foreground">
+        <h2 className="mb-2 text-sm font-semibold text-foreground">
           {translate("costPanel.tokensByModel")}
-        </h3>
+        </h2>
         {tokenData.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">
             {translate("costPanel.noTokenUsageYet")}
@@ -170,9 +170,9 @@ export function CostPanel({ summary }: CostPanelProps): React.JSX.Element {
       {/* Response cache analytics */}
       {totalCacheRequests > 0 && (
         <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
-          <h3 className="mb-3 text-sm font-semibold text-foreground">
+          <h2 className="mb-3 text-sm font-semibold text-foreground">
             {translate("costPanel.responseCacheAnalytics")}
-          </h3>
+          </h2>
           <div className="mb-3 flex items-center gap-4">
             <div className="flex flex-col">
               <span className="text-xs text-muted-foreground">{translate("costPanel.hitRate")}</span>
@@ -259,9 +259,9 @@ export function CostPanel({ summary }: CostPanelProps): React.JSX.Element {
 
       {/* Per-tenant spend */}
       <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
-        <h3 className="mb-2 text-sm font-semibold text-foreground">
+        <h2 className="mb-2 text-sm font-semibold text-foreground">
           {translate("costPanel.perTenantSpend24h")}
-        </h3>
+        </h2>
         {tenants.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">
             {translate("costPanel.noTenantSpendRecorded")}
@@ -316,9 +316,9 @@ export function CostPanel({ summary }: CostPanelProps): React.JSX.Element {
 
       {/* Spend per authenticated user */}
       <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
-        <h3 className="mb-2 text-sm font-semibold text-foreground">
+        <h2 className="mb-2 text-sm font-semibold text-foreground">
           {translate("costPanel.spendPerUser24h")}
-        </h3>
+        </h2>
         {users.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">
             {translate("costPanel.noUserAttributedSpendRecorded")}
@@ -365,9 +365,9 @@ export function CostPanel({ summary }: CostPanelProps): React.JSX.Element {
 
       {/* Spend per flow */}
       <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
-        <h3 className="mb-2 text-sm font-semibold text-foreground">
+        <h2 className="mb-2 text-sm font-semibold text-foreground">
           {translate("costPanel.spendPerFlow24h")}
-        </h3>
+        </h2>
         {flows.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">
             {translate("costPanel.noFlowAttributedSpendRecorded")}

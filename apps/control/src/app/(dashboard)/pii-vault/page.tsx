@@ -13,6 +13,7 @@
 
 import dynamic from "next/dynamic";
 import { translate } from "../../../lib/i18n";
+import { PageShell } from "../../../components/PageShell";
 
 const PiiVaultPanel = dynamic(
   () => import("../../../components/PiiVaultPanel").then((m) => m.PiiVaultPanel),
@@ -26,16 +27,12 @@ const PiiVaultPanel = dynamic(
 
 export default function PiiVaultPage() {
   return (
-    <div className="p-4 sm:p-6 max-w-2xl">
-      <div className="mb-4">
-        <h1 className="text-lg font-semibold text-foreground">
-          {translate("piiVault.pIITokenizationVault")}
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          {translate("piiVault.detectedPIIEmailsPhoneNumbers")}
-        </p>
-      </div>
+    <PageShell
+      page="/pii-vault"
+      title={translate("piiVault.pIITokenizationVault")}
+      description={translate("piiVault.detectedPIIEmailsPhoneNumbers")}
+    >
       <PiiVaultPanel />
-    </div>
+    </PageShell>
   );
 }

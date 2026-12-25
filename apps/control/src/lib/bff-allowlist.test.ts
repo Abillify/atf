@@ -104,6 +104,16 @@ describe("isBffPathAllowed", () => {
   });
 });
 
+describe("MCP reconnect", () => {
+  test("only the reconnect operation of one server is forwarded", () => {
+    expect(isBffPathAllowed("/mcp/crm/reconnect")).toBe(true);
+    expect(isBffPathAllowed("/mcp")).toBe(false);
+    expect(isBffPathAllowed("/mcp/crm")).toBe(false);
+    expect(isBffPathAllowed("/mcp/crm/x/reconnect")).toBe(false);
+    expect(isBffPathAllowed("/mcp/crm/reconnect/x")).toBe(false);
+  });
+});
+
 describe("normalizeBffPath", () => {
   test("returns the normalised path that must be forwarded", () => {
     expect(normalizeBffPath("/flows/abc")).toBe("/flows/abc");

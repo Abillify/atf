@@ -166,6 +166,11 @@ function renderPage() {
 
 const ALL_ENDPOINTS: Record<string, unknown> = {
   "/health/ready": READY,
+  "/monitoring/agents": { agents: [] },
+  "/monitoring/failure-attribution": {
+    window: { traces_scanned: 4, candidates: 0 },
+    summary: [],
+  },
   "/monitoring/approvals": APPROVALS,
   "/monitoring/flow-health": FLOW_HEALTH,
   "/monitoring/posture": POSTURE,
@@ -204,7 +209,7 @@ describe("/overview — operator start page", () => {
     expect(await screen.findByText("CRM")).toBeTruthy();
     expect(await screen.findByText("backup")).toBeTruthy();
 
-    // No endpoint outside the seven the page documents is contacted.
+    // No endpoint outside those the page documents is contacted.
     const urls = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(urls.every((url) => url.startsWith("/"))).toBe(true);
     for (const path of Object.keys(ALL_ENDPOINTS)) {
@@ -218,6 +223,8 @@ describe("/overview — operator start page", () => {
     await screen.findByTestId("tile-usage");
 
     const expected: Record<string, string> = {
+      agents: "/agents",
+      failures: "/failures",
       readiness: "/flows/health",
       approvals: "/approvals",
       posture: "/posture",

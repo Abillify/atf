@@ -18,22 +18,30 @@ function renderDe(pathname: string) {
 }
 
 describe("buildBreadcrumbs", () => {
-  it("maps a route to its group + page (i18n keys, Req 9.7)", () => {
+  it("maps a route to its area + page (i18n keys, Req 9.7)", () => {
     expect(buildBreadcrumbs("/graph")).toEqual([
-      { labelKey: "nav.group.monitoring" },
+      { labelKey: "nav.area.runs" },
       { labelKey: "nav.graph", current: true },
     ]);
     expect(buildBreadcrumbs("/tenants")).toEqual([
-      { labelKey: "nav.group.budgeting" },
+      { labelKey: "nav.area.cost" },
       { labelKey: "nav.tenants", current: true },
     ]);
   });
 
-  it("matches nested paths", () => {
+  it("matches nested paths, the longest route first", () => {
     expect(buildBreadcrumbs("/flows/helpdesk")).toEqual([
-      { labelKey: "nav.group.configuration" },
+      { labelKey: "nav.area.flows" },
       { labelKey: "nav.flows", current: true },
     ]);
+    expect(buildBreadcrumbs("/flows/health").at(-1)).toEqual({
+      labelKey: "nav.flows.health",
+      current: true,
+    });
+  });
+
+  it("shows only the page when its area has no other", () => {
+    expect(buildBreadcrumbs("/studio")).toEqual([{ labelKey: "nav.studio", current: true }]);
   });
 
   it("returns empty for an unknown route", () => {
@@ -42,11 +50,11 @@ describe("buildBreadcrumbs", () => {
 });
 
 describe("Breadcrumbs", () => {
-  it("renders group + current page with aria-current", () => {
+  it("renders area + current page with aria-current", () => {
     renderDe("/memory");
     // The accessible name comes from the de catalog (chrome.breadcrumb).
     const nav = screen.getByRole("navigation", { name: /brotkrümel/i });
-    expect(nav.textContent).toContain("Recherche & Optimierung");
+    expect(nav.textContent).toContain("Agenten");
     expect(nav.textContent).toContain("Memory");
     expect(nav.querySelector('[aria-current="page"]')?.textContent).toBe("Memory");
   });

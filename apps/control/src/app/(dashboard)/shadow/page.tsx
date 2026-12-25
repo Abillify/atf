@@ -19,6 +19,7 @@ import { backendUrl } from "../../../lib/backend-url";
 import { authFetch } from "../../../lib/auth-fetch";
 import { Badge, Button, Table, TableHead, TableBody, TableRow, TableHeaderCell, TableCell } from "../../../lib/ui";
 import { translate, formatTime } from "../../../lib/i18n";
+import { PageShell } from "../../../components/PageShell";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -139,20 +140,20 @@ export default function ShadowPage() {
   const isEnabled = overview?.enabled ?? false;
 
   return (
-    <div className="mx-auto w-full max-w-screen-xl p-4 sm:p-6 space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold text-foreground">{translate("shadow.shadowMode")}</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            {translate("shadow.aBQualityMonitoringEach")}
-          </p>
-        </div>
+    <PageShell
+      page="/shadow"
+      title={translate("shadow.shadowMode")}
+      description={
+        <>
+          {translate("shadow.aBQualityMonitoringEach")}
+        </>
+      }
+      actions={
         <Button variant="secondary" size="sm" onClick={() => void fetchAll()} disabled={loading}>
           {loading ? translate("shadow.loading") : translate("shadow.refresh")}
         </Button>
-      </div>
-
+      }
+    >
       {error && (
         <div role="alert" className="rounded border border-danger-border bg-danger-soft px-4 py-2 text-sm text-danger">
           {error}
@@ -285,6 +286,6 @@ export default function ShadowPage() {
           </div>
         )}
       </section>
-    </div>
+    </PageShell>
   );
 }

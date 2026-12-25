@@ -10,8 +10,9 @@ import dynamic from "next/dynamic";
 import { useAuth } from "../../../lib/auth/useAuth";
 import { useSecurity } from "../../../hooks/useSecurity";
 import { useFlows } from "../../../hooks/useFlows";
-import { usePosture } from "../../../hooks/usePosture";
-import { GovernancePostureCard } from "../../../components/GovernancePostureCard";
+import Link from "next/link";
+import { translate } from "../../../lib/i18n";
+import { PageShell } from "../../../components/PageShell";
 
 // Heavy panel — loaded client-side only (Req. 12.3).
 const SecurityPanel = dynamic(
@@ -34,21 +35,15 @@ export default function SecurityPage() {
     ...(tokenOpt !== undefined ? { token: tokenOpt } : {}),
   });
 
-  // Governance posture — the weighted score + failed checks,
-  // shown above the red-team panel. Different data source on purpose:
-  // /monitoring/posture (config facts), not the red-team run scores.
-  const posture = usePosture({
-    enabled: ready,
-    ...(tokenOpt !== undefined ? { token: tokenOpt } : {}),
-  });
-
   return (
-    <div className="mx-auto w-full max-w-screen-2xl space-y-6 p-4 sm:p-6">
-      <GovernancePostureCard
-        report={posture.report}
-        isLoading={posture.isLoading}
-        error={posture.error}
-      />
+    <PageShell
+      page="/security"
+      actions={
+        <Link href="/posture" className="text-sm font-medium text-accent hover:underline">
+          {translate("security.toPosture")}
+        </Link>
+      }
+    >
       <SecurityPanel
         posture={security.posture}
         runs={security.runs}
@@ -62,8 +57,9 @@ export default function SecurityPage() {
         flows={flows.map((f) => ({ id: f.id, name: f.name }))}
         onRun={(flowId) => void security.runRedTeam(flowId)}
         onViewRun={security.getRun}
+        onAttacksChanged={security.refresh}
         onSaveToolAuthz={security.saveToolAuthz}
       />
-    </div>
+    </PageShell>
   );
 }

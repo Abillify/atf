@@ -14,18 +14,17 @@ export interface Crumb {
   current?: boolean;
 }
 
-/** Derives breadcrumb trail ("Group ▸ Page") from a pathname + nav metadata. */
+/** Derives breadcrumb trail ("Area ▸ Page") from a pathname + nav metadata. */
 export function buildBreadcrumbs(pathname: string): Crumb[] {
   const match = matchNavItem(pathname);
   if (!match) return [];
-  return [
-    { labelKey: match.groupKey },
-    { labelKey: match.labelKey, current: true },
-  ];
+  const current = { labelKey: match.labelKey, current: true };
+  // An area with a single page has nothing to add to that page's name.
+  return match.area.items.length > 1 ? [{ labelKey: match.area.areaKey }, current] : [current];
 }
 
 /**
- * Compact contextual breadcrumb bar. Renders the current destination's group
+ * Compact contextual breadcrumb bar. Renders the current destination's area
  * and page from the shared nav metadata, so it never drifts from the sidebar.
  * Labels resolve through the i18n layer (Req 9.7).
  */
@@ -37,7 +36,10 @@ export function Breadcrumbs({
   className?: string;
 }): React.JSX.Element | null {
   const { t } = useI18n();
-  const crumbs = buildBreadcrumbs(pathname);
+  // "Security ▸ Security" says nothing twice.
+  const crumbs = buildBreadcrumbs(pathname).filter(
+    (c, i, all) => all[i + 1] === undefined || t(c.labelKey) !== t(all[i + 1].labelKey),
+  );
   if (crumbs.length === 0) return null;
   return (
     <nav aria-label={t("chrome.breadcrumb")} className={className}>

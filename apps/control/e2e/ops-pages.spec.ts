@@ -278,7 +278,7 @@ test.describe("Tenants", () => {
     await expect(page.getByText("Beta AG")).toHaveCount(0);
 
     // Expanding a row opens the detail tabs.
-    await page.getByRole("button", { expanded: false }).first().click();
+    await page.getByRole("main").getByRole("button", { expanded: false }).first().click();
     await expect(page.getByRole("tab", { name: "API Keys" })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Usage" })).toBeVisible();
     await expect(page.getByRole("tab", { name: "BYOK Keys" })).toBeVisible();

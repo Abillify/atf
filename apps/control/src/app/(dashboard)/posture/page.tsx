@@ -14,6 +14,7 @@
 import dynamic from "next/dynamic";
 import { useAuth } from "../../../lib/auth/useAuth";
 import { usePosture } from "../../../hooks/usePosture";
+import { PageShell } from "../../../components/PageShell";
 
 // Posture table — loaded client-side only, like the other monitoring pages.
 const PosturePanel = dynamic(
@@ -32,15 +33,16 @@ export default function PosturePage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-screen-2xl p-4 sm:p-6">
+    <PageShell page="/posture">
       <PosturePanel
         checks={checks}
+        score={report?.score ?? null}
         status={status}
         operationalProfile={report?.operationalProfile ?? null}
         generatedAt={generatedAt}
         isLoading={isLoading}
         error={error}
       />
-    </div>
+    </PageShell>
   );
 }

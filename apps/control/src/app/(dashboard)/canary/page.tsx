@@ -9,6 +9,8 @@
 import dynamic from "next/dynamic";
 import { useAuth } from "../../../lib/auth/useAuth";
 import { useCanary } from "../../../hooks/useCanary";
+import { ExperimentsPanel } from "../../../components/ExperimentsPanel";
+import { PageShell } from "../../../components/PageShell";
 
 // Heavy panel — loaded client-side only (Req. 12.3).
 const CanaryPanel = dynamic(
@@ -26,8 +28,9 @@ export default function CanaryPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-screen-2xl p-4 sm:p-6">
+    <PageShell page="/canary">
       <CanaryPanel deployments={deployments} error={canaryError} />
-    </div>
+      <ExperimentsPanel />
+    </PageShell>
   );
 }

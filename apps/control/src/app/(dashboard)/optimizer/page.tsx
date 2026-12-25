@@ -12,6 +12,7 @@ import { useAuth } from "../../../lib/auth/useAuth";
 import { useOptimizer } from "../../../hooks/useOptimizer";
 import { useFlows } from "../../../hooks/useFlows";
 import { SloPanel } from "../../../components/SloPanel";
+import { PageShell } from "../../../components/PageShell";
 
 // Heavy panel — loaded client-side only (Req. 12.3).
 const OptimizerPanel = dynamic(
@@ -46,7 +47,7 @@ export default function OptimizerPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-screen-2xl p-4 sm:p-6">
+    <PageShell page="/optimizer">
       <OptimizerPanel
         flows={flows.map((f) => ({ id: f.id, name: f.name }))}
         selectedFlowId={optimizerFlowId}
@@ -59,6 +60,6 @@ export default function OptimizerPage() {
         onPromote={(runId, label) => void optimizer.promote(runId, label)}
       />
       <SloPanel />
-    </div>
+    </PageShell>
   );
 }

@@ -121,7 +121,7 @@ describe("Badge", () => {
   test("applies variant class", () => {
     render(<Badge variant="destructive">Error</Badge>);
     const badge = screen.getByRole("status");
-    expect(badge.className).toMatch(/destructive/);
+    expect(badge.className).toMatch(/bg-danger-soft/);
   });
 
   test("all variants render without crashing", () => {
@@ -157,6 +157,21 @@ describe("Tabs", () => {
       </Tabs>
     );
   }
+
+  test("arrow keys, Home and End move between the tabs", () => {
+    render(<SampleTabs />);
+    const alpha = screen.getByRole("tab", { name: "Alpha" });
+    const beta = screen.getByRole("tab", { name: "Beta" });
+    fireEvent.keyDown(alpha, { key: "ArrowRight" });
+    expect(beta).toHaveFocus();
+    expect(beta).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(beta, { key: "ArrowRight" });
+    expect(alpha).toHaveFocus();
+    fireEvent.keyDown(alpha, { key: "End" });
+    expect(beta).toHaveFocus();
+    fireEvent.keyDown(beta, { key: "Home" });
+    expect(alpha).toHaveAttribute("aria-selected", "true");
+  });
 
   test("renders tablist, tabs, and tabpanels with correct ARIA", () => {
     render(<SampleTabs />);

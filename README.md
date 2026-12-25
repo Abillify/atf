@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/abillify/atf/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/abillify/atf/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: Elastic-2.0" src="https://img.shields.io/badge/license-Elastic--2.0-blue"></a>
-  <a href="CHANGELOG.md"><img alt="Release: 0.43.1" src="https://img.shields.io/badge/release-0.43.1-orange"></a>
+  <a href="CHANGELOG.md"><img alt="Release: 0.44.0" src="https://img.shields.io/badge/release-0.44.0-orange"></a>
   <img alt="Bun 1.4.4" src="https://img.shields.io/badge/bun-1.4.4-black">
   <img alt="Node 26.15.1" src="https://img.shields.io/badge/node-26.15.1-brightgreen">
   <img alt="TypeScript 7" src="https://img.shields.io/badge/typescript-7.0.2-3178c6">
@@ -33,7 +33,7 @@ deployable on its own. Five of them run as server services; the Extract Outpost 
 side — as a Docker daemon or a desktop app — and mirrors local folders and cloud storage into
 the platform.
 
-> **Project status:** ATF is at `0.43.1`: complete enough to evaluate the local service wiring
+> **Project status:** ATF is at `0.44.0`: complete enough to evaluate the local service wiring
 > end to end, but still pre-1.0. Governed capabilities require explicit configuration and
 > verification for each deployment. Contract packages already carry compatibility guarantees;
 > flow fields, environment variables, and HTTP routes may still change with documented
@@ -157,7 +157,7 @@ security posture, providers, budgets, and compliance evidence share one operator
 <p align="center"><em>A Studio test run of <a href="deploy/examples/flows/06-request-pipeline.yaml"><code>06-request-pipeline.yaml</code></a> against a deterministic mock model: the answer streams in, then the canvas shows the traced path through the graph. The image loops; the link opens the <a href="docs/media/studio-demo.webm">WebM</a>.</em></p>
 
 <p align="center">
-  <img src="apps/control/e2e/visual.spec.ts-snapshots/sidebar-desktop-chromium-linux.png" width="260" alt="ATF Control desktop navigation showing Studio, RAG, evaluation, live graph, traces, approvals, security, flows, assistants, and providers">
+  <img src="apps/control/e2e/visual.spec.ts-snapshots/sidebar-desktop-chromium-linux.png" width="260" alt="ATF Control desktop navigation with its areas for building, operating, quality, and governance">
 </p>
 <p align="center"><em>Control desktop navigation; this image is also maintained as a visual-regression snapshot.</em></p>
 

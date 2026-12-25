@@ -10,12 +10,13 @@
  * the forward-looking and sustainability counterpart).
  */
 
-import { useState } from "react";
 import dynamic from "next/dynamic";
 import { useAuth } from "../../../lib/auth/useAuth";
+import { useTabParam } from "../../../hooks/useTabParam";
 import { useMetrics } from "../../../hooks/useMetrics";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "../../../lib/ui";
 import { translate } from "../../../lib/i18n";
+import { PageShell } from "../../../components/PageShell";
 
 // Heavy chart panel — loaded client-side only (Req. 12.3).
 const CostPanel = dynamic(
@@ -27,12 +28,12 @@ const FinOpsPanel = dynamic(
   { ssr: false },
 );
 
-type CostTab = "spend" | "finops";
+const TABS = ["spend", "finops"] as const;
 
 export default function CostPage() {
   const { token, ready } = useAuth();
   const tokenOpt = token ?? undefined;
-  const [tab, setTab] = useState<CostTab>("spend");
+  const [tab, setTab] = useTabParam(TABS);
 
   const { summary } = useMetrics({
     enabled: ready,
@@ -40,8 +41,8 @@ export default function CostPage() {
   });
 
   return (
-    <div className="mx-auto w-full max-w-screen-2xl p-4 sm:p-6">
-      <Tabs value={tab} onValueChange={(v) => setTab(v as CostTab)}>
+    <PageShell page="/cost">
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="mb-4">
           <TabsTrigger value="spend">{translate("cost.spendTokens")}</TabsTrigger>
           <TabsTrigger value="finops">{translate("cost.finOpsForecast")}</TabsTrigger>
@@ -56,6 +57,6 @@ export default function CostPage() {
           {tab === "finops" && <FinOpsPanel />}
         </TabsContent>
       </Tabs>
-    </div>
+    </PageShell>
   );
 }

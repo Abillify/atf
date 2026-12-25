@@ -8,6 +8,11 @@ const config: Config = {
   content: ["./src/**/*.{ts,tsx}"],
   theme: {
     extend: {
+      // `text-accent` needs its own value: the dark accent carries white text,
+      // but is too dark to be text itself.
+      textColor: {
+        accent: "hsl(var(--accent-text) / <alpha-value>)",
+      },
       colors: {
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",

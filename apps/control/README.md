@@ -32,17 +32,18 @@ bun run --filter @atf/control build
 
 | Area | Function |
 | --- | --- |
-| Flows | Registry; Studio for editing (canvas, per-type settings forms with node docs, variables table, ƒx expression builder, Copilot, drafts/publish/diff, test runs); graph visualization with live execution overlay |
+| Flows | Registry; Studio for editing (canvas, per-type settings forms with node docs, variables table, ƒx expression builder, Copilot, drafts/publish/diff, test runs); graph visualization with live execution overlay; release check (passport, draft compatibility, simulation of a draft) |
+| Agents | Every agent of the loaded flows with limits, tools, checks and recent runs; sessions of external agents (look and end); learned behaviour and deviations |
 | Providers | Provider and pool health, provider testing bench |
-| Traces | Execution history, debug trace viewer, decision provenance |
+| Traces | Execution history, debug trace viewer, decision provenance, failure causes per flow |
 | Approvals | Reviewer inbox with pending count, approve and reject from the operator role up; viewers see who decides |
 | Cost | Spend per tenant, day, and model; budgets; anomalies; FinOps forecast |
 | Quality | Evaluation runs and cases, canary status, shadow comparisons, autopilot state |
-| Compliance | Policy view, generated dossier, DSAR and erasure handling |
+| Compliance | Policy view, generated dossier, DSAR and erasure handling, OSCAL downloads, audit log with chain verification and export |
 | Tenants | Tenants, provider keys, budgets, limits |
 | Assistants | Assistant and skill registry administration |
 | Monitoring | Live execution events, SLO panels |
-| Language | German and English UI (cookie `NEXT_LOCALE`, switch in the header) |
+| Language | German and English UI (cookie `NEXT_LOCALE`, switch in the settings menu) |
 
 ## Configuration
 

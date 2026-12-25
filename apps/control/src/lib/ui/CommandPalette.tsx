@@ -74,34 +74,32 @@ export function CommandPalette({
     }
   }, [open]);
 
-  const results = useMemo(() => {
+  // Ranked, then grouped by first encounter; without a query the given order
+  // stays. `results` is flattened from the groups, so the arrow keys follow what
+  // is on screen.
+  const { results, grouped } = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return items
+    const byGroup = new Map<string, CommandItem[]>();
+    const ranked = items
       .map((item) => ({ item, s: score(item, q) }))
       .filter((r) => r.s >= 0)
-      .sort((a, b) => a.s - b.s || a.item.label.localeCompare(b.item.label))
-      .map((r) => r.item);
+      .sort((a, b) => a.s - b.s);
+    for (const { item } of ranked) {
+      const group = item.group ?? "";
+      byGroup.set(group, [...(byGroup.get(group) ?? []), item]);
+    }
+    let index = 0;
+    const groups = [...byGroup].map(([group, members]) => ({
+      group,
+      entries: members.map((item) => ({ item, index: index++ })),
+    }));
+    return { results: [...byGroup.values()].flat(), grouped: groups };
   }, [items, query]);
 
   // Keep the active index in range as results change.
   useEffect(() => {
     setActive((a) => (results.length === 0 ? 0 : Math.min(a, results.length - 1)));
   }, [results.length]);
-
-  // Group the (already ranked) results for display, preserving encounter order.
-  const grouped = useMemo(() => {
-    const order: string[] = [];
-    const byGroup = new Map<string, { item: CommandItem; index: number }[]>();
-    results.forEach((item, index) => {
-      const g = item.group ?? "";
-      if (!byGroup.has(g)) {
-        byGroup.set(g, []);
-        order.push(g);
-      }
-      byGroup.get(g)!.push({ item, index });
-    });
-    return order.map((g) => ({ group: g, entries: byGroup.get(g)! }));
-  }, [results]);
 
   const optionId = (i: number) => `${listId}-opt-${i}`;
 

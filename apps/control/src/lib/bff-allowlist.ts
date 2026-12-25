@@ -43,8 +43,16 @@ export const BFF_ALLOWED_PREFIXES: readonly string[] = [
   "/v1/jobs/",
   "/v1/models",
   "/v1/receipts",
+  // Size and signed root of the receipt log, exported from the receipts panel.
+  "/v1/transparency/head",
   "/.well-known/atf-receipt-jwks.json",
 ];
+
+/**
+ * Single operations outside the prefixes. `/mcp` itself is not opened: that is
+ * where MCP clients call the published flows.
+ */
+const BFF_ALLOWED_PATHS: readonly RegExp[] = [/^\/mcp\/[^/]+\/reconnect$/];
 
 /**
  * Paths under an allowed prefix that must NEVER be proxied. The OIDC login
@@ -82,7 +90,7 @@ export function normalizeBffPath(pathname: string): string | null {
     if (prefix.endsWith("/")) return path.startsWith(prefix);
     return path === prefix || path.startsWith(`${prefix}/`);
   });
-  return allowed ? path : null;
+  return allowed || BFF_ALLOWED_PATHS.some((p) => p.test(path)) ? path : null;
 }
 /** True when `pathname` may be forwarded (segment-boundary prefix match). */
 export function isBffPathAllowed(pathname: string): boolean {

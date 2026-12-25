@@ -182,26 +182,37 @@ Mandatory:
 
 ## 7. Navigation (grouped + responsive burger)
 
-The dashboard nav is grouped into **five** sections. Labels are i18n keys
-(§Req 9.7); group headers organize them:
+The navigation has three levels: a **group** is a heading, an **area** is one
+sidebar entry, a **page** is a route. The pages of an area answer one question
+together and are switched with the area tabs above the page. Labels are i18n
+keys (§Req 9.7).
 
-| Group (header)    | Destinations                                                                    |
-| ----------------- | ------------------------------------------------------------------------------- |
-| **Overview**      | Overview                                                                        |
-| **Research**      | Studio, Memory, Eval, Optimizer, Canary, Autopilot                              |
-| **Monitoring**    | Live Graph, Traces, History, Approvals, Shadow, Security, Providers             |
-| **Configuration** | Flows, Flow health, Triggers, Assistants, Guardrails, PII Vault, Compliance,    |
-|                   | Governance posture, Citation impact, MCP, Services                              |
-| **Budgeting**     | Cost & Tokens, Limits, Tenants, Models, Jobs                                    |
+| Group       | Area           | Pages                                                                              |
+| ----------- | -------------- | ---------------------------------------------------------------------------------- |
+| **Start**   | Overview       | Overview                                                                           |
+|             | Approvals      | Approvals (inbox), Approval rules                                                  |
+| **Build**   | Studio         | Studio                                                                             |
+|             | Flows          | Flows, Flow health, Triggers, Models                                               |
+|             | Agents         | Agent assessment, Agent sessions, Agent behaviour, Assistants, Memory              |
+|             | Quality        | Eval, Optimizer, Canary, Shadow, Autopilot                                         |
+| **Operate** | Runs           | Live Graph, History, Traces, Failure causes, Jobs                                  |
+|             | Connections    | Providers, MCP, Services                                                           |
+|             | Costs & quotas | Cost, Limits, Tenants                                                              |
+| **Govern**  | Security       | Red team & tool rules, Guardrails, PII Vault                                                    |
+|             | Compliance     | Governance posture, Policies & reports, Audit log, Citation impact                         |
 
-`/overview` is the first group on its own and the app's landing route: `/`
+A new page joins an existing area; a new area needs a question no other area
+answers. A page keeps its URL when it moves to another area.
+
+`/overview` is the app's landing route: `/`
 `redirect()`s to it, and the brand link in the header points at it. It is an
 aggregator (§9 "Overview tiles") rather than a feature page, so it owns no tab.
 
 The grouping, labels, and icons live in ONE source of truth —
-`src/lib/nav.ts` (`NAV_GROUPS` / `NAV_ITEMS`) — consumed by the sidebar, drawer,
+`src/lib/nav.ts` (`NAV_GROUPS` / `NAV_ITEMS`) — consumed by the sidebar, drawer, area tabs,
 command palette, and breadcrumbs so they never drift. Each item carries a
-`lucide-react` icon.
+`lucide-react` icon. `src/__tests__/nav.test.tsx` fails when a page is missing there.
+
 **Consolidation (Req 9.9):** feature pages that were separate top-level
 destinations live as tabs inside their host page — the provider test bench is
 `/providers?tab=testing`, the flow version diff is `/flows?tab=diff`. The old
@@ -214,33 +225,37 @@ entry.
 Behavior:
 
 - **≥ `lg`:** a persistent, **collapsible + pinnable** left **sidebar**
-  (`w-60` expanded ⇄ `w-16` icon-only), vertically scrollable, with the five
+  (`w-60` expanded ⇄ `w-16` icon-only), vertically scrollable, with the
   group headers (`text-[11px] uppercase tracking-wider text-muted-foreground`)
-  and icon + label links below each. Collapse state is persisted
+  and one icon + label link per area.
+  The Approvals entry shows how many decisions wait. Collapse state is persisted
   (`localStorage: aiperator_sidebar_collapsed`); collapsed links show the label
   via `title`/`aria-label`. Width animates (`transition-[width]`,
   reduced-motion aware).
 - **< `lg`:** the sidebar is hidden; a **burger button** in the header opens it
   as an animated overlay **drawer** (`w-72 max-w-[85vw]`, slide-in + backdrop
-  fade) with a dimmed backdrop.
-- **Active link:** `bg-accent text-accent-foreground`; inactive:
+  fade) with a dimmed backdrop. It lists the pages of each area as well.
+- **Area tabs** (`components/shell/AreaTabs`): the pages of the current area as a
+  scrollable strip of links above `<main>`; hidden for an area with one page. They
+  are routes, so they are links in a `<nav>`, not ARIA tabs.
+- **Active link:** `bg-accent/10 text-foreground` with a `text-accent` icon; inactive:
   `text-muted-foreground hover:bg-muted hover:text-foreground`. Set
-  `aria-current="page"`.
+  `aria-current="page"` on the page and `aria-current="true"` on its area.
 - **Drawer a11y (implemented):** `role="dialog" aria-modal="true"`, a real
   `Tab` **focus trap** + background **scroll-lock** (`useModalBehavior`), closes
   on backdrop click, `Escape`, and route change; focus moves into the drawer on
   open and returns to the burger on close. Burger has `aria-label`,
   `aria-expanded`, `aria-controls`.
-- **Breadcrumbs:** a compact "Group ▸ Page" trail (from `src/lib/nav.ts`) in the
+- **Breadcrumbs:** a compact "Area ▸ Page" trail (from `src/lib/nav.ts`) in the
   header on `md`+ (`Breadcrumbs` component).
 - **⌘K command palette:** global `⌘K`/`Ctrl-K` (and a header search trigger)
-  opens a fuzzy launcher over every destination (§8).
+  opens a fuzzy launcher over every page, every flow (opens it in Studio) and
+  the settings actions (§8).
 
 Header (always visible): burger (mobile only) + brand + breadcrumb (md+) on the
-left; ⌘K trigger, role badge, theme toggle, sign-out on the right. On the
-narrowest screens the role badge hides (`< sm`), sign-out collapses to an icon,
-and the ⌘K trigger becomes an icon button — the header never overflows at
-360 px. NOTE: visibility toggles that must hide a `Button`/`Badge` go on a
+left; ⌘K trigger and the settings menu (role, theme, density, language,
+sign-out) on the right. On the narrowest screens the ⌘K trigger becomes an icon
+button — the header never overflows at 360 px. NOTE: visibility toggles that must hide a `Button`/`Badge` go on a
 wrapper element, because those primitives hardcode `inline-flex`, which a plain
 `hidden` utility cannot override.
 
@@ -326,17 +341,19 @@ one-off action results.
 
 ```tsx
 export default function ExamplePage() {
+  const query = useBackendQuery<Example>("/monitoring/example");
   return (
-    <div className="mx-auto w-full max-w-screen-2xl space-y-6 p-4 sm:p-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold sm:text-2xl">Title</h1>
-        <div className="flex flex-wrap gap-2">{/* actions via <Button/> */}</div>
-      </header>
-      {/* content: <Card/>, <Table/>, responsive grids */}
-    </div>
+    <PageShell page="/example" actions={/* <Button/>s for the whole page */}>
+      <QueryState query={query}>{(data) => /* <Card/>, <Table/>, grids */}</QueryState>
+    </PageShell>
   );
 }
 ```
+
+`PageShell` renders the width, the padding and the only `<h1>`. Title and
+description default to the page's navigation label and hint; pass `title` where
+that is too short. `QueryState` renders loading, error with retry, and data.
+Studio and Live Graph fill the screen and have their own frame.
 
 **Loading (`loading.tsx`)** — Skeletons mirroring the real layout, wrapped with
 `aria-busy` + `aria-label`.
@@ -351,16 +368,15 @@ the same primitive without a first-run funnel.
 
 **Tabbed consolidation pages** — when a page hosts several views of one
 domain (e.g. `/cost`, `/providers`, `/flows`), use the `Tabs` primitives in a
-controlled shell: `useState<Tab>` + `<TabsList className="mb-4">` + one
+controlled shell: `useTabParam(TABS)` + `<TabsList className="mb-4">` + one
 `<TabsContent>` per view that mounts its panel only while active
 (`{tab === "…" && <Panel/>}`, so inactive panels issue no queries). The active
-tab is deep-linkable via `?tab=<id>` read in a `useEffect` (matching the
-`?flow=` precedent on `/optimizer`); redirect stubs map removed routes onto the
+tab is kept in `?tab=<id>` by the hook; redirect stubs map removed routes onto the
 correct tab. Heavy panels load via `next/dynamic` (`ssr: false`). Panel bodies
 keep their own `<h2>` — the page `<h1>`/breadcrumb stays the host route.
 
 **Overview tiles** (`/overview`) — the landing page aggregates one read-only
-card per backend surface (readiness, approvals, posture, flow health,
+card per backend surface (readiness, approvals, agents, failed runs, posture, flow health,
 providers, MCP, usage) instead of duplicating their dashboards. Every tile is
 the same generic `Tile<T>`: an `<h2>` title, a query body, and a footer
 `<Link>` to the owning page — so a tile is a pointer, never a second editing

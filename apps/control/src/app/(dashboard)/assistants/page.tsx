@@ -13,15 +13,12 @@
 import type React from "react";
 import { AssistantsPanel } from "../../../components/AssistantsPanel";
 import { translate } from "../../../lib/i18n";
+import { PageShell } from "../../../components/PageShell";
 
 export default function AssistantsPage(): React.JSX.Element {
   return (
-    <div className="mx-auto w-full max-w-screen-2xl p-4 sm:p-6">
-      <h1 className="mb-1 text-xl font-semibold text-foreground">{translate("assistants.assistants")}</h1>
-      <p className="mb-4 text-xs text-muted-foreground">
-        {translate("assistants.everyUserSPersonalAssistant")}
-      </p>
+    <PageShell page="/assistants" description={translate("assistants.everyUserSPersonalAssistant")}>
       <AssistantsPanel />
-    </div>
+    </PageShell>
   );
 }

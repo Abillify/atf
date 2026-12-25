@@ -161,6 +161,8 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createFlowHealthRouter` | — (full paths) | always | GET `/monitoring/flow-health`<br/>GET `/monitoring/behaviour` |
 | `createDebugRouter` | — (full paths) | always | GET `/monitoring/debug`<br/>GET `/monitoring/debug/:executionId/sample`<br/>GET `/monitoring/debug/:executionId` |
 | `createFailureAttributionRouter` | — (full paths) | always | GET `/monitoring/failure-attribution` |
+| `createAgentsRouter` | — (full paths) | always | GET `/monitoring/agents` |
+| `createAgentSessionsAdminRouter` | — (full paths) | `agentSessions is set` | GET `/admin/agent-sessions`<br/>GET `/admin/agent-sessions/:id`<br/>DELETE `/admin/agent-sessions/:id` |
 | `createExplainRouter` | — (full paths) | always | GET `/monitoring/explain/:executionId`<br/>GET `/monitoring/explain/:executionId/bundle` |
 | `createMetricsRouter` | — (full paths) | `metricsEnabled ?? true` | GET `/metrics`<br/>GET `/monitoring/metrics` |
 | `createLimitsRouter` | — (full paths) | always | GET `/monitoring/limits`<br/>POST `/monitoring/limits`<br/>PUT `/monitoring/limits/:id`<br/>DELETE `/monitoring/limits/:id`<br/>GET `/monitoring/usage/timeseries`<br/>GET `/monitoring/usage/models` |

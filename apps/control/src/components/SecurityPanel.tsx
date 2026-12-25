@@ -16,6 +16,7 @@ import type {
   McpServerInfo,
 } from "../types/security";
 import { translate, formatDateTime } from "../lib/i18n";
+import { AttackLibraryActions } from "./AttackLibraryActions";
 
 export interface SecurityPanelProps {
   posture: PostureResponse | null;
@@ -30,6 +31,8 @@ export interface SecurityPanelProps {
   flows: { id: string; name: string }[];
   onRun: (flowId: string) => void;
   onViewRun: (runId: string) => Promise<RedTeamRun | null>;
+  /** The attack library was changed; omit to keep it read-only. */
+  onAttacksChanged?: () => void;
   /** Persist an edited tool-authz policy. Optional — omit to keep read-only. */
   onSaveToolAuthz?: (policy: {
     rules: ToolAuthzPolicyView["rules"];
@@ -75,6 +78,7 @@ export function SecurityPanel(props: SecurityPanelProps): React.JSX.Element {
     onRun,
     onViewRun,
     onSaveToolAuthz,
+    onAttacksChanged,
   } = props;
 
   const [selectedFlow, setSelectedFlow] = useState<string>("");
@@ -366,9 +370,18 @@ export function SecurityPanel(props: SecurityPanelProps): React.JSX.Element {
       {/* ── Attack library ─────────────────────────────────────────────────── */}
       {section === "attacks" && (
         <div className="space-y-2">
-          <p className="text-xs text-muted-foreground">
-            {translate("securityPanel.theseAreTheAdversarialPayloads")}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground">
+              {translate("securityPanel.theseAreTheAdversarialPayloads")}
+            </p>
+            {onAttacksChanged !== undefined && (
+              <AttackLibraryActions
+                categories={CATEGORY_LABELS}
+                knownIds={attacks.map((a) => a.id)}
+                onChanged={onAttacksChanged}
+              />
+            )}
+          </div>
           {attacks.map((a) => (
             <div
               key={a.id}

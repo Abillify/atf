@@ -42,6 +42,12 @@ const EXPECTED_ROUTES = [
   "guardrails",
   "mcp",
   "pii-vault",
+  "agents",
+  "agents/sessions",
+  "agents/behaviour",
+  "failures",
+  "feedback",
+  "audit",
 ] as const;
 
 // ---------------------------------------------------------------------------

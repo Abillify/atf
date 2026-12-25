@@ -142,6 +142,26 @@ export function TabsTrigger({
       e.preventDefault();
       setActiveTab(value);
     }
+    // Only the active tab is in the tab order, so the others are reached with
+    // the arrow keys (ARIA tabs pattern, automatic activation).
+    const step = { ArrowRight: 1, ArrowLeft: -1, Home: 0, End: 0 }[e.key];
+    if (step !== undefined) {
+      const tabs = [
+        ...(e.currentTarget
+          .closest('[role="tablist"]')
+          ?.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)') ?? []),
+      ];
+      const at = tabs.indexOf(e.currentTarget);
+      const next =
+        e.key === "Home"
+          ? tabs[0]
+          : e.key === "End"
+            ? tabs.at(-1)
+            : tabs[(at + step + tabs.length) % tabs.length];
+      e.preventDefault();
+      next?.focus();
+      next?.click();
+    }
     props.onKeyDown?.(e);
   };
 
@@ -162,8 +182,8 @@ export function TabsTrigger({
       onClick={() => setActiveTab(value)}
       onKeyDown={handleKeyDown}
       className={[
-        "whitespace-nowrap px-4 py-2 text-sm font-medium transition-colors",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+        "whitespace-nowrap rounded-t-md px-3 py-2 text-sm font-medium transition-colors",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         isActive
           ? "border-b-2 border-accent text-accent -mb-px"
           : "text-muted-foreground hover:text-foreground",
