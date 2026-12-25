@@ -338,6 +338,22 @@ describe("UUIDs", () => {
     expect(out).toContain(link);
   });
 
+  it("does not take a date with a time, or a range of dates, for a phone number", () => {
+    for (const text of [
+      "2026-05-02 08:14 login",
+      "am 02.05.2026 08:14 Uhr",
+      "2026-05-02 08.14 Uhr",
+      "01.05.2026 - 08.05.2026",
+      "2026-05-02 - 2026-05-09",
+    ])
+      expect(findPiiMatches(text)).toEqual([]);
+  });
+
+  it("still finds a phone number next to a date", () => {
+    for (const text of ["2026-05-02 030 901820", "02.05.2026 +49 561 4471902", "0170 2026050", "99.99.2026 123"])
+      expect(findPiiMatches(text).map((m) => m.type)).toEqual(["phone"]);
+  });
+
   it("still redacts a phone number next to a UUID", () => {
     const { text, findings } = redactText(`${id} +49 30 1234567 ${id}`, allPii);
     expect(text).toBe(`${id} [REDACTED_PHONE] ${id}`);

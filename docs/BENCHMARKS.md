@@ -464,20 +464,21 @@ counts as missed if any part of it stays readable.
 
 | Detectors | Content | Names missed | 95 % upper bound | Look-alikes replaced | 95 % upper bound |
 | --- | --- | --- | --- | --- | --- |
-| `regex`, `ner` with the default model | tool result as object | 12 of 41 (29.3 %) | 44.5 % | 15 of 38 (39.5 %) | 55.3 % |
+| `regex`, `ner` with the default model | tool result as object | 7 of 41 (17.1 %) | 31.3 % | 15 of 38 (39.5 %) | 55.3 % |
 | | tool result as text | 12 of 41 (29.3 %) | 44.5 % | 11 of 38 (28.9 %) | 44.8 % |
 | | retrieved text | 4 of 41 (9.8 %) | 22.5 % | 5 of 32 (15.6 %) | 31.8 % |
-| `regex`, `ner` with a second model, confidence 0.5 | tool result as object | 7 of 41 (17.1 %) | 31.3 % | 19 of 38 (50.0 %) | 65.2 % |
+| `regex`, `ner` with a second model, confidence 0.5 | tool result as object | 2 of 41 (4.9 %) | 16.1 % | 20 of 38 (52.6 %) | 67.5 % |
 | | tool result as text | 6 of 41 (14.6 %) | 28.4 % | 14 of 38 (36.8 %) | 52.7 % |
 | | retrieved text | 0 of 41 (0.0 %) | 8.6 % | 6 of 32 (18.8 %) | 35.3 % |
 
 - **Tool results are the weak point.** A field or table cell gives the model no sentence to go by.
-- **Fields shorter than five characters are never checked.** That alone explains six of the misses in
-  objects, with either setup: "Kern", "Ute", "Berg", "Weiß", "Roth" and "Mira".
-- **A date followed by a time is taken for a phone number:** `2026-05-02 08:14` loses its date and hour.
-  The ISO form with a `T` is not affected.
+- **The first run found two faults, both fixed since:** fields shorter than five characters were never
+  checked, which left 12 (default model) and 7 (two models) names readable in objects, and
+  `2026-05-02 08:14` was taken for a phone number.
+- **Codes of up to three capitals are still not checked** ("EUR", "API"), because the models take them
+  for organizations. A field that holds only "UTE" therefore stays readable.
 - **The look-alikes are chosen to be hard**, so their rate is not the share of ordinary words replaced.
-  Of all harmless letters and digits, 1.9 % to 21.7 % were replaced, most in objects.
+  Of all harmless letters and digits, 1.9 % to 19.0 % were replaced, most in objects.
 - The set is small, synthetic and made by us, like the one above. The job `pii-leaks` in CI fails one
   above the highest number of each setup.
 

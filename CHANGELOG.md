@@ -30,6 +30,14 @@ releases:
 - **Docs**: [BENCHMARKS.md](docs/BENCHMARKS.md) has numbers for the PII vault in tool results and retrieved text
   (`eval:pii-leaks --context`) and for delegations blocked by the taint gate (`eval:harness-taint`).
 
+### Fixed
+
+- **Runtime**: with `PII_VAULT_SCOPE=messages+context`, the PII vault checks short fields of a tool result too. A
+  name of up to four characters in a field of its own ("Kern", "Ute") reached the model in clear text. Codes of up
+  to three capitals, such as `EUR`, are still left alone.
+- **Runtime**: a date followed by a time, or a range of two dates, is no longer taken for a phone number by the PII
+  vault, the output guardrail and the tool egress check.
+
 ## [0.46.0] - 2026-12-25
 
 ### Compatible with

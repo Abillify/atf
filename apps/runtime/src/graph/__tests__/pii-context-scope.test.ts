@@ -240,6 +240,25 @@ describe("fail-closed detection", () => {
     ).rejects.toThrow("detector unavailable");
   });
 
+  test("asks about short names, not about codes, and once per harmless value", async () => {
+    const asked: string[] = [];
+    const scope = createPiiContextScope({
+      tokenize: async (_e: string, _t: string | undefined, text: string) => {
+        asked.push(text);
+        return text === "Ute" || text === "KERN" ? "[[PII:PERSON:0123456789abcdef]]" : text;
+      },
+      detokenize: async (_e: string, text: string) => text,
+    });
+    const token = "[[PII:PERSON:0123456789abcdef]]";
+    const row = (name: string) => ({ name, status: "open", currency: "EUR", no: "17", x: "-" });
+    expect(await scope.tokenizeValue({ executionId: "e" }, [row("Ute"), row("KERN"), row("Ute")])).toEqual([
+      row(token),
+      row(token),
+      row(token),
+    ]);
+    expect(asked).toEqual(["Ute", "open", "KERN", "Ute"]);
+  });
+
   test("returns the same object when nothing is detected", async () => {
     const scope = createPiiContextScope(newVault());
     const value = { text: "nothing personal here", n: 4 };
