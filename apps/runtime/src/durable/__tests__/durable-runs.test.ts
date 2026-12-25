@@ -428,18 +428,28 @@ describe("a durable job", () => {
         const first = start(opts.timeoutMs);
         const job = await first.submit();
         await wait(150);
-        return { first, job, jobs, store, next: () => start(), modelCalls: () => modelCalls };
+        /**
+         * One poll of the resume loop, a moment after the decision: Postgres
+         * stamps it in microseconds and the poll asks in whole milliseconds, so
+         * in the same millisecond the job is not due yet. The real loop finds it
+         * on its next round.
+         */
+        const poll = async (process: ReturnType<typeof setup>, graceMs: number) => {
+          await wait(20);
+          return process.durable.resumeDecided(jobs, process.retry, graceMs);
+        };
+        return { first, job, jobs, store, poll, next: () => start(), modelCalls: () => modelCalls };
       }
 
       test("a parked job keeps its question and runs once after the decision", async () => {
-        const { first, job, jobs, store, next, modelCalls } = await interrupted();
+        const { first, job, jobs, store, poll, next, modelCalls } = await interrupted();
         expect(jobs.get(job.id)?.status).toBe("waiting_approval");
 
         const second = next();
         const pending = await second.gate.listPending();
         expect(pending.map((p) => p.id)).toEqual([first.firstApproval().id]);
         expect(pending[0]?.args).toEqual({ n: 1 });
-        expect(await second.durable.resumeDecided(jobs, second.retry, -1000)).toEqual([]);
+        expect(await poll(second, -1000)).toEqual([]);
 
         const settled = await second.gate.submitDecision(first.firstApproval().id, {
           approved: true,
@@ -449,8 +459,8 @@ describe("a durable job", () => {
         });
         expect(settled.status).toBe("settled");
         // Without the caller's token it first leaves the job to the process that has it.
-        expect(await second.durable.resumeDecided(jobs, second.retry, 60_000)).toEqual([]);
-        expect(await second.durable.resumeDecided(jobs, second.retry, -1000)).toEqual([job.id]);
+        expect(await poll(second, 60_000)).toEqual([]);
+        expect(await poll(second, -1000)).toEqual([job.id]);
         await wait(100);
 
         expect(jobs.get(job.id)?.status).toBe("completed");
@@ -464,7 +474,7 @@ describe("a durable job", () => {
       for (const decided of ["before", "after"] as const) {
         test(`a job lost while it still waited runs once, decided ${decided} its recovery`, async () => {
           // The first process never gets to park the job.
-          const { first, job, jobs, next, modelCalls } = await interrupted({ timeoutMs: 600_000 });
+          const { first, job, jobs, poll, next, modelCalls } = await interrupted({ timeoutMs: 600_000 });
           expect(jobs.get(job.id)?.status).toBe("running");
           const id = first.firstApproval().id;
 
@@ -482,7 +492,7 @@ describe("a durable job", () => {
             // The same question, not a second one.
             expect((await second.gate.listPending()).map((p) => p.id)).toEqual([id]);
             await decide();
-            expect(await second.durable.resumeDecided(jobs, second.retry, -1000)).toEqual([job.id]);
+            expect(await poll(second, -1000)).toEqual([job.id]);
             await wait(100);
           }
 
