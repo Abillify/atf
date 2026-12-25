@@ -235,7 +235,9 @@ function buildDetectors(): Detector[] {
         if (/^\d{1,2}[.\-/]\d{1,2}[.\-/]\d{2,4}$/.test(m.trim())) {
           return false;
         }
-        return digits.length >= 7;
+        // "2026-05-02 08" out of "2026-05-02 08:14", or a range of two dates:
+        // without the dates there must still be enough digits for a number.
+        return m.replace(CALENDAR_DATE, " ").replace(/\D/g, "").length >= 7;
       },
     },
   ];
@@ -249,6 +251,10 @@ const UUID_RE =
   /(?<![0-9A-Za-z-])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9A-Za-z-])/gi;
 
 /** Detectors whose match is mostly digits, so it can occur inside a UUID. */
+/** YYYY-MM-DD (also with dots) or DD.MM.YYYY (also with hyphens). */
+const CALENDAR_DATE =
+  /(?<!\d)(?:\d{4}([-.])(?:0?[1-9]|1[0-2])\1(?:0?[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])([-.])(?:0?[1-9]|1[0-2])\2\d{4})(?!\d)/g;
+
 const DIGIT_DETECTORS: ReadonlySet<PiiType> = new Set<PiiType>([
   "deSocialId",
   "deTaxId",

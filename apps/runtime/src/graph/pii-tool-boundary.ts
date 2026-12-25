@@ -207,8 +207,16 @@ export interface PiiContextScope {
   restoreValue<T>(ctx: { executionId: string; clientId?: string }, value: T): Promise<T>;
 }
 
-/** Strings shorter than this cannot hold a detectable value; skip them. */
-const MIN_TOKENIZE_LENGTH = 5;
+/**
+ * Whether a string can hold a personal value. A table of customers has "Ute" or
+ * "Kern" in a field of its own, so short strings count too. Left out are those
+ * without two letters or five characters, and codes of up to three capitals
+ * ("EUR", "API", "ID"), which the models take for organizations.
+ */
+function mayHoldPii(text: string): boolean {
+  if (text.length >= 5) return true;
+  return /\p{L}.*\p{L}/su.test(text) && !/^\P{Ll}{1,3}$/u.test(text);
+}
 
 export function createPiiContextScope(vault: PiiTokenizer): PiiContextScope {
   return {
@@ -216,11 +224,17 @@ export function createPiiContextScope(vault: PiiTokenizer): PiiContextScope {
       ctx: { executionId: string; clientId?: string; flowId?: string },
       value: T,
     ): Promise<T> {
+      // A list repeats its statuses and units in every row; ask once for each.
+      const harmless = new Set<string>();
       const mapped = await mapStrings(
         value,
-        (text) => vault.tokenize(ctx.executionId, ctx.clientId, text, ctx.flowId),
+        async (text) => {
+          const tokenized = await vault.tokenize(ctx.executionId, ctx.clientId, text, ctx.flowId);
+          if (tokenized === text) harmless.add(text);
+          return tokenized;
+        },
         0,
-        (text) => text.length >= MIN_TOKENIZE_LENGTH,
+        (text) => mayHoldPii(text) && !harmless.has(text),
       );
       return mapped as T;
     },

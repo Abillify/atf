@@ -157,7 +157,7 @@ feature whose open point is not closed when the release candidate is cut ships a
 | Citation index and impact report | Eight weeks of use without a format change |
 | Flow service objectives | Eight weeks of use without a format change |
 | Output format of `atf-doctor` | Nothing: a test pins the `--json` document |
-| PII vault beyond messages | Eight weeks without a change in behaviour. The [numbers](BENCHMARKS.md#tool-results-and-retrieved-text) show gaps in tool results; closing them starts the eight weeks again |
+| PII vault beyond messages | Eight weeks without a change in behaviour. The [numbers](BENCHMARKS.md#tool-results-and-retrieved-text) still show gaps in tool results; every change that closes one starts the eight weeks again |
 | Taint gate for agent-harness delegations | Nothing: the [number](BENCHMARKS.md#results-delegations-blocked-by-the-taint-gate) is published |
 | Durable runs | Eight weeks of use |
 | Release-gated canary registration | Eight weeks of use, with at least one canary released and one rolled back |
