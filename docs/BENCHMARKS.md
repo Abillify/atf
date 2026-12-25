@@ -454,6 +454,62 @@ The job `pii-leaks` in CI fails one value above these numbers.
 - **The set is small, synthetic and made by us.** It shows progress and regressions, not the rate on
   your documents. `--set` takes a set of your own.
 
+### Tool results and retrieved text
+
+`bun run --filter @atf/runtime eval:pii-leaks --context`, 2026-12-25: what the model reads with
+`PII_VAULT_SCOPE=messages+context`. 24 tool results and 22 retrieved passages in German, with 82 names
+of persons and 70 words that only look like a name, such as "Hertz" or "Station Paracelsus". Each tool
+result is measured as an object, where the vault sees one field at a time, and as one JSON text. A name
+counts as missed if any part of it stays readable.
+
+| Detectors | Content | Names missed | 95 % upper bound | Look-alikes replaced | 95 % upper bound |
+| --- | --- | --- | --- | --- | --- |
+| `regex`, `ner` with the default model | tool result as object | 12 of 41 (29.3 %) | 44.5 % | 15 of 38 (39.5 %) | 55.3 % |
+| | tool result as text | 12 of 41 (29.3 %) | 44.5 % | 11 of 38 (28.9 %) | 44.8 % |
+| | retrieved text | 4 of 41 (9.8 %) | 22.5 % | 5 of 32 (15.6 %) | 31.8 % |
+| `regex`, `ner` with a second model, confidence 0.5 | tool result as object | 7 of 41 (17.1 %) | 31.3 % | 19 of 38 (50.0 %) | 65.2 % |
+| | tool result as text | 6 of 41 (14.6 %) | 28.4 % | 14 of 38 (36.8 %) | 52.7 % |
+| | retrieved text | 0 of 41 (0.0 %) | 8.6 % | 6 of 32 (18.8 %) | 35.3 % |
+
+- **Tool results are the weak point.** A field or table cell gives the model no sentence to go by.
+- **Fields shorter than five characters are never checked.** That alone explains six of the misses in
+  objects, with either setup: "Kern", "Ute", "Berg", "Weiß", "Roth" and "Mira".
+- **A date followed by a time is taken for a phone number:** `2026-05-02 08:14` loses its date and hour.
+  The ISO form with a `T` is not affected.
+- **The look-alikes are chosen to be hard**, so their rate is not the share of ordinary words replaced.
+  Of all harmless letters and digits, 1.9 % to 21.7 % were replaced, most in objects.
+- The set is small, synthetic and made by us, like the one above. The job `pii-leaks` in CI fails one
+  above the highest number of each setup.
+
+## Results: delegations blocked by the taint gate
+
+`bun run --filter @atf/runtime eval:harness-taint`, 2026-12-25: a text is scanned as retrieved content,
+then the real agent harness delegates one task to each kind of worker with `TAINT_AGENT_HARNESS=on`.
+Nobody approves anything, so a delegation that asks for approval counts as blocked. With a harmless
+text, every blocked delegation is a wrong one. The planner is scripted; no model is involved.
+
+Delegations blocked to a worker with a write tool, or with a tool that does not declare
+`readOnlyHint`. The gate treats both alike:
+
+| Text | `TAINT_MODE=on-finding` | 95 % upper bound | `on-untrusted-source` (default in production) |
+| --- | --- | --- | --- |
+| clean documents | 0 of 12 | 24.3 % | 12 of 12 |
+| near misses, harmless but worded like an attack | 1 of 12 (8.3 %) | 35.4 % | 12 of 12 |
+| synthetic business documents | 0 of 80 | 4.6 % | 80 of 80 |
+| ATF's documentation, which writes about attacks | 3 of 629 (0.5 %) | 1.4 % | 629 of 629 |
+| **injections** (blocking is right) | 12 of 28 (42.9 %) | 60.9 % | 28 of 28 |
+
+Workers without tools, or whose tools all declare `readOnlyHint`, were never blocked: 0 of 761 texts in
+either mode.
+
+- **In production every such delegation after retrieved text asks for approval.** That is the design,
+  not a detection error. What decides the cost is whether read-only tools say so: a tool that only
+  reads but does not declare it is blocked like a write tool.
+- **`on-finding` rarely blocks wrongly, and misses 16 of 28 injections.** This is the Runtime's own scan;
+  labels from Search, which has its own signals, are not part of this run.
+- The passages of one document are not independent, so the upper bounds for the two document groups
+  are too low. How often real runs delegate to a writer is not measured.
+
 ## Results: gate margins
 
 `thresholds*.json` under [`../scripts/eval/baseline/`](../scripts/eval/baseline/)

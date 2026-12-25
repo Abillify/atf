@@ -352,11 +352,20 @@ jobs:
         run: >-
           PII_DETECTORS=regex,ner PII_NER_MODEL="$HOME/ner-models/base"
           bun run --filter @atf/runtime eval:pii-leaks --max-leaks 11 --max-overmask 0.05
+      - name: Default model, tool results and retrieved text
+        run: >-
+          PII_DETECTORS=regex,ner PII_NER_MODEL="$HOME/ner-models/base"
+          bun run --filter @atf/runtime eval:pii-leaks --context --max-missed-names 13 --max-lookalikes 16
       - name: Two models
         run: >-
           PII_DETECTORS=regex,ner PII_NER_CONFIDENCE=0.5
           PII_NER_MODEL="$HOME/ner-models/base,$HOME/ner-models/second"
           bun run --filter @atf/runtime eval:pii-leaks --max-leaks 2 --max-overmask 0.07
+      - name: Two models, tool results and retrieved text
+        run: >-
+          PII_DETECTORS=regex,ner PII_NER_CONFIDENCE=0.5
+          PII_NER_MODEL="$HOME/ner-models/base,$HOME/ner-models/second"
+          bun run --filter @atf/runtime eval:pii-leaks --context --max-missed-names 8 --max-lookalikes 20
 
   # ADR 0064 promises a gVisor isolation tier (SANDBOX_ISOLATION=gvisor), but
   # every other lane runs without runsc, so the tier's integration test skipped

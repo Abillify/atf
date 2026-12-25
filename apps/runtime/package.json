@@ -16,6 +16,7 @@
     "eval:pii-recall": "bun run src/eval/pii-recall-run.ts",
     "eval:grounding-calibration": "bun run src/eval/grounding-calibration-run.ts",
     "eval:pii-leaks": "bun run src/eval/pii-leak-run.ts",
+    "eval:harness-taint": "bun run src/eval/harness-taint-run.ts",
     "smoke:ner": "bun run scripts/ner-smoke.ts",
     "smoke:gemini": "bun run scripts/smoke-gemini.ts",
     "smoke:ollama:chat": "bun run scripts/smoke-ollama-chat.ts",

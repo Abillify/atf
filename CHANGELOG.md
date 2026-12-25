@@ -27,6 +27,8 @@ releases:
 - **Docs**: a feature becomes stable after at least eight weeks in production and two minor releases; until now two
   minor releases were enough. Experimental features are reviewed once a year instead of being removed after four
   minor releases without use.
+- **Docs**: [BENCHMARKS.md](docs/BENCHMARKS.md) has numbers for the PII vault in tool results and retrieved text
+  (`eval:pii-leaks --context`) and for delegations blocked by the taint gate (`eval:harness-taint`).
 
 ## [0.46.0] - 2026-12-25
 
