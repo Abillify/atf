@@ -11,6 +11,7 @@
  */
 
 import { test, expect } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import { mockBackend, setTestToken } from "./helpers/mock-backend";
 
 // ---------------------------------------------------------------------------
@@ -282,5 +283,33 @@ test.describe("Tenants", () => {
     await expect(page.getByRole("tab", { name: "API Keys" })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Usage" })).toBeVisible();
     await expect(page.getByRole("tab", { name: "BYOK Keys" })).toBeVisible();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Agents
+// ---------------------------------------------------------------------------
+
+test.describe("Agents", () => {
+  test.beforeEach(async ({ page }) => {
+    await mockBackend(page);
+    await setTestToken(page);
+  });
+
+  test("evaluates an agent with the saved cases of its flow", async ({ page }) => {
+    await page.goto("/agents");
+    await page.getByRole("button", { name: "Evaluate Lead" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Run test cases (1)" }).click();
+    await expect(dialog.getByText("1 of 1 passed")).toBeVisible();
+
+    const results = await new AxeBuilder({ page }).include("dialog, [role=dialog]").analyze();
+    expect(results.violations.map((v) => v.id)).toEqual([]);
+  });
+
+  test("an old address opens the tab it became", async ({ page }) => {
+    await page.goto("/agents/behaviour");
+    await expect(page).toHaveURL(/\/agents\?tab=behaviour$/);
+    await expect(page.getByRole("tab", { name: "Behaviour" })).toHaveAttribute("aria-selected", "true");
   });
 });

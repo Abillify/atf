@@ -9,7 +9,7 @@
  */
 
 import type React from "react";
-import { Redo2, RotateCcw, Save, Trash2, Undo2 } from "lucide-react";
+import { Redo2, RotateCcw, Save, Trash2, Undo2, FileText } from "lucide-react";
 import { Button } from "../lib/ui";
 import { subflowLabel } from "../lib/subflows";
 import { translate } from "../lib/i18n";
@@ -44,7 +44,8 @@ export function SubflowGroupPanel({
     <div className="space-y-3" data-testid="subflow-group-panel">
       <div>
         <h4 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-          📄 {subflowLabel(path)}
+          <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+          {subflowLabel(path)}
           {dirty && (
             <span
               title={translate("subflowGroupPanel.unsavedChangesInThisSub")}

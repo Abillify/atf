@@ -15,7 +15,7 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import { Pin, Wrench } from "lucide-react";
+import { Pin, Wrench, FileText } from "lucide-react";
 import { NodeCard } from "./NodeRenderer";
 import type { NodeState } from "./graphUtils";
 import { flowNodeToNodeState, mergeLiveState } from "../../lib/flow-graph";
@@ -357,7 +357,8 @@ export function SubflowBoxNode({ data }: NodeProps<Node<SubflowBoxData, "subflow
         }`}
         data-testid={`subflow-select-${data.path}`}
       >
-        📄 {subflowLabel(data.path)}
+        <FileText className="h-3 w-3 shrink-0" aria-hidden="true" />
+        {subflowLabel(data.path)}
         <span className="font-normal opacity-70">· {data.count} node{data.count === 1 ? "" : "s"}</span>
       </button>
     </div>

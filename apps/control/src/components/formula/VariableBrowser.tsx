@@ -17,6 +17,7 @@ import {
   Sigma,
   ToggleLeft,
   Type,
+  Pin,
 } from "lucide-react";
 import {
   getPath,
@@ -71,7 +72,8 @@ function SymbolRow({
         <code className="block truncate font-mono text-[11px] text-foreground">{shown}</code>
         {value !== undefined && typeof value !== "object" && !sym.path.startsWith("vars.") && !sym.path.startsWith("const.") && !sym.path.startsWith("env.") && (
           <span className="block truncate font-mono text-[10px] text-success" title={translate("variableBrowser.valueInThePinnedRun")}>
-            📌 {JSON.stringify(value)}
+            <Pin className="mr-1 inline h-2.5 w-2.5" aria-hidden="true" />
+            {JSON.stringify(value)}
           </span>
         )}
         {(!compact || sym.insert !== undefined) && (sym.unavailable ?? sym.description) && (

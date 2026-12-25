@@ -12,6 +12,7 @@
  * so there's nothing meaningful to count beyond "in progress right now".
  */
 
+import { RefreshCw } from "lucide-react";
 import type React from "react";
 import { useEffect, useState, useCallback } from "react";
 import { useAuth } from "../lib/auth/useAuth";
@@ -19,6 +20,7 @@ import { backendUrl } from "../lib/backend-url";
 import { authFetch } from "../lib/auth-fetch";
 import { Badge, Button } from "../lib/ui";
 import { translate } from "../lib/i18n";
+import { LoadError } from "./LoadError";
 
 interface PiiVaultStatus {
   enabled: boolean;
@@ -55,24 +57,21 @@ export function PiiVaultPanel(): React.JSX.Element {
 
   return (
     <div className="flex flex-col gap-3 text-sm">
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-foreground">
-          {translate("piiVaultPanel.pIITokenizationVault")}
-        </h3>
+      <div className="flex items-center justify-end">
         <Button
           variant="ghost"
           size="sm"
           onClick={() => void fetchStatus()}
           aria-label={translate("piiVaultPanel.refreshPIIVaultStatus")}
         >
-          ↻
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
         </Button>
       </div>
 
       {loading ? (
         <div className="text-xs text-muted-foreground">{translate("piiVaultPanel.loading")}</div>
       ) : error ? (
-        <div className="text-xs text-danger">{error}</div>
+        <LoadError message={error} onRetry={() => void fetchStatus()} />
       ) : status === null ? null : !status.enabled ? (
         <div className="rounded border border-dashed border-border bg-muted px-3 py-2 text-xs text-muted-foreground">
           {translate("piiVaultPanel.disabledSet")} <code className="font-mono">PII_VAULT_ENABLED=true</code>{" "}
@@ -90,7 +89,7 @@ export function PiiVaultPanel(): React.JSX.Element {
             {translate("piiVaultPanel.detectedPIIIsReplacedWith")}
           </p>
           <div className="flex flex-wrap gap-1">
-            {(status.piiTypes === "all" ? ["all types"] : status.piiTypes).map(
+            {(status.piiTypes === "all" ? [translate("piiVaultPanel.allTypes")] : status.piiTypes).map(
               (t) => (
                 <span
                   key={t}
@@ -103,7 +102,7 @@ export function PiiVaultPanel(): React.JSX.Element {
           </div>
           {status.detectors !== undefined && status.detectors.length > 0 && (
             <div className="flex flex-wrap items-center gap-1">
-              <span className="text-[10px] text-success">detectors:</span>
+              <span className="text-[10px] text-success">{translate("piiVaultPanel.detectors")}</span>
               {status.detectors.map((d) => (
                 <span
                   key={d}

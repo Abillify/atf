@@ -45,6 +45,7 @@ export const DB_RETENTION_TARGET = {
   autopilotRuns: "autopilot_runs",
   answerCitations: "answer_citations",
   executionFeedback: "execution_feedback",
+  evalCases: "eval_cases",
   receiptSalts: "receipt_salts",
   durableRuns: "durable_runs",
 } as const;
@@ -443,6 +444,22 @@ export function executionFeedbackRetentionTarget(db: Database): RetentionTarget 
       return db.withOperator((op) =>
         deleteCount(op, `DELETE FROM execution_feedback WHERE ${clause.where}`, clause.params),
       );
+    },
+  };
+}
+
+/**
+ * Saved evaluation cases (`eval_cases`, migration 65): subject erase on the
+ * author within the tenant. A curated test set does not age, so there is no
+ * age purge and RETENTION_DEFAULT_MAX_AGE_DAYS does not touch it.
+ */
+export function evalCasesRetentionTarget(db: Database): RetentionTarget {
+  return {
+    name: DB_RETENTION_TARGET.evalCases,
+    eraseSubject: async (subject) => {
+      const clause = subjectClause(subject, "tenant_id", ["created_by"]);
+      if (clause === undefined) return 0;
+      return deleteCount(db, `DELETE FROM eval_cases WHERE ${clause.where}`, clause.params);
     },
   };
 }

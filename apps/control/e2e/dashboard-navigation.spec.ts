@@ -39,10 +39,10 @@ test.describe("Dashboard navigation", () => {
     await page.goto("/overview");
 
     const tiles: Array<{ testId: string; href: string }> = [
-      { testId: "tile-readiness", href: "/flows/health" },
+      { testId: "tile-readiness", href: "/flows?tab=health" },
       { testId: "tile-approvals", href: "/approvals" },
       { testId: "tile-posture", href: "/posture" },
-      { testId: "tile-flow-health", href: "/flows/health" },
+      { testId: "tile-flow-health", href: "/flows?tab=health" },
       { testId: "tile-providers", href: "/providers" },
       { testId: "tile-mcp", href: "/mcp" },
       { testId: "tile-usage", href: "/cost" },

@@ -105,9 +105,7 @@ describe("PosturePanel", () => {
 
   test("renders error message from the hook", () => {
     render(<PosturePanel checks={[]} error="Unauthorized posture access." />);
-    expect(
-      screen.getByText("Unauthorized posture access."),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Unauthorized posture access.");
   });
 
   test("table has a caption for accessibility", () => {

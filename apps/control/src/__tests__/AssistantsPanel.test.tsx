@@ -96,6 +96,8 @@ function mockFetchRouter(routes: Array<{ match: string; body: unknown; ok?: bool
 
 describe("AssistantsPanel", () => {
   afterEach(() => {
+  // The active tab is kept in the URL.
+  window.history.replaceState(null, "", "/");
     vi.restoreAllMocks();
   });
 
@@ -109,11 +111,8 @@ describe("AssistantsPanel", () => {
     await waitFor(() =>
       expect(screen.getByText("alice@example.com")).toBeInTheDocument(),
     );
-    // The revocation console tab panel exists but is hidden while the estate
-    // tab is active (Tabs keeps inactive panels in the DOM, just hidden).
-    await waitFor(() =>
-      expect(screen.getByText("https://idp.example.com")).not.toBeVisible(),
-    );
+    // Only the active tab is rendered, so the console loads nothing yet.
+    expect(screen.queryByText("https://idp.example.com")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Revocation Console"));
     await waitFor(() =>

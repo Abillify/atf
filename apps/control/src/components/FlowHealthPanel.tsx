@@ -9,6 +9,7 @@ import type {
 } from "../hooks/useFlowHealth";
 import { Badge } from "../lib/ui";
 import { translate, formatDateTime } from "../lib/i18n";
+import { LoadError } from "./LoadError";
 
 export interface FlowHealthPanelProps {
   flows: FlowHealthEntry[];
@@ -114,12 +115,12 @@ export function FlowHealthPanel({
             ({flows.length})
           </span>
         </h2>
-        {error && <span className="text-xs text-danger">{error}</span>}
       </div>
 
       {loadFailures.length > 0 && <LoadFailures failures={loadFailures} />}
 
-      {isLoading && flows.length === 0 ? (
+      {error && <LoadError message={error} />}
+      {error && flows.length === 0 ? null : isLoading && flows.length === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">
           {translate("flowHealthPanel.loading")}
         </p>

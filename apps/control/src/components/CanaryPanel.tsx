@@ -6,6 +6,7 @@ import type React from "react";
 import type { CanaryStatusEntry, CanaryStats } from "../types/control";
 import { Badge } from "../lib/ui";
 import { translate } from "../lib/i18n";
+import { LoadError } from "./LoadError";
 
 export interface CanaryPanelProps {
   deployments: CanaryStatusEntry[];
@@ -76,10 +77,10 @@ export function CanaryPanel({
             ({deployments.length})
           </span>
         </h2>
-        {error && <span className="text-xs text-danger">{error}</span>}
       </div>
 
-      {isLoading && deployments.length === 0 ? (
+      {error && <LoadError message={error} />}
+      {error && deployments.length === 0 ? null : isLoading && deployments.length === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">{translate("canaryPanel.loading")}</p>
       ) : deployments.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border bg-card py-12 text-center">
@@ -114,7 +115,7 @@ export function CanaryPanel({
                   {d.rolledBack ? (
                     <Badge variant="destructive">{translate("canaryPanel.rolledBack")}</Badge>
                   ) : (
-                    <Badge variant="success">active</Badge>
+                    <Badge variant="success">{translate("canaryPanel.active")}</Badge>
                   )}
                 </div>
               </div>

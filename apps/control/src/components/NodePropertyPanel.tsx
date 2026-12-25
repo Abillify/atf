@@ -258,7 +258,7 @@ export function NodePropertyPanel({
               .sort()
               .map((p) => (
                 <option key={p} value={p}>
-                  📄 {p}
+                  {p}
                 </option>
               ))}
           </select>

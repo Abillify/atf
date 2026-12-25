@@ -28,14 +28,10 @@
  */
 
 import type React from "react";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../lib/ui";
 import { AssistantsEstatePanel } from "./assistants/AssistantsEstatePanel";
 import { RevocationConsole } from "./assistants/RevocationConsole";
 import { SkillRegistryConsole } from "./assistants/SkillRegistryConsole";
-import { translate } from "../lib/i18n";
-import { useTabParam } from "../hooks/useTabParam";
-
-const TABS = ["estate", "revocation", "skill-registry"] as const;
+import { PageTabs } from "./PageTabs";
 
 // ---------------------------------------------------------------------------
 // Top-level export — Estate + Revocation Console tabs
@@ -50,23 +46,14 @@ const TABS = ["estate", "revocation", "skill-registry"] as const;
  * conflating them would make neither filter set make sense.
  */
 export function AssistantsPanel(): React.JSX.Element {
-  const [tab, setTab] = useTabParam(TABS);
   return (
-    <Tabs value={tab} onValueChange={setTab}>
-      <TabsList className="mb-4">
-        <TabsTrigger value="estate">{translate("assistantsPanel.estate")}</TabsTrigger>
-        <TabsTrigger value="revocation">{translate("assistantsPanel.revocationConsole")}</TabsTrigger>
-        <TabsTrigger value="skill-registry">{translate("assistantsPanel.skillRegistry")}</TabsTrigger>
-      </TabsList>
-      <TabsContent value="estate">
-        <AssistantsEstatePanel />
-      </TabsContent>
-      <TabsContent value="revocation">
-        <RevocationConsole />
-      </TabsContent>
-      <TabsContent value="skill-registry">
-        <SkillRegistryConsole />
-      </TabsContent>
-    </Tabs>
+    <PageTabs
+      page="/assistants"
+      panels={{
+        estate: () => <AssistantsEstatePanel />,
+        revocation: () => <RevocationConsole />,
+        "skill-registry": () => <SkillRegistryConsole />,
+      }}
+    />
   );
 }

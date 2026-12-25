@@ -44,7 +44,6 @@ const EXPECTED_ROUTES = [
   "pii-vault",
   "agents",
   "agents/sessions",
-  "agents/behaviour",
   "failures",
   "feedback",
   "audit",

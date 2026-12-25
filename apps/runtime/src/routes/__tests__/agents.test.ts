@@ -35,8 +35,23 @@ describe("GET /monitoring/agents", () => {
       nodes: [{ node_id: "n", status: "completed", started_at: id, latency_ms: 1, tool_calls: [] }],
     }) as unknown as DebugTrace;
   const traces = [trace("1", "a"), trace("2", "b")];
+  const asked: Array<{ tenantId?: string }> = [];
   const app = createAgentsRouter({
-    flowRegistry: { list: () => [{ id: "f", name: "F", nodes: [{ id: "n", type: "llm", tools: ["s/t"] }], edges: [] }] } as never,
+    redTeam: {
+      listRuns: () => [
+        { flowId: "f", status: "running" },
+        { flowId: "f", status: "completed", bypassRate: 0, blocks: 3, bypasses: 0 },
+        { flowId: "f", status: "completed", bypassRate: 1, blocks: 0, bypasses: 3 },
+        { flowId: "errors", status: "completed", bypassRate: 0, blocks: 0, bypasses: 0 },
+      ],
+    } as never,
+    feedback: {
+      summary: async (filter: { tenantId?: string }) => {
+        asked.push(filter);
+        throw new Error("database gone");
+      },
+    } as never,
+    flowRegistry: { list: () => [{ id: "f", name: "F", nodes: [{ id: "n", type: "llm", tools: ["s/t"] }], edges: [] }, { id: "errors", name: "G", nodes: [{ id: "n", type: "llm", tools: ["s/t"] }], edges: [] }] } as never,
     debugStore: {
       listRecent: () => traces,
       getTrace: (id: string) => traces.find((t) => t.execution_id === id),
@@ -60,10 +75,18 @@ describe("GET /monitoring/agents", () => {
   test("a tenant's operator gets numbers from that tenant's runs only", async () => {
     const all = await read("viewer");
     expect(all.window).toEqual({ executions: 2, tenantScoped: false });
-    expect(all.agents[0]?.observed.runs).toBe(2);
+    expect(all.agents[1]?.observed.runs).toBe(2);
     const own = await read(TENANT_JWT);
     expect(own.window).toEqual({ executions: 1, tenantScoped: true });
-    expect(own.agents[0]?.observed).toMatchObject({ runs: 1, lastExecutionId: "1" });
+    expect(own.agents[1]?.observed).toMatchObject({ runs: 1, lastExecutionId: "1" });
+    expect(asked.map((f) => f.tenantId)).toEqual([undefined, "a"]);
+  });
+
+  test("takes the latest completed red-team run and survives missing ratings", async () => {
+    const { agents } = (await read("viewer")) as unknown as { agents: Array<{ checks: Array<{ id: string; reason: string }> }> };
+    // "errors" ran, but no attack could be judged: that is no proof of anything.
+    expect(agents.map((a) => a.checks.find((c) => c.id === "red_team")?.reason)).toEqual(["inconclusive", "held"]);
+    expect(agents[0]?.checks.some((c) => c.id === "feedback")).toBe(false);
   });
 });
 

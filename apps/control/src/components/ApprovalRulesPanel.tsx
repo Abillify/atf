@@ -28,6 +28,7 @@ import {
   TableRow,
 } from "../lib/ui";
 import { translate } from "../lib/i18n";
+import { LoadError } from "./LoadError";
 
 export interface ApprovalRulesPanelProps {
   report: ApprovalRuleReport | null;
@@ -136,9 +137,9 @@ export function ApprovalRulesPanel({
             </span>
           ) : null}
         </h2>
-        {error && <span className="text-xs text-danger">{error}</span>}
       </div>
-      {!available ? (
+      {error && <LoadError message={error} />}
+      {error && report === null ? null : !available ? (
         <p className="py-10 text-center text-sm text-muted-foreground">
           {translate("approvalRulesPanel.notAvailable")}
         </p>

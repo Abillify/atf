@@ -13,6 +13,7 @@
  * Designed to fit in the studio sidebar (≈280 px wide) or a full page.
  */
 
+import { RefreshCw } from "lucide-react";
 import type React from "react";
 import { useCanWrite } from "../lib/auth/useCanWrite";
 import { useEffect, useState } from "react";
@@ -20,6 +21,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useAuth } from "../lib/auth/useAuth";
 import { request } from "../lib/control-api";
 import { FlowPicker } from "./FlowPicker";
+import { LoadError } from "./LoadError";
 import { Badge, Button } from "../lib/ui";
 import { useDocumentVisibility } from "../hooks/useDocumentVisibility";
 import { translate, formatTime } from "../lib/i18n";
@@ -318,7 +320,7 @@ export function AutopilotPanel({
           onClick={() => void runsQuery.refetch()}
           aria-label={translate("autopilotPanel.refreshAutopilotRuns")}
         >
-          ↻
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
         </Button>
       </div>
 
@@ -394,7 +396,7 @@ export function AutopilotPanel({
       {unavailable ? null : loading ? (
         <div className="text-xs text-muted-foreground">{translate("autopilotPanel.loading")}</div>
       ) : error ? (
-        <div className="text-xs text-danger">{error}</div>
+        <LoadError message={error} onRetry={() => void runsQuery.refetch()} />
       ) : runs.length === 0 ? (
         <div className="text-xs text-muted-foreground">
           {translate("autopilotPanel.noAutopilotRunsYetTrigger")}

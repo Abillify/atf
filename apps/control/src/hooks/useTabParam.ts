@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 /**
  * The active tab of a page, kept in `?tab=`: a tab can be linked to and survives
  * a reload. The first tab is the default and leaves the URL clean. The URL is
- * read after mounting, so server and first client render agree.
+ * read after mounting, so server and first client render agree, and again when a
+ * link or the command palette leads to another tab of the page already open.
  */
 export function useTabParam<T extends string>(
   tabs: readonly [T, ...T[]],
@@ -15,12 +17,12 @@ export function useTabParam<T extends string>(
   const [first] = tabs;
   const [tab, setTab] = useState<T>(first);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the URL is read once, on mount
+  const params = useSearchParams();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: params only says that the URL changed
   useEffect(() => {
     const param = new URLSearchParams(window.location.search).get("tab");
-    const known = tabs.find((t) => t === param);
-    if (known !== undefined) setTab(known);
-  }, []);
+    setTab(tabs.find((t) => t === param) ?? first);
+  }, [params]);
 
   const select = useCallback(
     (next: string) => {

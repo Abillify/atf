@@ -10,6 +10,7 @@ import { Badge, Button, EmptyState } from "../lib/ui";
 import { RequireRole, useAuth } from "../lib/auth";
 import { decodeJwtSubjectClaims } from "../lib/jwt-claims";
 import { translate } from "../lib/i18n";
+import { LoadError } from "./LoadError";
 
 /**
  * Whether the viewer is the requester of this call and therefore barred from
@@ -215,9 +216,9 @@ export function ApprovalsPanel({
             ({pending.length})
           </span>
         </h2>
-        {error && <span className="text-xs text-danger">{error}</span>}
       </div>
-      {isLoading && pending.length === 0 ? (
+      {error && <LoadError message={error} />}
+      {error && pending.length === 0 ? null : isLoading && pending.length === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">
           {translate("approvalsPanel.loading")}
         </p>

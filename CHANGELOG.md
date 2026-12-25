@@ -18,6 +18,30 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Control**: agents can be evaluated from their page: run the saved test cases of the flow, add a case,
+  start the red-team attacks. A comparison shows error rate, duration, tokens and cost of all agents side
+  by side.
+- **Runtime**: `GET /monitoring/agents` also checks the last red-team run and the user feedback of a flow.
+  `POST /admin/eval/matrix-runs` accepts `record: true` and then adds the results to the evaluation
+  history. Until now, matrix runs did not count as an evaluation of the agent.
+- **Runtime** (database): migration 65 adds `eval_cases`. Saved evaluation cases survive a restart and are
+  shared by all replicas; without `DATABASE_URL` they stay in memory. A DSAR erasure deletes the cases of
+  the person who saved them.
+- **Control**: the overview starts with what needs attention. Traces offer the recent runs to pick from.
+
+### Changed
+
+- **Control**: pages that answered the same question are tabs of one page. Flow health and models are
+  under Flows, agent behaviour under Agents, shadow and A/B experiments under Rollouts, the autopilot
+  under Optimizer, services under MCP. The old addresses redirect, and the command palette finds every tab.
+
+### Fixed
+
+- **Control**: lists that could not be loaded, such as the approvals inbox, no longer claim to be empty.
+- **Control**: the text on red buttons and error messages has enough contrast.
+
 ## [0.44.0] - 2026-12-25
 
 ### Compatible with

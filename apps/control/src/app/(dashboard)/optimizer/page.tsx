@@ -3,7 +3,9 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * /optimizer — Self-Optimizing Flows route (Req. 9.1, 9.2, 9.3, 12.3).
+ * /optimizer — improving flows (Req. 9.1, 9.2, 9.3, 12.3): optimizer variants,
+ * the cost and quality targets they are measured against, and the autopilot that
+ * runs red team, optimizer and canary as one loop.
  */
 
 import dynamic from "next/dynamic";
@@ -13,11 +15,19 @@ import { useOptimizer } from "../../../hooks/useOptimizer";
 import { useFlows } from "../../../hooks/useFlows";
 import { SloPanel } from "../../../components/SloPanel";
 import { PageShell } from "../../../components/PageShell";
+import { PageTabs } from "../../../components/PageTabs";
+import { translate } from "../../../lib/i18n";
 
 // Heavy panel — loaded client-side only (Req. 12.3).
 const OptimizerPanel = dynamic(
   () =>
     import("../../../components/OptimizerPanel").then((m) => m.OptimizerPanel),
+  { ssr: false },
+);
+
+const AutopilotPanel = dynamic(
+  () =>
+    import("../../../components/AutopilotPanel").then((m) => m.AutopilotPanel),
   { ssr: false },
 );
 
@@ -46,20 +56,42 @@ export default function OptimizerPage() {
     ...(tokenOpt !== undefined ? { token: tokenOpt } : {}),
   });
 
+  const flowOptions = flows.map((f) => ({ id: f.id, name: f.name }));
+
   return (
     <PageShell page="/optimizer">
-      <OptimizerPanel
-        flows={flows.map((f) => ({ id: f.id, name: f.name }))}
-        selectedFlowId={optimizerFlowId}
-        onSelectFlow={setOptimizerFlowId}
-        runs={optimizer.runs}
-        isLoading={optimizer.isLoading}
-        error={optimizer.error}
-        isTriggering={optimizer.isTriggering}
-        onRun={(flowId, options) => void optimizer.run(flowId, options)}
-        onPromote={(runId, label) => void optimizer.promote(runId, label)}
+      <PageTabs
+        page="/optimizer"
+        panels={{
+          variants: () => (
+            <OptimizerPanel
+              flows={flowOptions}
+              selectedFlowId={optimizerFlowId}
+              onSelectFlow={setOptimizerFlowId}
+              runs={optimizer.runs}
+              isLoading={optimizer.isLoading}
+              error={optimizer.error}
+              isTriggering={optimizer.isTriggering}
+              onRun={(flowId, options) => void optimizer.run(flowId, options)}
+              onPromote={(runId, label) => void optimizer.promote(runId, label)}
+            />
+          ),
+          slo: () => <SloPanel />,
+          autopilot: () => (
+            <>
+              <div>
+                <h2 className="text-base font-semibold text-foreground">
+                  {translate("autopilot.continuousSafetyQualityAutopilot")}
+                </h2>
+                <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
+                  {translate("autopilot.closedFeedbackLoopRedTeam")}
+                </p>
+              </div>
+              <AutopilotPanel limit={30} flows={flowOptions} hideHeading />
+            </>
+          ),
+        }}
       />
-      <SloPanel />
     </PageShell>
   );
 }

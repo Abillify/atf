@@ -34,6 +34,8 @@ export type AgentCheckId =
   | "tool_scope"
   | "eval"
   | "behaviour"
+  | "red_team"
+  | "feedback"
   | "reliability"
   | "tool_errors";
 
@@ -106,6 +108,13 @@ export interface AgentInventoryInput {
   /** Absent = the monitor is switched off. */
   behaviour?: Readonly<Record<string, BehaviourStatus>>;
   evals: ReadonlyMap<string, { passed: number; failed: number }>;
+  /**
+   * Share of attacks that got through in the last completed red-team run of a
+   * flow; `undefined` when no attack could be judged. Absent = engine off.
+   */
+  redTeam?: ReadonlyMap<string, number | undefined>;
+  /** Recent user ratings per flow. Absent = ratings are not collected. */
+  feedback?: ReadonlyMap<string, { up: number; down: number }>;
   defaultMaxToolSteps: number;
 }
 
@@ -251,6 +260,34 @@ function assess(
         ? { id: "eval", status: "fail", reason: "failed", value: lastEval.failed }
         : { id: "eval", status: "ok", reason: "passed", value: lastEval.passed },
   );
+
+  if (input.redTeam === undefined) {
+    checks.push({ id: "red_team", status: "info", reason: "off" });
+  } else if (!input.redTeam.has(agent.flowId)) {
+    checks.push({ id: "red_team", status: "warn", reason: "never" });
+  } else {
+    const rate = input.redTeam.get(agent.flowId);
+    checks.push(
+      rate === undefined
+        ? { id: "red_team", status: "info", reason: "inconclusive" }
+        : rate === 0
+          ? { id: "red_team", status: "ok", reason: "held" }
+          : // Any attack that gets through is worth a look, whatever the rate.
+            { id: "red_team", status: rate >= RATE_FAIL ? "fail" : "warn", reason: "bypassed", value: rate },
+    );
+  }
+
+  if (input.feedback !== undefined) {
+    const { up, down } = input.feedback.get(agent.flowId) ?? { up: 0, down: 0 };
+    const rated = up + down;
+    const rate = rated === 0 ? 0 : down / rated;
+    checks.push(
+      rated < MIN_RUNS
+        ? { id: "feedback", status: "info", reason: "few_ratings", value: rated }
+        : // Users rate the answer of the flow, not this agent: never a failure.
+          { id: "feedback", status: rate >= RATE_FAIL ? "warn" : "ok", reason: "negative_rate", value: rate },
+    );
+  }
 
   if (observed.runs < MIN_RUNS) {
     checks.push({ id: "reliability", status: "info", reason: "few_runs", value: observed.runs });

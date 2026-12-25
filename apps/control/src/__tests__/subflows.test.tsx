@@ -162,7 +162,7 @@ describe("SubflowPalette", () => {
     })) as unknown as typeof fetch;
     const a = actions();
     render(<SubflowPalette actions={a} />);
-    const card = await screen.findByText("📄 lib.yaml");
+    const card = await screen.findByText("lib.yaml");
     expect(screen.getByText(/used by support/)).toBeInTheDocument();
     // The card is draggable and carries the file path as its payload.
     const li = card.closest("li") as HTMLElement;
@@ -174,7 +174,7 @@ describe("SubflowPalette", () => {
       "subflows/lib.yaml",
     );
     // Already-on-canvas files are not draggable and their button is disabled.
-    const onCanvas = screen.getByText("📄 on-canvas.yaml").closest("li") as HTMLElement;
+    const onCanvas = screen.getByText("on-canvas.yaml").closest("li") as HTMLElement;
     expect(onCanvas.getAttribute("draggable")).toBe("false");
     expect(within(onCanvas).getByRole("button", { name: "On canvas" })).toBeDisabled();
     fireEvent.click(within(li).getByRole("button", { name: "Include" }));
@@ -191,7 +191,7 @@ describe("SubflowPalette", () => {
     })) as unknown as typeof fetch;
     const a = actions();
     render(<SubflowPalette actions={a} />);
-    const card = await screen.findByText("📄 lib.yaml");
+    const card = await screen.findByText("lib.yaml");
     fireEvent.doubleClick(card.closest("li") as HTMLElement);
     await waitFor(() => expect(a.onInclude).toHaveBeenCalledWith("subflows/lib.yaml"));
   });

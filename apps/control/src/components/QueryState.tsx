@@ -5,7 +5,8 @@
 import type React from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { translate } from "../lib/i18n";
-import { Button, Skeleton } from "../lib/ui";
+import { Skeleton } from "../lib/ui";
+import { LoadError } from "./LoadError";
 
 /**
  * Loading and error state of a page's main query (UI-STYLE-GUIDE.md §9). Data
@@ -21,15 +22,7 @@ export function QueryState<T>({
   return (
     <>
       {query.error && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger-border bg-danger-soft p-4 text-sm text-danger"
-        >
-          <span>{translate("queryState.failed", { message: query.error.message })}</span>
-          <Button size="sm" variant="outline" onClick={() => void query.refetch()}>
-            {translate("queryState.retry")}
-          </Button>
-        </div>
+        <LoadError message={query.error.message} onRetry={() => void query.refetch()} />
       )}
       {query.data !== undefined
         ? children(query.data)

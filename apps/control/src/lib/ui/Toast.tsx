@@ -82,7 +82,7 @@ const variantClasses: Record<ToastVariant, string> = {
   default: "bg-popover border-border text-popover-foreground",
   success: "bg-success-soft border-success-border text-success",
   warning: "bg-warning-soft border-warning-border text-warning",
-  destructive: "bg-destructive border-destructive text-destructive-foreground",
+  destructive: "bg-danger-solid border-danger-solid text-on-solid",
 };
 
 interface ToastEntryProps {

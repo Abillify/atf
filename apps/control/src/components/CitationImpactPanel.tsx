@@ -26,6 +26,7 @@ import {
 import { Badge } from "../lib/ui";
 import type { BadgeVariant } from "../lib/ui";
 import { translate, formatDateTime } from "../lib/i18n";
+import { LoadError } from "./LoadError";
 
 export interface CitationImpactPanelProps {
   report: CitationImpactReport | null;
@@ -102,9 +103,6 @@ export function CitationImpactPanel({
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="text-sm font-semibold text-foreground">
-          {translate("citationImpactPanel.title")}
-        </h2>
         {signed && (
           <Badge variant="success">{translate("citationImpactPanel.signed")}</Badge>
         )}
@@ -164,11 +162,10 @@ export function CitationImpactPanel({
         </form>
       </div>
 
-      {error && (
-        <p className="text-xs text-danger" role="alert">
-          {notConfigured
-            ? translate("citationImpactPanel.notConfigured")
-            : error}
+      {error && !notConfigured && <LoadError message={error} />}
+      {notConfigured && (
+        <p className="rounded-lg border border-warning-border bg-warning-soft p-4 text-sm text-warning">
+          {translate("citationImpactPanel.notConfigured")}
         </p>
       )}
 
@@ -195,7 +192,7 @@ export function CitationImpactPanel({
         </div>
       )}
 
-      {isLoading && report === null ? (
+      {error && report === null ? null : isLoading && report === null ? (
         <p className="py-10 text-center text-sm text-muted-foreground">
           {translate("citationImpactPanel.loading")}
         </p>

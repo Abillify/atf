@@ -192,11 +192,11 @@ keys (§Req 9.7).
 | **Start**   | Overview       | Overview                                                                           |
 |             | Approvals      | Approvals (inbox), Approval rules                                                  |
 | **Build**   | Studio         | Studio                                                                             |
-|             | Flows          | Flows, Flow health, Triggers, Models                                               |
-|             | Agents         | Agent assessment, Agent sessions, Agent behaviour, Assistants, Memory              |
-|             | Quality        | Eval, Optimizer, Canary, Shadow, Autopilot                                         |
+|             | Flows          | Flows (registry, health, models, diff, release check), Triggers                    |
+|             | Agents         | Agents (assessment, comparison, behaviour), Agent sessions, Assistants, Memory     |
+|             | Quality        | Eval, User feedback, Optimizer (variants, SLO, autopilot), Rollouts (canary, A/B, shadow) |
 | **Operate** | Runs           | Live Graph, History, Traces, Failure causes, Jobs                                  |
-|             | Connections    | Providers, MCP, Services                                                           |
+|             | Connections    | Providers, MCP & services                                                          |
 |             | Costs & quotas | Cost, Limits, Tenants                                                              |
 | **Govern**  | Security       | Red team & tool rules, Guardrails, PII Vault                                                    |
 |             | Compliance     | Governance posture, Policies & reports, Audit log, Citation impact                         |
@@ -214,11 +214,12 @@ command palette, and breadcrumbs so they never drift. Each item carries a
 `lucide-react` icon. `src/__tests__/nav.test.tsx` fails when a page is missing there.
 
 **Consolidation (Req 9.9):** feature pages that were separate top-level
-destinations live as tabs inside their host page — the provider test bench is
-`/providers?tab=testing`, the flow version diff is `/flows?tab=diff`. The old
-URLs `/provider-testing` and `/flow-diff` are server-side `redirect()` stubs
-that forward to the tab deep-link, so bookmarks keep working; they are gone
-from `NAV_GROUPS` (and from the ⌘K palette, which is fed by it). New features
+destinations live as tabs inside their host page. `NavItem.tabs` in
+`src/lib/nav.ts` lists them, so the ⌘K palette finds each tab. The old URLs are
+server-side `redirect()` stubs, so bookmarks keep working: `/flow-diff`,
+`/flows/health` and `/models` lead to `/flows`, `/agents/behaviour` to `/agents`,
+`/shadow` to `/canary`, `/autopilot` to `/optimizer`, `/services` to `/mcp` and
+`/provider-testing` to `/providers`. New features
 should follow this pattern — prefer a tab on the owning page over a new nav
 entry.
 
@@ -249,7 +250,7 @@ Behavior:
 - **Breadcrumbs:** a compact "Area ▸ Page" trail (from `src/lib/nav.ts`) in the
   header on `md`+ (`Breadcrumbs` component).
 - **⌘K command palette:** global `⌘K`/`Ctrl-K` (and a header search trigger)
-  opens a fuzzy launcher over every page, every flow (opens it in Studio) and
+  opens a fuzzy launcher over every page and tab, every flow (opens it in Studio) and
   the settings actions (§8).
 
 Header (always visible): burger (mobile only) + brand + breadcrumb (md+) on the
@@ -367,27 +368,29 @@ of an empty canvas. Data-list empties (approvals, flows, provider keys) use
 the same primitive without a first-run funnel.
 
 **Tabbed consolidation pages** — when a page hosts several views of one
-domain (e.g. `/cost`, `/providers`, `/flows`), use the `Tabs` primitives in a
-controlled shell: `useTabParam(TABS)` + `<TabsList className="mb-4">` + one
-`<TabsContent>` per view that mounts its panel only while active
-(`{tab === "…" && <Panel/>}`, so inactive panels issue no queries). The active
-tab is kept in `?tab=<id>` by the hook; redirect stubs map removed routes onto the
-correct tab. Heavy panels load via `next/dynamic` (`ssr: false`). Panel bodies
+domain (e.g. `/cost`, `/providers`, `/flows`), list the tabs in `src/lib/nav.ts`
+and render `<PageTabs page="/flows" panels={{ registry: () => <Panel/>, … }}/>`.
+Only the active panel is mounted, so inactive ones issue no queries. The active
+tab is kept in `?tab=<id>`; redirect stubs map removed routes onto the correct tab. Heavy panels load via `next/dynamic` (`ssr: false`). Panel bodies
 keep their own `<h2>` — the page `<h1>`/breadcrumb stays the host route.
 
 **Overview tiles** (`/overview`) — the landing page aggregates one read-only
 card per backend surface (readiness, approvals, agents, failed runs, posture, flow health,
 providers, MCP, usage) instead of duplicating their dashboards. Every tile is
-the same generic `Tile<T>`: an `<h2>` title, a query body, and a footer
-`<Link>` to the owning page — so a tile is a pointer, never a second editing
+the same generic `Tile<T>`: an `<h2>` title with a `<Link>` to the owning page,
+and a query body — so a tile is a pointer, never a second editing
 UI. Each tile degrades on its own: pending → `aria-busy` + `<SkeletonBlock/>`,
 error → `<EmptyState/>` naming the cause (401/403 vs 404 vs unreachable, since
 an optional service being undeployed is not an outage), empty →
 `<EmptyState/>`. One tile failing must never blank the page, and each tile
 polls on its own interval so a slow endpoint cannot stall the rest.
 
-**Error** — `role="alert"` with `text-destructive`; a retry `Button` when
-recoverable. Route-level `error.tsx` for uncaught render errors.
+**Attention strip** (`/overview`): lists what needs a person now, taken from the
+answers of the tiles. It says that nothing is open only when every source answered.
+
+**Error**: `<LoadError message onRetry?/>` for data that could not be loaded
+(`QueryState` uses it). Never show the empty state of a list that failed to load:
+"nothing is waiting" would be false. Route-level `error.tsx` for uncaught render errors.
 
 **Forms** — every control has an accessible name (wrapping `<label>`,
 `htmlFor`, or `aria-label`). Inputs/selects/textareas use

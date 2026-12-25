@@ -84,6 +84,7 @@ export function createEvalRunsRouter(deps: EvalRunsRouterDeps): Hono {
         tasks?: unknown;
         flows?: unknown;
         concurrency?: unknown;
+        record?: unknown;
       };
       try {
         body = await ctx.req.json();
@@ -167,6 +168,12 @@ export function createEvalRunsRouter(deps: EvalRunsRouterDeps): Hono {
           400,
         );
       }
+      if (body.record !== undefined && typeof body.record !== "boolean") {
+        return ctx.json(
+          { error: { message: "record must be a boolean.", type: "invalid_request_error" } },
+          400,
+        );
+      }
       const requestedConcurrency = typeof body.concurrency === "number"
         ? body.concurrency
         : undefined;
@@ -176,6 +183,7 @@ export function createEvalRunsRouter(deps: EvalRunsRouterDeps): Hono {
           tasks,
           flows,
           ...(requestedConcurrency === undefined ? {} : { concurrency: requestedConcurrency }),
+          ...(body.record === true ? { record: true } : {}),
           createdBy: auth.actor?.name ?? "operator",
         });
         auditLog?.record({
@@ -184,7 +192,7 @@ export function createEvalRunsRouter(deps: EvalRunsRouterDeps): Hono {
           action: "eval.matrix.start",
           target: run.id,
           outcome: "success",
-          details: { name, tasks: tasks.length, flows: flows.length, total: run.total },
+          details: { name, tasks: tasks.length, flows: flows.length, total: run.total, record: body.record === true },
         });
         return ctx.json({ run }, 202);
       } catch (error) {

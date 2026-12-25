@@ -17,6 +17,7 @@ import type {
 } from "../types/security";
 import { translate, formatDateTime } from "../lib/i18n";
 import { AttackLibraryActions } from "./AttackLibraryActions";
+import { LoadError } from "./LoadError";
 
 export interface SecurityPanelProps {
   posture: PostureResponse | null;
@@ -135,8 +136,8 @@ export function SecurityPanel(props: SecurityPanelProps): React.JSX.Element {
         <h2 className="text-base font-semibold text-foreground">
           {translate("securityPanel.aISecurityPosture")}
         </h2>
-        {error && <span className="text-xs text-danger">{error}</span>}
       </div>
+      {error && <LoadError message={error} />}
 
       {/* Sub-navigation — a segmented control. Content is rendered below by
           `section` state (not as ARIA tab panels), so plain buttons with
@@ -179,7 +180,7 @@ export function SecurityPanel(props: SecurityPanelProps): React.JSX.Element {
       {/* ── Posture & Red-Team ─────────────────────────────────────────────── */}
       {section === "posture" && (
         <div className="space-y-5">
-          {!redTeamEnabled && (
+          {!redTeamEnabled && !error && (
             <div className="rounded-lg border border-dashed border-warning-border bg-warning-soft p-4 text-sm text-warning">
               {translate("securityPanel.theRedTeamEngineIs")}{" "}
               <code className="font-mono">RED_TEAM_ENABLED=true</code> {translate("securityPanel.toRunAdversarialTestsOr")}{" "}
@@ -255,7 +256,7 @@ export function SecurityPanel(props: SecurityPanelProps): React.JSX.Element {
               {translate("securityPanel.recentRuns")}{" "}
               <span className="font-normal text-muted-foreground">({runs.length})</span>
             </h3>
-            {runs.length === 0 ? (
+            {error && runs.length === 0 ? null : runs.length === 0 ? (
               <div className="rounded-lg border border-dashed border-border bg-card py-8 text-center text-sm text-muted-foreground">
                 {translate("securityPanel.noRedTeamRunsYet")}
               </div>

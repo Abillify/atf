@@ -18,6 +18,7 @@
  * Fits naturally into the Studio sidebar (width ≈ 320 px) or the flows page.
  */
 
+import { RefreshCw } from "lucide-react";
 import type React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../lib/control-api";
@@ -311,7 +312,7 @@ export function FlowDiffPanel({
           title={translate("flowDiffPanel.refreshDiff")}
           aria-label={translate("flowDiffPanel.refreshDiff")}
         >
-          ↻
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
 

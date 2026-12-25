@@ -9,6 +9,7 @@ import { postureCheckDocUrl } from "../lib/posture-doc-links";
 import { Badge, Button } from "../lib/ui";
 import type { BadgeVariant } from "../lib/ui";
 import { translate, formatDateTime } from "../lib/i18n";
+import { LoadError } from "./LoadError";
 
 export interface PosturePanelProps {
   checks: PostureCheck[];
@@ -78,7 +79,6 @@ export function PosturePanel({
             {translate("posturePanel.profile", { value: operationalProfile })}
           </span>
         )}
-        {error && <span role="alert" className="text-xs text-danger">{error}</span>}
       </div>
 
       {score != null && (
@@ -102,7 +102,8 @@ export function PosturePanel({
         </div>
       )}
 
-      {isLoading && checks.length === 0 ? (
+      {error && <LoadError message={error} />}
+      {error && checks.length === 0 ? null : isLoading && checks.length === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">
           {translate("posturePanel.loading")}
         </p>

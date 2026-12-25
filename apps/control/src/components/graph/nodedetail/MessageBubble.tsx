@@ -26,9 +26,9 @@ export function MessageBubble({
     assistant: "bg-success-soft border-success-border",
   };
   const labelMap: Record<string, string> = {
-    system: "🔧 System",
-    user: "👤 User",
-    assistant: "🤖 Assistant",
+    system: "System",
+    user: "User",
+    assistant: "Assistant",
   };
   const cls = colorMap[role] ?? "bg-muted/30 border-border";
   const label = labelMap[role] ?? role;

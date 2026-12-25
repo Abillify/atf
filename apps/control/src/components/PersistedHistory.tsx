@@ -31,6 +31,7 @@ import {
 } from "../lib/ui";
 import type { BadgeVariant } from "../lib/ui";
 import { formatDateTime, translate } from "../lib/i18n";
+import { LoadError } from "./LoadError";
 
 export interface PersistedHistoryProps {
   executions: PersistedExecution[];
@@ -647,11 +648,6 @@ export function PersistedHistory({
               )}
             </div>
           )}
-          {error && (
-            <span className="text-xs text-danger">
-              {error}
-            </span>
-          )}
           {onRefresh && (
             <Button variant="secondary" size="sm" onClick={onRefresh}>
               {translate("persistedHistory.refresh")}
@@ -659,7 +655,8 @@ export function PersistedHistory({
           )}
         </div>
       </div>
-      {isLoading && executions.length === 0 ? (
+      {error && <LoadError message={error} />}
+      {error && executions.length === 0 ? null : isLoading && executions.length === 0 ? (
         <p className="py-6 text-center text-sm text-muted-foreground">
           {translate("persistedHistory.loading")}
         </p>

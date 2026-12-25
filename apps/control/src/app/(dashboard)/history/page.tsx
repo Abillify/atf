@@ -18,6 +18,7 @@ import { useCreateVariant } from "../../../hooks/useCreateVariant";
 import { useMonitoringEvents } from "../../../hooks/useMonitoringEvents";
 import { useFlows } from "../../../hooks/useFlows";
 import type { TraceSuggestion } from "../../../types/trace-analysis";
+import { LoadError } from "../../../components/LoadError";
 import { PageShell } from "../../../components/PageShell";
 
 // Heavy panels — loaded client-side only (Req. 12.3).
@@ -244,7 +245,10 @@ export default function HistoryPage() {
           onSortChange={handleSortChange}
         />
       ) : (
-        <ExecutionHistory events={events} />
+        <>
+          <LoadError message={historyError} onRetry={refreshHistory} />
+          <ExecutionHistory events={events} />
+        </>
       )}
     </PageShell>
   );

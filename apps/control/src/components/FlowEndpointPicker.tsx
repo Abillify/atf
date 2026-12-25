@@ -72,7 +72,7 @@ export function FlowEndpointPicker({
   onChange,
   loading = false,
   showDrafts = false,
-  placeholder = "— select flow —",
+  placeholder = translate("flowPicker.selectFlow"),
   ariaLabel,
   className = "w-104 max-w-full",
   disabled = false,

@@ -27,14 +27,10 @@ import {
   TableRow,
   TableHeaderCell,
   TableCell,
-  Tabs,
-  TabsList,
-  TabsTrigger,
-  TabsContent,
 } from "../../../lib/ui";
 import { EvalRunsPanel } from "../../../components/EvalRunsPanel";
 import { translate, formatDateTime } from "../../../lib/i18n";
-import { useTabParam } from "../../../hooks/useTabParam";
+import { PageTabs } from "../../../components/PageTabs";
 import { PageShell } from "../../../components/PageShell";
 
 interface EvalCase {
@@ -68,16 +64,13 @@ function deleteEvalCase(id: string, token: string | undefined): Promise<void> {
   });
 }
 
-const TABS = ["cases", "runs"] as const;
-
-export default function EvalPage() {
+function EvalCasesPanel() {
   const writeGate = useCanWrite("operator");
   // isAuthenticated instead of !!token: also loads with AUTHN_MODE=disabled (no
   // token; the backend serves the operator plane anonymously). authFetch omits
   // the Authorization header for an undefined token.
   const { token, ready, isAuthenticated } = useAuth();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useTabParam(TABS);
 
   const {
     data: cases = [],
@@ -100,14 +93,7 @@ export default function EvalPage() {
   });
 
   return (
-    <PageShell page="/eval">
-      <Tabs value={tab} onValueChange={setTab} className="mb-4">
-        <TabsList>
-          <TabsTrigger value="cases">{translate("eval.cases")}</TabsTrigger>
-          <TabsTrigger value="runs">{translate("eval.runs")}</TabsTrigger>
-        </TabsList>
-        <TabsContent value="cases" className="mt-4">
-
+    <section className="space-y-4">
       {isLoading && (
         <div
           className="flex items-center gap-2 text-sm text-muted-foreground"
@@ -148,7 +134,9 @@ export default function EvalPage() {
                 <TableHeaderCell>{translate("eval.prompt")}</TableHeaderCell>
                 <TableHeaderCell>{translate("eval.createdBy")}</TableHeaderCell>
                 <TableHeaderCell>{translate("eval.created")}</TableHeaderCell>
-                <TableHeaderCell />
+                <TableHeaderCell>
+                  <span className="sr-only">{translate("eval.delete")}</span>
+                </TableHeaderCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -187,7 +175,7 @@ export default function EvalPage() {
                       </div>
                     ) : (
                       <Button
-                        variant="destructive"
+                        variant="outline"
                         size="sm"
                         onClick={() => {
                           deleteMutation.reset();
@@ -207,11 +195,14 @@ export default function EvalPage() {
           </Table>
         )}
       </div>
-        </TabsContent>
-        <TabsContent value="runs" className="mt-4">
-          <EvalRunsPanel />
-        </TabsContent>
-      </Tabs>
+    </section>
+  );
+}
+
+export default function EvalPage() {
+  return (
+    <PageShell page="/eval">
+      <PageTabs page="/eval" panels={{ cases: () => <EvalCasesPanel />, runs: () => <EvalRunsPanel /> }} />
     </PageShell>
   );
 }

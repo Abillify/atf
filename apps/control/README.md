@@ -32,13 +32,14 @@ bun run --filter @atf/control build
 
 | Area | Function |
 | --- | --- |
-| Flows | Registry; Studio for editing (canvas, per-type settings forms with node docs, variables table, ƒx expression builder, Copilot, drafts/publish/diff, test runs); graph visualization with live execution overlay; release check (passport, draft compatibility, simulation of a draft) |
-| Agents | Every agent of the loaded flows with limits, tools, checks and recent runs; sessions of external agents (look and end); learned behaviour and deviations |
+| Flows | Registry, flow health, models; Studio for editing (canvas, per-type settings forms with node docs, variables table, ƒx expression builder, Copilot, drafts/publish/diff, test runs); graph visualization with live execution overlay; release check (passport, draft compatibility, simulation of a draft) |
+| Agents | Every agent of the loaded flows with limits, tools, checks and recent runs; evaluation with saved cases and red-team attacks; comparison of error rate, duration, tokens and cost; sessions of external agents (look and end); learned behaviour and deviations |
 | Providers | Provider and pool health, provider testing bench |
 | Traces | Execution history, debug trace viewer, decision provenance, failure causes per flow |
 | Approvals | Reviewer inbox with pending count, approve and reject from the operator role up; viewers see who decides |
 | Cost | Spend per tenant, day, and model; budgets; anomalies; FinOps forecast |
-| Quality | Evaluation runs and cases, canary status, shadow comparisons, autopilot state |
+| Quality | Evaluation runs and cases, user feedback, optimizer with SLOs and autopilot, rollouts (canary, A/B experiments, shadow comparisons) |
+| Connections | Providers, MCP servers with their tools, links to the service interfaces |
 | Compliance | Policy view, generated dossier, DSAR and erasure handling, OSCAL downloads, audit log with chain verification and export |
 | Tenants | Tenants, provider keys, budgets, limits |
 | Assistants | Assistant and skill registry administration |

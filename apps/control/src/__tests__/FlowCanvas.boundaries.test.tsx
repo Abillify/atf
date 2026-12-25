@@ -20,7 +20,7 @@ describe("FlowCanvas Start / End", () => {
           edges={[]}
           editable
           height={600}
-          boundaries={{ start: { summary: "📌 Where is my order?" }, end: { summary: "On its way.", status: "completed" } }}
+          boundaries={{ start: { summary: "Where is my order?" }, end: { summary: "On its way.", status: "completed" } }}
         />
       </div>,
     );

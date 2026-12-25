@@ -252,7 +252,7 @@ describe("expression builder: pinned run data", () => {
     expect(within(dialog).getByText("Hallo Erika: BETRIEB")).toBeInTheDocument();
     // Usable here (a prompt), so the group is open; the node section opens on click.
     fireEvent.click(within(dialog).getByRole("button", { name: /triage \(classifier\)/ }));
-    expect(within(dialog).getAllByText('📌 "BETRIEB"').length).toBeGreaterThan(0);
+    expect(within(dialog).getAllByText('"BETRIEB"').length).toBeGreaterThan(0);
   });
 
   test("picking a recorded run pins it", async () => {

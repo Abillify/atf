@@ -51,7 +51,7 @@ export function FlowPicker({
   onChange,
   loading = false,
   emptyOption,
-  placeholder = "— select flow —",
+  placeholder = translate("flowPicker.selectFlow"),
   ariaLabel = "Select flow",
   className = "w-[26rem] max-w-full",
   disabled = false,

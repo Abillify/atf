@@ -84,7 +84,7 @@ export function ToolArgsList({
                   <code className="min-w-0 flex-1 truncate font-mono text-foreground">{ref}</code>
                   <span className="shrink-0 text-[10px] text-muted-foreground">
                     {keys.length > 0
-                      ? `📌 ${keys.join(", ")}`
+                      ? keys.join(", ")
                       : isToolNode
                         ? defaults !== undefined
                           ? "config.args"

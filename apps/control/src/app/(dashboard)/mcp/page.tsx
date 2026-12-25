@@ -18,6 +18,8 @@ import { Badge, Button, useToast } from "../../../lib/ui";
 import type { BadgeVariant } from "../../../lib/ui";
 import { translate } from "../../../lib/i18n";
 import { PageShell } from "../../../components/PageShell";
+import { PageTabs } from "../../../components/PageTabs";
+import { ServiceLinksPanel } from "../../../components/ServiceLinksPanel";
 
 interface McpTool {
   name: string;
@@ -29,6 +31,7 @@ interface McpServer {
   id: string;
   name: string;
   url: string;
+  transport?: string;
   status: "connected" | "disconnected" | "error";
   error?: string;
   tools: McpTool[];
@@ -47,7 +50,7 @@ const STATUS_VARIANT: Record<McpServer["status"], BadgeVariant> = {
   error: "destructive",
 };
 
-export default function McpPage() {
+function McpServersPanel() {
   // isAuthenticated instead of !!token: also loads with AUTHN_MODE=disabled (no
   // token; the backend serves the operator plane anonymously). authFetch omits
   // the Authorization header for an undefined token.
@@ -83,7 +86,7 @@ export default function McpPage() {
   });
 
   return (
-    <PageShell page="/mcp" title={translate("mcp.mCPServersToolAuthorization")}>
+    <>
       {isLoading && (
         <div
           className="flex items-center gap-2 text-sm text-muted-foreground"
@@ -121,12 +124,13 @@ export default function McpPage() {
                   {server.name}
                 </span>
                 <code className="ml-2 text-xs text-muted-foreground">
+                  {server.transport !== undefined ? `${server.transport} · ` : ""}
                   {server.url}
                 </code>
               </div>
               <div className="flex items-center gap-2">
                 <Badge variant={STATUS_VARIANT[server.status]}>
-                  {server.status}
+                  {translate(`overview.mcp.state.${server.status}`)}
                 </Badge>
                 <Button
                   size="sm"
@@ -182,6 +186,17 @@ export default function McpPage() {
           </div>
         ))}
       </div>
+    </>
+  );
+}
+
+export default function McpPage() {
+  return (
+    <PageShell page="/mcp">
+      <PageTabs
+        page="/mcp"
+        panels={{ servers: () => <McpServersPanel />, services: () => <ServiceLinksPanel /> }}
+      />
     </PageShell>
   );
 }

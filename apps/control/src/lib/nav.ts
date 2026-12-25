@@ -32,21 +32,16 @@ import {
   FlaskConical,
   Gauge,
   GitBranch,
-  HeartPulse,
   History,
   Inbox,
-  Layers,
   LayoutDashboard,
   Link2,
   ListChecks,
   Lock,
   MessageSquare,
-  Package,
   Plug,
   Radar,
-  RefreshCw,
   Scale,
-  Server,
   Shield,
   ShieldCheck,
   ShieldHalf,
@@ -65,6 +60,13 @@ export interface NavItem {
   /** i18n key for the short description surfaced in the command palette. */
   hintKey: MessageKey;
   icon: LucideIcon;
+  /** Views within the page, opened with `?tab=<id>`; the first is the default. */
+  tabs?: NavTab[];
+}
+
+export interface NavTab {
+  id: string;
+  labelKey: MessageKey;
 }
 
 export interface NavArea {
@@ -84,11 +86,19 @@ export interface NavGroup {
 /** A page together with where it belongs. */
 export type NavEntry = NavItem & { groupKey: MessageKey; area: NavArea };
 
-const page = (href: string, key: string, icon: LucideIcon): NavItem => ({
+const page = (
+  href: string,
+  key: string,
+  icon: LucideIcon,
+  tabs?: Record<string, MessageKey>,
+): NavItem => ({
   href,
   labelKey: `nav.${key}` as MessageKey,
   hintKey: `nav.${key}.hint` as MessageKey,
   icon,
+  ...(tabs !== undefined
+    ? { tabs: Object.entries(tabs).map(([id, labelKey]) => ({ id, labelKey })) }
+    : {}),
 });
 
 export const NAV_GROUPS: NavGroup[] = [
@@ -122,20 +132,31 @@ export const NAV_GROUPS: NavGroup[] = [
         areaKey: "nav.area.flows",
         icon: GitBranch,
         items: [
-          page("/flows", "flows", GitBranch),
-          page("/flows/health", "flows.health", HeartPulse),
+          page("/flows", "flows", GitBranch, {
+            registry: "flows.registry",
+            health: "nav.flows.health",
+            models: "nav.models",
+            diff: "flows.diff",
+            release: "flows.release",
+          }),
           page("/triggers", "triggers", Zap),
-          page("/models", "models", Package),
         ],
       },
       {
         areaKey: "nav.area.agents",
         icon: Bot,
         items: [
-          page("/agents", "agents", Radar),
+          page("/agents", "agents", Radar, {
+            assessment: "agents.tab.assessment",
+            compare: "agents.tab.compare",
+            behaviour: "agents.tab.behaviour",
+          }),
           page("/agents/sessions", "agents.sessions", Terminal),
-          page("/agents/behaviour", "agents.behaviour", Activity),
-          page("/assistants", "assistants", UserCog),
+          page("/assistants", "assistants", UserCog, {
+            estate: "assistantsPanel.estate",
+            revocation: "assistantsPanel.revocationConsole",
+            "skill-registry": "assistantsPanel.skillRegistry",
+          }),
           page("/memory", "memory", Brain),
         ],
       },
@@ -143,12 +164,18 @@ export const NAV_GROUPS: NavGroup[] = [
         areaKey: "nav.area.quality",
         icon: ClipboardCheck,
         items: [
-          page("/eval", "eval", ClipboardCheck),
+          page("/eval", "eval", ClipboardCheck, { cases: "eval.cases", runs: "eval.runs" }),
           page("/feedback", "feedback", MessageSquare),
-          page("/optimizer", "optimizer", Sparkles),
-          page("/canary", "canary", Bird),
-          page("/shadow", "shadow", Layers),
-          page("/autopilot", "autopilot", RefreshCw),
+          page("/optimizer", "optimizer", Sparkles, {
+            variants: "optimizer.tab.variants",
+            slo: "optimizer.tab.slo",
+            autopilot: "nav.autopilot",
+          }),
+          page("/canary", "canary", Bird, {
+            canary: "canary.tab.canary",
+            experiments: "experiments.title",
+            shadow: "nav.shadow",
+          }),
         ],
       },
     ],
@@ -171,16 +198,18 @@ export const NAV_GROUPS: NavGroup[] = [
         areaKey: "nav.area.connections",
         icon: Plug,
         items: [
-          page("/providers", "providers", Plug),
-          page("/mcp", "mcp", Cable),
-          page("/services", "services", Server),
+          page("/providers", "providers", Plug, {
+            monitoring: "providers.monitoring",
+            testing: "providers.testBench",
+          }),
+          page("/mcp", "mcp", Cable, { servers: "mcp.tab.servers", services: "nav.services" }),
         ],
       },
       {
         areaKey: "nav.area.cost",
         icon: Wallet,
         items: [
-          page("/cost", "cost", Wallet),
+          page("/cost", "cost", Wallet, { spend: "cost.spendTokens", finops: "cost.finOpsForecast" }),
           page("/limits", "limits", Gauge),
           page("/tenants", "tenants", Building2),
         ],
@@ -225,7 +254,7 @@ function isUnder(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-/** The page a pathname belongs to; `/flows/health` wins over `/flows`. */
+/** The page a pathname belongs to; `/agents/sessions` wins over `/agents`. */
 export function matchNavItem(pathname: string): NavEntry | undefined {
   return NAV_ITEMS.filter((i) => isUnder(pathname, i.href)).sort(
     (a, b) => b.href.length - a.href.length,

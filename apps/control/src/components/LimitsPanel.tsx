@@ -36,6 +36,7 @@ import type {
 } from "../types/limits";
 import { translate, formatNumber, formatDateTime } from "../lib/i18n";
 import { useChartPalette } from "../lib/theme/palette";
+import { LoadError } from "./LoadError";
 
 export interface LimitsPanelProps {
   enabled: boolean;
@@ -253,7 +254,7 @@ export function LimitsPanel({
         </div>
 
         {seriesError !== null ? (
-          <p className="py-8 text-center text-sm text-danger">{seriesError}</p>
+          <LoadError message={seriesError} />
         ) : chartData.length === 0 ? (
           <p className="py-8 text-center text-sm text-muted-foreground">
             {translate("limitsPanel.noUsageRecordedInThis")}
@@ -307,9 +308,9 @@ export function LimitsPanel({
           {translate("limitsPanel.enforcedAtRequestAdmissionA")}
         </p>
         {limitsError !== null && (
-          <p className="mb-2 text-xs text-danger">{limitsError}</p>
+          <LoadError message={limitsError} />
         )}
-        {limits.length === 0 ? (
+        {limitsError !== null && limits.length === 0 ? null : limits.length === 0 ? (
           <p className="py-4 text-center text-sm text-muted-foreground">
             {translate("limitsPanel.noLimitsConfiguredYetAdd")}
           </p>
