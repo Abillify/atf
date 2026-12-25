@@ -18,6 +18,14 @@ releases:
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-25
+
+### Compatible with
+
+This release runs beside ATF services on `0.44.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
 ### Added
 
 - **Runtime**: `GET /monitoring/agents` lists every agent of the loaded flows with its limits, tools,
