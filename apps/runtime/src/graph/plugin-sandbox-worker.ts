@@ -5,7 +5,7 @@
  * Plugin Sandbox Worker (`src/graph/plugin-sandbox-worker.ts`)
  *
  * Runs inside a Bun Worker thread. Loads a single plugin module and exposes
- * its NodeHandlerFactory over a structured message protocol.
+ * its node-type registrations over a structured message protocol.
  *
  * Security guarantees when spawned with `env: {}`:
  *   - No process.env access (no API keys, no DATABASE_URL, no secrets).
@@ -16,8 +16,10 @@
  *   Host → Worker: SandboxRequest
  *   Worker → Host: SandboxResponse
  *
- * The Worker loads the plugin once at startup (INIT message) and then handles
- * CALL messages for the lifetime of the worker. It never imports the main
+ * The Worker loads the plugin once at startup (INIT message), answers with the
+ * node types it provides (READY) and then handles CALL messages for the lifetime
+ * of the worker. The host never imports the plugin itself, not even to find out
+ * which node types it has: importing runs the plugin's code. It never imports the main
  * application bundle.
  *
  * No `any` at module boundaries.
@@ -31,8 +33,6 @@ export interface SandboxInitMessage {
   type: "INIT";
   /** Absolute path to the plugin module file. */
   pluginPath: string;
-  /** Node type this worker handles (used to select the right factory). */
-  nodeType: string;
 }
 
 export interface SandboxCallMessage {
@@ -41,7 +41,7 @@ export interface SandboxCallMessage {
   id: string;
   /**
    * The concrete flow node this handler was compiled for (JSON-serialised).
-   * The worker passes it to the plugin's factory to build the handler.
+   * Its `type` selects the plugin's factory, which builds the handler from it.
    */
   node: { id: string; type: string; label?: string; config?: Record<string, unknown>; tools?: string[] };
   /** JSON-serialisable snapshot of AgentState passed to the handler. */
@@ -49,6 +49,12 @@ export interface SandboxCallMessage {
 }
 
 export type SandboxRequest = SandboxInitMessage | SandboxCallMessage;
+
+/** Answer to INIT: the plugin is loaded and provides these node types. */
+export interface SandboxReadyResponse {
+  type: "READY";
+  nodeTypes: string[];
+}
 
 export interface SandboxOkResponse {
   type: "OK";
@@ -63,7 +69,10 @@ export interface SandboxErrorResponse {
   message: string;
 }
 
-export type SandboxResponse = SandboxOkResponse | SandboxErrorResponse;
+export type SandboxResponse =
+  | SandboxReadyResponse
+  | SandboxOkResponse
+  | SandboxErrorResponse;
 
 // ---------------------------------------------------------------------------
 // Worker entry point (runs only inside the Worker thread)
@@ -83,7 +92,8 @@ if (
   typeof process !== "undefined" &&
   process.env.BUN_WORKER !== undefined
 ) {
-  let factory: ((node: unknown, ctx: unknown) => (state: unknown) => unknown) | undefined;
+  type Factory = (node: unknown, ctx: unknown) => (state: unknown) => unknown;
+  const factories = new Map<string, Factory>();
 
   self.onmessage = async (ev) => {
     const msg = ev.data;
@@ -93,31 +103,28 @@ if (
         // Dynamic import — Bun resolves file:// URLs
         const mod = await import(/* @vite-ignore */ `file://${msg.pluginPath}`);
 
-        // Try to find the matching registration
-        const registrations: unknown[] = [];
-        if (Array.isArray(mod.nodeTypes)) registrations.push(...mod.nodeTypes);
-        if (mod.nodeType !== undefined) registrations.push(mod.nodeType);
-        if (Array.isArray(mod.default)) registrations.push(...mod.default);
-        else if (mod.default !== undefined) registrations.push(mod.default);
+        const candidates: unknown[] = [];
+        if (Array.isArray(mod.nodeTypes)) candidates.push(...mod.nodeTypes);
+        if (mod.nodeType !== undefined) candidates.push(mod.nodeType);
+        if (Array.isArray(mod.default)) candidates.push(...mod.default);
+        else if (mod.default !== undefined) candidates.push(mod.default);
 
-        const reg = registrations.find(
-          (r): r is { type: string; factory: typeof factory } =>
-            typeof r === "object" &&
-            r !== null &&
-            (r as { type?: unknown }).type === msg.nodeType &&
-            typeof (r as { factory?: unknown }).factory === "function",
-        );
-
-        if (reg === undefined) {
-          self.postMessage({
-            type: "ERROR",
-            message: `Plugin does not export a registration for node type "${msg.nodeType}"`,
-          });
-          return;
+        // Same shape check as the in-process loader (handler-loader.ts).
+        for (const candidate of candidates) {
+          if (typeof candidate !== "object" || candidate === null) continue;
+          const reg = candidate as Record<string, unknown>;
+          if (
+            typeof reg.type === "string" &&
+            reg.type.length > 0 &&
+            typeof reg.emitsLifecycle === "boolean" &&
+            typeof reg.factory === "function" &&
+            !factories.has(reg.type)
+          ) {
+            factories.set(reg.type, reg.factory as Factory);
+          }
         }
 
-        factory = reg.factory;
-        self.postMessage({ type: "OK", id: "", patch: {} });
+        self.postMessage({ type: "READY", nodeTypes: [...factories.keys()] });
       } catch (err) {
         self.postMessage({
           type: "ERROR",
@@ -128,8 +135,13 @@ if (
     }
 
     if (msg.type === "CALL") {
+      const factory = factories.get(msg.node.type);
       if (factory === undefined) {
-        self.postMessage({ type: "ERROR", id: msg.id, message: "Worker not initialised" });
+        self.postMessage({
+          type: "ERROR",
+          id: msg.id,
+          message: `Plugin provides no node type "${msg.node.type}"`,
+        });
         return;
       }
       try {

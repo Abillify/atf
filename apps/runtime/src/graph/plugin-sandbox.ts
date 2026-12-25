@@ -4,17 +4,23 @@
 /**
  * Plugin Sandbox Host (`src/graph/plugin-sandbox.ts`)
  *
- * Creates a sandboxed node-handler that runs a plugin module inside a Bun
- * Worker thread. The Worker receives no process.env and no shared application
- * state. Calls are serialised as JSON messages with a configurable timeout.
+ * Runs a plugin module inside a Bun Worker thread and returns registrations
+ * whose handlers forward every call to it. The Worker receives no process.env
+ * and no shared application state. Calls are serialised as JSON messages with a
+ * configurable timeout.
+ *
+ * There is no in-process fallback: when the Worker cannot be started, this
+ * throws and the plugin is not loaded. The host never imports the plugin.
  *
  * Usage: called by `loadHandlerPlugins` when `PLUGINS_SANDBOX=true`.
  *
  * No `any` at module boundaries.
  */
 
+import * as fs from "node:fs";
 import * as path from "node:path";
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
 import type { FlowNode } from "../types/flow.js";
 import type { NodeHandler, NodeHandlerRegistration } from "./node-handler-registry.js";
 import type { AgentState } from "./graph-engine.js";
@@ -34,6 +40,31 @@ interface BunWorker {
     handler: (ev: { data: SandboxResponse }) => void,
   ): void;
   addEventListener(event: "error", handler: (ev: { message: string }) => void): void;
+  addEventListener(event: "close", handler: () => void): void;
+}
+
+/** A running plugin Worker and the node types it provides. */
+export interface SandboxedPlugin {
+  registrations: NodeHandlerRegistration[];
+  /** Stops the Worker, for a plugin of which no node type could be registered. */
+  terminate(): void;
+}
+
+/**
+ * The Worker entry sits beside this file in the source tree and under `graph/`
+ * beside the bundled `index.js` (see the `build` script in package.json).
+ */
+function resolveWorkerPath(): string {
+  const candidates = [
+    "./plugin-sandbox-worker.ts",
+    "./plugin-sandbox-worker.js",
+    "./graph/plugin-sandbox-worker.js",
+  ].map((relative) => fileURLToPath(new URL(relative, import.meta.url)));
+  const found = candidates.find((candidate) => fs.existsSync(candidate));
+  if (found === undefined) {
+    throw new Error("Plugin sandbox worker is missing from this build");
+  }
+  return found;
 }
 
 // ---------------------------------------------------------------------------
@@ -41,33 +72,26 @@ interface BunWorker {
 // ---------------------------------------------------------------------------
 
 /**
- * Wraps a plugin module in a Bun Worker. Returns a NodeHandlerRegistration
- * whose factory produces handlers that forward calls to the Worker.
- *
- * Returns undefined when sandboxing is not supported (no Bun Worker API).
+ * Loads a plugin module in a Bun Worker and returns one registration per node
+ * type it provides. Throws when the Worker cannot be started or the plugin
+ * cannot be loaded; the Worker is stopped in that case.
  */
-export async function createSandboxedRegistration(
+export async function createSandboxedPlugin(
   pluginPath: string,
-  nodeType: string,
   timeoutMs: number,
   logger?: Logger,
-): Promise<NodeHandlerRegistration | undefined> {
+): Promise<SandboxedPlugin> {
   // Bun Worker is only available in Bun runtime
   const BunWorkerClass = (globalThis as Record<string, unknown>).Worker as
     | (new (path: string, opts?: Record<string, unknown>) => BunWorker)
     | undefined;
 
   if (BunWorkerClass === undefined) {
-    logger?.warn("Plugin sandbox requested but Bun Worker API not available; falling back to in-process", {
-      plugin: pluginPath,
-    });
-    return undefined;
+    throw new Error("Bun Worker API not available");
   }
 
-  const workerPath = new URL("./plugin-sandbox-worker.js", import.meta.url).pathname;
-
   // Spawn the worker with an empty env so it cannot read secrets
-  const worker = new BunWorkerClass(workerPath, {
+  const worker = new BunWorkerClass(resolveWorkerPath(), {
     env: { BUN_WORKER: "1" },
     smol: true,
   });
@@ -78,58 +102,60 @@ export async function createSandboxedRegistration(
     { resolve: (patch: Record<string, unknown>) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }
   >();
 
-  worker.addEventListener("message", (ev) => {
-    const msg = ev.data;
-    if (msg.type === "ERROR" && msg.id === undefined) {
-      // Init error — log and poison all pending calls
-      logger?.error("Sandboxed plugin worker error", { plugin: pluginPath, message: msg.message });
-      for (const [, { reject, timer }] of pending) {
-        clearTimeout(timer);
-        reject(new Error(msg.message));
-      }
-      pending.clear();
-      return;
+  let closed = false;
+  const rejectPending = (reason: string): void => {
+    for (const { reject, timer } of pending.values()) {
+      clearTimeout(timer);
+      reject(new Error(reason));
     }
-    if (msg.id === undefined) return;
-    const entry = pending.get(msg.id);
-    if (entry === undefined) return;
-    clearTimeout(entry.timer);
-    pending.delete(msg.id);
-    if (msg.type === "OK") {
-      entry.resolve(msg.patch);
-    } else {
-      entry.reject(new Error(msg.message));
-    }
-  });
+    pending.clear();
+  };
 
-  worker.addEventListener("error", (ev) => {
-    logger?.error("Sandboxed plugin worker uncaught error", { plugin: pluginPath, message: ev.message });
-  });
-
-  // Initialise the worker (load plugin + select factory for nodeType). The INIT
-  // response is the first message with an empty id; a dedicated one-shot flag
-  // avoids leaving a permanent listener that would re-fire on every CALL reply.
-  await new Promise<void>((resolve, reject) => {
+  // Load the plugin. Only the first answer counts as the answer to INIT.
+  const nodeTypes = await new Promise<string[]>((resolve, reject) => {
     let settled = false;
-    const timer = setTimeout(() => {
+    const settle = (finish: () => void): void => {
       if (settled) return;
-      settled = true;
-      reject(new Error("Sandbox init timed out"));
-    }, timeoutMs);
-    const onInit = (ev: { data: SandboxResponse }): void => {
-      if (settled) return;
-      // Only the INIT reply carries an empty id; ignore any other traffic.
-      if (ev.data.type === "OK" && ev.data.id !== "") return;
       settled = true;
       clearTimeout(timer);
-      if (ev.data.type === "ERROR") reject(new Error(ev.data.message));
-      else resolve();
+      finish();
     };
-    worker.addEventListener("message", onInit);
-    worker.postMessage({ type: "INIT", pluginPath, nodeType } satisfies SandboxRequest);
+    const fail = (reason: string): void =>
+      settle(() => {
+        worker.terminate();
+        reject(new Error(reason));
+      });
+    const timer = setTimeout(() => fail("Sandbox init timed out"), timeoutMs);
+
+    worker.addEventListener("message", (ev) => {
+      const msg = ev.data;
+      if (!settled) {
+        if (msg.type === "READY") settle(() => resolve(msg.nodeTypes));
+        else if (msg.type === "ERROR") fail(msg.message);
+        else fail("Unexpected answer from the sandbox worker");
+        return;
+      }
+      if (msg.type === "READY" || msg.id === undefined) return;
+      const entry = pending.get(msg.id);
+      if (entry === undefined) return;
+      clearTimeout(entry.timer);
+      pending.delete(msg.id);
+      if (msg.type === "OK") entry.resolve(msg.patch);
+      else entry.reject(new Error(msg.message));
+    });
+    worker.addEventListener("error", (ev) => {
+      logger?.error("Sandboxed plugin worker uncaught error", { plugin: pluginPath, message: ev.message });
+      fail(`Sandbox worker failed: ${ev.message}`);
+    });
+    worker.addEventListener("close", () => {
+      closed = true;
+      fail("Sandbox worker stopped");
+      rejectPending("Sandboxed plugin worker stopped");
+    });
+    worker.postMessage({ type: "INIT", pluginPath } satisfies SandboxRequest);
   });
 
-  logger?.info("Sandboxed plugin worker ready", { plugin: path.basename(pluginPath), nodeType });
+  logger?.info("Sandboxed plugin worker ready", { plugin: path.basename(pluginPath), nodeTypes });
 
   // The graph engine calls this factory once per compiled node with the real
   // FlowNode. We capture that node and forward it (serialised) on every CALL so
@@ -144,6 +170,10 @@ export async function createSandboxedRegistration(
     };
     return async (state: AgentState): Promise<Partial<AgentState>> => {
       return new Promise<Partial<AgentState>>((resolve, reject) => {
+        if (closed) {
+          reject(new Error("Sandboxed plugin worker stopped"));
+          return;
+        }
         const id = crypto.randomUUID();
         const timer = setTimeout(() => {
           pending.delete(id);
@@ -170,8 +200,7 @@ export async function createSandboxedRegistration(
   };
 
   return {
-    type: nodeType,
-    emitsLifecycle: true,
-    factory,
+    registrations: nodeTypes.map((type) => ({ type, emitsLifecycle: true, factory })),
+    terminate: () => worker.terminate(),
   };
 }
