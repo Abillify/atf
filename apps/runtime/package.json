@@ -23,7 +23,7 @@
     "smoke:reasoning": "bun run scripts/smoke-reasoning.ts",
     "smoke:model-capabilities": "bun run scripts/smoke-model-capabilities.ts",
     "typecheck": "tsc --noEmit",
-    "build": "bun build ./src/index.ts ./src/compliance/c2pa-sidecar-server.ts --outdir ./dist --target bun"
+    "build": "bun build ./src/index.ts ./src/compliance/c2pa-sidecar-server.ts ./src/graph/plugin-sandbox-worker.ts --outdir ./dist --target bun"
   },
   "engines": {
     "bun": ">=1.4.4 <2",
