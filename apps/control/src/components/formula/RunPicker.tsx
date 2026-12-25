@@ -5,6 +5,7 @@
 // Req 9.3: RunPicker (pin recorded runs as sample data), moved out of
 // FormulaEditor.tsx without behavior change.
 
+import { RefreshCw } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -92,7 +93,7 @@ export function RunPicker({ runs, className = "ml-4" }: { runs: RunsContext; cla
         title={translate("runPicker.reloadTheListOfRuns")}
         className="rounded px-1 text-muted-foreground hover:bg-muted hover:text-foreground"
       >
-        ↻
+        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
       </button>
       {list !== null && list.length === 0 && !pinned && (
         <span className="text-muted-foreground">{translate("runPicker.noRunsYetRunThe")}</span>

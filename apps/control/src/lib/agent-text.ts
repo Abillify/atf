@@ -34,6 +34,13 @@ const CHECK_TEXT: Record<string, MessageKey> = {
   "behaviour.learning": "agents.check.behaviourLearning",
   "behaviour.anomalies": "agents.check.behaviourAnomalies",
   "behaviour.watching": "agents.check.behaviourWatching",
+  "red_team.off": "agents.check.redTeamOff",
+  "red_team.never": "agents.check.redTeamNever",
+  "red_team.inconclusive": "agents.check.redTeamInconclusive",
+  "red_team.held": "agents.check.redTeamHeld",
+  "red_team.bypassed": "agents.check.redTeamBypassed",
+  "feedback.few_ratings": "agents.check.feedbackFew",
+  "feedback.negative_rate": "agents.check.feedbackRate",
   "eval.never": "agents.check.evalNever",
   "eval.failed": "agents.check.evalFailed",
   "eval.passed": "agents.check.evalPassed",
@@ -49,14 +56,21 @@ const CHECK_NAME: Record<string, MessageKey> = {
   tool_scope: "agents.checkName.toolScope",
   behaviour: "agents.checkName.behaviour",
   eval: "agents.checkName.eval",
+  red_team: "agents.checkName.redTeam",
+  feedback: "agents.checkName.feedback",
   reliability: "agents.checkName.reliability",
   tool_errors: "agents.checkName.toolErrors",
 };
 
+/** Reasons whose number is a share, not a count. */
+const SHARES = new Set(["error_rate", "bypassed", "negative_rate"]);
+
 /** Where an operator acts on a finding. */
 const CHECK_LINK: Record<string, string> = {
   approval: "/approval-rules",
-  behaviour: "/agents/behaviour",
+  behaviour: "/agents?tab=behaviour",
+  red_team: "/security",
+  feedback: "/feedback",
   eval: "/eval?tab=runs",
   reliability: "/failures",
   tool_errors: "/failures",
@@ -74,7 +88,7 @@ export function checkText(check: AgentCheck): string {
   const value = check.value ?? 0;
   return translate(key, {
     value:
-      check.reason === "error_rate"
+      SHARES.has(check.reason)
         ? formatNumber(value, { style: "percent", maximumFractionDigits: 1 })
         : formatNumber(value),
   });

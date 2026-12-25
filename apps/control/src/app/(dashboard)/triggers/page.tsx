@@ -22,6 +22,7 @@ import { backendUrl } from "../../../lib/backend-url";
 import { authFetch } from "../../../lib/auth-fetch";
 import { Badge, Button, } from "../../../lib/ui";
 import { translate } from "../../../lib/i18n";
+import { LoadError } from "../../../components/LoadError";
 import { PageShell } from "../../../components/PageShell";
 
 // ---------------------------------------------------------------------------
@@ -193,9 +194,7 @@ export default function TriggersPage() {
       }
     >
       {error && (
-        <div role="alert" className="rounded border border-danger-border bg-danger-soft px-4 py-2 text-sm text-danger">
-          {error}
-        </div>
+        <LoadError message={error} onRetry={() => void fetchTriggers()} />
       )}
 
       {/* Auth note */}

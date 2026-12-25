@@ -28,15 +28,11 @@ import {
   TableRow,
   TableHeaderCell,
   TableCell,
-  Tabs,
-  TabsList,
-  TabsTrigger,
-  TabsContent,
   EmptyState,
 } from "../../../lib/ui";
 import type { BadgeVariant } from "../../../lib/ui";
 import { translate } from "../../../lib/i18n";
-import { useTabParam } from "../../../hooks/useTabParam";
+import { PageTabs } from "../../../components/PageTabs";
 import { PageShell } from "../../../components/PageShell";
 
 // Test bench — loaded client-side only, and only when its tab is active
@@ -49,7 +45,6 @@ const ProviderTestingPanel = dynamic(
   { ssr: false },
 );
 
-const TABS = ["monitoring", "testing"] as const;
 
 interface ProviderKey {
   id: string;
@@ -412,25 +407,12 @@ function ProviderMonitoringPanel(): React.JSX.Element {
 }
 
 export default function ProvidersPage() {
-  const [tab, setTab] = useTabParam(TABS);
-
   return (
     <PageShell page="/providers">
-      <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="mb-4">
-          <TabsTrigger value="monitoring">{translate("providers.monitoring")}</TabsTrigger>
-          <TabsTrigger value="testing">{translate("providers.testBench")}</TabsTrigger>
-        </TabsList>
-        {/* Panels are wrapped in TabsContent so the tabs expose real
-            role="tabpanel" targets (valid aria-controls); the heavy, code-split
-            panels still only mount for the active tab. */}
-        <TabsContent value="monitoring">
-          {tab === "monitoring" && <ProviderMonitoringPanel />}
-        </TabsContent>
-        <TabsContent value="testing">
-          {tab === "testing" && <ProviderTestingPanel />}
-        </TabsContent>
-      </Tabs>
+      <PageTabs
+        page="/providers"
+        panels={{ monitoring: () => <ProviderMonitoringPanel />, testing: () => <ProviderTestingPanel /> }}
+      />
     </PageShell>
   );
 }

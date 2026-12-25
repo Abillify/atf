@@ -115,9 +115,7 @@ describe("FlowHealthPanel", () => {
         error="Unauthorized monitoring access."
       />,
     );
-    expect(
-      screen.getByText("Unauthorized monitoring access."),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Unauthorized monitoring access.");
   });
 
   test("table has a caption for accessibility", () => {

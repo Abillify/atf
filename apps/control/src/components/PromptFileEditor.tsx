@@ -21,6 +21,7 @@
  * modified text in this flow alone ("copy into flow").
  */
 
+import { FileText } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../lib/ui";
@@ -156,7 +157,8 @@ function PromptFileCard({
     <div className="rounded border border-border">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-2 py-1">
         <span className="min-w-0 truncate font-mono text-[11px]" title={path}>
-          📝 {path}
+          <FileText className="mr-1 inline h-3 w-3" aria-hidden="true" />
+          {path}
         </span>
         <span className="flex shrink-0 items-center gap-2 text-[10px] text-muted-foreground">
           {status.kind === "loading" && <span>{translate("promptFileEditor.loading")}</span>}

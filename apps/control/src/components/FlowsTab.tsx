@@ -28,6 +28,7 @@ import { translate } from "../lib/i18n";
 import { downloadAuthenticated } from "../lib/authenticated-download";
 import { backendUrl } from "../lib/backend-url";
 import { FlowIfcProofDialog } from "./FlowIfcProofDialog";
+import { LoadError } from "./LoadError";
 
 export interface FlowsTabProps {
   token?: string;
@@ -217,7 +218,7 @@ export function FlowsTab({
           </span>
         </h2>
         <div className="flex items-center gap-2">
-          {(err || actions.error) && (
+          {(err || (actions.error && actions.flows.length > 0)) && (
             <span className="text-xs text-danger">{err ?? actions.error}</span>
           )}
           {/* Stats window — same preset-button style as the /limits panel. */}
@@ -286,7 +287,9 @@ export function FlowsTab({
       )}
 
       {actions.flows.length === 0 ? (
-        actions.isLoading ? (
+        actions.error ? (
+          <LoadError message={actions.error} />
+        ) : actions.isLoading ? (
           <p className="py-10 text-center text-sm text-muted-foreground">
             {translate("flowsTab.loading")}
           </p>

@@ -96,8 +96,8 @@ const RESPONSE_NODE_ID = "__response__";
 
 /** Friendly labels for the synthetic boundary nodes. */
 function boundaryLabel(id: string): string | undefined {
-  if (id === REQUEST_NODE_ID) return "📥 Request";
-  if (id === RESPONSE_NODE_ID) return "📤 Response";
+  if (id === REQUEST_NODE_ID) return "Request";
+  if (id === RESPONSE_NODE_ID) return "Response";
   return undefined;
 }
 

@@ -76,6 +76,6 @@ describe("PiiVaultPanel", () => {
   test("shows an error message on fetch failure", async () => {
     mockFetchOnce({}, false);
     render(<PiiVaultPanel />);
-    await waitFor(() => expect(screen.getByText("HTTP 500")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("HTTP 500"));
   });
 });

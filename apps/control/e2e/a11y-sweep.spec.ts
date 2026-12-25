@@ -4,7 +4,7 @@
 /**
  * E2E: full-page accessibility sweep across every dashboard route.
  *
- * Runs axe-core over the whole page for all 28 destinations and fails on any
+ * Runs axe-core over the whole page for every page and tab and fails on any
  * `critical`/`serious` WCAG 2 A/AA violation. (The shell-scoped test in
  * a11y-responsive.spec.ts asserts *zero* violations on nav/header; this broader
  * sweep guards the page bodies against high-impact regressions without being
@@ -13,8 +13,15 @@
 
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { DASHBOARD_ROUTES as ROUTES } from "./helpers/dashboard-routes";
+import { NAV_ITEMS } from "../src/lib/nav";
+import { DASHBOARD_ROUTES } from "./helpers/dashboard-routes";
 import { mockBackend, setTestToken } from "./helpers/mock-backend";
+
+/** Every page, and every tab that is not the first of its page. */
+const ROUTES = [
+  ...DASHBOARD_ROUTES,
+  ...NAV_ITEMS.flatMap((i) => (i.tabs ?? []).slice(1).map((t) => `${i.href}?tab=${t.id}`)),
+];
 
 test.describe("Full-page a11y sweep", () => {
   test.beforeEach(async ({ page }) => {

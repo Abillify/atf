@@ -180,6 +180,12 @@ describe("ApprovalsPanel", () => {
   });
 
   // ── Critical-path: error display ──────────────────────────────────────────
+  test("a list that failed to load does not claim that nothing is waiting", () => {
+    render(<ApprovalsPanel pending={[]} error="HTTP 503" onResolve={() => {}} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("HTTP 503");
+    expect(screen.queryByText(/No approvals|Nothing/i)).not.toBeInTheDocument();
+  });
+
   test("shows an error message when error prop is set", () => {
     render(
       <ApprovalsPanel
@@ -188,7 +194,7 @@ describe("ApprovalsPanel", () => {
         onResolve={() => {}}
       />,
     );
-    expect(screen.getByText("Failed to load approvals")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Failed to load approvals");
   });
 
   // ── Critical-path: multiple pending items ─────────────────────────────────

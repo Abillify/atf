@@ -372,8 +372,10 @@ Gate is an MCP gateway that turns declarative configuration into governed tools.
   end one.
 - **Agent assessment.** `GET /monitoring/agents` lists every orchestrator, worker and model node with
   tools in the loaded flows, with its limits, tools and the runs in the trace buffer. Fixed rules check
-  budget, result verification, approval of writing tools, tool scope, behaviour, evaluation and error
-  rates. The assessment points an operator to a configuration; it does not block anything.
+  budget, result verification, approval of writing tools, tool scope, behaviour, evaluation, the last
+  red-team run, user feedback and error rates. Control compares the agents and evaluates them on demand
+  with the saved cases of their flow (`POST /admin/eval/matrix-runs` with `record: true` adds the result
+  to the evaluation history). The assessment points an operator to a configuration; it does not block anything.
 - **Tools from configuration.** A YAML description becomes a validated MCP tool. No code is
   required to expose a query or an action.
 - **Database coverage.** Knex supports PostgreSQL, MySQL, SQLite, SQL Server, and Oracle
@@ -780,7 +782,7 @@ the security value of the control depends on knowing which paths it does not cov
   right-to-be-forgotten requests (`RETENTION_ENABLED`, `RETENTION_MAX_AGE_DAYS`). Targets:
   `replay_snapshots`, `pii_vault`, `conversation_checkpoints`, `assistant_data`,
   `assistant_workspaces`, `cost_ledger`, `analysis_artifacts`, `rocketchat_connect_requests`,
-  `autopilot_runs` (age purge only), `execution_history` (with the usage log) and
+  `autopilot_runs` (age purge only), `eval_cases` (erasure only), `execution_history` (with the usage log) and
   `long_term_memory`; `RETENTION_MAX_AGE_DAYS` takes these names as keys. A store that holds
   personal data but cannot be erased automatically (in-memory checkpoint and assistant stores
   without `DATABASE_URL`, or a semantic cache on a vector store that cannot delete entries) is
@@ -907,7 +909,8 @@ provider.
 
 - **Evaluation runs.** Datasets, automated judge scoring, and matrix runs across model and
   prompt variants, suitable for use as a regression gate in CI. Eval cases can be collected from
-  Studio test runs, each with a reference answer, and removed again (`DELETE /eval/cases/:id`).
+  Studio test runs, each with a reference answer, and removed again (`DELETE /eval/cases/:id`). They are stored in
+  PostgreSQL (`eval_cases`); without `DATABASE_URL` they last until the restart.
 - **Structured eval assertions.** Eval cases and matrix tasks accept `contains`, `regex`,
   `jsonPath` (restricted `$.a.b[0]` syntax), `toolCalled` (min/max, `server/tool` or bare
   name), `clientToolCalled` (a client-declared tool the answer handed back as `tool_calls`,

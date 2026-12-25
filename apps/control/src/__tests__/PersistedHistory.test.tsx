@@ -61,7 +61,7 @@ describe("PersistedHistory", () => {
   test("shows the count and an error message", () => {
     render(<PersistedHistory executions={[exec("e1")]} error="HTTP 401" />);
     expect(screen.getByText("(1)")).toBeInTheDocument();
-    expect(screen.getByText("HTTP 401")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("HTTP 401");
   });
 
   test("invokes onRefresh when the refresh button is clicked", () => {

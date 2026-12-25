@@ -150,7 +150,7 @@ describe("CitationImpactPanel", () => {
 
   test("other errors surface verbatim", () => {
     render(<CitationImpactPanel {...baseProps()} error="HTTP 502" />);
-    expect(screen.getByText("HTTP 502")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("HTTP 502");
   });
 
   test("window selector offers 30, 90 and 365 days", () => {

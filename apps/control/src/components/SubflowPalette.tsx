@@ -13,7 +13,7 @@
  * icon opens the include dialog instead.
  */
 
-import { FilePlus2, FolderInput, RefreshCw, Search } from "lucide-react";
+import { FilePlus2, FolderInput, RefreshCw, Search, FileText } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
 import { Dialog } from "../lib/ui";
@@ -92,7 +92,8 @@ function IncludeDialog({
               <li key={s.path} className="rounded border border-border p-2">
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
-                    <p className="font-mono text-xs font-semibold text-foreground">📄 {subflowLabel(s.path)}</p>
+                    <p className="font-mono text-xs font-semibold text-foreground"><FileText className="mr-1 inline h-3 w-3" aria-hidden="true" />
+                      {subflowLabel(s.path)}</p>
                     {s.name && <p className="text-[11px] text-foreground">{s.name}</p>}
                     {s.description && (
                       <p className="line-clamp-2 text-[10px] text-muted-foreground" title={s.description}>
@@ -330,7 +331,8 @@ export function SubflowPalette({
             >
               <div className="flex items-start gap-1.5">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-mono text-[11px] font-semibold text-foreground">📄 {subflowLabel(s.path)}</p>
+                  <p className="truncate font-mono text-[11px] font-semibold text-foreground"><FileText className="mr-1 inline h-3 w-3" aria-hidden="true" />
+                      {subflowLabel(s.path)}</p>
                   {s.name && <p className="truncate text-[10px] text-foreground">{s.name}</p>}
                   {s.description && (
                     <p className="line-clamp-2 text-[10px] leading-snug text-muted-foreground" title={s.description}>

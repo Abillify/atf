@@ -297,7 +297,7 @@ describe("StudioBuilder", () => {
     await waitFor(() => expect(screen.getByText("answer")).toBeInTheDocument());
 
     // The Subflows section lists the file; its Include button places it.
-    const card = await screen.findByText("📄 lib.yaml");
+    const card = await screen.findByText("lib.yaml");
     fireEvent.click(
       within(card.closest("li") as HTMLElement).getByRole("button", { name: "Include" }),
     );
@@ -486,7 +486,7 @@ describe("StudioBuilder", () => {
   /** Include subflows/lib.yaml (from the Subflows section's list), then
    *  select its group as a whole. */
   async function includeAndSelectGroup(): Promise<void> {
-    const card = await screen.findByText("📄 lib.yaml");
+    const card = await screen.findByText("lib.yaml");
     fireEvent.click(
       within(card.closest("li") as HTMLElement).getByRole("button", { name: "Include" }),
     );
@@ -499,7 +499,7 @@ describe("StudioBuilder", () => {
     mockBackendWithSubflows();
     renderWithConfirm(<StudioBuilder flow={entry} onlineEditing={false} fileWriting />);
     await waitFor(() => expect(screen.getByText("answer")).toBeInTheDocument());
-    await screen.findByText("📄 lib.yaml");
+    await screen.findByText("lib.yaml");
     fireEvent.click(screen.getByText("drop-subflow"));
     await waitFor(() => expect(screen.getByText("recall")).toBeInTheDocument());
     expect(screen.getByText("edge:answer->recall")).toBeInTheDocument();
@@ -522,7 +522,7 @@ describe("StudioBuilder", () => {
     await waitFor(() => expect(screen.getByText("answer")).toBeInTheDocument());
 
     // Include the one-node sub-flow (its only node is "recall").
-    const card = await screen.findByText("📄 lib.yaml");
+    const card = await screen.findByText("lib.yaml");
     fireEvent.click(
       within(card.closest("li") as HTMLElement).getByRole("button", { name: "Include" }),
     );

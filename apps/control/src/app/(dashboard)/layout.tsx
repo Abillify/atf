@@ -90,6 +90,16 @@ export default function DashboardLayout({
       group: t(i.area.areaKey),
       icon: i.icon,
     })),
+    // The first tab is the page itself.
+    ...NAV_ITEMS.flatMap((i) =>
+      (i.tabs ?? []).slice(1).map((tab) => ({
+        id: `${i.href}?tab=${tab.id}`,
+        label: t(tab.labelKey),
+        hint: t(i.labelKey),
+        group: t(i.area.areaKey),
+        icon: i.icon,
+      })),
+    ),
     ...(flows ?? []).map((f) => ({
       id: `/studio?flow=${encodeURIComponent(f.id)}`,
       label: f.name ?? f.id,

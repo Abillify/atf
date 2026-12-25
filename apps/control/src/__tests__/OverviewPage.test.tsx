@@ -225,10 +225,10 @@ describe("/overview — operator start page", () => {
     const expected: Record<string, string> = {
       agents: "/agents",
       failures: "/failures",
-      readiness: "/flows/health",
+      readiness: "/flows?tab=health",
       approvals: "/approvals",
       posture: "/posture",
-      "flow-health": "/flows/health",
+      "flow-health": "/flows?tab=health",
       providers: "/providers",
       mcp: "/mcp",
       usage: "/cost",

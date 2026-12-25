@@ -33,6 +33,8 @@ import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import {
   Activity,
   AlertTriangle,
+  ArrowRight,
+  CircleCheck,
   Bot,
   Coins,
   Cpu,
@@ -130,6 +132,12 @@ interface FailureWindow {
   summary: { flowId: string; executions: number }[];
 }
 
+/** The part of `GET /monitoring/flow-health` the page shows. */
+interface FlowHealthReport {
+  flows: FlowHealthEntry[];
+  loadFailures: unknown[];
+}
+
 /** A row of `GET /monitoring/usage` — snake_case, as the store returns it. */
 interface UsageRow {
   execution_id: string;
@@ -199,16 +207,18 @@ function Tile<T>({
 }: TileProps<T>): React.JSX.Element {
   return (
     <Card noPadding className="flex h-full flex-col" data-testid={`tile-${testId}`}>
-      <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+      <div className="flex items-center justify-between gap-2 border-b border-border py-2 pl-4 pr-2">
         <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
           <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="truncate">{translate(titleKey)}</span>
         </h2>
         <Link
           href={href}
-          className="shrink-0 text-xs font-medium text-primary hover:underline"
+          title={translate(linkLabelKey)}
+          className="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {translate(linkLabelKey)}
+          <span className="sr-only">{translate(linkLabelKey)}</span>
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </Link>
       </div>
       <div className="flex-1 px-4 py-3">
@@ -249,11 +259,12 @@ function endpointStatus(error: Error): number {
   return error instanceof EndpointError ? error.status : 0;
 }
 
-/** Lists and `{ usage: [] }` style payloads count as empty. */
+/** Lists and `{ usage: [] }` or `{ flows: [] }` style payloads count as empty. */
 function isEmptyResult(data: unknown): boolean {
   if (Array.isArray(data)) return data.length === 0;
-  const usage = (data as { usage?: unknown } | null | undefined)?.usage;
+  const { usage, flows } = (data ?? {}) as { usage?: unknown; flows?: unknown };
   if (Array.isArray(usage)) return usage.length === 0;
+  if (Array.isArray(flows)) return flows.length === 0;
   return data === undefined || data === null;
 }
 
@@ -304,13 +315,14 @@ export default function OverviewPage(): React.JSX.Element {
     queryKey: ["overview", "posture"],
     queryFn: () => getJson<PostureReport>("/monitoring/posture", token),
   });
-  const flowHealth = useQuery<FlowHealthEntry[]>({
+  const flowHealth = useQuery<FlowHealthReport>({
     ...base,
     queryKey: ["overview", "flowHealth"],
     queryFn: () =>
-      getJson<{ flows: FlowHealthEntry[] }>("/monitoring/flow-health", token).then(
-        (d) => d.flows ?? [],
-      ),
+      getJson<Partial<FlowHealthReport>>("/monitoring/flow-health", token).then((d) => ({
+        flows: d.flows ?? [],
+        loadFailures: d.loadFailures ?? [],
+      })),
   });
   const providers = useQuery<ProvidersReport>({
     ...base,
@@ -347,6 +359,50 @@ export default function OverviewPage(): React.JSX.Element {
       title={translate("overview.title")}
       description={translate("overview.subtitle")}
     >
+      <Attention
+        sources={[readiness, approvals, agents, failures, posture, flowHealth, providers, mcp]}
+        items={[
+          {
+            href: "/flows?tab=health",
+            key: "overview.attention.notReady",
+            count: readiness.data?.status === "not_ready" ? 1 : 0,
+            urgent: true,
+          },
+          { href: "/approvals", key: "overview.attention.approvals", count: approvals.data?.length ?? 0 },
+          {
+            href: "/flows?tab=health",
+            key: "overview.attention.loadFailures",
+            count: flowHealth.data?.loadFailures.length ?? 0,
+            urgent: true,
+          },
+          {
+            href: "/providers",
+            key: "overview.attention.providers",
+            count: providers.data?.providers.filter((p) => p.status?.state === "open").length ?? 0,
+            urgent: true,
+          },
+          {
+            href: "/mcp",
+            key: "overview.attention.mcp",
+            count: mcp.data?.filter((s) => s.status === "error").length ?? 0,
+            urgent: true,
+          },
+          {
+            href: "/agents",
+            key: "overview.attention.agents",
+            count: agents.data?.filter((a) => a.verdict === "fail").length ?? 0,
+            urgent: true,
+          },
+          { href: "/failures", key: "overview.attention.failures", count: failures.data?.window.candidates ?? 0 },
+          {
+            href: "/posture",
+            key: "overview.attention.posture",
+            count: posture.data?.summary?.fail ?? 0,
+            urgent: true,
+          },
+        ]}
+      />
+
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <ReadinessTile query={readiness} />
         <ApprovalsTile query={approvals} />
@@ -360,6 +416,72 @@ export default function OverviewPage(): React.JSX.Element {
 
       <UsageTile query={usage} />
     </PageShell>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// What needs a person now, taken from the same answers the tiles show
+// ---------------------------------------------------------------------------
+
+interface AttentionItem {
+  href: string;
+  key: MessageKey;
+  count: number;
+  /** Something is broken, as opposed to waiting. */
+  urgent?: boolean;
+}
+
+function Attention({
+  items,
+  sources,
+}: {
+  items: AttentionItem[];
+  sources: UseQueryResult<unknown, Error>[];
+}): React.JSX.Element | null {
+  const open = items
+    .filter((i) => i.count > 0)
+    .sort((a, b) => Number(b.urgent ?? false) - Number(a.urgent ?? false));
+  // "All clear" needs every answer; a source that failed is no good news.
+  if (open.length === 0 && sources.some((s) => s.isPending)) return null;
+  const unread = sources.filter((s) => s.isError).length;
+  return (
+    <section
+      aria-label={translate("overview.attention.title")}
+      data-testid="attention"
+      className="rounded-lg border border-border bg-card p-4 shadow-sm"
+    >
+      {open.length === 0 ? (
+        <p className="flex items-center gap-2 text-sm text-foreground">
+          {unread === 0 && <CircleCheck className="h-4 w-4 text-success" aria-hidden="true" />}
+          {unread === 0
+            ? translate("overview.attention.none")
+            : translate("overview.attention.unknown", { count: unread })}
+        </p>
+      ) : (
+        <>
+          <h2 className="mb-3 text-sm font-semibold">{translate("overview.attention.title")}</h2>
+          <ul className="flex flex-wrap gap-2">
+            {open.map((i) => (
+              <li key={i.key}>
+                <Link
+                  href={i.href}
+                  className={[
+                    "inline-flex min-h-9 items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors hover:border-accent",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    i.urgent
+                      ? "border-danger-border bg-danger-soft text-danger"
+                      : "border-warning-border bg-warning-soft text-warning",
+                  ].join(" ")}
+                >
+                  {translate(i.key, { count: i.count })}
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -384,7 +506,7 @@ function ReadinessTile({
       testId="readiness"
       titleKey="overview.readiness.title"
       icon={Activity}
-      href="/flows/health"
+      href="/flows?tab=health"
       linkLabelKey="overview.readiness.link"
       emptyKey="overview.readiness.empty"
       query={query}
@@ -596,18 +718,18 @@ function FailuresTile({
 function FlowHealthTile({
   query,
 }: {
-  query: UseQueryResult<FlowHealthEntry[], Error>;
+  query: UseQueryResult<FlowHealthReport, Error>;
 }): React.JSX.Element {
   return (
     <Tile
       testId="flow-health"
       titleKey="overview.flowHealth.title"
       icon={Workflow}
-      href="/flows/health"
+      href="/flows?tab=health"
       linkLabelKey="overview.flowHealth.link"
       emptyKey="overview.flowHealth.empty"
       query={query}
-      render={(flows) => (
+      render={({ flows }) => (
         <div className="flex flex-col gap-2">
           <ul className="flex flex-col gap-1.5">
             {flows.slice(0, 5).map((flow) => (

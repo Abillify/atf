@@ -70,7 +70,7 @@ describe("Button", () => {
   test("variant=destructive renders correctly", () => {
     render(<Button variant="destructive">Delete</Button>);
     const btn = screen.getByRole("button", { name: "Delete" });
-    expect(btn.className).toMatch(/destructive/);
+    expect(btn.className).toMatch(/bg-danger-solid/);
   });
 });
 
@@ -510,7 +510,7 @@ describe("Toast", () => {
     render(<Wrapper />);
     fireEvent.click(screen.getByRole("button", { name: "Show error" }));
     const alert = await screen.findByRole("alert");
-    expect(alert.className).toMatch(/destructive/);
+    expect(alert.className).toMatch(/bg-danger-solid/);
   });
 });
 

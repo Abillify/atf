@@ -61,7 +61,7 @@ describe("CanaryPanel", () => {
 
   test("shows an error message when error prop is set", () => {
     render(<CanaryPanel deployments={[]} error="Connection refused" />);
-    expect(screen.getByText("Connection refused")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Connection refused");
   });
 
   // ── Critical-path: zero-score variant ─────────────────────────────────────

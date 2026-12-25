@@ -35,6 +35,7 @@ import type { BadgeVariant } from "../../../lib/ui";
 import type { NodeExecutionEvent, NodeToolCall } from "../../../types/monitoring";
 import type { PendingApproval, ResolvedApproval } from "../../../types/control";
 import { translate, formatTime } from "../../../lib/i18n";
+import { RecentRuns } from "../../../components/RecentRuns";
 
 // Heavy detail panel — loaded client-side only.
 const ExplainCard = dynamic(
@@ -866,7 +867,7 @@ export default function TracesPage() {
 
   return (
     <div className="flex h-full flex-col p-4 sm:p-6">
-      <h1 className="mb-4 text-xl font-semibold text-foreground">
+      <h1 className="mb-4 text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
         {translate("traces.executionTraceViewer")}
       </h1>
 
@@ -919,12 +920,13 @@ export default function TracesPage() {
 
       {/* Idle state */}
       {!submittedId && (
-        <div className="rounded-lg border border-dashed border-border bg-card py-12 text-center text-muted-foreground">
-          {translate("traces.enterAnExecutionIDTo")}
-          <div className="mt-2 text-xs text-muted-foreground">
-            {translate("traces.findExecutionIDsInThe")}
-          </div>
-        </div>
+        <RecentRuns
+          onPick={(id) => {
+            setExecutionId(id);
+            setSubmittedId(id);
+            setActiveStep(0);
+          }}
+        />
       )}
 
       {/* Loading */}

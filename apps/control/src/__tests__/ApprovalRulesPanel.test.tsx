@@ -96,6 +96,6 @@ describe("ApprovalRulesPanel", () => {
 
   test("an error is surfaced next to the title", () => {
     render(<ApprovalRulesPanel report={null} error="HTTP 500" />);
-    expect(screen.getByText("HTTP 500")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("HTTP 500");
   });
 });

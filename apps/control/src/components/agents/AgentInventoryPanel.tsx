@@ -5,12 +5,14 @@
 import type React from "react";
 import { useState } from "react";
 import Link from "next/link";
-import { Bot, ChevronDown } from "lucide-react";
+import { Bot, ChevronDown, FlaskConical } from "lucide-react";
 import { formatCurrency, formatDateTime, formatNumber, type MessageKey, translate } from "../../lib/i18n";
 import { CHECK_STATUS_KEY, CHECK_VARIANT, checkHref, checkName, checkText } from "../../lib/agent-text";
 import { Badge, Button, EmptyState } from "../../lib/ui";
 import type { AgentInventory, AgentKind, AgentVerdict, AgentView } from "../../types/agents";
 import { StatTile } from "../StatTile";
+import { AgentEvaluationDialog } from "./AgentEvaluationDialog";
+import { formatDuration } from "./agentFormat";
 
 const KIND_KEY: Record<AgentKind, MessageKey> = {
   orchestrator: "agents.kind.orchestrator",
@@ -125,6 +127,7 @@ export function AgentInventoryPanel({ data }: { data: AgentInventory }): React.J
 
 function AgentCard({ agent }: { agent: AgentView }): React.JSX.Element {
   const [open, setOpen] = useState(false);
+  const [evaluating, setEvaluating] = useState(false);
   const { observed } = agent;
   const findings = agent.checks.filter((c) => c.status === "fail" || c.status === "warn");
   const bodyId = `agent-${agent.flowId}-${agent.nodeId}`;
@@ -149,25 +152,37 @@ function AgentCard({ agent }: { agent: AgentView }): React.JSX.Element {
             </ul>
           )}
         </div>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-expanded={open}
-          aria-controls={bodyId}
-          onClick={() => setOpen((o) => !o)}
-        >
-          {translate(open ? "agents.hideDetails" : "agents.showDetails")}
-          <ChevronDown
-            className={`h-4 w-4 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
-            aria-hidden="true"
-          />
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label={translate("agents.evaluateAgent", { agent: agent.label })}
+            onClick={() => setEvaluating(true)}
+          >
+            <FlaskConical className="h-4 w-4" aria-hidden="true" />
+            {translate("agents.evaluate")}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            onClick={() => setOpen((o) => !o)}
+          >
+            {translate(open ? "agents.hideDetails" : "agents.showDetails")}
+            <ChevronDown
+              className={`h-4 w-4 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
+              aria-hidden="true"
+            />
+          </Button>
+        </div>
       </div>
+      {evaluating && <AgentEvaluationDialog agent={agent} onClose={() => setEvaluating(false)} />}
 
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-border px-4 py-3 text-xs sm:grid-cols-3 lg:grid-cols-6">
         <Fact label={translate("agents.runs")} value={formatNumber(observed.runs)} />
         <Fact label={translate("agents.errors")} value={formatNumber(observed.errors)} />
-        <Fact label={translate("agents.p95")} value={duration(observed.p95LatencyMs)} />
+        <Fact label={translate("agents.p95")} value={formatDuration(observed.p95LatencyMs)} />
         <Fact label={translate("agents.toolCalls")} value={formatNumber(observed.toolCalls)} />
         <Fact label={translate("agents.cost")} value={formatCurrency(observed.cost)} />
         <Fact
@@ -207,7 +222,7 @@ function AgentCard({ agent }: { agent: AgentView }): React.JSX.Element {
               <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
                 <Fact label={translate("agents.maxSteps")} value={limit(agent.limits.maxSteps)} />
                 <Fact label={translate("agents.maxCost")} value={limit(agent.limits.maxCost, formatCurrency)} />
-                <Fact label={translate("agents.maxTime")} value={limit(agent.limits.maxTimeMs, duration)} />
+                <Fact label={translate("agents.maxTime")} value={limit(agent.limits.maxTimeMs, formatDuration)} />
                 <Fact label={translate("agents.maxTokens")} value={limit(agent.limits.maxTokens)} />
                 <Fact label={translate("agents.maxToolCalls")} value={limit(agent.limits.maxToolCalls)} />
               </dl>
@@ -274,13 +289,6 @@ function Fact({ label, value }: { label: string; value: string }): React.JSX.Ele
       <dd className="break-words font-medium tabular-nums text-foreground">{value}</dd>
     </div>
   );
-}
-
-function duration(ms: number | undefined): string {
-  if (ms === undefined) return "–";
-  return ms < 1000
-    ? `${formatNumber(ms)} ms`
-    : `${formatNumber(ms / 1000, { maximumFractionDigits: 1 })} s`;
 }
 
 /** A limit may be a `{{vars.*}}` reference, which only a run resolves. */

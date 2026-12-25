@@ -19,6 +19,25 @@ export const TEST_TOKEN =
 
 const NOW = "2026-02-01T12:00:00.000Z";
 
+const MATRIX_RUN = {
+  id: "matrix-1",
+  status: "completed",
+  completed: 1,
+  total: 1,
+  tasks: [{ id: "case-1", prompt: "Which team handles a billing question?" }],
+  cells: [
+    {
+      id: "cell-1",
+      taskId: "case-1",
+      status: "completed",
+      passed: true,
+      score: 1,
+      responseText: "The finance team",
+      executionId: "exec-aabbccdd-1234",
+    },
+  ],
+};
+
 const AGENTS = {
   generatedAt: NOW,
   window: { executions: 40, tenantScoped: false },
@@ -40,6 +59,8 @@ const AGENTS = {
         { id: "budget", status: "warn", reason: "steps_only" },
         { id: "verification", status: "warn", reason: "missing" },
         { id: "eval", status: "info", reason: "never" },
+        { id: "red_team", status: "fail", reason: "bypassed", value: 0.25 },
+        { id: "feedback", status: "ok", reason: "negative_rate", value: 0.05 },
       ],
       verdict: "fail",
     },
@@ -226,7 +247,7 @@ export async function mockBackend(page: Page, opts: MockOptions = {}): Promise<v
   });
 
   // Execution history
-  await page.route("**/monitoring/history", (route) =>
+  await page.route(/\/monitoring\/history(\?.*)?$/, (route) =>
     route.fulfill({ json: { executions: history } })
   );
 
@@ -329,6 +350,28 @@ export async function mockBackend(page: Page, opts: MockOptions = {}): Promise<v
         ],
       },
     }),
+  );
+  await page.route("**/eval/cases", (route) =>
+    route.fulfill({
+      json: {
+        cases: [
+          {
+            id: "case-1",
+            flowId: "dispatch",
+            prompt: "Which team handles a billing question?",
+            expected: "The finance team",
+            createdBy: "op@example.com",
+            tenantId: "default",
+          },
+        ],
+      },
+    })
+  );
+  await page.route("**/admin/eval/matrix-runs", (route) =>
+    route.fulfill({ status: 202, json: { run: MATRIX_RUN } })
+  );
+  await page.route("**/admin/eval/matrix-runs/*", (route) =>
+    route.fulfill({ json: { run: MATRIX_RUN } })
   );
   await page.route("**/monitoring/agents", (route) => route.fulfill({ json: AGENTS }));
   await page.route("**/monitoring/behaviour**", (route) =>

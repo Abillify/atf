@@ -34,8 +34,8 @@ describe("buildBreadcrumbs", () => {
       { labelKey: "nav.area.flows" },
       { labelKey: "nav.flows", current: true },
     ]);
-    expect(buildBreadcrumbs("/flows/health").at(-1)).toEqual({
-      labelKey: "nav.flows.health",
+    expect(buildBreadcrumbs("/agents/sessions").at(-1)).toEqual({
+      labelKey: "nav.agents.sessions",
       current: true,
     });
   });

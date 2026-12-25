@@ -18,6 +18,7 @@ import { useAuth } from "../lib/auth/useAuth";
 import { backendUrl } from "../lib/backend-url";
 import { formatCost } from "../lib/currency";
 import { authFetch } from "../lib/auth-fetch";
+import { LoadError } from "./LoadError";
 import { translate } from "../lib/i18n";
 
 interface SloTarget {
@@ -48,12 +49,12 @@ interface SloResponse {
 function statusBadge(e: SloReportEntry): { label: string; cls: string } {
   if (!e.proven)
     return {
-      label: "unproven",
+      label: translate("sloPanel.unproven"),
       cls: "border-border bg-muted text-muted-foreground",
     };
   return e.attained
-    ? { label: "attained", cls: "border-success-border bg-success-soft text-success" }
-    : { label: "breached", cls: "border-danger-border bg-danger-soft text-danger" };
+    ? { label: translate("sloPanel.attained"), cls: "border-success-border bg-success-soft text-success" }
+    : { label: translate("sloPanel.breached"), cls: "border-danger-border bg-danger-soft text-danger" };
 }
 
 export function SloPanel(): React.JSX.Element {
@@ -82,7 +83,7 @@ export function SloPanel(): React.JSX.Element {
   }, [fetchSlo]);
 
   return (
-    <div className="mt-6 flex flex-col gap-3 text-sm">
+    <div className="flex flex-col gap-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-foreground">
@@ -104,9 +105,7 @@ export function SloPanel(): React.JSX.Element {
       </div>
 
       {error && (
-        <div className="rounded border border-danger-border bg-danger-soft px-4 py-2 text-sm text-danger">
-          {error}
-        </div>
+        <LoadError message={error} onRetry={() => void fetchSlo()} />
       )}
 
       {data && !data.enabled && (
@@ -142,7 +141,7 @@ export function SloPanel(): React.JSX.Element {
                 <div className="mt-1 grid grid-cols-2 gap-2 text-[11px]">
                   {e.target.minQualityScore !== undefined && (
                     <div className={e.meetsQuality ? "text-success" : "text-danger"}>
-                      quality:{" "}
+                      {translate("sloPanel.quality")}{" "}
                       {e.observedQuality !== undefined
                         ? (e.observedQuality * 100).toFixed(0) + "%"
                         : "—"}{" "}
@@ -154,7 +153,7 @@ export function SloPanel(): React.JSX.Element {
                   )}
                   {e.target.maxCostUsdPerRequest !== undefined && (
                     <div className={e.meetsCost ? "text-success" : "text-danger"}>
-                      cost/req:{" "}
+                      {translate("sloPanel.costPerRequest")}{" "}
                       {e.observedCostUsd !== undefined
                         ? formatCost(e.observedCostUsd, 5)
                         : "—"}{" "}

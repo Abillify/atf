@@ -27,7 +27,7 @@ const variantClasses: Record<ButtonVariant, string> = {
     "bg-accent text-accent-foreground hover:opacity-90 active:opacity-80",
   secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
   destructive:
-    "bg-destructive text-destructive-foreground hover:opacity-90 active:opacity-80",
+    "bg-danger-solid text-on-solid hover:bg-danger-solid-hover active:opacity-90",
   ghost: "bg-transparent text-foreground hover:bg-muted",
   outline: "border border-border bg-transparent text-foreground hover:bg-muted",
 };

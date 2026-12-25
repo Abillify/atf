@@ -56,8 +56,8 @@ test.describe("Trace Viewer", () => {
     await page.goto("/traces");
   });
 
-  test("shows idle state before any execution is entered", async ({ page }) => {
-    await expect(page.getByText("Enter an execution ID to inspect its trace.")).toBeVisible();
+  test("offers the recent runs before any execution is entered", async ({ page }) => {
+    await expect(page.getByRole("heading", { name: "Recent runs" })).toBeVisible();
   });
 
   test("loads and displays step list after entering execution ID", async ({ page }) => {

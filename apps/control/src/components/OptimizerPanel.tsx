@@ -15,6 +15,7 @@ import type {
   OptimizerRunOptions,
 } from "../types/optimizer";
 import { translate, formatTime } from "../lib/i18n";
+import { LoadError } from "./LoadError";
 
 export interface OptimizerFlowOption {
   id: string;
@@ -458,7 +459,6 @@ export function OptimizerPanel({
         <h2 className="text-sm font-semibold text-foreground">
           {translate("optimizerPanel.selfOptimizingFlows")}
         </h2>
-        {error && <span className="text-xs text-danger">{error}</span>}
       </div>
 
       <div className="flex items-center gap-2">
@@ -480,6 +480,7 @@ export function OptimizerPanel({
         />
       )}
 
+      {error && <LoadError message={error} />}
       {selectedFlowId === "" ? (
         <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border bg-card py-12 text-center">
           <p className="text-sm text-muted-foreground">
@@ -487,11 +488,11 @@ export function OptimizerPanel({
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
             {translate("optimizerPanel.requires")} <span className="font-mono">OPTIMIZER_ENABLED</span>,{" "}
-            <span className="font-mono">REPLAY_ENABLED</span> and{" "}
+            <span className="font-mono">REPLAY_ENABLED</span>,{" "}
             <span className="font-mono">FLOW_EDITOR_ENABLED</span>.
           </p>
         </div>
-      ) : isLoading && runs.length === 0 ? (
+      ) : error && runs.length === 0 ? null : isLoading && runs.length === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">{translate("optimizerPanel.loading")}</p>
       ) : runs.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border bg-card py-10 text-center text-sm text-muted-foreground">
