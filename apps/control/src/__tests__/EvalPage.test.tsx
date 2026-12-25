@@ -36,13 +36,9 @@ function mockBackend(deleteResponse: { status: number; body?: unknown }) {
 	const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
 		if (init?.method === "DELETE") {
 			if (deleteResponse.status < 300) cases = [];
-			return {
-				ok: deleteResponse.status < 300,
-				status: deleteResponse.status,
-				json: async () => deleteResponse.body ?? {},
-			};
+			return Response.json(deleteResponse.body ?? {}, { status: deleteResponse.status });
 		}
-		return { ok: true, status: 200, json: async () => ({ cases }) };
+		return Response.json({ cases });
 	});
 	global.fetch = fetchMock as unknown as typeof fetch;
 	return fetchMock;
@@ -70,7 +66,7 @@ describe("EvalPage delete", () => {
 			}),
 		);
 		await waitFor(() =>
-			expect(screen.getByText(/No eval cases found/)).toBeTruthy(),
+			expect(screen.getByText("No test cases yet")).toBeTruthy(),
 		);
 		const del = fetchMock.mock.calls.find(
 			([, init]) => init?.method === "DELETE",
@@ -111,4 +107,20 @@ describe("EvalPage delete", () => {
 			"Missing permission monitoring:write",
 		);
 	});
+});
+
+test("search narrows the list, and what a case checks is visible", async () => {
+	global.fetch = vi.fn(async () =>
+		Response.json({
+			cases: [
+				{ ...sampleCase, assert: [{ type: "toolCalled", name: "crm/search" }] },
+				{ ...sampleCase, id: "case-2", prompt: "Reset my password" },
+			],
+		}),
+	) as unknown as typeof fetch;
+	renderPage();
+	expect(await screen.findByText("Calls crm/search")).toBeTruthy();
+	fireEvent.change(screen.getByRole("searchbox"), { target: { value: "password" } });
+	expect(screen.queryByText("Where is my invoice?")).toBeNull();
+	expect(screen.getByText("Reset my password")).toBeTruthy();
 });

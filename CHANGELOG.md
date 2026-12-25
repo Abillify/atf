@@ -18,6 +18,29 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Control**: a test case can check what an agent does, not only what it answers: a tool is or is not called,
+  the answer contains a text or matches a pattern, a run stays below a duration, cost or token limit.
+- **Control**: the evaluation of an agent shows the last evaluations and names the cases that got worse or were
+  fixed since the previous one. The comparison shows the share of passed test cases.
+- **Control**: a user rating can be turned into a test case; the question of the rated run is filled in.
+- **Runtime**: `POST /eval/cases` accepts `assert`, the structured checks of matrix tasks; `expected` is then
+  optional (migration 66 adds `eval_cases.assertions`). `GET /admin/eval/runs?name=` returns the runs of one flow
+  or dataset. `GET /monitoring/agents` returns the last evaluation of each agent's flow as `evaluation`.
+
+### Changed
+
+- **Control**: the eval page and the evaluation of an agent use the same cases and the same form. Comparing flows
+  starts from the saved cases; JSON remains available. A comparison ranks the flows.
+
+### Fixed
+
+- **Runtime**: the author of a saved evaluation case is the verified identity. Cases saved in Studio were entered
+  under the name `operator`, so an erasure request did not find them.
+- **Control**: the actions in the execution history stay visible on narrow screens, wide dialogs get their width,
+  and the compliance page explains a missing answer instead of showing the browser's message.
+
 ## [0.45.0] - 2026-12-25
 
 ### Compatible with

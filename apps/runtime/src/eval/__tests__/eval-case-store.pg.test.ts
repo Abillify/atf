@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * `PostgresEvalCaseStore` against a real database: the SQL of migration 65, the
+ * `PostgresEvalCaseStore` against a real database: the SQL of migrations 65 and 66, the
  * round trip and the erasure. Env-gated via TEST_POSTGRES_URL.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
@@ -33,9 +33,9 @@ describe.skipIf(PG_URL === undefined || PG_URL === "")("PostgresEvalCaseStore (p
     sql = new Bun.SQL(PG_URL ?? "");
     db = wrapBunSql(sql);
     await sql.unsafe("DROP TABLE IF EXISTS eval_cases");
-    const migration = MIGRATIONS.find((m) => m.version === 65);
-    if (migration === undefined) throw new Error("migration 65 missing");
-    for (const statement of migration.statements) await sql.unsafe(statement);
+    for (const { statements } of MIGRATIONS.filter((m) => m.version === 65 || m.version === 66)) {
+      for (const statement of statements) await sql.unsafe(statement);
+    }
   });
   beforeEach(async () => {
     await sql.unsafe("DELETE FROM eval_cases");
@@ -50,6 +50,9 @@ describe.skipIf(PG_URL === undefined || PG_URL === "")("PostgresEvalCaseStore (p
       evalCase({ id: "new", createdAt: "2026-01-03T00:00:00.000Z", expected: { contains: ["a"] }, actual: null }),
       evalCase({ id: "mid", createdAt: "2026-01-02T00:00:00.000Z", expected: "[1]", actual: '{"a":1}' }),
       evalCase({ id: "old" }),
+      (({ expected: _, ...checksOnly }) => checksOnly)(
+        evalCase({ id: "checks", createdAt: "2025-12-31T00:00:00.000Z", assert: [{ type: "maxCost", value: 1 }] }),
+      ),
     ];
     const before = createEvalCaseStore(db);
     for (const c of [...cases].reverse()) await before.add(c);

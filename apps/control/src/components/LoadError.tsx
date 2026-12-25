@@ -15,9 +15,12 @@ const NO_ANSWER = /^(failed to fetch|load failed|networkerror|fetch failed)/i;
  */
 export function LoadError({
   message,
+  action = false,
   onRetry,
 }: {
   message: string;
+  /** Something was saved or started, not loaded. */
+  action?: boolean;
   onRetry?: () => void;
 }): React.JSX.Element {
   return (
@@ -27,8 +30,8 @@ export function LoadError({
     >
       <span className="min-w-0 break-words">
         {NO_ANSWER.test(message)
-          ? translate("queryState.noAnswer")
-          : translate("queryState.failed", { message })}
+          ? translate(action ? "queryState.actionNoAnswer" : "queryState.noAnswer")
+          : translate(action ? "queryState.actionFailed" : "queryState.failed", { message })}
       </span>
       {onRetry !== undefined && (
         <Button size="sm" variant="outline" onClick={onRetry}>

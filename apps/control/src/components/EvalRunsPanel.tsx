@@ -4,12 +4,17 @@
 
 import React from "react";
 import { useCanWrite } from "../lib/auth/useCanWrite";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../lib/auth/useAuth";
 import { backendUrl } from "../lib/backend-url";
 import { formatCost } from "../lib/currency";
 import { authFetch } from "../lib/auth-fetch";
+import { MAX_CASES, useEvalCases, useStartMatrix } from "../hooks/useEval";
 import { useFlows } from "../hooks/useFlows";
+import { assertionText, toTask } from "../lib/eval-checks";
+import type { EvalRunRecord, MatrixCell, MatrixRun, MatrixStatus } from "../types/eval";
+import { FailedChecks } from "./eval/FailedChecks";
+import { LoadError } from "./LoadError";
 import { FlowMultiSelect } from "./FlowMultiSelect";
 import {
   Badge,
@@ -21,87 +26,7 @@ import {
   TableHeaderCell,
   TableCell,
 } from "../lib/ui";
-import { translate, formatDateTime } from "../lib/i18n";
-
-interface AssertionResult {
-  assertion: { type: string };
-  passed: boolean;
-  detail?: string;
-  score?: number;
-}
-
-interface CaseResult {
-  id: string;
-  flow: string;
-  passed: boolean;
-  latencyMs: number;
-  cost: number;
-  responseText: string;
-  assertions: AssertionResult[];
-  score?: number;
-  error?: string;
-}
-
-interface EvalReport {
-  name: string;
-  total: number;
-  passed: number;
-  failed: number;
-  passRate: number;
-  totalCost: number;
-  avgLatencyMs: number;
-  avgScore?: number;
-  cases: CaseResult[];
-}
-
-interface EvalRunRecord {
-  id: string;
-  name: string;
-  source: "ci" | "manual";
-  recordedAt: string;
-  report: EvalReport;
-}
-
-type MatrixStatus = "queued" | "running" | "completed" | "failed";
-
-interface MatrixTask {
-  id: string;
-  prompt: string;
-  expected: string;
-}
-
-interface MatrixCell {
-  id: string;
-  taskId: string;
-  flowId: string;
-  status: MatrixStatus;
-  executionId?: string;
-  flowVersion?: string | null;
-  responseText?: string;
-  score?: number;
-  passed?: boolean;
-  latencyMs?: number;
-  cost?: number;
-  error?: string;
-  traceAvailable: boolean;
-}
-
-interface MatrixRun {
-  id: string;
-  name: string;
-  status: MatrixStatus;
-  createdBy: string;
-  createdAt: string;
-  startedAt?: string;
-  completedAt?: string;
-  concurrency: number;
-  total: number;
-  completed: number;
-  failed: number;
-  tasks: MatrixTask[];
-  flows: string[];
-  cells: MatrixCell[];
-}
+import { translate, formatDateTime, type MessageKey } from "../lib/i18n";
 
 interface TraceResponse {
   trace: Record<string, unknown>;
@@ -149,6 +74,13 @@ function fetchMatrixRun(token: string | undefined, id: string): Promise<MatrixRu
     return response.json() as Promise<{ run: MatrixRun }>;
   }).then((data) => data.run);
 }
+
+const STATUS_KEY: Record<MatrixStatus, MessageKey> = {
+  queued: "evalRunsPanel.status.queued",
+  running: "evalRunsPanel.status.running",
+  completed: "evalRunsPanel.status.completed",
+  failed: "evalRunsPanel.status.failed",
+};
 
 function statusVariant(status: MatrixStatus): "default" | "secondary" | "destructive" {
   if (status === "failed") return "destructive";
@@ -201,9 +133,55 @@ function TraceDetail({ runId, cell, token }: {
   );
 }
 
+/** The flows of a run side by side, the best first. */
+function FlowRanking({ run }: { run: MatrixRun }): React.JSX.Element {
+  const mean = (values: number[]): number | undefined =>
+    values.length === 0 ? undefined : values.reduce((a, b) => a + b, 0) / values.length;
+  const rows = run.flows
+    .map((flow) => {
+      const cells = run.cells.filter((c) => c.flowId === flow && c.passed !== undefined);
+      return {
+        flow,
+        judged: cells.length,
+        passed: cells.filter((c) => c.passed === true).length,
+        score: mean(cells.map((c) => c.score ?? 0)),
+        latency: mean(cells.map((c) => c.latencyMs ?? 0)),
+        cost: cells.reduce((sum, c) => sum + (c.cost ?? 0), 0),
+      };
+    })
+    .sort((a, b) => b.passed - a.passed || (b.score ?? 0) - (a.score ?? 0) || a.cost - b.cost);
+  return (
+    <div className="overflow-hidden rounded-lg border border-border bg-card">
+      <Table>
+        <TableHead>
+          <TableRow>
+            <TableHeaderCell>{translate("eval.flow")}</TableHeaderCell>
+            <TableHeaderCell className="text-right">{translate("evalRunsPanel.passRate")}</TableHeaderCell>
+            <TableHeaderCell className="text-right">{translate("evalRunsPanel.avgScore")}</TableHeaderCell>
+            <TableHeaderCell className="text-right">{translate("evalRunsPanel.avgLatency")}</TableHeaderCell>
+            <TableHeaderCell className="text-right">{translate("evalRunsPanel.totalCost")}</TableHeaderCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {rows.map((r) => (
+            <TableRow key={r.flow}>
+              <TableCell className="font-mono text-xs text-foreground">{r.flow}</TableCell>
+              <TableCell className="text-right tabular-nums">{r.passed}/{r.judged}</TableCell>
+              <TableCell className="text-right tabular-nums">{r.score === undefined ? "—" : `${(r.score * 100).toFixed(0)}%`}</TableCell>
+              <TableCell className="text-right tabular-nums">{r.latency === undefined ? "—" : `${r.latency.toFixed(0)} ms`}</TableCell>
+              <TableCell className="text-right tabular-nums">{formatCost(r.cost)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
 function MatrixRunDetail({ run, token }: { run: MatrixRun; token: string | undefined }): React.JSX.Element {
   return (
     <div className="space-y-4 border-t border-border p-4">
+      {run.flows.length > 1 && <FlowRanking run={run} />}
       {run.tasks.map((task) => {
         const cells = run.cells.filter((cell) => cell.taskId === task.id);
         return (
@@ -215,7 +193,14 @@ function MatrixRunDetail({ run, token }: { run: MatrixRun; token: string | undef
               </div>
               <div>
                 <div className="text-[11px] font-semibold uppercase text-muted-foreground">{translate("evalRunsPanel.perfectAnswer")}</div>
-                <p className="mt-1 whitespace-pre-wrap text-sm text-foreground">{task.expected}</p>
+                <p className="mt-1 whitespace-pre-wrap text-sm text-foreground">{task.expected ?? "—"}</p>
+                {task.assert !== undefined && task.assert.length > 0 && (
+                  <ul className="mt-2 flex flex-wrap gap-1.5">
+                    {task.assert.map((a) => (
+                      <li key={assertionText(a)}><Badge variant="secondary">{assertionText(a)}</Badge></li>
+                    ))}
+                  </ul>
+                )}
               </div>
             </div>
             <div className="grid gap-3 xl:grid-cols-2">
@@ -225,7 +210,7 @@ function MatrixRunDetail({ run, token }: { run: MatrixRun; token: string | undef
                     <div className="font-mono text-xs font-semibold text-foreground">
                       {cell.flowId}{cell.flowVersion ? ` · v${cell.flowVersion}` : ""}
                     </div>
-                    <Badge variant={statusVariant(cell.status)}>{cell.status}</Badge>
+                    <Badge variant={statusVariant(cell.status)}>{translate(STATUS_KEY[cell.status])}</Badge>
                   </div>
                   <div className="mt-2 flex flex-wrap gap-3 text-xs text-muted-foreground">
                     <span>{translate("evalRunsPanel.score")} {cell.score === undefined ? "—" : <strong className={scoreColor(cell.score)}>{(cell.score * 100).toFixed(1)}%</strong>}</span>
@@ -234,6 +219,7 @@ function MatrixRunDetail({ run, token }: { run: MatrixRun; token: string | undef
                   </div>
                   {cell.executionId && <div className="mt-1 break-all font-mono text-[10px] text-muted-foreground">{translate("evalRunsPanel.executionExecutionId", { executionId: cell.executionId })}</div>}
                   {cell.error && <div className="mt-2 text-xs text-danger">{cell.error}</div>}
+                  <FailedChecks results={cell.assertions} />
                   <div className="mt-3 text-[11px] font-semibold uppercase text-muted-foreground">{translate("evalRunsPanel.response")}</div>
                   <p className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap text-sm text-foreground">
                     {cell.responseText || (cell.status === "running" ? translate("evalRunsPanel.flowRunning") : translate("evalRunsPanel.notStartedYet"))}
@@ -276,7 +262,7 @@ function MatrixRunCard({ run, token }: { run: MatrixRun; token: string | undefin
           </div>
           <div className="flex items-center gap-3">
             <span className="text-xs text-muted-foreground">{run.completed}/{run.total}</span>
-            <Badge variant={statusVariant(run.status)}>{run.status}</Badge>
+            <Badge variant={statusVariant(run.status)}>{translate(STATUS_KEY[run.status])}</Badge>
           </div>
         </div>
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted">
@@ -350,25 +336,160 @@ function RunRow({ run, expanded, onToggle }: {
   );
 }
 
+/** Starts a run: the chosen cases against every chosen flow. */
+function NewMatrixRun(): React.JSX.Element {
+  const writeGate = useCanWrite("operator");
+  const { token, ready, isAuthenticated } = useAuth();
+  const { flows } = useFlows({ token: token ?? undefined, enabled: ready && isAuthenticated });
+  const flowNames = React.useMemo(() => new Map(flows.map((flow) => [flow.id, flow.name])), [flows]);
+  const saved = useEvalCases();
+  const start = useStartMatrix();
+  const [name, setName] = React.useState(() => translate("evalRunsPanel.defaultName"));
+  const [selectedFlows, setSelectedFlows] = React.useState<string[]>([]);
+  const [source, setSource] = React.useState<"saved" | "json">("saved");
+  const [chosen, setChosen] = React.useState<ReadonlySet<string>>(new Set());
+  const [tasksJson, setTasksJson] = React.useState(DEFAULT_TASKS);
+  const [concurrency, setConcurrency] = React.useState(2);
+  const [record, setRecord] = React.useState(false);
+  const [formError, setFormError] = React.useState<string | null>(null);
+
+  const cases = saved.data ?? [];
+  const tasks = cases.filter((c) => chosen.has(c.id)).map(toTask);
+
+  /** The tasks to run, or the reason why the run cannot start. */
+  const prepare = (): { tasks: unknown[] } | { problem: string } => {
+    if (selectedFlows.length === 0) return { problem: translate("evalRunsPanel.selectFlow") };
+    let toRun: unknown = tasks;
+    if (source === "json") {
+      try {
+        toRun = JSON.parse(tasksJson) as unknown;
+      } catch {
+        return { problem: translate("evalRunsPanel.tasksNotJson") };
+      }
+    }
+    if (!Array.isArray(toRun)) return { problem: translate("evalRunsPanel.tasksNotArray") };
+    if (toRun.length === 0) return { problem: translate("evalRunsPanel.selectCase") };
+    if (toRun.length > MAX_CASES) {
+      return { problem: translate("evalRunsPanel.tooManyCases", { count: MAX_CASES }) };
+    }
+    return { tasks: toRun };
+  };
+  const submit = (): void => {
+    const prepared = prepare();
+    setFormError("problem" in prepared ? prepared.problem : null);
+    if ("problem" in prepared) return;
+    start.mutate({
+      name,
+      tasks: prepared.tasks,
+      flows: selectedFlows,
+      concurrency,
+      ...(record ? { record: true } : {}),
+    });
+  };
+
+  const field = "mt-1 h-9 w-full rounded-md border border-border bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  return (
+    <section className="space-y-4 rounded-lg border border-border bg-card p-4 shadow-sm">
+      <div>
+        <h2 className="text-base font-semibold text-foreground">{translate("evalRunsPanel.evaluateANewFlowMatrix")}</h2>
+        <p className="mt-1 text-sm text-muted-foreground">{translate("evalRunsPanel.everyTaskIsExecutedAgainst")}</p>
+      </div>
+      <FlowMultiSelect label={translate("evalRunsPanel.selectFlows")} options={flows.map((flow) => flow.id)} names={flowNames} value={selectedFlows} onChange={setSelectedFlows} />
+
+      <fieldset className="min-w-0 space-y-3">
+        <legend className="mb-2 text-xs font-medium text-foreground">{translate("evalRunsPanel.source.title")}</legend>
+        <div className="flex flex-wrap gap-2">
+          {(["saved", "json"] as const).map((s) => (
+            <Button key={s} type="button" size="sm" variant={source === s ? "primary" : "outline"} aria-pressed={source === s} onClick={() => setSource(s)}>
+              {translate(s === "saved" ? "evalRunsPanel.source.saved" : "evalRunsPanel.source.json")}
+            </Button>
+          ))}
+        </div>
+        {source === "json" ? (
+          <label className="block text-xs font-medium text-foreground">
+            {translate("evalRunsPanel.tasksAndPerfectAnswersJSON")}
+            <textarea value={tasksJson} onChange={(event) => setTasksJson(event.target.value)} rows={12} spellCheck={false} className="mt-1 w-full rounded-md border border-border bg-background p-3 font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+          </label>
+        ) : saved.error ? (
+          <LoadError message={saved.error.message} onRetry={() => void saved.refetch()} />
+        ) : saved.data !== undefined && cases.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{translate("eval.emptyHint")}</p>
+        ) : (
+          <div className="rounded-md border border-border">
+            <label className="flex items-center gap-2 border-b border-border px-3 py-2 text-sm font-medium text-foreground">
+              <input
+                type="checkbox"
+                checked={cases.length > 0 && chosen.size === cases.length}
+                onChange={(e) => setChosen(new Set(e.target.checked ? cases.map((c) => c.id) : []))}
+              />
+              {translate("evalRunsPanel.allCases", { chosen: tasks.length, total: cases.length })}
+            </label>
+            <ul className="max-h-56 overflow-y-auto">
+              {cases.map((c) => (
+                <li key={c.id}>
+                  <label className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm text-foreground hover:bg-muted">
+                    <input
+                      type="checkbox"
+                      checked={chosen.has(c.id)}
+                      onChange={(e) => {
+                        const next = new Set(chosen);
+                        if (e.target.checked) next.add(c.id);
+                        else next.delete(c.id);
+                        setChosen(next);
+                      }}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{c.prompt}</span>
+                    <span className="shrink-0 font-mono text-xs text-muted-foreground">{c.flowId}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </fieldset>
+
+      <label className="flex items-start gap-2 text-sm text-foreground">
+        <input type="checkbox" className="mt-0.5" checked={record} onChange={(e) => setRecord(e.target.checked)} />
+        <span>
+          {translate("evalRunsPanel.record")}
+          <span className="block text-xs text-muted-foreground">{translate("evalRunsPanel.recordHint")}</span>
+        </span>
+      </label>
+
+      <details>
+        <summary className="cursor-pointer text-sm font-medium text-foreground">{translate("evalRunsPanel.options")}</summary>
+        <div className="mt-3 grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
+          <label className="text-xs font-medium text-foreground">
+            {translate("evalRunsPanel.name")}
+            <input value={name} onChange={(event) => setName(event.target.value)} className={field} />
+          </label>
+          <label className="text-xs font-medium text-foreground">
+            {translate("evalRunsPanel.concurrency")}
+            <input type="number" min={1} max={10} value={concurrency} onChange={(event) => setConcurrency(Number(event.target.value))} className={field} />
+          </label>
+        </div>
+      </details>
+
+      {formError !== null && <div role="alert" className="rounded bg-danger-soft p-3 text-sm text-danger">{formError}</div>}
+      {start.error && <LoadError action message={start.error.message} />}
+      <p className="text-xs text-muted-foreground">{translate("agentEval.realRuns")}</p>
+      <Button type="button" loading={start.isPending} disabled={!writeGate.allowed} title={writeGate.title} onClick={submit}>
+        {translate("evalRunsPanel.startMatrixLengthFlows", { length: selectedFlows.length })}
+      </Button>
+    </section>
+  );
+}
+
 export interface EvalRunsPanelProps {
   limit?: number;
 }
 
 export function EvalRunsPanel({ limit = 20 }: EvalRunsPanelProps): React.JSX.Element {
-  const writeGate = useCanWrite("operator");
   // isAuthenticated instead of !!token: also loads with AUTHN_MODE=disabled (no
   // token; the backend serves the operator plane anonymously). authFetch omits
   // the Authorization header for an undefined token.
   const { token, ready, isAuthenticated } = useAuth();
-  const queryClient = useQueryClient();
   const [expandedId, setExpandedId] = React.useState<string | null>(null);
-  const [name, setName] = React.useState("Flow comparison");
-  const [selectedFlows, setSelectedFlows] = React.useState<string[]>([]);
-  const [tasksJson, setTasksJson] = React.useState(DEFAULT_TASKS);
-  const [concurrency, setConcurrency] = React.useState(2);
-  const [formError, setFormError] = React.useState<string | null>(null);
-  const { flows } = useFlows({ token: token ?? undefined, enabled: ready && isAuthenticated });
-  const flowNames = React.useMemo(() => new Map(flows.map((flow) => [flow.id, flow.name])), [flows]);
 
   const { data: runs = [], isLoading, error } = useQuery<EvalRunRecord[], Error>({
     queryKey: ["eval", "runs", limit],
@@ -387,66 +508,13 @@ export function EvalRunsPanel({ limit = 20 }: EvalRunsPanelProps): React.JSX.Ele
     },
   });
 
-  const startMutation = useMutation({
-    mutationFn: async () => {
-      setFormError(null);
-      let tasks: unknown;
-      try {
-        tasks = JSON.parse(tasksJson) as unknown;
-      } catch {
-        throw new Error(translate("evalRunsPanel.tasksNotJson"));
-      }
-      if (!Array.isArray(tasks)) throw new Error(translate("evalRunsPanel.tasksNotArray"));
-      if (selectedFlows.length === 0) throw new Error(translate("evalRunsPanel.selectFlow"));
-      const response = await authFetch(backendUrl("/admin/eval/matrix-runs"), token, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, tasks, flows: selectedFlows, concurrency }),
-      });
-      const body = await response.json() as { error?: { message?: string } };
-      if (!response.ok) throw new Error(body.error?.message ?? `HTTP ${response.status}`);
-      return body;
-    },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["eval", "matrix-runs"] }),
-    onError: (mutationError) => setFormError(
-      mutationError instanceof Error ? mutationError.message : String(mutationError),
-    ),
-  });
-
   return (
     <div className="flex flex-col gap-6">
-      <section className="rounded-lg border border-border bg-card p-4 shadow-sm">
-        <h2 className="text-sm font-semibold text-foreground">{translate("evalRunsPanel.evaluateANewFlowMatrix")}</h2>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {translate("evalRunsPanel.everyTaskIsExecutedAgainst")}
-        </p>
-        <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_12rem]">
-          <label className="text-xs font-medium text-foreground">
-            {translate("evalRunsPanel.name")}
-            <input value={name} onChange={(event) => setName(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-3 text-sm" />
-          </label>
-          <label className="text-xs font-medium text-foreground">
-            {translate("evalRunsPanel.concurrency")}
-            <input type="number" min={1} max={10} value={concurrency} onChange={(event) => setConcurrency(Number(event.target.value))} className="mt-1 h-9 w-full rounded-md border border-border bg-background px-3 text-sm" />
-          </label>
-        </div>
-        <div className="mt-4">
-          <FlowMultiSelect label={translate("evalRunsPanel.selectFlows")} options={flows.map((flow) => flow.id)} names={flowNames} value={selectedFlows} onChange={setSelectedFlows} />
-        </div>
-        <label className="mt-4 block text-xs font-medium text-foreground">
-          {translate("evalRunsPanel.tasksAndPerfectAnswersJSON")}
-          <textarea value={tasksJson} onChange={(event) => setTasksJson(event.target.value)} rows={12} spellCheck={false} className="mt-1 w-full rounded-md border border-border bg-background p-3 font-mono text-xs" />
-        </label>
-        {formError && <div role="alert" className="mt-3 rounded bg-danger-soft p-3 text-xs text-danger">{formError}</div>}
-        <Button type="button" className="mt-4" loading={startMutation.isPending} disabled={!writeGate.allowed} title={writeGate.title} onClick={() => startMutation.mutate()}>
-          {translate("evalRunsPanel.startMatrixLengthFlows", { length: selectedFlows.length })}
-        </Button>
-      </section>
+      <NewMatrixRun />
 
       <section>
         <h2 className="mb-3 text-sm font-semibold text-foreground">{translate("evalRunsPanel.asynchronousMatrixRuns")}</h2>
-        {matrixError && <div role="alert" className="mb-3 rounded bg-danger-soft p-3 text-xs text-danger">{translate("evalRunsPanel.failedToLoadMatrixRuns", { message: matrixError.message })}</div>}
-        <MatrixRuns runs={matrixRuns} token={token ?? ""} />
+        {matrixError ? <LoadError message={matrixError.message} /> : <MatrixRuns runs={matrixRuns} token={token} />}
       </section>
 
       <section className="flex flex-col gap-3">

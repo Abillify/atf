@@ -53,6 +53,8 @@ export interface AgentView {
     lastRunAt?: string;
     lastExecutionId?: string;
   };
+  /** Last recorded evaluation of the flow. */
+  evaluation?: { passed: number; failed: number };
   checks: AgentCheck[];
   verdict: AgentVerdict;
 }

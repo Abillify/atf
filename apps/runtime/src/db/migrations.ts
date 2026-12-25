@@ -2015,6 +2015,11 @@ export const MIGRATIONS: readonly Migration[] = [
          ON eval_cases (tenant_id, created_by)`,
     ],
   },
+  {
+    version: 66,
+    name: "eval_cases.assertions — structured checks of a saved case",
+    statements: [`ALTER TABLE eval_cases ADD COLUMN IF NOT EXISTS assertions JSONB`],
+  },
 ];
 export const LATEST_SCHEMA_VERSION: number = MIGRATIONS.reduce(
   (max, m) => Math.max(m.version, max),

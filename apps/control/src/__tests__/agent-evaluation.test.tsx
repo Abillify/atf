@@ -135,6 +135,53 @@ describe("evaluating an agent", () => {
     );
   });
 
+  test("a case may check what the agent does instead of what it answers", async () => {
+    answers["POST /eval/cases"] = {};
+    const dialog = await openDialog();
+    fireEvent.click(await dialog.findByText("Add a test case"));
+    const save = dialog.getByRole("button", { name: "Save test case" });
+    fireEvent.change(dialog.getByLabelText("Question to the flow"), { target: { value: "Find ACME" } });
+    expect(save).toBeDisabled();
+
+    fireEvent.change(dialog.getByLabelText("Value of the check"), { target: { value: "crm/search" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Add" }));
+    fireEvent.change(dialog.getByLabelText("Kind of check"), { target: { value: "maxSeconds" } });
+    fireEvent.change(dialog.getByLabelText("Value of the check"), { target: { value: "soon" } });
+    expect(save).toBeDisabled();
+    // Entered but not added: it still counts.
+    fireEvent.change(dialog.getByLabelText("Value of the check"), { target: { value: "2,5" } });
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(requests.find((r) => r.key === "POST /eval/cases")?.body).toEqual({
+        flowId: "f",
+        tenantId: "default",
+        prompt: "Find ACME",
+        assert: [
+          { type: "toolCalled", name: "crm/search" },
+          { type: "maxLatencyMs", value: 2500 },
+        ],
+      }),
+    );
+  });
+
+  test("the history names the cases that broke and those that were fixed", async () => {
+    const record = (id: string, results: Record<string, boolean>) => {
+      const cases = Object.entries(results).map(([c, passed]) => ({ id: c, passed, assertions: [] }));
+      const passed = cases.filter((c) => c.passed).length;
+      return {
+        id, name: "f", source: "manual", recordedAt: "2026-01-01T00:00:00Z",
+        report: { total: cases.length, passed, failed: cases.length - passed, passRate: passed / cases.length, cases },
+      };
+    };
+    answers["GET /admin/eval/runs"] = {
+      runs: [record("new", { c1: false, c2: true, added: false }), record("old", { c1: true, c2: false })],
+    };
+    const dialog = await openDialog();
+    const broken = await dialog.findByText("Got worse since the previous evaluation: 1");
+    expect(broken.parentElement).toHaveTextContent("How do I reset it?");
+    expect(dialog.getByText("Fixed since the previous evaluation: 1").parentElement).toHaveTextContent("Who are you?");
+  });
+
   test("a refused start is reported", async () => {
     delete answers["POST /admin/eval/matrix-runs"];
     const dialog = await openDialog();

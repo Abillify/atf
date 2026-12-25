@@ -94,6 +94,8 @@ export interface AgentView {
     maxToolCalls?: number;
   };
   observed: AgentObservation;
+  /** Last recorded evaluation of the flow. */
+  evaluation?: { passed: number; failed: number };
   checks: AgentCheck[];
   verdict: Exclude<AgentCheckStatus, "info">;
 }
@@ -327,6 +329,7 @@ export function buildAgentInventory(input: AgentInventoryInput): AgentView[] {
 
   const agents: AgentView[] = [];
   for (const flow of input.flows) {
+    const evaluation = input.evals.get(flow.id);
     const delegatedBy = new Map<string, string[]>();
     for (const node of flow.nodes) {
       if (node.type !== "agent-harness") continue;
@@ -370,6 +373,7 @@ export function buildAgentInventory(input: AgentInventoryInput): AgentView[] {
             : {}),
         },
         observed: observe(seen.get(JSON.stringify([flow.id, node.id])) ?? []),
+        ...(evaluation !== undefined ? { evaluation } : {}),
       };
       const checks = assess(agent, node, input);
       agents.push({ ...agent, checks, verdict: verdictOf(checks) });

@@ -33,7 +33,7 @@ bun run --filter @atf/control build
 | Area | Function |
 | --- | --- |
 | Flows | Registry, flow health, models; Studio for editing (canvas, per-type settings forms with node docs, variables table, ƒx expression builder, Copilot, drafts/publish/diff, test runs); graph visualization with live execution overlay; release check (passport, draft compatibility, simulation of a draft) |
-| Agents | Every agent of the loaded flows with limits, tools, checks and recent runs; evaluation with saved cases and red-team attacks; comparison of error rate, duration, tokens and cost; sessions of external agents (look and end); learned behaviour and deviations |
+| Agents | Every agent of the loaded flows with limits, tools, checks and recent runs; evaluation with saved cases, checks on tool calls and limits, history with regressions, and red-team attacks; comparison of error rate, passed cases, duration, tokens and cost; sessions of external agents (look and end); learned behaviour and deviations |
 | Providers | Provider and pool health, provider testing bench |
 | Traces | Execution history, debug trace viewer, decision provenance, failure causes per flow |
 | Approvals | Reviewer inbox with pending count, approve and reject from the operator role up; viewers see who decides |

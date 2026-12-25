@@ -3,199 +3,129 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 /**
- * /eval — Eval Cases + Runs (Req. 13.5, 16).
- *
- * Two tabs:
- *   - "Cases": eval cases saved from the Studio Playground ("Save as Eval
- *     Case") via GET /eval/cases — the regression DATASET.
- *   - "Runs": results of replaying that dataset against a flow (`bun run
- *     src/eval/run.ts`, typically CI) via GET /admin/eval/runs — see
- *     EvalRunsPanel.
+ * /eval: the saved test cases of all flows, and the runs that check flows
+ * against them. The same cases are used by the evaluation of an agent
+ * (/agents) and can be created from a run in Studio or from user feedback.
  */
 
-import React from "react";
+import { ClipboardCheck, Plus } from "lucide-react";
+import type React from "react";
+import { useMemo, useState } from "react";
+import { EvalRunsPanel } from "../../../components/EvalRunsPanel";
+import { EvalCaseForm } from "../../../components/eval/EvalCaseForm";
+import { EvalCaseList } from "../../../components/eval/EvalCaseList";
+import { FlowPicker } from "../../../components/FlowPicker";
+import { PageShell } from "../../../components/PageShell";
+import { PageTabs } from "../../../components/PageTabs";
+import { QueryState } from "../../../components/QueryState";
+import { useEvalCases } from "../../../hooks/useEval";
+import { useFlows } from "../../../hooks/useFlows";
 import { useAuth } from "../../../lib/auth/useAuth";
 import { useCanWrite } from "../../../lib/auth/useCanWrite";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { backendUrl } from "../../../lib/backend-url";
-import { authFetch } from "../../../lib/auth-fetch";
-import {
-  Button,
-  Table,
-  TableHead,
-  TableBody,
-  TableRow,
-  TableHeaderCell,
-  TableCell,
-} from "../../../lib/ui";
-import { EvalRunsPanel } from "../../../components/EvalRunsPanel";
-import { translate, formatDateTime } from "../../../lib/i18n";
-import { PageTabs } from "../../../components/PageTabs";
-import { PageShell } from "../../../components/PageShell";
+import { translate } from "../../../lib/i18n";
+import { Button, Dialog, EmptyState } from "../../../lib/ui";
+import type { EvalCase } from "../../../types/eval";
 
-interface EvalCase {
-  id: string;
-  flowId: string;
-  prompt: string;
-  expected?: unknown;
-  actual?: unknown;
-  createdBy: string;
-  tenantId: string;
-  createdAt: string;
-}
-
-function fetchEvalCases(token: string | undefined): Promise<EvalCase[]> {
-  return authFetch(backendUrl("/eval/cases"), token).then((r) => {
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return r.json() as Promise<{ cases: EvalCase[] }>;
-  }).then((d) => d.cases);
-}
-
-function deleteEvalCase(id: string, token: string | undefined): Promise<void> {
-  return authFetch(
-    backendUrl(`/eval/cases/${encodeURIComponent(id)}`),
-    token,
-    { method: "DELETE" },
-  ).then(async (r) => {
-    // 404: someone else already removed it — the list refresh shows the truth.
-    if (r.ok || r.status === 404) return;
-    const body = (await r.json().catch(() => null)) as { error?: { message?: string } } | null;
-    throw new Error(body?.error?.message ?? `HTTP ${r.status}`);
-  });
-}
-
-function EvalCasesPanel() {
-  const writeGate = useCanWrite("operator");
-  // isAuthenticated instead of !!token: also loads with AUTHN_MODE=disabled (no
-  // token; the backend serves the operator plane anonymously). authFetch omits
-  // the Authorization header for an undefined token.
-  const { token, ready, isAuthenticated } = useAuth();
-  const queryClient = useQueryClient();
-
-  const {
-    data: cases = [],
-    isLoading,
-    error,
-  } = useQuery<EvalCase[], Error>({
-    queryKey: ["eval", "cases"],
-    queryFn: () => fetchEvalCases(token),
-    enabled: ready && isAuthenticated,
-  });
-
-  // Two-step delete: the first click arms the row, the second deletes.
-  const [confirmId, setConfirmId] = React.useState<string | null>(null);
-  const deleteMutation = useMutation({
-    mutationFn: (id: string) => deleteEvalCase(id, token),
-    onSuccess: () => {
-      setConfirmId(null);
-      return queryClient.invalidateQueries({ queryKey: ["eval", "cases"] });
-    },
-  });
-
+function EvalCasesPanel(): React.JSX.Element {
+  const gate = useCanWrite("operator");
+  const query = useEvalCases();
+  const [adding, setAdding] = useState(false);
   return (
     <section className="space-y-4">
-      {isLoading && (
-        <div
-          className="flex items-center gap-2 text-sm text-muted-foreground"
-          aria-busy="true"
-        >
-          <div className="h-4 w-4 animate-spin rounded-full border-2 border-accent border-t-transparent" />
-          {translate("eval.loadingEvalCases2")}
-        </div>
-      )}
-
-      {error && (
-        <div
-          role="alert"
-          className="rounded-md bg-danger-soft p-4 text-sm text-danger"
-        >
-          {translate("eval.failedToLoadEvalCases", { message: error.message })}
-        </div>
-      )}
-
-      {deleteMutation.error && (
-        <div role="alert" className="mb-3 rounded-md bg-danger-soft p-3 text-sm text-danger">
-          {translate("eval.failedToDeleteEvalCase", { message: deleteMutation.error.message })}
-        </div>
-      )}
-
-      {!isLoading && !error && cases.length === 0 && (
-        <div className="rounded-lg border border-dashed border-border bg-card py-12 text-center text-muted-foreground">
-          {translate("eval.noEvalCasesFoundSave")}
-        </div>
-      )}
-
-      <div className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
-        {cases.length > 0 && (
-          <Table>
-            <TableHead>
-              <TableRow>
-                <TableHeaderCell>{translate("eval.flow")}</TableHeaderCell>
-                <TableHeaderCell>{translate("eval.prompt")}</TableHeaderCell>
-                <TableHeaderCell>{translate("eval.createdBy")}</TableHeaderCell>
-                <TableHeaderCell>{translate("eval.created")}</TableHeaderCell>
-                <TableHeaderCell>
-                  <span className="sr-only">{translate("eval.delete")}</span>
-                </TableHeaderCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {cases.map((c) => (
-                <TableRow key={c.id}>
-                  <TableCell className="font-mono text-xs text-muted-foreground">
-                    {c.flowId}
-                  </TableCell>
-                  <TableCell className="max-w-xs truncate text-foreground">
-                    {c.prompt}
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">{c.createdBy}</TableCell>
-                  <TableCell className="text-muted-foreground">
-                    {formatDateTime(c.createdAt)}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    {confirmId === c.id ? (
-                      <div className="flex justify-end gap-2">
-                        <Button
-                          variant="destructive"
-                          size="sm"
-                          onClick={() => deleteMutation.mutate(c.id)}
-                          disabled={deleteMutation.isPending}
-                          aria-label={translate("eval.confirmDeleteOfEvalCase", { id: c.id })}
-                        >
-                          {deleteMutation.isPending ? translate("eval.deleting") : translate("eval.confirmDelete")}
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setConfirmId(null)}
-                          disabled={deleteMutation.isPending}
-                        >
-                          {translate("eval.cancel")}
-                        </Button>
-                      </div>
-                    ) : (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          deleteMutation.reset();
-                          setConfirmId(c.id);
-                        }}
-                        disabled={deleteMutation.isPending || !writeGate.allowed}
-                        title={writeGate.title}
-                        aria-label={translate("eval.deleteEvalCaseId", { id: c.id })}
-                      >
-                        {translate("eval.delete")}
-                      </Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+      <QueryState query={query}>
+        {(cases) => (
+          <>
+            {cases.length === 0 ? (
+              <EmptyState
+                icon={ClipboardCheck}
+                title={translate("eval.empty")}
+                description={translate("eval.emptyHint")}
+                action={
+                  <Button disabled={!gate.allowed} title={gate.title} onClick={() => setAdding(true)}>
+                    {translate("agentEval.addCase")}
+                  </Button>
+                }
+              />
+            ) : (
+              <FilteredCases
+                cases={cases}
+                action={
+                  <Button disabled={!gate.allowed} title={gate.title} onClick={() => setAdding(true)}>
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    {translate("agentEval.addCase")}
+                  </Button>
+                }
+              />
+            )}
+          </>
         )}
-      </div>
+      </QueryState>
+      {adding && <NewCaseDialog onClose={() => setAdding(false)} />}
     </section>
+  );
+}
+
+function FilteredCases({ cases, action }: { cases: EvalCase[]; action: React.ReactNode }): React.JSX.Element {
+  const [search, setSearch] = useState("");
+  const [flow, setFlow] = useState("");
+  const flows = useMemo(
+    () => [...new Set(cases.map((c) => c.flowId))].sort().map((id) => ({ id, name: id })),
+    [cases],
+  );
+  const needle = search.trim().toLowerCase();
+  const shown = cases.filter(
+    (c) =>
+      (flow === "" || c.flowId === flow) &&
+      [c.prompt, c.flowId, c.createdBy].some((s) => s.toLowerCase().includes(needle)),
+  );
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={translate("eval.search")}
+          aria-label={translate("eval.search")}
+          className="h-9 w-full rounded-md border border-border bg-card px-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-72"
+        />
+        <FlowPicker
+          flows={flows}
+          value={flow}
+          onChange={setFlow}
+          emptyOption={translate("eval.allFlows")}
+          placeholder={translate("eval.allFlows")}
+          ariaLabel={translate("eval.flow")}
+          className="w-full sm:w-64"
+        />
+        <div className="sm:ml-auto">{action}</div>
+      </div>
+      {shown.length === 0 ? (
+        <EmptyState title={translate("eval.noMatch")} />
+      ) : (
+        <EvalCaseList cases={shown} showFlow />
+      )}
+    </>
+  );
+}
+
+function NewCaseDialog({ onClose }: { onClose: () => void }): React.JSX.Element {
+  const { token, ready, isAuthenticated } = useAuth();
+  const { flows } = useFlows({ token: token ?? undefined, enabled: ready && isAuthenticated });
+  const [flow, setFlow] = useState("");
+  return (
+    <Dialog open onClose={onClose} title={translate("agentEval.addCase")} className="max-w-2xl">
+      <div className="space-y-4">
+        <FlowPicker
+          flows={flows}
+          value={flow}
+          onChange={setFlow}
+          ariaLabel={translate("eval.flow")}
+          className="w-full"
+        />
+        <EvalCaseForm flowId={flow} onSaved={onClose} />
+      </div>
+    </Dialog>
   );
 }
 

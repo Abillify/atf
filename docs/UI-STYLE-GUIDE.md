@@ -374,6 +374,10 @@ Only the active panel is mounted, so inactive ones issue no queries. The active
 tab is kept in `?tab=<id>`; redirect stubs map removed routes onto the correct tab. Heavy panels load via `next/dynamic` (`ssr: false`). Panel bodies
 keep their own `<h2>` — the page `<h1>`/breadcrumb stays the host route.
 
+**Evaluation**: test cases, their form and the history of a flow are the components in `components/eval/` with the
+hooks in `hooks/useEval.ts`. The eval page, the evaluation of an agent and the user feedback share them; do not
+build a second case form.
+
 **Overview tiles** (`/overview`) — the landing page aggregates one read-only
 card per backend surface (readiness, approvals, agents, failed runs, posture, flow health,
 providers, MCP, usage) instead of duplicating their dashboards. Every tile is
@@ -388,7 +392,7 @@ polls on its own interval so a slow endpoint cannot stall the rest.
 **Attention strip** (`/overview`): lists what needs a person now, taken from the
 answers of the tiles. It says that nothing is open only when every source answered.
 
-**Error**: `<LoadError message onRetry?/>` for data that could not be loaded
+**Error**: `<LoadError message onRetry?/>` for data that could not be loaded (`action` for something that could not be saved or started)
 (`QueryState` uses it). Never show the empty state of a list that failed to load:
 "nothing is waiting" would be false. Route-level `error.tsx` for uncaught render errors.
 
