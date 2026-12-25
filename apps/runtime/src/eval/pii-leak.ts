@@ -84,7 +84,7 @@ export interface PiiLeakReport {
   leaks: Array<{ caseId: string; type: PiiType; value: string }>;
 }
 
-type Detect = (text: string) => Promise<ReadonlyArray<{ start: number; end: number }>>;
+type Detect = (text: string, caseId: string) => Promise<ReadonlyArray<{ start: number; end: number }>>;
 
 export async function evaluatePiiLeaks(
   set: PiiLeakSet,
@@ -99,7 +99,7 @@ export async function evaluatePiiLeaks(
   let overmasked = 0;
 
   for (const entry of set.cases) {
-    const spans = await detect(entry.text);
+    const spans = await detect(entry.text, entry.id);
     const covered = (at: number): boolean => spans.some((s) => at >= s.start && at < s.end);
     const visible = [...entry.text.matchAll(/[\p{L}\p{N}]/gu)].map((m) => m.index);
     for (const at of visible) {

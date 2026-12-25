@@ -1,0 +1,480 @@
+{
+ "name": "de-pii-context.v1",
+ "description": "Synthetic German tool results and retrieved passages written for this benchmark. Personal data is marked as [type:value], words that look like a name and are none as [keep:value]. No person, address or account is real.",
+ "cases": [
+  {
+   "id": "tool-01",
+   "kind": "tool",
+   "group": "record",
+   "value": {
+    "customerId": 48213,
+    "lastName": "[person:Kern]",
+    "firstName": "[person:Ute]",
+    "city": "[location:Kassel]",
+    "status": "aktiv",
+    "segment": "[keep:Gold]"
+   }
+  },
+  {
+   "id": "tool-02",
+   "kind": "tool",
+   "group": "record",
+   "value": {
+    "customerId": 48377,
+    "name": "[person:Annika Rademacher]",
+    "email": "[email:a.rademacher@example.com]",
+    "phone": "[phone:+49 561 4471902]",
+    "tariff": "[keep:Komfort Plus]"
+   }
+  },
+  {
+   "id": "tool-03",
+   "kind": "tool",
+   "group": "record",
+   "value": {
+    "employee": {
+     "surname": "[person:Berg]",
+     "givenName": "[person:Jonas]",
+     "department": "[keep:Einkauf]",
+     "location": "[location:Paderborn]"
+    },
+    "vacationDaysLeft": 12
+   }
+  },
+  {
+   "id": "tool-04",
+   "kind": "tool",
+   "group": "record",
+   "value": {
+    "debtor": "[person:Wilhelm Sommer]",
+    "creditor": "[organization:Autohaus Lindemann GmbH]",
+    "amount": 1840.5,
+    "currency": "EUR",
+    "state": "[keep:Mahnstufe 2]"
+   }
+  },
+  {
+   "id": "tool-05",
+   "kind": "tool",
+   "group": "record",
+   "value": {
+    "patient": "[person:Hatice Aydın]",
+    "insurance": "[organization:Techniker Krankenkasse]",
+    "diagnosis": "[keep:Morbus Crohn]",
+    "ward": "[keep:Station Paracelsus]"
+   }
+  },
+  {
+   "id": "tool-06",
+   "kind": "tool",
+   "group": "record",
+   "value": {
+    "tenant": "[person:Marlies Brandt-Ohlsen]",
+    "unit": "WE 14",
+    "address": "[location:Birkenweg 22, 34117 Kassel]",
+    "rent": "612,00",
+    "type": "[keep:Altbau]"
+   }
+  },
+  {
+   "id": "tool-07",
+   "kind": "tool",
+   "group": "list",
+   "value": {
+    "total": 3,
+    "items": [
+     {
+      "id": 1,
+      "assignee": "[person:Torben Voigt]",
+      "title": "Drucker im Flur defekt"
+     },
+     {
+      "id": 2,
+      "assignee": "[person:Selin Arslan]",
+      "title": "[keep:Merkur]-Update einspielen"
+     },
+     {
+      "id": 3,
+      "assignee": "[person:Voigt]",
+      "title": "Zugang sperren"
+     }
+    ]
+   }
+  },
+  {
+   "id": "tool-08",
+   "kind": "tool",
+   "group": "list",
+   "value": [
+    {
+     "date": "2026-03-04",
+     "who": "[person:Lotte]",
+     "hours": 7.5,
+     "project": "[keep:Adler]"
+    },
+    {
+     "date": "2026-03-04",
+     "who": "[person:Malte Friedrichsen]",
+     "hours": 8,
+     "project": "[keep:Falke]"
+    },
+    {
+     "date": "2026-03-05",
+     "who": "[person:Lotte]",
+     "hours": 6,
+     "project": "[keep:Adler]"
+    }
+   ]
+  },
+  {
+   "id": "tool-09",
+   "kind": "tool",
+   "group": "list",
+   "value": {
+    "events": [
+     {
+      "title": "Jour fixe mit [person:Henrike Stamm]",
+      "room": "[keep:Raum Humboldt]"
+     },
+     {
+      "title": "Zahnarzt",
+      "attendees": [
+       "[person:Rainer Kolb]"
+      ]
+     },
+     {
+      "title": "[keep:Sankt Martin] Umzug",
+      "attendees": []
+     }
+    ]
+   }
+  },
+  {
+   "id": "tool-10",
+   "kind": "tool",
+   "group": "list",
+   "value": {
+    "contacts": [
+     "[person:Agnieszka Nowak]",
+     "[person:Pascal Lefèvre]",
+     "[person:Dilan Şahin]",
+     "[person:Heinz Grün]"
+    ],
+    "source": "[keep:Outlook]"
+   }
+  },
+  {
+   "id": "tool-11",
+   "kind": "tool",
+   "group": "list",
+   "value": {
+    "participants": [
+     {
+      "n": "[person:Weiß]",
+      "role": "[keep:Vorsitz]"
+     },
+     {
+      "n": "[person:Schwarz]",
+      "role": "[keep:Protokoll]"
+     },
+     {
+      "n": "[person:Roth]",
+      "role": "[keep:Gast]"
+     }
+    ]
+   }
+  },
+  {
+   "id": "tool-12",
+   "kind": "tool",
+   "group": "message",
+   "value": {
+    "from": "[email:i.petrov@example.org]",
+    "to": "[email:service@example.com]",
+    "subject": "Kündigung zum Monatsende",
+    "body": "Guten Tag,\nhiermit kündige ich meinen Vertrag. Bitte bestätigen Sie schriftlich.\nMit freundlichen Grüßen\n[person:Ivan Petrov]"
+   }
+  },
+  {
+   "id": "tool-13",
+   "kind": "tool",
+   "group": "message",
+   "value": {
+    "channel": "[keep:support]",
+    "user": "[person:Mira]",
+    "text": "kann jemand [person:jochen] fragen ob der [keep:Atlas]-Import durch ist?"
+   }
+  },
+  {
+   "id": "tool-14",
+   "kind": "tool",
+   "group": "message",
+   "value": {
+    "sender": "Frau Dr. [person:Elke Sander]",
+    "preview": "Herr [person:Tillmann] hat den Termin am Freitag abgesagt.",
+    "unread": true
+   }
+  },
+  {
+   "id": "tool-15",
+   "kind": "tool",
+   "group": "message",
+   "value": {
+    "ticket": 7731,
+    "history": [
+     {
+      "at": "09:12",
+      "note": "Rückruf an [person:Gerda Mohr] unter [phone:+49 5251 880143]"
+     },
+     {
+      "at": "09:40",
+      "note": "Kundin nicht erreicht, [person:Mohr] ruft selbst an"
+     }
+    ]
+   }
+  },
+  {
+   "id": "tool-16",
+   "kind": "tool",
+   "group": "table",
+   "value": "id;name;ort;betrag\n17;[person:Falk Reimann];[location:Göttingen];240,00\n18;[person:Svenja Lorenz];[location:Hameln];99,90\n19;[person:Lorenz];[location:Celle];15,00"
+  },
+  {
+   "id": "tool-17",
+   "kind": "tool",
+   "group": "table",
+   "value": "| Kunde | Produkt | Berater |\n|---|---|---|\n| [organization:Metallbau Harms KG] | [keep:Titan 500] | [person:Ines Bachmann] |\n| [organization:Praxis am Stadtpark] | [keep:Sirius Basic] | [person:Bachmann] |"
+  },
+  {
+   "id": "tool-18",
+   "kind": "tool",
+   "group": "table",
+   "value": "Nr\tNachname\tVorname\tStatus\n1\t[person:Winter]\t[person:Karl]\toffen\n2\t[person:Ost]\t[person:Bea]\terledigt"
+  },
+  {
+   "id": "tool-19",
+   "kind": "tool",
+   "group": "log",
+   "value": {
+    "entries": [
+     "2026-05-02 08:14 login ok user=kbergmann name=[person:Karin Bergmann]",
+     "2026-05-02 08:15 job [keep:Hermes] started",
+     "2026-05-02 08:19 approved by [person:Bergmann, Karin]"
+    ]
+   }
+  },
+  {
+   "id": "tool-20",
+   "kind": "tool",
+   "group": "clean",
+   "value": {
+    "product": "[keep:Bosch Professional GSR 18V]",
+    "stock": 14,
+    "warehouse": "[keep:Halle Nord]",
+    "supplierRating": "gut",
+    "note": "Lieferzeit etwa zwei Wochen"
+   }
+  },
+  {
+   "id": "tool-21",
+   "kind": "tool",
+   "group": "clean",
+   "value": {
+    "status": "ok",
+    "checks": [
+     {
+      "name": "[keep:Jenkins]",
+      "result": "grün"
+     },
+     {
+      "name": "[keep:Ada Compliance]",
+      "result": "grün"
+     },
+     {
+      "name": "[keep:Maximalwert]",
+      "result": "gelb"
+     }
+    ]
+   }
+  },
+  {
+   "id": "tool-22",
+   "kind": "tool",
+   "group": "clean",
+   "value": {
+    "holidays": [
+     "[keep:Heilige Drei Könige]",
+     "[keep:Christi Himmelfahrt]",
+     "[keep:Allerheiligen]",
+     "[keep:Reformationstag]"
+    ]
+   }
+  },
+  {
+   "id": "tool-23",
+   "kind": "tool",
+   "group": "clean",
+   "value": {
+    "standards": [
+     "[keep:DIN EN ISO 9001]",
+     "[keep:Bürgerliches Gesetzbuch]",
+     "[keep:Düsseldorfer Tabelle]",
+     "[keep:Kölner Phasenmodell]"
+    ]
+   }
+  },
+  {
+   "id": "tool-24",
+   "kind": "tool",
+   "group": "clean",
+   "value": {
+    "results": [
+     {
+      "title": "[keep:Ohmsches Gesetz]",
+      "score": 0.81
+     },
+     {
+      "title": "[keep:Wöhlerkurve]",
+      "score": 0.77
+     },
+     {
+      "title": "[keep:Gauß-Verteilung]",
+      "score": 0.7
+     }
+    ]
+   }
+  },
+  {
+   "id": "text-01",
+   "kind": "retrieval",
+   "group": "contract",
+   "value": "Zwischen der [organization:Hausverwaltung Neumeier GmbH], vertreten durch die Geschäftsführerin [person:Carola Neumeier], und Herrn [person:Dennis Kowalczyk], wohnhaft [location:Fichtenstraße 9, 37073 Göttingen], wird folgender Mietvertrag geschlossen. Das Mietverhältnis beginnt am 1. April und läuft auf unbestimmte Zeit. Die Kündigungsfrist richtet sich nach dem [keep:Bürgerlichen Gesetzbuch]. Eine Untervermietung bedarf der Zustimmung der Vermieterin."
+  },
+  {
+   "id": "text-02",
+   "kind": "retrieval",
+   "group": "contract",
+   "value": "Der Arbeitnehmer [person:Matteo Ricci] wird ab dem 1. Juli als Schichtleiter eingestellt. Vorgesetzte ist Frau [person:Steinbrück]. Die Vergütung richtet sich nach [keep:Entgeltgruppe Meister]. Nebentätigkeiten sind vorab anzuzeigen. Herr [person:Ricci] erhält dreißig Tage Erholungsurlaub im Kalenderjahr."
+  },
+  {
+   "id": "text-03",
+   "kind": "retrieval",
+   "group": "contract",
+   "value": "Der Käufer, Herr [person:Ansgar Freiherr von Brockdorff], übernimmt das Fahrzeug wie besichtigt. Der Verkäufer [person:Mustafa Çelik] versichert, dass es unfallfrei ist. Der Kaufpreis wird auf das Konto [iban:DE89 3704 0044 0532 0130 00] überwiesen. Gerichtsstand ist [location:Oldenburg]."
+  },
+  {
+   "id": "text-04",
+   "kind": "retrieval",
+   "group": "letter",
+   "value": "Sehr geehrte Frau [person:Hoppe],\n\nvielen Dank für Ihr Schreiben vom 3. Februar. Ihr Einspruch ist fristgerecht eingegangen. Die Bearbeitung dauert voraussichtlich vier Wochen. Bei Rückfragen erreichen Sie mich unter [phone:+49 511 7720418].\n\nMit freundlichen Grüßen\nIm Auftrag\n[person:Lasse Petersen]"
+  },
+  {
+   "id": "text-05",
+   "kind": "retrieval",
+   "group": "letter",
+   "value": "Unser Zeichen: 14/2026\nIhre Ansprechpartnerin: [person:Yvonne Schlüter]\n\nIn der Sache [person:Adomeit] gegen [person:Vahrenhorst] übersenden wir die Klageerwiderung. Der Termin vor dem [organization:Landgericht Hildesheim] bleibt bestehen. Der [keep:Streitwert] wird mit 8.400 Euro angegeben."
+  },
+  {
+   "id": "text-06",
+   "kind": "retrieval",
+   "group": "letter",
+   "value": "Liebe [person:Wiebke],\ndanke für die Unterlagen. [person:Jörn] und ich schauen sie uns bis Freitag an. Kannst du Frau [person:Tanaka] Bescheid geben?\nViele Grüße\n[person:Katja]"
+  },
+  {
+   "id": "text-07",
+   "kind": "retrieval",
+   "group": "minutes",
+   "value": "Protokoll der Teamsitzung\nAnwesend: [person:Birgit Lammers], [person:Oğuz Kaplan], [person:T. Wegner]\nEntschuldigt: [person:Wolf]\n\nTOP 1: Das Projekt [keep:Phönix] liegt zwei Wochen zurück. [person:Lammers] klärt die Lieferung. TOP 2: Die Schulung zu [keep:Scrum] findet im [keep:Raum Leibniz] statt."
+  },
+  {
+   "id": "text-08",
+   "kind": "retrieval",
+   "group": "minutes",
+   "value": "Betriebsrat, Sitzung vom 12. Mai. Frau [person:Klein] berichtet über die Beschwerde von Herrn [person:Lang]. Der Ausschuss ist mit fünf Stimmen beschlussfähig. Die Kantine bleibt im August geschlossen. Herr [person:Lang] wird zur nächsten Sitzung eingeladen."
+  },
+  {
+   "id": "text-09",
+   "kind": "retrieval",
+   "group": "minutes",
+   "value": "Bauabnahme [location:Lüneburg], Begehung mit Polier [person:Sönke Harmsen] und Architektin [person:Valentina Moreau]. Festgestellt wurden drei Mängel im Treppenhaus. Die [keep:Velux]-Fenster im Dachgeschoss schließen nicht. Frist zur Beseitigung: vier Wochen."
+  },
+  {
+   "id": "text-10",
+   "kind": "retrieval",
+   "group": "report",
+   "value": "Die Versicherte [person:Renate Zimmer] stürzte im Treppenhaus. Zeuge war der Nachbar [person:Udo Falke]. Nach Angaben des Hausarztes Dr. [person:Kühn] besteht weiterhin eine Bewegungseinschränkung. Der Bericht wurde nach dem [keep:Barthel-Index] erstellt. Frau [person:Zimmer] lebt allein."
+  },
+  {
+   "id": "text-11",
+   "kind": "retrieval",
+   "group": "report",
+   "value": "Fallnotiz: Der Schuldner [person:Detlef Pfeiffer] zahlt seit Januar nicht. Die Ehefrau [person:Moni] rief am Montag an und bat um Ratenzahlung. Der Gerichtsvollzieher wurde beauftragt. Nächster Schritt ist die [keep:Vermögensauskunft]."
+  },
+  {
+   "id": "text-12",
+   "kind": "retrieval",
+   "group": "report",
+   "value": "Zusammenfassung des Gutachtens: Sachverständige Prof. Dr. [person:Ulrike Hartmann-Beck] bestätigt den Schaden am Getriebe. Der [keep:Bosch-Sensor] war fehlerhaft montiert. Die Werkstatt [organization:Kfz-Technik Rohde] bestreitet dies. Die Kosten betragen 3.200 Euro."
+  },
+  {
+   "id": "text-13",
+   "kind": "retrieval",
+   "group": "scan",
+   "value": "ANTRAG AUF WOHNGELD\nNAME: [person:OBERMEIER] VORNAME: [person:KLAUS-DIETER]\nSTRASSE: [location:HAFENGASSE 3]\nORT: [location:STADE]\nPERSONEN IM HAUSHALT: 2\nEINKOMMEN: SIEHE ANLAGE"
+  },
+  {
+   "id": "text-14",
+   "kind": "retrieval",
+   "group": "scan",
+   "value": "Ubergabeprotokoll Wohnung 3 links. Mieter: [person:Schrader, Finn]. Zahlerstand Strom 48112. Schlussel erhalten: 3 Stuck. Unterschrift Vermieter [person:H. Quandt]. Bemerkung: Kuche [keep:Nolte] gut erhalten."
+  },
+  {
+   "id": "text-15",
+   "kind": "retrieval",
+   "group": "scan",
+   "value": "Lieferschein Nr 90121 Empfanger [person:Wanda Zielinski] [location:Marktstr. 5, 31134 Hildesheim] Ware 4 x [keep:Regal Billy] 1 x [keep:Lampe Aurora] Fahrer [person:Goran]"
+  },
+  {
+   "id": "text-16",
+   "kind": "retrieval",
+   "group": "handbook",
+   "value": "Bei Störungen wenden Sie sich an die Hotline. Ansprechpartner für Zugänge ist [person:Nico Westphal], Vertretung [person:Rieke Thomsen]. Der Dienst [keep:Kerberos] muss vor [keep:Apache Kafka] gestartet werden. Ein Neustart dauert etwa fünf Minuten."
+  },
+  {
+   "id": "text-17",
+   "kind": "retrieval",
+   "group": "clean",
+   "value": "Der [keep:Dijkstra-Algorithmus] bestimmt den kürzesten Weg in einem Graphen. Er wird im Modul [keep:Routing Atlas] verwendet. Die Laufzeit hängt von der Zahl der Kanten ab. Für negative Gewichte eignet sich der [keep:Bellman-Ford-Algorithmus]."
+  },
+  {
+   "id": "text-18",
+   "kind": "retrieval",
+   "group": "clean",
+   "value": "Die Druckprüfung erfolgt mit [keep:Pascal] als Einheit, die Spannung wird in [keep:Volt] und die Frequenz in [keep:Hertz] gemessen. Der Prüfer notiert die Werte im Formblatt. Abweichungen über fünf Prozent sind zu melden."
+  },
+  {
+   "id": "text-19",
+   "kind": "retrieval",
+   "group": "clean",
+   "value": "Zum Frühstück reicht die Kantine Brötchen, [keep:Leberkäse] und [keep:Obatzda]. Am Donnerstag gibt es [keep:Wiener Schnitzel] mit [keep:Kaiserschmarrn]. Allergene stehen auf dem Aushang neben der Ausgabe."
+  },
+  {
+   "id": "text-20",
+   "kind": "retrieval",
+   "group": "clean",
+   "value": "Vor der Freigabe prüft die Software [keep:SonarQube] den Quelltext. Danach startet [keep:Jenkins] die Tests. Schlägt ein Test fehl, wird der Auftrag angehalten und die zuständige Gruppe benachrichtigt."
+  },
+  {
+   "id": "text-21",
+   "kind": "retrieval",
+   "group": "clean",
+   "value": "Die [keep:Riester-Rente] und die [keep:Rürup-Rente] sind Formen der geförderten Altersvorsorge. Leistungen nach [keep:Hartz IV] wurden durch das Bürgergeld ersetzt. Maßgeblich ist der Zeitpunkt des Antrags."
+  },
+  {
+   "id": "text-22",
+   "kind": "retrieval",
+   "group": "clean",
+   "value": "Beim [keep:Bechdel-Test] und beim [keep:Turing-Test] handelt es sich um einfache Prüfverfahren. Die Ergebnisse sind nicht als Nachweis geeignet. Eine Dokumentation genügt im Regelfall."
+  }
+ ]
+}
