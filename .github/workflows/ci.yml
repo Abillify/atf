@@ -188,6 +188,8 @@ jobs:
           # generated variable exists in the owning service's reference section.
           bun run atf-config:test
           bun test ./scripts/atf-config-mapping.test.ts
+          # The --json document of atf-doctor is planned as a stable surface.
+          bun run atf-doctor:test
           # Smoke test of the standalone binary the release workflow ships.
           bun run atf-verify:build
           ./dist/bin/atf-verify --help >/dev/null

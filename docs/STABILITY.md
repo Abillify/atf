@@ -51,61 +51,62 @@ These can change in any release without a deprecation period:
 ## Experimental
 
 Experimental features may change in a minor release; each change is listed in the changelog with a migration note.
+The last column says what each feature is planned to be in 1.0.0, see [Plan for 1.0](#plan-for-10).
 
-| Feature | Variable or field |
-| --- | --- |
-| Model cascade | `config.cascade` on an `llm` node |
-| LLM query decomposition in answer-ready retrieval | `retrieve_for_answer` with `decomposition: "llm"` |
-| Agent receipts after Internet-Drafts | `@atf/agent-receipts`, `GET /v1/receipts/{id}/agent-receipts`, `/.well-known/acta-keys.json` (ADR 0081) |
-| Action proofs | `AGENT_TRANSACTION_ACTION_PROOF`, `requireActionProof` in a Gate policy rule (ADR 0082) |
-| Calibrated grounding bound | `GROUNDEDNESS_CALIBRATION_FILE`, `eval:grounding-calibration` (ADR 0083) |
-| Agent-chain budget | `AGENT_CHAIN_*`, `agentChain` of an MCP server, `forwardAgentChain` of a Gate tool (ADR 0085) |
-| Behaviour monitor | `BEHAVIOUR_*`, `GET /monitoring/behaviour` (ADR 0085) |
-| Citation index and impact report | `CITATION_INDEX_ENABLED`, `GET /monitoring/citation-impact`, `POST /v2/citations/check` |
-| Flow service objectives | the `slo` field of a flow |
-| Bench cases from executions, also from answers users rejected | `bun run scripts/cli.ts bench capture` |
-| Automatic failure attribution | `GET /monitoring/failure-attribution`, `bun run scripts/cli.ts bench capture --from-attribution`, `bun run scripts/cli.ts attribution ticket` (ADR 0079) |
-| SharePoint source of the Outpost | source type `sharepoint` |
-| Output format of `atf-doctor` | the table and the `--json` document |
-| Trust-proxy mode | `PROXY_MODELS`, `POST /v1/messages`, the `trust-proxy` preset |
-| Governed proxy endpoints | `PROXY_ENDPOINTS`, `PROXY_ENDPOINT_MODELS`, `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/rerank` |
-| Batch API | `BATCH_API_ENABLED`, `/v1/files`, `/v1/batches` |
-| Visual page retrieval | `VISUAL_EMBED_URL`, `POST /v2/visual/pages`, `POST /v2/visual/search`, `DELETE /v2/visual/documents/{ref}` (ADR 0050) |
-| Policy proofs | `bun run scripts/cli.ts policy prove`, the `atf.policy-proof` document, `atf-verify --policy-proof` |
-| Static information-flow proof and enforcement at flow load, online publish and execution admission | `informationFlow.enforcement` in `compliance-policy.yaml` (`warn` / `enforce`, default `off`), `bun run scripts/cli.ts flows prove-flow`, `GET /admin/flows/:id/ifc-proof`, the `atf.ifc-proof/1` document, the Control flows page (ADR 0077) |
-| OSCAL export and continuous control monitoring | `GET /admin/compliance/oscal/component-definition`, `GET /admin/compliance/oscal/assessment-results`, `bun run scripts/cli.ts compliance oscal --out <dir>`, `oscal.mappings` in `compliance-policy.yaml`, the `<file>.sig.json` detached signature and `atf-verify --oscal`, the 15-minute posture monitor with the `compliance.control_status_changed` audit action, the `atf_compliance_control_status` gauge and the `control_not_satisfied` alert type (ADR 0078) |
-| Symbolic policy verification | `bun run scripts/cli.ts policy verify-smt`, the `atf-cedar-smt-verify/1` document, `CEDAR_VERIFY_REPORT`, `ATF_CEDAR_VERIFY_BIN`, `ATF_CEDAR_VERIFY_SOLVER` (ADR 0067) |
-| Cedar tool-authorization engine | `TOOL_AUTHZ_ENGINE=cedar` (ADR 0051) |
-| Bitemporal memory consolidation | `MEMORY_CONSOLIDATION=on`, `GET /v1/me/memory`, `DELETE /v1/me/memory/{id}` (ADR 0052) |
-| A2A endpoint | `A2A_ENABLED`, `POST /a2a`, `/.well-known/agent-card.json` |
-| PII vault beyond messages | `PII_VAULT_SCOPE=messages+context`, `PII_VAULT_DETOKENIZE_TOOLS` |
-| Claim decomposition for grounding | `GROUNDING_DECOMPOSER_MODEL`, `graph/claims/decompose.ts` |
-| Claim-level grounding verification | `GROUNDEDNESS_TYPE=claims`, `GROUNDING_NLI_URL`, `GROUNDING_NLI_MODEL`, `GROUNDING_FAIL_MODE`, `graph/claims/verify.ts` |
-| Claims answer stage and abstention | `GROUNDEDNESS_MODE=abstain`, `GROUNDEDNESS_ABSTAIN_THRESHOLD`, `GROUNDEDNESS_ABSTAIN_RESPONSE`, `graph/claims/answer-stage.ts` |
-| Receipt grounding attestation | the `grounding` field of a Decision_Receipt, `atf-verify --check-evidence` |
-| Receipt information-flow attestation | the `information_flow` field of a Decision_Receipt, `atf-verify --check-sources` |
-| Argument-level tool policies | the `argumentRules` of a tool-authz rule |
-| Value-level provenance registry | `graph/provenance/` (built only when a tool-authz policy uses `argumentRules`, or a flow uses `config.quarantine` or `config.contextPolicy`) |
-| Taint gate for agent-harness delegations | `TAINT_AGENT_HARNESS` |
-| Quarantined LLM extraction | `config.quarantine` on a tool-less `llm` node |
-| Trusted-only node context | `config.contextPolicy: "trusted-only"` on an `llm` node |
-| Code mode (tool programs in the sandbox) | `config.codeMode` on an `llm` node |
-| Dataflow engine of code mode | `config.codeMode.engine: dataflow` (ADR 0054) |
-| Signed approvals | `APPROVAL_WEBAUTHN_FILE` (ADR 0055) |
-| Witness of the receipt log | `atf-witness`, `GET /v1/transparency/*`, `atf-verify --witness` |
-| Observe mode and policy suggestion | `mode: "observe"` in `tool-authz.json`, `bun run scripts/cli.ts policy suggest` |
-| Durable runs | `DURABLE_RUNS_ENABLED`, `DURABLE_APPROVAL_TTL_MS`, job status `waiting_approval` (ADR 0056) |
-| Plan before data | node type `plan` (ADR 0058) |
-| Research proof in receipts | the `research` field of a Decision_Receipt (ADR 0057) |
-| Post-quantum signature of the receipt log | `RECEIPT_PQ_SIGNING_KEY` (ADR 0059) |
-| Post-quantum signature of the evidence artefacts | `EVIDENCE_PQ_SIGNING_KEY`, the `ML-DSA-65` entry of the `signatures[]` envelope, `atf-verify --require-pq` (ADR 0080) |
-| Sessions of external agents | `EXTERNAL_AGENTS_FILE`, `/v1/agent-sessions`, `/admin/agent-sessions` (ADR 0049) |
-| AG-UI event stream | `POST /v1/ag-ui` (ADR 0072) |
-| Flow templates and prompt packages | `extends` in a flow file, `templates/` and `prompts/` under `FLOWS_DIR`, `#[[pkg:…]]` prompt includes (ADR 0075) |
-| Multi-objective optimizer selection | `objectives`, `qualityTolerance`, `paretoTable` on an optimizer run (ADR 0012, amendment) |
-| Compound and attribution-steered field search | `compound: { maxFields }`, `targetFromAttribution: true` on an optimizer run (with `fieldSearch`) |
-| Release-gated canary registration | the release gate before every canary, `EVIDENCE_SIGNING_KEY`, `flows/bench/<flowId>.bench.yaml`, the `receiptId` field of a `canary.yaml` deployment, the `optimizer_recommendation` alert (ADR 0012, amendment) |
-| Reference evidence pack | `bun run reference:pack`, the `atf.reference-pack/1` manifest, `atf-verify --reference-pack` (ADR 0074) |
+| Feature | Variable or field | Since | Plan for 1.0 |
+| --- | --- | --- | --- |
+| Model cascade | `config.cascade` on an `llm` node | 0.21 | preview |
+| LLM query decomposition in answer-ready retrieval | `retrieve_for_answer` with `decomposition: "llm"` | 0.21 | preview |
+| Agent receipts after Internet-Drafts | `@atf/agent-receipts`, `GET /v1/receipts/{id}/agent-receipts`, `/.well-known/acta-keys.json` (ADR 0081) | 0.41 | preview |
+| Action proofs | `AGENT_TRANSACTION_ACTION_PROOF`, `requireActionProof` in a Gate policy rule (ADR 0082) | 0.41 | preview |
+| Calibrated grounding bound | `GROUNDEDNESS_CALIBRATION_FILE`, `eval:grounding-calibration` (ADR 0083) | 0.41 | preview |
+| Agent-chain budget | `AGENT_CHAIN_*`, `agentChain` of an MCP server, `forwardAgentChain` of a Gate tool (ADR 0085) | 0.41 | preview |
+| Behaviour monitor | `BEHAVIOUR_*`, `GET /monitoring/behaviour` (ADR 0085) | 0.41 | preview |
+| Citation index and impact report | `CITATION_INDEX_ENABLED`, `GET /monitoring/citation-impact`, `POST /v2/citations/check` | 0.21 | stable |
+| Flow service objectives | the `slo` field of a flow | 0.21 | stable |
+| Bench cases from executions, also from answers users rejected | `bun run scripts/cli.ts bench capture` | 0.21 | preview |
+| Automatic failure attribution | `GET /monitoring/failure-attribution`, `bun run scripts/cli.ts bench capture --from-attribution`, `bun run scripts/cli.ts attribution ticket` (ADR 0079) | 0.40 | preview |
+| SharePoint source of the Outpost | source type `sharepoint` | 0.21 | preview |
+| Output format of `atf-doctor` | the table and the `--json` document | 0.21 | stable |
+| Trust-proxy mode | `PROXY_MODELS`, `POST /v1/messages`, the `trust-proxy` preset | 0.26 | preview |
+| Governed proxy endpoints | `PROXY_ENDPOINTS`, `PROXY_ENDPOINT_MODELS`, `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/rerank` | 0.33 | preview |
+| Batch API | `BATCH_API_ENABLED`, `/v1/files`, `/v1/batches` | 0.33 | preview |
+| Visual page retrieval | `VISUAL_EMBED_URL`, `POST /v2/visual/pages`, `POST /v2/visual/search`, `DELETE /v2/visual/documents/{ref}` (ADR 0050) | 0.33 | preview |
+| Policy proofs | `bun run scripts/cli.ts policy prove`, the `atf.policy-proof` document, `atf-verify --policy-proof` | 0.33 | preview |
+| Static information-flow proof and enforcement at flow load, online publish and execution admission | `informationFlow.enforcement` in `compliance-policy.yaml` (`warn` / `enforce`, default `off`), `bun run scripts/cli.ts flows prove-flow`, `GET /admin/flows/:id/ifc-proof`, the `atf.ifc-proof/1` document, the Control flows page (ADR 0077) | 0.40 | preview |
+| OSCAL export and continuous control monitoring | `GET /admin/compliance/oscal/component-definition`, `GET /admin/compliance/oscal/assessment-results`, `bun run scripts/cli.ts compliance oscal --out <dir>`, `oscal.mappings` in `compliance-policy.yaml`, the `<file>.sig.json` detached signature and `atf-verify --oscal`, the 15-minute posture monitor with the `compliance.control_status_changed` audit action, the `atf_compliance_control_status` gauge and the `control_not_satisfied` alert type (ADR 0078) | 0.40 | preview |
+| Symbolic policy verification | `bun run scripts/cli.ts policy verify-smt`, the `atf-cedar-smt-verify/1` document, `CEDAR_VERIFY_REPORT`, `ATF_CEDAR_VERIFY_BIN`, `ATF_CEDAR_VERIFY_SOLVER` (ADR 0067) | 0.38 | preview |
+| Cedar tool-authorization engine | `TOOL_AUTHZ_ENGINE=cedar` (ADR 0051) | 0.33 | preview |
+| Bitemporal memory consolidation | `MEMORY_CONSOLIDATION=on`, `GET /v1/me/memory`, `DELETE /v1/me/memory/{id}` (ADR 0052) | 0.33 | preview |
+| A2A endpoint | `A2A_ENABLED`, `POST /a2a`, `/.well-known/agent-card.json` | 0.33 | preview |
+| PII vault beyond messages | `PII_VAULT_SCOPE=messages+context`, `PII_VAULT_DETOKENIZE_TOOLS` | 0.26 | stable |
+| Claim decomposition for grounding | `GROUNDING_DECOMPOSER_MODEL`, `graph/claims/decompose.ts` | 0.33 | preview |
+| Claim-level grounding verification | `GROUNDEDNESS_TYPE=claims`, `GROUNDING_NLI_URL`, `GROUNDING_NLI_MODEL`, `GROUNDING_FAIL_MODE`, `graph/claims/verify.ts` | 0.33 | preview |
+| Claims answer stage and abstention | `GROUNDEDNESS_MODE=abstain`, `GROUNDEDNESS_ABSTAIN_THRESHOLD`, `GROUNDEDNESS_ABSTAIN_RESPONSE`, `graph/claims/answer-stage.ts` | 0.33 | preview |
+| Receipt grounding attestation | the `grounding` field of a Decision_Receipt, `atf-verify --check-evidence` | 0.33 | preview |
+| Receipt information-flow attestation | the `information_flow` field of a Decision_Receipt, `atf-verify --check-sources` | 0.33 | preview |
+| Argument-level tool policies | the `argumentRules` of a tool-authz rule | 0.33 | preview |
+| Value-level provenance registry | `graph/provenance/` (built only when a tool-authz policy uses `argumentRules`, or a flow uses `config.quarantine` or `config.contextPolicy`) | 0.33 | preview |
+| Taint gate for agent-harness delegations | `TAINT_AGENT_HARNESS` | 0.33 | stable |
+| Quarantined LLM extraction | `config.quarantine` on a tool-less `llm` node | 0.33 | preview |
+| Trusted-only node context | `config.contextPolicy: "trusted-only"` on an `llm` node | 0.33 | preview |
+| Code mode (tool programs in the sandbox) | `config.codeMode` on an `llm` node | 0.33 | preview |
+| Dataflow engine of code mode | `config.codeMode.engine: dataflow` (ADR 0054) | 0.34 | preview |
+| Signed approvals | `APPROVAL_WEBAUTHN_FILE` (ADR 0055) | 0.34 | preview |
+| Witness of the receipt log | `atf-witness`, `GET /v1/transparency/*`, `atf-verify --witness` | 0.34 | preview |
+| Observe mode and policy suggestion | `mode: "observe"` in `tool-authz.json`, `bun run scripts/cli.ts policy suggest` | 0.34 | preview |
+| Durable runs | `DURABLE_RUNS_ENABLED`, `DURABLE_APPROVAL_TTL_MS`, job status `waiting_approval` (ADR 0056) | 0.35 | stable |
+| Plan before data | node type `plan` (ADR 0058) | 0.35 | preview |
+| Research proof in receipts | the `research` field of a Decision_Receipt (ADR 0057) | 0.35 | preview |
+| Post-quantum signature of the receipt log | `RECEIPT_PQ_SIGNING_KEY` (ADR 0059) | 0.35 | preview |
+| Post-quantum signature of the evidence artefacts | `EVIDENCE_PQ_SIGNING_KEY`, the `ML-DSA-65` entry of the `signatures[]` envelope, `atf-verify --require-pq` (ADR 0080) | 0.40 | preview |
+| Sessions of external agents | `EXTERNAL_AGENTS_FILE`, `/v1/agent-sessions`, `/admin/agent-sessions` (ADR 0049) | 0.35 | preview |
+| AG-UI event stream | `POST /v1/ag-ui` (ADR 0072) | 0.38 | preview |
+| Flow templates and prompt packages | `extends` in a flow file, `templates/` and `prompts/` under `FLOWS_DIR`, `#[[pkg:…]]` prompt includes (ADR 0075) | 0.40 | preview |
+| Multi-objective optimizer selection | `objectives`, `qualityTolerance`, `paretoTable` on an optimizer run (ADR 0012, amendment) | 0.40 | preview |
+| Compound and attribution-steered field search | `compound: { maxFields }`, `targetFromAttribution: true` on an optimizer run (with `fieldSearch`) | 0.40 | preview |
+| Release-gated canary registration | the release gate before every canary, `EVIDENCE_SIGNING_KEY`, `flows/bench/<flowId>.bench.yaml`, the `receiptId` field of a `canary.yaml` deployment, the `optimizer_recommendation` alert (ADR 0012, amendment) | 0.40 | stable |
+| Reference evidence pack | `bun run reference:pack`, the `atf.reference-pack/1` manifest, `atf-verify --reference-pack` (ADR 0074) | 0.40 | preview |
 
 ### How a feature leaves this list
 
@@ -113,15 +114,17 @@ Every row is a promise to decide, not a place to stay.
 
 It becomes **stable** when all of these hold:
 
-1. At least one deployment runs it in production, over two minor releases, without a change
-   to its configuration or output format.
+1. At least one deployment runs it in production, for at least eight weeks and over two minor
+   releases, without a change to its configuration or output format. Several minor releases can
+   appear within days, so their number alone proves nothing.
 2. A test covers what it does when the thing it depends on fails.
 3. Its effect is measured and the number is in [BENCHMARKS.md](BENCHMARKS.md), or it has no
    effect to measure.
 4. It can be erased and limited per tenant like the stable features, where it stores data.
 
-It is **removed** when it has been on this list for four minor releases and nobody runs it. The
-removal is announced one release ahead in [DEPRECATIONS.md](DEPRECATIONS.md).
+Every feature on this list is reviewed once a year: it becomes stable, stays for a written reason,
+or is **removed**. Removal is a decision, not a deadline. It is announced one release ahead in
+[DEPRECATIONS.md](DEPRECATIONS.md).
 
 A reference-deployment evidence pack (ADR 0074) is how criteria 1 and 3 get
 evidence: the pack records that the feature ran in the reference deployment's
@@ -129,38 +132,56 @@ production profile, and the measurements published under "Results: reference
 deployment" in [BENCHMARKS.md](BENCHMARKS.md) are the numbers criterion 3 asks
 for.
 
-### Review for 1.0 (December 2026, 0.42)
+### Plan for 1.0
 
-No row meets all four criteria yet. What is missing most often is the first one, a production
-deployment over two minor releases. The rows fall into three groups.
+Decided in December 2026, at 0.46. The 52 features above fall into two groups. All of them stay
+experimental until 1.0.0. "Since" in the table is the minor release in which the feature joined
+this list.
 
-**Candidates for stable.** They run in a deployment today. Each still needs the evidence for the
-criteria above before it moves.
-
-| Feature | On this list since | Still open |
+| Group | Features | What 1.0.0 promises |
 | --- | --- | --- |
-| Citation index and impact report | 0.21 | Two releases of production use without a format change |
-| Flow service objectives | 0.21 | The same |
-| Output format of `atf-doctor` | 0.21 | A test that pins the `--json` document |
-| PII vault beyond messages | 0.26 | A published number for missed and wrongly replaced names; behaviour last changed in 0.42.3 |
-| Taint gate for agent-harness delegations | 0.33 | A published number for wrongly blocked delegations |
-| Durable runs | 0.35 | Two releases of production use; the state after a restart during an open approval |
-| Release-gated canary registration | 0.40 | Two releases of production use |
+| stable | 7 | Covered by semantic versioning like the surfaces under [Stable surfaces](#stable-surfaces), once the open point below is closed |
+| preview | 45 | Ships and gets security fixes, but may change or go away in a minor release, with a changelog entry and a migration note |
 
-**Candidates for removal.** On this list since 0.21, no known deployment, no number in
-[BENCHMARKS.md](BENCHMARKS.md), and a stable way to reach the same goal exists. If you use one of
-them, open an issue; otherwise the next release announces the removal in
-[DEPRECATIONS.md](DEPRECATIONS.md).
+**An entry in this list wins.** The flow schema, the environment variables, the HTTP routes and the
+receipt formats are stable surfaces, and preview features add fields, variables and routes to them.
+Those additions are not covered as long as the feature is on this list.
 
-| Feature | Instead |
+#### Stable
+
+These seven are switched on in a deployment today. None met all four criteria when this was decided. A
+feature whose open point is not closed when the release candidate is cut ships as preview.
+
+| Feature | Still open |
 | --- | --- |
-| Model cascade | Choose the model per node, or let the optimizer compare models |
-| LLM query decomposition in answer-ready retrieval | The rule-based decomposition |
-| SharePoint source of the Outpost | Another Outpost source type |
+| Citation index and impact report | Eight weeks of use without a format change |
+| Flow service objectives | Eight weeks of use without a format change |
+| Output format of `atf-doctor` | Nothing: a test pins the `--json` document |
+| PII vault beyond messages | A published number for missed and wrongly replaced names in tool results and retrieved text; eight weeks without a change in behaviour |
+| Taint gate for agent-harness delegations | A published number for wrongly blocked delegations |
+| Durable runs | Eight weeks of use |
+| Release-gated canary registration | Eight weeks of use, with at least one canary released and one rolled back |
 
-**Stay experimental.** Every other row. Those listed since 0.38 or earlier have been here for four
-minor releases, so 1.0 decides them: each becomes stable with evidence, or it is announced for
-removal. The newer ones (0.40 and 0.41) are reviewed again after four minor releases.
+#### Preview
+
+All 45 other rows. No known deployment runs them, so there is no evidence to make them stable.
+These come first, because they carry what ATF promises about security and evidence. They should run
+in the reference deployment ([ADR 0074](adr/0074-a-reference-deployment-and-its-evidence-pack.md))
+during the release-candidate phase and can become stable in a later minor release:
+
+1. Reference evidence pack: it provides the evidence for the others.
+2. Argument-level tool policies, together with the value-level provenance registry they need.
+3. Static information-flow proof and enforcement.
+4. Witness of the receipt log.
+5. Post-quantum signature of the evidence artefacts.
+6. OSCAL export and continuous control monitoring.
+
+No feature is removed for 1.0.0. Four were considered, because no known deployment uses them and
+[BENCHMARKS.md](BENCHMARKS.md) has no number for them: the model cascade, the LLM query decomposition,
+the SharePoint source of the Outpost and visual page retrieval. They stay as preview and are looked
+at again in the first yearly review.
+
+### New settings
 
 A new environment variable needs a reason why a default, a flow field or
 an existing variable does not do.
