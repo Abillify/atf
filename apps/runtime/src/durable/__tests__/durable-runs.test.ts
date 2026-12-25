@@ -10,6 +10,7 @@ import { createDatabase, type Database } from "../../db/database.js";
 import { MIGRATIONS } from "../../db/migrations.js";
 import { createApprovalGate, type PendingApproval } from "../../graph/approval-gate.js";
 import type { GraphEngineService } from "../../graph/graph-engine/state.js";
+import { createJobRecoverySweeper } from "../../graph/job-recovery-sweeper.js";
 import { InMemoryJobStore } from "../../graph/job-store.js";
 import type { McpWrapperService } from "../../mcp/wrapper/client-service.js";
 import type { ToolResult } from "../../mcp/wrapper/tool-proxy.js";
@@ -24,6 +25,29 @@ import { type DurableRunStore, InMemoryDurableRunStore, PostgresDurableRunStore 
 
 const secret = "test-transaction-context-secret";
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const PG_URL = process.env["TEST_POSTGRES_URL"];
+const noPostgres = PG_URL === undefined || PG_URL === "";
+let db: Database | undefined;
+
+async function dropTables(): Promise<void> {
+  for (const t of ["durable_approvals", "durable_steps", "durable_runs"])
+    await db?.query(`DROP TABLE IF EXISTS ${t}`);
+}
+
+async function emptyDatabase(): Promise<Database> {
+  const database = db ?? (await createDatabase(PG_URL ?? ""));
+  if (database === undefined) throw new Error("no database");
+  db = database;
+  await dropTables();
+  for (const sql of MIGRATIONS.find((m) => m.version === 61)?.statements ?? []) await database.query(sql);
+  return database;
+}
+
+afterAll(async () => {
+  await dropTables();
+  await db?.close();
+});
 
 async function attempt(store: DurableRunStore, resuming: boolean, runId = "r1"): Promise<DurableRun> {
   const run = await DurableRun.open(store, { runId, resuming }, () => {});
@@ -192,12 +216,21 @@ describe("journaled model", () => {
 });
 
 describe("a durable job", () => {
-  function setup(opts: { ttlMs?: number } = {}) {
-    const store = new InMemoryDurableRunStore();
-    const jobs = new InMemoryJobStore();
+  /** One process. Two of them share only what is passed in: the stores. */
+  function setup(
+    opts: {
+      ttlMs?: number;
+      timeoutMs?: number;
+      store?: DurableRunStore;
+      jobs?: InMemoryJobStore;
+      think?: () => Promise<unknown>;
+    } = {},
+  ) {
+    const store = opts.store ?? new InMemoryDurableRunStore();
+    const jobs = opts.jobs ?? new InMemoryJobStore();
     const durable = new DurableJobs(store);
     const { calls, pay } = tools();
-    const base = createApprovalGate({ enabled: true, requireApprovalTools: ["erp/pay"], timeoutMs: 20 });
+    const base = createApprovalGate({ enabled: true, requireApprovalTools: ["erp/pay"], timeoutMs: opts.timeoutMs ?? 20 });
     if (base === undefined) throw new Error("no gate");
     const gate = durableApprovalGate(base, store, opts.ttlMs ?? 60_000);
     const asked: PendingApproval[] = [];
@@ -205,6 +238,7 @@ describe("a durable job", () => {
     const engine = {
       async executeFlow(_flow: string, _m: unknown, ctx: RequestContext, onChunk: (c: never) => Promise<void>, onDone: (u: never) => Promise<void>) {
         tokens.push(ctx.ssoToken);
+        await opts.think?.();
         const decision = await gate.request(
           { executionId: ctx.executionId, nodeId: "n", tool: "erp/pay", args: { n: 1 } },
           (p) => void asked.push(p),
@@ -358,23 +392,112 @@ describe("a durable job", () => {
     await wait(30);
     expect(s.jobs.get(job.id)?.status).toBe("completed");
   });
+
+  for (const kind of ["memory", "postgres"] as const) {
+    describe.skipIf(kind === "postgres" && noPostgres)(`a restart during an open approval (${kind})`, () => {
+      /** The first process asks and is gone; `next` starts one on the same stores. */
+      async function interrupted(opts: { timeoutMs?: number } = {}) {
+        const store =
+          kind === "memory" ? new InMemoryDurableRunStore() : new PostgresDurableRunStore(await emptyDatabase());
+        const jobs = new InMemoryJobStore();
+        let modelCalls = 0;
+        const start = (timeoutMs?: number) => {
+          const model = journaledModel(
+            new MockLanguageModelV4({
+              doGenerate: async () => {
+                modelCalls++;
+                return {
+                  content: [{ type: "text", text: "pay it" }],
+                  finishReason: { unified: "stop", raw: "stop" },
+                  usage: {
+                    inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+                    outputTokens: { total: 5, text: 5, reasoning: 0 },
+                  },
+                  warnings: [],
+                };
+              },
+            }),
+          );
+          return setup({
+            store,
+            jobs,
+            think: () => generateText({ model, prompt: "what now" }),
+            ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+          });
+        };
+        const first = start(opts.timeoutMs);
+        const job = await first.submit();
+        await wait(150);
+        return { first, job, jobs, store, next: () => start(), modelCalls: () => modelCalls };
+      }
+
+      test("a parked job keeps its question and runs once after the decision", async () => {
+        const { first, job, jobs, store, next, modelCalls } = await interrupted();
+        expect(jobs.get(job.id)?.status).toBe("waiting_approval");
+
+        const second = next();
+        const pending = await second.gate.listPending();
+        expect(pending.map((p) => p.id)).toEqual([first.firstApproval().id]);
+        expect(pending[0]?.args).toEqual({ n: 1 });
+        expect(await second.durable.resumeDecided(jobs, second.retry, -1000)).toEqual([]);
+
+        const settled = await second.gate.submitDecision(first.firstApproval().id, {
+          approved: true,
+          by: "Ann",
+          subject: "sub-ann",
+          tenant: "t1",
+        });
+        expect(settled.status).toBe("settled");
+        // Without the caller's token it first leaves the job to the process that has it.
+        expect(await second.durable.resumeDecided(jobs, second.retry, 60_000)).toEqual([]);
+        expect(await second.durable.resumeDecided(jobs, second.retry, -1000)).toEqual([job.id]);
+        await wait(100);
+
+        expect(jobs.get(job.id)?.status).toBe("completed");
+        expect(jobs.get(job.id)?.result?.choices[0]?.message.content).toBe("done");
+        expect([first.calls.length, second.calls.length]).toEqual([0, 1]);
+        expect(second.tokens).toEqual([""]);
+        expect(modelCalls()).toBe(1);
+        expect(await store.open({ runId: job.id, resuming: true })).toBe(false);
+      });
+
+      for (const decided of ["before", "after"] as const) {
+        test(`a job lost while it still waited runs once, decided ${decided} its recovery`, async () => {
+          // The first process never gets to park the job.
+          const { first, job, jobs, next, modelCalls } = await interrupted({ timeoutMs: 600_000 });
+          expect(jobs.get(job.id)?.status).toBe("running");
+          const id = first.firstApproval().id;
+
+          const second = next();
+          const decide = async () => expect(await second.gate.resolve(id, { approved: true })).toBe(true);
+          if (decided === "before") await decide();
+          const sweeper = createJobRecoverySweeper(
+            { intervalMs: 1000 },
+            { jobStore: jobs, retry: second.retry, clock: () => Date.now() + 120_000 },
+          );
+          expect((await sweeper.tick()).retried).toEqual([job.id]);
+          await wait(150);
+          if (decided === "after") {
+            expect(jobs.get(job.id)?.status).toBe("waiting_approval");
+            // The same question, not a second one.
+            expect((await second.gate.listPending()).map((p) => p.id)).toEqual([id]);
+            await decide();
+            expect(await second.durable.resumeDecided(jobs, second.retry, -1000)).toEqual([job.id]);
+            await wait(100);
+          }
+
+          expect(jobs.get(job.id)?.status).toBe("completed");
+          expect([first.calls.length, second.calls.length]).toEqual([0, 1]);
+          expect(modelCalls()).toBe(1);
+        });
+      }
+    });
+  }
 });
 
-const PG_URL = process.env["TEST_POSTGRES_URL"];
-describe.skipIf(PG_URL === undefined || PG_URL === "")("durable run stores agree (real Postgres)", () => {
-  let db: Database | undefined;
-  const drop = async () => {
-    for (const t of ["durable_approvals", "durable_steps", "durable_runs"])
-      await db?.query(`DROP TABLE IF EXISTS ${t}`);
-  };
+describe.skipIf(noPostgres)("durable run stores agree (real Postgres)", () => {
   beforeEach(async () => {
-    db ??= await createDatabase(PG_URL ?? "");
-    await drop();
-    for (const sql of MIGRATIONS.find((m) => m.version === 61)?.statements ?? []) await db?.query(sql);
-  });
-  afterAll(async () => {
-    await drop();
-    await db?.close();
+    await emptyDatabase();
   });
 
   for (const kind of ["memory", "postgres"] as const) {

@@ -841,3 +841,147 @@ describe("manifest mode", () => {
     expect(ops[0]?.status).toBe("warn");
   }, 180_000);
 });
+
+// The JSON report is read by scripts, so its form is a contract: a renamed,
+// missing or additional field must fail here.
+describe("--json document", () => {
+  async function doctor(...args: string[]): Promise<{ code: number; report: Record<string, unknown> }> {
+    const child = Bun.spawn(
+      [process.execPath, "run", path.join(import.meta.dir, "atf-doctor.ts"), ...args, "--json"],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+    // Nothing but the document goes to stdout.
+    return { code, report: JSON.parse(stdout) as Record<string, unknown> };
+  }
+  const text = expect.any(String);
+  const status = expect.stringMatching(/^(ok|warn|fail)$/);
+
+  it("reports a service that loads", async () => {
+    const file = tempFile(
+      "json-search.env",
+      [
+        "POSTGRES_URL=postgres://CHANGE_ME",
+        "EMBED_URL=http://127.0.0.1:8080/v1/embeddings",
+        "EMBED_MODEL=CHANGE_ME",
+        "",
+      ].join("\n"),
+    );
+    const { code, report } = await doctor("--service", "search", "--env-file", file);
+    expect(code).toBe(0);
+    const warnings = report.warnings as string[];
+    expect(warnings.length).toBeGreaterThan(0);
+    expect(report).toStrictEqual({
+      service: "search",
+      status: "warn",
+      configError: null,
+      fatal: [],
+      warnings: warnings.map(() => text),
+      posture: null,
+      checks: warnings.map((detail) => ({ check: "prod-gate", status: "warn", detail })),
+    });
+  }, 60_000);
+
+  it("reports a config that does not load", async () => {
+    const file = tempFile("json-empty.env", "PORT=8080\n");
+    const { code, report } = await doctor("--service", "search", "--env-file", file);
+    expect(code).toBe(1);
+    const detail = "Missing required environment variable: POSTGRES_URL";
+    expect(report).toStrictEqual({
+      service: "search",
+      status: "fail",
+      configError: detail,
+      fatal: [],
+      warnings: [],
+      posture: null,
+      checks: [{ check: "config", status: "fail", detail }],
+    });
+  }, 60_000);
+
+  it("reports the Runtime with its posture", async () => {
+    const file = tempFile("json-runtime.env", "AUTHN_MODE=disabled\n");
+    const { code, report } = await doctor("--service", "runtime", "--env-file", file);
+    expect(code).toBe(1);
+    const warnings = report.warnings as string[];
+    const posture = report.posture as { checks: { id: string; status: string; message: string }[] };
+    // The ids are what a script selects by.
+    const ids = [
+      "evidence_key",
+      "anchors",
+      "timestamps",
+      "independent_witness",
+      "egress",
+      "taint",
+      "disclosure",
+      "policy",
+      "receipts",
+      "shared_state",
+      "audit_pseudonym_pepper",
+      "pii_vault",
+      "approval_gate",
+      "auth_mode",
+      "replicas",
+      "rls",
+      "sandbox",
+      "token_algorithm",
+      "transport",
+      "manifest_overrides",
+    ];
+    const reported = posture.checks.filter((c) => c.id !== "flow_load");
+    expect(reported.map((c) => c.id)).toEqual(ids);
+    expect(report).toStrictEqual({
+      service: "runtime",
+      status: "fail",
+      configError: null,
+      fatal: [],
+      warnings: warnings.map(() => text),
+      posture: {
+        generatedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/),
+        operationalProfile: "development",
+        preset: null,
+        status: "fail",
+        score: expect.any(Number),
+        summary: { ok: expect.any(Number), warn: expect.any(Number), fail: expect.any(Number) },
+        checks: posture.checks.map(() => ({
+          id: text,
+          area: text,
+          status,
+          message: text,
+          weight: expect.any(Number),
+        })),
+        productionGate: { fatal: [], warnings },
+      },
+      checks: [
+        ...warnings.map((detail) => ({ check: "prod-gate", status: "warn", detail })),
+        { check: "flows_dir", status: "warn", detail: text },
+        { check: "posture:score", status: "fail", detail: text },
+        ...reported.map((c) => ({ check: `posture:${c.id}`, status: c.status, detail: c.message })),
+        { check: "authn_mode", status: "warn", detail: text },
+      ],
+    });
+  }, 60_000);
+
+  it("reports a manifest", async () => {
+    const file = tempFile(
+      "json-atf.yaml",
+      [
+        "apiVersion: atf.dev/v1alpha1",
+        "profile: dev",
+        "tenancy:",
+        "  mode: multi",
+        "overrides:",
+        "  runtime:",
+        '    TENANT_RLS_ENABLED: "false"',
+        "",
+      ].join("\n"),
+    );
+    const { code, report } = await doctor("--manifest", file);
+    expect(code).toBe(1);
+    expect(report).toStrictEqual({
+      mode: "manifest",
+      status: "fail",
+      services: 1,
+      checks: [{ service: "manifest", check: "manifest", status: "fail", detail: text }],
+    });
+  }, 60_000);
+});

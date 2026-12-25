@@ -149,17 +149,17 @@ Those additions are not covered as long as the feature is on this list.
 
 #### Stable
 
-These seven are switched on in a deployment today. None meets all four criteria yet. A feature
-whose open point is not closed when the release candidate is cut ships as preview.
+These seven are switched on in a deployment today. None met all four criteria when this was decided. A
+feature whose open point is not closed when the release candidate is cut ships as preview.
 
 | Feature | Still open |
 | --- | --- |
 | Citation index and impact report | Eight weeks of use without a format change |
 | Flow service objectives | Eight weeks of use without a format change |
-| Output format of `atf-doctor` | A test that pins the whole `--json` document |
+| Output format of `atf-doctor` | Nothing: a test pins the `--json` document |
 | PII vault beyond messages | A published number for missed and wrongly replaced names in tool results and retrieved text; eight weeks without a change in behaviour |
 | Taint gate for agent-harness delegations | A published number for wrongly blocked delegations |
-| Durable runs | A test for a restart during an open approval; eight weeks of use |
+| Durable runs | Eight weeks of use |
 | Release-gated canary registration | Eight weeks of use, with at least one canary released and one rolled back |
 
 #### Preview
