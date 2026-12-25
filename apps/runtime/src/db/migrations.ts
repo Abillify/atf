@@ -1993,6 +1993,28 @@ export const MIGRATIONS: readonly Migration[] = [
          ADD COLUMN IF NOT EXISTS candidate_version INTEGER`,
     ],
   },
+  {
+    version: 65,
+    name: "eval_cases — saved evaluation cases",
+    statements: [
+      // Operator-plane data like eval_runs and flow_drafts: only read through
+      // the monitoring permissions, across tenants, so no row level security.
+      `CREATE TABLE IF NOT EXISTS eval_cases (
+         id         TEXT PRIMARY KEY,
+         flow_id    TEXT NOT NULL,
+         tenant_id  TEXT NOT NULL,
+         prompt     TEXT NOT NULL,
+         expected   JSONB NOT NULL,
+         actual     JSONB,
+         created_by TEXT NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+       )`,
+      `CREATE INDEX IF NOT EXISTS eval_cases_created_idx
+         ON eval_cases (created_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS eval_cases_tenant_author_idx
+         ON eval_cases (tenant_id, created_by)`,
+    ],
+  },
 ];
 export const LATEST_SCHEMA_VERSION: number = MIGRATIONS.reduce(
   (max, m) => Math.max(m.version, max),

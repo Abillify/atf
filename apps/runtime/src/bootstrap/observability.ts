@@ -76,6 +76,7 @@ import {
 import {
   analysisArtifactRetentionTarget,
   executionFeedbackRetentionTarget,
+  evalCasesRetentionTarget,
   receiptSaltRetentionTarget,
   durableRunRetentionTarget,
   answerCitationsRetentionTarget,
@@ -530,6 +531,7 @@ export function buildObservability(
         answerCitationsRetentionTarget(database),
         // Migration 55; empty (cheap no-op) until a client sends feedback.
         executionFeedbackRetentionTarget(database),
+        evalCasesRetentionTarget(database),
         receiptSaltRetentionTarget(database),
         durableRunRetentionTarget(database),
       );

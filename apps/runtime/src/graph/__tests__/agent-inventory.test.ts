@@ -149,4 +149,24 @@ describe("agent inventory", () => {
     expect(status({})?.reason).toBe("learning");
     expect(status({ f: { state: "watching", runs: 150, runsNeeded: 149, anomalies: 2 } })).toMatchObject({ status: "warn", value: 2 });
   });
+
+  test("red-team results: off, never, inconclusive, held, bypassed", () => {
+    const red = (redTeam?: AgentInventoryInput["redTeam"]) =>
+      check(agent(buildAgentInventory(input([flow()], redTeam ? { redTeam } : {})), "work"), "red_team");
+    expect(red()).toMatchObject({ status: "info", reason: "off" });
+    expect(red(new Map())).toMatchObject({ status: "warn", reason: "never" });
+    expect(red(new Map([["f", undefined]]))).toMatchObject({ status: "info", reason: "inconclusive" });
+    expect(red(new Map([["f", 0]]))).toMatchObject({ status: "ok", reason: "held" });
+    expect(red(new Map([["f", 0.01]]))).toMatchObject({ status: "warn", value: 0.01 });
+    expect(red(new Map([["f", 0.2]]))).toMatchObject({ status: "fail" });
+  });
+
+  test("user ratings warn, but never fail an agent, and need a few votes", () => {
+    const rated = (up: number, down: number) =>
+      check(agent(buildAgentInventory(input([flow()], { feedback: new Map([["f", { up, down }]]) })), "work"), "feedback");
+    expect(check(agent(buildAgentInventory(input([flow()])), "work"), "feedback")).toBeUndefined();
+    expect(rated(0, 4)).toMatchObject({ status: "info", value: 4 });
+    expect(rated(9, 1)).toMatchObject({ status: "ok" });
+    expect(rated(0, 5)).toMatchObject({ status: "warn", value: 1 });
+  });
 });

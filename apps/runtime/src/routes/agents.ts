@@ -21,11 +21,15 @@ import type { FlowRegistry } from "../graph/flow-parser/loader.js";
 import { createOperatorAuthorizer, type OperatorAuthorizer } from "../middleware/operator-rbac.js";
 import type { DebugTraceStore } from "../monitoring/debug-trace-store.js";
 import type { BehaviourMonitor } from "../observability/behaviour-monitor.js";
+import type { ExecutionFeedbackStore } from "../feedback/execution-feedback.js";
+import type { RedTeamEngine } from "../security/red-team-engine.js";
 import type { DebugTrace } from "../types/debug-trace.js";
 import { traceTenantId } from "./failure-attribution.js";
 
 /** The same window the failure attribution reads. */
 const WINDOW = 200;
+/** Older ratings say little about the flow as it is now. */
+const FEEDBACK_DAYS = 30;
 
 export interface AgentsRouterDeps {
   flowRegistry: Pick<FlowRegistry, "list">;
@@ -34,6 +38,9 @@ export interface AgentsRouterDeps {
   approvalGateEnabled: boolean;
   behaviour?: Pick<BehaviourMonitor, "status">;
   evalHistory?: Pick<EvalRunHistory, "latestFor">;
+  /** Absent = the red-team engine is switched off. */
+  redTeam?: Pick<RedTeamEngine, "listRuns">;
+  feedback?: Pick<ExecutionFeedbackStore, "summary">;
   defaultMaxToolSteps: number;
   authRequired?: boolean;
   operatorAuth?: OperatorAuthorizer;
@@ -74,6 +81,22 @@ export function createAgentsRouter(deps: AgentsRouterDeps): Hono {
       }),
     );
 
+    const redTeam: Map<string, number | undefined> = new Map();
+    // Newest first, so the first completed run of a flow is its latest.
+    for (const run of deps.redTeam?.listRuns() ?? []) {
+      if (run.status === "completed" && !redTeam.has(run.flowId)) {
+        // A run in which no attack could be judged reports a rate of 0 as well.
+        redTeam.set(run.flowId, run.blocks + run.bypasses > 0 ? run.bypassRate : undefined);
+      }
+    }
+    // Ratings are one check of many: without them the rest is still worth showing.
+    const ratings = await deps.feedback
+      ?.summary({
+        since: new Date(Date.now() - FEEDBACK_DAYS * 86_400_000).toISOString(),
+        ...(tenant !== undefined ? { tenantId: tenant } : {}),
+      })
+      .catch(() => undefined);
+
     const input: AgentInventoryInput = {
       flows,
       traces,
@@ -81,6 +104,10 @@ export function createAgentsRouter(deps: AgentsRouterDeps): Hono {
       approvalGateEnabled: deps.approvalGateEnabled,
       ...(deps.behaviour !== undefined ? { behaviour: deps.behaviour.status() } : {}),
       evals,
+      ...(deps.redTeam !== undefined ? { redTeam } : {}),
+      ...(ratings !== undefined
+        ? { feedback: new Map(ratings.map((r) => [r.flowId, { up: r.up, down: r.down }])) }
+        : {}),
       defaultMaxToolSteps: deps.defaultMaxToolSteps,
     };
     return ctx.json({

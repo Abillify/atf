@@ -590,7 +590,7 @@ export async function registerManagementRoutes(
   app.route(
     "/",
     createEvalRouter({
-      store: createEvalCaseStore(),
+      store: createEvalCaseStore(database),
       authRequired: config.monitoringAuthRequired,
       operatorAuth,
     }),
@@ -801,6 +801,7 @@ export async function registerManagementRoutes(
     debugTraceStore,
     monitoring: monitoringService,
     logger,
+    history: evalRunHistory,
     admit: async (flowId, context) => {
       await requireExecutionAdmission(executionAdmission, flowId, context);
     },
@@ -1170,6 +1171,8 @@ export async function registerManagementRoutes(
       approvalGateEnabled: approvalGate !== undefined,
       ...(behaviour !== undefined ? { behaviour } : {}),
       evalHistory: evalRunHistory,
+      ...(redTeamEngine !== undefined ? { redTeam: redTeamEngine } : {}),
+      ...(feedbackStore !== undefined ? { feedback: feedbackStore } : {}),
       defaultMaxToolSteps: config.maxToolSteps,
       authRequired: config.monitoringAuthRequired,
       operatorAuth,

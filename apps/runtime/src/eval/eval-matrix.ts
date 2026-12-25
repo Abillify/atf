@@ -10,7 +10,8 @@ import type { Logger } from "../observability/logger.js";
 import type { DebugTrace } from "../types/debug-trace.js";
 import type { ChatCompletionChunk, TokenUsage } from "../types/openai.js";
 import type { RequestContext } from "../types/monitoring.js";
-import { evaluateAssertion, type Assertion, type AssertionResult } from "./eval-runner.js";
+import type { EvalRunHistory } from "./eval-run-history.js";
+import { evaluateAssertion, type Assertion, type AssertionResult, type EvalReport } from "./eval-runner.js";
 
 export type EvalMatrixStatus = "queued" | "running" | "completed" | "failed";
 export type EvalMatrixCellStatus = EvalMatrixStatus;
@@ -60,6 +61,8 @@ export interface EvalMatrixRun {
   startedAt?: string;
   completedAt?: string;
   concurrency: number;
+  /** The result of each flow also goes into the eval run history. */
+  record?: boolean;
   total: number;
   completed: number;
   failed: number;
@@ -216,6 +219,12 @@ export interface StartEvalMatrixInput {
   tasks: EvalMatrixTask[];
   flows: string[];
   concurrency?: number;
+  /**
+   * Record one report per flow in the eval run history, under the flow's id.
+   * Agent assessment, flow health and the compliance dossier read it there, so
+   * an experiment has to ask for it.
+   */
+  record?: boolean;
   createdBy: string;
 }
 
@@ -227,6 +236,37 @@ export interface EvalMatrixServiceDeps {
   monitoring?: MonitoringServiceInterface;
   logger?: Logger;
   admit?: (flowId: string, context: RequestContext) => Promise<void>;
+  /** Where runs started with `record` leave their result. */
+  history?: Pick<EvalRunHistory, "record">;
+}
+
+/** What a finished matrix run says about one of its flows. */
+export function matrixFlowReport(run: EvalMatrixRun, flowId: string): EvalReport {
+  const cells = run.cells.filter((cell) => cell.flowId === flowId);
+  const passed = cells.filter((cell) => cell.passed === true).length;
+  const mean = (values: number[]): number =>
+    values.length === 0 ? 0 : values.reduce((a, b) => a + b, 0) / values.length;
+  return {
+    name: flowId,
+    total: cells.length,
+    passed,
+    failed: cells.length - passed,
+    passRate: cells.length === 0 ? 0 : passed / cells.length,
+    avgScore: mean(cells.map((cell) => cell.score ?? 0)),
+    avgLatencyMs: mean(cells.map((cell) => cell.latencyMs ?? 0)),
+    totalCost: cells.reduce((sum, cell) => sum + (cell.cost ?? 0), 0),
+    cases: cells.map((cell) => ({
+      id: cell.taskId,
+      flow: flowId,
+      responseText: cell.responseText ?? "",
+      ...(cell.score !== undefined ? { score: cell.score } : {}),
+      passed: cell.passed === true,
+      assertions: cell.assertions ?? [],
+      ...(cell.error !== undefined ? { error: cell.error } : {}),
+      latencyMs: cell.latencyMs ?? 0,
+      cost: cell.cost ?? 0,
+    })),
+  };
 }
 
 function normalizeReferenceText(value: string): string[] {
@@ -331,6 +371,7 @@ export class EvalMatrixService {
       createdBy: input.createdBy,
       createdAt,
       concurrency: Math.max(1, Math.min(10, Math.floor(input.concurrency ?? 2))),
+      ...(input.record === true ? { record: true } : {}),
       total: input.tasks.length * input.flows.length,
       completed: 0,
       failed: 0,
@@ -436,7 +477,30 @@ export class EvalMatrixService {
     );
     run.status = run.failed === run.total ? "failed" : "completed";
     run.completedAt = new Date().toISOString();
+    // Recorded first: whoever sees the run completed also finds its result.
+    if (run.record === true) await this.recordResults(run);
     await this.persist(run);
+  }
+
+  private async recordResults(run: EvalMatrixRun): Promise<void> {
+    for (const flowId of run.flows) {
+      try {
+        await this.deps.history?.record({
+          name: flowId,
+          source: "manual",
+          kind: "evaluation",
+          parameters: { matrixRunId: run.id },
+          report: matrixFlowReport(run, flowId),
+        });
+      } catch (error) {
+        // The run itself is valid without its history entry.
+        this.deps.logger?.warn("Failed to record eval matrix result", {
+          runId: run.id,
+          flowId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
   }
 
   private async executeCell(
