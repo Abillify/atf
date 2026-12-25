@@ -8,13 +8,16 @@ import { useState } from "react";
 import Link from "next/link";
 import { MessageSquare } from "lucide-react";
 import { PageShell } from "../../../components/PageShell";
+import { EvalCaseForm } from "../../../components/eval/EvalCaseForm";
 import { QueryState } from "../../../components/QueryState";
 import { isNotServed, useBackendQuery } from "../../../hooks/useBackendQuery";
 import { RequireRole } from "../../../lib/auth/RequireRole";
+import { describeRun } from "../../../lib/run-attach";
 import { formatDateTime, formatNumber, type MessageKey, translate } from "../../../lib/i18n";
 import {
   Badge,
   Button,
+  Dialog,
   EmptyState,
   Table,
   TableBody,
@@ -23,6 +26,7 @@ import {
   TableHeaderCell,
   TableRow,
 } from "../../../lib/ui";
+import type { NodeExecutionEvent } from "../../../types/monitoring";
 
 interface Summary {
   flowId: string;
@@ -71,6 +75,7 @@ export default function FeedbackPage() {
 
 function Feedback(): React.JSX.Element {
   const [flow, setFlow] = useState<string | null>(null);
+  const [toCase, setToCase] = useState<Rating | null>(null);
   const [onlyDown, setOnlyDown] = useState(true);
   const summary = useBackendQuery<{ flows: Summary[] }>("/optimizer/feedback/summary", {
     refetchMs: 30_000,
@@ -189,6 +194,9 @@ function Feedback(): React.JSX.Element {
                             >
                               {translate("failures.openTrace")}
                             </Link>
+                            <Button size="sm" variant="outline" onClick={() => setToCase(r)}>
+                              {translate("feedback.toCase")}
+                            </Button>
                           </div>
                           {r.comment !== undefined && (
                             <p className="whitespace-pre-wrap break-words text-foreground">{r.comment}</p>
@@ -200,9 +208,60 @@ function Feedback(): React.JSX.Element {
                 }
               </QueryState>
             </section>
+            {toCase !== null && <CaseFromRating rating={toCase} onClose={() => setToCase(null)} />}
           </div>
         )
       }
     </QueryState>
+  );
+}
+
+/** A rated answer becomes a test case, so that the same mistake is noticed next time. */
+function CaseFromRating({ rating, onClose }: { rating: Rating; onClose: () => void }): React.JSX.Element {
+  const run = useBackendQuery<{ events: NodeExecutionEvent[] }>(
+    `/monitoring/history/${encodeURIComponent(rating.executionId)}`,
+  );
+  const recorded = run.data === undefined ? undefined : describeRun(run.data.events);
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={translate("feedback.toCase")}
+      description={translate("feedback.toCaseHint")}
+      className="max-w-2xl"
+    >
+      <div className="space-y-4">
+        {rating.comment !== undefined && (
+          <blockquote className="border-l-2 border-border pl-3 text-sm text-foreground">{rating.comment}</blockquote>
+        )}
+        {recorded?.answer !== undefined && (
+          <details className="rounded-md border border-border p-3 text-sm">
+            <summary className="cursor-pointer font-medium text-foreground">
+              {translate("feedback.recordedAnswer")}
+            </summary>
+            <p className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-muted-foreground">
+              {recorded.answer}
+            </p>
+          </details>
+        )}
+        {run.isPending ? (
+          <p role="status" className="text-sm text-muted-foreground">
+            {translate("queryState.loading")}
+          </p>
+        ) : (
+          <>
+            {recorded?.prompt === undefined && (
+              <p className="text-sm text-warning">{translate("feedback.noRecordedPrompt")}</p>
+            )}
+            <EvalCaseForm
+              flowId={rating.flowId}
+              tenantId={rating.tenantId}
+              initialPrompt={recorded?.prompt ?? ""}
+              onSaved={onClose}
+            />
+          </>
+        )}
+      </div>
+    </Dialog>
   );
 }

@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { EvalRunsPanel } from "../components/EvalRunsPanel";
 
 vi.mock("../lib/auth/useAuth", () => ({
-  useAuth: () => ({ token: "test-token", ready: true }),
+  useAuth: () => ({ token: "test-token", ready: true, isAuthenticated: true, role: "operator" }),
 }));
 
 function renderWithQueryClient(ui: React.ReactElement) {
@@ -20,11 +20,9 @@ function renderWithQueryClient(ui: React.ReactElement) {
 }
 
 function mockFetchOnce(body: unknown, ok = true): void {
-  global.fetch = vi.fn().mockResolvedValue({
-    ok,
-    status: ok ? 200 : 500,
-    json: async () => body,
-  }) as unknown as typeof fetch;
+  global.fetch = vi.fn(async () =>
+    Response.json(body, { status: ok ? 200 : 500 }),
+  ) as unknown as typeof fetch;
 }
 
 const sampleRun = {
@@ -108,5 +106,66 @@ describe("EvalRunsPanel", () => {
     expect(
       screen.getByText(/expected text to contain "Paris"/),
     ).toBeInTheDocument();
+  });
+
+  test("runs the chosen saved cases against the chosen flows", async () => {
+    const posted: unknown[] = [];
+    global.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        posted.push(JSON.parse(String(init.body)));
+        return Response.json({ run: { id: "m1" } }, { status: 202 });
+      }
+      if (String(url).endsWith("/flows")) return Response.json({ flows: [{ id: "a", name: "A" }, { id: "b", name: "B" }] });
+      if (String(url).includes("/eval/cases")) {
+        return Response.json({
+          cases: [
+            { id: "c1", flowId: "a", prompt: "One", expected: "1" },
+            { id: "c2", flowId: "a", prompt: "Two", assert: [{ type: "maxCost", value: 1 }] },
+          ],
+        });
+      }
+      return Response.json({ runs: [] });
+    }) as unknown as typeof fetch;
+    renderWithQueryClient(<EvalRunsPanel />);
+    const start = () => fireEvent.click(screen.getByRole("button", { name: /Start comparison/ }));
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: /^A/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /^B/ }));
+    start();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Select at least one test case.");
+    expect(posted).toEqual([]);
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Two/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Count as evaluation/ }));
+    start();
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({
+      flows: ["a", "b"],
+      record: true,
+      tasks: [{ id: "c2", prompt: "Two", assert: [{ type: "maxCost", value: 1 }] }],
+    });
+  });
+
+  test("ranks the flows of a comparison, the best first", async () => {
+    const cell = (id: string, flowId: string, passed: boolean) => ({
+      id, taskId: "t", flowId, passed, status: "completed", score: passed ? 1 : 0, latencyMs: 100, cost: 0, traceAvailable: false,
+    });
+    const run = {
+      id: "m1", name: "Models", status: "completed", createdAt: "2026-01-01T00:00:00Z", total: 2, completed: 2, failed: 0,
+      tasks: [{ id: "t", prompt: "Q", assert: [{ type: "toolCalled", name: "crm/search" }] }],
+      flows: ["weak", "strong"],
+      cells: [cell("1", "weak", false), cell("2", "strong", true)],
+    };
+    global.fetch = vi.fn(async (url: string) =>
+      Response.json(String(url).includes("matrix-runs/") ? { run } : String(url).includes("matrix-runs") ? { runs: [run] } : {}),
+    ) as unknown as typeof fetch;
+    const { container } = renderWithQueryClient(<EvalRunsPanel />);
+    const details = (await screen.findByText("Models")).closest("details") as HTMLDetailsElement;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    await screen.findByText("Calls crm/search");
+    const rows = [...container.querySelectorAll("details tbody tr")].map((r) => r.textContent);
+    expect(rows[0]).toContain("strong1/1");
+    expect(rows[1]).toContain("weak0/1");
   });
 });

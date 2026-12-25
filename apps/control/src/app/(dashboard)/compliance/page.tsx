@@ -34,6 +34,7 @@ import {
   useConfirm,
 } from "../../../lib/ui";
 import { translate, formatDateTime, formatTime } from "../../../lib/i18n";
+import { LoadError } from "../../../components/LoadError";
 import { PageShell } from "../../../components/PageShell";
 
 // ---------------------------------------------------------------------------
@@ -179,9 +180,7 @@ function RetentionActionsPanel({ token }: { token: string | undefined }) {
         {translate("compliance.dataRetentionRTBF")}
       </h2>
       {error && (
-        <p role="alert" className="text-sm text-danger">
-          {error}
-        </p>
+        <LoadError message={error} />
       )}
 
       {/* Retention targets */}
@@ -440,7 +439,7 @@ function AuditAnchorPanel({ token }: { token: string | undefined }) {
           </Button>
         </div>
       </div>
-      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      {error && <LoadError message={error} />}
       {anchor && !anchor.active && (
         <div className="rounded border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning">
           {anchor.reason ?? translate("compliance.auditAnchoringIsNotConfigured")}
@@ -495,7 +494,7 @@ function PolicySummaryPanel({ token }: { token: string | undefined }) {
   }, [token]);
 
   if (loading) return <p className="text-sm text-muted-foreground">{translate("compliance.loadingPolicy")}</p>;
-  if (error !== null) return <p role="alert" className="text-sm text-danger">{error}</p>;
+  if (error !== null) return <LoadError message={error} />;
   if (!cfg) return null;
 
   return (
@@ -612,9 +611,7 @@ function EvaluatePanel({ token }: { token: string | undefined }) {
         ))}
       </div>
       {error && (
-        <p role="alert" className="text-sm text-danger">
-          {error}
-        </p>
+        <LoadError message={error} />
       )}
       <Button
         variant="outline"
@@ -770,9 +767,7 @@ function AuditReportSection({ token }: { token: string | undefined }) {
         </div>
       </div>
       {error && (
-        <div className="rounded border border-danger-border bg-danger-soft px-4 py-2 text-sm text-danger">
-          {error}
-        </div>
+        <LoadError message={error} />
       )}
       {report && (
         <>

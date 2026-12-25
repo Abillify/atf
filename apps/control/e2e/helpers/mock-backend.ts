@@ -19,8 +19,33 @@ export const TEST_TOKEN =
 
 const NOW = "2026-02-01T12:00:00.000Z";
 
+const EVAL_RUN = (id: string, passRate: number, passed: boolean) => ({
+  id,
+  name: "dispatch",
+  source: "manual",
+  recordedAt: NOW,
+  report: {
+    name: "dispatch",
+    total: 2,
+    passed: passRate * 2,
+    failed: 2 - passRate * 2,
+    passRate,
+    totalCost: 0.01,
+    avgLatencyMs: 900,
+    cases: [
+      { id: "case-1", flow: "dispatch", passed, latencyMs: 900, cost: 0.01, responseText: "The finance team", assertions: [] },
+    ],
+  },
+});
+
 const MATRIX_RUN = {
   id: "matrix-1",
+  name: "Dispatch Flow",
+  createdBy: "op@example.com",
+  createdAt: NOW,
+  concurrency: 2,
+  failed: 0,
+  flows: ["dispatch", "example-flow"],
   status: "completed",
   completed: 1,
   total: 1,
@@ -29,6 +54,8 @@ const MATRIX_RUN = {
     {
       id: "cell-1",
       taskId: "case-1",
+      flowId: "dispatch",
+      traceAvailable: false,
       status: "completed",
       passed: true,
       score: 1,
@@ -54,6 +81,7 @@ const AGENTS = {
       delegatedBy: [],
       limits: { maxSteps: 8 },
       observed: { runs: 12, errors: 3, avgLatencyMs: 900, p95LatencyMs: 2400, toolCalls: 0, toolErrors: 0, refusedCalls: 0, tokens: 8200, cost: 0.42, lastRunAt: NOW, lastExecutionId: "exec-aabbccdd-1234" },
+      evaluation: { passed: 1, failed: 1 },
       checks: [
         { id: "reliability", status: "fail", reason: "error_rate", value: 0.25 },
         { id: "budget", status: "warn", reason: "steps_only" },
@@ -362,10 +390,22 @@ export async function mockBackend(page: Page, opts: MockOptions = {}): Promise<v
             expected: "The finance team",
             createdBy: "op@example.com",
             tenantId: "default",
+            createdAt: NOW,
+            assert: [{ type: "toolCalled", name: "crm/search" }, { type: "maxLatencyMs", value: 5000 }],
           },
         ],
       },
     })
+  );
+  await page.route("**/admin/eval/runs?*", (route) =>
+    route.fulfill({
+      json: {
+        runs: [EVAL_RUN("run-3", 0.5, false), EVAL_RUN("run-2", 1, true), EVAL_RUN("run-1", 0.5, false)],
+      },
+    })
+  );
+  await page.route("**/admin/eval/matrix-runs?*", (route) =>
+    route.fulfill({ json: { runs: [MATRIX_RUN] } })
   );
   await page.route("**/admin/eval/matrix-runs", (route) =>
     route.fulfill({ status: 202, json: { run: MATRIX_RUN } })

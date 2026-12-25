@@ -41,6 +41,13 @@ const COLUMNS: Column[] = [
     value: (a) => ratio(a.observed.errors, a.observed.runs),
     format: percent,
   },
+  {
+    id: "eval",
+    labelKey: "agents.compare.evalPassRate",
+    value: (a) =>
+      a.evaluation && ratio(a.evaluation.passed, a.evaluation.passed + a.evaluation.failed),
+    format: percent,
+  },
   { id: "p95", labelKey: "agents.p95", value: (a) => a.observed.p95LatencyMs, format: formatDuration },
   {
     id: "toolErrors",
@@ -124,7 +131,7 @@ export function AgentComparison({ data }: { data: AgentInventory }): React.JSX.E
                     {a.model !== undefined && ` · ${a.model}`}
                   </p>
                 </TableCell>
-                <TableCell>
+                <TableCell className="whitespace-nowrap">
                   <Badge variant={CHECK_VARIANT[a.verdict]}>{translate(CHECK_STATUS_KEY[a.verdict])}</Badge>
                 </TableCell>
                 {COLUMNS.map((c) => {

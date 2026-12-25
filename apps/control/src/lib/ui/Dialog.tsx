@@ -63,7 +63,9 @@ export function Dialog({
         aria-describedby={description ? descId : undefined}
         tabIndex={-1}
         className={[
-          "relative w-full max-w-lg rounded-lg border border-border bg-popover text-popover-foreground shadow-xl",
+          // Two max-width utilities would be decided by stylesheet order, not by the caller.
+          className.includes("max-w-") ? "" : "max-w-lg",
+          "relative w-full rounded-lg border border-border bg-popover text-popover-foreground shadow-xl",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           "max-h-[90vh] overflow-y-auto",
           "transition duration-200 motion-reduce:transition-none",

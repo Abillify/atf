@@ -151,9 +151,9 @@ export function SecurityPanel(props: SecurityPanelProps): React.JSX.Element {
         {(
           [
             ["posture", "Red-Team & Posture"],
-            ["attacks", `Attack Library (${attacks.length})`],
-            ["authz", "Tool Authorization"],
-            ["mcp", "Flow-as-MCP"],
+            ["attacks", translate("securityPanel.tabAttacks", { count: attacks.length })],
+            ["authz", translate("securityPanel.tabAuthz")],
+            ["mcp", translate("securityPanel.tabMcp")],
           ] as const
         ).map(([id, label]) => {
           const active = section === id;

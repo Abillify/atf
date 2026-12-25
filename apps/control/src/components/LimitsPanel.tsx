@@ -593,7 +593,7 @@ function AddLimitForm({
             min={1}
             value={limitTokens}
             onChange={(e) => setLimitTokens(e.target.value)}
-            placeholder="e.g. 1000000"
+            placeholder={translate("limitsPanel.limitHint")}
             className="w-32 rounded border border-border px-1 py-1"
           />
         </label>

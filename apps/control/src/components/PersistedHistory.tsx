@@ -357,7 +357,8 @@ function RequestRow({
         {Number.isNaN(started.getTime()) ? "—" : formatDateTime(started)}
       </TableCell>
       {hasActions && (
-        <TableCell className="text-right">
+        // Stays in view when the table is wider than the screen.
+        <TableCell className="sticky right-0 bg-card text-right">
           <div className="flex items-center justify-end gap-1">
             {onViewEvents && (
               <Button
@@ -668,7 +669,7 @@ export function PersistedHistory({
         <div className="overflow-x-auto">
           <Table>
             <TableHead>
-              <TableRow className="uppercase tracking-wide">
+              <TableRow>
                 <TableHeaderCell>{translate("persistedHistory.execution")}</TableHeaderCell>
                 <SortableHeader
                   label={translate("persistedHistory.flow")}
@@ -732,7 +733,7 @@ export function PersistedHistory({
                   onAnalyze ||
                   onOpenTrace ||
                   onReplay) && (
-                  <TableHeaderCell className="text-right">
+                  <TableHeaderCell className="sticky right-0 bg-muted text-right">
                     {translate("persistedHistory.aktionen")}
                   </TableHeaderCell>
                 )}
@@ -823,7 +824,7 @@ export function PersistedHistory({
                           ? "—"
                           : formatDateTime(groupStarted)}
                       </TableCell>
-                      {hasActions && <TableCell />}
+                      {hasActions && <TableCell className="sticky right-0 bg-card" />}
                     </TableRow>
                     {!collapsed &&
                       thread.requests.map((e) => (
@@ -851,7 +852,7 @@ export function PersistedHistory({
       {showPager && totalCount > 0 && (
         <div className="mt-3 flex items-center justify-between gap-3">
           <span className="text-xs text-muted-foreground tabular-nums">
-            {pageStart}–{pageEnd} of {totalCount}
+            {translate("persistedHistory.range", { from: pageStart, to: pageEnd, total: totalCount })}
           </span>
           <div className="flex items-center gap-2">
             <Button
