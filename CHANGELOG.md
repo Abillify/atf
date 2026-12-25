@@ -18,6 +18,16 @@ releases:
 
 ## [Unreleased]
 
+### Security
+
+- **Runtime**: `PLUGINS_SANDBOX=true` did not isolate plugins. The Runtime imported each plugin in its
+  own process to find the node types, so code at the top level of a plugin could read the environment
+  variables and secrets of the Runtime. When the sandbox did not start, the whole plugin ran there. That
+  was always so in images built from `dist`, which lacked the worker; the published images run the source
+  and do contain it. Plugins now run only in the worker; one that cannot be loaded there is skipped
+  with an error. Check the startup log after the upgrade: a plugin that exports `register()` does not
+  work in the sandbox and is no longer loaded.
+
 ### Added
 
 - **Control**: agents can be evaluated from their page: run the saved test cases of the flow, add a case,

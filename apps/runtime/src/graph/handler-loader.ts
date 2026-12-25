@@ -12,7 +12,8 @@
  *
  * ⚠️  SECURITY / TRUST BOUNDARY
  * Loading a plugin executes its module code in-process with full application
- * privileges (arbitrary code execution). Only point this at a directory whose
+ * privileges (arbitrary code execution), unless `sandbox` is set: then the code
+ * runs in a Worker only, and a plugin the Worker cannot load is skipped. Only point this at a directory whose
  * contents you control and trust. It is OPT-IN: nothing is loaded unless an
  * operator sets `PLUGINS_DIR`. Treat plugin files exactly like first-party
  * source in review and deployment.
@@ -42,7 +43,7 @@ import {
   type PluginVerifier,
   type PluginVerifierOptions,
 } from "./plugin-verifier.js";
-import { createSandboxedRegistration } from "./plugin-sandbox.js";
+import { createSandboxedPlugin, type SandboxedPlugin } from "./plugin-sandbox.js";
 
 /** The export surface a plugin module may provide. */
 interface NodeTypeModule {
@@ -176,53 +177,38 @@ export async function loadHandlerPlugins(
       }
     }
 
-    // ── Sandbox mode: spawn Worker, skip in-process import ─────────────────
+    // ── Sandbox mode: the plugin runs in a Worker, never in this process ───
     if (sandboxEnabled) {
-      // We need to discover which node type(s) the plugin provides without
-      // importing it in-process. Fall back to in-process for discovery only,
-      // then sandbox all handler calls.
-      let discoveredTypes: string[] = [];
+      let plugin: SandboxedPlugin;
       try {
-        const discoveryMod = (await import(pathToFileURL(filePath).href)) as NodeTypeModule;
-        const regs = extractRegistrations(discoveryMod);
-        discoveredTypes = regs.map((r) => r.type);
+        plugin = await createSandboxedPlugin(filePath, sandboxTimeoutMs, logger);
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
-        result.failed.push(`${entry}: sandbox discovery import failed — ${reason}`);
-        logger?.warn("Sandbox plugin type discovery failed; skipping", { plugin: entry, error: reason });
+        result.failed.push(`${entry}: sandbox init failed — ${reason}`);
+        logger?.error("Sandboxed plugin could not be loaded; skipping", { plugin: entry, error: reason });
         continue;
       }
 
-      if (discoveredTypes.length === 0) {
+      if (plugin.registrations.length === 0) {
         result.failed.push(`${entry}: no nodeType/nodeTypes/default registration export`);
         logger?.warn("Sandbox plugin exposes no node-type registration; skipping", { plugin: entry });
-        continue;
       }
 
-      for (const type of discoveredTypes) {
+      let registered = 0;
+      for (const reg of plugin.registrations) {
         try {
-          const sandboxedReg = await createSandboxedRegistration(
-            filePath,
-            type,
-            sandboxTimeoutMs,
-            logger,
-          );
-          if (sandboxedReg === undefined) {
-            // Bun Worker not available — fall through to in-process below
-            break;
-          }
-          registry.register(sandboxedReg);
-          result.loaded.push(type);
-          logger?.info("Sandboxed plugin node type registered", { plugin: entry, type });
+          registry.register(reg);
+          registered++;
+          result.loaded.push(reg.type);
+          logger?.info("Sandboxed plugin node type registered", { plugin: entry, type: reg.type });
         } catch (err) {
           const reason = err instanceof Error ? err.message : String(err);
-          result.failed.push(`${entry}: ${type} — sandbox init failed: ${reason}`);
-          logger?.warn("Sandbox plugin registration failed; skipping type", { plugin: entry, type, error: reason });
+          result.failed.push(`${entry}: ${reg.type} — ${reason}`);
+          logger?.warn("Plugin node type registration rejected; skipping", { plugin: entry, type: reg.type, error: reason });
         }
       }
-      // Only skip in-process if at least one type was sandboxed successfully
-      if (result.loaded.some((t) => discoveredTypes.includes(t))) continue;
-      logger?.warn("Sandbox mode unavailable; falling back to in-process for plugin", { plugin: entry });
+      if (registered === 0) plugin.terminate();
+      continue;
     }
     // ── End sandbox path ───────────────────────────────────────────────────
 

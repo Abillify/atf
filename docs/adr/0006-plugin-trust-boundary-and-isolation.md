@@ -57,7 +57,7 @@ The Worker interface (`src/graph/plugin-sandbox-worker.ts`) exposes only:
 | Mode | When to use | `PLUGINS_SANDBOX` |
 |---|---|---|
 | **In-process** (default) | First-party plugins, full engine integration needed | `false` (default) |
-| **Sandboxed** | Third-party plugins, untrusted directory, operator caution | `true` |
+| **Sandboxed** | Reviewed third-party plugins, operator caution | `true` |
 
 ### Wiring
 
@@ -70,8 +70,18 @@ The Worker interface (`src/graph/plugin-sandbox-worker.ts`) exposes only:
 - A `PLUGINS_SANDBOX_TIMEOUT_MS` config controls how long the engine waits for
   a sandboxed handler before considering it failed (default: 30 000 ms).
 
+### Amendment (2026-12-25): no in-process execution
+
+Until 0.44.0 the loader imported a plugin in the host process to find its node types, and
+loaded it in-process when the Worker did not start. The bundle in `dist` did not contain the
+Worker, so there every plugin ran in-process; the published images run the source and were
+affected by the import only. Now the Worker reports the node types, a plugin
+it cannot load is skipped, and the build contains the Worker.
+
 ### Accepted limitations
 
+- A Worker is a thread with the file system and network access of the Runtime process, not a
+  boundary against hostile code. Do not load code you have not reviewed.
 - Sandboxed plugins cannot register new node types that close over engine-level
   singletons (checkpointer, vector store, monitoring). They get a read-only
   snapshot of `AgentState` and return a partial update.
