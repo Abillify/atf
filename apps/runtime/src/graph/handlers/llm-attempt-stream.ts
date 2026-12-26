@@ -313,6 +313,7 @@ export async function runAttemptStream(ctx: AttemptStreamCtx): Promise<void> {
         clientToolKeys.has(toolName) &&
         runtime.onClientToolCall !== undefined
       ) {
+        st.openClientToolCalls.add(id);
         const clientInput = (part as { input?: unknown }).input ?? {};
         try {
           await runtime.onClientToolCall(
@@ -359,6 +360,7 @@ export async function runAttemptStream(ctx: AttemptStreamCtx): Promise<void> {
       const id = part.toolCallId ?? crypto.randomUUID();
       const startedAt = toolStartTimes.get(id) ?? Date.now();
       toolStartTimes.delete(id);
+      st.openClientToolCalls.delete(id);
       const toolRef = toolRefByCallId.get(id);
       const rawOutput = (part as { output?: unknown }).output;
       const output = sanitizeToolResultOutput(rawOutput);
@@ -419,6 +421,7 @@ export async function runAttemptStream(ctx: AttemptStreamCtx): Promise<void> {
       const id = part.toolCallId ?? crypto.randomUUID();
       const startedAt = toolStartTimes.get(id) ?? Date.now();
       toolStartTimes.delete(id);
+      st.openClientToolCalls.delete(id);
       const error = part.error;
       const detail = {
         name: "ToolExecutionError",

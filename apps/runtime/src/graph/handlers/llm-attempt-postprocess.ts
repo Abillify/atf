@@ -733,7 +733,10 @@ export async function postprocessAttempt(
   // node is falsely persisted as complete. Retry once per attempt with
   // the bounded result injected as context and disable tools, which
   // prevents a duplicate consequential tool call during synthesis.
+  // An open client-executed call is the exception: it ends the round, and the
+  // client has already received it and answers in its next request.
   const missingPostToolAnswer =
+    st.openClientToolCalls.size === 0 &&
     st.visibleTextLengthAtLastToolResult !== undefined &&
     st.fullText.slice(st.visibleTextLengthAtLastToolResult).trim().length === 0;
   if (missingPostToolAnswer) {
