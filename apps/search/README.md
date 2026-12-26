@@ -485,6 +485,7 @@ The v2 variables worth deciding deliberately:
 | `VISUAL_EMBED_DIM`, `VISUAL_EMBED_TOKEN`, `VISUAL_CANDIDATES` | 128, unset, 50 | Vector dimension the service returns, its bearer token, and how many pooled-vector candidates are re-scored with MaxSim |
 | `RERANK_TIME_BUDGET_MS` | unset | Wall-clock budget of one rerank call; when exceeded the fused order stands and the response carries `rerank_state: "skipped_budget"` |
 | `HYDE_CACHE_TTL_SECONDS` | 600 | HyDE generation cache lifetime; 0 disables |
+| `HYDE_TIME_BUDGET_MS` | unset | Longest wait for one HyDE expansion; when exceeded the query text is embedded and `hyde.fallbackReason` is `budget-exceeded` |
 | `SEARCH_MAX_QUERY_CHARS` | 400 | Longer queries are cut at the last space before the limit; responses carry `query_truncated` |
 | `SEARCH_GROUP_MAX_CHUNKS_PER_DOCUMENT` | 8 | Best-scoring chunks kept per document by `group_by_document` (1-64); a cut document reports `truncated` and `omitted_chunks` |
 | `REVISION_TTL` | 1209600 (seconds, 14 days) | Lifetime of an uncommitted, un-heartbeated revision |

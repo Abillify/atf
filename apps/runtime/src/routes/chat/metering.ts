@@ -69,6 +69,7 @@ import { resolveMemoryScope } from "../../graph/memory-store.js";
 import type { DebugTraceStore } from "../../monitoring/debug-trace-store.js";
 import type { NodeDiagnosticInput } from "../../types/debug-trace.js";
 import { createLogger } from "../../observability/logger.js";
+import { runMemoryCapture } from "./memory-capture-tasks.js";
 import type { MemoryExtract } from "../../graph/memory-extractor.js";
 import type { AbManager } from "../../graph/flow-ab.js";
 import type { FlowDefinition } from "../../types/flow.js";
@@ -1102,27 +1103,31 @@ export function createFinalize(
                     })
                     .join(" ")
                 : "";
-          if (text.trim().length > 0 && memoryStore.captureTurn !== undefined) {
+          // Both ways end in a model call, so they run after the answer.
+          const captureTurn = memoryStore.captureTurn?.bind(memoryStore);
+          if (text.trim().length > 0 && captureTurn !== undefined) {
             // MEMORY_CONSOLIDATION=on (ADR 0052): operations against the facts
             // already stored, with the run's provenance. Never throws.
             const taint = requestCtx.executionTaint;
-            await memoryStore.captureTurn(
-              scope,
-              {
-                userMessage: text,
-                ...(responseText.trim().length > 0
-                  ? { assistantMessage: responseText }
-                  : {}),
-              },
-              {
-                sourceExecutionId: requestCtx.executionId,
-                ...(taint !== undefined
-                  ? { sourceTrust: taint.tainted ? ("untrusted" as const) : ("trusted" as const) }
-                  : {}),
-              },
-            );
+            runMemoryCapture(async () => {
+              await captureTurn(
+                scope,
+                {
+                  userMessage: text,
+                  ...(responseText.trim().length > 0
+                    ? { assistantMessage: responseText }
+                    : {}),
+                },
+                {
+                  sourceExecutionId: requestCtx.executionId,
+                  ...(taint !== undefined
+                    ? { sourceTrust: taint.tainted ? ("untrusted" as const) : ("trusted" as const) }
+                    : {}),
+                },
+              );
+            });
           } else if (text.trim().length > 0) {
-            try {
+            runMemoryCapture(async () => {
               const facts = await memoryExtractor({
                 userMessage: text,
                 ...(responseText.trim().length > 0
@@ -1136,9 +1141,7 @@ export function createFinalize(
                   .digest("hex");
                 await memoryStore.remember(scope, fact, { kind: "fact", id });
               }
-            } catch {
-              /* memory capture is best-effort */
-            }
+            });
           }
         }
       }

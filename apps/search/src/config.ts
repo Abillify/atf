@@ -325,6 +325,11 @@ export interface Config {
    * 0 disables the cache. Process-local; bounded to 256 entries.
    */
   hydeCacheTtlSeconds: number; // HYDE_CACHE_TTL_SECONDS (default: 600)
+  /**
+   * Longest time a search waits for its HyDE expansion in ms; past it the
+   * query text itself is embedded. Null = no budget.
+   */
+  hydeTimeBudgetMs: number | null; // HYDE_TIME_BUDGET_MS (default: unset)
 
   // ── Model-based question decomposition (retrieve_for_answer) ────────────
   /**
@@ -1838,6 +1843,11 @@ export function loadConfig(): Config {
   const hydeModel = optionalString("HYDE_MODEL");
   const hydeToken = optionalString("HYDE_TOKEN");
   const hydeCacheTtlSeconds = parseNonNegIntEnv("HYDE_CACHE_TTL_SECONDS", 600);
+  const hydeTimeBudgetRaw = process.env["HYDE_TIME_BUDGET_MS"];
+  const hydeTimeBudgetMs =
+    hydeTimeBudgetRaw === undefined || hydeTimeBudgetRaw.trim() === ""
+      ? null
+      : parseIntEnv("HYDE_TIME_BUDGET_MS", 0, { min: 1 });
   const retrieveDecomposeUrl = optionalString("RETRIEVE_DECOMPOSE_URL");
   const retrieveDecomposeModel = optionalString("RETRIEVE_DECOMPOSE_MODEL");
   const retrieveDecomposeToken = optionalString("RETRIEVE_DECOMPOSE_TOKEN");
@@ -2089,6 +2099,7 @@ export function loadConfig(): Config {
     hydeEnableThinking,
     hydeToken,
     hydeCacheTtlSeconds,
+    hydeTimeBudgetMs,
     retrieveDecomposeUrl,
     retrieveDecomposeModel,
     retrieveDecomposeToken,

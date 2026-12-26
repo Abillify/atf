@@ -67,6 +67,7 @@
   "hydeMaxTokens": 256,
   "hydeModel": null,
   "hydeOutputTokenCost": 0.6,
+  "hydeTimeBudgetMs": null,
   "hydeToken": null,
   "hydeUrl": "http://embed.invalid:8080",
   "injectionClassifierApiKey": null,

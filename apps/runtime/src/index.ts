@@ -21,6 +21,7 @@
  *
  */
 
+import { drainMemoryCaptures } from "./routes/chat/memory-capture-tasks.js";
 import { getFlowLoadFailures } from "./graph/flow-parser/validate.js";
 import { loadConfig, checkApprovalRuleFindings, checkCompliancePolicyRequirement, checkProductionReadiness, checkToolAuthzPolicyRequirement } from "./config/index.js";
 import { buildOperatorAuthentication } from "./bootstrap/operator-auth.js";
@@ -1982,6 +1983,16 @@ if (import.meta.main) {
             "Audit write queue did not drain before shutdown grace expired",
             { graceMs, pending },
           );
+        }
+      },
+      // Memory captures run after the answer; let the last ones finish while
+      // the database is still open.
+      async () => {
+        const unfinished = await drainMemoryCaptures(5_000);
+        if (unfinished > 0) {
+          logger.warn("Memory captures did not finish before shutdown", {
+            unfinished,
+          });
         }
       },
       () => database?.close(),
