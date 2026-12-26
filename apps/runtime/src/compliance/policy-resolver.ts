@@ -183,6 +183,11 @@ function mergePolicies(
     if (modelRules.length > 0) merged.modelRules = modelRules;
   }
 
+  // One section, not merged field by field: `enforcement` has a default, so a
+  // field-wise merge could not tell an omitted value from an explicit `off`.
+  const informationFlow = child.informationFlow ?? parent.informationFlow;
+  if (informationFlow !== undefined) merged.informationFlow = informationFlow;
+
   return merged;
 }
 

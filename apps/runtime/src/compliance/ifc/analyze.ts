@@ -138,6 +138,15 @@ function sortedClasses(set: ReadonlySet<DataClass>): DataClass[] {
   return [...set].sort();
 }
 
+/** Annotations that make a tool a harmless lookup per D-17. */
+export function isLookupAnnotations(a: IfcToolInfo["annotations"]): boolean {
+  return (
+    a?.readOnlyHint === true &&
+    a.openWorldHint !== true &&
+    a.destructiveHint !== true
+  );
+}
+
 /** `true` when the tool counts as egress per D-17 (fail safe). */
 function isEgressTool(
   tool: IfcToolInfo | undefined,
@@ -160,10 +169,7 @@ function isEgressTool(
     assumptions.add(`tool ${ref} has no annotations: treated as egress`);
     return true;
   }
-  if (a.readOnlyHint !== true) return true;
-  if (a.openWorldHint === true) return true;
-  if (a.destructiveHint === true) return true;
-  return false;
+  return !isLookupAnnotations(a);
 }
 
 // ---------------------------------------------------------------------------
@@ -399,7 +405,18 @@ export function analyzeIfc(input: IfcAnalysisInput): IfcProof {
   );
 
   // --- tool inventory (sorted snapshot for a stable digest) -----------------
-  const toolsSorted = [...input.tools]
+  // A tool the runtime listed itself keeps its listed annotations; the policy
+  // only fills in tools it could not list.
+  const listed = new Set(input.tools.map((t) => t?.id));
+  const declared: IfcToolInfo[] = Object.entries(
+    input.policy?.informationFlow?.toolAnnotations ?? {},
+  )
+    .filter(([id]) => !listed.has(id))
+    .map(([id, annotations]) => ({ id, annotations }));
+  const declaredLookups = new Set(
+    declared.filter((t) => isLookupAnnotations(t.annotations)).map((t) => t.id),
+  );
+  const toolsSorted = [...input.tools, ...declared]
     .filter((t) => typeof t?.id === "string" && t.id.trim().length > 0)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const toolById = new Map(toolsSorted.map((t) => [t.id, t]));
@@ -480,6 +497,15 @@ export function analyzeIfc(input: IfcAnalysisInput): IfcProof {
     return undefined;
   };
 
+  const externalApprovals = new Set(
+    input.policy?.informationFlow?.externalApprovals ?? [],
+  );
+  const userMemory = new Set<DataClass>(
+    input.policy?.informationFlow?.userMemory ?? [],
+  );
+  const usedExternalApprovals = new Set<string>();
+  const usedDeclaredLookups = new Set<string>();
+
   const piiVault = input.piiVault;
   const untokenized = nodesWithUntokenizedText(graph, piiVault?.scope);
   const piiDeclassification = (
@@ -516,7 +542,7 @@ export function analyzeIfc(input: IfcAnalysisInput): IfcProof {
   let approvalDeclassifiedCount = 0;
   let piiDeclassifiedCount = 0;
 
-  for (const { nodeId, sink, ungated } of graph.sinks) {
+  for (const { nodeId, sink, ungated, userScoped } of graph.sinks) {
     if (sink.kind === "provider" && sink.ref === IFC_UNRESOLVED_MODEL) {
       assumptions.add(
         `node ${nodeId} can call a model whose provider is not known (no own model and no DEFAULT_LLM given): permitted for no regulated class (fail safe)`,
@@ -543,6 +569,13 @@ export function analyzeIfc(input: IfcAnalysisInput): IfcProof {
             entry.status = "declassified";
             entry.declassifiedBy = approval;
             approvalDeclassifiedCount += 1;
+          } else if (ungated !== true && externalApprovals.has(sink.ref)) {
+            entry.status = "declassified";
+            entry.declassifiedBy = {
+              kind: "approval",
+              ref: `approval-rule:external:${sink.ref}`,
+            };
+            usedExternalApprovals.add(sink.ref);
           } else {
             const pii =
               ungated === true
@@ -559,6 +592,8 @@ export function analyzeIfc(input: IfcAnalysisInput): IfcProof {
           if (entry.status === "violated") {
             entry.witness = pickWitness(nodeId, sink, reaching);
           }
+        } else if (declaredLookups.has(sink.ref)) {
+          usedDeclaredLookups.add(sink.ref);
         }
       } else if (sink.kind === "provider") {
         const notPermitted = reaching.filter((cls) => {
@@ -578,8 +613,21 @@ export function analyzeIfc(input: IfcAnalysisInput): IfcProof {
           entry.status = "violated";
           entry.witness = pickWitness(nodeId, sink, notPermitted);
         }
+      } else if (
+        sink.kind === "memory" &&
+        userScoped === true &&
+        reaching.every((c) => userMemory.has(c))
+      ) {
+        entry.status = "declassified";
+        entry.declassifiedBy = {
+          kind: "user-memory",
+          ref: "policy:informationFlow.userMemory",
+        };
+        assumptions.add(
+          "data written to a user's memory can be recalled by any flow that user runs: this proof covers this flow only",
+        );
       } else {
-        // memory / external-agent / callback: no declassification exists
+        // Other memory / external-agent / callback: no declassification exists
         // (ADR 0077 §5) — any reaching forbidden class is a violation.
         entry.status = "violated";
         entry.witness = pickWitness(nodeId, sink, reaching);
@@ -601,6 +649,22 @@ export function analyzeIfc(input: IfcAnalysisInput): IfcProof {
   if (approvalDeclassifiedCount > 0) {
     runtimePreconditions.push(
       `the approval gate is active (proof relies on ${String(approvalDeclassifiedCount)} approval-based declassification(s))`,
+    );
+  }
+  if (usedExternalApprovals.size > 0) {
+    assumptions.add(
+      `the operator vouches that these tools' own servers ask for approval (informationFlow.externalApprovals): ${[...usedExternalApprovals].sort().join(", ")}`,
+    );
+    runtimePreconditions.push(
+      "the server of every tool in informationFlow.externalApprovals asks a human before the call takes effect",
+    );
+  }
+  if (usedDeclaredLookups.size > 0) {
+    assumptions.add(
+      `read-only according to the policy, not listed by the server at startup (informationFlow.toolAnnotations): ${[...usedDeclaredLookups].sort().join(", ")}`,
+    );
+    runtimePreconditions.push(
+      "the servers report the annotations informationFlow.toolAnnotations declares (checked on each call)",
     );
   }
   if (piiDeclassifiedCount > 0) {

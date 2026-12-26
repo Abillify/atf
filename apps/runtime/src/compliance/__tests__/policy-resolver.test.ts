@@ -467,3 +467,20 @@ describe("shipped policy template library (deploy/examples/compliance-policies)"
     ).toBe(false);
   });
 });
+
+describe("resolvePolicyChain — informationFlow", () => {
+  const resolve = () =>
+    resolvePolicyChain(dir, path.join(dir, "compliance-policy.yaml")).policy.informationFlow;
+
+  it("inherits the section, so enforcement is not lost through extends", () => {
+    write("base.yaml", 'version: "1"\ninformationFlow:\n  enforcement: enforce\n  userMemory: [personal]\n');
+    write("compliance-policy.yaml", 'version: "1"\nextends: base\n');
+    expect(resolve()).toEqual({ enforcement: "enforce", userMemory: ["personal"] });
+  });
+
+  it("lets a child replace the section as a whole", () => {
+    write("base.yaml", 'version: "1"\ninformationFlow:\n  enforcement: enforce\n  userMemory: [personal]\n');
+    write("compliance-policy.yaml", 'version: "1"\nextends: base\ninformationFlow:\n  enforcement: warn\n');
+    expect(resolve()).toEqual({ enforcement: "warn" });
+  });
+});

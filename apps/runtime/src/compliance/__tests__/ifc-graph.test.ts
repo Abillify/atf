@@ -261,7 +261,7 @@ describe("buildIfcGraph", () => {
     });
     expect(g.sinks).toContainEqual({
       nodeId: "learn",
-      sink: { kind: "memory", ref: "learn" },
+      sink: { kind: "memory", ref: "learn" }, userScoped: true,
     });
   });
 

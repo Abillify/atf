@@ -278,6 +278,15 @@ export class McpWrapper implements McpWrapperService {
     report: SchemaCompatibilityReport,
   ) => void;
 
+  /**
+   * Called with what the server reports about a tool before each call. Throwing
+   * refuses the call.
+   */
+  readonly checkToolAnnotations?: (
+    toolId: string,
+    annotations: ToolAnnotations | undefined,
+  ) => void;
+
   /** Builds the underlying MCP SDK client (injectable for tests). */
   readonly clientFactory: McpClientFactory;
 
@@ -320,6 +329,10 @@ export class McpWrapper implements McpWrapperService {
       schemaTtlMs?: number;
       schemaCompatibilityMode?: SchemaCompatibilityMode;
       onSchemaCompatibility?: (report: SchemaCompatibilityReport) => void;
+      checkToolAnnotations?: (
+        toolId: string,
+        annotations: ToolAnnotations | undefined,
+      ) => void;
       capabilityTtlMs?: number;
       retryTimeoutMs?: number;
       connectTimeoutMs?: number;
@@ -345,6 +358,7 @@ export class McpWrapper implements McpWrapperService {
     this.schemaCache = new SchemaCache(options.schemaTtlMs ?? 60_000);
     this.schemaCompatibilityMode = options.schemaCompatibilityMode ?? "report";
     this.onSchemaCompatibility = options.onSchemaCompatibility;
+    this.checkToolAnnotations = options.checkToolAnnotations;
     this.capabilityTtlMs = options.capabilityTtlMs ?? 30_000;
     this.retryTimeoutMs = options.retryTimeoutMs ?? 5_000;
     this.connectTimeoutMs = options.connectTimeoutMs ?? 4_000;
@@ -875,6 +889,7 @@ export class McpWrapper implements McpWrapperService {
       );
     }
     const annotations: ToolAnnotations | undefined = rawTool?.annotations;
+    this.checkToolAnnotations?.(`${serverName}/${toolName}`, annotations);
     // Shadow/replay re-runs must not repeat side effects. Only a tool that
     // declares itself read-only may run; missing metadata fails safe.
     if (ctx.suppressSideEffects === true && annotations?.readOnlyHint !== true) {
@@ -1223,6 +1238,14 @@ export function createMcpWrapper(options?: {
   schemaTtlMs?: number;
   schemaCompatibilityMode?: SchemaCompatibilityMode;
   onSchemaCompatibility?: (report: SchemaCompatibilityReport) => void;
+  /**
+   * Called with what the server reports about a tool before each call. Throwing
+   * refuses the call.
+   */
+  checkToolAnnotations?: (
+    toolId: string,
+    annotations: ToolAnnotations | undefined,
+  ) => void;
   capabilityTtlMs?: number;
   retryTimeoutMs?: number;
   connectTimeoutMs?: number;

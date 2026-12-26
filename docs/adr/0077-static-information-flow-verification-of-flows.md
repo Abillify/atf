@@ -141,7 +141,7 @@ interface IfcProof {
     };
     reachingClasses: DataClass[];
     status: "allowed" | "declassified" | "violated";
-    declassifiedBy?: { kind: "approval" | "pii-vault"; ref: string };
+    declassifiedBy?: { kind: "approval" | "pii-vault" | "user-memory"; ref: string };
     witness?: string[]; // e.g. ["input", "node:retrieve",
                         // "edge:retrieve->answer", "node:answer",
                         // "tool:crm/update"]
@@ -168,6 +168,28 @@ conditions (see Consequences), the problem stays a monotone dataflow analysis.
 `tools/cedar-verify` (ADR 0067) remains the place where symbolic reasoning is
 used, for tool reachability; the two analyses stay separate and each keeps its
 own trust story.
+
+**9. Facts only the operator knows (amendment, 2026-12-26).** With servers that
+are called with the caller's token (`forwardAuthToken`) the inventory at startup
+is empty, so every tool counted as egress; approvals a tool's own server asks for
+were invisible; and a memory write had no release at all. Three fields of the
+policy section `informationFlow` supply these facts. They are part of
+`policyDigest`, and a proof that relies on one names it in `assumptions` or in
+`declassifiedBy`.
+
+- `toolAnnotations`: annotations per exact `server/tool` id. A tool the runtime
+  listed itself keeps its listed annotations. When a tool declared read-only is
+  called and its server does not report it as read-only, the call is refused
+  under `enforce` and logged under `warn`.
+- `externalApprovals`: exact ids of tools whose own server asks a human. The
+  runtime cannot verify this; the proof says that the operator vouches for it.
+  Calls the runtime makes itself (`ungated`) are not released.
+- `userMemory`: data classes that may be written to the memory of the user the
+  flow runs for. This applies only to `assistant-learn`, which writes nothing
+  without a resolved user. The proof covers one flow: what one flow stores,
+  another flow of the same user can recall.
+
+Wildcards are rejected: a pattern would also cover a tool added later.
 
 ## Consequences
 

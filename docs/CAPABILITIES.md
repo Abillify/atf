@@ -960,7 +960,11 @@ provider.
   and execution admission refuses any other violating definition (canary and A/B versions,
   Studio test runs). The proof covers every model a flow node can call, including the
   deployment's default and fallback models; models that run next to the flow (input guardrail,
-  groundedness judge, memory extraction, image description) are outside it. `GET /admin/flows/:id/ifc-proof` serves the current proof,
+  groundedness judge, memory extraction, image description) are outside it. Three optional fields of
+  `informationFlow` tell the proof what the runtime cannot see: `toolAnnotations` (tools of servers
+  called with the caller's token, checked against the server on each call), `externalApprovals`
+  (tools whose own server asks for approval) and `userMemory` (data classes a flow may store in the
+  memory of its user). `GET /admin/flows/:id/ifc-proof` serves the current proof,
   signed with the evidence key when configured; the Control flows page shows it. The analysis
   costs well under a millisecond per flow ([BENCHMARKS.md](BENCHMARKS.md#results-static-information-flow-analysis)).
 - **Observe first (experimental).** `"mode": "observe"` in `tool-authz.json` evaluates the policy

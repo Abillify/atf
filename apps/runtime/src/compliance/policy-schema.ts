@@ -150,6 +150,22 @@ const ModelRuleSchema = z.object({
  * analyzer then applies the D-17 defaults and `enforcement: off`, and flow
  * loading behaves exactly as before this field existed.
  */
+/** `server/tool` without wildcards. */
+const ExactToolIdSchema = z
+  .string()
+  .regex(
+    /^[^/\s*?]+\/[^\s*?]+$/,
+    "must be an exact `server/tool` id without wildcards",
+  );
+
+const DeclaredToolAnnotationsSchema = z
+  .object({
+    readOnlyHint: z.boolean(),
+    destructiveHint: z.boolean().optional(),
+    openWorldHint: z.boolean().optional(),
+  })
+  .strict();
+
 const InformationFlowSchema = z
   .object({
     /**
@@ -167,6 +183,28 @@ const InformationFlowSchema = z
     collections: z
       .record(z.string().min(1), z.array(DataClassSchema))
       .optional(),
+    /**
+     * Behaviour of tools the runtime cannot list at startup, keyed by the
+     * exact `server/tool` id (no wildcards: a pattern would also cover a tool
+     * added later). Meant for servers called with the caller's token
+     * (`forwardAuthToken`). A tool the runtime did list keeps its listed
+     * annotations. Checked against the server's own annotations on each call.
+     */
+    toolAnnotations: z
+      .record(ExactToolIdSchema, DeclaredToolAnnotationsSchema)
+      .optional(),
+    /**
+     * Exact `server/tool` ids whose own server asks a human before it acts
+     * (e.g. an ATF Gate rule with `effect: approval`). Counts as a release
+     * like a local approval. The operator vouches for it: the runtime cannot
+     * see the server's rules.
+     */
+    externalApprovals: z.array(ExactToolIdSchema).optional(),
+    /**
+     * Data classes a flow may write to the memory of the user it runs for.
+     * Does not cover writes that are not bound to one user.
+     */
+    userMemory: z.array(DataClassSchema).optional(),
     /**
      * When flow definitions are loaded: `off` = no analysis, `warn` = log
      * violations, `enforce` = refuse to register a violating flow
