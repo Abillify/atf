@@ -106,6 +106,11 @@ export interface LlmAttemptState {
   outputAborted: boolean;
   repScanAt: number;
   finalAnswerOnly: boolean;
+  /**
+   * The model wrote a tool call as text although none was offered: replay the
+   * tool history of the next answer-only rounds as plain text.
+   */
+  plainToolHistory: boolean;
   retryGuidance: ModelMessage | undefined;
   retryContinuation: ModelMessage[] | undefined;
   lastErrMsg: string;

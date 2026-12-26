@@ -15,7 +15,8 @@
  *   OpenAI-compatible local servers) and `@ai-sdk/azure` send the tool list
  *   even under `toolChoice: "none"`, and local models keep "calling" listed
  *   tools as plain text. The definitions are removed (`activeTools: []`);
- *   these APIs accept tool messages without tool definitions.
+ *   these APIs accept tool messages without tool definitions. When a local
+ *   model still writes a call as text, the retry gets the text form below.
  * - `@ai-sdk/google` sends the declarations with `functionCallingConfig`
  *   mode `NONE`, so the tools stay declared and calls are disabled.
  * - `@ai-sdk/anthropic` drops `tools` under `toolChoice: "none"` (the SDK

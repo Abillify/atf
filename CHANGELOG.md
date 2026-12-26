@@ -18,6 +18,12 @@ releases:
 
 ## [Unreleased]
 
+### Fixed
+
+- **Runtime**: when a model writes a tool call as text in a round that offers no tools, the retry now receives the tool
+  history as plain text. Before, every retry replayed the same native exchange, a local model could repeat the text call
+  on every attempt, and the node then fell back to the next model and ran its tools again.
+
 ## [0.47.2] - 2026-12-26
 
 ### Compatible with
