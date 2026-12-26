@@ -855,3 +855,39 @@ describe("POST /v1/chat/completions — SSE streaming", () => {
     expect(parsed.object).toBe("chat.completion");
   });
 });
+
+describe("POST /v1/chat/completions — assistant tool call without content", () => {
+  it("hands content null and a missing content to the engine as empty text", async () => {
+    let seen: ChatMessage[] = [];
+    const app = buildApp(
+      mockRegistry(),
+      mockEngine({
+        onChunk: async (_send, done, _flowId, messages) => {
+          seen = messages;
+          await done({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 });
+        },
+      }),
+    );
+    const call = (id: string) => ({
+      id,
+      type: "function",
+      function: { name: "lookup", arguments: "{}" },
+    });
+    await app.request("/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "mock-flow",
+        messages: [
+          { role: "user", content: "Hi" },
+          { role: "assistant", content: null, tool_calls: [call("c1")] },
+          { role: "tool", tool_call_id: "c1", content: "ok" },
+          { role: "assistant", tool_calls: [call("c2")] },
+          { role: "tool", tool_call_id: "c2", content: "ok" },
+        ],
+      }),
+    });
+    expect(seen.map((message) => message.content)).toEqual(["Hi", "", "ok", "", "ok"]);
+    expect(seen[1]?.tool_calls?.[0]?.id).toBe("c1");
+  });
+});
