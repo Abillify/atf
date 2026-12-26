@@ -18,6 +18,11 @@ releases:
 
 ## [Unreleased]
 
+### Fixed
+
+- **Runtime**: a compliance policy with `extends` lost its `informationFlow` section, so `enforcement: enforce` had no
+  effect. The section is now inherited; a child that has its own replaces it as a whole.
+
 ## [0.46.1] - 2026-12-26
 
 ### Compatible with
