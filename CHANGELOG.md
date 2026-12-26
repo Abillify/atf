@@ -18,6 +18,13 @@ releases:
 
 ## [Unreleased]
 
+### Fixed
+
+- **Runtime**: a turn that called a server tool and then a tool the client executes no longer fails with
+  `AI_MissingToolResultsError`. The runtime took the missing text for a missing answer, sent the client the same call
+  again and repeated this on every model candidate. The client call now ends the turn, and a retry no longer replays
+  calls that have no result.
+
 ## [0.47.0] - 2026-12-26
 
 ### Compatible with

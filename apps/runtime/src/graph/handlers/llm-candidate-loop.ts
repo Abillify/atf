@@ -24,6 +24,7 @@ import {
   sanitizeToolCallModelMessages,
   sanitizeToolResultModelMessages,
 } from "../message-mapping.js";
+import { removeOrphanedToolCalls } from "../exec-messages.js";
 import { applyToolResultBudget } from "../tool-result-budget.js";
 import {
   clampMaxOutputTokens,
@@ -199,6 +200,7 @@ export async function runCandidateLoop(
     stepLookahead: undefined,
     visibleTextLengthAtLastToolResult: undefined,
     lastToolResultForRetry: undefined,
+    openClientToolCalls: new Set(),
     preambleBuf: "",
     preambleResolved: false,
     preambleStartedAt: 0,
@@ -1009,6 +1011,7 @@ export async function runCandidateLoop(
       // model step cannot silently complete the node with a stale preamble.
       st.visibleTextLengthAtLastToolResult = undefined;
       st.lastToolResultForRetry = undefined;
+      st.openClientToolCalls.clear();
       st.preambleBuf = "";
       // Bounded lookahead for the preamble: text before a tool call is
       // ambiguous (narration vs. the direct answer), so we hold it back
@@ -1417,11 +1420,14 @@ export async function runCandidateLoop(
             if (callsTool) break;
             exchange.pop();
           }
-          if (exchange.length === 0) return false;
+          // A client-executed call has no result in this request. Replaying it
+          // would fail the retry with AI_MissingToolResultsError.
+          const answered = removeOrphanedToolCalls(exchange).messages;
+          if (!answered.some((message) => message.role === "tool")) return false;
           const modelFacing = applyToolResultBudget(
             sanitizeToolResultModelMessages(
               sanitizeToolCallModelMessages(
-                sanitizeReasoningSentinelModelMessages(exchange),
+                sanitizeReasoningSentinelModelMessages(answered),
               ),
             ),
             toolResultBudget,

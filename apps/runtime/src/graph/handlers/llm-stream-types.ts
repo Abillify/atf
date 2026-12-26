@@ -97,6 +97,8 @@ export interface LlmAttemptState {
   stepLookahead: string | undefined;
   visibleTextLengthAtLastToolResult: number | undefined;
   lastToolResultForRetry: unknown;
+  /** Client-executed calls of this attempt that have no result yet. */
+  openClientToolCalls: Set<string>;
   preambleBuf: string;
   preambleResolved: boolean;
   preambleStartedAt: number;
