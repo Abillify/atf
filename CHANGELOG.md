@@ -26,6 +26,9 @@ releases:
 
 ### Fixed
 
+- **Runtime**: an answer no longer waits for memory auto-capture (`MEMORY_AUTO_CAPTURE`). Extracting facts is a model
+  call of its own; it held back every non-streaming response and kept every stream open until it was done. It now runs
+  after the answer, and a graceful shutdown waits up to 5 s for running captures.
 - **Search**: a lookup that the caller repeats after a timeout no longer fails at once with `INVOCATION_IN_FLIGHT`. The
   repeat waits for the attempt that is still running and returns its result; after a failed attempt it runs again.
   Mutating tools still answer with the conflict.
