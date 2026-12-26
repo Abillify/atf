@@ -259,6 +259,16 @@ object restores the old behaviour. PostgreSQL and the other databases are not af
 `bun run atf-doctor --service runtime --env-file <file>` reports all of this before the upgrade when
 `FLOWS_DIR` is readable from where you run it.
 
+## 0.46 → 0.47: an inherited information-flow policy takes effect
+
+Only for a compliance policy that uses `extends`. Until 0.46.1 the merge dropped the `informationFlow`
+section, so `enforcement: enforce` in such a policy did nothing. From 0.47.0 it applies, and flows with
+a violation no longer load. Before the upgrade, run `bun run scripts/cli.ts flows prove-flow <flowId>`
+in `apps/runtime`, or set `enforcement: warn` first.
+
+If you use the new fields `toolAnnotations`, `externalApprovals` or `userMemory`, upgrade the Runtime
+before you change the policy: 0.46.1 rejects a policy that contains them, and then no policy applies.
+
 ## Upgrading to 0.43: the deprecated options are removed
 
 Every option listed as deprecated is removed. A service that still finds one of the settings below
