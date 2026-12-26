@@ -18,6 +18,14 @@ releases:
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-26
+
+### Compatible with
+
+This release runs beside ATF services on `0.47.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
 ### Added
 
 - **Runtime**: three fields in `informationFlow` of the compliance policy tell the static information-flow proof what
