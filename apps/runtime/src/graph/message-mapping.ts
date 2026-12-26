@@ -102,8 +102,9 @@ export function chatMessageToBaseMessage(
     return buildMessage(msg.role, content, msg);
   }
 
-  // Multimodal content — validate + decode via content-processor
-  const { processed, errors } = processContentBlocks(msg.content);
+  // Multimodal content — validate + decode via content-processor. Untyped
+  // callers may pass null (OpenAI: an assistant turn with only tool calls).
+  const { processed, errors } = processContentBlocks(msg.content ?? []);
   if (onContentError) {
     for (const err of errors) onContentError(err);
   }

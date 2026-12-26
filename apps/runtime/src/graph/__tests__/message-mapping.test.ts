@@ -540,3 +540,19 @@ describe("toolFailureClassFromContent", () => {
     expect(JSON.stringify(cls)).not.toContain("granularity");
   });
 });
+
+describe("chatMessageToBaseMessage — message without content", () => {
+  for (const content of [null, undefined]) {
+    test(`assistant tool call with content ${String(content)} keeps the call`, () => {
+      const mapped = chatMessageToBaseMessage({
+        role: "assistant",
+        content,
+        tool_calls: [
+          { id: "c1", type: "function", function: { name: "lookup", arguments: '{"id":7}' } },
+        ],
+      } as unknown as ChatMessage) as AIMessage;
+      expect(mapped.content).toBe("");
+      expect(mapped.tool_calls).toMatchObject([{ id: "c1", name: "lookup", args: { id: 7 } }]);
+    });
+  }
+});

@@ -208,6 +208,7 @@ export async function runCandidateLoop(
     outputAborted: false,
     repScanAt: 0,
     finalAnswerOnly: false,
+    plainToolHistory: false,
     retryGuidance: undefined,
     retryContinuation: undefined,
     lastErrMsg: "LLM provider request failed.",
@@ -376,6 +377,7 @@ export async function runCandidateLoop(
     // only answer: prepareStep offers no tools and the attempt is limited
     // to a single step. Sticky for this candidate.
     st.finalAnswerOnly = false;
+    st.plainToolHistory = false;
     // How answer-only rounds keep tools out on this candidate's wire protocol
     // (strip / declare with NONE / tool history as text). See
     // answer-only-tools.ts for the per-SDK reasoning.
@@ -599,7 +601,11 @@ export async function runCandidateLoop(
           }
         }
         const answerOnlyStep = st.finalAnswerOnly || toolBudgetExhausted;
-        if (answerOnlyStep && answerOnlyMode === "text") {
+        if (
+          answerOnlyStep &&
+          (answerOnlyMode === "text" ||
+            (answerOnlyMode === "strip" && st.plainToolHistory))
+        ) {
           // Runs after sanitization, DLP-effective arguments and the
           // tool-result budget above, so the text carries exactly what the
           // structured blocks would have carried.

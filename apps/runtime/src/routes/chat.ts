@@ -189,6 +189,14 @@ export function createChatRouter(
       );
     }
 
+    // OpenAI allows `content: null` (or no content) on an assistant message
+    // that only carries tool calls; everything downstream expects text or parts.
+    for (const message of request.messages) {
+      if (message !== null && typeof message === "object") {
+        message.content ??= "";
+      }
+    }
+
     // Reassigned when an external guardrail provider redacts the input
     // (T14.9) — all downstream consumers must see the redacted copy.
     let messages = request.messages;

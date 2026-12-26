@@ -316,7 +316,13 @@ describe("LLM node — tool-loop robustness", () => {
     expect(r.calls[2]?.tools).toEqual([]);
     const retry = r.calls[3];
     expect(retry?.tools).toEqual([]);
-    expect(promptHasToolResult(retry?.prompt ?? [])).toBe(true);
+    // The retry sees the evidence as plain text: a native tool exchange would
+    // invite the same text call again.
+    expect(promptHasToolResult(r.calls[2]?.prompt ?? [])).toBe(true);
+    expect(retry?.prompt.some((message) => message.role === "tool")).toBe(false);
+    expect(JSON.stringify(retry?.prompt)).not.toContain('"tool-call"');
+    expect(JSON.stringify(retry?.prompt)).toContain("[Recorded tool result base__datetime");
+    expect(JSON.stringify(retry?.prompt)).toContain(TOOL_OUTPUT);
     // The rejected template text is not replayed to the model.
     expect(JSON.stringify(retry?.prompt)).not.toContain("<function=");
     expect(r.content).toBe(ANSWER);
@@ -422,7 +428,9 @@ describe("LLM node — tool-loop robustness", () => {
     expect(r.calls).toHaveLength(4);
     expect(r.calls[2]?.tools).toEqual([]);
     expect(r.calls[3]?.tools).toEqual([]);
-    expect(promptHasToolResult(r.calls[3]?.prompt ?? [])).toBe(true);
+    // The evidence is kept, but as plain text (see the final-round test above).
+    expect(r.calls[3]?.prompt.some((message) => message.role === "tool")).toBe(false);
+    expect(JSON.stringify(r.calls[3]?.prompt)).toContain(TOOL_OUTPUT);
     expect(r.content).not.toContain("<tool_call");
     expect(r.content).not.toContain("<function=");
     expect(r.content).toBe(ANSWER);

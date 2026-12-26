@@ -247,6 +247,10 @@ export async function postprocessAttempt(
             "in prose.",
         };
         st.finalAnswerOnly = true;
+        // Replaying the same native tool exchange can yield the same text call
+        // on every retry. As plain text the history holds no native call the
+        // model could continue.
+        st.plainToolHistory = true;
         streamParams.toolChoice = "none" as const;
       }
       runtime.onNodeDiagnostic?.(node.id, {
