@@ -24,7 +24,7 @@ export interface IfcProofSinkEntry {
   reachingClasses: DataClass[];
   status: IfcSinkStatus;
   /** Set when `status === "declassified"`. */
-  declassifiedBy?: { kind: "approval" | "pii-vault"; ref: string };
+  declassifiedBy?: { kind: "approval" | "pii-vault" | "user-memory"; ref: string };
   /**
    * Shortest witness path from a source carrying a reaching class to this
    * sink, e.g. `["input", "node:retrieve", "edge:retrieve->answer",
@@ -96,7 +96,7 @@ export const IfcProofSchema = z
           status: z.enum(["allowed", "declassified", "violated"]),
           declassifiedBy: z
             .object({
-              kind: z.enum(["approval", "pii-vault"]),
+              kind: z.enum(["approval", "pii-vault", "user-memory"]),
               ref: z.string().min(1),
             })
             .strict()

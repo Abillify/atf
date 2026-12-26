@@ -28,6 +28,8 @@ import {
 import { createLlmProvider } from "../graph/llm-factory.js";
 import type { ScannableTool } from "../graph/approval-rule-scan.js";
 import type { ToolAnnotations } from "../mcp/wrapper/schema.js";
+import { declaredToolMismatch } from "../compliance/ifc/declared-tools.js";
+import type { CompliancePolicy } from "../compliance/policy-schema.js";
 
 export interface McpResult {
   mcpWrapper: McpWrapperService;
@@ -46,7 +48,13 @@ export interface McpResult {
 export async function buildMcp(
   config: AppConfig,
   logger: Logger,
+  options: {
+    /** The policy in force when a tool is called; it loads after MCP and can reload. */
+    compliancePolicy?: () => CompliancePolicy | undefined;
+  } = {},
 ): Promise<McpResult> {
+  /** Tools already reported, so a busy tool does not flood the log. */
+  const reportedMismatches = new Set<string>();
   const mcpWrapper: McpWrapperService = createMcpWrapper({
     logger,
     schemaCompatibilityMode: config.mcpSchemaCompatibilityMode ?? "report",
@@ -58,6 +66,23 @@ export async function buildMcp(
         breaking: diff.breaking,
         unknown: diff.unknown,
       });
+    },
+    checkToolAnnotations: (toolId, annotations) => {
+      const mismatch = declaredToolMismatch(
+        options.compliancePolicy?.(),
+        toolId,
+        annotations,
+      );
+      if (mismatch === undefined) return;
+      if (!reportedMismatches.has(toolId)) {
+        reportedMismatches.add(toolId);
+        logger.warn("Declared tool annotations do not match the server", {
+          tool: toolId,
+          refused: mismatch.refuse,
+          reason: mismatch.message,
+        });
+      }
+      if (mismatch.refuse) throw new Error(`${mismatch.message} The call was refused.`);
     },
   });
   const knownToolIds = new Set<string>();

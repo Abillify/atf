@@ -672,7 +672,9 @@ if (import.meta.main) {
 
   // 8. MCP
   const { mcpWrapper, knownToolIds, toolGroupSummarizer, toolInventory } =
-    await buildMcp(config, logger);
+    await buildMcp(config, logger, {
+      compliancePolicy: () => compliancePolicyLoaderRef?.policy,
+    });
   // The IFC gate analyses against the inventory MCP actually loaded — the
   // same list the runtime can call, not the list a flow file names.
   ifcToolInventory = toolInventory;

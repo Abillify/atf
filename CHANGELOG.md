@@ -18,6 +18,21 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Runtime**: three fields in `informationFlow` of the compliance policy tell the static information-flow proof what
+  the runtime cannot see (ADR 0077 §9). `toolAnnotations` describes tools of servers that are called with the caller's
+  token; until now each of them counted as an outflow. `externalApprovals` names tools whose own server asks for
+  approval. `userMemory` lists the data classes a flow may store in the memory of its user. Without these fields
+  nothing changes.
+- **Runtime**: a tool that `toolAnnotations` declares read-only is compared with what its server reports on each call.
+  A mismatch is refused under `enforce` and logged under `warn`.
+
+### Changed
+
+- **Runtime**: a proof that relies on `userMemory` carries the new release kind `user-memory`. `atf-verify` up to 0.46.1
+  rejects such a proof as malformed; verify it with this release.
+
 ### Fixed
 
 - **Runtime**: a compliance policy with `extends` lost its `informationFlow` section, so `enforcement: enforce` had no

@@ -159,6 +159,9 @@ function mkWrapper(
     onSchemaCompatibility?: (report: SchemaCompatibilityReport) => void;
     maxTokenClientsPerServer?: number;
     fetchFn?: typeof fetch;
+    checkToolAnnotations?: NonNullable<
+      Parameters<typeof createMcpWrapper>[0]
+    >["checkToolAnnotations"];
   } = {},
 ): ReturnType<typeof createMcpWrapper> {
   return createMcpWrapper({ clientFactory, ...options });
@@ -1232,6 +1235,33 @@ describe("callTool", () => {
     await w.callTool("srv", "read", {}, ctx);
     await w.callTool("srv", "write", {}, mkCtx());
     expect(calls).toBe(2);
+  });
+
+  test("a rejecting checkToolAnnotations keeps the call from going out", async () => {
+    behavior.listTools = async () => ({
+      tools: [
+        { ...defaultTool("write"), annotations: { readOnlyHint: false } },
+        { ...defaultTool("read"), annotations: { readOnlyHint: true } },
+      ],
+    });
+    let calls = 0;
+    behavior.callTool = async () => {
+      calls += 1;
+      return { content: "ok" };
+    };
+    const seen: string[] = [];
+    const w = mkWrapper({
+      checkToolAnnotations: (toolId, annotations) => {
+        seen.push(toolId);
+        if (annotations?.readOnlyHint !== true) throw new Error("not read-only");
+      },
+    });
+    await w.connect(mkConfig({ name: "srv" }));
+    await expect(w.callTool("srv", "write", {}, mkCtx())).rejects.toThrow(/not read-only/);
+    expect(calls).toBe(0);
+    await w.callTool("srv", "read", {}, mkCtx());
+    expect(calls).toBe(1);
+    expect(seen).toEqual(["srv/write", "srv/read"]);
   });
 
   test("throws when the SSO token is missing", async () => {

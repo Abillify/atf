@@ -82,6 +82,8 @@ export interface IfcGraphSink {
   sink: IfcSink;
   /** Called by the runtime outside the approval gate: no approval releases it. */
   ungated?: true;
+  /** A memory write the runtime binds to the user the flow runs for. */
+  userScoped?: true;
 }
 
 /** A node in the normalised graph (analysis only needs id + type). */
@@ -307,7 +309,12 @@ export function buildIfcGraph(
       });
     }
     if (node.type === "assistant-learn") {
-      sinks.push({ nodeId: node.id, sink: { kind: "memory", ref: node.id } });
+      // The handler writes nothing without a resolved (tenant, user, assistant).
+      sinks.push({
+        nodeId: node.id,
+        sink: { kind: "memory", ref: node.id },
+        userScoped: true,
+      });
     }
   }
   sinks.sort(
