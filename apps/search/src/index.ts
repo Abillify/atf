@@ -64,7 +64,7 @@ import {
   createRerankerClient,
 } from "./reranker-client.js";
 import { createSparseEmbeddingClient } from "./sparse-embedding-client.js";
-import { createHydeClient } from "./hyde-client.js";
+import { createBudgetedHydeClient, createHydeClient } from "./hyde-client.js";
 import { createDecomposeClient } from "./decompose-client.js";
 import { createSummaryClient } from "./summary-client.js";
 import {
@@ -609,7 +609,7 @@ export function createApp(
         })
       : null;
 
-  const hydeClient =
+  const baseHydeClient =
     config.hydeModel && hydeBreaker
       ? createHydeClient({
           url: config.hydeUrl,
@@ -625,6 +625,10 @@ export function createApp(
           outputTokenCost: config.hydeOutputTokenCost,
         })
       : null;
+  const hydeClient =
+    baseHydeClient && config.hydeTimeBudgetMs !== null
+      ? createBudgetedHydeClient(baseHydeClient, config.hydeTimeBudgetMs)
+      : baseHydeClient;
 
   // Optional model-based question decomposition for retrieve_for_answer;
   // null keeps the rule-based split. The cache TTL follows the HyDE knob.

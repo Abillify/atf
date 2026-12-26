@@ -118,6 +118,10 @@ import { registerCatalogTools } from "./mcp-catalog.js";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
+/** How long a repeated lookup waits for the attempt that is still running. */
+const IN_FLIGHT_LOOKUP_WAIT_MS = 30_000;
+const IN_FLIGHT_LOOKUP_POLL_MS = 100;
+
 /**
  * Behaviour hints every Search tool declares. Clients act on them: the Runtime
  * retries only read-only or idempotent tools and lets only `readOnlyHint` tools
@@ -401,8 +405,35 @@ function buildMcpServer(opts: McpHandlerOptions): McpServer {
         args,
         envelope.executionId,
       );
-      const claim = await invocationLedger.claim(scope, key, fingerprint);
+      let claim = await invocationLedger.claim(scope, key, fingerprint);
+      // A caller that timed out repeats the call under the same invocation id
+      // while the first attempt is still working. A lookup has no side effect
+      // to protect, so the repeat waits for that result instead of being
+      // refused; mutating tools keep the conflict answer below.
+      const readOnly = SEARCH_TOOL_ANNOTATIONS[tool]?.readOnlyHint === true;
+      if (readOnly) {
+        const signal = (extra as { signal?: AbortSignal } | undefined)?.signal;
+        const deadline = Date.now() + IN_FLIGHT_LOOKUP_WAIT_MS;
+        while (
+          claim.kind === "in_flight" &&
+          Date.now() < deadline &&
+          signal?.aborted !== true
+        ) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, IN_FLIGHT_LOOKUP_POLL_MS),
+          );
+          claim = await invocationLedger.claim(scope, key, fingerprint);
+        }
+      }
       if (claim.kind === "replay") return claim.record.result;
+      // The first attempt failed, or its process died before settling the
+      // record: run the lookup again, outside the already settled record.
+      if (
+        readOnly &&
+        (claim.kind === "terminal" || claim.kind === "in_flight")
+      ) {
+        return handler(args, extra);
+      }
       if (claim.kind !== "claimed") {
         const code =
           claim.kind === "mismatch"

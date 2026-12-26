@@ -30,6 +30,7 @@ describe("vectorsearch real MCP transaction _meta contract", () => {
   let client: Client;
   let closeHandlers: () => void;
   const deleteDocument = vi.fn(async () => ({ ok: true, result: { deleted: 1 } }));
+  const listCollections = vi.fn(async (): Promise<unknown> => ({ ok: true, result: [] }));
 
   beforeAll(async () => {
     const handlers = createMcpHandlers({
@@ -37,6 +38,7 @@ describe("vectorsearch real MCP transaction _meta contract", () => {
       postgresClient: {
         getCollectionAcl: vi.fn(async () => ({ ok: true, result: { allowedUsers: ["alice"], allowedGroups: [] } })),
         delete: deleteDocument,
+        listCollections,
       }, sparseClient: null, queryCache: null, logger,
       transactionConfig: { enforcement: "required", secret, issuer: "orchestrator", audience: "vectorsearch", clockToleranceSeconds: 0, maxTtlSeconds: 300 },
       authzEnforcement: "off",
@@ -86,6 +88,45 @@ describe("vectorsearch real MCP transaction _meta contract", () => {
     const first = await client.callTool(request);
     const second = await client.callTool(request);
     expect(first).toEqual(second);
+    expect(deleteDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets a repeated lookup wait for the attempt that is still running", async () => {
+    listCollections.mockClear();
+    let finish: (value: unknown) => void = () => undefined;
+    listCollections.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const call = { name: "list_collections", arguments: {}, _meta: { "transaction/token": await issue("alice", "lookup-in-flight") } };
+    const first = client.callTool(call);
+    await vi.waitFor(() => expect(listCollections).toHaveBeenCalledTimes(1));
+    const second = client.callTool(call);
+    setTimeout(() => finish({ ok: true, result: [] }), 250);
+    const [a, b] = await Promise.all([first, second]);
+    expect(a.isError ?? false).toBe(false);
+    expect(b).toEqual(a);
+    expect(listCollections).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs a lookup again after its first attempt failed", async () => {
+    listCollections.mockClear();
+    listCollections.mockResolvedValueOnce({ ok: false, error: { message: "db down" } });
+    const call = { name: "list_collections", arguments: {}, _meta: { "transaction/token": await issue("alice", "lookup-failed") } };
+    expect((await client.callTool(call)).isError).toBe(true);
+    expect((await client.callTool(call)).isError ?? false).toBe(false);
+    expect(listCollections).toHaveBeenCalledTimes(2);
+  });
+
+  it("still refuses a repeated write while the first attempt runs", async () => {
+    deleteDocument.mockClear();
+    let finish: (value: { ok: boolean; result: { deleted: number } }) => void = () => undefined;
+    deleteDocument.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const call = { name: "delete_document", arguments: { reference: "doc-slow" }, _meta: { "transaction/token": await issue("alice", "delete-in-flight", ["delete"]) } };
+    const first = client.callTool(call);
+    await vi.waitFor(() => expect(deleteDocument).toHaveBeenCalledTimes(1));
+    const second = await client.callTool(call);
+    finish({ ok: true, result: { deleted: 1 } });
+    await first;
+    expect(second.isError).toBe(true);
+    expect((second.content as Array<{ text: string }>)[0].text).toContain("INVOCATION_IN_FLIGHT");
     expect(deleteDocument).toHaveBeenCalledTimes(1);
   });
 

@@ -528,7 +528,12 @@ export interface RetrievalPipelineResult {
  */
 export interface HydeStageOutcome {
 	applied: boolean;
-	fallbackReason: "not-requested" | "unavailable" | "failed" | null;
+	fallbackReason:
+		| "not-requested"
+		| "unavailable"
+		| "failed"
+		| "budget-exceeded"
+		| null;
 }
 
 /**
@@ -561,7 +566,10 @@ export async function runRetrievalPipeline(
 			embedText = hydeRes.result;
 			hyde.applied = true;
 		} else {
-			hyde.fallbackReason = "failed";
+			hyde.fallbackReason =
+				hydeRes.error.code === "HYDE_BUDGET_EXCEEDED"
+					? "budget-exceeded"
+					: "failed";
 			logger.warn(
 				{ error: hydeRes.error },
 				"HyDE expansion failed; falling back to the query text",

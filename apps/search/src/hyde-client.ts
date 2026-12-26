@@ -58,7 +58,8 @@ export interface HydeError {
     | "HYDE_UNREACHABLE"
     | "HYDE_HTTP_ERROR"
     | "HYDE_INVALID_RESPONSE"
-    | "HYDE_TIMEOUT";
+    | "HYDE_TIMEOUT"
+    | "HYDE_BUDGET_EXCEEDED";
   message: string;
   cause?: unknown;
 }
@@ -85,6 +86,41 @@ export interface HydeClient {
 const DEFAULT_SYSTEM_PROMPT =
   "Write a short document (2–4 sentences) that directly answers the following query. " +
   "Be factual and precise. Do not include the question itself.";
+
+/**
+ * Bounds how long a search waits for its HyDE expansion. Past the budget the
+ * call resolves with `HYDE_BUDGET_EXCEEDED` and the pipeline embeds the query
+ * itself. The generation is not cancelled: wrapped around the caching client
+ * it still fills the cache, so a repeat of the query gets the expansion.
+ */
+export function createBudgetedHydeClient(
+  inner: HydeClient,
+  budgetMs: number,
+): HydeClient {
+  return {
+    async expand(query: string, scopeKey?: string): Promise<HydeResponse> {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const budget = new Promise<HydeResponse>((resolve) => {
+        timer = setTimeout(
+          () =>
+            resolve({
+              ok: false,
+              error: {
+                code: "HYDE_BUDGET_EXCEEDED",
+                message: `HyDE expansion exceeded its ${budgetMs} ms time budget`,
+              },
+            }),
+          budgetMs,
+        );
+      });
+      try {
+        return await Promise.race([inner.expand(query, scopeKey), budget]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  };
+}
 
 export function createHydeClient(config: HydeClientConfig): HydeClient {
   const {
