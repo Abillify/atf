@@ -18,6 +18,14 @@ releases:
 
 ## [Unreleased]
 
+## [0.46.1] - 2026-12-26
+
+### Compatible with
+
+This release runs beside ATF services on `0.46.x` only: before 1.0.0 the window is the
+same minor ([ADR 0066](docs/adr/0066-service-compatibility-window.md)). Contract wire
+versions and the per-pair verdicts are in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
 ### Changed
 
 - **Docs**: [STABILITY.md](docs/STABILITY.md) decides what 1.0.0 covers. Of the 52 experimental features, seven are
