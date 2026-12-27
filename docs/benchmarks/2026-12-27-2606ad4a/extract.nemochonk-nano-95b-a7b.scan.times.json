@@ -1,0 +1,104 @@
+[
+  {
+    "id": "dsfa-vorlage",
+    "status": "completed",
+    "seconds": 37.338,
+    "pages": 4
+  },
+  {
+    "id": "operations-tco",
+    "status": "completed",
+    "seconds": 60.715,
+    "pages": 5
+  },
+  {
+    "id": "eu-ai-act",
+    "status": "completed",
+    "seconds": 47.43,
+    "pages": 4
+  },
+  {
+    "id": "backup-restore",
+    "status": "completed",
+    "seconds": 23.25,
+    "pages": 3
+  },
+  {
+    "id": "stability",
+    "status": "completed",
+    "seconds": 22.216,
+    "pages": 3
+  },
+  {
+    "id": "anforderungen",
+    "status": "completed",
+    "seconds": 10.103,
+    "pages": 2
+  },
+  {
+    "id": "schnittstellen",
+    "status": "completed",
+    "seconds": 7.072,
+    "pages": 1
+  },
+  {
+    "id": "betriebshandbuch",
+    "status": "completed",
+    "seconds": 9.085,
+    "pages": 2
+  },
+  {
+    "id": "urlaub",
+    "status": "completed",
+    "seconds": 18.125,
+    "pages": 1,
+    "process": {
+      "nodeRecall": 1,
+      "edgeRecall": 1,
+      "expectedNodes": 6,
+      "recoveredNodes": 6,
+      "expectedEdges": 6,
+      "recoveredEdges": 6
+    },
+    "producedNodes": 6,
+    "producedEdges": 6
+  },
+  {
+    "id": "rechnung",
+    "status": "completed",
+    "seconds": 19.143,
+    "pages": 1,
+    "process": {
+      "nodeRecall": 1,
+      "edgeRecall": 1,
+      "expectedNodes": 8,
+      "recoveredNodes": 8,
+      "expectedEdges": 8,
+      "recoveredEdges": 8
+    },
+    "producedNodes": 8,
+    "producedEdges": 8
+  },
+  {
+    "id": "stoerung",
+    "status": "completed",
+    "seconds": 21.174,
+    "pages": 1,
+    "process": {
+      "nodeRecall": 1,
+      "edgeRecall": 1,
+      "expectedNodes": 8,
+      "recoveredNodes": 8,
+      "expectedEdges": 8,
+      "recoveredEdges": 8
+    },
+    "producedNodes": 8,
+    "producedEdges": 8
+  },
+  {
+    "id": "bdsg",
+    "status": "completed",
+    "seconds": 110.153,
+    "pages": 8
+  }
+]

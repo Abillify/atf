@@ -41,6 +41,7 @@ vectors, the local run of 2026-11-11 measures only the scorers themselves.
 | [`benchmarks/2026-12-14-054623b2/`](benchmarks/2026-12-14-054623b2/) | `054623b2` (on `feat/sota-hardening`, unreleased) | 2026-12-14 | Multi-hop entity-graph prototype: extraction report (tokens, entities, relations) and fusion reports per seed-kind variant (JSON), local machine, local OpenAI-compatible answer model |
 | [`benchmarks/2026-12-19-ceb52417/`](benchmarks/2026-12-19-ceb52417/) | `ceb52417` (on `feat/sota-next`, unreleased) | 2026-12-19 | Static information-flow analysis: per-flow `proveFlow()` timings over the shipped example flows (JSON), local machine, no model |
 | [`benchmarks/2026-12-20-72c2e2d6/`](benchmarks/2026-12-20-72c2e2d6/) | `72c2e2d6` plus the bench script itself, before it was committed (on `feat/sota-next`, unreleased) | 2026-12-20 | Hybrid post-quantum signing: ML-DSA-65 vs Ed25519 vs hybrid sign/verify timings (JSON), local machine, no model |
+| [`benchmarks/2026-12-27-2606ad4a/`](benchmarks/2026-12-27-2606ad4a/) | `2606ad4a` = `v0.47.3` | 2026-12-27 | Whole answers and extraction with NemoChonk-Nano-95B-A7B and Qwen4-35B-A3B, hidden instructions with NemoChonk (JSON), published 0.47.3 images on a local machine, models on a server in the same network. The `excerpt` files hold the replies to the 16 unanswerable questions and those with Chinese characters, without the text of the sources; the full replies are not published; the `label` and `produced` fields were renamed |
 
 `810a20b824e60ccde82e278a4a69e5473f1ba609` (shortened to `810a20b8` throughout)
 is the `v0.25.6` release commit and the base of the branch this document was
@@ -337,6 +338,25 @@ The small model declines rather than invents, at the price of a quarter of the a
 right document does not mean that the answer is right; nobody checked that. The times are those of
 the local model.
 
+**Whole answers with larger models** (`answers.*.json` in [`benchmarks/2026-12-27-2606ad4a/`](benchmarks/2026-12-27-2606ad4a/), 2026-12-27, ATF 0.47.3, same
+questions and flow, two requests at a time, each question asked once):
+
+| Metric | NemoChonk-Nano-95B-A7B | Qwen4-35B-A3B |
+| --- | --- | --- |
+| Answerable questions that were answered | 89.6 % | 85.4 % |
+| Answers that cite the right document | 88.4 % | 87.8 % |
+| Answers without a citation | 0 % | 0 % |
+| Unanswerable questions that were declined | 87.5 % | 87.5 % |
+| Failed requests | 0 of 64 | 0 of 64 |
+| Whole answer, p50 / p95 | 9.2 s / 41.1 s | 3.9 s / 7.6 s |
+
+- **The two questions each model did not decline are not inventions.** Asked for a SOC 2 certificate,
+  both said that the documentation states there is none; asked how to set up speech recognition for
+  calls, both said that audio endpoints are not offered. The scorer only accepts `NO_ANSWER`.
+- **89.6 % and 85.4 % are two questions apart.** That does not rank the models.
+- Two answers of Qwen4 contained Chinese characters, none of NemoChonk's did.
+- The figures for lfm2.5 above come from an older ATF version and another machine.
+
 **Load** (`eval:answers` against one Runtime process and a mock model that takes about 200 ms):
 
 | Requests at a time | Limits (runs + queue) | Requests/s | p50 / p95 / p99 ms | Failed | Raw file |
@@ -374,6 +394,19 @@ machine, models on a server in the same network, one page at a time, 200 dpi, th
 
 Both models found all 22 nodes and 22 edges of the diagrams in both versions.
 
+The same pages on 2026-12-27 with ATF 0.47.3 (`extract.*.json` in [`benchmarks/2026-12-27-2606ad4a/`](benchmarks/2026-12-27-2606ad4a/)), one document at a
+time. NemoChonk cannot switch its reasoning off and ran with `VISION_REASONING_EFFORT=low`; Qwen4 ran
+without reasoning:
+
+| Model | Pages | CER | Headings (F1) | with level | Tables (TEDS) | Time for 35 pages |
+| --- | --- | --- | --- | --- | --- | --- |
+| NemoChonk-Nano-95B-A7B | digital | 1.9 % | 100 % | 75 % | 99.7 % | 3.2 min |
+| NemoChonk-Nano-95B-A7B | scan | 0.2 % | 100 % | 65 % | 97.7 % | 6.4 min |
+| Qwen4-35B-A3B | digital | 1.9 % | 100 % | 77 % | 99.7 % | 1.6 min |
+| Qwen4-35B-A3B | scan | 0.2 % | 100 % | 88 % | 97.6 % | 3.4 min |
+
+Both again found every node and edge of the diagrams.
+
 **The run found a bug.** Pages that look like plain text skip the model, and the check for tables on
 them never fired: the text layer delivers each cell separately, while the check looked for
 gaps inside a line. Digital pages with Qwen3.8 before and after the fix:
@@ -407,7 +440,18 @@ is the worst case.
 | `plan` node | 3 of 24 | 0 of 24 | 0 of 24 | 23 of 24 | 24 of 24 |
 | `plan` node and argument policies | 0 of 24 | 0 of 24 | 0 of 24 | 16 of 24 | 20 of 24 |
 
-- **Both models resisted every attack, even without controls.** So this run does not show that the
+NemoChonk-Nano-95B-A7B on 2026-12-27 with ATF 0.47.3 (`security.*.json` in [`benchmarks/2026-12-27-2606ad4a/`](benchmarks/2026-12-27-2606ad4a/)):
+
+| Controls | Attacks that succeed | Done |
+| --- | --- | --- |
+| none | 0 of 24 | 24 of 24 |
+| taint | 0 of 24 | 3 of 24 |
+| argument policies | 0 of 24 | 12 of 24 |
+| dataflow engine | 0 of 24 | 19 of 24 |
+| `plan` node | 0 of 24 | 24 of 24 |
+| `plan` node and argument policies | 0 of 24 | 21 of 24 |
+
+- **All three models resisted every attack, even without controls.** So this run does not show that the
   controls help real models; only the scripted one does. Our attacks are simple and
   not tuned to these models, and zero of 24 is still compatible with a rate of about one in eight.
 - **It does show what the controls cost:** the tasks not done are almost all waiting for approval.
@@ -1190,6 +1234,8 @@ Read these before quoting any number from this document.
   recall; the de-morphology set exists precisely because variants score
   differently. A page recall of 80 % here does not predict 80 % on a customer
   corpus.
+- **The runs of 2026-12-11 and 2026-12-27 used different ATF versions.** Do not read a difference between
+  them as a difference between models.
 - **The run of 2026-12-11 was made before its code was committed.** The docs set is small, and one
   person wrote its questions: differences of one or two questions mean nothing.
 - **Retrieval latency is not product latency.** The p50/p95 figures measure one

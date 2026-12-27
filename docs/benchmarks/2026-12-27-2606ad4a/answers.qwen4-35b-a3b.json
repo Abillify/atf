@@ -1,0 +1,29 @@
+{
+  "label": "qwen4-35b-a3b",
+  "generated_at": "2026-12-27T22:05:27.629Z",
+  "fixture": "1.0.0+v0.34.0",
+  "model": "docs-qwen",
+  "concurrency": 2,
+  "score": {
+    "asked": 64,
+    "failed": 0,
+    "answeredRate": 0.8541666666666666,
+    "rightSourceRate": 0.8780487804878049,
+    "uncitedRate": 0,
+    "declinedRate": 0.875
+  },
+  "load": {
+    "seconds": 134.00629983299999,
+    "perSecond": 0.47758948705961923,
+    "totalMs": {
+      "p50": 3896.0210000000006,
+      "p95": 7578.253582999998,
+      "p99": 9523.703000000001
+    },
+    "firstTokenMs": {
+      "p50": 2347.0680409999914,
+      "p95": 6057.599000000002
+    },
+    "errors": {}
+  }
+}
