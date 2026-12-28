@@ -666,12 +666,18 @@ jobs:
       - name: cargo audit
         # The ignored zip advisories are justified in
         # apps/outpost-desktop/src-tauri/deny.toml; keep both lists in sync.
+        # RUSTSEC-2026-0724 (zbus 5, denial of service by a local D-Bus peer) is
+        # ignored only here: zbus is built for Linux alone, which deny.toml does
+        # not cover. The fix is in zbus 6.9, and tauri-plugin-notification 2.8.1
+        # still needs zbus 5. Drop the entry once the notification plugin and
+        # the keyring store use zbus >= 6.9, and before a Linux build ships.
         run: >-
           cargo audit --file apps/outpost-desktop/src-tauri/Cargo.lock
           --ignore RUSTSEC-2026-0367
           --ignore RUSTSEC-2026-0368
           --ignore RUSTSEC-2026-0369
           --ignore RUSTSEC-2026-0429
+          --ignore RUSTSEC-2026-0724
 
   # ADR 0067: the symbolic Cedar verifier (tools/cedar-verify) is gated like
   # the Outpost Rust stack (fmt, cargo-deny, cargo audit) and then proves the
