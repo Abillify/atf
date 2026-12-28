@@ -1,0 +1,29 @@
+{
+  "label": "nemochonk-nano-95b-a7b",
+  "generated_at": "2026-12-27T22:03:13.595Z",
+  "fixture": "1.0.0+v0.34.0",
+  "model": "docs-nemo",
+  "concurrency": 2,
+  "score": {
+    "asked": 64,
+    "failed": 0,
+    "answeredRate": 0.8958333333333334,
+    "rightSourceRate": 0.8837209302325582,
+    "uncitedRate": 0,
+    "declinedRate": 0.875
+  },
+  "load": {
+    "seconds": 402.286551833,
+    "perSecond": 0.1590905778689021,
+    "totalMs": {
+      "p50": 9221.838124999998,
+      "p95": 41146.30875,
+      "p99": 52451.87949999998
+    },
+    "firstTokenMs": {
+      "p50": 8643.644082999992,
+      "p95": 39482.49095799998
+    },
+    "errors": {}
+  }
+}

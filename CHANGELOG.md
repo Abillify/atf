@@ -18,6 +18,11 @@ releases:
 
 ## [Unreleased]
 
+### Added
+
+- **Docs**: [BENCHMARKS.md](docs/BENCHMARKS.md) has numbers for NemoChonk-Nano-95B-A7B: whole answers,
+  extraction and hidden instructions, with Qwen4-35B-A3B measured again on the same version.
+
 ## [0.47.3] - 2026-12-27
 
 ### Compatible with

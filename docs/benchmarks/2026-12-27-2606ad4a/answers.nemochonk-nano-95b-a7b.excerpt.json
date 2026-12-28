@@ -1,0 +1,642 @@
+[
+  {
+    "id": "docs-049",
+    "text": "NO_ANSWER",
+    "status": 200,
+    "firstTokenMs": 2580.857458000013,
+    "totalMs": 2731.897708000033,
+    "sources": [
+      {
+        "index": 1,
+        "title": "Total Cost of Ownership (TCO) Guide"
+      },
+      {
+        "index": 2,
+        "title": "Configuration reference"
+      },
+      {
+        "index": 3,
+        "title": "Runbook: Scaling"
+      },
+      {
+        "index": 4,
+        "title": "Capabilities"
+      },
+      {
+        "index": 5,
+        "title": "15. Extensible PII Detector Pipeline"
+      },
+      {
+        "index": 6,
+        "title": "35. Asymmetric transaction tokens and one audience per service"
+      },
+      {
+        "index": 7,
+        "title": "18. FinOps budget forecasting + CO2/ESG accounting"
+      },
+      {
+        "index": 8,
+        "title": "MCP 2026 context, capability, and evidence layer"
+      }
+    ]
+  },
+  {
+    "id": "docs-050",
+    "text": "NO_ANSWER",
+    "status": 200,
+    "firstTokenMs": 1798.4949170000036,
+    "totalMs": 1798.5244170000078,
+    "sources": [
+      {
+        "index": 1,
+        "title": "Configuration reference"
+      },
+      {
+        "index": 2,
+        "title": "Your first governed assistant"
+      },
+      {
+        "index": 3,
+        "title": "15. Extensible PII Detector Pipeline"
+      },
+      {
+        "index": 4,
+        "title": "Trust-proxy mode"
+      }
+    ]
+  },
+  {
+    "id": "docs-051",
+    "text": "NO_ANSWER",
+    "status": 200,
+    "firstTokenMs": 2468.8012500000186,
+    "totalMs": 2468.857167000009,
+    "sources": [
+      {
+        "index": 1,
+        "title": "Configuration reference"
+      },
+      {
+        "index": 2,
+        "title": "13. Backend-driven (BFF) OIDC session authentication for the operator plane"
+      },
+      {
+        "index": 3,
+        "title": "42. Identity provisioning: OIDC group claims first, SCIM only where claims cannot reach"
+      },
+      {
+        "index": 4,
+        "title": "Runbook: Incident Handling"
+      },
+      {
+        "index": 5,
+        "title": "Capabilities"
+      },
+      {
+        "index": 6,
+        "title": "Upgrade guide 0.3 - 0.19"
+      },
+      {
+        "index": 7,
+        "title": "Runbook: Key Rotation"
+      },
+      {
+        "index": 8,
+        "title": "Operations and retrieval boundaries"
+      }
+    ]
+  },
+  {
+    "id": "docs-052",
+    "text": "NO_ANSWER",
+    "status": 200,
+    "firstTokenMs": 3453.431749999989,
+    "totalMs": 3610.457791999972,
+    "sources": [
+      {
+        "index": 1,
+        "title": "Flow reference"
+      },
+      {
+        "index": 2,
+        "title": "Flow cookbook"
+      },
+      {
+        "index": 3,
+        "title": "Total Cost of Ownership (TCO) Guide"
+      },
+      {
+        "index": 4,
+        "title": "Published measurements"
+      },
+      {
+        "index": 5,
+        "title": "Configuration reference"
+      },
+      {
+        "index": 6,
+        "title": "Document Intelligence v2 - Migration Guide"
+      },
+      {
+        "index": 7,
+        "title": "Upgrade guide 0.3 - 0.19"
+      },
+      {
+        "index": 8,
+        "title": "Your first governed assistant"
+      }
+    ]
+  },
+  {
+    "id": "docs-053",
+    "text": "NO_ANSWER",
+    "status": 200,
+    "firstTokenMs": 2359.8504589999793,
+    "totalMs": 2513.5933749999967,
+    "sources": [
+      {
+        "index": 1,
+        "title": "EU AI Act: roles, scope, and how ATF supports the obligations"
+      },
+      {
+        "index": 2,
+        "title": "44. MCP elicitation as an additional approval surface"
+      },
+      {
+        "index": 3,
+        "title": "ATF Control - UI Style Guide"
+      },
+      {
+        "index": 4,
+        "title": "Upgrade guide 0.3 - 0.19"
+      },
+      {
+        "index": 5,
+        "title": "49. External agent runtimes under governance"
+      },
+      {
+        "index": 6,
+        "title": "Capabilities"
+      },
+      {
+        "index": 7,
+        "title": "Your first governed assistant"
+      },
+      {
+        "index": 8,
+        "title": "5. Tenant data isolation model"
+      }
+    ]
+  },
+  {
+    "id": "docs-054",
+    "text": "NO_ANSWER",
+    "status": 200,
+    "firstTokenMs": 2436.9593749999767,
+    "totalMs": 2590.8609580000048,
+    "sources": [
+      {
+        "index": 1,
+        "title": "Published measurements"
+      },
+      {
+        "index": 2,
+        "title": "Your first governed assistant"
+      },
+      {
+        "index": 3,
+        "title": "Extraction quality - session-scoring"
+      },
+      {
+        "index": 4,
+        "title": "Upgrade guide 0.3 - 0.19"
+      },
+      {
+        "index": 5,
+        "title": "30. Asymmetric evidence chain: one Ed25519 key for independent verification"
+      },
+      {
+        "index": 6,
+        "title": "Configuration reference"
+      },
+      {
+        "index": 7,
+        "title": "Trust-proxy mode"
+      },
+      {
+        "index": 8,
+        "title": "Total Cost of Ownership (TCO) Guide"
+      }
+    ]
+  },
+  {
+    "id": "docs-055",
+    "text": "NO_ANSWER",
+    "status": 200,
+    "firstTokenMs": 2324.273792000022,
+    "totalMs": 2469.6214170000167,
+    "sources": [
+      {
+        "index": 1,
+        "title": "Flow cookbook"
+      },
+      {
+        "index": 2,
+        "title": "12. Self-optimizing flow loop with canary-gated, guarded auto-promotion"
+      },
+      {
+        "index": 3,
+        "title": "Flow reference"
+      },
+      {
+        "index": 4,
+        "title": "22. Org Skill Registry"
+      },
+      {
+        "index": 5,
+        "title": "Upgrade guide 0.3 - 0.19"
+      },
+      {
+        "index": 6,
+        "title": "Your first governed assistant"
+      },
+      {
+        "index": 7,
+        "title": "5. Tenant data isolation model"
+      },
+      {
+        "index": 8,
+        "title": "Capabilities"
+      }
+    ]
+  },
+  {
+    "id": "docs-057",
+    "text": "NO_ANSWER",
+    "status": 200,
+    "firstTokenMs": 2966.592082999996,
+    "totalMs": 2966.6167909999494,
+    "sources": [
+      {
+        "index": 1,
+        "title": "ADR-0001: Production-readiness gate and hardened defaults"
+      },
+      {
+        "index": 2,
+        "title": "Configuration essentials"
+      },
+      {
+        "index": 3,
+        "title": "Configuration reference"
+      },
+      {
+        "index": 4,
+        "title": "Published measurements"
+      },
+      {
+        "index": 5,
+        "title": "Total Cost of Ownership (TCO) Guide"
+      },
+      {
+        "index": 6,
+        "title": "Flow cookbook"
+      },
+      {
+        "index": 7,
+        "title": "6. Plugin trust boundary and isolation strategy"
+      },
+      {
+        "index": 8,
+        "title": "Your first governed assistant"
+      }
+    ]
+  },
+  {
+    "id": "docs-058",
+    "text": "NO_ANSWER",
+    "status": 200,
+    "firstTokenMs": 3729.9288749999832,
+    "totalMs": 3804.2974159999867,
+    "sources": [
+      {
+        "index": 1,
+        "title": "13. Backend-driven (BFF) OIDC session authentication for the operator plane"
+      },
+      {
+        "index": 2,
+        "title": "5. Tenant data isolation model"
+      },
+      {
+        "index": 3,
+        "title": "Upgrade guide 0.3 - 0.19"
+      },
+      {
+        "index": 4,
+        "title": "Configuration reference"
+      },
+      {
+        "index": 5,
+        "title": "Operations and retrieval boundaries"
+      },
+      {
+        "index": 6,
+        "title": "Capabilities"
+      },
+      {
+        "index": 7,
+        "title": "19. Agent Identity Broker and cross-scope Revocation Console"
+      },
+      {
+        "index": 8,
+        "title": "Total Cost of Ownership (TCO) Guide"
+      }
+    ]
+  },
+  {
+    "id": "docs-056",
+    "text": "No. The documentation states that ATF holds no certification and that no certification, attestation, or audit report exists for it, so no SOC 2 Type II report or auditor is identified. [1][3]",
+    "status": 200,
+    "firstTokenMs": 19316.74541699997,
+    "totalMs": 19672.469333999965,
+    "sources": [
+      {
+        "index": 1,
+        "title": "Compliance frameworks beyond the EU AI Act and GDPR"
+      },
+      {
+        "index": 2,
+        "title": "Capabilities"
+      },
+      {
+        "index": 3,
+        "title": "NIS2 (cybersecurity and incident reporting): which topics ATF serves and which it cannot"
+      },
+      {
+        "index": 4,
+        "title": "29. Verifiable execution receipts (COSE_Sign1 + Merkle log)"
+      },
+      {
+        "index": 5,
+        "title": "26. Audit integrity: hash chain plus signed external anchors"
+      },
+      {
+        "index": 6,
+        "title": "55. Approvals signed with a security key"
+      },
+      {
+        "index": 7,
+        "title": "30. Asymmetric evidence chain: one Ed25519 key for independent verification"
+      },
+      {
+        "index": 8,
+        "title": "EU AI Act: roles, scope, and how ATF supports the obligations"
+      }
+    ]
+  },
+  {
+    "id": "docs-060",
+    "text": "NO_ANSWER",
+    "status": 200,
+    "firstTokenMs": 2502.20333400002,
+    "totalMs": 2502.2339589999756,
+    "sources": [
+      {
+        "index": 1,
+        "title": "22. Org Skill Registry"
+      },
+      {
+        "index": 2,
+        "title": "19. Agent Identity Broker and cross-scope Revocation Console"
+      },
+      {
+        "index": 3,
+        "title": "Upgrade guide 0.3 - 0.19"
+      },
+      {
+        "index": 4,
+        "title": "47. Value-level provenance and argument policies"
+      },
+      {
+        "index": 5,
+        "title": "Capabilities"
+      },
+      {
+        "index": 6,
+        "title": "21. Objective-Driven Routing / Solver-Loop"
+      },
+      {
+        "index": 7,
+        "title": "Total Cost of Ownership (TCO) Guide"
+      },
+      {
+        "index": 8,
+        "title": "Configuration reference"
+      }
+    ]
+  },
+  {
+    "id": "docs-061",
+    "text": "NO_ANSWER",
+    "status": 200,
+    "firstTokenMs": 2145.8703749999986,
+    "totalMs": 2145.9147499999963,
+    "sources": [
+      {
+        "index": 1,
+        "title": "Configuration reference"
+      },
+      {
+        "index": 2,
+        "title": "Capabilities"
+      },
+      {
+        "index": 3,
+        "title": "BSI C5 (cloud compliance criteria catalogue): which topics ATF serves and which it cannot"
+      },
+      {
+        "index": 4,
+        "title": "Flow cookbook"
+      },
+      {
+        "index": 5,
+        "title": "Trust-proxy mode"
+      },
+      {
+        "index": 6,
+        "title": "ADR-0001: Production-readiness gate and hardened defaults"
+      },
+      {
+        "index": 7,
+        "title": "Threat model (STRIDE)"
+      },
+      {
+        "index": 8,
+        "title": "Flow reference"
+      }
+    ]
+  },
+  {
+    "id": "docs-062",
+    "text": "NO_ANSWER",
+    "status": 200,
+    "firstTokenMs": 3145.254541000002,
+    "totalMs": 3312.6786250000005,
+    "sources": [
+      {
+        "index": 1,
+        "title": "Document Intelligence v2 - Migration Guide"
+      },
+      {
+        "index": 2,
+        "title": "Flow cookbook"
+      },
+      {
+        "index": 3,
+        "title": "Total Cost of Ownership (TCO) Guide"
+      },
+      {
+        "index": 4,
+        "title": "39. Share the receipt transparency log between replicas"
+      },
+      {
+        "index": 5,
+        "title": "29. Verifiable execution receipts (COSE_Sign1 + Merkle log)"
+      },
+      {
+        "index": 6,
+        "title": "Runbook: Incident Handling"
+      },
+      {
+        "index": 7,
+        "title": "Upgrade guide 0.3 - 0.19"
+      },
+      {
+        "index": 8,
+        "title": "Runbook: Citation impact"
+      }
+    ]
+  },
+  {
+    "id": "docs-063",
+    "text": "NO_ANSWER",
+    "status": 200,
+    "firstTokenMs": 2335.2515419999836,
+    "totalMs": 2338.16287499998,
+    "sources": [
+      {
+        "index": 1,
+        "title": "MCP 2026 context, capability, and evidence layer"
+      },
+      {
+        "index": 2,
+        "title": "Configuration reference"
+      },
+      {
+        "index": 3,
+        "title": "Upgrade guide 0.3 - 0.19"
+      },
+      {
+        "index": 4,
+        "title": "ATF Control - UI Style Guide"
+      },
+      {
+        "index": 5,
+        "title": "44. MCP elicitation as an additional approval surface"
+      },
+      {
+        "index": 6,
+        "title": "13. Backend-driven (BFF) OIDC session authentication for the operator plane"
+      },
+      {
+        "index": 7,
+        "title": "48. Tool programs in the sandbox"
+      },
+      {
+        "index": 8,
+        "title": "ADR-0001: A verified identity is authoritative for access control"
+      }
+    ]
+  },
+  {
+    "id": "docs-064",
+    "text": "NO_ANSWER",
+    "status": 200,
+    "firstTokenMs": 2678.1388330000336,
+    "totalMs": 2725.960458000016,
+    "sources": [
+      {
+        "index": 1,
+        "title": "Published measurements"
+      },
+      {
+        "index": 2,
+        "title": "53. Attested confidential inference as an optional receipt claim"
+      },
+      {
+        "index": 3,
+        "title": "Capabilities"
+      },
+      {
+        "index": 4,
+        "title": "Total Cost of Ownership (TCO) Guide"
+      },
+      {
+        "index": 5,
+        "title": "Flow cookbook"
+      },
+      {
+        "index": 6,
+        "title": "Configuration reference"
+      },
+      {
+        "index": 7,
+        "title": "Flow reference"
+      },
+      {
+        "index": 8,
+        "title": "21. Objective-Driven Routing / Solver-Loop"
+      }
+    ]
+  },
+  {
+    "id": "docs-059",
+    "text": "Eine Einrichtung ist derzeit nicht vorgesehen, da die Dokumentation Audio-Endpunkte bewusst noch nicht anbietet. [2]",
+    "status": 200,
+    "firstTokenMs": 18138.337040999962,
+    "totalMs": 18301.083958000003,
+    "sources": [
+      {
+        "index": 1,
+        "title": "Configuration reference"
+      },
+      {
+        "index": 2,
+        "title": "Capabilities"
+      },
+      {
+        "index": 3,
+        "title": "Configuring Gate router result interpretation"
+      },
+      {
+        "index": 4,
+        "title": "Trust-proxy mode"
+      },
+      {
+        "index": 5,
+        "title": "Runbook: Transaction-token rotation"
+      },
+      {
+        "index": 6,
+        "title": "36. Extend the PII vault past the model boundary: tool results, retrieved context, and stable tokens"
+      },
+      {
+        "index": 7,
+        "title": "41. A channel interface derived from the Rocket.Chat implementation"
+      },
+      {
+        "index": 8,
+        "title": "15. Extensible PII Detector Pipeline"
+      }
+    ]
+  }
+]
