@@ -22,7 +22,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "@tauri-apps/cli": "2.12.4",
     "@types/node": "26.6.12",
     "@types/react": "19.3.4",
