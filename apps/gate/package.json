@@ -33,7 +33,7 @@
         "express-rate-limit": "8.7.6",
         "jose": "6.3.1",
         "knex": "3.3.0",
-        "mqtt": "5.18.0",
+        "mqtt": "5.18.1",
         "mysql2": "3.27.0",
         "pg": "8.23.1",
         "rate-limit-redis": "6.0.2",
