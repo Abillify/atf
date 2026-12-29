@@ -734,18 +734,16 @@ function dedupeTopLevelOrOperands(value: string): string {
 	return kept.join(" OR ");
 }
 
-// Crate license texts are often wrapped differently from the canonical
-// SPDX wording (e.g. adler2 0BSD, libloading ISC). For Cargo
-// components the family pattern is additionally checked against a
-// whitespace-normalized copy; the inventory text stays unchanged.
+// License texts are often wrapped differently from the canonical SPDX
+// wording (e.g. adler2 0BSD, libloading ISC, signal-exit ISC). Check the
+// family pattern against a whitespace-normalized copy as well; the inventory
+// text itself stays unchanged.
 function noticeMatchesFamily(
-	component: Component,
-	family: StandardLicenseFamily,
-	notice: NoticeText,
+       family: StandardLicenseFamily,
+       notice: NoticeText,
 ): boolean {
-	if (family.textPattern.test(notice.text)) return true;
-	if (component.ecosystem !== "cargo") return false;
-	return family.textPattern.test(notice.text.replace(/\s+/g, " "));
+       if (family.textPattern.test(notice.text)) return true;
+       return family.textPattern.test(notice.text.replace(/\s+/g, " "));
 }
 
 const MPL_SOURCE_BY_VERSION = new Map([
@@ -1418,7 +1416,7 @@ async function loadCargoComponents(
 			if (!declaredIds.has(family.id) || family.id === "Apache-2.0") continue;
 			if (
 				component.noticeTexts.some((notice) =>
-					noticeMatchesFamily(component, family, notice),
+					noticeMatchesFamily(family, notice),
 				)
 			)
 				continue;
@@ -1692,7 +1690,7 @@ try {
 			if (!declaredIds.has(family.id)) continue;
 			if (
 				!component.noticeTexts.some((notice) =>
-					noticeMatchesFamily(component, family, notice),
+					noticeMatchesFamily(family, notice),
 				)
 			) {
 				failures.push(
