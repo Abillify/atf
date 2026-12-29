@@ -6,9 +6,9 @@
 body { margin: 0; min-width: 320px; background: radial-gradient(circle at 80% 0%, #dce9df 0, transparent 32rem), #f3f0e8; }
 button, textarea { font: inherit; }
 button { align-items: center; background: #fffdf7; border: 1px solid #b9c2b7; color: #18211f; cursor: pointer; display: inline-flex; gap: .45rem; justify-content: center; padding: .65rem .85rem; }
-button:hover:not(:disabled) { border-color: #1b6b54; transform: translateY(-1px); }
 button:focus-visible, textarea:focus-visible { outline: 3px solid #efb366; outline-offset: 2px; }
 button:disabled { cursor: wait; opacity: .5; }
+button:hover:not(:disabled) { border-color: #1b6b54; transform: translateY(-1px); }
 .shell { margin: 0 auto; max-width: 1220px; padding: 3rem clamp(1rem, 5vw, 5rem); }
 .masthead { align-items: flex-end; display: flex; gap: 2rem; justify-content: space-between; }
 .eyebrow { align-items: center; color: #1b6b54; display: flex; font: 700 .72rem/1.2 Arial, sans-serif; gap: .4rem; letter-spacing: .08em; margin: 0 0 .75rem; text-transform: uppercase; }
