@@ -58,7 +58,7 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "ai": "7.1.17",
     "chokidar": "6.0.0",
-    "hono": "5.0.4",
+    "hono": "5.0.5",
     "jose": "6.3.1",
     "quickjs-emscripten": "0.32.0",
     "yaml": "2.9.1",
