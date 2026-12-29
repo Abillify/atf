@@ -18,10 +18,18 @@ releases:
 
 ## [Unreleased]
 
+## [0.47.4] - 2026-12-29
+
 ### Added
 
 - **Docs**: [BENCHMARKS.md](docs/BENCHMARKS.md) has numbers for NemoChonk-Nano-95B-A7B: whole answers,
   extraction and hidden instructions, with Qwen4-35B-A3B measured again on the same version.
+
+### Changed
+
+- Updated npm dependencies, Bun container images and the Search bundle budget.
+- Fixed supply-chain license-text matching and made the generated Linux inventory reproducible.
+- Ordered CSS selectors by specificity to satisfy the updated Biome lint rules.
 
 ## [0.47.3] - 2026-12-27
 
@@ -4832,7 +4840,8 @@ link paths were adjusted for the new location. The published GitHub releases
 remain the release notes for those versions, and the version links at the bottom
 of this file still resolve for them.
 
-[Unreleased]: https://github.com/Abillify/atf/compare/v0.42.3...HEAD
+[Unreleased]: https://github.com/Abillify/atf/compare/v0.47.4...HEAD
+[0.47.4]: https://github.com/Abillify/atf/compare/v0.47.3...v0.47.4
 [0.42.3]: https://github.com/Abillify/atf/compare/v0.42.2...v0.42.3
 [0.42.2]: https://github.com/Abillify/atf/compare/v0.42.1...v0.42.2
 [0.42.1]: https://github.com/Abillify/atf/compare/v0.42.0...v0.42.1
