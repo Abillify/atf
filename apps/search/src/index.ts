@@ -1463,14 +1463,18 @@ export function createApp(
   // exist yet while the writer creates, stages, polls, commits or aborts.
   app.post(
     "/v2/documents/:ref/revisions",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authorizeWrite,
     collectionAccessWrite,
     revisionHandlers.create,
   );
   app.put(
     "/v2/documents/:ref/revisions/:rev/batches/:seq",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authorizeWrite,
     collectionAccessWrite,
     express.raw({
@@ -1481,35 +1485,45 @@ export function createApp(
   );
   app.get(
     "/v2/documents/:ref/revisions/:rev",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authorizeRead,
     collectionAccessWrite,
     revisionHandlers.getState,
   );
   app.post(
     "/v2/documents/:ref/revisions/:rev/segments/:n/commit",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authorizeWrite,
     collectionAccessWrite,
     revisionHandlers.commitSegment,
   );
   app.post(
     "/v2/documents/:ref/revisions/:rev/commit",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authorizeWrite,
     collectionAccessWrite,
     revisionHandlers.commit,
   );
   app.post(
     "/v2/documents/:ref/revisions/:rev/heartbeat",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authorizeWrite,
     collectionAccessWrite,
     revisionHandlers.heartbeat,
   );
   app.delete(
     "/v2/documents/:ref/revisions/:rev",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authorizeDelete,
     collectionAccessWrite,
     revisionHandlers.abort,
@@ -1539,7 +1553,9 @@ export function createApp(
   // ── v2 source identification (dedup + version chains) ────────────────────
   app.post(
     "/v2/sources/identify",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authorizeWrite,
     // The claim of the first document precedes the collection; without it a
     // later copy of that document would not be recognised as a duplicate.
@@ -1575,7 +1591,9 @@ export function createApp(
   // read (Requirement 14.5).
   app.put(
     "/v2/assets/:assetId",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authMiddleware,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     authorizeWrite,
     collectionAccessAssetWrite,
     express.raw({
@@ -1623,7 +1641,9 @@ export function createApp(
     // scope → collection-ACL chain is unchanged.
     app.post(
       "/ingest-file",
+      // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
       authMiddleware,
+      // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
       authorizeWrite,
       collectionAccessWrite,
       express.raw({
