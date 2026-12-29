@@ -24,12 +24,12 @@
   "dependencies": {
     "@atf/canonical-json": "workspace:1.0.1",
     "@atf/security-kit": "workspace:1.5.0",
-    "@dagrejs/dagre": "3.1.4",
+    "@dagrejs/dagre": "3.1.5",
     "@swc/helpers": "0.5.24",
     "@tanstack/react-query": "5.107.0",
     "@xyflow/react": "13.1.0",
     "lucide-react": "1.77.0",
-    "next": "16.5.1",
+    "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "recharts": "3.11.3",
@@ -38,7 +38,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@babel/parser": "8.1.7",
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "@tailwindcss/postcss": "4.3.5",
     "@testing-library/jest-dom": "8.0.0",
     "@testing-library/react": "16.3.3",
