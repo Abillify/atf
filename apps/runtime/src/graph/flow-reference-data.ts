@@ -229,7 +229,7 @@ export const CONDITION_FIELDS: PlaceholderGroup[] = [
     symbols: [
       { path: "classLabel", description: "Value of the last classifier's `classKey` field.", example: "REKLAMATION" },
       { path: "classification.<field>", description: "A field of the merged classification of this turn." },
-      { path: "node.<id>.classification.<field>", description: "A field as node `<id>` set it in this run (node ids with hyphens cannot be used here)." },
+      { path: "node.<id>.classification.<field>", description: "A field as node `<id>` set it in this run. Hyphenated ids need a string index: `node['my-node'].classification.<field>`." },
       { path: "turn[<n>].<id>.classification.<field>", description: "A field from node `<id>` n runs ago." },
     ],
   },

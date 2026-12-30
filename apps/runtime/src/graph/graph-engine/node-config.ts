@@ -37,11 +37,9 @@ export function buildConditionContext(
   const ctx = state.context;
   // Non-destructive classifier accessors: `node.<id>.classification.<field>`
   // (this run) and `turn[<n>].<id>.classification.<field>` (n runs ago, 0 =
-  // current). NB: the safe condition evaluator does not accept hyphens in
-  // identifiers, so referencing a hyphenated node id (e.g. `refine-client`) in
-  // an edge/when expression is not supported — templates (tool args, prompts)
-  // do support hyphens. Alphanumeric/underscore node ids (e.g. `triage`) work
-  // everywhere.
+  // current). Identifiers in the safe condition evaluator cannot contain
+  // hyphens, so a hyphenated node id (e.g. `refine-client`) is reached with a
+  // string index: `node['refine-client'].classification.intent`.
   const { node, turn } = buildClassificationNamespaces(state.turns);
   return {
     // Graph state

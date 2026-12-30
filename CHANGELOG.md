@@ -17,6 +17,13 @@ releases:
   time rather than mid-execution.
 
 ## [Unreleased]
+### Fixed
+- **Runtime**: edge and `when` conditions accept the documented deep paths
+  `node.<id>.classification.<field>` and `turn[<n>].<id>.classification.<field>`. The
+  validator rejected every path deeper than two segments ("Unexpected token ".""), and a
+  missing intermediate value aborted the whole expression. A hyphenated node id is reached
+  with a string index, `node['my-node'].classification.<field>`; the dot form
+  `node.my-node` is rejected with that hint instead of being read as a subtraction.
 
 ## [0.47.4] - 2026-12-29
 

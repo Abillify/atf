@@ -427,7 +427,7 @@ edges:
 
 **Notes**
 
-- Hyphenated node ids can't be referenced in edge expressions (they work in templates). Use ids with underscores for classifiers you route on.
+- In edge expressions, reference a hyphenated node id with a string index: `node['refine-client'].classification.intent`. The dot form `node.refine-client` reads as a subtraction and is rejected by the validator.
 
 ### `classifier` — Classifier
 
@@ -880,7 +880,7 @@ What a condition can read:
 | `errorCount` | Run state | Number of node errors. |
 | `classLabel` | Classification | Value of the last classifier's `classKey` field. |
 | `classification.<field>` | Classification | A field of the merged classification of this turn. |
-| `node.<id>.classification.<field>` | Classification | A field as node `<id>` set it in this run (node ids with hyphens cannot be used here). |
+| `node.<id>.classification.<field>` | Classification | A field as node `<id>` set it in this run. Hyphenated ids need a string index: `node['my-node'].classification.<field>`. |
 | `turn[<n>].<id>.classification.<field>` | Classification | A field from node `<id>` n runs ago. |
 | `role` | User & request | Caller's role. |
 | `groups` | User & request | Caller's groups (list); use `groups.includes('x')`. |

@@ -12,6 +12,7 @@ import fc from "fast-check";
 import {
   evaluateConditionExpression,
   isPotentiallyCatastrophicRegex,
+  validateConditionExpression,
 } from "../condition-evaluator.js";
 
 describe("evaluateConditionExpression — literals", () => {
@@ -201,5 +202,46 @@ describe("evaluateConditionExpression — property: never throws", () => {
       ),
       { numRuns: 100 },
     );
+  });
+});
+
+describe("deep paths and string indexes", () => {
+  const ctx = {
+    node: {
+      glossar_typ: { classification: { typ: "identifier" } },
+      "fds-classify": { classification: { intent: "question" } },
+    },
+    turn: [{ triage: { classification: { route: "a" } } }],
+  };
+  test("documented node/turn accessors validate against an empty context", () => {
+    for (const e of [
+      "node.glossar_typ.classification.typ == 'identifier'",
+      "turn[0].triage.classification.route == 'a'",
+      "node['fds-classify'].classification.intent == 'question'",
+      "a.b.c.d == null",
+    ]) {
+      expect(validateConditionExpression(e)).toEqual({ valid: true });
+    }
+  });
+  test("deep paths evaluate", () => {
+    expect(evaluateConditionExpression("node.glossar_typ.classification.typ == 'identifier'", ctx)).toBe(true);
+    expect(evaluateConditionExpression("turn[0].triage.classification.route == 'a'", ctx)).toBe(true);
+    expect(evaluateConditionExpression("node['fds-classify'].classification.intent == 'question'", ctx)).toBe(true);
+  });
+  test("a missing intermediate yields null and the rest of the expression still evaluates", () => {
+    expect(evaluateConditionExpression("node.missing.classification.typ == null && true", ctx)).toBe(true);
+    expect(evaluateConditionExpression("node.missing.classification.typ == 'x' || messageCount == null", ctx)).toBe(true);
+  });
+  test("a hyphenated id in dot form is rejected with a hint", () => {
+    const r = validateConditionExpression("node.fds-classify.classification.intent == 'question'");
+    expect(r.valid).toBe(false);
+    if (!r.valid) expect(r.error).toContain("node['fds-classify']");
+  });
+  test("prototype members are not reachable", () => {
+    expect(evaluateConditionExpression("node.constructor == null", ctx)).toBe(true);
+    expect(evaluateConditionExpression("node['__proto__'] == null", ctx)).toBe(true);
+  });
+  test("a non-number, non-string index is a parse error", () => {
+    expect(validateConditionExpression("turn[x].a == 1").valid).toBe(false);
   });
 });

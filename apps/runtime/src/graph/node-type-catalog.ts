@@ -1325,7 +1325,7 @@ const ROUTER: NodeTypeDoc = {
     },
   ],
   notes: [
-    "Hyphenated node ids can't be referenced in edge expressions (they work in templates). Use ids with underscores for classifiers you route on.",
+    "In edge expressions, reference a hyphenated node id with a string index: `node['refine-client'].classification.intent`. The dot form `node.refine-client` reads as a subtraction and is rejected by the validator.",
   ],
 };
 
