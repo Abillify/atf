@@ -27,6 +27,13 @@ releases:
 - **Gate**: the tool type `taigaApi` is product-specific and leaves the Gate core in 0.49.
   A configured `taigaApi` tool logs a deprecation warning at startup. See
   [DEPRECATIONS.md](docs/DEPRECATIONS.md).
+### Security
+- **Search, Extract**: every response carries `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy` and a
+  CSP with `frame-ancestors 'none'`. The Extract upload UI and the Search test page run under a
+  per-response nonce CSP (`script-src 'nonce-…'`); the Search test page no longer uses inline
+  event handlers. The helpers live in `@atf/security-kit` (`baseSecurityHeaders`,
+  `htmlPageSecurityHeaders`, `applyScriptNonce`).
 ### Fixed
 - **Gate**: database tool templates escape every `?` the compiler does not emit itself, so a
   question mark in a string literal, a comment, a quoted identifier, a dollar-quoted body

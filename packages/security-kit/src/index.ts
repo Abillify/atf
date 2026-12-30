@@ -325,3 +325,9 @@ export {
 	type TsaVerifyResult,
 } from "./tsa/verify.ts";
 export { trimTrailingSlashes } from "./url-trim.ts";
+export {
+  applyScriptNonce,
+  baseSecurityHeaders,
+  createCspNonce,
+  htmlPageSecurityHeaders,
+} from "./http/security-headers.ts";

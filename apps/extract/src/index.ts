@@ -34,6 +34,10 @@ import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+  applyScriptNonce,
+  baseSecurityHeaders,
+  createCspNonce,
+  htmlPageSecurityHeaders,
   pinoLogRedaction,
   profileShadowWarning,
   resolveOperationalProfile,
@@ -271,6 +275,12 @@ export function createApp(
   overrides: AppOverrides = {},
 ): CreatedApp {
   const app = express();
+  // Response security headers on every route (nosniff, no framing, no referrer);
+  // the HTML pages replace the CSP with a nonce policy below.
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    for (const [name, value] of Object.entries(baseSecurityHeaders())) res.setHeader(name, value);
+    next();
+  });
   const logger =
     overrides.logger ??
     withMaskedChildBindings(pino({ level: config.logLevel, base: { pid: process.pid }, ...pinoLogRedaction() }));
@@ -905,17 +915,22 @@ export function createApp(
   // Browser entry points are limited like the API: /login checks a token,
   // so it must not be open to unthrottled guessing.
   app.get("/", rateLimiter.middleware, webAuth, (_req: Request, res: Response) => {
+    const nonce = createCspNonce();
+    res.set(htmlPageSecurityHeaders(nonce));
     res
       .status(200)
       .type("html")
       .send(
-        getUiPageHtml({
-          logoutPath: oidcProvider !== null ? "/auth/logout" : null,
-          ingestEnabled,
-          jobsEnabled: store !== null,
-          defaultCollection: config.search?.collection ?? "documents",
-          maxUploadBytes: config.maxUploadBytes,
-        }),
+        applyScriptNonce(
+          getUiPageHtml({
+            logoutPath: oidcProvider !== null ? "/auth/logout" : null,
+            ingestEnabled,
+            jobsEnabled: store !== null,
+            defaultCollection: config.search?.collection ?? "documents",
+            maxUploadBytes: config.maxUploadBytes,
+          }),
+          nonce,
+        ),
       );
   });
 

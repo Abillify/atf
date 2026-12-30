@@ -11,6 +11,10 @@ import express, {
 } from "express";
 import { pino } from "pino";
 import {
+  applyScriptNonce,
+  baseSecurityHeaders,
+  createCspNonce,
+  htmlPageSecurityHeaders,
   pinoLogRedaction,
   profileShadowWarning,
   resolveOperationalProfile,
@@ -213,6 +217,12 @@ export function createApp(
   } | null;
 } {
   const app = express();
+  // Response security headers on every route (nosniff, no framing, no referrer);
+  // the HTML pages replace the CSP with a nonce policy below.
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    for (const [name, value] of Object.entries(baseSecurityHeaders())) res.setHeader(name, value);
+    next();
+  });
 
   const logger = withMaskedChildBindings(pino({ level: config.logLevel, base: { pid: process.pid }, ...pinoLogRedaction() }));
   const httpMetrics = new HttpMetrics();
@@ -1306,7 +1316,9 @@ export function createApp(
     rateLimiter.middleware(req, res, next);
   });
   app.get("/", webAuthMiddleware, (_req: Request, res: Response) => {
-    res.status(200).type("html").send(getTestPageHtml());
+    const nonce = createCspNonce();
+    res.set(htmlPageSecurityHeaders(nonce));
+    res.status(200).type("html").send(applyScriptNonce(getTestPageHtml(), nonce));
   });
 
   app.post("/login", loginHandler);

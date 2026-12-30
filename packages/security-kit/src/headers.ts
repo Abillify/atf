@@ -11,7 +11,7 @@
  * and em dashes, which are not legal in an HTTP header value and either throw
  * or arrive latin1-mangled.
  *
- *   X-Title: base64:UGZsaWNodGVuaGVmdCBXTVM=
+ *   X-Title: base64:SmFocmVzw7xiZXJzaWNodCAyMDI2
  *
  * The prefix is case-insensitive (`BASE64:` also works).
  */
