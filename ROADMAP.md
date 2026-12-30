@@ -7,6 +7,15 @@ open is the implementation.
 
 ## Now
 
+- **Road to 1.0.** The release candidate freezes the stability contract
+  ([docs/STABILITY.md](docs/STABILITY.md#plan-for-10)); until then minors add no new
+  experimental surface without a decision recorded in an ADR. 0.48 adds three preview rows
+  (verifiable answer seal, `atf init`, compound splitting at ingest) and closes review
+  findings rather than opening new areas.
+- **Verifiable answers in every frontend** ([docs/ANSWER-SEAL.md](docs/ANSWER-SEAL.md)): the
+  seal ships in Control and as `<atf-answer-seal>`; next is serving the bundle from the
+  Runtime so a frontend needs no build step.
+
 - **Experimental features to stable.** The features listed as
   [experimental](docs/STABILITY.md#experimental) — among them trust-proxy mode, the PII
   vault beyond messages, model cascade, LLM query decomposition, the citation index, flow
