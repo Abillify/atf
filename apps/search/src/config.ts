@@ -580,9 +580,14 @@ export interface Config {
    * keeps its exact-match semantics. A query for
    * `Revisionsarbeitsplatz` then also finds chunks containing
    * `Arbeitsplatz`. The lexicon is built asynchronously, so the first query
-   * per collection runs without splitting. `off` keeps the status quo.
+   * per collection runs without splitting. `index` does the same for queries
+   * and also writes the parts of long compounds in each newly ingested chunk
+   * into its tsvector, so a query for `Arbeitsplatz` finds an indexed
+   * `Revisionsarbeitsplatz`; rows written before keep their tsvector until
+   * re-ingestion, and chunks ingested before the collection lexicon is cached
+   * are written without parts. `off` keeps the status quo.
    */
-  ftsCompoundSplit: "off" | "query"; // FTS_COMPOUND_SPLIT (default: "off")
+  ftsCompoundSplit: "off" | "query" | "index"; // FTS_COMPOUND_SPLIT (default: "off")
 
   /**
    * Fraction of the chunk token budget the contextual embedding header may
@@ -1571,7 +1576,7 @@ export function loadConfig(): Config {
   );
   const ftsCompoundSplit = parseEnumEnv(
     "FTS_COMPOUND_SPLIT",
-    ["off", "query"] as const,
+    ["off", "query", "index"] as const,
     "off",
   );
   const contextHeaderMaxFraction =

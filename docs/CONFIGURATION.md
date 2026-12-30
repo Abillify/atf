@@ -520,7 +520,7 @@ Source of truth: `apps/search/src/config.ts`.
 | `ERASURE_SUBJECT_METADATA_FIELD` | string | no | `subject` | Metadata field whose value identifies the data subject in a document (`metadata->>ERASURE_SUBJECT_METADATA_FIELD`), matched against the identifiers of a subject-scoped `POST /v1/erasure` request in addition to the `allowed_users` ACL col… (`erasureSubjectMetadataField`) |
 | `EXPOSE_ERROR_DETAIL` | boolean | no | `false` | Config member `exposeErrorDetail` |
 | `FETCH_TIMEOUT_MS` | number | no | `30000, 0 = disabled` | Abort embedding/reranking HTTP calls after this many milliseconds. (`fetchTimeoutMs`) |
-| `FTS_COMPOUND_SPLIT` | enum | no | `off` | one of `off`, `query`; Query-side splitting of long German compounds. (`ftsCompoundSplit`) |
+| `FTS_COMPOUND_SPLIT` | enum | no | `off` | one of `off`, `query`, `index`; Query-side splitting of long German compounds. (`ftsCompoundSplit`) |
 | `FTS_CONTEXTUAL_HEADER` | enum | no | `off` | one of `off`, `on`; Contextual header in the LEXICAL index (FTS). (`ftsContextualHeader`) |
 | `FTS_EXTRA_LANGUAGES` | string | no | — | — |
 | `FTS_LANGUAGE` | string | no | `german` | Server-wide default FTS language for new collections. (`defaultFtsLanguage`) |

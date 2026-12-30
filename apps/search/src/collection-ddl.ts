@@ -672,8 +672,8 @@ export async function saveCollectionMeta(
     `INSERT INTO vs_collection_config
        (collection_table, schema_version, fts_language, sparse_enabled, sparse_vocab_size, quantization, vector_size,
         embedding_model, embedding_model_revision, index_build_version, index_algorithm, index_parameters,
-        quantization_building)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        quantization_building, allowed_users, allowed_groups)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
      ON CONFLICT (collection_table) DO UPDATE SET
        schema_version    = EXCLUDED.schema_version,
        fts_language      = EXCLUDED.fts_language,
@@ -699,6 +699,8 @@ export async function saveCollectionMeta(
       meta.indexAlgorithm ?? null,
       meta.indexParameters ? JSON.stringify(meta.indexParameters) : null,
       meta.binaryBuilding === true,
+      meta.allowedUsers ?? [],
+      meta.allowedGroups ?? [],
     ],
   );
 }

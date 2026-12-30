@@ -59,6 +59,7 @@ Shared implementation packages: [canonical JSON](../packages/canonical-json/READ
 | [FLOW-COOKBOOK.md](FLOW-COOKBOOK.md) | Thirteen flow patterns, each a complete validated file under `deploy/examples/flows/cookbook/`, with the failure mode it prevents |
 | [UI-STYLE-GUIDE.md](UI-STYLE-GUIDE.md) | Control UI conventions and accessibility expectations |
 | [DEPRECATIONS.md](DEPRECATIONS.md) | Every deprecated option, field and header, with its replacement and removal version |
+| [COMPATIBILITY.md](COMPATIBILITY.md) | Generated matrix of which service versions and contract versions work together |
 | [STABILITY.md](STABILITY.md) | What is covered by semantic versioning from 1.0.0 and which features stay experimental |
 | [METRICS-AND-RETENTION.md](METRICS-AND-RETENTION.md) | Every exported metric with suggested alerts, and every retention location with its setting |
 | [BENCHMARKS.md](BENCHMARKS.md) | Measured retrieval, extraction and groundedness numbers, each with the raw report file committed under `benchmarks/` next to it |
@@ -89,6 +90,9 @@ Shared implementation packages: [canonical JSON](../packages/canonical-json/READ
 | [runbooks/approval-token-rotation.md](runbooks/approval-token-rotation.md) | Gate approval-token HMAC→EdDSA migration and signing-key rotation (ADR-0045) |
 | [runbooks/workload-identity.md](runbooks/workload-identity.md) | SPIFFE/mTLS trust domain, SVID and CA rotation, sender-bound tokens, failure modes (ADR-0070) |
 | [runbooks/running-your-own-tsa.md](runbooks/running-your-own-tsa.md) | Operating a self-run RFC 3161 TSA (OpenSSL `ts`) and what it does — and does not — prove (ADR 0068) |
+| [runbooks/c2pa-certificates.md](runbooks/c2pa-certificates.md) | Key pair and X.509 certificate for C2PA Content Credentials on generated images (ADR 0071) |
+| [runbooks/citation-impact.md](runbooks/citation-impact.md) | Finding answers whose cited chunks moved or disappeared after a re-ingest |
+| [runbooks/vulnerability-reporting.md](runbooks/vulnerability-reporting.md) | Statutory vulnerability and incident reporting deadlines under CRA Article 14 |
 | [runbooks/reference-measurements.md](runbooks/reference-measurements.md) | Measuring each "Not measured" row of `BENCHMARKS.md`: command, duration, output path, anonymisation (ADR 0074) |
 
 ## Architecture decisions

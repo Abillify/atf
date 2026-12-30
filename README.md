@@ -140,8 +140,8 @@ flowchart LR
 | [`apps/outpost-desktop`](apps/outpost-desktop) | Desktop wrapper around the same sync core for users who run the Outpost on their own machine |
 
 The platform is organised as seven applications under [`apps/`](apps), fourteen shared packages under
-[`packages/`](packages) — versioned contract packages plus `security-kit`, `observability`,
-`outpost-core`, `canonical-json`, `mcp-2026` and `deployment-manifest` — and one end-to-end suite in [`integration/`](integration). `integration/system`
+[`packages/`](packages) — seven versioned contract packages plus `security-kit`, `observability`,
+`outpost-core`, `canonical-json`, `mcp-2026`, `deployment-manifest` and `agent-receipts` — and one end-to-end suite in [`integration/`](integration). `integration/system`
 exercises their combined lifecycle so a contract break fails in CI rather than at deployment. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the request path and the design rules.
 

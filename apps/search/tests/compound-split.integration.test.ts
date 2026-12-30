@@ -178,3 +178,67 @@ describeIfPg("compound split · real postgres", () => {
     expect(found).toBe(true);
   });
 });
+
+describeIfPg("compound split · index mode · real postgres", () => {
+  let pool: Pool;
+  let pg: PostgresClient;
+  const collection = `csplit_idx_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+  const table = collectionTableName(collection);
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: CONNECTION });
+    pg = createPostgresClient({
+      connectionString: CONNECTION ?? "",
+      logger,
+      statsFlushIntervalMs: 3_600_000,
+      ftsCompoundIndex: true,
+    });
+    expect((await pg.ensureCollection(collection, VECTOR_SIZE, { language: "german" })).ok).toBe(true);
+    // Vocabulary first, through a client without index mode: an index-mode
+    // upsert would start the lexicon build on the first chunk and cache that
+    // early, smaller vocabulary for the lexicon TTL.
+    const plain = createPostgresClient({
+      connectionString: CONNECTION ?? "",
+      logger,
+      statsFlushIntervalMs: 3_600_000,
+    });
+    for (const [reference, content] of [
+      ["v1", "Der Arbeitsplatz ist frei."],
+      ["v2", "Am Arbeitsplatz liegt die Revision."],
+      ["v3", "Die Revision ist abgeschlossen."],
+      ["v4", "Eine weitere Revision folgt."],
+    ] as const) {
+      expect((await plain.upsert(point(reference, content), collection)).ok).toBe(true);
+    }
+    await plain.close?.();
+  });
+  afterAll(async () => {
+    await pool?.query(`DROP TABLE IF EXISTS "${table}" CASCADE`).catch(() => {});
+    await pool?.end();
+    await pg?.close?.();
+  });
+  it("a chunk ingested after the lexicon is cached carries its compound parts", async () => {
+    const tsOf = async (): Promise<string> => {
+      const row = await pool.query(
+        `SELECT ts_search::text AS t FROM "${table}" WHERE content LIKE '%umgebaut%' ORDER BY id DESC LIMIT 1`,
+      );
+      return String(row.rows[0]?.t ?? "");
+    };
+    // A search starts the background lexicon build; re-ingest the target until
+    // the lexicon was cached at write time.
+    const deadline = Date.now() + 15_000;
+    let ts = "";
+    // Each attempt changes the text: an unchanged re-upsert is skipped and
+    // would keep the tsvector written before the lexicon existed.
+    for (let attempt = 1; Date.now() < deadline && !ts.includes("'arbeitsplatz'"); attempt++) {
+      await lexical(pg, collection, "Arbeitsplatz");
+      await new Promise((r) => setTimeout(r, 200));
+      const text = `Der Revisionsarbeitsplatz wurde umgebaut, Version ${attempt}.`;
+      expect((await pg.upsert(point("target", text), collection)).ok).toBe(true);
+      ts = await tsOf();
+    }
+    expect(ts).toContain("'arbeitsplatz'");
+    expect(ts).toContain("'revision'");
+    const hits = await lexical(pg, collection, "Arbeitsplatz");
+    expect(JSON.stringify(hits)).toContain("Revisionsarbeitsplatz wurde umgebaut");
+  }, 30_000);
+});

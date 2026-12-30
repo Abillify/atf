@@ -164,7 +164,9 @@ feature whose open point is not closed when the release candidate is cut ships a
 
 #### Preview
 
-All 45 other rows. No known deployment runs them, so there is no evidence to make them stable.
+All 45 other rows. None of them has evidence from a reference-deployment pack yet
+([ADR 0074](adr/0074-a-reference-deployment-and-its-evidence-pack.md)), which is how
+criteria 1 and 3 are proven, so none can be made stable now.
 These come first, because they carry what ATF promises about security and evidence. They should run
 in the reference deployment ([ADR 0074](adr/0074-a-reference-deployment-and-its-evidence-pack.md))
 during the release-candidate phase and can become stable in a later minor release:
@@ -176,7 +178,7 @@ during the release-candidate phase and can become stable in a later minor releas
 5. Post-quantum signature of the evidence artefacts.
 6. OSCAL export and continuous control monitoring.
 
-No feature is removed for 1.0.0. Four were considered, because no known deployment uses them and
+No feature is removed for 1.0.0. Four were considered, because no evidence pack covers them and
 [BENCHMARKS.md](BENCHMARKS.md) has no number for them: the model cascade, the LLM query decomposition,
 the SharePoint source of the Outpost and visual page retrieval. They stay as preview and are looked
 at again in the first yearly review.

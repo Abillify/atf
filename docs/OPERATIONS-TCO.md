@@ -200,6 +200,16 @@ cost_rerank = queries × candidates × tokens_per_candidate × price
 Self-hosted, the reranker is a small model — it can share a GPU with the
 embedding server.
 
+**Plan a GPU for the reranker when the corpus is German.** On the German
+variant set in [BENCHMARKS.md](BENCHMARKS.md#results-retrieval), full-text and
+hybrid search without a reranker reach 75–78 % page recall at k=10; the
+reranker is what lifts English retrieval from 80 % to 100 % in the same table.
+On a shared CPU runner it costs about 15 s per query (BENCHMARKS.md, "the
+rerank latency, in detail"), which no interactive assistant can carry. Budget
+one GPU slot for embeddings plus reranker, or accept the lower recall and set
+`FTS_COMPOUND_SPLIT=index` (0.48) so German compounds are matched on both the
+query and the index side.
+
 ### 4.4 Flow LLM (Runtime)
 
 Flow executions consume LLM tokens per node that calls a model. Guardrails:

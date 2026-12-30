@@ -25,6 +25,13 @@ releases:
   (`RED_TEAM_SCHEDULE_FLOWS`) claims each interval through an atomic lease in
   `scheduler_leases` (migration 68), so it runs once per interval across the cluster. The
   readiness warnings for both now apply only without `DATABASE_URL`.
+- **Search**: `FTS_COMPOUND_SPLIT=index` splits long German compounds at ingest as well as at
+  query time. The parts of each compound in a newly written chunk (v1 and v2 ingest) are added
+  to its `ts_search` as lexemes, so a query for a part finds the compound; `query` keeps the
+  query-side-only behaviour.
+- **Docs**: [OPERATIONS-TCO.md](docs/OPERATIONS-TCO.md) sizes the reranker for German corpora;
+  the documentation index lists `COMPATIBILITY.md` and three runbooks that were unlinked;
+  the README names all fourteen packages.
 ### Changed
 - **Support policy**: before 1.0 every minor release is supported for 90 days from its
   release date (was: the two most recent minors). Security fixes ship in the latest minor and,

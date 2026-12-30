@@ -102,6 +102,7 @@ import { createCitationsCheckHandler } from "./handlers/citations-check-v2.js";
 import { createRevisionStore } from "./revision-store.js";
 import { createRevisionTtlCleaner } from "./revision-ttl-cleaner.js";
 import { createBatchWorker } from "./batch-worker.js";
+import { createFtsLexiconCache } from "./fts-lexicon-cache.js";
 import { createInjectionClassifierClient } from "./injection-classifier-client.js";
 import { createTokenCounter } from "./token-counter.js";
 import { Pool as PgPool, type PoolClient } from "pg";
@@ -1046,6 +1047,13 @@ export function createApp(
     ...(summaryClient ? { summaryClient } : {}),
     contextualChunkLlm: config.contextualChunkLlm,
     ftsContextualHeader: config.ftsContextualHeader === "on",
+    // FTS_COMPOUND_SPLIT=index: compound parts of v2 units go into ts_search too.
+    ...(config.ftsCompoundSplit === "index"
+      ? (() => {
+          const lexicons = createFtsLexiconCache(revisionPool, logger);
+          return { compoundLexicon: (table: string) => lexicons.get(table) };
+        })()
+      : {}),
     // Ingest-time injection scoring (ADR 0073): null when unconfigured, so
     // ingest behaves exactly as before and injection_score stays NULL.
     ...(injectionClassifier ? { injectionClassifier } : {}),
@@ -1058,7 +1066,7 @@ export function createApp(
       : {}),
     // A document may arrive for a collection that does not exist yet; create
     // it with the same defaults the v1 ingest paths use.
-    ensureCollection: (collection, vectorSize) =>
+    ensureCollection: (collection, vectorSize, acl) =>
       postgresClient.ensureCollection(collection, vectorSize, {
         language: config.defaultFtsLanguage,
         ...(config.sparseModel
@@ -1067,6 +1075,7 @@ export function createApp(
         quantization: config.quantization,
         embeddingModel: config.embedModel,
         embeddingModelRevision: config.embedModelRevision,
+        ...(acl ? { allowedUsers: acl.allowedUsers, allowedGroups: acl.allowedGroups } : {}),
       }),
     logger,
   });
@@ -2032,7 +2041,8 @@ async function main(): Promise<void> {
     rrfMissingZero: config.rrfMissingZero,
     ftsRanker: config.ftsRanker,
     ftsContextualHeader: config.ftsContextualHeader === "on",
-    ftsCompoundSplit: config.ftsCompoundSplit === "query",
+    ftsCompoundSplit: config.ftsCompoundSplit !== "off",
+    ftsCompoundIndex: config.ftsCompoundSplit === "index",
     statsFlushIntervalMs: config.statsFlushIntervalMs,
     quantization: config.quantization,
     embeddingModel: config.embedModel,
