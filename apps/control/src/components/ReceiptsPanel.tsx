@@ -202,7 +202,7 @@ function ReceiptRow({ receipt, token, jwksReady }: ReceiptRowProps) {
       const signature = await verifyReceiptSignature(receipt.cose_base64, keys);
       // Verifiable answer: sources, pseudonymised values and approvals are
       // read from the SIGNED payload, never from the JSON copy beside it.
-      setSeal(await verifyAnswerSeal({ receipt, jwks: { keys } }));
+      setSeal(await verifyAnswerSeal({ receipt: { cose_base64: receipt.cose_base64 }, jwks: { keys } }));
       let inclusion: InclusionCheck | undefined;
       let proof: ReceiptProofResponse | undefined;
       try {
