@@ -63,6 +63,11 @@ export interface MediaStore {
   put(data: Uint8Array, mediaType: string): string | undefined;
   /** Retrieves stored media by id, or undefined when missing/expired. */
   get(id: string): StoredMedia | undefined;
+  /**
+   * Cross-replica lookup for the HTTP media route: the local entry first, then
+   * the shared store. Absent on purely in-process stores.
+   */
+  fetch?(id: string): Promise<StoredMedia | undefined>;
 }
 
 interface Entry {
@@ -125,6 +130,10 @@ export class InMemoryMediaStore implements MediaStore {
     return id;
   }
 
+  /** Entry lifetime in milliseconds. */
+  get ttlMilliseconds(): number {
+    return this.ttlMs;
+  }
   get(id: string): StoredMedia | undefined {
     const entry = this.entries.get(id);
     if (entry === undefined) return undefined;

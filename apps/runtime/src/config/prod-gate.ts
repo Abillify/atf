@@ -346,9 +346,13 @@ export function checkProductionReadiness(
   // "Not yet shared between replicas"). Warn, don't fail: single-replica and
   // sticky-session deployments are legitimate.
   if ((config.replicas ?? 1) > 1) {
-    if (config.embedSearchFigures === true && config.mediaBaseUrl !== undefined) {
+    if (
+      config.embedSearchFigures === true &&
+      config.mediaBaseUrl !== undefined &&
+      config.databaseUrl === undefined
+    ) {
       warnings.push(
-        `REPLICAS is ${config.replicas} and show_figure is enabled (EMBED_SEARCH_FIGURES, MEDIA_BASE_URL) — figures are held in a per-process media store, so a link opened on another replica is a 404. Route /v1/media/* to the replica that served the answer (sticky routing) or keep one replica for figure-embedding flows.`,
+        `REPLICAS is ${config.replicas} and show_figure is enabled (EMBED_SEARCH_FIGURES, MEDIA_BASE_URL) without DATABASE_URL — figures are held in a per-process media store, so a link opened on another replica is a 404. Set DATABASE_URL to share media links through media_objects, or route /v1/media/* to the replica that served the answer.`,
       );
     }
     if (config.decisionReceiptsEnabled === true && config.databaseUrl === undefined) {
@@ -360,10 +364,11 @@ export function checkProductionReadiness(
   if (
     (config.replicas ?? 1) > 1 &&
     config.redTeamScheduleFlows !== undefined &&
-    config.redTeamScheduleFlows.length > 0
+    config.redTeamScheduleFlows.length > 0 &&
+    config.databaseUrl === undefined
   ) {
     warnings.push(
-      `REPLICAS is ${config.replicas} and RED_TEAM_SCHEDULE_FLOWS is set — every replica runs its own red-team schedule, so each scheduled test executes ${config.replicas}× per interval. Run the schedule on a single replica (dedicated service without RED_TEAM_SCHEDULE_FLOWS elsewhere) or move it to an external scheduler.`,
+      `REPLICAS is ${config.replicas} and RED_TEAM_SCHEDULE_FLOWS is set without DATABASE_URL — every replica runs its own red-team schedule, so each scheduled test executes ${config.replicas}× per interval. Run the schedule on a single replica (dedicated service without RED_TEAM_SCHEDULE_FLOWS elsewhere) or move it to an external scheduler.`,
     );
   }
 

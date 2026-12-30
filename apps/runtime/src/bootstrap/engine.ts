@@ -74,7 +74,8 @@ import {
 } from "../config/providers.js";
 import type { StoreFactory } from "../db/store/index.js";
 import { ModelQualityRegistry } from "../graph/model-quality.js";
-import { InMemoryMediaStore } from "../graph/media-store.js";
+import { InMemoryMediaStore, type MediaStore } from "../graph/media-store.js";
+import { SharedMediaStore } from "../graph/shared-media-store.js";
 import { InMemoryDebugTraceStore } from "../monitoring/debug-trace-store.js";
 import {
   createReplayService,
@@ -96,7 +97,7 @@ import { FlowSloEvaluator } from "../observability/flow-slo.js";
 export interface EngineResult {
   graphEngine: GraphEngine;
   modelQuality: ModelQualityRegistry;
-  mediaStore: InMemoryMediaStore;
+  mediaStore: MediaStore;
   debugTraceStore: InMemoryDebugTraceStore;
   replayStore: ReplayStore | undefined;
   /** End-user answer ratings; present exactly when snapshots are captured. */
@@ -277,7 +278,22 @@ export async function buildEngine(
   );
 
   // ── Media store ────────────────────────────────────────────────────────────
-  const mediaStore = new InMemoryMediaStore();
+  // With a database the media links are shared between replicas (migration
+  // 67); without one they stay per process, as before.
+  const mediaStore: MediaStore =
+    database !== undefined
+      ? new SharedMediaStore(database, { local: new InMemoryMediaStore(), logger })
+      : new InMemoryMediaStore();
+  if (mediaStore instanceof SharedMediaStore) {
+    const sweepTimer = setInterval(() => {
+      mediaStore.sweep().catch((err: unknown) => {
+        logger.warn("Media sweep failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }, 15 * 60_000);
+    sweepTimer.unref?.();
+  }
   if (config.mediaBaseUrl === undefined) {
     logger.warn(
       "MEDIA_BASE_URL (and APPROVAL_BASE_URL) are unset — generated images will " +

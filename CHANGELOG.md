@@ -17,6 +17,14 @@ releases:
   time rather than mid-execution.
 
 ## [Unreleased]
+### Added
+- **Runtime**: media links (`/v1/media/:id`, used by `show_figure` and image tools) are shared
+  between replicas when `DATABASE_URL` is set: a write-through store keeps the local copy and
+  writes `media_objects` (migration 67); the route falls back to the table for links minted on
+  another replica, and expired rows are swept every 15 minutes. Scheduled red teaming
+  (`RED_TEAM_SCHEDULE_FLOWS`) claims each interval through an atomic lease in
+  `scheduler_leases` (migration 68), so it runs once per interval across the cluster. The
+  readiness warnings for both now apply only without `DATABASE_URL`.
 ### Changed
 - **Runtime**: an incomplete authentication configuration now aborts startup in every
   profile, not only in production: `AUTHN_MODE=oidc` without `OIDC_ISSUER`, and

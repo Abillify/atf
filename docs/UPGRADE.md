@@ -263,6 +263,13 @@ object restores the old behaviour. PostgreSQL and the other databases are not af
 
 These changes apply to every operational profile, including `development` and `staging`.
 
+- **Runtime: media links and scheduled red teaming are shared between replicas.** With
+  `DATABASE_URL`, migrations 67 (`media_objects`) and 68 (`scheduler_leases`) run at
+  startup. `/v1/media/:id` then resolves links minted on any replica, and
+  `RED_TEAM_SCHEDULE_FLOWS` runs once per interval across the cluster instead of once
+  per replica. The least-privilege application role needs DML on both tables; the
+  default grants of `rls-setup` cover them. Sticky routing for `/v1/media/*` is no
+  longer needed.
 - **Runtime: incomplete authentication aborts startup.** `AUTHN_MODE=oidc` needs
   `OIDC_ISSUER`; `JWT_JWKS_URL` needs both `JWT_ISSUER` and `JWT_AUDIENCE`. Before the
   upgrade, run `bun run atf-doctor --service runtime --env-file <file>`; a staging
@@ -1125,7 +1132,8 @@ deployment. With `REPLICAS > 1` they show up as warnings; plan around them.
 
 | Behaviour | What happens with several replicas | What to do now |
 | --- | --- | --- |
-| Runtime media store (`show_figure` links) | A link minted by one replica 404s on another | Pin figure traffic to one replica or route `/v1/media/:id` stickily |
+| Runtime media store (`show_figure` links) *(without `DATABASE_URL` only)* | A link minted by one replica 404s on another | Configure `DATABASE_URL`; links are then shared through `media_objects` (0.48) |
+| Runtime scheduled red teaming *(without `DATABASE_URL` only)* | Every replica runs the schedule | Configure `DATABASE_URL`; one replica per interval claims the run through `scheduler_leases` (0.48) |
 | Runtime receipts transparency log *(without `DATABASE_URL` only)* | Each replica keeps its own log | Configure `DATABASE_URL`; the log is then shared (ADR 0039) |
 | Gate pagination cursors | Signed with a per-process key unless `server.pagination.secret` is set | Set `server.pagination.secret` |
 | Gate approval / invocation stores | In memory without Redis | `MCPGATE_TRANSACTION_REDIS_URL` (already fatal in production for `> 1` replica) |

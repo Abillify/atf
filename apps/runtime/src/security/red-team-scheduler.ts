@@ -25,6 +25,11 @@ export interface RedTeamSchedulerOptions {
   /** Optional guardrail reference for auto-tuning. */
   guardrail?: InputGuardrail;
   logger?: Logger;
+  /**
+   * Cluster coordination: resolves true when this replica may run the current
+   * tick. Without it every replica runs every tick (single-replica default).
+   */
+  claimTick?: () => Promise<boolean>;
 }
 
 export interface RedTeamScheduler {
@@ -34,6 +39,8 @@ export interface RedTeamScheduler {
   stop(): void;
   /** True when the timer is active. */
   readonly running: boolean;
+  /** Runs one tick now (lease-aware). */
+  tick(): Promise<void>;
 }
 
 class RedTeamSchedulerImpl implements RedTeamScheduler {
@@ -43,7 +50,7 @@ class RedTeamSchedulerImpl implements RedTeamScheduler {
   private readonly opts: Required<
     Pick<RedTeamSchedulerOptions, "flowIds" | "intervalMs">
   > &
-    Pick<RedTeamSchedulerOptions, "executor" | "guardrail" | "logger">;
+    Pick<RedTeamSchedulerOptions, "executor" | "guardrail" | "logger" | "claimTick">;
 
   constructor(engine: RedTeamEngine, opts: RedTeamSchedulerOptions) {
     this.engine = engine;
@@ -53,6 +60,7 @@ class RedTeamSchedulerImpl implements RedTeamScheduler {
       executor: opts.executor,
       guardrail: opts.guardrail,
       logger: opts.logger,
+      claimTick: opts.claimTick,
     };
   }
 
@@ -83,7 +91,25 @@ class RedTeamSchedulerImpl implements RedTeamScheduler {
     this.opts.logger?.info("[RedTeamScheduler] Stopped");
   }
 
-  private async tick(): Promise<void> {
+  /** Runs one scheduled tick; exposed for tests. */
+  async tick(): Promise<void> {
+    const claimTick = this.opts.claimTick;
+    if (typeof claimTick === "function") {
+      let claimed = false;
+      try {
+        claimed = await claimTick();
+      } catch (err) {
+        // Fail safe: no claim, no run. The next tick tries again.
+        this.opts.logger?.warn("[RedTeamScheduler] Lease claim failed; skipping tick", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return;
+      }
+      if (!claimed) {
+        this.opts.logger?.debug("[RedTeamScheduler] Another replica runs this tick");
+        return;
+      }
+    }
     for (const flowId of this.opts.flowIds) {
       try {
         await this.engine.run(flowId, this.opts.executor, {

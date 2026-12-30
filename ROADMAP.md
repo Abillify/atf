@@ -36,11 +36,10 @@ open is the implementation.
 
 ## Next
 
-- **Shared state between replicas.** The remaining single-process behaviours documented
-  in [docs/UPGRADE.md](docs/UPGRADE.md#not-yet-shared-between-replicas-roadmap) — above
-  all the Runtime media store behind `show_figure` — need shared implementations so
-  `REPLICAS > 1` deployments stop routing around them. The receipts transparency log is
-  shared already when a database is configured (ADR 0039).
+- **Shared state between replicas.** The Runtime media store behind `show_figure` and the
+  scheduled red-team runs are shared through PostgreSQL since 0.48, like the receipts
+  transparency log (ADR 0039). What remains per process is listed in
+  [docs/UPGRADE.md](docs/UPGRADE.md#not-yet-shared-between-replicas-roadmap).
 - **Deprovisioning endpoint**
   ([ADR 0042](docs/adr/0042-provisioning-oidc-claims-before-scim.md)): cut off a subject
   at once, end its sessions and bindings, and erase its data only on request. Rights keep

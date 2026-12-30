@@ -2020,6 +2020,39 @@ export const MIGRATIONS: readonly Migration[] = [
     name: "eval_cases.assertions — structured checks of a saved case",
     statements: [`ALTER TABLE eval_cases ADD COLUMN IF NOT EXISTS assertions JSONB`],
   },
+  {
+    version: 67,
+    name: "media_objects — media links shared between replicas",
+    statements: [
+      // Generated images and `show_figure` crops behind /v1/media/:id. The v4
+      // UUID is the capability; rows expire with the media TTL and are swept
+      // by the Runtime. No tenant column: the route is unauthenticated by
+      // design (the browser loads the image without a bearer token), so there
+      // is nothing for row level security to scope.
+      `CREATE TABLE IF NOT EXISTS media_objects (
+         id         UUID PRIMARY KEY,
+         media_type TEXT NOT NULL,
+         data       BYTEA NOT NULL,
+         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+         expires_at TIMESTAMPTZ NOT NULL
+       )`,
+      `CREATE INDEX IF NOT EXISTS media_objects_expires_idx
+         ON media_objects (expires_at)`,
+    ],
+  },
+  {
+    version: 68,
+    name: "scheduler_leases — one run per interval across replicas",
+    statements: [
+      // Operator-plane coordination for periodic jobs (scheduled red teaming);
+      // no tenant data, so no row level security.
+      `CREATE TABLE IF NOT EXISTS scheduler_leases (
+         name        TEXT PRIMARY KEY,
+         last_run_at TIMESTAMPTZ NOT NULL,
+         holder      TEXT NOT NULL
+       )`,
+    ],
+  },
 ];
 export const LATEST_SCHEMA_VERSION: number = MIGRATIONS.reduce(
   (max, m) => Math.max(m.version, max),
