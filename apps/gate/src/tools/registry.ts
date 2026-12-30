@@ -14,6 +14,13 @@ import { MqttToolExecutor } from "./mqtt-tool.ts";
 import { CompositeToolExecutor } from "./composite-tool.ts";
 import { CachingToolExecutor } from "./caching-tool.ts";
 import { logger } from "../logger.ts";
+/**
+ * The `taigaApi` tool type is product-specific and leaves the generic Gate core
+ * (DEPRECATIONS.md). The message follows the documented deprecation format.
+ */
+export const TAIGA_API_DEPRECATION =
+  "Tool type taigaApi is deprecated and will be removed in 0.49; use an http tool with " +
+  "transaction-token exchange, or the out-of-tree taigaApi example announced in docs/DEPRECATIONS.md";
 import type { ToolDefinition, ToolExecutor, ToolResult, ToolRuntime } from "./types.ts";
 
 /**
@@ -254,6 +261,7 @@ export class ToolRegistry {
           executors.set(cfg.name, new HttpToolExecutor(cfg, this.runtime));
           break;
         case "taigaApi":
+          logger.warn(TAIGA_API_DEPRECATION, { tool: cfg.name });
           executors.set(cfg.name, new TaigaApiToolExecutor(cfg, this.runtime));
           break;
         case "inline":

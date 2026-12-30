@@ -776,8 +776,8 @@ add none; the rest is configuration and clients. Do these **before** rolling out
        `TRANSACTION_JWKS_URI` (new; default algorithms HS256, ES256, EdDSA). The JWKS
        URL must be https in Search production.
     3. Give each service its own audience: Gate `MCPGATE_TRANSACTION_AUDIENCE`
-       (for example `mcpgate-taiga`), Search `TRANSACTION_AUDIENCE`, and on the
-       runtime `AGENT_TRANSACTION_AUDIENCES='{"taiga":"mcpgate-taiga","search":"vectorsearch"}'`
+       (for example `mcpgate-tickets`), Search `TRANSACTION_AUDIENCE`, and on the
+       runtime `AGENT_TRANSACTION_AUDIENCES='{"tickets":"mcpgate-tickets","search":"vectorsearch"}'`
        (server name → audience). Roll the verifiers first, then the runtime.
     4. Runtime: `TRANSACTION_SIGNING_ALG=EdDSA`. Tokens are now signed with the key.
     5. Verifiers drop HS256: remove the secret and set

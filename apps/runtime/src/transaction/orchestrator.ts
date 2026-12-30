@@ -47,7 +47,7 @@ export interface TransactionBeginOptions {
    * `ctx.userId` in the envelope. Required for token-exchange servers: the
    * exchanged token's `sub` follows the TARGET provider's subject mode (e.g.
    * e-mail), while `ctx.userId` is the `sub` of the caller's login token (e.g.
-   * a numeric user id from the Taiga provider). Binding the caller `sub` makes
+   * a numeric user id from a downstream provider). Binding the caller `sub` makes
    * the peer reject every call with an identity mismatch.
    */
   userId?: string;

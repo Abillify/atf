@@ -23,7 +23,16 @@ releases:
   `JWT_JWKS_URL` without both `JWT_ISSUER` and `JWT_AUDIENCE`. Both used to start a service
   that answered every credential with 401 (explicit modes) or ignored the JWKS URL. See
   [UPGRADE.md](docs/UPGRADE.md#047-048-secure-defaults-outside-production).
+### Deprecated
+- **Gate**: the tool type `taigaApi` is product-specific and leaves the Gate core in 0.49.
+  A configured `taigaApi` tool logs a deprecation warning at startup. See
+  [DEPRECATIONS.md](docs/DEPRECATIONS.md).
 ### Fixed
+- **Gate**: database tool templates escape every `?` the compiler does not emit itself, so a
+  question mark in a string literal, a comment, a quoted identifier, a dollar-quoted body
+  (`$$…$$`, `$tag$…$tag$`), an `E'…'` literal or the PostgreSQL JSONB operators `?`, `?|`
+  and `?&` no longer shifts or breaks the bindings. Bind tokens inside dollar-quoted
+  bodies and `E'…'` literals are left untouched, like in ordinary string literals.
 - **Runtime**: edge and `when` conditions accept the documented deep paths
   `node.<id>.classification.<field>` and `turn[<n>].<id>.classification.<field>`. The
   validator rejected every path deeper than two segments ("Unexpected token ".""), and a

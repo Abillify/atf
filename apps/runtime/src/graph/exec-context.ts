@@ -172,7 +172,7 @@ export function nowTokens(now: Date = new Date()): Record<string, string> {
 /**
  * De-duplicates repeated entries in comma-separated LIST lines of an injected
  * MCP tool-guidance block. Motivation: some servers build enumerations from
- * upstream data that contains duplicates — e.g. the taiga guidance's
+ * upstream data that contains duplicates — e.g. a ticket tool's guidance
  * "Known epics" line repeats names like "Internal Development ID" ~6× and
  * "Example Gamma EG" twice, which bloats every responder prompt (and is re-sent on
  * each agent-loop step).
