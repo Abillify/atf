@@ -50,7 +50,7 @@
       },
       {
         "name": "atf:cargo-lock:sha256",
-        "value": "edeb7f13272a1553d38ef35f19dca5d143c3518f72c4e8c16fa54c3ebb2b6d9e"
+        "value": "b5b9cb023aaecbe27f75a60c13609d7dfe112f7c54e2e593fab677e928e81857"
       }
     ]
   },
@@ -20278,15 +20278,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/zbus@5.19.1",
+      "bom-ref": "pkg:cargo/zbus@5.19.2",
       "name": "zbus",
-      "version": "5.19.1",
+      "version": "5.19.2",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:cargo/zbus@5.19.1",
+      "purl": "pkg:cargo/zbus@5.19.2",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -20584,15 +20584,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/zvariant@5.15.1",
+      "bom-ref": "pkg:cargo/zvariant@5.15.2",
       "name": "zvariant",
-      "version": "5.15.1",
+      "version": "5.15.2",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:cargo/zvariant@5.15.1",
+      "purl": "pkg:cargo/zvariant@5.15.2",
       "properties": [
         {
           "name": "atf:compliance:classification",
@@ -20620,15 +20620,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/zvariant_utils@4.2.0",
+      "bom-ref": "pkg:cargo/zvariant_utils@4.2.1",
       "name": "zvariant_utils",
-      "version": "4.2.0",
+      "version": "4.2.1",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:cargo/zvariant_utils@4.2.0",
+      "purl": "pkg:cargo/zvariant_utils@4.2.1",
       "properties": [
         {
           "name": "atf:compliance:classification",
