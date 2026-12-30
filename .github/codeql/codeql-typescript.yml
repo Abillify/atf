@@ -7,8 +7,8 @@ languages:
   - javascript-typescript
 
 # Evaluate in-source suppressions in addition to the default Code Scanning
-# queries. Without this query, comments such as codeql[js/missing-rate-limiting]
-# are extracted but never applied to the uploaded SARIF results.
+# queries. This adds suppressions[] to the SARIF results; the main-branch CI
+# step advanced-security/dismiss-alerts applies them to GitHub alerts.
 packs:
   - codeql/javascript-queries:AlertSuppression.ql
 
