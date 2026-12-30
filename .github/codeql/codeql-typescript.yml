@@ -6,6 +6,12 @@ name: ATF CodeQL (TypeScript)
 languages:
   - javascript-typescript
 
+# Evaluate in-source suppressions in addition to the default Code Scanning
+# queries. Without this query, comments such as codeql[js/missing-rate-limiting]
+# are extracted but never applied to the uploaded SARIF results.
+packs:
+  - codeql/javascript-queries:AlertSuppression.ql
+
 paths-ignore:
   - "**/node_modules"
   - "**/dist"
