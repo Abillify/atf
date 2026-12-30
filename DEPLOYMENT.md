@@ -10,6 +10,28 @@ Environment-specific stack definitions, operational flows, and customer configur
 
 Use `deploy/examples/README.md`. Its auth-off settings, deterministic mock model, local password, and development servers are intentionally unsafe for production.
 
+## First installation with `atf init`
+
+`bun run atf-init` asks for the facts a deployment cannot guess — public HTTPS URL, OIDC
+issuer, database host, model, embedding and vision endpoints, target platform — and writes a
+reviewable starting point: an `atf.yaml` manifest whose secrets are file references, a
+`secrets/` directory with generated Ed25519 signing keys (evidence, receipts, transaction
+tokens), session secrets, peppers and database URLs (files `0600`, directory `0700`), a
+`db-roles.sql` with the passwords of the least-privilege roles, rendered env files for every
+service including Control, Helm values and/or Compose environment blocks, and a
+`NEXT-STEPS.md` with what is left by hand (TLS, OIDC clients, migrations and RLS setup,
+policies). It ends with `atf-doctor --manifest`; exit code `0` means no fatal finding.
+
+```bash
+bun run atf-init --non-interactive --out ./atf-prod \
+  --public-url https://atf.example.com --oidc-issuer https://id.example.com/realms/atf \
+  --provider-url https://llm.example.com/v1 --embed-url https://embed.example.com \
+  --vision-url https://llm.example.com/v1 --vision-model <model> --target both
+```
+
+TLS is checked, not generated: the public URL must use `https`, and `--check-tls` connects to it.
+Without arguments the command asks interactively. `--help` lists every option.
+
 ## Deployment manifest (`atf.yaml`)
 
 Describe a deployment in one validated file and generate every service's environment from it: [docs/DEPLOYMENT-MANIFEST.md](docs/DEPLOYMENT-MANIFEST.md). The manifest is the declared source (profile, tenancy, identity, services, TLS, key references); the environment files stay the runtime interface, rendered deterministically by `bun run atf-config render` and checked in one pass by `bun run atf-doctor --manifest`.

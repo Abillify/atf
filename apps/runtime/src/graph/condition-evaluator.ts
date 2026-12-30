@@ -250,7 +250,7 @@ function tokenize(input: string): Token[] {
  */
 function readOwnKey(value: unknown, key: string): unknown {
   if (value === null || typeof value !== "object") return null;
-  return Object.prototype.hasOwnProperty.call(value, key)
+  return Object.hasOwn(value, key)
     ? (value as Record<string, unknown>)[key]
     : null;
 }

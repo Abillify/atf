@@ -130,7 +130,7 @@ const keysSchema = z.object({
   evidence: secretRefSchema.optional(),
   /** Runtime `RECEIPT_SIGNING_KEY` reference. */
   receipts: secretRefSchema.optional(),
-  /** Runtime `AGENT_TRANSACTION_SECRET` reference. */
+  /** Runtime `TRANSACTION_SIGNING_KEY` reference (Ed25519 PKCS8 PEM); Gates get the Runtime JWKS URL. */
   transaction: secretRefSchema.optional(),
 });
 

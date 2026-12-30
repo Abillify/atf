@@ -249,3 +249,21 @@ describe("formatHelmValues / formatCompose", () => {
     expect(atfProfileValue("production")).toBe("production");
   });
 });
+
+describe("transaction key", () => {
+  test("renders an EdDSA signing key for the Runtime and the JWKS URL for Gates", () => {
+    const manifest = parseManifest({
+      apiVersion: "atf.dev/v1alpha1",
+      profile: "production",
+      services: { runtime: { url: "https://atf.example.com" }, gate: [{ name: "crm", configDir: "/config" }] },
+      keys: { transaction: "file:/run/secrets/transaction.pem" },
+    });
+    const rendered = renderDeployment(manifest);
+    const runtime = rendered.env.find((e) => e.target === "runtime")?.vars ?? {};
+    const gate = rendered.env.find((e) => e.gateName === "crm")?.vars ?? {};
+    expect(runtime.TRANSACTION_SIGNING_KEY_FILE).toBe("/run/secrets/transaction.pem");
+    expect(runtime.AGENT_TRANSACTION_SECRET_FILE).toBeUndefined();
+    expect(gate.MCPGATE_TRANSACTION_JWKS_URI).toBe("https://atf.example.com/.well-known/atf-transaction-jwks.json");
+    expect(gate.MCPGATE_TRANSACTION_HS256_SECRET_FILE).toBeUndefined();
+  });
+});

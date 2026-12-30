@@ -187,6 +187,7 @@ jobs:
           # before write) plus the mapping-completeness test asserting every
           # generated variable exists in the owning service's reference section.
           bun run atf-config:test
+          bun run atf-init:test
           bun test ./scripts/atf-config-mapping.test.ts
           # The --json document of atf-doctor is planned as a stable surface.
           bun run atf-doctor:test

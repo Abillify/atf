@@ -162,7 +162,9 @@ export function renderDeployment(manifest: Manifest): RenderedDeployment {
   }
   addSecret(runtime.vars, runtime.comments, "EVIDENCE_SIGNING_KEY", manifest.keys.evidence);
   addSecret(runtime.vars, runtime.comments, "RECEIPT_SIGNING_KEY", manifest.keys.receipts);
-  addSecret(runtime.vars, runtime.comments, "AGENT_TRANSACTION_SECRET", manifest.keys.transaction);
+  // EdDSA transaction tokens (HS256 was removed in 0.38): the Runtime signs
+  // with this PKCS8 key and publishes the public key as JWKS.
+  addSecret(runtime.vars, runtime.comments, "TRANSACTION_SIGNING_KEY", manifest.keys.transaction);
   renderProviders(manifest, runtime);
 
   // ---- Search -----------------------------------------------------------
@@ -230,14 +232,17 @@ export function renderDeployment(manifest: Manifest): RenderedDeployment {
     if (gate.transactionAudience !== undefined) {
       env.vars.MCPGATE_TRANSACTION_AUDIENCE = gate.transactionAudience;
     }
-    // The Gate verifies the Runtime's HS256 transaction tokens with the same
-    // key; the manifest carries it once under keys.transaction.
-    addSecret(
-      env.vars,
-      env.comments,
-      "MCPGATE_TRANSACTION_HS256_SECRET",
-      manifest.keys.transaction,
-    );
+    // The Gate verifies the Runtime's EdDSA transaction tokens against the
+    // Runtime's published JWKS; the private key never leaves the Runtime.
+    if (manifest.keys.transaction !== undefined) {
+      if (manifest.services.runtime.url !== undefined) {
+        env.vars.MCPGATE_TRANSACTION_JWKS_URI = `${manifest.services.runtime.url}/.well-known/atf-transaction-jwks.json`;
+      } else {
+        env.comments.push(
+          "MCPGATE_TRANSACTION_JWKS_URI: set services.runtime.url so the Gate can verify transaction tokens",
+        );
+      }
+    }
     if (viaProxy) env.vars.TRUST_PROXY = "true";
     gates.push(env);
     const fragment = renderGateFragment(gate, manifest, viaProxy, multi);

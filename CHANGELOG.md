@@ -18,6 +18,13 @@ releases:
 
 ## [Unreleased]
 ### Added
+- **`atf init`** (`bun run atf-init`): guided first installation. Writes a deployment manifest
+  with file-referenced secrets, generated Ed25519 signing keys, session secrets, peppers and
+  database URLs (`0600`), the role passwords for the least-privilege database roles, rendered
+  env files (Runtime, Search, Extract, Control), Helm values and/or Compose environment blocks,
+  and a `NEXT-STEPS.md`, then runs `atf-doctor --manifest`. The generated production
+  configuration passes `atf-doctor` with no fatal finding. See
+  [DEPLOYMENT.md](DEPLOYMENT.md#first-installation-with-atf-init).
 - **Runtime**: media links (`/v1/media/:id`, used by `show_figure` and image tools) are shared
   between replicas when `DATABASE_URL` is set: a write-through store keeps the local copy and
   writes `media_objects` (migration 67); the route falls back to the table for links minted on
@@ -59,6 +66,10 @@ releases:
   event handlers. The helpers live in `@atf/security-kit` (`baseSecurityHeaders`,
   `htmlPageSecurityHeaders`, `applyScriptNonce`).
 ### Fixed
+- **Deployment manifest**: `keys.transaction` rendered the removed HS256 settings
+  (`AGENT_TRANSACTION_SECRET`, `MCPGATE_TRANSACTION_HS256_SECRET`), which a 0.38+ Runtime
+  refuses. It now renders `TRANSACTION_SIGNING_KEY` (Ed25519 PKCS8) for the Runtime and
+  `MCPGATE_TRANSACTION_JWKS_URI` pointing at the Runtime's transaction JWKS for each Gate.
 - **Gate**: database tool templates escape every `?` the compiler does not emit itself, so a
   question mark in a string literal, a comment, a quoted identifier, a dollar-quoted body
   (`$$…$$`, `$tag$…$tag$`), an `E'…'` literal or the PostgreSQL JSONB operators `?`, `?|`
