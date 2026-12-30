@@ -1766,6 +1766,6 @@ jobs:
         uses: advanced-security/dismiss-alerts@a18f986bdb40edba0dd7a74382c15d4a3d50a1c8 # v2.0.3
         with:
           sarif-id: ${{ steps.analyze.outputs.sarif-id }}
-          sarif-file: sarif-results/${{ matrix.language }}.sarif
+          sarif-file: sarif-results/javascript.sarif
         env:
           GITHUB_TOKEN: ${{ github.token }}
