@@ -107,6 +107,9 @@ The last column says what each feature is planned to be in 1.0.0, see [Plan for 
 | Compound and attribution-steered field search | `compound: { maxFields }`, `targetFromAttribution: true` on an optimizer run (with `fieldSearch`) | 0.40 | preview |
 | Release-gated canary registration | the release gate before every canary, `EVIDENCE_SIGNING_KEY`, `flows/bench/<flowId>.bench.yaml`, the `receiptId` field of a `canary.yaml` deployment, the `optimizer_recommendation` alert (ADR 0012, amendment) | 0.40 | stable |
 | Reference evidence pack | `bun run reference:pack`, the `atf.reference-pack/1` manifest, `atf-verify --reference-pack` (ADR 0074) | 0.40 | preview |
+| Verifiable answer seal | `@atf/answer-seal`, `<atf-answer-seal>`, the seal in the Control receipt panel ([ANSWER-SEAL.md](ANSWER-SEAL.md)) | 0.48 | preview |
+| Guided installation | `bun run atf-init` and the files it writes | 0.48 | preview |
+| Compound splitting at ingest | `FTS_COMPOUND_SPLIT=index` | 0.48 | preview |
 
 ### How a feature leaves this list
 
@@ -134,7 +137,7 @@ for.
 
 ### Plan for 1.0
 
-Decided in December 2026, at 0.46. The 52 features above fall into two groups. All of them stay
+Decided in December 2026, at 0.46. The 52 features listed when this was decided fall into two groups (rows added since 0.48 are preview). All of them stay
 experimental until 1.0.0. "Since" in the table is the minor release in which the feature joined
 this list.
 

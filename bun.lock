@@ -15,6 +15,7 @@
       "name": "@atf/control",
       "version": "0.47.4",
       "dependencies": {
+        "@atf/answer-seal": "workspace:0.1.0",
         "@atf/canonical-json": "workspace:1.0.1",
         "@atf/security-kit": "workspace:1.5.0",
         "@dagrejs/dagre": "3.1.5",
@@ -256,6 +257,17 @@
         "typescript": "7.0.2",
       },
     },
+    "packages/answer-seal": {
+      "name": "@atf/answer-seal",
+      "version": "0.1.0",
+      "dependencies": {
+        "@atf/security-kit": "workspace:1.5.0",
+      },
+      "devDependencies": {
+        "@types/bun": "1.4.4",
+        "typescript": "7.0.2",
+      },
+    },
     "packages/canonical-json": {
       "name": "@atf/canonical-json",
       "version": "1.0.1",
@@ -453,6 +465,8 @@
     "@alloc/quick-lru": ["@alloc/quick-lru@5.2.0", "", {}, "sha512-UrcABB+4bUrFABwbluTIBErXwvbsU/V7TZWfmbgJfbkwiBuziS9gxdODUyuiecfdGQ85jglMW6juS3+z5TsKLw=="],
 
     "@atf/agent-receipts": ["@atf/agent-receipts@workspace:packages/agent-receipts"],
+
+    "@atf/answer-seal": ["@atf/answer-seal@workspace:packages/answer-seal"],
 
     "@atf/canonical-json": ["@atf/canonical-json@workspace:packages/canonical-json"],
 

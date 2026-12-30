@@ -1,8 +1,8 @@
 # Architecture
 
 ATF is a Bun workspace monorepo containing seven independently deployable applications and
-fourteen shared packages — seven versioned contract packages plus `security-kit`, `observability`,
-`outpost-core`, `canonical-json`, `mcp-2026`, `deployment-manifest` and `agent-receipts`. The applications communicate over documented HTTP and MCP interfaces
+fifteen shared packages — seven versioned contract packages plus `security-kit`, `observability`,
+`outpost-core`, `canonical-json`, `mcp-2026`, `deployment-manifest`, `agent-receipts` and `answer-seal`. The applications communicate over documented HTTP and MCP interfaces
 only. None imports another's source, and none reads another's private configuration. Five
 applications form the server footprint (Runtime, Control, Search, Gate, Extract); the two
 Outpost applications run on the customer side and reach the platform through Extract's API.
@@ -323,6 +323,7 @@ with Zod validation and its own tests, plus six shared implementation packages
 | `@atf/transaction-contract` | 1.3.0 | 1.0.0 | Transaction envelope compatibility records |
 | `@atf/evidence-contract` | 1.1.1 | 1.0.0 | Evidence and lineage compatibility records |
 | `@atf/agent-receipts` | 0.1.0 | — | Receipts after two IETF drafts (`noa`, `acta`): issue, verify, conformance vectors |
+| `@atf/answer-seal` | 0.1.0 | — | Verifiable answer: browser-side check of a Decision_Receipt (COSE_Sign1 Ed25519, `response_hash`) and the `<atf-answer-seal>` element ([docs/ANSWER-SEAL.md](docs/ANSWER-SEAL.md)) |
 | `@atf/schema-compatibility` | 1.0.0 | — | Deterministic schema-evolution classification |
 | `@atf/contract-adapter` | 1.0.0 | — | Explicit adapters between the contracts above |
 | `@atf/extract-contract` | 2.5.0 | 2.5.0 | v2 NDJSON record stream (typed block model, figure transcriptions, asset references, late-chunking alpha and document text, codec, validator, Markdown view); v1 marker grammar under the `/v1` subpath (wire 1.1.0) |

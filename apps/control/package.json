@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@atf/canonical-json": "workspace:1.0.1",
+    "@atf/answer-seal": "workspace:0.1.0",
     "@atf/security-kit": "workspace:1.5.0",
     "@dagrejs/dagre": "3.1.5",
     "@swc/helpers": "0.5.24",

@@ -18,6 +18,11 @@ releases:
 
 ## [Unreleased]
 ### Added
+- **Verifiable answers** (`@atf/answer-seal`, preview): the browser checks a Decision_Receipt
+  itself — COSE_Sign1 signature against the receipt JWKS, the shown answer text against the
+  signed `response_hash` — and shows the signed sources, pseudonymised values, approvals and
+  grounding. Control's receipt panel shows the seal after **Verify**; any chat frontend can
+  embed `<atf-answer-seal>` (about 17 KB, CSP-safe). See [ANSWER-SEAL.md](docs/ANSWER-SEAL.md).
 - **`atf init`** (`bun run atf-init`): guided first installation. Writes a deployment manifest
   with file-referenced secrets, generated Ed25519 signing keys, session secrets, peppers and
   database URLs (`0600`), the role passwords for the least-privilege database roles, rendered

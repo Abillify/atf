@@ -60,6 +60,7 @@ Shared implementation packages: [canonical JSON](../packages/canonical-json/READ
 | [UI-STYLE-GUIDE.md](UI-STYLE-GUIDE.md) | Control UI conventions and accessibility expectations |
 | [DEPRECATIONS.md](DEPRECATIONS.md) | Every deprecated option, field and header, with its replacement and removal version |
 | [COMPATIBILITY.md](COMPATIBILITY.md) | Generated matrix of which service versions and contract versions work together |
+| [ANSWER-SEAL.md](ANSWER-SEAL.md) | Verifiable answers: the browser-checked receipt seal for Control and any chat frontend |
 | [STABILITY.md](STABILITY.md) | What is covered by semantic versioning from 1.0.0 and which features stay experimental |
 | [METRICS-AND-RETENTION.md](METRICS-AND-RETENTION.md) | Every exported metric with suggested alerts, and every retention location with its setting |
 | [BENCHMARKS.md](BENCHMARKS.md) | Measured retrieval, extraction and groundedness numbers, each with the raw report file committed under `benchmarks/` next to it |

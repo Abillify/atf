@@ -17,6 +17,7 @@
  */
 
 import { useCallback, useMemo, useState } from "react";
+import { type SealResult, verifyAnswerSeal } from "@atf/answer-seal";
 import { useQuery } from "@tanstack/react-query";
 import { useDownload } from "../hooks/useDownload";
 import { Badge, Button } from "../lib/ui";
@@ -190,6 +191,7 @@ interface ReceiptRowProps {
 function ReceiptRow({ receipt, token, jwksReady }: ReceiptRowProps) {
   const [expanded, setExpanded] = useState(false);
   const [verify, setVerify] = useState<VerifyState>(IDLE_VERIFY);
+  const [seal, setSeal] = useState<SealResult | undefined>(undefined);
   const download = useDownload();
   const summary = useMemo(() => summarizeReceipt(receipt), [receipt]);
 
@@ -198,6 +200,9 @@ function ReceiptRow({ receipt, token, jwksReady }: ReceiptRowProps) {
     try {
       const keys = await fetchReceiptJwks();
       const signature = await verifyReceiptSignature(receipt.cose_base64, keys);
+      // Verifiable answer: sources, pseudonymised values and approvals are
+      // read from the SIGNED payload, never from the JSON copy beside it.
+      setSeal(await verifyAnswerSeal({ receipt, jwks: { keys } }));
       let inclusion: InclusionCheck | undefined;
       let proof: ReceiptProofResponse | undefined;
       try {
@@ -326,6 +331,7 @@ function ReceiptRow({ receipt, token, jwksReady }: ReceiptRowProps) {
               )}
             </div>
           )}
+          {seal !== undefined && <SealSummaryView seal={seal} />}
           {verify.signature?.kid && (
             <div className="font-mono text-[11px] text-muted-foreground">
               kid {verify.signature.kid}
@@ -333,6 +339,62 @@ function ReceiptRow({ receipt, token, jwksReady }: ReceiptRowProps) {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** The verifiable-answer summary, built only from the signed payload. */
+export function SealSummaryView({ seal }: { seal: SealResult }) {
+  const s = seal.summary;
+  if (seal.verdict !== "verified" || s === undefined) {
+    return (
+      <div className="rounded border border-destructive px-2 py-1.5 text-destructive" data-testid="answer-seal">
+        {translate("receiptsPanel.sealInvalid")}
+        {seal.error !== undefined ? `: ${seal.error}` : ""}
+      </div>
+    );
+  }
+  const none = translate("receiptsPanel.sealNone");
+  const pii = Object.entries(s.piiByType)
+    .map(([k, v]) => `${k} ${v}`)
+    .join(", ");
+  return (
+    <div className="space-y-1 rounded border border-emerald-500/60 px-2 py-1.5" data-testid="answer-seal">
+      <div className="font-medium text-emerald-700 dark:text-emerald-400">✔ {translate("receiptsPanel.sealVerified")}</div>
+      <div className="grid grid-cols-1 gap-x-4 gap-y-1 text-muted-foreground sm:grid-cols-2">
+        <Field
+          label={translate("receiptsPanel.sealSources")}
+          value={
+            s.sources.length === 0
+              ? none
+              : s.sources
+                  .map((src) => `${src.collection} (${translate("receiptsPanel.sealPassages", { count: src.chunkIds.length || src.retrieved })})`)
+                  .join(", ")
+          }
+        />
+        <Field
+          label={translate("receiptsPanel.sealPii")}
+          value={s.piiTokenized === 0 ? none : `${s.piiTokenized}${pii ? ` (${pii})` : ""}`}
+        />
+        <Field
+          label={translate("receiptsPanel.sealApprovals")}
+          value={
+            s.approvals.length === 0
+              ? none
+              : s.approvals
+                  .map(
+                    (a) =>
+                      `${a.tool ?? "?"}: ${translate(
+                        a.timedOut ? "receiptsPanel.sealTimedOut" : a.approved ? "receiptsPanel.sealApproved" : "receiptsPanel.sealDenied",
+                      )}`,
+                  )
+                  .join(", ")
+          }
+        />
+        {s.groundedRatio !== null && (
+          <Field label={translate("receiptsPanel.sealGrounding")} value={`${Math.round(s.groundedRatio * 100)} %`} />
+        )}
+      </div>
     </div>
   );
 }

@@ -1,0 +1,29 @@
+{
+	"name": "@atf/answer-seal",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Verifiable answer: checks an ATF Decision_Receipt in the browser (COSE_Sign1 Ed25519 against the receipt JWKS, answer text against response_hash) and shows sources, policies, pseudonymised data and approvals as an <atf-answer-seal> element",
+	"author": "Abillify Technology GmbH <info@abillify.me>",
+	"license": "Elastic-2.0",
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./element": "./src/element.ts"
+	},
+	"engines": {
+		"bun": ">=1.4.4 <2",
+		"node": ">=26.15.1 <27"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"test": "bun test",
+		"build": "bun build ./src/element.ts --outfile ./dist/answer-seal.js --target browser --minify"
+	},
+	"dependencies": {
+		"@atf/security-kit": "workspace:1.5.0"
+	},
+	"devDependencies": {
+		"@types/bun": "1.4.4",
+		"typescript": "7.0.2"
+	}
+}
