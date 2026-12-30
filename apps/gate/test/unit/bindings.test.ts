@@ -159,3 +159,79 @@ describe("bearer token bindings in the configuration", () => {
     expect((await parse("SELECT :ctx.username")).success).toBe(true);
   });
 });
+
+describe("compileQuery — quoting and literal question marks", () => {
+  // Knex's own placeholder rule: `\?` is a literal, `?` and `??` are bindings.
+  const knexBindings = (sql: string): number =>
+    (sql.match(/\\?\?\??/g) ?? []).filter((m) => m !== "\\?").length;
+
+  it("escapes a question mark inside a string literal", () => {
+    const { sql, bindings } = compileQuery(
+      "SELECT 'what?' AS q WHERE tenant = :ctx.username",
+      {},
+      ctx,
+    );
+    expect(sql).toBe("SELECT 'what\\?' AS q WHERE tenant = ?");
+    expect(knexBindings(sql)).toBe(bindings.length);
+  });
+
+  it("escapes the JSONB ? operator family", () => {
+    const { sql, bindings } = compileQuery(
+      "SELECT 1 FROM t WHERE doc ? 'a' AND doc ?| array['b'] AND doc ?& array['c'] AND id = :param.id",
+      { id: 7 },
+      ctx,
+    );
+    expect(knexBindings(sql)).toBe(1);
+    expect(bindings).toEqual([7]);
+  });
+
+  it("leaves bind tokens inside dollar-quoted bodies alone", () => {
+    const { sql, bindings } = compileQuery(
+      "SELECT $$:param.x?$$ AS a, $fn$ :ctx.username $fn$ AS b, :param.x AS c",
+      { x: 1 },
+      ctx,
+    );
+    expect(sql).toBe("SELECT $$:param.x\\?$$ AS a, $fn$ :ctx.username $fn$ AS b, ? AS c");
+    expect(bindings).toEqual([1]);
+  });
+
+  it("does not treat $1 positional markers as dollar quotes", () => {
+    const { sql, bindings } = compileQuery("SELECT $1, :param.x", { x: 2 }, ctx);
+    expect(sql).toBe("SELECT $1, ?");
+    expect(bindings).toEqual([2]);
+  });
+
+  it("handles E'' literals with backslash escapes", () => {
+    const { sql, bindings } = compileQuery(
+      "SELECT E'it\\'s :param.x?' AS a, :param.x AS b",
+      { x: 3 },
+      ctx,
+    );
+    expect(sql).toBe("SELECT E'it\\'s :param.x\\?' AS a, ? AS b");
+    expect(bindings).toEqual([3]);
+  });
+
+  it("copies double-quoted identifiers verbatim", () => {
+    const { sql, bindings } = compileQuery('SELECT "a?""b" FROM t WHERE x = :param.x', { x: 4 }, ctx);
+    expect(sql).toBe('SELECT "a\\?""b" FROM t WHERE x = ?');
+    expect(bindings).toEqual([4]);
+  });
+
+  it("keeps comments intact and escapes their question marks", () => {
+    const { sql } = compileQuery("SELECT 1 -- why?\n/* really? */ WHERE x = :param.x", { x: 5 }, ctx);
+    expect(sql).toBe("SELECT 1 -- why\\?\n/* really\\? */ WHERE x = ?");
+  });
+
+  it("an identifier ending in e before a quote is not an E-literal", () => {
+    const { sql, bindings } = compileQuery("SELECT name='x?' FROM t WHERE y = :param.y", { y: 6 }, ctx);
+    expect(sql).toBe("SELECT name='x\\?' FROM t WHERE y = ?");
+    expect(bindings).toEqual([6]);
+  });
+});
+
+describe("taigaApi deprecation notice", () => {
+  it("follows the documented deprecation format", async () => {
+    const { TAIGA_API_DEPRECATION } = await import("../../src/tools/registry.ts");
+    expect(TAIGA_API_DEPRECATION).toMatch(/^Tool type taigaApi is deprecated and will be removed in 0\.49; use /);
+  });
+});
