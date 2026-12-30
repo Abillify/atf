@@ -26,6 +26,10 @@ releases:
   `scheduler_leases` (migration 68), so it runs once per interval across the cluster. The
   readiness warnings for both now apply only without `DATABASE_URL`.
 ### Changed
+- **Control**: with `ATF_PROFILE=production` the session mode defaults to `bff` (token held
+  server-side in an encrypted HttpOnly cookie); `CONTROL_SESSION_MODE=token` is the explicit
+  opt-in for the browser-held token. Pinned Studio runs, which hold prompts and answers, are
+  kept in sessionStorage instead of localStorage, and pins left by older versions are removed.
 - **Runtime**: an incomplete authentication configuration now aborts startup in every
   profile, not only in production: `AUTHN_MODE=oidc` without `OIDC_ISSUER`, and
   `JWT_JWKS_URL` without both `JWT_ISSUER` and `JWT_AUDIENCE`. Both used to start a service

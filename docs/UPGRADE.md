@@ -270,6 +270,12 @@ These changes apply to every operational profile, including `development` and `s
   per replica. The least-privilege application role needs DML on both tables; the
   default grants of `rls-setup` cover them. Sticky routing for `/v1/media/*` is no
   longer needed.
+- **Control: server-held sessions by default in production.** With `ATF_PROFILE=production`
+  and no `CONTROL_SESSION_MODE`, Control now runs in `bff` mode and needs
+  `CONTROL_SESSION_SECRET` (≥ 32 characters, or `CONTROL_SESSION_SECRET_FILE`); without it
+  the login answers 503. Set `CONTROL_SESSION_MODE=token` to keep the browser-held token. An
+  unknown `ATF_PROFILE` value now fails every Control request instead of being ignored.
+  Pinned Studio runs move from localStorage to sessionStorage; old pins are deleted.
 - **Runtime: incomplete authentication aborts startup.** `AUTHN_MODE=oidc` needs
   `OIDC_ISSUER`; `JWT_JWKS_URL` needs both `JWT_ISSUER` and `JWT_AUDIENCE`. Before the
   upgrade, run `bun run atf-doctor --service runtime --env-file <file>`; a staging
