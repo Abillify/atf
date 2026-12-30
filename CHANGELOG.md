@@ -26,6 +26,11 @@ releases:
   `scheduler_leases` (migration 68), so it runs once per interval across the cluster. The
   readiness warnings for both now apply only without `DATABASE_URL`.
 ### Changed
+- **Support policy**: before 1.0 every minor release is supported for 90 days from its
+  release date (was: the two most recent minors). Security fixes ship in the latest minor and,
+  for an older minor inside its window, as patch releases from `release/X.Y`
+  ([SECURITY.md](SECURITY.md), [ADR 0062 amendment](docs/adr/0062-support-period-and-vulnerability-handling.md)).
+  `release/0.46` and `release/0.47` exist.
 - **Control**: with `ATF_PROFILE=production` the session mode defaults to `bff` (token held
   server-side in an encrypted HttpOnly cookie); `CONTROL_SESSION_MODE=token` is the explicit
   opt-in for the browser-held token. Pinned Studio runs, which hold prompts and answers, are
