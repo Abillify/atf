@@ -1403,8 +1403,8 @@ describe("checkProductionReadiness — OIDC-only mode invariants", () => {
     ).toBe(true);
   });
 
-  test("unbound JWT_JWKS_URL is a warning in development", () => {
-    const { fatal, warnings } = checkProductionReadiness(
+  test("unbound JWT_JWKS_URL is fatal in development too", () => {
+    const { fatal } = checkProductionReadiness(
       baseConfig({
         appEnv: "development",
         jwtSecret: undefined,
@@ -1413,12 +1413,25 @@ describe("checkProductionReadiness — OIDC-only mode invariants", () => {
     );
     expect(
       fatal.some((f) => f.includes("must be bound to both JWT_ISSUER and JWT_AUDIENCE")),
-    ).toBe(false);
-    expect(
-      warnings.some((w) =>
-        w.includes("must be bound to both JWT_ISSUER and JWT_AUDIENCE"),
-      ),
     ).toBe(true);
+  });
+  test("AUTHN_MODE=oidc without OIDC_ISSUER is fatal in development", () => {
+    const { fatal } = checkProductionReadiness(
+      baseConfig({ appEnv: "development", authnMode: "oidc", oidcIssuer: undefined }),
+    );
+    expect(fatal.some((f) => f.includes("requires OIDC_ISSUER"))).toBe(true);
+  });
+  test("AUTHN_MODE=oidc without audience stays a warning outside production", () => {
+    const { fatal, warnings } = checkProductionReadiness(
+      baseConfig({
+        appEnv: "development",
+        authnMode: "oidc",
+        oidcIssuer: "https://idp.example.com",
+        oidcAudience: undefined,
+      }),
+    );
+    expect(fatal.some((f) => f.includes("OIDC_AUDIENCE"))).toBe(false);
+    expect(warnings.some((w) => w.includes("OIDC_ISSUER and OIDC_AUDIENCE"))).toBe(true);
   });
 
   test("tenant-isolated production without RLS is fatal", () => {

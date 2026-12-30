@@ -203,7 +203,14 @@ export function checkProductionReadiness(
     fatal.push("Production requires TENANT_ISOLATION_ENABLED=true.");
   }
   if (config.authnMode === "oidc") {
-    if (config.oidcIssuer === undefined || config.oidcAudience === undefined) {
+    // Without an issuer the OIDC verifier cannot exist and every request would
+    // get a 401; an incomplete auth configuration aborts in every profile
+    // instead of starting a service that cannot authenticate anyone.
+    if (config.oidcIssuer === undefined) {
+      fatal.push(
+        "AUTHN_MODE=oidc requires OIDC_ISSUER (and OIDC_AUDIENCE); the configuration is incomplete.",
+      );
+    } else if (config.oidcAudience === undefined) {
       const msg =
         "AUTHN_MODE=oidc requires both OIDC_ISSUER and OIDC_AUDIENCE.";
       if (isProd) fatal.push(msg);
@@ -234,10 +241,11 @@ export function checkProductionReadiness(
     config.jwtJwksUrl !== undefined &&
     (config.jwtIssuer === undefined || config.jwtAudience === undefined)
   ) {
-    const msg =
-      "JWT_JWKS_URL must be bound to both JWT_ISSUER and JWT_AUDIENCE; signature-only JWKS verification is unsafe.";
-    if (isProd) fatal.push(msg);
-    else warnings.push(msg);
+    // Incomplete in every profile: the verifier ignores such a JWKS URL, so the
+    // operator believes tokens are verified while they are not.
+    fatal.push(
+      "JWT_JWKS_URL must be bound to both JWT_ISSUER and JWT_AUDIENCE; signature-only JWKS verification is unsafe and the URL would be ignored.",
+    );
   }
   if (
     isProd &&

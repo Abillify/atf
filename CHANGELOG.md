@@ -17,6 +17,12 @@ releases:
   time rather than mid-execution.
 
 ## [Unreleased]
+### Changed
+- **Runtime**: an incomplete authentication configuration now aborts startup in every
+  profile, not only in production: `AUTHN_MODE=oidc` without `OIDC_ISSUER`, and
+  `JWT_JWKS_URL` without both `JWT_ISSUER` and `JWT_AUDIENCE`. Both used to start a service
+  that answered every credential with 401 (explicit modes) or ignored the JWKS URL. See
+  [UPGRADE.md](docs/UPGRADE.md#047-048-secure-defaults-outside-production).
 ### Fixed
 - **Runtime**: edge and `when` conditions accept the documented deep paths
   `node.<id>.classification.<field>` and `turn[<n>].<id>.classification.<field>`. The

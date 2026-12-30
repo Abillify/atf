@@ -259,6 +259,15 @@ object restores the old behaviour. PostgreSQL and the other databases are not af
 `bun run atf-doctor --service runtime --env-file <file>` reports all of this before the upgrade when
 `FLOWS_DIR` is readable from where you run it.
 
+## 0.47 → 0.48: secure defaults outside production
+
+These changes apply to every operational profile, including `development` and `staging`.
+
+- **Runtime: incomplete authentication aborts startup.** `AUTHN_MODE=oidc` needs
+  `OIDC_ISSUER`; `JWT_JWKS_URL` needs both `JWT_ISSUER` and `JWT_AUDIENCE`. Before the
+  upgrade, run `bun run atf-doctor --service runtime --env-file <file>`; a staging
+  environment that relied on the old warning now fails with the same message.
+
 ## 0.46 → 0.47: an inherited information-flow policy takes effect
 
 Only for a compliance policy that uses `extends`. Until 0.46.1 the merge dropped the `informationFlow`
