@@ -1,7 +1,11 @@
 <!-- SPDX-License-Identifier: Elastic-2.0 -->
 <!-- SPDX-FileCopyrightText: 2026 Abillify Technology GmbH -->
 
-# Upgrade guide 0.3 → 0.19
+# Upgrade guide
+
+The sections from 0.37 on come first, oldest first, each named by the versions it spans.
+Earlier releases follow under [Version-specific milestones](#version-specific-milestones).
+To skip several minors, read every section between your version and the target in order.
 
 Database migrations are additive and run under a PostgreSQL advisory lock,
 so a migration job and booting replicas serialize safely. Who runs them is
@@ -259,38 +263,6 @@ object restores the old behaviour. PostgreSQL and the other databases are not af
 `bun run atf-doctor --service runtime --env-file <file>` reports all of this before the upgrade when
 `FLOWS_DIR` is readable from where you run it.
 
-## 0.47 → 0.48: secure defaults outside production
-
-These changes apply to every operational profile, including `development` and `staging`.
-
-- **Runtime: media links and scheduled red teaming are shared between replicas.** With
-  `DATABASE_URL`, migrations 67 (`media_objects`) and 68 (`scheduler_leases`) run at
-  startup. `/v1/media/:id` then resolves links minted on any replica, and
-  `RED_TEAM_SCHEDULE_FLOWS` runs once per interval across the cluster instead of once
-  per replica. The least-privilege application role needs DML on both tables; the
-  default grants of `rls-setup` cover them. Sticky routing for `/v1/media/*` is no
-  longer needed.
-- **Control: server-held sessions by default in production.** With `ATF_PROFILE=production`
-  and no `CONTROL_SESSION_MODE`, Control now runs in `bff` mode and needs
-  `CONTROL_SESSION_SECRET` (≥ 32 characters, or `CONTROL_SESSION_SECRET_FILE`); without it
-  the login answers 503. Set `CONTROL_SESSION_MODE=token` to keep the browser-held token. An
-  unknown `ATF_PROFILE` value now fails every Control request instead of being ignored.
-  Pinned Studio runs move from localStorage to sessionStorage; old pins are deleted.
-- **Runtime: incomplete authentication aborts startup.** `AUTHN_MODE=oidc` needs
-  `OIDC_ISSUER`; `JWT_JWKS_URL` needs both `JWT_ISSUER` and `JWT_AUDIENCE`. Before the
-  upgrade, run `bun run atf-doctor --service runtime --env-file <file>`; a staging
-  environment that relied on the old warning now fails with the same message.
-
-## 0.46 → 0.47: an inherited information-flow policy takes effect
-
-Only for a compliance policy that uses `extends`. Until 0.46.1 the merge dropped the `informationFlow`
-section, so `enforcement: enforce` in such a policy did nothing. From 0.47.0 it applies, and flows with
-a violation no longer load. Before the upgrade, run `bun run scripts/cli.ts flows prove-flow <flowId>`
-in `apps/runtime`, or set `enforcement: warn` first.
-
-If you use the new fields `toolAnnotations`, `externalApprovals` or `userMemory`, upgrade the Runtime
-before you change the policy: 0.46.1 rejects a policy that contains them, and then no policy applies.
-
 ## Upgrading to 0.43: the deprecated options are removed
 
 Every option listed as deprecated is removed. A service that still finds one of the settings below
@@ -326,6 +298,39 @@ during the upgrade must be requested again. A leftover `MCPGATE_APPROVAL_SECRET`
 
 **Going back** to the previous version works with the new settings, since it already accepts all of
 the replacements.
+
+## 0.46 → 0.47: an inherited information-flow policy takes effect
+
+Only for a compliance policy that uses `extends`. Until 0.46.1 the merge dropped the `informationFlow`
+section, so `enforcement: enforce` in such a policy did nothing. From 0.47.0 it applies, and flows with
+a violation no longer load. Before the upgrade, run `bun run scripts/cli.ts flows prove-flow <flowId>`
+in `apps/runtime`, or set `enforcement: warn` first.
+
+If you use the new fields `toolAnnotations`, `externalApprovals` or `userMemory`, upgrade the Runtime
+before you change the policy: 0.46.1 rejects a policy that contains them, and then no policy applies.
+
+## 0.47 → 0.48: secure defaults outside production
+
+These changes apply to every operational profile, including `development` and `staging`.
+
+- **Runtime: media links and scheduled red teaming are shared between replicas.** With
+  `DATABASE_URL`, migrations 67 (`media_objects`) and 68 (`scheduler_leases`) are applied
+  like every migration (on start outside production, by `bun run migrate` with the production
+  profile). `/v1/media/:id` then resolves links minted on any replica, and
+  `RED_TEAM_SCHEDULE_FLOWS` runs once per interval across the cluster instead of once
+  per replica. The least-privilege application role needs DML on both tables; the
+  default grants of `rls-setup` cover them. Sticky routing for `/v1/media/*` is no
+  longer needed.
+- **Control: server-held sessions by default in production.** With `ATF_PROFILE=production`
+  and no `CONTROL_SESSION_MODE`, Control now runs in `bff` mode and needs
+  `CONTROL_SESSION_SECRET` (≥ 32 characters, or `CONTROL_SESSION_SECRET_FILE`); without it
+  the login answers 503. Set `CONTROL_SESSION_MODE=token` to keep the browser-held token. An
+  unknown `ATF_PROFILE` value now fails every Control request instead of being ignored.
+  Pinned Studio runs move from localStorage to sessionStorage; old pins are deleted.
+- **Runtime: incomplete authentication aborts startup.** `AUTHN_MODE=oidc` needs
+  `OIDC_ISSUER`; `JWT_JWKS_URL` needs both `JWT_ISSUER` and `JWT_AUDIENCE`. Before the
+  upgrade, run `bun run atf-doctor --service runtime --env-file <file>`; a staging
+  environment that relied on the old warning now fails with the same message.
 
 ## Generic upgrade procedure
 
@@ -960,26 +965,20 @@ Changes since 0.21.0 that need operator attention:
 3. Search: the IP rate limit (`RATE_LIMIT`, default 120 requests per minute) now also covers the read routes (`/documents`, `/document`, `/summaries`, `/folders`, `/collection-stats`), the collection admin routes, `/ui` and the browser login. A client that polls these routes from one IP above the limit gets 429; raise `RATE_LIMIT` (or call through the Gate) if that is expected traffic. The MCP endpoints stay unlimited here. Extract limits `POST /login` and the OIDC routes the same way.
 4. Gate: with `server.cors.origins: ["*"]` the CORS answer is a literal `*` without credentials. A browser client that needs cookies across origins must be listed by its origin.
 
-### 0.30 → 0.31
+### 0.22 → 0.25
 
-1. **`urlTemplate` needs an origin allowlist.** An MCP server with `urlTemplate` must now list
-   `urlTemplateAllowedOrigins` (`["https://*.example.com", "https://erp.customer.example:8443"]`);
-   without it the Runtime refuses to start, and a request whose resolved endpoint matches no
-   entry fails before any connection. Add every origin your callers send in the template's
-   `requestParams` path.
-2. **`APPROVAL_REQUIRE_TOOLS` and `requiresApproval` now apply to MCP tools in `llm` nodes.**
-   They were documented to, but only `tool` nodes enforced them. After the upgrade a matching
-   tool an `llm` node calls pauses for a human decision before the call. Check the patterns
-   you set — a broad `*` or `server/*` now gates every agent-loop call of that server. Where
-   the MCP server asks for the same call as well, the local decision is relayed once
-   (`APPROVAL_RELAY_LOCAL_DECISION=false` asks again).
-3. **Approval patterns accept `*` globs** (`erp/update_*`, `*_case`). Patterns without a
-   `*` behave as before. The same grammar applies to `PII_VAULT_DETOKENIZE_TOOLS`.
-4. **Taint approvals carry the caller's owner key**, so they now appear in
-   `GET /v1/approvals/mine` for the user who caused them.
-5. **New, opt-in:** `tokenExchange.audienceByOrigin` (one audience per `urlTemplate` origin;
-   `tokenExchange.audience` becomes optional when it is set), bench case `tools`/`toolChoice`
-   and the `clientToolCalled` assertion.
+Changes since 0.21 that need operator attention:
+
+1. Gate, Search, Extract (0.22): the `redis` client 6 speaks RESP3, applies a 5 s command
+   timeout and needs Redis 6 or later on the server (tested against 7.4 and 8.2). Upgrade an
+   older Redis first.
+2. Gate (0.22): `rate-limit-redis` ships in the image; `server.rateLimit.store.type: redis`
+   works without installing anything. Remove any custom image layer that added it.
+3. Runtime (0.23): with a separate operator database role, run
+   `bun run scripts/cli.ts rls-setup --confirm` again so the operator role gets the audit-chain
+   grants; durable audit writes failed before.
+4. Runtime (0.25): model pools can set `maxConcurrent` and `loadProbe` per `PROVIDERS` entry.
+   Nothing changes until you set them.
 
 ### 0.25 → 0.26
 
@@ -1014,6 +1013,40 @@ Changes since 0.21.0 that need operator attention:
    `readOnlyHint: true` is classified `write` as before but now also *advertises* the
    downstream hints to clients. `mcpServers[].requiredScopes` and
    `mcpServers[].server.allowPrivateAddress` are new.
+
+### 0.26 → 0.30
+
+Changes since 0.26 that need operator attention:
+
+1. Gate (0.28.1): monitor session and state cookies are sealed with AES-256-GCM under a key
+   derived from `monitoring.oidc.sessionSecret`. Existing monitor sessions are rejected once
+   after the upgrade; users log in again.
+2. Runtime (0.28): MCP tool calls rejected by a peer's input schema (`-32602`) or aimed at an
+   unknown tool (`-32601`) are no longer retried. Flows that relied on the retry delay see the
+   peer's validation message at once.
+3. Runtime (0.30): soft-deleted assistant sessions no longer resurface in the session search.
+   No action needed.
+
+### 0.30 → 0.31
+
+1. **`urlTemplate` needs an origin allowlist.** An MCP server with `urlTemplate` must now list
+   `urlTemplateAllowedOrigins` (`["https://*.example.com", "https://erp.customer.example:8443"]`);
+   without it the Runtime refuses to start, and a request whose resolved endpoint matches no
+   entry fails before any connection. Add every origin your callers send in the template's
+   `requestParams` path.
+2. **`APPROVAL_REQUIRE_TOOLS` and `requiresApproval` now apply to MCP tools in `llm` nodes.**
+   They were documented to, but only `tool` nodes enforced them. After the upgrade a matching
+   tool an `llm` node calls pauses for a human decision before the call. Check the patterns
+   you set — a broad `*` or `server/*` now gates every agent-loop call of that server. Where
+   the MCP server asks for the same call as well, the local decision is relayed once
+   (`APPROVAL_RELAY_LOCAL_DECISION=false` asks again).
+3. **Approval patterns accept `*` globs** (`erp/update_*`, `*_case`). Patterns without a
+   `*` behave as before. The same grammar applies to `PII_VAULT_DETOKENIZE_TOOLS`.
+4. **Taint approvals carry the caller's owner key**, so they now appear in
+   `GET /v1/approvals/mine` for the user who caused them.
+5. **New, opt-in:** `tokenExchange.audienceByOrigin` (one audience per `urlTemplate` origin;
+   `tokenExchange.audience` becomes optional when it is set), bench case `tools`/`toolChoice`
+   and the `clientToolCalled` assertion.
 
 ### 0.33 → 0.34
 
@@ -1131,63 +1164,6 @@ are deliberate fail-closed changes; outside production they remain warnings.
 
 No table or column changes.
 
-### Not yet shared between replicas (roadmap)
-
-These are known single-process behaviours, not defects of a correct single-replica
-deployment. With `REPLICAS > 1` they show up as warnings; plan around them.
-
-| Behaviour | What happens with several replicas | What to do now |
-| --- | --- | --- |
-| Runtime media store (`show_figure` links) *(without `DATABASE_URL` only)* | A link minted by one replica 404s on another | Configure `DATABASE_URL`; links are then shared through `media_objects` (0.48) |
-| Runtime scheduled red teaming *(without `DATABASE_URL` only)* | Every replica runs the schedule | Configure `DATABASE_URL`; one replica per interval claims the run through `scheduler_leases` (0.48) |
-| Runtime receipts transparency log *(without `DATABASE_URL` only)* | Each replica keeps its own log | Configure `DATABASE_URL`; the log is then shared (ADR 0039) |
-| Gate pagination cursors | Signed with a per-process key unless `server.pagination.secret` is set | Set `server.pagination.secret` |
-| Gate approval / invocation stores | In memory without Redis | `MCPGATE_TRANSACTION_REDIS_URL` (already fatal in production for `> 1` replica) |
-
-Also decided and documented, not changed here:
-
-- **Compliance policy.** `COMPLIANCE_POLICY_REQUIRED` stays opt-in. Without
-  `COMPLIANCE_POLICY_REQUIRED` the Runtime only logs at startup that no compliance policy is
-  loaded; with it, production refuses to start. A stricter default is planned for the
-  next minor release, so set it now if you want the stricter behaviour early.
-- **Retention.** `JOB_RETENTION_DAYS` stays 0 (keep everything); the production
-  gate warns. A default above 0 is a candidate for a later release; set it now to
-  match your retention policy.
-- **Converter.** The Helm chart keeps `extract.config.converterAllowLocalHtml: true`
-  because it converts inside the Extract pod. Running the converter as a sidecar
-  (`CONVERTER_MODE=isolated`) is the follow-up that lets you turn it off.
-- **Not done:** a multi-key JWKS for `EVIDENCE_SIGNING_KEY` was considered and
-  left as it is.
-
-**Derived-PDF cache retention.** The cache holds the full text of converted
-documents as PDF. `DELETE /v2/documents/{id}` and `POST /v1/erasure` remove the
-entries of the sources they delete, and the cache is bounded by
-`DERIVED_PDF_CACHE_MAX_MB` (default 2048, `0` = unlimited) and
-`DERIVED_PDF_CACHE_MAX_AGE_HOURS` (default 168, `0` = unlimited), counted from the
-last use; a PDF a running job holds is never evicted. Still put `TEMP_DIR` on an
-`emptyDir`/tmpfs where you can (it then disappears with the pod), or set
-`DERIVED_PDF_CACHE=false`. A persistent `TEMP_DIR` — which `CONVERTER_MODE=isolated`
-shares with the converter sidecar — is cleaned by these limits too, but keep it
-in the erasure procedure.
-
-**Contracts.** `@atf/extract-contract` 2.4.0 (additive: `pages` as a window,
-`firstPage` on `document.begin`/`document.end`), `@atf/security-kit` 1.4.0,
-`@atf/evidence-contract` 1.1.1, `@atf/erasure-contract` 1.0.1; wire constants and
-bytes of signed payloads are unchanged. `@atf/transaction-contract` is unchanged. New workspace packages `@atf/canonical-json` 1.0.1 and `@atf/mcp-2026` 1.0.0.
-
-**Rollback.** Migration 48 (`audit_chain_meta`) and migration 49
-(`erasure_requests.lease_token`) stay in place; the older binary ignores the table and
-the column, and the erasure table's new status value `in_progress` reads as `partial`
-there. The audit cut-off stays recorded: rows a 0.18 binary writes after a rollback are
-legacy-form rows above the cut-off, so a later upgrade reports them as
-`legacy_hash_after_cutoff` — move the cut-off as described in item 6. Rolling back keeps
-Ed25519 anchors, bundles and receipts written in the meantime: an older binary
-does not understand `alg: "ed25519"` and reports them as unverifiable — keep the
-new binary around for audits, or verify them offline with the `atf-verify`
-binary from the release (`atf-verify --bundle <bundle.json> --jwks <url|file>`;
-in a source checkout: `bun run scripts/atf-verify.ts`). The
-`apps/runtime` alternative `bun run scripts/cli.ts verify-bundle <bundle.json>
---jwks <url|file>` remains available.
 ### 0.37 → 0.38: Search row level security
 
 Search gains PostgreSQL row-level security for tenant-scoped access (ADR 0061).
@@ -1280,6 +1256,64 @@ decision as Search before you upgrade a tenant-isolated Extract database.
   protect. Keep a backup taken before the migration
   ([runbooks/backup-restore.md](runbooks/backup-restore.md)); restoring it is
   the clean way back.
+
+### Not yet shared between replicas (roadmap)
+
+These are known single-process behaviours, not defects of a correct single-replica
+deployment. With `REPLICAS > 1` they show up as warnings; plan around them.
+
+| Behaviour | What happens with several replicas | What to do now |
+| --- | --- | --- |
+| Runtime media store (`show_figure` links) *(without `DATABASE_URL` only)* | A link minted by one replica 404s on another | Configure `DATABASE_URL`; links are then shared through `media_objects` (0.48) |
+| Runtime scheduled red teaming *(without `DATABASE_URL` only)* | Every replica runs the schedule | Configure `DATABASE_URL`; one replica per interval claims the run through `scheduler_leases` (0.48) |
+| Runtime receipts transparency log *(without `DATABASE_URL` only)* | Each replica keeps its own log | Configure `DATABASE_URL`; the log is then shared (ADR 0039) |
+| Gate pagination cursors | Signed with a per-process key unless `server.pagination.secret` is set | Set `server.pagination.secret` |
+| Gate approval / invocation stores | In memory without Redis | `MCPGATE_TRANSACTION_REDIS_URL` (already fatal in production for `> 1` replica) |
+
+Also decided and documented, not changed here:
+
+- **Compliance policy.** `COMPLIANCE_POLICY_REQUIRED` stays opt-in. Without
+  `COMPLIANCE_POLICY_REQUIRED` the Runtime only logs at startup that no compliance policy is
+  loaded; with it, production refuses to start. A stricter default is planned for the
+  next minor release, so set it now if you want the stricter behaviour early.
+- **Retention.** `JOB_RETENTION_DAYS` stays 0 (keep everything); the production
+  gate warns. A default above 0 is a candidate for a later release; set it now to
+  match your retention policy.
+- **Converter.** The Helm chart keeps `extract.config.converterAllowLocalHtml: true`
+  because it converts inside the Extract pod. Running the converter as a sidecar
+  (`CONVERTER_MODE=isolated`) is the follow-up that lets you turn it off.
+- **Not done:** a multi-key JWKS for `EVIDENCE_SIGNING_KEY` was considered and
+  left as it is.
+
+**Derived-PDF cache retention.** The cache holds the full text of converted
+documents as PDF. `DELETE /v2/documents/{id}` and `POST /v1/erasure` remove the
+entries of the sources they delete, and the cache is bounded by
+`DERIVED_PDF_CACHE_MAX_MB` (default 2048, `0` = unlimited) and
+`DERIVED_PDF_CACHE_MAX_AGE_HOURS` (default 168, `0` = unlimited), counted from the
+last use; a PDF a running job holds is never evicted. Still put `TEMP_DIR` on an
+`emptyDir`/tmpfs where you can (it then disappears with the pod), or set
+`DERIVED_PDF_CACHE=false`. A persistent `TEMP_DIR` — which `CONVERTER_MODE=isolated`
+shares with the converter sidecar — is cleaned by these limits too, but keep it
+in the erasure procedure.
+
+**Contracts.** `@atf/extract-contract` 2.4.0 (additive: `pages` as a window,
+`firstPage` on `document.begin`/`document.end`), `@atf/security-kit` 1.4.0,
+`@atf/evidence-contract` 1.1.1, `@atf/erasure-contract` 1.0.1; wire constants and
+bytes of signed payloads are unchanged. `@atf/transaction-contract` is unchanged. New workspace packages `@atf/canonical-json` 1.0.1 and `@atf/mcp-2026` 1.0.0.
+
+**Rollback.** Migration 48 (`audit_chain_meta`) and migration 49
+(`erasure_requests.lease_token`) stay in place; the older binary ignores the table and
+the column, and the erasure table's new status value `in_progress` reads as `partial`
+there. The audit cut-off stays recorded: rows a 0.18 binary writes after a rollback are
+legacy-form rows above the cut-off, so a later upgrade reports them as
+`legacy_hash_after_cutoff` — move the cut-off as described in item 6. Rolling back keeps
+Ed25519 anchors, bundles and receipts written in the meantime: an older binary
+does not understand `alg: "ed25519"` and reports them as unverifiable — keep the
+new binary around for audits, or verify them offline with the `atf-verify`
+binary from the release (`atf-verify --bundle <bundle.json> --jwks <url|file>`;
+in a source checkout: `bun run scripts/atf-verify.ts`). The
+`apps/runtime` alternative `bun run scripts/cli.ts verify-bundle <bundle.json>
+--jwks <url|file>` remains available.
 
 ## Known upgrade blockers
 
