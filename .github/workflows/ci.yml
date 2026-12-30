@@ -1750,6 +1750,22 @@ jobs:
             libssl-dev
 
       - name: Perform CodeQL analysis
+        id: analyze
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
+          output: sarif-results
+
+      # GitHub Code Scanning does not apply SARIF inSource suppressions itself.
+      # Dismissals are global, so only reconcile them from a push to main.
+      - name: Dismiss suppressed CodeQL alerts
+        if: >-
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          matrix.language == 'javascript-typescript'
+        uses: advanced-security/dismiss-alerts@a18f986bdb40edba0dd7a74382c15d4a3d50a1c8 # v2.0.3
+        with:
+          sarif-id: ${{ steps.analyze.outputs.sarif-id }}
+          sarif-file: sarif-results/${{ matrix.language }}.sarif
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
