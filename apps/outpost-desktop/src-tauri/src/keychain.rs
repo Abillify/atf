@@ -75,6 +75,13 @@ trait SecretBackend: Send + Sync {
     fn delete(&self, key: &str) -> Result<(), String>;
 }
 
+/// A missing key is an empty success, not an error. keyring 4 reports its
+/// `NoEntry` error as "No matching credential found"; older stores and some
+/// platform backends say "no password".
+fn is_missing_key(error: &str) -> bool {
+    let error = error.to_lowercase();
+    error.contains("no matching credential") || error.contains("no password")
+}
 /// The OS keychain via the `keyring` crate.
 struct KeyringBackend;
 
@@ -119,7 +126,7 @@ impl BridgeHost {
         match request {
             BridgeRequest::Get { id, key } => match self.backend.get(&key) {
                 Ok(value) => ok(id, Some(value)),
-                Err(error) if error.to_lowercase().contains("no password") => ok(id, None),
+                Err(error) if is_missing_key(&error) => ok(id, None),
                 Err(error_text) => error(id, error_text),
             },
             BridgeRequest::Set { id, key, value } => match self.backend.set(&key, &value) {
@@ -128,7 +135,7 @@ impl BridgeHost {
             },
             BridgeRequest::Delete { id, key } => match self.backend.delete(&key) {
                 Ok(()) => ok(id, None),
-                Err(error) if error.to_lowercase().contains("no password") => ok(id, None),
+                Err(error) if is_missing_key(&error) => ok(id, None),
                 Err(error_text) => error(id, error_text),
             },
             BridgeRequest::LoopbackOpen { id } => match LoopbackListener::bind()
@@ -264,6 +271,17 @@ mod tests {
         assert_eq!(deleted.error, None);
     }
 
+    #[test]
+    fn a_missing_key_reported_by_keyring_4_is_an_empty_success() {
+        let host = MemoryBackend::host("No matching credential found");
+        let got = call_on(&host, r#"{"id":5,"op":"get","key":"absent"}"#);
+        assert!(got.ok);
+        assert_eq!(got.value, None);
+        assert_eq!(got.error, None);
+        let deleted = call_on(&host, r#"{"id":6,"op":"delete","key":"absent"}"#);
+        assert!(deleted.ok);
+        assert_eq!(deleted.error, None);
+    }
     #[test]
     fn any_other_store_error_is_forwarded() {
         let host = MemoryBackend::host("platform store locked");

@@ -91,6 +91,10 @@ releases:
   event handlers. The helpers live in `@atf/security-kit` (`baseSecurityHeaders`,
   `htmlPageSecurityHeaders`, `applyScriptNonce`).
 ### Fixed
+- **Outpost desktop**: the keychain bridge treats keyring 4's "No matching credential found"
+  as a missing key, so reading or deleting a key that does not exist succeeds with no value
+  instead of failing. The OAuth loopback decodes percent-encoded UTF-8 (`%C3%A4` → `ä`) in
+  the redirect query and no longer panics on a `%` followed by a multi-byte character.
 - **Deployment manifest**: `keys.transaction` rendered the removed HS256 settings
   (`AGENT_TRANSACTION_SECRET`, `MCPGATE_TRANSACTION_HS256_SECRET`), which a 0.38+ Runtime
   refuses. It now renders `TRANSACTION_SIGNING_KEY` (Ed25519 PKCS8) for the Runtime and

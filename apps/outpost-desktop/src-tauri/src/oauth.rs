@@ -102,25 +102,27 @@ fn read_redirect(stream: &mut TcpStream) -> Result<HashMap<String, String>, Stri
 }
 
 fn percent_decode(value: &str) -> String {
-    let mut output = String::with_capacity(value.len());
     let bytes = value.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
         if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let Ok(decoded) = u8::from_str_radix(&value[index + 1..index + 3], 16) {
-                output.push(decoded as char);
+            let high = (bytes[index + 1] as char).to_digit(16);
+            let low = (bytes[index + 2] as char).to_digit(16);
+            if let (Some(high), Some(low)) = (high, low) {
+                output.push((high * 16 + low) as u8);
                 index += 3;
                 continue;
             }
         }
         output.push(if bytes[index] == b'+' {
-            ' '
+            b' '
         } else {
-            bytes[index] as char
+            bytes[index]
         });
         index += 1;
     }
-    output
+    String::from_utf8_lossy(&output).into_owned()
 }
 
 #[cfg(test)]
@@ -157,6 +159,16 @@ mod tests {
         assert_eq!(percent_decode("abc%"), "abc%");
         assert_eq!(percent_decode("%4"), "%4");
         assert_eq!(percent_decode(""), "");
+    }
+
+    #[test]
+    fn percent_decode_decodes_utf8_and_never_panics_on_multibyte_input() {
+        assert_eq!(percent_decode("%C3%A4"), "ä");
+        assert_eq!(percent_decode("caf%C3%A9+%E2%82%AC"), "café €");
+        assert_eq!(percent_decode("%äb"), "%äb");
+        assert_eq!(percent_decode("a%2ä"), "a%2ä");
+        assert_eq!(percent_decode("ä"), "ä");
+        assert_eq!(percent_decode("%FF"), "\u{FFFD}");
     }
 
     #[test]
