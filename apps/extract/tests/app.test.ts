@@ -926,7 +926,7 @@ describe("authentication boundaries", () => {
     expect(csp).toContain("frame-ancestors 'none'");
     expect(response.headers["x-frame-options"]).toBe("DENY");
     expect(response.headers["x-content-type-options"]).toBe("nosniff");
-    const scripts = response.text.match(/<script[^>]*>/g) ?? [];
+    const scripts = response.text.match(/<script[^>]*>/gi) ?? [];
     expect(scripts.length).toBeGreaterThan(0);
     for (const tag of scripts) expect(tag).toContain(`nonce="${nonce}"`);
   });
