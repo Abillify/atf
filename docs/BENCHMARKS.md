@@ -54,10 +54,12 @@ commit; `git rev-list -n1 v0.25.6` is the command that returns `810a20b8`.
 Each CI report carries provenance inside the JSON: `generated_at`, `label`,
 `fixture.version` and a `parameters` block with `collection`, `base_url`,
 `cutoffs`, `mode` and `endpoint`. Where an ablation was a request flag, it is
-recorded too — `search_mode`, `rerank: true` or `hyde: true` — so five of the
-eight rows identify themselves from their own file.
+recorded too — `search_mode`, `rerank: true` or `hyde: true` — and the
+answer-ready row records `endpoint: "retrieve"` and `shards: 3`. So five of the
+eight 2026-11-10 files and five of the seven 2026-12-31 files identify
+themselves from their own content.
 
-Two rows do not, and the gap is worth stating rather than papering over:
+In both sets two rows do not, and the gap is worth stating rather than papering over:
 
 - the contextual-header row records only `endpoint: "v2"` and
   `collection: "golden_ctx"`; the ingest path that produces the effect is not a
@@ -135,7 +137,23 @@ held-out half checks the resulting false-answer bound. The numbers are under
 
 ## Environment
 
-**The retrieval runs.** Executed by GitHub Actions, not on this machine:
+**The retrieval runs.** Executed by GitHub Actions, not on this machine. The
+2026-12-31 run (seven of the eight rows under *Results: retrieval*):
+
+| Item | Value |
+| --- | --- |
+| Runner | GitHub Actions `ubuntu-latest` (shared CPU, amd64), job `Retrieval eval (real models)` of CI run [52868417004](https://github.com/Abillify/atf/actions/runs/52868417004); the `--retrieve` row ran as three shards on three runners |
+| ATF version | product version 0.47.4, unreleased, commit `2a020f8c` on `fix/review-2026-12-30` (PR #405), merge ref `c095f557` |
+| Bun | 1.4.4 (`packageManager` pin, installed by `setup-bun`) |
+| Stack | [`scripts/eval/compose.eval.yaml`](../scripts/eval/compose.eval.yaml) at that commit |
+| Embedding | `BAAI/bge-m3`, 1024 dimensions, TEI `cpu-1.9`, CPU-only |
+| Reranker | `BAAI/bge-reranker-base`, TEI `cpu-1.9`, in the stack but not measured: this run has no rerank ablation |
+| HyDE generator | `echo-hyde` — a deterministic mock, not a real chat model |
+| Store | `pgvector/pgvector:0.8.1-pg18` |
+| Full-text language | `FTS_LANGUAGE=german` |
+| Rate limiting | disabled (`RATE_LIMIT=0`) so back-to-back queries are not throttled |
+
+The 2026-11-10 run (the rerank row, and the earlier values this document compares against):
 
 | Item | Value |
 | --- | --- |
@@ -176,7 +194,7 @@ file). The rerank row is the exception: CI no longer runs the rerank ablation on
 (it runs on release tags in `eval-ablations.yml`), so this run has no
 `retrieval.ablation-rerank.json`, and the row keeps the values of the 2026-11-10 run in
 [`benchmarks/2026-11-10-810a20b8/`](benchmarks/2026-11-10-810a20b8/) (commit `810a20b8`,
-v0.25.6). The *Environment* table above describes that older run. Metrics at k=10 unless
+v0.25.6). The *Environment* section has one table per run. Metrics at k=10 unless
 noted. `page@5`/`page@10` are Page Recall, `nDCG` is the page-group value.
 
 | Configuration | Raw file | page@5 | page@10 | MRR@10 | nDCG@10 | fig@10 | p50 / p95 ms |
