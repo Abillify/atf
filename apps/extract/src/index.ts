@@ -1162,6 +1162,7 @@ export function createApp(
     app.use(
       "/v2/jobs",
       rateLimiter.middleware,
+      // codeql[js/missing-rate-limiting] rateLimiter.middleware guards this route
       operatorReadJobsAuth,
       requireJobScope,
       jobsRouter,

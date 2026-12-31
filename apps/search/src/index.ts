@@ -1788,6 +1788,7 @@ export function createApp(
   );
   app.get(
     "/admin/stats",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     operatorReadAuth,
     authorizeAdmin,
     collectionAccessQuery,
@@ -1797,6 +1798,7 @@ export function createApp(
   // ── Read-only query endpoints (mirror the MCP read tools) ────────────────
   app.get(
     "/documents",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     operatorReadAuth,
     authorizeRead,
     collectionAccessQuery,
@@ -1818,6 +1820,7 @@ export function createApp(
   );
   app.get(
     "/folders",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     operatorReadAuth,
     authorizeRead,
     collectionAccessQuery,
@@ -1825,6 +1828,7 @@ export function createApp(
   );
   app.get(
     "/summaries",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     operatorReadAuth,
     authorizeRead,
     collectionAccessQuery,
@@ -1839,6 +1843,7 @@ export function createApp(
   );
   app.get(
     "/collection-stats",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     operatorReadAuth,
     authorizeRead,
     collectionAccessQuery,
@@ -1849,7 +1854,9 @@ export function createApp(
   // list; every other caller keeps the global-admin listing.
   app.get(
     "/collections",
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     operatorReadAuth,
+    // codeql[js/missing-rate-limiting] global rateLimiter.middleware guards this route
     (req: Request, res: Response, next: NextFunction) => {
       const operatorRead = getPrincipal(req).source === "operator-read";
       const authorize = operatorRead ? authorizeRead : authorizeGlobalAdmin;
