@@ -13,9 +13,10 @@ export default defineConfig({
     // (playwright test). Vitest must not collect them, otherwise the import of
     // @playwright/test fails.
     exclude: ["**/node_modules/**", "**/dist/**", "**/.next/**", "e2e/**"],
-    // Req 9.11: enforce coverage thresholds. They sit just below the measured
-    // baseline so regressions fail every `bun run test` (coverage is enabled
-    // by default) while incremental work stays green.
+    // Req 9.11: enforce coverage thresholds so regressions fail every
+    // `bun run test` (coverage is enabled by default). The lines threshold
+    // sits just below the measured line coverage (about 76 %); statements,
+    // branches and functions keep their earlier floors.
     coverage: {
       enabled: true,
       provider: "v8",
@@ -31,7 +32,7 @@ export default defineConfig({
         statements: 50,
         branches: 45,
         functions: 45,
-        lines: 50,
+        lines: 75,
       },
     },
   },
