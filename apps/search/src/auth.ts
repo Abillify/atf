@@ -2,7 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import type { Request, RequestHandler } from "express";
-import { createStaticTokenMatcher, safeEqual } from "@atf/security-kit";
+import {
+  createStaticTokenMatcher,
+  peekOperatorReadToken,
+  safeEqual,
+} from "@atf/security-kit";
 import type { JwtVerifier } from "./jwt-verifier.js";
 import {
   readAssertedIdentity,
@@ -215,6 +219,16 @@ export function createAuthMiddleware(
       : null;
     if (bearerToken === null) {
       res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+    // ADR 0037: an operator-read transaction token is accepted only by the
+    // knowledge read endpoints (operator-read-auth.ts), never here.
+    if (peekOperatorReadToken(bearerToken)) {
+      res.status(403).json({
+        error:
+          "Operator-read tokens are accepted only on the knowledge read endpoints",
+        code: "OPERATOR_READ_NOT_ALLOWED",
+      });
       return;
     }
 

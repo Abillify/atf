@@ -7,6 +7,7 @@ import {
   currentDpopRequest,
   currentPeerCertificateThumbprintS256,
   type DpopReplayCache,
+  OPERATOR_READ_PURPOSE,
   thumbprintsMatch,
   verifyDpopProof,
 } from "@atf/security-kit";
@@ -202,6 +203,9 @@ export async function verifyTransactionToken(token: string | undefined, config: 
   const parsed = transactionEnvelopeSchema.safeParse(payload);
   if (!parsed.success) throw error("TRANSACTION_ENVELOPE_INVALID", "validation", 400);
   const envelope = canonicalEnvelope(parsed.data);
+  // ADR 0037: an operator-read token is a Bearer credential for the knowledge
+  // read endpoints only; it never authorizes a transaction (MCP, X-Transaction-Token).
+  if (envelope.purpose === OPERATOR_READ_PURPOSE) throw error("TRANSACTION_PURPOSE_DENIED", "authorization", 403, envelope);
   if (envelope.exp - envelope.iat > config.maxTtlSeconds) throw error("TRANSACTION_TTL_EXCEEDED", "authentication", 401, envelope);
   if (principal.tenantId !== undefined && envelope.tenantId !== principal.tenantId) throw error("TENANT_MISMATCH", "authorization", 403, envelope);
   if (principal.tenantId === undefined && envelope.tenantId !== undefined) throw error("TENANT_MISMATCH", "authorization", 403, envelope);

@@ -52,7 +52,7 @@ import {
   createUiPrincipalMiddleware,
 } from "./ui-auth.js";
 import { checkProductionReadiness } from "./prod-gate.js";
-import { createRequireIdentityMiddleware } from "./request-principal.js";
+import { createRequireIdentityMiddleware, getPrincipal } from "./request-principal.js";
 import { createAuthorizationMiddleware } from "./access-scope.js";
 import { parseMetadataHeader } from "./metadata.js";
 import {
@@ -131,6 +131,7 @@ import { createMcpHandlers, createMcp2026Handlers } from "./handlers/mcp.js";
 import { createEvidenceJwksHandler } from "./handlers/evidence-jwks.js";
 import { parseEvidenceSigningKey } from "./evidence-signing.js";
 import { createQueryHandlers } from "./handlers/query.js";
+import { createOperatorReadAuth } from "./operator-read-auth.js";
 import {
   createV2AssetHandlers,
   V2_ASSET_MIME_TYPES,
@@ -735,6 +736,28 @@ export function createApp(
     });
   };
 
+  // Operator-read (ADR 0037): Runtime knowledge reads authenticate with a
+  // transaction token on the six knowledge read routes only. Off by default;
+  // every other request reaches `authMiddleware` unchanged.
+  const operatorReadAuth = createOperatorReadAuth({
+    enabled: config.operatorReadEnabled,
+    ...(config.operatorReadEnabled && config.transactionJwksUri !== null
+      ? {
+          verifyOptions: {
+            jwks: createRemoteJWKSet(new URL(config.transactionJwksUri)),
+            issuer: config.transactionIssuer,
+            audience: config.transactionAudience,
+            clockToleranceSeconds: config.transactionClockToleranceSeconds,
+            maxTtlSeconds: config.transactionMaxTtlSeconds,
+            requireBinding: config.transactionRequireBinding,
+            dpopReplayCache,
+          },
+        }
+      : {}),
+    authMiddleware,
+    tenantIsolationEnabled: config.tenantIsolationEnabled,
+    defaultTenantId: config.defaultTenantId,
+  });
   const webAuthMiddleware = createWebAuthMiddleware(
     config.monitorToken,
     oidcProvider ?? undefined,
@@ -1757,7 +1780,7 @@ export function createApp(
   );
   app.get(
     "/admin/stats",
-    authMiddleware,
+    operatorReadAuth,
     authorizeAdmin,
     collectionAccessQuery,
     adminStatsHandler,
@@ -1766,7 +1789,7 @@ export function createApp(
   // ── Read-only query endpoints (mirror the MCP read tools) ────────────────
   app.get(
     "/documents",
-    authMiddleware,
+    operatorReadAuth,
     authorizeRead,
     collectionAccessQuery,
     queryHandlers.listDocuments,
@@ -1787,14 +1810,14 @@ export function createApp(
   );
   app.get(
     "/folders",
-    authMiddleware,
+    operatorReadAuth,
     authorizeRead,
     collectionAccessQuery,
     queryHandlers.listFolders,
   );
   app.get(
     "/summaries",
-    authMiddleware,
+    operatorReadAuth,
     authorizeRead,
     collectionAccessQuery,
     queryHandlers.getSummaries,
@@ -1808,17 +1831,29 @@ export function createApp(
   );
   app.get(
     "/collection-stats",
-    authMiddleware,
+    operatorReadAuth,
     authorizeRead,
     collectionAccessQuery,
     queryHandlers.collectionStats,
   );
 
+  // An operator-read principal (ADR 0037) gets the tenant- and ACL-filtered
+  // list; every other caller keeps the global-admin listing.
   app.get(
     "/collections",
-    authMiddleware,
-    authorizeGlobalAdmin,
-    listCollectionsHandler,
+    operatorReadAuth,
+    (req: Request, res: Response, next: NextFunction) => {
+      const operatorRead = getPrincipal(req).source === "operator-read";
+      const authorize = operatorRead ? authorizeRead : authorizeGlobalAdmin;
+      const handler = operatorRead ? uiListCollectionsHandler : listCollectionsHandler;
+      authorize(req, res, (err?: unknown) => {
+        if (err !== undefined) {
+          next(err);
+          return;
+        }
+        void handler(req, res, next);
+      });
+    },
   );
   app.delete(
     "/collections/:name",

@@ -804,6 +804,14 @@ export interface Config {
    * envelopes are refused with a binding mismatch instead of passing.
    */
   transactionRequireBinding: boolean; // TRANSACTION_REQUIRE_BINDING (default: false)
+  /**
+   * OPERATOR_READ_ENABLED (ADR 0037): accept a Runtime transaction token with
+   * `purpose: "operator-read"` as the Bearer credential on the knowledge read
+   * endpoints (GET /collections, /collection-stats, /documents, /folders,
+   * /summaries, /admin/stats). Verified against TRANSACTION_JWKS_URI,
+   * TRANSACTION_ISSUER and TRANSACTION_AUDIENCE; requires TRANSACTION_JWKS_URI.
+   */
+  operatorReadEnabled: boolean; // OPERATOR_READ_ENABLED (default: false)
 
   /** Stateless MCP 2026-07-28 endpoint path. Default: /mcp/v2026. */
   mcp2026Path: string;
@@ -1711,6 +1719,12 @@ export function loadConfig(): Config {
       "TRANSACTION_REQUIRE_BINDING=true requires TRANSACTION_ENFORCEMENT to be optional or required",
     );
   }
+  const operatorReadEnabled = parseBoolEnv("OPERATOR_READ_ENABLED", false);
+  if (operatorReadEnabled && transactionJwksUri === null) {
+    throw new Error(
+      "OPERATOR_READ_ENABLED=true requires TRANSACTION_JWKS_URI (the Runtime's public transaction keys)",
+    );
+  }
   const mcp2026Path = optionalString("MCP_2026_PATH") ?? "/mcp/v2026";
   if (!mcp2026Path.startsWith("/") || mcp2026Path === "/mcp") {
     throw new Error(
@@ -2193,6 +2207,7 @@ export function loadConfig(): Config {
     transactionClockToleranceSeconds,
     transactionMaxTtlSeconds,
     transactionRequireBinding,
+    operatorReadEnabled,
     mcp2026Path,
     mcpServiceName,
     mcpServiceVersion,

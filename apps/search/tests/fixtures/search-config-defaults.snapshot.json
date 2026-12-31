@@ -88,6 +88,7 @@
   "monitorToken": null,
   "nodeEnv": "development",
   "oidc": null,
+  "operatorReadEnabled": false,
   "otelExporterOtlpEndpoint": null,
   "otelServiceName": "atf-search",
   "pgPoolMax": 20,
