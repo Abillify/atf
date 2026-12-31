@@ -65,6 +65,33 @@ describe("loadConfig", () => {
       expect(priced.summary?.outputTokenCost).toBe(5);
     });
   });
+  describe("operator-read tokens (ADR 0037)", () => {
+    it("is off by default with the aiperator issuer and the extract audience", () => {
+      const config = loadTestConfig();
+      expect(config.operatorReadEnabled).toBe(false);
+      expect(config.transactionJwksUri).toBeNull();
+      expect(config.transactionIssuer).toBe("aiperator");
+      expect(config.transactionAudience).toBe("extract");
+    });
+    it("reads the switch, the JWKS URI, issuer and audience", () => {
+      const config = loadTestConfig({
+        OPERATOR_READ_ENABLED: "true",
+        TRANSACTION_JWKS_URI: "https://runtime.example.com/.well-known/atf-transaction-jwks.json",
+        TRANSACTION_ISSUER: "runtime-a",
+        TRANSACTION_AUDIENCE: "extract-a",
+      });
+      expect(config.operatorReadEnabled).toBe(true);
+      expect(config.transactionJwksUri).toBe("https://runtime.example.com/.well-known/atf-transaction-jwks.json");
+      expect(config.transactionIssuer).toBe("runtime-a");
+      expect(config.transactionAudience).toBe("extract-a");
+    });
+    it("refuses to start enabled without TRANSACTION_JWKS_URI", () => {
+      expect(() => loadTestConfig({ OPERATOR_READ_ENABLED: "true" })).toThrow(/requires TRANSACTION_JWKS_URI/);
+    });
+    it("refuses a TRANSACTION_JWKS_URI that is not http(s)", () => {
+      expect(() => loadTestConfig({ TRANSACTION_JWKS_URI: "file:///etc/jwks.json" })).toThrow(/http\(s\) URL/);
+    });
+  });
   describe("emitter geometry (progressive visibility)", () => {
     it("commits a segment every 100 pages (250 before) with 20-page batches", () => {
       const { emitter } = loadTestConfig();

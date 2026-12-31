@@ -36,7 +36,9 @@ export type PrincipalSource =
   /** Authenticated as a service with no identity asserted. */
   | "service"
   /** Authentication is disabled entirely (development only). */
-  | "anonymous";
+  | "anonymous"
+  /** Runtime operator-read transaction token (ADR 0037), job reads only. */
+  | "operator-read";
 
 export interface RequestPrincipal {
   /** Identity forwarded to Search as `allowed_users`. Undefined for a service. */

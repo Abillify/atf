@@ -19,7 +19,11 @@
  * model for the whole fabric.
  */
 
-import { createStaticTokenMatcher, safeEqual } from "@atf/security-kit";
+import {
+  createStaticTokenMatcher,
+  peekOperatorReadToken,
+  safeEqual,
+} from "@atf/security-kit";
 import type { Request, RequestHandler } from "express";
 import type { AuthnMode } from "./config.js";
 import type { JwtVerifier } from "./jwt-verifier.js";
@@ -209,6 +213,17 @@ export function createAuthMiddleware(
       : null;
     if (bearerToken === null) {
       unauthorized(res);
+      return;
+    }
+    // ADR 0037: an operator-read transaction token is accepted only on the
+    // knowledge read endpoints (operator-read-auth.ts), never here.
+    if (peekOperatorReadToken(bearerToken)) {
+      res.status(403).json({
+        error:
+          "Operator-read tokens are accepted only on the knowledge read endpoints",
+        code: "OPERATOR_READ_NOT_ALLOWED",
+        retryable: false,
+      });
       return;
     }
 

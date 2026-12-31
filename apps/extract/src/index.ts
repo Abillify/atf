@@ -45,8 +45,14 @@ import {
   createServerWithOptionalTls,
   startNodeTlsReload,
   createPeerPostureHandler,
+  createLazyRedisDpopReplayCache,
+  createMemoryDpopReplayCache,
+  runWithDpopRequest,
+  runWithPeerCertificate,
   type TlsListenerHandle,
 } from "@atf/security-kit";
+import { createRemoteJWKSet } from "jose";
+import { createOperatorReadJobsAuth, OPERATOR_READ_CLOCK_TOLERANCE_SECONDS, OPERATOR_READ_MAX_TTL_SECONDS } from "./operator-read-auth.js";
 import {
   createTracer,
   formatTraceparent,
@@ -322,6 +328,41 @@ export function createApp(
   // authentication, by createUploadMiddleware.
   app.use(express.json({ limit: config.bodyLimit }));
   app.use(express.urlencoded({ extended: false, limit: config.bodyLimit }));
+  // ── Peer-certificate context (ADR 0070 (c)) ──────────────────────
+  // Bind the mTLS client certificate of this connection to the request scope
+  // so operator-read verification can compare it against `cnf.x5t#S256`.
+  // Forwarded certificate headers are never trusted (RFC 8705 §6.5).
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    runWithPeerCertificate(
+      req.socket as unknown as Parameters<typeof runWithPeerCertificate>[0],
+      () => next(),
+    );
+  });
+  // ── DPoP request context (ADR 0070 (c)) ──────────────────────────
+  // The DPoP header, method and absolute URI of this request, for the
+  // `cnf.jkt` check of an operator-read token (RFC 9449 §4.3).
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    runWithDpopRequest(
+      {
+        header: req.headers.dpop,
+        method: req.method,
+        url: `${req.protocol}://${req.host}${req.path}`,
+      },
+      () => next(),
+    );
+  });
+  // DPoP proof replay store (RFC 9449 §11.1): Redis-backed when the rate
+  // limiter's Redis is configured, otherwise the expiring in-process cache.
+  const dpopReplayCache =
+    config.rateLimitRedisUrl !== null
+      ? createLazyRedisDpopReplayCache({
+          redisUrl: config.rateLimitRedisUrl,
+          onError: (err) =>
+            logger.warn({ error: String(err) }, "DPoP replay store error"),
+          // Resolve `redis` from this app's node_modules, like Search.
+          importRedis: () => import("redis"),
+        })
+      : createMemoryDpopReplayCache();
 
   // ── Correlation, metrics and trace propagation ────────────────────────────
   const requestIdStorage = new AsyncLocalStorage<string>();
@@ -1088,10 +1129,32 @@ export function createApp(
       }
       requireIngest(req, res, next);
     };
+    // Operator-read (ADR 0037): the Runtime's knowledge view reads the job
+    // list, the summary and single jobs with a transaction token. Off by
+    // default; every other request reaches `authMiddleware` unchanged.
+    const operatorReadJobsAuth = createOperatorReadJobsAuth({
+      enabled: config.operatorReadEnabled,
+      ...(config.operatorReadEnabled && config.transactionJwksUri !== null
+        ? {
+            verifyOptions: {
+              jwks: createRemoteJWKSet(new URL(config.transactionJwksUri)),
+              issuer: config.transactionIssuer,
+              audience: config.transactionAudience,
+              clockToleranceSeconds: OPERATOR_READ_CLOCK_TOLERANCE_SECONDS,
+              maxTtlSeconds: OPERATOR_READ_MAX_TTL_SECONDS,
+              dpopReplayCache,
+            },
+          }
+        : {}),
+      authMiddleware,
+      withRequestScope,
+      tenantIsolationEnabled: config.tenantIsolationEnabled,
+      defaultTenantId: config.defaultTenantId,
+    });
     app.use(
       "/v2/jobs",
       rateLimiter.middleware,
-      authMiddleware,
+      operatorReadJobsAuth,
       requireJobScope,
       jobsRouter,
     );
