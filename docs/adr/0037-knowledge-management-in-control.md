@@ -4,8 +4,9 @@ Date: 2026-11-11
 
 ## Status
 
-Accepted (2026-11-12). Option (a), a read-only Runtime proxy, is the decision. Not yet
-implemented; the implementation plan is part of this record.
+Accepted (2026-11-12). Option (a), a read-only Runtime proxy, is the decision. Implemented:
+the backend (Search, Extract, Runtime) as described in the implementation notes below; the
+Control page follows as step 3 of the implementation plan.
 
 ## Context
 
@@ -123,6 +124,40 @@ browser-to-Search path could never be.
 3. Control: page `(dashboard)/knowledge/`, nav entry, both i18n catalogues, BFF allowlist
    prefixes, e2e with the mock backend, accessibility sweep.
 4. Docs: `docs/CAPABILITIES.md` (Operator interface) states the read-only boundary.
+
+## Implementation notes
+
+- **Opt-in in Search and Extract.** Both services accept an `operator-read` token only with
+  `OPERATOR_READ_ENABLED=true` (default `false`), which requires `TRANSACTION_JWKS_URI` (the
+  Runtime's `/.well-known/atf-transaction-jwks.json`); startup fails otherwise. Only ES256 and
+  EdDSA verify. Search accepts the token as the Bearer credential on `GET /collections`,
+  `/collection-stats`, `/documents`, `/folders`, `/summaries` and `/admin/stats`; Extract on
+  `GET /v2/jobs`, `/v2/jobs/summary` and `/v2/jobs/{id}`. Every other route of either service,
+  and Search's MCP transaction-token path, refuses it (`403 OPERATOR_READ_NOT_ALLOWED`,
+  `TRANSACTION_PURPOSE_DENIED`). The shared verifier is `verifyOperatorReadToken` in
+  `@atf/security-kit`, including the mTLS (`cnf.x5t#S256`) and DPoP (`cnf.jkt`) sender
+  constraints.
+- **Tenant from the token.** The verified `tenantId` becomes the request principal's tenant;
+  Extract runs the read under that tenant's database scope (RLS). With
+  `TENANT_ISOLATION_ENABLED=false` both services use `DEFAULT_TENANT_ID`, as for every other
+  credential. `GET /collections` answers an operator-read principal with the ACL-filtered list;
+  every other caller keeps the global-admin listing.
+- **Runtime variables.** `KNOWLEDGE_SEARCH_URL`, `KNOWLEDGE_EXTRACT_URL`,
+  `KNOWLEDGE_SEARCH_AUDIENCE` (default `vectorsearch`) and `KNOWLEDGE_EXTRACT_AUDIENCE`
+  (default `extract`); transaction signing (`TRANSACTION_SIGNING_KEY`) is required. A missing
+  URL or signing key makes the affected routes answer 503 naming the variable.
+- **Issuer and audience alignment.** The token's `iss` is the Runtime's
+  `AGENT_TRANSACTION_ISSUER` (default `aiperator`). Search's `TRANSACTION_ISSUER` defaults to
+  `vectorsearch-client` and must be set to that value; Extract's `TRANSACTION_ISSUER` defaults
+  to `aiperator`. Each service's `TRANSACTION_AUDIENCE` must equal the Runtime's
+  `KNOWLEDGE_*_AUDIENCE` for it.
+- **Permission and tenant rule.** `knowledge:read` is granted to the built-in roles `operator`
+  and `admin`, not `viewer`. An identity with a verified tenant claim always reads its own
+  tenant (a differing `tenant_id` is 403); an identity without one (shared operator token, open
+  mode) must pass `tenant_id` (400 otherwise).
+- **Audit.** A successful read is recorded durably (`knowledge.read`, actor, role, Runtime path,
+  tenant, upstream paths, result count) before the response; when that fails the route answers
+  `503 AUDIT_UNAVAILABLE`. Denied and failed reads are recorded best-effort.
 
 ## Consequences
 

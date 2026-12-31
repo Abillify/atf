@@ -173,6 +173,7 @@ Conditional groups are mounted only when their bootstrap condition holds.
 | `createSloRouter` | — (full paths) | always | GET `/monitoring/slo` |
 | `createPostureRouter` | — (full paths) | always | GET `/monitoring/posture` |
 | `createServicesRouter` | — (full paths) | always | GET `/monitoring/services` |
+| `createKnowledgeRouter` | — (full paths) | always | GET `/monitoring/knowledge/collections`<br/>GET `/monitoring/knowledge/documents`<br/>GET `/monitoring/knowledge/summaries`<br/>GET `/monitoring/knowledge/stats`<br/>GET `/monitoring/knowledge/jobs`<br/>GET `/monitoring/knowledge/jobs/:id` |
 | `createCitationImpactRouter` | — (full paths) | always | GET `/monitoring/citation-impact` |
 | `createFinopsRouter` | — (full paths) | always | GET `/admin/finops/forecast/:tenantId`<br/>GET `/admin/finops/co2`<br/>GET `/admin/finops/savings` |
 | `createShadowRouter` | — (full paths) | always | GET `/monitoring/shadow`<br/>GET `/monitoring/shadow/comparisons`<br/>GET `/monitoring/shadow/:flowId` |

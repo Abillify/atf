@@ -18,6 +18,16 @@ releases:
 
 ## [Unreleased]
 ### Added
+- **Knowledge view backend** (ADR 0037): Runtime serves `GET /monitoring/knowledge/collections`,
+  `/documents`, `/summaries`, `/stats`, `/jobs` and `/jobs/:id`, a read-only proxy to Search
+  and Extract metadata under the new operator permission `knowledge:read` (operator and admin).
+  Each read targets one tenant, forwards only documented query parameters, calls the service
+  with an `operator-read` transaction token for its audience and is audited as
+  `knowledge.read`. Configure `KNOWLEDGE_SEARCH_URL` and `KNOWLEDGE_EXTRACT_URL` (audiences
+  `KNOWLEDGE_SEARCH_AUDIENCE`, `KNOWLEDGE_EXTRACT_AUDIENCE`) in the Runtime and opt in with
+  `OPERATOR_READ_ENABLED=true` plus `TRANSACTION_JWKS_URI` in Search and Extract; Extract also
+  gains `TRANSACTION_ISSUER` and `TRANSACTION_AUDIENCE`. Without the opt-in both services
+  refuse such tokens on every route.
 - **Verifiable answers** (`@atf/answer-seal`, preview): the browser checks a Decision_Receipt
   itself — COSE_Sign1 signature against the receipt JWKS, the shown answer text against the
   signed `response_hash` — and shows the signed sources, pseudonymised values, approvals and
