@@ -108,6 +108,12 @@ const META_RULES: Array<
     auth: "bearer",
   },
   {
+    prefix: "/monitoring/knowledge",
+    tag: "Monitoring",
+    summary: "Read-only knowledge base view (Search and Extract metadata)",
+    auth: "bearer",
+  },
+  {
     prefix: "/metrics",
     tag: "Monitoring",
     summary: "Prometheus metrics",

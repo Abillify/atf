@@ -1487,6 +1487,37 @@ export async function registerManagementRoutes(
     logger.info("Service inventory enabled at GET /monitoring/services");
   }
 
+  // Knowledge view (ADR 0037) — read-only proxy to Search and Extract for the
+  // Control knowledge page, gated by `knowledge:read`. Always mounted; without
+  // KNOWLEDGE_SEARCH_URL / KNOWLEDGE_EXTRACT_URL or transaction signing the
+  // routes answer 503 with the configuration hint.
+  {
+    const { createKnowledgeRouter } = await import("../routes/knowledge.js");
+    const { transactionTokenConfigFromEnv } = await import("../transaction/token.js");
+    const { getProcessDpopHolder } = await import("../transaction/dpop.js");
+    let transactionConfig: ReturnType<typeof transactionTokenConfigFromEnv>;
+    try {
+      transactionConfig = transactionTokenConfigFromEnv();
+    } catch (err) {
+      logger.warn(
+        `Knowledge view without transaction tokens: the signing configuration is invalid (${err instanceof Error ? err.message : String(err)})`,
+      );
+      transactionConfig = undefined;
+    }
+    app.route(
+      "/",
+      createKnowledgeRouter({
+        config,
+        authRequired: config.monitoringAuthRequired,
+        operatorAuth,
+        auditLog,
+        transactionConfig,
+        dpopHolder: () => getProcessDpopHolder(),
+      }),
+    );
+    logger.info("Knowledge view enabled at GET /monitoring/knowledge/*");
+  }
+
   // Citation impact report route — past answers whose cited passages changed
   // or disappeared. Needs the citation index (a database); the check itself
   // runs against Search (CITATION_CHECK_URL), so the route stays mounted

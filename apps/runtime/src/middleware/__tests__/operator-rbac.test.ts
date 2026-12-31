@@ -27,6 +27,11 @@ describe("roleHasPermission", () => {
     expect(roleHasPermission("admin", "flows:write")).toBe(true);
     expect(roleHasPermission("admin", "audit:read")).toBe(true);
   });
+  it("grants knowledge:read to operator and admin, not to viewer (ADR 0037)", () => {
+    expect(roleHasPermission("viewer", "knowledge:read")).toBe(false);
+    expect(roleHasPermission("operator", "knowledge:read")).toBe(true);
+    expect(roleHasPermission("admin", "knowledge:read")).toBe(true);
+  });
 });
 
 describe("backward compatibility (no RBAC configured)", () => {
