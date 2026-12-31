@@ -84,6 +84,8 @@ export const de: Catalog = {
   "nav.posture.hint": "Welche Kontrollen gerade aktiv sind",
   "nav.citationImpact": "Zitationsauswirkung",
   "nav.citationImpact.hint": "Antworten mit geänderten Quellen",
+  "nav.knowledge": "Wissensbasis",
+  "nav.knowledge.hint": "Collections, Dokumente und Extraktionsjobs eines Tenants, nur lesend",
   "nav.mcp": "MCP & Dienste",
   "nav.mcp.hint": "MCP-Server, ihre Tools und die Fach-Oberflächen",
   "nav.services": "Dienste",

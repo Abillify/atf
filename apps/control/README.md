@@ -39,7 +39,7 @@ bun run --filter @atf/control build
 | Approvals | Reviewer inbox with pending count, approve and reject from the operator role up; viewers see who decides |
 | Cost | Spend per tenant, day, and model; budgets; anomalies; FinOps forecast |
 | Quality | Evaluation runs and cases, user feedback, optimizer with SLOs and autopilot, rollouts (canary, A/B experiments, shadow comparisons) |
-| Connections | Providers, MCP servers with their tools, links to the service interfaces |
+| Connections | Providers, MCP servers with their tools, links to the service interfaces, read-only knowledge base view (collections, documents, summaries, extraction jobs, ingest and search statistics of one tenant) |
 | Compliance | Policy view, generated dossier, DSAR and erasure handling, OSCAL downloads, audit log with chain verification and export |
 | Tenants | Tenants, provider keys, budgets, limits |
 | Assistants | Assistant and skill registry administration |

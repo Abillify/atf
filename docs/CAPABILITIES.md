@@ -1653,7 +1653,7 @@ Control is a Next.js application for operating the platform.
   `tenant_id` is required), permission `knowledge:read` (operator and admin), and every
   successful read audited as `knowledge.read`. Search and Extract accept the Runtime's
   `operator-read` transaction token only with `OPERATOR_READ_ENABLED=true` and only on those
-  read endpoints.
+  read endpoints. Control shows the view on the page `/knowledge` (area Connections).
 
 Control talks to Runtime over the documented HTTP API only; it holds no private
 configuration and imports no Runtime source directly.

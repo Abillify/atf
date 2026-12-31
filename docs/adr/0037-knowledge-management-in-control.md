@@ -5,8 +5,8 @@ Date: 2026-11-11
 ## Status
 
 Accepted (2026-11-12). Option (a), a read-only Runtime proxy, is the decision. Implemented:
-the backend (Search, Extract, Runtime) as described in the implementation notes below; the
-Control page follows as step 3 of the implementation plan.
+the backend (Search, Extract, Runtime) as described in the implementation notes below, and the
+Control page `/knowledge` (step 3 of the implementation plan).
 
 ## Context
 

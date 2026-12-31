@@ -95,6 +95,14 @@ describe("isBffPathAllowed", () => {
     expect(isBffPathAllowed("/monitoring/authz")).toBe(true);
   });
 
+  test("the knowledge view is covered by the /monitoring/ prefix", () => {
+    expect(isBffPathAllowed("/monitoring/knowledge/collections")).toBe(true);
+    expect(
+      isBffPathAllowed("/monitoring/knowledge/jobs/3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b"),
+    ).toBe(true);
+    expect(isBffPathAllowed("/monitoring/auth/login")).toBe(false);
+    expect(BFF_ALLOWED_PREFIXES.some((p) => p.startsWith("/monitoring/knowledge"))).toBe(false);
+  });
   test("dot-segment traversal cannot escape the allowlist", () => {
     expect(isBffPathAllowed("/admin/../secret")).toBe(false);
     expect(isBffPathAllowed("/monitoring/auth/../state")).toBe(true);

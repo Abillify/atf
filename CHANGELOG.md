@@ -28,6 +28,12 @@ releases:
   `OPERATOR_READ_ENABLED=true` plus `TRANSACTION_JWKS_URI` in Search and Extract; Extract also
   gains `TRANSACTION_ISSUER` and `TRANSACTION_AUDIENCE`. Without the opt-in both services
   refuse such tokens on every route.
+- **Knowledge base page in Control** (ADR 0037): `/knowledge` in the Connections area shows one
+  tenant's collections, the documents, folders and summaries of a selected collection,
+  extraction jobs with a job's progress, and recent ingest and search statistics, all read
+  through `GET /monitoring/knowledge/*`. A tenant field serves operators whose identity carries
+  no tenant; an unconfigured Runtime shows a "not configured" state. Metadata only, no write
+  actions.
 - **Verifiable answers** (`@atf/answer-seal`, preview): the browser checks a Decision_Receipt
   itself — COSE_Sign1 signature against the receipt JWKS, the shown answer text against the
   signed `response_hash` — and shows the signed sources, pseudonymised values, approvals and

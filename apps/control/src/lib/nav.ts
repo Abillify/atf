@@ -35,6 +35,7 @@ import {
   History,
   Inbox,
   LayoutDashboard,
+  Library,
   Link2,
   ListChecks,
   Lock,
@@ -203,6 +204,12 @@ export const NAV_GROUPS: NavGroup[] = [
             testing: "providers.testBench",
           }),
           page("/mcp", "mcp", Cable, { servers: "mcp.tab.servers", services: "nav.services" }),
+          page("/knowledge", "knowledge", Library, {
+            collections: "knowledgePanel.tab.collections",
+            documents: "knowledgePanel.tab.documents",
+            jobs: "knowledgePanel.tab.jobs",
+            stats: "knowledgePanel.tab.stats",
+          }),
         ],
       },
       {
