@@ -553,6 +553,7 @@ export function createSearchV2Handler(
             ftsOnly: false,
             searchOptions: {
               identifierList,
+              documentVersions: true,
               ...(identifier ? { identifiers: [identifier] } : {}),
             },
             logSparseFailure: true,

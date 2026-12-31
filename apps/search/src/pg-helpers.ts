@@ -10,7 +10,9 @@
  * no pool — every helper is a deterministic function of its arguments.
  */
 
+import type { DocumentVersion } from "@atf/extract-contract";
 import type pino from "pino";
+import { parseDocumentInfo } from "./document-identity.js";
 import type { Metadata } from "./metadata.js";
 import type { PoolClient } from "pg";
 import type { ChunkInfo, DocumentPoint, NavUnitRow, SearchCursor } from "./pg-types.js";
@@ -447,6 +449,34 @@ export async function annotatePartialRevisions(
     // A partial revision with no committed segment yet exposes no pages; still
     // tag it partial so a caller knows the revision is incomplete.
     out.set(revId, { pagesAvailable: span ? `${span.from}\u2013${span.to}` : "" });
+  }
+  return out;
+}
+
+/**
+ * The stored document versions (`vs_revisions.document_info.version`) of a set
+ * of revisions, in one query. Revisions without a version are absent from the
+ * map. Scoped to the full primary key prefix on top of RLS; without a tenant
+ * nothing is looked up, because a revision id alone does not name one row.
+ */
+export async function loadRevisionVersions(
+  client: PoolClient,
+  tenantId: string | undefined,
+  collection: string,
+  revisionIds: string[],
+): Promise<Map<string, DocumentVersion>> {
+  const out = new Map<string, DocumentVersion>();
+  const tenant = tenantId?.trim();
+  if (!tenant || revisionIds.length === 0) return out;
+  const res = await client.query<{ revision_id: string; version: unknown }>(
+    `SELECT revision_id, document_info->'version' AS version FROM vs_revisions
+      WHERE tenant_id = $1 AND collection = $2 AND revision_id = ANY($3)
+        AND document_info->'version' IS NOT NULL`,
+    [tenant, collection, revisionIds],
+  );
+  for (const row of res.rows) {
+    const { version } = parseDocumentInfo({ version: row.version });
+    if (version) out.set(row.revision_id, version);
   }
   return out;
 }

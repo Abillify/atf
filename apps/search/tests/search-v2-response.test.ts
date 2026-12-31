@@ -338,3 +338,70 @@ describe("shapeHitV2 · design §7.2 field coverage", () => {
 		expect(hit.group).toEqual({ by: "section", key: "s1", count: 2, unit_ids: ["u2", "u3"] });
 	});
 });
+
+describe("shapeHitV2 · document version", () => {
+	const shape = (extra: Record<string, unknown>) =>
+		shapeHitV2({ ...chunkWithRefs(), ...extra } as unknown as SearchResult, {
+			collection: "docs",
+			includeAssets: "none",
+			figureInfo: new Map(),
+		});
+
+	it("prefers the label and returns the stored version as version_info", () => {
+		const stored = { label: "3.7.1", date: "2026-12-31", source: "explicit" };
+		const hit = shape({ revision_id: "r1", document_version: stored });
+		expect(hit.version).toBe("3.7.1");
+		expect(hit.version_info).toEqual(stored);
+	});
+
+	it("returns only the stored members for a label-only version", () => {
+		const hit = shape({
+			revision_id: "r1",
+			document_version: { label: "Rev. C", source: "page_label" },
+		});
+		expect(hit.version).toBe("Rev. C");
+		expect(Object.keys(hit.version_info ?? {})).toEqual(["label", "source"]);
+	});
+
+	it("uses the date when there is no label", () => {
+		const hit = shape({
+			revision_id: "r1",
+			document_version: { date: "2026-12-31", source: "page_date" },
+		});
+		expect(hit.version).toBe("2026-12-31");
+		expect(Object.keys(hit.version_info ?? {})).toEqual(["date", "source"]);
+	});
+
+	it("omits both fields without a version, never substituting a timestamp", () => {
+		for (const extra of [{}, { revision_id: "r1" }]) {
+			const hit = shape({ ...extra, valid_from: new Date() });
+			expect(hit).not.toHaveProperty("version");
+			expect(hit).not.toHaveProperty("version_info");
+		}
+	});
+
+	it("falls back to string metadata for rows without a revision", () => {
+		for (const metadata of [
+			{ version: "v4" },
+			{ document_version: "v4" },
+			{ version: "  ", document_version: "v4" },
+			{ version: 4, document_version: "v4" },
+		]) {
+			const hit = shape({ metadata });
+			expect(hit.version).toBe("v4");
+			expect(hit).not.toHaveProperty("version_info");
+		}
+		expect(shape({ metadata: { version: "" } })).not.toHaveProperty("version");
+	});
+
+	it("does not present metadata as the version of a revision", () => {
+		const metadata = { version: "from-metadata" };
+		const stored = { label: "2.0", source: "explicit" };
+		expect(
+			shape({ revision_id: "r1", metadata, document_version: stored }).version,
+		).toBe("2.0");
+		expect(shape({ revision_id: "r1", metadata })).not.toHaveProperty(
+			"version",
+		);
+	});
+});

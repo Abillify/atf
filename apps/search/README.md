@@ -89,6 +89,10 @@ The response is `{ results: [...] }`. Each hit carries `score`, `unit_id`, `unit
   `parent_unit_id`, for walking the document in reading order.
 - `evidence`: citation coordinates such as `chunk_id`, `block_ids`, `char_start`/`char_end`,
   `page_start`/`page_end`, `bbox`, `figure_refs`.
+- `version` and `version_info` (`{ label?, date?, source }`): the document version stored with the
+  hit's revision. `version` is the label, else the date. Hits ingested without a revision use a
+  `version` or `document_version` string from their metadata and carry no `version_info`. Both
+  fields are absent when no version is known. The MCP `search` tool returns them in v2 mode.
 - `revision_state: "partial"` with `pages_available` when the hit comes from a still-growing
   progressive revision, and `group` when `group_by` merged hits.
 

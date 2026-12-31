@@ -39,6 +39,7 @@ describe("MCP search tool · pipeline parity with /v2/search", () => {
   const embedded: string[] = [];
   const rerankDocs: string[][] = [];
   const counted: string[] = [];
+  const searchOptions: unknown[] = [];
 
   beforeAll(async () => {
     const long = "wort ".repeat(2000);
@@ -54,10 +55,10 @@ describe("MCP search tool · pipeline parity with /v2/search", () => {
           ok: true,
           result: { allowedUsers: ["alice"], allowedGroups: [] },
         })),
-        search: vi.fn(async () => ({
-          ok: true,
-          result: [hit("a", long), hit("b", long)],
-        })),
+        search: vi.fn(async (...args: unknown[]) => {
+          searchOptions.push(args[20]);
+          return { ok: true, result: [hit("a", long), hit("b", long)] };
+        }),
         resolveDocumentGroups: vi.fn(async () => ({ ok: true, result: new Map() })),
         lookupFigureUnits: vi.fn(async () => ({ ok: true, result: [] })),
       },
@@ -168,6 +169,29 @@ describe("MCP search tool · pipeline parity with /v2/search", () => {
       applied: true,
       fallbackReason: null,
     });
+  });
+
+  it("asks for document versions in v2 mode only, like /v2/search", async () => {
+    searchOptions.length = 0;
+    await client.callTool({ name: "search", arguments: { query: "miete" } });
+    await client.callTool({
+      name: "search",
+      arguments: { query: "miete", identifier_search: true },
+    });
+    await client.callTool({
+      name: "search",
+      arguments: { query: "miete", granularity: "chunk" },
+    });
+    await client.callTool({
+      name: "search",
+      arguments: { query: "miete", granularity: "chunk", identifier_search: false },
+    });
+    expect(searchOptions).toEqual([
+      undefined,
+      { identifierList: true },
+      { identifierList: true, documentVersions: true },
+      { documentVersions: true },
+    ]);
   });
 
   it("fits the rerank inputs through the tokenizer when one is wired", async () => {

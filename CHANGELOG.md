@@ -18,6 +18,11 @@ releases:
 
 ## [Unreleased]
 ### Added
+- **Document version in search hits**: `POST /v2/search` and the MCP `search` tool in v2 mode
+  return `version` (string: label, else date) and `version_info` (`{ label?, date?, source }`)
+  when the hit's revision has a stored version. Existing documents are covered without a
+  re-ingest. Hits without a revision fall back to a `version` or `document_version` metadata
+  string. `POST /search` and MCP calls without v2 parameters are unchanged.
 - **Knowledge view backend** (ADR 0037): Runtime serves `GET /monitoring/knowledge/collections`,
   `/documents`, `/summaries`, `/stats`, `/jobs` and `/jobs/:id`, a read-only proxy to Search
   and Extract metadata under the new operator permission `knowledge:read` (operator and admin).

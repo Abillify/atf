@@ -501,7 +501,7 @@ describe("MCP navigation tools (task 3.9)", () => {
     })) as ToolResult;
     if (res.isError) throw new Error(`search errored: ${textOf(res)}`);
     const args = searchCalls[0] ?? [];
-    expect(args[20]).toEqual({ identifierList: true, identifiers: ["we-01/a"] });
+    expect(args[20]).toEqual({ identifierList: true, identifiers: ["we-01/a"], documentVersions: true });
     const filter = args[5] as Record<string | symbol, unknown>;
     const unitKey = Object.getOwnPropertySymbols(filter).find((k) => String(k).includes("unit"));
     expect(unitKey).toBeDefined();
@@ -517,7 +517,7 @@ describe("MCP navigation tools (task 3.9)", () => {
   it("(i) search: identifier_search=false keeps the list off even in v2 mode", async () => {
     searchCalls.length = 0;
     await client.callTool({ name: "search", arguments: { query: "WE01", granularity: "chunk", identifier_search: false } });
-    expect(searchCalls[0]?.[20]).toBeUndefined();
+    expect(searchCalls[0]?.[20]).toEqual({ documentVersions: true });
   });
 
   it("(i) search: an invalid v2 filter is a tool error", async () => {

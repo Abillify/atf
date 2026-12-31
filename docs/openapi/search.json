@@ -5132,6 +5132,36 @@
                           "evidence": {
                             "type": "object"
                           },
+                          "version": {
+                            "type": "string",
+                            "description": "Version of the document the hit comes from: the stored label, else the stored date. Hits ingested without a revision (v1) use a `version` or `document_version` string from their metadata. Absent when no version is known."
+                          },
+                          "version_info": {
+                            "type": "object",
+                            "description": "The version stored with the hit's revision; has a label, a date or both. Absent when none is stored.",
+                            "required": [
+                              "source"
+                            ],
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "date": {
+                                "type": "string",
+                                "description": "`YYYY-MM-DD` or RFC 3339."
+                              },
+                              "source": {
+                                "type": "string",
+                                "enum": [
+                                  "explicit",
+                                  "page_label",
+                                  "page_date",
+                                  "llm",
+                                  "source_modified"
+                                ]
+                              }
+                            }
+                          },
                           "revision_state": {
                             "type": "string",
                             "enum": [

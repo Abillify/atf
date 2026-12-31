@@ -16,7 +16,15 @@
  *     navigation: { prev?, next?, section_id?, prev_unit_id?, next_unit_id?,
  *                   parent_unit_id? },
  *     evidence?: { chunk_id?, block_ids?, char_start?, … },
+ *     version?, version_info?: { label?, date?, source },
  *     revision_state?, pages_available?, group? }
+ *
+ * `version` / `version_info` name the document version the hit comes from. The
+ * search loads it per revision (`SearchResult.document_version`); `version` is
+ * its label, else its date. A row without a revision (v1 ingest) falls back to
+ * a `version` / `document_version` string in its metadata, without
+ * `version_info`. Without a version both fields are absent: `modified` and
+ * `valid_from` are never presented as a version.
  *
  * Deviations from the §7.2 example, kept deliberately:
  *  - `pages` is `{ start, end }` rather than `[start, end]`: the retrieval
@@ -44,6 +52,7 @@
  * unit-testable with fixtures; the handler only orchestrates.
  */
 
+import type { DocumentVersion } from "@atf/extract-contract";
 import type { SearchResult } from "./postgres-client.js";
 import type { FigureUnitInfo } from "./postgres-client.js";
 import type { ExpandedSearchResult } from "./handlers/expand-results.js";
@@ -106,6 +115,10 @@ export interface SearchHitV2 {
 	 * response-level `injection_risk` hint like a query-time regex match.
 	 */
 	injection_score: number | null;
+	/** Version of the hit's document: the stored label, else the stored date. */
+	version?: string;
+	/** The stored version as ingested; absent for v1 rows without a revision. */
+	version_info?: DocumentVersion;
 	/** `partial` when the hit comes from a still-growing progressive revision (Req 6.4). */
 	revision_state?: "partial";
 	/** Committed page ranges of a partial revision, e.g. "1–2750" (Req 6.4). */
@@ -345,6 +358,36 @@ export function evidenceOf(
   return withFigure(base);
 }
 
+/**
+ * The version fields of a hit (see the header). The metadata fallback is
+ * limited to rows without a revision: a revision without a stored version has
+ * no known version.
+ */
+export function versionOf(
+	result: SearchResult,
+): Pick<SearchHitV2, "version" | "version_info"> {
+	const stored = result.document_version;
+	if (stored) {
+		const version = stored.label ?? stored.date;
+		if (version === undefined) return {};
+		return {
+			version,
+			version_info: {
+				...(stored.label !== undefined ? { label: stored.label } : {}),
+				...(stored.date !== undefined ? { date: stored.date } : {}),
+				source: stored.source,
+			},
+		};
+	}
+	if (result.revision_id) return {};
+	const meta = metaOf(result);
+	for (const value of [meta.version, meta.document_version]) {
+		const version = asString(value)?.trim();
+		if (version) return { version };
+	}
+	return {};
+}
+
 /** Shape a single pipeline result into the v2 hit. */
 export function shapeHitV2(
 	result: ExpandedSearchResult & { group?: ResultGroupInfo },
@@ -364,6 +407,7 @@ export function shapeHitV2(
 		pages: pagesOf(result),
 		content: result.content,
 		injection_score: result.injection_score ?? null,
+		...versionOf(result),
 		...(result.expanded ? { expanded: result.expanded } : {}),
 		navigation: navigationOf(result),
 	};

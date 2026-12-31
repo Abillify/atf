@@ -642,7 +642,7 @@ describe("/v2/search · identifier list, group_by, budget clamp, tokenizer", () 
 			mockRes() as never,
 			vi.fn(),
 		);
-		expect(searchOpts(pg)).toEqual({ identifierList: true, identifiers: ["we-01/a"] });
+		expect(searchOpts(pg)).toEqual({ identifierList: true, documentVersions: true, identifiers: ["we-01/a"] });
 	});
 
 	it("identifier_search=false opts out; a non-boolean is a 400", async () => {
