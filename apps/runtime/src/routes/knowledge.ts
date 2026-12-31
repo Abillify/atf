@@ -6,7 +6,8 @@
  * A thin, read-only proxy from the operator plane to Search and Extract, so
  * Control can show the knowledge base without talking to either service:
  *
- *   GET /monitoring/knowledge/collections → Search  GET /collections (+ GET /collection-stats with `collection`)
+ *   GET /monitoring/knowledge/collections → Search  GET /collections (+ GET /collection-stats with `collection`);
+ *                                           only collections with documents of the tenant are listed
  *   GET /monitoring/knowledge/documents   → Search  GET /documents and GET /folders
  *   GET /monitoring/knowledge/summaries   → Search  GET /summaries
  *   GET /monitoring/knowledge/stats       → Search  GET /admin/stats
@@ -117,6 +118,17 @@ function stripStatus(body: Record<string, unknown>): Record<string, unknown> {
 
 function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
+}
+
+/**
+ * Search's collection registry is tenant-neutral; its `totalDocs` is scoped
+ * to the token's tenant. A collection without documents of this tenant is
+ * another tenant's (or empty) and is not listed.
+ */
+function hasOwnDocuments(item: unknown): boolean {
+  if (typeof item !== "object" || item === null) return false;
+  const totalDocs = (item as { totalDocs?: unknown }).totalDocs;
+  return typeof totalDocs === "number" && totalDocs > 0;
 }
 
 export function createKnowledgeRouter(deps: KnowledgeRouterDeps): Hono {
@@ -391,7 +403,7 @@ export function createKnowledgeRouter(deps: KnowledgeRouterDeps): Hono {
           ? read.get("/collection-stats", ["collection", "path_prefix"])
           : Promise.resolve(undefined),
       ]);
-      const items = asArray(list.collections);
+      const items = asArray(list.collections).filter(hasOwnDocuments);
       return {
         body: { collections: items, ...(stats !== undefined ? { stats: stats.stats } : {}) },
         resultCount: items.length,

@@ -132,6 +132,24 @@ describe("GET /monitoring/knowledge/*", () => {
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({ tenantId: "tenant-a", collections: [{ collection: "handbook", totalDocs: 2 }] });
   });
+  it("lists only collections with documents of the tenant", async () => {
+    const search = upstream({
+      "/collections": {
+        body: {
+          status: "ok",
+          collections: [
+            { collection: "handbook", totalDocs: 2 },
+            { collection: "tenant-b-notes", totalDocs: 0 },
+            { collection: "no-count" },
+          ],
+        },
+      },
+    });
+    const { app } = buildApp({ fetchFn: search.fetchFn });
+    const res = await get(app, "/monitoring/knowledge/collections?tenant_id=tenant-a");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ tenantId: "tenant-a", collections: [{ collection: "handbook", totalDocs: 2 }] });
+  });
 
   it("requires tenant_id for an identity without a tenant claim", async () => {
     const { app, requests } = buildApp();

@@ -27,7 +27,8 @@ releases:
   `KNOWLEDGE_SEARCH_AUDIENCE`, `KNOWLEDGE_EXTRACT_AUDIENCE`) in the Runtime and opt in with
   `OPERATOR_READ_ENABLED=true` plus `TRANSACTION_JWKS_URI` in Search and Extract; Extract also
   gains `TRANSACTION_ISSUER` and `TRANSACTION_AUDIENCE`. Without the opt-in both services
-  refuse such tokens on every route.
+  refuse such tokens on every route. The collection list shows only collections with
+  documents of the tenant.
 - **Knowledge base page in Control** (ADR 0037): `/knowledge` in the Connections area shows one
   tenant's collections, the documents, folders and summaries of a selected collection,
   extraction jobs with a job's progress, and recent ingest and search statistics, all read
