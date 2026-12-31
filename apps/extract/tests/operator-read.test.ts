@@ -14,7 +14,8 @@ import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { importPKCS8, SignJWT } from "jose";
+import { dpopAtHash } from "@atf/security-kit";
+import { calculateJwkThumbprint, importPKCS8, SignJWT, type JWK } from "jose";
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/index.js";
@@ -54,6 +55,19 @@ async function operatorToken(claims: Record<string, unknown> = {}): Promise<stri
   })
     .setProtectedHeader({ alg: "EdDSA", typ: "at+jwt", kid: "runtime" })
     .sign(await importPKCS8(privateKey, "EdDSA"));
+}
+
+/** The Runtime's DPoP key: binds a token with `cnf.jkt` and signs the proof. */
+const dpopKey = generateKeyPairSync("ed25519", {
+  privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  publicKeyEncoding: { type: "spki", format: "pem" },
+});
+const dpopJwk = createPublicKey(dpopKey.publicKey).export({ format: "jwk" }) as JWK;
+
+async function dpopProof(accessToken: string, htu: string, privateKeyPem = dpopKey.privateKey, jwk = dpopJwk): Promise<string> {
+  return new SignJWT({ htm: "GET", htu, iat: Math.floor(Date.now() / 1000), jti: crypto.randomUUID(), ath: dpopAtHash(accessToken) })
+    .setProtectedHeader({ typ: "dpop+jwt", alg: "EdDSA", jwk } as Parameters<SignJWT["setProtectedHeader"]>[0])
+    .sign(await importPKCS8(privateKeyPem, "EdDSA"));
 }
 
 let jwksServer: Server;
@@ -212,6 +226,63 @@ describe("operator-read tokens on the Extract job reads", () => {
       .get("/v2/jobs")
       .set("Authorization", `Bearer ${await operatorToken({ iat: now, exp: now + 301 })}`);
     expect(res.status).toBe(401);
+  });
+
+  it("follows TRANSACTION_MAX_TTL_SECONDS for the longest lifetime", async () => {
+    const base = await buildApp({ OPERATOR_READ_ENABLED: "true", TRANSACTION_MAX_TTL_SECONDS: "900" });
+    const now = Math.floor(Date.now() / 1000);
+    const res = await request(base)
+      .get("/v2/jobs")
+      .set("Authorization", `Bearer ${await operatorToken({ iat: now, exp: now + 600 })}`);
+    expect(res.status).toBe(200);
+  });
+
+  it("refuses an unbound token with TRANSACTION_REQUIRE_BINDING=true", async () => {
+    const base = await buildApp({ OPERATOR_READ_ENABLED: "true", TRANSACTION_REQUIRE_BINDING: "true" });
+    const res = await request(base).get("/v2/jobs").set("Authorization", `Bearer ${await operatorToken()}`);
+    expect(res.status).toBe(401);
+    expect(res.body).toMatchObject({ code: "BINDING_MISMATCH" });
+  });
+
+  it("accepts a DPoP-bound token with a proof for this request", async () => {
+    const base = await buildApp({ OPERATOR_READ_ENABLED: "true", TRANSACTION_REQUIRE_BINDING: "true" });
+    const bound = await operatorToken({ cnf: { jkt: await calculateJwkThumbprint(dpopJwk) } });
+    const res = await request(base)
+      .get("/v2/jobs")
+      .set("Authorization", `Bearer ${bound}`)
+      .set("DPoP", await dpopProof(bound, `${base}/v2/jobs`));
+    expect(res.status).toBe(200);
+    expect((res.body.jobs as Array<{ jobId: string }>).map((job) => job.jobId)).toEqual([JOB_A]);
+  });
+
+  it("refuses a DPoP-bound token whose proof is missing or signed by another key", async () => {
+    const base = await buildApp({ OPERATOR_READ_ENABLED: "true" });
+    const bound = await operatorToken({ cnf: { jkt: await calculateJwkThumbprint(dpopJwk) } });
+    const missing = await request(base).get("/v2/jobs").set("Authorization", `Bearer ${bound}`);
+    expect(missing.status).toBe(401);
+    expect(missing.body).toMatchObject({ code: "BINDING_MISMATCH" });
+    const otherJwk = createPublicKey(publicKey).export({ format: "jwk" }) as JWK;
+    const foreign = await request(base)
+      .get("/v2/jobs")
+      .set("Authorization", `Bearer ${bound}`)
+      .set("DPoP", await dpopProof(bound, `${base}/v2/jobs`, privateKey, otherJwk));
+    expect(foreign.status).toBe(401);
+    expect(foreign.body).toMatchObject({ code: "BINDING_MISMATCH" });
+  });
+
+  it.each([
+    ["true", 200],
+    ["false", 401],
+  ])("with TRUST_PROXY=%s a proof for the https address of a TLS proxy gets %i", async (trustProxy, status) => {
+    const base = await buildApp({ OPERATOR_READ_ENABLED: "true", TRUST_PROXY: trustProxy });
+    const bound = await operatorToken({ cnf: { jkt: await calculateJwkThumbprint(dpopJwk) } });
+    const res = await request(base)
+      .get("/v2/jobs")
+      .set("Host", "extract.example.com")
+      .set("X-Forwarded-Proto", "https")
+      .set("Authorization", `Bearer ${bound}`)
+      .set("DPoP", await dpopProof(bound, "https://extract.example.com/v2/jobs"));
+    expect(res.status).toBe(status);
   });
 
   it("keeps the static API token on its own scopes", async () => {

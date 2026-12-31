@@ -37,9 +37,6 @@ export interface OperatorReadJobsAuthOptions {
 
 /** Scope of an operator-read principal: the one `requireJobRead` checks. */
 export const OPERATOR_READ_SCOPES = ["extract.admin"] as const;
-/** Clock tolerance and longest lifetime of an operator-read token, in seconds. */
-export const OPERATOR_READ_CLOCK_TOLERANCE_SECONDS = 30;
-export const OPERATOR_READ_MAX_TTL_SECONDS = 300;
 
 const JOB_READ_PATH =
   /^\/(?:summary|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\/?$/i;

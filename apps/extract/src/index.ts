@@ -52,7 +52,7 @@ import {
   type TlsListenerHandle,
 } from "@atf/security-kit";
 import { createRemoteJWKSet } from "jose";
-import { createOperatorReadJobsAuth, OPERATOR_READ_CLOCK_TOLERANCE_SECONDS, OPERATOR_READ_MAX_TTL_SECONDS } from "./operator-read-auth.js";
+import { createOperatorReadJobsAuth } from "./operator-read-auth.js";
 import {
   createTracer,
   formatTraceparent,
@@ -340,13 +340,20 @@ export function createApp(
   });
   // ── DPoP request context (ADR 0070 (c)) ──────────────────────────
   // The DPoP header, method and absolute URI of this request, for the
-  // `cnf.jkt` check of an operator-read token (RFC 9449 §4.3).
+  // `cnf.jkt` check of an operator-read token (RFC 9449 §4.3). The caller signs
+  // the URI it called, so behind a trusted TLS-terminating proxy the forwarded
+  // scheme and host count. PUBLIC_URL does not: a caller may use another address.
+  const dpopOrigin = createServerUrlResolver({
+    publicUrl: null,
+    port: config.port,
+    trustProxy: config.trustProxy,
+  });
   app.use((req: Request, _res: Response, next: NextFunction) => {
     runWithDpopRequest(
       {
         header: req.headers.dpop,
         method: req.method,
-        url: `${req.protocol}://${req.host}${req.path}`,
+        url: `${dpopOrigin(req)}${req.path}`,
       },
       () => next(),
     );
@@ -1140,8 +1147,9 @@ export function createApp(
               jwks: createRemoteJWKSet(new URL(config.transactionJwksUri)),
               issuer: config.transactionIssuer,
               audience: config.transactionAudience,
-              clockToleranceSeconds: OPERATOR_READ_CLOCK_TOLERANCE_SECONDS,
-              maxTtlSeconds: OPERATOR_READ_MAX_TTL_SECONDS,
+              clockToleranceSeconds: config.transactionClockToleranceSeconds,
+              maxTtlSeconds: config.transactionMaxTtlSeconds,
+              requireBinding: config.transactionRequireBinding,
               dpopReplayCache,
             },
           }

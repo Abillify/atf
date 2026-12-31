@@ -181,6 +181,13 @@ interface PrebuiltBreakers {
   injectionClassifierBreaker?: CircuitBreaker | null;
 }
 
+/** Origin the caller used; `X-Forwarded-*` counts only behind a trusted proxy. */
+function requestOrigin(req: Request, trustProxy: boolean): string {
+  const forwarded = (name: string): string | undefined =>
+    trustProxy ? req.get(name)?.split(",")[0]?.trim() || undefined : undefined;
+  return `${forwarded("x-forwarded-proto") ?? req.protocol}://${forwarded("x-forwarded-host") ?? req.host}`;
+}
+
 /**
  * Resolve the public base URL for OpenAPI spec generation.
  *
@@ -295,13 +302,14 @@ export function createApp(
   // the request scope so transaction-token verification can check a `cnf.jkt`
   // binding against it (RFC 9449 §4.3). Forwarded DPoP headers from untrusted
   // proxies fail the signature check anyway — only the holder of the bound key
-  // can sign a proof for a different URI.
+  // can sign a proof for a different URI. The caller signs the URI it called,
+  // so with TRUST_PROXY the forwarded scheme and host count.
   app.use((req: Request, _res: Response, next: NextFunction) => {
     runWithDpopRequest(
       {
         header: req.headers.dpop,
         method: req.method,
-        url: `${req.protocol}://${req.host}${req.path}`,
+        url: `${requestOrigin(req, config.trustProxy)}${req.path}`,
       },
       () => next(),
     );

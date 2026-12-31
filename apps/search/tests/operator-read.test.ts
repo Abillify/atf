@@ -10,7 +10,8 @@
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { importPKCS8, SignJWT } from "jose";
+import { dpopAtHash } from "@atf/security-kit";
+import { calculateJwkThumbprint, importPKCS8, SignJWT, type JWK } from "jose";
 import { Pool } from "pg";
 import { pino } from "pino";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -53,6 +54,19 @@ async function operatorToken(claims: Record<string, unknown> = {}): Promise<stri
   })
     .setProtectedHeader({ alg: "EdDSA", typ: "at+jwt", kid: "runtime" })
     .sign(await importPKCS8(privateKey, "EdDSA"));
+}
+
+/** The Runtime's DPoP key: binds a token with `cnf.jkt` and signs the proof. */
+const dpopKey = generateKeyPairSync("ed25519", {
+  privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  publicKeyEncoding: { type: "spki", format: "pem" },
+});
+const dpopJwk = createPublicKey(dpopKey.publicKey).export({ format: "jwk" }) as JWK;
+
+async function dpopProof(accessToken: string, htu: string, privateKeyPem = dpopKey.privateKey, jwk = dpopJwk): Promise<string> {
+  return new SignJWT({ htm: "GET", htu, iat: Math.floor(Date.now() / 1000), jti: crypto.randomUUID(), ath: dpopAtHash(accessToken) })
+    .setProtectedHeader({ typ: "dpop+jwt", alg: "EdDSA", jwk } as Parameters<SignJWT["setProtectedHeader"]>[0])
+    .sign(await importPKCS8(privateKeyPem, "EdDSA"));
 }
 
 const listen = async (target: Server): Promise<string> => {
@@ -242,6 +256,52 @@ describe("operator-read tokens on the knowledge read routes", () => {
     const res = await send(enabled.base, "GET", "/documents?collection=handbook", await operatorToken({ aud: "extract" }));
     expect(res.status).toBe(401);
     expect(await res.json()).toMatchObject({ code: "TOKEN_INVALID" });
+  });
+
+  it("accepts a DPoP-bound token with a proof for this request", async () => {
+    const bound = await operatorToken({ cnf: { jkt: await calculateJwkThumbprint(dpopJwk) } });
+    const res = await fetch(`${enabled.base}/documents?collection=handbook`, {
+      headers: { authorization: `Bearer ${bound}`, dpop: await dpopProof(bound, `${enabled.base}/documents`) },
+    });
+    expect(res.status).toBe(200);
+    expect(calls.find((entry) => entry.method === "listDocuments")?.scope?.tenantId).toBe("tenant-a");
+  });
+
+  it("refuses a DPoP-bound token whose proof is missing or signed by another key", async () => {
+    const bound = await operatorToken({ cnf: { jkt: await calculateJwkThumbprint(dpopJwk) } });
+    const missing = await send(enabled.base, "GET", "/documents?collection=handbook", bound);
+    expect(missing.status).toBe(401);
+    expect(await missing.json()).toMatchObject({ code: "BINDING_MISMATCH" });
+    const foreign = await fetch(`${enabled.base}/documents?collection=handbook`, {
+      headers: {
+        authorization: `Bearer ${bound}`,
+        dpop: await dpopProof(bound, `${enabled.base}/documents`, privateKey, publicJwk as JWK),
+      },
+    });
+    expect(foreign.status).toBe(401);
+    expect(await foreign.json()).toMatchObject({ code: "BINDING_MISMATCH" });
+    expect(calls.some((entry) => entry.method === "listDocuments")).toBe(false);
+  });
+
+  it.each([
+    ["true", 200],
+    ["false", 401],
+  ])("with TRUST_PROXY=%s a proof for the https address of a TLS proxy gets %i", async (trustProxy, status) => {
+    const proxied = await startApp(client, { OPERATOR_READ_ENABLED: "true", TENANT_ISOLATION_ENABLED: "true", DEFAULT_TENANT_ID: "tenant-service", POSTGRES_URL: "postgres://search:search@127.0.0.1:1/search", TRUST_PROXY: trustProxy });
+    try {
+      const bound = await operatorToken({ cnf: { jkt: await calculateJwkThumbprint(dpopJwk) } });
+      const res = await fetch(`${proxied.base}/documents?collection=handbook`, {
+        headers: {
+          authorization: `Bearer ${bound}`,
+          "x-forwarded-proto": "https",
+          "x-forwarded-host": "search.example.com",
+          dpop: await dpopProof(bound, "https://search.example.com/documents"),
+        },
+      });
+      expect(res.status).toBe(status);
+    } finally {
+      await proxied.stop();
+    }
   });
 
   it("refuses a token without tenant with 403", async () => {

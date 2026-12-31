@@ -868,6 +868,19 @@ export interface Config {
   transactionIssuer: string; // TRANSACTION_ISSUER (default: aiperator)
   /** TRANSACTION_AUDIENCE — expected `aud` of operator-read tokens (the Runtime's KNOWLEDGE_EXTRACT_AUDIENCE). */
   transactionAudience: string; // TRANSACTION_AUDIENCE (default: extract)
+  /** TRANSACTION_CLOCK_TOLERANCE_SECONDS — clock skew accepted on `iat`/`exp` of operator-read tokens. */
+  transactionClockToleranceSeconds: number; // TRANSACTION_CLOCK_TOLERANCE_SECONDS (default: 30)
+  /**
+   * TRANSACTION_MAX_TTL_SECONDS — longest accepted lifetime (`exp - iat`) of an
+   * operator-read token. Must be at least the Runtime's AGENT_TRANSACTION_TTL_SECONDS.
+   */
+  transactionMaxTtlSeconds: number; // TRANSACTION_MAX_TTL_SECONDS (default: 300)
+  /**
+   * TRANSACTION_REQUIRE_BINDING (ADR 0070 (c)): when true, an operator-read
+   * token must carry a sender constraint (mTLS `cnf.x5t#S256` or DPoP
+   * `cnf.jkt`); a plain bearer token is refused with a binding mismatch.
+   */
+  transactionRequireBinding: boolean; // TRANSACTION_REQUIRE_BINDING (default: false)
   authzEnabled: boolean; // AUTHZ_ENABLED (default: true)
   tenantIsolationEnabled: boolean; // TENANT_ISOLATION_ENABLED (default: true)
   /**
@@ -1624,6 +1637,9 @@ export function loadConfig(): Config {
   }
   const transactionIssuer = optionalString("TRANSACTION_ISSUER") ?? "aiperator";
   const transactionAudience = optionalString("TRANSACTION_AUDIENCE") ?? "extract";
+  const transactionClockToleranceSeconds = parseNonNegIntEnv("TRANSACTION_CLOCK_TOLERANCE_SECONDS", 30);
+  const transactionMaxTtlSeconds = parseIntEnv("TRANSACTION_MAX_TTL_SECONDS", 300, { min: 1 });
+  const transactionRequireBinding = parseBoolEnv("TRANSACTION_REQUIRE_BINDING", false);
   const replicas = parseIntEnv("REPLICAS", 1, { min: 1 });
   const callbackMaxRetries = parseNonNegIntEnv("CALLBACK_MAX_RETRIES", 3);
   const callbackTimeoutMs = parseIntEnv("CALLBACK_TIMEOUT_MS", 30_000, {
@@ -1866,6 +1882,9 @@ export function loadConfig(): Config {
     transactionJwksUri,
     transactionIssuer,
     transactionAudience,
+    transactionClockToleranceSeconds,
+    transactionMaxTtlSeconds,
+    transactionRequireBinding,
     authzEnabled,
     tenantIsolationEnabled,
     tenantRlsEnabled,
