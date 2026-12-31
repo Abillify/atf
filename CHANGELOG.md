@@ -95,6 +95,9 @@ releases:
   A configured `taigaApi` tool logs a deprecation warning at startup. See
   [DEPRECATIONS.md](docs/DEPRECATIONS.md).
 ### Security
+- **Runtime/Gate/Search**: `ws` 8.23.4 (root override) for CVE-2026-162250, CVE-2026-162251,
+  CVE-2026-162252 and CVE-2026-162253. A WebSocket peer could crash the process, block its
+  event loop or exhaust its memory. `ws` arrives transitively through `mqtt` and `langsmith`.
 - **Search, Extract**: every response carries `X-Content-Type-Options: nosniff`,
   `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy` and a
   CSP with `frame-ancestors 'none'`. The Extract upload UI and the Search test page run under a

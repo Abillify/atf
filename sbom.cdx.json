@@ -46,7 +46,7 @@
       },
       {
         "name": "atf:bun-lock:sha256",
-        "value": "386a1618e45c13c730ca6e0ecd858c0cd8a341396d23a5fa31dd3cb11f0ee92e"
+        "value": "d71761cf038b8506464562ef044640eb82ab51912c3580b10f7b8dd97b537f40"
       },
       {
         "name": "atf:cargo-lock:sha256",
@@ -20044,15 +20044,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/ws@8.23.0",
+      "bom-ref": "pkg:npm/ws@8.23.4",
       "name": "ws",
-      "version": "8.23.0",
+      "version": "8.23.4",
       "licenses": [
         {
           "expression": "MIT"
         }
       ],
-      "purl": "pkg:npm/ws@8.23.0",
+      "purl": "pkg:npm/ws@8.23.4",
       "properties": [
         {
           "name": "atf:compliance:classification",
