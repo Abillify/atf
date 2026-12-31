@@ -22,13 +22,13 @@ function result(validFrom: Date | null): SearchResult {
   };
 }
 
-function pack(validFrom: Date | null) {
+function pack(validFrom: Date | null, over: Partial<SearchResult> = {}) {
   return buildVerifiedEvidencePack({
     collection: "policies",
     query: "retention",
     effectiveQuery: "retention",
     accessScopeFingerprint: "scope",
-    results: [result(validFrom)],
+    results: [{ ...result(validFrom), ...over }],
     requestedLimit: 10,
     retrievedAt: "2026-09-11T00:00:00.000Z",
     hybrid: false,
@@ -55,5 +55,22 @@ describe("verified evidence temporal provenance", () => {
       explicit.evidence[0]?.provenance.snapshotHash,
     );
     expect(legacy.evidencePackHash).not.toBe(explicit.evidencePackHash);
+  });
+});
+
+describe("evidence pack document version", () => {
+  // Documents current behaviour: the version value feeds snapshotHash and
+  // evidenceId, so using the stored version would change existing ids.
+  it("does not use the stored version of a v2 revision", () => {
+    const v2 = { metadata: {}, revision_id: "r1" };
+    const stored = pack(null, {
+      ...v2,
+      document_version: { label: "3.7.1", source: "explicit" },
+    });
+    expect(stored.evidence[0]?.provenance).toMatchObject({
+      version: instant.toISOString(),
+      versionSource: "modified_at",
+    });
+    expect(stored.evidence[0]?.evidenceId).toBe(pack(null, v2).evidence[0]?.evidenceId);
   });
 });
