@@ -85,6 +85,8 @@ releases:
   *Convert*, *Simple ingest*, *Advanced ingest*, *Jobs* and *Health*. Element ids, routes and
   request headers are unchanged. The login page shown with `MONITOR_TOKEN` or SSO is English
   too (*Sign in*, *Sign in with SSO*, *Invalid token*).
+- **Control**: the ⌘K button in the header is named by its visible text (*Search…*) instead
+  of "Command palette", which it keeps as tooltip (WCAG 2.5.3 label in name).
 ### Deprecated
 - **Gate**: the tool type `taigaApi` is product-specific and leaves the Gate core in 0.49.
   A configured `taigaApi` tool logs a deprecation warning at startup. See

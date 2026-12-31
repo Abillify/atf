@@ -242,13 +242,16 @@ export default function DashboardLayout({
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           {/* ⌘K trigger — full control on md+, icon-only on mobile.
               Visibility lives on the wrapper span: the Button primitive hardcodes
-              `inline-flex`, which overrides a plain `hidden` utility. */}
+              `inline-flex`, which overrides a plain `hidden` utility. The
+              full control is named by its visible text (WCAG 2.5.3 label in
+              name); the icon-only one carries the palette name. */}
           <span className="hidden md:inline-flex">
             <Button
               variant="outline"
               size="sm"
               onClick={() => setPaletteOpen(true)}
-              aria-label={t("chrome.palette")}
+              title={t("chrome.palette")}
+              aria-keyshortcuts="Meta+K"
               className="gap-2 text-muted-foreground"
             >
               <Search className="h-4 w-4" aria-hidden="true" />

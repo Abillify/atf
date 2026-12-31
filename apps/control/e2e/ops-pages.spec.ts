@@ -341,8 +341,7 @@ test.describe("Knowledge base", () => {
     await page.getByRole("tab", { name: "Statistics" }).click();
     await expect(page.getByText("Recent ingests")).toBeVisible();
     expect(knowledgeReads.some((r) => r.includes("/monitoring/knowledge/documents?collection=handbook"))).toBe(true);
-    // The page content only; the dashboard shell is covered by the a11y sweep.
-    const results = await new AxeBuilder({ page }).include("main").analyze();
+    const results = await new AxeBuilder({ page }).analyze();
     expect(results.violations.map((v) => v.id)).toEqual([]);
   });
 });
