@@ -1986,6 +1986,7 @@ export const uiDe: Record<keyof typeof uiEn, string> = {
   "knowledgePanel.apply": "Anwenden",
   "knowledgePanel.notConfigured": "Die Wissensansicht ist auf der Runtime nicht eingerichtet.",
   "knowledgePanel.tenantRequired": "Tenant eintragen",
+  "knowledgePanel.needsOperator": "Die Wissensbasis ist nur für Operatoren und Administratoren sichtbar",
   "knowledgePanel.tenantRequiredHint": "Deine Identität ist an keinen Tenant gebunden. Jeder Lesezugriff braucht deshalb den Tenant, dessen Wissensbasis du sehen willst.",
   "knowledgePanel.noCollections": "Dieser Tenant hat keine Collections.",
   "knowledgePanel.collectionsCaption": "Search-Collections des Tenants {tenant}",

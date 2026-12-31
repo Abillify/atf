@@ -9,7 +9,8 @@
  * collections, the documents, folders and summaries of a selected collection,
  * Extract jobs with one job's details, and recent ingest and search
  * statistics. Control never calls Search or Extract itself; every read is
- * scoped to one tenant and audited by the Runtime as `knowledge.read`.
+ * scoped to one tenant and audited by the Runtime as `knowledge.read`. The
+ * page needs the operator role, like `knowledge:read` in the Runtime.
  */
 import dynamic from "next/dynamic";
 import { useState } from "react";
@@ -24,6 +25,9 @@ import {
   useKnowledgeSummaries,
 } from "../../../hooks/useKnowledge";
 import { useTabParam } from "../../../hooks/useTabParam";
+import { RequireRole } from "../../../lib/auth/RequireRole";
+import { translate } from "../../../lib/i18n";
+import { EmptyState } from "../../../lib/ui";
 // Knowledge tables — loaded client-side only, like the other monitoring pages.
 const KnowledgePanel = dynamic(
   () => import("../../../components/KnowledgePanel").then((m) => m.KnowledgePanel),
@@ -32,6 +36,18 @@ const KnowledgePanel = dynamic(
 /** Documents per page; Search accepts up to 1000. */
 const PAGE_SIZE = 50;
 export default function KnowledgePage() {
+  return (
+    <PageShell page="/knowledge">
+      <RequireRole
+        minRole="operator"
+        fallback={<EmptyState title={translate("knowledgePanel.needsOperator")} />}
+      >
+        <KnowledgeBrowser />
+      </RequireRole>
+    </PageShell>
+  );
+}
+function KnowledgeBrowser() {
   const [tab, setTab] = useTabParam(KNOWLEDGE_TABS);
   const [tenantId, setTenantId] = useState("");
   const [collection, setCollection] = useState<string | null>(null);
@@ -54,43 +70,41 @@ export default function KnowledgePage() {
   const job = useKnowledgeJob({ tenantId, jobId, enabled: tab === "jobs" });
   const stats = useKnowledgeStats({ tenantId, limit: PAGE_SIZE, enabled: tab === "stats" });
   return (
-    <PageShell page="/knowledge">
-      <KnowledgePanel
-        tab={tab}
-        onTabChange={setTab}
-        tenantId={tenantId}
-        onTenantChange={(next) => {
-          // Another tenant has other collections and jobs.
-          setTenantId(next);
-          setCollection(null);
-          setPathPrefix("");
-          setOffset(0);
-          setJobId(null);
-        }}
-        collections={collections}
-        collection={collection}
-        onSelectCollection={(next) => {
-          setCollection(next);
-          setPathPrefix("");
-          setOffset(0);
-          setTab("documents");
-        }}
-        documents={documents}
-        summaries={summaries}
-        pathPrefix={pathPrefix}
-        onPathPrefixChange={(next) => {
-          setPathPrefix(next);
-          setOffset(0);
-        }}
-        pageSize={PAGE_SIZE}
-        offset={offset}
-        onOffsetChange={setOffset}
-        jobs={jobs}
-        jobId={jobId}
-        onSelectJob={setJobId}
-        job={job}
-        stats={stats}
-      />
-    </PageShell>
+    <KnowledgePanel
+      tab={tab}
+      onTabChange={setTab}
+      tenantId={tenantId}
+      onTenantChange={(next) => {
+        // Another tenant has other collections and jobs.
+        setTenantId(next);
+        setCollection(null);
+        setPathPrefix("");
+        setOffset(0);
+        setJobId(null);
+      }}
+      collections={collections}
+      collection={collection}
+      onSelectCollection={(next) => {
+        setCollection(next);
+        setPathPrefix("");
+        setOffset(0);
+        setTab("documents");
+      }}
+      documents={documents}
+      summaries={summaries}
+      pathPrefix={pathPrefix}
+      onPathPrefixChange={(next) => {
+        setPathPrefix(next);
+        setOffset(0);
+      }}
+      pageSize={PAGE_SIZE}
+      offset={offset}
+      onOffsetChange={setOffset}
+      jobs={jobs}
+      jobId={jobId}
+      onSelectJob={setJobId}
+      job={job}
+      stats={stats}
+    />
   );
 }

@@ -1948,6 +1948,7 @@ export const uiEn = {
   "knowledgePanel.apply": "Apply",
   "knowledgePanel.notConfigured": "The knowledge view is not configured on the runtime.",
   "knowledgePanel.tenantRequired": "Enter a tenant",
+  "knowledgePanel.needsOperator": "The knowledge base is only visible to operators and administrators",
   "knowledgePanel.tenantRequiredHint": "Your identity is not bound to a tenant, so every read needs the tenant whose knowledge base you want to see.",
   "knowledgePanel.noCollections": "This tenant has no collections.",
   "knowledgePanel.collectionsCaption": "Search collections of tenant {tenant}",

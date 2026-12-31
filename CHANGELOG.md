@@ -37,7 +37,8 @@ releases:
   extraction jobs with a job's progress, and recent ingest and search statistics, all read
   through `GET /monitoring/knowledge/*`. A tenant field serves operators whose identity carries
   no tenant; an unconfigured Runtime shows a "not configured" state. Metadata only, no write
-  actions.
+  actions. The page and its navigation entry require the operator role; a viewer sees a
+  notice instead.
 - **Verifiable answers** (`@atf/answer-seal`, preview): the browser checks a Decision_Receipt
   itself — COSE_Sign1 signature against the receipt JWKS, the shown answer text against the
   signed `response_hash` — and shows the signed sources, pseudonymised values, approvals and

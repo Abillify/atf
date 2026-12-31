@@ -5,14 +5,22 @@
 import type React from "react";
 import Link from "next/link";
 import { useEffect, useRef } from "react";
+import type { AuthRole } from "../../lib/auth/types";
 import { useI18n } from "../../lib/i18n";
-import { matchNavItem } from "../../lib/nav";
+import { matchNavItem, visibleTo } from "../../lib/nav";
 
 /**
  * The pages of the current area. These are links, not ARIA tabs: each one is a
- * route of its own. Nothing is shown for an area with a single page.
+ * route of its own. Nothing is shown for an area with a single page. Pages
+ * above `userRole` are left out.
  */
-export function AreaTabs({ pathname }: { pathname: string }): React.JSX.Element | null {
+export function AreaTabs({
+  pathname,
+  userRole,
+}: {
+  pathname: string;
+  userRole?: AuthRole;
+}): React.JSX.Element | null {
   const { t } = useI18n();
   const current = matchNavItem(pathname);
   const activeRef = useRef<HTMLAnchorElement>(null);
@@ -23,13 +31,14 @@ export function AreaTabs({ pathname }: { pathname: string }): React.JSX.Element 
     activeRef.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [pathname]);
 
-  if (current === undefined || current.area.items.length < 2) return null;
+  const items = current === undefined ? [] : visibleTo(current.area.items, userRole);
+  if (current === undefined || items.length < 2) return null;
   return (
     <nav
       aria-label={t("chrome.areaTabs", { area: t(current.area.areaKey) })}
       className="flex shrink-0 gap-1 overflow-x-auto border-b border-border bg-card px-3 sm:px-5"
     >
-      {current.area.items.map(({ href, labelKey, icon: Icon }) => {
+      {items.map(({ href, labelKey, icon: Icon }) => {
         const active = current.href === href;
         return (
           <Link

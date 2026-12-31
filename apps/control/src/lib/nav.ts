@@ -18,6 +18,8 @@
  */
 
 import type { LucideIcon } from "lucide-react";
+import { hasMinimumRole } from "./auth/RequireRole";
+import type { AuthRole } from "./auth/types";
 import type { MessageKey } from "./i18n";
 import {
   Activity,
@@ -63,6 +65,8 @@ export interface NavItem {
   icon: LucideIcon;
   /** Views within the page, opened with `?tab=<id>`; the first is the default. */
   tabs?: NavTab[];
+  /** Lowest role that sees the page in the navigation; unset = every role. */
+  minRole?: AuthRole;
 }
 
 export interface NavTab {
@@ -204,12 +208,16 @@ export const NAV_GROUPS: NavGroup[] = [
             testing: "providers.testBench",
           }),
           page("/mcp", "mcp", Cable, { servers: "mcp.tab.servers", services: "nav.services" }),
-          page("/knowledge", "knowledge", Library, {
-            collections: "knowledgePanel.tab.collections",
-            documents: "knowledgePanel.tab.documents",
-            jobs: "knowledgePanel.tab.jobs",
-            stats: "knowledgePanel.tab.stats",
-          }),
+          {
+            ...page("/knowledge", "knowledge", Library, {
+              collections: "knowledgePanel.tab.collections",
+              documents: "knowledgePanel.tab.documents",
+              jobs: "knowledgePanel.tab.jobs",
+              stats: "knowledgePanel.tab.stats",
+            }),
+            // The Runtime grants knowledge:read to operator and admin (ADR 0037).
+            minRole: "operator",
+          },
         ],
       },
       {
@@ -256,6 +264,10 @@ export const NAV_ITEMS: NavEntry[] = NAV_GROUPS.flatMap((g) =>
   ),
 );
 
+/** The items `role` may see; an unknown role sees only the unrestricted ones. */
+export function visibleTo<T extends NavItem>(items: readonly T[], role: AuthRole | undefined): T[] {
+  return items.filter((item) => item.minRole === undefined || hasMinimumRole(role, item.minRole));
+}
 /** True when `pathname` is (or is nested under) `href`. */
 function isUnder(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
