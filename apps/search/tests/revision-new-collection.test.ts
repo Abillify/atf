@@ -98,9 +98,11 @@ describe("writing the first revision of a new collection", () => {
 
   it("still answers 404 when a document is read from an unknown collection", async () => {
     aclError = "COLLECTION_NOT_FOUND";
-    expect(await call("GET", "/v2/documents/doc-1/sources")).toEqual({
-      status: 404,
-      code: "COLLECTION_NOT_FOUND",
-    });
+    for (const path of ["/v2/documents/doc-1", "/v2/documents/doc-1/sources"]) {
+      expect(await call("GET", path)).toEqual({
+        status: 404,
+        code: "COLLECTION_NOT_FOUND",
+      });
+    }
   });
 });

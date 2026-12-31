@@ -337,6 +337,7 @@
               "INCOMPATIBLE_EXTRACT_CONTRACT",
               "INVALID_CONTENT_DIGEST",
               "CONTENT_DIGEST_MISMATCH",
+              "DOCUMENT_NOT_FOUND",
               "REVISION_NOT_FOUND",
               "REVISION_NOT_EXTENDABLE",
               "REVISION_REFERENCE_MISMATCH",
@@ -4391,6 +4392,117 @@
           },
           "403": {
             "description": "Not authorized for the tenant/collection"
+          }
+        }
+      }
+    },
+    "/v2/documents/{ref}": {
+      "get": {
+        "tags": [
+          "Revisions v2"
+        ],
+        "operationId": "getDocumentCurrentRevision",
+        "summary": "The current revision of a document",
+        "description": "The revision search serves for the document: its id, status and stored version. During an ingest it names the previous revision until the final commit has switched. Documents ingested through the v1 API have no revision and answer 404, as does a document whose row ACL does not admit the caller.",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "description": "URL-encoded document reference.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Collection",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The current revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "reference",
+                    "revisionId",
+                    "status"
+                  ],
+                  "properties": {
+                    "reference": {
+                      "type": "string"
+                    },
+                    "revisionId": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "description": "`committed`, or `partial` while a first progressive revision is still growing."
+                    },
+                    "version": {
+                      "type": "object",
+                      "description": "The stored version; has a label, a date or both. Absent when none is stored.",
+                      "required": [
+                        "source"
+                      ],
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "date": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or malformed document reference"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Not authorized for the tenant/collection"
+          },
+          "404": {
+            "description": "No current revision, or the caller may not read the document. An unknown collection answers `COLLECTION_NOT_FOUND`. Codes: `DOCUMENT_NOT_FOUND`.",
+            "x-error-codes": [
+              "DOCUMENT_NOT_FOUND"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database unreachable; retry. Codes: `POSTGRES_UNREACHABLE`.",
+            "x-error-codes": [
+              "POSTGRES_UNREACHABLE"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionError"
+                }
+              }
+            }
           }
         }
       }

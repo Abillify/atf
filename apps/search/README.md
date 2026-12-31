@@ -149,6 +149,7 @@ Extract's emitter writes documents through these routes (the OpenAPI document ha
 | `POST /v2/documents/{ref}/revisions/{rev}/heartbeat` | Extend the TTL of an uncommitted revision |
 | `DELETE /v2/documents/{ref}/revisions/{rev}` | Abort and clean up |
 | `POST /v2/sources/identify` | Register an ingest's source; answers `new`, `new_version` or `duplicate` and the canonical reference |
+| `GET /v2/documents/{ref}` | The revision search serves now: `reference`, `revisionId`, `status` and, when stored, `version` (`{ label?, date?, source }`). 404 `DOCUMENT_NOT_FOUND` without a revision (v1 ingest) or without read access |
 | `GET /v2/documents/{ref}/sources` | Every source of a document, indexed ones and skipped duplicates |
 
 Behaviour worth knowing:
