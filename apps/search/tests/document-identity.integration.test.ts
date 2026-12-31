@@ -605,6 +605,12 @@ describeIfPg("document identity · real postgres", () => {
       expect(noTenant.status).toBe(403);
     });
 
+    it("rejects a sources reference with malformed percent-encoding", async () => {
+      const res = await request(app()).get(`/v2/documents/${encodeURIComponent("/hb/100%.pdf")}/sources`);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toContain("percent-encoding");
+    });
+
     it("lists a document's sources, duplicates included", async () => {
       const res = await request(app()).get(`/v2/documents/${encodeURIComponent("/hb/handbuch.pdf")}/sources`);
       expect(res.status).toBe(200);

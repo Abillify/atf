@@ -30,8 +30,8 @@ releases:
 - **Current revision of a document**: `GET /v2/documents/{ref}` returns the revision search
   serves (`revisionId`, `status`, stored `version`), so a caller can check after an upload which
   version is live. Read scope and the document's row ACL apply; an unreadable document answers
-  404 like a missing one. The revision routes now answer 400 instead of 500 for a reference with
-  malformed percent-encoding.
+  404 like a missing one. The revision routes and `GET /v2/documents/{ref}/sources` now answer
+  400 instead of 500 for a reference with malformed percent-encoding.
 - **Knowledge view backend** (ADR 0037): Runtime serves `GET /monitoring/knowledge/collections`,
   `/documents`, `/summaries`, `/stats`, `/jobs` and `/jobs/:id`, a read-only proxy to Search
   and Extract metadata under the new operator permission `knowledge:read` (operator and admin).

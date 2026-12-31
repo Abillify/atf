@@ -3072,6 +3072,7 @@ export function buildOpenApiSpec(serverUrl: string) {
                 },
               },
             },
+            "400": { description: "Missing or malformed document reference" },
             "401": { description: "Unauthenticated" },
             "403": { description: "Not authorized for the tenant/collection" },
             "503": revisionError("Database unreachable; retry.", REVISION_503),

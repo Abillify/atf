@@ -4548,6 +4548,9 @@
               }
             }
           },
+          "400": {
+            "description": "Missing or malformed document reference"
+          },
           "401": {
             "description": "Unauthenticated"
           },
