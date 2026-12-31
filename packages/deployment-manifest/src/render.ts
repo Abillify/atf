@@ -216,7 +216,7 @@ export function renderDeployment(manifest: Manifest): RenderedDeployment {
   applyTls(extract, manifest, viaProxy, notes, "Extract");
 
   // ---- Knowledge view (ADR 0037) -------------------------------------------
-  renderKnowledgeView(manifest, runtime, search, extract);
+  renderKnowledgeView(manifest, runtime, search, extract, notes);
 
   // ---- Gates -------------------------------------------------------------
   const gates: RenderedEnv[] = [];
@@ -311,12 +311,19 @@ const EXTRACT_TRANSACTION_AUDIENCE = "extract";
  * the operator-read token against the Runtime JWKS with the Runtime's issuer
  * and their own audience. Issuer and audiences follow the overrides when the
  * manifest sets them, so the pair always matches.
+ *
+ * The Runtime reads both services through its egress guard, which refuses
+ * private addresses unless the host is in `EGRESS_ALLOW_PRIVATE_HOSTS`, so the
+ * two hosts are rendered there. An override of that variable, or an
+ * `EGRESS_ALLOWED_HOSTS` allowlist, is passed through verbatim; a note names
+ * the hosts it leaves out.
  */
 function renderKnowledgeView(
   manifest: Manifest,
   runtime: RenderedEnv,
   search: RenderedEnv,
   extract: RenderedEnv,
+  notes: string[],
 ): void {
   if (!manifest.knowledgeView.enabled) {
     search.vars.OPERATOR_READ_ENABLED = "false";
@@ -335,6 +342,27 @@ function renderKnowledgeView(
   runtime.vars.KNOWLEDGE_EXTRACT_URL = extractUrl;
   runtime.vars.KNOWLEDGE_SEARCH_AUDIENCE = searchAudience;
   runtime.vars.KNOWLEDGE_EXTRACT_AUDIENCE = extractAudience;
+  const hosts = [...new Set([searchUrl, extractUrl].map((url) => new URL(url).hostname.toLowerCase()))];
+  runtime.vars.EGRESS_ALLOW_PRIVATE_HOSTS = hosts.join(",");
+  const overridden = manifest.overrides.runtime ?? {};
+  const privateOverride = overridden.EGRESS_ALLOW_PRIVATE_HOSTS;
+  if (privateOverride !== undefined) {
+    const missing = hosts.filter((host) => !listsHost(privateOverride, host, false));
+    if (missing.length > 0) {
+      notes.push(
+        `knowledgeView: overrides.runtime.EGRESS_ALLOW_PRIVATE_HOSTS does not list ${missing.join(", ")}; the Runtime cannot read a private Search or Extract address unless the host or a CIDR range covering it is listed`,
+      );
+    }
+  }
+  const allowedOverride = overridden.EGRESS_ALLOWED_HOSTS;
+  if (allowedOverride !== undefined && allowedOverride.trim() !== "") {
+    const missing = hosts.filter((host) => !listsHost(allowedOverride, host, true));
+    if (missing.length > 0) {
+      notes.push(
+        `knowledgeView: overrides.runtime.EGRESS_ALLOWED_HOSTS does not allow ${missing.join(", ")}; add the host so the Runtime can read Search and Extract`,
+      );
+    }
+  }
   for (const [env, audience] of [
     [search, searchAudience],
     [extract, extractAudience],
@@ -344,6 +372,20 @@ function renderKnowledgeView(
     env.vars.TRANSACTION_ISSUER = issuer;
     env.vars.TRANSACTION_AUDIENCE = audience;
   }
+}
+
+/**
+ * Whether a comma-separated egress host list names `host`: an exact entry, or,
+ * with `suffixes` (the `EGRESS_ALLOWED_HOSTS` syntax), a `.example.com` entry
+ * covering it. Mirrors the Runtime's matching in `security/egress.ts`.
+ */
+function listsHost(list: string, host: string, suffixes: boolean): boolean {
+  return list.split(",").some((raw) => {
+    const entry = raw.trim().toLowerCase().replace(/\.$/, "");
+    if (entry === "") return false;
+    if (suffixes && entry.startsWith(".")) return host === entry.slice(1) || host.endsWith(entry);
+    return host === entry;
+  });
 }
 
 function applyTls(

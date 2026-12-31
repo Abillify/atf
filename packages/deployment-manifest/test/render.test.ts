@@ -301,6 +301,7 @@ describe("knowledge view (ADR 0037)", () => {
       KNOWLEDGE_EXTRACT_URL: "https://extract.example.com",
       KNOWLEDGE_SEARCH_AUDIENCE: "vectorsearch",
       KNOWLEDGE_EXTRACT_AUDIENCE: "extract",
+      EGRESS_ALLOW_PRIVATE_HOSTS: "search.example.com,extract.example.com",
     });
     expect(envOf(rendered, "search")).toMatchObject({
       OPERATOR_READ_ENABLED: "true",
@@ -332,5 +333,40 @@ describe("knowledge view (ADR 0037)", () => {
     expect(envOf(rendered, "runtime").KNOWLEDGE_SEARCH_AUDIENCE).toBe("search-a");
     expect(envOf(rendered, "search").TRANSACTION_ISSUER).toBe("atf-runtime-a");
     expect(envOf(rendered, "extract").TRANSACTION_ISSUER).toBe("atf-runtime-a");
+  });
+
+  test("passes egress overrides through verbatim and names the knowledge hosts they leave out", () => {
+    const rendered = renderDeployment(
+      parseManifest({
+        apiVersion: "atf.dev/v1alpha1",
+        profile: "production",
+        services: urls,
+        keys: { transaction: "file:/run/secrets/transaction.pem" },
+        knowledgeView: { enabled: true },
+        overrides: {
+          runtime: {
+            EGRESS_ALLOW_PRIVATE_HOSTS: "search.example.com",
+            EGRESS_ALLOWED_HOSTS: "llm.example.org,.example.com",
+          },
+        },
+      }),
+    );
+    expect(envOf(rendered, "runtime").EGRESS_ALLOW_PRIVATE_HOSTS).toBe("search.example.com");
+    const notes = rendered.report.notes.filter((n) => n.startsWith("knowledgeView:"));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain("EGRESS_ALLOW_PRIVATE_HOSTS does not list extract.example.com");
+    const blocked = renderDeployment(
+      parseManifest({
+        apiVersion: "atf.dev/v1alpha1",
+        profile: "production",
+        services: urls,
+        keys: { transaction: "file:/run/secrets/transaction.pem" },
+        knowledgeView: { enabled: true },
+        overrides: { runtime: { EGRESS_ALLOWED_HOSTS: "llm.example.org" } },
+      }),
+    );
+    expect(blocked.report.notes).toContainEqual(
+      expect.stringContaining("EGRESS_ALLOWED_HOSTS does not allow search.example.com, extract.example.com"),
+    );
   });
 });
