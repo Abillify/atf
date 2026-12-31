@@ -49,11 +49,14 @@ export type OperatorReadErrorCode =
 
 /** A refused operator-read token, with the HTTP status the service answers with. */
 export class OperatorReadError extends Error {
-  constructor(
-    readonly status: 401 | 403 | 503,
-    readonly code: OperatorReadErrorCode,
-  ) {
+  // Explicit fields so Node type-stripping works.
+  readonly status: 401 | 403 | 503;
+  readonly code: OperatorReadErrorCode;
+
+  constructor(status: 401 | 403 | 503, code: OperatorReadErrorCode) {
     super(code);
+    this.status = status;
+    this.code = code;
     this.name = "OperatorReadError";
   }
 }
