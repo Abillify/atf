@@ -36,6 +36,29 @@ Without arguments the command asks interactively. `--help` lists every option.
 
 Describe a deployment in one validated file and generate every service's environment from it: [docs/DEPLOYMENT-MANIFEST.md](docs/DEPLOYMENT-MANIFEST.md). The manifest is the declared source (profile, tenancy, identity, services, TLS, key references); the environment files stay the runtime interface, rendered deterministically by `bun run atf-config render` and checked in one pass by `bun run atf-doctor --manifest`.
 
+## Knowledge view in Control
+The read-only knowledge base page in Control (`/knowledge`,
+[ADR 0037](docs/adr/0037-knowledge-management-in-control.md)) is off by default. Control only
+talks to the Runtime; the Runtime reads Search and Extract with a short-lived transaction token
+(`purpose: "operator-read"`, one tenant) and audits every read as `knowledge.read`. To turn it on:
+- **Runtime:** `KNOWLEDGE_SEARCH_URL` and `KNOWLEDGE_EXTRACT_URL` (the services' base URLs) and a
+  transaction signing key (`TRANSACTION_SIGNING_KEY` or `TRANSACTION_SIGNING_KEY_FILE`).
+  `KNOWLEDGE_SEARCH_AUDIENCE` (default `vectorsearch`) and `KNOWLEDGE_EXTRACT_AUDIENCE` (default
+  `extract`) name the token audience per service.
+- **Search and Extract:** `OPERATOR_READ_ENABLED=true`, `TRANSACTION_JWKS_URI` pointing at the
+  Runtime's `/.well-known/atf-transaction-jwks.json`, `TRANSACTION_ISSUER` equal to the Runtime's
+  `AGENT_TRANSACTION_ISSUER` (default `aiperator`; Search's own default `vectorsearch-client` does
+  not match) and `TRANSACTION_AUDIENCE` equal to the Runtime's `KNOWLEDGE_*_AUDIENCE` for that
+  service. Both services refuse to start with `OPERATOR_READ_ENABLED=true` and no
+  `TRANSACTION_JWKS_URI`.
+- **Access:** the Runtime grants `knowledge:read` to the roles `operator` and `admin`; Control
+  shows the page and its navigation entry to those roles only. An identity without a verified
+  tenant claim must pick the tenant on the page.
+With the manifest, `knowledgeView: { enabled: true }` in `atf.yaml` renders all of the above
+with matching issuer and audiences ([docs/DEPLOYMENT-MANIFEST.md](docs/DEPLOYMENT-MANIFEST.md));
+`atf init` writes it as `enabled: false`. Until both sides are configured the Runtime routes
+`GET /monitoring/knowledge/*` answer `503` naming the missing variable, and Search or Extract
+refuse the token with `403`.
 ## Extract Outpost
 
 The Extract Outpost runs as the non-root `atf-outpost` container. Mount the read-only configuration at `/config/outpost.yaml`, persistent state at `/data` and local sources below `/sources/*`. Its unauthenticated health endpoint defaults to `127.0.0.1:8787`; bind it publicly only behind an authenticated network boundary.

@@ -141,7 +141,9 @@ browser-to-Search path could never be.
   Extract runs the read under that tenant's database scope (RLS). With
   `TENANT_ISOLATION_ENABLED=false` both services use `DEFAULT_TENANT_ID`, as for every other
   credential. `GET /collections` answers an operator-read principal with the ACL-filtered list;
-  every other caller keeps the global-admin listing.
+  every other caller keeps the global-admin listing. The collection registry is tenant-neutral
+  (ADR 0061) while the counts are tenant-scoped, so `GET /monitoring/knowledge/collections`
+  lists only collections with at least one document of the tenant.
 - **Runtime variables.** `KNOWLEDGE_SEARCH_URL`, `KNOWLEDGE_EXTRACT_URL`,
   `KNOWLEDGE_SEARCH_AUDIENCE` (default `vectorsearch`) and `KNOWLEDGE_EXTRACT_AUDIENCE`
   (default `extract`); transaction signing (`TRANSACTION_SIGNING_KEY`) is required. A missing
@@ -155,6 +157,11 @@ browser-to-Search path could never be.
   and `admin`, not `viewer`. An identity with a verified tenant claim always reads its own
   tenant (a differing `tenant_id` is 403); an identity without one (shared operator token, open
   mode) must pass `tenant_id` (400 otherwise).
+- **Control.** The knowledge page and its navigation entry require the `operator` role; a
+  viewer sees neither the entry nor the page.
+- **Deployment manifest.** `knowledgeView.enabled` in `atf.yaml` (default `false`) renders the
+  Runtime, Search and Extract variables above with matching issuer and audiences
+  ([DEPLOYMENT-MANIFEST.md](../DEPLOYMENT-MANIFEST.md)); `atf init` writes it disabled.
 - **Audit.** A successful read is recorded durably (`knowledge.read`, actor, role, Runtime path,
   tenant, upstream paths, result count) before the response; when that fails the route answers
   `503 AUDIT_UNAVAILABLE`. Denied and failed reads are recorded best-effort.
