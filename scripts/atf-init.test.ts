@@ -65,6 +65,9 @@ describe("atf-init plan", () => {
     }
     expect(file("rendered/env/runtime.env")?.content).toContain("TRANSACTION_SIGNING_KEY_FILE=/run/secrets/atf/transaction-signing-key.pem");
     expect(file("rendered/env/control.env")?.content).toContain("CONTROL_SESSION_MODE=bff");
+    expect(file("rendered/env/search.env")?.content).toContain("OPERATOR_READ_ENABLED=false");
+    expect(file("rendered/env/extract.env")?.content).toContain("OPERATOR_READ_ENABLED=false");
+    expect(file("rendered/env/runtime.env")?.content).not.toContain("KNOWLEDGE_SEARCH_URL");
   });
 
   test("targets select the rendered fragments", () => {

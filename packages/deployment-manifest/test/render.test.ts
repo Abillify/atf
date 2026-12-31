@@ -267,3 +267,70 @@ describe("transaction key", () => {
     expect(gate.MCPGATE_TRANSACTION_HS256_SECRET_FILE).toBeUndefined();
   });
 });
+describe("knowledge view (ADR 0037)", () => {
+  const urls = {
+    runtime: { url: "https://atf.example.com" },
+    search: { url: "https://search.example.com" },
+    extract: { url: "https://extract.example.com" },
+  };
+  function envOf(rendered: ReturnType<typeof renderDeployment>, target: string) {
+    return rendered.env.find((e) => e.target === target)?.vars ?? {};
+  }
+  test("is disabled by default: Search and Extract refuse operator-read tokens", () => {
+    const rendered = renderDeployment(
+      parseManifest({ apiVersion: "atf.dev/v1alpha1", profile: "production", services: urls }),
+    );
+    expect(envOf(rendered, "search").OPERATOR_READ_ENABLED).toBe("false");
+    expect(envOf(rendered, "extract").OPERATOR_READ_ENABLED).toBe("false");
+    expect(envOf(rendered, "runtime").KNOWLEDGE_SEARCH_URL).toBeUndefined();
+    expect(envOf(rendered, "search").TRANSACTION_JWKS_URI).toBeUndefined();
+  });
+  test("enabled, wires the Runtime proxy and both verifiers with matching issuer and audience", () => {
+    const rendered = renderDeployment(
+      parseManifest({
+        apiVersion: "atf.dev/v1alpha1",
+        profile: "production",
+        services: urls,
+        keys: { transaction: "file:/run/secrets/transaction.pem" },
+        knowledgeView: { enabled: true },
+      }),
+    );
+    const jwks = "https://atf.example.com/.well-known/atf-transaction-jwks.json";
+    expect(envOf(rendered, "runtime")).toMatchObject({
+      KNOWLEDGE_SEARCH_URL: "https://search.example.com",
+      KNOWLEDGE_EXTRACT_URL: "https://extract.example.com",
+      KNOWLEDGE_SEARCH_AUDIENCE: "vectorsearch",
+      KNOWLEDGE_EXTRACT_AUDIENCE: "extract",
+    });
+    expect(envOf(rendered, "search")).toMatchObject({
+      OPERATOR_READ_ENABLED: "true",
+      TRANSACTION_JWKS_URI: jwks,
+      TRANSACTION_ISSUER: "aiperator",
+      TRANSACTION_AUDIENCE: "vectorsearch",
+    });
+    expect(envOf(rendered, "extract")).toMatchObject({
+      OPERATOR_READ_ENABLED: "true",
+      TRANSACTION_JWKS_URI: jwks,
+      TRANSACTION_ISSUER: "aiperator",
+      TRANSACTION_AUDIENCE: "extract",
+    });
+  });
+  test("follows issuer and audience overrides so the pairs keep matching", () => {
+    const rendered = renderDeployment(
+      parseManifest({
+        apiVersion: "atf.dev/v1alpha1",
+        profile: "production",
+        services: urls,
+        keys: { transaction: "file:/run/secrets/transaction.pem" },
+        knowledgeView: { enabled: true },
+        overrides: {
+          runtime: { AGENT_TRANSACTION_ISSUER: "atf-runtime-a" },
+          search: { TRANSACTION_AUDIENCE: "search-a" },
+        },
+      }),
+    );
+    expect(envOf(rendered, "runtime").KNOWLEDGE_SEARCH_AUDIENCE).toBe("search-a");
+    expect(envOf(rendered, "search").TRANSACTION_ISSUER).toBe("atf-runtime-a");
+    expect(envOf(rendered, "extract").TRANSACTION_ISSUER).toBe("atf-runtime-a");
+  });
+});

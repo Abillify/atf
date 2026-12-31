@@ -21,7 +21,8 @@ for (const env of deployment.env) writeFileSync(env.fileName, formatEnvFile(env)
 ## What it checks
 
 - **Structure** (`src/manifest.ts`): a Zod schema with defaults — profile, preset, tenancy,
-  identity, services, TLS, signing keys, model providers, and the `overrides` escape hatch.
+  identity, services, TLS, signing keys, model providers, the knowledge view switch, and the
+  `overrides` escape hatch.
   Secret material is *never* a literal: keys and provider API keys are `file:/path` or
   `env:VAR` references only.
 - **Cross-service consistency** (`validateManifest`): multi-tenancy that an override would

@@ -215,6 +215,9 @@ export function renderDeployment(manifest: Manifest): RenderedDeployment {
   }
   applyTls(extract, manifest, viaProxy, notes, "Extract");
 
+  // ---- Knowledge view (ADR 0037) -------------------------------------------
+  renderKnowledgeView(manifest, runtime, search, extract);
+
   // ---- Gates -------------------------------------------------------------
   const gates: RenderedEnv[] = [];
   const gateFragments: RenderedGateFragment[] = [];
@@ -292,6 +295,55 @@ export function renderDeployment(manifest: Manifest): RenderedDeployment {
     gateFragments,
     report: { overrides: overrideKeys.sort(), notes },
   };
+}
+
+/** Runtime default of `AGENT_TRANSACTION_ISSUER` (docs/CONFIGURATION.md). */
+const RUNTIME_TRANSACTION_ISSUER = "aiperator";
+/** Defaults of the services' `TRANSACTION_AUDIENCE` the knowledge reads must match. */
+const SEARCH_TRANSACTION_AUDIENCE = "vectorsearch";
+const EXTRACT_TRANSACTION_AUDIENCE = "extract";
+
+/**
+ * Knowledge view (ADR 0037). Disabled: Search and Extract say so explicitly
+ * (`OPERATOR_READ_ENABLED=false`) and the Runtime gets no knowledge URLs, so
+ * its routes answer 503. Enabled (validated to have the transaction key and
+ * all three URLs): the Runtime proxies to Search and Extract, and both verify
+ * the operator-read token against the Runtime JWKS with the Runtime's issuer
+ * and their own audience. Issuer and audiences follow the overrides when the
+ * manifest sets them, so the pair always matches.
+ */
+function renderKnowledgeView(
+  manifest: Manifest,
+  runtime: RenderedEnv,
+  search: RenderedEnv,
+  extract: RenderedEnv,
+): void {
+  if (!manifest.knowledgeView.enabled) {
+    search.vars.OPERATOR_READ_ENABLED = "false";
+    extract.vars.OPERATOR_READ_ENABLED = "false";
+    return;
+  }
+  const runtimeUrl = manifest.services.runtime.url;
+  const searchUrl = manifest.services.search.url;
+  const extractUrl = manifest.services.extract.url;
+  if (runtimeUrl === undefined || searchUrl === undefined || extractUrl === undefined) return;
+  const issuer = manifest.overrides.runtime?.AGENT_TRANSACTION_ISSUER ?? RUNTIME_TRANSACTION_ISSUER;
+  const searchAudience = manifest.overrides.search?.TRANSACTION_AUDIENCE ?? SEARCH_TRANSACTION_AUDIENCE;
+  const extractAudience = manifest.overrides.extract?.TRANSACTION_AUDIENCE ?? EXTRACT_TRANSACTION_AUDIENCE;
+  const jwks = `${runtimeUrl}/.well-known/atf-transaction-jwks.json`;
+  runtime.vars.KNOWLEDGE_SEARCH_URL = searchUrl;
+  runtime.vars.KNOWLEDGE_EXTRACT_URL = extractUrl;
+  runtime.vars.KNOWLEDGE_SEARCH_AUDIENCE = searchAudience;
+  runtime.vars.KNOWLEDGE_EXTRACT_AUDIENCE = extractAudience;
+  for (const [env, audience] of [
+    [search, searchAudience],
+    [extract, extractAudience],
+  ] as const) {
+    env.vars.OPERATOR_READ_ENABLED = "true";
+    env.vars.TRANSACTION_JWKS_URI = jwks;
+    env.vars.TRANSACTION_ISSUER = issuer;
+    env.vars.TRANSACTION_AUDIENCE = audience;
+  }
 }
 
 function applyTls(

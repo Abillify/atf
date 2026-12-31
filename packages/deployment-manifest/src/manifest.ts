@@ -145,6 +145,16 @@ const providerSchema = z.object({
   apiKey: secretRefSchema.optional(),
 });
 
+/**
+ * Read-only knowledge view in Control (ADR 0037). Off by default: Search and
+ * Extract get `OPERATOR_READ_ENABLED=false`. On, the Runtime proxies the
+ * knowledge reads to the Search and Extract URLs with an operator-read
+ * transaction token, and both services verify it against the Runtime JWKS.
+ */
+const knowledgeViewSchema = z.object({
+  enabled: z.boolean().default(false),
+});
+
 /** Per-service direct variable overrides — the escape hatch (ADR 0065 §5). */
 const overridesSchema = z.partialRecord(
   z.enum(["runtime", "search", "extract", "gate"]),
@@ -167,6 +177,7 @@ export const manifestSchema = z
     tls: tlsSchema.default({ mode: "terminated-by-proxy" }),
     keys: keysSchema.default({}),
     providers: z.array(providerSchema).default([]),
+    knowledgeView: knowledgeViewSchema.default({ enabled: false }),
     overrides: overridesSchema.default({}),
   })
   // A provider name must be unique — the Runtime rejects duplicates and the
@@ -220,7 +231,10 @@ export interface ManifestIssue {
  *   - `profile: production` forbids an insecure TLS posture;
  *   - every Gate's `transactionAudience` must be an entry of the shared
  *     audience map (the Runtime mints tokens for it, the Gate expects it);
- *   - `native` TLS requires both a certificate and a key.
+ *   - `native` TLS requires both a certificate and a key;
+ *   - `knowledgeView.enabled` requires the transaction key and the Runtime,
+ *     Search and Extract URLs (the Runtime signs the operator-read tokens and
+ *     publishes the JWKS the services verify them against).
  */
 export function validateManifest(manifest: Manifest): ManifestIssue[] {
   const issues: ManifestIssue[] = [];
@@ -275,6 +289,21 @@ export function validateManifest(manifest: Manifest): ManifestIssue[] {
       issues.push({
         path: "services.gate",
         message: `gate "${gate.name}" transactionAudience "${gate.transactionAudience}" is not an entry of identity.audiences`,
+      });
+    }
+  }
+
+  if (manifest.knowledgeView.enabled) {
+    const missing = [
+      manifest.keys.transaction === undefined ? "keys.transaction" : undefined,
+      manifest.services.runtime.url === undefined ? "services.runtime.url" : undefined,
+      manifest.services.search.url === undefined ? "services.search.url" : undefined,
+      manifest.services.extract.url === undefined ? "services.extract.url" : undefined,
+    ].filter((m): m is string => m !== undefined);
+    if (missing.length > 0) {
+      issues.push({
+        path: "knowledgeView",
+        message: `knowledgeView.enabled requires ${missing.join(", ")}`,
       });
     }
   }

@@ -61,7 +61,8 @@ function variableIsDeclared(section: string, name: string): boolean {
 /**
  * A manifest touching every mapping path: multi-tenancy, preset, all identity
  * fields, all service URLs, native TLS, all three secret keys (as `file:`
- * pointers), providers with an `env:` API key, and a Gate with a config dir.
+ * pointers), providers with an `env:` API key, a Gate with a config dir, and
+ * the enabled knowledge view.
  */
 const FULL_MANIFEST = [
   "apiVersion: atf.dev/v1alpha1",
@@ -103,6 +104,8 @@ const FULL_MANIFEST = [
   "      url: https://crm.example.com",
   "      transactionAudience: atf-crm-txn",
   "      configDir: /etc/mcpgate/crm",
+  "knowledgeView:",
+  "  enabled: true",
 ].join("\n");
 
 const deployment = renderDeployment(parseManifest(parseYamlSubset(FULL_MANIFEST)));
@@ -122,6 +125,12 @@ describe("manifest → environment mapping (ADR 0065)", () => {
     expect(varsByFile.get("extract.env")).toContain("CONVERTER_MODE");
     expect(varsByFile.get("gate-crm.env")).toContain("MCPGATE_TRANSACTION_JWKS_URI");
     expect(varsByFile.get("gate-crm.env")).toContain("MCPGATE_CONFIG_DIR");
+    expect(varsByFile.get("runtime.env")).toContain("KNOWLEDGE_SEARCH_URL");
+    expect(varsByFile.get("runtime.env")).toContain("KNOWLEDGE_EXTRACT_AUDIENCE");
+    expect(varsByFile.get("search.env")).toContain("OPERATOR_READ_ENABLED");
+    expect(varsByFile.get("search.env")).toContain("TRANSACTION_ISSUER");
+    expect(varsByFile.get("extract.env")).toContain("TRANSACTION_JWKS_URI");
+    expect(varsByFile.get("extract.env")).toContain("TRANSACTION_AUDIENCE");
   });
 
   it("every generated variable exists in the owning service's reference section", () => {
