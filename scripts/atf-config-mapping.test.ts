@@ -120,7 +120,7 @@ describe("manifest → environment mapping (ADR 0065)", () => {
     expect(varsByFile.get("search.env")).toContain("API_OIDC_ISSUERS");
     expect(varsByFile.get("search.env")).toContain("TLS_CLIENT_CA_FILE");
     expect(varsByFile.get("extract.env")).toContain("CONVERTER_MODE");
-    expect(varsByFile.get("gate-crm.env")).toContain("MCPGATE_TRANSACTION_HS256_SECRET_FILE");
+    expect(varsByFile.get("gate-crm.env")).toContain("MCPGATE_TRANSACTION_JWKS_URI");
     expect(varsByFile.get("gate-crm.env")).toContain("MCPGATE_CONFIG_DIR");
   });
 
