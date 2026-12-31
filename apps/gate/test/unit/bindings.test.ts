@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import { describe, expect, it } from "bun:test";
+import { knex } from "knex";
 import { compileQuery } from "../../src/db/bindings.ts";
 import { interpolateBody, interpolateRaw, interpolateUrl } from "../../src/db/http-bindings.ts";
 import type { AuthContext } from "../../src/auth/context.ts";
@@ -183,6 +184,25 @@ describe("compileQuery — quoting and literal question marks", () => {
     );
     expect(knexBindings(sql)).toBe(1);
     expect(bindings).toEqual([7]);
+  });
+
+  it("keeps a question mark the template already escapes, inside and outside literals", () => {
+    const { sql, bindings } = compileQuery(
+      "SELECT 1 FROM t WHERE doc \\? 'a' AND q ~ 'what\\?' AND id = :param.id",
+      { id: 7 },
+      ctx,
+    );
+    expect(sql).toBe("SELECT 1 FROM t WHERE doc \\? 'a' AND q ~ 'what\\?' AND id = ?");
+    expect(bindings).toEqual([7]);
+    const native = knex({ client: "pg" }).raw(sql, bindings as number[]).toSQL().toNative();
+    expect(native.sql).toBe("SELECT 1 FROM t WHERE doc ? 'a' AND q ~ 'what?' AND id = $1");
+  });
+
+  it("escapes a question mark after an even number of backslashes", () => {
+    const { sql, bindings } = compileQuery("SELECT 'a\\\\?' AS q, :param.id AS id", { id: 7 }, ctx);
+    const native = knex({ client: "pg" }).raw(sql, bindings as number[]).toSQL().toNative();
+    expect(native.sql).toContain("$1 AS id");
+    expect(native.sql).not.toContain("$2");
   });
 
   it("leaves bind tokens inside dollar-quoted bodies alone", () => {

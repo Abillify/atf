@@ -69,10 +69,15 @@ const TOKEN_BODY = /:((?:param|ctx)\.[A-Za-z0-9_.\-]+)/y;
  * and `\\?` as a literal question mark. Text copied verbatim from the template
  * (comments, string literals, quoted identifiers, dollar-quoted bodies, and
  * operators such as the PostgreSQL JSONB `?`, `?|`, `?&`) is escaped so only
- * the placeholders this compiler emits are bound.
+ * the placeholders this compiler emits are bound. A question mark the template
+ * already escapes (an odd number of backslashes before it) stays as written:
+ * another backslash would turn `\\?` into a placeholder again, because Knex's
+ * PostgreSQL dialect counts the backslashes.
  */
 function escapeQuestionMarks(text: string): string {
-  return text.replace(/\?/g, "\\?");
+  return text.replace(/(\\*)\?/g, (match, backslashes: string) =>
+    backslashes.length % 2 === 1 ? match : `${backslashes}\\?`,
+  );
 }
 /** `$tag$` opener at `i` (tag may be empty), or undefined. */
 function dollarQuoteTag(template: string, i: number): string | undefined {
@@ -171,6 +176,13 @@ export function compileQuery(
         copy(close === -1 ? n : close + tag.length);
         continue;
       }
+    }
+    // A run of backslashes stays with the question mark it may escape.
+    if (ch === "\\") {
+      let j = i + 1;
+      while (template[j] === "\\") j++;
+      copy(template[j] === "?" ? j + 1 : j);
+      continue;
     }
     // Bind token: :param.<path> or :ctx.<path>
     if (ch === ":") {
