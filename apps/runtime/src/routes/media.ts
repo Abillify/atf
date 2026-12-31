@@ -37,7 +37,7 @@ export function createMediaRouter(store: MediaStore): Hono {
 
     // Shared stores resolve links minted on another replica.
     const media =
-      store.fetch !== undefined ? await store.fetch(id) : store.get(id);
+      store.lookup !== undefined ? await store.lookup(id) : store.get(id);
     if (media === undefined) {
       return ctx.json(
         {

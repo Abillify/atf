@@ -15,7 +15,7 @@
  *   replica that produced it, which is the pre-shared behaviour.
  * - `get` is the local, synchronous lookup the in-run consumers use
  *   (`inspect_image`, image references): those run on the replica that put.
- * - `fetch` is what the HTTP route calls: local first, then the shared table,
+ * - `lookup` is what the HTTP route calls: local first, then the shared table,
  *   waiting for a still-running write of the same id first.
  *
  * Bytes travel base64-encoded (`decode($n,'base64')` / `encode(…,'base64')`),
@@ -90,7 +90,7 @@ export class SharedMediaStore implements MediaStore {
     return this.local.get(id);
   }
 
-  async fetch(id: string): Promise<StoredMedia | undefined> {
+  async lookup(id: string): Promise<StoredMedia | undefined> {
     const local = this.local.get(id);
     if (local !== undefined) return local;
     if (!UUID_RE.test(id)) return undefined;

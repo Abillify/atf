@@ -67,7 +67,7 @@ export interface MediaStore {
    * Cross-replica lookup for the HTTP media route: the local entry first, then
    * the shared store. Absent on purely in-process stores.
    */
-  fetch?(id: string): Promise<StoredMedia | undefined>;
+  lookup?(id: string): Promise<StoredMedia | undefined>;
 }
 
 interface Entry {

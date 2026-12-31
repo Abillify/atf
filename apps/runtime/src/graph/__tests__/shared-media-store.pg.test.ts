@@ -42,7 +42,7 @@ describe.skipIf(PG_URL === undefined || PG_URL === "")("shared media + scheduler
     const id = a.put(bytes, "image/png");
     expect(id).toBeDefined();
     expect(b.get(id ?? "")).toBeUndefined();
-    const fetched = await b.fetch(id ?? "");
+    const fetched = await b.lookup(id ?? "");
     expect(fetched?.mediaType).toBe("image/png");
     expect(Buffer.from(fetched?.data ?? new Uint8Array()).equals(Buffer.from(bytes))).toBe(true);
   });
@@ -53,13 +53,13 @@ describe.skipIf(PG_URL === undefined || PG_URL === "")("shared media + scheduler
     await store.flush();
     await db.query("UPDATE media_objects SET expires_at = now() - interval '1 second' WHERE id = $1", [id]);
     const other = new SharedMediaStore(db);
-    expect(await other.fetch(id)).toBeUndefined();
+    expect(await other.lookup(id)).toBeUndefined();
     expect(await other.sweep()).toBe(1);
   });
 
   test("a non-UUID id never reaches SQL", async () => {
     const store = new SharedMediaStore(db);
-    expect(await store.fetch("x' OR 1=1 --")).toBeUndefined();
+    expect(await store.lookup("x' OR 1=1 --")).toBeUndefined();
   });
 
   test("the lease grants one run per interval across holders", async () => {

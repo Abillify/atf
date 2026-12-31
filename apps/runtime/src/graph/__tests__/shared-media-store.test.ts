@@ -39,7 +39,7 @@ describe("SharedMediaStore", () => {
     await a.flush();
     const b = new SharedMediaStore(db);
     expect(b.get(id)).toBeUndefined();
-    expect(Array.from((await b.fetch(id))?.data ?? [])).toEqual([9, 8, 7]);
+    expect(Array.from((await b.lookup(id))?.data ?? [])).toEqual([9, 8, 7]);
   });
 
   test("a failed write keeps the local copy", async () => {
@@ -47,7 +47,7 @@ describe("SharedMediaStore", () => {
     const id = store.put(new Uint8Array([1]), "image/png") ?? "";
     await store.flush();
     expect(store.get(id)?.mediaType).toBe("image/png");
-    expect((await store.fetch(id))?.mediaType).toBe("image/png");
+    expect((await store.lookup(id))?.mediaType).toBe("image/png");
   });
 
   test("oversized payloads are rejected before any write", async () => {
