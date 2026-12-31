@@ -942,7 +942,8 @@ describe("authentication boundaries", () => {
       await app({ ...tokenEnv, MONITOR_TOKEN: token }),
     ).get("/");
     expect(response.status).toBe(200);
-    expect(response.text).toContain("Anmelden");
+    expect(response.text).toContain("Sign in");
+    expect(response.text).toContain('<html lang="en">');
     expect(response.text).not.toContain("Convert documents");
   });
 });

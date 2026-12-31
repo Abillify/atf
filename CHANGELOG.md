@@ -78,7 +78,8 @@ releases:
 - **Extract** (console): the operator console at `/` is served in English (`<html lang="en">`)
   instead of German: tabs, labels, hints, status and error messages. The tabs are now
   *Convert*, *Simple ingest*, *Advanced ingest*, *Jobs* and *Health*. Element ids, routes and
-  request headers are unchanged; the login page shown with `MONITOR_TOKEN` stays German.
+  request headers are unchanged. The login page shown with `MONITOR_TOKEN` or SSO is English
+  too (*Sign in*, *Sign in with SSO*, *Invalid token*).
 ### Deprecated
 - **Gate**: the tool type `taigaApi` is product-specific and leaves the Gate core in 0.49.
   A configured `taigaApi` tool logs a deprecation warning at startup. See
