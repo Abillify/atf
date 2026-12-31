@@ -145,10 +145,12 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
           allowed_groups: string[] | null;
           created: Date;
           updated_at: Date;
+          table_exists?: boolean;
         }>(
           `SELECT collection_table, fts_language, sparse_enabled, sparse_vocab_size,
                   quantization, vector_size, embedding_model, embedding_model_revision,
-                  index_build_version, index_algorithm, index_parameters, allowed_users, allowed_groups, created, updated_at
+                  index_build_version, index_algorithm, index_parameters, allowed_users, allowed_groups, created, updated_at,
+                  to_regclass(quote_ident(collection_table)) IS NOT NULL AS table_exists
            FROM vs_collection_config
            ORDER BY created DESC`,
         );
@@ -158,9 +160,12 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
         // Fetch document and chunk counts for all collections in one dynamic
         // statement. A shared SqlParams accumulator gives every UNION branch
         // globally correct placeholder indexes while buildAccessSql enforces
-        // row visibility independently in each collection table.
+        // row visibility independently in each collection table. A registry
+        // row whose table is gone counts zero without failing the counts of
+        // every other collection.
         const countParams = new SqlParams();
         const countUnions = rows
+          .filter((r) => r.table_exists !== false)
           .map((r) => {
             const accessSql = buildAccessSql(countParams, scope);
             return (
@@ -178,6 +183,7 @@ export function createCollectionsMethods(ctx: PgFactoryCtx) {
         >();
 
         try {
+          if (countUnions === "") throw new Error("no collection table exists");
           const countResult = await client.query<{
             tbl: string;
             total_chunks: string;

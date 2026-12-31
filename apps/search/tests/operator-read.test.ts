@@ -282,12 +282,14 @@ describeIfPg("operator-read tenant scoping (real postgres)", () => {
        VALUES ($1, '/handbook.pdf', '/handbook.pdf', TRUE, 'handbook text', $2::vector, to_tsvector('simple', 'handbook text'))`,
       [tenantA, JSON.stringify([1, 0, 0, 0, 0, 0, 0, 0])],
     );
+    // A registry row whose table is gone must not zero the other collections' counts.
+    await pool.query(`INSERT INTO vs_collection_config (collection_table) VALUES ($1)`, [`${table}_gone`]);
     app = await startApp(pg, { OPERATOR_READ_ENABLED: "true", TENANT_ISOLATION_ENABLED: "true", DEFAULT_TENANT_ID: "tenant-service", POSTGRES_URL: CONNECTION ?? "" });
   }, 60_000);
   afterAll(async () => {
     await app?.stop();
     await pool?.query(`DROP TABLE IF EXISTS "${table}" CASCADE`).catch(() => {});
-    await pool?.query(`DELETE FROM vs_collection_config WHERE collection_table = $1`, [table]).catch(() => {});
+    await pool?.query(`DELETE FROM vs_collection_config WHERE collection_table = ANY($1)`, [[table, `${table}_gone`]]).catch(() => {});
     await pg?.close();
     await pool?.end();
   });
@@ -309,6 +311,9 @@ describeIfPg("operator-read tenant scoping (real postgres)", () => {
     const pick = (body: Record<string, unknown>) =>
       (body["collections"] as Array<{ table: string; totalDocs: number }>).find((entry) => entry.table === table);
     expect(pick(await read(tenantA, "/collections"))?.totalDocs).toBe(1);
+    expect((await read(tenantA, "/collections"))["collections"]).toContainEqual(
+      expect.objectContaining({ table: `${table}_gone`, totalDocs: 0 }),
+    );
     expect(pick(await read(tenantB, "/collections"))?.totalDocs ?? 0).toBe(0);
   });
 });
