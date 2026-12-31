@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
 import { describe, expect, it } from "vitest";
-import { buildVerifiedEvidencePack } from "../src/evidence-pack.js";
+import { buildVerifiedEvidencePack, type VerifiedEvidence } from "../src/evidence-pack.js";
+import { evidencePackSigningBytes } from "../src/evidence-signing.js";
 import type { SearchResult } from "../src/postgres-client.js";
 
 const instant = new Date("2026-03-01T00:00:00.000Z");
@@ -59,18 +60,34 @@ describe("verified evidence temporal provenance", () => {
 });
 
 describe("evidence pack document version", () => {
-  // Documents current behaviour: the version value feeds snapshotHash and
-  // evidenceId, so using the stored version would change existing ids.
-  it("does not use the stored version of a v2 revision", () => {
-    const v2 = { metadata: {}, revision_id: "r1" };
-    const stored = pack(null, {
-      ...v2,
-      document_version: { label: "3.7.1", source: "explicit" },
-    });
-    expect(stored.evidence[0]?.provenance).toMatchObject({
+  const v2 = { metadata: {}, revision_id: "r1" };
+  const stored = { label: "3.7.1", date: "2026-12-31", source: "explicit" as const };
+
+  it("reports the stored version without changing version, ids or hashes", () => {
+    const plain = pack(null, v2);
+    const versioned = pack(null, { ...v2, document_version: stored });
+    const { documentVersion, ...provenance }: Partial<VerifiedEvidence["provenance"]> = versioned.evidence[0]?.provenance ?? {};
+
+    expect(documentVersion).toEqual(stored);
+    // Everything else, snapshotHash included, is what the pack carried before.
+    expect(provenance).toEqual(plain.evidence[0]?.provenance);
+    expect(provenance).toMatchObject({
       version: instant.toISOString(),
       versionSource: "modified_at",
     });
-    expect(stored.evidence[0]?.evidenceId).toBe(pack(null, v2).evidence[0]?.evidenceId);
+    expect(versioned.evidence[0]?.evidenceId).toBe(plain.evidence[0]?.evidenceId);
+    expect(versioned.evidencePackHash).toBe(plain.evidencePackHash);
+    expect(versioned.schemaVersion).toBe("v2");
+  });
+
+  it("omits the field without a stored version, even with a metadata version", () => {
+    expect(pack(null, v2).evidence[0]?.provenance).not.toHaveProperty("documentVersion");
+    expect(pack(null).evidence[0]?.provenance).not.toHaveProperty("documentVersion");
+  });
+
+  it("is covered by the pack signature", () => {
+    expect(
+      evidencePackSigningBytes(pack(null, { ...v2, document_version: stored })),
+    ).not.toEqual(evidencePackSigningBytes(pack(null, v2)));
   });
 });

@@ -43,7 +43,7 @@ export interface SearchOptions {
   /**
    * Load the stored version of every hit's revision into
    * {@link SearchResult.document_version} (one extra query per search). Only
-   * v2 callers set it: v1 `/search` serialises `SearchResult` as is, so an
+   * v2 hits and the evidence pack set it: v1 `/search` serialises `SearchResult` as is, so an
    * unconditional field would change its response. Default: false.
    */
   documentVersions?: boolean;

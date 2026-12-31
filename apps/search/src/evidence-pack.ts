@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // SPDX-FileCopyrightText: 2026 Abillify Technology GmbH
 
+import type { DocumentVersion } from "@atf/extract-contract";
 import { createHash } from "node:crypto";
 import { canonicalSetJsonValue } from "@atf/canonical-json";
 import type { SearchResult } from "./postgres-client.js";
@@ -140,6 +141,13 @@ export interface VerifiedEvidence {
   provenance: {
     version: string;
     versionSource: "metadata" | "modified_at";
+    /**
+     * The version stored with the hit's revision; absent when none is stored.
+     * Informational and NOT part of `snapshotHash`, `evidenceId` or
+     * `evidencePackHash`, so adding it kept every existing id. Only the
+     * optional pack `signature` covers it.
+     */
+    documentVersion?: DocumentVersion;
     modifiedAt: string;
     validFrom: string | null;
     effectiveValidFrom: string;
@@ -345,6 +353,10 @@ export function buildVerifiedEvidencePack(
       provenance: {
         version: version.value,
         versionSource: version.source,
+        // Deliberately outside the snapshotHash input above.
+        ...(result.document_version
+          ? { documentVersion: result.document_version }
+          : {}),
         modifiedAt: modified,
         validFrom: result.valid_from?.toISOString() ?? null,
         effectiveValidFrom: result.effective_valid_from.toISOString(),

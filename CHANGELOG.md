@@ -23,6 +23,10 @@ releases:
   when the hit's revision has a stored version. Existing documents are covered without a
   re-ingest. Hits without a revision fall back to a `version` or `document_version` metadata
   string. `POST /search` and MCP calls without v2 parameters are unchanged.
+- **Document version in evidence packs**: `verified_evidence_pack` adds the optional
+  `provenance.documentVersion` (`{ label?, date?, source }`) when the item's revision has a
+  stored version. It is not hashed: `snapshotHash`, `evidenceId`, `evidencePackHash` and schema
+  `v2` are unchanged. The optional pack signature covers it.
 - **Knowledge view backend** (ADR 0037): Runtime serves `GET /monitoring/knowledge/collections`,
   `/documents`, `/summaries`, `/stats`, `/jobs` and `/jobs/:id`, a read-only proxy to Search
   and Extract metadata under the new operator permission `knowledge:read` (operator and admin).
