@@ -20,22 +20,22 @@
  *
  * Tabs, mirroring what the backend offers:
  *
- *  - **Konvertieren** — drop one or many documents, watch each convert page by
+ *  - **Convert** — drop one or many documents, watch each convert page by
  *    page over SSE, then copy or download the resulting Markdown per file. Each
  *    file is a separate `/ui/convert` request (the backend takes one file per
  *    request); the browser walks the queue in order so an operator can drop a
  *    folder's worth of PDFs and leave.
- *  - **Indexieren** — the same drop-and-queue flow, but each file is converted
+ *  - **Simple ingest** — the same drop-and-queue flow, but each file is converted
  *    *and* written to Search via `/ui/ingest`, with the full set of ingest
  *    headers (collection, tags, chunking, access control) exposed. On a
  *    Document Intelligence v2 deployment that route is a job wrapper: a large
  *    document answers 202 with a job id, which the page then follows.
- *  - **Neuer Job** (v2 only) — the full `POST /v2/jobs` surface: dropping a
+ *  - **Advanced ingest** (v2 only) — the full `POST /v2/jobs` surface: dropping a
  *    file starts its upload immediately, shown as a card inside the drop zone
  *    with a live progress bar (resumable, checksummed chunks via
  *    `/ui/uploads`; a `source_url` is pulled right away, an already stored
  *    sha256 is ready without a transfer). Once every upload has settled,
- *    "Job anlegen" creates a job per source and removes it from the page, so
+ *    "Create jobs" creates a job per source and removes it from the page, so
  *    the next batch can be dropped while processing runs on the server.
  *  - **Jobs** (v2 only) — the job overview with per-stage progress, identity
  *    (version, duplicate, revision), the operator actions including reparse and
@@ -76,7 +76,7 @@ export interface UiPageOptions {
   ingestEnabled: boolean;
   /**
    * Whether the Document Intelligence v2 surface is shown: the Jobs overview
-   * the "Neuer Job" tab and the page preview. Only when the
+   * the "Advanced ingest" tab and the page preview. Only when the
    * v2 job store is configured, which is what `/ui/jobs`, `/ui/uploads` and
    * `/ui/render` depend on.
    */
@@ -116,7 +116,7 @@ export function getUiPageHtml(options: UiPageOptions): string {
   });
 
   return `<!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -131,21 +131,21 @@ export function getUiPageHtml(options: UiPageOptions): string {
     <nav class="header-links">
       <a href="/openapi.json">OpenAPI</a>
       <a href="/health">Health</a>
-      ${options.logoutPath !== null ? `<a href="${escapeHtml(options.logoutPath)}">Abmelden</a>` : ""}
+      ${options.logoutPath !== null ? `<a href="${escapeHtml(options.logoutPath)}">Sign out</a>` : ""}
     </nav>
   </header>
 
   <div class="card">
     <div class="tabs" role="tablist">
-      <button class="tab-btn active" role="tab" data-tab="convert" aria-selected="true"><span class="tab-icon">⚙️</span> Konvertieren</button>
+      <button class="tab-btn active" role="tab" data-tab="convert" aria-selected="true"><span class="tab-icon">⚙️</span> Convert</button>
       ${
         ingestEnabled
-          ? `<button class="tab-btn" role="tab" data-tab="ingest" aria-selected="false" aria-controls="panel-ingest" id="tab-ingest"><span class="tab-icon">📥</span> Einfaches Indexieren</button>`
+          ? `<button class="tab-btn" role="tab" data-tab="ingest" aria-selected="false" aria-controls="panel-ingest" id="tab-ingest"><span class="tab-icon">📥</span> Simple ingest</button>`
           : ""
       }
       ${
         jobsEnabled
-          ? `<button class="tab-btn" role="tab" data-tab="newjob" aria-selected="false" aria-controls="panel-newjob" id="tab-newjob"><span class="tab-icon">🧩</span> Erweitertes Indexieren</button>
+          ? `<button class="tab-btn" role="tab" data-tab="newjob" aria-selected="false" aria-controls="panel-newjob" id="tab-newjob"><span class="tab-icon">🧩</span> Advanced ingest</button>
       <button class="tab-btn" role="tab" data-tab="jobs" aria-selected="false" aria-controls="panel-jobs" id="tab-jobs"><span class="tab-icon">📋</span> Jobs</button>`
           : ""
       }
@@ -154,27 +154,27 @@ export function getUiPageHtml(options: UiPageOptions): string {
 
     <!-- ── Convert panel ────────────────────────────────────────────────── -->
     <div class="tab-panel active" id="panel-convert" role="tabpanel">
-      <p class="panel-title">Dokument konvertieren</p>
-      <p class="panel-desc">Dateien ablegen und nach Markdown konvertieren. Jede Seite erscheint live, sobald das Modell sie verarbeitet hat.</p>
+      <p class="panel-title">Convert documents</p>
+      <p class="panel-desc">Drop files to convert them to Markdown. Each page appears live as soon as the model has processed it.</p>
 
-      <div class="dropzone" id="convert-dropzone" tabindex="0" role="button" aria-label="Dateien hier ablegen oder klicken zum Auswählen">
+      <div class="dropzone" id="convert-dropzone" tabindex="0" role="button" aria-label="Drop files here or click to select">
         <div class="dropzone-icon">📂</div>
-        <div class="dropzone-text"><strong>Dateien hier ablegen</strong> oder klicken zum Auswählen</div>
+        <div class="dropzone-text"><strong>Drop files here</strong> or click to select</div>
         <div class="dropzone-text" id="convert-formats-hint" style="margin-top:0.25rem;font-size:0.75rem"></div>
       </div>
       <input type="file" id="convert-file-input" multiple style="display:none" />
 
-      <div class="section-label">Optionen</div>
+      <div class="section-label">Options</div>
       <div class="row" style="flex-wrap:wrap;gap:1.25rem;align-items:center;">
-        <label class="checkbox-label"><input type="checkbox" id="convert-include-figures" /> Abbildungsdaten einbetten <span class="hint">(X-Include-Figure-Data — Base64-Crops)</span></label>
-        <label class="checkbox-label"><input type="checkbox" id="convert-auto-start" checked /> Automatisch starten <span class="hint">(nach dem Ablegen)</span></label>
+        <label class="checkbox-label"><input type="checkbox" id="convert-include-figures" /> Embed figure data <span class="hint">(X-Include-Figure-Data — base64 crops)</span></label>
+        <label class="checkbox-label"><input type="checkbox" id="convert-auto-start" checked /> Start automatically <span class="hint">(after dropping)</span></label>
       </div>
 
       <div class="convert-queue" id="convert-queue"></div>
 
       <div style="display:flex;gap:0.75rem;align-items:center;flex-wrap:wrap;margin-top:1.25rem;">
-        <button type="button" class="btn btn-primary" id="convert-start-btn" disabled>⚙️ Alle konvertieren</button>
-        <button type="button" class="btn btn-secondary" id="convert-clear-btn">✕ Leeren</button>
+        <button type="button" class="btn btn-primary" id="convert-start-btn" disabled>⚙️ Convert all</button>
+        <button type="button" class="btn btn-secondary" id="convert-clear-btn">✕ Clear</button>
         <span class="batch-progress" id="convert-progress"></span>
       </div>
     </div>
@@ -188,13 +188,13 @@ export function getUiPageHtml(options: UiPageOptions): string {
     <!-- ── Health panel ─────────────────────────────────────────────────── -->
     <div class="tab-panel" id="panel-health" role="tabpanel">
       <p class="panel-title">Health</p>
-      <p class="panel-desc">Pipeline-Einstellungen, Abhängigkeiten und Queue-Auslastung des Dienstes (GET /health).</p>
+      <p class="panel-desc">Pipeline settings, dependencies and queue load of the service (GET /health).</p>
       <div style="display:flex;gap:0.75rem;align-items:center;margin-bottom:1.5rem;flex-wrap:wrap;">
-        <button type="button" class="btn btn-secondary" id="health-refresh-btn">↺ Aktualisieren</button>
-        <label class="checkbox-label"><input type="checkbox" id="health-deep" /> Tiefe Prüfung <span class="hint">(?deep=1)</span></label>
+        <button type="button" class="btn btn-secondary" id="health-refresh-btn">↺ Refresh</button>
+        <label class="checkbox-label"><input type="checkbox" id="health-deep" /> Deep check <span class="hint">(?deep=1)</span></label>
         <span id="health-status" style="font-size:0.78rem;color:#64748b;"></span>
       </div>
-      <div id="health-output"><div class="coll-empty">Noch nicht geladen. Auf „Aktualisieren" klicken.</div></div>
+      <div id="health-output"><div class="coll-empty">Not loaded yet. Click "Refresh".</div></div>
     </div>
 
   </div><!-- /.card -->
@@ -215,32 +215,32 @@ function ingestPanelHtml(v2: boolean): string {
   return `
     <!-- ── Ingest panel ─────────────────────────────────────────────────── -->
     <div class="tab-panel" id="panel-ingest" role="tabpanel">
-      <p class="panel-title">Einfaches Indexieren</p>
-      <p class="panel-desc">Dateien konvertieren und direkt in eine Search-Collection schreiben. Der Dateiname (ohne Endung) wird zur Referenz, sofern nichts anderes angegeben ist.</p>
+      <p class="panel-title">Simple ingest</p>
+      <p class="panel-desc">Convert files and write them straight into a Search collection. The file name (without extension) becomes the reference unless you set one.</p>
 
-      <div class="dropzone" id="ingest-dropzone" tabindex="0" role="button" aria-label="Dateien hier ablegen oder klicken zum Auswählen">
+      <div class="dropzone" id="ingest-dropzone" tabindex="0" role="button" aria-label="Drop files here or click to select">
         <div class="dropzone-icon">📂</div>
-        <div class="dropzone-text"><strong>Dateien hier ablegen</strong> oder klicken zum Auswählen</div>
+        <div class="dropzone-text"><strong>Drop files here</strong> or click to select</div>
         <div class="dropzone-text" style="margin-top:0.25rem;font-size:0.75rem">${
           v2
-            ? "Document Intelligence v2: kleine Dokumente werden synchron indexiert, große als Job angenommen (202) und hier bis zum Abschluss verfolgt."
-            : "Konvertieren + Indexieren läuft synchron, ohne Zwischenmeldungen pro Seite."
+            ? "Document Intelligence v2: small documents are indexed synchronously, large ones are accepted as a job (202) and followed here until they finish."
+            : "Convert + index runs synchronously, without per-page progress messages."
         }</div>
       </div>
       <input type="file" id="ingest-file-input" multiple style="display:none" />
 
-      <div class="section-label">Ziel</div>
+      <div class="section-label">Target</div>
       <div class="row">
         <div class="field field-narrow">
           <label for="ingest-collection">Collection <span class="hint">(X-Collection)</span></label>
-          <input type="text" id="ingest-collection" placeholder="documents" pattern="[A-Za-z][A-Za-z0-9_]*" title="Buchstabe am Anfang, danach nur Buchstaben, Ziffern und _" />
+          <input type="text" id="ingest-collection" placeholder="documents" pattern="[A-Za-z][A-Za-z0-9_]*" title="Starts with a letter, then only letters, digits and _" />
         </div>
         <div class="field field-narrow">
-          <label for="ingest-reference">Referenz <span class="hint">(X-Reference — leer = Dateiname)</span></label>
-          <input type="text" id="ingest-reference" placeholder="pro Datei aus dem Namen" />
+          <label for="ingest-reference">Reference <span class="hint">(X-Reference — empty = file name)</span></label>
+          <input type="text" id="ingest-reference" placeholder="per file, from its name" />
         </div>
         <div class="field field-narrow">
-          <label for="ingest-version-mode">Version Mode <span class="hint">(X-Version-Mode${v2 ? " — nur v1-Pfad" : ""})</span></label>
+          <label for="ingest-version-mode">Version Mode <span class="hint">(X-Version-Mode${v2 ? " — v1 path only" : ""})</span></label>
           <select id="ingest-version-mode">
             <option value="">server default</option>
             <option value="replace">replace</option>
@@ -248,14 +248,14 @@ function ingestPanelHtml(v2: boolean): string {
           </select>
         </div>
         <div class="field field-narrow" id="ingest-version-field"${v2 ? "" : ' style="display:none"'}>
-          <label for="ingest-version">Version <span class="hint">(X-Version${v2 ? " — überspringt die Erkennung" : ""})</span></label>
-          <input type="text" id="ingest-version" placeholder="z. B. 1.0.0" />
+          <label for="ingest-version">Version <span class="hint">(X-Version${v2 ? " — skips detection" : ""})</span></label>
+          <input type="text" id="ingest-version" placeholder="e.g. 1.0.0" />
         </div>
       </div>
 ${
   v2
     ? `
-      <div class="section-label">Identität (v2)</div>
+      <div class="section-label">Identity (v2)</div>
       <div class="row">
         <div class="field field-narrow">
           <label for="ingest-dedup">Dedup <span class="hint">(X-Dedup)</span></label>
@@ -267,20 +267,20 @@ ${
           </select>
         </div>
         <div class="field field-wide" style="display:flex;flex-direction:column;justify-content:flex-end;padding-bottom:0.1rem">
-          <label class="checkbox-label" style="font-size:0.82rem"><input type="checkbox" id="ingest-source-modified" checked /> Änderungsdatum der Datei senden <span class="hint">(X-Source-Modified — letzte Rückfallebene der Versionserkennung)</span></label>
+          <label class="checkbox-label" style="font-size:0.82rem"><input type="checkbox" id="ingest-source-modified" checked /> Send the file's modification date <span class="hint">(X-Source-Modified — last fallback of version detection)</span></label>
         </div>
       </div>`
     : ""
 }
 
-      <div class="section-label">Dokument-Info</div>
+      <div class="section-label">Document info</div>
       <div class="row">
         <div class="field field-wide">
-          <label for="ingest-title">Titel <span class="hint">(X-Title)</span></label>
-          <input type="text" id="ingest-title" placeholder="pro Datei aus dem Namen" />
+          <label for="ingest-title">Title <span class="hint">(X-Title)</span></label>
+          <input type="text" id="ingest-title" placeholder="per file, from its name" />
         </div>
         <div class="field field-wide">
-          <label for="ingest-source">Quelle <span class="hint">(X-Source)</span></label>
+          <label for="ingest-source">Source <span class="hint">(X-Source)</span></label>
           <input type="text" id="ingest-source" placeholder="confluence / jira / …" />
         </div>
       </div>
@@ -290,13 +290,13 @@ ${
           <input type="text" id="ingest-link" placeholder="https://…" />
         </div>
         <div class="field field-wide">
-          <label for="ingest-tags">Tags <span class="hint">(X-Tags, kommagetrennt)</span></label>
+          <label for="ingest-tags">Tags <span class="hint">(X-Tags, comma-separated)</span></label>
           <input type="text" id="ingest-tags" placeholder="tag1, tag2" />
         </div>
       </div>
       <div class="row">
         <div class="field field-narrow">
-          <label for="ingest-valid-from">Gültig ab <span class="hint">(X-Valid-From, RFC-3339)</span></label>
+          <label for="ingest-valid-from">Valid from <span class="hint">(X-Valid-From, RFC-3339)</span></label>
           <input type="text" id="ingest-valid-from" placeholder="2026-01-01T00:00:00Z" />
         </div>
         <div class="field field-narrow">
@@ -305,14 +305,14 @@ ${
         </div>
       </div>
 
-      <div class="section-label">Zugriffssteuerung</div>
+      <div class="section-label">Access control</div>
       <div class="row">
         <div class="field">
-          <label for="ingest-allowed-users">Allowed Users <span class="hint">(X-Allowed-Users, kommagetrennt)</span></label>
+          <label for="ingest-allowed-users">Allowed Users <span class="hint">(X-Allowed-Users, comma-separated)</span></label>
           <input type="text" id="ingest-allowed-users" placeholder="alice, bob" />
         </div>
         <div class="field">
-          <label for="ingest-allowed-groups">Allowed Groups <span class="hint">(X-Allowed-Groups, kommagetrennt)</span></label>
+          <label for="ingest-allowed-groups">Allowed Groups <span class="hint">(X-Allowed-Groups, comma-separated)</span></label>
           <input type="text" id="ingest-allowed-groups" placeholder="admins, editors" />
         </div>
       </div>
@@ -321,11 +321,11 @@ ${
       <div class="row">
         <div class="field field-narrow">
           <label for="ingest-chunk-size">Chunk Size <span class="hint">(X-Chunk-Size)</span></label>
-          <input type="number" id="ingest-chunk-size" placeholder="z. B. 512" min="1" />
+          <input type="number" id="ingest-chunk-size" placeholder="e.g. 512" min="1" />
         </div>
         <div class="field field-narrow">
           <label for="ingest-chunk-overlap">Chunk Overlap <span class="hint">(X-Chunk-Overlap)</span></label>
-          <input type="number" id="ingest-chunk-overlap" placeholder="z. B. 64" min="0" />
+          <input type="number" id="ingest-chunk-overlap" placeholder="e.g. 64" min="0" />
         </div>
         <div class="field field-narrow" style="display:flex;flex-direction:column;justify-content:flex-end;gap:0.6rem;padding-bottom:0.1rem">
           <label class="checkbox-label" style="text-transform:none;letter-spacing:normal;font-size:0.82rem"><input type="checkbox" id="ingest-semantic-chunking" /> Semantic Chunking <span class="hint">(X-Semantic-Chunking)</span></label>
@@ -334,36 +334,36 @@ ${
       <div class="row">
         <div class="field field-narrow">
           <label for="ingest-breakpoint-percentile">Breakpoint Percentile <span class="hint">(X-Breakpoint-Percentile, 1–99)</span></label>
-          <input type="number" id="ingest-breakpoint-percentile" placeholder="z. B. 75" min="1" max="99" />
+          <input type="number" id="ingest-breakpoint-percentile" placeholder="e.g. 75" min="1" max="99" />
         </div>
         <div class="field field-narrow">
           <label for="ingest-late-chunking-alpha">Late Chunking Alpha <span class="hint">(X-Late-Chunking-Alpha, 0–1)</span></label>
-          <input type="number" id="ingest-late-chunking-alpha" placeholder="z. B. 0.5" min="0" max="1" step="0.05" />
+          <input type="number" id="ingest-late-chunking-alpha" placeholder="e.g. 0.5" min="0" max="1" step="0.05" />
         </div>
         <div class="field field-narrow">
-          <label for="ingest-context-prefix-size">Context Prefix Size <span class="hint">(X-Context-Prefix-Size, 0 = aus)</span></label>
-          <input type="number" id="ingest-context-prefix-size" placeholder="z. B. 256" min="0" />
+          <label for="ingest-context-prefix-size">Context Prefix Size <span class="hint">(X-Context-Prefix-Size, 0 = off)</span></label>
+          <input type="number" id="ingest-context-prefix-size" placeholder="e.g. 256" min="0" />
         </div>
         <div class="field field-narrow">
-          <label for="ingest-chapter-split-max-chunks">Chapter Split Max Chunks <span class="hint">(X-Chapter-Split-Max-Chunks, 0 = aus)</span></label>
-          <input type="number" id="ingest-chapter-split-max-chunks" placeholder="z. B. 25" min="0" />
+          <label for="ingest-chapter-split-max-chunks">Chapter Split Max Chunks <span class="hint">(X-Chapter-Split-Max-Chunks, 0 = off)</span></label>
+          <input type="number" id="ingest-chapter-split-max-chunks" placeholder="e.g. 25" min="0" />
         </div>
       </div>
 
-      <div class="section-label">Struktur & Zusammenfassung</div>
+      <div class="section-label">Structure & summary</div>
       <div class="row">
         <div class="field field-narrow">
           <label for="ingest-document-structure">Document Structure <span class="hint">(X-Document-Structure)</span></label>
           <select id="ingest-document-structure">
             <option value="">server default (auto)</option>
             <option value="auto">auto</option>
-            <option value="off">off (Flachtext)</option>
+            <option value="off">off (plain text)</option>
           </select>
         </div>
         <div class="field field-narrow">
           <label for="ingest-summary-mode">Summary Mode <span class="hint">(X-Summary-Mode)</span></label>
           <select id="ingest-summary-mode">
-            <option value="">auto (aus Dokument)</option>
+            <option value="">auto (from document)</option>
             <option value="auto">auto</option>
             <option value="generate">generate</option>
             <option value="embedded">embedded</option>
@@ -371,7 +371,7 @@ ${
           </select>
         </div>
         <div class="field field-narrow">
-          <label for="ingest-quantization">Quantization <span class="hint">(X-Quantization, nur bei neuer Collection)</span></label>
+          <label for="ingest-quantization">Quantization <span class="hint">(X-Quantization, new collection only)</span></label>
           <select id="ingest-quantization">
             <option value="">server default</option>
             <option value="none">none</option>
@@ -379,21 +379,21 @@ ${
           </select>
         </div>
         <div class="field field-narrow" style="display:flex;flex-direction:column;justify-content:flex-end;gap:0.6rem;padding-bottom:0.1rem">
-          <label class="checkbox-label" style="text-transform:none;letter-spacing:normal;font-size:0.82rem"><input type="checkbox" id="ingest-summarize" /> Summarize <span class="hint">(X-Summarize — LLM-Summary als Prefix)</span></label>
+          <label class="checkbox-label" style="text-transform:none;letter-spacing:normal;font-size:0.82rem"><input type="checkbox" id="ingest-summarize" /> Summarize <span class="hint">(X-Summarize — LLM summary as prefix)</span></label>
         </div>
       </div>
 
-      <div class="section-label">Metadaten</div>
+      <div class="section-label">Metadata</div>
       <div class="field">
-        <label for="ingest-metadata">Metadata JSON <span class="hint">(X-Metadata, auf alle Dateien angewendet)</span></label>
+        <label for="ingest-metadata">Metadata JSON <span class="hint">(X-Metadata, applied to every file)</span></label>
         <textarea id="ingest-metadata" rows="3" placeholder='{"client": "acme"}'></textarea>
       </div>
 
       <div class="convert-queue" id="ingest-queue"></div>
 
       <div style="display:flex;gap:0.75rem;align-items:center;flex-wrap:wrap;margin-top:1.25rem;">
-        <button type="button" class="btn btn-primary" id="ingest-start-btn" disabled>📥 Alle indexieren</button>
-        <button type="button" class="btn btn-secondary" id="ingest-clear-btn">✕ Leeren</button>
+        <button type="button" class="btn btn-primary" id="ingest-start-btn" disabled>📥 Index all</button>
+        <button type="button" class="btn btn-secondary" id="ingest-clear-btn">✕ Clear</button>
         <span class="batch-progress" id="ingest-progress"></span>
       </div>
     </div>`;
@@ -402,65 +402,65 @@ ${
 const NEWJOB_PANEL_HTML = `
     <!-- ── New v2 job panel ─────────────────────────────────────────────── -->
     <div class="tab-panel" id="panel-newjob" role="tabpanel" aria-labelledby="tab-newjob">
-      <p class="panel-title">Erweitertes Indexieren (Document Intelligence v2)</p>
-      <p class="panel-desc">Dateien ablegen — der Upload startet sofort und bleibt hier in der Ablage sichtbar. Wenn alle Uploads fertig sind, wird „Job anlegen“ aktiv; der Klick legt für jede Quelle einen Job mit allen Optionen an (POST /v2/jobs) und räumt die Ablage für die nächste Charge. Dateien werden in prüfsummengesicherten Teilen hochgeladen und setzen nach einem Abbruch an der bestätigten Stelle fort.</p>
+      <p class="panel-title">Advanced ingest (Document Intelligence v2)</p>
+      <p class="panel-desc">Drop files — the upload starts immediately and stays visible here in the drop zone. Once every upload has finished, "Create jobs" becomes active; clicking it creates one job per source with all options (POST /v2/jobs) and clears the drop zone for the next batch. Files are uploaded in checksummed chunks and resume from the confirmed offset after an interruption.</p>
 
-      <div class="dropzone" id="newjob-dropzone" tabindex="0" role="button" aria-label="Dateien hier ablegen oder klicken zum Auswählen">
+      <div class="dropzone" id="newjob-dropzone" tabindex="0" role="button" aria-label="Drop files here or click to select">
         <div class="dropzone-icon">📂</div>
-        <div class="dropzone-text"><strong>Dateien hier ablegen</strong> — der Upload startet sofort</div>
+        <div class="dropzone-text"><strong>Drop files here</strong> — the upload starts immediately</div>
         <div class="dropzone-text" id="newjob-formats-hint" style="margin-top:0.25rem;font-size:0.75rem"></div>
-        <div class="dz-files" id="newjob-dropzone-files" aria-label="Quellen"></div>
+        <div class="dz-files" id="newjob-dropzone-files" aria-label="Sources"></div>
       </div>
       <input type="file" id="newjob-file-input" multiple style="display:none" />
 
       <div class="row">
         <div class="field field-wide">
-          <label for="newjob-source-url">Quell-URL <span class="hint">(source_url — serverseitig geladen, SSRF-Allowlist SOURCE_URL_ALLOWED_HOSTS)</span></label>
-          <input type="text" id="newjob-source-url" placeholder="https://…/dokument.pdf" />
+          <label for="newjob-source-url">Source URL <span class="hint">(source_url — fetched by the server, SSRF allowlist SOURCE_URL_ALLOWED_HOSTS)</span></label>
+          <input type="text" id="newjob-source-url" placeholder="https://…/document.pdf" />
         </div>
-        <div class="field" style="flex:0 0 auto"><button type="button" class="btn btn-secondary" id="newjob-add-url-btn">+ URL hinzufügen</button></div>
+        <div class="field" style="flex:0 0 auto"><button type="button" class="btn btn-secondary" id="newjob-add-url-btn">+ Add URL</button></div>
       </div>
       <div class="row">
         <div class="field field-wide">
-          <label for="newjob-sha">Gespeicherte Quelle <span class="hint">(sourceSha256 — bereits im Source Store)</span></label>
-          <input type="text" id="newjob-sha" placeholder="64 Hex-Zeichen" spellcheck="false" />
+          <label for="newjob-sha">Stored source <span class="hint">(sourceSha256 — already in the source store)</span></label>
+          <input type="text" id="newjob-sha" placeholder="64 hex characters" spellcheck="false" />
         </div>
         <div class="field field-narrow">
-          <label for="newjob-sha-filename">Dateiname <span class="hint">(typisiert die Quelle)</span></label>
-          <input type="text" id="newjob-sha-filename" placeholder="handbuch.pdf" />
+          <label for="newjob-sha-filename">File name <span class="hint">(sets the source type)</span></label>
+          <input type="text" id="newjob-sha-filename" placeholder="handbook.pdf" />
         </div>
-        <div class="field" style="flex:0 0 auto"><button type="button" class="btn btn-secondary" id="newjob-add-sha-btn">+ sha256 hinzufügen</button></div>
+        <div class="field" style="flex:0 0 auto"><button type="button" class="btn btn-secondary" id="newjob-add-sha-btn">+ Add sha256</button></div>
       </div>
 
-      <div class="section-label">Ziel</div>
+      <div class="section-label">Target</div>
       <div class="row">
         <div class="field field-narrow">
           <label for="newjob-collection">Collection</label>
-          <input type="text" id="newjob-collection" placeholder="documents" pattern="[A-Za-z][A-Za-z0-9_]*" title="Buchstabe am Anfang, danach nur Buchstaben, Ziffern und _" />
+          <input type="text" id="newjob-collection" placeholder="documents" pattern="[A-Za-z][A-Za-z0-9_]*" title="Starts with a letter, then only letters, digits and _" />
         </div>
         <div class="field field-narrow">
-          <label for="newjob-reference">Referenz <span class="hint">(leer = Dateiname)</span></label>
-          <input type="text" id="newjob-reference" placeholder="pro Quelle aus dem Namen" />
+          <label for="newjob-reference">Reference <span class="hint">(empty = file name)</span></label>
+          <input type="text" id="newjob-reference" placeholder="per source, from its name" />
         </div>
         <div class="field field-narrow">
-          <label for="newjob-pages">Seiten <span class="hint">(pages, z. B. 3-10, 5- oder -8)</span></label>
-          <input type="text" id="newjob-pages" placeholder="alle" />
+          <label for="newjob-pages">Pages <span class="hint">(pages, e.g. 3-10, 5- or -8)</span></label>
+          <input type="text" id="newjob-pages" placeholder="all" />
         </div>
         <div class="field field-narrow">
-          <label for="newjob-visibility">Sichtbarkeit <span class="hint">(visibility)</span></label>
+          <label for="newjob-visibility">Visibility <span class="hint">(visibility)</span></label>
           <select id="newjob-visibility">
             <option value="">server default</option>
-            <option value="progressive">progressive — Segmente sofort suchbar</option>
-            <option value="on_commit">on_commit — erst nach finalem Commit</option>
+            <option value="progressive">progressive — segments searchable immediately</option>
+            <option value="on_commit">on_commit — only after the final commit</option>
           </select>
         </div>
       </div>
 
-      <div class="section-label">Identität</div>
+      <div class="section-label">Identity</div>
       <div class="row">
         <div class="field field-narrow">
-          <label for="newjob-version">Version <span class="hint">(überspringt die Erkennung)</span></label>
-          <input type="text" id="newjob-version" placeholder="z. B. Rev. C" />
+          <label for="newjob-version">Version <span class="hint">(skips detection)</span></label>
+          <input type="text" id="newjob-version" placeholder="e.g. Rev. C" />
         </div>
         <div class="field field-narrow">
           <label for="newjob-dedup">Dedup</label>
@@ -472,22 +472,22 @@ const NEWJOB_PANEL_HTML = `
           </select>
         </div>
         <div class="field field-narrow">
-          <label for="newjob-source-modified">Quelle geändert <span class="hint">(sourceModifiedAt, RFC 3339)</span></label>
-          <input type="text" id="newjob-source-modified" placeholder="leer = Dateidatum" />
+          <label for="newjob-source-modified">Source modified <span class="hint">(sourceModifiedAt, RFC 3339)</span></label>
+          <input type="text" id="newjob-source-modified" placeholder="empty = file date" />
         </div>
         <div class="field field-narrow" style="display:flex;flex-direction:column;justify-content:flex-end;padding-bottom:0.1rem">
-          <label class="checkbox-label" style="font-size:0.82rem"><input type="checkbox" id="newjob-use-file-mtime" checked /> Dateidatum verwenden</label>
+          <label class="checkbox-label" style="font-size:0.82rem"><input type="checkbox" id="newjob-use-file-mtime" checked /> Use file date</label>
         </div>
       </div>
 
-      <div class="section-label">Dokument-Info</div>
+      <div class="section-label">Document info</div>
       <div class="row">
         <div class="field field-wide">
-          <label for="newjob-title">Titel <span class="hint">(title)</span></label>
-          <input type="text" id="newjob-title" placeholder="pro Quelle aus dem Namen" />
+          <label for="newjob-title">Title <span class="hint">(title)</span></label>
+          <input type="text" id="newjob-title" placeholder="per source, from its name" />
         </div>
         <div class="field field-wide">
-          <label for="newjob-source-label">Quelle <span class="hint">(sourceLabel)</span></label>
+          <label for="newjob-source-label">Source <span class="hint">(sourceLabel)</span></label>
           <input type="text" id="newjob-source-label" placeholder="confluence / jira / …" />
         </div>
       </div>
@@ -497,67 +497,67 @@ const NEWJOB_PANEL_HTML = `
           <input type="text" id="newjob-link" placeholder="https://…" />
         </div>
         <div class="field field-wide">
-          <label for="newjob-tags">Tags <span class="hint">(kommagetrennt)</span></label>
+          <label for="newjob-tags">Tags <span class="hint">(comma-separated)</span></label>
           <input type="text" id="newjob-tags" placeholder="tag1, tag2" />
         </div>
       </div>
       <div class="field">
-        <label for="newjob-metadata">Metadata JSON <span class="hint">(metadata, auf alle Quellen angewendet)</span></label>
+        <label for="newjob-metadata">Metadata JSON <span class="hint">(metadata, applied to every source)</span></label>
         <textarea id="newjob-metadata" rows="3" placeholder='{"client": "acme"}'></textarea>
       </div>
 
       <div class="section-label">Chunking</div>
       <div class="row">
         <div class="field field-narrow">
-          <label for="newjob-late-chunking-alpha">Late-Chunking-Alpha <span class="hint">(0–1, leer = aus)</span></label>
-          <input type="number" id="newjob-late-chunking-alpha" placeholder="z. B. 0.7" min="0" max="1" step="0.05" />
+          <label for="newjob-late-chunking-alpha">Late chunking alpha <span class="hint">(0–1, empty = off)</span></label>
+          <input type="number" id="newjob-late-chunking-alpha" placeholder="e.g. 0.7" min="0" max="1" step="0.05" />
         </div>
         <div class="field field-narrow">
-          <label for="newjob-subdocument-max-chunks">Subdokument max. Chunks <span class="hint">(leer = nicht teilen)</span></label>
-          <input type="number" id="newjob-subdocument-max-chunks" placeholder="z. B. 40" min="1" step="1" />
+          <label for="newjob-subdocument-max-chunks">Subdocument max chunks <span class="hint">(empty = do not split)</span></label>
+          <input type="number" id="newjob-subdocument-max-chunks" placeholder="e.g. 40" min="1" step="1" />
         </div>
       </div>
-      <p class="panel-desc" style="margin-top:0.25rem">Alpha mischt jeden Chunk-Vektor mit dem Dokumentvektor (<code>alpha·Chunk + (1−alpha)·Dokument</code>); niedriger = mehr Dokumentkontext. Die Chunk-Obergrenze teilt ein sehr großes Dokument an Kapitelmitteln in eigenständige Subdokumente <code>Referenz/Kapitel</code>.</p>
+      <p class="panel-desc" style="margin-top:0.25rem">Alpha blends each chunk vector with the document vector (<code>alpha·chunk + (1−alpha)·document</code>); lower = more document context. The chunk limit splits a very large document along its chapters into separate subdocuments <code>reference/chapter</code>.</p>
 
-      <div class="section-label">Zugriffssteuerung</div>
+      <div class="section-label">Access control</div>
       <div class="row">
         <div class="field">
-          <label for="newjob-allowed-users">Allowed Users <span class="hint">(kommagetrennt, auf die eigene Identität eingeschränkt)</span></label>
+          <label for="newjob-allowed-users">Allowed Users <span class="hint">(comma-separated, limited to your own identity)</span></label>
           <input type="text" id="newjob-allowed-users" placeholder="alice, bob" />
         </div>
         <div class="field">
-          <label for="newjob-allowed-groups">Allowed Groups <span class="hint">(kommagetrennt)</span></label>
+          <label for="newjob-allowed-groups">Allowed Groups <span class="hint">(comma-separated)</span></label>
           <input type="text" id="newjob-allowed-groups" placeholder="admins, editors" />
         </div>
       </div>
 
-      <div class="section-label">Ausführung</div>
+      <div class="section-label">Execution</div>
       <div class="row">
         <div class="field field-narrow">
-          <label for="newjob-priority">Priorität <span class="hint">(priority)</span></label>
+          <label for="newjob-priority">Priority <span class="hint">(priority)</span></label>
           <input type="number" id="newjob-priority" placeholder="0" step="1" />
         </div>
         <div class="field field-narrow">
-          <label for="newjob-token-budget">Token-Budget <span class="hint">(tokenBudget, leer = unbegrenzt)</span></label>
-          <input type="number" id="newjob-token-budget" placeholder="unbegrenzt" min="0" step="1" />
+          <label for="newjob-token-budget">Token budget <span class="hint">(tokenBudget, empty = unlimited)</span></label>
+          <input type="number" id="newjob-token-budget" placeholder="unlimited" min="0" step="1" />
         </div>
         <div class="field field-narrow">
-          <label for="newjob-resume-policy">Resume-Policy <span class="hint">(bei geändertem Pipeline-Stand)</span></label>
+          <label for="newjob-resume-policy">Resume policy <span class="hint">(when the pipeline version changed)</span></label>
           <select id="newjob-resume-policy">
             <option value="">server default (pin)</option>
-            <option value="pin">pin — pausieren und fragen</option>
-            <option value="continue">continue — mit neuem Stand weiter</option>
-            <option value="restart-stage">restart-stage — ab Stufe neu</option>
+            <option value="pin">pin — pause and ask</option>
+            <option value="continue">continue — carry on with the new version</option>
+            <option value="restart-stage">restart-stage — restart from a stage</option>
           </select>
         </div>
         <div class="field field-wide">
-          <label for="newjob-callback-url">Callback-URL <span class="hint">(callbackUrl, CALLBACK_ALLOWED_HOSTS)</span></label>
+          <label for="newjob-callback-url">Callback URL <span class="hint">(callbackUrl, CALLBACK_ALLOWED_HOSTS)</span></label>
           <input type="text" id="newjob-callback-url" placeholder="https://…/hook" />
         </div>
       </div>
       <div style="display:flex;gap:0.75rem;align-items:center;flex-wrap:wrap;margin-top:1.5rem;">
-        <button type="button" class="btn btn-primary" id="newjob-create-btn" disabled>🧩 Job anlegen</button>
-        <button type="button" class="btn btn-secondary" id="newjob-clear-btn">✕ Leeren</button>
+        <button type="button" class="btn btn-primary" id="newjob-create-btn" disabled>🧩 Create jobs</button>
+        <button type="button" class="btn btn-secondary" id="newjob-clear-btn">✕ Clear</button>
         <span class="batch-progress" id="newjob-progress"></span>
         <span id="newjob-jobs-link"></span>
       </div>
@@ -566,49 +566,49 @@ const NEWJOB_PANEL_HTML = `
 const JOBS_PANEL_HTML = `
     <!-- ── Jobs panel (requirement 18.6) ────────────────────────────────── -->
     <div class="tab-panel" id="panel-jobs" role="tabpanel" aria-labelledby="tab-jobs">
-      <p class="panel-title">Job-Übersicht</p>
-      <p class="panel-desc">Laufende und abgeschlossene Verarbeitungs-Jobs (GET /v2/jobs). Zeile anklicken für Details je Stufe, Identität, Revision, Warnungen, Kosten, Restzeit und Seitenvorschau. Aktionen: Pause, Fortsetzen (auch mit Resume-Policy), Retry fehlgeschlagener Einheiten, Reparse, Abbruch.</p>
+      <p class="panel-title">Job overview</p>
+      <p class="panel-desc">Running and finished processing jobs (GET /v2/jobs). Click a row for per-stage details, identity, revision, warnings, cost, remaining time and page preview. Actions: pause, resume (also with a resume policy), retry failed units, reparse, cancel.</p>
 
-      <section class="jobs-summary" id="jobs-summary" aria-label="Warteschlange im Überblick">
-        <div class="coll-empty">Lade Überblick …</div>
+      <section class="jobs-summary" id="jobs-summary" aria-label="Queue overview">
+        <div class="coll-empty">Loading overview …</div>
       </section>
 
       <div style="display:flex;gap:0.75rem;align-items:center;margin-bottom:1.25rem;flex-wrap:wrap;">
-        <button type="button" class="btn btn-secondary" id="jobs-refresh-btn">↺ Aktualisieren</button>
+        <button type="button" class="btn btn-secondary" id="jobs-refresh-btn">↺ Refresh</button>
         <label class="checkbox-label"><input type="checkbox" id="jobs-auto-refresh" checked /> Live</label>
-        <select id="jobs-auto-interval" aria-label="Aktualisierungsintervall" style="width:auto">
-          <option value="2000">alle 2 s</option>
-          <option value="5000" selected>alle 5 s</option>
-          <option value="15000">alle 15 s</option>
+        <select id="jobs-auto-interval" aria-label="Refresh interval" style="width:auto">
+          <option value="2000">every 2 s</option>
+          <option value="5000" selected>every 5 s</option>
+          <option value="15000">every 15 s</option>
         </select>
-        <select id="jobs-filter-status" aria-label="Nach Status filtern" style="width:auto">
-          <option value="">alle Status</option>
-          <option value="active">aktiv</option>
-          <option value="waiting">wartend (Warteschlange + pausiert)</option>
-          <option value="queued">in Warteschlange</option>
-          <option value="paused">pausiert</option>
-          <option value="completed">abgeschlossen</option>
-          <option value="failed">fehlgeschlagen</option>
-          <option value="cancelled">abgebrochen</option>
+        <select id="jobs-filter-status" aria-label="Filter by status" style="width:auto">
+          <option value="">all statuses</option>
+          <option value="active">active</option>
+          <option value="waiting">waiting (queued + paused)</option>
+          <option value="queued">queued</option>
+          <option value="paused">paused</option>
+          <option value="completed">completed</option>
+          <option value="failed">failed</option>
+          <option value="cancelled">cancelled</option>
         </select>
-        <select id="jobs-order" aria-label="Sortierung" style="width:auto">
-          <option value="queue" selected>Warteschlange: aktive und älteste zuerst</option>
-          <option value="newest">neueste zuerst</option>
+        <select id="jobs-order" aria-label="Sort order" style="width:auto">
+          <option value="queue" selected>Queue: active and oldest first</option>
+          <option value="newest">newest first</option>
         </select>
-        <select id="jobs-page-size" aria-label="Jobs pro Seite" style="width:auto">
-          <option value="25" selected>25 / Seite</option>
-          <option value="50">50 / Seite</option>
-          <option value="100">100 / Seite</option>
+        <select id="jobs-page-size" aria-label="Jobs per page" style="width:auto">
+          <option value="25" selected>25 / page</option>
+          <option value="50">50 / page</option>
+          <option value="100">100 / page</option>
         </select>
-        <input type="text" id="jobs-filter-text" aria-label="Aktuelle Seite nach Referenz oder Job-ID filtern" placeholder="Referenz / Job-ID (aktuelle Seite)" style="width:auto;flex:1;min-width:180px" />
+        <input type="text" id="jobs-filter-text" aria-label="Filter the current page by reference or job ID" placeholder="Reference / job ID (current page)" style="width:auto;flex:1;min-width:180px" />
         <span id="jobs-status" style="font-size:0.78rem;color:#64748b;"></span>
       </div>
 
       <div class="visually-hidden" id="jobs-live" role="status" aria-live="polite"></div>
 
-      <nav class="jobs-pager" aria-label="Seiten der Job-Liste" id="jobs-pager-top"></nav>
-      <div id="jobs-output"><div class="coll-empty">Noch nicht geladen. Auf „Aktualisieren" klicken.</div></div>
-      <nav class="jobs-pager" aria-label="Seiten der Job-Liste (unten)" id="jobs-pager-bottom"></nav>
+      <nav class="jobs-pager" aria-label="Job list pages" id="jobs-pager-top"></nav>
+      <div id="jobs-output"><div class="coll-empty">Not loaded yet. Click "Refresh".</div></div>
+      <nav class="jobs-pager" aria-label="Job list pages (bottom)" id="jobs-pager-bottom"></nav>
     </div>`;
 
 const CSS = `
@@ -920,18 +920,18 @@ const JS = `
   // after the whole document went through the model.
   function assertCollectionName(value) {
     if (value && !/^[A-Za-z][A-Za-z0-9_]*$/.test(value)) {
-      throw new Error("Ungültige Collection „" + value + "“: Buchstabe am Anfang, danach nur Buchstaben, Ziffern und _.");
+      throw new Error("Invalid collection “" + value + "”: it must start with a letter, followed only by letters, digits and _.");
     }
   }
 
   // Fill the format hints from config.
-  var fmtLabel = "Unterstützt: " + CONFIG.formats + " · max " + CONFIG.maxMib + " MiB";
+  var fmtLabel = "Supported: " + CONFIG.formats + " · max " + CONFIG.maxMib + " MiB";
   var fmtHint = $("convert-formats-hint");
   if (fmtHint) fmtHint.textContent = fmtLabel;
   var newjobHint = $("newjob-formats-hint");
-  if (newjobHint) newjobHint.textContent = fmtLabel + " · resumable Upload in Teilen";
+  if (newjobHint) newjobHint.textContent = fmtLabel + " · resumable chunked upload";
 
-  // ── v2 job helpers (shared by Indexieren, Neuer Job and Jobs) ────────────────
+  // ── v2 job helpers (shared by Simple ingest, Advanced ingest and Jobs) ────────────────
   // Everything goes through the cookie-authenticated BFF at /ui/jobs (the same
   // router as /v2/jobs), never a bearer token, with credentials: same-origin.
   var JOBS_PATH = "/ui/jobs";
@@ -940,14 +940,14 @@ const JS = `
   var RESTART_STAGES = ["analyzed", "vision1", "crops", "vision2", "tiled", "emitted", "docpass"];
   var TERMINAL_STATUSES = ["completed", "failed", "cancelled"];
   var JOB_STATUS_LABELS = {
-    queued: "in Warteschlange", preparing: "wird vorbereitet", processing: "verarbeitet",
-    emitting: "schreibt", committing: "schließt ab", completed: "abgeschlossen",
-    failed: "fehlgeschlagen", paused: "pausiert", cancelled: "abgebrochen"
+    queued: "queued", preparing: "preparing", processing: "processing",
+    emitting: "emitting", committing: "committing", completed: "completed",
+    failed: "failed", paused: "paused", cancelled: "cancelled"
   };
   var PAUSE_REASON_LABELS = {
-    budget: "Token-Budget erschöpft — Budget prüfen, dann fortsetzen",
-    dependency: "Abhängigkeit nicht erreichbar (setzt automatisch fort) oder Pipeline-Stand geändert bei resume_policy=pin (Fortsetzen mit Policy)",
-    manual: "manuell pausiert"
+    budget: "Token budget exhausted — check the budget, then resume",
+    dependency: "Dependency unreachable (resumes automatically) or pipeline version changed with resume_policy=pin (resume with a policy)",
+    manual: "paused manually"
   };
   var JOB_POLL_MS = 2000;
   // How long a follow keeps polling through a dependency pause before handing
@@ -1049,7 +1049,7 @@ const JS = `
 
   function fmtEta(job) {
     if (typeof job.etaSeconds !== "number") return "";
-    if (job.etaSeconds <= 0) return "fertig";
+    if (job.etaSeconds <= 0) return "done";
     var s = job.etaSeconds;
     if (s < 60) return "~" + s + " s";
     if (s < 3600) return "~" + Math.round(s / 60) + " min";
@@ -1064,10 +1064,10 @@ const JS = `
     var cls = failed > 0 ? "failed" : (total > 0 && done >= total ? "done" : "");
     return '<div class="job-stage">' +
       '<div class="job-stage-name">' + escapeHtml(name) + "</div>" +
-      '<div class="job-stage-track" role="progressbar" aria-label="' + escapeHtml(name) + ' Fortschritt" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '" aria-valuetext="' + done + " von " + total + (failed ? ", " + failed + " fehlgeschlagen" : "") + '">' +
+      '<div class="job-stage-track" role="progressbar" aria-label="' + escapeHtml(name) + ' progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '" aria-valuetext="' + done + " of " + total + (failed ? ", " + failed + " failed" : "") + '">' +
         '<span class="job-stage-fill ' + cls + '" style="width:' + pct + '%"></span>' +
       "</div>" +
-      '<div class="job-stage-count">' + done + "/" + total + (failed ? ' <span class="fail">(' + failed + " Fehler)</span>" : "") + "</div>" +
+      '<div class="job-stage-count">' + done + "/" + total + (failed ? ' <span class="fail">(' + failed + " failed)</span>" : "") + "</div>" +
     "</div>";
   }
 
@@ -1078,9 +1078,9 @@ const JS = `
   // stage is not a checkpoint but derived by the service from Search's final
   // commit.
   var STAGE_GROUPS = [
-    { label: "Analyse", stages: ["analyzed"] },
+    { label: "Analysis", stages: ["analyzed"] },
     { label: "Vision", stages: ["vision1", "vision2"] },
-    { label: "Raffung + Kacheln", stages: ["refined", "tiled"] },
+    { label: "Refine + tiles", stages: ["refined", "tiled"] },
     { label: "Docpass", stages: ["docpass"] },
     { label: "Emitted", stages: ["emitted"] },
     { label: "Finished", stages: ["finished"] }
@@ -1105,19 +1105,19 @@ const JS = `
       var cls = failed > 0 ? "failed" : (total > 0 && done >= total ? "done" : "");
       return '<div class="job-stage">' +
         '<div class="job-stage-name">' + escapeHtml(g.label) + "</div>" +
-        '<div class="job-stage-track" role="progressbar" aria-label="' + escapeHtml(g.label) + ' Fortschritt" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '" aria-valuetext="' + done + " von " + total + (failed ? ", " + failed + " fehlgeschlagen" : "") + '">' +
+        '<div class="job-stage-track" role="progressbar" aria-label="' + escapeHtml(g.label) + ' progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '" aria-valuetext="' + done + " of " + total + (failed ? ", " + failed + " failed" : "") + '">' +
           '<span class="job-stage-fill ' + cls + '" style="width:' + pct + '%"></span>' +
         "</div>" +
         (lines.length > 1
           ? '<div class="job-stage-lines">' + lines.join("") + "</div>"
-          : '<div class="job-stage-count">' + done + "/" + total + (failed ? ' <span class="fail">(' + failed + " Fehler)</span>" : "") + "</div>") +
+          : '<div class="job-stage-count">' + done + "/" + total + (failed ? ' <span class="fail">(' + failed + " failed)</span>" : "") + "</div>") +
       "</div>";
     }).join("");
   }
 
   function jobStats(job) {
     var stats = [];
-    if (typeof job.pageCount === "number") stats.push(job.pageCount + " Seiten");
+    if (typeof job.pageCount === "number") stats.push(job.pageCount + " pages");
     stats.push(fmtCost(job));
     if (job.version) stats.push("Version " + fmtVersion(job.version));
     if (job.revisionId) stats.push("Revision " + shortId(job.revisionId));
@@ -1139,16 +1139,16 @@ const JS = `
         job = await readJson(res);
       } catch (err) {
         failures += 1;
-        if (failures > 5) { api.addLog(it, "Job-Status nicht erreichbar: " + (err && err.message ? err.message : err), "warn"); return null; }
+        if (failures > 5) { api.addLog(it, "Job status unreachable: " + (err && err.message ? err.message : err), "warn"); return null; }
         await sleep(JOB_POLL_MS * failures);
         continue;
       }
-      if (!res.ok) { api.addLog(it, "Job-Status nicht lesbar: " + errorText(job, res), "warn"); return null; }
+      if (!res.ok) { api.addLog(it, "Job status unreadable: " + errorText(job, res), "warn"); return null; }
       failures = 0;
 
       var eta = fmtEta(job);
       api.setBar(it, overallRatio(job), job.status === "completed");
-      api.setMsg(it, "Job " + statusLabel(job.status) + (job.pauseReason ? " (" + job.pauseReason + ")" : "") + (eta ? " · Restzeit " + eta : ""));
+      api.setMsg(it, "Job " + statusLabel(job.status) + (job.pauseReason ? " (" + job.pauseReason + ")" : "") + (eta ? " · remaining " + eta : ""));
       api.setStages(it, renderStageGroups(job.progress));
       api.setStats(it, jobStats(job));
       var warnings = Array.isArray(job.warnings) ? job.warnings : [];
@@ -1171,22 +1171,22 @@ const JS = `
   // Set a queue item's final state from a followed job.
   function finishTrackedJob(it, api, job) {
     if (job === null) {
-      api.setStatus(it, "queued", "im Hintergrund");
-      api.setMsg(it, "Der Job läuft im Hintergrund weiter; Status im Jobs-Tab.");
+      api.setStatus(it, "queued", "in background");
+      api.setMsg(it, "The job keeps running in the background; see the Jobs tab for its status.");
       return;
     }
     if (job.status === "completed") {
       api.setBar(it, 1, true);
       if (job.duplicateOf) {
-        api.setStatus(it, "ok", "Duplikat");
-        api.setMsg(it, "Übersprungen — Duplikat von " + fmtDuplicate(job.duplicateOf));
+        api.setStatus(it, "ok", "duplicate");
+        api.setMsg(it, "Skipped — duplicate of " + fmtDuplicate(job.duplicateOf));
       } else {
-        api.setStatus(it, "ok", "abgeschlossen");
-        api.setMsg(it, "Abgeschlossen" + (typeof job.pageCount === "number" ? ": " + job.pageCount + " Seite(n)" : "") + (job.revisionId ? ", Revision " + job.revisionId : "") + ".");
+        api.setStatus(it, "ok", "completed");
+        api.setMsg(it, "Completed" + (typeof job.pageCount === "number" ? ": " + job.pageCount + " page(s)" : "") + (job.revisionId ? ", Revision " + job.revisionId : "") + ".");
       }
     } else if (job.status === "paused") {
-      api.setStatus(it, "queued", "pausiert");
-      api.setMsg(it, "Pausiert: " + (PAUSE_REASON_LABELS[job.pauseReason] || job.pauseReason || "?") + ". Fortsetzen im Jobs-Tab.");
+      api.setStatus(it, "queued", "paused");
+      api.setMsg(it, "Paused: " + (PAUSE_REASON_LABELS[job.pauseReason] || job.pauseReason || "?") + ". Resume it in the Jobs tab.");
     } else {
       api.setBar(it, 1, false);
       api.setStatus(it, "err", statusLabel(job.status));
@@ -1267,7 +1267,7 @@ const JS = `
     var closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "fig-modal-close";
-    closeBtn.setAttribute("aria-label", "Dialog schließen");
+    closeBtn.setAttribute("aria-label", "Close dialog");
     closeBtn.textContent = "✕";
     var img = document.createElement("img");
     img.className = "fig-modal-img";
@@ -1301,7 +1301,7 @@ const JS = `
         cap.textContent = captionText || "";
         img.alt = altText || "";
         img.removeAttribute("src");
-        status.textContent = "Bild wird geladen …";
+        status.textContent = "Loading image …";
         status.hidden = false;
         backdrop.hidden = false;
         closeBtn.focus();
@@ -1313,7 +1313,7 @@ const JS = `
           },
           function (err) {
             if (token !== request || backdrop.hidden) return;
-            status.textContent = "Bild konnte nicht geladen werden: " + (err && err.message ? err.message : err);
+            status.textContent = "Image could not be loaded: " + (err && err.message ? err.message : err);
           }
         );
       },
@@ -1348,7 +1348,7 @@ const JS = `
       var total = items.length;
       var done = items.filter(function (it) { return it.status === "ok" || it.status === "err"; }).length;
       var errs = items.filter(function (it) { return it.status === "err"; }).length;
-      progressEl.textContent = total ? (done + "/" + total + " fertig" + (errs ? " · " + errs + " Fehler" : "")) : "";
+      progressEl.textContent = total ? (done + "/" + total + " done" + (errs ? " · " + errs + " failed" : "")) : "";
     }
 
     function setStatus(it, status, label) {
@@ -1362,8 +1362,8 @@ const JS = `
       if (it.refs.removeEl) {
         var stop = status === "running" && !!it.abortable;
         it.refs.removeEl.textContent = stop ? "■" : "✕";
-        it.refs.removeEl.title = stop ? "Abbrechen" : "Entfernen";
-        it.refs.removeEl.setAttribute("aria-label", stop ? "Abbrechen" : "Entfernen");
+        it.refs.removeEl.title = stop ? "Cancel" : "Remove";
+        it.refs.removeEl.setAttribute("aria-label", stop ? "Cancel" : "Remove");
       }
       updateControls();
       updateProgress();
@@ -1402,12 +1402,12 @@ const JS = `
       if (!figures.length) return;
       var title = document.createElement("div");
       title.className = "cq-figures-title";
-      title.textContent = "Abbildungen (" + figures.length + ")";
+      title.textContent = "Figures (" + figures.length + ")";
       host.append(title);
       if (!hasData) {
         var hint = document.createElement("div");
         hint.className = "cq-figures-hint";
-        hint.textContent = "Keine Bilddaten übertragen — für Vorschaubilder „Abbildungsdaten einbetten“ aktivieren und erneut konvertieren.";
+        hint.textContent = "No image data sent — enable “Embed figure data” and convert again to see previews.";
         host.append(hint);
       }
       var grid = document.createElement("div");
@@ -1422,11 +1422,11 @@ const JS = `
           var img = document.createElement("img");
           img.className = "cq-figure-img";
           img.src = url;
-          img.alt = f.description ? String(f.description).slice(0, 200) : "Abbildung " + f.id;
-          img.title = "Klicken für große Ansicht";
+          img.alt = f.description ? String(f.description).slice(0, 200) : "Figure " + f.id;
+          img.title = "Click for a larger view";
           img.addEventListener("click", function () {
             openFigureModal(
-              "Seite " + f.page + " · " + f.id + (f.description ? " — " + f.description : ""),
+              "Page " + f.page + " · " + f.id + (f.description ? " — " + f.description : ""),
               img.alt,
               function () { return url; }
             );
@@ -1435,7 +1435,7 @@ const JS = `
         } else {
           var none = document.createElement("div");
           none.className = "cq-figure-noimg";
-          none.textContent = "kein Bild";
+          none.textContent = "no image";
           card.append(none);
         }
         var meta = document.createElement("figcaption");
@@ -1443,13 +1443,13 @@ const JS = `
         var idRow = document.createElement("div");
         idRow.className = "cq-figure-id";
         var idText = document.createElement("span");
-        idText.textContent = "Seite " + f.page + " · " + f.id;
+        idText.textContent = "Page " + f.page + " · " + f.id;
         idRow.append(idText);
         if (url) {
           var dl = document.createElement("a");
           dl.className = "cq-link";
           dl.href = url;
-          dl.download = safeFileName(fileBaseName(it.name) || "dokument") + "-" + safeFileName(String(f.id)) + (mime === "image/jpeg" ? ".jpg" : mime === "image/webp" ? ".webp" : ".png");
+          dl.download = safeFileName(fileBaseName(it.name) || "document") + "-" + safeFileName(String(f.id)) + (mime === "image/jpeg" ? ".jpg" : mime === "image/webp" ? ".webp" : ".png");
           dl.textContent = "Download";
           idRow.append(dl);
         }
@@ -1470,7 +1470,7 @@ const JS = `
       var btn = document.createElement("button");
       btn.type = "button";
       btn.className = "cq-link";
-      btn.textContent = "Job " + shortId(jobId) + " im Jobs-Tab";
+      btn.textContent = "Job " + shortId(jobId) + " in the Jobs tab";
       btn.title = jobId;
       btn.addEventListener("click", function () { showJobInJobsTab(jobId); });
       it.refs.progressHeadEl.append(btn);
@@ -1493,23 +1493,23 @@ const JS = `
           '<span class="cq-icon">' + icon + "</span>" +
           '<span class="cq-name" title="' + escapeHtml(it.title) + '">' + escapeHtml(it.name) + "</span>" +
           '<span class="cq-size">' + (it.file ? formatBytes(it.file.size) : it.kind === "url" ? "URL" : "sha256") + "</span>" +
-          '<span class="cq-status pending">wartet</span>' +
-          '<button type="button" class="cq-remove" aria-label="Entfernen">✕</button>' +
+          '<span class="cq-status pending">waiting</span>' +
+          '<button type="button" class="cq-remove" aria-label="Remove">✕</button>' +
           '<span class="cq-chevron">▶</span>' +
         "</div>" +
         '<div class="cq-body">' +
           '<div class="cq-progress-wrap">' +
-            '<div class="cq-progress-head"><span class="cq-progress-msg">Bereit.</span></div>' +
+            '<div class="cq-progress-head"><span class="cq-progress-msg">Ready.</span></div>' +
             '<div class="cq-progress-track"><div class="cq-progress-bar"></div></div>' +
           "</div>" +
           '<div class="cq-stats"></div>' +
           '<div class="cq-stages"></div>' +
           '<div class="cq-figures"></div>' +
-          '<ul class="cq-log" aria-label="Meldungen"></ul>' +
+          '<ul class="cq-log" aria-label="Messages"></ul>' +
           (showOutput
             ? '<div class="cq-output-bar">' +
-                '<button type="button" class="cq-mini-btn cq-copy" disabled>Markdown kopieren</button>' +
-                '<button type="button" class="cq-mini-btn cq-download" disabled>Herunterladen</button>' +
+                '<button type="button" class="cq-mini-btn cq-copy" disabled>Copy Markdown</button>' +
+                '<button type="button" class="cq-mini-btn cq-download" disabled>Download</button>' +
               "</div>" +
               '<pre class="cq-output" tabindex="0"></pre>'
             : "") +
@@ -1538,7 +1538,7 @@ const JS = `
       });
       el.querySelector(".cq-remove").addEventListener("click", function () {
         if (it.status === "running" && it.abort) {
-          // Stop the in-flight request; processOne reports "abgebrochen".
+          // Stop the in-flight request; processOne reports "cancelled".
           // The entry stays so the operator sees the outcome.
           it.abort.abort();
           return;
@@ -1549,8 +1549,8 @@ const JS = `
       });
       if (it.refs.copyBtn) it.refs.copyBtn.addEventListener("click", function () {
         navigator.clipboard.writeText(it.markdown || "").then(
-          function () { addLog(it, "In die Zwischenablage kopiert."); },
-          function () { addLog(it, "Kopieren nicht möglich; Text bitte manuell markieren.", "warn"); }
+          function () { addLog(it, "Copied to the clipboard."); },
+          function () { addLog(it, "Copying failed; select the text manually.", "warn"); }
         );
       });
       if (it.refs.downloadBtn) it.refs.downloadBtn.addEventListener("click", function () {
@@ -1558,7 +1558,7 @@ const JS = `
         var url = URL.createObjectURL(blob);
         var a = document.createElement("a");
         a.href = url;
-        a.download = safeFileName(fileBaseName(it.name) || "dokument") + ".md";
+        a.download = safeFileName(fileBaseName(it.name) || "document") + ".md";
         a.click();
         URL.revokeObjectURL(url);
       });
@@ -1633,7 +1633,7 @@ const JS = `
         try {
           await opts.processOne(it, api);
         } catch (err) {
-          setStatus(it, "err", "Fehler");
+          setStatus(it, "err", "error");
           setMsg(it, String(err && err.message ? err.message : err), true);
           setBar(it, 1, false);
         }
@@ -1686,12 +1686,12 @@ const JS = `
       function reportAbort() {
         it.abort = null;
         api.setBar(it, 1, false);
-        api.setStatus(it, "err", "abgebrochen");
-        api.setMsg(it, "Konvertierung abgebrochen." + (markdown ? " Das Teilergebnis bleibt sichtbar." : ""), true);
+        api.setStatus(it, "err", "cancelled");
+        api.setMsg(it, "Conversion cancelled." + (markdown ? " The partial result stays visible." : ""), true);
       }
       try {
-      api.setStatus(it, "running", "läuft");
-      api.setMsg(it, "Wird übertragen …");
+      api.setStatus(it, "running", "running");
+      api.setMsg(it, "Uploading …");
       api.setBar(it, 0.02, false);
 
       var body = new FormData();
@@ -1707,14 +1707,14 @@ const JS = `
 
       await readEvents(response, function (event, data) {
         if (event === "accepted") {
-          api.setMsg(it, "Angenommen — " + (data.filename || it.file.name));
+          api.setMsg(it, "Accepted — " + (data.filename || it.file.name));
         } else if (event === "queued") {
-          api.setStatus(it, "queued", "in Warteschlange");
-          api.setMsg(it, "In Warteschlange: Position " + data.position + (data.total ? " von " + data.total : ""));
+          api.setStatus(it, "queued", "queued");
+          api.setMsg(it, "Queued: position " + data.position + (data.total ? " of " + data.total : ""));
         } else if (event === "converting") {
-          api.setStatus(it, "running", "läuft");
+          api.setStatus(it, "running", "running");
           if (data.pageCount) pageCount = data.pageCount;
-          api.setMsg(it, "Konvertierung gestartet" + (pageCount ? " · " + pageCount + " Seite(n)" : "") + (data.extractionMs ? " · Extraktion " + data.extractionMs + " ms" : ""));
+          api.setMsg(it, "Conversion started" + (pageCount ? " · " + pageCount + " page(s)" : "") + (data.extractionMs ? " · extraction " + data.extractionMs + " ms" : ""));
           api.setBar(it, pageCount ? 0.05 : 0.1, false);
         } else if (event === "progress") {
           if (data.pageCount) pageCount = data.pageCount;
@@ -1723,19 +1723,19 @@ const JS = `
           if (data.tokens && typeof data.tokens.total === "number") totalTokens = data.tokens.total;
           var ratio = pageCount ? data.page / pageCount : 0.5;
           api.setBar(it, ratio, false);
-          var msg = "Seite " + data.page + (pageCount ? " von " + pageCount : "") + " fertig";
+          var msg = "Page " + data.page + (pageCount ? " of " + pageCount : "") + " done";
           if (typeof data.etaSeconds === "number") msg += " · ETA " + Math.round(data.etaSeconds) + " s";
           api.setMsg(it, msg);
           var stats = [];
-          stats.push("Seite " + data.page + (pageCount ? "/" + pageCount : ""));
+          stats.push("Page " + data.page + (pageCount ? "/" + pageCount : ""));
           if (totalTokens) stats.push(totalTokens + " Tokens");
           var figs = (data.figures || []).length;
-          if (figs) stats.push(figs + " Abb.");
+          if (figs) stats.push(figs + " fig.");
           if (typeof data.elapsedMs === "number") stats.push((data.elapsedMs / 1000).toFixed(1) + " s");
           api.setStats(it, stats);
-          (data.warnings || []).forEach(function (w) { api.addLog(it, "Seite " + data.page + ": " + w, "warn"); });
+          (data.warnings || []).forEach(function (w) { api.addLog(it, "Page " + data.page + ": " + w, "warn"); });
         } else if (event === "heartbeat") {
-          if (!finished) api.setMsg(it, "… läuft (" + (data.phase || "") + (data.page ? ", Seite " + data.page : "") + ", " + Math.round((data.elapsedMs || 0) / 1000) + " s)");
+          if (!finished) api.setMsg(it, "… running (" + (data.phase || "") + (data.page ? ", page " + data.page : "") + ", " + Math.round((data.elapsedMs || 0) / 1000) + " s)");
         } else if (event === "done") {
           finished = true;
           if (typeof data.markdown === "string") { markdown = data.markdown; api.setOutput(it, markdown); }
@@ -1744,10 +1744,10 @@ const JS = `
           var allFigures = (data.pages || []).reduce(function (acc, p) { return acc.concat(p.figures || []); }, []);
           api.setFigures(it, allFigures, allFigures.some(function (f) { return typeof f.dataBase64 === "string"; }));
           api.setBar(it, 1, true);
-          api.setStatus(it, "ok", "fertig");
-          api.setMsg(it, pc + " Seite(n), " + figCount + " Abbildung(en) konvertiert.");
-          var stats = [pc + " Seiten"];
-          if (figCount) stats.push(figCount + " Abbildungen");
+          api.setStatus(it, "ok", "done");
+          api.setMsg(it, pc + " page(s), " + figCount + " figure(s) converted.");
+          var stats = [pc + " pages"];
+          if (figCount) stats.push(figCount + " figures");
           if (data.usage && data.usage.tokens && typeof data.usage.tokens.total === "number") stats.push(data.usage.tokens.total + " Tokens");
           else if (totalTokens) stats.push(totalTokens + " Tokens");
           if (data.timings && typeof data.timings.totalMs === "number") stats.push((data.timings.totalMs / 1000).toFixed(1) + " s");
@@ -1756,16 +1756,16 @@ const JS = `
         } else if (event === "error") {
           finished = true;
           api.setBar(it, 1, false);
-          api.setStatus(it, "err", "Fehler");
-          api.setMsg(it, data.error || "Konvertierung fehlgeschlagen.", true);
+          api.setStatus(it, "err", "error");
+          api.setMsg(it, data.error || "Conversion failed.", true);
           api.addLog(it, (data.code || "ERROR") + ": " + (data.detail || data.error || "") + (data.errorId ? " (errorId " + data.errorId + ")" : ""), "error");
         }
       });
 
       if (!finished) {
         // Stream ended without a terminal event — treat as done if we got output.
-        if (markdown) { api.setBar(it, 1, true); api.setStatus(it, "ok", "fertig"); api.setMsg(it, "Fertig."); }
-        else throw new Error("Der Stream endete ohne Ergebnis.");
+        if (markdown) { api.setBar(it, 1, true); api.setStatus(it, "ok", "done"); api.setMsg(it, "Done."); }
+        else throw new Error("The stream ended without a result.");
       }
       it.abort = null;
       } catch (err) {
@@ -1840,8 +1840,8 @@ const JS = `
       dropzoneId: "ingest-dropzone",
       fileInputId: "ingest-file-input",
       processOne: async function (it, api) {
-        api.setStatus(it, "running", "läuft");
-        api.setMsg(it, "Konvertierung und Indexierung laufen … (keine Zwischenmeldungen)");
+        api.setStatus(it, "running", "running");
+        api.setMsg(it, "Converting and indexing … (no progress messages)");
         api.setBar(it, 0.15, false);
 
         var body = new FormData();
@@ -1852,15 +1852,15 @@ const JS = `
         var data = await readJson(response);
         if (data.job_id) {
           api.setJobLink(it, data.job_id);
-          api.addLog(it, "v2-Job " + data.job_id);
+          api.addLog(it, "v2 job " + data.job_id);
         }
 
         // v2: a document above the sync page limit (or one still running when
         // the sync budget ran out) is answered 202 with a job to follow.
         if (response.status === 202) {
-          api.setStatus(it, "running", "Job läuft");
-          api.setMsg(it, "Als Job angenommen" + (data.page_count ? " (" + data.page_count + " Seiten)" : "") + " — wird verfolgt …");
-          if (!data.job_id) { api.setStatus(it, "queued", "angenommen"); return; }
+          api.setStatus(it, "running", "job running");
+          api.setMsg(it, "Accepted as a job" + (data.page_count ? " (" + data.page_count + " pages)" : "") + " — following …");
+          if (!data.job_id) { api.setStatus(it, "queued", "accepted"); return; }
           var job = await trackJob(data.job_id, it, api);
           finishTrackedJob(it, api, job);
           return;
@@ -1868,8 +1868,8 @@ const JS = `
 
         if (!response.ok) {
           api.setBar(it, 1, false);
-          api.setStatus(it, "err", "Fehler");
-          api.setMsg(it, data.error || ("Indexierung fehlgeschlagen (HTTP " + response.status + ")"), true);
+          api.setStatus(it, "err", "error");
+          api.setMsg(it, data.error || ("Indexing failed (HTTP " + response.status + ")"), true);
           if (data.code) api.addLog(it, data.code + (data.errorId ? " — errorId " + data.errorId : ""), "error");
           (data.warnings || []).forEach(function (w) { api.addLog(it, w, "warn"); });
           return;
@@ -1879,25 +1879,25 @@ const JS = `
         if (data.status === "skipped") {
           // v2 dedup: an identical or near-identical source is already indexed.
           api.setBar(it, 1, true);
-          api.setStatus(it, "ok", "Duplikat");
-          api.setMsg(it, "Übersprungen — Duplikat von " + (fmtDuplicate(data.duplicate_of) || "einem indexierten Dokument") + ".");
+          api.setStatus(it, "ok", "duplicate");
+          api.setMsg(it, "Skipped — duplicate of " + (fmtDuplicate(data.duplicate_of) || "an indexed document") + ".");
         } else {
           api.setBar(it, 1, true);
-          api.setStatus(it, "ok", "indexiert");
+          api.setStatus(it, "ok", "indexed");
           api.setMsg(it,
-            data.page_count + " Seite(n) in Collection " + data.collection + " indexiert" +
-            (data.assets_stored != null ? ", " + data.assets_stored + " Abbildung(en) gespeichert" +
-            (data.assets_failed ? ", " + data.assets_failed + " fehlgeschlagen" : "") : "") + ".");
-          if (data.page_count != null) stats.push(data.page_count + " Seiten");
-          if (data.figure_count != null) stats.push(data.figure_count + " Abbildungen");
-          if (data.assets_stored != null) stats.push(data.assets_stored + " gespeichert");
-          if (data.assets_failed) stats.push(data.assets_failed + " fehlgeschlagen");
+            data.page_count + " page(s) indexed in collection " + data.collection +
+            (data.assets_stored != null ? ", " + data.assets_stored + " figure(s) stored" +
+            (data.assets_failed ? ", " + data.assets_failed + " failed" : "") : "") + ".");
+          if (data.page_count != null) stats.push(data.page_count + " pages");
+          if (data.figure_count != null) stats.push(data.figure_count + " figures");
+          if (data.assets_stored != null) stats.push(data.assets_stored + " stored");
+          if (data.assets_failed) stats.push(data.assets_failed + " failed");
         }
         if (data.version) stats.push("Version " + fmtVersion(data.version));
         if (data.revision_id) stats.push("Revision " + shortId(data.revision_id));
         if (data.resolved_reference) {
           stats.push("→ " + data.resolved_reference);
-          if (data.status !== "skipped") api.addLog(it, "Als neue Version von „" + data.resolved_reference + "“ indexiert (angefragt: " + data.reference + ").");
+          if (data.status !== "skipped") api.addLog(it, "Indexed as a new version of “" + data.resolved_reference + "” (requested: " + data.reference + ").");
         }
         api.setStats(it, stats);
         (data.warnings || []).forEach(function (w) { api.addLog(it, w, "warn"); });
@@ -1926,9 +1926,9 @@ const JS = `
 
     async function confirmedOffset(uploadId) {
       var res = await fetch(UPLOADS_PATH + "/" + encodeURIComponent(uploadId), { method: "HEAD", credentials: "same-origin" });
-      if (!res.ok) throw new Error("Upload-Sitzung nicht lesbar (HTTP " + res.status + ")");
+      if (!res.ok) throw new Error("Upload session unreadable (HTTP " + res.status + ")");
       var offset = Number(res.headers.get("upload-offset"));
-      if (!Number.isInteger(offset) || offset < 0) throw new Error("Upload-Sitzung meldet keinen gültigen Offset");
+      if (!Number.isInteger(offset) || offset < 0) throw new Error("Upload session reports no valid offset");
       return offset;
     }
 
@@ -1948,7 +1948,7 @@ const JS = `
         signal: signal
       });
       var session = await readJson(openRes);
-      if (!openRes.ok) throw new Error("Upload-Sitzung konnte nicht geöffnet werden: " + errorText(session, openRes));
+      if (!openRes.ok) throw new Error("Upload session could not be opened: " + errorText(session, openRes));
       var uploadId = session.upload_id;
 
       var offset = 0;
@@ -1965,7 +1965,7 @@ const JS = `
         try {
           res = await fetch(UPLOADS_PATH + "/" + encodeURIComponent(uploadId), { method: "PATCH", headers: headers, body: chunk, credentials: "same-origin", signal: signal });
         } catch (err) {
-          failure = "Netzwerkfehler: " + (err && err.message ? err.message : err);
+          failure = "Network error: " + (err && err.message ? err.message : err);
         }
         if (res !== null && res.status === 204) {
           var next = Number(res.headers.get("upload-offset"));
@@ -1979,14 +1979,14 @@ const JS = `
           var body = await readJson(res);
           // Authorisation, a vanished session or an oversized source will not
           // get better by retrying.
-          if ([401, 403, 404, 413].indexOf(res.status) >= 0) throw new Error("Upload abgelehnt: " + errorText(body, res));
+          if ([401, 403, 404, 413].indexOf(res.status) >= 0) throw new Error("Upload rejected: " + errorText(body, res));
           failure = errorText(body, res);
         }
         attempts += 1;
-        if (attempts >= UPLOAD_MAX_ATTEMPTS) throw new Error("Upload nach " + attempts + " Versuchen abgebrochen: " + failure);
+        if (attempts >= UPLOAD_MAX_ATTEMPTS) throw new Error("Upload aborted after " + attempts + " attempts: " + failure);
         var retryAfter = res !== null ? Number(res.headers.get("retry-after")) : NaN;
         var waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : Math.min(30000, 500 * Math.pow(2, attempts));
-        onWarn("Teil ab Byte " + offset + " fehlgeschlagen (" + failure + "); neuer Versuch in " + Math.round(waitMs / 1000) + " s.");
+        onWarn("Chunk at byte " + offset + " failed (" + failure + "); retrying in " + Math.round(waitMs / 1000) + " s.");
         await sleep(waitMs);
         offset = await confirmedOffset(uploadId);
       }
@@ -1999,7 +1999,7 @@ const JS = `
         signal: signal
       });
       var stored = await readJson(doneRes);
-      if (!doneRes.ok) throw new Error("Upload konnte nicht abgeschlossen werden: " + errorText(stored, doneRes));
+      if (!doneRes.ok) throw new Error("Upload could not be completed: " + errorText(stored, doneRes));
       return stored;
     }
 
@@ -2012,7 +2012,7 @@ const JS = `
         signal: signal
       });
       var data = await readJson(res);
-      if (!res.ok) throw new Error("source_url abgelehnt: " + errorText(data, res));
+      if (!res.ok) throw new Error("source_url rejected: " + errorText(data, res));
       return data;
     }
 
@@ -2027,8 +2027,8 @@ const JS = `
       var raw = $("newjob-metadata").value.trim();
       if (!raw) return undefined;
       var parsed;
-      try { parsed = JSON.parse(raw); } catch (e) { throw new Error("Metadata ist kein gültiges JSON: " + e.message); }
-      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Metadata muss ein JSON-Objekt sein.");
+      try { parsed = JSON.parse(raw); } catch (e) { throw new Error("Metadata is not valid JSON: " + e.message); }
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Metadata must be a JSON object.");
       return parsed;
     }
 
@@ -2036,7 +2036,7 @@ const JS = `
       var raw = $(id).value.trim();
       if (raw === "") return undefined;
       var n = Number(raw);
-      if (!Number.isInteger(n)) throw new Error(label + " muss eine ganze Zahl sein.");
+      if (!Number.isInteger(n)) throw new Error(label + " must be an integer.");
       return n;
     }
 
@@ -2058,22 +2058,22 @@ const JS = `
       str("sourceLabel", "newjob-source-label");
       var title = $("newjob-title").value.trim() || (filename ? fileBaseName(filename) : "");
       if (title) body.title = title;
-      var priority = readIntField("newjob-priority", "Priorität");
+      var priority = readIntField("newjob-priority", "Priority");
       if (priority !== undefined) body.priority = priority;
-      var budget = readIntField("newjob-token-budget", "Token-Budget");
+      var budget = readIntField("newjob-token-budget", "Token budget");
       if (budget !== undefined) {
-        if (budget < 0) throw new Error("Token-Budget darf nicht negativ sein.");
+        if (budget < 0) throw new Error("Token budget must not be negative.");
         body.tokenBudget = budget;
       }
       var alphaRaw = $("newjob-late-chunking-alpha").value.trim();
       if (alphaRaw !== "") {
         var alpha = Number(alphaRaw);
-        if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) throw new Error("Late-Chunking-Alpha muss zwischen 0 und 1 liegen.");
+        if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) throw new Error("Late chunking alpha must be between 0 and 1.");
         body.lateChunkingAlpha = alpha;
       }
-      var subdoc = readIntField("newjob-subdocument-max-chunks", "Subdokument max. Chunks");
+      var subdoc = readIntField("newjob-subdocument-max-chunks", "Subdocument max chunks");
       if (subdoc !== undefined) {
-        if (subdoc < 1) throw new Error("Subdokument max. Chunks muss mindestens 1 sein.");
+        if (subdoc < 1) throw new Error("Subdocument max chunks must be at least 1.");
         body.subdocumentMaxChunks = subdoc;
       }
       var modified = $("newjob-source-modified").value.trim() || ($("newjob-use-file-mtime").checked ? fileModifiedIso(file) : "");
@@ -2090,7 +2090,7 @@ const JS = `
 
     // The sources of the New Job tab live as cards inside the drop zone, not
     // in a queue below the form: dropping a file starts its upload right away
-    // and the card shows the live progress. "Job anlegen" turns every ready
+    // and the card shows the live progress. "Create jobs" turns every ready
     // source into a job and removes it from the page, so the next batch can be
     // dropped while the server works through the previous one.
     var dzEl = $("newjob-dropzone");
@@ -2109,7 +2109,7 @@ const JS = `
       createBtn.disabled = creating || ready === 0;
       clearBtn.disabled = creating || sources.length === 0;
       progressEl.textContent = sources.length
-        ? ready + "/" + sources.length + " bereit" + (errs ? " · " + errs + " Fehler" : "")
+        ? ready + "/" + sources.length + " ready" + (errs ? " · " + errs + " failed" : "")
         : "";
       dzEl.classList.toggle("has-files", sources.length > 0);
     }
@@ -2148,7 +2148,7 @@ const JS = `
         '<div class="dz-file-head">' +
           '<span class="dz-file-name"></span>' +
           '<span class="dz-file-size"></span>' +
-          '<button type="button" class="cq-remove" aria-label="Entfernen">✕</button>' +
+          '<button type="button" class="cq-remove" aria-label="Remove">✕</button>' +
         "</div>" +
         '<div class="dz-file-track"><div class="dz-file-bar"></div></div>' +
         '<div class="dz-file-msg"></div>';
@@ -2182,7 +2182,7 @@ const JS = `
         buildJobRequest(reference, "0".repeat(64), filename, s.file, metadata);   // fail fast on an invalid form
         var sha;
         if (s.kind === "file") {
-          setCard(s, "uploading", "Upload wird vorbereitet …", false, 0);
+          setCard(s, "uploading", "Preparing upload …", false, 0);
           var stored = await uploadResumable(
             s.file, reference,
             function (ratio, text) { if (s.status === "uploading") setCard(s, "uploading", text, false, ratio); },
@@ -2191,19 +2191,19 @@ const JS = `
           );
           if (sources.indexOf(s) < 0 || s.status !== "uploading") return;   // removed meanwhile
           sha = stored.sha256;
-          setCard(s, "ready", "Hochgeladen · sha256 " + sha.slice(0, 16) + "…" + (stored.deduped ? " (war bereits vorhanden)" : ""), false, 1);
+          setCard(s, "ready", "Uploaded · sha256 " + sha.slice(0, 16) + "…" + (stored.deduped ? " (already stored)" : ""), false, 1);
         } else if (s.kind === "url") {
-          setCard(s, "uploading", "Quelle wird vom Server geladen …", false, 0);
+          setCard(s, "uploading", "Server is fetching the source …", false, 0);
           var pulled = await pullSourceUrl(s.value, reference, s.abort.signal);
           if (sources.indexOf(s) < 0 || s.status !== "uploading") return;
           sha = pulled.sha256;
           // The server names the pull from the final URL or its Content-Type,
           // which types the job when the URL itself has no extension.
           if (!filename && pulled.filename) filename = pulled.filename;
-          setCard(s, "ready", "Geladen " + formatBytes(pulled.size || 0) + " · sha256 " + sha.slice(0, 16) + "…" + (pulled.deduped ? " (war bereits vorhanden)" : ""), false, 1);
+          setCard(s, "ready", "Fetched " + formatBytes(pulled.size || 0) + " · sha256 " + sha.slice(0, 16) + "…" + (pulled.deduped ? " (already stored)" : ""), false, 1);
         } else {
           sha = s.value;
-          setCard(s, "ready", "Quelle bereits gespeichert · sha256 " + sha.slice(0, 16) + "…", false, 1);
+          setCard(s, "ready", "Source already stored · sha256 " + sha.slice(0, 16) + "…", false, 1);
         }
         s.sha = sha;
         s.filename = filename;
@@ -2238,7 +2238,7 @@ const JS = `
       var failed = 0;
       for (var i = 0; i < ready.length; i++) {
         var s = ready[i];
-        setCard(s, "creating", "Job wird angelegt …", false);
+        setCard(s, "creating", "Creating job …", false);
         try {
           var request = buildJobRequest(referenceFor(s, s.filename), s.sha, s.filename, s.file, s.metadata);
           var res = await postJson(JOBS_PATH, request);
@@ -2248,7 +2248,7 @@ const JS = `
           removeSource(s);
         } catch (err) {
           failed += 1;
-          setCard(s, "error", "Job nicht angelegt: " + (err && err.message ? err.message : err), true);
+          setCard(s, "error", "Job not created: " + (err && err.message ? err.message : err), true);
         }
       }
       creating = false;
@@ -2260,8 +2260,8 @@ const JS = `
         link.type = "button";
         link.className = "cq-link";
         link.textContent = created.length === 1
-          ? "1 Job angelegt — im Jobs-Tab verfolgen"
-          : created.length + " Jobs angelegt — im Jobs-Tab verfolgen";
+          ? "1 job created — follow it in the Jobs tab"
+          : created.length + " jobs created — follow them in the Jobs tab";
         if (created.length === 1) link.title = created[0];
         link.addEventListener("click", function () {
           jobsLinkEl.innerHTML = "";
@@ -2270,7 +2270,7 @@ const JS = `
         });
         jobsLinkEl.append(link);
       }
-      if (failed) progressEl.textContent = progressEl.textContent + " · " + failed + " Job(s) fehlgeschlagen";
+      if (failed) progressEl.textContent = progressEl.textContent + " · " + failed + " job(s) failed";
     }
 
     dzEl.addEventListener("click", function () { dzInput.click(); });
@@ -2299,7 +2299,7 @@ const JS = `
     var addUrl = function () {
       var url = urlInput.value.trim();
       if (!url) return;
-      if (!/^https?:\\/\\//i.test(url)) { urlInput.setCustomValidity("Nur http(s)-URLs"); urlInput.reportValidity(); return; }
+      if (!/^https?:\\/\\//i.test(url)) { urlInput.setCustomValidity("Only http(s) URLs"); urlInput.reportValidity(); return; }
       urlInput.setCustomValidity("");
       addSource({ kind: "url", value: url, name: urlFilename(url) || url });
       urlInput.value = "";
@@ -2312,7 +2312,7 @@ const JS = `
     var shaFilename = $("newjob-sha-filename");
     var addSha = function () {
       var sha = shaInput.value.trim().toLowerCase().replace(/^sha-?256[:=]/, "");
-      if (!/^[0-9a-f]{64}$/.test(sha)) { shaInput.setCustomValidity("sha256 muss aus 64 Hex-Zeichen bestehen"); shaInput.reportValidity(); return; }
+      if (!/^[0-9a-f]{64}$/.test(sha)) { shaInput.setCustomValidity("sha256 must be 64 hex characters"); shaInput.reportValidity(); return; }
       shaInput.setCustomValidity("");
       var fname = shaFilename.value.trim();
       addSource({ kind: "sha", value: sha, filename: fname, name: fname || sha.slice(0, 16) + "…" });
@@ -2330,7 +2330,7 @@ const JS = `
     healthLoading = true;
     var out = $("health-output");
     var statusEl = $("health-status");
-    out.innerHTML = '<div class="coll-spinner">Lade Health …</div>';
+    out.innerHTML = '<div class="coll-spinner">Loading health …</div>';
     statusEl.textContent = "";
     var deep = $("health-deep") && $("health-deep").checked;
     try {
@@ -2339,7 +2339,7 @@ const JS = `
       renderHealth(data, response.status);
       statusEl.textContent = "HTTP " + response.status + " · " + new Date().toLocaleTimeString();
     } catch (err) {
-      out.innerHTML = '<div class="coll-error">Netzwerkfehler: ' + escapeHtml(err.message) + "</div>";
+      out.innerHTML = '<div class="coll-error">Network error: ' + escapeHtml(err.message) + "</div>";
     } finally {
       healthLoading = false;
     }
@@ -2363,7 +2363,7 @@ const JS = `
       return '<span class="hz-dep na">' + escapeHtml(String(value)) + "</span>";
     }
     var cls = available ? "up" : "down";
-    var label = available ? "● erreichbar" : "✗ nicht erreichbar";
+    var label = available ? "● reachable" : "✗ unreachable";
     var suffix = "";
     if (version) suffix = ' <span class="hz-dep-detail">' + escapeHtml(String(version)) + "</span>";
     else if (error) suffix = ' <span class="hz-dep-detail" title="' + escapeHtml(String(error)) + '">' + escapeHtml(String(error)) + "</span>";
@@ -2376,7 +2376,7 @@ const JS = `
   function renderHealth(data, httpStatus) {
     var out = $("health-output");
     var ok = data.status === "ok" && httpStatus < 400;
-    var html = '<div class="hz-banner ' + (ok ? "ok" : "bad") + '">' + (ok ? "✓ Dienst gesund" : "✗ Dienst nicht gesund") +
+    var html = '<div class="hz-banner ' + (ok ? "ok" : "bad") + '">' + (ok ? "✓ Service healthy" : "✗ Service unhealthy") +
       " · Status: " + escapeHtml(String(data.status || httpStatus)) + "</div>";
 
     html += '<div class="hz-grid">';
@@ -2386,28 +2386,28 @@ const JS = `
     overview += kv("Contract", data.contract);
     if (data.uptime_seconds != null) overview += kv("Uptime", Math.round(data.uptime_seconds) + " s");
     if (data.status) overview += kv("Status", data.status);
-    html += '<div class="hz-section"><div class="hz-section-title">Übersicht</div>' + overview + "</div>";
+    html += '<div class="hz-section"><div class="hz-section-title">Overview</div>' + overview + "</div>";
 
     // Document Intelligence v2: what this deployment has switched on.
     var v2 = "";
-    v2 += kv("Job-Store", CONFIG.jobsEnabled ? "aktiv" : "aus (EXTRACT_DATABASE_URL fehlt)");
-    v2 += kv("Ingest-Pfad", !CONFIG.ingestEnabled ? "deaktiviert" : CONFIG.jobsEnabled ? "v2-Job-Wrapper" : "v1 synchron");
+    v2 += kv("Job store", CONFIG.jobsEnabled ? "active" : "off (EXTRACT_DATABASE_URL not set)");
+    v2 += kv("Ingest path", !CONFIG.ingestEnabled ? "disabled" : CONFIG.jobsEnabled ? "v2 job wrapper" : "v1 synchronous");
     v2 += kv("Resumable Uploads", CONFIG.jobsEnabled ? "/v2/uploads" : "—");
-    v2 += kv("On-demand Render", "/v2/render" + (CONFIG.jobsEnabled ? " · Vorschau im Jobs-Tab" : ""));
+    v2 += kv("On-demand Render", "/v2/render" + (CONFIG.jobsEnabled ? " · preview in the Jobs tab" : ""));
     html += '<div class="hz-section"><div class="hz-section-title">Document Intelligence v2</div>' + v2 + "</div>";
 
     // Queue.
     if (data.queue) {
       var q = data.queue;
       html += '<div class="hz-section"><div class="hz-section-title">Queue</div>' +
-        kv("Tiefe", q.depth) + kv("Aktiv", q.active) + kv("Parallelität", q.concurrency) + kv("Max. Tiefe", q.maxDepth) + "</div>";
+        kv("Depth", q.depth) + kv("Active", q.active) + kv("Concurrency", q.concurrency) + kv("Max depth", q.maxDepth) + "</div>";
     }
 
     // Pipeline.
     if (data.pipeline) {
       var p = data.pipeline;
       html += '<div class="hz-section"><div class="hz-section-title">Pipeline</div>' +
-        kv("Vision-Modell", p.vision_model) + kv("Render DPI", p.render_dpi) + kv("Figure DPI", p.figure_dpi) + kv("Max. Seiten", p.max_pages) + "</div>";
+        kv("Vision model", p.vision_model) + kv("Render DPI", p.render_dpi) + kv("Figure DPI", p.figure_dpi) + kv("Max pages", p.max_pages) + "</div>";
     }
 
     // Dependencies.
@@ -2429,18 +2429,18 @@ const JS = `
       depsHtml += '<div class="hz-kv"><span class="hz-k">libreoffice</span><span class="hz-v">' + depBadge(d.libreoffice) + "</span></div>";
       depsHtml += '<div class="hz-kv"><span class="hz-k">vision</span><span class="hz-v">' + depBadge(d.vision) + "</span></div>";
       depsHtml += '<div class="hz-kv"><span class="hz-k">search</span><span class="hz-v">' + depBadge(d.search) + "</span></div>";
-      html += '<div class="hz-section"><div class="hz-section-title">Abhängigkeiten</div>' + depsHtml + "</div>";
+      html += '<div class="hz-section"><div class="hz-section-title">Dependencies</div>' + depsHtml + "</div>";
     }
 
     // Supported types.
     if (Array.isArray(data.supported_types) && data.supported_types.length) {
-      html += '<div class="hz-section" style="grid-column:1/-1"><div class="hz-section-title">Unterstützte Typen</div><div class="hz-tags">' +
+      html += '<div class="hz-section" style="grid-column:1/-1"><div class="hz-section-title">Supported types</div><div class="hz-tags">' +
         data.supported_types.map(function (t) { return '<span class="hz-tag">' + escapeHtml(t) + "</span>"; }).join("") + "</div></div>";
     }
 
     // Degraded formats.
     if (Array.isArray(data.degraded_formats) && data.degraded_formats.length) {
-      html += '<div class="hz-section" style="grid-column:1/-1"><div class="hz-section-title" style="color:#f59e0b">Eingeschränkte Formate</div><div class="hz-tags">' +
+      html += '<div class="hz-section" style="grid-column:1/-1"><div class="hz-section-title" style="color:#f59e0b">Degraded formats</div><div class="hz-tags">' +
         data.degraded_formats.map(function (t) { return '<span class="hz-tag" style="background:rgba(245,158,11,0.12);color:#fcd34d;border-color:rgba(245,158,11,0.25)">' + escapeHtml(t) + "</span>"; }).join("") + "</div></div>";
     }
 
@@ -2487,7 +2487,7 @@ const JS = `
     var statusText = statusLabel(job.status) + (job.pauseReason ? " (" + job.pauseReason + ")" : "");
     var pagesDone = pagesEmitted(job);
     var pages = typeof job.pageCount === "number"
-      ? (pagesDone !== null ? pagesDone + "/" + job.pageCount + " S." : job.pageCount + " S.")
+      ? (pagesDone !== null ? pagesDone + "/" + job.pageCount + " p." : job.pageCount + " p.")
       : "—";
     var pct = Math.round(ratio * 100);
     // A worker holds the job but no stage has finished yet: show motion
@@ -2496,18 +2496,18 @@ const JS = `
     var stageNow = currentStage(job);
 
     el.innerHTML =
-      '<div class="job-head" role="button" tabindex="0" aria-expanded="' + (jobsExpanded[job.jobId] ? "true" : "false") + '" aria-label="Job ' + escapeHtml(job.reference) + ', Status ' + escapeHtml(statusText) + '">' +
+      '<div class="job-head" role="button" tabindex="0" aria-expanded="' + (jobsExpanded[job.jobId] ? "true" : "false") + '" aria-label="Job ' + escapeHtml(job.reference) + ', status ' + escapeHtml(statusText) + '">' +
         '<span class="job-chevron" aria-hidden="true">▶</span>' +
         '<span class="job-ref" title="' + escapeHtml(job.reference) + '">' + escapeHtml(job.reference) +
           (stageNow ? ' <span class="job-stage-now">· ' + escapeHtml(stageNow) + "</span>" : "") +
         "</span>" +
         '<span class="job-status ' + escapeHtml(job.status) + '" title="' + escapeHtml(statusText) + '">' + escapeHtml(statusText) + "</span>" +
-        '<span class="job-mini-progress' + (indeterminate ? " indeterminate" : "") + '" role="progressbar" aria-label="Fortschritt gesamt" aria-valuemin="0" aria-valuemax="100"' +
-          (indeterminate ? ' aria-valuetext="läuft, noch keine Stufe abgeschlossen"' : ' aria-valuenow="' + pct + '" aria-valuetext="' + pct + ' Prozent, ' + escapeHtml(pages) + '"') + ">" +
+        '<span class="job-mini-progress' + (indeterminate ? " indeterminate" : "") + '" role="progressbar" aria-label="Overall progress" aria-valuemin="0" aria-valuemax="100"' +
+          (indeterminate ? ' aria-valuetext="running, no stage completed yet"' : ' aria-valuenow="' + pct + '" aria-valuetext="' + pct + ' percent, ' + escapeHtml(pages) + '"') + ">" +
           '<span class="job-mini-bar' + (barDone ? " done" : "") + '" style="width:' + pct + '%"></span>' +
         "</span>" +
         '<span class="job-pages">' + escapeHtml(pages) + "</span>" +
-        '<span class="job-cost" title="Kosten">' + escapeHtml(fmtMoney(job)) + "</span>" +
+        '<span class="job-cost" title="Cost">' + escapeHtml(fmtMoney(job)) + "</span>" +
         '<span class="job-tokens" title="Tokens">' + escapeHtml(fmtTokens(job)) + "</span>" +
         '<span class="job-eta">' + escapeHtml(fmtEta(job)) + "</span>" +
       "</div>" +
@@ -2531,11 +2531,11 @@ const JS = `
 
   function renderJobActions(job, bodyEl) {
     var defs = [
-      { action: "pause", label: "⏸ Pause", enabled: canPause(job.status), cls: "", title: "Job anhalten, Zustand bleibt erhalten" },
-      { action: "resume", label: "▶ Fortsetzen", enabled: canResume(job.status), cls: "", title: "Pausierten Job wieder einreihen" },
-      { action: "retry-failed", label: "↻ Retry", enabled: canRetry(job.status), cls: "", title: "Nur fehlgeschlagene Einheiten neu berechnen" },
-      { action: "reparse", label: "⟳ Reparse", enabled: canRetry(job.status), cls: "", title: "Parser auf gespeicherte Modellantworten neu anwenden — ohne neue Modellaufrufe" },
-      { action: "cancel", label: "✕ Abbruch", enabled: canCancel(job.status), cls: "danger", title: "Job verwerfen" }
+      { action: "pause", label: "⏸ Pause", enabled: canPause(job.status), cls: "", title: "Pause the job; its state is kept" },
+      { action: "resume", label: "▶ Resume", enabled: canResume(job.status), cls: "", title: "Requeue the paused job" },
+      { action: "retry-failed", label: "↻ Retry", enabled: canRetry(job.status), cls: "", title: "Recompute only the failed units" },
+      { action: "reparse", label: "⟳ Reparse", enabled: canRetry(job.status), cls: "", title: "Re-run the parser on stored model responses — no new model calls" },
+      { action: "cancel", label: "✕ Cancel", enabled: canCancel(job.status), cls: "danger", title: "Discard the job" }
     ];
     var wrap = document.createElement("div");
     wrap.className = "job-actions";
@@ -2544,7 +2544,7 @@ const JS = `
       btn.type = "button";
       btn.className = "job-action-btn" + (d.cls ? " " + d.cls : "");
       btn.textContent = d.label;
-      btn.setAttribute("aria-label", d.label.replace(/^[^ ]+ /, "") + " für Job " + job.reference);
+      btn.setAttribute("aria-label", d.label.replace(/^[^ ]+ /, "") + " job " + job.reference);
       btn.title = d.title;
       btn.disabled = !d.enabled;
       btn.addEventListener("click", function () { runJobAction(job.jobId, d.action, wrap, bodyEl); });
@@ -2560,16 +2560,16 @@ const JS = `
     var wrap = document.createElement("div");
     wrap.className = "job-resume";
     wrap.innerHTML =
-      '<span class="hint">Fortsetzen mit Resume-Policy:</span>' +
-      '<select class="rs-policy" aria-label="Resume-Policy">' +
-        '<option value="continue">continue — neuen Pipeline-Stand übernehmen</option>' +
-        '<option value="restart-stage">restart-stage — ab Stufe neu berechnen</option>' +
-        '<option value="pin">pin — nur bei unverändertem Stand</option>' +
+      '<span class="hint">Resume with policy:</span>' +
+      '<select class="rs-policy" aria-label="Resume policy">' +
+        '<option value="continue">continue — adopt the new pipeline version</option>' +
+        '<option value="restart-stage">restart-stage — recompute from a stage</option>' +
+        '<option value="pin">pin — only if the version is unchanged</option>' +
       "</select>" +
-      '<select class="rs-stage" aria-label="Neustart ab Stufe" style="display:none">' +
-        RESTART_STAGES.map(function (st) { return '<option value="' + escapeHtml(st) + '">ab ' + escapeHtml(st) + "</option>"; }).join("") +
+      '<select class="rs-stage" aria-label="Restart from stage" style="display:none">' +
+        RESTART_STAGES.map(function (st) { return '<option value="' + escapeHtml(st) + '">from ' + escapeHtml(st) + "</option>"; }).join("") +
       "</select>" +
-      '<button type="button" class="job-action-btn rs-go">▶ Fortsetzen</button>';
+      '<button type="button" class="job-action-btn rs-go">▶ Resume</button>';
     var policy = wrap.querySelector(".rs-policy");
     var stage = wrap.querySelector(".rs-stage");
     policy.addEventListener("change", function () { stage.style.display = policy.value === "restart-stage" ? "" : "none"; });
@@ -2583,18 +2583,18 @@ const JS = `
 
   async function runJobAction(jobId, action, wrap, bodyEl, payload) {
     Array.prototype.forEach.call(wrap.querySelectorAll("button"), function (b) { b.disabled = true; });
-    jobsLive("Aktion „" + action + "“ wird ausgeführt …");
+    jobsLive("Running action “" + action + "” …");
     try {
       var res = await postJson(JOBS_PATH + "/" + encodeURIComponent(jobId) + "/" + action, payload || {});
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) {
-        jobsLive("Aktion fehlgeschlagen: " + (data.error || ("HTTP " + res.status)));
+        jobsLive("Action failed: " + (data.error || ("HTTP " + res.status)));
       } else {
-        jobsLive("Aktion „" + action + "“ erfolgreich. Neuer Status: " + statusLabel(data.status || "?") +
-          (typeof data.retriedUnits === "number" ? " · " + data.retriedUnits + " Einheit(en) zurückgesetzt" : "") + ".");
+        jobsLive("Action “" + action + "” succeeded. New status: " + statusLabel(data.status || "?") +
+          (typeof data.retriedUnits === "number" ? " · " + data.retriedUnits + " unit(s) reset" : "") + ".");
       }
     } catch (err) {
-      jobsLive("Netzwerkfehler bei Aktion: " + (err && err.message ? err.message : err));
+      jobsLive("Network error during action: " + (err && err.message ? err.message : err));
     }
     // Refresh the affected row's detail (and the row's status pill) from source.
     await loadJobDetail(jobId, bodyEl, true);
@@ -2602,7 +2602,7 @@ const JS = `
 
   async function loadJobDetail(jobId, bodyEl, isRefresh) {
     if (!bodyEl) return;
-    if (!isRefresh) bodyEl.innerHTML = '<div class="coll-spinner">Lade Details …</div>';
+    if (!isRefresh) bodyEl.innerHTML = '<div class="coll-spinner">Loading details …</div>';
     try {
       var res = await jobsFetch(JOBS_PATH + "/" + encodeURIComponent(jobId));
       var job = await res.json();
@@ -2634,9 +2634,9 @@ const JS = `
 
       // Cost + ETA chips.
       var chips = [];
-      chips.push("Kosten: " + fmtCost(job));
-      if (typeof job.etaSeconds === "number") chips.push("Restzeit: " + (fmtEta(job) || "—"));
-      if (typeof job.pageCount === "number") chips.push(job.pageCount + " Seite(n)");
+      chips.push("Cost: " + fmtCost(job));
+      if (typeof job.etaSeconds === "number") chips.push("Remaining: " + (fmtEta(job) || "—"));
+      if (typeof job.pageCount === "number") chips.push(job.pageCount + " page(s)");
       var grid = document.createElement("div");
       grid.className = "job-detail-grid";
       grid.innerHTML = chips.map(function (c) { return '<span class="cq-stat">' + escapeHtml(c) + "</span>"; }).join("");
@@ -2646,7 +2646,7 @@ const JS = `
       if (Array.isArray(job.warnings) && job.warnings.length) {
         var ul = document.createElement("ul");
         ul.className = "job-warnings";
-        ul.setAttribute("aria-label", "Warnungen");
+        ul.setAttribute("aria-label", "Warnings");
         job.warnings.forEach(function (w) {
           var li = document.createElement("li");
           li.textContent = String(w);
@@ -2664,27 +2664,27 @@ const JS = `
         bodyEl.append(jobsFigures[job.jobId]);
       }
     } catch (err) {
-      bodyEl.innerHTML = '<div class="coll-error">Netzwerkfehler: ' + escapeHtml(err && err.message ? err.message : String(err)) + "</div>";
+      bodyEl.innerHTML = '<div class="coll-error">Network error: ' + escapeHtml(err && err.message ? err.message : String(err)) + "</div>";
     }
   }
 
   function renderJobInfo(job) {
     var rows = [];
-    rows.push(kv("Job-ID", job.jobId));
-    rows.push(kv("Referenz", job.reference));
-    if (job.resolvedReference) rows.push(kv("Indexiert als", job.resolvedReference));
+    rows.push(kv("Job ID", job.jobId));
+    rows.push(kv("Reference", job.reference));
+    if (job.resolvedReference) rows.push(kv("Indexed as", job.resolvedReference));
     if (job.collection) rows.push(kv("Collection", job.collection));
     if (job.version) rows.push(kv("Version", fmtVersion(job.version)));
-    if (job.duplicateOf) rows.push(kv("Duplikat von", fmtDuplicate(job.duplicateOf)));
+    if (job.duplicateOf) rows.push(kv("Duplicate of", fmtDuplicate(job.duplicateOf)));
     rows.push(kv("Revision", job.revisionId || "—"));
-    if (job.sourceFilename) rows.push(kv("Dateiname", job.sourceFilename));
-    if (job.sourceSha256) rows.push(kv("Quelle (sha256)", job.sourceSha256));
-    if (job.visibility) rows.push(kv("Sichtbarkeit", job.visibility));
-    if (typeof job.priority === "number") rows.push(kv("Priorität", job.priority));
-    if (job.resumePolicy) rows.push(kv("Resume-Policy", job.resumePolicy));
-    if (job.pauseReason) rows.push(kv("Pausegrund", PAUSE_REASON_LABELS[job.pauseReason] || job.pauseReason));
-    if (job.createdAt) rows.push(kv("Angelegt", new Date(job.createdAt).toLocaleString()));
-    if (job.updatedAt) rows.push(kv("Aktualisiert", new Date(job.updatedAt).toLocaleString()));
+    if (job.sourceFilename) rows.push(kv("File name", job.sourceFilename));
+    if (job.sourceSha256) rows.push(kv("Source (sha256)", job.sourceSha256));
+    if (job.visibility) rows.push(kv("Visibility", job.visibility));
+    if (typeof job.priority === "number") rows.push(kv("Priority", job.priority));
+    if (job.resumePolicy) rows.push(kv("Resume policy", job.resumePolicy));
+    if (job.pauseReason) rows.push(kv("Pause reason", PAUSE_REASON_LABELS[job.pauseReason] || job.pauseReason));
+    if (job.createdAt) rows.push(kv("Created", new Date(job.createdAt).toLocaleString()));
+    if (job.updatedAt) rows.push(kv("Updated", new Date(job.updatedAt).toLocaleString()));
     var el = document.createElement("div");
     el.className = "job-info";
     el.innerHTML = rows.join("");   // kv() escapes every key and value
@@ -2698,14 +2698,14 @@ const JS = `
     wrap.className = "job-preview";
     var maxPage = typeof job.pageCount === "number" && job.pageCount > 0 ? ' max="' + job.pageCount + '"' : "";
     wrap.innerHTML =
-      '<div class="job-subtitle">Seitenvorschau</div>' +
+      '<div class="job-subtitle">Page preview</div>' +
       '<div class="job-preview-controls">' +
-        '<label class="checkbox-label">Seite <input type="number" class="pv-page" min="1"' + maxPage + ' value="1" /></label>' +
-        '<select class="pv-size" aria-label="Zielgröße">' +
+        '<label class="checkbox-label">Page <input type="number" class="pv-page" min="1"' + maxPage + ' value="1" /></label>' +
+        '<select class="pv-size" aria-label="Target size">' +
           '<option value="1400">1400 px</option><option value="2400">2400 px</option><option value="4000">4000 px</option><option value="">Server-DPI</option>' +
         "</select>" +
-        '<input type="text" class="pv-bbox" aria-label="Ausschnitt" placeholder="Ausschnitt x0,y0,x1,y1 (0–1)" spellcheck="false" />' +
-        '<button type="button" class="job-action-btn pv-go">🖼 Rendern</button>' +
+        '<input type="text" class="pv-bbox" aria-label="Crop" placeholder="Crop x0,y0,x1,y1 (0–1)" spellcheck="false" />' +
+        '<button type="button" class="job-action-btn pv-go">🖼 Render</button>' +
       "</div>" +
       '<div class="job-preview-meta" role="status" aria-live="polite"></div>';
     var meta = wrap.querySelector(".job-preview-meta");
@@ -2713,7 +2713,7 @@ const JS = `
     var objectUrl = null;
     btn.addEventListener("click", async function () {
       var page = Number(wrap.querySelector(".pv-page").value);
-      if (!Number.isInteger(page) || page < 1) { meta.textContent = "Ungültige Seitenzahl."; return; }
+      if (!Number.isInteger(page) || page < 1) { meta.textContent = "Invalid page number."; return; }
       var body = { source: job.sourceSha256, page: page, filename: job.sourceFilename || job.reference };
       var size = wrap.querySelector(".pv-size").value;
       if (size) body.targetPixels = Number(size);
@@ -2721,29 +2721,29 @@ const JS = `
       if (bboxRaw) {
         var bbox = bboxRaw.split(",").map(function (v) { return Number(v.trim()); });
         if (bbox.length !== 4 || bbox.some(function (v) { return !Number.isFinite(v) || v < 0 || v > 1; }) || bbox[0] >= bbox[2] || bbox[1] >= bbox[3]) {
-          meta.textContent = "Ausschnitt muss x0,y0,x1,y1 in [0,1] mit x0<x1 und y0<y1 sein.";
+          meta.textContent = "Crop must be x0,y0,x1,y1 in [0,1] with x0<x1 and y0<y1.";
           return;
         }
         body.bbox = bbox;
       }
       btn.disabled = true;
-      meta.textContent = "Rendere Seite " + page + " …";
+      meta.textContent = "Rendering page " + page + " …";
       try {
         var res = await postJson("/ui/render", body);
-        if (!res.ok) { var err = await readJson(res); meta.textContent = "Rendern fehlgeschlagen: " + errorText(err, res); return; }
+        if (!res.ok) { var err = await readJson(res); meta.textContent = "Render failed: " + errorText(err, res); return; }
         var blob = await res.blob();
         if (objectUrl) URL.revokeObjectURL(objectUrl);
         objectUrl = URL.createObjectURL(blob);
         var img = wrap.querySelector(".job-preview-img");
         if (!img) { img = document.createElement("img"); img.className = "job-preview-img"; wrap.append(img); }
-        img.alt = "Seite " + page + " von " + job.reference;
+        img.alt = "Page " + page + " of " + job.reference;
         img.src = objectUrl;
         var info = res.headers.get("x-render-width") + "×" + res.headers.get("x-render-height") + " px @ " + res.headers.get("x-render-dpi") + " dpi";
-        if (res.headers.get("x-render-clamped") === "1") info += " · auf die Pixel-Obergrenze begrenzt";
-        if (res.headers.get("x-render-tile")) info += " · in Kachel " + res.headers.get("x-render-tile");
-        meta.textContent = "Seite " + page + ": " + info;
+        if (res.headers.get("x-render-clamped") === "1") info += " · clamped to the pixel limit";
+        if (res.headers.get("x-render-tile")) info += " · in tile " + res.headers.get("x-render-tile");
+        meta.textContent = "Page " + page + ": " + info;
       } catch (e) {
-        meta.textContent = "Netzwerkfehler: " + (e && e.message ? e.message : e);
+        meta.textContent = "Network error: " + (e && e.message ? e.message : e);
       } finally {
         btn.disabled = false;
       }
@@ -2792,11 +2792,11 @@ const JS = `
     wrap.className = "job-preview";
     var title = document.createElement("div");
     title.className = "job-subtitle";
-    title.textContent = "Abbildungen und Tabellen";
+    title.textContent = "Figures and tables";
     var status = document.createElement("div");
     status.className = "job-preview-meta";
     status.setAttribute("role", "status");
-    status.textContent = "Lade Abbildungen …";
+    status.textContent = "Loading figures …";
     var grid = document.createElement("div");
     grid.className = "cq-figure-grid";
     wrap.append(title, status, grid);
@@ -2813,37 +2813,37 @@ const JS = `
       try {
         var res = await jobsFetch(JOBS_PATH + "/" + encodeURIComponent(job.jobId) + "/figures");
         var data = await readJson(res);
-        if (!res.ok) { status.textContent = "Abbildungen nicht lesbar: " + errorText(data, res); return; }
+        if (!res.ok) { status.textContent = "Figures unreadable: " + errorText(data, res); return; }
         var figures = Array.isArray(data.figures) ? data.figures : [];
         if (!figures.length) {
-          status.textContent = isTerminalStatus(job.status) ? "Keine Abbildungen oder Tabellen erkannt." : "Noch keine Abbildungen (Job läuft).";
+          status.textContent = isTerminalStatus(job.status) ? "No figures or tables detected." : "No figures yet (job running).";
           if (!isTerminalStatus(job.status)) delete jobsFigures[job.jobId];   // look again on the next refresh
           return;
         }
         var tableCount = figures.filter(function (f) { return f.kind === "table"; }).length;
-        status.textContent = figures.length + " Element(e)" + (tableCount ? " · davon " + tableCount + " Tabelle(n)" : "");
+        status.textContent = figures.length + " item(s)" + (tableCount ? " · " + tableCount + " of them table(s)" : "");
         var cards = figures.map(function (f) {
           var isTable = f.kind === "table";
           var card = document.createElement("figure");
           card.className = "cq-figure";
           var img = document.createElement("img");
           img.className = "cq-figure-img";
-          img.alt = f.description ? String(f.description).slice(0, 200) : "Abbildung " + f.figureId;
-          img.title = "Klicken für große Ansicht";
+          img.alt = f.description ? String(f.description).slice(0, 200) : "Figure " + f.figureId;
+          img.title = "Click for a larger view";
           var none = document.createElement("div");
           none.className = "cq-figure-noimg";
-          none.textContent = "wird gerendert …";
+          none.textContent = "rendering …";
           var meta = document.createElement("figcaption");
           meta.className = "cq-figure-meta";
           var idRow = document.createElement("div");
           idRow.className = "cq-figure-id";
           var idText = document.createElement("span");
-          idText.textContent = "Seite " + f.page + " · " + f.figureId;
+          idText.textContent = "Page " + f.page + " · " + f.figureId;
           idRow.append(idText);
           if (isTable) {
             var badge = document.createElement("span");
             badge.className = "fig-kind-badge";
-            badge.textContent = "Tabelle";
+            badge.textContent = "Table";
             idRow.append(badge);
           }
           var desc = document.createElement("div");
@@ -2853,14 +2853,14 @@ const JS = `
           // A table without a located region shows its cells as a text table;
           // with a bbox it renders the page region like a figure.
           if (isTable && !hasBbox(f)) {
-            none.textContent = "keine Region erkannt";
+            none.textContent = "no region detected";
             var tbl = buildCellTable(f.headerRows, f.rows);
             card.append(none, tbl, meta);
           } else {
             card.append(none, meta);
             img.addEventListener("click", function () {
               openFigureModal(
-                "Seite " + f.page + " · " + f.figureId + (isTable ? " · Tabelle" : "") +
+                "Page " + f.page + " · " + f.figureId + (isTable ? " · table" : "") +
                   (f.caption ? " — " + f.caption : "") + (f.description ? " — " + f.description : ""),
                 img.alt,
                 function () { return renderCrop(f, JOB_FIGURE_FULL_PX); }
@@ -2876,11 +2876,11 @@ const JS = `
             cards[i].img.src = await renderCrop(cards[i].f, JOB_FIGURE_THUMB_PX);
             cards[i].none.replaceWith(cards[i].img);
           } catch (e) {
-            cards[i].none.textContent = "kein Bild: " + (e && e.message ? e.message : e);
+            cards[i].none.textContent = "no image: " + (e && e.message ? e.message : e);
           }
         }
       } catch (err) {
-        status.textContent = "Netzwerkfehler: " + (err && err.message ? err.message : err);
+        status.textContent = "Network error: " + (err && err.message ? err.message : err);
       }
     })();
     return wrap;
@@ -2904,12 +2904,12 @@ const JS = `
 
   // ── Header: queue overview (GET /ui/jobs/summary) ──────────────────────────
   var SUMMARY_TILES = [
-    { key: "active", label: "Aktiv", filter: "active" },
-    { key: "queued", label: "In Warteschlange", filter: "queued" },
-    { key: "paused", label: "Pausiert", filter: "paused" },
-    { key: "completed", label: "Abgeschlossen", filter: "completed" },
-    { key: "failed", label: "Fehlgeschlagen", filter: "failed" },
-    { key: "cancelled", label: "Abgebrochen", filter: "cancelled" }
+    { key: "active", label: "Active", filter: "active" },
+    { key: "queued", label: "Queued", filter: "queued" },
+    { key: "paused", label: "Paused", filter: "paused" },
+    { key: "completed", label: "Completed", filter: "completed" },
+    { key: "failed", label: "Failed", filter: "failed" },
+    { key: "cancelled", label: "Cancelled", filter: "cancelled" }
   ];
 
   function tileHtml(label, value, sub, filter, extraClass) {
@@ -2918,7 +2918,7 @@ const JS = `
     var tag = isButton ? "button" : "div";
     return "<" + tag + (isButton ? ' type="button" data-filter="' + escapeHtml(filter) + '" aria-pressed="' + (current === filter ? "true" : "false") + '"' : "") +
       ' class="jobs-tile' + (isButton ? "" : " static") + (extraClass ? " " + extraClass : "") + '"' +
-      (isButton ? ' aria-label="' + escapeHtml(label + ": " + value + (sub ? ", " + sub : "") + ". Liste danach filtern") + '"' : "") + ">" +
+      (isButton ? ' aria-label="' + escapeHtml(label + ": " + value + (sub ? ", " + sub : "") + ". Filter the list by it") + '"' : "") + ">" +
       '<span class="jobs-tile-label">' + escapeHtml(label) + "</span>" +
       '<span class="jobs-tile-value">' + escapeHtml(String(value)) + "</span>" +
       (sub ? '<span class="jobs-tile-sub">' + escapeHtml(sub) + "</span>" : "") +
@@ -2929,7 +2929,7 @@ const JS = `
     var el = $("jobs-summary");
     if (!el) return;
     var by = s.byStatus || {};
-    var html = tileHtml("Gesamt", s.total || 0, null, "", "");
+    var html = tileHtml("Total", s.total || 0, null, "", "");
     SUMMARY_TILES.forEach(function (t) {
       var value = t.key === "active" ? (s.active || 0) : (by[t.key] || 0);
       var sub = null;
@@ -2939,17 +2939,17 @@ const JS = `
       if (t.key === "paused" && s.pausedByReason) {
         sub = Object.keys(s.pausedByReason).map(function (r) { return s.pausedByReason[r] + "× " + r; }).join(", ") || null;
       }
-      if (t.key === "queued" && s.oldestWaitingAt && (by.queued || by.paused)) sub = "älteste wartet seit " + fmtAge(s.oldestWaitingAt);
+      if (t.key === "queued" && s.oldestWaitingAt && (by.queued || by.paused)) sub = "oldest waiting for " + fmtAge(s.oldestWaitingAt);
       html += tileHtml(t.label, value, sub, t.filter, "");
     });
     var ap = s.activePages || { done: 0, total: 0 };
     var apPct = ap.total > 0 ? Math.round((ap.done / ap.total) * 100) : 0;
     html += '<div class="jobs-tile static wide">' +
-      '<span class="jobs-tile-label">Seiten der aktiven Jobs</span>' +
+      '<span class="jobs-tile-label">Pages of active jobs</span>' +
       '<span class="jobs-tile-value">' + escapeHtml(ap.done + " / " + ap.total) + "</span>" +
-      '<span class="job-mini-progress" role="progressbar" aria-label="Seitenfortschritt der aktiven Jobs" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + apPct + '"><span class="job-mini-bar" style="width:' + apPct + '%"></span></span>' +
+      '<span class="job-mini-progress" role="progressbar" aria-label="Page progress of active jobs" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + apPct + '"><span class="job-mini-bar" style="width:' + apPct + '%"></span></span>' +
       "</div>";
-    html += tileHtml("Kosten gesamt", fmtUsd(s.costUsd), (s.tokensUsed || 0).toLocaleString() + " Tokens", null, "");
+    html += tileHtml("Total cost", fmtUsd(s.costUsd), (s.tokensUsed || 0).toLocaleString() + " Tokens", null, "");
     el.innerHTML = html;
     el.querySelectorAll("button[data-filter]").forEach(function (btn) {
       btn.addEventListener("click", function () {
@@ -2968,7 +2968,7 @@ const JS = `
       var data = await readJson(res);
       if (!res.ok) {
         var el = $("jobs-summary");
-        if (el) el.innerHTML = '<div class="coll-error">Überblick nicht lesbar: ' + escapeHtml(errorText(data, res)) + "</div>";
+        if (el) el.innerHTML = '<div class="coll-error">Overview unreadable: ' + escapeHtml(errorText(data, res)) + "</div>";
         return;
       }
       renderSummary(data);
@@ -2991,10 +2991,10 @@ const JS = `
       return '<button type="button" data-page="' + page + '"' + (disabled ? " disabled" : "") +
         (isCurrent ? ' aria-current="page"' : "") + ' aria-label="' + escapeHtml(aria) + '">' + escapeHtml(label) + "</button>";
     }
-    var html = btn("«", 1, current <= 1, "Erste Seite") + btn("‹", current - 1, current <= 1, "Vorherige Seite");
-    for (var p = from; p <= to; p++) html += btn(String(p), p, false, "Seite " + p, p === current);
-    html += btn("›", current + 1, current >= pages, "Nächste Seite") + btn("»", pages, current >= pages, "Letzte Seite");
-    html += '<span class="pager-info">' + escapeHtml(first + "–" + last + " von " + total + " Jobs · Seite " + current + " von " + pages) + "</span>";
+    var html = btn("«", 1, current <= 1, "First page") + btn("‹", current - 1, current <= 1, "Previous page");
+    for (var p = from; p <= to; p++) html += btn(String(p), p, false, "Page " + p, p === current);
+    html += btn("›", current + 1, current >= pages, "Next page") + btn("»", pages, current >= pages, "Last page");
+    html += '<span class="pager-info">' + escapeHtml(first + "–" + last + " of " + total + " jobs · page " + current + " of " + pages) + "</span>";
     ["jobs-pager-top", "jobs-pager-bottom"].forEach(function (id) {
       var nav = $(id);
       if (!nav) return;
@@ -3027,7 +3027,7 @@ const JS = `
     jobsLoading = true;
     var out = $("jobs-output");
     var statusEl = $("jobs-status");
-    if (visible !== false && !out.querySelector(".jobs-list")) out.innerHTML = '<div class="coll-spinner">Lade Jobs …</div>';
+    if (visible !== false && !out.querySelector(".jobs-list")) out.innerHTML = '<div class="coll-spinner">Loading jobs …</div>';
     try {
       var res = await jobsFetch(jobsQuery());
       var data = await readJson(res);
@@ -3044,15 +3044,15 @@ const JS = `
       list.className = "jobs-list";
       jobs.forEach(function (job) { list.append(renderJobRow(job)); });
       out.innerHTML = "";
-      if (!jobs.length) out.innerHTML = '<div class="coll-empty">Keine Jobs für diese Auswahl.</div>';
+      if (!jobs.length) out.innerHTML = '<div class="coll-empty">No jobs match this selection.</div>';
       else out.append(list);
       renderPager(total);
       var counts = applyJobsFilter();
-      statusEl.textContent = "Stand " + new Date().toLocaleTimeString() +
-        (counts.shown !== counts.total ? " · " + counts.shown + " von " + counts.total + " auf dieser Seite" : "");
-      if (visible !== false) jobsLive(total + " Job(s), Seite " + (Math.floor(jobsOffset / jobsLimit) + 1) + " geladen.");
+      statusEl.textContent = "As of " + new Date().toLocaleTimeString() +
+        (counts.shown !== counts.total ? " · " + counts.shown + " of " + counts.total + " on this page" : "");
+      if (visible !== false) jobsLive(total + " job(s), page " + (Math.floor(jobsOffset / jobsLimit) + 1) + " loaded.");
     } catch (err) {
-      out.innerHTML = '<div class="coll-error">Netzwerkfehler: ' + escapeHtml(err && err.message ? err.message : String(err)) + "</div>";
+      out.innerHTML = '<div class="coll-error">Network error: ' + escapeHtml(err && err.message ? err.message : String(err)) + "</div>";
     } finally {
       jobsLoading = false;
     }

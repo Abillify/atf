@@ -943,7 +943,7 @@ describe("authentication boundaries", () => {
     ).get("/");
     expect(response.status).toBe(200);
     expect(response.text).toContain("Anmelden");
-    expect(response.text).not.toContain("Dokument konvertieren");
+    expect(response.text).not.toContain("Convert documents");
   });
 });
 

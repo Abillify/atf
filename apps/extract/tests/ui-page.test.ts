@@ -59,7 +59,7 @@ describe("getUiPageHtml · Jobs tab", () => {
     // Paging is a labelled pager (top and bottom), not a "load more" button.
     expect(html).not.toContain('id="jobs-more-btn"');
     expect(html).toContain('id="jobs-pager-top"');
-    expect(html).toContain('aria-label="Seiten der Job-Liste"');
+    expect(html).toContain('aria-label="Job list pages"');
     // The client script wires the /ui/jobs cookie-authenticated path and
     // renders accessible progress bars for the per-stage detail.
     expect(html).toContain('/ui/jobs');
@@ -114,7 +114,7 @@ describe("getUiPageHtml · Document Intelligence v2", () => {
     // The card host lives inside the drop zone, before the file input.
     const dz = html.slice(html.indexOf('id="newjob-dropzone"'), html.indexOf('id="newjob-file-input"'));
     expect(dz).toContain('id="newjob-dropzone-files"');
-    // The upload starts on drop and "Job anlegen" is enabled once all uploads
+    // The upload starts on drop and "Create jobs" is enabled once all uploads
     // settled; the old queue/autostart/follow controls are gone.
     expect(html).toContain('id="newjob-create-btn" disabled');
     expect(html).not.toContain('id="newjob-queue"');
@@ -156,13 +156,13 @@ describe("getUiPageHtml · Document Intelligence v2", () => {
 describe("getUiPageHtml · console UX round 2", () => {
   it("renames the ingest and new-job tabs", () => {
     const html = render({ jobsEnabled: true });
-    expect(html).toContain("📥</span> Einfaches Indexieren");
-    expect(html).toContain("🧩</span> Erweitertes Indexieren");
-    expect(html).toContain(">Einfaches Indexieren</p>");
-    expect(html).toContain("Erweitertes Indexieren (Document Intelligence v2)");
+    expect(html).toContain("📥</span> Simple ingest");
+    expect(html).toContain("🧩</span> Advanced ingest");
+    expect(html).toContain(">Simple ingest</p>");
+    expect(html).toContain("Advanced ingest (Document Intelligence v2)");
     // The old labels are gone.
-    expect(html).not.toContain(">Indexieren</button>");
-    expect(html).not.toContain(">Neuer Job</button>");
+    expect(html).not.toContain(">Ingest</button>");
+    expect(html).not.toContain(">New job</button>");
   });
 
   it("groups the stage counts into cards including analyzed and finished", () => {
@@ -185,7 +185,7 @@ describe("getUiPageHtml · console UX round 2", () => {
     expect(html).toContain('backdrop.className = "fig-modal"');
     expect(html).toContain("function openFigureModal(");
     // The Jobs-tab gallery covers tables, too.
-    expect(html).toContain("Abbildungen und Tabellen");
+    expect(html).toContain("Figures and tables");
     expect(html).toContain('badge.className = "fig-kind-badge"');
   });
 
@@ -194,9 +194,9 @@ describe("getUiPageHtml · console UX round 2", () => {
     // The convert queue opts into abortable items; the ✕ becomes ■ while running.
     expect(html).toContain("abortable: true");
     expect(html).toContain('stop ? "■" : "✕"');
-    // Aborting cancels the in-flight request and reports "abgebrochen".
+    // Aborting cancels the in-flight request and reports "cancelled".
     expect(html).toContain("new AbortController()");
     expect(html).toContain('signal: controller.signal');
-    expect(html).toContain('api.setStatus(it, "err", "abgebrochen")');
+    expect(html).toContain('api.setStatus(it, "err", "cancelled")');
   });
 });

@@ -75,6 +75,10 @@ releases:
   `JWT_JWKS_URL` without both `JWT_ISSUER` and `JWT_AUDIENCE`. Both used to start a service
   that answered every credential with 401 (explicit modes) or ignored the JWKS URL. See
   [UPGRADE.md](docs/UPGRADE.md#047-048-secure-defaults-outside-production).
+- **Extract** (console): the operator console at `/` is served in English (`<html lang="en">`)
+  instead of German: tabs, labels, hints, status and error messages. The tabs are now
+  *Convert*, *Simple ingest*, *Advanced ingest*, *Jobs* and *Health*. Element ids, routes and
+  request headers are unchanged; the login page shown with `MONITOR_TOKEN` stays German.
 ### Deprecated
 - **Gate**: the tool type `taigaApi` is product-specific and leaves the Gate core in 0.49.
   A configured `taigaApi` tool logs a deprecation warning at startup. See

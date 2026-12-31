@@ -727,7 +727,7 @@ export function createApp(
   // the machine API (`/v2/jobs`): the job overview UI fetches
   // and drives jobs through the session-cookie path, not a bearer token.
   let jobsRouter: Router | null = null;
-  // Hoisted for the same reason: the "Neuer Job" tab uploads sources through
+  // Hoisted for the same reason: the "Advanced ingest" tab uploads sources through
   // `/ui/uploads`, the cookie twin of `/v2/uploads`.
   let uploadsRouter: Router | null = null;
   const ownsStore = overrides.store === undefined && config.database !== null;
@@ -1470,7 +1470,7 @@ export function createApp(
   }
 
   // ── v2 sources and on-demand render for the console ───────────────────────
-  // The "Neuer Job" tab uploads a source (resumable chunks or a source_url pull)
+  // The "Advanced ingest" tab uploads a source (resumable chunks or a source_url pull)
   // through the same upload router as `/v2/uploads`; every method there writes
   // or advances a session, so all of them pass the CSRF guard and require an
   // operator with the ingest scope. The page preview in the Jobs tab renders
