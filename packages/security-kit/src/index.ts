@@ -279,6 +279,15 @@ export {
 	type RedisSetNxClient,
 } from "./server/dpop-verifier.ts";
 export {
+	OPERATOR_READ_PURPOSE,
+	OperatorReadError,
+	peekOperatorReadToken,
+	verifyOperatorReadToken,
+	type OperatorReadErrorCode,
+	type OperatorReadVerifyOptions,
+	type VerifiedOperatorRead,
+} from "./server/operator-read.ts";
+export {
 	buildTimestampRequest,
 	DEFAULT_TSA_MAX_RESPONSE_BYTES,
 	DEFAULT_TSA_TIMEOUT_MS,
